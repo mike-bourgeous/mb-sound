@@ -37,6 +37,10 @@ module MB
             # The stretched channels (SFloats) once #done?, else nil.
             attr_reader :channels
 
+            # The channels' mix (an SFloat; Restretch.guide) once #done?,
+            # or nil (mono, or not made yet).
+            attr_reader :guide
+
             # The exception the stretch raised, or nil.
             attr_reader :error
 
@@ -56,6 +60,7 @@ module MB
               @options = options
               @render = render
               @channels = nil
+              @guide = nil
               @error = nil
               @state = :queued
               @cancelled = false
@@ -90,6 +95,7 @@ module MB
               t = MB::U.clock_now
               s = (@ratio - 1).abs < 1e-12 ? @sample : @sample.stretch(@ratio, **@options)
               @channels = Array.new(@sample.channel_count) { |c| s.data(c) }.freeze
+              @guide = Restretch.guide(s)
               @seconds = MB::U.clock_now - t
               @state = :done
               nil
@@ -203,6 +209,18 @@ module MB
               end
               @closing ||= ExitClose.register(self)
               @lanes.fetch(lane).submit(job)
+            end
+
+            # The mix of +sample+'s channels as an SFloat (what
+            # LoopPlayer::Retime aligns grains by, so every channel's
+            # player re-times alike), or nil for a mono sample.
+            def guide(sample)
+              n = sample.channel_count
+              return nil if n < 2
+              mix = Numo::SFloat.cast(sample.data(0))
+              (1...n).each { |c| mix.inplace + sample.data(c) }
+              mix.inplace * (1.0 / n)
+              mix
             end
 
             # { interim: { jobs:, busy_seconds:, waiting: }, full: ... }.

@@ -836,6 +836,16 @@ module SessionFuzz
       body = "knob :cut, (100.hz..5000.hz).at(#{s.pick(%w[600 3000])}.hz)\\n#{body}" if s.knob
       "GraphIO.load(%(graph \#{GraphIO::FORMAT}, name: \"tempo\", kind: :set\\n#{body}\\n), session: Session.current)"
     },
+    ->(s) {
+      # (stretch-live-2) a stereo loop following the tempo: at each tempo
+      # its channels move to the new stretch through re-timed reads
+      # (LoopPlayer::Retime: grains placed by the channels' mix, then a
+      # drift onto the new stretch's own read), the same at any buffer
+      # size, and a ramp or a tempo LFO lands a change inside a drift
+      l = '(seq(A3, E4).n8.loop.tone.saw * 0.2).multi_sample(800, 30)'
+      r = '(seq(C4, G4, E4).n8.loop.tone.triangle * 0.2).multi_sample(800, 30)'
+      "bg :#{s.bg_name}, Sample[[#{l}, #{r}], bpm: 120, beats: 1].follow(stretch: { mode: :spectral, lock: :peaks, window: 1024.samples, interim: :#{s.pick(%w[hold coarse])} })#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 

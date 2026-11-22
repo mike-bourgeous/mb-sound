@@ -817,7 +817,7 @@ module MB
       #     bg :pad, pad.follow(stretch: :slice)    # say which
       #     bg :pad, pad.follow(stretch: { mode: :spectral, transients: :markers })  # the vocoder, attacks at the markers
       #     bg :pad, pad.follow(stretch: { mode: :spectral, lock: :peaks })  # plain vocoder phases, not the waveform lock (restretches in about half the time)
-      #     bg :pad, pad.follow(stretch: { mode: :spectral, interim: :hold })  # live tempo changes: the old stretch at the new speed until the new one is made (:slice by default)
+      #     bg :pad, pad.follow(stretch: { mode: :spectral, interim: :coarse })  # live tempo changes: a quick vocoder stretch first (by default the old stretch re-timed, pitch kept, until the new one is made)
       #     bg :hit, hit.follow(stretch: :none)     # as recorded, once per loop length
       #     bg :vinyl, brk.follow(:resample)         # pitch follows the tempo
       #     bpm 128                                  # every follower restretches (live: on a worker, see LoopPlayer::Restretch)
