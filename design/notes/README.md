@@ -122,7 +122,7 @@ One compander core (`GraphNode::Dynamics`, `fast_dynamics`, exact mirrors): a dB
 
 ### [Sampler](sampler.md)
 
-`MB::Sound::Sample` (`lib/mb/sound/sample.rb`, `sample/`) is an immutable sound in memory (files, arrays, `bounce` of a graph, `capture_audio` live) with a root note, loop points, and cheap views (slices, reverse, loops, fades); edits (`bits`, `lofi`, `stretch`, `mono`) make new audio.  `Sample::Slices` name and chop breaks into clips with pitch marks; `Sampler::Instrument` maps regions to keys, velocities, and round robins, also from SFZ (`sfz`) and SoundFont 2 (`sf2`, pure Ruby).  `GraphNode::SamplerVoice` + `fast_sampler` (exact mirror `Sampler::KernelRuby`) plays them from the exact note-on sample, band-limited, with a 64-sample declick; a plan boundary.  A seek landing inside a one-shot's note starts its sample where the song would be (`resume:`, `Notes#resumes?`).  Help `help :sampler`, `lesson :chop`.
+`MB::Sound::Sample` (`lib/mb/sound/sample.rb`, `sample/`) is an immutable sound in memory (files, arrays, `bounce` of a graph, `capture_audio` live) with a root note, loop points, and cheap views (slices, reverse, loops, fades); edits (`bits`, `lofi`, `stretch`, `mono`) make new audio.  `Sample::Slices` name and chop breaks into clips with pitch marks; `Sampler::Instrument` maps regions to keys, velocities, and round robins, also from SFZ (`sfz`) and SoundFont 2 (`sf2`, pure Ruby).  `GraphNode::SamplerVoice` + `fast_sampler` (exact mirror `Sampler::KernelRuby`) plays them from the exact note-on sample, band-limited, with a 64-sample declick; a plan boundary.  A seek landing inside a one-shot's note starts its sample where the song would be (`resume:`, `Notes#resumes?`).  Kit cost: below (sf2-cost-1).  Help `help :sampler`, `lesson :chop`.
 
 ### [Textures: dust, drift, modal resonators](textures.md)
 
@@ -156,9 +156,10 @@ A generator is a looping Clip whose events per cycle are a pure function of (see
 
 ### [MIDI](midi.md)
 
-`lib/mb/sound/midi/` is pull-based (no callbacks; only live input reads a clock): Sources (`FileSource`, `ClipSource`, `LiveSource`) make `MIDI::Event`s, `MIDI::Stream`s share them among readers and make transform views (`echo`, `arp`, `chord`, `humanize`, `quantize`, `lock`, ...), `MB::Sound::Notes` (`v` in synth code) turns them into signal nodes, and `Synth` allocates voices through `MIDI::Allocator` lanes.
-Moving parameters (`MIDI::Param`: `cc(...)`, knobs, tempo LFOs, clips) are read once per decision; the session key and `MIDI::Lock` styles map keys into scales; `midi_clip`/`midi_kit` import MIDI files as clips in exact whole notes.
-Live MIDI uses JACK ports when a server answers, else bundled RtMidi; specs use synthetic MIDI files only (the maintainer's `/app/workbench/data/music/midi/` is private).
+`lib/mb/sound/midi/` is pull-based (only live input reads a clock): Sources (`FileSource`, `ClipSource`, `LiveSource`) make `MIDI::Event`s, `MIDI::Stream`s share them and make transform views (`echo`, `arp`, `chord`, `lock`, ...), `Notes` (`v`) turns them into signal nodes, `Synth` allocates voices through `MIDI::Allocator` lanes.
+Moving parameters (`MIDI::Param`) are read once per decision; `MIDI::Lock` maps keys into scales; `midi_clip`/`midi_kit` import MIDI files as exact clips.
+Live MIDI uses JACK ports when a server answers, else RtMidi; specs use synthetic MIDI files only.
+MIDI out: `track :kronos, midi_out('KRONOS', channel: 1)` plays a synth or program (on JACK each note on its audio's frame); `MIDI::Ports` finds ports by name (`midi_ports`, `:midi_ports` pane).
 
 ### [Structure analysis (music information retrieval)](structure.md)
 
