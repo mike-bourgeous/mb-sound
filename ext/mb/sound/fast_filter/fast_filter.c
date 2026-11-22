@@ -756,17 +756,23 @@ static VALUE ruby_resonance_curve(VALUE self, VALUE r)
  * each time it fell quiet, a faint tick train).  +feedback+ is clamped to +-PHASER_OSC_MAX_FEEDBACK, +level+
  * (L, a signal input) to PHASER_OSC_MIN_LEVEL..PHASER_OSC_MAX_LEVEL (NaN
  * reads as 1); at level 1 the loop is the effects-4 loop bit for bit.
- * When the level moves (effects-6), the bandpass's states are scaled by
- * the new level over the last, so the whistle's level follows the level
- * at once both ways (a gate or an envelope plays it; it used to regrow
- * at the loop's rate, half a second from the lowest level).  Only the
- * bandpass: its input is the saturated output, so its states stay within
- * the level and scale safely, where the stages carry the input too.
+ * A level signal (an NArray; effects-6) plays the whistle like a VCA: the
+ * stages' states are split into the input's part and the feedback's (the
+ * chain is linear, so the two run through their own states and add up to
+ * the single chain), the level glides through two one-poles of
+ * PHASER_OSC_LEVEL_TAU seconds (no click; half level 8.7 ms after a gate
+ * from the floor), and each sample its glide scales the oscillation's
+ * states, the bandpass's two and the feedback part of the stages', by the
+ * new level over the last: the loop is homogeneous in its level, so the
+ * whistle follows the level while the input's phasing is untouched (it
+ * used to regrow at the loop's rate, half a second from the floor).  A
+ * numeric level runs the single chain (folding in any feedback part).
  *
  * +state+: the stages' states, the bandpass's two, the last Y, the
  * samples since the last flush grid point, the kick's mark (the nearest
- * whole mode + 1 of the last kick, 0 when armed), and the last level (0
- * before the first sample; stages + 6 values).  Exact Ruby mirror: MB::Sound::GraphNode::Phaser.process_osc_ruby.
+ * whole mode + 1 of the last kick, 0 when armed), the level glide's two
+ * (0 before the first sample), and the stages' feedback part (2 stages +
+ * 7 values).  Exact Ruby mirror: MB::Sound::GraphNode::Phaser.process_osc_ruby.
  */
 #define PHASER_OSC_MAX_FEEDBACK 1.25
 #define PHASER_OSC_Q 4.0
@@ -775,6 +781,8 @@ static VALUE ruby_resonance_curve(VALUE self, VALUE r)
 #define PHASER_OSC_KICK 1e-3
 #define PHASER_OSC_MIN_LEVEL 1e-6
 #define PHASER_OSC_MAX_LEVEL 1e4
+#define PHASER_OSC_LEVEL_TAU 0.005
+#define PHASER_OSC_LEVEL_SNAP 1e-9
 
 // The tangent of mode +mode+'s chain phase step (see phaser_osc) for
 // negative (+negative+ true) or positive feedback.
@@ -809,9 +817,10 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 		rb_raise(rb_eArgError, "The output must be a contiguous 1D SFloat");
 	}
 	if (CLASS_OF(state) != numo_cDFloat || RNARRAY_NDIM(state) != 1 ||
-			RNARRAY_SHAPE(state)[0] < 8 || RNARRAY_SHAPE(state)[0] > PHASER_MAX_STAGES + 6 ||
+			RNARRAY_SHAPE(state)[0] < 11 || RNARRAY_SHAPE(state)[0] > 2 * PHASER_MAX_STAGES + 7 ||
+			(RNARRAY_SHAPE(state)[0] - 7) % 2 != 0 ||
 			!RTEST(nary_check_contiguous(state))) {
-		rb_raise(rb_eArgError, "The oscillating phaser state must be a contiguous DFloat of 8 to %d values (one per stage, two bandpass states, the last output, the flush grid count, the kick mark, and the last level)", PHASER_MAX_STAGES + 6);
+		rb_raise(rb_eArgError, "The oscillating phaser state must be a contiguous DFloat of 11 to %d values (one per stage, two bandpass states, the last output, the flush grid count, the kick mark, the level glide's two, and one per stage for the feedback's part)", 2 * PHASER_MAX_STAGES + 7);
 	}
 	rb_check_frozen(out);
 	rb_check_frozen(state);
@@ -839,9 +848,23 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 	mb_signal_input(&mode, length, "Mode", &ms);
 	mb_signal_input(&level, length, "Level", &ls);
 
-	long stages = (long)RNARRAY_SHAPE(state)[0] - 6;
+	long stages = ((long)RNARRAY_SHAPE(state)[0] - 7) / 2;
 	double *st = (double *)(nary_get_pointer_for_write(state) + nary_get_offset(state));
+	double *sw = st + stages + 7; // (the feedback's part of the stages' states)
 	float *op = mb_sfloat_ptr(out);
+
+	// (a level signal splits the stages' states into the input's part and the
+	// feedback's, so a moving level can scale the oscillation alone; a numeric
+	// level runs the single chain, folding in any feedback part)
+	int split = ls.ptr != NULL;
+	if (!split) {
+		for (long j = 0; j < stages; j++) {
+			if (sw[j] != 0.0) {
+				st[j] = st[j] + sw[j];
+				sw[j] = 0.0;
+			}
+		}
+	}
 
 	double pi_over_rate = M_PI / rate;
 	double fc_max = rate * FP_MAX_CUTOFF_RATIO;
@@ -857,7 +880,9 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 		fk = (long)st[stages + 3];
 	}
 	double kicked = st[stages + 4];
-	double last_lv = st[stages + 5];
+	double l1 = st[stages + 5];
+	double le = st[stages + 6];
+	double la = 1.0 - exp(-1.0 / (PHASER_OSC_LEVEL_TAU * rate));
 
 	// (the modes' tangents, negative and positive feedback, for the last mode)
 	double last_mode = NAN;
@@ -890,14 +915,30 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 		} else if (lv > PHASER_OSC_MAX_LEVEL) {
 			lv = PHASER_OSC_MAX_LEVEL;
 		}
-		// (a level that moves takes the bandpass's states along)
-		if (lv != last_lv) {
-			if (last_lv > 0) {
-				double ratio = lv / last_lv;
+		// (a level signal glides through two one-poles and takes the
+		// oscillation's states along each sample)
+		if (split && le > 0) {
+			if (lv != l1 || l1 != le) {
+				l1 = l1 + (lv - l1) * la;
+				if (fabs(lv - l1) <= PHASER_OSC_LEVEL_SNAP * lv) {
+					l1 = lv;
+				}
+				double nl = le + (l1 - le) * la;
+				if (fabs(l1 - nl) <= PHASER_OSC_LEVEL_SNAP * l1) {
+					nl = l1;
+				}
+				double ratio = nl / le;
 				s1 = s1 * ratio;
 				s2 = s2 * ratio;
+				for (long j = 0; j < stages; j++) {
+					sw[j] = sw[j] * ratio;
+				}
+				le = nl;
 			}
-			last_lv = lv;
+			lv = le;
+		} else {
+			l1 = lv;
+			le = lv;
 		}
 
 		double cw = mb_signal_at(&cs, i);
@@ -958,7 +999,16 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 		for (long j = 0; j < stages; j++) {
 			b = alpha * b + beta * st[j];
 		}
-		double c1 = a_all * (xi + k * q0) + b;
+		double c1;
+		if (split) {
+			double bw = 0.0;
+			for (long j = 0; j < stages; j++) {
+				bw = alpha * bw + beta * sw[j];
+			}
+			c1 = a_all * (xi + k * q0) + b + bw;
+		} else {
+			c1 = a_all * (xi + k * q0) + b;
+		}
 		double c2 = a_all * k * p;
 		double y = yl;
 		for (int n = 0; n < PHASER_OSC_NEWTON; n++) {
@@ -970,13 +1020,34 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 		double sat = lv * tanh(y / lv);
 		double w = p * sat + q0;
 
-		double u = xi + k * w;
-		for (long j = 0; j < stages; j++) {
-			double s = st[j];
-			double v = (u - s) * gg;
-			double lp = v + s;
-			st[j] = lp + v;
-			u = 2.0 * lp - u;
+		double u;
+		if (split) {
+			// (the input and the feedback through their own states: the same
+			// linear chain, superposed)
+			u = xi;
+			double uw = k * w;
+			for (long j = 0; j < stages; j++) {
+				double s = st[j];
+				double v = (u - s) * gg;
+				double lp = v + s;
+				st[j] = lp + v;
+				u = 2.0 * lp - u;
+				s = sw[j];
+				v = (uw - s) * gg;
+				lp = v + s;
+				sw[j] = lp + v;
+				uw = 2.0 * lp - uw;
+			}
+			u = u + uw;
+		} else {
+			u = xi + k * w;
+			for (long j = 0; j < stages; j++) {
+				double s = st[j];
+				double v = (u - s) * gg;
+				double lp = v + s;
+				st[j] = lp + v;
+				u = 2.0 * lp - u;
+			}
 		}
 
 		// (the bandpass takes the saturated output)
@@ -995,6 +1066,7 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 			fk = 0;
 			for (long j = 0; j < stages; j++) {
 				mb_flush_value(&st[j]);
+				mb_flush_value(&sw[j]);
 			}
 			mb_flush_value(&s1);
 			mb_flush_value(&s2);
@@ -1006,7 +1078,8 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 	st[stages + 2] = yl;
 	st[stages + 3] = (double)fk;
 	st[stages + 4] = kicked;
-	st[stages + 5] = last_lv;
+	st[stages + 5] = l1;
+	st[stages + 6] = le;
 
 	RB_GC_GUARD(x);
 	RB_GC_GUARD(sweep);

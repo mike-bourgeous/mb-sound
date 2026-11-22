@@ -83,8 +83,9 @@ module MB
         #            a node; 1 by default): its saturator is
         #            level * tanh(y / level), so the whistle's level
         #            follows it (`level: 14` is the input scaled by 1/14
-        #            and the output by 14).  A node moves the whistle at
-        #            once, up or down, so a gate or an envelope plays it:
+        #            and the output by 14).  A node plays the whistle
+        #            like a VCA, gliding without a click (half level 9 ms
+        #            after a gate), so a gate or an envelope plays it:
         #            `level: notes.amp_env` (whistles only while a note
         #            is held; the first start from silence still takes
         #            the loop's own onset, 0.1-0.6 s).
