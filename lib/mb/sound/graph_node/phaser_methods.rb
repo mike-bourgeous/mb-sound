@@ -78,7 +78,11 @@ module MB
         #            a node; 1 by default): its saturator is
         #            level * tanh(y / level), so the whistle's level
         #            follows it (`level: 14` is the input scaled by 1/14
-        #            and the output by 14).
+        #            and the output by 14).  A node moves the whistle at
+        #            once, up or down, so a gate or an envelope plays it:
+        #            `level: notes.amp_env` (whistles only while a note
+        #            is held; the first start from silence still takes
+        #            the loop's own onset, 0.1-0.6 s).
         # +:pitch+ - The whistle's frequency at the sweep's middle (Hz, a
         #            Pitch, or a node such as `notes.freq`), in place of
         #            +:center+: the stages' center is set from the mode,
@@ -104,6 +108,7 @@ module MB
         #     bg :pad, pad.phaser(stages: 32, oscillate: 7, feedback: -1.05, pitch: 250..2110, rate: 4.bars, mix: 0.1)   # a whistle 250-2110 Hz
         #     bg :pad, pad.phaser(stages: 16, oscillate: [2, 4, 6], pitch: [A4, E5, C6], feedback: [0, 1, 2].map { |i| 4.bars.lfo.with_phase(i / 3.0).at(-0.9..-1.2) }, range: 2, rate: 8.bars, mix: 0.1)   # three whistles swelling in turn
         #     bg :lead, pad.phaser(stages: 8, oscillate: 1, feedback: -1.15, pitch: seq(A4, C5, E5).n4.loop.freq, mix: 0.1)   # a whistle singing a melody
+        #     n = seq(A4, R, E5, R).n4.loop; bg :lead, 0.constant.phaser(stages: 8, oscillate: 1, feedback: -1.15, pitch: n.freq, depth: 0, level: n.amp_env, mix: 1)   # a whistle played by a clip's notes
         #     bg :pad, pad.phaser(:circle)                              # as many notches falling as rising
         def phaser(preset_or_rate = nil, **options)
           Phaser.build(self, preset_or_rate, **options)

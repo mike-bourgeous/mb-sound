@@ -756,11 +756,17 @@ static VALUE ruby_resonance_curve(VALUE self, VALUE r)
  * each time it fell quiet, a faint tick train).  +feedback+ is clamped to +-PHASER_OSC_MAX_FEEDBACK, +level+
  * (L, a signal input) to PHASER_OSC_MIN_LEVEL..PHASER_OSC_MAX_LEVEL (NaN
  * reads as 1); at level 1 the loop is the effects-4 loop bit for bit.
+ * When the level moves (effects-6), the bandpass's states are scaled by
+ * the new level over the last, so the whistle's level follows the level
+ * at once both ways (a gate or an envelope plays it; it used to regrow
+ * at the loop's rate, half a second from the lowest level).  Only the
+ * bandpass: its input is the saturated output, so its states stay within
+ * the level and scale safely, where the stages carry the input too.
  *
  * +state+: the stages' states, the bandpass's two, the last Y, the
- * samples since the last flush grid point, and the kick's mark (the
- * nearest whole mode + 1 of the last kick, 0 when armed; stages + 5
- * values).  Exact Ruby mirror: MB::Sound::GraphNode::Phaser.process_osc_ruby.
+ * samples since the last flush grid point, the kick's mark (the nearest
+ * whole mode + 1 of the last kick, 0 when armed), and the last level (0
+ * before the first sample; stages + 6 values).  Exact Ruby mirror: MB::Sound::GraphNode::Phaser.process_osc_ruby.
  */
 #define PHASER_OSC_MAX_FEEDBACK 1.25
 #define PHASER_OSC_Q 4.0
@@ -803,9 +809,9 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 		rb_raise(rb_eArgError, "The output must be a contiguous 1D SFloat");
 	}
 	if (CLASS_OF(state) != numo_cDFloat || RNARRAY_NDIM(state) != 1 ||
-			RNARRAY_SHAPE(state)[0] < 7 || RNARRAY_SHAPE(state)[0] > PHASER_MAX_STAGES + 5 ||
+			RNARRAY_SHAPE(state)[0] < 8 || RNARRAY_SHAPE(state)[0] > PHASER_MAX_STAGES + 6 ||
 			!RTEST(nary_check_contiguous(state))) {
-		rb_raise(rb_eArgError, "The oscillating phaser state must be a contiguous DFloat of 7 to %d values (one per stage, two bandpass states, the last output, the flush grid count, and the kick mark)", PHASER_MAX_STAGES + 5);
+		rb_raise(rb_eArgError, "The oscillating phaser state must be a contiguous DFloat of 8 to %d values (one per stage, two bandpass states, the last output, the flush grid count, the kick mark, and the last level)", PHASER_MAX_STAGES + 6);
 	}
 	rb_check_frozen(out);
 	rb_check_frozen(state);
@@ -833,7 +839,7 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 	mb_signal_input(&mode, length, "Mode", &ms);
 	mb_signal_input(&level, length, "Level", &ls);
 
-	long stages = (long)RNARRAY_SHAPE(state)[0] - 5;
+	long stages = (long)RNARRAY_SHAPE(state)[0] - 6;
 	double *st = (double *)(nary_get_pointer_for_write(state) + nary_get_offset(state));
 	float *op = mb_sfloat_ptr(out);
 
@@ -851,6 +857,7 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 		fk = (long)st[stages + 3];
 	}
 	double kicked = st[stages + 4];
+	double last_lv = st[stages + 5];
 
 	// (the modes' tangents, negative and positive feedback, for the last mode)
 	double last_mode = NAN;
@@ -882,6 +889,15 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 			lv = isnan(lv) ? 1.0 : PHASER_OSC_MIN_LEVEL;
 		} else if (lv > PHASER_OSC_MAX_LEVEL) {
 			lv = PHASER_OSC_MAX_LEVEL;
+		}
+		// (a level that moves takes the bandpass's states along)
+		if (lv != last_lv) {
+			if (last_lv > 0) {
+				double ratio = lv / last_lv;
+				s1 = s1 * ratio;
+				s2 = s2 * ratio;
+			}
+			last_lv = lv;
 		}
 
 		double cw = mb_signal_at(&cs, i);
@@ -990,6 +1006,7 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 	st[stages + 2] = yl;
 	st[stages + 3] = (double)fk;
 	st[stages + 4] = kicked;
+	st[stages + 5] = last_lv;
 
 	RB_GC_GUARD(x);
 	RB_GC_GUARD(sweep);

@@ -531,7 +531,7 @@ RSpec.describe(MB::Sound::GraphNode::Phaser, :aggregate_failures) do
     def compare_osc(n, x, sweep, center, range, depth, feedback, dry, wet, stages: 4, mode: 0, state: nil, level: 1.0, tuned: false)
       a = Numo::SFloat.zeros(n)
       b = Numo::SFloat.zeros(n)
-      sa = state || Numo::DFloat.zeros(stages + 5)
+      sa = state || Numo::DFloat.zeros(stages + 6)
       sa[stages + 3] = 795 # (the flush grid point inside the buffer)
       sb = sa.dup
       MB::Sound::FastFilter.phaser_osc(a, x, sweep, center, range, depth, feedback, dry, wet, sa, 48000, mode, level, tuned)
@@ -559,20 +559,26 @@ RSpec.describe(MB::Sound::GraphNode::Phaser, :aggregate_failures) do
           compare_osc(1200, 0.0, 0.0, 1000.0, 4.0, 0.0, -1.1, 0.5, 0.5, stages: stages, mode: mode)
           compare_osc(1200, noise(1200), sweep, 700.0, 4.0, 1.0, fb, 0.5, 0.5, stages: stages, mode: mode)
           compare_osc(1200, noise(1200, 2), noise(1200, 2), noise(1200, 1000, 1500), noise(1200, 6, 3), noise(1200, 1, 0.5),
-            noise(1200, 2.6), noise(1200), noise(1200), stages: stages, mode: mode, state: Numo::DFloat.cast(noise(stages + 5, 0.2)))
+            noise(1200, 2.6), noise(1200), noise(1200), stages: stages, mode: mode, state: Numo::DFloat.cast(noise(stages + 6, 0.2)))
         end
         # effects-5: fractional and moving modes, levels, the tuned center
         compare_osc(1200, 0.0, 0.0, 900.0, 4.0, 0.0, -1.1, 0.5, 0.5, stages: stages, mode: 1.5, level: 14.0, tuned: true)
         compare_osc(1200, noise(1200), sweep, 700.0, 4.0, 1.0, fb, 0.5, 0.5, stages: stages, mode: noise(1200, 8, 2), level: noise(1200, 4, 2))
         compare_osc(1200, noise(1200, 2), sweep, noise(1200, 3000, 1500), 3.0, 1.0, fb, 0.5, 0.5, stages: stages, mode: noise(1200, 30, 10),
           level: noise(1200, 0.5, 0.3), tuned: true)
+        # effects-6: a level jumping between the floor and 10 moves the bandpass states (a last level in the state too)
+        jumps = Numo::SFloat.cast(Array.new(1200) { |i| (i / 50).even? ? 0.0 : 10.0 })
+        compare_osc(1200, noise(1200), 0.0, 900.0, 4.0, 0.0, -1.2, 0.5, 0.5, stages: stages, mode: 1, level: jumps)
+        st = Numo::DFloat.zeros(stages + 6)
+        st[stages + 5] = 0.25
+        compare_osc(1200, 0.0, 0.0, 900.0, 4.0, 0.0, -1.2, 0.5, 0.5, stages: stages, mode: 0, level: 2.0, state: st)
       end
       odd = Numo::SFloat.cast([Float::NAN, -1, 2, 0, 0.5, 1, Float::INFINITY, -Float::INFINITY] * 30)
       compare_osc(odd.length, noise(odd.length), odd, odd * 30000, odd * 20, odd, odd, 0.5, 0.5, stages: 8, mode: 2)
       compare_osc(odd.length, noise(odd.length), odd, odd * 30000, odd * 20, odd, odd, 0.5, 0.5, stages: 8, mode: odd * 3, level: odd * 1e5, tuned: true)
       f = MB::Sound::FastFilter
       out = Numo::SFloat.zeros(4)
-      expect { f.phaser_osc(out, 0.0, 0.0, 700, 4, 1, 0, 0.5, 0.5, Numo::DFloat.zeros(6), 48000, 0, 1, false) }.to raise_error(ArgumentError, /state/)
+      expect { f.phaser_osc(out, 0.0, 0.0, 700, 4, 1, 0, 0.5, 0.5, Numo::DFloat.zeros(7), 48000, 0, 1, false) }.to raise_error(ArgumentError, /state/)
       expect { f.phaser_osc(out, 0.0, 0.0, 700, 4, 1, 0, 0.5, 0.5, Numo::DFloat.zeros(9), 48000, -1, 1, false) }.to raise_error(ArgumentError, /mode/)
       expect { f.phaser_osc(out, 0.0, 0.0, 700, 4, 1, 0, 0.5, 0.5, Numo::DFloat.zeros(9), 48000, 0) }.to raise_error(ArgumentError, /arguments/)
     end
@@ -617,7 +623,7 @@ RSpec.describe(MB::Sound::GraphNode::Phaser, :aggregate_failures) do
       collect(plain, 800)
       fresh = 110.hz.saw.phaser(feedback: -1.1, oscillate: 0)
       fresh.carry_adopt(plain) # (another loop: starts fresh)
-      expect(fresh.instance_variable_get(:@state).length).to eq(9)
+      expect(fresh.instance_variable_get(:@state).length).to eq(10)
       expect { 110.hz.saw.phaser(feedback: -1.1) }.to raise_error(ArgumentError, /oscillate/)
       expect { 110.hz.saw.phaser(feedback: -1.3, oscillate: 0) }.to raise_error(ArgumentError, /feedback/)
       expect { 110.hz.saw.phaser(oscillate: -1) }.to raise_error(ArgumentError, /oscillate/)
@@ -800,6 +806,36 @@ RSpec.describe(MB::Sound::GraphNode::Phaser, :aggregate_failures) do
     it 'prints the effects-5 settings back as Ruby' do
       expect(110.hz.saw.phaser(stages: 8, feedback: -1.1, oscillate: [1, 3], level: 2, pitch: 440).to_ruby).to include('oscillate: [1, 3], level: 2, pitch: 440')
       expect(110.hz.saw.phaser(:circle).to_ruby).to include('phaser(:circle)')
+    end
+  end
+
+  describe 'effects-6: a gated whistle, sweeps locked to a note' do
+    let(:whistle) { { stages: 8, center: 1000, depth: 0, feedback: -1.1, oscillate: 1, mix: 1 } }
+
+    it 'follows a level gate at once: the bandpass states move with the level' do
+      # (a gate from the lowest level to 1 twice a second: before effects-6 the
+      # loop regrew from the floor at its own rate, about half a second)
+      x = collect(0.constant.phaser(**whistle, level: 2.hz.lfo.asquare.at(0..1)), 48000 * 2)
+      [48000, 72000].each do |rise|
+        seg = x[rise...(rise + 12000)].abs
+        half = seg.to_a.index { |v| v > seg.max / 2 }
+        expect(half).to be < 240, "half level #{half} samples after the rise at #{rise}" # (5 ms; measured 2.1-2.4 ms)
+        expect(x[(rise - 2400)...rise].abs.max).to be < 1e-5 # (the closed gate: the floor, -120 dB)
+      end
+      # a level LFO: the whistle's level follows it within a few dB (the stages lag a little)
+      one = collect(0.constant.phaser(**whistle), 96000)[48000..]
+      lv = collect(3.hz.lfo.at(0.1..0.9), 96000)[48000..]
+      trk = collect(0.constant.phaser(**whistle, level: 3.hz.lfo.at(0.1..0.9)), 96000)[48000..]
+      ratio = (0...200).map { |i| r = (i * 240)...((i + 1) * 240); trk[r].abs.max / (one[r].abs.max * lv[i * 240 + 120]) }
+      expect(ratio.min).to be > 0.7
+      expect(ratio.max).to be < 1.45
+    end
+
+    it 'stays bounded with full-scale noise and a level jumping between the floor and 10' do
+      wild = 37.hz.lfo.asquare.at(0..10).sample_hold(53.hz.lfo.asquare)
+      x = collect(MB::Sound.noise(seed: 3).phaser(**whistle, feedback: -1.25, level: wild), 96000)
+      expect(x.isfinite.all?).to eq(true)
+      expect(x.abs.max).to be < 15
     end
   end
 

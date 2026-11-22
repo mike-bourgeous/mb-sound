@@ -58,7 +58,10 @@ module MB
         # The saturator's level (+level:+, effects-5): the loop limits at
         # level * tanh(Y / level), so the whistle's level scales with it (1
         # the effects-4 loop; 14 is the .acd converter's in at 1/14, out x
-        # 14); clamped to OSC_MIN_LEVEL..OSC_MAX_LEVEL in the kernel.
+        # 14); clamped to OSC_MIN_LEVEL..OSC_MAX_LEVEL in the kernel.  Since
+        # effects-6 a level that moves scales the loop's bandpass states
+        # along, so the whistle follows a gate or an envelope at once (it
+        # used to regrow at the loop's rate, half a second from the floor).
         OSC_MIN_LEVEL = 1e-6
         OSC_MAX_LEVEL = 1e4
 
@@ -219,8 +222,9 @@ module MB
           end
 
           # (and the flush grid count, see Filter::SVF::FLUSH_GRID; oscillating: the
-          # bandpass's two states and the last output before it, and the kick's mark)
-          @state = Numo::DFloat.zeros(stages + (oscillate ? 5 : 1))
+          # bandpass's two states and the last output before it, the kick's mark,
+          # and the last level)
+          @state = Numo::DFloat.zeros(stages + (oscillate ? 6 : 1))
           @out = nil
           @node_type_name = 'Phaser'
         end
@@ -471,14 +475,14 @@ module MB
         # self-oscillating loop: see ruby_phaser_osc in ext/mb/sound/
         # fast_filter and OSC_MAX_FEEDBACK): the same double operations in
         # the same order, inputs read as float32 values.  +state+ holds
-        # stages + 4 values; +mode+ (the oscillation mode, 0 the lowest; a
+        # stages + 6 values; +mode+ (the oscillation mode, 0 the lowest; a
         # fraction between two) and +level+ (the saturator's level) are
         # signal inputs; +tuned+ makes +center+ the mode's frequency.
         def self.process_osc_ruby(out, x, sweep, center, range, depth, feedback, dry, wet, state, sample_rate, mode, level, tuned)
           rate = sample_rate.to_f
           raise ArgumentError, 'Sample rate must be positive and finite' unless rate > 0 && rate.finite?
-          unless state.is_a?(Numo::DFloat) && state.length >= 7 && state.length <= 69
-            raise ArgumentError, 'The oscillating phaser state must be a contiguous DFloat of 7 to 69 values (one per stage, two bandpass states, the last output, the flush grid count, and the kick mark)'
+          unless state.is_a?(Numo::DFloat) && state.length >= 8 && state.length <= 70
+            raise ArgumentError, 'The oscillating phaser state must be a contiguous DFloat of 8 to 70 values (one per stage, two bandpass states, the last output, the flush grid count, the kick mark, and the last level)'
           end
           raise ArgumentError, 'The oscillation mode must be at least 0' if mode.is_a?(Numeric) && !(mode.to_f >= 0)
 
@@ -494,7 +498,7 @@ module MB
           ms = signal_values(mode, n)
           ls = signal_values(level, n)
 
-          stages = state.length - 5
+          stages = state.length - 6
           st = state.to_a
           pi_over_rate = Math::PI / rate
           fc_max = rate * Filter::FourPole::MAX_CUTOFF_RATIO
@@ -509,6 +513,7 @@ module MB
           fk = st[stages + 3]
           fk = fk >= 0 && fk < Filter::SVF::FLUSH_GRID ? fk.to_i : 0
           kicked = st[stages + 4]
+          last_lv = st[stages + 5]
           fl = ->(v) { !v.finite? || v.abs < flush ? 0.0 : v }
 
           last_mode = Float::NAN
@@ -539,6 +544,16 @@ module MB
               lv = lv.nan? ? 1.0 : OSC_MIN_LEVEL
             elsif lv > OSC_MAX_LEVEL
               lv = OSC_MAX_LEVEL
+            end
+            # (a level that moves takes the bandpass's states along, so the
+            # whistle's level follows it at once both ways; effects-6)
+            if lv != last_lv
+              if last_lv > 0
+                ratio = lv / last_lv
+                s1 = s1 * ratio
+                s2 = s2 * ratio
+              end
+              last_lv = lv
             end
 
             cw = at(cs, i)
@@ -647,6 +662,7 @@ module MB
           state[stages + 2] = yl
           state[stages + 3] = fk.to_f
           state[stages + 4] = kicked
+          state[stages + 5] = last_lv
           out
         end
 
