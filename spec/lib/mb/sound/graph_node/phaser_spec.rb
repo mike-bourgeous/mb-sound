@@ -865,6 +865,18 @@ RSpec.describe(MB::Sound::GraphNode::Phaser, :aggregate_failures) do
       expect(off_grid(x, 137.0, offset: 1000.0)).to be < -48 # (measured -52 dB)
     end
 
+    it 'gives the same samples at any buffer size with a gated level, a note-locked rate, and an audio-rate pole' do
+      mk = -> {
+        0.constant.phaser(**whistle, level: 7.hz.lfo.asquare.at(0..1)) +
+          110.hz.saw.phaser(rate: 110.constant / 4, feedback: 0.6) +
+          110.hz.saw.phaser(:barberpole, rate: 3.hz.lfo.at(20..300)) +
+          110.hz.saw.phaser(:barberpole, rate: 220.constant / 2, feedback: -1.1, oscillate: 1, level: 5.hz.lfo.at(0.2..1))
+      }
+      a = collect(mk.(), 48000)
+      expect(collect(mk.(), 48000, [1, 7, 128, 33, 367])).to eq(a)
+      expect(a.isfinite.all?).to eq(true)
+    end
+
     it 'stays bounded with full-scale noise and a level jumping between the floor and 10' do
       wild = 37.hz.lfo.asquare.at(0..10).sample_hold(53.hz.lfo.asquare)
       x = collect(MB::Sound.noise(seed: 3).phaser(**whistle, feedback: -1.25, level: wild), 96000)

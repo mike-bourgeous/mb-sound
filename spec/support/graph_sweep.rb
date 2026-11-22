@@ -538,7 +538,11 @@ module GraphSweep
           # (effects-5: mode, level, and pitch nodes; modes in a list; lanes; a whistling barber pole)
           c.sig.phaser(5, stages: 8, feedback: -1.1, oscillate: c.mod(0, 3, 2), level: c.mod(0.5, 2, 3), pitch: c.mod(300, 900, 0.7)) +
           c.stereo_sig.phaser(:swirl, feedback: [-1.1, c.mod(-1.2, -0.8, 2)], oscillate: [0, 2], level: [1, 0.5]).mixdown +
-          c.stereo_sig.phaser(:circle, rate: 3).mixdown + c.sig.phaser(:barberpole, rate: 5, feedback: -1.05, oscillate: 1, pitch: 200..800)
+          c.stereo_sig.phaser(:circle, rate: 3).mixdown + c.sig.phaser(:barberpole, rate: 5, feedback: -1.05, oscillate: 1, pitch: 200..800) +
+          # (effects-6: sweeps locked to a clip's note / 4 and / 2, a barber pole at audio rate, a whistle gated by the note)
+          c.sig.phaser(rate: c.notes.freq / 4, feedback: 0.6) + c.sig.phaser(:barberpole, rate: c.notes.freq / 2) +
+          c.sig.phaser(:barberpole, rate: 300) +
+          c.sig.phaser(stages: 8, feedback: -1.15, oscillate: 1, pitch: c.notes.freq, depth: 0, level: c.notes.amp_env(0.002, 0.01, 0.5, 0.01))
       }],
 
       # Dynamics

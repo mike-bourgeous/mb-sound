@@ -293,7 +293,9 @@ module MB
         on the way down, `lanes: 4` for LFOs spread around the circle,
         `oscillate: 0, feedback: -1.05` for a self-oscillating whistle,
         with `pitch:` to tune it (a note node sings a melody), `level:`
-        for its loudness, and a list of modes for several at once).
+        for its loudness (`level: notes.amp_env`: a gate plays it), and a
+        list of modes for several at once; `rate: notes.freq / 4` locks a
+        sweep to the note, its sidebands on the note's subharmonics).
         Antialiased shapers, among them
         `shape_db`: transfer curves drawn in dB, per sample, with presets
         (`L.fx.shape_db`: :soft_knee, :fuzz, :fold_back, :gate, :asymmetric),

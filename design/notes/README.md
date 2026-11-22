@@ -102,7 +102,7 @@ Every node has `outputs`/`channel_count`; `GraphNode::Channels` is the bundle (`
 
 ### [Phaser](phaser.md)
 
-`sig.phaser(preset | rate, ...)` (`GraphNode::Phaser`, kernels `FastFilter.phaser`/`phaser_osc` with exact Ruby mirrors; presets :vintage :swirl :ripple :deep12 :jet :barberpole :circle) chains 2-32 first-order allpasses at one LFO-swept frequency with zero-delay feedback and a linear mix, tempo-synced Tone LFOs, stereo `spread:`; `above:` keeps the lows dry, `amount:` goes light to extreme, `direction:` makes a barber pole (a knob: sign the way, size the speed), `lean:` feeds back on one half of the sweep, `lanes:` puts phasers in series with LFOs around the circle, and `oscillate:` whistles on a mode (an index, fraction, node, or list), with `level:` and `pitch:` (a note node sings a melody).
+`sig.phaser(preset | rate, ...)` (`GraphNode::Phaser`, kernels `FastFilter.phaser`/`phaser_osc` with exact Ruby mirrors; presets :vintage :swirl :ripple :deep12 :jet :barberpole :circle) chains 2-32 first-order allpasses at one LFO-swept frequency with zero-delay feedback and a linear mix, tempo-synced Tone LFOs, stereo `spread:`; `above:` keeps the lows dry, `amount:` goes light to extreme, `direction:` makes a barber pole (a knob: sign the way, size the speed), `lean:` feeds back on one half of the sweep, `lanes:` puts phasers in series with LFOs around the circle, and `oscillate:` whistles on a mode (an index, fraction, node, or list), with `level:` (a gate or envelope plays it at once) and `pitch:` (a note node sings a melody); `rate: notes.freq / 4` locks a sweep to a note's subharmonic (barber poles band-limited, up to 400 passes a second).
 
 ### [Modulation effects (flanger, rotary speaker)](modulation.md)
 
