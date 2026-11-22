@@ -175,6 +175,7 @@ module MB
           @lanes = { interim: Lane.new('interim'), full: Lane.new('full') }
           @simulate = nil
           @closing = nil
+          @guides = ObjectSpace::WeakMap.new
 
           class << self
             # nil (default), or { full: seconds, interim: seconds } to act
@@ -214,13 +215,20 @@ module MB
             # The mix of +sample+'s channels as an SFloat (what
             # LoopPlayer::Retime aligns grains by, so every channel's
             # player re-times alike), or nil for a mono sample.
+            #
+            # The same Sample gives the same mix while anything holds it
+            # (a weak map: each channel's player of a loop gets one object,
+            # so Retime places their grains once).
             def guide(sample)
               n = sample.channel_count
               return nil if n < 2
+              g = @guides[sample]
+              return g if g
+
               mix = Numo::SFloat.cast(sample.data(0))
               (1...n).each { |c| mix.inplace + sample.data(c) }
               mix.inplace * (1.0 / n)
-              mix
+              @guides[sample] = mix.freeze
             end
 
             # { interim: { jobs:, busy_seconds:, waiting: }, full: ... }.

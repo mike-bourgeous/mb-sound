@@ -98,6 +98,34 @@ module MB
             @done = false
           end
 
+          @places = []
+
+          class << self
+            # +len+ samples of +x+ (looping) from +start+: a view when they
+            # don't wrap, else gathered.
+            def wrapped(x, start, len)
+              n = x.length
+              start %= n
+              return x[start...(start + len)] if start + len <= n
+              x[Numo::Int64.new(len).seq(start) % n]
+            end
+
+            # A grain place chosen for the same guides and positions in
+            # this render-thread pass (every channel's player of a loop
+            # asks the same, its guides shared: Restretch.guide), or nil.
+            def placed(tguide, guide, next_src, ideal, reach)
+              e = @places.find { |p| p[0].equal?(tguide) && p[1].equal?(guide) && p[2] == next_src && p[3] == ideal && p[4] == reach }
+              e && e[5]
+            end
+
+            # Keeps a place (see .placed) among the last few; returns it.
+            def remember(tguide, guide, next_src, ideal, reach, src)
+              @places.shift if @places.length >= 8
+              @places << [tguide, guide, next_src, ideal, reach, src].freeze
+              src
+            end
+          end
+
           # Cubic (Catmull-Rom) interpolation of +x+ (looping) at
           # positions +pos+ (a DFloat), as a DFloat.
           def self.cubic(x, pos)
@@ -277,9 +305,7 @@ module MB
           # Adds the part +from+...+to+ of the grain reading @data from
           # +src+ to the output at +t+ (the grain's first frame).
           def add_grain(t, src, from, to)
-            n = @data.length
-            idx = Numo::Int64.new(to - from).seq(src + from) % n
-            g = Numo::DFloat.cast(@data[idx]) * @window[from...to]
+            g = Numo::DFloat.cast(Retime.wrapped(@data, src + from, to - from)) * @window[from...to]
             off = t + from - @acc_frame
             grow(off + to - from)
             @acc[off...(off + to - from)] += g
@@ -298,23 +324,28 @@ module MB
           # of the normalized correlation's peaks (Sample::Lofi.match_scores)
           # within TIME_FIRST of the highest, the one nearest +ideal+.
           def place(tguide, next_src, ideal, reach)
-            n = @guide.length
+            cached = Retime.placed(tguide, @guide, next_src, ideal, reach)
+            return cached if cached
+
             win = @hop
             span = 2 * reach + 1
             lo = ideal - reach
             x = Numo::DFloat.zeros(span + win - 1 + win)
-            x[0...(span + win - 1)] = @guide[Numo::Int64.new(span + win - 1).seq(lo) % n]
-            x[(span + win - 1)..] = tguide[Numo::Int64.new(win).seq(next_src) % tguide.length]
+            x[0...(span + win - 1)] = Retime.wrapped(@guide, lo, span + win - 1)
+            x[(span + win - 1)..] = Retime.wrapped(tguide, next_src, win)
             energy = Numo::DFloat.zeros(x.length + 1)
             energy[1..] = (x * x).cumsum
             _, score = Sample::Lofi.match_scores(x, energy, span + win - 1, 0, span - 1, win)
             return ideal if score.nil?
 
             # (peaks: a steady tone's every period, a drum loop's hits)
-            near = score.ge(score.max - TIME_FIRST).where.to_a
-            last = span - 1
-            k = near.select { |i| (i == 0 || score[i] >= score[i - 1]) && (i == last || score[i] >= score[i + 1]) }.min_by { |i| (i - reach).abs }
-            lo + k
+            mid = score[1...-1]
+            peak = mid.ge(score[0...-2]) & mid.ge(score[2..]) & mid.ge(score.max - TIME_FIRST)
+            near = peak.where.to_a.map! { |i| i + 1 }
+            near << 0 if score[0] >= score[1] && score[0] >= score.max - TIME_FIRST
+            near << span - 1 if score[-1] >= score[-2] && score[-1] >= score.max - TIME_FIRST
+            k = near.min_by { |i| (i - reach).abs } || score.max_index
+            Retime.remember(tguide, @guide, next_src, ideal, reach, lo + k)
           end
         end
       end
