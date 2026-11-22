@@ -85,13 +85,17 @@ module MB
         # wet level (each window scaled by 2/3).
         BARBER_CHAINS = 3
 
-        # The fastest barber pole in passes a second (effects-5, rate x
-        # direction; a moving direction is clipped here, a fixed one past it
-        # raises): past audio rate each chain's jump back is a transient
+        # The fastest barber pole in passes a second (rate x direction; a
+        # moving rate or direction is clipped here, a fixed one past it
+        # raises): at audio rates each chain's jump back is a transient
         # whose timing jitters by a sample, aliasing that grows with the
-        # speed (a 1 kHz sine: -46 dB off the pole's sideband grid at 13.7
-        # passes a second, -42 at 37, -35 at 137, -27 at 370, -14 at 1370).
-        BARBER_MAX_HZ = 40.0
+        # speed.  effects-5 stopped at 40 (a 1 kHz sine: -43 dB off the
+        # pole's sideband grid at 37 passes a second, -35 at 137, -27 at
+        # 370); since effects-6 the ramps are band-limited at audio rates
+        # (Tone#lfo's saw), -59 / -52 / -44.5 dB there, so 400 keeps the
+        # aliasing under what 40 allowed: room for sweeps locked to a
+        # note's subharmonic (`rate: notes.freq / 4`).
+        BARBER_MAX_HZ = 400.0
 
         # LFO shapes.
         SHAPES = %i[sine triangle].freeze
@@ -957,8 +961,9 @@ module MB
 
         # A barber-pole phaser on +side+ at signed speed +direction+ (a
         # number or a node; see .barber_speed): BARBER_CHAINS phasers, each
-        # swept once across the range per LFO cycle by a ramp (exact: an
-        # aliased saw, below audio rates), a third of a cycle apart, each
+        # swept once across the range per LFO cycle by a ramp (an LFO saw:
+        # exact below 15 passes a second, band-limited at audio rates, where
+        # an exact jump aliases; effects-6), a third of a cycle apart, each
         # chain's wet faded by a raised cosine that is silent where its ramp
         # jumps back, so the notches seem to climb (or fall) forever, like a
         # Shepard-Risset tone.  The windows sum to 1 (2/3 each at three
@@ -973,7 +978,7 @@ module MB
           rate = barber_rate(s[:rate], numeric ? direction.abs : direction, sample_rate)
           chains = Array.new(n) { |i|
             offset = phase + i / n.to_f
-            ramp = ModulationLfo.rate_tone(rate, sample_rate: sample_rate, what: 'phaser').asaw
+            ramp = ModulationLfo.rate_tone(rate, sample_rate: sample_rate, what: 'phaser').saw
             ramp.with_phase(offset % 1) unless offset % 1 == 0
             # (the ramp is at its middle at phase 0 and jumps at 0.5; the
             # window peaks at its middle and is 0 at the jump)

@@ -11,7 +11,11 @@ module MB
         # :ripple, :deep12, :jet, :barberpole, :circle; `L.fx.phaser`) or the LFO rate: Hz, a Pitch,
         # a musical length per cycle that follows the tempo (`1.bar`,
         # `2.bars`, `knob(:len).bars`), a Length per cycle (`4.seconds`), or
-        # a node of Hz.  Options override the preset's settings (numbers or
+        # a node of Hz: `rate: notes.freq / 4` sweeps at a quarter of the
+        # note's frequency (a clip's, `midi`'s, or a synth voice's
+        # `v.freq`), so at audio rates the sweep's sidebands land on the
+        # note's subharmonics (a sound an octave or two below it) instead
+        # of between them.  Options override the preset's settings (numbers or
         # nodes where noted):
         # +:depth+ - Share of the range the LFO sweeps, 0..1 (node too).
         # +:stages+ - Allpass stages, 2-32, even (stages / 2 notches).
@@ -50,8 +54,9 @@ module MB
         #                the preset's rate, 2 twice as fast, 0 held still);
         #                turned live it slows, stops, and reverses the
         #                notches where they are, with no jump.  At most
-        #                40 passes a second (rate x direction; a moving
-        #                direction is clipped there).
+        #                400 passes a second (rate x direction; a moving
+        #                rate or direction is clipped there); the ramps
+        #                are band-limited above 15 passes a second.
         # +:lean+ - Feedback on one half of the LFO's sweep (-1..1, or a
         #           node): 1 keeps the feedback only while the notches rise
         #           (none while they fall), -1 only while they fall, 0.5
@@ -110,6 +115,8 @@ module MB
         #     bg :lead, pad.phaser(stages: 8, oscillate: 1, feedback: -1.15, pitch: seq(A4, C5, E5).n4.loop.freq, mix: 0.1)   # a whistle singing a melody
         #     n = seq(A4, R, E5, R).n4.loop; bg :lead, 0.constant.phaser(stages: 8, oscillate: 1, feedback: -1.15, pitch: n.freq, depth: 0, level: n.amp_env, mix: 1)   # a whistle played by a clip's notes
         #     bg :pad, pad.phaser(:circle)                              # as many notches falling as rising
+        #     n = seq(A3, C4, E4, G4).n4.loop; bg :lead, (n.hz.saw * n.amp_env).phaser(rate: n.freq / 4, feedback: 0.6)   # a sweep at the note / 4: a growl two octaves down
+        #     bg :lead, (n.hz.saw * n.amp_env).phaser(:barberpole, rate: n.freq / 2)   # a barber pole at the note / 2 (at most 400 passes a second)
         def phaser(preset_or_rate = nil, **options)
           Phaser.build(self, preset_or_rate, **options)
         end

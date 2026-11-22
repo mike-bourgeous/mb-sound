@@ -780,10 +780,13 @@ RSpec.describe(MB::Sound::GraphNode::Phaser, :aggregate_failures) do
     end
 
     it 'limits a barber pole to BARBER_MAX_HZ passes a second (direction at audio rate)' do
-      fast = collect(110.hz.saw.phaser(:barberpole, direction: 1000.constant), 9600)
-      expect(fast).to eq(collect(110.hz.saw.phaser(:barberpole, direction: 400.constant), 9600)) # (both 40 passes a second)
-      expect { 110.hz.saw.phaser(:barberpole, direction: 401) }.to raise_error(ArgumentError, /passes a second/)
-      expect { 110.hz.saw.phaser(:barberpole, rate: 20, direction: 2.5) }.to raise_error(ArgumentError, /passes a second/)
+      # (effects-6: 400 passes a second, since the ramps are band-limited at audio rates)
+      fast = collect(110.hz.saw.phaser(:barberpole, direction: 10000.constant), 9600)
+      expect(fast).to eq(collect(110.hz.saw.phaser(:barberpole, direction: 4000.constant), 9600)) # (both 400 passes a second)
+      expect(collect(110.hz.saw.phaser(:barberpole, rate: 1000.constant), 9600)).to eq(fast) # (a rate node too)
+      expect { 110.hz.saw.phaser(:barberpole, direction: 4001) }.to raise_error(ArgumentError, /passes a second/)
+      expect { 110.hz.saw.phaser(:barberpole, rate: 200, direction: 2.5) }.to raise_error(ArgumentError, /passes a second/)
+      expect { 110.hz.saw.phaser(:barberpole, rate: 40, direction: 2.5) }.not_to raise_error
       expect { 110.hz.saw.phaser(:barberpole, rate: 1.n16, direction: 4) }.not_to raise_error
       # (a direction knob swung +-2 at 80 Hz barely moves the notches: its sweep integrates to +-0.002 octaves)
       held = collect(110.hz.saw.phaser(:barberpole, direction: 0), 48000)
@@ -829,6 +832,37 @@ RSpec.describe(MB::Sound::GraphNode::Phaser, :aggregate_failures) do
       ratio = (0...200).map { |i| r = (i * 240)...((i + 1) * 240); trk[r].abs.max / (one[r].abs.max * lv[i * 240 + 120]) }
       expect(ratio.min).to be > 0.7
       expect(ratio.max).to be < 1.45
+    end
+
+    # Energy of +x+ off the grid |offset + k f0| (k any integer; within +tol+ Hz), in dB of the total.
+    def off_grid(x, f0, offset: 0.0, tol: 1.5)
+      w = x.length
+      win = Numo::DFloat.new(w).seq.map { |i| 0.5 - 0.5 * Math.cos(2 * Math::PI * i / w) }
+      s = Numo::Pocketfft.rfft(Numo::DFloat.cast(x) * win).abs**2
+      off = 0.0
+      s.length.times do |i|
+        f = i * 48000.0 / w
+        q1 = (f - offset) / f0
+        q2 = (f + offset) / f0
+        off += s[i] if [(q1 - q1.round).abs, (q2 - q2.round).abs].min * f0 > tol
+      end
+      10 * Math.log10(off / s.sum)
+    end
+
+    it 'locks a sweep to a subharmonic of the note: rate: a node of Hz (notes.freq / 4), harmonic at the note / 4' do
+      tone = -> { (1..6).map { |k| (220.0 * k).hz.at(0.3 / k) }.sum }
+      plain = collect(tone.().phaser(stages: 8, feedback: 0.6, range: 6, center: 1000, rate: 220.constant / 4), 48000 * 3)[48000..]
+      expect(off_grid(plain, 55.0)).to be < -100 # (measured -141 dB)
+      pole = collect(tone.().phaser(:barberpole, rate: 220.constant / 4), 48000 * 3)[48000..]
+      expect(off_grid(pole, 55.0)).to be < -50 # (measured -60 dB; -43 with exact ramps)
+      expect(off_grid(pole, 220.0)).to be > -10 # (measured -3 dB: the windows' sidebands, a growl at the note / 4)
+    end
+
+    it "band-limits the barber pole's ramps at audio rates" do
+      # (effects-5's measurement: a 1 kHz sine at 137 passes a second, energy off
+      # 1000 + k x 137 Hz; exact ramps left -35 dB there)
+      x = collect(1000.hz.at(0.3).phaser(:barberpole, rate: 137), 48000 * 3)[48000..]
+      expect(off_grid(x, 137.0, offset: 1000.0)).to be < -48 # (measured -52 dB)
     end
 
     it 'stays bounded with full-scale noise and a level jumping between the floor and 10' do
