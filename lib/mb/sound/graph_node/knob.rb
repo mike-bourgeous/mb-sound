@@ -546,9 +546,30 @@ module MB
         end
 
         # A new Reader for one consumer (see the class description), so a
-        # knob used by several nodes never needs a Tee.
+        # knob used by several nodes never needs a Tee.  While a warm-up
+        # sandbox builds a graph (Session#warm_sandbox, the current
+        # session), the Reader reads the sandbox's copy of this knob
+        # instead (#sandbox_twin).
         def get_sampler
-          Reader.new(self)
+          Reader.new(sandbox_twin || self)
+        end
+
+        # The copy of this knob in the warm-up sandbox building a graph now
+        # (Session.context's session, when it is a sandbox other than this
+        # knob's session with a knob of this name), else nil.  A patch that
+        # captured a session's knob (a set document's `cut = knob :cut, ...`
+        # read by a track's block) built in a sandbox read the live knob,
+        # so the warm-ups only built it: playing it there would have moved
+        # the live knob ahead of its session.  Every built-only track in the
+        # demos was one (tunnel_vision 2 of 8, night_bus 4 of 12, n109 13
+        # of 18), and their first live buffers compiled and built their
+        # tables on the render thread at a cold `start` (demo-cold-start-1).
+        def sandbox_twin
+          return nil if @session.nil?
+          box = Session.context&.session
+          return nil if box.nil? || box.equal?(@session) || !box.sandbox?
+          twin = box.knobs[name]
+          twin.is_a?(Knob) && !twin.equal?(self) ? twin : nil
         end
 
         # Reads the knob directly (as one consumer).
