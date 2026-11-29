@@ -89,6 +89,28 @@ module MB
           value.is_a?(Decibels) ? value.db_value : value
         end
 
+        # The reference level of `auto_makeup: true` (dB of detector
+        # level; room-smash-1, 2026-11-29): the automatic makeup gives back
+        # the whole gain change at this level, so a steady signal there
+        # keeps its level as the threshold and ratio move.  -18 dBFS is the
+        # usual digital alignment level (0 VU in EBU R68), between the
+        # typical RMS and peaks of a track or bus: the full gain change at
+        # 0 dBFS (another common choice) turns a -50 dB threshold into
+        # +37.5 dB of makeup at 4:1, where -18 dBFS gives +24 dB.
+        AUTO_MAKEUP_REFERENCE = -18.0
+
+        # +value+ of an +auto_makeup:+ option as Dynamics takes it: nil
+        # (off) for nil or false, AUTO_MAKEUP_REFERENCE for true, else a
+        # reference level (`-12.db` exactly; a bare number is a linear
+        # level, as for thresholds).
+        def self.auto_reference(value)
+          case value
+          when nil, false then nil
+          when true then AUTO_MAKEUP_REFERENCE
+          else level_db(value, 'auto_makeup')
+          end
+        end
+
         # The methods taking levels and their level keywords.
         LEVEL_METHODS = %i[
           compress compressor expand expander noise_gate duck sidechain_duck limit limiter brickwall
@@ -186,6 +208,14 @@ module MB
         # reduction that long before releasing.  +makeup+ is a gain (`6.db`) or
         # :auto (half the gain change at 0 dBFS back).
         #
+        # +auto_makeup: true+ (off by default) gives back the whole gain
+        # change at a reference level, -18 dBFS of detector level (the
+        # usual alignment level; DynamicsMethods::AUTO_MAKEUP_REFERENCE), or
+        # at the level given (`auto_makeup: -12.db`): a steady signal there
+        # keeps its level as +threshold+ and +ratio+ move (knobs too), so
+        # lowering the threshold smashes harder without getting quieter.
+        # A +makeup+ in dB is added on top.
+        #
         # +sidechain+ (any node or bundle, or a bus or track name such as
         # :drums; see BusMethods#bus) drives the detector instead of the
         # input; +detector+ is :peak (default) or :rms (+rms+ window);
@@ -210,9 +240,11 @@ module MB
         # Examples (bin/sound.rb):
         #     play file_input('drums.flac').compress(threshold: -20.db, ratio: 4, attack: 10.ms, release: 100.ms, makeup: :auto)
         #     play voice.compress(threshold: -30.db, ratio: 3, upward_threshold: -50.db, upward_ratio: 2)
+        #     play drums.compress(threshold: -40.db, attack: 50.ms, auto_makeup: true)   # threshold moves keep the level
         def compress(threshold: -20.db, ratio: 4, knee: 6, attack: 0.005, release: 0.1, hold: 0, makeup: 0.db,
                      sidechain: nil, detector: :peak, rms: 0.01, link: true, lookahead: 0,
-                     upward_threshold: nil, upward_ratio: 2, upward_attack: 0.001, max_gain: 24.db, mix: 1)
+                     upward_threshold: nil, upward_ratio: 2, upward_attack: 0.001, max_gain: 24.db, mix: 1,
+                     auto_makeup: false)
           live = threshold.respond_to?(:sample) || ratio.respond_to?(:sample)
           if live && upward_threshold
             raise ArgumentError, 'compress: a threshold or ratio node (a knob) works without upward compression (give upward_threshold: nil, or numbers)'
@@ -231,7 +263,7 @@ module MB
             outputs, transfer: transfer, down: attack, up: release, hold: hold, hold_up: true,
             detector: detector, rms: rms, link: link, sidechain: sidechain, lookahead: lookahead,
             makeup: dyn_makeup(makeup), max_gain: upward_threshold ? DynamicsMethods.gain_db(max_gain, 'max_gain') : 0.0, boost: upward_attack, mix: mix,
-            shift: shift, scale: scale,
+            shift: shift, scale: scale, auto_makeup: DynamicsMethods.auto_reference(auto_makeup),
           ))
         end
         alias compressor compress
@@ -376,7 +408,8 @@ module MB
         # rises, +upward_attack+ (default +attack+) how fast it falls while
         # above 0 dB (a boost).  The gain is limited to
         # +min_gain+..+max_gain+ (gains like -40.db and 12.db; unlimited by
-        # default).  The other options are as for #compress.
+        # default).  The other options are as for #compress (+auto_makeup:+
+        # too: the whole gain change at -18 dBFS, or a level given, back).
         #
         # Examples (bin/sound.rb):
         #     play drums.compand(-60.db => -70.db, -30.db => -30.db, 0.db => -10.db, interpolation: :cubic)   # glue with a soft floor
@@ -384,7 +417,7 @@ module MB
         #     play noisy.compand { |db| db < -50 ? db * 2 + 50 : db }                      # 1:2 expander below -50
         def compand(points = nil, interpolation: :linear, over: -100..12, step: 1, attack: 0.005, release: 0.1, hold: 0,
                     makeup: 0.db, sidechain: nil, detector: :peak, rms: 0.01, link: true, lookahead: 0,
-                    min_gain: nil, max_gain: nil, upward_attack: nil, mix: 1, **more_points, &block)
+                    min_gain: nil, max_gain: nil, upward_attack: nil, mix: 1, auto_makeup: false, **more_points, &block)
           bad = more_points.keys.reject { |k| k.is_a?(Numeric) }
           raise ArgumentError, "Unknown compand options: #{bad.map(&:inspect).join(', ')}" unless bad.empty?
 
@@ -404,7 +437,7 @@ module MB
             makeup: dyn_makeup(makeup),
             min_gain: min_gain.nil? ? -Float::INFINITY : DynamicsMethods.gain_db(min_gain, 'min_gain', zero: true),
             max_gain: max_gain.nil? ? Float::INFINITY : DynamicsMethods.gain_db(max_gain, 'max_gain'),
-            boost: upward_attack, mix: mix,
+            boost: upward_attack, mix: mix, auto_makeup: DynamicsMethods.auto_reference(auto_makeup),
           ))
         end
         alias compander compand
@@ -574,12 +607,16 @@ module MB
         # gain (`3.db`).  Every band looks +lookahead+ ahead (default 2 ms, the
         # node's latency) so the fast attacks catch transients.  Master-chain
         # friendly (about 0.7% of realtime per stereo 800-sample buffer).
+        # +auto_makeup:+ (off by default) replaces each band's :auto makeup
+        # (half the gain change at 0 dBFS back) with #compress's
+        # reference-level one (true: -18 dBFS of band level, or a level).
         #
         # Examples (bin/sound.rb):
         #     play drums.squeeze                     # gentle
         #     play drums.squeeze(:eleven).limit       # crunchy, loud
         #     master { |mix| mix.squeeze(depth: 0.3, time: 0.5) }
-        def squeeze(preset = :default, depth: nil, time: 1.0, upward: 1.0, downward: 1.0, split: nil, gain: 0.db, max_gain: 24.db, lookahead: 0.002)
+        def squeeze(preset = :default, depth: nil, time: 1.0, upward: 1.0, downward: 1.0, split: nil, gain: 0.db, max_gain: 24.db, lookahead: 0.002,
+                    auto_makeup: false)
           settings = Squeeze.preset_settings(preset)
           # (params and knobs are read once while building)
           depth, time, upward, downward = [depth, time, upward, downward].map { |v| GraphNode.build_setting(v) }
@@ -598,7 +635,8 @@ module MB
               b.compress(
                 threshold: s[:down], ratio: ratio_down, knee: 6, attack: s[:attack] * time, release: s[:release] * time,
                 upward_threshold: s[:up], upward_ratio: ratio_up, upward_attack: settings[:upward_attack] * time,
-                max_gain: max_gain, makeup: :auto, mix: depth, lookahead: lookahead,
+                max_gain: max_gain, mix: depth, lookahead: lookahead,
+                **(auto_makeup ? { auto_makeup: auto_makeup } : { makeup: :auto }),
               )
             }
           }

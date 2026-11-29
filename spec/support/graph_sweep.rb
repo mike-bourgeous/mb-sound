@@ -587,6 +587,10 @@ module GraphSweep
       ['compress, expand, duck with live threshold, ratio, mix (delays-2)', ->(c) {
         c.stereo_sig.compress(threshold: c.mod(0.02, 0.3), ratio: c.mod(1, 8), mix: c.mod(0, 1), makeup: :auto).mixdown.expand(threshold: c.mod(0.001, 0.05), ratio: c.mod(1, 4)).duck(c.trigger, threshold: c.mod(0.01, 0.2))
       }],
+      ['compress with reference-level auto makeup and a trim, live threshold and ratio (room-smash-1)', ->(c) {
+        c.stereo_sig.compress(threshold: c.mod(0.003, 0.3), ratio: c.mod(1, 8), auto_makeup: true, makeup: -3.db).mixdown +
+          c.sig.compand({ -60.db => -60.db, -20.db => -30.db, 0.db => -24.db }, auto_makeup: -24.db)
+      }],
       ['compand unlinked with shaped segments', ->(c) { c.stereo_sig.compand([[-60.db, -70.db, :smooth], [-20.db, -20.db], [0.db, -8.db]], link: false) }],
       ['limit (true peak, unlinked) after squeeze', ->(c) { c.stereo_sig.squeeze(:eleven, depth: 0.5).limit(ceiling: -3.db, link: false) }],
       ['squeeze default, mono', ->(c) { c.sig.squeeze(time: 0.5) }],

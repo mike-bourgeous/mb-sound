@@ -281,9 +281,15 @@ module MB
         # Numbers 0 and 1 give the curve's own gains exactly.  With
         # +makeup: :auto+ and a node shift or scale, the makeup follows
         # them.
+        #
+        # +auto_makeup+ (nil, or a detector level in dB) gives back the
+        # whole gain change at that reference level (see
+        # DynamicsMethods::AUTO_MAKEUP_REFERENCE), so a steady signal at
+        # it keeps its level as the curve moves; +makeup+ (dB) is then
+        # added on top.  It follows node shifts and scales too.
         def initialize(inputs, transfer:, down:, up:, hold: 0, hold_up: true, detector: :peak, rms: 0.01,
                        link: true, sidechain: nil, lookahead: 0, makeup: 0, min_gain: -Float::INFINITY,
-                       max_gain: Float::INFINITY, boost: nil, mix: 1, shift: 0, scale: 1, description: nil)
+                       max_gain: Float::INFINITY, boost: nil, mix: 1, shift: 0, scale: 1, auto_makeup: nil, description: nil)
           inputs = Array(inputs).flat_map { |n| GraphNode.dynamics_channels(n, 'Dynamics inputs') }
           raise ArgumentError, 'A dynamics node needs at least one channel' if inputs.empty?
           raise ArgumentError, "Detector must be one of #{DETECTORS.map(&:inspect).join(', ')} (got #{detector.inspect})" unless DETECTORS.include?(detector)
@@ -325,15 +331,12 @@ module MB
           @lookahead = Length.snap(la).round
           raise ArgumentError, "Lookahead must not be negative (got #{lookahead.inspect})" if @lookahead < 0
 
-          @makeup = makeup == :auto ? -0.5 * [@transfer.gain(0), @min_gain].max.clamp(@min_gain, @max_gain) : DynamicsMethods.db_param(makeup).to_f
-          raise ArgumentError, "Makeup must be dB or :auto (got #{makeup.inspect})" unless @makeup.finite?
-
           @mix = control(mix, 'Mix')
           raise ArgumentError, "Mix must be a number from 0 to 1 or a node (got #{mix.inspect})" if @mix.is_a?(Float) && !(0..1).cover?(@mix)
           @shift = control(shift, 'Shift')
           @scale = control(scale, 'Scale')
           @controls = { shift: @shift, scale: @scale, mix: @mix }
-          @auto_makeup = makeup == :auto && [@shift, @scale].any? { |c| c.respond_to?(:sample) }
+          init_makeup(makeup, auto_makeup)
           @held = {} # (live controls' last values, held if a node ends)
           @detectors = @link ? 1 : @inputs.length
           @description = description || @transfer.to_s
@@ -549,11 +552,50 @@ module MB
           @delay[true] = delay if delay
         end
 
+        # The makeup settings (see #initialize): the fixed makeup in dB,
+        # and the automatic one's share of the gain change given back (0
+        # off, 0.5 for :auto, 1 for +auto_makeup+), its reference level,
+        # and the trim added to it.
+        def init_makeup(makeup, auto_makeup)
+          if auto_makeup
+            raise ArgumentError, 'makeup: :auto and auto_makeup: are two automatic makeups: give one (auto_makeup: with makeup: in dB adds that on top)' if makeup == :auto
+            unless auto_makeup.is_a?(Numeric) && auto_makeup.real? && auto_makeup.finite?
+              raise ArgumentError, "auto_makeup must be a reference level in dB (got #{auto_makeup.inspect})"
+            end
+            @auto_share = 1.0
+            @auto_reference = auto_makeup.to_f
+            @auto_trim = DynamicsMethods.db_param(makeup).to_f
+          elsif makeup == :auto
+            @auto_share = 0.5
+            @auto_reference = 0.0
+            @auto_trim = 0.0
+          else
+            @auto_share = 0.0
+            @auto_reference = 0.0
+            @auto_trim = 0.0
+          end
+
+          if @auto_share != 0
+            shift = @shift.is_a?(Numeric) ? @shift : 0.0
+            scale = @scale.is_a?(Numeric) ? @scale : 1.0
+            x0 = @auto_reference - shift
+            g0 = ((@transfer.gain(x0)) * scale).clamp(@min_gain, @max_gain)
+            @makeup = @auto_trim - @auto_share * g0
+          else
+            @makeup = DynamicsMethods.db_param(makeup).to_f
+          end
+          raise ArgumentError, "Makeup must be dB or :auto (got #{makeup.inspect})" unless @makeup.finite?
+
+          @auto_makeup = @auto_share != 0 && [@shift, @scale].any? { |c| c.respond_to?(:sample) }
+        end
+        private :init_makeup
+
         # Settings as the kernel reads them.
         def kernel_params
           Numo::DFloat[
             @detector == :rms ? 1 : 0, @min_gain, @max_gain, @makeup,
-            @hold_up ? 1 : 0, @link ? 1 : 0, @lookahead, @auto_makeup ? 1 : 0
+            @hold_up ? 1 : 0, @link ? 1 : 0, @lookahead, @auto_makeup ? @auto_share : 0,
+            @auto_reference, @auto_trim
           ]
         end
 
@@ -628,7 +670,10 @@ module MB
           hold_up = params[4] != 0
           link = params[5] != 0
           la = params[6].to_i
-          auto_makeup = params[7] != 0
+          auto_share = params[7]
+          auto_makeup = auto_share != 0
+          auto_ref = params[8]
+          auto_trim = params[9]
           ndet = link ? 1 : nch
           nside = sides.length
 
@@ -665,10 +710,11 @@ module MB
             mix = at.(t_in[7], i)
             mix = !(mix >= 0.0) ? 0.0 : (mix > 1.0 ? 1.0 : mix)
             if auto_makeup && (shift != last_shift || scale != last_scale)
-              g0 = (Transfer.evaluate(segments, -shift) + shift) * scale
+              x0 = auto_ref - shift
+              g0 = (Transfer.evaluate(segments, x0) - x0) * scale
               g0 = min_gain if g0 < min_gain
               g0 = max_gain if g0 > max_gain
-              makeup = -0.5 * g0
+              makeup = auto_trim - auto_share * g0
             end
             last_shift = shift
             last_scale = scale
