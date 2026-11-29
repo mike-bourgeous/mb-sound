@@ -667,6 +667,10 @@ module GraphSweep
         clip = c.s.events([0r, 1r/128, 40, 0.8], [1r/128, 1r/128, 43, 0.6, { slid: true }], [1r/64, 1r/64, 45, 0.9], [3r/64, 1r/128, 40, 1.0], length: 1r/16, loop: true)
         c.s.bass808(clip, :dirty_808, decay: 0.05, release: 0.01, glide: 0.002)
       }],
+      ['melodic 808, other shapers and keytrack (melodic-808-2)', ->(c) {
+        clip = c.s.events([0r, 1r/128, 40, 0.8], [1r/128, 1r/128, 55, 0.6, { slid: true }], [1r/64, 1r/64, 64, 0.9], length: 1r/32, loop: true)
+        %i[triode fold fuzz].map { |sh| c.s.bass808(clip, :jungle_808, shaper: sh, drive: 0.6, keytrack: -3, decay: 0.05, release: 0.01) }.reduce(:+)
+      }],
       # Controller lanes (midi-import-1): stepped and fitted CC lanes and a
       # bend with an RPN range, read by synth voices
       ['synth on a clip with controller lanes', ->(c) {

@@ -58,11 +58,12 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(s.find('808').first(4).map(&:name)).to match_array(names)
     expect { s.bass808(s::E1, :trap808) }.to raise_error(ArgumentError, /Unknown melodic 808 preset :trap808.*Did you mean\?.*:trap_808/m)
     expect { s.bass808(s::E1, retrigger: :sometimes) }.to raise_error(ArgumentError, /retrigger :sometimes.*:legato, :always/)
+    expect { s.bass808(s::E1, shaper: :tape) }.to raise_error(ArgumentError, /shaper :tape.*:soft, :triode, :fold, :fuzz/)
   end
 
-  it 'plays every preset in tune from E1 to E3' do
+  it 'plays every preset in tune from E1 to E4' do
     described_class.preset_names.each do |name|
-      %i[E1 A1 E2 A2 E3].each do |n|
+      %i[E1 A1 E2 A2 E3 A3 E4].each do |n|
         note = s::Note.new(n)
         x = samples(s.bass808(s.seq(note).n1, name), 90)
         f = frequency(x, note.frequency, 0.2, 1.2)
@@ -140,6 +141,52 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(h3.(clean, s::E1.frequency)).to be < -80
     expect(h3.(dirty, s::E1.frequency)).to be > -30
     expect(h3.(samples(s.bass808(s.seq(s::E1).n1, :dirty_808), 90), s::E1.frequency)).to be > -30
+  end
+
+  # melodic-808-2 (the maintainer on dirty_808: "maybe we need to try
+  # different clipping or waveshaping options"): the drive stage's shapers
+  # by harmonic profile on a held E1 (0.1-0.6 s, drive 0.9 unless given)
+  it 'drives through other shapers' do
+    profile = ->(shaper, drive = 0.9) {
+      x = samples(s.bass808(s.seq(s::E1).n1, :dirty_808, shaper: shaper, drive: drive, level: 1), 40)
+      seg = x[(0.1 * rate).to_i...(0.6 * rate).to_i]
+      sp = Numo::Pocketfft.rfft(seg * (0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(seg.size).seq * 2 * Math::PI / seg.size))).abs
+      bin = ->(k) { b = (k * s::E1.frequency * seg.size / rate).round; sp[(b - 2)..(b + 2)].max }
+      (2..5).to_h { |k| [k, 20 * Math.log10(bin.(k) / bin.(1))] }
+    }
+    soft = profile.(:soft)
+    expect(soft[2]).to be < -60 # (symmetric: odd harmonics only)
+    expect(soft[3]).to be > -20
+    triode = profile.(:triode)
+    expect(triode[2]).to be > -30 # (the tube curve's second harmonic)
+    expect(triode[3]).to be > -30
+    expect(profile.(:fold, 0.4)[3]).to be > -30
+    fuzz = profile.(:fuzz)
+    expect(fuzz[3]).to be > -20
+    expect(fuzz[2]).to be < -60
+
+    # (at drive 0 the fold passes a ring under full scale untouched, as the
+    # soft clipper does under its threshold)
+    a = samples(s.bass808(s.seq(s::E1).n1, :clean_808, level: 1), 30)
+    b = samples(s.bass808(s.seq(s::E1).n1, :clean_808, level: 1, shaper: :fold), 30)
+    expect((a - b).abs.max).to be < 1e-3
+  end
+
+  # melodic-808-2: keytrack (dB per octave from E2) evens out a line
+  # spanning octaves; punch goes as far as a zap (20: over four octaves up)
+  it 'strikes louder or quieter by octave with keytrack, and zaps with a big punch' do
+    peak = ->(note, k) { 20 * Math.log10(samples(s.bass808(s.seq(note).n1, **plain, keytrack: k), 10).abs.max) }
+    expect(peak.(s::E1, -3) - peak.(s::E1, 0)).to be_within(0.1).of(3)
+    expect(peak.(s::E3, -3) - peak.(s::E3, 0)).to be_within(0.1).of(-3)
+    expect(peak.(s::E2, -3) - peak.(s::E2, 0)).to be_within(0.01).of(0)
+    # (a slide keeps the level it was struck at: E1's +6 dB, not E3's -6)
+    slid = [-6, 0].map { |k| samples(s.bass808(s.seq((~s::E1).n4, s::E3.n2), **plain, keytrack: k, glide: 0.05), 60) }
+    expect(level(slid[0], 0.6, 0.62) - level(slid[1], 0.6, 0.62)).to be_within(0.5).of(6)
+
+    x = samples(s.bass808(s::E2, **plain, punch: 20), 10)
+    zc = (1...x.size).select { |k| x[k - 1] < 0 && x[k] >= 0 }
+    expect(rate.to_f / (zc[1] - zc[0])).to be > 15 * s::E2.frequency
+    expect(described_class.preset_params[:punch].check(20)).to eq(20)
   end
 
   it 'plays a pitch, either argument order, an entry, and its audition' do

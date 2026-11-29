@@ -32,12 +32,21 @@ module MB
       extend Presettable
 
       # The settings a voice reads (all Params, below).
-      VOICE_KEYS = %i[decay release glide punch sweep drive tone click retrigger].freeze
+      VOICE_KEYS = %i[decay release glide punch sweep drive shaper tone click keytrack retrigger].freeze
 
       # Retrigger modes: :legato (notes overlapping a held one glide on
       # without a strike) or :always (every note strikes; overlaps still
       # glide).
       RETRIGGERS = %i[legato always].freeze
+
+      # Drive stages (+shaper+): :soft (the 808 kick's soft clipper: odd
+      # harmonics, flattening as it's driven), :triode (Chebyshev
+      # waveshaping, the :triode preset: a strong second harmonic and a
+      # little third, held flat past full scale), :fold (a triangle
+      # wavefolder: the wave folds back from full scale, brighter the
+      # harder it's driven), :fuzz (the dB-curve shaper's :fuzz preset:
+      # quiet parts raised a lot, loud ones a little, dense odd harmonics).
+      SHAPERS = %i[soft triode fold fuzz].freeze
 
       preset_family :bass808, kind: :instrument, label: 'melodic 808 preset', keys: VOICE_KEYS + %i[level],
         about: 'Melodic 808 bass: the TR-808 kick on notes, gliding: bass808(clip, :trap_808), L.inst.trap_808.(clip)',
@@ -47,13 +56,15 @@ module MB
       param :decay, 3.0, range: 0.05..30.0, curve: :exp, unit: 's', description: 'Seconds the ring takes to fall 60 dB while the note is held (30: about a held tone)'
       param :release, 0.3, range: 0.005..10.0, curve: :exp, unit: 's', description: 'Seconds the ring takes to fall 60 dB after the note ends'
       param :glide, 0.08, range: 0.0..1.0, unit: 's', description: 'Seconds a slide (or any note that starts while another is held) takes to glide to its pitch (0 jumps)'
-      param :punch, 0.6, range: 0.0..3.0, description: 'How far above the note each strike starts, as a share of its frequency (0.45: the 808 kick\'s pitch sigh; 1: an octave up)'
+      param :punch, 0.6, range: 0.0..24.0, description: 'How far above the note each strike starts, as a share of its frequency (0.45: the 808 kick\'s pitch sigh; 1: an octave up; 20: a zap from over four octaves up)'
       param :sweep, 0.04, range: 0.005..0.5, curve: :exp, unit: 's', description: 'Seconds the strike\'s pitch takes to fall onto the note'
-      param :drive, 0.5, range: 0.0..1.0, description: 'Soft clipping (0: the 808 kick\'s clipper alone, 1: driven 30 dB harder): the harmonics small speakers play'
+      param :drive, 0.0, range: 0.0..1.0, description: 'Soft clipping (0: the 808 kick\'s clipper alone, 1: driven 30 dB harder): the harmonics small speakers play'
+      param :shaper, :soft, range: SHAPERS, description: 'The drive stage: :soft (the 808 kick\'s clipper), :triode (a Chebyshev tube curve: second harmonic), :fold (a wavefolder), :fuzz (a dB-curve fuzz) (read when built)'
       param :tone, 0.5, range: 0.0..1.0, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
       param :click, 0.5, range: 0.0..4.0, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
+      param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
       param :retrigger, :legato, range: RETRIGGERS, description: 'Which notes strike: :legato (a note that starts while another is held glides there without a strike) or :always (read when built)'
-      param :level, 0.349, range: 0.0..4.0, description: 'Output gain (presets: the louder of the Bench\'s two bass phrases at about -12 LUFS before the master, the library\'s instrument level)'
+      param :level, 0.926, range: 0.0..4.0, description: 'Output gain (presets: the louder of the Bench\'s two bass phrases at about -12 LUFS before the master, the library\'s instrument level)'
 
       # Seconds a ring takes to fall 60 dB once the other ring is struck.
       CHOKE = 0.004
@@ -69,21 +80,24 @@ module MB
       # fall).
       DRIVE_OCTAVES = 5
 
-      # Settings a track turns into knobs (Arrangement::TrackKnobs): the
-      # ones the voice reads as signals.  retrigger is build-time and level
-      # is the track's fader.
-      KNOB_PARAMS = %i[decay release glide punch sweep drive tone click].freeze
+      # The note #keytrack counts octaves from (E2).
+      KEYTRACK_NOTE = 40
 
-      preset :trap_808, about: 'A trap 808: a long ring that falls onto each note, slides gliding between notes, some drive',
+      # Settings a track turns into knobs (Arrangement::TrackKnobs): the
+      # ones the voice reads as signals.  retrigger and shaper are
+      # build-time and level is the track's fader.
+      KNOB_PARAMS = %i[decay release glide punch sweep drive tone click keytrack].freeze
+
+      preset :trap_808, about: 'A trap 808: a long ring that falls onto each note, slides gliding between notes, clean (drive 0)',
         tags: %i[808 bass sub trap hip_hop long]
 
       preset :dirty_808, about: 'A distorted 808: driven hard into the clipper, a bigger punch and a brighter click, for small speakers',
         tags: %i[808 bass distorted dirty drill trap],
         decay: 2.5, punch: 0.8, sweep: 0.05, drive: 0.9, tone: 0.7, click: 1.0, glide: 0.1, level: 0.286
 
-      preset :jungle_808, about: 'A jungle 808: shorter and punchier, quick slides, for long bass notes under fast breaks',
-        tags: %i[808 bass sub jungle dnb short],
-        decay: 1.2, release: 0.1, glide: 0.05, punch: 0.45, sweep: 0.03, drive: 0.3, tone: 0.6, click: 0.8, level: 0.485
+      preset :jungle_808, about: 'A melodic jungle 808: a short fall onto each note, then a near-sustained ring for as long as the note, a touch of drive, quick slides across octaves',
+        tags: %i[808 bass sub jungle dnb melodic held],
+        decay: 10.0, release: 0.15, glide: 0.06, punch: 0.3, sweep: 0.03, drive: 0.15, tone: 0.6, click: 0.6, level: 0.53
 
       preset :clean_808, about: 'A clean held 808: a gentle fall onto the note, then a near-sustained sine for as long as the note',
         tags: %i[808 bass sub clean held],
@@ -117,6 +131,7 @@ module MB
         raise ArgumentError, "Unknown bass808 retrigger #{retrigger.inspect} (#{RETRIGGERS.map(&:inspect).join(', ')})" unless RETRIGGERS.include?(retrigger)
 
         t = notes.trigger(legato: retrigger == :legato)
+        t = keytracked(t, notes, s[:keytrack]) if amount?(s[:keytrack])
         freq = notes.hz.glide(s[:glide], legato: true).freq
         held = s[:release] + notes.gate * (s[:decay] - s[:release])
 
@@ -129,7 +144,19 @@ module MB
 
         mix = amount?(s[:click]) ? Drums.mix(body, build.kick_click(t, s[:tone], s[:click])) : body
         gain = amount?(s[:drive]) ? 2**(s[:drive] * DRIVE_OCTAVES) : 1
-        (gain == 1 ? mix : mix * gain).softclip(*CLIP).named('808 bass')
+        shape(gain == 1 ? mix : mix * gain, s[:shaper]).named('808 bass')
+      end
+
+      # +sig+ (already times the drive's gain) through drive stage +shaper+
+      # (see SHAPERS).
+      def shape(sig, shaper)
+        case shaper.to_sym
+        when :soft then sig.softclip(*CLIP)
+        when :triode then sig.chebyshev(:triode)
+        when :fold then sig.ease(:linear, in: -1..1, out: -1..1, edges: :mirror)
+        when :fuzz then sig.shape_db(:fuzz)
+        else raise ArgumentError, "Unknown bass808 shaper #{shaper.inspect} (#{SHAPERS.map(&:inspect).join(', ')})"
+        end
       end
 
       # The turns of strikes +t+ between two rings: two nodes, 1 while the
@@ -138,6 +165,14 @@ module MB
       def turns(t)
         a = Turns.new(t)
         [a, 1 - a]
+      end
+
+      # Strikes +t+ louder by +db_per_octave+ for each octave the struck
+      # note is above KEYTRACK_NOTE (quieter below it; a slide keeps the
+      # level it was struck at).
+      def keytracked(t, notes, db_per_octave)
+        per = db_per_octave.is_a?(Numeric) ? db_per_octave / 240.0 : db_per_octave * (1 / 240.0)
+        t * 10**((notes.number - KEYTRACK_NOTE) * per)
       end
 
       # A ring's decay: +held+ while +turn+ is 1, CHOKE otherwise.
