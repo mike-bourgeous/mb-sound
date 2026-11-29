@@ -10,7 +10,7 @@ Channels and programs count from 1 for people (`MIDI::Channel`); `Event#channel`
 
 ## Quick reference
 
-- Notes (`v`): `gate`, `trigger`, `number`, `velocity`, `freq`, channel-wide controllers (`bend`, `pressure`, `cc(n)`, GM-named `mod`, ...; smoothed by default), envelopes with GM2 scaling, `v.hz` (`.glide`, `.vibrato`, `.bend_range`), `v.key_trigger`, `v.trigger(legato: true)`, `v.cutoff`, `v.reso`, `v.lfo`, `v.mod_sum`/`mod_scale`, `poly_pressure`, `aftertouch`.
+- Notes (`v`): `gate`, `trigger` (`legato:`), `number`, `velocity`, `freq`, channel-wide controllers (`bend`, `pressure`, `cc(n)`, GM-named `mod`, ...; smoothed), envelopes with GM2 scaling, `v.hz` (`.glide`, `.vibrato`, `.bend_range`), `v.key_trigger`, `v.cutoff`, `v.reso`, `v.lfo`, `v.mod_sum`/`mod_scale`, `poly_pressure`, `aftertouch`.
 - `Synth.new(source, voices:, spares:, retrigger:, skip_idle:, exact_lanes:) { |v, i| }` (more options below; `retrigger:` presets `:string` and `:ring`); `same_key: :restrike` for real-time input, `:count` for files and clips.
 - Moving parameters: `cc(1, 0.5..0.7)`, knobs, `knob(:x).choose(...)`, tempo LFOs (`4.bars.lfo.at(0.5..0.66)`), clips (`transpose(seq(0, 5).n1.loop)`), arithmetic; examples in `bin/midi/moving_params.rb`.
 - Session key and locks: `key :d, :dorian`, `mode :lydian`; streams `degrees(layout: :flow | :fit, black: :passing | :silent | :lower)`, `snap(:chord, from:, extend:, avoid:, bass:)`, `stream.lock(:play)`; styles `lock :mash | :play | :along | :chord | :off` (console `lock :play` locks the Session input); demo `bin/midi/key_lock.rb`; help topics `:key`, `:lock`, `:params`.
