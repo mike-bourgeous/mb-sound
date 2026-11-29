@@ -348,16 +348,37 @@ module MB
           SNARE_NOISE_TIME = 0.25
           SNARE_NOISE_GAIN = 1.4
 
+          # Seconds the kick's pitch sigh takes to fall away.
+          KICK_SWEEP = 0.03
+
           module_function
 
           # Bridged-T resonator pinged by the trigger, its pitch sweeping up
           # by +sigh+ at the strike (the trigger pulse leaking into the
           # resonator), plus a lowpassed click whose brightness is +tone+.
           def kick(t, tune:, decay:, tone:, sigh:, level:)
-            sweep = Drums.decay_env(t, 0.03, velocity: false) * sigh + 1
-            body = t.ping(sweep * Drums.hz(tune), decay: decay)
-            click = (t * (0.35 + 0.5 * tone)).filter(:lowpass, cutoff: Drums.exp2(tone * 4) * 400, quality: 0.7)
-            (Drums.mix(body * 0.8, click).softclip(0.8, 1.0) * level).named('808 kick')
+            body = kick_body(t, Drums.hz(tune), decay: decay, sigh: sigh)
+            (Drums.mix(body * 0.8, kick_click(t, tone)).softclip(0.8, 1.0) * level).named('808 kick')
+          end
+
+          # The kick's body: a resonator pinged by +t+ at +freq+ (Hz, a
+          # number or node), its pitch starting +sigh+ above +freq+ (0.45:
+          # 45% higher) at each strike and falling onto it over +sweep+
+          # seconds, ringing out over +decay+ (seconds or a node).  Shared
+          # with the melodic 808 (MB::Sound::Bass808), which plays it on
+          # notes.
+          def kick_body(t, freq, decay:, sigh:, sweep: KICK_SWEEP)
+            sweep = Drums.decay_env(t, sweep, velocity: false) * sigh + 1
+            t.ping(sweep * freq, decay: decay)
+          end
+
+          # The kick's click: the trigger through a lowpass whose cutoff
+          # (400 Hz × 16 ** +tone+) and height rise with +tone+, times
+          # +amount+ (a number or node; 1 is the kick's).
+          def kick_click(t, tone, amount = 1)
+            height = 0.35 + 0.5 * tone
+            height = height * amount unless amount.is_a?(Numeric) && amount == 1
+            (t * height).filter(:lowpass, cutoff: Drums.exp2(tone * 4) * 400, quality: 0.7)
           end
 
           # Two pinged heads (+tune+ and 1.86 × +tune+; +tone+ shifts the

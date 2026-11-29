@@ -55,6 +55,8 @@ module MB
             'Notes::KeyTrigger' => 'note plumbing', 'Notes::NoteEnvelope::GmTime' => 'note plumbing', 'Notes::Choke' => 'note plumbing',
             'Notes::FadeIn' => 'note plumbing', 'Notes::Gate' => 'note plumbing', 'Notes::PitchMark' => 'note plumbing',
             'Notes::FlamMark' => 'note plumbing', 'Notes::Lift' => 'note plumbing',
+            # (the legato trigger and the melodic 808's ring turns; melodic-808-1)
+            'Notes::LegatoTrigger' => 'note plumbing', 'Bass808::Turns' => 'note plumbing',
             # (every unison's copy frequencies since gen-midi-2: its detune param is the unison row's)
             'Unison::Detune' => 'unison detune', 'Unison::Detune::Output' => 'unison detune',
             'MIDI::Stream' => 'MIDI', 'MIDI::ClipSource' => 'MIDI', 'MIDI::Allocator' => 'MIDI', 'MIDI::Allocator::Lane' => 'MIDI',
@@ -80,16 +82,17 @@ module MB
           OSCILLATORS = %w[Tone Notes::KeyedTone GraphNode::ChannelMixer::Unison GraphNode::SamplerVoice GraphNode::Grains GraphNode::HarmonicTable].freeze
           FILTERS = %w[GraphNode::FourPole GraphNode::Formant GraphNode::DiodeLadder GraphNode::FilterBank GraphNode::FilterBank::Router].freeze
           RESONATORS = %w[GraphNode::ModalResonator GraphNode::Resonator].freeze
-          SHAPERS = %w[GraphNode::Shaper GraphNode::CurveShaper].freeze
+          # (DbShaper: the melodic 808's fuzz; melodic-808-1)
+          SHAPERS = %w[GraphNode::Shaper GraphNode::CurveShaper GraphNode::DbShaper].freeze
           EFFECTS = %w[
             GraphNode::Reverb GraphNode::Chorus GraphNode::MultitapDelay GraphNode::FeedbackLoop GraphNode::Dynamics
             GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::Limiter GraphNode::DelayNetwork
           ].freeze
           ARITHMETIC = %w[GraphNode::Multiplier GraphNode::Mixer GraphNode::ProcNode GraphNode::BinaryOperation].freeze
-          TRIGGERS = %w[Notes::Trigger Notes::KeyTrigger GraphNode::Dust].freeze
+          TRIGGERS = %w[Notes::Trigger Notes::KeyTrigger Notes::LegatoTrigger GraphNode::Dust].freeze
           # (always control signals, wherever they are)
           CONTROL = %w[
-            Notes::Glide Notes::Frequency Notes::Number Notes::Trigger Notes::KeyTrigger Sequence::TempoNode SQ80::TimeScale
+            Notes::Glide Notes::Frequency Notes::Number Notes::Trigger Notes::KeyTrigger Notes::LegatoTrigger Bass808::Turns Sequence::TempoNode SQ80::TimeScale
             Notes::Gate Notes::PitchMark Notes::FlamMark Notes::Lift
             GraphNode::Drift GraphNode::Constant GraphNode::Knob GraphNode::Knob::Reader Unison::Detune Unison::Detune::Output
           ].freeze

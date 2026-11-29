@@ -34,6 +34,8 @@ module MB
           struck: ->(_entry) { MB::Sound::Struck::KNOB_PARAMS },
           # (booms' voice settings and tail level; boom-1)
           boom: ->(_entry) { MB::Sound::Boom::KNOB_PARAMS },
+          # (the melodic 808's voice settings; melodic-808-1)
+          bass808: ->(_entry) { MB::Sound::Bass808::KNOB_PARAMS },
           genre_patch: ->(entry) { MB::Sound::Genre::PATCH_KNOBS.fetch(entry.name, {}).keys },
           # (generators' ranged params, read for each unit they steer; the clip, not the
           # patch, reads them: Library::Generators.track_clip; gen-knobs-1)

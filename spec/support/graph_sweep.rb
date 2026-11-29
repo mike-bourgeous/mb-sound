@@ -663,7 +663,7 @@ module GraphSweep
       ['notes nodes', ->(c) {
         n = c.notes
         n.gate + n.trigger + n.number / 100.constant + n.velocity + n.lift + n.choke + n.freq / 1000.constant +
-          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.cc(74)
+          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.cc(74) + n.trigger(legato: true)
       }],
       ['notes envelopes and voice helpers', ->(c) {
         n = c.notes
@@ -672,6 +672,16 @@ module GraphSweep
       ['notes lfo and fade-in', ->(c) { c.notes.lfo(5, delay: 0.002) + c.notes.lfo(3, shape: :noise) + c.notes.hz.vibrato(5).sine }],
       ['synth', ->(c) { c.clip.synth(voices: 2) { |v, _i| v.hz.saw.filter(:lowpass, cutoff: v.cutoff(1000)) * v.amp_env(0.001, 0.002, 0.5, 0.002) } }],
       ['synth stereo voices', ->(c) { c.clip.synth(voices: 2) { |v, _i| (v.hz.saw * v.env).pan(0.3) } }],
+      # The melodic 808 (melodic-808-1): legato strikes, two rings struck in
+      # turn and choked, a gliding slide, the drive stage
+      ['melodic 808 (bass808)', ->(c) {
+        clip = c.s.events([0r, 1r/128, 40, 0.8], [1r/128, 1r/128, 43, 0.6, { slid: true }], [1r/64, 1r/64, 45, 0.9], [3r/64, 1r/128, 40, 1.0], length: 1r/16, loop: true)
+        c.s.bass808(clip, :dirty_808, decay: 0.05, release: 0.01, glide: 0.002)
+      }],
+      ['melodic 808, other shapers and keytrack (melodic-808-2)', ->(c) {
+        clip = c.s.events([0r, 1r/128, 40, 0.8], [1r/128, 1r/128, 55, 0.6, { slid: true }], [1r/64, 1r/64, 64, 0.9], length: 1r/32, loop: true)
+        %i[triode fold fuzz].map { |sh| c.s.bass808(clip, :jungle_808, shaper: sh, drive: 0.6, keytrack: -3, decay: 0.05, release: 0.01) }.reduce(:+)
+      }],
       # Controller lanes (midi-import-1): stepped and fitted CC lanes and a
       # bend with an RPN range, read by synth voices
       ['synth on a clip with controller lanes', ->(c) {

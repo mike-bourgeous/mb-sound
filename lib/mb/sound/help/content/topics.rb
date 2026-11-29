@@ -568,6 +568,60 @@ module MB
       end
     end
 
+    Help.topic :bass808, 'Melodic 808 bass', group: :sound do
+      about <<~TEXT
+        `bass808` is a melodic 808: the TR-808 kick's body played on notes
+        as a bass.  Each note strikes the kick's resonator at the note's
+        pitch, starting punch above it and falling onto it over sweep, so
+        it lands in tune; the ring falls 60 dB over decay while the note
+        is held and over release after it.  It is mono: a note that starts
+        while another is held (a slide, `~A1`, or any overlap) glides there
+        over glide without a new strike (retrigger: :always strikes every
+        note, still gliding).  A strike while the last note rings plays on
+        a second ring and chokes the first, so it starts clean.  Then the
+        kick's click (click, its brightness tone) and a drive stage (drive:
+        up to 30 dB into the shaper; shaper: :fuzz, a dB-curve fuzz, the
+        default, :soft, the kick's soft clipper, :triode, a Chebyshev tube
+        curve with a strong second harmonic, :fold, a wavefolder; cutoff, a
+        gentle lowpass after it) for the harmonics that carry an 808 on
+        small speakers.  It takes a clip (or any MIDI
+        source; none: live `midi`), a pitch for one half note
+        (`bass808(E1)`), a preset, and settings: `bass808(clip, :dirty_808,
+        decay: 1.5)`.  Presets: :trap_808 (the default: a long ring,
+        slides, some fuzz under a lowpass), :dirty_808 (fuzz driven hard, a
+        bigger punch),
+        :jungle_808 (melodic jungle: a short fall, then a ring held as
+        long as the note, a touch of drive), :clean_808 (a gentle fall,
+        then a held sine).  Settings (Params, so they are knobs on a
+        track): decay, release, glide, punch (a share of the note's
+        frequency: 0.45 is the 808 kick's pitch sigh, 1 an octave, 20 a
+        zap; or an Interval: 12.st, 50.cents, 1.oct), sweep (how long that fall takes), settle and settle_time
+        (cents the pitch rings sharp after the fall, settling onto the
+        note: off at 0), drive, drive_track (dB per octave of drive from
+        E2: negative drives high notes less), shaper, cutoff, tone, click,
+        keytrack (dB per octave from E2: -3 evens out a line spanning
+        octaves), retrigger, level.
+
+        The presets are library entries: `play L.inst.trap_808` plays an
+        808 line, `track :bass, seq(E1.n2, (~G1).n4, A1.n4).loop,
+        L.inst.trap_808` plays one on a track with its settings as knobs
+        (`turn :"bass/drive", 0.8`).  Slides are note marks: `(~G1).n4`
+        slides from G1 into the next note.
+      TEXT
+      commands :bass808, :melodic808
+      note :library
+      see :drums, :sequences, :library
+      example 'an 808 line with slides' do
+        bg :try, bass808(seq(E1.n4, E1.n8, (~G1).n8, A1.n4, R.n8, E1.n8).loop).at(-6.5.db)
+      end
+      example 'a distorted 808, every note struck' do
+        bg :try, bass808(seq(E1.n8, E1.n8, (~G1).n8, A1.n8, R.n4, D2.n8, C2.n8).loop, :dirty_808, retrigger: :always).at(-6.db)
+      end
+      example 'a long held 808' do
+        bg :try, bass808(seq(E1.n1, (~E1).n2, G1.n2).loop, :clean_808).at(-7.db)
+      end
+    end
+
     Help.topic :sq80, 'SQ-80 voice and patches', group: :sound do
       about <<~TEXT
         `sq80` is an Ensoniq SQ-80-flavored synth built from the library's
