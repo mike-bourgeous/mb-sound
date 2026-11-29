@@ -595,9 +595,10 @@ module MB
         then a held sine).  Settings (Params, so they are knobs on a
         track): decay, release, glide, punch (a share of the note's
         frequency: 0.45 is the 808 kick's pitch sigh, 1 an octave, 20 a
-        zap; or an Interval: 12.st, 50.cents, 1.oct), sweep (how long that fall takes), settle and settle_time
-        (cents the pitch rings sharp after the fall, settling onto the
-        note: off at 0), drive, drive_track (dB per octave of drive from
+        zap; or an Interval: 12.st, 50.cents, 1.oct), sweep (how long that
+        fall takes), settle, settle_time, and settle_curve (a slow pitch
+        envelope after the fall: cents sharp, seconds to land on the note,
+        its shape in dB; off at settle 0), drive, drive_track (dB per octave of drive from
         E2: negative drives high notes less), shaper, cutoff, tone, click,
         keytrack (dB per octave from E2: -3 evens out a line spanning
         octaves), retrigger, level.
@@ -605,8 +606,10 @@ module MB
         The presets are library entries: `play L.inst.trap_808` plays an
         808 line, `track :bass, seq(E1.n2, (~G1).n4, A1.n4).loop,
         L.inst.trap_808` plays one on a track with its settings as knobs
-        (`turn :"bass/drive", 0.8`).  Slides are note marks: `(~G1).n4`
-        slides from G1 into the next note.
+        (`turn :"bass/drive", 0.8`; hand-tune the settle the same way:
+        `turn :"bass/settle", 80`, `turn :"bass/settle_time", 0.9`,
+        `turn :"bass/settle_curve", 15`).  Slides are note marks:
+        `(~G1).n4` slides from G1 into the next note.
       TEXT
       commands :bass808, :melodic808
       note :library
@@ -616,6 +619,9 @@ module MB
       end
       example 'a distorted 808, every note struck' do
         bg :try, bass808(seq(E1.n8, E1.n8, (~G1).n8, A1.n8, R.n4, D2.n8, C2.n8).loop, :dirty_808, retrigger: :always).at(-6.db)
+      end
+      example 'a slow pitch settle after each strike' do
+        bg :try, bass808(seq(E1.n1, A1.n2, G1.n2).loop, :jungle_808, settle: 80, settle_time: 0.9, settle_curve: 15).at(-7.db)
       end
       example 'a long held 808' do
         bg :try, bass808(seq(E1.n1, (~E1).n2, G1.n2).loop, :clean_808).at(-7.db)

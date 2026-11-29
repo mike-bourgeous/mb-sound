@@ -32,7 +32,7 @@ module MB
       extend Presettable
 
       # The settings a voice reads (all Params, below).
-      VOICE_KEYS = %i[decay release glide punch sweep settle settle_time drive drive_track shaper cutoff tone click keytrack retrigger].freeze
+      VOICE_KEYS = %i[decay release glide punch sweep settle settle_time settle_curve drive drive_track shaper cutoff tone click keytrack retrigger].freeze
 
       # Retrigger modes: :legato (notes overlapping a held one glide on
       # without a strike) or :always (every note strikes; overlaps still
@@ -60,15 +60,16 @@ module MB
       param :sweep, 0.04, range: 0.005..0.5, curve: :exp, unit: 's', description: 'Seconds the strike\'s pitch takes to fall onto the note'
       param :settle, 0.0, range: -100.0..300.0, unit: 'cents', description: 'Cents the pitch rings sharp after the strike\'s fall, settling onto the note over settle_time (as some 808 samples ring 30-150 cents sharp, then settle)'
       param :settle_time, 0.6, range: 0.05..3.0, curve: :exp, unit: 's', description: 'Seconds the settle takes to land on the note'
-      param :drive, 0.3, range: 0.0..1.0, description: 'Soft clipping (0: the 808 kick\'s clipper alone, 1: driven 30 dB harder): the harmonics small speakers play'
+      param :settle_curve, 30.0, range: 0.0..90.0, unit: 'dB', description: 'Shape of the settle in dB (0: an even fall in cents; 30: eases in fast, then creeps onto the note; 60 and up: most of it at once)'
+      param :drive, 0.5, range: 0.0..1.0, description: 'Drive into the shaper (0: none, 1: 30 dB harder; for :fuzz, how hard it compresses the ring): the harmonics small speakers play'
       param :drive_track, 0.0, range: -24.0..12.0, unit: 'dB', description: 'dB per octave the drive\'s gain gets above E2 (and loses below it): negative drives high notes less'
       param :shaper, :fuzz, range: SHAPERS, description: 'The drive stage: :soft (the 808 kick\'s clipper), :triode (a Chebyshev tube curve: second harmonic), :fold (a wavefolder), :fuzz (a dB-curve fuzz) (read when built)'
-      param :cutoff, 1000.0, range: 0.0..20000.0, unit: 'Hz', description: 'A gentle lowpass after the drive stage (12 dB per octave) in Hz; 0 for none'
+      param :cutoff, 700.0, range: 0.0..20000.0, unit: 'Hz', description: 'A gentle lowpass after the drive stage (12 dB per octave) in Hz; 0 for none'
       param :tone, 0.5, range: 0.0..1.0, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
       param :click, 0.5, range: 0.0..4.0, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
       param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
       param :retrigger, :legato, range: RETRIGGERS, description: 'Which notes strike: :legato (a note that starts while another is held glides there without a strike) or :always (read when built)'
-      param :level, 0.591, range: 0.0..4.0, description: 'Output gain (presets: the louder of the Bench\'s two bass phrases at about -12 LUFS before the master, the library\'s instrument level)'
+      param :level, 0.543, range: 0.0..4.0, description: 'Output gain (presets: the louder of the Bench\'s two bass phrases at about -12 LUFS before the master, the library\'s instrument level)'
 
       # Seconds a ring takes to fall 60 dB once the other ring is struck.
       CHOKE = 0.004
@@ -94,9 +95,6 @@ module MB
       # Octaves per cent (#settled).
       CENTS = 1.0 / 1200
 
-      # The settle's curve in dB (see Envelope): a 30 dB fall, gentler than
-      # the strike's 60 dB pitch fall, so it eases onto the note.
-      SETTLE_CURVE = 30
 
       # The lowpass after the drive stage: 12 dB per octave, Butterworth.
       CUTOFF_QUALITY = Math.sqrt(0.5)
@@ -104,7 +102,7 @@ module MB
       # Settings a track turns into knobs (Arrangement::TrackKnobs): the
       # ones the voice reads as signals.  retrigger and shaper are
       # build-time and level is the track's fader.
-      KNOB_PARAMS = %i[decay release glide punch sweep settle settle_time drive drive_track cutoff tone click keytrack].freeze
+      KNOB_PARAMS = %i[decay release glide punch sweep settle settle_time settle_curve drive drive_track cutoff tone click keytrack].freeze
 
       preset :trap_808, about: 'A trap 808: a long ring that falls onto each note, slides gliding between notes, some fuzz under a gentle lowpass',
         tags: %i[808 bass sub trap hip_hop long]
@@ -152,7 +150,7 @@ module MB
         t = notes.trigger(legato: retrigger == :legato)
         t = keytracked(t, notes, s[:keytrack]) if amount?(s[:keytrack])
         freq = notes.hz.glide(s[:glide], legato: true).freq
-        freq = settled(freq, t, s[:settle], s[:settle_time]) if amount?(s[:settle])
+        freq = settled(freq, t, s[:settle], s[:settle_time], s[:settle_curve]) if amount?(s[:settle])
         held = s[:release] + notes.gate * (s[:decay] - s[:release])
 
         # (two rings struck in turn, the one not struck last choked)
@@ -174,10 +172,10 @@ module MB
       end
 
       # +freq+ starting +cents+ sharp at each strike of +t+ and settling
-      # onto the note over +time+ seconds along SETTLE_CURVE (on top of the
+      # onto the note over +time+ seconds along +curve+ dB (on top of the
       # strike's fast pitch fall; a slide doesn't settle again).
-      def settled(freq, t, cents, time)
-        env = Drums.decay_env(t, time, attack: 0, curve: SETTLE_CURVE, velocity: false)
+      def settled(freq, t, cents, time, curve)
+        env = Drums.decay_env(t, time, attack: 0, curve: curve, velocity: false)
         freq * 2**(env * (cents * CENTS))
       end
 

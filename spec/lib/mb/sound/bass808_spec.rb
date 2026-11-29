@@ -209,6 +209,12 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     expect(cents.(0.3)).to be_between(5, 50) # (measured +23)
     expect(cents.(0.9).abs).to be < 0.5
     expect(cents.(0.05)).to be > cents.(0.2)
+
+    # (bass808-2: settle_curve shapes it; 0 falls evenly in cents)
+    even = samples(s.bass808(s.seq(s::E2).n1, **plain, punch: 0, settle: 100, settle_time: 0.8, settle_curve: 0), 110)
+    ez = (1...even.size).filter_map { |k| k - 1 + even[k - 1] / (even[k - 1] - even[k]) if even[k - 1] < 0 && even[k] >= 0 }
+    i = ez.index { |z| z / rate >= 0.3 }
+    expect(cents.(0.3)).to be < 1200 * Math.log2(rate * 4 / (ez[i + 4] - ez[i]) / s::E2.frequency) - 20 # (curve 30: +23; even: about +60)
   end
 
   # melodic-808-3 ("with a gentle low-pass after would do it"; "Needs less
@@ -257,7 +263,7 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     s::Session.with_context(session: session) do
       s.track(:bass, clip, s::L.inst.dirty_808)
       expect(session.knobs[:"bass/drive"].value).to eq(described_class.preset_settings(:dirty_808)[:drive])
-      expect(session.knobs.keys).to include(:"bass/decay", :"bass/glide", :"bass/punch", :"bass/click")
+      expect(session.knobs.keys).to include(:"bass/decay", :"bass/glide", :"bass/punch", :"bass/click", :"bass/settle", :"bass/settle_time", :"bass/settle_curve")
       expect(session.knobs.keys).not_to include(:"bass/retrigger", :"bass/level")
       s.bg(:bass, clip)
     end
