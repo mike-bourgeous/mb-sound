@@ -1017,14 +1017,8 @@ module MB
           :generator,
         ].freeze
 
-        def method_missing(name, *args, **kwargs, &block)
-          return MB::Sound.public_send(name, *args, **kwargs, &block) if MB::Sound.respond_to?(name)
-          raise NoMethodError, "Unknown genre template method #{name}#{Form.suggest(name, BUILDER_METHODS)}"
-        end
-
-        def respond_to_missing?(name, include_private = false)
-          MB::Sound.respond_to?(name) || super
-        end
+        # (console commands work in the block: Internal::ForwardCommands)
+        include Internal::ForwardCommands
 
         def inspect
           "#<MB::Sound::Genre::Builder #{@name.inspect}>"
@@ -1047,6 +1041,12 @@ module MB
         end
 
         private
+
+        # (Internal::ForwardCommands: neither a builder method nor a
+        # console command)
+        def command_missing(name)
+          raise NoMethodError, "Unknown genre template method #{name}#{Form.suggest(name, BUILDER_METHODS)}"
+        end
 
         # Raises for scenes naming unknown roles, kits, or clips, form
         # sections without a scene, a missing sidechain track, buses and

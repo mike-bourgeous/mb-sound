@@ -26,6 +26,35 @@ module MB
         end
       end
 
+      # Included in builders whose blocks run with instance_exec (the
+      # builder is self), so console commands (public methods of
+      # MB::Sound: tween, seq, adsr, knob, ...) still work in them, as they
+      # do outside: `kit(beat) { tr909 :kick, kick: { tune: tween([0.0,
+      # 3.0], 1.bar) } }` raised "undefined method 'tween' for ...
+      # Drums::Builder" (genre-dnb-kicks-9).  Methods of the builder win.
+      # A builder overrides #command_missing(name) to raise its own error
+      # for names that are neither (the default is Ruby's NoMethodError).
+      module ForwardCommands
+        def method_missing(name, *args, **kwargs, &block)
+          return MB::Sound.public_send(name, *args, **kwargs, &block) if MB::Sound.respond_to?(name)
+          command_missing(name)
+          super
+        end
+
+        def respond_to_missing?(name, include_private = false)
+          MB::Sound.respond_to?(name) || super
+        end
+
+        private
+
+        # Called for a name that is neither the builder's nor a console
+        # command; raise an error that says what the block takes, or
+        # return to get Ruby's NoMethodError.
+        def command_missing(_name)
+          nil
+        end
+      end
+
       # Sets the thread-local (fiber-local, like Thread#[]) +key+ to
       # +value+ while the block runs, then puts the old value back: the
       # save/set/restore of a thread-local setting in one place

@@ -413,8 +413,14 @@ module MB
       end
 
       # The block of DrumMethods#kit and Drums.machine (see Machine): defines
-      # voices and chokes.
+      # voices and chokes.  Console commands work in it too (`tween`,
+      # `knob`, `seq`; Internal::ForwardCommands).
       class Builder
+        include Internal::ForwardCommands
+
+        # Builder methods, for suggestions.
+        METHODS = %i[voice choke tr909 tr808 borrow].freeze
+
         def initialize(machine)
           @machine = machine
         end
@@ -496,6 +502,18 @@ module MB
           "kit builder for #{@machine.name}"
         end
         alias inspect to_s
+
+        private
+
+        # (a voice's name called as a method, `kick { ... }`, or a typo:
+        # say what a kit block takes)
+        def command_missing(name)
+          hint = Form.suggest(name, METHODS, symbols: false)
+          ::Kernel.raise ::NoMethodError.new(
+            "undefined method '#{name}' in a kit block: it defines voices with voice(#{name.to_sym.inspect}) { |h| ... }, " \
+            "adds a machine's voices with tr909, tr808, or borrow, and chokes with choke#{hint}", name
+          )
+        end
       end
 
       # A Drums::Machine named +name+ from the block (see Machine).
