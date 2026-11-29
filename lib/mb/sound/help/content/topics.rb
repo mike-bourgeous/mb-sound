@@ -385,9 +385,10 @@ module MB
         the gain change at -18 dBFS, so moving the threshold or ratio
         keeps a steady level where it was (off by default).  `room_smash`
         is a whole drum chain in one call: a fully wet room, a
-        compressor at -50 dB with a 10 ms attack, makeup that follows it,
-        and a softclip that catches the attacks; knobs `room:`, `smash:`, `punch:`, `drive:`,
-        `blend:` (0.5 for parallel compression).
+        compressor at -50 dB with a 5 ms attack, makeup that follows it,
+        and a clipper that catches the attacks; knobs `room:`, `smash:`,
+        `punch:`, `drive:`, `blend:` (0.5 for parallel compression), and
+        `clip:` (:soft, or :firm, :hard, :crush for lower attack peaks).
       TEXT
       dsl :compress, :expand, :noise_gate, :duck, :swell, :transients, :compand, :limit, :bands, :squeeze, :room_smash, :loudness_meter
       note :dynamics

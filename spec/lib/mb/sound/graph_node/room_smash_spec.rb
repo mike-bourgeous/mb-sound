@@ -36,7 +36,7 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
 
   it 'is the same chain built from library pieces, the room\'s lows mono, on stereo input' do
     built = ->(s) {
-      ((s + s.reverb(:room, dry: 0, wet: 1.0).mono_below(120)).compress(threshold: -50.db, attack: 0.01, auto_makeup: true) * 3.db).softclip(0.7, 1)
+      ((s + s.reverb(:room, dry: 0, wet: 1.0).mono_below(120)).compress(threshold: -50.db, attack: 0.005, auto_makeup: true) * 6.db).softclip(0.7, 1)
     }
     smash = stereo_hits.room_smash
     expect(smash.channel_count).to eq(2)
@@ -70,6 +70,17 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
     expect(max_diff(half, dry.zip(wet).map { |d, w| d * 0.5 + w * 0.5 })).to be < 1e-6
   end
 
+  it 'caps the attacks lower with the tighter clip curves (round 3)' do
+    peaks = MB::Sound::GraphNode::RoomSmash::CLIPS.keys.to_h { |c| [c, render(stereo_hits.room_smash(clip: c)).map { |ch| ch.abs.max }.max] }
+    expect(peaks[:soft]).to be > 0.9
+    expect(peaks[:firm]).to be_between(0.6, 0.76)
+    expect(peaks[:hard]).to be < 0.62
+    expect(peaks[:crush]).to be < 0.61
+    built = ->(s) { ((s + s.reverb(:room, dry: 0, wet: 1.0).mono_below(120)).compress(threshold: -50.db, attack: 0.005, auto_makeup: true) * 6.db).clip(-0.6, 0.6) }
+    expect(max_diff(render(built.(stereo_hits)), render(stereo_hits.room_smash(clip: :hard)))).to eq(0)
+    expect { arr(hits).room_smash(clip: :hrad) }.to raise_error(ArgumentError, /clip: is .*did you mean :hard/)
+  end
+
   it 'reads room and drive as gains (Decibels exactly, bare numbers linear) and checks its knobs' do
     expect(max_diff(render(arr(hits).room_smash(drive: 6.db, room: -6.db)), render(arr(hits).room_smash(drive: 10**0.3, room: 10**-0.3)))).to be < 1e-5
     expect { arr(hits).room_smash(smash: 1.5) }.to raise_error(ArgumentError, /smash: is 0\.\.1/)
@@ -80,9 +91,9 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
   end
 
   it 'prints back as Ruby and loads from a graph document with the same samples' do
-    g = -> { 110.hz.saw.at(0.3).until(0.2).stereo.room_smash(smash: 0.6, punch: 25.ms, blend: 0.5) }
+    g = -> { 110.hz.saw.at(0.3).until(0.2).stereo.room_smash(smash: 0.6, punch: 25.ms, blend: 0.5, clip: :hard) }
     code = g.().to_ruby
-    expect(code).to include('room_smash(', 'smash: 0.6', 'punch: 25.ms', 'blend: 0.5')
+    expect(code).to include('room_smash(', 'smash: 0.6', 'punch: 25.ms', 'blend: 0.5', 'clip: :hard')
     ref = render(g.(), buffers: 30)
     expect(max_diff(ref, render(RecipeHelpers.eval_recipe(code), buffers: 30))).to eq(0)
     expect(max_diff(ref, render(MB::Sound::GraphIO.load(MB::Sound::GraphIO.dump(g.())), buffers: 30))).to eq(0)
@@ -93,8 +104,9 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
     expect(e).to be_a(MB::Sound::Library::Entry)
     expect(e.kind).to eq(:effect)
     expect(MB::Sound::L.fx.drums.room_smash).to eq(e)
-    expect(e.params.keys).to eq(%i[room smash punch drive blend])
-    expect(e.params[:punch].default).to eq(0.01)
+    expect(e.params.keys).to eq(%i[room smash punch drive blend clip])
+    expect(e.params[:punch].default).to eq(0.005)
+    expect(e.params[:clip].default).to eq(:soft)
     expect(MB::Sound::L.fx.slow_smash.family).to eq(:smash)
     expect(MB::Sound::Arrangement::Fx.chain(:room_smash)).to eq([e])
     expect(max_diff(render(e.(stereo_hits)), render(stereo_hits.room_smash))).to eq(0)
