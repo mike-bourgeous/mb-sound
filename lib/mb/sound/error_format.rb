@@ -236,6 +236,10 @@ module MB
           "#{entry.head_path}(...) takes its params)"
       end
 
+      # Names tried on a musical Duration for its length in seconds (see
+      # #value_guess).
+      DURATION_SECONDS = %i[seconds secs sec in_seconds as_seconds to_secs to_sec].freeze
+
       # Mode names and wave shapes tried as methods on values (ux-friction-1
       # round 2: the maintainer's `scale.phrygian`, `A2.minor`, and
       # `1.beat.ramp.lfo`), and what they meant, or nil.
@@ -249,6 +253,13 @@ module MB
         elsif r.is_a?(Sequence::Duration) && Tone::WAVE_TYPES.include?(name)
           d = RubyValue.to_ruby(r)
           "#{d}.lfo.#{name} (the shape comes after .lfo; #{d}.hz.#{name} is a tone at that rate)"
+        elsif r.is_a?(Sequence::Duration) && DURATION_SECONDS.include?(name)
+          # (fixes-20, a song writer's `2.bars.seconds`; Ruby suggested
+          # "send".  Duration#seconds was removed 2026-10-11: `x.seconds`
+          # means a Length of x seconds on numbers and nodes)
+          d = RubyValue.to_ruby(r)
+          "#{d}.to_seconds (seconds at the tempo right now, a Float that doesn't follow later tempo changes); " \
+            "length-taking methods take #{d} itself and follow the tempo: adsr(#{d}, ...), x.until(#{d}), delay(#{d})"
         elsif (r.is_a?(Session) || r.equal?(Session)) && SESSION_CLEAR.include?(name)
           CLEAR_SET
         elsif (r.is_a?(UI::Facade) || r.is_a?(UI::Pending)) && %i[warn warning warnings].include?(name)
