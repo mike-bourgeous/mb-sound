@@ -1233,6 +1233,20 @@ RSpec.describe(MB::Sound::Envelope) do
         expect(described_class.new(curve: :linear).to_s).to include('curve linear')
         expect(described_class.new(curve: :analog, shape: { attack: :s }).to_s).to include('curve analog shape s/exp/exp')
       end
+
+      # (fixes-20, a song writer's `adsr(curve: :quad_in)`: two curve
+      # vocabularies, and the error named only the presets)
+      it 'points a tweening Curve name at the preset bending the same way, dB curves, and ease' do
+        expect { MB::Sound.adsr(0.01, 0.1, 0.5, 0.2, curve: :quad_in) }.to raise_error(
+          ArgumentError, /Unknown curve preset :quad_in \(.*\): :quad_in is a tweening curve \(tween, ease\); envelope segments bend by dB, so try :swell .*curve: \[-24, 21, 21\].*adsr\(\.\.\.\)\.ease\(:quad_in\)/
+        )
+        expect { MB::Sound.env(0.01, 0.1, 0.5, 0.2, curve: :sine_out) }.to raise_error(ArgumentError, /:sine_out is a tweening curve.*try :snappy/)
+        expect { MB::Sound.adsr(0.01, 0.1, 0.5, 0.2, curve: :smoothstep) }.to raise_error(ArgumentError, /try :smooth \(S-curves\).*\nDid you mean\?  :smooth/)
+        expect { MB::Sound.adsr(0.01, 0.1, 0.5, 0.2, curve: :snapy) }.to raise_error(ArgumentError) { |e| expect(e.message).not_to include('tweening') }
+        # (what the hints name works)
+        expect(MB::Sound.adsr(0.001, 0.01, 0.5, 0.2, hold: 1).ease(:quad_in).sample(9600)[4800]).to be_within(1e-6).of(0.25)
+        expect(MB::Sound.adsr(0.01, 0.1, 0.5, 0.2, curve: [-24, 21, 21])).to be_a(described_class)
+      end
     end
   end
 
