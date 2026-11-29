@@ -176,6 +176,36 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     end
   end
 
+  # (fixes-20: `bg :drums, grid(16, kick: ..., snare: ...)` on a SoundFont
+  # kit track raised "Cannot make a MIDI stream from Kit"; a drum machine
+  # plays a grid Kit row by row, a SoundFont kit plays its rows stacked,
+  # Kit#to_clip, looping when the rows loop)
+  it 'plays a multi-row grid on a kit(:acoustic) track, looping when its rows loop' do
+    SF2Writer.drum_kit(File.join(dir, 'Black_Pearl_4_LV2.sf2'), keys: 35..61, name: 'Black Pearl')
+    MB::Sound.rewind
+    beats = { looped: MB::Sound.grid(16, kick: 'x...', snare: '..x.').loop, once: MB::Sound.grid(16, kick: 'x...', snare: '..x.') }
+    peaks = beats.transform_values do |beat|
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false)
+      begin
+        MB::Sound::Session.with_context(session: s) {
+          MB::Sound.track(:drums, MB::Sound.kit(:acoustic))
+          MB::Sound.bg(:drums, beat)
+        }
+        120.times { s.process_buffer } # four beats at 120 bpm
+        left = Numo::SFloat.cast(out.captured[0])
+        # (the first 10 ms of each beat: the kick)
+        Array.new(4) { |b| left[(b * 24000)...(b * 24000 + 480)].abs.max }
+      ensure
+        s.close
+        MB::Sound.rewind
+      end
+    end
+    expect(peaks[:looped]).to all(be > 0.001)
+    expect(peaks[:once][0]).to be > 0.001
+    expect(peaks[:once][2..]).to all(be < 1e-4)
+  end
+
   # The frequency of +buf+ (a sine) from its upward zero crossings, in Hz
   # at 48 kHz.
   def sine_hz(buf)
