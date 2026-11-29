@@ -968,6 +968,13 @@ module SessionFuzz
       ])
       "bg :#{s.bg_name}, #{source}.synth(voices: 2) { |v| v.tone.saw.lp4(v.freq.within(400.hz..800.hz)) * v.env * 0.1 }#{s.on}"
     },
+    ->(s) {
+      # (fixes-20) a looping grid's rows stacked into one clip that loops,
+      # polymetric rows repeated to their common length (Kit#to_clip
+      # dropped the loop): a drum machine plays it by GM notes
+      beat = s.pick(["grid(16, kick: 'x...x...', snare: '....x...')", "grid(16, kick: 'x..', hat: 'x.x.')", "grid(8, bd: 'x.x.', ch: '.x', cp: '..x.')"])
+      "bg :#{s.bg_name}, tr808(#{beat}.loop.to_clip) * 0.5#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 

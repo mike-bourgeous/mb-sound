@@ -56,6 +56,32 @@ RSpec.describe(MB::Sound::Sequence::Grid) do
       expect(kit[:hat].length).to eq(3/16r)
     end
 
+    # (fixes-20: `grid(16, kick: ..., snare: ...).loop.to_clip` played once,
+    # a Bench script's break going quiet after two bars)
+    it 'stacks rows into one clip that loops when every row loops, polymetric rows to their common length' do
+      kit = MB::Sound.grid(16, kick: 'x...x...', snare: '....x...')
+      expect(kit.to_clip).not_to be_looping
+      looped = kit.loop.to_clip
+      expect(looped).to be_looping
+      expect(looped.length).to eq(1/2r)
+      expect(looped.align).to eq(:timeline)
+      expect(looped.events.map { |e| [e.value, e.start] }.sort).to eq([[36, 0], [36, 1/4r], [38, 1/4r]])
+      expect(kit.loop(align: :launch).to_clip.align).to eq(:launch)
+
+      poly = MB::Sound.grid(16, kick: 'x..', hat: 'x.x.').loop.to_clip
+      expect(poly).to be_looping
+      expect(poly.length).to eq(3/4r)
+      expect(poly.events.select { |e| e.value == 36 }.map(&:start)).to eq([0, 3/16r, 6/16r, 9/16r])
+      expect(poly.events.select { |e| e.value == 42 }.map(&:start)).to eq([0, 2/16r, 4/16r, 6/16r, 8/16r, 10/16r])
+    end
+
+    it 'says why the stacked clip plays once when only some rows loop or the rows line up too late' do
+      mixed = MB::Sound::Sequence::Kit.new({ kick: MB::Sound.grid(16, 'x...').loop, snare: MB::Sound.grid(16, '..x.') })
+      expect { expect(mixed.to_clip).not_to be_looping }.to output(/Kit#to_clip: row :snare doesn't loop, so the stacked clip plays once; .*\.to_clip\.loop/).to_stderr
+      long = MB::Sound.grid(16, kick: 'x' * 1021, hat: 'x' * 1019).loop
+      expect { expect(long.to_clip).not_to be_looping }.to output(/line up only after .*play the Kit itself on a drum machine/).to_stderr
+    end
+
     it 'accepts drum machine row aliases and GM conga names' do
       kit = MB::Sound.grid(16, bd: 'x', oh: 'x', cymbal: 'x', mid_conga: 'x', low_conga: 'x', cabasa: 'x')
       expect(kit.rows.values.map { |r| r.events[0].value }).to eq([36, 46, 49, 63, 64, 69])
