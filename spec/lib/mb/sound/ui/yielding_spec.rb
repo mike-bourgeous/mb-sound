@@ -183,9 +183,22 @@ RSpec.describe(MB::Sound::UI::Yielding) do
     # 14-23 ms that no yielding can shorten; demo-cold-start-1)
     GC.start
     GC.disable
+    # (fixes-20: "expected late.length > 10, got 3" once in a spec:quick
+    # under load 3.4-3.7: the busy thread ran a fixed 80 ms, so the render
+    # thread's wakeups in it depended on the machine (with 16 CPU burners
+    # on the Mac's 16 CPUs, 3-19 wakeups and 12-84 ms late; idle, 27-28
+    # and under 1.5 ms).  The busy thread now runs until the render thread
+    # has woken 30 times in its hold (at least 80 ms, at most 5 s), the
+    # wakeups counted from its first hold rather than cleared from the
+    # main thread, and the render thread is waking before the busy thread
+    # starts (a condition instead of a 20 ms sleep).  Its Ruby loop no
+    # longer allocates, so GC stays off for a longer run.  The 5 ms bound
+    # is the property and stays load-sensitive: under those 16 burners the
+    # render thread itself woke up to 17 ms late with no busy thread.)
     period = 128 / 48000.0
     late = []
     stop = false
+    from = nil
     render = Thread.new do
       until stop
         t = MB::U.clock_now
@@ -193,21 +206,22 @@ RSpec.describe(MB::Sound::UI::Yielding) do
         late << MB::U.clock_now - t - period
       end
     end
-    sleep 0.02
+    wait_until!('the stand-in render thread waking', timeout: 5) { late.length >= 3 }
     busy = Thread.new do
       described_class.join(Thread.current, render: render)
+      from = late.length
       t = MB::U.clock_now
       a = (1..500).to_a
-      a.map { |v| v * 2 } while MB::U.clock_now - t < 0.08
+      a.each { |v| v * 2 } until (late.length - from >= 30 && MB::U.clock_now - t >= 0.08) || MB::U.clock_now - t > 5
     ensure
       described_class.leave
     end
-    late.clear
     busy.join
     stop = true
     render.join
-    expect(late.length).to be > 10
-    expect(late.max).to be < 0.005, late.map { |l| (l * 1000).round(2) }.max(5).inspect
+    held = late[from..]
+    expect(held.length).to be >= 30
+    expect(held.max).to be < 0.005, held.map { |l| (l * 1000).round(2) }.max(5).inspect
   ensure
     GC.enable
     stop = true
