@@ -298,9 +298,13 @@ module MB
         `direction: :up` for notches that climb forever (a number or knob:
         its sign the way, its size the speed), `lean: -1` for feedback only
         on the way down, `lanes: 4` for LFOs spread around the circle,
-        `oscillate: 0, feedback: -1.05` for a self-oscillating whistle,
-        with `pitch:` to tune it (a note node sings a melody), `level:`
-        for its loudness, and a list of modes for several at once).
+        `rate: notes.freq / 4` to lock a sweep to the note's subharmonics).
+
+        Phaser whistles: `oscillate: 0, feedback: -1.05` self-oscillates,
+        `pitch:` tunes it (a note node sings a melody), `level:` sets its
+        loudness (`level: notes.amp_env`: a gate plays it), and a list of
+        modes whistles several at once.
+
         Antialiased shapers, among them
         `shape_db`: transfer curves drawn in dB, per sample, with presets
         (`L.fx.shape_db`: :soft_knee, :fuzz, :fold_back, :gate, :asymmetric),
