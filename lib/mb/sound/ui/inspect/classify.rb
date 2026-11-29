@@ -82,7 +82,8 @@ module MB
           OSCILLATORS = %w[Tone Notes::KeyedTone GraphNode::ChannelMixer::Unison GraphNode::SamplerVoice GraphNode::Grains GraphNode::HarmonicTable].freeze
           FILTERS = %w[GraphNode::FourPole GraphNode::Formant GraphNode::DiodeLadder GraphNode::FilterBank GraphNode::FilterBank::Router].freeze
           RESONATORS = %w[GraphNode::ModalResonator GraphNode::Resonator].freeze
-          SHAPERS = %w[GraphNode::Shaper GraphNode::CurveShaper].freeze
+          # (DbShaper: the melodic 808's fuzz; melodic-808-1)
+          SHAPERS = %w[GraphNode::Shaper GraphNode::CurveShaper GraphNode::DbShaper].freeze
           EFFECTS = %w[
             GraphNode::Reverb GraphNode::Chorus GraphNode::MultitapDelay GraphNode::FeedbackLoop GraphNode::Dynamics
             GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::Limiter GraphNode::DelayNetwork

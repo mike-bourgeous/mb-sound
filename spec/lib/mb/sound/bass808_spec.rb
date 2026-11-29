@@ -39,7 +39,7 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
   end
 
   # (dry voice settings: no click or drive, so the level is the ring's)
-  let(:plain) { { click: 0, drive: 0, level: 1 } }
+  let(:plain) { { click: 0, drive: 0, shaper: :soft, cutoff: 0, level: 1 } }
 
   it 'has entries for its presets, with Params for every setting' do
     names = described_class.preset_names
@@ -136,8 +136,8 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
       bin = ->(k) { sp[((k * f).round - 2)..((k * f).round + 2)].max }
       20 * Math.log10(bin.(3) / bin.(1))
     }
-    clean = samples(s.bass808(s.seq(s::E1).n1, drive: 0), 90)
-    dirty = samples(s.bass808(s.seq(s::E1).n1, drive: 0.9), 90)
+    clean = samples(s.bass808(s.seq(s::E1).n1, drive: 0, shaper: :soft, cutoff: 0), 90)
+    dirty = samples(s.bass808(s.seq(s::E1).n1, drive: 0.9, shaper: :soft, cutoff: 0), 90)
     expect(h3.(clean, s::E1.frequency)).to be < -80
     expect(h3.(dirty, s::E1.frequency)).to be > -30
     expect(h3.(samples(s.bass808(s.seq(s::E1).n1, :dirty_808), 90), s::E1.frequency)).to be > -30
@@ -187,6 +187,38 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     zc = (1...x.size).select { |k| x[k - 1] < 0 && x[k] >= 0 }
     expect(rate.to_f / (zc[1] - zc[0])).to be > 15 * s::E2.frequency
     expect(described_class.preset_params[:punch].check(20)).to eq(20)
+  end
+
+  # melodic-808-3 (the maintainer: "Some of my 808ish samples ring maybe
+  # 30-150 cents sharp ... and then settle into the true root over
+  # 400-1000ms"): settle and settle_time, after the strike's fast fall
+  it 'rings sharp and settles onto the note with settle' do
+    x = samples(s.bass808(s.seq(s::E2).n1, **plain, punch: 0, settle: 100, settle_time: 0.8), 110)
+    zc = (1...x.size).filter_map { |k| k - 1 + x[k - 1] / (x[k - 1] - x[k]) if x[k - 1] < 0 && x[k] >= 0 }
+    cents = ->(t) { i = zc.index { |z| z / rate >= t }; 1200 * Math.log2(rate * 4 / (zc[i + 4] - zc[i]) / s::E2.frequency) }
+    expect(cents.(0.02)).to be_between(70, 100)
+    expect(cents.(0.3)).to be_between(5, 50) # (measured +23)
+    expect(cents.(0.9).abs).to be < 0.5
+    expect(cents.(0.05)).to be > cents.(0.2)
+  end
+
+  # melodic-808-3 ("with a gentle low-pass after would do it"; "Needs less
+  # drive at higher notes"): cutoff after the drive stage, drive_track
+  it 'softens the drive stage with cutoff, and drives high notes less with drive_track' do
+    hi = ->(x) { level(MB::Sound::Filter::FilterChain.new(*2.times.map { MB::Sound::Filter::Cookbook.new(:highpass, rate, 3000, quality: 0.7) }).process(Numo::SFloat.cast(x)).then { |y| Numo::DFloat.cast(y) }, 0.1, 0.5) }
+    open = samples(s.bass808(s.seq(s::E1).n1, :dirty_808, cutoff: 0, level: 1), 40)
+    soft = samples(s.bass808(s.seq(s::E1).n1, :dirty_808, cutoff: 1000, level: 1), 40)
+    expect(hi.(soft)).to be < hi.(open) - 20
+
+    h3 = ->(x, f) {
+      seg = x[(0.1 * rate).to_i...(0.6 * rate).to_i]
+      sp = Numo::Pocketfft.rfft(seg * (0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(seg.size).seq * 2 * Math::PI / seg.size))).abs
+      bin = ->(k) { b = (k * f * seg.size / rate).round; sp[(b - 2)..(b + 2)].max }
+      20 * Math.log10(bin.(3) / bin.(1))
+    }
+    flat = samples(s.bass808(s.seq(s::E4).n1, :clean_808, drive: 0.6, level: 1), 40)
+    tracked = samples(s.bass808(s.seq(s::E4).n1, :clean_808, drive: 0.6, drive_track: -12, level: 1), 40)
+    expect(h3.(tracked, s::E4.frequency)).to be < h3.(flat, s::E4.frequency) - 6
   end
 
   it 'plays a pitch, either argument order, an entry, and its audition' do
