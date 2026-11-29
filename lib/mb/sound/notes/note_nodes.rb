@@ -304,6 +304,63 @@ module MB
         end
       end
 
+      # A Trigger without legato note-ons (see Notes#trigger's +legato:+):
+      # a note-on that starts while another note is held, or is marked
+      # legato (MIDI::Event#legato?, as a mono Synth lane gets when a note
+      # takes over), gives no impulse: the rule Notes::Glide's +legato:
+      # true+ uses to decide which notes glide.  So slides and other
+      # overlapping notes glide on without a new strike, as a legato
+      # envelope holds.  A note sounding at a content jump (a launch or
+      # seek into it) counts as held; its own note-on was before the jump,
+      # so it gives no impulse, as with Trigger.
+      class LegatoTrigger < Trigger
+        def initialize(stream, notes: nil, sample_rate: 48000)
+          super
+          @stack = NoteStack.new
+          @node_type_name = 'Notes Legato Trigger'
+        end
+
+        private
+
+        # Impulse#render, also following chases (which it skips).
+        def render(buf, items)
+          BufferHelper.zero(buf)
+          quiet = 0.0
+          items.each do |off, item|
+            if item.is_a?(MIDI::Source::Chase)
+              @stack.clear
+              @stack.note_on(item.event) unless item.starts
+              next
+            end
+
+            v = impulse(item)
+            if v && v > buf[off]
+              buf[off] = v
+              quiet = nil
+            end
+          end
+          quiet
+        end
+
+        def impulse(event)
+          case event.type
+          when :note_on
+            legato = @stack.held? || event.legato?
+            @stack.note_on(event)
+            legato ? nil : event.velocity
+          when :note_off
+            @stack.note_off(event)
+            nil
+          when :choke
+            @stack.clear
+            nil
+          when :cc
+            @stack.clear if event.all_sound_off? || event.all_notes_off?
+            nil
+          end
+        end
+      end
+
       # The key sync trigger (see Notes#key_trigger): a Trigger without the
       # note-ons that add energy to a voice that is still sounding, that
       # is, note-ons while an envelope of the Notes with +retrigger: :add+

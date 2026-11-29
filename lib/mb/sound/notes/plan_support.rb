@@ -234,7 +234,7 @@ module MB
       end
 
       [
-        Gate, Number, Velocity, Lift, Trigger, KeyTrigger, Choke, EnvelopeInputs, Glide, FadeIn, PolyPressure,
+        Gate, Number, Velocity, Lift, Trigger, LegatoTrigger, KeyTrigger, Choke, EnvelopeInputs, Glide, FadeIn, PolyPressure,
         Bend, Control, Pressure,
         # (held note marks like Velocity, whose feed they share; fuse-more-1)
         Accent, PitchMark, FlamMark,
@@ -429,6 +429,18 @@ module MB
       class Trigger
         def plan_relevant?(event)
           event.type == :note_on
+        end
+      end
+
+      class LegatoTrigger
+        # Note-ons, and what changes the held notes (note-offs, chokes, all
+        # notes and sound off; melodic-808-1).
+        def plan_relevant?(event)
+          case event.type
+          when :note_on, :note_off, :choke then true
+          when :cc then event.all_sound_off? || event.all_notes_off?
+          else false
+          end
         end
       end
 
