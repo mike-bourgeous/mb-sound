@@ -166,6 +166,32 @@ module MB
         # The [attack, decay, release] curves of preset +name+.
         def self.values(name, note: true)
           (note ? preset_entry(name) : Library.index.lookup(:env_curve, name, note: false) || preset_entry(name)).settings[:curves]
+        rescue ArgumentError => e
+          hint = e.message.start_with?('Unknown curve preset') && tween_hint(name)
+          raise unless hint
+          first, rest = e.message.split("\n", 2)
+          raise ArgumentError, "#{first}: #{hint}#{"\n#{rest}" if rest}"
+        end
+
+        # What to write instead of a tweening Curve's name (MB::Sound::Curve:
+        # :quad_in, :sine_out, :ease_in_out) given as an envelope curve, or
+        # nil for other names (fixes-20, a song writer's `adsr(curve:
+        # :quad_in)`): the preset bending the same way, dB curves, and
+        # #ease, which bends the whole envelope's level through the Curve.
+        def self.tween_hint(name)
+          return nil unless name.is_a?(Symbol)
+          curve = (MB::Sound::Curve[name] rescue nil) or return nil
+
+          mid = curve.call(0.5)
+          like = if (mid - 0.5).abs < 0.02
+                   curve.call(0.25) < 0.24 ? ':smooth (S-curves)' : ':linear'
+                 elsif mid < 0.5
+                   ':swell (an attack that swells, slow first) or curve: [-24, 21, 21] (dB: negative bends slow first)'
+                 else
+                   ':snappy (fast first) or curve: [24, 90, 60] (dB: positive bends fast first)'
+                 end
+          "#{name.inspect} is a tweening curve (tween, ease); envelope segments bend by dB, so try #{like}, " \
+            "or bend the whole envelope's level through it: adsr(...).ease(#{name.inspect})"
         end
 
         # The segment shape of +spec+ (a preset name; anything else is

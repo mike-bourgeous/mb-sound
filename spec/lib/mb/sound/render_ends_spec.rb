@@ -69,6 +69,21 @@ RSpec.describe('exact render ends', :aggregate_failures) do
     expect(data.length).to eq((6 * 60 * 48000r / 137.5r).ceil)
   end
 
+  # (fixes-20, a song spec: a flow playing plus `go :b, on: :now` in one
+  # render block seeked the timeline to the flow's section :b, past the end
+  # bar, and wrote an empty file)
+  it 'counts bars: from where a seek in the render block lands, as a go during a flow' do
+    data = expect_exact(bars: 1, bpm: 120) {
+      MB::Sound.track(:x) { |c| c.notes.number * 0.01 }
+      MB::Sound.scene(:a, x: MB::Sound.seq(48).n1.loop)
+      MB::Sound.scene(:b, x: MB::Sound.seq(50).n1.loop)
+      MB::Sound.flow { a 4; b 4 }
+      expect { MB::Sound.go(:b, on: :now) }.to output(/seeks ahead to its section :b \(5:1\)/).to_stdout
+    }
+    expect(data.length).to eq(96000)
+    expect(data[48000]).to be_within(1e-6).of(0.5) # (section :b's note)
+  end
+
   it "ends a script's ring-down on the frame its quiet second completes (Session#end_after)" do
     data = expect_exact {
       input = MB::Sound.file_input('spec/test_data/arp_a7.flac', channels: 1).ringdown

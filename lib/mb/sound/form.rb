@@ -45,8 +45,9 @@ module MB
       # default) or only when the form leaves the section (:leave).
       FILL_ON = [:pass, :leave].freeze
 
-      # Names the flow builder uses for its own steps (not section names).
-      STEP_NAMES = [:repeat, :fill, :label, :goto, :pick, :generate].freeze
+      # Names the flow builder uses for its own steps (not section names;
+      # send and public_send call a section by a name held in a variable).
+      STEP_NAMES = [:repeat, :fill, :label, :goto, :pick, :generate, :send, :public_send].freeze
 
       # Methods the flow builder calls on MB::Sound for generate steps'
       # sources (not section names either).
@@ -362,6 +363,34 @@ module MB
       # True if +value+ looks like a length (a Duration or a Numeric).
       def self.length?(value)
         value.is_a?(Sequence::Duration) || (value.is_a?(Numeric) && !value.is_a?(Complex))
+      end
+
+      # A flow block playing sections given as data (FormMethods#flow with
+      # an Array or a Hash; fixes-20: a song writer's `flow { scenes.each
+      # { |n, b| send(n, b) } }`): +data+ is an Array of [name, length]
+      # or [name, length, { times:, fill:, scene:, fade: }] steps ([name]
+      # plays a section declared before again), or a Hash of name =>
+      # length (or [length, options]), in order.  The block makes the same
+      # Form as writing the sections out, so the flow prints as that.
+      #
+      #     flow [[:dawn, 8], [:day, 16, { times: 2 }], [:dawn]]
+      #     flow({ dawn: 8, day: 16 })
+      def self.data_block(data)
+        steps = (data.is_a?(Hash) ? data.map { |name, v| [name, *(v.is_a?(Array) ? v : [v])] } : data).map do |step|
+          step = [step] if step.is_a?(Symbol)
+          unless step.is_a?(Array) && step[0].is_a?(Symbol) && step.length <= 3
+            raise ArgumentError, "flow data steps are [name, length] or [name, length, { times: 2 }] (got #{step.inspect})"
+          end
+          name, length, options = step
+          options, length = length, nil if length.is_a?(Hash) && options.nil?
+          check_length(name, length) unless length.nil?
+          raise ArgumentError, "#{name}: section options are a Hash (got #{options.inspect})" unless options.nil? || options.is_a?(Hash)
+          raise ArgumentError, "#{name.inspect} is a flow step, not a section name" if STEP_NAMES.include?(name)
+          [name, length, options || {}]
+        end
+        raise ArgumentError, 'flow data needs at least one section' if steps.empty?
+
+        proc { steps.each { |name, length, options| length.nil? ? __send__(name, **options) : __send__(name, length, **options) } }
       end
 
       # True if section lengths +a+ and +b+ are the same (the same kind

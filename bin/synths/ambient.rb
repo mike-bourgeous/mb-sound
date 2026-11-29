@@ -109,8 +109,12 @@ module MB::Sound
   # Dry stereo +sig+ plus a reverb of it scaled by +space+ (a number or a
   # node): the reverb is wet-only, so a knob can scale it.  The dry part
   # waits in silence for the reverb's tail (a sum ends when any of its
-  # inputs ends).
+  # inputs ends).  A +space+ of the number 0 leaves the reverb out (the
+  # same samples; fixes-20: `space: 0.0` built `wet * 0`, a product the
+  # plan layer folds, once printing a notice).
   def self.ambient_room(sig, space: 0.5, decay: 8, room_size: 0.9)
+    return sig.and_then(silence(decay * 2)) if space.is_a?(Numeric) && space == 0
+
     wet = sig.reverb(room_size: room_size, decay: decay, damping: 0.55, predelay: 0.03, dry: 0, wet: 1)
     sig.and_then(silence(decay * 2)) + wet * space
   end

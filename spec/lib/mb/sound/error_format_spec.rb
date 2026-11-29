@@ -154,6 +154,17 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       expect(described_class.summary((MB::Sound::A2.nonsense_name rescue $!))).not_to include('scale(')
     end
 
+    # (fixes-20, a song writer's friction log: Ruby suggested "send")
+    it 'points a musical length asked for its seconds at to_seconds and at passing the length itself' do
+      s = described_class.summary((2.bars.seconds rescue $!))
+      expect(s).to include("undefined method 'seconds'")
+      expect(s).to include('did you mean 2.bars.to_seconds (seconds at the tempo right now, a Float that doesn\'t follow later tempo changes); ' \
+                           'length-taking methods take 2.bars itself and follow the tempo: adsr(2.bars, ...)')
+      expect(s).not_to include('send')
+      expect(described_class.summary((1.n8.secs rescue $!))).to include('1.n8.to_seconds')
+      expect(2.bars.to_seconds(transport: MB::Sound::Sequence::Transport.new(bpm: 120))).to eq(4.0) # (what the hint names)
+    end
+
     it 'prints a constant typed at the prompt as one line, not a backtrace (ux-friction-1 round 2: III)' do
       e = (MB::Sound.module_eval('III') rescue $!)
       expect(e).to be_a(NameError)

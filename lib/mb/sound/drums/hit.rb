@@ -241,6 +241,21 @@ module MB
 
         private
 
+        # (genre-dnb-kicks-9: `tween` in a voice block without parameters,
+        # which runs on the Hit, raised "undefined method 'tween' for
+        # Hit"): a console command says to name the block's parameter, so
+        # the block's self is the kit block again, where console commands
+        # work (Internal::ForwardCommands)
+        def method_missing(name, *args, **kwargs, &block)
+          return super unless MB::Sound.respond_to?(name)
+
+          ::Kernel.raise ::NoMethodError.new(
+            "undefined method '#{name}' for #{self}: a voice block without parameters runs on the hit, where console commands " \
+            "aren't in reach; name the hit and #{name} works: voice(#{@name.inspect}) { |h| ... #{name}(...) ... } " \
+            '(layers and knobs then read h.body, h.click, h.tune, ...)', name
+          )
+        end
+
         def mult(a, b)
           return b if one?(a)
           return a if one?(b)

@@ -1244,6 +1244,9 @@ module MB
         `flow do intro 4; verse 8; ... end` plays sections (scenes of the
         same name) with labels, gotos, and picks decided at commit points;
         perform it with loop!, onward, goto, skip, finish, practice, seek.
+        Sections as data: `flow [[:intro, 4], [:verse, 8, { times: 2 }]]`
+        or `flow({ intro: 4, verse: 8 })`, and in a block `send(name,
+        bars)` plays a section whose name is in a variable.
         `flow` alone shows it (where it is, what comes next, how to end
         it), `sections` lists its sections like `players` (the one playing,
         the next), `section` alone names the one playing; `start` (or

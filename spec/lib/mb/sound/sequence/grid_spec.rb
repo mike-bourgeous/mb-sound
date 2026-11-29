@@ -56,6 +56,40 @@ RSpec.describe(MB::Sound::Sequence::Grid) do
       expect(kit[:hat].length).to eq(3/16r)
     end
 
+    # (fixes-20: `grid(16, kick: ..., snare: ...).loop.to_clip` played once,
+    # a Bench script's break going quiet after two bars)
+    it 'stacks rows into one clip that loops when every row loops, polymetric rows to their common length' do
+      kit = MB::Sound.grid(16, kick: 'x...x...', snare: '....x...')
+      expect(kit.to_clip).not_to be_looping
+      looped = kit.loop.to_clip
+      expect(looped).to be_looping
+      expect(looped.length).to eq(1/2r)
+      expect(looped.align).to eq(:timeline)
+      expect(looped.events.map { |e| [e.value, e.start] }.sort).to eq([[36, 0], [36, 1/4r], [38, 1/4r]])
+      expect(kit.loop(align: :launch).to_clip.align).to eq(:launch)
+
+      poly = MB::Sound.grid(16, kick: 'x..', hat: 'x.x.').loop.to_clip
+      expect(poly).to be_looping
+      expect(poly.length).to eq(3/4r)
+      expect(poly.events.select { |e| e.value == 36 }.map(&:start)).to eq([0, 3/16r, 6/16r, 9/16r])
+      expect(poly.events.select { |e| e.value == 42 }.map(&:start)).to eq([0, 2/16r, 4/16r, 6/16r, 8/16r, 10/16r])
+    end
+
+    it 'says why the stacked clip plays once when only some rows loop or the rows line up too late' do
+      mixed = MB::Sound::Sequence::Kit.new({ kick: MB::Sound.grid(16, 'x...').loop, snare: MB::Sound.grid(16, '..x.') })
+      expect { expect(mixed.to_clip).not_to be_looping }.to output(/Kit#to_clip: row :snare doesn't loop, so the stacked clip plays once; .*\.to_clip\.loop/).to_stderr
+      long = MB::Sound.grid(16, kick: 'x' * 1021, hat: 'x' * 1019).loop
+      expect { expect(long.to_clip).not_to be_looping }.to output(/line up only after .*play the Kit itself on a drum machine/).to_stderr
+    end
+
+    # (fixes-20, the maintainer's pick: real aliases, not suggestions)
+    it 'plays hihat and hi_hat as the closed hat and open_hihat and open_hi_hat as the open hat, on drum machines too' do
+      kit = MB::Sound.grid(16, hihat: 'x', hi_hat: 'x', open_hihat: 'x', open_hi_hat: 'x')
+      expect(kit.rows.values.map { |r| r.events[0].value }).to eq([42, 42, 46, 46])
+      expect(MB::Sound.tr808(MB::Sound.grid(16, hihat: 'x...', open_hi_hat: '..x.')).names).to eq([:closed_hat, :open_hat])
+      expect(MB::Sound.tr909(MB::Sound.grid(16, hi_hat: 'x...', open_hihat: '..x.')).names).to eq([:closed_hat, :open_hat])
+    end
+
     it 'accepts drum machine row aliases and GM conga names' do
       kit = MB::Sound.grid(16, bd: 'x', oh: 'x', cymbal: 'x', mid_conga: 'x', low_conga: 'x', cabasa: 'x')
       expect(kit.rows.values.map { |r| r.events[0].value }).to eq([36, 46, 49, 63, 64, 69])
@@ -64,6 +98,16 @@ RSpec.describe(MB::Sound::Sequence::Grid) do
     it 'raises an error for unknown row names' do
       expect { MB::Sound.grid(16, bongo_drum: 'x') }.to raise_error(ArgumentError, /Unknown grid row/)
       expect { MB::Sound.grid(16, kick: 'x')[:snare] }.to raise_error(KeyError, /No row/)
+    end
+
+    # (fixes-20, a song writer's guessed row names)
+    it 'suggests row names for typos and common guesses' do
+      expect { MB::Sound.grid(16, snair: 'x') }.to raise_error(ArgumentError, /Unknown grid row :snair.*\nDid you mean\?  :snare/m)
+      expect { MB::Sound.grid(16, closed_hihat: 'x') }.to raise_error(ArgumentError, /Unknown grid row :closed_hihat.*\nDid you mean\?  :closed_hat/m)
+      expect { MB::Sound.grid(16, kick_drum: 'x') }.to raise_error(ArgumentError, /Did you mean\?  :kick/)
+      expect { MB::Sound.grid(16, wobble: 'x', map: { wibble: 60 }) }.to raise_error(ArgumentError, /Did you mean\?  :wibble/)
+      expect(MB::Sound::Sequence::Grid::ROW_GUESSES.values).to all(satisfy { |v| MB::Sound::Sequence::Grid.row_value(v) })
+      expect(MB::Sound::Sequence::Grid::ROW_GUESSES.keys & (MB::Sound::Sequence::Grid::GM_DRUMS.keys + MB::Sound::Sequence::Grid::ROW_ALIASES.keys)).to be_empty
     end
   end
 

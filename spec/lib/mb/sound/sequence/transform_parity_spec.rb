@@ -82,6 +82,22 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     end
   end
 
+  # (fixes-20: a looping kit's to_clip played once)
+  it 'stacks a transformed looping kit into a looping clip as long as its rows take to line up' do
+    rng = Random.new(RSpec.configuration.seed + 2)
+    12.times do
+      kit = random_kit(rng, polymeter: rng.rand < 0.5)
+      transforms.each do |label, code, seeded|
+        got = apply(kit, code, seeded ? rng.rand(1000) : nil)
+        stacked = got.to_clip
+        loops = got.rows.values.all?(&:looping?)
+        expect(stacked.looping?).to eq(loops), "#{label} of #{kit}"
+        span = got.rows.values.map(&:length).reduce { |a, b| Rational(a.numerator.lcm(b.numerator), a.denominator.gcd(b.denominator)) }
+        expect(stacked.length).to eq(loops ? span : got.rows.values.map(&:length).max), "#{label} of #{kit}"
+      end
+    end
+  end
+
   it 'gives rows their own seeds, the same in every process' do
     a = kit_class.row_seed(3, :kick)
     expect(a).to eq(kit_class.row_seed(3, :kick))

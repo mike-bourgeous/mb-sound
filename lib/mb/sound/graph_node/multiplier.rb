@@ -17,6 +17,14 @@ module MB
         # The constant value by which the output will be multiplied.
         attr_reader :constant
 
+        # Where a constant factor of exactly zero was written ("file:line",
+        # the first caller outside the library, Internal.location_outside),
+        # or nil: a number someone chose, so the plan's 0 * x fold of this
+        # product is said where it came from and not warned about
+        # (Plan::Fold.report; fixes-20: `space: 0` and `sigh: 0` printed
+        # "folded 0 * x" notices naming only a class and an object id).
+        attr_reader :zero_site
+
         # The graph sample rate (irrelevant for a multiplier).
         #
         # TODO: should there be a way of indicating a sample-rate-independent
@@ -75,6 +83,8 @@ module MB
           end
 
           raise 'No sample rate given via constructor or multiplicands' unless @sample_rate
+
+          @zero_site = @constant == 0 ? Internal.location_outside(caller_locations(1)) : nil
         end
 
         # Calls the #sample methods of all multiplicands, multiplies them
@@ -118,6 +128,7 @@ module MB
         # Changes the constant factor.
         def constant=(value)
           @constant = value
+          @zero_site = value == 0 ? Internal.location_outside(caller_locations(1)) : nil
           Plan.changed(self, structure: false)
         end
 

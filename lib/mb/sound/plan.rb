@@ -161,7 +161,10 @@ module MB
         attr_accessor :min_nodes
 
         # Whether folding 0 * x to 0 (Plan::Fold) warns, once per kind of
-        # node (default true; MB_SOUND_PLAN_FOLD_WARN=0 turns it off).
+        # node (default true; MB_SOUND_PLAN_FOLD_WARN=0 turns it off): true
+        # warns about zeros the patch derived, :all
+        # (MB_SOUND_PLAN_FOLD_WARN=all) also about zeros written as numbers
+        # (Fold.report).
         attr_accessor :fold_warnings
 
         # Labels a node for listings and messages: its name or class and id.
@@ -296,7 +299,11 @@ module MB
                    end
       self.min_nodes = 2
       self.lanes = ENV['MB_SOUND_PLAN_LANES'] != '0'
-      self.fold_warnings = ENV['MB_SOUND_PLAN_FOLD_WARN'] != '0'
+      self.fold_warnings = case ENV['MB_SOUND_PLAN_FOLD_WARN']
+                           when '0' then false
+                           when 'all' then :all
+                           else true
+                           end
     end
   end
 end

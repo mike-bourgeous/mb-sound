@@ -690,6 +690,14 @@ module GraphSweep
           choke :open_hat, :closed_hat
         }
       }],
+      # (fixes-20) console commands in a kit block (Internal::ForwardCommands):
+      # a tween as a machine voice's knob and inside a named hit's block
+      ['drums kit builder with console commands', ->(c) {
+        c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x')) {
+          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32) }
+          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32), decay: 0.1) + h.click }
+        }
+      }],
       # Live kit knobs (kit-live-1): voice settings given as knobs that move
       # (a ramp, a jump), read as nodes by the 909's analog and sampled
       # voices (tune through the sampler's per-hit shift), the 808's own

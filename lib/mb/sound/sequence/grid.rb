@@ -38,7 +38,16 @@ module MB
           bd: 36, sd: 38, rim: 37, cp: 39, ch: 42, hh: 42, oh: 46, cb: 56, cy: 49, cymbal: 49,
           lt: 45, mt: 47, ht: 50, conga: 63, high_conga: 62, mid_conga: 63,
           lc: 64, mc: 63, hc: 62, clave: 75,
+          # (fixes-20, the maintainer's pick: the hi-hat spellings people type)
+          hihat: 42, hi_hat: 42, open_hihat: 46, open_hi_hat: 46,
         }.merge(EXTENDED_DRUMS).freeze
+
+        # Row names people guess that the spell checker can't reach, and the
+        # row they meant (fixes-20; suggestions only, not row names).
+        ROW_GUESSES = {
+          closed_hihat: :closed_hat, closed_hi_hat: :closed_hat, kickdrum: :kick, kick_drum: :kick, bassdrum: :kick,
+          snare_drum: :snare, snaredrum: :snare, handclap: :clap, hand_clap: :clap, tom: :mid_tom, toms: :mid_tom,
+        }.freeze
 
         # Step characters.  Values are a Hash of Seq::Step attributes for a
         # hit (merged over the defaults), :rest for an empty step, :tie for a
@@ -95,7 +104,12 @@ module MB
         def self.row_value(name, map = {})
           v = map.fetch(name) { name.is_a?(Symbol) ? GM_DRUMS.fetch(name) { ROW_ALIASES[name] } : name }
           v = v.number if v.is_a?(MB::Sound::Note)
-          raise ArgumentError, "Unknown grid row #{name.inspect}; use a GM drum name (#{GM_DRUMS.keys.first(6).join(', ')}, ...), a Note, a number, or map: {}" unless v.is_a?(Numeric)
+          unless v.is_a?(Numeric)
+            # (fixes-20: suggest the row names, `snair` -> snare)
+            hint = name.is_a?(Symbol) ? Form.suggest(name, GM_DRUMS.keys + ROW_ALIASES.keys + map.keys.grep(Symbol)) : ''
+            hint = "\nDid you mean?  #{ROW_GUESSES[name].inspect}" if hint.empty? && ROW_GUESSES.key?(name)
+            raise ArgumentError, "Unknown grid row #{name.inspect}; use a GM drum name (#{GM_DRUMS.keys.first(6).join(', ')}, ...), a Note, a number, or map: {}#{hint}"
+          end
           v
         end
       end
@@ -354,9 +368,45 @@ module MB
           Kit.new(@rows.to_h { |k, c| [k, names.include?(k) ? c.nofill(name) : c] })
         end
 
-        # Returns a single Clip with all rows stacked (see Clip#&).
+        # The longest span (whole notes) Kit#to_clip unrolls rows of
+        # different lengths into, so they loop as one clip (64 bars of 4/4).
+        TO_CLIP_MAX_SPAN = 64r
+
+        # Returns a single Clip with all rows stacked (see Clip#&).  When
+        # every row loops (`grid(...).loop.to_clip`), the stack loops too,
+        # with the first row's seed and alignment; rows of different lengths
+        # (polymeter) are first repeated to their common length, up to
+        # TO_CLIP_MAX_SPAN.  Clip#& plays each row's first cycle, so a
+        # row's variations (`vary: true`) settle on cycle 0's version, as in
+        # Kit#fill.  When only some rows loop, or the common length is too
+        # long, the stack plays once and a warning says why.
         def to_clip
-          @rows.values.reduce(:&)
+          clips = @rows.values
+          return nil if clips.empty?
+
+          looping = clips.select(&:looping?)
+          return clips.reduce(:&) if looping.empty?
+
+          if looping.length < clips.length
+            once = @rows.reject { |_, c| c.looping? }.keys
+            warn "Kit#to_clip: #{once.length == 1 ? 'row' : 'rows'} #{once.map(&:inspect).join(', ')} #{once.length == 1 ? "doesn't" : "don't"} loop, " \
+                 'so the stacked clip plays once; loop every row (grid(...).loop.to_clip) or the result (.to_clip.loop)'
+            return clips.reduce(:&)
+          end
+
+          first = clips.first
+          lengths = clips.map(&:length).uniq
+          return clips.reduce(:&).loop(seed: first.seed, align: first.align) if lengths.length == 1
+
+          span = lengths.map { |l| Rational(l) }.reduce { |a, b| Rational(a.numerator.lcm(b.numerator), a.denominator.gcd(b.denominator)) }
+          if span > TO_CLIP_MAX_SPAN || lengths.any? { |l| l <= 0 }
+            warn "Kit#to_clip: the rows' lengths (#{lengths.map { |l| RubyValue.to_ruby(l) }.join(', ')} whole notes) line up only after " \
+                 "#{RubyValue.to_ruby(span)}, so the stacked clip plays once; play the Kit itself on a drum machine to keep each row's own loop"
+            return clips.reduce(:&)
+          end
+
+          # (Clip#repeated: #repeat without its warning for looping clips)
+          clips.map { |c| c.length == span ? c : c.send(:repeated, (span / c.length).to_i) }.reduce(:&).loop(seed: first.seed, align: first.align)
         end
 
         def to_s

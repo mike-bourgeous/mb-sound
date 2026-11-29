@@ -141,6 +141,43 @@ module MB
         Flams.new(notes.trigger, notes.flam_mark, spacing: flam)
       end
 
+      # The rows of grid Kit +kit+ grouped by the voice each plays, for the
+      # drum machines' kits (Machine#voice_sources, TR808.voice_sources):
+      # the block gives the voice a row name or GM note names, or nil.  A
+      # row naming no voice raises with the +voices+ and a did-you-mean
+      # over +names+; rows whose voice +only+ (voice names, or nil for all)
+      # leaves out play nothing and warn once per call site (fixes-20: a
+      # funk_kit grid's clap row was silently dropped).  +label+ names the
+      # kit in messages.
+      def row_groups(kit, only:, label:, voices:, names:, &voice_name)
+        groups = Hash.new { |h, k| h[k] = [] }
+        dropped = []
+        kit.each do |row, clip|
+          key = voice_name.call(row) || voice_name.call(clip.values.first)
+          unless key
+            hint = row.is_a?(Symbol) ? Form.suggest(row, names) : ''
+            raise ArgumentError, "Grid row #{row.inspect} doesn't name a #{label} voice (voices: #{voices.join(', ')})#{hint}"
+          end
+          if only.nil? || only.include?(key)
+            groups[key] << clip
+          else
+            dropped << (row == key ? row.inspect : "#{row.inspect} (#{key})")
+          end
+        end
+        unless dropped.empty?
+          one = dropped.length == 1
+          Internal.warn_once_per_site(
+            [:kit_rows, label, only],
+            "grid #{one ? 'row' : 'rows'} #{dropped.join(', ')} #{one ? 'plays' : 'play'} nothing on this #{label} kit, " \
+            "which plays only #{only.join(', ')} (rows name those voices, their aliases, or GM drum names such as hat for closed_hat)"
+          )
+        end
+        # Without the default, so reading a voice the grid doesn't play
+        # (e.g. the open hat's choke from the closed hat) gives nil
+        groups.default_proc = nil
+        groups
+      end
+
       # True if +source+ may play flam-marked notes: a clip or grid with a
       # flam mark, or a Notes or Stream reading one (see .sequenced?).
       # Live input and MIDI files have none (MIDI 1.0 has no flam).
