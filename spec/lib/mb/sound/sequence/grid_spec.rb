@@ -91,6 +91,16 @@ RSpec.describe(MB::Sound::Sequence::Grid) do
       expect { MB::Sound.grid(16, bongo_drum: 'x') }.to raise_error(ArgumentError, /Unknown grid row/)
       expect { MB::Sound.grid(16, kick: 'x')[:snare] }.to raise_error(KeyError, /No row/)
     end
+
+    # (fixes-20, a song writer's guessed row names)
+    it 'suggests row names for typos and common guesses' do
+      expect { MB::Sound.grid(16, snair: 'x') }.to raise_error(ArgumentError, /Unknown grid row :snair.*\nDid you mean\?  :snare/m)
+      expect { MB::Sound.grid(16, hihat: 'x') }.to raise_error(ArgumentError, /Unknown grid row :hihat.*\nDid you mean\?  :hat/m)
+      expect { MB::Sound.grid(16, open_hihat: 'x') }.to raise_error(ArgumentError, /Did you mean\?  :open_hat/)
+      expect { MB::Sound.grid(16, wobble: 'x', map: { wibble: 60 }) }.to raise_error(ArgumentError, /Did you mean\?  :wibble/)
+      expect(MB::Sound::Sequence::Grid::ROW_GUESSES.values).to all(satisfy { |v| MB::Sound::Sequence::Grid.row_value(v) })
+      expect(MB::Sound::Sequence::Grid::ROW_GUESSES.keys & (MB::Sound::Sequence::Grid::GM_DRUMS.keys + MB::Sound::Sequence::Grid::ROW_ALIASES.keys)).to be_empty
+    end
   end
 
   # (omnibus19; Kez, panel 3: seq(two_step, two_step_b) raised, though its

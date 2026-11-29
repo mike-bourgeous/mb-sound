@@ -40,6 +40,14 @@ module MB
           lc: 64, mc: 63, hc: 62, clave: 75,
         }.merge(EXTENDED_DRUMS).freeze
 
+        # Row names people guess that the spell checker can't reach, and the
+        # row they meant (fixes-20; suggestions only, not row names).
+        ROW_GUESSES = {
+          hihat: :hat, hi_hat: :hat, closed_hihat: :closed_hat, closed_hi_hat: :closed_hat,
+          open_hihat: :open_hat, open_hi_hat: :open_hat, kickdrum: :kick, kick_drum: :kick, bassdrum: :kick,
+          snare_drum: :snare, snaredrum: :snare, handclap: :clap, hand_clap: :clap, tom: :mid_tom, toms: :mid_tom,
+        }.freeze
+
         # Step characters.  Values are a Hash of Seq::Step attributes for a
         # hit (merged over the defaults), :rest for an empty step, :tie for a
         # step that holds the previous hit (MB::Sound::Tie), or :ignore
@@ -95,7 +103,12 @@ module MB
         def self.row_value(name, map = {})
           v = map.fetch(name) { name.is_a?(Symbol) ? GM_DRUMS.fetch(name) { ROW_ALIASES[name] } : name }
           v = v.number if v.is_a?(MB::Sound::Note)
-          raise ArgumentError, "Unknown grid row #{name.inspect}; use a GM drum name (#{GM_DRUMS.keys.first(6).join(', ')}, ...), a Note, a number, or map: {}" unless v.is_a?(Numeric)
+          unless v.is_a?(Numeric)
+            # (fixes-20: suggest the row names, `snair` -> snare)
+            hint = name.is_a?(Symbol) ? Form.suggest(name, GM_DRUMS.keys + ROW_ALIASES.keys + map.keys.grep(Symbol)) : ''
+            hint = "\nDid you mean?  #{ROW_GUESSES[name].inspect}" if hint.empty? && ROW_GUESSES.key?(name)
+            raise ArgumentError, "Unknown grid row #{name.inspect}; use a GM drum name (#{GM_DRUMS.keys.first(6).join(', ')}, ...), a Note, a number, or map: {}#{hint}"
+          end
           v
         end
       end

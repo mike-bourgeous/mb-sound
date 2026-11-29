@@ -160,6 +160,14 @@ module MB
             v = voice_name(r)
             [r, v ? (gm_notes(v).first || 0) : nil]
           }.compact
+          # (fixes-20: a typo of one of this kit's own voice names, which
+          # the GM row names can't suggest)
+          rows.each_key do |r|
+            next if map.key?(r) || !r.is_a?(Symbol) || Sequence::Grid::GM_DRUMS.key?(r) || Sequence::Grid::ROW_ALIASES.key?(r)
+
+            hint = Form.suggest(r, names + @aliases.keys)
+            raise ArgumentError, "Grid row #{r.inspect} doesn't name a #{@name} voice (voices: #{names.join(', ')})#{hint}" unless hint.empty?
+          end
           MB::Sound.grid(division, map: map, **rows).played_by(self)
         end
 
@@ -340,14 +348,7 @@ module MB
           only = only && Array(only).map { |v| key!(v) }
 
           if source.is_a?(Sequence::Kit)
-            groups = Hash.new { |h, k| h[k] = [] }
-            source.each do |row, clip|
-              key = voice_name(row) || voice_name(clip.values.first)
-              raise ArgumentError, "Grid row #{row.inspect} doesn't name a #{@name} voice (voices: #{names.join(', ')})" unless key
-              groups[key] << clip if only.nil? || only.include?(key)
-            end
-            groups.default_proc = nil
-            return groups
+            return Drums.row_groups(source, only: only, label: @name, voices: names, names: names + @aliases.keys) { |r| voice_name(r) }
           end
 
           gm = names.to_h { |v| [v, @voices[v].gm] }

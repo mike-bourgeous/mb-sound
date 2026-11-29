@@ -288,16 +288,7 @@ module MB
           only = only && Array(only).map { |v| voice_name(v) || raise(ArgumentError, "Unknown TR-808 voice #{v.inspect}") }
 
           if source.is_a?(Sequence::Kit)
-            groups = Hash.new { |h, k| h[k] = [] }
-            source.each do |row, clip|
-              key = voice_name(row) || voice_name(clip.values.first)
-              raise ArgumentError, "Grid row #{row.inspect} doesn't name a TR-808 voice (voices: #{VOICES.keys.join(', ')})" unless key
-              groups[key] << clip if only.nil? || only.include?(key)
-            end
-            # Without the default, so reading a voice the grid doesn't play
-            # (e.g. the open hat's choke from the closed hat) gives nil
-            groups.default_proc = nil
-            return groups
+            return Drums.row_groups(source, only: only, label: 'TR-808', voices: VOICES.keys, names: VOICES.keys + ALIASES.keys) { |r| voice_name(r) }
           end
 
           gm = GM_MAP.merge(map.to_h { |v, notes|

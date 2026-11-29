@@ -87,6 +87,25 @@ RSpec.describe(MB::Sound::Drums::Machine, :aggregate_failures) do
       expect { m.kit(MB::Sound.grid(16, snare: 'x...')) }.to raise_error(ArgumentError, /snare.*voice/)
     end
 
+    # (fixes-20, a song writer's funk_kit grid: rows for voices only: left
+    # out played nothing without a word; row names a kit's own voices
+    # aren't GM names got no suggestion)
+    it 'warns about grid rows for voices only: leaves out, and suggests voice names for rows a kit lacks' do
+      g = MB::Sound.grid(16, kick: 'x...', hat: 'x.x.', clap: '..x.', cb: '...x')
+      k = nil
+      expect { k = MB::Sound.tr808(g, only: [:kick, :snare, :closed_hat, :open_hat]) }.to output(
+        /warning: grid rows :clap, :cb \(cowbell\) play nothing on this TR-808 kit, which plays only kick, snare, closed_hat, open_hat \(rows name those voices, their aliases, or GM drum names such as hat for closed_hat\)/
+      ).to_stderr
+      expect(k.names).to eq([:kick, :closed_hat])
+      expect { MB::Sound.tr909(MB::Sound.grid(16, kick: 'x...', clap: '..x.'), only: [:kick, :closed_hat]) }.to output(
+        /grid row :clap plays nothing on this tr909 kit, which plays only kick, closed_hat/
+      ).to_stderr
+      expect { MB::Sound.tr808(g) }.not_to output.to_stderr
+
+      m = MB::Sound.kit { voice(:thump) { t }; voice(:tick, as: :tik) { t } }
+      expect { m.kit(m.grid(16, thmp: 'x...')) }.to raise_error(ArgumentError, /Grid row :thmp doesn't name a kit voice.*Did you mean\?  :thump/m)
+    end
+
     it 'routes MIDI by GM notes, gm:, and map:' do
       m = MB::Sound.kit { voice(:kick) { t }; voice(:zap, gm: 60) { t }; voice(:quiet) { t } }
       expect(m.voices[:kick].gm).to eq([36])
