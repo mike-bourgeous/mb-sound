@@ -1,0 +1,169 @@
+module MB
+  module Sound
+    # The melodic 808 (melodic-808-1, 2026-11-29; the maintainer: "I do
+    # want a melodic 808 bass in the next persona track, probably"): the
+    # TR-808 kick's body played on notes as a bass, as trap, hip-hop, and
+    # jungle producers tune and hold an 808 kick.  Each note strikes the
+    # kick's resonator (Drums::TR808::Build.kick_body: its pitch starts
+    # +punch+ above the note and falls onto it over +sweep+) at the note's
+    # pitch, so it lands in tune; the ring falls 60 dB over +decay+ while
+    # the note is held and over +release+ after it.  Mono: a note that
+    # starts while another is held (a slide, `~A1`, or any overlap) glides
+    # there over +glide+ without a new strike (+retrigger: :legato+, the
+    # default; :always strikes every note, gliding still).  The kick's
+    # click (+click+, brighter and taller with +tone+), then a drive stage
+    # (the kick's soft clipper, driven up to +30 dB by +drive+) for the
+    # harmonics that carry an 808 on small speakers.
+    #
+    # A strike plays on one of two rings in turn and chokes the other over
+    # CHOKE seconds, so a note struck while the last one rings starts
+    # clean, without the click of a resonator restarted mid-cycle or the
+    # level a ping adds to a ringing one (as a sampler fades a stolen
+    # voice; the 808 kick itself adds, which a drum never minds).
+    #
+    # Presets are settings of one voice (every setting a Param, the
+    # settings a track turns into knobs in KNOB_PARAMS):
+    #
+    #     play bass808(seq(E1.n4, E1.n8, (~G1).n8, A1.n2))   # a slide into A1
+    #     play bass808(E1, :dirty_808)                       # one note
+    #     track :bass, seq(E1.n2, (~A1).n4, G1.n4).loop, L.inst.trap_808
+    #     turn :"bass/drive", 0.8
+    module Bass808
+      extend Presettable
+
+      # The settings a voice reads (all Params, below).
+      VOICE_KEYS = %i[decay release glide punch sweep drive tone click retrigger].freeze
+
+      # Retrigger modes: :legato (notes overlapping a held one glide on
+      # without a strike) or :always (every note strikes; overlaps still
+      # glide).
+      RETRIGGERS = %i[legato always].freeze
+
+      preset_family :bass808, kind: :instrument, label: 'melodic 808 preset', keys: VOICE_KEYS + %i[level],
+        about: 'Melodic 808 bass: the TR-808 kick on notes, gliding: bass808(clip, :trap_808), L.inst.trap_808.(clip)',
+        apply: ->(name, source = nil, **o) { MB::Sound.bass808(source, name, **o) },
+        code: ->(e) { "bass808(midi, #{e.name.inspect})" }
+
+      param :decay, 3.0, range: 0.05..30.0, curve: :exp, unit: 's', description: 'Seconds the ring takes to fall 60 dB while the note is held (30: about a held tone)'
+      param :release, 0.3, range: 0.005..10.0, curve: :exp, unit: 's', description: 'Seconds the ring takes to fall 60 dB after the note ends'
+      param :glide, 0.08, range: 0.0..1.0, unit: 's', description: 'Seconds a slide (or any note that starts while another is held) takes to glide to its pitch (0 jumps)'
+      param :punch, 0.6, range: 0.0..3.0, description: 'How far above the note each strike starts, as a share of its frequency (0.45: the 808 kick\'s pitch sigh; 1: an octave up)'
+      param :sweep, 0.04, range: 0.005..0.5, curve: :exp, unit: 's', description: 'Seconds the strike\'s pitch takes to fall onto the note'
+      param :drive, 0.5, range: 0.0..1.0, description: 'Soft clipping (0: the 808 kick\'s clipper alone, 1: driven 30 dB harder): the harmonics small speakers play'
+      param :tone, 0.5, range: 0.0..1.0, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
+      param :click, 0.5, range: 0.0..4.0, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
+      param :retrigger, :legato, range: RETRIGGERS, description: 'Which notes strike: :legato (a note that starts while another is held glides there without a strike) or :always (read when built)'
+      param :level, 0.349, range: 0.0..4.0, description: 'Output gain (presets: the louder of the Bench\'s two bass phrases at about -12 LUFS before the master, the library\'s instrument level)'
+
+      # Seconds a ring takes to fall 60 dB once the other ring is struck.
+      CHOKE = 0.004
+
+      # The body's gain into the drive stage (the 808 kick's).
+      BODY = 0.8
+
+      # The drive stage's clip threshold and limit (the 808 kick's).
+      CLIP = [0.8, 1.0].freeze
+
+      # Octaves of gain into the clipper at drive 1 (2 ** (5 × drive): up
+      # to 30 dB, so a hard-driven ring stays gritty some 30 dB into its
+      # fall).
+      DRIVE_OCTAVES = 5
+
+      # Settings a track turns into knobs (Arrangement::TrackKnobs): the
+      # ones the voice reads as signals.  retrigger is build-time and level
+      # is the track's fader.
+      KNOB_PARAMS = %i[decay release glide punch sweep drive tone click].freeze
+
+      preset :trap_808, about: 'A trap 808: a long ring that falls onto each note, slides gliding between notes, some drive',
+        tags: %i[808 bass sub trap hip_hop long]
+
+      preset :dirty_808, about: 'A distorted 808: driven hard into the clipper, a bigger punch and a brighter click, for small speakers',
+        tags: %i[808 bass distorted dirty drill trap],
+        decay: 2.5, punch: 0.8, sweep: 0.05, drive: 0.9, tone: 0.7, click: 1.0, glide: 0.1, level: 0.286
+
+      preset :jungle_808, about: 'A jungle 808: shorter and punchier, quick slides, for long bass notes under fast breaks',
+        tags: %i[808 bass sub jungle dnb short],
+        decay: 1.2, release: 0.1, glide: 0.05, punch: 0.45, sweep: 0.03, drive: 0.3, tone: 0.6, click: 0.8, level: 0.485
+
+      preset :clean_808, about: 'A clean held 808: a gentle fall onto the note, then a near-sustained sine for as long as the note',
+        tags: %i[808 bass sub clean held],
+        decay: 12.0, release: 0.2, glide: 0.06, punch: 0.25, sweep: 0.03, drive: 0.0, click: 0.3, level: 0.85
+
+      module_function
+
+      # The settings of preset +name+ with the declared defaults for what
+      # it leaves out, then +overrides+ (nil values ignored).
+      def settings(name, **overrides)
+        declared = preset_params.transform_values(&:default)
+        declared.merge(preset_settings(name)).merge(overrides.compact)
+      end
+
+      # The melodic 808 (see Bass808Methods#bass808): a mono Synth playing
+      # #voice on +source+'s notes, times the preset's level.  +seed+ seeds
+      # the Synth (drawn when nil).
+      def build(source, name, seed: nil, **overrides)
+        s = settings(name, **overrides)
+        out = MB::Sound.synth(source, voices: 1, seed: seed) { |v| voice(v, s) }
+        level = s[:level]
+        level.is_a?(Numeric) && level == 1 ? out : out * level
+      end
+
+      # One melodic 808 voice on +notes+ (a Notes: a Synth lane), with
+      # settings +s+ (a Hash of VOICE_KEYS: numbers or nodes; retrigger a
+      # Symbol).
+      def voice(notes, s)
+        s = preset_params.transform_values(&:default).merge(s)
+        retrigger = s[:retrigger].to_sym
+        raise ArgumentError, "Unknown bass808 retrigger #{retrigger.inspect} (#{RETRIGGERS.map(&:inspect).join(', ')})" unless RETRIGGERS.include?(retrigger)
+
+        t = notes.trigger(legato: retrigger == :legato)
+        freq = notes.hz.glide(s[:glide], legato: true).freq
+        held = s[:release] + notes.gate * (s[:decay] - s[:release])
+
+        # (two rings struck in turn, the one not struck last choked)
+        a, b = turns(t)
+        build = Drums::TR808::Build
+        ring_a = build.kick_body(t * a, freq, decay: choked(held, a), sigh: s[:punch], sweep: s[:sweep])
+        ring_b = build.kick_body(t * b, freq, decay: choked(held, b), sigh: s[:punch], sweep: s[:sweep])
+        body = (ring_a + ring_b) * BODY
+
+        mix = amount?(s[:click]) ? Drums.mix(body, build.kick_click(t, s[:tone], s[:click])) : body
+        gain = amount?(s[:drive]) ? 2**(s[:drive] * DRIVE_OCTAVES) : 1
+        (gain == 1 ? mix : mix * gain).softclip(*CLIP).named('808 bass')
+      end
+
+      # The turns of strikes +t+ between two rings: two nodes, 1 while the
+      # first (or second) ring has the latest strike, else 0, changing on
+      # the strike's sample (strikes counted: odd counts are the first
+      # ring's).
+      def turns(t)
+        count = t.ceil.aclip(0, 1).integral(per: :sample)
+        half = count * 0.5
+        a = (half - half.floor) * 2
+        [a, 1 - a]
+      end
+
+      # A ring's decay: +held+ while +turn+ is 1, CHOKE otherwise.
+      def choked(held, turn)
+        (held - CHOKE) * turn + CHOKE
+      end
+
+      # A one-note clip of +pitch+ (a Note or MIDI number), a half note.
+      def note_clip(pitch)
+        MB::Sound.seq(pitch.is_a?(Numeric) ? Note.new(pitch) : pitch).n2
+      end
+
+      # Two bars of an 808 line in E (slides into A1 and back to E1), for
+      # auditions (`play L.inst.trap_808`).
+      def phrase
+        e1, g1, a1, b1, d2 = %i[E1 G1 A1 B1 D2].map { |n| Note.new(n) }
+        MB::Sound.seq(e1.n4, e1.n8, (~g1).n8, a1.n4, R.n8, e1.n8, e1.n4.d, (~d2).n8, (~b1).n4, e1.n4)
+      end
+
+      # True unless +x+ is a number 0 (nodes count: a knob may move).
+      def amount?(x)
+        !(x.is_a?(Numeric) && x == 0)
+      end
+    end
+  end
+end
