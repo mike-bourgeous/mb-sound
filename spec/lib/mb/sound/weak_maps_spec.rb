@@ -43,7 +43,7 @@ RSpec.describe('weak maps in lib/') do
   # ObjectSpace::WeakMaps hold keys and values weakly: nothing they hold is
   # kept by them, so a listing is enough (a value may go before its key).
   WEAK_MAPS = [
-    'arg_types.rb TAGS', 'graph_node.rb @structure_watch', 'exit_close.rb @registry', 'graph_io.rb @rack_documents',
+    'graph_node/loop_player_restretch.rb @guides', 'arg_types.rb TAGS', 'graph_node.rb @structure_watch', 'exit_close.rb @registry', 'graph_io.rb @rack_documents',
     'session.rb @file_readers', 'rack.rb LATENCIES', 'rack.rb GRAPHS', 'graph_node/resample.rb PENDING', 'midi/stream.rb @readers',
     'midi/destination.rb @all', 'graph_node/tee.rb made', 'mastering/match.rb @sample_references', 'graph_node/frozen_view.rb VIEWS',
     'graph_node/recipe.rb @other_bundles', 'session/racks.rb @app_keys', 'ui/sound_panes.rb COLLAPSED', 'ui/sound_panes.rb CHAINS',
