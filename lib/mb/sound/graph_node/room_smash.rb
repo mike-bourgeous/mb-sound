@@ -2,16 +2,19 @@ module MB
   module Sound
     module GraphNode
       # A drum room smash (room-smash-1, 2026-11-29): a kit through a fully
-      # wet small room, a compressor with a very low threshold and a slow
-      # attack, makeup that follows the threshold, and a softclip, blended
-      # against the dry kit.  The maintainer's live chain on an acoustic
-      # SoundFont kit (2026-11-21) as one library effect:
+      # wet small room, a compressor with a very low threshold, makeup that
+      # follows the threshold, and a softclip, blended against the dry kit.
+      # The maintainer's live chain on an acoustic SoundFont kit
+      # (2026-11-21) as one library effect:
       #
       #     master { it.reverb(:room, wet: 0.db).compress(threshold: -50.db, attack: 250.ms).*(30.db).softclip(0.7, 1) }
       #
-      # is `master { it.room_smash }` (the same gains: the compressor's
-      # reference-level auto makeup gives +24 dB at -50 dB, and the drive
-      # the other +6 dB).
+      # is `master { it.room_smash(:slow_smash) }` (the same gains: the
+      # compressor's reference-level auto makeup gives +24 dB at -50 dB, and
+      # the drive the other +6 dB).  The default preset attacks faster (10
+      # ms) with less drive (3 dB), so only the first milliseconds of each
+      # hit reach the softclip (his Bench pick, round 2: "The clipping
+      # should generally only hit the attack").
       #
       # Knobs (numbers, or nodes such as knobs, which turn without a
       # rebuild):
@@ -24,10 +27,11 @@ module MB
       #   and its makeup with it (the compressor's auto_makeup: the gain
       #   change at -18 dBFS given back), so harder doesn't mean quieter.
       # - +punch+: the compressor's attack (seconds, a Length such as
-      #   250.ms, or a node): longer lets more of each hit through before
-      #   the smash clamps down.
-      # - +drive+: gain into the softclip (dB like 6.db, or a linear gain;
-      #   default 6.db).
+      #   10.ms, or a node; default 10 ms): longer lets more of each hit
+      #   through, hot, before the smash clamps down, so more of it clips
+      #   (0 clips nothing at the defaults).
+      # - +drive+: gain into the softclip (dB like 3.db, or a linear gain;
+      #   default 3.db).
       # - +blend+: 0..1, the smashed sound against the dry input (a linear
       #   crossfade as in #blend: 0.5 is "New York" parallel compression,
       #   1 the smashed sound alone).
@@ -68,12 +72,14 @@ module MB
 
         param :room, 1.0, range: 0.0..2.0, description: 'Room reverb level against the dry sound (linear gain, or dB like -6.db)'
         param :smash, 0.8, range: 0.0..1.0, description: 'How hard: moves the threshold (-10 dB at 0, -60 dB at 1) and the makeup together'
-        param :punch, 0.25, range: 0.0..0.5, unit: 's', description: 'Compressor attack: longer lets more of each hit through'
-        param :drive, 6.db, range: -12.db..24.db, description: 'Gain into the softclip (dB like 6.db, or a linear gain)'
+        param :punch, 0.01, range: 0.0..0.5, unit: 's', description: 'Compressor attack: longer lets more of each hit through (and clip)'
+        param :drive, 3.db, range: -12.db..24.db, description: 'Gain into the softclip (dB like 3.db, or a linear gain)'
         param :blend, 1.0, range: 0.0..1.0, description: 'Smashed against dry, a linear crossfade (0.5 parallel, 1 smashed alone)'
 
-        preset :room_smash, room: 1.0, smash: 0.8, punch: 0.25, drive: 6.db, blend: 1.0,
-          tags: %i[drums crushed compression], about: 'A kit through a fully wet room, smashed: -50 dB threshold, 250 ms attack, softclip'
+        preset :room_smash, room: 1.0, smash: 0.8, punch: 0.01, drive: 3.db, blend: 1.0,
+          tags: %i[drums crushed compression], about: 'A kit through a fully wet room, smashed: -50 dB threshold, 10 ms attack, softclip on the attacks'
+        preset :slow_smash, room: 1.0, smash: 0.8, punch: 0.25, drive: 6.db, blend: 1.0,
+          tags: %i[drums crushed compression], about: 'The 2026-11-21 live chain: 250 ms attack and 6 dB of drive, so whole hits clip'
 
         # The default preset (GraphNode#room_smash without a preset name).
         DEFAULT_PRESET = :room_smash
@@ -104,7 +110,7 @@ module MB
           end
           punch = s[:punch]
           if punch.is_a?(Numeric) && !(punch.real? && punch >= 0)
-            raise ArgumentError, "room_smash punch: is an attack time (seconds, 250.ms, or a node; got #{punch.inspect})"
+            raise ArgumentError, "room_smash punch: is an attack time (seconds, 10.ms, or a node; got #{punch.inspect})"
           end
           drive = gain(s[:drive], 'drive')
           blend = s[:blend]
