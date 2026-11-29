@@ -134,12 +134,9 @@ module MB
 
       # The turns of strikes +t+ between two rings: two nodes, 1 while the
       # first (or second) ring has the latest strike, else 0, changing on
-      # the strike's sample (strikes counted: odd counts are the first
-      # ring's).
+      # the strike's sample (see Turns).
       def turns(t)
-        count = t.ceil.aclip(0, 1).integral(per: :sample)
-        half = count * 0.5
-        a = (half - half.floor) * 2
+        a = Turns.new(t)
         [a, 1 - a]
       end
 
@@ -163,6 +160,58 @@ module MB
       # True unless +x+ is a number 0 (nodes count: a knob may move).
       def amount?(x)
         !(x.is_a?(Numeric) && x == 0)
+      end
+
+      # Whose turn it is to ring (see Bass808.turns): 0 until the first
+      # strike of +trigger+ (any sample above 0), then 1 and 0 in turn, each
+      # strike flipping it on its own sample.  Plumbing: the inspector hides
+      # it with the note wiring.  (A count of strikes through ceil, an
+      # integral, and floor gave the same samples, but put three
+      # unexplained math rows in the inspector.)
+      class Turns
+        include GraphNode
+        include GraphNode::SampleRateHelper
+        node_traits memory: :short, fresh: 'which of the two 808 rings has the latest strike: a rebuilt voice starts on the first'
+
+        def initialize(trigger)
+          @trigger = trigger.get_sampler
+          @sample_rate = trigger.sample_rate.to_f
+          @turn = 0.0
+          @buf = nil
+          @node_type_name = '808 turns'
+        end
+
+        def sources
+          { trigger: @trigger }
+        end
+
+        # The turn for each sample of the next +count+ of the trigger (nil
+        # once it has ended).  Buffers without a strike fill with the turn;
+        # buffers with one step through their samples.
+        def sample(count)
+          t = @trigger.sample(count)
+          return nil if t.nil?
+
+          n = t.length
+          @buf = Numo::SFloat.zeros(n) if @buf.nil? || @buf.length != n
+          if n == 0 || t.max <= 0
+            @buf.fill(@turn)
+            return @buf
+          end
+
+          from = 0
+          i = 0
+          while i < n
+            if t[i] > 0
+              Kernels.fill_range(@buf, from, i, @turn) if i > from
+              @turn = 1.0 - @turn
+              from = i
+            end
+            i += 1
+          end
+          Kernels.fill_range(@buf, from, n, @turn)
+          @buf
+        end
       end
     end
   end
