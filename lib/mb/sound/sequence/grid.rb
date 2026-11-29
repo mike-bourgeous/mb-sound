@@ -38,13 +38,14 @@ module MB
           bd: 36, sd: 38, rim: 37, cp: 39, ch: 42, hh: 42, oh: 46, cb: 56, cy: 49, cymbal: 49,
           lt: 45, mt: 47, ht: 50, conga: 63, high_conga: 62, mid_conga: 63,
           lc: 64, mc: 63, hc: 62, clave: 75,
+          # (fixes-20, the maintainer's pick: the hi-hat spellings people type)
+          hihat: 42, hi_hat: 42, open_hihat: 46, open_hi_hat: 46,
         }.merge(EXTENDED_DRUMS).freeze
 
         # Row names people guess that the spell checker can't reach, and the
         # row they meant (fixes-20; suggestions only, not row names).
         ROW_GUESSES = {
-          hihat: :hat, hi_hat: :hat, closed_hihat: :closed_hat, closed_hi_hat: :closed_hat,
-          open_hihat: :open_hat, open_hi_hat: :open_hat, kickdrum: :kick, kick_drum: :kick, bassdrum: :kick,
+          closed_hihat: :closed_hat, closed_hi_hat: :closed_hat, kickdrum: :kick, kick_drum: :kick, bassdrum: :kick,
           snare_drum: :snare, snaredrum: :snare, handclap: :clap, hand_clap: :clap, tom: :mid_tom, toms: :mid_tom,
         }.freeze
 

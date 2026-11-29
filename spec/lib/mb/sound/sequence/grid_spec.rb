@@ -82,6 +82,14 @@ RSpec.describe(MB::Sound::Sequence::Grid) do
       expect { expect(long.to_clip).not_to be_looping }.to output(/line up only after .*play the Kit itself on a drum machine/).to_stderr
     end
 
+    # (fixes-20, the maintainer's pick: real aliases, not suggestions)
+    it 'plays hihat and hi_hat as the closed hat and open_hihat and open_hi_hat as the open hat, on drum machines too' do
+      kit = MB::Sound.grid(16, hihat: 'x', hi_hat: 'x', open_hihat: 'x', open_hi_hat: 'x')
+      expect(kit.rows.values.map { |r| r.events[0].value }).to eq([42, 42, 46, 46])
+      expect(MB::Sound.tr808(MB::Sound.grid(16, hihat: 'x...', open_hi_hat: '..x.')).names).to eq([:closed_hat, :open_hat])
+      expect(MB::Sound.tr909(MB::Sound.grid(16, hi_hat: 'x...', open_hihat: '..x.')).names).to eq([:closed_hat, :open_hat])
+    end
+
     it 'accepts drum machine row aliases and GM conga names' do
       kit = MB::Sound.grid(16, bd: 'x', oh: 'x', cymbal: 'x', mid_conga: 'x', low_conga: 'x', cabasa: 'x')
       expect(kit.rows.values.map { |r| r.events[0].value }).to eq([36, 46, 49, 63, 64, 69])
@@ -95,8 +103,8 @@ RSpec.describe(MB::Sound::Sequence::Grid) do
     # (fixes-20, a song writer's guessed row names)
     it 'suggests row names for typos and common guesses' do
       expect { MB::Sound.grid(16, snair: 'x') }.to raise_error(ArgumentError, /Unknown grid row :snair.*\nDid you mean\?  :snare/m)
-      expect { MB::Sound.grid(16, hihat: 'x') }.to raise_error(ArgumentError, /Unknown grid row :hihat.*\nDid you mean\?  :hat/m)
-      expect { MB::Sound.grid(16, open_hihat: 'x') }.to raise_error(ArgumentError, /Did you mean\?  :open_hat/)
+      expect { MB::Sound.grid(16, closed_hihat: 'x') }.to raise_error(ArgumentError, /Unknown grid row :closed_hihat.*\nDid you mean\?  :closed_hat/m)
+      expect { MB::Sound.grid(16, kick_drum: 'x') }.to raise_error(ArgumentError, /Did you mean\?  :kick/)
       expect { MB::Sound.grid(16, wobble: 'x', map: { wibble: 60 }) }.to raise_error(ArgumentError, /Did you mean\?  :wibble/)
       expect(MB::Sound::Sequence::Grid::ROW_GUESSES.values).to all(satisfy { |v| MB::Sound::Sequence::Grid.row_value(v) })
       expect(MB::Sound::Sequence::Grid::ROW_GUESSES.keys & (MB::Sound::Sequence::Grid::GM_DRUMS.keys + MB::Sound::Sequence::Grid::ROW_ALIASES.keys)).to be_empty
