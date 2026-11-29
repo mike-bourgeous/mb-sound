@@ -577,7 +577,7 @@ module MB
         then a held sine).  Settings (Params, so they are knobs on a
         track): decay, release, glide, punch (a share of the note's
         frequency: 0.45 is the 808 kick's pitch sigh, 1 an octave, 20 a
-        zap), sweep (how long that fall takes), settle and settle_time
+        zap; or an Interval: 12.st, 50.cents, 1.oct), sweep (how long that fall takes), settle and settle_time
         (cents the pitch rings sharp after the fall, settling onto the
         note: off at 0), drive, drive_track (dB per octave of drive from
         E2: negative drives high notes less), shaper, cutoff, tone, click,
@@ -590,7 +590,7 @@ module MB
         (`turn :"bass/drive", 0.8`).  Slides are note marks: `(~G1).n4`
         slides from G1 into the next note.
       TEXT
-      commands :bass808, :melodic_808
+      commands :bass808, :melodic808
       note :library
       see :drums, :sequences, :library
       example 'an 808 line with slides' do

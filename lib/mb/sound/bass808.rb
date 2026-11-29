@@ -56,7 +56,7 @@ module MB
       param :decay, 3.0, range: 0.05..30.0, curve: :exp, unit: 's', description: 'Seconds the ring takes to fall 60 dB while the note is held (30: about a held tone)'
       param :release, 0.3, range: 0.005..10.0, curve: :exp, unit: 's', description: 'Seconds the ring takes to fall 60 dB after the note ends'
       param :glide, 0.08, range: 0.0..1.0, unit: 's', description: 'Seconds a slide (or any note that starts while another is held) takes to glide to its pitch (0 jumps)'
-      param :punch, 0.6, range: 0.0..24.0, description: 'How far above the note each strike starts, as a share of its frequency (0.45: the 808 kick\'s pitch sigh; 1: an octave up; 20: a zap from over four octaves up)'
+      param :punch, 0.6, range: 0.0..24.0, description: 'How far above the note each strike starts, as a share of its frequency (0.45: the 808 kick\'s pitch sigh; 1: an octave up; 20: a zap from over four octaves up), or an Interval (12.st, 50.cents, 1.oct)'
       param :sweep, 0.04, range: 0.005..0.5, curve: :exp, unit: 's', description: 'Seconds the strike\'s pitch takes to fall onto the note'
       param :settle, 0.0, range: -100.0..300.0, unit: 'cents', description: 'Cents the pitch rings sharp after the strike\'s fall, settling onto the note over settle_time (as some 808 samples ring 30-150 cents sharp, then settle)'
       param :settle_time, 0.6, range: 0.05..3.0, curve: :exp, unit: 's', description: 'Seconds the settle takes to land on the note'
@@ -148,6 +148,7 @@ module MB
         retrigger = s[:retrigger].to_sym
         raise ArgumentError, "Unknown bass808 retrigger #{retrigger.inspect} (#{RETRIGGERS.map(&:inspect).join(', ')})" unless RETRIGGERS.include?(retrigger)
 
+        s[:punch] = punch_share(s[:punch])
         t = notes.trigger(legato: retrigger == :legato)
         t = keytracked(t, notes, s[:keytrack]) if amount?(s[:keytrack])
         freq = notes.hz.glide(s[:glide], legato: true).freq
@@ -206,6 +207,14 @@ module MB
       def keytracked(t, notes, db_per_octave)
         per = db_per_octave * KEYTRACK_SCALE
         t * 10**((notes.number - KEYTRACK_NOTE) * per)
+      end
+
+      # +punch+ as the share of the note's frequency the strike starts
+      # above it: plain numbers and nodes as they are, an Interval (12.st,
+      # 50.cents, 1.oct) as its frequency ratio less 1 (12.st is 1, an
+      # octave up).
+      def punch_share(punch)
+        punch.is_a?(Interval) ? punch.ratio - 1 : punch
       end
 
       # A ring's decay: +held+ while +turn+ is 1, CHOKE otherwise.

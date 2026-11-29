@@ -187,6 +187,15 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
     zc = (1...x.size).select { |k| x[k - 1] < 0 && x[k] >= 0 }
     expect(rate.to_f / (zc[1] - zc[0])).to be > 15 * s::E2.frequency
     expect(described_class.preset_params[:punch].check(20)).to eq(20)
+
+    # Intervals (the maintainer: "Frequency multiple by default, but
+    # accepting .st, .cents, etc"): their ratio less 1
+    expect(samples(s.bass808(s::E2, **plain, punch: 12.st), 10)).to eq(samples(s.bass808(s::E2, **plain, punch: 1), 10))
+    expect(samples(s.bass808(s::E2, **plain, punch: 1.oct), 10)).to eq(samples(s.bass808(s::E2, **plain, punch: 1), 10))
+    cents = samples(s.bass808(s::E2, **plain, punch: 700.cents), 10)
+    expect((cents - samples(s.bass808(s::E2, **plain, punch: 2**(7 / 12.0) - 1), 10)).abs.max).to be < 1e-6
+    g = s.bass808(s.seq(s::E2).n2, punch: 7.st)
+    expect(g.to_ruby(inputs: { midi: s.seq(s::E2).n2 })).to include('punch: 7.st')
   end
 
   # melodic-808-3 (the maintainer: "Some of my 808ish samples ring maybe
@@ -224,7 +233,7 @@ RSpec.describe(MB::Sound::Bass808, :aggregate_failures) do
   it 'plays a pitch, either argument order, an entry, and its audition' do
     expect(samples(s.bass808(s::E1), 30).abs.max).to be > 0.1
     expect(samples(s.bass808(:dirty_808, s::A1), 30)).to eq(samples(s.bass808(s::A1, :dirty_808), 30))
-    expect(samples(s.melodic_808(28), 30)).to eq(samples(s.bass808(s::E1), 30))
+    expect(samples(s.melodic808(28), 30)).to eq(samples(s.bass808(s::E1), 30))
     expect(samples(s::L.inst.jungle_808.(s.seq(s::E1).n4), 30).abs.max).to be > 0.1
     pl = s::Playable.graph(s::L.inst.clean_808)
     expect(pl.description).to start_with('L.inst.clean_808 playing an 808 line')

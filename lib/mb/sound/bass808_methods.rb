@@ -15,13 +15,14 @@ module MB
       # release, glide, punch, sweep, drive, tone, click, retrigger, level;
       # numbers or nodes such as knobs).  +seed+ seeds the Synth's lane
       # (drawn when nil, as graph documents record; the voice itself has no
-      # randomness).  Alias #melodic_808.
+      # randomness).  Alias #melodic808.
       #
       #     play bass808(seq(E1.n4, E1.n8, (~G1).n8, A1.n2))     # a slide into A1
       #     play bass808(E1, :dirty_808)                         # one note
       #     play bass808(:jungle_808, A1)                        # (either order)
       #     track :bass, seq(E1.n2, (~A1).n4, G1.n4).loop, L.inst.trap_808
       #     play bass808(clip, decay: 1.5, glide: 0.15, drive: 0.7)
+      #     play bass808(E1, punch: 12.st)                       # the strike starts an octave up (punch: 1)
       def bass808(source = nil, name = :trap_808, seed: nil, **settings)
         source, name = name, source if source.is_a?(Symbol)
         name = :trap_808 if name.nil?
@@ -29,7 +30,7 @@ module MB
         source ||= midi
         Bass808.build(source, name, seed: seed, **settings)
       end
-      alias melodic_808 bass808
+      alias melodic808 bass808
     end
   end
 end
