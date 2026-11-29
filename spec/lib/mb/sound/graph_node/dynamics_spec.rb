@@ -138,6 +138,60 @@ RSpec.describe(MB::Sound::GraphNode::Dynamics, :aggregate_failures) do
       expect(db(node.sample(4)[-1])).to be_within(1e-4).of(-20 + 20 / 3.0 + (20 - 20 / 3.0) / 2)
     end
 
+    # (room-smash-1, 2026-11-29: the maintainer's pick, "auto-makeup on
+    # compressors generally", opt-in)
+    describe 'auto_makeup:' do
+      let(:ref) { 10.0**(-18 / 20.0) }
+
+      it 'is off by default, the same samples as before' do
+        x = bursty(2000)
+        expect(render(arr(x).compress(threshold: -30.db), 2000)[0]).to eq(render(arr(x).compress(threshold: -30.db, auto_makeup: false), 2000)[0])
+      end
+
+      it 'keeps a steady signal at -18 dBFS at its level for any threshold and ratio' do
+        [[-20, 4], [-30, 2], [-50, 4], [-40, Float::INFINITY], [-18, 3]].each do |t, r|
+          node = ref.constant.compress(threshold: t.db, ratio: r, attack: 0, release: 0, auto_makeup: true)
+          expect(db(node.sample(10)[-1])).to be_within(1e-4).of(-18), "threshold #{t} ratio #{r}"
+        end
+        # (louder and quieter levels follow the curve plus that makeup: 0.75 * 32 dB at -50 dB, 4:1)
+        node = 0.5.constant.compress(threshold: -50.db, knee: 0, attack: 0, release: 0, auto_makeup: true)
+        expect(db(node.sample(10)[-1])).to be_within(1e-4).of(-50 + (db(0.5) + 50) / 4 + 24)
+      end
+
+      it 'takes another reference level, and adds makeup: on top' do
+        node = 0.25.constant.compress(threshold: -40.db, attack: 0, release: 0, auto_makeup: 0.25)
+        expect(db(node.sample(10)[-1])).to be_within(1e-4).of(db(0.25))
+        node = (10.0**(-12 / 20.0)).constant.compress(threshold: -40.db, attack: 0, release: 0, auto_makeup: -12.db, makeup: 3.db)
+        expect(db(node.sample(10)[-1])).to be_within(1e-4).of(-9)
+        expect { 1.constant.compress(makeup: :auto, auto_makeup: true) }.to raise_error(ArgumentError, /two automatic makeups/)
+        expect { 1.constant.compress(auto_makeup: -12) }.to raise_error(ArgumentError, /auto_makeup: -12 .*-12\.db/)
+      end
+
+      it 'follows a moving threshold and ratio (knobs) within one buffer' do
+        thr = MB::Sound::ArrayInput.new(data: [Numo::SFloat[*[0.1] * 400, *[0.001] * 400]])
+        node = ref.constant.compress(threshold: thr, ratio: 4.constant, attack: 0, release: 0, auto_makeup: true)
+        out = node.sample(800)
+        expect(db(out[399])).to be_within(1e-4).of(-18)
+        expect(db(out[799])).to be_within(1e-4).of(-18)
+        # (a node at a constant gives the numbers' samples within float rounding)
+        x = bursty(3000)
+        a = render(arr(x).compress(threshold: -40.db, ratio: 3, auto_makeup: true), 3000)[0]
+        b = render(arr(x).compress(threshold: 0.01.constant, ratio: 3.constant, auto_makeup: true), 3000)[0]
+        expect((a - b).abs.max).to be < 1e-5
+      end
+
+      it 'works on compand and squeeze, and records the option' do
+        node = ref.constant.compand(-60.db => -60.db, -30.db => -40.db, 0.db => -35.db, attack: 0, release: 0, auto_makeup: true)
+        expect(db(node.sample(10)[-1])).to be_within(1e-4).of(-18)
+        x = bursty(4800, level: 0.3)
+        plain = render(arr(x).squeeze, 4800)[0]
+        auto = render(arr(x).squeeze(auto_makeup: true), 4800)[0]
+        expect(auto.isfinite.all?).to eq(true)
+        expect(auto).not_to eq(plain)
+        expect(1.constant.compress(threshold: -30.db, auto_makeup: true).to_ruby).to include('auto_makeup: true')
+      end
+    end
+
     # (delays-2: the maintainer's live value settings, 2026-10-31)
     describe 'live threshold, ratio, and mix (nodes, knobs)' do
       it 'gives the same samples as numbers at a node\'s constant value' do

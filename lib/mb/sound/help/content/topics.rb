@@ -384,13 +384,27 @@ module MB
         running ahead of a slow one marks an attack, a slow one staying
         above a fast one marks a decaying tail.  Each is turned up or down
         by its amount, at any level.
+
+        `auto_makeup: true` on compress, compand, or squeeze gives back
+        the gain change at -18 dBFS, so moving the threshold or ratio
+        keeps a steady level where it was (off by default).  `room_smash`
+        is a whole drum chain in one call: a fully wet room, a
+        compressor at -50 dB with a 5 ms attack, makeup that follows it,
+        and a clipper that catches the attacks; knobs `room:`, `smash:`,
+        `punch:`, `drive:`, `blend:` (0.5 for parallel compression), and
+        `clip:` (:firm, :soft for full-scale attacks, :hard or :crush for
+        lower ones).
       TEXT
-      dsl :compress, :expand, :noise_gate, :duck, :swell, :transients, :compand, :limit, :bands, :squeeze, :loudness_meter
+      dsl :compress, :expand, :noise_gate, :duck, :swell, :transients, :compand, :limit, :bands, :squeeze, :room_smash, :loudness_meter
       note :dynamics
       see :mixing
       example 'punchier drums, shorter tails' do
         beat = tr808(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...', hat: 'x.x.x.x.x.x.x.x.').loop)
         bg :try, beat.transients(attack: 6.db, sustain: -6.db).at(-12.db)
+      end
+      example 'a drum room smash, half parallel' do
+        beat = tr909(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...', hat: 'x.x.x.x.x.x.x.x.').loop)
+        bg :try, beat.room_smash(blend: 0.5).at(-15.db)
       end
       example 'ducking a pad under a kick' do
         kick = tr808(grid(16, kick: 'x...x...x...x...').loop)

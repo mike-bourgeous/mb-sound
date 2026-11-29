@@ -51,6 +51,14 @@ RSpec.describe(MB::Sound::Plan, 'dynamics ops') do
     expect(dyn_ops(r).first.times.last(3).grep(MB::Sound::Plan::Value).length).to eq(3)
   end
 
+  it 'matches live threshold and ratio nodes with the reference-level auto makeup (room-smash-1)' do
+    r = plan_compare {
+      x = src.new(seed: 9, scale: 0.7) * 1
+      x.compress(threshold: 0.003.constant + 60.hz.asaw.at(0..0.1), ratio: 2.constant + 80.hz.asaw.at(0..5), auto_makeup: true, makeup: 2.db) * 1
+    }
+    expect(dyn_ops(r).length).to eq(1)
+  end
+
   it 'matches a duck with a sidechain read as a boundary input' do
     r = plan_compare {
       (src.new(seed: 5, scale: 0.5) * 1).duck(src.new(seed: 6, kind: :steps, every: 50), amount: -12.db, release: 0.003) * 1

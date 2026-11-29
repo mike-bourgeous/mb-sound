@@ -106,6 +106,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `swell/anti_duck(sidechain, amount:, threshold:, ...)` #duck mirrored: turns this up while sidechain is loud
 - `transients/transient_shaper(attack:, sustain:, ...)` A transient shaper: attack and sustain levels
 - `squeeze(preset, depth:, time:, ...)` Multiband upward + downward compression ("squeeze it to eleven")
+- `room_smash(preset, ...)` Drum smash: wet room, deep compressor, softclip
 - `bands/multiband(*frequencies, order:)` Splits this signal into Linkwitz-Riley bands for the block to process
 - `mono_below(frequency, order:)` Makes everything below frequency (Hz or a Pitch) mono
 - `ride(target, start:, range:, ...)` Rides this signal's level toward target LUFS with a slow gain (Rider)
