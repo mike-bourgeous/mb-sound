@@ -398,7 +398,7 @@ module MB
       end
       example 'a drum room smash, half parallel' do
         beat = tr909(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...', hat: 'x.x.x.x.x.x.x.x.').loop)
-        bg :try, beat.room_smash(blend: 0.5).at(-12.db)
+        bg :try, beat.room_smash(blend: 0.5).at(-15.db)
       end
       example 'ducking a pad under a kick' do
         kick = tr808(grid(16, kick: 'x...x...x...x...').loop)
