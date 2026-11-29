@@ -83,6 +83,10 @@ module MB
       # The note #keytrack counts octaves from (E2).
       KEYTRACK_NOTE = 40
 
+      # #keytrack's dB per octave as log10 gain per semitone (12 semitones
+      # an octave, 20 dB a decade of amplitude).
+      KEYTRACK_SCALE = 1.0 / (12 * 20)
+
       # Settings a track turns into knobs (Arrangement::TrackKnobs): the
       # ones the voice reads as signals.  retrigger and shaper are
       # build-time and level is the track's fader.
@@ -171,7 +175,7 @@ module MB
       # note is above KEYTRACK_NOTE (quieter below it; a slide keeps the
       # level it was struck at).
       def keytracked(t, notes, db_per_octave)
-        per = db_per_octave.is_a?(Numeric) ? db_per_octave / 240.0 : db_per_octave * (1 / 240.0)
+        per = db_per_octave * KEYTRACK_SCALE
         t * 10**((notes.number - KEYTRACK_NOTE) * per)
       end
 
@@ -230,7 +234,7 @@ module MB
           n = t.length
           @buf = Numo::SFloat.zeros(n) if @buf.nil? || @buf.length != n
           if n == 0 || t.max <= 0
-            @buf.fill(@turn)
+            BufferHelper.fill(@buf, @turn)
             return @buf
           end
 
@@ -238,13 +242,13 @@ module MB
           i = 0
           while i < n
             if t[i] > 0
-              Kernels.fill_range(@buf, from, i, @turn) if i > from
+              BufferHelper.fill(@buf, @turn, from, i) if i > from
               @turn = 1.0 - @turn
               from = i
             end
             i += 1
           end
-          Kernels.fill_range(@buf, from, n, @turn)
+          BufferHelper.fill(@buf, @turn, from, n)
           @buf
         end
       end
