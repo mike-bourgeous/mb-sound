@@ -661,8 +661,8 @@ module MB
         #   default 6.db)
         # +:blend+ - 0..1, smashed against dry, a linear crossfade (0.5 is
         #   "New York" parallel compression; default 1, smashed alone)
-        # +:clip+ - the clipper curve: :soft (default, softclip(0.7, 1)),
-        #   :firm, :hard, or :crush, each capping the attacks' peaks lower
+        # +:clip+ - the clipper curve: :firm (default, softclip(0.5, 0.75)),
+        #   :soft (softclip(0.7, 1)), :hard, or :crush (attacks capped lower)
         #   (see RoomSmash::CLIPS)
         #
         # +preset+ is :room_smash (the defaults), :slow_smash (the

@@ -26,7 +26,7 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
     his = arr(hits).reverb(:room, wet: 0.db).compress(threshold: -50.db, attack: 250.ms).*(30.db).softclip(0.7, 1)
     smash = arr(hits).room_smash(:slow_smash)
     expect(smash).not_to be_a(MB::Sound::GraphNode::Channels)
-    expect(max_diff(render(arr(hits).room_smash(punch: 250.ms, drive: 6.db)), render(arr(hits).room_smash(:slow_smash)))).to eq(0)
+    expect(max_diff(render(arr(hits).room_smash(punch: 250.ms, drive: 6.db, clip: :soft)), render(arr(hits).room_smash(:slow_smash)))).to eq(0)
     a = render(his)
     b = render(smash)
     expect(a[0].abs.max).to be > 0.5
@@ -36,7 +36,7 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
 
   it 'is the same chain built from library pieces, the room\'s lows mono, on stereo input' do
     built = ->(s) {
-      ((s + s.reverb(:room, dry: 0, wet: 1.0).mono_below(120)).compress(threshold: -50.db, attack: 0.005, auto_makeup: true) * 6.db).softclip(0.7, 1)
+      ((s + s.reverb(:room, dry: 0, wet: 1.0).mono_below(120)).compress(threshold: -50.db, attack: 0.005, auto_makeup: true) * 6.db).softclip(0.5, 0.75)
     }
     smash = stereo_hits.room_smash
     expect(smash.channel_count).to eq(2)
@@ -106,7 +106,7 @@ RSpec.describe(MB::Sound::GraphNode::RoomSmash, :aggregate_failures) do
     expect(MB::Sound::L.fx.drums.room_smash).to eq(e)
     expect(e.params.keys).to eq(%i[room smash punch drive blend clip])
     expect(e.params[:punch].default).to eq(0.005)
-    expect(e.params[:clip].default).to eq(:soft)
+    expect(e.params[:clip].default).to eq(:firm)
     expect(MB::Sound::L.fx.slow_smash.family).to eq(:smash)
     expect(MB::Sound::Arrangement::Fx.chain(:room_smash)).to eq([e])
     expect(max_diff(render(e.(stereo_hits)), render(stereo_hits.room_smash))).to eq(0)

@@ -388,7 +388,8 @@ module MB
         compressor at -50 dB with a 5 ms attack, makeup that follows it,
         and a clipper that catches the attacks; knobs `room:`, `smash:`,
         `punch:`, `drive:`, `blend:` (0.5 for parallel compression), and
-        `clip:` (:soft, or :firm, :hard, :crush for lower attack peaks).
+        `clip:` (:firm, :soft for full-scale attacks, :hard or :crush for
+        lower ones).
       TEXT
       dsl :compress, :expand, :noise_gate, :duck, :swell, :transients, :compand, :limit, :bands, :squeeze, :room_smash, :loudness_meter
       note :dynamics

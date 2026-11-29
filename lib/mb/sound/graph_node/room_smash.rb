@@ -32,9 +32,10 @@ module MB
       #   (0 clips nothing at the defaults).
       # - +drive+: gain into the clipper (dB like 6.db, or a linear gain;
       #   default 6.db).
-      # - +clip+: the clipper's curve, a name in CLIPS: :soft (default,
-      #   softclip(0.7, 1)), or tighter curves that bring the attacks' peaks
-      #   down toward the body: :firm, :hard, :crush.
+      # - +clip+: the clipper's curve, a name in CLIPS: :firm (default,
+      #   softclip(0.5, 0.75): attacks peak 2.5 dB under full scale), :soft
+      #   (softclip(0.7, 1), round 2's), or :hard and :crush, which cap the
+      #   attacks lower still.
       # - +blend+: 0..1, the smashed sound against the dry input (a linear
       #   crossfade as in #blend: 0.5 is "New York" parallel compression,
       #   1 the smashed sound alone).
@@ -91,9 +92,9 @@ module MB
         param :punch, 0.005, range: 0.0..0.5, unit: 's', description: 'Compressor attack: longer lets more of each hit through (and clip)'
         param :drive, 6.db, range: -12.db..24.db, description: 'Gain into the clipper (dB like 6.db, or a linear gain)'
         param :blend, 1.0, range: 0.0..1.0, description: 'Smashed against dry, a linear crossfade (0.5 parallel, 1 smashed alone)'
-        param :clip, :soft, range: CLIPS.keys, description: 'Clipper curve: :soft, or :firm, :hard, :crush to bring the attacks\' peaks down'
+        param :clip, :firm, range: CLIPS.keys, description: 'Clipper curve: :firm, :soft (attacks to full scale), or :hard, :crush (attacks lower)'
 
-        preset :room_smash, room: 1.0, smash: 0.8, punch: 0.005, drive: 6.db, blend: 1.0, clip: :soft,
+        preset :room_smash, room: 1.0, smash: 0.8, punch: 0.005, drive: 6.db, blend: 1.0, clip: :firm,
           tags: %i[drums crushed compression], about: 'A kit through a fully wet room, smashed: -50 dB threshold, 5 ms attack, softclip on the attacks'
         preset :slow_smash, room: 1.0, smash: 0.8, punch: 0.25, drive: 6.db, blend: 1.0, clip: :soft,
           tags: %i[drums crushed compression], about: 'The 2026-11-21 live chain: 250 ms attack and 6 dB of drive, so whole hits clip'
