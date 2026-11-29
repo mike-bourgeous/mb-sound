@@ -104,6 +104,33 @@ RSpec.describe(MB::Sound::Form) do
       }.to raise_error(NoMethodError, /undefined section 'vrese'.*Did you mean\?\s+verse/m)
     end
 
+    # (fixes-20, a song writer's `flow { scenes.each { |n, b| send(n, b) } }`,
+    # which took send as a section name)
+    it 'builds the same form from data, or from send with names held in variables' do
+      written = described_class.build { dawn 8; day 16, times: 2; dusk 8.bars, fill: :roll; dawn }
+      data = described_class.build(&described_class.data_block([[:dawn, 8], [:day, 16, { times: 2 }], [:dusk, 8.bars, { fill: :roll }], [:dawn]]))
+      expect(data).to eq(written)
+      expect(data.to_ruby).to eq(written.to_ruby)
+      scenes = { dawn: 8, day: 16 }
+      expect(described_class.build { scenes.each { |n, b| send(n, b) } }).to eq(described_class.build { dawn 8; day 16 })
+      expect(described_class.build { scenes.each { |n, b| public_send(n, b) } }).to eq(described_class.build(&described_class.data_block(scenes)))
+      expect(described_class.build(&described_class.data_block({ dawn: [8, { times: 2 }], day: 16.bars }))).to eq(described_class.build { dawn 8, times: 2; day 16.bars })
+
+      expect { described_class.data_block([[:dawn, 'x']]) }.to raise_error(ArgumentError, /dawn: lengths are Durations/)
+      expect { described_class.data_block([['dawn', 8]]) }.to raise_error(ArgumentError, /steps are \[name, length\]/)
+      expect { described_class.data_block([[:goto, 8]]) }.to raise_error(ArgumentError, /:goto is a flow step, not a section name/)
+      expect { described_class.data_block([]) }.to raise_error(ArgumentError, /at least one section/)
+    end
+
+    it 'plays sections given as data with flow, as the block would' do
+      setup_scenes(:dawn, :day)
+      f = within { MB::Sound.flow([[:dawn, 1], [:day, 1]], seed: 1, on: :now) }
+      expect(f).to eq(described_class.build { dawn 1; day 1 })
+      out = run_bars(2)
+      expect(changes(out).map(&:last)).to eq([48.0, 50.0])
+      expect { within { MB::Sound.flow([[:dawn, 1]], on: :now) { dawn 1 } } }.to raise_error(ArgumentError, /data or a block, not both/)
+    end
+
     it 'raises for a bare unknown name, a second declaration, and bad options' do
       expect { described_class.build { verse } }.to raise_error(NoMethodError, /give its length the first time/)
       expect { described_class.build { verse 8.bars; verse 4.bars, fill: :x } }.to raise_error(ArgumentError, /already declared with other fill:.*own name/)
