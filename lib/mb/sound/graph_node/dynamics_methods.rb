@@ -644,6 +644,37 @@ module MB
           gain == 0 ? out : out * (10.0 ** (gain / 20.0))
         end
 
+        # Drum smash: wet room, deep compressor, softclip.
+        #
+        # A drum room smash (GraphNode::RoomSmash): this signal through a
+        # fully wet small room, a compressor with a very low threshold and a
+        # slow attack whose makeup follows the threshold, and a softclip,
+        # blended against the dry signal.  Knobs (numbers or nodes):
+        #
+        # +:room+ - the room's level against the dry sound (linear gain, or
+        #   dB like -6.db; default 1)
+        # +:smash+ - 0..1, how hard: the threshold from -10 dB (0) to -60 dB
+        #   (1; default 0.8, -50 dB), the makeup moving with it
+        # +:punch+ - the attack (seconds, 250.ms, or a node; default 0.25):
+        #   longer lets more of each hit through
+        # +:drive+ - gain into the softclip (dB like 6.db, or a linear gain;
+        #   default 6.db)
+        # +:blend+ - 0..1, smashed against dry, a linear crossfade (0.5 is
+        #   "New York" parallel compression; default 1, smashed alone)
+        #
+        # +preset+ is :room_smash (the defaults) or a :smash preset from
+        # a library shelf (`L.fx.room_smash`).  Stereo in, stereo out (the
+        # room's lows mono below 120 Hz); mono in, mono out.
+        #
+        # Examples (bin/sound.rb):
+        #     track :drums, kit(:acoustic); bg :drums, L.gen.beat.rock
+        #     fx :drums, :room_smash                                      # a track insert
+        #     master { it.room_smash(smash: 0.6, blend: 0.5).master }     # parallel, on the mix
+        #     fx :drums, ->(s) { s.room_smash(smash: knob(:smash, 0.8), punch: 25.ms) }
+        def room_smash(preset = nil, **options)
+          RoomSmash.build(self, preset, **options)
+        end
+
         private
 
         # +makeup+ for Dynamics: :auto, or dB from a Decibels value or a

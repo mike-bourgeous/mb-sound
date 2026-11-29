@@ -591,6 +591,9 @@ module GraphSweep
         c.stereo_sig.compress(threshold: c.mod(0.003, 0.3), ratio: c.mod(1, 8), auto_makeup: true, makeup: -3.db).mixdown +
           c.sig.compand({ -60.db => -60.db, -20.db => -30.db, 0.db => -24.db }, auto_makeup: -24.db)
       }],
+      ['room_smash (room, live smash, punch, drive, blend; mono and stereo)', ->(c) {
+        c.sig.room_smash(room: 0.5, punch: 5.ms) + c.stereo_sig.room_smash(smash: c.mod(0.2, 1), drive: c.mod(0.5, 3), blend: c.mod(0, 1)).mixdown
+      }],
       ['compand unlinked with shaped segments', ->(c) { c.stereo_sig.compand([[-60.db, -70.db, :smooth], [-20.db, -20.db], [0.db, -8.db]], link: false) }],
       ['limit (true peak, unlinked) after squeeze', ->(c) { c.stereo_sig.squeeze(:eleven, depth: 0.5).limit(ceiling: -3.db, link: false) }],
       ['squeeze default, mono', ->(c) { c.sig.squeeze(time: 0.5) }],
