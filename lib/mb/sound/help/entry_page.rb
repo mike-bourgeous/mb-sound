@@ -25,7 +25,10 @@ module MB
           d.para(e.about) if e.about
           params = (e.params rescue {}) || {}
           unless params.empty?
-            d.heading('Settings  (name, default, range)')
+            # (Params: what entry.params returns; entry.settings is the
+            # entry's build data; fixes-21, a persona read the old
+            # "Settings" heading and called entry.settings)
+            d.heading('Params  (name, default, range; entry.params)')
             d.rows(params.map { |n, p| [n.to_s, setting(p)] }, max_label: 16, wrap: true)
           end
           uses = uses_for(e)
