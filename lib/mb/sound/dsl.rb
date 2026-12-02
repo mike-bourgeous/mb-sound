@@ -91,6 +91,9 @@ module MB
           main.extend(self)
           Object.singleton_class.prepend(Constants) unless Object.singleton_class.include?(Constants)
           ExitClose.register(ExitWait, first: true)
+          # (an error ending the song file prints short, its own line first;
+          # ErrorFormat.script_text, fixes-21)
+          ExitClose.error_printer = ErrorFormat.method(:print_script_error)
           main
         end
 

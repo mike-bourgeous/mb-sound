@@ -9,6 +9,7 @@ Plain song files start with `require 'mb/sound/dsl'`: the console's commands at 
 
 ## Quick reference
 
+- Errors ending a song file (`require 'mb/sound/dsl'`) print through `ErrorFormat.script_text` (fixes-21): the file's own line first, then the summary (`song.rb:5: ArgumentError: ...`), and for errors that look like a bug inside mb-sound one more line saying how many trace lines were left out; `MB_SOUND_TRACE=1` prints the whole trace.  `ExitClose.error_printer` does it after everything closed, then points `$stderr` at /dev/null so Ruby's own print of the error goes nowhere (status 1 stays).  bin/ scripts on the helpers keep Ruby's traces (only `script_errors`' input errors print short).
 - Helpers: `effect_script { |input, p| }`, `synth_script { |midi, p| }`, `song_script(bars:) { |p| }`, `script(args:) { |args, p| }`; options only (`name: [default, 'description', '-x', Type, range]`), graph code inside the block.
 - Shebang `#!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby` (`spec/bin/shebang_spec.rb`); plain song files `require 'mb/sound/dsl'`.
 - New scripts go in the smoke tables (`spec/bin/script_smoke_spec.rb`, `bundle exec rspec --tag smoke`); code `lib/mb/sound/script_runner.rb`.

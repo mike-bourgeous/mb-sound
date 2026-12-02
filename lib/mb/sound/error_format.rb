@@ -334,6 +334,44 @@ module MB
         path.start_with?(LIB_DIR) || path.include?('/gems/') || path.include?('/bundler/') || path.start_with?('<internal:')
       end
 
+      # Frames of +e+'s backtrace outside mb-sound's lib/, gems, and Ruby
+      # itself: the script's own lines, the first of them where the call
+      # into mb-sound was made.
+      def user_frames(e)
+        (e.backtrace || []).reject { |l|
+          path = l.sub(/:\d+:in .*\z/, '')
+          path.start_with?(LIB_DIR) || path.include?('/gems/') || path.include?('/bundler/') || path.start_with?('<internal:')
+        }
+      end
+
+      # The text for +e+ ending a script (a song file with `require
+      # 'mb/sound/dsl'`, a bin/ script): the script's own line first, then
+      # #summary; for errors that look like a bug inside mb-sound (see
+      # #short?), a line saying how many frames inside mb-sound are left
+      # out and how to see them, or the whole trace when +trace+
+      # (MB_SOUND_TRACE=1; fixes-21: a persona's first error scrolled off
+      # under 55 frames of the library, and his tail -n 40 showed no
+      # message).
+      def script_text(e, trace: ENV['MB_SOUND_TRACE'].to_s.match?(/\A(1|true|yes)\z/i))
+        frames = user_frames(e)
+        where = frames.first&.sub(/:in .*\z/, '')&.sub(%r{\A#{Regexp.escape(Dir.pwd)}/}, '')
+        line = "#{"#{where}: " if where}#{summary(e)}"
+        return line if short?(e) && !trace
+
+        all = e.backtrace || []
+        return "#{line}\n  #{all.join("\n  ")}" if trace
+
+        hidden = all.length - frames.length
+        "#{line}\n  (raised inside mb-sound: #{hidden} line#{'s' unless hidden == 1} of trace left out; MB_SOUND_TRACE=1 prints them)"
+      end
+
+      # Prints +e+ (an error ending a script) as #script_text on stderr;
+      # returns true (ExitClose.error_printer).
+      def print_script_error(e)
+        $stderr.puts(script_text(e))
+        true
+      end
+
       # The console's text for +e+: #summary for short errors, else a
       # backtrace without the console's frames; colored if +color+.
       def console(e, color: ColorPolicy.color?($stdout))
