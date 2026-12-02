@@ -66,6 +66,7 @@ module MetaGuard
     'lib/mb/sound/meta.rb' => 'the metadata module itself (Carrier, Store, summaries, statements)',
     'lib/mb/sound/meta_methods.rb' => 'console commands that show and add metadata (meta, metas)',
     'lib/mb/sound/help/now.rb' => '`now` shows one line about the set\'s metadata',
+    'lib/mb/sound/help/entry_page.rb' => 'an entry\'s help page says where its origin is (entry.meta[:origin]) when it has one (fixes-21)',
     'lib/mb/sound/help/content/topics.rb' => 'help :meta examples',
     'lib/mb/sound/graph_io/set_writer.rb' => 'set documents write the `meta` lines',
     'lib/mb/sound/sample/source.rb' => ['Sample#with_meta/#note make copies with more metadata; #tags writes :source as the mb_sample_source tag', %i[with_meta note tags]],
