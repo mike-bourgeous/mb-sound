@@ -223,8 +223,9 @@ module MB
       class Clip
         # A chop of this clip (see Sequence::Chop): its steps of +per+ (1/16
         # of a whole note by default) played in the order +steps+ give, as
-        # a Clip +steps.length+ steps long that plays on any drum kit or
-        # synth and over MIDI.  +reverse+ and +pitch+ as Chop says.
+        # a Clip +steps.length+ steps long (looping if this clip loops) that
+        # plays on any drum kit or synth and over MIDI.  +reverse+ and
+        # +pitch+ as Chop says.
         #
         #     beat = grid(16, kick: 'X.....x...X..x..', snare: '....X..3.2..X..3').to_clip
         #     tr909(beat.chop(0, T, 2, 7, 4, T, 6, 7, 8, 9, 10, T, 12, 13, [12, 0, rev: true], 15).loop)
@@ -233,25 +234,21 @@ module MB
           Chop.check_options(reverse, pitch)
           table = Chop.by_step(@events, @length, per)
           list = Chop.events(table, steps, per: per, reverse: reverse, pitch: pitch)
-          Clip.new(list, length: per * steps.length, values: Chop.values_of(values, pitch))
+          Clip.new(list, length: per * steps.length, values: Chop.values_of(values, pitch), loop: @loop, seed: @seed, align: @align)
         end
       end
 
       class Kit
         # A chop of every row of this grid by the same +steps+ (see
-        # Sequence::Chop and Clip#chop), as a Kit with the same rows.
+        # Sequence::Chop and Clip#chop), as a Kit with the same rows; each
+        # row wraps at its own length (a polymetric row's step 7 of 6 is its
+        # step 1, as when it loops).
         #
         #     drummer = grid(16, kick: 'X.....x...X..x..', snare: '....X..3.2..X..3')
         #     tr909(drummer.chop(0, T, 2, 7, 4, T, 6, 7, 8, 9, 10, T, 12, 13, 14, 15).loop)
         def chop(*steps, per: 1/16r, reverse: :swell, pitch: :mark)
-          length = @rows.values.map(&:length).max
-          raise ArgumentError, 'A chop needs a grid with rows' if length.nil?
-          per = Generative.length_of(per, :per)
-          Chop.check_options(reverse, pitch)
-          Kit.new(@rows.transform_values { |c|
-            table = Chop.by_step(c.events, length, per)
-            Clip.new(Chop.events(table, steps, per: per, reverse: reverse, pitch: pitch), length: per * steps.length, values: Chop.values_of(c.values, pitch))
-          })
+          raise ArgumentError, 'A chop needs a grid with rows' if @rows.empty?
+          Kit.new(@rows.transform_values { |c| c.chop(*steps, per: per, reverse: reverse, pitch: pitch) })
         end
       end
     end
