@@ -11,9 +11,16 @@ module MB
         include Page
         include Text
 
-        def initialize(entry, index)
+        def initialize(entry, index, full: false)
           @entry = entry
           @index = index
+          @full = full
+        end
+
+        # The same page with where the entry came from (its metadata's
+        # origin; the maintainer, 2026-12-02: besides entry.meta[:origin]).
+        def full
+          EntryPage.new(@entry, @index, full: true)
         end
 
         def title = @entry.head_path
@@ -37,8 +44,14 @@ module MB
             d.code_block(uses)
           end
           d.note("find '#{e.name_words.join(' ')}' finds others like it; help :library has more.")
-          # (where it came from is metadata, out of the page; fixes-21)
-          d.note("#{e.head_path}.meta[:origin] says where it came from.") if origin?(e)
+          # (where it came from is metadata, out of the default page;
+          # fixes-21)
+          if origin?(e) && @full
+            d.heading('Where it came from')
+            d.para(e.meta[:origin].to_s, indent: 2)
+          elsif origin?(e)
+            d.note("help(#{e.head_path}).full or #{e.head_path}.meta[:origin] says where it came from.")
+          end
           d.to_s
         end
 

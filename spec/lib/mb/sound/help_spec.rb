@@ -969,6 +969,15 @@ RSpec.describe MB::Sound::Help do
     it "heads a library entry's knobs Params, what entry.params returns" do
       expect(MB::U.remove_ansi(MB::Sound::Help.page_for(MB::Sound::L.inst.dnb_reese).to_s)).to include('Params  (name, default, range; entry.params)')
     end
+
+    it "keeps where an entry came from out of its page, and shows it with .full (the maintainer, 2026-12-02)" do
+      page = MB::Sound::Help.page_for(MB::Sound::L.inst.jungle_pad)
+      text = MB::U.remove_ansi(page.to_s)
+      expect(text).not_to include('persona', 'Nev Ashdown')
+      expect(text.gsub(/\s+/, ' ')).to include('help(L.inst.jungle_pad).full or L.inst.jungle_pad.meta[:origin] says where it came from')
+      full = MB::U.remove_ansi(page.full.to_s).gsub(/\s+/, ' ')
+      expect(full).to include('Where it came from', 'first made by Nev Ashdown', 'persona panel experiment')
+    end
   end
 
   describe 'help and lesson as console commands (ux-1 item 28)' do
