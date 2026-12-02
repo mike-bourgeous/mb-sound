@@ -70,8 +70,8 @@ module MB
       #
       # Given a kind of kit (a Symbol) and no block, the kit of that kind
       # (drum-gen-1; Drums::InstalledKits): the first installed SoundFont
-      # kit of its list, else a drum machine (saying once, in the console,
-      # which package to install).  It is a library entry, `L.kit.acoustic`,
+      # kit of its list, else a drum machine (saying once which package to
+      # install).  It is a library entry, `L.kit.acoustic`,
       # that a track plays and a set saves as the kind:
       #
       #     track :drums, kit(:acoustic)      # also :jazz, :hand_percussion, :gm
