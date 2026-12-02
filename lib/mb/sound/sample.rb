@@ -573,7 +573,12 @@ module MB
 
         a = range.begin.nil? ? sample.start.to_f : sample.start + sample.position(range.begin)
         b = range.end.nil? ? sample.stop.to_f : sample.start + sample.position(range.end) + (range.exclude_end? || range.end.nil? ? 0 : 1)
-        raise ArgumentError, "The loop must be inside the sample and not empty (got #{range.inspect})" unless a >= sample.start && b <= sample.stop && b > a
+        unless a >= sample.start && b <= sample.stop && b > a
+          # (fixes-21: a persona read "relative positions" as fractions and
+          # got no length to compare with)
+          raise ArgumentError, "The loop must be inside the sample and not empty (got #{range.inspect}: positions from the region's start, " \
+                               "Floats seconds, Integers samples, or Lengths; this one is #{format('%.3f', sample.seconds)} s, #{sample.length} samples)"
+        end
         [a.to_f, b.to_f].freeze
       end
 
@@ -733,9 +738,14 @@ module MB
       end
       alias rev reverse
 
-      # The sample looping over +range+ (relative positions; the whole
-      # region if nil) in +mode+ (:forward, :ping_pong, or :release, which
-      # loops while the note is held).
+      # The sample looping over +range+ (positions from the start of the
+      # sample's region: Floats are seconds, Integers samples, or Lengths
+      # like 2.n16; not fractions of the sample; the whole region if nil)
+      # in +mode+ (:forward, :ping_pong, or :release, which loops while
+      # the note is held).
+      #
+      #     rec.looped(0.25..0.5)                  # from 0.25 s to 0.5 s
+      #     rec.looped(1.n8..3.n8, mode: :ping_pong)
       def looped(range = nil, mode: :forward)
         mode = mode.to_sym
         raise ArgumentError, "Loop modes are :forward, :ping_pong, and :release (got #{mode.inspect})" unless [:forward, :ping_pong, :release].include?(mode)

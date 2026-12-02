@@ -743,7 +743,7 @@ module MB
         brk = rec.slices(32).name(k: 0..1, h: 2..3, s: 4..5, g: 7)
         bg :try, brk.chop(:k, T, :h, :g, :s, T, [:g, 2], :k, T, :k, :h, T, :s, T, [:s, 3], brk[:s].rev).loop.transpose(3).sampler(brk).at(-14.db)
       end
-      example 'a resampled bass, looped' do
+      example 'a resampled bass, looped from 0.1 s to 0.4 s (loop points are seconds, samples, or lengths)' do
         bass = 55.hz.saw.lp4(700, resonance: 0.3).bounce(1.beat, root: A1).looped(0.1..0.4, mode: :ping_pong)
         bg :try, seq(A1, C2, E1, G1).n4.loop.sampler(bass).at(-12.db).until(2.bars)
       end

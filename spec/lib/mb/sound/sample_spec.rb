@@ -32,6 +32,8 @@ RSpec.describe(MB::Sound::Sample, :aggregate_failures) do
       expect { MB::Sound::Sample.new(ramp, loop_mode: :forward) }.to raise_error(ArgumentError, /needs a loop/)
       expect { MB::Sound::Sample.new(ramp, loop_mode: :wobble) }.to raise_error(ArgumentError, /Unknown loop mode/)
       expect { s.looped(10...5) }.to raise_error(ArgumentError, /loop/)
+      # (fixes-21: fractions read as seconds; the error says the units and the length)
+      expect { s.looped(0.35..0.95) }.to raise_error(ArgumentError, /0\.35\.\.0\.95: positions from the region's start, Floats seconds, Integers samples, or Lengths; this one is 0\.100 s, 4800 samples/)
     end
 
     it 'is a frozen value' do
