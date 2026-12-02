@@ -332,6 +332,84 @@ module MB
         beats(steps, **options) { row :line, pattern, notes: source, keep: keep, drift: drift, level: level, length: length }
       end
 
+      # Break-chop phrases (Generative::Chops): a generator clip that
+      # re-sequences +source+ a bar at a time, the way a jungle producer
+      # chops a break.  +source+ is a drummer (a grid, a drum clip; a
+      # `beats` clip's first cycle) played on any kit or over MIDI, or the
+      # slices of a break (`breakbeat(:jungle).slices(32)`) played on a
+      # sampler.  Bars walk the source's bars in turn, each a plain chop of
+      # its bar (ties after the big hits, a ghost moved; the same each time
+      # that bar comes back), with edits placed by +energy+ (0..1, or a
+      # knob read for each bar's start) and a fill on the last bar of each
+      # +phrase+ (8 bars by default).  Every bar is a list of chop steps in
+      # the `chop` syntax, so a generated bar can be written down and played
+      # with `chop` (Generative::Chops#bar).
+      #
+      # +edits+: :all (the default), an Array of the ones to use, or a Hash
+      # of weights, from :reverse (a snare reversed into the next big hit),
+      # :displace (a snare a sixteenth early), :double_kick, :stutter (a
+      # hit repeated, a snare's echoed a third up), :climb (snares climbing
+      # in pitch), :ghosts (ghost notes moved around); [] for none.  +fill+:
+      # true (a pitched snare roll, or at higher energy the rising roll),
+      # :roll, :rise, or false.  Pitched steps climb by degrees of the
+      # session key's scale (following key changes), or of +scale+.
+      # +roles+ says where the kicks, snares, and ghosts are: found from a
+      # drummer's notes (GM kicks and snares; quiet snares are ghosts);
+      # for slices a Hash (`roles: { kick: [0, 16], snare: [4, 12, 20, 28],
+      # ghost: [7, 23] }`) or the drummer grid the break was played from,
+      # known for the shipped breaks, else a backbeat guess.  +steps+ and
+      # +step+ are a bar's steps (16 sixteenths).  +reverse+ and +pitch+ say
+      # how reversed and pitched steps play on a drummer (Sequence::Chop:
+      # by default pitch marks, which SoundFont and sample kits play and
+      # drum machines ignore, and a swell for a reversed hit); slices play
+      # both for real.
+      #
+      #     drummer = grid(16, kick: 'X.....x...X..x..|X.....x..xX.....', snare: '....X..3.2..X..3|.2..X..3.2..X.32',
+      #                        hat: 'x.x.x.x.x.x.x.x.|x.x.x.x.x.x.x.x.')
+      #     bg :drums, kit(:acoustic).(chops(drummer, energy: knob(:energy), seed: 4))
+      #     bg :breaks, chops(breakbeat(:jungle).slices(32), seed: 4)
+      #     turn :energy, 0.9, over: 8     # more edits, the rising roll
+      def chops(source, phrase: 8, energy: 0.5, edits: :all, fill: true, scale: nil, roles: nil, reverse: :swell, pitch: :mark, steps: 16, step: 1.n16,
+                seed: nil, align: :timeline, lead: 0)
+        raise ArgumentError, "chops' steps is an Integer from 2 to 256 (got #{steps.inspect})" unless steps.is_a?(Integer) && steps.between?(2, 256)
+        step = Generative.length_of(step, :step)
+        cycle = step * steps
+        phrase = phrase.is_a?(Integer) ? phrase : Generative.length_of(phrase, :phrase, divisions: false) / cycle
+        unless (phrase.is_a?(Integer) || phrase.denominator == 1) && phrase >= 1
+          raise ArgumentError, "chops' phrase: is a whole number of bars from 1, like 8 or 8.bars (got #{phrase.inspect})"
+        end
+        phrase = phrase.to_i
+        unless energy.respond_to?(:call) || MIDI::Param.param?(energy) || (energy.is_a?(Numeric) && energy.between?(0, 1))
+          raise ArgumentError, "chops' energy: is from 0 to 1, a knob or other param, or a lambda of the bar (got #{energy.inspect})"
+        end
+        edits = Generative::Chops.edits_of(edits)
+        unless fill == true || fill == false || Generative::Chops::FILLS.include?(fill)
+          raise ArgumentError, "chops' fill: is true, false, or one of #{Generative::Chops::FILLS.map(&:inspect).join(', ')} (got #{fill.inspect})"
+        end
+        Sequence::Chop.check_options(reverse, pitch)
+        raise ArgumentError, "chops' scale: is a Scale, like scale(:minor) (got #{scale.inspect})" unless scale.nil? || scale.is_a?(Scale)
+        scale = Generative::KeyFollow.implicit if scale.nil?
+        follow = Generative::KeyFollow.follows?(scale)
+        seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
+
+        c = Generative::Chops.new(source, steps: steps, step: step, phrase: phrase, energy: energy, fill: fill, edits: edits,
+          reverse: reverse, pitch: pitch, roles: roles, seed: seed)
+        params = { energy: energy }.select { |_, v| !v.respond_to?(:call) && MIDI::Param.param?(v) }
+        params[:key] = Generative::KeyFollow::Param.new(scale) if follow
+        name = "chops(seed: #{seed})"
+        clip =
+          if params.empty?
+            Sequence::Clip.generate(cycle, values: c.values, seed: seed, name: name, align: align) { |n, dice| c.events(n, dice, key: scale) }
+          else
+            Sequence::Clip.generate(cycle, values: c.values, seed: seed, name: name, align: align, lead: lead, params: params) { |n, dice, **v|
+              c.events(n, dice, **{ key: scale }.merge(v))
+            }
+          end
+        player = source.is_a?(Sample::Slices) ? source : source.instrument
+        player ? clip.played_by(player) : clip
+      end
+      alias chop_phrases chops
+
       # Sparse generated hits (Generative::Strikes): on each step of
       # +every+, a strike with probability +chance+ (a number, or a lambda
       # of the cycle), none within +gap+ steps after another candidate, its

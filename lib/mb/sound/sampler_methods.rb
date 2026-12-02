@@ -100,6 +100,31 @@ module MB
         ],
       }.freeze
 
+      # The drummer each shipped break was played from (grid rows in
+      # sixteenths; jungle: bin/synths/jungle.rb's .jungle_record), so
+      # generators know where its kicks, snares, and ghosts are (#chops).
+      BREAK_DRUMMERS = {
+        jungle: {
+          kick:     'X.....x...X.....|X.x.......X..x..',
+          snare:    '....X..3.3..X..3|.3..X..3....X.3.',
+          hat:      'x.x.x.x.x.xxx.x.|x.x.x.x.x.x.x.xx',
+          open_hat: '..............x.|......x.........',
+        }.freeze,
+      }.freeze
+
+      # The drummer rows (BREAK_DRUMMERS) of +slices+ when they are a
+      # shipped break cut into its sixteenths (`breakbeat(:jungle).slices(32)`,
+      # names allowed), else nil.
+      def self.break_drummer(slices)
+        s = slices.sample
+        return nil unless s.lineage.nil? && s.file && (name = breakbeat_name(s.file))
+        rows = BREAK_DRUMMERS[name] or return nil
+        steps = rows.values.first.delete('|').length
+        root = slices
+        root = root.lineage[0] while root.lineage && root.lineage[1] == :name && root.lineage[0].is_a?(Sample::Slices)
+        root.lineage && root.lineage[1] == :slices && root.lineage[2] == [steps] && root.lineage[3].empty? ? rows : nil
+      end
+
       # A break that ships with mb-sound (see BREAKS): a Sample with its
       # tempo, to slice and chop (`breakbeat(:jungle).slices(32)`, then
       # `brk.chop(:k, T, [:s, 2], brk[:s].rev)`).  Prints as

@@ -985,6 +985,19 @@ module SessionFuzz
       beat = s.pick(["grid(16, kick: 'x...x...', snare: '....x...')", "grid(16, kick: 'x..', hat: 'x.x.')", "grid(8, bd: 'x.x.', ch: '.x', cp: '..x.')"])
       "bg :#{s.bg_name}, tr808(#{beat}.loop.to_clip) * 0.5#{s.on}"
     },
+    ->(s) {
+      # (chop-gen-1) break-chop phrases of a drummer on a drum machine
+      # (energy on the knob :busy, read for each bar's start; two-bar
+      # phrases so fills come around), a written drummer chop with a
+      # pitched and a reversed step, or chops of the shipped break on its
+      # sampler (following the session key for the climbs)
+      drummer = "grid(16, kick: 'X.....x...X..x..', snare: '....X..3.2..X..3', hat: 'x.x.x.x.x.x.x.x.')"
+      case s.rng.rand(3)
+      when 0 then "bg :#{s.bg_name}, tr808(chops(#{drummer}, phrase: 2, energy: knob(:busy), seed: #{s.rng.rand(1..9)})) * 0.5#{s.on}"
+      when 1 then "bg :#{s.bg_name}, tr808(#{drummer}.chop(0, T, 2, 7, 4, T, [4, 2], 7, 8, 9, 10, T, 12, 13, [12, 0, rev: true], 15).loop) * 0.5#{s.on}"
+      else "bg :#{s.bg_name}, breakbeat(:jungle).slices(32).then { |b| chops(b, phrase: 2, seed: #{s.rng.rand(1..9)}).sampler(b) } * 0.4#{s.on}"
+      end
+    },
     # (new commands go here, at the end)
   ].freeze
 

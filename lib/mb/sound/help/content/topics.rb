@@ -684,7 +684,7 @@ module MB
         MIDI, the pitch as a mark that SoundFont and sample kits play
         (`pitch: :velocity` or `:toms` for drum machines and MIDI), a
         reversed step as a swell into the next (`reverse: :skip`, `:hit`).
-        `brk.keymap(split:
+        `chops(brk)` generates chop phrases (`help :generative`).  `brk.keymap(split:
         C4)` plays the last slice chromatically above C4.  Play with
         `clip.sampler(brk)` (one truncating voice), `sample.play(v)` in a
         synth, `sfz(path)` and `sf2(path, preset)` instruments (`help
@@ -1075,7 +1075,19 @@ module MB
         adds hits), `hold: 2` repeats each random bar, `fill every: 8`
         fills phrase ends (`energy: true` grows the fill with the
         energy); `rhythm(field, [1, 0, 0.5, 0] * 4)` is one
-        melodic row.  Steer them live: options like `density:`, `mutate:`,
+        melodic row.  `chops(drummer)` chops a drummer (a grid or drum
+        clip, for any kit or MIDI out) or a break's slices
+        (`chops(breakbeat(:jungle).slices(32))`) a bar at a time, jungle
+        style: each bar a plain chop of the source's bar, with edits by
+        `energy:` (a snare reversed into the next big hit, a snare a
+        sixteenth early, a double kick, a stutter, snares climbing in the
+        key's scale, ghosts moved) and a pitched snare roll ending every
+        `phrase:` (8 bars; the rising roll at higher energy); `edits:
+        %i[stutter climb]` picks the edits, `fill: :rise` the fill.  Pitched
+        hits play pitched on SoundFont and sample kits; drum machines ignore
+        the pitch (`pitch: :velocity` or `:toms` instead), and a reversed
+        hit swells into the next step on a drummer (`help :sampler` for
+        `chop` of a drummer).  Steer them live: options like `density:`, `mutate:`,
         `energy:`, `chance:` take knobs (`knob(:busy)`, `cc(1)`, tempo LFOs,
         `knob(:reg).choose(A2..A4, A3..A5)` for `range:`), read for the
         start of what they steer.  `beats` reads every beat (`decide:
@@ -1114,7 +1126,7 @@ module MB
         name.  Two of one kind only: a drum beat doesn't morph into a
         pitched line.
       TEXT
-      commands :tones, :chord, :weights, :harmony, :progression, :generate, :strikes, :dice, :melody, :motifs, :beats, :rhythm
+      commands :tones, :chord, :weights, :harmony, :progression, :generate, :strikes, :dice, :melody, :motifs, :beats, :rhythm, :chops
       note :generative
       see :sequences, :random, :long_form
       example 'a melody that blurs and changes key' do
@@ -1148,6 +1160,13 @@ module MB
         knob :energy, 0.5
         bg :try, tr909(beats(16, energy: knob(:energy)) { kick [1, 0, 0, 0] * 4, keep: [0, 8]; hat [0.8] * 16 }).at(-18.db)
         turn :energy, 2.bars.lfo.square.at(0.05..1)
+      end
+      example 'break-chop phrases of a drummer, busier as the energy rises' do
+        knob :energy, 0.4
+        drummer = grid(16, kick: 'X.....x...X..x..|X.....x..xX.....', snare: '....X..3.2..X..3|.2..X..3.2..X.32',
+                           hat: 'x.x.x.x.x.x.x.x.|x.x.x.x.x.x.x.x.')
+        bg :try, kit(:acoustic).(chops(drummer, energy: knob(:energy), seed: 4)).at(-18.db)
+        turn :energy, 0.9, over: 8
       end
       example 'one beat morphing into another (dnb at 0, house at 1 of the knob drums/morph)' do
         track :try_drums, :tr909, q: 1

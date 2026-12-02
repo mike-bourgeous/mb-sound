@@ -160,6 +160,8 @@ When you want variation without writing every bar:
   an eight-note tune from a scale that comes out the same every time (the
   seed decides; `seed 3` before it gives another).
 - `beats(16) { ... }` is a drum pattern that changes a little every bar.
+- `chops(groove)` re-chops a drum pattern (or a break's slices) a bar at
+  a time, jungle style, with a snare roll every eight bars.
 
 <!-- check: bars=2 -->
 ```ruby
