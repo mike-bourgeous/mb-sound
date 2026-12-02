@@ -329,6 +329,21 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
       expect { MB::Sound.bounce(100.hz.sine) }.to raise_error(ArgumentError, /length/)
     end
 
+    # (fixes-21: a stereo library instrument's .bounce ran per channel, its
+    # reverb read one output at a time (42 "Output 0 sampled again"
+    # warnings), then raised NoMethodError 'outputs' for a Sample)
+    it 'bounces a stereo bundle with a multi-output reverb into one stereo Sample, as the block form does' do
+      make = -> { MB::Sound.seq(MB::Sound::C4).n4.synth(voices: 1) { |v| v.hz.saw * v.env(0.01, 0.1, 0.5, 0.05) }.at(0.3).chorus.reverb(:hall, mix: 0.3) }
+      expect(make.().channel_count).to eq(2)
+      rec = nil
+      expect { rec = make.().bounce(2.n16, bpm: 120) }.not_to output.to_stderr
+      expect(rec.channel_count).to eq(2)
+      expect(rec.length).to eq(12000)
+      ref = MB::Sound.bounce(2.n16, bpm: 120, channels: 2) { make.() }
+      expect(rec.data).to eq(ref.data)
+      expect(make.().bounce(2.n16, bpm: 120, channels: 1).channel_count).to eq(1)
+    end
+
     # alloc-2: the capture output's #channels returned everything captured
     # so far, hstacked, and the Session reads #channels every buffer (its
     # CUE channel count), so a 16-bar bounce took 37 s instead of 1.7 s
