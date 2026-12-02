@@ -76,7 +76,7 @@ module MB
       ).loop(align: :launch)
 
       role :beat, :funk_kit, level: -1.5.db, about: 'mouth-drum kit: an 808 through a formant mouth, kick on the ONE'
-      role :perc, :funk_perc, level: -9.5.db, about: 'shaker, rim, and congas overdub'
+      role :perc, :funk_perc, level: -5.9.db, about: 'shaker, rim, and congas overdub'
       role :bass, :funk_bass, level: -5.4.db, about: 'a ghost-noted funk bass'
       role :keys, :funk_keys, level: -3.2.db, about: 'FM electric piano stabs, rootless voicings'
       role :clav, :funk_clav, level: 2.4.db, about: 'clav stabs (an overdub for the peak)'

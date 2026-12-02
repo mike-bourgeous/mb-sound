@@ -98,14 +98,14 @@ module MB
       # under the kick, so it rolls between the kicks instead of booming
       # under them; patches-4, 2026-10-13; level +2 dB and duck -4 dB from
       # the maintainer's Bench pick, drums-3)
-      role :bass, :roller, level: 2.db, duck: -4.db, about: 'a rolling offbeat sub with a noise tick, ducked under the kick'
+      role :bass, :roller, level: 2.3.db, duck: -4.db, about: 'a rolling offbeat sub with a noise tick, ducked under the kick'
       # (Genre::Patches.stab: the Reese's voice with a gentle drive;
       # drums-3.  The heavy one: `role :stab, :stab, params: { cutoff: :cut,
       # drive: 1 }`)
-      role :stab, :stab, params: { cutoff: :cut }, level: -9.db, send: { echo: :space }, about: 'a detuned stab opening over the phrase, a dotted-eighth echo'
-      role :acid, :acid, level: -9.db, duck: -3.db, about: 'a 303 line for the second peak'
+      role :stab, :stab, params: { cutoff: :cut }, level: -4.6.db, send: { echo: :space }, about: 'a detuned stab opening over the phrase, a dotted-eighth echo'
+      role :acid, :acid, level: -4.4.db, duck: -3.db, about: 'a 303 line for the second peak'
       role :strings, :jungle_pad, level: -13.6.db, about: 'a Detroit string chord, once a phrase, under the acid'
-      role :noise, :riser, params: { bars: 8, from: 300, to: 6000, level: 0.15 }, fade: 1/8r, about: 'a filtered noise swell into the peak'
+      role :noise, :riser, level: -7.7.db, params: { bars: 8, from: 300, to: 6000, level: 0.15 }, fade: 1/8r, about: 'a filtered noise swell into the peak'
 
       sidechain :drums, only: :kick
       # The rumble bus (Munro: "the kick's reverb/sub tail ducked by the

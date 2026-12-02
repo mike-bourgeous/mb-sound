@@ -146,8 +146,8 @@ module MB
       # lived in the song, not the template): dust drops and drifting noise
       # into a :weather bus that adds tape hiss gated by the weather
       # sounding (Genre::Patches.hiss), so the hiss stops with the sound
-      role :rain, :rain, params: { level: :drizzle }, to: :weather, about: 'rain: dust drops pinging, a pink-noise bed that wanders, slow gusts'
-      role :wind, :wind, params: { level: :gust }, to: :weather, about: 'wind: brown noise through a drifting bandpass, in gusts'
+      role :rain, :rain, level: -13.4.db, params: { level: :drizzle }, to: :weather, about: 'rain: dust drops pinging, a pink-noise bed that wanders, slow gusts'
+      role :wind, :wind, level: -15.1.db, params: { level: :gust }, to: :weather, about: 'wind: brown noise through a drifting bandpass, in gusts'
       bus :weather, [:hiss]
 
       scene :emerge, drone: :drone, rain: :weather, space: 0.5, wear: 0.6, drizzle: [0.4, { from: 0, over: 4 }]

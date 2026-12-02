@@ -99,7 +99,7 @@ module MB
       role :pad, :dnb_pad, level: -11.8.db, about: 'minor 9th pads'
       role :pluck, :dnb_pluck, params: { echo: :space }, level: -12.0.db, about: 'liquid pluck with a dotted-eighth delay'
       role :impact, :dnb_boom, level: -3.5.db, send: { hall: -20.db }, about: 'a falling sine hit on the downbeat'
-      role :riser, :riser, params: { bars: 4 }, fade: 1/8r, send: { hall: -18.db }, about: 'noise riser (a fill scene)'
+      role :riser, :riser, level: -7.7.db, params: { bars: 4 }, fade: 1/8r, send: { hall: -18.db }, about: 'noise riser (a fill scene)'
 
       sidechain :drums, only: :kick
       # The hall: highpassed so the kick's body stays out, wet only, ducked

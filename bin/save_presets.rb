@@ -142,7 +142,7 @@ module MB::Sound
     funk_clav: 3.6,
     funk_keys: 3.2,
     funk_kit: 1.5,
-    funk_perc: 9.5,
+    funk_perc: 5.9,
     funk_talkbox: -1.7,
     ghost_voice: -7.7,
     grain_pad: -0.4,
@@ -151,7 +151,7 @@ module MB::Sound
     jungle_flute: 8.3,
     jungle_keys: 6.2,
     jungle_pad: 9.6,
-    jungle_perc: 15.3,
+    jungle_perc: 11.8,
     jungle_reese: 6.2,
     jungle_sub: 4.4,
     ladder_lead: 0.2,
@@ -296,29 +296,31 @@ module MB::Sound
   LIBRARY_PEAK = 6.0
 
   # The library entry of instrument preset +name+, or nil.
-  def self.library_instrument(name)
-    Library.index.entries(kind: :instrument).find { |e| e.family == :preset && e.name == name.to_sym }
+  def self.library_instrument(name, family: :preset)
+    Library.index.entries(kind: :instrument).find { |e| e.family == family.to_sym && e.name == name.to_sym }
+  end
+
+  # Families of library instruments the level covers (presets here; struck
+  # instruments, booms, genre patches, and 808s in their own classes:
+  # Struck::LEVELS, Boom's preset levels, Genre::Patches::LEVELS, Bass808's
+  # level param).
+  LEVEL_FAMILIES = %i[preset struck boom genre_patch bass808].freeze
+
+  # The LUFS family +family+ sits at: booms 6 dB under (the maintainer's
+  # boom-3 pick, kept when he asked to level them all, 2026-12-02).
+  def self.library_lufs(family)
+    family.to_sym == :boom ? LIBRARY_LUFS - 6 : LIBRARY_LUFS
   end
 
   # [louder phrase, LUFS, dBTP, trim dB] for library instrument +name+ as
   # shipped (each phrase of its Bench role rendered at gain 1, BS.1770),
   # the trim being what it needs on top of its LIBRARY_LEVELS entry to
   # sit at the library level.
-  def self.library_level_of(name)
-    bench = Library::Bench
-    entry = library_instrument(name) or raise ArgumentError, "No library instrument #{name.inspect}"
-    rows = bench.materials_for(entry).filter_map do |m|
-      data, = MB::Sound.with_seed(0) { bench.prepare(*bench.render_graph(bpm: m.bpm, max_seconds: m.max_seconds) { bench.graph(entry, m) }) }
-      [m.key, *bench.measure(data)]
-    rescue MB::Sound::SourceMismatch, GraphIO::LoadError => e
-      # (a phrase with no notes the kit plays: the percussion kits on the
-      # busy beat; a document's load error wraps the mismatch)
-      raise unless e.is_a?(MB::Sound::SourceMismatch) || e.message.include?('SourceMismatch')
-      nil
-    end
-    key, lufs, peak = rows.select { |r| r[1]&.finite? }.max_by { |r| r[1] }
+  def self.library_level_of(name, family: :preset)
+    entry = library_instrument(name, family: family) or raise ArgumentError, "No library instrument #{family}:#{name}"
+    key, lufs, peak = Library::Bench.level_of(entry)
     return [nil, nil, nil, 0.0] unless key
-    [key, lufs, peak, [LIBRARY_LUFS - lufs, LIBRARY_PEAK - peak].min]
+    [key, lufs, peak, [library_lufs(family) - lufs, LIBRARY_PEAK - peak].min]
   end
 
   # +graph+ at preset +name+'s library level (LIBRARY_LEVELS), as
@@ -447,14 +449,25 @@ module MB::Sound
     script(
       check: [false, '-c', 'Save into a temporary directory and list presets whose text differs from presets/ (exit 1 if any)'],
       list: [false, '-l', 'List the library presets and where they come from'],
-      levels: [false, 'Measure the instrument presets against the library level (LIBRARY_LEVELS) and print what each needs'],
+      levels: [false, 'Measure library instruments against the library level and print what each needs (names: presets, family:name, or struck, boom, genre_patch, bass808)'],
     ) { |names, p|
+      given = names.map(&:to_s)
       names = names.empty? ? library_preset_names : names.map(&:to_sym)
       if p.levels
-        names.select { |n| library_instrument(n) }.each do |n|
-          key, lufs, peak, trim = library_level_of(n)
-          now = LIBRARY_LEVELS.fetch(n, 0.0)
-          puts format('%-18s %-12s %7.2f LUFS %6.2f dBTP  level %+5.1f, needs %+5.1f more', n, key, lufs || -Float::INFINITY, peak || -Float::INFINITY, now, trim)
+        # (names: presets, family:name, or a family; none: every family)
+        pairs = if given.empty?
+                  LEVEL_FAMILIES.flat_map { |f| Library.index.entries(kind: :instrument).select { |e| e.family == f }.map { |e| [f, e.name] } }
+                else
+                  given.flat_map { |g|
+                    f, n = g.include?(':') ? g.split(':', 2).map(&:to_sym) : [nil, g.to_sym]
+                    next Library.index.entries(kind: :instrument).select { |e| e.family == n }.map { |e| [n, e.name] } if f.nil? && LEVEL_FAMILIES.include?(n)
+                    [[f || :preset, n]]
+                  }
+                end
+        pairs.select { |f, n| library_instrument(n, family: f) }.each do |f, n|
+          key, lufs, peak, trim = library_level_of(n, family: f)
+          now = f == :preset ? format('level %+5.1f, ', LIBRARY_LEVELS.fetch(n, 0.0)) : ''
+          puts format('%-26s %-14s %7.2f LUFS %6.2f dBTP  %sneeds %+5.1f more', "#{f}:#{n}", key, lufs || -Float::INFINITY, peak || -Float::INFINITY, now, trim)
           $stdout.flush
         end
       elsif p.list

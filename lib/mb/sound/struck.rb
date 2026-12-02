@@ -32,15 +32,16 @@ module MB
       # Voices of a struck instrument (long rings: more than a synth's 4).
       VOICES = 8
 
-      # Output levels by struck preset, for about -20.3 LUFS through the
-      # default master on Struck.phrase (the library's instrument
-      # convention), from a 4-bar loop of it at 100 BPM, default
-      # velocities (spec/lib/mb/sound/struck_spec.rb checks them within
-      # 1 LU).  The membrane, a drum, peaks first: its level keeps the peak
-      # at -2 dBFS (about -27 LUFS).
+      # Output levels by struck preset: the library's instrument level, -12
+      # LUFS on the louder of the struck role's two Bench phrases at gain 1
+      # (before the master), the membrane, a drum, held by its true peak at
+      # +6 dBTP (fixes-21, the maintainer 2026-12-02: "Level them all";
+      # library.md, Instrument levels).  Until then they were set for -20.3
+      # LUFS through the default master on Struck.phrase, 2-5 dB louder on
+      # the Bench phrases.
       LEVELS = {
-        bowl: 0.467, rin: 0.395, gong: 1.142, bell: 1.136, chime: 0.492, tubular: 0.764,
-        bar: 0.738, marimba: 1.028, vibes: 0.512, glass: 0.592, plate: 1.492, membrane: 1.39,
+        bowl: 0.268, rin: 0.271, gong: 0.691, bell: 0.694, chime: 0.409, tubular: 0.552,
+        bar: 0.55, marimba: 0.709, vibes: 0.278, glass: 0.334, plate: 0.89, membrane: 1.095,
       }.freeze
 
       # Struck params a track turns into knobs (Arrangement::TrackKnobs):
