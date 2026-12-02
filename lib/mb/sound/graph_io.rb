@@ -96,7 +96,11 @@ module MB
       # or sees them): MIDI channel arguments print counted from 1
       # (`riff.stream(channel: 2)`, `.channel(10)`, `cc(1, channel: 2)`);
       # older documents' 0-based ones load shifted by one (Loader
-      # #old_midi_arguments; MIDI::Channel).
+      # #old_midi_arguments; MIDI::Channel).  Format 17 (fixes-21,
+      # 2026-12-01; the maintainer: "tween" as a word doesn't imply
+      # looping): `tween` plays once by default, so looping tweens print
+      # `loop: true`; older documents' tweens without `loop:` load with
+      # `loop: true`, as they played then (Loader#old_tween_arguments).
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -117,6 +121,7 @@ module MB
         14 => :beat_family,
         15 => :track_hashes,
         16 => :midi_one_based,
+        17 => :tween_one_shot,
       }.freeze
       FORMAT = FORMATS.keys.max
 

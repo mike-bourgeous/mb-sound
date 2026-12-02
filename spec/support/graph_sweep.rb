@@ -713,8 +713,8 @@ module GraphSweep
       # a tween as a machine voice's knob and inside a named hit's block
       ['drums kit builder with console commands', ->(c) {
         c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x')) {
-          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32) }
-          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32), decay: 0.1) + h.click }
+          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: true) }
+          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: true), decay: 0.1) + h.click }
         }
       }],
       # Live kit knobs (kit-live-1): voice settings given as knobs that move

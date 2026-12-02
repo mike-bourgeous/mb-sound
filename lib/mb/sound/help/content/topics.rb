@@ -215,10 +215,13 @@ module MB
         Envelopes land exactly on their targets at whole samples; curves
         are signed dB (+60 falls like a 60 dB exponential).  Without a gate
         they are one-shots.  `tween(values, step)` moves through keyframes
-        with `step` between each two (not the whole length):
-        `tween([100.hz, 5000.hz, 100.hz], 2.bars)` takes 4 bars to come
-        back down, then (looping) takes 2 more back to its first value;
-        `tween([100.hz, 5000.hz], 2.bars)` is up and down in 4 bars.
+        once, with `step` between each two (not the whole length), and
+        holds the last: `tween([300.hz, 3000.hz], 2.bars)` rises over two
+        bars and stays open; `tween([100.hz, 5000.hz, 100.hz], 2.bars)`
+        takes 4 bars to come back down.  It starts at its first keyframe
+        when it launches.  `loop: true` repeats it, back to the first value
+        over one more step: `tween([100.hz, 5000.hz], 2.bars, loop: true)`
+        is up and down every 4 bars.
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
@@ -237,8 +240,11 @@ module MB
       example 'a plucked note' do
         bg :try, 220.hz.saw.at(-12.db).lp4(300 + env([[3000, 0.002], [0, 0.4, 40]])) * env([[1, 0.002], [0, 0.8, 60]])
       end
-      example 'a curve per step: up fast, hold and drop, then back along :sharp' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp])).until(2.bars)
+      example 'a filter that opens over a bar and stays open (a one-shot tween)' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)
+      end
+      example 'a curve per step: up fast, hold and drop, then back along :sharp (looping)' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: true)).until(2.bars)
       end
       example 'a glide shape per note: :fast, then :hold, in turn' do
         bg :try, seq(A2, E3, C3, G3).n4.loop.synth(voices: 1) { |v| v.hz.glide(150.ms, shape: [:fast, :hold]).saw.at(-18.db) * v.amp_env }.until(2.bars)
@@ -279,7 +285,7 @@ module MB
         bg :try, noise.at(0.3).bandpass_series(110, count: 24, width: 20.cents, pan: per_harmonic(0.15.hz.lfo, phase: 0...1, rate: 1..2), normalize: true).at(-12.db).until(4.bars)
       end
       example 'a swept four-pole (one bar up, one bar down: the length is per step)' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar), resonance: 0.6).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar, loop: true), resonance: 0.6).until(2.bars)
       end
       example 'a gentle 6 dB/octave treble shelf on a one-pole lowpass' do
         bg :try, 110.hz.saw.at(-16.db).lp1(2000).filter(:highshelf1p, cutoff: 4000, gain: 6.db).until(2.bars)

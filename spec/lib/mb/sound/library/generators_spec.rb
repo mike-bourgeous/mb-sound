@@ -499,7 +499,7 @@ RSpec.describe MB::Sound::Library::Generators do
       energy = MB::Sound::L.gen.beat.techno.params[:energy].to_ruby
       expect(energy).to start_with('param :energy, (0.0..1.0).at(0.5), description: ')
       expect(File.read(path)).to eq(<<~RUBY)
-        library 1
+        library 2
         generator :beat3, instrument: :tr909, tags: %i[mine], about: "Seed 3" do
           #{energy}
           L.gen.beat.techno(seed: 3, energy: energy)

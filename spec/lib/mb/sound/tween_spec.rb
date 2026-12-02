@@ -22,6 +22,61 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
   before { MB::Sound.bpm(120) }
 
   describe 'MB::Sound.tween' do
+    describe 'one-shot by default (fixes-21)' do
+      it 'plays once and holds its last value' do
+        out = take(MB::Sound.tween([300.0, 3000.0], 1.bar, curve: :linear), 6) # a bar is 2 s
+        expect(out[47999]).to be_within(0.5).of(1650)
+        expect(out[96000..].to_a.uniq).to eq([3000.0])
+        expect(take(MB::Sound.tween([300.0, 3000.0], 1.bar, curve: :linear, loop: false), 6)).to eq(out)
+        looped = take(MB::Sound.tween([300.0, 3000.0], 1.bar, curve: :linear, loop: true), 6)
+        expect(looped[144000]).to be_within(0.5).of(1650) # on its way back down
+      end
+
+      it 'starts at its first keyframe when launched mid-timeline, without align:' do
+        out = launched_tween(MB::Sound.tween([200.0, 1000.0], 1.bar, curve: :linear), pre: 100000, buffer_size: 800, bars: 2)
+        start = out.to_a.index { |v| v != 0 }
+        expect(out[start]).to be_within(0.1).of(200)
+        expect(out[start + 47999]).to be_within(0.1).of(600)
+        expect(out[start + 95999]).to be_within(0.1).of(1000)
+        expect(out[(start + 96000)..].to_a.uniq).to eq([1000.0])
+      end
+
+      it 'prints loop: true for looping tweens and nothing for one-shots' do
+        expect(MB::Sound.tween([0, 1], 1.bar).to_ruby).to eq('tween([0, 1], 1.bar)')
+        expect(MB::Sound.tween([0, 1], 1.bar, loop: true).to_ruby).to eq('tween([0, 1], 1.bar, loop: true)')
+      end
+
+      it 'loads documents older than format 17 with loop: true where they gave no loop:, saving it back' do
+        graph = MB::Sound.module_eval('110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz], 1.beat), quality: 2)', __FILE__, __LINE__)
+        doc = MB::Sound::GraphIO.dump(graph, name: 'tw')
+        expect(doc).to match(/^graph 17\b/)
+        expect(doc).to include('tween([300.hz, 3000.hz], 1.beat)')
+
+        old = doc.sub(/^graph 17\b/, 'graph 16')
+        loaded = MB::Sound::GraphIO.load(old)
+        looped = MB::Sound.module_eval('110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz], 1.beat, loop: true), quality: 2)', __FILE__, __LINE__)
+        expect(RecipeHelpers.max_diff(RecipeHelpers.render(loaded, buffers: 300), RecipeHelpers.render(looped, buffers: 300))).to eq(0)
+        expect(MB::Sound::GraphIO.dump(loaded, name: 'tw')).to include('tween([300.hz, 3000.hz], 1.beat, loop: true)')
+        # an explicit loop: false stays, and new documents' tweens play once
+        expect(MB::Sound::GraphIO.dump(MB::Sound::GraphIO.load(old.sub('1.beat)', '1.beat, loop: false)')), name: 'tw')).to include('loop: false')
+        once = MB::Sound::GraphIO.load(doc)
+        expect(RecipeHelpers.max_diff(RecipeHelpers.render(once, buffers: 300), RecipeHelpers.render(graph, buffers: 300))).to eq(0)
+        expect(RecipeHelpers.max_diff(RecipeHelpers.render(once, buffers: 300), RecipeHelpers.render(looped, buffers: 300))).to be > 0.1
+      end
+
+      it 'upgrades library format 1 text: tweens without loop: gain loop: true' do
+        fl = MB::Sound::Library::FileLoader
+        text = "library 1\ninstrument :x do |midi|\n  midi.synth { |v| v.hz.saw.lp4(tween([200.hz, 900.hz], 1.beat)) * tween([0, 1], 1.bar, loop: false) * tween([1, 0]) }\nend\n"
+        expect(fl.version_of(text)).to eq(1)
+        expect(fl.version_of("# a comment\n\nlibrary 2\n")).to eq(2)
+        expect(fl.version_of("clip :a, seq(C4)\n")).to eq(MB::Sound::Library::FORMAT)
+        up = fl.upgrade(text, 1)
+        expect(up).to start_with("library #{MB::Sound::Library::FORMAT}\n")
+        expect(up).to include('tween([200.hz, 900.hz], 1.beat, loop: true)', 'tween([0, 1], 1.bar, loop: false)', 'tween([1, 0], loop: true)')
+        expect(fl.upgrade(up, MB::Sound::Library::FORMAT)).to equal(up)
+      end
+    end
+
     it 'tweens from its first keyframe when its graph launches in a Session (not from the end)' do
       # A Session launch is a content jump onto the first keyframe's note;
       # the glide used to take it as a chased note and jump to its target
@@ -47,11 +102,11 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
         # Mid-timeline launches used to hold the first keyframe for the
         # launch bar (arrange-3, 2026-10-11): the chase at the second
         # step glided from the first keyframe into it
-        out = launched_tween(MB::Sound.tween([200.0, 1000.0], 1.bar, curve: :linear), pre: 0, buffer_size: bs, bars: 1)
+        out = launched_tween(MB::Sound.tween([200.0, 1000.0], 1.bar, curve: :linear, loop: true), pre: 0, buffer_size: bs, bars: 1)
         expect(out[48000]).to be_within(0.1).of(600)
 
         # Launched on bar 2 (the loop's second step): 1000 -> 200
-        out = launched_tween(MB::Sound.tween([200.0, 1000.0], 1.bar, curve: :linear), pre: 96001, buffer_size: bs, bars: 3)
+        out = launched_tween(MB::Sound.tween([200.0, 1000.0], 1.bar, curve: :linear, loop: true), pre: 96001, buffer_size: bs, bars: 3)
         start = out.to_a.index { |v| v != 0 }
         expect(start).to be > 96000
         expect(start).to be <= 96000 + bs
@@ -90,7 +145,7 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
     end
 
     it 'starts at its first keyframe wherever it launches with align: :launch' do
-      out = launched_tween(MB::Sound.tween([200.0, 1000.0], 1.bar, curve: :linear, align: :launch), pre: 100000, buffer_size: 800, bars: 2)
+      out = launched_tween(MB::Sound.tween([200.0, 1000.0], 1.bar, curve: :linear, align: :launch, loop: true), pre: 100000, buffer_size: 800, bars: 2)
       start = out.to_a.index { |v| v != 0 }
       expect(out[start]).to be_within(0.1).of(200)
       expect(out[start + 47999]).to be_within(0.1).of(600)
@@ -98,7 +153,7 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
     end
 
     it 'resumes a step partway when launched mid-step (Elastic curve, uneven steps)' do
-      tw = -> { MB::Sound.tween([0.0, 1.0, 0.5], [1.bar, 2.beats, 2.beats], curve: :elastic) }
+      tw = -> { MB::Sound.tween([0.0, 1.0, 0.5], [1.bar, 2.beats, 2.beats], curve: :elastic, loop: true) }
       ref = take(tw.call, 8) # 2 cycles from the timeline start
       [800, 128].each do |bs|
         out = launched_tween(tw.call, pre: 120000, buffer_size: bs, bars: 2)
@@ -120,12 +175,12 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
     end
 
     it 'loops back to the first value over the last step' do
-      out = take(MB::Sound.tween([300, 3000, 800], 1.bar, curve: :linear), 8)
+      out = take(MB::Sound.tween([300, 3000, 800], 1.bar, curve: :linear, loop: true), 8)
       expect([0, 1, 2, 3, 4, 5, 6, 7].map { |i| out[i * 48000].round(1) }).to eq([300, 1650, 3000, 1900, 800, 550, 300, 1650])
     end
 
     it 'takes its length per step, as its docs say: [100.hz, 5000.hz, 100.hz] over 2.bars is back down after 4 bars, loops after 6' do
-      out = take(MB::Sound.tween([100.hz, 5000.hz, 100.hz], 2.bars, curve: :linear), 14) # 2 bars = 4 s
+      out = take(MB::Sound.tween([100.hz, 5000.hz, 100.hz], 2.bars, curve: :linear, loop: true), 14) # 2 bars = 4 s
       at = ->(bars) { out[(bars * 2 * 48000).round] }
       expect(at.(0)).to be_within(0.5).of(100)
       expect(at.(2)).to be_within(1).of(5000)
@@ -231,7 +286,7 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
     let(:values) { [0.0, 1.0, 0.5, 0.8, 0.2] }
     # (shorter than the five steps: they cycle, :fast again for step 4, ...)
     let(:curves) { [:fast, :hold, :sharp] }
-    let(:tw) { -> { MB::Sound.tween(values, [1.beat, 2.beats], curve: curves) } }
+    let(:tw) { -> { MB::Sound.tween(values, [1.beat, 2.beats], curve: curves, loop: true) } }
 
     it 'tweens each step along its own curve, cycling the list like the step lengths' do
       out = take(tw.call, 7) # 7 beats a loop (1 2 1 2 1), 2 loops
@@ -255,10 +310,10 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
     end
 
     it 'plays a list of one curve, or the same curve repeated, bit for bit like the curve alone' do
-      one = take(MB::Sound.tween([0.0, 1.0, 0.3], [1.beat, 2.beats], curve: :elastic, overshoot: 0.3), 2)
-      expect(take(MB::Sound.tween([0.0, 1.0, 0.3], [1.beat, 2.beats], curve: [:elastic], overshoot: 0.3), 2)).to eq(one)
+      one = take(MB::Sound.tween([0.0, 1.0, 0.3], [1.beat, 2.beats], curve: :elastic, overshoot: 0.3, loop: true), 2)
+      expect(take(MB::Sound.tween([0.0, 1.0, 0.3], [1.beat, 2.beats], curve: [:elastic], overshoot: 0.3, loop: true), 2)).to eq(one)
       twice = [:elastic, MB::Sound::Curve[:elastic, overshoot: 0.3]]
-      expect(take(MB::Sound.tween([0.0, 1.0, 0.3], [1.beat, 2.beats], curve: twice, overshoot: 0.3), 2)).to eq(one)
+      expect(take(MB::Sound.tween([0.0, 1.0, 0.3], [1.beat, 2.beats], curve: twice, overshoot: 0.3, loop: true), 2)).to eq(one)
     end
 
     [800, *SlowTier.slow_tier([367, 128])].each do |bs|
@@ -275,7 +330,7 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
     end
 
     it 'starts at its first keyframe and curve with align: :launch' do
-      out = launched_tween(MB::Sound.tween(values, [1.beat, 2.beats], curve: curves, align: :launch), pre: 100000, buffer_size: 800, bars: 2)
+      out = launched_tween(MB::Sound.tween(values, [1.beat, 2.beats], curve: curves, align: :launch, loop: true), pre: 100000, buffer_size: 800, bars: 2)
       start = out.to_a.index { |v| v != 0 }
       ref = expected(values, [24000, 48000], curves, 96000)
       expect((out[start...(start + 96000)] - ref).abs.max).to be < 1e-7
@@ -344,7 +399,7 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
 
     it 'takes overshoot: and cycles: for every name in the list, Curves and beziers as they are' do
       list = [:elastic, MB::Sound::Curve[:back, overshoot: 0.2], [0.25, 0.1, 0.25, 1.0], MB::Sound::Curve.db(-20)]
-      out = take(MB::Sound.tween([0.0, 1.0, 0.0, 1.0], 1.beat, curve: list, overshoot: 0.4, cycles: 2), 2)
+      out = take(MB::Sound.tween([0.0, 1.0, 0.0, 1.0], 1.beat, curve: list, overshoot: 0.4, cycles: 2, loop: true), 2)
       ref = expected([0.0, 1.0, 0.0, 1.0], [24000], [MB::Sound::Curve[:elastic, overshoot: 0.4, cycles: 2], *list[1..]], out.length)
       expect((out - ref).abs.max).to be < 1e-7
 
@@ -353,8 +408,8 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
       expect { MB::Sound.tween([0, 1], curve: [:fast, [:slow, :hold]]) }.to raise_error(ArgumentError, /can't hold another list/)
       expect { MB::Sound.tween([0, 1], curve: [:fast, :wobble]) }.to raise_error(ArgumentError, /Unknown curve :wobble/)
       # An Array of numbers alone is still one bezier
-      bez = take(MB::Sound.tween([0.0, 1.0], 1.beat, curve: [0.25, 0.1, 0.25, 1.0]), 1)
-      expect(bez).to eq(take(MB::Sound.tween([0.0, 1.0], 1.beat, curve: :ease), 1))
+      bez = take(MB::Sound.tween([0.0, 1.0], 1.beat, curve: [0.25, 0.1, 0.25, 1.0], loop: true), 1)
+      expect(bez).to eq(take(MB::Sound.tween([0.0, 1.0], 1.beat, curve: :ease, loop: true), 1))
       expect { MB::Sound::Curve.from([:fast, :slow]) }.to raise_error(ArgumentError, /one curve per step/)
     end
 
@@ -363,7 +418,7 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
       ref = expected([0.0, 12.0, 12.0, 7.0], [24000], [:slow, :hold, :fast], out.length)
       expect((out - ref).abs.max).to be < 1e-5
 
-      hz = take(MB::Sound.tween([200.hz, 800.hz], 1.beat, curve: [:linear, :hold]), 1)
+      hz = take(MB::Sound.tween([200.hz, 800.hz], 1.beat, curve: [:linear, :hold], loop: true), 1)
       expect(hz[11999]).to be_within(0.01).of(400) # halfway up in octaves
       expect(hz[24000...47999].to_a.uniq.length).to eq(1) # then holds 800 Hz
       expect(hz[30000]).to be_within(0.01).of(800)
