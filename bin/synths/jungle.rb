@@ -100,7 +100,9 @@ module MB::Sound
     bpm: 165 / 2 ** (3 / 12.0), seed: 165,
     rows: {
       kick:     'X.....x...X.....|X.x.......X..x..',
-      snare:    '....X..3.3..X..3|.3..X..3....X.3.',
+      # (ghosts at 1: velocity 1/3, as the 3s pressed the shipped record
+      # before grid digits became sqrt(d / 9); fixes-21)
+      snare:    '....X..1.1..X..1|.1..X..1....X.1.',
       hat:      'x.x.x.x.x.xxx.x.|x.x.x.x.x.x.x.xx',
       open_hat: '..............x.|......x.........',
     }

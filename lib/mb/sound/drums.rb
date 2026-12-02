@@ -47,8 +47,8 @@ module MB
       # reference velocity plays +accent+ dB below full level (velocity 1):
       # - :grid (clips and grids): a plain hit (x, velocity 0.75) is
       #   +accent+ dB below an accent (X, velocity 1); e = accent / 2.5, so
-      #   the default 6 dB is velocity ** 2.4 (grid digit 5, velocity 0.56,
-      #   is -12 dB);
+      #   the default 6 dB is velocity ** 2.4 (grid digit 5, velocity 0.75
+      #   since fixes-21, is about an x; digit 1, velocity 0.33, -11.5 dB);
       # - :midi (MIDI files, live MIDI, other streams): velocity 64 is
       #   +accent+ dB below 127; e = accent / 5.95, so the default 6 dB is
       #   about linear in amplitude (velocity ** 1.008: 96 is -2.5 dB, 32
