@@ -16,6 +16,11 @@ that doesn't have its own:
   `.len` gives one note any length: `F1.len(5.n16)` is a single note
   five sixteenths long (`F1.n16 * 5` would be five short notes).
 - Square brackets make a chord: `seq([A3, C4, E4], [F3, A3, C4]).n2`.
+  One chord with its own length among other notes is a seq of its own:
+  `seq(G4.n8, seq([C5, Eb5]).n2, A4.n4)`.
+- A length after a whole phrase (`seq(...).n8`) only fills in steps
+  that have none: notes with their own length keep it.  A `T` at the end
+  of a clip holds its note to the clip's end.
 
 <!-- check: bars=1 -->
 ```ruby

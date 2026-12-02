@@ -1023,8 +1023,10 @@ module MB
     Help.topic :sequences, 'Clips and sequences', group: :time do
       about <<~TEXT
         Immutable clips in exact whole notes: `seq(C4, E4, G4).n8`,
-        `seq([C3, E3, G3], chord(:min7, root: :d)).n2` (chord steps),
-        `grid('x...')` (sixteenths; `grid(8, 'x.x.')`); a clip is a MIDI source (`clip.tone`, `clip.env`,
+        `seq([C3, E3, G3], chord(:min7, root: :d)).n2` (chord steps;
+        one chord with its own length in a phrase: `seq(G4.n8,
+        seq([C5, Eb5]).n2, A4.n4)`; a length after a phrase fills only
+        steps without one), `grid('x...')` (sixteenths; `grid(8, 'x.x.')`); a clip is a MIDI source (`clip.tone`, `clip.env`,
         `clip.synth`) and has transforms (transpose, swing, chance, ...).
         `rotate(1.n8)` wraps notes around the clip, `shift(1.n8)` moves
         them without wrapping (notes that leave drop out; live streams only

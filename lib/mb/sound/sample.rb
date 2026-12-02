@@ -1024,19 +1024,28 @@ module MB
       end
 
       # The sample through a classic sampler's converters (see Sample::Lofi):
-      # a preset (:s950, :sp1200, :mpc60) or +rate+ (Hz), +bits+, and an
-      # output +filter+ (Hz, or nil).  Each preset also says how voices
-      # read it (its read: setting): :mpc60, the cleanest, reads clean;
-      # :s950 and :sp1200 read drop-sample with no band-limited levels,
-      # like the hardware (aliasing as notes pitch up; maintainer's Bench
-      # verdicts, 2026-10-13).  +read+ (:clean, :drop, or a Hash as for
-      # #read_as) says otherwise.
+      # a preset (:s950, :sp1200, :mpc60) or a +rate+ in Hz (first, or as
+      # rate:), +bits+, and an output +filter+ (Hz, or nil).  Each preset
+      # also says how voices read it (its read: setting): :mpc60, the
+      # cleanest, reads clean; :s950 and :sp1200 read drop-sample with no
+      # band-limited levels, like the hardware (aliasing as notes pitch
+      # up).  +read+ (:clean, :drop, or a Hash as for #read_as) says
+      # otherwise.
       #
       #     brk = rec.lofi(:mpc60).slices(16)              # 12-bit grit, read clean
+      #     rec.lofi(rate: 18_900, bits: 12)               # your own rate and bits
+      #     rec.lofi(18_900, bits: 12)                     # the same (printed as rate:)
       #     brk = rec.lofi(:sp1200).slices(16)             # dirty: drop-sample reads
       #     pad = rec.lofi(:s950, read: :clean)            # the converter, read clean
       #     hat = rec.lofi(:mpc60, read: :drop)            # the MPC60 read like an S950
       def lofi(preset = nil, read: nil, **options)
+        # (a number first is the rate, as the doc reads; fixes-21: it raised
+        # NoMethodError to_sym deep inside)
+        if preset.is_a?(Numeric) || preset.is_a?(Pitch)
+          raise ArgumentError, "lofi: a rate first and rate: #{options[:rate].inspect} too; give one" if options.key?(:rate)
+          options = { rate: Lofi.rate_hz(preset), **options }
+          preset = nil
+        end
         settings = Lofi.settings(preset, **options)
         args = preset ? [preset] : []
         style = read.nil? && preset ? Lofi.preset_settings(preset.to_sym)[:read] : read

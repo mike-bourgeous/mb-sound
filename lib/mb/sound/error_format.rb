@@ -214,8 +214,10 @@ module MB
           "track :drums, #{entry.head_path}, then turn :\"drums/tune\", #{text} (the kit's tune knob: every drum #{text} semitones, " \
             "each key still the same drum#{moves}); in a patch: track(:drums) { |c| #{entry.head_path}.(c, tune: #{text}) }"
         when :machine
-          "#{entry.name}'s voices have tune knobs of their own, in Hz: #{entry.name}(clip, kick: { tune: 50 }, snare: { tune: 200 }) " \
-            "(the kits by kind, L.kit.acoustic, jazz, hand_percussion, gm, take a tune in semitones: turn :\"drums/tune\", #{text})"
+          # (fixes-21: the maintainer found "did you mean tr808's voices
+          # have tune knobs" awkward; the spelling comes first now)
+          "#{entry.head_path}.(clip, kick: { tune: 50 }, snare: { tune: 200 }) (a drum machine tunes each drum by itself, in Hz; " \
+            "to move a whole kit by semitones, use a kit by kind such as L.kit.acoustic: turn :\"drums/tune\", #{text})"
         end
       end
 
@@ -234,6 +236,12 @@ module MB
         args = (list.map(&text) + kw.map { |k, v| "#{k}: #{text.(v)}" }).join(', ')
         "#{entry.head_path}.call.#{e.name}#{"(#{args})" unless args.empty?} (a library #{entry.kind} gives its clip when called; " \
           "#{entry.head_path}(...) takes its params)"
+      end
+
+      # True for a note length method tried on an Array of notes (a
+      # chord; see #value_guess): n1..n128, the long names, len.
+      def chord_length?(name)
+        name == :len || Sequence::Duration::NAMES.key?(name) || Sequence::Duration::DIVISIONS.any? { |d| name == :"n#{d}" }
       end
 
       # Names tried on a musical Duration for its length in seconds (see
@@ -260,6 +268,12 @@ module MB
           d = RubyValue.to_ruby(r)
           "#{d}.to_seconds (seconds at the tempo right now, a Float that doesn't follow later tempo changes); " \
             "length-taking methods take #{d} itself and follow the tempo: adsr(#{d}, ...), x.until(#{d}), delay(#{d})"
+        elsif r.is_a?(Array) && chord_length?(name) && !r.empty? && r.all? { |n| n.is_a?(Note) || n.is_a?(Numeric) }
+          # (fixes-21, a persona's `[C5, Eb5].n2`: a chord takes its length
+          # as a one-step seq, also inside a phrase)
+          chord = "[#{r.map { |n| n.is_a?(Note) ? n.name : RubyValue.text(n) }.join(', ')}]"
+          len = name == :len ? "len(#{e.args.map { |a| RubyValue.text(a) rescue a.inspect }.join(', ')})" : name
+          "seq(#{chord}).#{len} (a chord with its own length; in a phrase: seq(G4.n8, seq(#{chord}).#{len}, A4.n4))"
         elsif (r.is_a?(Session) || r.equal?(Session)) && SESSION_CLEAR.include?(name)
           CLEAR_SET
         elsif (r.is_a?(UI::Facade) || r.is_a?(UI::Pending)) && %i[warn warning warnings].include?(name)

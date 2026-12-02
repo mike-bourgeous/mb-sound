@@ -107,6 +107,15 @@ RSpec.describe(MB::Sound::Sample, :aggregate_failures) do
       expect { x.lofi }.to raise_error(ArgumentError, /preset or rate/)
     end
 
+    it 'takes a rate first as rate: (fixes-21: lofi(18_900) raised NoMethodError to_sym)' do
+      x = MB::Sound::Sample[Numo::SFloat.cast(Numo::DFloat.new(4800).seq.map { |i| Math.sin(i * 0.3) })]
+      ref = x.lofi(rate: 18_900, bits: 12).data
+      expect(x.lofi(18_900, bits: 12).data).to eq(ref)
+      expect(x.lofi(18_900.hz, bits: 12).data).to eq(ref)
+      expect { x.lofi(18_900, rate: 8000) }.to raise_error(ArgumentError, /give one/)
+      expect { x.lofi([1]) }.to raise_error(ArgumentError, /lofi takes a preset .* lofi\(rate: 18_900, bits: 12\)/)
+    end
+
     it 'reads :s950 and :sp1200 drop-sample, :mpc60 clean, unless told otherwise' do
       x = MB::Sound::Sample[Numo::SFloat.cast(Numo::DFloat.new(4800).seq.map { |i| Math.sin(i * 0.3) })]
       expect([x.interpolation, x.mips]).to eq([nil, nil])
