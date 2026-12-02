@@ -45,9 +45,15 @@ RSpec.describe('MB::Sound::Sequence::Chop (drummer chops)', :aggregate_failures)
   end
 
   it 'plays pitched steps as louder hits or as toms where pitch marks would be ignored' do
-    loud = beat.chop([7, 6], pitch: :velocity).events.find { |e| e.value == 38 }
-    expect(loud.velocity).to be_within(1e-9).of(3 / 9.0 * 1.5)
-    expect(loud.pitch).to be_nil
+    climb = beat.chop(4, [4, 2], [4, 4], [4, 7], 0, pitch: :velocity)
+    snares = climb.events.select { |e| e.value == 38 }
+    expect(snares.map(&:velocity)).to eq([-7, -5, -3, 0].map { |st| 2.0**(st / 12.0) })
+    expect(snares.map(&:pitch).uniq).to eq([nil])
+    # (the whole step climbs, its hat too, as a slice would); steps the
+    # chop doesn't pitch keep their velocities
+    expect(climb.events.select { |e| e.value == 42 }.map(&:velocity).first(4)).to eq([-7, -5, -3, 0].map { |st| 0.75 * 2.0**(st / 12.0) })
+    expect(climb.events.select { |e| e.start == 1/4r }.map(&:velocity)).to eq(beat.chop(0).events.map(&:velocity))
+    expect(beat.chop([7, 12], pitch: :velocity).events.map(&:velocity)).to eq(beat.chop(7).events.map(&:velocity))
     toms = beat.chop(4, [4, 2], [4, 4], [4, 5], [4, 7], [0, 7], pitch: :toms)
     expect(toms.events.select { |e| e.value != 42 }.map(&:value)).to eq([38, 45, 47, 48, 50, 36])
     expect(toms.values).to include(45, 47, 48, 50)

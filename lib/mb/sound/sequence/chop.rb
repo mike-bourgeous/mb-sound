@@ -25,9 +25,11 @@ module MB
       #   sends a mark as a pitch bend at MIDI::Event::PITCH_MARK_BEND_RANGE
       #   before the note-on (as every marked note), which drum channels of
       #   most synths ignore.
-      # - :velocity: no marks; a hit's velocity is scaled by 1 + semitones /
-      #   12 (clamped to 0..1), so a climb of pitched snares plays as a
-      #   crescendo on any kit and over MIDI.
+      # - :velocity: no marks; the hits of a source step that the chop
+      #   pitches play softer below the highest pitch the chop gives that
+      #   step (half the velocity an octave below it), so a climb of pitched
+      #   snares plays as a crescendo up to its top hit, as written, on any
+      #   kit and over MIDI (full-velocity hits have no room to get louder).
       # - :toms: no marks; snare family hits (side stick, snare, clap,
       #   electric snare) raised by semitones play toms instead, higher for
       #   larger steps (TOMS), the drum machine way to climb; other hits keep
@@ -135,6 +137,7 @@ module MB
         def events(table, steps, per:, reverse: :swell, pitch: :mark)
           out = []
           last = nil # (indices in out of the last hit's events, for ties)
+          tops = pitch == :velocity ? velocity_tops(steps, table.length) : nil
           steps.each_with_index do |s, i|
             h = parse(s)
             case h
@@ -146,7 +149,8 @@ module MB
               k = h.index
               raise ArgumentError, "A drummer chop's steps are step numbers (Integers; got #{k.inspect})" unless k.is_a?(Integer)
               first = out.length
-              place(out, table[k % table.length], per * i, per, h, reverse, pitch)
+              top = tops && tops[k % table.length]
+              place(out, table[k % table.length], per * i, per, h, reverse, pitch, top)
               last = (first...out.length).to_a
             else
               raise ArgumentError, "Unknown chop step #{s.inspect} (a step number, [step, semitones], T, R, or nil)"
@@ -162,10 +166,25 @@ module MB
           (values + TOMS.map(&:last)).uniq
         end
 
+        # The highest semitones +steps+ give each source step (of +count+)
+        # that they pitch anywhere (for +pitch: :velocity+), else nil.
+        def velocity_tops(steps, count)
+          by = {}
+          steps.each do |s|
+            h = parse(s)
+            next unless h.is_a?(Hit) && h.index.is_a?(Integer)
+            k = h.index % count
+            (by[k] ||= []) << Interval.semitones(h.semitones).to_f
+          end
+          by.select { |_, l| l.any? { |x| x != 0 } }.transform_values(&:max)
+        end
+
         # Adds the events of Hit +h+ at +t+ (source step +list+ of [offset,
         # event] pairs) to +out+.
-        def place(out, list, t, per, h, reverse, pitch)
+        def place(out, list, t, per, h, reverse, pitch, top = nil)
           semis = Interval.semitones(h.semitones).to_f
+          # (pitch: :velocity: semitones below the step's top pitch)
+          semis -= top if top
           if h.reverse && reverse != :hit
             return if reverse == :skip
             list.each do |_, e|
@@ -186,7 +205,7 @@ module MB
           mark = e.pitch
           case pitch
           when :mark then mark = (mark || 0.0) + semis
-          when :velocity then v *= 1 + semis / 12.0
+          when :velocity then v *= 2.0**(MB::M.min(semis, 0.0) / 12.0)
           when :toms then note = tom_for(note, semis)
           end
           e.with(start: start, length: length, value: note, velocity: v.clamp(0.0, 1.0), pitch: mark)
