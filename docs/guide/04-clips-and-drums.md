@@ -101,8 +101,12 @@ stop :keys, fade: 0
 `grid` writes drum patterns, one row per drum.  Each character is one
 step (a sixteenth by default):
 
-- `x` a hit, `X` an accent, `.` nothing, `1` to `9` softer hits,
-  `?` a hit half the time, `f` a flam.
+- `x` a hit, `X` an accent, `.` nothing, `?` a hit half the time, `f` a
+  flam.
+- `1` to `9` set the loudness: `1` the softest, `5` about as loud as
+  `x`, `9` as loud as `X` (velocity is the square root of the digit / 9).
+  Kits answer velocity in their own way: on the acoustic kits a `3` is
+  about 5 dB under `x`, a `2` about 8 dB, a `1` about 20 dB.
 - Row names: `kick`, `snare`, `clap`, `rim`, `hat`, `open_hat`,
   `low_tom`, `mid_tom`, `high_tom`, `crash`, `ride`, `cowbell`, and more
   (`bd`, `sd`, `oh` short names work too).

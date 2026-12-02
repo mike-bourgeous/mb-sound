@@ -15,7 +15,7 @@ RSpec.describe(MB::Sound::Sequence::Grid) do
         [0, 40, 0.75, nil],
         [1/8r, 40, 1.0, nil],
         [3/16r, 40, 0.75, 0.5],
-        [1/4r, 40, (5 / 9.0).round(3), nil],
+        [1/4r, 40, Math.sqrt(5 / 9.0).round(3), nil], # (fixes-21: digits are sqrt(d / 9))
       ])
     end
 

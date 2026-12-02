@@ -490,11 +490,15 @@ module MB
 
         Grids join two ways: bars with `|` in one grid (`bd: 'x...x... |
         x.x.x...'`), or whole grids in turn with `seq(verse, fill)`.
+        Grid characters: `x` a hit, `X` an accent, `1` (softest) to `9`
+        (as loud as `X`; `5` is about `x`): velocity is the square root of
+        the digit / 9, and kits answer velocity steeply (on the acoustic
+        kits a `3` is about 5 dB under `x`, a `1` about 20 dB).
 
         Kits by kind: `kit(:acoustic)` (also `:jazz`, `:hand_percussion`,
         `:gm`) is the first installed SoundFont kit of its list, else a
-        drum machine (one line in the console names the package:
-        avldrums.lv2-soundfont).  Every kit plays drum roles: GM names
+        drum machine (one line names the package: avldrums.lv2-soundfont;
+        another names rows a font has no sound for).  Every kit plays drum roles: GM names
         plus `half_open_hat`, `hat_swish`, `ride_shank`, `crash3`, chokes,
         and tom rims, each kit playing what it has for them (a 909's open
         hat for a half-open one; the acoustic kits' rack tom for GM's high
