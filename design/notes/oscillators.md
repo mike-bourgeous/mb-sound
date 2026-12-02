@@ -7,7 +7,6 @@
 ## Quick reference
 
 - Shapes: `ramp`/`saw`, `square`, `triangle` (PolyBLEP/PolyBLAMP); `pwm(w, pivot:)` (alias `skew`) warps any shape around a per-shape pivot; `sync(ratio:)` / `sync(master)` / `softsync` (minBLEP, ~2.78 samples delay, `enabled:` read at build); `fm_feedback(amount, gain:)` (aliases `fmfb`, `fm_fb`; sines only); `tone.gain(g)` multiplies inside the Tone.
-- Modulation: `fm(mod, index)` adds mod × index Hz (index a number or node; a node modulator is a linear pitch envelope), `log_fm(mod, index)` in semitones, `pm(mod, index)` in cycles.
 - Phase jumps are band-limited steps (`clean` makes them hard-sync events, ~2x CPU); `tone.reset(trig, to:)` jumps at nonzero trigger samples; `.free` never resets; `.rnd` random phases.
 - `softclip`, `clip`, `abs`, `quantize` use ADAA (antiderivative antialiasing) plus a half-sample allpass; `asoftclip` etc. are exact.  `ease` (CurveShaper) and `shape_db` (DbShaper, a dB-domain transfer curve per sample; dynamics.md) share FastClip.shape_curve's ADAA.
 - `sig.decimate(rate, jitter:, interpolation: :hold | :linear)` (`crush_rate`, `srr`): sample-rate reduction on purpose, the rate a number or a per-sample node (`v.freq * n`).
