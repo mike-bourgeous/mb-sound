@@ -1327,11 +1327,19 @@ module MB
       end
 
       # Adds the given other +tone+ as a frequency modulator for this tone,
-      # using the given modulation +index+ (good values range from 100 to
-      # 10000, and the modulation index can also be applied to the other Tone
-      # using #at).  This is true linear frequency modulation -- the rate of
-      # phase is modulated -- as opposed to linear phase modulation, or
-      # exponential frequency modulation (see #log_fm).
+      # using the given modulation +index+ in Hz (good values range from 100
+      # to 10000; the index can also be applied to the other Tone using #at).
+      # The index is a number or a node: an envelope as the index makes a
+      # sound that is bright at the strike and mellows as it rings.  This is
+      # true linear frequency modulation -- the rate of phase is modulated --
+      # as opposed to linear phase modulation (see #pm), or exponential
+      # frequency modulation (see #log_fm).
+      #
+      # A modulator that is not a Tone (an envelope, an LFO, any node) adds
+      # its value times +index+ to the frequency in Hz: a linear pitch
+      # envelope.  `100.hz.fm(envelope, 300)` with an envelope falling from 1
+      # to 0 starts at 400 Hz and falls to 100 Hz (#log_fm does the same in
+      # semitones).
       #
       # If the current tone's frequency is already derived from a signal graph,
       # then this new +tone+ will be added to the existing graph output.
@@ -1346,6 +1354,12 @@ module MB
       #     200.hz.fm(600.hz.at(1000)).fm(300.hz.at(1000))
       #     # or
       #     200.hz.fm(600.hz.at(1000) + 300.hz.at(1000))
+      #
+      #     # An index envelope: a bell that starts bright and mellows
+      #     play 220.hz.fm(550.hz, fm_env(0.002, 1.5) * 900) * adsr(0.002, 2, 0, 0.5)
+      #
+      #     # A linear pitch envelope: a drop from 400 Hz to 100 Hz
+      #     play 100.hz.fm(env(0.001, 0.25, 0, 0.1), 300) * adsr(0.002, 0.5, 0, 0.2)
       def fm(tone, index = nil)
         configure do
           tone = tone.hz if tone.is_a?(Numeric)
@@ -1353,19 +1367,33 @@ module MB
           tone = fixup_source(tone)
           index = fixup_source(index)
 
+          # A number index is the modulator's gain in the sum; a node index
+          # multiplies the modulator, as in #log_fm and #pm (a Mixer's gains
+          # are numbers)
+          if index.respond_to?(:sample)
+            tone = tone * index
+            index = nil
+          end
+
           @frequency = MB::Sound::GraphNode::Mixer.new([@frequency, [tone, index || 1]], sample_rate: @sample_rate)
         end
       end
 
       # Like #fm, but the modulation index is in semitones instead of Hz.  This
       # mirrors classical analog exponential or "volt per octave" frequency
-      # modulation.
+      # modulation.  The modulator's value (times +index+, a number or a
+      # node, if given) is a pitch offset in semitones: an envelope makes a
+      # pitch envelope that falls by musical intervals (#fm's falls in Hz).
       #
       # If the current tone's frequency is already derived from a signal graph,
       # then this new +tone+ will be multiplied by the existing graph output.
       #
       # Examples:
-      #     100.hz.log_fm(200.hz.at(2))
+      #     100.hz.log_fm(200.hz.at(2))      # vibrato 2 semitones either way
+      #     100.hz.log_fm(200.hz, 2)         # the same
+      #
+      #     # A pitch envelope: two octaves down to 100 Hz
+      #     play 100.hz.log_fm(env(0.001, 0.25, 0, 0.1), 24) * adsr(0.002, 0.5, 0, 0.2)
       def log_fm(tone, index = nil)
         configure do
           tone = tone.hz if tone.is_a?(Numeric)
@@ -1374,8 +1402,10 @@ module MB
           tone = fixup_source(tone)
           index = fixup_source(index)
 
-          tone = 2 ** (tone / 12)
+          # The index scales the semitones (it once multiplied the frequency
+          # ratio: log_fm(lfo, 12) played about 12 times the pitch; fixes-21)
           tone = tone * index if index
+          tone = 2 ** (tone / 12)
           @frequency = @frequency * tone
         end
       end

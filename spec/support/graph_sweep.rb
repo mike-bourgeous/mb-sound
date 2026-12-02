@@ -194,6 +194,8 @@ module GraphSweep
       ['sine', ->(c) { 440.hz.sine }],
       ['naive shapes', ->(c) { 220.hz.asquare + 330.hz.atriangle + 110.hz.asaw }],
       ['band-limited shapes', ->(c) { 220.hz.square + 330.hz.triangle.pwm(c.mod(0.1, 0.9)) + 110.hz.saw.fm(c.mod(-50, 50, 3)) }],
+      # (fixes-21: a node index; fm once put it in a Mixer's number gains)
+      ['fm with a node index', ->(c) { 220.hz.fm(330.hz, c.mod(0, 300, 5)) + 110.hz.saw.fm(55.hz.lfo, c.mod(0, 20)) }],
       ['complex shapes', ->(c) { (220.hz.complex_saw.pm(c.mod(-0.5, 0.5, 30)) + 220.hz.complex_square.pwm(0.3) + 330.hz.complex_triangle).real }],
       ['phasor', ->(c) { 100.hz.phasor }],
       ['sync and softsync', ->(c) { 200.hz.saw.sync(ratio: c.mod(1.2, 3)) + 150.hz.square.softsync(ratio: 2.3) }],

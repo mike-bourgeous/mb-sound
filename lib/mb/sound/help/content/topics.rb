@@ -106,7 +106,7 @@ module MB
         `with_phase` moves any shape's start (`help :lfo` has the table).
       TEXT
       commands :silence, :impulse
-      dsl :ramp, :square, :triangle, :sine, :pulse, :pwm, :fm, :pm, :fm_feedback, :sync, :unison, :swarm,
+      dsl :ramp, :square, :triangle, :sine, :pulse, :pwm, :fm, :log_fm, :pm, :fm_feedback, :sync, :unison, :swarm,
         :wavetable, :harmonics, :noise, :lfo, :transpose, :glide
       note :oscillators, :numbers_lengths_phases
       see :envelopes, :filters, :random
@@ -115,6 +115,15 @@ module MB
       end
       example 'FM bell' do
         bg :try, 440.hz.fm(660.hz.at(400) * env([[1, 0], [0, 1.5, 60]])).at(-16.db) * env([[1, 0.005], [0, 2, 40]])
+      end
+      example 'FM with an index envelope: bright at the strike, mellow as it rings' do
+        bg :try, 220.hz.fm(550.hz, fm_env(0.002, 1.5) * 900).at(-16.db) * adsr(0.002, 2, 0, 0.5)
+      end
+      example 'a linear pitch drop with fm: 400 Hz down to 100 Hz' do
+        bg :try, 100.hz.fm(env(0.001, 0.25, 0, 0.1), 300).at(-12.db) * adsr(0.002, 0.5, 0, 0.2)
+      end
+      example 'a pitch drop in semitones with log_fm: two octaves down to 100 Hz' do
+        bg :try, 100.hz.log_fm(env(0.001, 0.25, 0, 0.1), 24).at(-12.db) * adsr(0.002, 0.5, 0, 0.2)
       end
       example 'a filter sweep that rises each bar and jumps back on the downbeat' do
         bg :try, 110.hz.saw.at(-16.db).lp4(1.bar.lfo.drumramp.at(150..2000)).until(2.bars)
