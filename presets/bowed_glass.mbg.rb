@@ -3,8 +3,8 @@
 graph 17,
   name: "bowed_glass",
   kind: :synth,
-  saved: "2026-12-02T06:47:13Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:53Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
   description: "Bowed glass: the glass resonator's modes excited by soft noise for as long as the key is held (a bow instead of a strike), swelling in and ringing out on release (modal resonator (sustained))",
   tags: [:modal, :resonator, :bowed, :pad],
@@ -19,4 +19,4 @@ param :release, (0.01..5.0).at(0.3), description: "Bow release in seconds (the g
 
 synth(midi, voices: 6) { |v|
   (noise.filter(:lowpass, cutoff: tone, quality: 0.7) * bow * 0.01 * v.env(attack, 0.0, 1.0, release, gm: false)).resonate(:glass, v.freq, decay: decay) * 0.55
-}
+}.at(-2.9.db)

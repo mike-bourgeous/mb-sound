@@ -104,6 +104,84 @@ module MB::Sound
 
   # Effect presets: { name => [script, params, builder] }; the builder gets
   # the input and a Hash of param Constants (named after the params).
+  # The library's instrument level (fixes-21, the maintainer 2026-12-01:
+  # one consistent level for library instruments, no Bench): each
+  # instrument preset's trim in dB, so the louder of its role's two Bench
+  # phrases (Library::Bench.materials_for; the genre template's phrase
+  # where a template plays it) measures -12 LUFS integrated at gain 1
+  # (before the master), unless that would put its true peak over +6 dBTP
+  # (then the peak sets it: drum kits and crackle).  `--levels` measures
+  # them (.library_level_of) and prints the trims they need; presets
+  # within 0.2 dB have none.  --save-level applies one (`.at(x.db)` on
+  # the saved graph); the scripts' patches, live and in songs, keep their
+  # own levels.
+  LIBRARY_LEVELS = {
+    ambient_bowl: -7.9,
+    ambient_drone: 7.2,
+    ambient_gong: -7.2,
+    ambient_harp: 12.2,
+    ambient_koto: 3.4,
+    ambient_rainstick: 5.7,
+    ambient_rin: -2.2,
+    bowed_glass: -2.9,
+    breath_vowel: -0.2,
+    cheby_bass: -0.8,
+    clack_kit: 4.8,
+    digibrass: -3.0,
+    dnb_boom: 3.5,
+    dnb_drums: -1.4,
+    dnb_neuro: -2.2,
+    dnb_pad: 7.3,
+    dnb_pluck: 5.0,
+    dnb_reese: 1.0,
+    dnb_sub: -5.3,
+    fm_bass: -0.4,
+    fm_ep: 1.5,
+    funk_bass: 5.4,
+    funk_choir: 1.5,
+    funk_clav: 3.6,
+    funk_keys: 3.2,
+    funk_kit: 1.5,
+    funk_perc: 9.5,
+    funk_talkbox: -1.7,
+    ghost_voice: -7.7,
+    grain_pad: -0.4,
+    init: -5.0,
+    jungle_breaks: 0.9,
+    jungle_flute: 8.3,
+    jungle_keys: 6.2,
+    jungle_pad: 9.6,
+    jungle_perc: 15.3,
+    jungle_reese: 6.2,
+    jungle_sub: 4.4,
+    ladder_lead: 0.2,
+    noise_bands: 5.5,
+    notch_reese: 0.8,
+    nylon_pluck: 5.3,
+    organ_reso: 0.2,
+    partial_keys: -0.7,
+    pwm_strings: -0.3,
+    reed_piano: -0.9,
+    ring_mod_bell: 0.7,
+    scan_pad: -1.1,
+    sq80_chop: -0.5,
+    sq80_classic: -0.9,
+    sq80_flutter_pad: -2.0,
+    sq80_glass: -3.4,
+    sq80_prime_bass: -2.7,
+    sq80_vox_lead: -2.5,
+    square_bass: -2.3,
+    supersaw: 3.0,
+    sync_lead: -1.1,
+    talking_sub: -3.1,
+    tape_pad: -10.4,
+    tape_pad_high: -8.5,
+    tine_crunch: 3.5,
+    tine_piano: 2.7,
+    vinyl_specks: 12.8,
+    window_rain: 17.0,
+  }.freeze
+
   LIBRARY_PRESET_EFFECTS = {
     ambient_tape: ['bin/synths/ambient.rb', { wear: { value: 0.6, range: 0.0..1.0, description: 'Tape wear 0..1' } },
                  ->(input, p) { ambient_tape(input, wear: p[:wear]) }],
@@ -212,12 +290,51 @@ module MB::Sound
 
   # Saves library preset +name+ into +dir+ (presets/ by default), returning
   # its path.
+  # The library's instrument level: LUFS on an instrument's louder role
+  # phrase at gain 1, and the true peak's limit (see LIBRARY_LEVELS).
+  LIBRARY_LUFS = -12.0
+  LIBRARY_PEAK = 6.0
+
+  # The library entry of instrument preset +name+, or nil.
+  def self.library_instrument(name)
+    Library.index.entries(kind: :instrument).find { |e| e.family == :preset && e.name == name.to_sym }
+  end
+
+  # [louder phrase, LUFS, dBTP, trim dB] for library instrument +name+ as
+  # shipped (each phrase of its Bench role rendered at gain 1, BS.1770),
+  # the trim being what it needs on top of its LIBRARY_LEVELS entry to
+  # sit at the library level.
+  def self.library_level_of(name)
+    bench = Library::Bench
+    entry = library_instrument(name) or raise ArgumentError, "No library instrument #{name.inspect}"
+    rows = bench.materials_for(entry).filter_map do |m|
+      data, = MB::Sound.with_seed(0) { bench.prepare(*bench.render_graph(bpm: m.bpm, max_seconds: m.max_seconds) { bench.graph(entry, m) }) }
+      [m.key, *bench.measure(data)]
+    rescue MB::Sound::SourceMismatch, GraphIO::LoadError => e
+      # (a phrase with no notes the kit plays: the percussion kits on the
+      # busy beat; a document's load error wraps the mismatch)
+      raise unless e.is_a?(MB::Sound::SourceMismatch) || e.message.include?('SourceMismatch')
+      nil
+    end
+    key, lufs, peak = rows.select { |r| r[1]&.finite? }.max_by { |r| r[1] }
+    return [nil, nil, nil, 0.0] unless key
+    [key, lufs, peak, [LIBRARY_LUFS - lufs, LIBRARY_PEAK - peak].min]
+  end
+
+  # +graph+ at preset +name+'s library level (LIBRARY_LEVELS), as
+  # --save-level saves it.
+  def self.library_level(graph, name)
+    db = LIBRARY_LEVELS[name]
+    db ? graph.at(db.db) : graph
+  end
+
   def self.save_library_preset(name, dir: GraphIO.library_presets_dir)
     root = File.expand_path('..', __dir__)
     if (patch = LIBRARY_PRESET_PATCHES[name])
       script, which, *extra = patch
       env = { 'MB_SOUND_PRESETS' => dir }
-      out = IO.popen(env, [File.join(root, script), '-q', '-p', which.to_s, *extra, '--save', name.to_s, File.join(root, LIBRARY_PRESET_MIDI), err: [:child, :out]], chdir: root, &:read)
+      level = LIBRARY_LEVELS[name] ? ['--save-level', LIBRARY_LEVELS[name].to_s] : []
+      out = IO.popen(env, [File.join(root, script), '-q', '-p', which.to_s, *extra, *level, '--save', name.to_s, File.join(root, LIBRARY_PRESET_MIDI), err: [:child, :out]], chdir: root, &:read)
       raise "#{script} -p #{which} --save #{name} failed: #{out}" unless $?.success?
       library_preset_file(dir, name)
     elsif LIBRARY_PRESET_VOICES.include?(name)
@@ -227,7 +344,7 @@ module MB::Sound
           midi = Notes.new(LIBRARY_PRESET_MIDI)
           params = s[:knobs].to_h { |k, (value, range, description)| [k, { value: value, range: range, description: description }] }
           GraphIO.save(
-            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_voice(midi, name),
+            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(library_voice(midi, name), name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: 'bin/synths/library_voices.rb', kind: :synth,
             meta: { description: library_voices_description(name), origin: library_voices_origin(name), tags: s[:tags] }
           )
@@ -240,7 +357,7 @@ module MB::Sound
           midi = Notes.new(LIBRARY_PRESET_MIDI)
           params = s[:knobs].to_h { |k, (value, range, description)| [k, { value: value, range: range, description: description }] }
           GraphIO.save(
-            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), halftime_patch(midi, name),
+            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(halftime_patch(midi, name), name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: 'bin/synths/halftime.rb', kind: :synth,
             meta: { description: halftime_description(name), origin: halftime_origin(name), tags: s[:tags] }
           )
@@ -330,9 +447,17 @@ module MB::Sound
     script(
       check: [false, '-c', 'Save into a temporary directory and list presets whose text differs from presets/ (exit 1 if any)'],
       list: [false, '-l', 'List the library presets and where they come from'],
+      levels: [false, 'Measure the instrument presets against the library level (LIBRARY_LEVELS) and print what each needs'],
     ) { |names, p|
       names = names.empty? ? library_preset_names : names.map(&:to_sym)
-      if p.list
+      if p.levels
+        names.select { |n| library_instrument(n) }.each do |n|
+          key, lufs, peak, trim = library_level_of(n)
+          now = LIBRARY_LEVELS.fetch(n, 0.0)
+          puts format('%-18s %-12s %7.2f LUFS %6.2f dBTP  level %+5.1f, needs %+5.1f more', n, key, lufs || -Float::INFINITY, peak || -Float::INFINITY, now, trim)
+          $stdout.flush
+        end
+      elsif p.list
         names.each do |n|
           src = LIBRARY_PRESET_PATCHES[n]&.then { |s, w, *| "#{s} -p #{w}" } ||
                 (LIBRARY_PRESET_VOICES.include?(n) ? "bin/synths/library_voices.rb -p #{n}" : nil) ||

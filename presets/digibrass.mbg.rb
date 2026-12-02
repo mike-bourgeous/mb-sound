@@ -3,8 +3,8 @@
 graph 17,
   name: "digibrass",
   kind: :synth,
-  saved: "2026-12-02T06:46:33Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:20Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/wave_voices.rb",
   description: "Wave voice :digibrass: Digital brass for stabs and swells: a saw and a bright formant wave 7 cents apart plus a noise-and-chirp attack, a resonant 4-pole opening 3.5 octaves on each note, slight vibrato; grit 0..1 holds the oscillators at the Ensoniq DOC's 38.46 kHz",
   meta: { origin: "From bin/synths/wave_voices.rb: the research-sq80 prototype voice of 2026-10-06, rebuilt from library nodes in protos-1, 2026-10-23." },
@@ -25,4 +25,4 @@ synth(midi, voices: 8, seed: drawn_seed(900450186894289455)) { |v|
   amp = v.env([[1.0, 0.01], [0.85, 0.2], [0.75, 0.3], [0.0, 0.45]], release_at: 3, curve: 0, sensitivity: 0.5..1.0)
   out = (mix * 0.35).lp4(cut, resonance: reso, drive: 1.5, tuning: :hardware) * amp
   out * 2.58
-}
+}.at(-3.0.db)

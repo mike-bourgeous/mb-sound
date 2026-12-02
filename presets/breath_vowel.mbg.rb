@@ -3,8 +3,8 @@
 graph 17,
   name: "breath_vowel",
   kind: :synth,
-  saved: "2026-12-02T06:47:13Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:53Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
   description: "Breathy vowel: a saw and breath through vowel formants, the vowel morphing from oo through oh and ah to ee on a knob; the breath is noise in narrow bands at the note's harmonics (20 cents wide at the fundamental to 120 at the 16th), a puff at each note settling lower while it holds; vibrato and glide (formant)",
   tags: [:formant, :vowel, :vocal, :breath, :lead],
@@ -22,4 +22,4 @@ param :glide, (0.0..1.0).at(0.05), description: "Glide between legato notes in s
 synth(midi, voices: 4) { |v|
   sig = v.hz.glide(glide, legato: true).vibrato(5.3, depth: vibrato * v.env(0.5, 0, 1, 0.1, gm: false).no_velocity)
   (sig.saw + noise.bandpass_series(sig.freq, count: 16, quality: [86.56, 76.94, 68.16, 60.53, 53.6, 47.69, 42.23, 37.55, 33.29, 29.54, 26.23, 23.27, 20.63, 18.32, 16.26, 14.43], normalize: true) * breath * (hold + (1 - hold) * v.env(0.005, 0.25, 0, 0.1, gm: false).no_velocity) * 4).formant(:u, :o, :a, :i, morph: vowel) * v.env(attack, 0.3, 0.9, release, gm: false) * 0.22
-}
+}.at(-0.2.db)

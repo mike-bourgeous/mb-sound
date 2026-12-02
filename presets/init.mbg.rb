@@ -3,8 +3,8 @@
 graph 17,
   name: "init",
   kind: :synth,
-  saved: "2026-12-02T06:46:29Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:16Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/init_voice.rb",
   description: "Init: the blank voice to start a sound from: two morphing oscillators (sine, triangle, square, saw), a mix, optional FM, AM, and hard sync of OSC2 by OSC1 (each off by default), a four-pole lowpass with its envelope, an amp ADSR, and glide; every number a knob",
   meta: { origin: "From bin/synths/init_voice.rb, sound-design-2, 2026-10-29." },
@@ -35,4 +35,4 @@ synth(midi, voices: 8) { |v|
   cut = cutoff * 2 ** ((v.number - 60) / 24.0) * v.filter_env(0.002, fdecay, 0, release, depth: fenv)
   amp = v.amp_env(attack, decay, sustain, release)
   oscs.lp4(cut, resonance: reso) * amp * 1.8
-}
+}.at(-5.0.db)

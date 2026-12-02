@@ -3,8 +3,8 @@
 graph 17,
   name: "tape_pad_high",
   kind: :synth,
-  saved: "2026-12-02T06:47:15Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/halftime.rb",
   description: "The tape pad's high layer (play it an octave up): a triangle and a quiet sharp saw per note through a brighter lp4, a slower swell, tape wow, and a Juno chorus.",
   tags: [:halftime, :dnb, :n109, :pad, :tape],
@@ -20,4 +20,4 @@ voice = synth(midi, voices: 8) { |v|
   (sig.triangle + sig.transpose(0.1).saw * 0.3).lp4(cutoff, resonance: 0.1) * v.amp_env(attack, 0.5, 0.8, release)
 }
 sig = drift(0.8, smooth: :cosine)
-voice.delay(sig.at(0.004..0.008) + 6.hz.lfo.at(0.0001)).chorus
+voice.delay(sig.at(0.004..0.008) + 6.hz.lfo.at(0.0001)).chorus.at(-8.5.db)

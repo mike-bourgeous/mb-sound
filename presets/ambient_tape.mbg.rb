@@ -3,8 +3,8 @@
 graph 17,
   name: "ambient_tape",
   kind: :effect,
-  saved: "2026-12-02T06:47:15Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/ambient.rb",
   description: "Ambient tape: worn tape: wow, hiss, and fewer bits as wear rises, a dark lowpass; the hiss stops with the sound.",
   meta: { origin: "From bin/synths/ambient.rb, first made by Kaede Rowntree, a fictional piano tuner turned field recordist, for the soundscape \"Tin Roof, Slow River\" (bin/songs/tin_roof.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-zen)." }

@@ -3,8 +3,8 @@
 graph 17,
   name: "clack_kit",
   kind: :synth,
-  saved: "2026-12-02T06:47:15Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/halftime.rb",
   description: "A half-time kit: a small kick, a woody FM clack for a snare, a clap that gives it weight, an FM rim click, metal hats, a noise shaker, and a ride (GM notes); variant 1 weighs the clap 2.5 dB more.",
   tags: [:halftime, :dnb, :n109, :drums, :fm, :variant],
@@ -31,4 +31,4 @@ kit(midi, clap: { weight: 1.3333333333333333 ** variant * 0.45 }) {
     voice(:hat, decay: 0.03) { |h| h.metal.filter(:highpass, cutoff: 9000).filter(:lowpass, cutoff: 13000) * h.env(h.decay) * 9 }
     voice(:open_hat, decay: 0.09) { |h| h.noise(decay: 0.09, highpass: 6000).filter(:lowpass, cutoff: 11000) * 0.5 }
     voice(:ride, decay: 0.2) { |h| h.metal.filter(:bandpass, cutoff: 6200, quality: 1.2) * h.env(h.decay) * 5 }
-  }
+  }.at(4.8.db)

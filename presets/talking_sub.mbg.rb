@@ -3,8 +3,8 @@
 graph 17,
   name: "talking_sub",
   kind: :synth,
-  saved: "2026-12-02T06:47:15Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/halftime.rb",
   description: "A talking sub: a sine with whole-number FM on top so it locks to the note, 3x as each note speaks and 4x breathing over four bars, lowpassed (attack 1.2 for a swell).",
   tags: [:halftime, :dnb, :n109, :fm, :sub, :bass, :mono],
@@ -19,4 +19,4 @@ synth(midi, voices: 1) { |v|
   f = v.hz.glide(60.ms)
   grunt = v.env(0.004, 0.22, 0.3, 0.05)
   f.fm(f.transpose(19.019550008653873).at(90) * grunt + f.transpose(24).at(150) * lfo * grunt) * v.amp_env(attack, 0.1, 1.0, 0.1)
-}.filter(:lowpass, cutoff: cutoff)
+}.filter(:lowpass, cutoff: cutoff).at(-3.1.db)

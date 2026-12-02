@@ -3,8 +3,8 @@
 graph 17,
   name: "nylon_pluck",
   kind: :synth,
-  saved: "2026-12-02T06:51:21Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:53Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
   description: "Plucked string: a feedback loop one period long, excited by a noise pick and damped in the loop, dry (Karplus-Strong (feedback loop))",
   tags: [:karplus, :feedback, :string, :guitar, :pluck],
@@ -30,4 +30,4 @@ synth(midi, voices: 6) { |v|
     s = ((d + d.delay(1.samples)) * (sig6 * 0.5)).filter(:lowpass, cutoff: sig7, quality: 0.7071067811865476)
     s + sig5
   } * v.amp_env([[0, sig2 * sig4, 0, :exp], [1, sig2 * (sig4 + 1), 0, :exp], [0, 0.08]]) * 4 * 0.5
-}.filter(:highpass, cutoff: 20, quality: 0.7071)
+}.filter(:highpass, cutoff: 20, quality: 0.7071).at(5.3.db)

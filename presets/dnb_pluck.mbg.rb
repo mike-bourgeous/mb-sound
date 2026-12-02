@@ -3,8 +3,8 @@
 graph 17,
   name: "dnb_pluck",
   kind: :synth,
-  saved: "2026-12-02T06:44:35Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:16:42Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/dnb.rb",
   description: "Drum & bass pluck: a liquid pluck: a square through a closing lowpass, a dotted-eighth delay, and a plate.",
   meta: { origin: "From bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." },
@@ -18,4 +18,4 @@ synth(midi, voices: 2) { |v|
   fenv = v.env(0.001, 0.18, 0.0, 0.1, gm: false)
   tone = v.hz.square.lp4(cutoff * 2 ** (fenv * 3), resonance: 0.3)
   tone * v.env(0.002, decay, 0.0, 0.15, gm: false) * 0.5
-}.delay(1.n8.dotted, feedback: 0.4, wet: echo, dry: 1).reverb(:plate, mix: 0.25, output_channels: 2)
+}.delay(1.n8.dotted, feedback: 0.4, wet: echo, dry: 1).reverb(:plate, mix: 0.25, output_channels: 2).at(5.0.db)

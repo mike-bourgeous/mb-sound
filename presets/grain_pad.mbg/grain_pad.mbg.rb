@@ -3,8 +3,8 @@
 graph 17,
   name: "grain_pad",
   kind: :synth,
-  saved: "2026-12-02T06:47:15Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
   description: "Grain pad: a cloud of short grains read from a two-second tone bounced from oscillators (an A3 triangle with upper partials slightly off their harmonics, slowly beating), each grain tuned to the note, spread in stereo (granular)",
   tags: [:granular, :grains, :cloud, :pad],
@@ -22,4 +22,4 @@ asset "assets/grain_source.flac", sha256: "3f47e73fe641ac9fed3cdb0bba33b63ff0253
 
 synth(midi, voices: 6) { |v|
   Sample["assets/grain_source.flac"].grains(freq: v.freq, trigger: v.trigger, max_grains: 16, density: density, size: size, position: position, spread: spread, pitch_spread: detune, pan_spread: 0.7) * v.env(attack, 0.5, 0.9, release, gm: false) * 0.38
-}
+}.at(-0.4.db)

@@ -3,8 +3,8 @@
 graph 17,
   name: "window_rain",
   kind: :synth,
-  saved: "2026-12-02T06:47:15Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/halftime.rb",
   description: "Rain on the glass: drops ringing at random pitches, a dark noise bed, wandering across the stereo field, with its own hall and dub echo; variant 1 is 3 dB down and wetter (outside the window).  It ignores notes.",
   tags: [:halftime, :dnb, :n109, :texture, :weather, :drops, :stereo, :variant],
@@ -19,4 +19,4 @@ osc = noise
 osc2 = noise
 sig2 = drift(1)
 sig3 = (sig.ping(osc.sample_hold(sig).at(2500..7000), decay: 0.02) * 0.12 + osc2.lp4(3000).at(-30.db)).pan(sig2) * (-3.db ** variant * 1.0)
-sig3 + (sig3 * (4.466835921509631 ** variant * -18.db)).filter(:highpass, cutoff: 400).reverb(:hall, mix: 1) + (sig3 * (variant ** 0.5 * -12.db)).ping_pong(3.n16, feedback: 0.5).filter(:lowpass, cutoff: 2400).filter(:highpass, cutoff: 400)
+(sig3 + (sig3 * (4.466835921509631 ** variant * -18.db)).filter(:highpass, cutoff: 400).reverb(:hall, mix: 1) + (sig3 * (variant ** 0.5 * -12.db)).ping_pong(3.n16, feedback: 0.5).filter(:lowpass, cutoff: 2400).filter(:highpass, cutoff: 400)).at(17.0.db)

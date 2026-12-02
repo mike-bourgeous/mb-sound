@@ -75,12 +75,12 @@ module MB
         F4.n8, G4.n8, A4.n4.d, R.n4,
       ).loop(align: :launch)
 
-      role :beat, :funk_kit, about: 'mouth-drum kit: an 808 through a formant mouth, kick on the ONE'
-      role :perc, :funk_perc, about: 'shaker, rim, and congas overdub'
-      role :bass, :funk_bass, about: 'a ghost-noted funk bass'
-      role :keys, :funk_keys, about: 'FM electric piano stabs, rootless voicings'
-      role :clav, :funk_clav, level: 6.db, about: 'clav stabs (an overdub for the peak)'
-      role :lead, :funk_talkbox, level: -5.db, about: 'the talkbox hook, never looped live'
+      role :beat, :funk_kit, level: -1.5.db, about: 'mouth-drum kit: an 808 through a formant mouth, kick on the ONE'
+      role :perc, :funk_perc, level: -9.5.db, about: 'shaker, rim, and congas overdub'
+      role :bass, :funk_bass, level: -5.4.db, about: 'a ghost-noted funk bass'
+      role :keys, :funk_keys, level: -3.2.db, about: 'FM electric piano stabs, rootless voicings'
+      role :clav, :funk_clav, level: 2.4.db, about: 'clav stabs (an overdub for the peak)'
+      role :lead, :funk_talkbox, level: -3.3.db, about: 'the talkbox hook, never looped live'
 
       layers beat: :beat, bass: :bass, keys: :keys, perc: :perc
       scene :groove, beat: :beat, bass: :bass, keys: :keys, perc: :perc, lead: :hook

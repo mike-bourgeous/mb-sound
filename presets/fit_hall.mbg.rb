@@ -3,8 +3,8 @@
 graph 17,
   name: "fit_hall",
   kind: :effect,
-  saved: "2026-12-02T06:47:28Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:19:06Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/save_presets.rb",
   description: "A warm hall (T60 3.0 s at 125 Hz to 1.0 s at 8 kHz), the FDN fitted by reverb_match to a synthesized impulse",
   tags: [:fitted, :big, :warm]

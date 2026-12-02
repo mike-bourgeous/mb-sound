@@ -815,6 +815,9 @@ module MB
               "Save the graph as a preset (a name, or a path ending in #{GraphIO::EXTENSION}) instead of playing; " \
               'numeric parameters the graph uses as constants become its knobs'
             ) { |v| @options[:save] = v }
+            o.on('--save-level DB', Float, 'With --save: a gain in dB on the saved graph (bin/save_presets.rb sets the library\'s instrument level)') { |v|
+              @options[:save_level] = v
+            }
           end
 
           @declared.each do |p|
@@ -919,6 +922,9 @@ module MB
         origin = @origin.respond_to?(:call) ? @origin.call(@params) : @origin
         meta = description ? { description: description.to_s } : {}
         meta[:origin] = origin.to_s if origin
+        # (fixes-21: library presets saved at the library's instrument
+        # level; the patch itself, live and in songs, keeps its own)
+        result = result.at(Decibels.new(@options[:save_level])) if @options[:save_level] && @options[:save_level] != 0
         path = GraphIO.save(@options[:save], result, inputs: inputs, params: params, options: options, from: script_label, kind: @kind, meta: meta)
         puts "Saved #{File.basename(@script)}'s graph to #{path}"
         path

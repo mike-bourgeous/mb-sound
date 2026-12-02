@@ -3,8 +3,8 @@
 graph 17,
   name: "fm_bass",
   kind: :synth,
-  saved: "2026-12-02T06:47:12Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:51Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
   description: "Feedback FM bass: a sine operator fed back into its own phase, turning saw-like as the feedback envelope opens on each note, with a sine an octave down (FM operator feedback)",
   tags: [:fm, :feedback, :dx, :bass],
@@ -20,4 +20,4 @@ param :release, (0.005..2.0).at(0.08), description: "Release in seconds"
 synth(midi, voices: 2) { |v|
   sig = v.hz
   (sig.fm_feedback((feedback * v.env(0.001, fdecay, hold, release, gm: false).no_velocity).radians) + sig.transpose(-12).sine * sub) * v.env(0.002, 0.6, 0.8, release, gm: false) * 0.6
-}.filter(:highpass, cutoff: 20, quality: 0.7071)
+}.filter(:highpass, cutoff: 20, quality: 0.7071).at(-0.4.db)

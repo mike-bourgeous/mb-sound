@@ -3,8 +3,8 @@
 graph 17,
   name: "organ_reso",
   kind: :synth,
-  saved: "2026-12-02T06:46:38Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:24Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/wave_voices.rb",
   description: "Wave voice :organ_reso: Resonant organ for chords and comping: drawbar harmonics plus SYNTH 3 an octave up through a resonant, nearly closed 4-pole that blips open on each key; grit 0..1 holds the oscillators at the Ensoniq DOC's 38.46 kHz",
   meta: { origin: "From bin/synths/wave_voices.rb: the research-sq80 prototype voice of 2026-10-06, rebuilt from library nodes in protos-1, 2026-10-23." },
@@ -22,4 +22,4 @@ synth(midi, voices: 8) { |v|
   amp = v.env([[1.0, 0.004], [1.0, 0.01], [1.0, 0.01], [0.0, 0.25]], release_at: 3, curve: 0, sensitivity: 0.5..1.0)
   out = (mix * 0.35).lp4(cut, resonance: reso, drive: 2.0, tuning: :hardware) * amp
   out * 1.49
-}
+}.at(0.2.db)

@@ -3,8 +3,8 @@
 graph 17,
   name: "memory_card",
   kind: :set,
-  saved: "2026-12-02T07:01:54Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:59Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/songs/memory_card.rb",
   description: "Set :memory_card (\"Memory Card (Sunrise Mix)\", optimistic atmospheric jungle at 165 BPM in D minor / F major): a sliced break played from chop patterns, sub, Reese, Rhodes, string pad, flute lead, ride; scenes intro..outro; its flow (play_form doc.form).  `demo :memory_card` loads it.",
   meta: { origin: "From bin/songs/memory_card.rb, the song Nev Ashdown (Skylark Junction) wrote in the persona panel experiment of 2026-10-13 (research branch research-persona-jungle)." }

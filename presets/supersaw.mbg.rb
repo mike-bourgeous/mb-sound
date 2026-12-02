@@ -3,8 +3,8 @@
 graph 17,
   name: "supersaw",
   kind: :synth,
-  saved: "2026-12-02T06:47:13Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:52Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
   description: "Supersaw: seven detuned saws spread across the stereo field, a gentle lowpass, for chords and washes (stereo) (unison)",
   tags: [:unison, :saw, :chords, :pad, :wide, :trance],
@@ -22,4 +22,4 @@ synth(midi, voices: 8) { |v|
   sig = v.hz.unison(7, detune: detune, spread: spread, mix: mix, detune_mode: :interp)
   fx = sig.saw.lp4(cutoff, resonance: 0.05)
   fx * v.env(attack, 0.4, 0.85, release, gm: false) * 0.25
-}
+}.at(3.0.db)

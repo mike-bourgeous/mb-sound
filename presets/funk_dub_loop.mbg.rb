@@ -3,8 +3,8 @@
 graph 17,
   name: "funk_dub_loop",
   kind: :effect,
-  saved: "2026-12-02T06:47:15Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/funk.rb",
   description: "Funk dub_loop: an audio looper: the input plus a 4-bar loop it records into while dub is up, keeping keep of it every pass.",
   meta: { origin: "From bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper)." }

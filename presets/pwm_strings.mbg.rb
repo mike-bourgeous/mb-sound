@@ -3,8 +3,8 @@
 graph 17,
   name: "pwm_strings",
   kind: :synth,
-  saved: "2026-12-02T06:47:12Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:52Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
   description: "PWM strings: two pulses a few cents apart, their widths drifting on slow LFOs, through a gentle keytracked lowpass and a Juno-style chorus (stereo) (PWM)",
   tags: [:pwm, :pulse, :strings, :pad, :analog],
@@ -21,4 +21,4 @@ param :release, (0.01..8.0).at(0.9), description: "Release in seconds"
 synth(midi, voices: 8) { |v|
   sig = v.hz
   ((sig.pwm(width + depth * rate.tone.sine.lfo).square + sig.transpose(0.08).pwm(width + depth * (rate * 0.73).tone.sine.lfo.with_phase(0.3)).square) * 0.5).lp4(cutoff * 2 ** ((v.number - 60) / 24.0), resonance: 0.05) * v.env(attack, 0.5, 0.85, release, gm: false) * 0.18
-}.chorus(:juno2)
+}.chorus(:juno2).at(-0.3.db)

@@ -3,8 +3,8 @@
 graph 17,
   name: "dnb_master",
   kind: :effect,
-  saved: "2026-12-02T06:47:15Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/dnb.rb",
   description: "Drum & bass master: a club master: a highpass, glue compression, drive into a softclipper, and a true-peak limiter.",
   meta: { origin: "From bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." }

@@ -86,12 +86,12 @@ module MB
       knob :space, 0.3, range: 0.0..1.0                                  # the lead's echo send
 
       role :breaks, :breaks, params: { cutoff: :brk }, about: 'the chopped break: slices of the shipped break on one voice, each hit cutting the last, 12-bit'
-      role :perc, :jungle_perc, about: 'ride and shaker over the break'
-      role :sub, :jungle_sub, about: 'sine sub, long notes under busy breaks'
-      role :reese, :jungle_reese, level: -3.db, about: 'a warm Reese for the second drop, used sparingly'
-      role :keys, :jungle_keys, about: 'Rhodes-ish stabs in jazz chords'
-      role :pad, :jungle_pad, about: 'slow string pad, Juno chorus, hall'
-      role :lead, :jungle_flute, params: { echo: :space }, about: 'flute with a dotted-eighth echo'
+      role :perc, :jungle_perc, level: -15.3.db, about: 'ride and shaker over the break'
+      role :sub, :jungle_sub, level: -4.4.db, about: 'sine sub, long notes under busy breaks'
+      role :reese, :jungle_reese, level: -9.2.db, about: 'a warm Reese for the second drop, used sparingly'
+      role :keys, :jungle_keys, level: -6.2.db, about: 'Rhodes-ish stabs in jazz chords'
+      role :pad, :jungle_pad, level: -9.6.db, about: 'slow string pad, Juno chorus, hall'
+      role :lead, :jungle_flute, level: -8.3.db, params: { echo: :space }, about: 'flute with a dotted-eighth echo'
       role :riser, :riser, params: { bars: 4, from: 400, to: 8000, level: 0.12 }, fade: 1/8r, about: 'noise riser (in the build fill)'
 
       scene :intro, pad: :pad, perc: :ride, breaks: :no_break, brk: 16000

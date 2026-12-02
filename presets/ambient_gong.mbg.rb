@@ -3,8 +3,8 @@
 graph 17,
   name: "ambient_gong",
   kind: :synth,
-  saved: "2026-12-02T06:45:27Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:17:23Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/ambient.rb",
   description: "Ambient gong: a tam-tam: dense low partials gliding down after the stroke and a high shimmer swelling in over seconds, wide in stereo.",
   meta: { origin: "From bin/synths/ambient.rb, first made by Kaede Rowntree, a fictional piano tuner turned field recordist, for the soundscape \"Tin Roof, Slow River\" (bin/songs/tin_roof.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-zen)." },
@@ -34,4 +34,4 @@ voice = synth(midi, voices: 1, seed: drawn_seed(900450186894289455)) { |n|
   low = (hit.ping(f * 1.0 * (1 + fall * 0.05), decay: 24.0) * 0.6 + hit.ping(f * 1.47 * (1 + fall * 0.05), decay: 17.777777777777775) * 0.48 + hit.ping(f * 2.02 * (1 + fall * 0.05), decay: 14.117647058823529) * 0.39999999999999997 + hit.ping(f * 2.51 * (1 + fall * 0.05), decay: 11.707317073170733) * 0.34285714285714286 + hit.ping(f * 2.97 * (1 + fall * 0.05), decay: 10.0) * 0.3 + hit.ping(f * 3.58 * (1 + fall * 0.05), decay: 8.727272727272727) * 0.26666666666666666 + hit.ping(f * 4.23 * (1 + fall * 0.05), decay: 7.741935483870969) * 0.24 + hit.ping(f * 5.06 * (1 + fall * 0.05), decay: 6.9565217391304355) * 0.21818181818181817 + hit.ping(f * 5.91 * (1 + fall * 0.05), decay: 6.315789473684211) * 0.19999999999999998 + hit.ping(f * 6.8 * (1 + fall * 0.05), decay: 5.783132530120481) * 0.1846153846153846).filter(:highpass, cutoff: 38, quality: 0.6) * 0.12
   stereo(low, low) + air
 }
-voice.and_then(silence(20)) + voice.reverb(room_size: 1.0, decay: 10, damping: 0.55, predelay: 0.03, dry: 0, wet: 1) * space
+(voice.and_then(silence(20)) + voice.reverb(room_size: 1.0, decay: 10, damping: 0.55, predelay: 0.03, dry: 0, wet: 1) * space).at(-7.2.db)

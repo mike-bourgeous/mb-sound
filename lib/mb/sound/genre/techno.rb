@@ -104,7 +104,7 @@ module MB
       # drive: 1 }`)
       role :stab, :stab, params: { cutoff: :cut }, level: -9.db, send: { echo: :space }, about: 'a detuned stab opening over the phrase, a dotted-eighth echo'
       role :acid, :acid, level: -9.db, duck: -3.db, about: 'a 303 line for the second peak'
-      role :strings, :jungle_pad, level: -4.db, about: 'a Detroit string chord, once a phrase, under the acid'
+      role :strings, :jungle_pad, level: -13.6.db, about: 'a Detroit string chord, once a phrase, under the acid'
       role :noise, :riser, params: { bars: 8, from: 300, to: 6000, level: 0.15 }, fade: 1/8r, about: 'a filtered noise swell into the peak'
 
       sidechain :drums, only: :kick

@@ -3,8 +3,8 @@
 graph 17,
   name: "cheby_bass",
   kind: :synth,
-  saved: "2026-12-02T06:47:14Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:18:53Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
   description: "Waveshaped bass: a sine through Chebyshev polynomials driven harder at the start of each note, so the upper harmonics follow the note's envelope (waveshaping synthesis) (waveshaping (Chebyshev))",
   tags: [:waveshaping, :chebyshev, :bass],
@@ -18,4 +18,4 @@ param :release, (0.005..2.0).at(0.08), description: "Release in seconds"
 
 synth(midi, voices: 2) { |v|
   v.hz.sine.chebyshev(h1: 1, h2: 0.5, h3: -0.35, h4: -0.2, h5: 0.2, h6: 0.1, h7: -0.1, drive: drive * (hold + (1 - hold) * v.env(0.001, ddecay, 0, release, gm: false).no_velocity)) * v.env(0.002, 0.5, 0.9, release, gm: false) * 0.5
-}.filter(:highpass, cutoff: 20, quality: 0.7071)
+}.filter(:highpass, cutoff: 20, quality: 0.7071).at(-0.8.db)

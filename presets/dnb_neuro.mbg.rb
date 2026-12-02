@@ -3,8 +3,8 @@
 graph 17,
   name: "dnb_neuro",
   kind: :synth,
-  saved: "2026-12-02T06:44:26Z",
-  mb_sound: "0.12.0.usegit (4210ff5)",
+  saved: "2026-12-02T07:16:35Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/dnb.rb",
   description: "Drum & bass neuro: the switch-up bass: saws and a square an octave up into a diode ladder jumping on sixteenths, talking formants, a crusher, squeezed.",
   meta: { origin: "From bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." },
@@ -30,4 +30,4 @@ synth(midi, voices: 1, seed: drawn_seed(900450186894289455)) { |v|
   crushed = (talk * 3).softclip(0.3, 0.95).decimate(v.freq * 24, mix: grit)
   env = v.env(0.002, decay, 0.6, 0.04, gm: false).legato
   crushed * env
-}.squeeze(:default, depth: 0.7, split: [250, 2500]).filter(:highpass, cutoff: 140, quality: 0.7)
+}.squeeze(:default, depth: 0.7, split: [250, 2500]).filter(:highpass, cutoff: 140, quality: 0.7).at(-2.2.db)

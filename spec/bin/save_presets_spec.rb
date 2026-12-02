@@ -68,6 +68,8 @@ RSpec.describe('bin/save_presets.rb') do
         else
           MB::Sound.public_send("#{File.basename(script, '.rb')}_patch", midi.(), patch)
         end
+      # (at the library's instrument level, as --save-level saved it)
+      direct = MB::Sound.library_level(direct, name)
       expected = render_buffers(direct, 40)
 
       loaded = io.load(file, inputs: { midi: midi.() })
@@ -92,7 +94,7 @@ RSpec.describe('bin/save_presets.rb') do
       expect(doc.params.keys).to eq(s[:knobs].keys)
 
       midi = -> { MB::Sound::Notes.new(midi_file) }
-      direct = MB::Sound.with_seed(0) { MB::Sound.library_voice(midi.(), name) }
+      direct = MB::Sound.with_seed(0) { MB::Sound.library_level(MB::Sound.library_voice(midi.(), name), name) }
       expected = render_buffers(direct, 40)
       got = render_buffers(io.load(file, inputs: { midi: midi.() }), 40)
       if s[:prepare]
@@ -120,7 +122,7 @@ RSpec.describe('bin/save_presets.rb') do
       expect(doc.params.keys).to eq(s[:knobs].keys)
 
       midi = -> { MB::Sound::Notes.new(s[:drums] ? patch_notes([36, 0, 0.1, 1.0], [38, 0.1, 0.2], [39, 0.2, 0.3], [42, 0.3, 0.4], [51, 0.4, 0.5]) : midi_file) }
-      direct = MB::Sound.with_seed(0) { MB::Sound.halftime_patch(midi.(), name) }
+      direct = MB::Sound.with_seed(0) { MB::Sound.library_level(MB::Sound.halftime_patch(midi.(), name), name) }
       expected = render_buffers(direct, 40)
       expect(render_buffers(io.load(file, inputs: { midi: midi.() }), 40)).to eq(expected)
       expect(expected.flatten.compact.map { |b| b.abs.max }.max).to be > 0
@@ -208,6 +210,16 @@ RSpec.describe('bin/save_presets.rb') do
       expect(rms.(loaded).zip(rms.(direct))).to all(satisfy { |a, b| (a - b).abs <= 0.08 * b + 1e-4 })
       expect(rms.(loaded).max).to be > 0.01
     end
+  end
+
+  # (fixes-21: one level for library instruments, the maintainer 2026-12-01)
+  it 'ships instrument presets at the library level: -12 LUFS on their louder Bench phrase, or the true peak at +6 dBTP',
+     render_budget: { seconds: 100, reason: 'two presets on their two Bench phrases each, as the library level is measured' } do
+    %i[jungle_pad tape_pad].each do |name|
+      key, lufs, peak, trim = MB::Sound.library_level_of(name)
+      expect(trim.abs).to be <= 0.25, "#{name} on #{key}: #{lufs.round(2)} LUFS, #{peak.round(2)} dBTP"
+    end
+    expect(MB::Sound::LIBRARY_LEVELS.keys - MB::Sound::LIBRARY_PRESET_PATCHES.keys - MB::Sound::LIBRARY_PRESET_VOICES - MB::Sound::LIBRARY_PRESET_HALFTIME).to eq([])
   end
 
   it 'loads presets by name with `preset`, taking params' do
