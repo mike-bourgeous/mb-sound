@@ -165,12 +165,22 @@ module MB
       end
       alias soundfont sf2
 
-      # A chop pattern for +slices+ (see Sample::Slices#chop).
+      # A chop pattern for +slices+ (see Sample::Slices#chop), or of a
+      # drummer (a grid or drum clip: Sequence::Chop, Clip#chop), in the
+      # same steps.  +reverse+ and +pitch+ are for drummers (Sequence::Chop).
       #
       #     amen = chop(brk, :k, T, :h, :g, [:s, 2], brk[:s].rev)
-      def chop(slices, *steps, per: 1/16r)
-        raise ArgumentError, "chop takes slices first (rec.slices(16)), got #{slices.inspect}" unless slices.is_a?(Sample::Slices)
-        slices.chop(*steps, per: per)
+      #     tr909(chop(drummer, 0, T, 2, 7, 4, T, 6, 7, 8, 9, 10, T, 12, 13, [12, 0, rev: true], 15))
+      def chop(slices, *steps, per: 1/16r, reverse: nil, pitch: nil)
+        case slices
+        when Sample::Slices
+          raise ArgumentError, 'reverse: and pitch: are for drummer chops; slices play reversed and pitched steps for real' if reverse || !pitch.nil?
+          slices.chop(*steps, per: per)
+        when Sequence::Clip, Sequence::Kit
+          slices.chop(*steps, per: per, reverse: reverse || :swell, pitch: pitch.nil? ? :mark : pitch)
+        else
+          raise ArgumentError, "chop takes slices (rec.slices(16)) or a drummer (a grid or drum clip) first, got #{slices.inspect}"
+        end
       end
 
       # A synth playing MIDI +source+ (a clip, stream, file, live MIDI) on

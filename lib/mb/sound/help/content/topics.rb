@@ -677,7 +677,14 @@ module MB
         `.lofi(:s950)`, `.stretch(1.25)`.  `brk.chop(:k, T, :s, [:s, 2],
         brk[:s].rev)` writes a chop clip: keys of `brk.keymap` (slices from
         C2) with a pitch mark on each hit, so `amen.transpose(2)` pitches
-        every hit and a keyboard plays the same slices.  `brk.keymap(split:
+        every hit and a keyboard plays the same slices; `[:s, 0, rev:
+        true]` is the same as `brk[:s].rev`.  `chop` works on a drummer
+        too, in the same steps counted in sixteenths: `drummer.chop(0, T, 2,
+        7, 4, T, [4, 2], 7)` (a grid or drum clip) plays on any kit or over
+        MIDI, the pitch as a mark that SoundFont and sample kits play
+        (`pitch: :velocity` or `:toms` for drum machines and MIDI), a
+        reversed step as a swell into the next (`reverse: :skip`, `:hit`).
+        `brk.keymap(split:
         C4)` plays the last slice chromatically above C4.  Play with
         `clip.sampler(brk)` (one truncating voice), `sample.play(v)` in a
         synth, `sfz(path)` and `sf2(path, preset)` instruments (`help
