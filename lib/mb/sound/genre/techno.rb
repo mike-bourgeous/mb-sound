@@ -25,8 +25,7 @@ module MB
     Genre.define :techno, 'Techno (Detroit / peak time)' do
       about 'Peak-time techno for DJs: a straight TR-909 four on the floor with a rumble bus (the kick through a dark room, ' \
             'ducked by the kick), 16th hats, a rolling offbeat sub, one detuned stab opening over long phrases with a ' \
-            'dotted-eighth echo, an acid line and Detroit strings in the second peak, slow change, 32-bar DJ intro and outro.  ' \
-            'From Charlie "Munro" Munro\'s template data for the persona panel of 2026-10-18.'
+            'dotted-eighth echo, an acid line and Detroit strings in the second peak, slow change, 32-bar DJ intro and outro.'
       tempo 132, range: 128..138
       meter 4, 4
       phrases 16, 32

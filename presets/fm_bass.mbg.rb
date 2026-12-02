@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "fm_bass",
   kind: :synth,
-  saved: "2026-11-13T02:28:29Z",
-  mb_sound: "0.12.0.usegit (fa5909f)",
+  saved: "2026-12-02T06:47:12Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Feedback FM bass: a sine operator fed back into its own phase, turning saw-like as the feedback envelope opens on each note, with a sine an octave down (FM operator feedback; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Feedback FM bass: a sine operator fed back into its own phase, turning saw-like as the feedback envelope opens on each note, with a sine an octave down (FM operator feedback)",
   tags: [:fm, :feedback, :dx, :bass],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :fm_bass }
 inputs midi: :notes
 param :feedback, (0.0..1.8).at(1.2), description: "Operator feedback in radians at the strike (0: a sine; past 1.5: buzzy)"

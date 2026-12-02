@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "partial_keys",
   kind: :synth,
-  saved: "2026-11-13T02:06:33Z",
-  mb_sound: "0.12.0.usegit (3314d3a)",
+  saved: "2026-12-02T06:47:13Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Additive keys: sixteen harmonics with levels falling by a brightness ratio, each decaying on its own (the high ones first), so notes start bright and mellow as they ring (additive; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Additive keys: sixteen harmonics with levels falling by a brightness ratio, each decaying on its own (the high ones first), so notes start bright and mellow as they ring (additive)",
   tags: [:additive, :harmonics, :keys],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :partial_keys }
 inputs midi: :notes
 param :bright, (0.05..0.95).at(0.62), description: "Each harmonic's level over the one below it"

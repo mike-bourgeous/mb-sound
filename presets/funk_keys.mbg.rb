@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "funk_keys",
   kind: :synth,
-  saved: "2026-10-30T06:34:17Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:46:00Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/funk.rb",
-  description: "Funk patch :keys from bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper).",
+  description: "Funk keys: an FM electric piano: a 1:1 body whose index falls, a tine bark for hard strikes, auto-pan tremolo.",
+  meta: { origin: "From bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper)." },
   options: { patch: :keys, dub: nil, keep: nil, bite: nil, cutoff: nil, glide: nil, echo: nil, attack: nil, release: nil }
 inputs midi: :notes
 param :body, (0.0..2.0).at(0.25), description: "Keys body FM index (0.25)"

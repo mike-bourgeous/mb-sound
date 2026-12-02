@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "grain_pad",
   kind: :synth,
-  saved: "2026-11-13T02:12:13Z",
-  mb_sound: "0.12.0.usegit (db7df14)",
+  saved: "2026-12-02T06:47:15Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Grain pad: a cloud of short grains read from a two-second tone bounced from oscillators (an A3 triangle with upper partials slightly off their harmonics, slowly beating), each grain tuned to the note, spread in stereo (granular; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Grain pad: a cloud of short grains read from a two-second tone bounced from oscillators (an A3 triangle with upper partials slightly off their harmonics, slowly beating), each grain tuned to the note, spread in stereo (granular)",
   tags: [:granular, :grains, :cloud, :pad],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :grain_pad }
 inputs midi: :notes
 param :position, (0.0..1.0).at(0.35), description: "Where in the source tone the grains read (0..1)"

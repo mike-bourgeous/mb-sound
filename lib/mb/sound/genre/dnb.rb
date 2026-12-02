@@ -24,8 +24,7 @@ module MB
     # bin/synths/dnb.rb and presets/dnb_*.mbg.rb).
     Genre.define :dnb, 'Drum & bass (modern UK)' do
       about 'A DJ-friendly roller: two-step drums, a Reese over a separate mono sub, ' \
-            'a breakdown of minor 9th pads and a liquid pluck, a switch-up second drop.  ' \
-            'From Kez Volta ("Tunnel Vision") in the persona panel of 2026-10-13.'
+            'a breakdown of minor 9th pads and a liquid pluck, a switch-up second drop.'
       tempo 174, range: 170..176
       meter 4, 4
       phrases 8, 16, 32

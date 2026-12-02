@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "jungle_keys",
   kind: :synth,
-  saved: "2026-10-30T06:33:28Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:45:01Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/jungle.rb",
-  description: "90s jungle patch :keys from bin/synths/jungle.rb, first made by Nev Ashdown (Skylark Junction), a fictional 90s atmospheric jungle producer, for the song \"Memory Card\" (bin/songs/memory_card.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-jungle).",
+  description: "90s jungle keys: the tine piano with a stereo tremolo, in a hall.",
+  meta: { origin: "From bin/synths/jungle.rb, first made by Nev Ashdown (Skylark Junction), a fictional 90s atmospheric jungle producer, for the song \"Memory Card\" (bin/songs/memory_card.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-jungle)." },
   options: { patch: :keys, cutoff: nil, grit: nil, glide: nil, attack: nil, release: nil, echo: nil }
 inputs midi: :notes
 param :decay, (0.1..20.0).at(4.5), description: "Keys decay in seconds (4.5)"

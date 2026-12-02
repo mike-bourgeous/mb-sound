@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 13,
+graph 17,
   name: "tape_pad",
   kind: :synth,
-  saved: "2026-11-22T04:52:34Z",
-  mb_sound: "0.12.0.usegit (8f21c2a)",
+  saved: "2026-12-02T06:47:15Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/halftime.rb",
-  description: "A tape pad: two detuned saws and an octave triangle per note through a dark lp4, a slow swell, tape wow (a wobbling delay), a highpass, and a Juno chorus.  From bin/synths/halftime.rb (n109-1, 2026-11-22), first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the half-time B-side \"N109\" (bin/songs/n109.rb) in the persona panel's third round (2026-11-09/10).",
+  description: "A tape pad: two detuned saws and an octave triangle per note through a dark lp4, a slow swell, tape wow (a wobbling delay), a highpass, and a Juno chorus.",
   tags: [:halftime, :dnb, :n109, :pad, :tape],
+  meta: { origin: "From bin/synths/halftime.rb (n109-1, 2026-11-22), first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the half-time B-side \"N109\" (bin/songs/n109.rb) in the persona panel's third round (2026-11-09/10)." },
   options: { patch: :tape_pad }
 inputs midi: :notes
 param :cutoff, (100.0..8000.0).at(900.0), description: "lp4 cutoff in Hz"

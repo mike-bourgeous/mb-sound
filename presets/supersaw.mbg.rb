@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "supersaw",
   kind: :synth,
-  saved: "2026-11-13T02:06:33Z",
-  mb_sound: "0.12.0.usegit (3314d3a)",
+  saved: "2026-12-02T06:47:13Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Supersaw: seven detuned saws spread across the stereo field, a gentle lowpass, for chords and washes (stereo) (unison; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Supersaw: seven detuned saws spread across the stereo field, a gentle lowpass, for chords and washes (stereo) (unison)",
   tags: [:unison, :saw, :chords, :pad, :wide, :trance],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :supersaw }
 inputs midi: :notes
 param :detune, (0.0..1.0).at(0.18), description: "Detune of the outer saws in semitones"

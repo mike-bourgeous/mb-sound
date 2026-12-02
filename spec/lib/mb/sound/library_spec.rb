@@ -288,6 +288,22 @@ RSpec.describe MB::Sound::Library do
     end
   end
 
+  # (fixes-21, the maintainer 2026-12-01: descriptions say what a sound is,
+  # "at least by default and in persona sessions"; where it came from is
+  # metadata, `entry.meta[:origin]`)
+  it 'describes every shipped entry by its sound, keeping where it came from in metadata' do
+    provenance = /persona|fictional|research branch|research-|bin\/|Bench|first made by|maintainer|\b[a-z]+(-[a-z0-9]+)*-\d+\b/
+    texts = index.entries.flat_map { |e|
+      params = (e.params rescue {}) || {}
+      [["#{e.head_path rescue e.name} about", e.about], *params.map { |n, p| ["#{e.name} #{n}", p.description] }]
+    }
+    bad = texts.select { |_, t| t.is_a?(String) && t.match?(provenance) }
+    expect(bad).to eq([])
+    expect(texts.length).to be > 200
+    expect(MB::Sound::L.inst.jungle_pad.meta[:origin]).to include('persona panel')
+    expect(MB::Sound::Genre.names.map { |g| MB::Sound::Genre[g].about }.grep(provenance)).to eq([])
+  end
+
   describe 'library format 2: tweens play once (fixes-21)' do
     after { MB::Sound::Session.existing&.close }
 

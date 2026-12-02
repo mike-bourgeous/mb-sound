@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "noise_bands",
   kind: :synth,
-  saved: "2026-11-14T18:32:02Z",
-  mb_sound: "0.12.0.usegit (fc9fdbd)",
+  saved: "2026-12-02T06:47:13Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Noise-band pad: white noise through narrow bandpasses at the note's first twelve harmonics (levels falling with the harmonic), each band wider than the one below; pitched when narrow, airy when wide (noise-band harmonics; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Noise-band pad: white noise through narrow bandpasses at the note's first twelve harmonics (levels falling with the harmonic), each band wider than the one below; pitched when narrow, airy when wide (noise-band harmonics)",
   tags: [:noise, :bandpass, :harmonics, :pad, :airy],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :noise_bands }
 inputs midi: :notes
 param :width, (1.0..200.0).at(6.0), description: "Width of the lowest band in cents (narrow: pitched; wide: airy)"

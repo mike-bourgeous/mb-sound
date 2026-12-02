@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "tine_crunch",
   kind: :synth,
-  saved: "2026-10-30T06:34:35Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:46:20Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/electric_pianos.rb",
-  description: "Tine piano (Rhodes-style FM) through a crunchy amp (amp 4) from bin/synths/electric_pianos.rb, made in patches-2 (2026-10-13) as a closer-to-physical alternative to the jungle keys (jungle_keys_voice in bin/synths/jungle.rb, from the persona panel experiment).",
+  description: "Tine piano (Rhodes-style FM) through a crunchy amp (amp 4).",
+  meta: { origin: "From bin/synths/electric_pianos.rb, made in patches-2 (2026-10-13) as a closer-to-physical alternative to the jungle keys (jungle_keys_voice in bin/synths/jungle.rb, from the persona panel experiment)." },
   options: { patch: :crunch, tremolo: 0.3 }
 inputs midi: :notes
 param :bark, (0.0..2.0).at(1.0), description: "Velocity-driven bark (FM index and pickup growl) scale"

@@ -16,10 +16,11 @@ module MB
         night_bus: '"Night Bus: Last Stop", tech house at 126 BPM in A minor (bin/songs/night_bus_flow.rb)',
         tunnel_vision: '"Tunnel Vision", drum & bass at 174 BPM in F minor with hall and echo buses (bin/songs/tunnel_vision.rb)',
         n109: '"N109", half-time drum & bass at 174 BPM in F Phrygian; turn :variant between its two versions (bin/songs/n109.rb)',
+        memory_card: '"Memory Card (Sunrise Mix)", atmospheric jungle at 165 BPM: a sliced break, Rhodes, pad, flute (bin/songs/memory_card.rb)',
       }.freeze
 
       # A knob turn to try, for demos without a :cut knob.
-      TURNS = { n109: 'turn :variant, 0, over: 8.bars' }.freeze
+      TURNS = { n109: 'turn :variant, 0, over: 8.bars', memory_card: 'turn :brk, 1200, over: 2' }.freeze
 
       # Loads demo set +name+ (see #demos) into the current Session, paused
       # at bar 1: tracks, scenes, knobs, the master chain, and its flow,

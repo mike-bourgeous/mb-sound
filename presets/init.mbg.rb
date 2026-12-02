@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "init",
   kind: :synth,
-  saved: "2026-10-30T06:34:43Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:46:29Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/init_voice.rb",
-  description: "Init: the blank voice to start a sound from: two morphing oscillators (sine, triangle, square, saw), a mix, optional FM, AM, and hard sync of OSC2 by OSC1 (each off by default), a four-pole lowpass with its envelope, an amp ADSR, and glide; every number a knob (from bin/synths/init_voice.rb, sound-design-2, 2026-10-29)",
+  description: "Init: the blank voice to start a sound from: two morphing oscillators (sine, triangle, square, saw), a mix, optional FM, AM, and hard sync of OSC2 by OSC1 (each off by default), a four-pole lowpass with its envelope, an amp ADSR, and glide; every number a knob",
+  meta: { origin: "From bin/synths/init_voice.rb, sound-design-2, 2026-10-29." },
   options: { patch: :init, voices: 8 }
 inputs midi: :notes
 param :wave1, (0.0..1.0).at(1.0), description: "OSC1 wave: sine 0, triangle 0.33, square 0.67, saw 1 (morphs between)"

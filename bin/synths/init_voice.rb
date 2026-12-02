@@ -111,12 +111,19 @@ module MB::Sound
   def self.init_voice_description(_p = nil)
     'Init: the blank voice to start a sound from: two morphing oscillators (sine, triangle, square, saw), ' \
       'a mix, optional FM, AM, and hard sync of OSC2 by OSC1 (each off by default), a four-pole lowpass with ' \
-      'its envelope, an amp ADSR, and glide; every number a knob (from bin/synths/init_voice.rb, sound-design-2, 2026-10-29)'
+      'its envelope, an amp ADSR, and glide; every number a knob'
+  end
+
+  # Where the voice came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.init_voice_origin(_p = nil)
+    'From bin/synths/init_voice.rb, sound-design-2, 2026-10-29.'
   end
 
   if main_script?(__FILE__)
     synth_script(
       description: method(:init_voice_description),
+      origin: method(:init_voice_origin),
       patch: [:init, Symbol, '-p', 'Patch to play (one for now: the blank voice)', [:init]],
       **INIT_KNOBS.to_h { |name, (default, range, description)| [name, [default, default.class, description, range]] },
       voices: [8, Integer, 'Voices', 1..16],

@@ -23,8 +23,7 @@ module MB
     # jungle_breaks bundle's record, chopped with Slices#chop).
     Genre.define :jungle, 'Jungle (90s atmospheric)' do
       about 'Chopped breaks over half-time pads: a sliced break re-sequenced in 16ths, ' \
-            'a sine sub, Rhodes stabs and string pads in jazz chords, a flute lead, long DJ builds.  ' \
-            'From Nev Ashdown ("Memory Card") in the persona panel of 2026-10-13.'
+            'a sine sub, Rhodes stabs and string pads in jazz chords, a flute lead, long DJ builds.'
       tempo 165, range: 155..175
       meter 4, 4
       phrases 8, 16, 32

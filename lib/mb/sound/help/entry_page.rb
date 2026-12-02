@@ -34,10 +34,18 @@ module MB
             d.code_block(uses)
           end
           d.note("find '#{e.name_words.join(' ')}' finds others like it; help :library has more.")
+          # (where it came from is metadata, out of the page; fixes-21)
+          d.note("#{e.head_path}.meta[:origin] says where it came from.") if origin?(e)
           d.to_s
         end
 
         private
+
+        def origin?(e)
+          e.meta.respond_to?(:[]) && !e.meta[:origin].nil?
+        rescue StandardError
+          false
+        end
 
         def setting(p)
           span = case p.range

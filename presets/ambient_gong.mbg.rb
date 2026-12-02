@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "ambient_gong",
   kind: :synth,
-  saved: "2026-10-30T06:43:38Z",
-  mb_sound: "0.12.0.usegit (1a99c326)",
+  saved: "2026-12-02T06:45:27Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/ambient.rb",
-  description: "Ambient patch :gong from bin/synths/ambient.rb, first made by Kaede Rowntree, a fictional piano tuner turned field recordist, for the soundscape \"Tin Roof, Slow River\" (bin/songs/tin_roof.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-zen).",
+  description: "Ambient gong: a tam-tam: dense low partials gliding down after the stroke and a high shimmer swelling in over seconds, wide in stereo.",
+  meta: { origin: "From bin/synths/ambient.rb, first made by Kaede Rowntree, a fictional piano tuner turned field recordist, for the soundscape \"Tin Roof, Slow River\" (bin/songs/tin_roof.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-zen)." },
   options: { patch: :gong, decay: nil, attack: nil, release: nil, tip: nil, wear: 0.6 }
 inputs midi: :notes
 param :space, (0.0..1.0).at(0.5), description: "Room level 0..1 (bowls, rin, gong, koto, harp)"

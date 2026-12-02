@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "funk_talkbox",
   kind: :synth,
-  saved: "2026-10-30T06:34:24Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:46:08Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/funk.rb",
-  description: "Funk patch :talkbox from bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper).",
+  description: "Funk talkbox: a talkbox lead: a bright buzz an octave down through narrow formants opening on every note, delayed vibrato, a dotted-eighth echo.",
+  meta: { origin: "From bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper)." },
   options: { patch: :talkbox, dub: nil, keep: nil, bite: nil, body: nil, cutoff: nil, attack: nil, decay: nil, release: nil }
 inputs midi: :notes
 param :glide, (0.0..0.5).at(0.045), description: "Talkbox glide in seconds (0.045)"

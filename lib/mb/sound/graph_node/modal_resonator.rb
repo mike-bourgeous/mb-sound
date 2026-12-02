@@ -69,7 +69,7 @@ module MB
           modes: [[1.0, 1.0, 1.0, 1.0], [2.77, 0.45, 0.46, 2**1.3], [5.15, 0.22, 0.25, 3**1.3], [8.1, 0.1, 0.15, 4**1.3]],
           decay: 24, beat: 0.7, pitch: 220,
           about: 'a singing bowl: the (2,0)..(5,0) shell modes at measured bowl ratios (1 : 2.77 : 5.15 : 8.1), ' \
-                 'each a beating doublet, wider above (bin/synths/ambient.rb\'s bowl)'
+                 'each a beating doublet, wider above'
         preset :rin, tags: %i[metal ringing bright],
           modes: [[1.0, 1.0, 1.0, 1.0], [2.77, 0.45, 0.46, 2**1.3], [5.15, 0.22, 0.25, 3**1.3], [8.1, 0.1, 0.15, 4**1.3]],
           decay: 24, beat: 1.6, pitch: 880,
@@ -105,7 +105,7 @@ module MB
           modes: [[0.617, 0.15, 1.0, nil], [1.21, 0.4, 1.0, nil], [2.0, 1.0, 0.8, nil], [2.988, 0.8, 0.6, nil], [4.173, 0.5, 0.4, nil], [5.556, 0.25, 0.3, nil]],
           decay: 6, beat: 0, pitch: 440,
           about: 'an orchestral tubular bell: a free tube\'s bending modes, (2n+1)^2 for n = 2..7; modes 4-6 sit near 2 : 3 : 4, ' \
-                 'so the ear hears a pitch an octave below mode 4 (ratio 1, which no mode plays); bell-like (:chime until textures-2)'
+                 'so the ear hears a pitch an octave below mode 4 (ratio 1, which no mode plays); bell-like'
         preset :bar, tags: %i[metal bright short],
           modes: [[1.0, 1.0, 1.0, nil], [2.756, 0.5, 0.5, nil], [5.404, 0.25, 0.3, nil], [8.933, 0.12, 0.2, nil], [13.34, 0.06, 0.12, nil]],
           decay: 3, beat: 0, pitch: 1760,

@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "breath_vowel",
   kind: :synth,
-  saved: "2026-11-13T06:46:33Z",
-  mb_sound: "0.12.0.usegit (366bde7)",
+  saved: "2026-12-02T06:47:13Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Breathy vowel: a saw and breath through vowel formants, the vowel morphing from oo through oh and ah to ee on a knob; the breath is noise in narrow bands at the note's harmonics (20 cents wide at the fundamental to 120 at the 16th), a puff at each note settling lower while it holds; vibrato and glide (formant; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Breathy vowel: a saw and breath through vowel formants, the vowel morphing from oo through oh and ah to ee on a knob; the breath is noise in narrow bands at the note's harmonics (20 cents wide at the fundamental to 120 at the 16th), a puff at each note settling lower while it holds; vibrato and glide (formant)",
   tags: [:formant, :vowel, :vocal, :breath, :lead],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :breath_vowel }
 inputs midi: :notes
 param :vowel, (0.0..1.0).at(0.45), description: "Vowel: 0 oo, 0.33 oh, 0.67 ah, 1 ee (morphs between)"

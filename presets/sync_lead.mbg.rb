@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "sync_lead",
   kind: :synth,
-  saved: "2026-11-13T06:46:32Z",
-  mb_sound: "0.12.0.usegit (366bde7)",
+  saved: "2026-12-02T06:47:12Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Hard-sync lead: a saw restarted by the note's cycle, its own pitch swept down from above by an envelope that restarts on every note, through a gentle lowpass, with glide between overlapping notes and vibrato (hard sync; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Hard-sync lead: a saw restarted by the note's cycle, its own pitch swept down from above by an envelope that restarts on every note, through a gentle lowpass, with glide between overlapping notes and vibrato (hard sync)",
   tags: [:sync, :saw, :lead],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :sync_lead }
 inputs midi: :notes
 param :sync, (1.0..8.0).at(1.5), description: "The synced saw's pitch over the note's once the sweep has fallen (1: no sync sound)"

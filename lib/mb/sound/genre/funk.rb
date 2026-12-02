@@ -23,7 +23,7 @@ module MB
     Genre.define :funk, 'Funk / neo-soul (live looper)' do
       about 'A one-person band built in front of the crowd: two-bar loops layered one at a time ' \
             '(beat, bass, keys, percussion), a talkbox hook over a minor-ninth vamp, a bridge, a peak, ' \
-            'then layers muted away.  From Tiko Marvell ("Loop Church") in the persona panel of 2026-10-13.'
+            'then layers muted away.'
       tempo 96, range: 85..110
       meter 4, 4
       phrases 2, 4, 8

@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 13,
+graph 17,
   name: "notch_reese",
   kind: :synth,
-  saved: "2026-11-22T04:52:34Z",
-  mb_sound: "0.12.0.usegit (8f21c2a)",
+  saved: "2026-12-02T06:47:15Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/halftime.rb",
-  description: "A Reese that aches instead of snarls: two saws beating about once a second plus an octave, driven into a softclipper before a dark lp4, a low cut, and a notch swinging over three bars.  From bin/synths/halftime.rb (n109-1, 2026-11-22), first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the half-time B-side \"N109\" (bin/songs/n109.rb) in the persona panel's third round (2026-11-09/10).",
+  description: "A Reese that aches instead of snarls: two saws beating about once a second plus an octave, driven into a softclipper before a dark lp4, a low cut, and a notch swinging over three bars.",
   tags: [:halftime, :dnb, :n109, :bass, :mono],
+  meta: { origin: "From bin/synths/halftime.rb (n109-1, 2026-11-22), first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the half-time B-side \"N109\" (bin/songs/n109.rb) in the persona panel's third round (2026-11-09/10)." },
   options: { patch: :notch_reese }
 inputs midi: :notes
 param :cutoff, (100.0..8000.0).at(800.0), description: "lp4 cutoff in Hz (after the softclipper)"

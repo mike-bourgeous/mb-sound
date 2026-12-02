@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "sq80_flutter_pad",
   kind: :synth,
-  saved: "2026-10-30T06:35:03Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:46:53Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/sq80_voice.rb",
-  description: "SQ-80 voice :flutter_pad: A slow pad: no chop, deep per-key pressure flutter (press one finger harder than the others), a long second-release tail. (from bin/synths/sq80_voice.rb: the voice since 2026-10-07, patches since sq80-lib-1, 2026-10-17)",
+  description: "SQ-80 voice :flutter_pad: A slow pad: no chop, deep per-key pressure flutter (press one finger harder than the others), a long second-release tail.",
+  meta: { origin: "From bin/synths/sq80_voice.rb: the voice since 2026-10-07, patches since sq80-lib-1, 2026-10-17." },
   options: { patch: :flutter_pad, voices: nil, drive_mode: nil, drive: nil, chop: nil, second_release: false }
 inputs midi: :notes
 param :cutoff, (20.0..10000.0).at(650.0), description: "Filter cutoff in Hz before modulation (classic 500)"

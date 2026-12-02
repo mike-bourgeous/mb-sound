@@ -356,8 +356,9 @@ module MB
       # general scripts, +args+ is the number of positional arguments
       # allowed (an Integer or Range; nil for any number).  +description+
       # is the document description --save writes (a String, or a Proc
-      # called with the parameters).
-      def initialize(kind, params = {}, argv: ARGV, script: $0, input_channels: nil, live_channels: nil, args: nil, profile: nil, description: nil)
+      # called with the parameters); +origin+ its provenance, saved in the
+      # document's `meta:` (see ScriptingMethods#effect_script).
+      def initialize(kind, params = {}, argv: ARGV, script: $0, input_channels: nil, live_channels: nil, args: nil, profile: nil, description: nil, origin: nil)
         raise ArgumentError, "Unknown script kind #{kind.inspect}" unless [:effect, :synth, :song, :script].include?(kind)
 
         @kind = kind
@@ -367,6 +368,7 @@ module MB
         @arg_count = args
         @profile = profile
         @description = description
+        @origin = origin
         @declared_specs = params
         @section_back_at = nil # (song screens' Up key; see #ui_section_back)
         @section_back_depth = 0
@@ -914,7 +916,9 @@ module MB
       def save_graph(result, inputs)
         params, options = graph_params
         description = @description.respond_to?(:call) ? @description.call(@params) : @description
+        origin = @origin.respond_to?(:call) ? @origin.call(@params) : @origin
         meta = description ? { description: description.to_s } : {}
+        meta[:origin] = origin.to_s if origin
         path = GraphIO.save(@options[:save], result, inputs: inputs, params: params, options: options, from: script_label, kind: @kind, meta: meta)
         puts "Saved #{File.basename(@script)}'s graph to #{path}"
         path

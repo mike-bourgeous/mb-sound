@@ -408,7 +408,13 @@ module MB::Sound
   # The description of +patch+ (the preset's).
   def self.halftime_description(patch)
     s = HALFTIME_PATCHES.fetch(patch)
-    "#{s[:about]}.  From bin/synths/halftime.rb (n109-1, 2026-11-22), first made by Kez Volta, a fictional modern " \
+    "#{s[:about]}."
+  end
+
+  # Where the patches came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.halftime_origin(_patch = nil)
+    'From bin/synths/halftime.rb (n109-1, 2026-11-22), first made by Kez Volta, a fictional modern ' \
       'EDM / UK drum & bass producer-DJ, for the half-time B-side "N109" (bin/songs/n109.rb) in the persona panel\'s ' \
       'third round (2026-11-09/10).'
   end
@@ -417,6 +423,7 @@ module MB::Sound
     knob_names = HALFTIME_PLAYABLE.flat_map { |n| HALFTIME_PATCHES[n][:knobs].keys }.uniq
     synth_script(
       description: ->(p) { halftime_description(p.patch) },
+      origin: method(:halftime_origin),
       patch: [:ghost_voice, Symbol, '-p', 'Patch to play', HALFTIME_PLAYABLE],
       **knob_names.to_h { |n|
         users = HALFTIME_PLAYABLE.select { |name| HALFTIME_PATCHES[name][:knobs].key?(n) }

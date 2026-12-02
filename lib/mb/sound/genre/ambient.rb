@@ -92,8 +92,7 @@ module MB
     # presets/ambient_*.mbg.rb; the rain and river live in the song).
     Genre.define :ambient, 'Ambient (zen soundscape)' do
       about 'An arch with no drums: a drone, singing bowls on loops that never line up, ' \
-            'a sparse pentatonic motif with chance notes, gong strokes, a rain stick, a still point of near silence.  ' \
-            'From Kaede Rowntree ("Tin Roof, Slow River") in the persona panel of 2026-10-13.'
+            'a sparse pentatonic motif with chance notes, gong strokes, a rain stick, a still point of near silence.'
       tempo 60, range: 50..80
       meter 4, 4
       phrases 4, 8, 16

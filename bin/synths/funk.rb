@@ -326,12 +326,31 @@ module MB::Sound
     end
   end
 
-  # Where the patches came from, for preset descriptions (--save writes
-  # it into the document): +what+ is the patch (a Symbol) or a phrase.
+  # What each patch sounds like, for preset descriptions.
+  FUNK_ABOUT = {
+    beat: 'mouth drums: a short, dry TR-808 kit (kick, snare, hats; GM notes) half through a formant mouth',
+    perc: 'shaker, rim, and congas (GM notes), highpassed',
+    bass: 'a round funk bass: a sine body and a lowpassed saw opening with velocity; ghost notes are thumps',
+    keys: 'an FM electric piano: a 1:1 body whose index falls, a tine bark for hard strikes, auto-pan tremolo',
+    clav: 'a clav-ish stab: a narrow pulse, highpassed and quick',
+    talkbox: 'a talkbox lead: a bright buzz an octave down through narrow formants opening on every note, delayed vibrato, a dotted-eighth echo',
+    choir: 'a soft "ooh" choir (two saws through an alto formant) with an audio looper behind it (dub records, keep sets the feedback)',
+    dub_loop: 'an audio looper: the input plus a 4-bar loop it records into while dub is up, keeping keep of it every pass',
+  }.freeze
+
+  # What a patch sounds like, for preset descriptions (--save writes it
+  # into the document): +what+ is the patch (a Symbol) or a phrase.  Where
+  # it came from is .funk_origin (the document's metadata).
   def self.funk_description(what)
-    what = "Funk patch :#{what}" if what.is_a?(Symbol)
-    "#{what} from bin/synths/funk.rb, " \
-      'first made by Tiko Marvell, a fictional funk / neo-soul live looper, ' \
+    return "#{what}." unless what.is_a?(Symbol)
+    about = FUNK_ABOUT[what]
+    "Funk #{what}#{about && ": #{about}"}."
+  end
+
+  # Where the patches came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.funk_origin(_what = nil)
+    'From bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, ' \
       'for the set "Loop Church" (bin/songs/loop_church.rb) ' \
       'in the persona panel experiment of 2026-10-13 (research branch research-persona-looper).'
   end
@@ -339,6 +358,7 @@ module MB::Sound
   if main_script?(__FILE__)
     synth_script(
       description: ->(p) { funk_description(p.patch) },
+      origin: method(:funk_origin),
       patch: [:keys, Symbol, '-p', 'Patch to play', [:beat, :perc, :bass, :keys, :clav, :talkbox, :choir]],
       dub: [nil, Float, '-d', 'Choir looper footswitch: 1 records into the loop (0)', 0.0..1.0],
       keep: [nil, Float, '-k', 'Choir looper feedback per pass 0..1 (0.82)', 0.0..0.99],

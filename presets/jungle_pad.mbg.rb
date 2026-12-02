@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "jungle_pad",
   kind: :synth,
-  saved: "2026-10-30T06:33:32Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:45:06Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/jungle.rb",
-  description: "90s jungle patch :pad from bin/synths/jungle.rb, first made by Nev Ashdown (Skylark Junction), a fictional 90s atmospheric jungle producer, for the song \"Memory Card\" (bin/songs/memory_card.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-jungle).",
+  description: "90s jungle pad: five saws per note with a slow attack, a Juno chorus, and a hall.",
+  meta: { origin: "From bin/synths/jungle.rb, first made by Nev Ashdown (Skylark Junction), a fictional 90s atmospheric jungle producer, for the song \"Memory Card\" (bin/songs/memory_card.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-jungle)." },
   options: { patch: :pad, grit: nil, glide: nil, decay: nil, echo: nil }
 inputs midi: :notes
 param :cutoff, (20.0..16000.0).at(2400.0), description: "Lowpass cutoff in Hz (breaks 16000, pad 2400)"

@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 9,
+graph 17,
   name: "dnb_reese",
   kind: :synth,
-  saved: "2026-11-07T04:27:15Z",
-  mb_sound: "0.12.0.usegit (debcdfb)",
+  saved: "2026-12-02T06:44:17Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/dnb.rb",
-  description: "Drum & bass patch :reese from bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm). Its cutoff breathes on a tempo LFO (lfo_depth octaves either side, one cycle every lfo_bars bars; both turn live); lfo_depth: 0 leaves the cutoff to cutoff alone, which takes a number, a knob, or a tween (preset :dnb_reese, midi: clip, lfo_depth: 0, cutoff: tween([300.hz, 3000.hz], 4.bars)).  slope: 12 swaps lp4 (24 dB/octave) for a 2-pole lowpass on the same resonance knob, chosen when it builds (preset :dnb_reese, midi: clip, slope: 12); low_cut (two highpasses, 150 Hz) turns live, 0 letting the fundamental through.",
+  description: "Drum & bass reese: six detuned saws through a 4-pole lowpass breathing on a tempo LFO, softclipped, highpassed off the sub.  Its cutoff breathes on a tempo LFO (lfo_depth octaves either side, one cycle every lfo_bars bars; both turn live); lfo_depth: 0 leaves the cutoff to cutoff alone, which takes a number, a knob, or a tween (preset :dnb_reese, midi: clip, lfo_depth: 0, cutoff: tween([300.hz, 3000.hz], 4.bars)).  slope: 12 swaps lp4 (24 dB/octave) for a 2-pole lowpass on the same resonance knob, chosen when it builds (preset :dnb_reese, midi: clip, slope: 12); low_cut (two highpasses, 150 Hz) turns live, 0 letting the fundamental through.",
+  meta: { origin: "From bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." },
   options: { patch: :reese, attack: nil, decay: nil, release: nil, grit: nil, echo: nil, drop: nil }
 inputs midi: :notes
 param :cutoff, (20.0..10000.0).at(2400.0), description: "Lowpass cutoff in Hz (reese 2400 around its LFO, sub 110, neuro 600 and pluck 500 under their envelopes, pad 2600)"

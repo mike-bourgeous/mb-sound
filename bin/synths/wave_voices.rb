@@ -175,12 +175,19 @@ module MB::Sound
     if what.is_a?(Symbol)
       what = "Wave voice :#{what}: #{WAVE_VOICES.fetch(what)[:description]}; grit 0..1 holds the oscillators at the Ensoniq DOC's 38.46 kHz"
     end
-    "#{what} (from bin/synths/wave_voices.rb: the research-sq80 prototype voice of 2026-10-06, rebuilt from library nodes in protos-1, 2026-10-23)"
+    what
+  end
+
+  # Where the voices came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.wave_voices_origin(_what = nil)
+    'From bin/synths/wave_voices.rb: the research-sq80 prototype voice of 2026-10-06, rebuilt from library nodes in protos-1, 2026-10-23.'
   end
 
   if main_script?(__FILE__)
     synth_script(
       description: ->(p) { wave_voices_description(p.patch) },
+      origin: method(:wave_voices_origin),
       patch: [:digibrass, Symbol, '-p', 'Patch to play', WAVE_VOICES.keys],
       grit: [0.0, Float, '-G', 'Grit 0..1: the oscillators held at the DOC\'s 38.46 kHz, aliasing (1: the prototype\'s grit)', 0.0..1.0],
       cutoff: [nil, Float, 'Filter cutoff in Hz at C4 before the envelope (digibrass 500, organ_reso 900, square_bass 150)', 20.0..10000.0],

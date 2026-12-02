@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "reed_piano",
   kind: :synth,
-  saved: "2026-10-30T06:34:38Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:46:24Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/electric_pianos.rb",
-  description: "Reed piano (Wurlitzer-style FM) from bin/synths/electric_pianos.rb, made in patches-2 (2026-10-13) as a closer-to-physical alternative to the jungle keys (jungle_keys_voice in bin/synths/jungle.rb, from the persona panel experiment).",
+  description: "Reed piano (Wurlitzer-style FM): a 2:1 FM pair (odd harmonics) through a pickup softclipper that velocity drives harder, a mid honk, and a mono tremolo.",
+  meta: { origin: "From bin/synths/electric_pianos.rb, made in patches-2 (2026-10-13) as a closer-to-physical alternative to the jungle keys (jungle_keys_voice in bin/synths/jungle.rb, from the persona panel experiment)." },
   options: { patch: :reed, amp: nil, tremolo: 0.3 }
 inputs midi: :notes
 param :bark, (0.0..2.0).at(1.0), description: "Velocity-driven bark (FM index and pickup growl) scale"

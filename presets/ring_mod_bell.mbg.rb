@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "ring_mod_bell",
   kind: :synth,
-  saved: "2026-11-14T06:31:42Z",
-  mb_sound: "0.12.0.usegit (7d1c04e)",
+  saved: "2026-12-02T06:47:12Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Ring-modulated bell: a sine times a sine at an inharmonic ratio (sum and difference tones, a metallic clang), the modulation fading toward the plain sine as the note decays (AM / ring modulation; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Ring-modulated bell: a sine times a sine at an inharmonic ratio (sum and difference tones, a metallic clang), the modulation fading toward the plain sine as the note decays (AM / ring modulation)",
   tags: [:am, :ring_mod, :metallic, :keys],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :ring_mod_bell }
 inputs midi: :notes
 param :ratio, (0.25..8.0).at(3.53), description: "Modulator frequency over the note's (3.53: clangy; whole numbers: harmonic)"

@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 9,
+graph 17,
   name: "fit_hall",
   kind: :effect,
-  saved: "2026-11-06T21:14:15Z",
-  mb_sound: "0.12.0.usegit (4b053d5)",
+  saved: "2026-12-02T06:47:28Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/save_presets.rb",
   description: "A warm hall (T60 3.0 s at 125 Hz to 1.0 s at 8 kHz), the FDN fitted by reverb_match to a synthesized impulse",
   tags: [:fitted, :big, :warm]

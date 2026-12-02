@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "ambient_drone",
   kind: :synth,
-  saved: "2026-10-30T06:34:00Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:45:41Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/ambient.rb",
-  description: "Ambient patch :drone from bin/synths/ambient.rb, first made by Kaede Rowntree, a fictional piano tuner turned field recordist, for the soundscape \"Tin Roof, Slow River\" (bin/songs/tin_roof.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-zen).",
+  description: "Ambient drone: two old sine generators per side (root, fifth, octave) drifting fractions of a hertz, beating.",
+  meta: { origin: "From bin/synths/ambient.rb, first made by Kaede Rowntree, a fictional piano tuner turned field recordist, for the soundscape \"Tin Roof, Slow River\" (bin/songs/tin_roof.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-zen)." },
   options: { patch: :drone, decay: nil, tip: nil, space: 0.5, wear: 0.6, tune: -7.0, spread: 0.7 }
 inputs midi: :notes
 param :attack, (0.01..20.0).at(3.0), description: "Drone swell in seconds (3)"

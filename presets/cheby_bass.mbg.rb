@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "cheby_bass",
   kind: :synth,
-  saved: "2026-11-13T02:28:30Z",
-  mb_sound: "0.12.0.usegit (fa5909f)",
+  saved: "2026-12-02T06:47:14Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Waveshaped bass: a sine through Chebyshev polynomials driven harder at the start of each note, so the upper harmonics follow the note's envelope (waveshaping synthesis) (waveshaping (Chebyshev); from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Waveshaped bass: a sine through Chebyshev polynomials driven harder at the start of each note, so the upper harmonics follow the note's envelope (waveshaping synthesis) (waveshaping (Chebyshev))",
   tags: [:waveshaping, :chebyshev, :bass],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :cheby_bass }
 inputs midi: :notes
 param :drive, (0.0..1.5).at(1.0), description: "Drive at the strike (brightness; past 1 the curve's ends clip)"

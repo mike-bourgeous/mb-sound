@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "fm_ep",
   kind: :synth,
-  saved: "2026-11-13T06:47:09Z",
-  mb_sound: "0.12.0.usegit (366bde7)",
+  saved: "2026-12-02T06:47:12Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "FM electric piano: a sine phase-modulated by a sine at the note (the body, its bark falling fast after the strike, harder notes brighter) plus a tine pair, a sine modulated at 14 times the note for a short metallic ting; a quick drop after the strike into a long decay, shorter up the keyboard; chord notes humanized by a few milliseconds (FM / PM (two operator pairs); from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "FM electric piano: a sine phase-modulated by a sine at the note (the body, its bark falling fast after the strike, harder notes brighter) plus a tine pair, a sine modulated at 14 times the note for a short metallic ting; a quick drop after the strike into a long decay, shorter up the keyboard; chord notes humanized by a few milliseconds (FM / PM (two operator pairs))",
   tags: [:fm, :pm, :electric_piano, :keys],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :fm_ep }
 inputs midi: :notes
 param :index, (0.0..10.0).at(2.5), description: "Body modulation index in radians at the strike (the bark; velocity scales it)"

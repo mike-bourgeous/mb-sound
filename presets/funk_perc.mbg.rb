@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "funk_perc",
   kind: :synth,
-  saved: "2026-10-30T06:34:10Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:45:52Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/funk.rb",
-  description: "Funk patch :perc from bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper).",
+  description: "Funk perc: shaker, rim, and congas (GM notes), highpassed.",
+  meta: { origin: "From bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper)." },
   options: { patch: :perc, dub: nil, keep: nil, bite: nil, body: nil, cutoff: nil, glide: nil, echo: nil, attack: nil, decay: nil, release: nil }
 inputs midi: :notes
 

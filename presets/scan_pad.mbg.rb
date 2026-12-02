@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "scan_pad",
   kind: :synth,
-  saved: "2026-11-13T02:06:33Z",
-  mb_sound: "0.12.0.usegit (3314d3a)",
+  saved: "2026-12-02T06:47:12Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Wavetable pad: a table from a sine through hollow, vocal, and bright frames to a saw, scanned forward by a slow envelope on each note and back and forth by an LFO (wavetable scanning; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Wavetable pad: a table from a sine through hollow, vocal, and bright frames to a saw, scanned forward by a slow envelope on each note and back and forth by an LFO (wavetable scanning)",
   tags: [:wavetable, :scan, :pad, :evolving],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :scan_pad }
 inputs midi: :notes
 param :scan, (0.0..1.0).at(0.2), description: "Table position at the start of a note (0 sine .. 1 saw)"

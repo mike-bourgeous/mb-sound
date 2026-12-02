@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "pwm_strings",
   kind: :synth,
-  saved: "2026-11-13T02:06:32Z",
-  mb_sound: "0.12.0.usegit (3314d3a)",
+  saved: "2026-12-02T06:47:12Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "PWM strings: two pulses a few cents apart, their widths drifting on slow LFOs, through a gentle keytracked lowpass and a Juno-style chorus (stereo) (PWM; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "PWM strings: two pulses a few cents apart, their widths drifting on slow LFOs, through a gentle keytracked lowpass and a Juno-style chorus (stereo) (PWM)",
   tags: [:pwm, :pulse, :strings, :pad, :analog],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :pwm_strings }
 inputs midi: :notes
 param :width, (0.05..0.95).at(0.5), description: "Pulse width at the LFOs' center (0.5: square)"

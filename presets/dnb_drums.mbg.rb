@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 9,
+graph 17,
   name: "dnb_drums",
   kind: :synth,
-  saved: "2026-11-07T04:26:40Z",
-  mb_sound: "0.12.0.usegit (debcdfb)",
+  saved: "2026-12-02T06:44:43Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/dnb.rb",
-  description: "Drum & bass patch :drums from bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm).",
+  description: "Drum & bass drums: a TR-808 kit pushed to drum & bass tunings (GM notes), with parallel compression.",
+  meta: { origin: "From bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." },
   options: { patch: :drums, cutoff: nil, lfo_depth: nil, lfo_bars: nil, resonance: nil, slope: nil, low_cut: nil, drive: nil, glide: nil, attack: nil, decay: nil, release: nil, grit: nil, echo: nil, drop: nil }
 inputs midi: :notes
 

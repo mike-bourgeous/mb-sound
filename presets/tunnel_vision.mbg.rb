@@ -1,12 +1,13 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 9,
+graph 17,
   name: "tunnel_vision",
   kind: :set,
-  saved: "2026-11-07T04:20:46Z",
-  mb_sound: "0.12.0.usegit (9065390)",
+  saved: "2026-12-02T06:47:18Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/songs/tunnel_vision.rb",
-  description: "Set :tunnel_vision from bin/songs/tunnel_vision.rb (\"Tunnel Vision\", Kez Volta's drum & bass at 174 BPM in F minor, the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, the basses ducked by the drums' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; its flow (play_form doc.form).  `demo :tunnel_vision` loads it."
+  description: "Set :tunnel_vision (\"Tunnel Vision\", drum & bass at 174 BPM in F minor, the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, the basses ducked by the drums' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; its flow (play_form doc.form).  `demo :tunnel_vision` loads it.",
+  meta: { origin: "From bin/songs/tunnel_vision.rb, Kez Volta's song in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." }
 knob :cut, (150.hz..8000.hz).at(2400.hz)
 knob :grit, (0.0..1.0).at(0.25)
 knob :space, (0.0..1.0).at(0.4)

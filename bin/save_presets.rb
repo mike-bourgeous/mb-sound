@@ -12,8 +12,10 @@
 # the wave voices (bin/synths/wave_voices.rb, protos-1: the research-sq80
 # prototype patches, grit a param), the library voices, and Kez Volta's
 # "N109" sounds (bin/synths/halftime.rb); each
-# document's description says where it came from (the scripts'
-# <script>_description).
+# document's description says what it sounds like (the scripts'
+# <script>_description) and its metadata where it came from (`meta: {
+# origin: }`, the scripts' <script>_origin; fixes-21: library listings
+# and help describe the sound only).
 # Saves are deterministic (the library's default random seed), so saving
 # again after a library change shows what changed in `git diff presets/`.
 #
@@ -124,8 +126,9 @@ module MB::Sound
   # preset's name and returns it.
   LIBRARY_PRESET_RACKS = {
     dub_echo: ['bin/songs/rack_demo.rb', :rack_demo_dub,
-               'Rack :dub_echo from bin/songs/rack_demo.rb (racks-r2, 2026-10-17): dub echoes of the input, ' \
-               'knob :space (echo level and feedback) and :tone (the echoes\' lowpass, swinging slowly around the knob)'],
+               'Rack :dub_echo: dub echoes of the input, ' \
+               'knob :space (echo level and feedback) and :tone (the echoes\' lowpass, swinging slowly around the knob)',
+               'From bin/songs/rack_demo.rb (racks-r2, 2026-10-17).'],
   }.freeze
 
   # Set presets (`demo`, ux-r3 item 26): { name => [script, setup method,
@@ -137,19 +140,28 @@ module MB::Sound
   # bundle holding its bounced voices.)
   LIBRARY_PRESET_SETS = {
     night_bus: ['bin/songs/night_bus_flow.rb', :last_stop, :last_stop_form, {},
-                'Set :night_bus from bin/songs/night_bus_flow.rb ("Night Bus: Last Stop", tech house at 126 BPM in A minor): ' \
+                'Set :night_bus ("Night Bus: Last Stop", tech house at 126 BPM in A minor): ' \
                 'drums, sub, bass, hooks, plucks, pad, riser; scenes intro..outro; knobs :cut, :space, :echo, :air, :morph; ' \
-                'its flow (play_form doc.form).  `demo` loads it.'],
+                'its flow (play_form doc.form).  `demo` loads it.',
+                'From bin/songs/night_bus_flow.rb (arrangement phase 2).'],
     tunnel_vision: ['bin/songs/tunnel_vision.rb', :tunnel_vision, :tunnel_vision_form, { play: false },
-                    'Set :tunnel_vision from bin/songs/tunnel_vision.rb ("Tunnel Vision", Kez Volta\'s drum & bass at 174 BPM in F minor, ' \
+                    'Set :tunnel_vision ("Tunnel Vision", drum & bass at 174 BPM in F minor, ' \
                     'the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, ' \
                     'the basses ducked by the drums\' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; ' \
-                    'its flow (play_form doc.form).  `demo :tunnel_vision` loads it.'],
+                    'its flow (play_form doc.form).  `demo :tunnel_vision` loads it.',
+                    'From bin/songs/tunnel_vision.rb, Kez Volta\'s song in the persona panel experiment of 2026-10-13 (research branch research-persona-edm).'],
+    memory_card: ['bin/songs/memory_card.rb', :memory_card, :memory_card_form, { play: false },
+                  'Set :memory_card ("Memory Card (Sunrise Mix)", optimistic atmospheric jungle at 165 BPM in D minor / F major): ' \
+                  'a sliced break played from chop patterns, sub, Reese, Rhodes, string pad, flute lead, ride; ' \
+                  'scenes intro..outro; its flow (play_form doc.form).  `demo :memory_card` loads it.',
+                  'From bin/songs/memory_card.rb, the song Nev Ashdown (Skylark Junction) wrote in the persona panel experiment ' \
+                  'of 2026-10-13 (research branch research-persona-jungle).'],
     n109: ['bin/songs/n109.rb', :n109, :n109_form, { play: false },
-           'Set :n109 from bin/songs/n109.rb ("N109", Kez Volta\'s half-time drum & bass at 174 BPM in F Phrygian, its second version): ' \
+           'Set :n109 ("N109", half-time drum & bass at 174 BPM in F Phrygian, its second version): ' \
            'rain, vinyl, the bounced ghost voice and its answer, five clack kit tracks, the talking sub, tape pads, the smear, the grain cloud, ' \
            'the downpour, the stop bell, the notch Reese; hall, plate, and dub buses; scenes weather..last_word; the knob :variant ' \
-           '(0 the first version, 1 the second) and the tracks\' preset knobs; its flow (play_form doc.form).  `demo :n109` loads it.'],
+           '(0 the first version, 1 the second) and the tracks\' preset knobs; its flow (play_form doc.form).  `demo :n109` loads it.',
+           'From bin/songs/n109.rb (n109-1, 2026-11-22), Kez Volta\'s half-time B-side in the persona panel\'s third round.'],
   }.freeze
 
   # The MIDI file script patches are saved from.
@@ -217,7 +229,7 @@ module MB::Sound
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_voice(midi, name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: 'bin/synths/library_voices.rb', kind: :synth,
-            meta: { description: library_voices_description(name), tags: s[:tags] }
+            meta: { description: library_voices_description(name), origin: library_voices_origin(name), tags: s[:tags] }
           )
         end
       end
@@ -230,7 +242,7 @@ module MB::Sound
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), halftime_patch(midi, name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: 'bin/synths/halftime.rb', kind: :synth,
-            meta: { description: halftime_description(name), tags: s[:tags] }
+            meta: { description: halftime_description(name), origin: halftime_origin(name), tags: s[:tags] }
           )
         end
       end
@@ -242,26 +254,28 @@ module MB::Sound
         constants = params.to_h { |k, spec| [k, spec[:value].constant.named(k.to_s)] }
         graph = builder.call(input, constants)
         Dir.chdir(root) do
-          description = MB::Sound.public_send(:"#{File.basename(script, '.rb')}_description", "Effect :#{name}")
+          family = File.basename(script, '.rb')
+          description = MB::Sound.public_send(:"#{family}_description", name.to_s.delete_prefix("#{family}_").to_sym)
+          origin = MB::Sound.public_send(:"#{family}_origin", name)
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), graph,
-            inputs: { input: input }, params: params, from: script, kind: :effect, meta: { description: description }
+            inputs: { input: input }, params: params, from: script, kind: :effect, meta: { description: description, origin: origin }
           )
         end
       end
     elsif (rk = LIBRARY_PRESET_RACKS[name])
-      script, method, description = rk
+      script, method, description, origin = rk
       require File.join(root, script)
       MB::Sound.with_seed(0) do
         rack = Session.with_context(session: Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false))) {
           MB::Sound.public_send(method, name)
         }
         Dir.chdir(root) do
-          GraphIO.save(File.join(dir, "#{name}#{GraphIO::EXTENSION}"), rack, from: script, meta: { description: description })
+          GraphIO.save(File.join(dir, "#{name}#{GraphIO::EXTENSION}"), rack, from: script, meta: { description: description, origin: origin })
         end
       end
     elsif (st = LIBRARY_PRESET_SETS[name])
-      script, setup, form, form_options, description = st
+      script, setup, form, form_options, description, origin = st
       require File.join(root, script)
       MB::Sound.with_seed(0) do
         # (its own transport: the set sets the tempo and meter)
@@ -272,7 +286,7 @@ module MB::Sound
               MB::Sound.public_send(setup)
               MB::Sound.public_send(form, **form_options)
             end
-            GraphIO.save(File.join(dir, "#{name}#{GraphIO::EXTENSION}"), box.arrangement, from: script, meta: { description: description })
+            GraphIO.save(File.join(dir, "#{name}#{GraphIO::EXTENSION}"), box.arrangement, from: script, meta: { description: description, origin: origin })
           end
         ensure
           box.close

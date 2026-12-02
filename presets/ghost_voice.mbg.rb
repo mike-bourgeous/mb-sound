@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 13,
+graph 17,
   name: "ghost_voice",
   kind: :synth,
-  saved: "2026-11-22T04:52:33Z",
-  mb_sound: "0.12.0.usegit (8f21c2a)",
+  saved: "2026-12-02T06:47:15Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/halftime.rb",
-  description: "A ghost of a voice: two saws (one a hair sharp, each with its own vibrato) through alto formants morphing ah-oh-oo over a bar; variant 1 is mostly breath (noise in narrow bands at the note and its 2nd and 3rd harmonics, about 3 dB over the saws) with a slower attack.  From bin/synths/halftime.rb (n109-1, 2026-11-22), first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the half-time B-side \"N109\" (bin/songs/n109.rb) in the persona panel's third round (2026-11-09/10).",
+  description: "A ghost of a voice: two saws (one a hair sharp, each with its own vibrato) through alto formants morphing ah-oh-oo over a bar; variant 1 is mostly breath (noise in narrow bands at the note and its 2nd and 3rd harmonics, about 3 dB over the saws) with a slower attack.",
   tags: [:halftime, :dnb, :n109, :formant, :vocal, :breath, :lead, :variant],
+  meta: { origin: "From bin/synths/halftime.rb (n109-1, 2026-11-22), first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the half-time B-side \"N109\" (bin/songs/n109.rb) in the persona panel's third round (2026-11-09/10)." },
   options: { patch: :ghost_voice }
 inputs midi: :notes
 param :variant, (0.0..1.0).at(0.0), description: "Version: 0 the first (v1), 1 the second (v2); in between fades every setting that differs"

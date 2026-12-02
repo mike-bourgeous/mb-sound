@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "funk_clav",
   kind: :synth,
-  saved: "2026-10-30T06:34:20Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T06:46:04Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/funk.rb",
-  description: "Funk patch :clav from bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper).",
+  description: "Funk clav: a clav-ish stab: a narrow pulse, highpassed and quick.",
+  meta: { origin: "From bin/synths/funk.rb, first made by Tiko Marvell, a fictional funk / neo-soul live looper, for the set \"Loop Church\" (bin/songs/loop_church.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-looper)." },
   options: { patch: :clav, dub: nil, keep: nil, bite: nil, body: nil, glide: nil, echo: nil, attack: nil, release: nil }
 inputs midi: :notes
 param :cutoff, (200.0..16000.0).at(3500.0), description: "Clav lowpass cutoff in Hz (3500)"

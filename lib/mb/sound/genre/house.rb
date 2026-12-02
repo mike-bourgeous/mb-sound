@@ -23,8 +23,7 @@ module MB
     Genre.define :house, 'House (Detroit/Chicago deep house)' do
       about 'Deep house for DJs: four on the floor on a TR-909 with shuffle 2, claps on 2 and 4, open hats on the "and"s, ' \
             'a saw-and-sine bass bouncing in octaves (swung with the hats, ducked by the kick), Rhodes stabs under a knob, ' \
-            'strings that change once a phrase, a ride and shaker pickup, 16-bar DJ intro and outro.  ' \
-            'From Charlie "Munro" Munro\'s template data for the persona panel of 2026-10-18.'
+            'strings that change once a phrase, a ride and shaker pickup, 16-bar DJ intro and outro.'
       tempo 124, range: 120..128
       meter 4, 4
       phrases 8, 16, 32

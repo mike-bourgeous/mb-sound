@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "ladder_lead",
   kind: :synth,
-  saved: "2026-11-13T02:06:33Z",
-  mb_sound: "0.12.0.usegit (3314d3a)",
+  saved: "2026-12-02T06:47:13Z",
+  mb_sound: "0.12.0.usegit (4210ff5)",
   from: "bin/synths/library_voices.rb",
-  description: "Ladder lead: two saws 9 cents apart and a square an octave down through the four-pole ladder (lp4), its cutoff opened by an envelope on each note; mono with glide (subtractive (lp4 ladder); from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Ladder lead: two saws 9 cents apart and a square an octave down through the four-pole ladder (lp4), its cutoff opened by an envelope on each note; mono with glide (subtractive (lp4 ladder))",
   tags: [:subtractive, :lp4, :ladder, :analog, :lead],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :ladder_lead }
 inputs midi: :notes
 param :cutoff, (40.0..12000.0).at(700.0), description: "Cutoff in Hz at C4 before the envelope (keytracked half)"
