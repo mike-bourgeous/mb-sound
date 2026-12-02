@@ -140,32 +140,48 @@ RSpec.describe('mb/sound/dsl') do
   end
 
   # (fixes-21: a persona's song files printed Ruby's backtrace through
-  # mb-sound's internals, 55 lines with the message on the first)
-  it "prints an error ending the song file short, its own line first, and a bug's trace on request" do
-    out, status = run_song(<<~RUBY, name: 'loop_song.rb')
+  # mb-sound's internals, 55 lines with the message on the first; the
+  # maintainer, 2026-12-02: "Default to traces ..., but hide trace by
+  # default in persona sessions", so persona rooms set MB_SOUND_SHORT_ERRORS)
+  it 'prints an error ending the song file as Ruby does, or short with MB_SOUND_SHORT_ERRORS=1 unless MB_SOUND_TRACE=1' do
+    run = ->(code, name, env = {}) {
+      path = tmp_path(name)
+      File.write(path, code)
+      Open3.capture2e({ 'OUTPUT_TYPE' => 'null', 'MB_SOUND_SHORT_ERRORS' => nil, 'MB_SOUND_TRACE' => nil }.merge(env), RbConfig.ruby, '-I', lib, path, chdir: File.dirname(path))
+    }
+    deliberate = <<~RUBY
       require 'mb/sound/dsl'
       rec = MB::Sound::Sample.new(Numo::SFloat.new(4800).fill(0.1))
       rec.looped(0.35..0.95)
     RUBY
+    out, status = run.(deliberate, 'loop_song.rb')
+    expect(status.exitstatus).to eq(1)
+    expect(out).to include('sample.rb:', '(ArgumentError)', 'loop_song.rb:3') # (Ruby's trace, by default)
+
+    out, status = run.(deliberate, 'loop_short.rb', 'MB_SOUND_SHORT_ERRORS' => '1')
     expect(status.exitstatus).to eq(1)
     expect(out.lines.length).to eq(1), out
-    expect(out).to start_with('loop_song.rb:3: ArgumentError: The loop must be inside the sample')
+    expect(out).to start_with('loop_short.rb:3: ArgumentError: The loop must be inside the sample')
 
     bug = <<~RUBY
       require 'mb/sound/dsl'
       MB::Sound::GraphNode::Mixer.new([[1.constant, :oops]]).sample(10)
     RUBY
-    out, status = run_song(bug, name: 'bug_song.rb')
+    out, status = run.(bug, 'bug_song.rb', 'MB_SOUND_SHORT_ERRORS' => '1')
     expect(status.exitstatus).to eq(1)
     expect(out.lines.first).to start_with('bug_song.rb:2: TypeError:')
     expect(out).to match(/raised inside mb-sound: \d+ lines of trace left out; MB_SOUND_TRACE=1 prints them/)
     expect(out).not_to include('buffer_helper.rb')
 
-    path = tmp_path('bug_trace.rb')
-    File.write(path, bug)
-    out, status = Open3.capture2e({ 'OUTPUT_TYPE' => 'null', 'MB_SOUND_TRACE' => '1' }, RbConfig.ruby, '-I', lib, path, chdir: File.dirname(path))
+    out, status = run.(bug, 'bug_trace.rb', 'MB_SOUND_SHORT_ERRORS' => '1', 'MB_SOUND_TRACE' => '1')
     expect(status.exitstatus).to eq(1)
-    expect(out.lines.first).to start_with('bug_trace.rb:2: TypeError:')
-    expect(out).to include('buffer_helper.rb')
+    expect(out).to include('buffer_helper.rb', '(TypeError)')
+
+    # bin/ scripts on the script helpers take the same switch
+    helper = "require 'mb/sound'\nMB::Sound.script(args: 0) { |_a, _p| MB::Sound::Sample.new(Numo::SFloat.new(4800).fill(0.1)).looped(0.35..0.95) }\n"
+    out, status = run.(helper, 'helper_err.rb', 'MB_SOUND_SHORT_ERRORS' => '1')
+    expect(status.exitstatus).to eq(1)
+    expect(out).to start_with('helper_err.rb:2: ArgumentError: The loop must be inside the sample')
+    expect(run.(helper, 'helper_trace.rb')[0]).to include('(ArgumentError)', 'sample.rb:')
   end
 end

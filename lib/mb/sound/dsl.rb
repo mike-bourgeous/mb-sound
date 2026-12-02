@@ -91,8 +91,9 @@ module MB
           main.extend(self)
           Object.singleton_class.prepend(Constants) unless Object.singleton_class.include?(Constants)
           ExitClose.register(ExitWait, first: true)
-          # (an error ending the song file prints short, its own line first;
-          # ErrorFormat.script_text, fixes-21)
+          # (with MB_SOUND_SHORT_ERRORS=1, as persona rooms set it, an error
+          # ending the song file prints short, its own line first;
+          # ErrorFormat.print_script_error, fixes-21; else Ruby's trace)
           ExitClose.error_printer = ErrorFormat.method(:print_script_error)
           main
         end

@@ -130,6 +130,9 @@ module MB
         script = caller_locations(2, 1)[0]&.absolute_path || $0
         MB::U.sigquit_backtrace # Ctrl-\ prints every thread's backtrace
         ColorPolicy.strip_output!
+        # (MB_SOUND_SHORT_ERRORS=1 prints an error ending the script short,
+        # as for song files; fixes-21)
+        ExitClose.error_printer = ErrorFormat.method(:print_script_error)
         ScriptRunner.new(kind, params, script: script, **options)
       rescue ScriptRunner::UsageError => e
         $stderr.puts "#{File.basename(script.to_s)}: #{e.message}\n\n"

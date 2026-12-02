@@ -429,7 +429,7 @@ RSpec.describe(MB::Sound::Mastering, :aggregate_failures) do
         expect(codecs.overs(peaks, -0.1)).to eq(mp3: 0.4)
         result = report_result.with(codec_peaks: peaks)
         expect(result.codec_overs).to eq(mp3: 0.4)
-        expect(result.to_s).to include('decoded true peaks: mp3 0.40, aac n/a dBTP').and include('aac peak not measured: this ffmpeg has no clean AAC encoder')
+        expect(result.to_s).to include('decoded true peaks: mp3 0.40, aac n/a dBTP').and include('no libfdk_aac or aac_at')
       end
     end
 

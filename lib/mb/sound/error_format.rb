@@ -351,7 +351,8 @@ module MB
       # out and how to see them, or the whole trace when +trace+
       # (MB_SOUND_TRACE=1; fixes-21: a persona's first error scrolled off
       # under 55 frames of the library, and his tail -n 40 showed no
-      # message).
+      # message).  Printed for errors ending a script only with
+      # MB_SOUND_SHORT_ERRORS=1 (see #short_script_errors?).
       def script_text(e, trace: ENV['MB_SOUND_TRACE'].to_s.match?(/\A(1|true|yes)\z/i))
         frames = user_frames(e)
         where = frames.first&.sub(/:in .*\z/, '')&.sub(%r{\A#{Regexp.escape(Dir.pwd)}/}, '')
@@ -365,9 +366,22 @@ module MB
         "#{line}\n  (raised inside mb-sound: #{hidden} line#{'s' unless hidden == 1} of trace left out; MB_SOUND_TRACE=1 prints them)"
       end
 
-      # Prints +e+ (an error ending a script) as #script_text on stderr;
-      # returns true (ExitClose.error_printer).
+      # True if errors ending scripts print short (#script_text): the
+      # environment switch MB_SOUND_SHORT_ERRORS=1, which persona rooms set
+      # (the maintainer, 2026-12-02: "Default to traces ..., but hide trace
+      # by default in persona sessions"); MB_SOUND_TRACE=1 still prints
+      # Ruby's full trace.
+      def short_script_errors?(env = ENV)
+        flag = ->(name) { env[name].to_s.match?(/\A(1|true|yes)\z/i) }
+        flag.('MB_SOUND_SHORT_ERRORS') && !flag.('MB_SOUND_TRACE')
+      end
+
+      # Prints +e+ (an error ending a script) as #script_text on stderr
+      # when #short_script_errors?, returning true; otherwise false, and
+      # Ruby prints its own trace (ExitClose.error_printer).
       def print_script_error(e)
+        return false unless short_script_errors?
+
         $stderr.puts(script_text(e))
         true
       end
