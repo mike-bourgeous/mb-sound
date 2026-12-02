@@ -79,7 +79,7 @@ RSpec.describe(MB::Sound::MixReport) do
     text = r.to_s
     # (omnibus19, Kez: the levels are after the -10 dB master, and the
     # header says so; master: nil is no preset, not unity)
-    expect(text.lines.first).to eq("Levels after the master gain of -10.0 dB (gain: or master_gain sets it; master: nil only means no mastering preset).\n")
+    expect(text.lines.first).to eq("Track levels, after the -10.0 dB master fader (render(gain:) or master_gain changes it; master: picks a mastering preset).\n")
     expect(text.lines[1]).to match(/\ATrack\s+LUFS\s+ST max\s+dBTP\s+PLR/)
     expect(r.to_h[:master_gain_db]).to eq(-10.0)
     r.master_gain_db = 0.0

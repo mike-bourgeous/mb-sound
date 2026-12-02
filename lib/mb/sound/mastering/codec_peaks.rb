@@ -44,8 +44,8 @@ module MB
 
         # Why a codec has no number (shown by .notes).
         UNMEASURED = {
-          aac: "aac n/a: this ffmpeg has no libfdk_aac or aac_at, and its built-in AAC encoder adds noise bursts " \
-               "that overstate decoded peaks by several dB (codecs: [:aac_ffmpeg] measures it anyway)",
+          # (fixes-21: shorter; it printed on every render)
+          aac: 'aac peak not measured: this ffmpeg has no clean AAC encoder (libfdk_aac or aac_at; codecs: [:aac_ffmpeg] measures anyway)',
         }.freeze
 
         # The names of the audio encoders the installed ffmpeg has (read

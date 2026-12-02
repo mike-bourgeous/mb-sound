@@ -26,7 +26,9 @@ RSpec.describe(MB::Sound::Mastering::ChainEffect) do
     input, output = signals(duck: 6)
     e = described_class.measure(input, output, 6.0, sample_rate: CHAIN_EFFECT_RATE, bars: bars, labels: [1, 2, 3, 4], low_hz: 120)
     expect(e.low_swing).to be_within(1.0).of(6)
-    expect(e.to_s).to include('below 120 Hz the gain swings').and include('pumping')
+    expect(e.to_s).to include('below 120 Hz the gain swings within a bar: typically').and include('pumping')
+    expect(e.to_s).to match(/typically \d+\.\d dB, at most \d+\.\d dB in bar \d/) # (fixes-21: "(median, 13.5 dB in bar 23)" read as a median of 13.5)
+    expect(e.to_s).not_to include('median')
     # (the trim isn't counted as the chain's doing)
     expect(e.typical).to be > -3
   end
