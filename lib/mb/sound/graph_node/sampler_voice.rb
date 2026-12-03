@@ -150,10 +150,18 @@ module MB
         # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
         # voice +old+ plays the same regions (the same instrument channel at
         # this rate, so its state's region and position fit).
+        #
+        # A fitting voice whose tables reach less than +old+'s builds every
+        # level here, on the thread matching the rebuild: the note it takes
+        # over may play faster than its own notes could (a lower transpose
+        # after a kit's tune knob turned down), and nothing should be built
+        # where it lands (see the class description).
         def carry_fits?(old)
           return false unless old.class == self.class && old.instance_variable_get(:@channel) == @channel
           r = old.instance_variable_get(:@regions)
-          r.shape == @regions.shape && r.to_a == @regions.to_a
+          fits = r.shape == @regions.shape && r.to_a == @regions.to_a
+          build_tables(full: true) if fits && @up && (old.up.nil? || old.up > @up)
+          fits
         end
 
         # Takes over voice +old+'s playing note (the kernel state), round

@@ -140,6 +140,20 @@ RSpec.describe('sampler levels by pitch reach', :aggregate_failures) do
     end
   end
 
+  it 'builds every level for a carrying rebuild whose tables reach less than the voice it takes over' do
+    inst = m.sf2(piano_path, preset: 0)
+    inst = inst.layers[0] if inst.layers
+    old = m::GraphNode::SamplerVoice.new(inst, trigger: 0.0, number: 40, transpose: 12)
+    same = m::GraphNode::SamplerVoice.new(inst, trigger: 0.0, number: 40, transpose: 12)
+    lower = m::GraphNode::SamplerVoice.new(inst, trigger: 0.0, number: 40, transpose: -5)
+    expect([old.up, lower.up]).to eq([12.0, -5.0]) # (nothing moves their pitch: exact reaches)
+    expect(same.carry_fits?(old)).to eq(true)
+    expect(same.up).to eq(12.0)
+    expect(lower.carry_fits?(old)).to eq(true)
+    expect(lower.up).to be_nil
+    expect(lower.instance_variable_get(:@specs).grep(m::Wavetable::PartialSpec)).to be_empty
+  end
+
   it 'plays a piano with a wheel sweep to the edges of its range, then a 24-semitone bend past the reach, exactly as every level' do
     clip = seq::Clip.new([note(0r, 1/4r, 36), note(1/4r, 1/4r, 60), note(1/2r, 1/4r, 84), note(3/4r, 1/4r, 47)], length: 1r, loop: true, align: :launch,
                          controls: [seq::ControlLane.new(:bend, nil, [[0r, 0.0], [1/16r, 1.0], [1/8r, -1.0], [3/16r, 0.5], [5/16r, 1.0], [9/16r, -1.0]], range: 2)])
