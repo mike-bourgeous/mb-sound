@@ -210,7 +210,10 @@ RSpec.describe(MB::Sound::DemoMethods) do
               end
             end
           }.not_to output.to_stderr
-        }.to output(/demo #{name.inspect}.*Warmed up \d+ tracks and \d+ sections/m).to_stdout
+        # (every track played in the warm-up, none "only built": a patch
+        # capturing a session knob reads the sandbox's copy of it,
+        # demo-cold-start-1-knobs)
+        }.to output(/demo #{name.inspect}.*Warmed up \d+ tracks and \d+ sections in [\d.]+ s \((?!\d+ only built)/m).to_stdout
         expect(status.state).to eq(:started)
         expect(@live.arrangement.rehearsal).to be > 0
         expect(@live.players).not_to be_empty
