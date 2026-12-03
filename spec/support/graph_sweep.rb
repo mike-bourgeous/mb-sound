@@ -194,6 +194,8 @@ module GraphSweep
       ['sine', ->(c) { 440.hz.sine }],
       ['naive shapes', ->(c) { 220.hz.asquare + 330.hz.atriangle + 110.hz.asaw }],
       ['band-limited shapes', ->(c) { 220.hz.square + 330.hz.triangle.pwm(c.mod(0.1, 0.9)) + 110.hz.saw.fm(c.mod(-50, 50, 3)) }],
+      # (fixes-21: a node index; fm once put it in a Mixer's number gains)
+      ['fm with a node index', ->(c) { 220.hz.fm(330.hz, c.mod(0, 300, 5)) + 110.hz.saw.fm(55.hz.lfo, c.mod(0, 20)) }],
       ['complex shapes', ->(c) { (220.hz.complex_saw.pm(c.mod(-0.5, 0.5, 30)) + 220.hz.complex_square.pwm(0.3) + 330.hz.complex_triangle).real }],
       ['phasor', ->(c) { 100.hz.phasor }],
       ['sync and softsync', ->(c) { 200.hz.saw.sync(ratio: c.mod(1.2, 3)) + 150.hz.square.softsync(ratio: 2.3) }],
@@ -406,6 +408,18 @@ module GraphSweep
           high_bongo [0, 0, 0, 0, 0, 1, 0, 0], keep: [5]
         }
         beat.loop.sampler(kit, voices: 4).mixdown * 0.5
+      }],
+      # Per-note pitch and reverse (chop-gen-2): a drummer chop with pitched
+      # and reversed steps on a sampler kit (reversed hits on the
+      # instrument's reversed regions, a second voice), a 909 (pitched
+      # bodies, the sampled hats reversed, the rest swelled), and a 808
+      ['per-note pitch and reverse (drummer chops)', ->(c) {
+        d = Numo::SFloat.cast(Array.new(1200) { |i| Math.sin(i * 0.11) * Math.exp(-i / 400.0) })
+        inst = MB::Sound::Sampler::Instrument.new { |i| (36..46).each { |k| i.region(MB::Sound::Sample[d], keys: k, keytrack: 0) } }
+        drummer = c.s.grid(32, kick: 'x...', snare: '..x.', hat: 'xxxx')
+        steps = [0, [2, 3], [1, 0, { rev: true }], [2, 0, { rev: true }], 3, [2, 7]]
+        drummer.to_clip.chop(*steps, per: 1/32r).loop.sampler(inst, voices: 3) * 0.3 + c.s.tr909(drummer.chop(*steps, per: 1/32r).loop) * 0.3 +
+          c.s.tr808(drummer.to_clip.chop(*steps, per: 1/32r).loop) * 0.3
       }],
       # A tracker channel (tracker-1): one sampler voice following bend,
       # CC 7, CC 10, and CC 20 lanes tick by tick, its volume lane at 0
@@ -663,7 +677,7 @@ module GraphSweep
       ['notes nodes', ->(c) {
         n = c.notes
         n.gate + n.trigger + n.number / 100.constant + n.velocity + n.lift + n.choke + n.freq / 1000.constant +
-          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.cc(74) + n.trigger(legato: true)
+          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.cc(74) + n.trigger(legato: true) + n.reverse_mark
       }],
       ['notes envelopes and voice helpers', ->(c) {
         n = c.notes
@@ -711,8 +725,8 @@ module GraphSweep
       # a tween as a machine voice's knob and inside a named hit's block
       ['drums kit builder with console commands', ->(c) {
         c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x')) {
-          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32) }
-          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32), decay: 0.1) + h.click }
+          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32, loop: true) }
+          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32, loop: true), decay: 0.1) + h.click }
         }
       }],
       # Live kit knobs (kit-live-1): voice settings given as knobs that move

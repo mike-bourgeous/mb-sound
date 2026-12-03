@@ -128,9 +128,12 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     expect(kits.found(:acoustic)).to be_nil
     expect(kits.instrument(:acoustic)).to eq(:tr909)
     clip = MB::Sound.seq(MB::Sound::Note.new(36)).n4
-    expect { expect(kits.play(:acoustic, clip)).to be_a(MB::Sound::Drums::Kit) }.not_to output.to_stderr
+    expect { expect(kits.play(:acoustic, clip)).to be_a(MB::Sound::Drums::Kit) }.not_to output.to_stderr # (off in specs)
     expect(kits.message(:acoustic)).to match(/\Akit\(:acoustic\): no acoustic SoundFont installed \(apt install avldrums\.lv2-soundfont.*playing tr909\z/)
     begin
+      # (scripts and renders say it too, not only the console; fixes-21)
+      kits.enabled = true
+      expect { kits.play(:jazz, clip) }.to output(/kit\(:jazz\): no jazz SoundFont installed/).to_stderr
       MB::Sound.live = true
       expect { kits.play(:acoustic, clip) }.to output(/apt install avldrums\.lv2-soundfont/).to_stderr
       expect { kits.play(:acoustic, clip) }.not_to output.to_stderr # (once)
@@ -139,6 +142,7 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
       expect { kits.play(:acoustic, clip, tune: -3) }.not_to output.to_stderr
     ensure
       MB::Sound.live = false
+      kits.enabled = false
     end
 
     # a GM bank is on the list after the acoustic kits; Red Zeppelin before it
@@ -150,6 +154,21 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     expect(inst.lineage).to eq([:sf2, :sf2, ['Red_Zeppelin_4_LV2'], { preset: [0, 0] }])
     expect(inst.drum_map.layout).to eq(:acoustic_kit)
     expect { kits.play(:acoustic, clip) }.not_to output.to_stderr
+  end
+
+  it 'says once which rows a SoundFont kit by kind has no sound for (fixes-21: bongos were silent)' do
+    kits = MB::Sound::Drums::InstalledKits
+    SF2Writer.drum_kit(File.join(dir, 'Buskmans_Holiday_LV2.sf2'), keys: 35..59, name: 'Buskmans Holiday')
+    g = MB::Sound.grid(16, high_bongo: 'x...', low_bongo: '..x.', kick: 'x.x.')
+    inst = kits.instrument(:hand_percussion)
+    expect(kits.missing_notes(inst, g)).to eq([[60, :high_bongo], [61, :low_bongo]])
+    expect { kits.play(:hand_percussion, g) }.not_to output.to_stderr # (off in specs)
+    kits.enabled = true
+    expect { kits.play(:hand_percussion, g) }.to output(/kit\(:hand_percussion\).* has no sound for high_bongo \(60\), low_bongo \(61\): those hits are silent/).to_stderr
+    expect { kits.play(:hand_percussion, g) }.not_to output.to_stderr # (once a row)
+    expect(kits.missing_notes(inst, MB::Sound.grid(16, kick: 'x...'))).to eq([])
+  ensure
+    kits.enabled = false
   end
 
   it 'plays a generator on kit(:acoustic) as a track, saving the kind' do

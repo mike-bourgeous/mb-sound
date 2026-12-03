@@ -41,6 +41,7 @@ module MB
         include ModulationMethods
         include TremoloMethods
         include SlotMethods
+        include SamplingMethods # (one Sample as wide as the bundle; fixes-21)
         node_traits memory: :none
 
         # The channel nodes.

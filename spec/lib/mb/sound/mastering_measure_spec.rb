@@ -102,13 +102,13 @@ RSpec.describe(MB::Sound::Mastering, :aggregate_failures) do
       expect(described_class::Targeting.bar_windows(nil, 0, 48000 * 5, 48000, 0.25)).to eq(ranges: [[0.0, 2.0], [2.0, 4.0]], percentile: 0.25)
     end
 
-    it "makes :hot at Kez's drive the same chain as bin/synths/dnb.rb's dnb_master, sample for sample" do
+    it "makes :hot at Kez's drive and the song's hard clip the same chain as bin/synths/dnb.rb's dnb_master, sample for sample" do
       require File.expand_path('../../../../bin/synths/dnb.rb', __dir__)
       MB::Sound.seed(3)
       kez = MB::Sound.dnb_master(MB::Sound.stereo(MB::Sound.noise.at(0.3), MB::Sound.noise.at(0.3)), drive: 11.0).outputs
       MB::Sound.seed(3)
       mix = MB::Sound.stereo(MB::Sound.noise.at(0.3), MB::Sound.noise.at(0.3)).filter(:highpass, cutoff: 20, quality: 0.7)
-      hot = described_class.from_preset(:hot, drive: 11.db).apply(mix).outputs
+      hot = described_class.from_preset(:hot, drive: 11.db, clip_limit: 0.db).apply(mix).outputs # (3 dB by default since fixes-21)
       6.times do
         a = kez.map { |o| o.sample(800).dup }
         b = hot.map { |o| o.sample(800).dup }

@@ -13,6 +13,10 @@ RSpec.describe('bin/save_presets.rb') do
   after { MB::Sound.rewind }
 
   let(:io) { MB::Sound::GraphIO }
+
+  # Words of where a preset came from, kept out of its description (in its
+  # metadata's origin instead; fixes-21)
+  let(:provenance_words) { /persona|fictional|research branch|research-|bin\/|Bench|first made by|\b[a-z]+(-[a-z0-9]+)*-\d+\b/ }
   let(:midi_file) { MB::Sound::LIBRARY_PRESET_MIDI }
 
   # Renders +graph+ for +buffers+ buffers of 800 samples, every channel.
@@ -34,14 +38,18 @@ RSpec.describe('bin/save_presets.rb') do
       expect(doc.kind).to eq(:synth)
       wave = script.end_with?('wave_voices.rb')
       expect(doc.description).to eq(MB::Sound.public_send(:"#{File.basename(script, '.rb')}_description", patch))
+      # (fixes-21: the description says what it sounds like; where it came
+      # from is metadata)
+      expect(doc.description).not_to match(provenance_words)
+      origin = doc.meta[:origin]
       if script.end_with?('sq80_voice.rb')
-        expect(doc.description).to include("from #{script}", 'sq80-lib-1')
+        expect(origin).to include("From #{script}", 'sq80-lib-1')
       elsif wave
-        expect(doc.description).to include("from #{script}", 'research-sq80 prototype', 'protos-1')
+        expect(origin).to include("From #{script}", 'research-sq80 prototype', 'protos-1')
       elsif script.end_with?('init_voice.rb')
-        expect(doc.description).to include("from #{script}", 'sound-design-2')
+        expect(origin).to include("From #{script}", 'sound-design-2')
       else
-        expect(doc.description).to include("from #{script}", 'persona panel experiment')
+        expect(origin).to include("From #{script}", 'persona panel experiment')
       end
 
       # Drum kits play GM drum notes (kick, hat, snare, shaker, ride, conga)
@@ -60,6 +68,8 @@ RSpec.describe('bin/save_presets.rb') do
         else
           MB::Sound.public_send("#{File.basename(script, '.rb')}_patch", midi.(), patch)
         end
+      # (at the library's instrument level, as --save-level saved it)
+      direct = MB::Sound.library_level(direct, name)
       expected = render_buffers(direct, 40)
 
       loaded = io.load(file, inputs: { midi: midi.() })
@@ -77,12 +87,14 @@ RSpec.describe('bin/save_presets.rb') do
       doc = io.parse(file)
       expect(doc.inputs).to eq([:midi])
       expect(doc.kind).to eq(:synth)
-      expect(doc.description).to eq(MB::Sound.library_voices_description(name)).and include('library-voices-1')
+      expect(doc.description).to eq(MB::Sound.library_voices_description(name))
+      expect(doc.description).not_to match(provenance_words)
+      expect(doc.meta[:origin]).to include('library-voices-1')
       expect(doc.header[:tags]).to eq(s[:tags])
       expect(doc.params.keys).to eq(s[:knobs].keys)
 
       midi = -> { MB::Sound::Notes.new(midi_file) }
-      direct = MB::Sound.with_seed(0) { MB::Sound.library_voice(midi.(), name) }
+      direct = MB::Sound.with_seed(0) { MB::Sound.library_level(MB::Sound.library_voice(midi.(), name), name) }
       expected = render_buffers(direct, 40)
       got = render_buffers(io.load(file, inputs: { midi: midi.() }), 40)
       if s[:prepare]
@@ -103,12 +115,14 @@ RSpec.describe('bin/save_presets.rb') do
       doc = io.parse(file)
       expect(doc.inputs).to eq([:midi])
       expect(doc.kind).to eq(:synth)
-      expect(doc.description).to eq(MB::Sound.halftime_description(name)).and include('n109-1', 'persona panel')
+      expect(doc.description).to eq(MB::Sound.halftime_description(name))
+      expect(doc.description).not_to match(provenance_words)
+      expect(doc.meta[:origin]).to include('n109-1', 'persona panel')
       expect(doc.header[:tags]).to eq(s[:tags])
       expect(doc.params.keys).to eq(s[:knobs].keys)
 
       midi = -> { MB::Sound::Notes.new(s[:drums] ? patch_notes([36, 0, 0.1, 1.0], [38, 0.1, 0.2], [39, 0.2, 0.3], [42, 0.3, 0.4], [51, 0.4, 0.5]) : midi_file) }
-      direct = MB::Sound.with_seed(0) { MB::Sound.halftime_patch(midi.(), name) }
+      direct = MB::Sound.with_seed(0) { MB::Sound.library_level(MB::Sound.halftime_patch(midi.(), name), name) }
       expected = render_buffers(direct, 40)
       expect(render_buffers(io.load(file, inputs: { midi: midi.() }), 40)).to eq(expected)
       expect(expected.flatten.compact.map { |b| b.abs.max }.max).to be > 0
@@ -121,7 +135,8 @@ RSpec.describe('bin/save_presets.rb') do
       doc = io.parse(file)
       expect(doc.inputs).to eq([:input])
       expect(doc.params.keys).to eq(params.keys)
-      expect(doc.description).to start_with("Effect :#{name} from bin/synths/").and include('first made by')
+      expect(doc.description).not_to match(provenance_words)
+      expect(doc.meta[:origin]).to start_with('From bin/synths/').and include('first made by')
 
       source = -> { 110.hz.saw.at(0.3) * MB::Sound.adsr(0.01, 0.2, 0, 0.1) }
       direct = MB::Sound.with_seed(0) { builder.call(source.(), params.transform_values { |p| p[:value].constant }) }
@@ -136,7 +151,9 @@ RSpec.describe('bin/save_presets.rb') do
       file = MB::Sound.library_preset_file(io.library_presets_dir, name)
       doc = io.parse(file)
       expect(doc).to be_rack
-      expect(doc.description).to start_with("Rack :#{name} from #{script}")
+      expect(doc.description).to start_with("Rack :#{name}: ")
+      expect(doc.description).not_to match(provenance_words)
+      expect(doc.meta[:origin]).to start_with("From #{script}")
 
       session = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false))
       begin
@@ -167,6 +184,8 @@ RSpec.describe('bin/save_presets.rb') do
       require File.expand_path("../../#{script}", __dir__)
       file = MB::Sound.library_preset_file(io.library_presets_dir, name)
       expect(io.parse(file).kind).to eq(:set)
+      expect(io.parse(file).description).not_to match(provenance_words)
+      expect(io.parse(file).meta[:origin]).to start_with("From #{script}")
 
       bar = 0
       play = ->(&build) {
@@ -191,6 +210,19 @@ RSpec.describe('bin/save_presets.rb') do
       expect(rms.(loaded).zip(rms.(direct))).to all(satisfy { |a, b| (a - b).abs <= 0.08 * b + 1e-4 })
       expect(rms.(loaded).max).to be > 0.01
     end
+  end
+
+  # (fixes-21: one level for library instruments, the maintainer 2026-12-01)
+  it 'ships instrument presets at the library level: -12 LUFS on their louder Bench phrase, or the true peak at +6 dBTP',
+     render_budget: { seconds: 60, reason: 'a preset on its two Bench phrases, as the library level is measured' } do
+    # (one preset, the persona's "20 dB" pair's quieter one: the file is near
+    # its time budget; struck_spec, boom_spec, and genre_spec measure the
+    # other families)
+    %i[jungle_pad].each do |name|
+      key, lufs, peak, trim = MB::Sound.library_level_of(name)
+      expect(trim.abs).to be <= 0.25, "#{name} on #{key}: #{lufs.round(2)} LUFS, #{peak.round(2)} dBTP"
+    end
+    expect(MB::Sound::LIBRARY_LEVELS.keys - MB::Sound::LIBRARY_PRESET_PATCHES.keys - MB::Sound::LIBRARY_PRESET_VOICES - MB::Sound::LIBRARY_PRESET_HALFTIME).to eq([])
   end
 
   it 'loads presets by name with `preset`, taking params' do

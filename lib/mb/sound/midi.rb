@@ -6,6 +6,7 @@ module MB
   end
 end
 
+require_relative 'midi/marks'
 require_relative 'midi/input'
 require_relative 'midi/output'
 require_relative 'midi/ports'

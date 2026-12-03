@@ -387,12 +387,32 @@ module MB::Sound
     end
   end
 
-  # Where the patches came from, for preset descriptions (--save writes
-  # it into the document): +what+ is the patch (a Symbol) or a phrase.
+  # What each patch sounds like, for preset descriptions.
+  AMBIENT_ABOUT = {
+    bowl: 'a singing bowl struck at each note: four inharmonic partials, each a slowly beating doublet, the high ones dying sooner, in a long soft room',
+    rin: 'a small high bowl: faster beating, a shorter room',
+    gong: 'a tam-tam: dense low partials gliding down after the stroke and a high shimmer swelling in over seconds, wide in stereo',
+    koto: 'a plucked FM tone (more a koto or a hammered string than an e-piano) in a room, on worn tape',
+    harp: 'soft plucked strings in a room, on worn tape',
+    drone: 'two old sine generators per side (root, fifth, octave) drifting fractions of a hertz, beating',
+    rainstick: 'a rain stick tipped over for each note: clicks swelling and fading, moving right to left',
+    tape: 'worn tape: wow, hiss, and fewer bits as wear rises, a dark lowpass; the hiss stops with the sound',
+    room: 'the dry sound plus a soft room, scaled by space',
+  }.freeze
+
+  # What a patch sounds like, for preset descriptions (--save writes it
+  # into the document): +what+ is the patch (a Symbol) or a phrase.  Where
+  # it came from is .ambient_origin (the document's metadata).
   def self.ambient_description(what)
-    what = "Ambient patch :#{what}" if what.is_a?(Symbol)
-    "#{what} from bin/synths/ambient.rb, " \
-      'first made by Kaede Rowntree, a fictional piano tuner turned field recordist, ' \
+    return "#{what}." unless what.is_a?(Symbol)
+    about = AMBIENT_ABOUT[what]
+    "Ambient #{what}#{about && ": #{about}"}."
+  end
+
+  # Where the patches came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.ambient_origin(_what = nil)
+    'From bin/synths/ambient.rb, first made by Kaede Rowntree, a fictional piano tuner turned field recordist, ' \
       'for the soundscape "Tin Roof, Slow River" (bin/songs/tin_roof.rb) ' \
       'in the persona panel experiment of 2026-10-13 (research branch research-persona-zen).'
   end
@@ -400,6 +420,7 @@ module MB::Sound
   if main_script?(__FILE__)
     synth_script(
       description: ->(p) { ambient_description(p.patch) },
+      origin: method(:ambient_origin),
       patch: [:bowl, Symbol, '-p', 'Instrument to play', [:bowl, :rin, :gong, :koto, :harp, :drone, :rainstick]],
       space: [0.5, Float, '-s', 'Room level 0..1 (bowls, rin, gong, koto, harp)', 0.0..1.0],
       wear: [0.6, Float, '-w', 'Tape wear 0..1 (koto, harp): 12 bits of grain at 0, 10 at 0.6, 7 at 1', 0.0..1.0],

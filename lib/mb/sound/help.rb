@@ -308,7 +308,9 @@ module MB
         if buf.cut?
           text = "#{text.chomp}\e[0m\n" if pry.config.color
           output.write(text.end_with?("\n") ? text : "#{text}\n")
-          output.puts("\e[2m... cut at #{max} lines: `pp _; nil` prints all of it (MB::Sound::Help.result_lines = nil: no cut)\e[0m")
+          # (fixes-21: a persona copied the setting the old notice named
+          # into 10 of his 18 console calls)
+          output.puts("\e[2m... the first #{max} lines: `pp _; nil` prints all of it\e[0m")
         else
           output.write(text)
         end

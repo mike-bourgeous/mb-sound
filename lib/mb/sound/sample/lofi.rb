@@ -40,6 +40,11 @@ module MB
 
         module_function
 
+        # A rate given as a number of Hz or a Pitch (`18_900.hz`), as Hz.
+        def rate_hz(rate)
+          rate.is_a?(Pitch) ? rate.frequency.to_f : rate
+        end
+
         # +data+ rounded to 2^(bits - 1) steps per unit.
         def bits(data, bits)
           raise ArgumentError, "Bits must be 1 to 24 (got #{bits.inspect})" unless bits.is_a?(Numeric) && bits >= 1 && bits <= 24
@@ -50,6 +55,10 @@ module MB
         # The settings for +preset+ (a preset name or nil) with +options+
         # (rate:, bits:, input_filter:, filter:) changed.
         def settings(preset = nil, **options)
+          unless preset.nil? || preset.is_a?(Symbol) || preset.is_a?(String)
+            raise ArgumentError, "lofi takes a preset (#{preset_names.map(&:inspect).join(', ')}) or rate:/bits: " \
+                                 "(got #{preset.inspect}; a rate in Hz: lofi(rate: 18_900, bits: 12))"
+          end
           base = preset ? preset_settings(preset.to_sym).except(:read) : {}
           bad = options.keys - [:rate, :bits, :input_filter, :filter]
           raise ArgumentError, "Unknown lofi options #{bad.inspect}" unless bad.empty?

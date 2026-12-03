@@ -37,7 +37,9 @@ module MB
           },
           gm: {
             fonts: [['FluidR3_GM', [128, 0]], ['TimGM6mb', [128, 0]], ['sf_GMbank', [128, 0]]],
-            fallback: :tr909, package: 'fluid-soundfont-gm',
+            # (the package named is the smallest that ships one: timgm6mb-soundfont, 6 MB installed;
+            # fluid-soundfont-gm is 145 MB; fixes-21)
+            fallback: :tr909, package: 'timgm6mb-soundfont',
             about: 'A General MIDI Standard kit: FluidR3, TimGM6mb, or sf_GMbank, else the TR-909',
           },
         }.freeze
@@ -58,8 +60,9 @@ module MB
                              description: 'Pitch of every drum in semitones (which drum each key plays stays)')
 
         class << self
-          # Whether #notice prints (live mode only, once per kind and
-          # process; spec_helper turns it off before each example).
+          # Whether #notice, #tune_notice, and #missing_notice print (once
+          # per kind and process; spec_helper turns them off before each
+          # example).
           attr_accessor :enabled
         end
         self.enabled = true
@@ -108,7 +111,44 @@ module MB
             tune_notice(kind, inst) unless tune.zero?
             return MB::Sound.public_send(inst, source)
           end
+          missing_notice(kind, inst, source)
           tune.zero? ? inst.sampler(source, voices: VOICES) : inst.sampler(source, voices: VOICES, transpose: tune)
+        end
+
+        # The GM drum notes of +source+ (a grid's Kit or a Clip; nil for
+        # live sources) that SoundFont kit +inst+ has no sample for, as
+        # [note, row name] pairs.
+        def missing_notes(inst, source)
+          clip = source.respond_to?(:to_clip) && !source.respond_to?(:events) ? source.to_clip : source
+          return [] unless clip.respond_to?(:events)
+          notes = clip.events.filter_map { |e| v = e.value; v.respond_to?(:number) ? v.number.round : (v.is_a?(Integer) ? v : nil) }.uniq.sort
+          notes.reject { |n| inst.regions.any? { |r| r.keys[0] <= n && n <= r.keys[1] } }.map { |n|
+            [n, Sequence::Grid::GM_DRUMS.key(n) || Sequence::Grid::EXTENDED_DRUMS.key(n)]
+          }
+        rescue StandardError
+          []
+        end
+
+        # The line saying which rows of +source+ the SoundFont kit playing
+        # +kind+ has no sample for (they would be silent), each row once per
+        # kind and process (as #notice; fixes-21: a
+        # persona's bongos on the hand percussion kit rendered silent with
+        # no word).  Returns the message printed, or nil.
+        def missing_notice(kind, inst, source)
+          return nil unless enabled
+          missing = missing_notes(inst, source)
+          return nil if missing.empty?
+          missing = LOCK.synchronize {
+            @noticed ||= {}
+            missing.reject { |n, _| @noticed.key?([kind.to_sym, :missing, n]) }.each { |n, _| @noticed[[kind.to_sym, :missing, n]] = true }
+          }
+          return nil if missing.empty?
+          rows = missing.map { |n, name| name ? "#{name} (#{n})" : "note #{n}" }
+          font = inst.respond_to?(:name) && inst.name ? " (#{inst.name})" : ''
+          msg = "kit(#{kind.to_sym.inspect})#{font} has no sound for #{rows.join(', ')}: those hits are silent " \
+                "(L.kit.tr808 plays every GM drum row)"
+          warn msg
+          msg
         end
 
         # How to tune kit +kind+ by +tune+ semitones on a track, as words
@@ -122,10 +162,10 @@ module MB
         end
 
         # The line saying the fallback +machine+ playing +kind+ keeps its
-        # pitch, printed once per kind and process in live mode (as
-        # #notice).  Returns the message printed, or nil.
+        # pitch, printed once per kind and process (as #notice).  Returns
+        # the message printed, or nil.
         def tune_notice(kind, machine)
-          return nil unless enabled && MB::Sound.live?
+          return nil unless enabled
           key = [kind.to_sym, :tune]
           first = LOCK.synchronize { (@noticed ||= {}).key?(key) ? false : (@noticed[key] = true) }
           return nil unless first
@@ -145,11 +185,12 @@ module MB
           "kit(#{kind.to_sym.inspect}): no #{kind.to_s.tr('_', ' ')} SoundFont installed (#{get}; MB_SOUND_SOUNDFONTS adds folders); playing #{k[:fallback]}"
         end
 
-        # Prints #message for +kind+ once per process in live mode (the
-        # console); never in scripts, renders, or specs.  Returns the
-        # message printed, or nil.
+        # Prints #message for +kind+ once per process, in the console and in
+        # scripts and renders alike (fixes-21: a persona's script render of
+        # kit(:gm) fell back to the 909 without a word); spec_helper turns
+        # it off before each example.  Returns the message printed, or nil.
         def notice(kind)
-          return nil unless enabled && MB::Sound.live?
+          return nil unless enabled
           first = LOCK.synchronize { (@noticed ||= {}).key?(kind.to_sym) ? false : (@noticed[kind.to_sym] = true) }
           return nil unless first
           msg = message(kind)

@@ -133,7 +133,10 @@ module MB
         # Creates a voice playing +graph+.  +inputs+ is a list of [source,
         # tap] pairs: each buffer, the voice reads each source (a trigger
         # node; nil reads as zeros) and gives it to its Tap, which the graph
-        # reads.  The first input wakes a skipped voice.  +built+ (from
+        # reads.  The first input wakes a skipped voice.  A third element
+        # :held marks a held value (a hit's pitch or reverse mark,
+        # Notes#pitch_mark; chop-gen-2), which never ends, so it doesn't
+        # count for the voice's end.  +built+ (from
         # GraphNode::Tee.collect_branches around the graph's build) tells
         # branches made while building the graph and left unread from
         # readers elsewhere (see #boundary).
@@ -150,7 +153,7 @@ module MB
           @name = name
           @bufs = []
           @machine = machine
-          @inputs = inputs.map { |src, tap| [src.get_sampler, tap] }
+          @inputs = inputs.map { |src, tap, kind| [src.get_sampler, tap, kind] }
           @notes = Array(notes).freeze
           @knobs = knobs.dup.freeze
           @knob_params = params.dup.freeze
@@ -189,12 +192,14 @@ module MB
           ends = @input_ends
           i = 0
           while i < @inputs.length
-            src, tap = @inputs[i]
+            src, tap, kind = @inputs[i]
             b = src.sample(count)
             # Where the input ended (see #check_end); a seek may bring it
-            # back
+            # back.  Held values never end and don't count (0)
             len = b.nil? ? 0 : b.length
-            if len < count
+            if kind == :held
+              ends[i] = 0
+            elsif len < count
               ends[i] ||= start + len
             else
               ends[i] = nil
@@ -246,7 +251,7 @@ module MB
 
         def sample_rate=(rate)
           @graph.sample_rate = rate
-          @inputs.each { |src, tap| src.sample_rate = rate; tap.sample_rate = rate }
+          @inputs.each { |src, tap, _| src.sample_rate = rate; tap.sample_rate = rate }
           @sample_rate = rate.to_f
           @end_run.window = QUIET_TIME * @sample_rate
           self
@@ -270,7 +275,7 @@ module MB
 
         def sources
           s = { input: @graph }
-          @inputs.each_with_index { |(src, _), i| s[:"trigger#{i == 0 ? '' : i + 1}"] = src }
+          @inputs.each_with_index { |(src, _, kind), i| s[kind == :held ? :"mark#{i + 1}" : :"trigger#{i == 0 ? '' : i + 1}"] = src }
           s
         end
 

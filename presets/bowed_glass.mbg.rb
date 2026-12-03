@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "bowed_glass",
   kind: :synth,
-  saved: "2026-11-13T02:06:34Z",
-  mb_sound: "0.12.0.usegit (3314d3a)",
+  saved: "2026-12-02T07:18:53Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
-  description: "Bowed glass: the glass resonator's modes excited by soft noise for as long as the key is held (a bow instead of a strike), swelling in and ringing out on release (modal resonator (sustained); from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Bowed glass: the glass resonator's modes excited by soft noise for as long as the key is held (a bow instead of a strike), swelling in and ringing out on release (modal resonator (sustained))",
   tags: [:modal, :resonator, :bowed, :pad],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :bowed_glass }
 inputs midi: :notes
 param :bow, (0.0..4.0).at(1.0), description: "Bow pressure (the noise's level)"
@@ -18,4 +19,4 @@ param :release, (0.01..5.0).at(0.3), description: "Bow release in seconds (the g
 
 synth(midi, voices: 6) { |v|
   (noise.filter(:lowpass, cutoff: tone, quality: 0.7) * bow * 0.01 * v.env(attack, 0.0, 1.0, release, gm: false)).resonate(:glass, v.freq, decay: decay) * 0.55
-}
+}.at(-2.9.db)

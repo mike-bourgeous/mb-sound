@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 9,
+graph 17,
   name: "fit_room",
   kind: :effect,
-  saved: "2026-11-06T21:14:15Z",
-  mb_sound: "0.12.0.usegit (4b053d5)",
+  saved: "2026-12-02T07:19:06Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/save_presets.rb",
   description: "A small dark room (T60 0.92 s at 125 Hz to 0.30 s at 8 kHz), the FDN fitted by reverb_match to a synthesized impulse",
   tags: [:fitted, :small, :dark]

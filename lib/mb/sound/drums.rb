@@ -47,8 +47,8 @@ module MB
       # reference velocity plays +accent+ dB below full level (velocity 1):
       # - :grid (clips and grids): a plain hit (x, velocity 0.75) is
       #   +accent+ dB below an accent (X, velocity 1); e = accent / 2.5, so
-      #   the default 6 dB is velocity ** 2.4 (grid digit 5, velocity 0.56,
-      #   is -12 dB);
+      #   the default 6 dB is velocity ** 2.4 (grid digit 5, velocity 0.75
+      #   since fixes-21, is about an x; digit 1, velocity 0.33, -11.5 dB);
       # - :midi (MIDI files, live MIDI, other streams): velocity 64 is
       #   +accent+ dB below 127; e = accent / 5.95, so the default 6 dB is
       #   about linear in amplitude (velocity ** 1.008: 96 is -2.5 dB, 32
@@ -141,6 +141,13 @@ module MB
         Flams.new(notes.trigger, notes.flam_mark, spacing: flam)
       end
 
+      # +notes+ (a Notes) read again through MIDI::Transform::Swell: its
+      # reverse-marked hits as swells, for voices with nothing to play
+      # backwards (chop-gen-2).
+      def swelled(notes)
+        MB::Sound::Notes.new(MIDI::Stream.new(MIDI::Transform::Swell.new(notes.stream)), sustain: false)
+      end
+
       # The rows of grid Kit +kit+ grouped by the voice each plays, for the
       # drum machines' kits (Machine#voice_sources, TR808.voice_sources):
       # the block gives the voice a row name or GM note names, or nil.  A
@@ -182,24 +189,20 @@ module MB
       # flam mark, or a Notes or Stream reading one (see .sequenced?).
       # Live input and MIDI files have none (MIDI 1.0 has no flam).
       def flams?(source)
-        case source
-        when Sequence::Kit
-          source.rows.each_value.any? { |c| flams?(c) }
-        when Sequence::Clip
-          source.events.any?(&:flam)
-        when MIDI::ClipSource
-          flams?(source.clip)
-        when MB::Sound::Notes
-          flams?(source.stream)
-        when MIDI::Stream
-          flams?(source.source)
-        when MIDI::Transform
-          flams?(source.parent)
-        when Array
-          source.any? { |s| flams?(s) }
-        else
-          false
-        end
+        MIDI.marked?(source, :flam)
+      end
+
+      # True if +source+ may play pitch-marked notes (MIDI.marked?): kits
+      # then tune each hit's tonal layers by its mark (chop-gen-2; Hit#pitch_mark).
+      def pitched?(source)
+        MIDI.marked?(source, :pitch)
+      end
+
+      # True if +source+ may play reverse-marked notes (MIDI.marked?):
+      # sample voices then play them backwards, other voices as a swell
+      # into the next step (chop-gen-2; MIDI::Transform::Swell).
+      def reversed?(source)
+        MIDI.marked?(source, :reverse)
       end
 
       # +node+ times +gain+ (a number or node), or 0 for a gain of 0 (which

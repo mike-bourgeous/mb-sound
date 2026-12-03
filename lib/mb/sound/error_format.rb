@@ -214,8 +214,10 @@ module MB
           "track :drums, #{entry.head_path}, then turn :\"drums/tune\", #{text} (the kit's tune knob: every drum #{text} semitones, " \
             "each key still the same drum#{moves}); in a patch: track(:drums) { |c| #{entry.head_path}.(c, tune: #{text}) }"
         when :machine
-          "#{entry.name}'s voices have tune knobs of their own, in Hz: #{entry.name}(clip, kick: { tune: 50 }, snare: { tune: 200 }) " \
-            "(the kits by kind, L.kit.acoustic, jazz, hand_percussion, gm, take a tune in semitones: turn :\"drums/tune\", #{text})"
+          # (fixes-21: the maintainer found "did you mean tr808's voices
+          # have tune knobs" awkward; the spelling comes first now)
+          "#{entry.head_path}.(clip, kick: { tune: 50 }, snare: { tune: 200 }) (a drum machine tunes each drum by itself, in Hz; " \
+            "to move a whole kit by semitones, use a kit by kind such as L.kit.acoustic: turn :\"drums/tune\", #{text})"
         end
       end
 
@@ -234,6 +236,12 @@ module MB
         args = (list.map(&text) + kw.map { |k, v| "#{k}: #{text.(v)}" }).join(', ')
         "#{entry.head_path}.call.#{e.name}#{"(#{args})" unless args.empty?} (a library #{entry.kind} gives its clip when called; " \
           "#{entry.head_path}(...) takes its params)"
+      end
+
+      # True for a note length method tried on an Array of notes (a
+      # chord; see #value_guess): n1..n128, the long names, len.
+      def chord_length?(name)
+        name == :len || Sequence::Duration::NAMES.key?(name) || Sequence::Duration::DIVISIONS.any? { |d| name == :"n#{d}" }
       end
 
       # Names tried on a musical Duration for its length in seconds (see
@@ -260,6 +268,12 @@ module MB
           d = RubyValue.to_ruby(r)
           "#{d}.to_seconds (seconds at the tempo right now, a Float that doesn't follow later tempo changes); " \
             "length-taking methods take #{d} itself and follow the tempo: adsr(#{d}, ...), x.until(#{d}), delay(#{d})"
+        elsif r.is_a?(Array) && chord_length?(name) && !r.empty? && r.all? { |n| n.is_a?(Note) || n.is_a?(Numeric) }
+          # (fixes-21, a persona's `[C5, Eb5].n2`: a chord takes its length
+          # as a one-step seq, also inside a phrase)
+          chord = "[#{r.map { |n| n.is_a?(Note) ? n.name : RubyValue.text(n) }.join(', ')}]"
+          len = name == :len ? "len(#{e.args.map { |a| RubyValue.text(a) rescue a.inspect }.join(', ')})" : name
+          "seq(#{chord}).#{len} (a chord with its own length; in a phrase: seq(G4.n8, seq(#{chord}).#{len}, A4.n4))"
         elsif (r.is_a?(Session) || r.equal?(Session)) && SESSION_CLEAR.include?(name)
           CLEAR_SET
         elsif (r.is_a?(UI::Facade) || r.is_a?(UI::Pending)) && %i[warn warning warnings].include?(name)
@@ -318,6 +332,58 @@ module MB
         return false if path.empty?
 
         path.start_with?(LIB_DIR) || path.include?('/gems/') || path.include?('/bundler/') || path.start_with?('<internal:')
+      end
+
+      # Frames of +e+'s backtrace outside mb-sound's lib/, gems, and Ruby
+      # itself: the script's own lines, the first of them where the call
+      # into mb-sound was made.
+      def user_frames(e)
+        (e.backtrace || []).reject { |l|
+          path = l.sub(/:\d+:in .*\z/, '')
+          path.start_with?(LIB_DIR) || path.include?('/gems/') || path.include?('/bundler/') || path.start_with?('<internal:')
+        }
+      end
+
+      # The text for +e+ ending a script (a song file with `require
+      # 'mb/sound/dsl'`, a bin/ script): the script's own line first, then
+      # #summary; for errors that look like a bug inside mb-sound (see
+      # #short?), a line saying how many frames inside mb-sound are left
+      # out and how to see them, or the whole trace when +trace+
+      # (MB_SOUND_TRACE=1; fixes-21: a persona's first error scrolled off
+      # under 55 frames of the library, and his tail -n 40 showed no
+      # message).  Printed for errors ending a script only with
+      # MB_SOUND_SHORT_ERRORS=1 (see #short_script_errors?).
+      def script_text(e, trace: ENV['MB_SOUND_TRACE'].to_s.match?(/\A(1|true|yes)\z/i))
+        frames = user_frames(e)
+        where = frames.first&.sub(/:in .*\z/, '')&.sub(%r{\A#{Regexp.escape(Dir.pwd)}/}, '')
+        line = "#{"#{where}: " if where}#{summary(e)}"
+        return line if short?(e) && !trace
+
+        all = e.backtrace || []
+        return "#{line}\n  #{all.join("\n  ")}" if trace
+
+        hidden = all.length - frames.length
+        "#{line}\n  (raised inside mb-sound: #{hidden} line#{'s' unless hidden == 1} of trace left out; MB_SOUND_TRACE=1 prints them)"
+      end
+
+      # True if errors ending scripts print short (#script_text): the
+      # environment switch MB_SOUND_SHORT_ERRORS=1, which persona rooms set
+      # (the maintainer, 2026-12-02: "Default to traces ..., but hide trace
+      # by default in persona sessions"); MB_SOUND_TRACE=1 still prints
+      # Ruby's full trace.
+      def short_script_errors?(env = ENV)
+        flag = ->(name) { env[name].to_s.match?(/\A(1|true|yes)\z/i) }
+        flag.('MB_SOUND_SHORT_ERRORS') && !flag.('MB_SOUND_TRACE')
+      end
+
+      # Prints +e+ (an error ending a script) as #script_text on stderr
+      # when #short_script_errors?, returning true; otherwise false, and
+      # Ruby prints its own trace (ExitClose.error_printer).
+      def print_script_error(e)
+        return false unless short_script_errors?
+
+        $stderr.puts(script_text(e))
+        true
       end
 
       # The console's text for +e+: #summary for short errors, else a

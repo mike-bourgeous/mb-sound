@@ -33,10 +33,12 @@ module MB
         # (or a legato fraction above 1) for a note that slides into the
         # next (#slide, `~C4`: it sounds SLIDE_LEGATO of its last step, so
         # it overlaps the next note); +tie+ is true for a step that holds the
-        # previous note one more step (MB::Sound::Tie).  Marks return new
+        # previous note one more step (MB::Sound::Tie); +reverse+ is true for
+        # a note played backwards (Sequence::Event's reverse mark; set by
+        # `Step.new(reverse: true)`, no DSL word yet).  Marks return new
         # Steps and chain in any order: `~!A1`, `!A1.up`, `A1.!.~`,
         # `A1.acc.s!.n8`.
-        Step = Struct.new(:value, :length, :velocity, :probability, :legato, :clip, :accented, :slid, :tie, :condition, :fill_mark, :pitch, :flam, :chord, keyword_init: true) do
+        Step = Struct.new(:value, :length, :velocity, :probability, :legato, :clip, :accented, :slid, :tie, :condition, :fill_mark, :pitch, :flam, :chord, :reverse, keyword_init: true) do
           # #pitch and #flam below replace the members' readers (and read them
           # without an argument).
           remove_method :pitch, :flam
@@ -229,7 +231,7 @@ module MB
           Event.new(
             start: start, length: total - last + last * legato, value: value, velocity: step.velocity,
             probability: step.probability, accented: step.accented || nil, slid: slide ? true : nil,
-            condition: step.condition, fill_mark: step.fill_mark, pitch: step[:pitch], flam: step[:flam]
+            condition: step.condition, fill_mark: step.fill_mark, pitch: step[:pitch], flam: step[:flam], reverse: step.reverse
           )
         end
 

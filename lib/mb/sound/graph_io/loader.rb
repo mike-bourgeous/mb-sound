@@ -173,6 +173,9 @@ module MB
           # Whether MIDI channel and program arguments count from 0
           # (documents before format 16, shifted at load; MIDI::Channel)
           @old_midi = false
+          # Whether tweens without loop: loop (documents before format 17,
+          # when tweens looped by default; see #old_tween_arguments)
+          @old_tween = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -576,6 +579,7 @@ module MB
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
+              @old_tween = !GraphIO.since?(version, :tween_one_shot)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -865,6 +869,7 @@ module MB
               unless (b && args.empty? && kwargs.empty?) || preset
                 raise error(node, "master takes a block (master { |mix| ... }) or a mastering preset (master :club, lufs: -8; #{Mastering.names.map(&:inspect).join(', ')})")
               end
+              kwargs = old_hot_arguments(args, kwargs) if @old_tween
               MB::Sound.master(*args, **kwargs, &(b && build_proc(b, scope)))
             when :track
               MB::Sound.track(*args, **kwargs, &(b && build_proc(b, scope)))
@@ -1244,6 +1249,10 @@ module MB
 
           args, kwargs = old_db_arguments(receiver, name, args, kwargs) if @old_db
           args, kwargs = old_midi_arguments(receiver, name, args, kwargs) if @old_midi
+          if @old_tween
+            kwargs = old_tween_arguments(receiver, name, kwargs)
+            kwargs = old_hot_arguments(args, kwargs) if %i[master mastering].include?(name) && !receiver.equal?(MB::Sound)
+          end
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1285,6 +1294,24 @@ module MB
         # Arguments for a call in a document older than format 16, whose
         # 0-based MIDI channels become the 1-based ones they meant
         # (MIDI::Channel).
+        # Keywords for a `tween` call in a document older than format 17,
+        # when tweens looped unless given `loop: false`: `loop: true` where
+        # it gave no `loop:` (so it plays as it did, and saves again with
+        # the flag).
+        def old_tween_arguments(receiver, name, kwargs)
+          return kwargs unless name == :tween && receiver.equal?(MB::Sound) && !kwargs.key?(:loop)
+          kwargs.merge(loop: true)
+        end
+
+        # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)
+        # in a document older than format 17, when :hot's softclipper sat at
+        # full scale: `clip_limit: 0.db` where it gave none (the preset's
+        # is 3 dB since; fixes-21), so it plays and saves as it did.
+        def old_hot_arguments(args, kwargs)
+          return kwargs unless args.first == :hot && !kwargs.key?(:clip_limit)
+          kwargs.merge(clip_limit: 0.db)
+        end
+
         def old_midi_arguments(receiver, name, args, kwargs)
           if OLD_MIDI_FILTERS.include?(name) && !args.empty? && (receiver.is_a?(MIDI::Stream) || receiver.is_a?(MB::Sound::Notes) || receiver.is_a?(Sequence::Clip))
             args = [old_midi_shift(args[0]), *args.drop(1)]

@@ -23,8 +23,7 @@ module MB
     Genre.define :house, 'House (Detroit/Chicago deep house)' do
       about 'Deep house for DJs: four on the floor on a TR-909 with shuffle 2, claps on 2 and 4, open hats on the "and"s, ' \
             'a saw-and-sine bass bouncing in octaves (swung with the hats, ducked by the kick), Rhodes stabs under a knob, ' \
-            'strings that change once a phrase, a ride and shaker pickup, 16-bar DJ intro and outro.  ' \
-            'From Charlie "Munro" Munro\'s template data for the persona panel of 2026-10-18.'
+            'strings that change once a phrase, a ride and shaker pickup, 16-bar DJ intro and outro.'
       tempo 124, range: 120..128
       meter 4, 4
       phrases 8, 16, 32
@@ -88,11 +87,11 @@ module MB
       knob :cut, (200.hz..12000.hz).at(8000.hz) # the stabs' lowpass
 
       role :drums, :tr909, level: -4.db, params: { shuffle: 2 }, about: 'the TR-909 with shuffle 2, the house kit'
-      role :bass, :house_bass, level: -4.4.db, duck: -3.db, about: 'a saw with a sine body, a tempo-set decay, bouncing in octaves, ducked 3 dB by the kick'
-      role :keys, :tine_piano, filter: :cut, level: -4.db, about: 'Rhodes-ish stabs on the offbeats, under the :cut knob'
-      role :pad, :jungle_pad, level: 0.db, duck: -2.db, about: 'string pad, one chord a phrase, breathing with the kick'
+      role :bass, :house_bass, level: -3.8.db, duck: -3.db, about: 'a saw with a sine body, a tempo-set decay, bouncing in octaves, ducked 3 dB by the kick'
+      role :keys, :tine_piano, filter: :cut, level: -6.7.db, about: 'Rhodes-ish stabs on the offbeats, under the :cut knob'
+      role :pad, :jungle_pad, level: -9.6.db, duck: -2.db, about: 'string pad, one chord a phrase, breathing with the kick'
       role :perc, :tr808, level: -2.db, about: 'an 808 shaker in 16ths for the pickup (soft, accent, soft)'
-      role :riser, :riser, params: { bars: 4 }, fade: 1/8r, about: 'noise riser into the drop'
+      role :riser, :riser, level: -7.7.db, params: { bars: 4 }, fade: 1/8r, about: 'noise riser into the drop'
 
       # Ducks key from the drums track's own kick voice (Munro: "the pads
       # can breathe, the sub can't")

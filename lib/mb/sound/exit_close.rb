@@ -21,6 +21,7 @@ module MB
       @registry = ObjectSpace::WeakMap.new
       @serial = 0
       @hook = false
+      @error_printer = nil
 
       # Added to the serial of objects registered with +first: true+.
       FIRST = 1 << 60
@@ -61,14 +62,50 @@ module MB
           list.sort_by { |_, n| -n }.map(&:first)
         end
 
+        # A Proc printing an error that is ending the program, or nil (Ruby
+        # prints it): the top-level DSL and the script helpers set
+        # ErrorFormat's script printer (see ErrorFormat.print_script_error).
+        attr_reader :error_printer
+
+        # Prints errors ending the program with +printer+ (a Proc taking
+        # the exception, returning true if it printed it) after everything
+        # registered has closed (see #close_all); nil goes back to Ruby's
+        # backtrace.
+        def error_printer=(printer)
+          @mutex.synchronize do
+            @error_printer = printer
+            unless @hook || printer.nil?
+              @hook = true
+              at_exit { close_all }
+            end
+          end
+        end
+
         # Closes every registered object, latest first, ignoring errors
-        # (the at_exit hook).
+        # (the at_exit hook).  Then, if an uncaught error is ending the
+        # program and an #error_printer is set, prints it that way instead
+        # of Ruby's backtrace (the status is still 1).
         def close_all
           objects.each do |o|
             o.close
           rescue StandardError
             nil
           end
+          e = $!
+          return unless error_printer && e.is_a?(StandardError)
+
+          printed = begin
+            error_printer.call(e)
+          rescue StandardError
+            false
+          end
+          return unless printed
+
+          # Ruby prints the uncaught error to $stderr after the at_exit
+          # hooks (a SystemExit raised here doesn't replace it), so that
+          # print goes nowhere; the exit status stays 1
+          $stderr.flush
+          $stderr = File.open(File::NULL, 'w')
         end
       end
     end

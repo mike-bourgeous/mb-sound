@@ -367,8 +367,7 @@ module MB::Sound
 
     nylon_pluck: {
       approach: 'Karplus-Strong (feedback loop)',
-      about: 'Plucked string: a feedback loop one period long, excited by a noise pick and damped in the loop ' \
-             '(bin/synths/pluck.rb\'s string), dry',
+      about: 'Plucked string: a feedback loop one period long, excited by a noise pick and damped in the loop, dry',
       tags: %i[karplus feedback string guitar pluck],
       voices: 6,
       knobs: {},
@@ -451,13 +450,20 @@ module MB::Sound
   # The description of +patch+ (the preset's), or of the script.
   def self.library_voices_description(patch)
     s = LIBRARY_VOICES.fetch(patch)
-    "#{s[:about]} (#{s[:approach]}; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)"
+    "#{s[:about]} (#{s[:approach]})"
+  end
+
+  # Where the voices came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.library_voices_origin(_patch = nil)
+    'From bin/synths/library_voices.rb, library-voices-1, 2026-11-13.'
   end
 
   if main_script?(__FILE__)
     knob_names = LIBRARY_VOICES.values.flat_map { |s| s[:knobs].keys }.uniq
     synth_script(
       description: ->(p) { library_voices_description(p.patch) },
+      origin: method(:library_voices_origin),
       patch: [:fm_ep, Symbol, '-p', 'Patch to play', LIBRARY_VOICES.keys],
       voices: [nil, Integer, 'Voices (default: the patch\'s)', 1..16],
       **knob_names.to_h { |n|

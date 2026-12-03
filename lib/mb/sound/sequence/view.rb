@@ -232,7 +232,7 @@ module MB
             return accent ? 'F' : 'f' if e.flam
             return 'X' if accent
             return 'x' if (e.velocity - Clip::DEFAULT_VELOCITY).abs < 1e-9
-            MB::M.clamp((e.velocity * 9).round, 1, 9).to_s
+            Grid::DIGIT_OF.(e.velocity).to_s
           end
 
           # +cells+ as a String with | at bar lines.

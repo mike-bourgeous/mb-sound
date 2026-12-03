@@ -198,19 +198,27 @@ module MB::Sound
   }.freeze
 
   # What each patch is, for preset descriptions (--save writes it into the
-  # document): +what+ is the patch (a Symbol) or a phrase.
+  # document): +what+ is the patch (a Symbol) or a phrase.  Where it came
+  # from is .electric_pianos_origin (the document's metadata).
   def self.electric_pianos_description(what)
-    what = {
-      tine: 'Tine piano (Rhodes-style FM)', reed: 'Reed piano (Wurlitzer-style FM)',
-      crunch: 'Tine piano (Rhodes-style FM) through a crunchy amp (amp 4)',
-    }.fetch(what, "Patch :#{what}") if what.is_a?(Symbol)
-    "#{what} from bin/synths/electric_pianos.rb, made in patches-2 (2026-10-13) as a closer-to-physical " \
+    {
+      tine: 'Tine piano (Rhodes-style FM): a 1:1 FM body that barks harder with velocity, a bell ping on the attack, an even-harmonic pickup, and a suitcase stereo tremolo.',
+      reed: 'Reed piano (Wurlitzer-style FM): a 2:1 FM pair (odd harmonics) through a pickup softclipper that velocity drives harder, a mid honk, and a mono tremolo.',
+      crunch: 'Tine piano (Rhodes-style FM) through a crunchy amp (amp 4).',
+    }.fetch(what) { "#{what.is_a?(Symbol) ? "Patch :#{what}" : what}." }
+  end
+
+  # Where the patches came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.electric_pianos_origin(_what = nil)
+    'From bin/synths/electric_pianos.rb, made in patches-2 (2026-10-13) as a closer-to-physical ' \
       'alternative to the jungle keys (jungle_keys_voice in bin/synths/jungle.rb, from the persona panel experiment).'
   end
 
   if main_script?(__FILE__)
     synth_script(
       description: ->(p) { electric_pianos_description(p.patch) },
+      origin: method(:electric_pianos_origin),
       patch: [:tine, Symbol, '-p', 'Patch to play (crunch: the tine at --amp 4)', [:tine, :reed, :crunch]],
       bark: [1.0, Float, '-b', 'Velocity-driven bark (FM index and pickup growl) scale', 0.0..2.0],
       tremolo: [0.3, Float, '-t', 'Tremolo depth 0..1 (0 for none)', 0.0..1.0],

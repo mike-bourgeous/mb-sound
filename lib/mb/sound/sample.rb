@@ -573,7 +573,12 @@ module MB
 
         a = range.begin.nil? ? sample.start.to_f : sample.start + sample.position(range.begin)
         b = range.end.nil? ? sample.stop.to_f : sample.start + sample.position(range.end) + (range.exclude_end? || range.end.nil? ? 0 : 1)
-        raise ArgumentError, "The loop must be inside the sample and not empty (got #{range.inspect})" unless a >= sample.start && b <= sample.stop && b > a
+        unless a >= sample.start && b <= sample.stop && b > a
+          # (fixes-21: a persona read "relative positions" as fractions and
+          # got no length to compare with)
+          raise ArgumentError, "The loop must be inside the sample and not empty (got #{range.inspect}: positions from the region's start, " \
+                               "Floats seconds, Integers samples, or Lengths; this one is #{format('%.3f', sample.seconds)} s, #{sample.length} samples)"
+        end
         [a.to_f, b.to_f].freeze
       end
 
@@ -733,9 +738,14 @@ module MB
       end
       alias rev reverse
 
-      # The sample looping over +range+ (relative positions; the whole
-      # region if nil) in +mode+ (:forward, :ping_pong, or :release, which
-      # loops while the note is held).
+      # The sample looping over +range+ (positions from the start of the
+      # sample's region: Floats are seconds, Integers samples, or Lengths
+      # like 2.n16; not fractions of the sample; the whole region if nil)
+      # in +mode+ (:forward, :ping_pong, or :release, which loops while
+      # the note is held).
+      #
+      #     rec.looped(0.25..0.5)                  # from 0.25 s to 0.5 s
+      #     rec.looped(1.n8..3.n8, mode: :ping_pong)
       def looped(range = nil, mode: :forward)
         mode = mode.to_sym
         raise ArgumentError, "Loop modes are :forward, :ping_pong, and :release (got #{mode.inspect})" unless [:forward, :ping_pong, :release].include?(mode)
@@ -1024,19 +1034,28 @@ module MB
       end
 
       # The sample through a classic sampler's converters (see Sample::Lofi):
-      # a preset (:s950, :sp1200, :mpc60) or +rate+ (Hz), +bits+, and an
-      # output +filter+ (Hz, or nil).  Each preset also says how voices
-      # read it (its read: setting): :mpc60, the cleanest, reads clean;
-      # :s950 and :sp1200 read drop-sample with no band-limited levels,
-      # like the hardware (aliasing as notes pitch up; maintainer's Bench
-      # verdicts, 2026-10-13).  +read+ (:clean, :drop, or a Hash as for
-      # #read_as) says otherwise.
+      # a preset (:s950, :sp1200, :mpc60) or a +rate+ in Hz (first, or as
+      # rate:), +bits+, and an output +filter+ (Hz, or nil).  Each preset
+      # also says how voices read it (its read: setting): :mpc60, the
+      # cleanest, reads clean; :s950 and :sp1200 read drop-sample with no
+      # band-limited levels, like the hardware (aliasing as notes pitch
+      # up).  +read+ (:clean, :drop, or a Hash as for #read_as) says
+      # otherwise.
       #
       #     brk = rec.lofi(:mpc60).slices(16)              # 12-bit grit, read clean
+      #     rec.lofi(rate: 18_900, bits: 12)               # your own rate and bits
+      #     rec.lofi(18_900, bits: 12)                     # the same (printed as rate:)
       #     brk = rec.lofi(:sp1200).slices(16)             # dirty: drop-sample reads
       #     pad = rec.lofi(:s950, read: :clean)            # the converter, read clean
       #     hat = rec.lofi(:mpc60, read: :drop)            # the MPC60 read like an S950
       def lofi(preset = nil, read: nil, **options)
+        # (a number first is the rate, as the doc reads; fixes-21: it raised
+        # NoMethodError to_sym deep inside)
+        if preset.is_a?(Numeric) || preset.is_a?(Pitch)
+          raise ArgumentError, "lofi: a rate first and rate: #{options[:rate].inspect} too; give one" if options.key?(:rate)
+          options = { rate: Lofi.rate_hz(preset), **options }
+          preset = nil
+        end
         settings = Lofi.settings(preset, **options)
         args = preset ? [preset] : []
         style = read.nil? && preset ? Lofi.preset_settings(preset.to_sym)[:read] : read
