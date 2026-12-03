@@ -32,7 +32,9 @@ module MB
         # The mix's part levels (gains on each part's graph: bars 1-3 at
         # -15.6, -15.7, -15.6 LUFS; the whole -15.7 LUFS, -2.7 dBTP).  The
         # pluck's gain also sets the :arp material's level.
-        MIX_GAINS = { beat: 0.5, bass: 1.0, pluck: 1.42, pad: 1.1 }.freeze
+        # The bass undoes funk_bass's preset trim (+5.4 dB since fixes-21's
+        # -12 LUFS presets), so the audition mix keeps its balance.
+        MIX_GAINS = { beat: 0.5, bass: 10 ** (-5.4 / 20), pluck: 1.42, pad: 1.1 }.freeze
 
         # Phrases for instruments by role, two each (generic, written here,
         # in A minor at 120 BPM unless a material says otherwise), plus the
