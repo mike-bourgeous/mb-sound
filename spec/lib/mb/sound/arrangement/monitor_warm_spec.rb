@@ -11,7 +11,7 @@
 require_relative '../../../../support/midi_list_source'
 
 RSpec.describe('an armed track\'s monitor warm-up', :aggregate_failures) do
-  E = MB::Sound::MIDI::Event unless defined?(E)
+  let(:ev) { MB::Sound::MIDI::Event }
 
   before { MB::Sound::Session::Warming.forget! }
 
@@ -35,7 +35,7 @@ RSpec.describe('an armed track\'s monitor warm-up', :aggregate_failures) do
           v.hz.saw.rnd * v.amp_env(0.005, 0.1, 0.6, 0.05) * 0.3
         }
       }
-      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(E.note_on(60, 0.8, time: 1/2r), E.note_off(60, time: 1r), E.cc(99, 0, time: 1000r), realtime: true))
+      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.note_on(60, 0.8, time: 1/2r), ev.note_off(60, time: 1r), ev.cc(99, 0, time: 1000r), realtime: true))
       MB::Sound.arm(:lead)
       mix = buffers.times.map { s.process_buffer.map(&:dup) }.transpose.map { |c| SpecBuffers.join(c) }
       [mix, s.warmed]
@@ -50,7 +50,7 @@ RSpec.describe('an armed track\'s monitor warm-up', :aggregate_failures) do
     s = new_session(true)
     MB::Sound::Session.with_context(session: s) do
       MB::Sound.track(:lead) { |c| MB::Sound.synth(c, voices: 2) { |v| v.gate.spy { |buf| seen << buf.max if buf.max > 0 } * v.hz.saw * 0.1 } }
-      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(E.cc(99, 0, time: 1000r), realtime: true)) # (no key played)
+      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.cc(99, 0, time: 1000r), realtime: true)) # (no key played)
       MB::Sound.arm(:lead)
       warm = s.warmed.find { |w| w.name == :'lead/live' }
       expect(warm).not_to be_nil
