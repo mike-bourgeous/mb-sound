@@ -92,8 +92,7 @@ module MB
     # presets/ambient_*.mbg.rb; the rain and river live in the song).
     Genre.define :ambient, 'Ambient (zen soundscape)' do
       about 'An arch with no drums: a drone, singing bowls on loops that never line up, ' \
-            'a sparse pentatonic motif with chance notes, gong strokes, a rain stick, a still point of near silence.  ' \
-            'From Kaede Rowntree ("Tin Roof, Slow River") in the persona panel of 2026-10-13.'
+            'a sparse pentatonic motif with chance notes, gong strokes, a rain stick, a still point of near silence.'
       tempo 60, range: 50..80
       meter 4, 4
       phrases 4, 8, 16
@@ -135,20 +134,20 @@ module MB
       knob :drizzle, 0.4, range: 0.0..1.0  # how hard it rains (level and density feel)
       knob :gust, 0.5, range: 0.0..1.0     # how hard the wind blows
 
-      role :drone, :ambient_drone, about: 'two sine generators drifting against each other on the root and fifth'
-      role :bowls, :ambient_bowl, params: { space: :space }, about: 'singing bowl strikes, every partial a beating doublet'
-      role :bowls2, :ambient_bowl, params: { space: :space }, about: 'a second bowl on its own loop length'
-      role :rin, :ambient_rin, params: { space: :space }, about: 'a small rin, the still point'
-      role :gong, :ambient_gong, params: { space: :space, tune: :shimmer, spread: :spread }, level: -3.db, about: 'a tam-tam stroke whose shimmer blooms over seconds'
-      role :motif, :ambient_koto, params: { space: :space, wear: :wear }, about: 'a sparse FM koto motif, humanized, some notes by chance'
-      role :harp, :ambient_harp, params: { space: :space, wear: :wear }, level: -2.db, about: 'a swung Karplus-Strong figure'
-      role :stick, :ambient_rainstick, level: -4.db, about: 'a rain stick tipping across'
+      role :drone, :ambient_drone, level: -7.2.db, about: 'two sine generators drifting against each other on the root and fifth'
+      role :bowls, :ambient_bowl, level: 7.9.db, params: { space: :space }, about: 'singing bowl strikes, every partial a beating doublet'
+      role :bowls2, :ambient_bowl, level: 7.9.db, params: { space: :space }, about: 'a second bowl on its own loop length'
+      role :rin, :ambient_rin, level: 2.2.db, params: { space: :space }, about: 'a small rin, the still point'
+      role :gong, :ambient_gong, params: { space: :space, tune: :shimmer, spread: :spread }, level: 4.2.db, about: 'a tam-tam stroke whose shimmer blooms over seconds'
+      role :motif, :ambient_koto, level: -3.4.db, params: { space: :space, wear: :wear }, about: 'a sparse FM koto motif, humanized, some notes by chance'
+      role :harp, :ambient_harp, params: { space: :space, wear: :wear }, level: -14.2.db, about: 'a swung Karplus-Strong figure'
+      role :stick, :ambient_rainstick, level: -9.7.db, about: 'a rain stick tipping across'
       # The weather (genre-fixes, 2026-10-18; Kaede: the rain and river
       # lived in the song, not the template): dust drops and drifting noise
       # into a :weather bus that adds tape hiss gated by the weather
       # sounding (Genre::Patches.hiss), so the hiss stops with the sound
-      role :rain, :rain, params: { level: :drizzle }, to: :weather, about: 'rain: dust drops pinging, a pink-noise bed that wanders, slow gusts'
-      role :wind, :wind, params: { level: :gust }, to: :weather, about: 'wind: brown noise through a drifting bandpass, in gusts'
+      role :rain, :rain, level: -13.4.db, params: { level: :drizzle }, to: :weather, about: 'rain: dust drops pinging, a pink-noise bed that wanders, slow gusts'
+      role :wind, :wind, level: -15.1.db, params: { level: :gust }, to: :weather, about: 'wind: brown noise through a drifting bandpass, in gusts'
       bus :weather, [:hiss]
 
       scene :emerge, drone: :drone, rain: :weather, space: 0.5, wear: 0.6, drizzle: [0.4, { from: 0, over: 4 }]

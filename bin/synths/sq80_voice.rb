@@ -88,12 +88,19 @@ module MB::Sound
   # document): +what+ is the patch (a Symbol) or a phrase.
   def self.sq80_voice_description(what)
     what = "SQ-80 voice :#{what}: #{SQ80.patch(what).description}" if what.is_a?(Symbol)
-    "#{what} (from bin/synths/sq80_voice.rb: the voice since 2026-10-07, patches since sq80-lib-1, 2026-10-17)"
+    what
+  end
+
+  # Where the voice came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.sq80_voice_origin(_what = nil)
+    'From bin/synths/sq80_voice.rb: the voice since 2026-10-07, patches since sq80-lib-1, 2026-10-17.'
   end
 
   if main_script?(__FILE__)
     synth_script(
       description: ->(p) { sq80_voice_description(p.patch) },
+      origin: method(:sq80_voice_origin),
       patch: [:classic, Symbol, '-p', 'Patch to play (sq80_patches lists them)', SQ80.patch_names],
       voices: [nil, Integer, 'Voices (default: the patch\'s, 8 for classic)', 1..16],
       cutoff: [nil, Float, 'Filter cutoff in Hz before modulation (classic 500)', 20.0..10000.0],

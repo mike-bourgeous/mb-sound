@@ -92,7 +92,7 @@ module MB
             },
             'MB::Sound::Sample::Slices' => {
               reason: 'value readers and views (Slices print through their lineage)',
-              names: %i[[] absolute bounds chop_list count each fade first instrument keymap last length lineage name names sample size starts to_a],
+              names: %i[[] absolute bounds chop_events chop_list count each fade first instrument keymap last length lineage name names sample size starts to_a],
             },
             'MB::Sound::Unison::Pending' => {
               reason: 'plumbing that hands consumers the built unison (its shape methods are recorded)',

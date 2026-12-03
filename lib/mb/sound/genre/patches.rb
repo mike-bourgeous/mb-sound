@@ -5,7 +5,22 @@ module MB
       # (role patches name a preset first, then these, then MB::Sound
       # methods).  Each takes the role's MIDI source first.
       module Patches
+        # The library's instrument level for each instrument patch (dB; the
+        # maintainer, 2026-12-02: "Level them all"): -12 LUFS on the louder
+        # of its two Bench role phrases at gain 1, before the master, unless
+        # the true peak would pass +6 dBTP (library.md, Instrument levels;
+        # bin/save_presets.rb --levels measures).  Genre roles playing a
+        # patch were lowered by the same amount, so templates sound as
+        # before.
+        LEVELS = { riser: 7.7, breaks: 5.3, rain: 13.4, wind: 15.1, house_bass: -0.6, acid: -4.6, roller: -0.3, stab: -4.4 }.freeze
+
         module_function
+
+        # +node+ at patch +name+'s library level (LEVELS).
+        def leveled(name, node)
+          db = LEVELS[name]
+          db ? node.at(db.db) : node
+        end
 
         # A noise riser that ignores its notes: a resonant bandpass sweeping
         # up from +from+ to +to+ Hz over +bars+ bars from the track's launch,
@@ -13,7 +28,7 @@ module MB
         # a short fade: so a scene change takes it away cleanly.
         def riser(_source, bars: 4, from: 250, to: 10000, level: 0.25)
           sweep = MB::Sound.tween([from, to], bars.bars, log: true, loop: false)
-          MB::Sound.noise.filter(:bandpass, cutoff: sweep, quality: 3) * MB::Sound.tween([level * 0.12, level], bars.bars, loop: false)
+          leveled(:riser, MB::Sound.noise.filter(:bandpass, cutoff: sweep, quality: 3) * MB::Sound.tween([level * 0.12, level], bars.bars, loop: false))
         end
 
         # A chopped break: plays +source+, a chop clip of a break's slices
@@ -30,11 +45,12 @@ module MB
         def breaks(source, cutoff: 16000, grit: 0.25, level: 1.6)
           slices = source.respond_to?(:instrument) && source.instrument
           slices = MB::Sound.breakbeat.slices(32) unless slices.respond_to?(:sampler)
-          slices.sampler(source) { |v, s| s * v.env(0.0005, 0.01, 1, 0.006, gm: false) * (v.velocity * (1 / 0.75)) }
+          out = slices.sampler(source) { |v, s| s * v.env(0.0005, 0.01, 1, 0.006, gm: false) * (v.velocity * (1 / 0.75)) }
             .filter(:lowpass, cutoff: 13000, quality: 0.6)
             .decimate(30000, mix: grit)
             .filter(:lowpass, cutoff: cutoff, quality: 0.9)
             .softclip(0.6, 0.98) * level
+          leveled(:breaks, out)
         end
 
         # Rain that ignores its notes (play it on a looping rest clip):
@@ -55,7 +71,7 @@ module MB
             gusts = MB::Sound.drift(0.07, range: 0.55..1.0)
             (bed + drops.ping(pitch, decay: 0.02) * 0.5) * gusts
           }
-          MB::Sound.stereo(side.(), side.()) * level
+          leveled(:rain, MB::Sound.stereo(side.(), side.()) * level)
         end
 
         # Wind that ignores its notes: per side, brown noise through a
@@ -69,7 +85,7 @@ module MB
             gusts = MB::Sound.drift(0.17, range: 0.15..1.0, smooth: :cubic)
             MB::Sound.noise(:brown).filter(:bandpass, cutoff: cut, quality: 1.6) * gusts
           }
-          MB::Sound.stereo(side.(), side.()) * level * 10
+          leveled(:wind, MB::Sound.stereo(side.(), side.()) * level * 10)
         end
 
         # Tape hiss that stops with the sound (a bus effect: +input+ is the
@@ -106,13 +122,14 @@ module MB
         # 240` is genre-fixes' bass.  Mono.
         def house_bass(source, cutoff: 200, env: 2.5, resonance: 0.3, body: 0.7, decay: 1.n8.dotted, sustain: 0.25,
                        filter_decay: 0.12, filter_sustain: 0.08, level: 1.0)
-          MB::Sound.synth(source, voices: 1) { |v|
+          out = MB::Sound.synth(source, voices: 1) { |v|
             fenv = v.env(0.001, filter_decay, filter_sustain, 0.04, gm: false)
             amp = v.env(0.002, decay, sustain, 0.04, gm: false) * (v.velocity * 0.4 + 0.6)
             saw = v.hz.saw.lp4(2 ** (fenv * env) * cutoff, resonance: resonance)
             tone = body == 0 ? saw : saw + v.hz.sine * body
             (tone * amp).softclip(0.7, 0.97)
           } * level
+          leveled(:house_bass, out)
         end
 
         # A TB-303-style line (bin/synths/acid.rb's voice, compact): one
@@ -122,7 +139,7 @@ module MB
         # +env_mod+ octaves, accents adding level and the accent sweep
         # (Notes#accent_sweep).  Mono.  (genre-fixes: techno's peak2 acid.)
         def acid(source, cutoff: 300, reso: 0.6, env_mod: 3.0, glide: 0.06, drive: 1.5, gain: 3.0)
-          MB::Sound.synth(source, voices: 1) { |v|
+          out = MB::Sound.synth(source, voices: 1) { |v|
             pitch = v.hz.glide(glide, legato: true)
             acc = v.accent
             meg = v.acid_env
@@ -133,6 +150,7 @@ module MB
             amp = veg * (acc * 0.36 + sweep * 0.112 + 0.55)
             (pitch.saw.diode(cut, resonance: reso, drive: drive) * amp * gain).filter(:highpass, cutoff: 35, quality: 0.7).softclip(0.6, 0.95)
           }
+          leveled(:acid, out)
         end
 
         # A techno roller: a short sub sine (lowpassed at +cutoff+ Hz, one
@@ -150,7 +168,7 @@ module MB
             sub + tick * noise
           } * level
           wet = dry.filter(:highpass, cutoff: 250, quality: 0.7).reverb(:room, dry: 0, wet: room, output_channels: 2)
-          MB::Sound.stereo(dry, dry) + wet
+          leveled(:roller, MB::Sound.stereo(dry, dry) + wet)
         end
 
         # A detuned saw stab (the dnb_reese patch's voice: six detuned saws
@@ -166,7 +184,7 @@ module MB
         def stab(source, cutoff: 2400, drive: 0.1)
           gain = 1.0 + 1.2 * drive
           threshold = 0.9 - 0.55 * drive
-          MB::Sound.synth(source, voices: 1) { |v|
+          out = MB::Sound.synth(source, voices: 1) { |v|
             pitch = v.hz.glide(0.035, legato: true)
             saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }
             lfo = 2 ** v.lfo(2.bars, shape: :sine, depth: 0.8)
@@ -174,6 +192,7 @@ module MB
             ((saws.lp4(cutoff * lfo, resonance: 0.25) * gain).softclip(threshold, 0.95) * amp)
               .filter(:highpass, cutoff: 150, quality: 0.7).filter(:highpass, cutoff: 150, quality: 0.7)
           }
+          leveled(:stab, out)
         end
       end
 

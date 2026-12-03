@@ -7,7 +7,7 @@ module MB
       # GraphIO::Loader's rules: values, recorded DSL calls, build blocks;
       # no eval, no flow control):
       #
-      #     library 1                                   # the format (optional)
+      #     library 2                                   # the format (optional)
       #     reverb :big_plate, room_size: 0.6, decay: 3.5, damping: 0.4, seed: 2,
       #       tags: %i[bright big], about: 'A big bright plate'
       #     chorus :slow_juno, rates: [0.3], min: 0.00166, max: 0.00535, tags: %i[gentle]
@@ -47,6 +47,38 @@ module MB
         # Generator verbs (Library::Generators): their settings.
         GENERATORS = { generator: %i[instrument], flow: %i[bars sections genre] }.freeze
 
+        # The format version of library file text +text+: its `library N`
+        # line, or the current Library::FORMAT without one.
+        def self.version_of(text)
+          text[/\A(?:\s*#[^\n]*\n|\s*\n)*\s*library\s+(\d+)/, 1]&.to_i || Library::FORMAT
+        end
+
+        # Library file text of format +version+ with its meaning kept in
+        # the current format: tweens without `loop:` gain `loop: true`
+        # before format 2 (tweens looped by default then), and a `library
+        # N` line names the current format.  Text without changes to make
+        # comes back as it was.
+        def self.upgrade(text, version)
+          return text if version >= Library::FORMAT
+          inserts = []
+          stack = [Prism.parse(text).value]
+          until stack.empty?
+            n = stack.pop
+            next unless n
+            if n.is_a?(Prism::CallNode) && n.name == :tween && n.receiver.nil? && n.closing_loc
+              args = n.arguments&.arguments || []
+              kw = args.last.is_a?(Prism::KeywordHashNode) ? args.last : nil
+              unless kw&.elements&.any? { |e| e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == 'loop' }
+                inserts << [n.closing_loc.start_offset, args.empty? ? 'loop: true' : ', loop: true']
+              end
+            end
+            stack.concat(n.compact_child_nodes)
+          end
+          out = text.dup
+          inserts.sort_by { |at, _| -at }.each { |at, s| out.insert(at, s) }
+          out.sub(/^(\s*library\s+)\d+/) { "#{$1}#{Library::FORMAT}" }
+        end
+
         # The entries of the library file at +path+ on +shelf+ (an Array);
         # its `pin` lines (Library::Pins) are added to +pins+ if given.
         def self.load(path, shelf:, pins: nil)
@@ -77,6 +109,8 @@ module MB
               version = v.is_a?(Prism::IntegerNode) ? v.value : nil
               raise error(st, "library needs a format version (library #{Library::FORMAT})") unless version
               raise error(st, "the file is library format #{version}, newer than this mb-sound reads (#{Library::FORMAT}); update mb-sound") if version > Library::FORMAT
+              # (format 1 tweens looped unless given loop: false)
+              @old_tween = version < 2
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

@@ -131,6 +131,7 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       'grains (Grains)' => 'a Sample made from audio in memory',
       'sampler zone values (ZoneValue), pans, layers' => 'a Sample made from audio in memory',
       'sampler drum kit by roles (Instrument#remap_keys)' => 'a Sample made from audio in memory',
+      'per-note pitch and reverse (drummer chops)' => 'a Sample made from audio in memory', # (per_note_marks_spec.rb round trips reverse marks on a 909)
       'sampler choke groups (SamplerVoice choke)' => 'a Sample made from audio in memory',
       'loop players (LoopPlayer)' => 'a Sample made from audio in memory',
       'region lanes (RegionPlayer)' => 'a Sample made from audio in memory', # (region_player_spec.rb round trips a lane of breakbeat(:jungle))

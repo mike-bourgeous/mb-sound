@@ -72,7 +72,7 @@ RSpec.describe(MB::Sound::RenderProgress) do
     path = tmp_path('again.flac')
     MB::Sound.render(path, 220.hz.saw.at(-20.db), seconds: 0.05)
     expect { MB::Sound.render(path, 220.hz.saw.at(-20.db), seconds: 0.05) }
-      .to raise_error(MB::Util::FileMethods::FileExistsError, "#{path} exists; overwrite: true replaces it (scripts: -f)")
+      .to raise_error(MB::Util::FileMethods::FileExistsError, "#{path} exists; overwrite: true replaces it (a song_script's -f)")
     # (the refused render keeps the file it refused to replace; kit-live-1:
     # it was deleted as an empty file of a failed render)
     expect(File.size?(path)).to be > 1000

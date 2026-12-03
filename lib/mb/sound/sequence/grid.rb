@@ -64,7 +64,18 @@ module MB
           '|' => :ignore,
           ' ' => :ignore,
         }
-        (1..9).each { |d| SYMBOLS[d.to_s] = { velocity: d / 9.0 } }
+        # Digits 1-9 are softer and louder hits: velocity sqrt(d / 9), so 5
+        # is about an x (0.75) and 9 the full 1.0.  Kits answer velocity
+        # steeply (SoundFont kits about as its square), and d / 9 put a
+        # persona's ride 3s and 2s 22-29 dB under x on the acoustic kit;
+        # the square root keeps them 5-8 dB under (fixes-21, the working
+        # pick of a Bench set of four curves, until the maintainer picks;
+        # d / 9 before).
+        DIGIT_VELOCITY = ->(d) { Math.sqrt(d / 9.0) }
+        # The digit nearest velocity +v+ (DIGIT_VELOCITY's inverse, 1..9;
+        # Clip#show).
+        DIGIT_OF = ->(v) { (v * v * 9).round.clamp(1, 9) }
+        (1..9).each { |d| SYMBOLS[d.to_s] = { velocity: DIGIT_VELOCITY.(d) } }
 
         # Adds or replaces a grid character.  +attrs+ is a Hash of Seq::Step
         # attributes (e.g. `{ velocity: 0.3 }`), :rest, :tie, or :ignore.

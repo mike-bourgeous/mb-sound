@@ -300,15 +300,79 @@ module MB
 
       # One method (`help :turn`) (console command and/or node method), with
       # its signature, aliases, full doc comment, and the topics listing it.
+      #
+      # The default page is for musicians (fixes-21, from a persona's
+      # sessions): entries without a doc comment are left out when another
+      # entry documents the name (a line names their classes), an
+      # undocumented delegate shows the method it passes to (Notes' and
+      # Clip's MIDI transforms read MIDI::Stream's), and source paths and
+      # history notes in parentheses (branch names, dates, the
+      # maintainer's verdicts) are left out.  #full shows everything.
       class MethodPage
         include Page
 
         def title = @entries.map { |e| e.respond_to?(:name) ? e.name.to_s : e.to_s }.uniq.first(2).join(', ').then { |t| t.empty? ? nil : t }
         include Text
 
-        def initialize(entries, index)
+        # Classes whose undocumented methods pass to another class's
+        # method of the same name: owner name => delegate class name.
+        DELEGATES = {
+          'MB::Sound::Notes' => 'MB::Sound::MIDI::Stream',
+          'MB::Sound::Sequence::Clip' => 'MB::Sound::MIDI::Stream',
+          'MB::Sound::Pitch' => 'MB::Sound::Tone',
+          'MB::Sound::Unison::Pending' => 'MB::Sound::Tone',
+          'MB::Sound::Unison::PendingChannels' => 'MB::Sound::Tone',
+        }.freeze
+
+        # Parenthesized asides that are project history, left out of the
+        # default page: those naming a date, a branch (stretch-fixes-3,
+        # ux-1), the maintainer, the Bench, or a persona.
+        HISTORY = /\b20\d\d-\d\d-\d\d\b|\b[a-z][a-z0-9]*(?:-[a-z0-9]+)*-\d+[a-z]?\b|\bmaintainer|\bBench\b|\bpersona|\bomnibus\d*\b/
+
+        def initialize(entries, index, full: false)
           @entries = entries
           @index = index
+          @full = full
+        end
+
+        # The same page with every entry, source paths, and history notes.
+        def full
+          MethodPage.new(@entries, @index, full: true)
+        end
+
+        # +text+ without parenthesized asides matching HISTORY (balanced
+        # parentheses; code in backticks stays).
+        def self.without_history(text)
+          out = +''
+          i = 0
+          while i < text.length
+            if text[i] == '(' && (j = closing(text, i))
+              aside = text[i..j]
+              if aside.match?(HISTORY)
+                out.rstrip! if text[j + 1] =~ /[\s.,;:)]/ || j + 1 == text.length
+                i = j + 1
+                next
+              end
+            end
+            out << text[i]
+            i += 1
+          end
+          out.gsub(/ +([.,;:])/, '\1').gsub(/ {2,}/, ' ')
+        end
+
+        # The index of the parenthesis closing the one at +i+, or nil.
+        def self.closing(text, i)
+          depth = 0
+          tick = false
+          (i...text.length).each do |k|
+            c = text[k]
+            tick = !tick if c == '`'
+            next if tick
+            depth += 1 if c == '('
+            depth -= 1 if c == ')'
+            return k if depth.zero?
+          end
+          nil
         end
 
         # Other public names of +entry+'s method in its owner.
@@ -327,15 +391,19 @@ module MB
 
         def to_s
           d = Doc.new
-          @entries.each do |e|
+          shown, others = page_entries
+          shown.each do |e|
             real = e.alias? ? @index.find_all(e.original).find { |x| x.owner == e.owner } || e : e
             where = real.surface == 'console' ? 'console' : "#{real.surface == 'GraphNode DSL' ? 'node' : real.surface} method"
             # The official name heads the page with its aliases (ux-fix-1
             # item 15: `help :saw` headed `ramp` with no word of saw)
             aliases = method_aliases(real)
-            d.title("#{real.signature}#{"  (alias #{aliases.join(', ')})" unless aliases.empty?}", "#{where}, #{real.owner.name.sub('MB::Sound::', '')}")
-            d.note("#{e.name} is an alias of #{e.original}; graphs print it back as #{e.original} (ruby, to_ruby).") if e.alias?
             text = real.comment.strip
+            dl = text.empty? ? delegate_entry(real) : nil
+            sig = dl ? dl.signature : real.signature
+            d.title("#{sig}#{"  (alias #{aliases.join(', ')})" unless aliases.empty?}", "#{where}, #{real.owner.name.sub('MB::Sound::', '')}")
+            d.note("#{e.name} is an alias of #{e.original}; graphs print it back as #{e.original} (ruby, to_ruby).") if e.alias?
+            text = "Passes to #{dl.owner.name.sub('MB::Sound::', '')}##{dl.name}:\n\n#{dl.comment.strip}" if dl
             text = '(no doc comment)' if text.empty?
             comment_blocks(text).each do |kind, block|
               if kind == :keep
@@ -350,11 +418,14 @@ module MB
                 end
                 d.lines(group.map { |g| "  #{doc(g)}" })
               else
-                d.para(block, indent: 2)
+                d.para(@full ? block : MethodPage.without_history(block), indent: 2)
               end
             end
             file, line = real.location
-            d.note("#{file.sub(%r{.*/lib/}, 'lib/')}:#{line}") if file
+            d.note("#{file.sub(%r{.*/lib/}, 'lib/')}:#{line}") if file && @full
+          end
+          unless others.empty?
+            d.note("Also #{others.map { |e| e.owner.name.sub('MB::Sound::', '') }.uniq.join(', ')} (the same name, no page of its own; .full shows them).")
           end
           names = @entries.flat_map { |e| [e.name, e.original].compact }.uniq
           Help.ui_section(d, names.flat_map { |n| UI::HelpIndex.named(n) }.uniq)
@@ -366,6 +437,38 @@ module MB
         end
 
         private
+
+        # [entries shown, entries left out]: every entry with #full;
+        # otherwise the documented ones, or when none is, the first (with
+        # its delegate's comment, see #delegate_entry).
+        def page_entries
+          return [@entries, []] if @full
+          doc = @entries.select { |e| documented_entry?(e) }
+          doc = @entries.first(1) if doc.empty?
+          [doc, @entries - doc]
+        end
+
+        def documented_entry?(e)
+          real = e.alias? ? @index.find_all(e.original).find { |x| x.owner == e.owner } || e : e
+          real.documented?
+        rescue StandardError
+          true
+        end
+
+        # The documented method +entry+'s owner passes to (DELEGATES), or
+        # nil.
+        def delegate_entry(entry)
+          target = DELEGATES[entry.owner.name] or return nil
+          klass = Object.const_get(target)
+          return nil unless klass.method_defined?(entry.name)
+          um = DocIndex.unwrap(klass.instance_method(entry.name))
+          # (past argument-help wrappers prepended to the class)
+          um = um.super_method while um.super_method && (um.comment.to_s.strip.empty? rescue true)
+          de = DocIndex::Entry.new(name: entry.name, owner: klass, surface: target.sub('MB::Sound::', ''), original: nil, unbound: um)
+          de.documented? ? de : nil
+        rescue StandardError
+          nil
+        end
 
         # The doc comment as [:para, text] and [:keep, lines] blocks: prose
         # paragraphs (rewrapped by the page) and indented code or list

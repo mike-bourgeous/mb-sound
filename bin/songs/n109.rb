@@ -290,31 +290,31 @@ module MB::Sound
     # ---- weather: on before bar 1, still on after the last note ---------------
     track(:rain, send: { rain_hall: -18.db, rain_dub: -12.db }) { |_c| window_rain(variant: knob(:variant)).at(1.db) }
     # (the vinyl specks stay bone dry on purpose: that's the record, not the weather)
-    track(:vinyl) { |c| preset(:vinyl_specks, midi: c).pan(-0.3).at(3.db) }
+    track(:vinyl) { |c| preset(:vinyl_specks, midi: c).pan(-0.3).at(-9.8.db) }
 
     ghost = ->(c, pair) { n109_blend(c.sampler(pair[0]), c.sampler(pair[1])).filter(:highpass, cutoff: 350).filter(:lowpass, cutoff: 4200) }
     track(:vox, send: { plate: -7.db, dub: -8.db }) { |c| ghost.(c, vox).at(-14.db) }
     track(:answer, send: { plate: -5.db, dub: -10.db }) { |c| ghost.(c, vox_b).pan(0.3).at(-17.db) }
 
     # ---- drums ----------------------------------------------------------------
-    track(:drums, send: { plate: -15.db }) { |c| preset(:clack_kit, midi: c, variant: :variant) }
-    track(:clicks, send: { plate: -14.db }) { |c| preset(:clack_kit, midi: c, variant: :variant).pan(0.25).at(8.db) }
-    track(:hats) { |c| preset(:clack_kit, midi: c, variant: :variant) }
+    track(:drums, send: { plate: -15.db }) { |c| preset(:clack_kit, midi: c, variant: :variant).at(-4.8.db) }
+    track(:clicks, send: { plate: -14.db }) { |c| preset(:clack_kit, midi: c, variant: :variant).pan(0.25).at(3.2.db) }
+    track(:hats) { |c| preset(:clack_kit, midi: c, variant: :variant).at(-4.8.db) }
     # 21 ms LATE, every one of them.  Written, not rolled: that's the drag.
-    track(:shakers) { |c| preset(:clack_kit, midi: c, variant: :variant).delay(0.021).pan(-0.2).at(7.db) }
-    track(:ride) { |c| preset(:clack_kit, midi: c, variant: :variant).duck(:drums, amount: -7.db, release: 1.n16).pan(0.15).at(-3.db) }
+    track(:shakers) { |c| preset(:clack_kit, midi: c, variant: :variant).delay(0.021).pan(-0.2).at(2.2.db) }
+    track(:ride) { |c| preset(:clack_kit, midi: c, variant: :variant).duck(:drums, amount: -7.db, release: 1.n16).pan(0.15).at(-7.8.db) }
 
     # ---- sub: one, mono, clean ------------------------------------------------
     # A sine with whole-number FM on top so it locks to the note: x3 as each
     # note speaks, x4 breathing over four bars.  That's what you hear on a
     # phone; the 43 Hz is what you feel on a rig.
-    track(:sub) { |c| preset(:talking_sub, midi: c).duck(:drums, only: :kick, amount: -9.db, release: 1.n32).at(-2.db) }
+    track(:sub) { |c| preset(:talking_sub, midi: c).duck(:drums, only: :kick, amount: -9.db, release: 1.n32).at(1.1.db) }
     # Breakdown, 73-80: the sub comes back as a long quiet swell on its own fader,
     # so it promises the drop without spending it.
-    track(:sub_swell) { |c| preset(:talking_sub, midi: c, attack: 1.2).at(-9.db) }
+    track(:sub_swell) { |c| preset(:talking_sub, midi: c, attack: 1.2).at(-5.9.db) }
 
     # ---- the pad: two chords, tape dragging; in from bar 9 --------------------
-    track(:pad, send: { hall: -8.db }) { |c| preset(:tape_pad, midi: c).at(-22.db) }
+    track(:pad, send: { hall: -8.db }) { |c| preset(:tape_pad, midi: c).at(-11.6.db) }
     # the same breath as a cloud of grains, way back: the bit you're not sure you heard
     track(:vox_cloud, send: { hall: -6.db }) { |_c|
       cloud = vox.map { |x| x.grains(size: 140.ms, density: 14, pitch: [0, 7, 12], pan_spread: 0.9) }
@@ -326,7 +326,7 @@ module MB::Sound
       n109_blend(c.sampler(long[0]), c.sampler(long[1])).filter(:highpass, cutoff: 300).filter(:lowpass, cutoff: 5000).chorus.at(-20.db)
     }
     # the pad's octave, so the roof lifts while the floor's gone
-    track(:pad_hi, send: { hall: -6.db }) { |c| preset(:tape_pad_high, midi: c).at(-27.db) }
+    track(:pad_hi, send: { hall: -6.db }) { |c| preset(:tape_pad_high, midi: c).at(-18.5.db) }
     # and it rains harder
     track(:downpour, send: { pour_hall: -14.db, rain_dub: -12.db }) { |_c|
       window_rain(density: 260, low: 2000, high: 8000, bed: nil, pan_rate: 0.7, seed: 7, variant: knob(:variant)).at(-2.db)
@@ -341,7 +341,7 @@ module MB::Sound
     # two saws beating about once a second, driven BEFORE a dark lowpass that
     # opens over the sixteen (drop2b's :"reese/cutoff" ramp), sub cut out from
     # under it.  It aches; it doesn't snarl.
-    track(:reese, send: { hall: -14.db }) { |c| preset(:notch_reese, midi: c).duck(:drums, amount: -4.db, release: 1.n16).at(-7.db) }
+    track(:reese, send: { hall: -14.db }) { |c| preset(:notch_reese, midi: c).duck(:drums, amount: -4.db, release: 1.n16).at(-7.8.db) }
 
     # ---- the clips --------------------------------------------------------------
     looped = ->(clip, name) { clip.loop(align: :launch).named(name) }

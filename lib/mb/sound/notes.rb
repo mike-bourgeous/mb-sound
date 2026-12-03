@@ -415,6 +415,15 @@ module MB
         memo(:pitch_mark) { PitchMark.new(note_stream, notes: self, sample_rate: @sample_rate) }
       end
 
+      # 1 while the latest note-on plays its sample backwards, else 0 (a
+      # Notes::ReverseMark): its reverse mark (Sequence::Event#reverse, a
+      # drummer chop's `[k, 0, rev: true]`), or MIDI::Event::REVERSE_CC
+      # held at 64 or more on live MIDI.  Sampler voices read it at each
+      # note-on (Sampler::Instrument#play's +reverse+).
+      def reverse_mark
+        memo(:reverse_mark) { ReverseMark.new(note_stream, notes: self, sample_rate: @sample_rate) }
+      end
+
       # The flam mark of the latest note-on (a Notes::FlamMark; see
       # Seq::Step#flam): 0 without one, the spacing in seconds, or
       # FlamMark::DEFAULT for the kit's own spacing.  Drum kits read it at

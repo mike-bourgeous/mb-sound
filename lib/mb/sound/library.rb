@@ -30,9 +30,13 @@ module MB
         kit: :kit, seq: :clip, gen: :generator, flow: :flow, master: :master, set: :set, env: :envelope, edit: :sample_edit,
       }.freeze
 
-      # The library file format's version (`library 1` at the top of a file;
-      # optional).
-      FORMAT = 1
+      # The library file format's version (`library 2` at the top of a file;
+      # optional, a file without it is read as the current format).
+      # Format 2 (fixes-21, 2026-12-01): `tween` plays once unless given
+      # `loop: true` (GraphIO::FORMATS 17); format 1 files' tweens without
+      # `loop:` load looping, as they played then, and statements copied
+      # out of them gain `loop: true` (FileLoader.upgrade).
+      FORMAT = 2
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

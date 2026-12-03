@@ -69,7 +69,7 @@ module MB
       param :click, 0.5, range: 0.0..4.0, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
       param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
       param :retrigger, :legato, range: RETRIGGERS, description: 'Which notes strike: :legato (a note that starts while another is held glides there without a strike) or :always (read when built)'
-      param :level, 0.543, range: 0.0..4.0, description: 'Output gain (presets: the louder of the Bench\'s two bass phrases at about -12 LUFS before the master, the library\'s instrument level)'
+      param :level, 0.543, range: 0.0..4.0, description: 'Output gain (the presets: the library\'s instrument level, about -12 LUFS on a bass phrase before the master)'
 
       # Seconds a ring takes to fall 60 dB once the other ring is struck.
       CHOKE = 0.004

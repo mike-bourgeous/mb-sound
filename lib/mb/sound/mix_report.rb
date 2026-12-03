@@ -70,7 +70,9 @@ module MB
       def master_gain_note
         return nil if @master_gain_db.nil? || @master_gain_db.round(1).zero?
 
-        format('Levels after the master gain of %.1f dB (gain: or master_gain sets it; master: nil only means no mastering preset).', @master_gain_db)
+        # (fixes-21: plainer words; the persona read the old line 17 times
+        # and quoted none of it)
+        format('Track levels, after the %.1f dB master fader (render(gain:) or master_gain changes it; master: picks a mastering preset).', @master_gain_db)
       end
 
       # The report as plain-text tables.

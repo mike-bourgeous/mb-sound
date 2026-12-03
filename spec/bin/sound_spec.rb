@@ -29,7 +29,7 @@ RSpec.describe('bin/sound.rb', :aggregate_failures) do
     expect(output).to match(/\(did you mean knobs\?\)/), 'suggests topic names'
 
     # Long results are cut (followups-1), with the whole value kept in _
-    expect(output).to include('... cut at 30 lines: `pp _; nil` prints all of it'), 'cuts a long result'
+    expect(output).to include('... the first 30 lines: `pp _; nil` prints all of it'), 'cuts a long result'
     expect(output).not_to include('[499, 499'), 'leaves out the rest'
     expect(output).to include('=> 500'), 'keeps the value in _'
   end

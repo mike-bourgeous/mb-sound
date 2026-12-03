@@ -389,6 +389,10 @@ module MB
           dest = File.join(dir, rel)
           FileUtils.mkdir_p(File.dirname(dest))
           existing = File.file?(dest) ? File.read(dest) : nil
+          # Both texts in the current format, so a statement keeps its
+          # meaning in its new file (format 1 tweens looped by default)
+          text = FileLoader.upgrade(text, entry_format(entry)) if entry.source
+          existing = FileLoader.upgrade(existing, FileLoader.version_of(existing)) if existing
           found = existing && find_statement(existing, entry)
           if found
             return [:same, dest] if found[:text].strip == text.lines.last(entry_lines(text)).join.strip || found[:text].strip == text.strip
@@ -402,6 +406,12 @@ module MB
         end
 
         # [text, relative path] for +entry+'s statement.
+        # The library format of the file +entry+'s statement comes from.
+        def entry_format(entry)
+          path = entry.location.to_s.sub(/:\d+\z/, '')
+          File.file?(path) ? FileLoader.version_of(File.read(path)) : Library::FORMAT
+        end
+
         def statement_text(entry)
           if entry.source
             path = entry.location.to_s.sub(/:\d+\z/, '')

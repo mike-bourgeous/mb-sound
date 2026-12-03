@@ -12,8 +12,10 @@
 # the wave voices (bin/synths/wave_voices.rb, protos-1: the research-sq80
 # prototype patches, grit a param), the library voices, and Kez Volta's
 # "N109" sounds (bin/synths/halftime.rb); each
-# document's description says where it came from (the scripts'
-# <script>_description).
+# document's description says what it sounds like (the scripts'
+# <script>_description) and its metadata where it came from (`meta: {
+# origin: }`, the scripts' <script>_origin; fixes-21: library listings
+# and help describe the sound only).
 # Saves are deterministic (the library's default random seed), so saving
 # again after a library change shows what changed in `git diff presets/`.
 #
@@ -102,6 +104,84 @@ module MB::Sound
 
   # Effect presets: { name => [script, params, builder] }; the builder gets
   # the input and a Hash of param Constants (named after the params).
+  # The library's instrument level (fixes-21, the maintainer 2026-12-01:
+  # one consistent level for library instruments, no Bench): each
+  # instrument preset's trim in dB, so the louder of its role's two Bench
+  # phrases (Library::Bench.materials_for; the genre template's phrase
+  # where a template plays it) measures -12 LUFS integrated at gain 1
+  # (before the master), unless that would put its true peak over +6 dBTP
+  # (then the peak sets it: drum kits and crackle).  `--levels` measures
+  # them (.library_level_of) and prints the trims they need; presets
+  # within 0.2 dB have none.  --save-level applies one (`.at(x.db)` on
+  # the saved graph); the scripts' patches, live and in songs, keep their
+  # own levels.
+  LIBRARY_LEVELS = {
+    ambient_bowl: -7.9,
+    ambient_drone: 7.2,
+    ambient_gong: -7.2,
+    ambient_harp: 12.2,
+    ambient_koto: 3.4,
+    ambient_rainstick: 5.7,
+    ambient_rin: -2.2,
+    bowed_glass: -2.9,
+    breath_vowel: -0.2,
+    cheby_bass: -0.8,
+    clack_kit: 4.8,
+    digibrass: -3.0,
+    dnb_boom: 3.5,
+    dnb_drums: -1.4,
+    dnb_neuro: -2.2,
+    dnb_pad: 7.3,
+    dnb_pluck: 5.0,
+    dnb_reese: 1.0,
+    dnb_sub: -5.3,
+    fm_bass: -0.4,
+    fm_ep: 1.5,
+    funk_bass: 5.4,
+    funk_choir: 1.5,
+    funk_clav: 3.6,
+    funk_keys: 3.2,
+    funk_kit: 1.5,
+    funk_perc: 5.9,
+    funk_talkbox: -1.7,
+    ghost_voice: -7.7,
+    grain_pad: -0.4,
+    init: -5.0,
+    jungle_breaks: 0.9,
+    jungle_flute: 8.3,
+    jungle_keys: 6.2,
+    jungle_pad: 9.6,
+    jungle_perc: 11.8,
+    jungle_reese: 6.2,
+    jungle_sub: 4.4,
+    ladder_lead: 0.2,
+    noise_bands: 5.5,
+    notch_reese: 0.8,
+    nylon_pluck: 5.3,
+    organ_reso: 0.2,
+    partial_keys: -0.7,
+    pwm_strings: -0.3,
+    reed_piano: -0.9,
+    ring_mod_bell: 0.7,
+    scan_pad: -1.1,
+    sq80_chop: -0.5,
+    sq80_classic: -0.9,
+    sq80_flutter_pad: -2.0,
+    sq80_glass: -3.4,
+    sq80_prime_bass: -2.7,
+    sq80_vox_lead: -2.5,
+    square_bass: -2.3,
+    supersaw: 3.0,
+    sync_lead: -1.1,
+    talking_sub: -3.1,
+    tape_pad: -10.4,
+    tape_pad_high: -8.5,
+    tine_crunch: 3.5,
+    tine_piano: 2.7,
+    vinyl_specks: 12.8,
+    window_rain: 17.0,
+  }.freeze
+
   LIBRARY_PRESET_EFFECTS = {
     ambient_tape: ['bin/synths/ambient.rb', { wear: { value: 0.6, range: 0.0..1.0, description: 'Tape wear 0..1' } },
                  ->(input, p) { ambient_tape(input, wear: p[:wear]) }],
@@ -124,8 +204,9 @@ module MB::Sound
   # preset's name and returns it.
   LIBRARY_PRESET_RACKS = {
     dub_echo: ['bin/songs/rack_demo.rb', :rack_demo_dub,
-               'Rack :dub_echo from bin/songs/rack_demo.rb (racks-r2, 2026-10-17): dub echoes of the input, ' \
-               'knob :space (echo level and feedback) and :tone (the echoes\' lowpass, swinging slowly around the knob)'],
+               'Rack :dub_echo: dub echoes of the input, ' \
+               'knob :space (echo level and feedback) and :tone (the echoes\' lowpass, swinging slowly around the knob)',
+               'From bin/songs/rack_demo.rb (racks-r2, 2026-10-17).'],
   }.freeze
 
   # Set presets (`demo`, ux-r3 item 26): { name => [script, setup method,
@@ -137,19 +218,28 @@ module MB::Sound
   # bundle holding its bounced voices.)
   LIBRARY_PRESET_SETS = {
     night_bus: ['bin/songs/night_bus_flow.rb', :last_stop, :last_stop_form, {},
-                'Set :night_bus from bin/songs/night_bus_flow.rb ("Night Bus: Last Stop", tech house at 126 BPM in A minor): ' \
+                'Set :night_bus ("Night Bus: Last Stop", tech house at 126 BPM in A minor): ' \
                 'drums, sub, bass, hooks, plucks, pad, riser; scenes intro..outro; knobs :cut, :space, :echo, :air, :morph; ' \
-                'its flow (play_form doc.form).  `demo` loads it.'],
+                'its flow (play_form doc.form).  `demo` loads it.',
+                'From bin/songs/night_bus_flow.rb (arrangement phase 2).'],
     tunnel_vision: ['bin/songs/tunnel_vision.rb', :tunnel_vision, :tunnel_vision_form, { play: false },
-                    'Set :tunnel_vision from bin/songs/tunnel_vision.rb ("Tunnel Vision", Kez Volta\'s drum & bass at 174 BPM in F minor, ' \
+                    'Set :tunnel_vision ("Tunnel Vision", drum & bass at 174 BPM in F minor, ' \
                     'the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, ' \
                     'the basses ducked by the drums\' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; ' \
-                    'its flow (play_form doc.form).  `demo :tunnel_vision` loads it.'],
+                    'its flow (play_form doc.form).  `demo :tunnel_vision` loads it.',
+                    'From bin/songs/tunnel_vision.rb, Kez Volta\'s song in the persona panel experiment of 2026-10-13 (research branch research-persona-edm).'],
+    memory_card: ['bin/songs/memory_card.rb', :memory_card, :memory_card_form, { play: false },
+                  'Set :memory_card ("Memory Card (Sunrise Mix)", optimistic atmospheric jungle at 165 BPM in D minor / F major): ' \
+                  'a sliced break played from chop patterns, sub, Reese, Rhodes, string pad, flute lead, ride; ' \
+                  'scenes intro..outro; its flow (play_form doc.form).  `demo :memory_card` loads it.',
+                  'From bin/songs/memory_card.rb, the song Nev Ashdown (Skylark Junction) wrote in the persona panel experiment ' \
+                  'of 2026-10-13 (research branch research-persona-jungle).'],
     n109: ['bin/songs/n109.rb', :n109, :n109_form, { play: false },
-           'Set :n109 from bin/songs/n109.rb ("N109", Kez Volta\'s half-time drum & bass at 174 BPM in F Phrygian, its second version): ' \
+           'Set :n109 ("N109", half-time drum & bass at 174 BPM in F Phrygian, its second version): ' \
            'rain, vinyl, the bounced ghost voice and its answer, five clack kit tracks, the talking sub, tape pads, the smear, the grain cloud, ' \
            'the downpour, the stop bell, the notch Reese; hall, plate, and dub buses; scenes weather..last_word; the knob :variant ' \
-           '(0 the first version, 1 the second) and the tracks\' preset knobs; its flow (play_form doc.form).  `demo :n109` loads it.'],
+           '(0 the first version, 1 the second) and the tracks\' preset knobs; its flow (play_form doc.form).  `demo :n109` loads it.',
+           'From bin/songs/n109.rb (n109-1, 2026-11-22), Kez Volta\'s half-time B-side in the persona panel\'s third round.'],
   }.freeze
 
   # The MIDI file script patches are saved from.
@@ -200,12 +290,53 @@ module MB::Sound
 
   # Saves library preset +name+ into +dir+ (presets/ by default), returning
   # its path.
+  # The library's instrument level: LUFS on an instrument's louder role
+  # phrase at gain 1, and the true peak's limit (see LIBRARY_LEVELS).
+  LIBRARY_LUFS = -12.0
+  LIBRARY_PEAK = 6.0
+
+  # The library entry of instrument preset +name+, or nil.
+  def self.library_instrument(name, family: :preset)
+    Library.index.entries(kind: :instrument).find { |e| e.family == family.to_sym && e.name == name.to_sym }
+  end
+
+  # Families of library instruments the level covers (presets here; struck
+  # instruments, booms, genre patches, and 808s in their own classes:
+  # Struck::LEVELS, Boom's preset levels, Genre::Patches::LEVELS, Bass808's
+  # level param).
+  LEVEL_FAMILIES = %i[preset struck boom genre_patch bass808].freeze
+
+  # The LUFS family +family+ sits at: booms 6 dB under (the maintainer's
+  # boom-3 pick, kept when he asked to level them all, 2026-12-02).
+  def self.library_lufs(family)
+    family.to_sym == :boom ? LIBRARY_LUFS - 6 : LIBRARY_LUFS
+  end
+
+  # [louder phrase, LUFS, dBTP, trim dB] for library instrument +name+ as
+  # shipped (each phrase of its Bench role rendered at gain 1, BS.1770),
+  # the trim being what it needs on top of its LIBRARY_LEVELS entry to
+  # sit at the library level.
+  def self.library_level_of(name, family: :preset)
+    entry = library_instrument(name, family: family) or raise ArgumentError, "No library instrument #{family}:#{name}"
+    key, lufs, peak = Library::Bench.level_of(entry)
+    return [nil, nil, nil, 0.0] unless key
+    [key, lufs, peak, [library_lufs(family) - lufs, LIBRARY_PEAK - peak].min]
+  end
+
+  # +graph+ at preset +name+'s library level (LIBRARY_LEVELS), as
+  # --save-level saves it.
+  def self.library_level(graph, name)
+    db = LIBRARY_LEVELS[name]
+    db ? graph.at(db.db) : graph
+  end
+
   def self.save_library_preset(name, dir: GraphIO.library_presets_dir)
     root = File.expand_path('..', __dir__)
     if (patch = LIBRARY_PRESET_PATCHES[name])
       script, which, *extra = patch
       env = { 'MB_SOUND_PRESETS' => dir }
-      out = IO.popen(env, [File.join(root, script), '-q', '-p', which.to_s, *extra, '--save', name.to_s, File.join(root, LIBRARY_PRESET_MIDI), err: [:child, :out]], chdir: root, &:read)
+      level = LIBRARY_LEVELS[name] ? ['--save-level', LIBRARY_LEVELS[name].to_s] : []
+      out = IO.popen(env, [File.join(root, script), '-q', '-p', which.to_s, *extra, *level, '--save', name.to_s, File.join(root, LIBRARY_PRESET_MIDI), err: [:child, :out]], chdir: root, &:read)
       raise "#{script} -p #{which} --save #{name} failed: #{out}" unless $?.success?
       library_preset_file(dir, name)
     elsif LIBRARY_PRESET_VOICES.include?(name)
@@ -215,9 +346,9 @@ module MB::Sound
           midi = Notes.new(LIBRARY_PRESET_MIDI)
           params = s[:knobs].to_h { |k, (value, range, description)| [k, { value: value, range: range, description: description }] }
           GraphIO.save(
-            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_voice(midi, name),
+            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(library_voice(midi, name), name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: 'bin/synths/library_voices.rb', kind: :synth,
-            meta: { description: library_voices_description(name), tags: s[:tags] }
+            meta: { description: library_voices_description(name), origin: library_voices_origin(name), tags: s[:tags] }
           )
         end
       end
@@ -228,9 +359,9 @@ module MB::Sound
           midi = Notes.new(LIBRARY_PRESET_MIDI)
           params = s[:knobs].to_h { |k, (value, range, description)| [k, { value: value, range: range, description: description }] }
           GraphIO.save(
-            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), halftime_patch(midi, name),
+            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(halftime_patch(midi, name), name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: 'bin/synths/halftime.rb', kind: :synth,
-            meta: { description: halftime_description(name), tags: s[:tags] }
+            meta: { description: halftime_description(name), origin: halftime_origin(name), tags: s[:tags] }
           )
         end
       end
@@ -242,26 +373,28 @@ module MB::Sound
         constants = params.to_h { |k, spec| [k, spec[:value].constant.named(k.to_s)] }
         graph = builder.call(input, constants)
         Dir.chdir(root) do
-          description = MB::Sound.public_send(:"#{File.basename(script, '.rb')}_description", "Effect :#{name}")
+          family = File.basename(script, '.rb')
+          description = MB::Sound.public_send(:"#{family}_description", name.to_s.delete_prefix("#{family}_").to_sym)
+          origin = MB::Sound.public_send(:"#{family}_origin", name)
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), graph,
-            inputs: { input: input }, params: params, from: script, kind: :effect, meta: { description: description }
+            inputs: { input: input }, params: params, from: script, kind: :effect, meta: { description: description, origin: origin }
           )
         end
       end
     elsif (rk = LIBRARY_PRESET_RACKS[name])
-      script, method, description = rk
+      script, method, description, origin = rk
       require File.join(root, script)
       MB::Sound.with_seed(0) do
         rack = Session.with_context(session: Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false))) {
           MB::Sound.public_send(method, name)
         }
         Dir.chdir(root) do
-          GraphIO.save(File.join(dir, "#{name}#{GraphIO::EXTENSION}"), rack, from: script, meta: { description: description })
+          GraphIO.save(File.join(dir, "#{name}#{GraphIO::EXTENSION}"), rack, from: script, meta: { description: description, origin: origin })
         end
       end
     elsif (st = LIBRARY_PRESET_SETS[name])
-      script, setup, form, form_options, description = st
+      script, setup, form, form_options, description, origin = st
       require File.join(root, script)
       MB::Sound.with_seed(0) do
         # (its own transport: the set sets the tempo and meter)
@@ -272,7 +405,7 @@ module MB::Sound
               MB::Sound.public_send(setup)
               MB::Sound.public_send(form, **form_options)
             end
-            GraphIO.save(File.join(dir, "#{name}#{GraphIO::EXTENSION}"), box.arrangement, from: script, meta: { description: description })
+            GraphIO.save(File.join(dir, "#{name}#{GraphIO::EXTENSION}"), box.arrangement, from: script, meta: { description: description, origin: origin })
           end
         ensure
           box.close
@@ -316,9 +449,28 @@ module MB::Sound
     script(
       check: [false, '-c', 'Save into a temporary directory and list presets whose text differs from presets/ (exit 1 if any)'],
       list: [false, '-l', 'List the library presets and where they come from'],
+      levels: [false, 'Measure library instruments against the library level and print what each needs (names: presets, family:name, or struck, boom, genre_patch, bass808)'],
     ) { |names, p|
+      given = names.map(&:to_s)
       names = names.empty? ? library_preset_names : names.map(&:to_sym)
-      if p.list
+      if p.levels
+        # (names: presets, family:name, or a family; none: every family)
+        pairs = if given.empty?
+                  LEVEL_FAMILIES.flat_map { |f| Library.index.entries(kind: :instrument).select { |e| e.family == f }.map { |e| [f, e.name] } }
+                else
+                  given.flat_map { |g|
+                    f, n = g.include?(':') ? g.split(':', 2).map(&:to_sym) : [nil, g.to_sym]
+                    next Library.index.entries(kind: :instrument).select { |e| e.family == n }.map { |e| [n, e.name] } if f.nil? && LEVEL_FAMILIES.include?(n)
+                    [[f || :preset, n]]
+                  }
+                end
+        pairs.select { |f, n| library_instrument(n, family: f) }.each do |f, n|
+          key, lufs, peak, trim = library_level_of(n, family: f)
+          now = f == :preset ? format('level %+5.1f, ', LIBRARY_LEVELS.fetch(n, 0.0)) : ''
+          puts format('%-26s %-14s %7.2f LUFS %6.2f dBTP  %sneeds %+5.1f more', "#{f}:#{n}", key, lufs || -Float::INFINITY, peak || -Float::INFINITY, now, trim)
+          $stdout.flush
+        end
+      elsif p.list
         names.each do |n|
           src = LIBRARY_PRESET_PATCHES[n]&.then { |s, w, *| "#{s} -p #{w}" } ||
                 (LIBRARY_PRESET_VOICES.include?(n) ? "bin/synths/library_voices.rb -p #{n}" : nil) ||

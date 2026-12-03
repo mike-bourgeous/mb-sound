@@ -204,6 +204,29 @@ module MB
           MB::Sound.seq(*values).len(per).played_by(chop_instrument(from, spread))
         end
 
+        # The events #chop's clip plays for +steps+ (slice indices or names,
+        # [slice, semitones] Arrays, T, R, nil; no Samples or other steps),
+        # made without building the clip: for generators that chop a cycle
+        # at a time (MB::Sound#chops).
+        def chop_events(steps, per: 1/16r, from: 36, spread: 1)
+          from = Sample.note_number(from).round
+          list = chop_list
+          out = []
+          steps.each_with_index do |s, i|
+            v = chop_step(s, list, from, Integer(spread))
+            if v.nil? || v.rest?
+              next
+            elsif v.tie?
+              out[-1] = out[-1].with(length: out[-1].length + per) if out.last && out.last.end_time == per * i
+            elsif v.value && v.length.nil? && v.clip.nil?
+              out << Sequence::Event.new(start: per * i, length: per, value: v.value, velocity: v.velocity || Sequence::Clip::DEFAULT_VELOCITY, pitch: v.pitch)
+            else
+              raise ArgumentError, "chop_events takes slices, names, [slice, semitones], T, and R (got #{s.inspect})"
+            end
+          end
+          out
+        end
+
         # Warns when +steps+ are one slice followed only by ties that hold
         # it past its end (see #chop; melodic-808-1: a Bench line's
         # `brk.chop(0, *[T] * 31)` played one hit per two bars).  Named
@@ -300,9 +323,9 @@ module MB
           when nil, :rest then nil
           when Symbol, Integer then chop_value(s, 0, nil, list, from, spread)
           when Array
-            raise ArgumentError, "A chop step Array is [slice, semitones] (got #{s.inspect})" unless (2..3).cover?(s.length)
-            opts = s[2] || {}
-            chop_value(s[0], s[1], opts[:vel] || opts[:velocity], list, from, spread)
+            # (the Array form is shared with drummer chops: Sequence::Chop)
+            h = Sequence::Chop.hit_of(s)
+            chop_value(h.index, h.semitones, h.velocity, list, from, spread, rev: h.reverse)
           when Sample
             idx = list.index([s.start, s.stop])
             raise ArgumentError, "#{s} isn't one of these slices or named runs" unless idx
@@ -313,11 +336,11 @@ module MB
           end
         end
 
-        def chop_value(slice, semitones, vel, list, from, spread)
+        def chop_value(slice, semitones, vel, list, from, spread, rev: false)
           idx = slice.is_a?(Symbol) ? list.index(absolute(@names.fetch(slice) { raise ArgumentError, "No slice named #{slice.inspect}" })) : nil
           idx ||= Integer(slice) % length if slice.is_a?(Integer)
           raise ArgumentError, "Unknown chop step #{slice.inspect}" unless idx
-          step = Sequence::Seq.step(chop_key(idx, false, list.length, from, spread)).pitch(semitones)
+          step = Sequence::Seq.step(chop_key(idx, rev, list.length, from, spread)).pitch(semitones)
           vel ? Sequence::Seq::Step.new(**step.to_h.merge(velocity: vel.to_f)) : step
         end
       end

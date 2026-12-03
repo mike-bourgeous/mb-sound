@@ -210,8 +210,7 @@ module MB
         notes: 'Dance music for club systems: mono below 120 Hz, gentle glue (2:1 RMS, 3 dB over the target), the top ' \
                'octave above 18 kHz rolled off (lossy encoders cut it anyway, and their decoded peaks grow less; air: :dynamic, :band, false), a fast ' \
                'limiter 2 dB over the ceiling for transients, then a true-peak limiter at -0.5 dBTP; -8.5 LUFS ' \
-               'integrated.  "Less clipping, more limiting" (maintainer, 2026-10-13; mastering-2 Bench: the two limiters ' \
-               'for dnb and techno); clip: true puts a gentle softclip(0.9, 1.4) in place of the fast limiter.  At ' \
+               'integrated: less clipping, more limiting; clip: true puts a gentle softclip(0.9, 1.4) in place of the fast limiter.  At ' \
                '-0.5 dBTP decoded MP3/AAC peaks can still pass 0 dBTP on dense masters (reports say so).',
         source: 'Maintainer picks 2026-10-13/17 (low crest, near max true peak, -0.5 dBTP shares); genre templates dnb/house/techno; ' \
                 'Giannoulis et al. 2012 (compressor design); BS.1770-4 Annex 2 (true peak)'
@@ -236,20 +235,21 @@ module MB
                'can take).  No brickwall limiter: the cutting engineer sets the level, so peaks stay under -1 dBTP by ' \
                'trim alone (renders lower the trim instead of limiting; peaky mixes land under the -14 LUFS target).  ' \
                'A soft clipper last rounds the peaks off (its limit 0.5 dB under the ceiling, the knee 6 dB under that), so ' \
-               'a 909 kick or a break reaches the target ("vinyl that clips first", on by default since 2026-10-22; ' \
-               'clip: false for trim alone).',
+               'a 909 kick or a break reaches the target (vinyl that clips first; clip: false for trim alone).',
         source: 'RIAA equalization curve (IEC 60098); genre :jungle (mono below 150 Hz for vinyl); common cutting-room ' \
                 'advice (mono lows, controlled sibilance, headroom), from memory'
       preset :hot, about: 'Hot: glue, then drive into a clipper and a true-peak limiter', tags: %i[loud clipped],
         defaults: { lufs: -8.5, ceiling: -0.5.db, mono: false, glue: true, measure: :bars },
-        notes: 'Kez Volta\'s drum & bass master from "Tunnel Vision" (bin/synths/dnb.rb dnb_master) as a preset: ' \
-               'a 2:1 glue compressor at -14 dBFS on the mix as it arrives (before the trim, as Kez had it), the trim ' \
-               '(Kez drove 11 dB), a hard softclip(0.6, 1.0), and a true-peak limiter at -0.5 dBTP (60 ms release).  ' \
+        notes: 'A drum & bass club master as a preset: ' \
+               'a 2:1 glue compressor at -14 dBFS on the mix as it arrives (before the trim), the trim ' \
+               '(11 dB of drive in the song it came from), a softclipper 3 dB above full scale (softclip(0.85, 1.41); clip_limit: 0.db ' \
+               'for the song\'s own hard softclip(0.6, 1.0)), and a true-peak limiter at -0.5 dBTP (60 ms release), which takes ' \
+               'more of the drive than the clipper.  ' \
                'Louder and brighter drops than :club, with audible clipping on dense parts.  Renders measure ' \
                'the bars\' loudness distribution by default (measure: :bars, the quieter quarter of the bars at ' \
-               'the target), so the clipper closes the gap between drops and breakdowns.  `drive: 11.db` is Kez\'s ' \
-               'render exactly.',
-        source: 'Kez Volta, persona panel 2026-10-13 (research-persona-edm); maintainer\'s omnibus9 Bench pick ' \
+               'the target), so the clipper closes the gap between drops and breakdowns.  `drive: 11.db` is that ' \
+               'song\'s render exactly.',
+        source: 'Kez Volta\'s master from "Tunnel Vision" (bin/synths/dnb.rb dnb_master), persona panel 2026-10-13 (research-persona-edm); maintainer\'s omnibus9 Bench pick ' \
                 '(2026-10-18: "I like the direction but now the breakdown is too quiet")'
       preset :match, about: 'Match: a reference track\'s loudness and tilt', tags: %i[reference],
         defaults: { mono: false, glue: true, tilt: true },
@@ -264,12 +264,18 @@ module MB
         source: 'Long-term average spectrum matching as in reference-matching mastering tools (the tilt only: a slope, not ' \
                 'a matching EQ curve); BS.1770-4 (loudness, true peak); listen-1 (2026-10-30)'
 
+      # :hot's softclipper: softclip(0.6, 1.0) times +clip_limit:+, which
+      # is 3 dB unless given (the maintainer, 2026-12-03: "Raise :hot by 3
+      # dB"; 0 dB, full scale, before).
+      HOT_CLIP = [0.6, 1.0].freeze
+      HOT_CLIP_LIMIT = 3.db
+
       # Options of .from_preset: every preset takes COMMON_OPTIONS, and some
       # their own (PRESET_OPTIONS); an option a preset would ignore raises
       # (decks-1, 2026-10-22; Nev's N14: `master(:vinyl, clip: true)` was
       # accepted and did nothing).
       COMMON_OPTIONS = %i[lufs platform ceiling drive ride mono glue measure loudest_bars percentile energy].freeze
-      PRESET_OPTIONS = { club: %i[clip air], vinyl: %i[clip de_ess], match: %i[reference tilt] }.freeze
+      PRESET_OPTIONS = { club: %i[clip air], vinyl: %i[clip de_ess], match: %i[reference tilt], hot: %i[clip_limit] }.freeze
       OPTIONS = (COMMON_OPTIONS + PRESET_OPTIONS.values.flatten).uniq.freeze
 
       # What a render's target measures (+measure:+): the song's integrated
@@ -563,11 +569,22 @@ module MB
 
         # Kez's chain (see the :hot preset): the glue reads the mix
         # before the trim, as in bin/synths/dnb.rb's dnb_master.
+        # +clip_limit:+ (HOT_CLIP_LIMIT, 3 dB, by default) scales the softclipper
+        # (threshold and limit): above 1 the peaks it would have flattened
+        # reach the true-peak limiter instead, which takes more of the
+        # drive (fixes-21, the maintainer on Tunnel Vision: "Put more of
+        # the drive into the limiter and less into the clipper").  Measured:
+        # a higher threshold alone barely changed the clipping, since the
+        # trimmed peaks pass full scale and meet the limit of 1.0.
         def hot_steps(o, _target, ceiling)
           steps = mono_steps(o)
           steps << [:compress, [], { threshold: -14.db, ratio: 2, knee: 6, attack: 0.01, release: 0.12 }] if o[:glue]
           steps << [:trim, [], {}]
-          steps << [:softclip, [0.6, 1.0], {}]
+          k = Decibels.gain_of(o.fetch(:clip_limit, HOT_CLIP_LIMIT), 'clip_limit', above_one: true)
+          unless k.is_a?(Numeric) && k >= 1 && k <= 4
+            raise ArgumentError, "clip_limit: scales :hot's softclipper, 1 (full scale) to 4 (got #{o[:clip_limit].inspect})"
+          end
+          steps << [:softclip, HOT_CLIP.map { |v| v * k }, {}]
           steps << [:limit, [], { ceiling: ceiling, release: 0.06 }]
         end
 

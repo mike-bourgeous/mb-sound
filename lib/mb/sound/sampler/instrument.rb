@@ -56,6 +56,44 @@ module MB
 
         attr_reader :name, :lineage
 
+        # How long a reversed hit lasts (#reversed, #play's +reverse+): a
+        # sixteenth note, like a reversed slice of a break cut in
+        # sixteenths, so it rises into the next step.
+        REVERSE_LENGTH = 1/16r
+
+        # The fade-in (seconds) at a trimmed reversed hit's start (#reversed),
+        # where the cut lands inside the sound.
+        REVERSE_FADE = 0.002
+
+        # This instrument with every region's sample reversed (views; keys,
+        # velocities, tuning, envelope, and filter kept; start offsets
+        # dropped), each first trimmed to +length+ (seconds or a Length; the
+        # whole sample if nil or longer) with a REVERSE_FADE fade-in: what
+        # #play plays reverse-marked notes on, the head of each hit
+        # backwards (a snare's tail would take a second to rise).  Made once
+        # per length.
+        def reversed(length = nil)
+          samples = length && (length.is_a?(Integer) ? length : Length.samples(length, sample_rate: 48000).round)
+          @reversed ||= {}
+          @reversed[samples] ||= if @layers
+                                   Instrument.new(layers: @layers.map { |l| l.reversed(samples) }, mips: @mips, name: @name && "#{@name} reversed", drum_map: @drum_map)
+                                 else
+                                   regions = @regions.map { |r|
+                                     s = r.sample
+                                     s = s.trim(0...samples).fade(in: REVERSE_FADE) if samples && s.length > samples
+                                     r.dup.tap { |c| c.sample = s.rev; c.offset = 0 }.freeze
+                                   }
+                                   Instrument.new(regions, split: @split, mips: @mips, envelope: @envelope, filter: @filter, modulation: @modulation,
+                                                           name: @name && "#{@name} reversed", drum_map: @drum_map)
+                                 end
+        end
+
+        # The samples (at 48 kHz) of REVERSE_LENGTH at the build-time tempo
+        # (Sequence.current_transport).
+        def self.reverse_samples
+          (Sequence.current_transport.seconds(Sequence::Duration.whole_notes(REVERSE_LENGTH)) * 48000).round
+        end
+
         # The Drums::Roles::Map that moved this kit's keys (#remap_keys;
         # SoundFont drum kits), or nil.
         attr_reader :drum_map
@@ -76,6 +114,7 @@ module MB
 
           @ends = ends
           @drum_map = drum_map
+          @reversed = nil # (#reversed)
           @layers = layers&.dup&.freeze
           raise ArgumentError, 'Layers are Sampler::Instruments' if @layers && !@layers.all?(Instrument)
           regions = @layers.flat_map(&:regions) if @layers
@@ -333,17 +372,41 @@ module MB
         # behavior.  Only the newest note at the jump resumes (in a Synth,
         # on the lane its allocator gives it); a clip swap resumes nothing
         # from before the swap, and clips on their own clocks nothing.
+        #
+        # +reverse+ (chop-gen-2): notes with a reverse mark (Notes#reverse_mark:
+        # a drummer chop's reversed step, or MIDI::Event::REVERSE_CC held on
+        # live MIDI) play their region backwards: its first REVERSE_LENGTH
+        # (a sixteenth at the tempo when the voice is built), reversed, so
+        # it rises into the next step as a reversed slice does (#reversed:
+        # the same regions with their samples trimmed and reversed, on a
+        # second sampler voice taking those notes).  :auto (the default) reads marks when the
+        # voice's source may carry them (MIDI.marked?: clips and generator
+        # clips that make them), true always (live keyboards sending the
+        # CC), false never.  A reversed note doesn't resume at a seek, and
+        # a forward note doesn't cut a reversed one still ringing (they
+        # play on separate voices).
         def play(source = nil, trigger: nil, number: nil, freq: :auto, gate: :auto, shift: :auto, start: nil, transpose: 0, declick: DECLICK,
-                 interpolation: nil, mips: nil, seed: nil, steal_fade: true, lanes: false, resume: :auto, reach: nil, ends: nil)
+                 interpolation: nil, mips: nil, seed: nil, steal_fade: true, lanes: false, resume: :auto, reach: nil, reverse: :auto, ends: nil)
           if source && !source.is_a?(MB::Sound::Notes)
             raise ArgumentError, "Play a sampler from a synth voice (v), trigger:/number:, or a MIDI source (got #{source.inspect})" unless midi_source?(source)
             return sampler(source, transpose: transpose, start: start, declick: declick, interpolation: interpolation, mips: mips, steal_fade: steal_fade, lanes: lanes,
-                                   **(resume == :auto ? {} : { resume: resume }), **(ends.nil? ? {} : { ends: ends }))
+                                   **(resume == :auto ? {} : { resume: resume }), **(reverse == :auto ? {} : { reverse: reverse }), **(ends.nil? ? {} : { ends: ends }))
           end
           ends = @ends if ends.nil?
           raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless ENDS.include?(ends)
           raise ArgumentError, "resume: is :auto, true, or false (got #{resume.inspect})" unless [:auto, true, false].include?(resume)
+          raise ArgumentError, "reverse: is :auto, true, or false (got #{reverse.inspect})" unless [:auto, true, false].include?(reverse)
           resume = source && (resume == :auto ? resumes? : resume)
+          if source && (reverse == true || (reverse == :auto && MIDI.marked?(source, :reverse)))
+            # (forward notes on this voice, reversed ones on #reversed's)
+            r = source.reverse_mark
+            trig = trigger || source.trigger
+            opts = { number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose, declick: declick, interpolation: interpolation,
+                     mips: mips, seed: seed, steal_fade: steal_fade, lanes: lanes, reach: reach, reverse: false, ends: ends }
+            fwd = play(source, trigger: trig * (1.0 - r), resume: resume, **opts)
+            back = reversed(Instrument.reverse_samples).play(source, trigger: trig * r, resume: false, **opts)
+            return fwd + back
+          end
 
           if lanes
             raise ArgumentError, 'lanes: follows a synth voice\'s MIDI channel; play the instrument from a voice (v)' unless source

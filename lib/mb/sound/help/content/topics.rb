@@ -106,7 +106,7 @@ module MB
         `with_phase` moves any shape's start (`help :lfo` has the table).
       TEXT
       commands :silence, :impulse
-      dsl :ramp, :square, :triangle, :sine, :pulse, :pwm, :fm, :pm, :fm_feedback, :sync, :unison, :swarm,
+      dsl :ramp, :square, :triangle, :sine, :pulse, :pwm, :fm, :log_fm, :pm, :fm_feedback, :sync, :unison, :swarm,
         :wavetable, :harmonics, :noise, :lfo, :transpose, :glide
       note :oscillators, :numbers_lengths_phases
       see :envelopes, :filters, :random
@@ -115,6 +115,15 @@ module MB
       end
       example 'FM bell' do
         bg :try, 440.hz.fm(660.hz.at(400) * env([[1, 0], [0, 1.5, 60]])).at(-16.db) * env([[1, 0.005], [0, 2, 40]])
+      end
+      example 'FM with an index envelope: bright at the strike, mellow as it rings' do
+        bg :try, 220.hz.fm(550.hz, fm_env(0.002, 1.5) * 900).at(-16.db) * adsr(0.002, 2, 0, 0.5)
+      end
+      example 'a linear pitch drop with fm: 400 Hz down to 100 Hz' do
+        bg :try, 100.hz.fm(env(0.001, 0.25, 0, 0.1), 300).at(-12.db) * adsr(0.002, 0.5, 0, 0.2)
+      end
+      example 'a pitch drop in semitones with log_fm: two octaves down to 100 Hz' do
+        bg :try, 100.hz.log_fm(env(0.001, 0.25, 0, 0.1), 24).at(-12.db) * adsr(0.002, 0.5, 0, 0.2)
       end
       example 'a filter sweep that rises each bar and jumps back on the downbeat' do
         bg :try, 110.hz.saw.at(-16.db).lp4(1.bar.lfo.drumramp.at(150..2000)).until(2.bars)
@@ -206,10 +215,13 @@ module MB
         Envelopes land exactly on their targets at whole samples; curves
         are signed dB (+60 falls like a 60 dB exponential).  Without a gate
         they are one-shots.  `tween(values, step)` moves through keyframes
-        with `step` between each two (not the whole length):
-        `tween([100.hz, 5000.hz, 100.hz], 2.bars)` takes 4 bars to come
-        back down, then (looping) takes 2 more back to its first value;
-        `tween([100.hz, 5000.hz], 2.bars)` is up and down in 4 bars.
+        once, with `step` between each two (not the whole length), and
+        holds the last: `tween([300.hz, 3000.hz], 2.bars)` rises over two
+        bars and stays open; `tween([100.hz, 5000.hz, 100.hz], 2.bars)`
+        takes 4 bars to come back down.  It starts at its first keyframe
+        when it launches.  `loop: true` repeats it, back to the first value
+        over one more step: `tween([100.hz, 5000.hz], 2.bars, loop: true)`
+        is up and down every 4 bars.
         `curve:` may be a list, one per step, cycling like the steps
         (breakpoint automation, each segment with its own shape: `:hold
         :linear :fast :slow :smooth :sharp`), and so may a glide's `shape:`, one
@@ -228,8 +240,11 @@ module MB
       example 'a plucked note' do
         bg :try, 220.hz.saw.at(-12.db).lp4(300 + env([[3000, 0.002], [0, 0.4, 40]])) * env([[1, 0.002], [0, 0.8, 60]])
       end
-      example 'a curve per step: up fast, hold and drop, then back along :sharp' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp])).until(2.bars)
+      example 'a filter that opens over a bar and stays open (a one-shot tween)' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz], 1.bar)).until(2.bars)
+      end
+      example 'a curve per step: up fast, hold and drop, then back along :sharp (looping)' do
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 3000.hz, 600.hz], 2.beats, curve: [:fast, :hold, :sharp], loop: true)).until(2.bars)
       end
       example 'a glide shape per note: :fast, then :hold, in turn' do
         bg :try, seq(A2, E3, C3, G3).n4.loop.synth(voices: 1) { |v| v.hz.glide(150.ms, shape: [:fast, :hold]).saw.at(-18.db) * v.amp_env }.until(2.bars)
@@ -270,7 +285,7 @@ module MB
         bg :try, noise.at(0.3).bandpass_series(110, count: 24, width: 20.cents, pan: per_harmonic(0.15.hz.lfo, phase: 0...1, rate: 1..2), normalize: true).at(-12.db).until(4.bars)
       end
       example 'a swept four-pole (one bar up, one bar down: the length is per step)' do
-        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar), resonance: 0.6).until(2.bars)
+        bg :try, 55.hz.saw.at(-16.db).lp4(tween([200.hz, 4000.hz], 1.bar, loop: true), resonance: 0.6).until(2.bars)
       end
       example 'a gentle 6 dB/octave treble shelf on a one-pole lowpass' do
         bg :try, 110.hz.saw.at(-16.db).lp1(2000).filter(:highshelf1p, cutoff: 4000, gain: 6.db).until(2.bars)
@@ -475,11 +490,15 @@ module MB
 
         Grids join two ways: bars with `|` in one grid (`bd: 'x...x... |
         x.x.x...'`), or whole grids in turn with `seq(verse, fill)`.
+        Grid characters: `x` a hit, `X` an accent, `1` (softest) to `9`
+        (as loud as `X`; `5` is about `x`): velocity is the square root of
+        the digit / 9, and kits answer velocity steeply (on the acoustic
+        kits a `3` is about 5 dB under `x`, a `1` about 20 dB).
 
         Kits by kind: `kit(:acoustic)` (also `:jazz`, `:hand_percussion`,
         `:gm`) is the first installed SoundFont kit of its list, else a
-        drum machine (one line in the console names the package:
-        avldrums.lv2-soundfont).  Every kit plays drum roles: GM names
+        drum machine (one line names the package: avldrums.lv2-soundfont;
+        another names rows a font has no sound for).  Every kit plays drum roles: GM names
         plus `half_open_hat`, `hat_swish`, `ride_shank`, `crash3`, chokes,
         and tom rims, each kit playing what it has for them (a 909's open
         hat for a half-open one; the acoustic kits' rack tom for GM's high
@@ -677,7 +696,20 @@ module MB
         `.lofi(:s950)`, `.stretch(1.25)`.  `brk.chop(:k, T, :s, [:s, 2],
         brk[:s].rev)` writes a chop clip: keys of `brk.keymap` (slices from
         C2) with a pitch mark on each hit, so `amen.transpose(2)` pitches
-        every hit and a keyboard plays the same slices.  `brk.keymap(split:
+        every hit and a keyboard plays the same slices; `[:s, 0, rev:
+        true]` is the same as `brk[:s].rev`.  `chop` works on a drummer
+        too, in the same steps counted in sixteenths: `drummer.chop(0, T, 2,
+        7, 4, T, [4, 2], 7)` (a grid or drum clip) plays on any kit or over
+        MIDI.  Every kit plays the pitch: SoundFont and sample kits pitch
+        the sample, drum machines their tonal voices (bodies; noise and
+        metal keep theirs; `pitch: :velocity` or `:toms` instead).  A
+        reversed step plays the hit's first sixteenth backwards where the
+        hit is a sample (SoundFont kits, the 909's cymbals) and swells into
+        the next step on synthesized drums; MIDI out sends it as CC 89
+        around the note (`reverse: :swell` writes the swell as notes,
+        `:skip`, `:hit`; a live keyboard holding CC 89 plays reversed into
+        `sampler(midi, reverse: true)`).  `chops(brk)` generates chop
+        phrases (`help :generative`).  `brk.keymap(split:
         C4)` plays the last slice chromatically above C4.  Play with
         `clip.sampler(brk)` (one truncating voice), `sample.play(v)` in a
         synth, `sfz(path)` and `sf2(path, preset)` instruments (`help
@@ -724,7 +756,7 @@ module MB
         brk = rec.slices(32).name(k: 0..1, h: 2..3, s: 4..5, g: 7)
         bg :try, brk.chop(:k, T, :h, :g, :s, T, [:g, 2], :k, T, :k, :h, T, :s, T, [:s, 3], brk[:s].rev).loop.transpose(3).sampler(brk).at(-14.db)
       end
-      example 'a resampled bass, looped' do
+      example 'a resampled bass, looped from 0.1 s to 0.4 s (loop points are seconds, samples, or lengths)' do
         bass = 55.hz.saw.lp4(700, resonance: 0.3).bounce(1.beat, root: A1).looped(0.1..0.4, mode: :ping_pong)
         bg :try, seq(A1, C2, E1, G1).n4.loop.sampler(bass).at(-12.db).until(2.bars)
       end
@@ -1019,8 +1051,10 @@ module MB
     Help.topic :sequences, 'Clips and sequences', group: :time do
       about <<~TEXT
         Immutable clips in exact whole notes: `seq(C4, E4, G4).n8`,
-        `seq([C3, E3, G3], chord(:min7, root: :d)).n2` (chord steps),
-        `grid('x...')` (sixteenths; `grid(8, 'x.x.')`); a clip is a MIDI source (`clip.tone`, `clip.env`,
+        `seq([C3, E3, G3], chord(:min7, root: :d)).n2` (chord steps;
+        one chord with its own length in a phrase: `seq(G4.n8,
+        seq([C5, Eb5]).n2, A4.n4)`; a length after a phrase fills only
+        steps without one), `grid('x...')` (sixteenths; `grid(8, 'x.x.')`); a clip is a MIDI source (`clip.tone`, `clip.env`,
         `clip.synth`) and has transforms (transpose, swing, chance, ...).
         `rotate(1.n8)` wraps notes around the clip, `shift(1.n8)` moves
         them without wrapping (notes that leave drop out; live streams only
@@ -1079,7 +1113,18 @@ module MB
         adds hits), `hold: 2` repeats each random bar, `fill every: 8`
         fills phrase ends (`energy: true` grows the fill with the
         energy); `rhythm(field, [1, 0, 0.5, 0] * 4)` is one
-        melodic row.  Steer them live: options like `density:`, `mutate:`,
+        melodic row.  `chops(drummer)` chops a drummer (a grid or drum
+        clip, for any kit or MIDI out) or a break's slices
+        (`chops(breakbeat(:jungle).slices(32))`) a bar at a time, jungle
+        style: each bar a plain chop of the source's bar, with edits by
+        `energy:` (a snare reversed into the next big hit, a snare a
+        sixteenth early, a double kick, a stutter, snares climbing in the
+        key's scale, ghosts moved) and a pitched snare roll ending every
+        `phrase:` (8 bars; the rising roll at higher energy); `edits:
+        %i[stutter climb]` picks the edits, `fill: :rise` the fill.  Pitched
+        hits play pitched on every kit, and reversed hits backwards where
+        the hit is a sample, as a swell on synthesized drums (`help
+        :sampler` for `chop` of a drummer).  Steer them live: options like `density:`, `mutate:`,
         `energy:`, `chance:` take knobs (`knob(:busy)`, `cc(1)`, tempo LFOs,
         `knob(:reg).choose(A2..A4, A3..A5)` for `range:`), read for the
         start of what they steer.  `beats` reads every beat (`decide:
@@ -1118,7 +1163,7 @@ module MB
         name.  Two of one kind only: a drum beat doesn't morph into a
         pitched line.
       TEXT
-      commands :tones, :chord, :weights, :harmony, :progression, :generate, :strikes, :dice, :melody, :motifs, :beats, :rhythm
+      commands :tones, :chord, :weights, :harmony, :progression, :generate, :strikes, :dice, :melody, :motifs, :beats, :rhythm, :chops
       note :generative
       see :sequences, :random, :long_form
       example 'a melody that blurs and changes key' do
@@ -1152,6 +1197,13 @@ module MB
         knob :energy, 0.5
         bg :try, tr909(beats(16, energy: knob(:energy)) { kick [1, 0, 0, 0] * 4, keep: [0, 8]; hat [0.8] * 16 }).at(-18.db)
         turn :energy, 2.bars.lfo.square.at(0.05..1)
+      end
+      example 'break-chop phrases of a drummer, busier as the energy rises' do
+        knob :energy, 0.4
+        drummer = grid(16, kick: 'X.....x...X..x..|X.....x..xX.....', snare: '....X..3.2..X..3|.2..X..3.2..X.32',
+                           hat: 'x.x.x.x.x.x.x.x.|x.x.x.x.x.x.x.x.')
+        bg :try, kit(:acoustic).(chops(drummer, energy: knob(:energy), seed: 4)).at(-18.db)
+        turn :energy, 0.9, over: 8
       end
       example 'one beat morphing into another (dnb at 0, house at 1 of the knob drums/morph)' do
         track :try_drums, :tr909, q: 1
@@ -1427,9 +1479,10 @@ module MB
         `demo` loads a whole set into the session, paused at bar 1: Night
         Bus (bin/songs/night_bus_flow.rb), tech house at 126 BPM with 12
         tracks, 12 scenes, 5 knobs, a master chain, and its song form;
-        `demo :tunnel_vision` and `demo :n109` load the others (the
-        list is below; in N109, `turn :variant, 0, over: 8.bars` moves the
-        whole song from Kez Volta's second version to his first).
+        `demo :tunnel_vision`, `demo :n109`, and `demo :memory_card` load
+        the others (the list is below; in N109, `turn :variant, 0, over:
+        8.bars` moves the whole song from its second version to its
+        first).
         Nothing plays until you do something: `go :groove` launches a
         scene, `turn :cut, 3000, over: 2` opens the hook's filter, `play_form
         demo.form` plays the whole song (steer it with `loop!`, `onward`,

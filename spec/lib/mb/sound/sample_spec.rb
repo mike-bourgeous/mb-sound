@@ -32,6 +32,8 @@ RSpec.describe(MB::Sound::Sample, :aggregate_failures) do
       expect { MB::Sound::Sample.new(ramp, loop_mode: :forward) }.to raise_error(ArgumentError, /needs a loop/)
       expect { MB::Sound::Sample.new(ramp, loop_mode: :wobble) }.to raise_error(ArgumentError, /Unknown loop mode/)
       expect { s.looped(10...5) }.to raise_error(ArgumentError, /loop/)
+      # (fixes-21: fractions read as seconds; the error says the units and the length)
+      expect { s.looped(0.35..0.95) }.to raise_error(ArgumentError, /0\.35\.\.0\.95: positions from the region's start, Floats seconds, Integers samples, or Lengths; this one is 0\.100 s, 4800 samples/)
     end
 
     it 'is a frozen value' do
@@ -105,6 +107,15 @@ RSpec.describe(MB::Sound::Sample, :aggregate_failures) do
       expect(x.lofi(rate: 8000).data).not_to eq(x.data)
       expect { x.lofi(:tape) }.to raise_error(ArgumentError, /Unknown lofi preset/)
       expect { x.lofi }.to raise_error(ArgumentError, /preset or rate/)
+    end
+
+    it 'takes a rate first as rate: (fixes-21: lofi(18_900) raised NoMethodError to_sym)' do
+      x = MB::Sound::Sample[Numo::SFloat.cast(Numo::DFloat.new(4800).seq.map { |i| Math.sin(i * 0.3) })]
+      ref = x.lofi(rate: 18_900, bits: 12).data
+      expect(x.lofi(18_900, bits: 12).data).to eq(ref)
+      expect(x.lofi(18_900.hz, bits: 12).data).to eq(ref)
+      expect { x.lofi(18_900, rate: 8000) }.to raise_error(ArgumentError, /give one/)
+      expect { x.lofi([1]) }.to raise_error(ArgumentError, /lofi takes a preset .* lofi\(rate: 18_900, bits: 12\)/)
     end
 
     it 'reads :s950 and :sp1200 drop-sample, :mpc60 clean, unless told otherwise' do

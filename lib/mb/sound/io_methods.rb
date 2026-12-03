@@ -117,7 +117,9 @@ module MB
           @filename = filename
         end
 
-        def to_s = "#{@filename} exists; overwrite: true replaces it (scripts: -f)"
+        # (fixes-21: -f is song_script's option; a plain song file renders
+        # with overwrite: true)
+        def to_s = "#{@filename} exists; overwrite: true replaces it (a song_script's -f)"
       end
 
       # Opens the given file as an output stream with a :write method.  The

@@ -48,6 +48,10 @@ module MB
         # Morph).
         attr_reader :slots
 
+        # The note marks its events may carry besides cycle 0's (an Array
+        # of :pitch, :reverse, :flam; MIDI.marked?), or nil.
+        attr_reader :marks
+
         # +length+ is the cycle length in whole notes; +reach+ the latest
         # end of any event from its cycle's start (2 cycles by default:
         # notes up to a cycle long), which tells clips how far back to look
@@ -55,8 +59,10 @@ module MB
         # steered: the block is also called with the values decided for the
         # cycle as keywords (`{ |cycle, dice, density:| }`).  +slots+ (a
         # Slots) says how a morph cuts its events (one beat by default; drum
-        # beats by drum and step: MB::Sound#beats).
-        def initialize(length, seed:, name: nil, reach: nil, steer: nil, slots: nil, &block)
+        # beats by drum and step: MB::Sound#beats).  +marks+ lists the note
+        # marks its events may carry (kits build per-note pitch and reverse
+        # for them; MIDI.marked?).
+        def initialize(length, seed:, name: nil, reach: nil, steer: nil, slots: nil, marks: nil, &block)
           raise ArgumentError, 'A generator needs a block: { |cycle, dice| events }' unless block
           @length = length
           @reach = reach ? reach.to_r : length * 2
@@ -66,6 +72,7 @@ module MB
           @block = block
           @steer = steer
           @slots = slots || Slots::BEAT
+          @marks = marks&.dup&.freeze
           @cache = {}
           @mutex = Mutex.new
           @stats = { cycles: 0, notes: 0, seconds: 0.0, worst: 0.0, worst_cycle: nil }
@@ -184,6 +191,7 @@ module MB
           marks ||= {}
           unknown = marks.keys - MB::Sound::SequenceMethods::EVENT_MARKS
           raise ArgumentError, "#{name} made unknown event marks #{unknown.inspect}" unless unknown.empty?
+          marks = marks.merge(reverse: Sequence::Event.reverse_mark(marks[:reverse])) if marks.key?(:reverse)
           Sequence::Event.new(
             start: time(start, name), length: time(len, name), value: value,
             velocity: velocity.nil? ? Sequence::Clip::DEFAULT_VELOCITY : velocity.to_f.clamp(0.0, 1.0), **marks
