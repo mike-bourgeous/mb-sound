@@ -150,7 +150,18 @@ module MB
                 state[:xruns] = s.underruns.to_s.freeze
               end
               x = c.text(x, 0, -'  xruns ', :dim)
-              c.text(x, 0, state[:xruns], s.underruns > (state[:xruns_at_start] ||= s.underruns) ? :bad : :ok)
+              x = c.text(x, 0, state[:xruns], s.underruns > (state[:xruns_at_start] ||= s.underruns) ? :bad : :ok)
+            end
+            # A sound card queue raised after dropouts (live-low-1: the
+            # queue's messages say each change of direction once; the row
+            # carries its size)
+            if s.queue && s.queue_base && s.queue > s.queue_base
+              unless state[:queue_of] == s.queue
+                state[:queue_of] = s.queue
+                state[:queue] = "#{(s.queue * 1000.0 / s.sample_rate).round} ms".freeze
+              end
+              x = c.text(x, 0, -'  queue ', :dim)
+              c.text(x, 0, state[:queue], :warn)
             end
           end
         end

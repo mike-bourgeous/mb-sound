@@ -40,4 +40,20 @@ RSpec.describe(MB::Sound::Internal) do
       expect(described_class.checkout_dir).to be_nil
     end
   end
+
+  # live-low-1: a held :low queue's per-burst dropout line
+  describe '.device_note' do
+    after { MB::Sound::UI.messages.clear }
+
+    it 'is a dim note in the messages while a screen owns the terminal, else a warning' do
+      expect { described_class.device_note('a device note') }.to output("a device note\n").to_stderr
+
+      allow(MB::Sound::UI).to receive(:screen).and_return(double('screen', owns_terminal?: true))
+      allow(MB::Sound::UI).to receive(:repl_thread?).and_return(false)
+      MB::Sound::UI.messages.clear
+      expect { 2.times { described_class.device_note('a device note') } }.not_to output.to_stderr
+      e = MB::Sound::UI.messages.recent(1).first
+      expect([e.text, e.severity, e.count]).to eq(['a device note', :note, 2])
+    end
+  end
 end

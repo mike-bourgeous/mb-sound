@@ -61,6 +61,8 @@ static struct {
 	jack_nframes_t (*frame_time)(const jack_client_t *client);
 	void (*set_error_function)(void (*func)(const char *));
 	void (*set_info_function)(void (*func)(const char *));
+	int (*set_buffer_size)(jack_client_t *client, jack_nframes_t nframes); // optional
+	int (*set_buffer_size_callback)(jack_client_t *client, int (*callback)(jack_nframes_t, void *), void *arg); // optional
 } jack;
 
 // The attached units, swapped as a whole (see mb_jack.h)
@@ -84,6 +86,11 @@ static _Atomic(struct unit_list *) active;
 static struct unit_list *cycle_units; // the list this cycle runs (process thread only)
 static _Atomic size_t cycles_started;
 static _Atomic size_t cycles_done;
+
+// Buffer size announcements (on_buffer_size), counted for the whole process
+// so that Ruby sees any change as a new count (DeviceOutput follows the
+// period with it; live-low-1)
+static _Atomic size_t period_changes;
 
 // Cycles the server ran this client late, in asynchronous mode (jackd's
 // default without --sync): a client still busy when a cycle starts misses
@@ -199,6 +206,8 @@ int mb_jack_load(void)
 	LOAD(frame_time, "jack_frame_time");
 	LOAD(set_error_function, "jack_set_error_function");
 	LOAD(set_info_function, "jack_set_info_function");
+	*(void **)&jack.set_buffer_size = dlsym(jack.lib, "jack_set_buffer_size");
+	*(void **)&jack.set_buffer_size_callback = dlsym(jack.lib, "jack_set_buffer_size_callback");
 
 	loaded = 1;
 	return 0;
@@ -376,6 +385,18 @@ static void notify_shutdown(struct unit_list *list)
 	}
 }
 
+// The server's buffer size is changing (a JACK thread other than the
+// process thread, in jackd2 and pipewire-jack alike): counted only, so
+// nothing allocates or blocks here; the units' process functions take any
+// nframes, and DeviceOutput reads the new size on its writer's thread.
+static int on_buffer_size(jack_nframes_t nframes, void *arg)
+{
+	(void)nframes;
+	(void)arg;
+	atomic_fetch_add(&period_changes, 1);
+	return 0;
+}
+
 static void on_shutdown(void *arg)
 {
 	(void)arg;
@@ -436,6 +457,9 @@ static jack_client_t *open_attempt(const char *name, const char **error)
 		return NULL;
 	}
 	jack.on_shutdown(c, on_shutdown, NULL);
+	if (jack.set_buffer_size_callback != NULL) {
+		jack.set_buffer_size_callback(c, on_buffer_size, NULL);
+	}
 	if (jack.activate(c) != 0) {
 		jack.client_close(c);
 		*error = "Could not activate the JACK client";
@@ -579,6 +603,19 @@ uint32_t mb_jack_buffer_size(void)
 size_t mb_jack_cycles(void)
 {
 	return atomic_load(&cycles_done);
+}
+
+int mb_jack_set_buffer_size(uint32_t frames)
+{
+	if (!mb_jack_is_open() || jack.set_buffer_size == NULL) {
+		return -1;
+	}
+	return jack.set_buffer_size(client, frames);
+}
+
+size_t mb_jack_period_changes(void)
+{
+	return atomic_load(&period_changes);
 }
 
 void mb_jack_stall(unsigned microseconds, unsigned every)

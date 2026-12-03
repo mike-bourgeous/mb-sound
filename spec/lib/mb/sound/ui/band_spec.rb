@@ -34,6 +34,22 @@ RSpec.describe(MB::Sound::UI::Band, :aggregate_failures) do
     expect(text.last).to eq(BAND_RULE)
   end
 
+  # live-low-1: the queue's messages say each change of direction once,
+  # and the row carries the queue while it is raised
+  it 'shows a sound card queue raised above its profile size on the status row' do
+    band, = ui_fake_band(:band)
+    band.start(thread: false)
+    snap = ui_fake_snapshot.with(queue: 768, queue_base: 512)
+    band.instance_variable_set(:@source, -> { snap })
+    band.refresh(0.0)
+    expect(band.to_text.lines[0]).to include('xruns 0  queue 16 ms')
+
+    snap = ui_fake_snapshot(seq: 2).with(queue: 512, queue_base: 512)
+    band.instance_variable_set(:@source, -> { snap })
+    band.refresh(0.1)
+    expect(band.to_text.lines[0]).not_to include('queue')
+  end
+
   it 'draws the deck with knobs and CPU per part' do
     band, = ui_fake_band(:deck)
     band.start(thread: false)

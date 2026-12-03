@@ -493,7 +493,7 @@ RSpec.describe(MB::Sound::MIDI::LiveSource, :aggregate_failures) do
       expect(src.late_events).to eq(0)
 
       latency = src.latency * 48000
-      expect(latency).to eq(out.queue_limit + 256 + 512)
+      expect(latency).to eq(out.queue_limit + JackDummy.period + 512)
 
       # Each note plays on the captured sample (the device's clock) that
       # reached the ports at its JACK frame plus the latency, by the clock

@@ -34,7 +34,7 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
 
   def jack(buffer_size, library: pipewire_libjack)
     allow(MB::Sound::Jack).to receive(:info).and_return({ client_name: 'sound', sample_rate: 48000, buffer_size: buffer_size, cycles: 10, skipped_cycles: 2, repeated_cycles: 0 })
-    allow(described_class).to receive(:jack_library).and_return(library)
+    allow(MB::Sound::Jack).to receive(:pipewire?).and_return(library.to_s.include?('pipewire'))
   end
 
   # A stand-in for the default Session: what .poll reads.
@@ -60,6 +60,7 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
       ).to_stdout
     }.to output(
       "Audio out: PipeWire pulls 1024 frames at a time, twice mb-sound's 512-frame buffer, so the screens get new audio half as often and sound comes later; " \
+      "only :low asks PipeWire for its buffer as the period; AUDIO_ASK_PERIOD=1 bin/sound.rb makes every latency profile ask (:default too), " \
       "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=512/48000 bin/sound.rb, " \
       "or set it for everything with `pw-metadata -n settings 0 clock.force-quantum 512` (0 undoes it)\n"
     ).to_stderr

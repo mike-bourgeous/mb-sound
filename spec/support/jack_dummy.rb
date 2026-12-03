@@ -42,6 +42,9 @@ require 'fileutils'
 # freeing their slot) when the spec process dies without running #stop, and
 # #stop runs at exit.
 #
+# Servers run at 256-frame periods unless #start is given +period:+ or
+# MB_SPEC_JACK_PERIOD is set (live-low-1: the timing specs at 1024 too).
+#
 # Servers run in synchronous mode (--sync) unless #start is given
 # sync: false.  jackd's default asynchronous mode starts every cycle on time
 # even when a client hasn't finished the last one: a client thread the
@@ -79,14 +82,18 @@ module JackDummy
     # The current server's name, or nil.
     attr_reader :name
 
+    # The period (frames) the current server started with.
+    attr_reader :period
+
     # Starts the server and waits until a client can connect.  Returns nil
     # on success, or a reason to skip the specs.
-    def start(sync: true)
+    def start(sync: true, period: nil)
       return 'jackd is not installed (apt install jackd2)' unless system('which jackd > /dev/null 2>&1')
       raise 'JackDummy is already running a server' if @pid
 
       lock or return "another spec process kept its JACK dummy server for #{LOCK_TIMEOUT} s (#{LOCK_PATH})"
 
+      @period = Integer(period || ENV['MB_SPEC_JACK_PERIOD'] || 256)
       @name = "mbspec#{Process.pid}_#{rand(1 << 30)}"
       @old_server = ENV['JACK_DEFAULT_SERVER']
       ENV['JACK_DEFAULT_SERVER'] = @name
@@ -253,7 +260,7 @@ module JackDummy
     # server gets SIGTERM when this process dies (PR_SET_PDEATHSIG; that
     # follows the spawning thread, which is RSpec's main thread here).
     def spawn_server(name, log, sync)
-      cmd = ['jackd', '--no-realtime', *('--sync' if sync), '--port-max', '64', '-n', name, '-d', 'dummy', '-r', '48000', '-p', '256']
+      cmd = ['jackd', '--no-realtime', *('--sync' if sync), '--port-max', '64', '-n', name, '-d', 'dummy', '-r', '48000', '-p', @period.to_s]
       cmd = ['setpriv', '--pdeathsig', 'TERM', *cmd] if setpriv?
       spawn(*cmd, out: File::NULL, err: [log, 'w'])
     end

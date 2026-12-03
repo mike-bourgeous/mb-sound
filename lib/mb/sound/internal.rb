@@ -507,6 +507,22 @@ module MB
         nil
       end
 
+      # Says +text+ from the audio I/O layer as a dim note (live-low-1: a
+      # held :low queue's dropout lines): while a screen is up, a :note in
+      # UI.messages (shown dim, counted when it repeats, and never opening
+      # the messages pane), printed to stderr only when the screen doesn't
+      # own the terminal; otherwise a warning.  Returns nil.
+      def device_note(text)
+        s = defined?(UI) && UI.respond_to?(:screen) ? UI.screen : nil
+        if s && !UI.repl_thread?
+          UI.messages.add(text, severity: :note)
+          $stderr.puts(text) unless UI.owns_terminal?
+          return nil
+        end
+        warn text
+        nil
+      end
+
       # $MB_SOUND_CHECKOUT_TMP as a full path, or nil (see
       # #checkout_tmp_dir).
       def checkout_tmp_override

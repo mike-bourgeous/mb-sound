@@ -15,7 +15,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
   end
 
   # A JACK Playback with one port per name.  The dummy server runs at 48 kHz
-  # with 256-frame periods.
+  # with 256-frame periods (JackDummy.period; MB_SPEC_JACK_PERIOD changes it).
   def jack_playback(names, sample_rate: 48000, queue: 2048, capture: 0, in_channels: names.length)
     fa::Playback.new(
       nil, -1, client, in_channels, names.length, sample_rate, 0, 0, queue, capture, 2, false, 0, names
@@ -26,13 +26,49 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     expect(fa.jack_server?).to eq(true)
   end
 
+  # live-low-1: the buffer size callback counts, jack_set_buffer_size asks
+  # (on jackd it changes every client's period), and a playback follows
+  it 'counts period changes, sets the buffer size, and lets a playback follow the period' do
+    p = fa::Playback.new(nil, -1, client, 2, 2, 48000, 0, 0, 512, 0, 2, false, 4096, ['out_1', 'out_2']).tap { |pb| @opened << pb }
+    start = JackDummy.period
+    expect(p.period).to eq(start)
+    expect(p.underruns).to eq(p.stats[:underruns])
+    changes = fa.jack_period_changes
+    expect(fa.jack_info[:period_changes]).to eq(changes)
+
+    big = start == 1024 ? 2048 : 1024
+    expect(fa.jack_set_buffer_size(big)).to eq(0)
+    wait_until! { fa.jack_period_changes > changes && fa.jack_info[:buffer_size] == big }
+    p.period = big
+    expect(p.period).to eq(big)
+    expect(p.queue_limit).to eq(2 * big) # (two periods)
+    p.queue_limit = 100
+    expect(p.queue_limit).to eq(2 * big) # (the floor follows)
+
+    fa.jack_set_buffer_size(256)
+    wait_until! { fa.jack_info[:buffer_size] == 256 }
+    p.period = 256
+    expect(p.queue_limit).to eq(2 * big) # (the queue only rises)
+    p.queue_limit = 100
+    expect(p.queue_limit).to eq(512)
+    expect { p.period = 8192 }.to raise_error(ArgumentError, /does not fit/)
+  ensure
+    fa.jack_set_buffer_size(start) if start && fa.jack_info
+  end
+
+  it 'refuses a period for a miniaudio playback' do
+    p = fa::Playback.new([:null], -1, 'x', 2, 2, 48000, 0, 0, 4096, 0, 2, false, 0).tap { |pb| @opened << pb }
+    expect { p.period = 256 }.to raise_error(ArgumentError, /Only a JACK playback/)
+    expect(p.underruns).to eq(0)
+  end
+
   it 'opens one client and reports the server settings' do
     expect(fa.jack_info).to be_nil
     fa.jack_open(client)
     info = fa.jack_info
     expect(info[:client_name]).to eq(client)
     expect(info[:sample_rate]).to eq(48000)
-    expect(info[:buffer_size]).to eq(256)
+    expect(info[:buffer_size]).to eq(JackDummy.period)
 
     wait_until! { fa.jack_info[:cycles] > 2 }
     expect(fa.jack_info[:cycles]).to be > 2
@@ -45,7 +81,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     expect(p.device_name).to eq(client)
     expect(p.sample_rate).to eq(48000)
     expect(p.device_rate).to eq(48000)
-    expect(p.period).to eq(256)
+    expect(p.period).to eq(JackDummy.period)
     expect(p.resampling?).to eq(false)
 
     left = Numo::SFloat.linspace(0, 1, 2048)
@@ -93,7 +129,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     # The device clock and JACK's frame counter advance together
     wait_until! { p.jack_clock[:frame_time] != first[:frame_time] }
     later = p.jack_clock
-    expect((later[:frame_time] - first[:frame_time]) % 256).to eq(0)
+    expect((later[:frame_time] - first[:frame_time]) % JackDummy.period).to eq(0)
     expect(later[:frames_played] - first[:frames_played]).to eq((later[:frame_time] - first[:frame_time]) & 0xffff_ffff)
 
     # Ring frame x plays at frame_time + x - read_pos, which is captured
@@ -164,7 +200,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     inp = jack_capture(['in_1', 'in_2'])
     expect(inp.jack_ports).to eq(["#{client}:in_1", "#{client}:in_2"])
     expect(inp.backend).to eq(:jack)
-    expect(inp.period).to eq(256)
+    expect(inp.period).to eq(JackDummy.period)
     expect(fa.jack_ports("^#{client}:", false, 0).sort).to eq(["#{client}:in_1", "#{client}:in_2", "#{client}:out_1", "#{client}:out_2"])
 
     expect(fa.jack_connect("#{client}:out_1", "#{client}:in_1")).to eq(true)
