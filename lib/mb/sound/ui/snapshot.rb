@@ -183,7 +183,10 @@ module MB
       # snapshot's buffers), +parts+ (PartLoads), +master+ (MasterLevels,
       # or nil without a meter pane), +scope+ (frozen Numo::SFloats, one per
       # channel, the latest samples; nil without a scope pane),
-      # +underruns+ (the output's count, or nil), +knobs+ (KnobValues),
+      # +underruns+ (the output's count, or nil), +queue+ and +queue_base+
+      # (a sound card output's queue limit and its size for the profile, in
+      # the card's frames, or nil; live-low-1: the status row shows a queue
+      # raised after dropouts), +knobs+ (KnobValues),
       # +latency+ (seconds from this buffer's write to the speakers: the
       # output's queue and the card's buffer; 0 without a sound card).
       # +slow+ is the latest Slow.
@@ -196,7 +199,7 @@ module MB
       Snapshot = Data.define(
         :seq, :time, :frame, :pos, :bar, :beat, :bpm, :bar_length, :playing, :paused,
         :sample_rate, :buffer_size, :load, :load_max, :parts, :master, :scope,
-        :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding
+        :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding, :queue, :queue_base
       ) do
         # Defaults for every field (a stopped transport at bar 1).
         def self.defaults
@@ -204,7 +207,7 @@ module MB
             seq: 0, time: 0.0, frame: 0, pos: 0r, bar: 1, beat: 1r, bpm: 120, bar_length: 1r, playing: false, paused: false,
             sample_rate: 48000, buffer_size: 800, load: nil, load_max: nil, parts: [].freeze, master: nil, scope: nil,
             underruns: nil, knobs: [].freeze, slow: Slow.empty, latency: 0.0,
-            bus_levels: nil, send_levels: nil, notes: [].freeze, sounding: nil,
+            bus_levels: nil, send_levels: nil, notes: [].freeze, sounding: nil, queue: nil, queue_base: nil,
           }
         end
 
@@ -646,6 +649,7 @@ module MB
           }.freeze
           out = session.output
           underruns = out.respond_to?(:underruns) ? out.underruns : nil
+          queue_base = out.respond_to?(:base_queue) ? out.base_queue : nil
           bus_levels, send_levels = @needs.include?(:buses) && @bus_meter ? @bus_meter.take : NO_BUS_LEVELS
           slow, refs = @polled
 
@@ -663,7 +667,8 @@ module MB
             latency: out.respond_to?(:latency) ? out.latency.to_f : 0.0,
             bus_levels: bus_levels, send_levels: send_levels,
             notes: session.respond_to?(:held_notes) ? session.held_notes : [].freeze,
-            sounding: nil
+            sounding: nil,
+            queue: queue_base && out.queue_limit, queue_base: queue_base
           )
         end
 

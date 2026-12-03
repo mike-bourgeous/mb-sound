@@ -49,24 +49,26 @@ RSpec.describe(MB::Sound::DeviceOutput, :aggregate_failures) do
       o.write(block)
     end
 
+    # (the growing rule of every profile but :low; :low's own 512-frame
+    # queue with hold: false keeps these examples' numbers)
     it 'grows the queue by half after a dropout while writing' do
-      o = device_output(profile: :low)
+      o = device_output(profile: :low, hold: false)
       expect(o.adaptive?).to eq(true)
       expect(o.queue_limit).to eq(512)
       expect(o.max_queue).to eq(4080) # the :safe profile's queue
 
-      expect { drop_out(o) }.to output(/Audio dropout: raising the output queue to 16 ms/).to_stderr
+      expect { drop_out(o) }.to output(/Audio dropouts: raising the output queue above :low's 11 ms, at most to 85 ms/).to_stderr
       expect(o.queue_limit).to eq(768)
     end
 
     it 'does not grow after a gap between sounds' do
-      o = device_output(profile: :low)
+      o = device_output(profile: :low, hold: false)
       expect { drop_out(o, pause: 0.4) }.not_to output.to_stderr
       expect(o.queue_limit).to eq(512)
     end
 
     it 'stops at the :safe queue' do
-      o = device_output(profile: :low)
+      o = device_output(profile: :low, hold: false)
       # (more drop-outs than the six growths to the cap: while the
       # concealment lands on a write, the next one queues behind it, so
       # back-to-back drop-outs can run out once between them)
@@ -80,20 +82,20 @@ RSpec.describe(MB::Sound::DeviceOutput, :aggregate_failures) do
 
       # A deep enough queue that steady writing doesn't drop out on a busy
       # machine; pauses long enough to drain it, short enough to count
-      o = device_output(profile: :low, latency: 0.05)
+      o = device_output(profile: :low, latency: 0.05, hold: false)
       expect(o.queue_limit).to eq(2400)
       expect { 2.times { drop_out(o, pause: 0.08) } }.to output.to_stderr
       expect(o.queue_limit).to eq(4080) # the :safe cap
 
       notes = []
-      allow(o).to receive(:warn) { |msg| notes << msg }
+      allow(o).to receive(:say) { |msg, *| notes << msg }
       deadline = MB::U.clock_now + 0.6
       o.write(block) while MB::U.clock_now < deadline
 
       expect(o.queue_limit).to eq(2400)
+      # (one line for the change of direction: live-low-1)
       expect(notes).to eq([
-        'No audio dropouts for 0.1 s: lowering the output queue to 57 ms',
-        'No audio dropouts for 0.1 s: lowering the output queue to 50 ms',
+        "No audio dropouts for 0.1 s: lowering the output queue back toward :low's 50 ms",
       ])
     end
 
@@ -102,9 +104,9 @@ RSpec.describe(MB::Sound::DeviceOutput, :aggregate_failures) do
     it 'doubles the wait before shrinking after a dropout that follows a shrink, up to SHRINK_AFTER_MAX' do
       stub_const('MB::Sound::DeviceOutput::SHRINK_AFTER', 0.1)
       stub_const('MB::Sound::DeviceOutput::SHRINK_AFTER_MAX', 0.4)
-      o = device_output(profile: :low, latency: 0.05)
+      o = device_output(profile: :low, latency: 0.05, hold: false)
       notes = []
-      allow(o).to receive(:warn) { |msg| notes << msg }
+      allow(o).to receive(:say) { |msg, *| notes << msg }
       write_until = ->(&cond) {
         deadline = MB::U.clock_now + 3
         o.write(block) until cond.call || MB::U.clock_now > deadline
@@ -127,16 +129,16 @@ RSpec.describe(MB::Sound::DeviceOutput, :aggregate_failures) do
         expect(o.adapt_state[:last_change] - grew_at).to be >= o.shrink_wait
         drop_out(o, pause: 0.08) # right after the shrink
         expect(o.shrink_wait).to eq(wait)
-        expect(notes.last).to match(/\AAudio dropout: raising the output queue to \d+ ms(?: \(#{wait} s without dropouts before lowering it again\))?\z/)
+        # (one line per change of direction: the raise after each shrink)
+        expect(notes.last).to start_with("Audio dropouts: raising the output queue above :low's 50 ms")
       end
-      expect(notes.grep(/before lowering it again/).length).to be >= 2
 
       o.reset_queue
       expect(o.shrink_wait).to eq(0.1)
     end
 
     it 'puts the queue back with #reset_queue' do
-      o = device_output(profile: :low)
+      o = device_output(profile: :low, hold: false)
       expect { drop_out(o) }.to output.to_stderr
       expect(o.queue_limit).to eq(768)
       o.reset_queue
@@ -151,6 +153,92 @@ RSpec.describe(MB::Sound::DeviceOutput, :aggregate_failures) do
 
       ENV['AUDIO_ADAPTIVE'] = '0'
       expect(device_output(profile: :low).adaptive?).to eq(false)
+    end
+  end
+
+  # live-low-1 (the maintainer, 2026-12-03: ":low or :live should stay low
+  # unless there are frequent or unending dropouts"; his :low session went
+  # to 85 ms).  A virtual clock (DeviceOutput#clock) and dropouts counted by
+  # the spec (the playback's #underruns), so nothing waits for wall-clock
+  # time or for real underruns.
+  describe 'held queue (:low)' do
+    let(:block) { [Numo::SFloat.zeros(256)] * 2 }
+
+    def held(**kwargs)
+      o = device_output(profile: :low, **kwargs)
+      @now = MB::U.clock_now
+      @drops = 0
+      @said = []
+      allow(o).to receive(:clock) { @now }
+      allow(o.instance_variable_get(:@playback)).to receive(:underruns) { @drops }
+      allow(o).to receive(:say) { |text, severity| @said << [severity, text] }
+      o.write(block)
+      o
+    end
+
+    # Writes once +dt+ virtual seconds after the last write, with +drops+
+    # new dropouts.
+    def tick(o, dt, drops: 0)
+      @now += dt
+      @drops += drops
+      o.write(block)
+    end
+
+    it 'uses the held rule on :low and the growing rule elsewhere' do
+      expect(held.adapt_state).to include(rule: :hold, mode: :steady, base_queue: 512, ceiling: 1024)
+      expect(device_output(profile: :default).adapt_state[:rule]).to eq(:grow)
+      expect(device_output(profile: :low, hold: false).adapt_state[:rule]).to eq(:grow)
+      expect(device_output(profile: :default, hold: { dropouts: 2 }).adapt_state).to include(rule: :hold, dropouts: 2)
+    end
+
+    it 'keeps the queue through one dropout, with one dim line' do
+      o = held
+      tick(o, 0.01, drops: 1)
+      10.times { tick(o, 0.005) }
+      tick(o, 0.3, drops: 1) # (the same burst)
+      expect(o.queue_limit).to eq(512)
+      expect(@said.length).to eq(1)
+      expect(@said[0][0]).to eq(:note)
+      expect(@said[0][1]).to start_with('Audio dropout on :low: the output queue stays at 11 ms')
+    end
+
+    # (the virtual 0.1 s between writes would read as a writer load of 19:
+    # these examples leave the overload rule to its own example)
+    it 'raises the queue one bounded step on a burst over the threshold, saying so once' do
+      o = held(hold: { overload: 1000 })
+      # (writing between the dropouts: a gap between writes is a pause, not
+      # a dropout while playing)
+      3.times do
+        tick(o, 0.01, drops: 1)
+        19.times { tick(o, 0.1) }
+      end
+      expect(o.queue_limit).to eq(768)
+      expect(@said.count { |s, _| s == :warn }).to eq(1)
+      expect(@said.last[1]).to start_with('Audio dropouts on :low are frequent (3 in 10 s): raising the output queue above 11 ms, at most to 21 ms')
+    end
+
+    it 'never passes the ceiling, and comes back after 10 s without dropouts' do
+      o = held(hold: { overload: 1000 })
+      40.times { tick(o, 0.1, drops: 1) }
+      expect(o.queue_limit).to eq(1024)
+      expect(o.adapt_state[:mode]).to eq(:capped)
+      expect(@said.map(&:last).grep(/\ACannot hold :low: 3 dropouts in 10 s even at 21 ms/).length).to eq(1)
+
+      89.times { tick(o, 0.1) }
+      expect(o.queue_limit).to eq(1024)
+      11.times { tick(o, 0.1) }
+      expect(o.queue_limit).to eq(512)
+      expect(@said.last).to eq([:note, "No audio dropouts for 10 s: the output queue is back at :low's 11 ms"])
+    end
+
+    it 'goes to the ceiling when the writer cannot keep up, from its measured load' do
+      o = held(hold: { overload: 0.5 })
+      # 6.9 ms between 5.33 ms writes: a load of 1.3
+      200.times { tick(o, 0.0069) }
+      expect(o.writer_load).to be_within(0.01).of(1.29)
+      expect(o.queue_limit).to eq(1024)
+      expect(@said.length).to eq(1)
+      expect(@said[0][1]).to start_with('Cannot hold :low: the render takes 129 % of real time')
     end
   end
 

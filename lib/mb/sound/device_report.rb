@@ -110,7 +110,16 @@ module MB
           st = out.adapt_state
           ms = ->(frames) { (frames * 1000.0 / out.device_rate).round }
           queue = "Queue: #{ms.(st[:base_queue])} ms"
-          queue += st[:adaptive] ? " (adaptive#{st[:queue_limit] == st[:base_queue] ? '' : ", now #{ms.(st[:queue_limit])} ms"}, up to #{ms.(out.max_queue)} ms)" : ' (fixed)'
+          now = st[:queue_limit] == st[:base_queue] ? '' : ", now #{ms.(st[:queue_limit])} ms"
+          queue +=
+            if !st[:adaptive]
+              ' (fixed)'
+            elsif st[:rule] == :hold
+              " (held: it rises only for #{st[:dropouts]} dropouts within #{st[:within].round} s or a render over 100 %, " \
+                "up to #{ms.(st[:ceiling])} ms#{now}#{st[:mode] == :capped ? ', at its ceiling' : ''})"
+            else
+              " (adaptive#{now}, up to #{ms.(out.max_queue)} ms#{now.empty? ? '' : ", lowering after #{st[:shrink_wait].round} s without dropouts"})"
+            end
           queue += "; latency now #{(out.latency * 1000).round} ms (the queue plus the card's buffer)"
           xruns = "Underruns (xruns): #{s[:underruns]} so far"
           xruns += ", #{s[:concealed_gaps]} concealed (#{ms.(s[:concealed])} ms)" if s[:concealed_gaps].to_i > 0

@@ -106,8 +106,14 @@ module MB
       #   calls), which failed fm_bass + stereo_drone at 4x oversampling
       # - :safe (about 110 ms) is the first version's setting, for heavy
       #   graphs or busy machines; its 800-frame writes are 60 fps frames
+      #
+      # +hold:+ (:low) keeps the queue at its size through occasional
+      # dropouts, raising it only when they are frequent or the render
+      # can't keep up, and never past a ceiling (QueueRule::Hold, whose
+      # DEFAULTS this Hash overrides); the other profiles' queues grow
+      # after each dropout (QueueRule::Grow; see +:adaptive+).
       PROFILES = {
-        low: { buffer_size: 256, period: 128, latency: 0 }.freeze,
+        low: { buffer_size: 256, period: 128, latency: 0, hold: {}.freeze }.freeze,
         default: { buffer_size: 512, period: 128, latency: 0.05 }.freeze,
         video: { buffer_size: 400, period: 128, latency: 0.05 }.freeze,
         safe: { buffer_size: 800, period: nil, latency: 0.085 }.freeze,
@@ -234,7 +240,10 @@ module MB
       # where it started (see also #reset_queue).  A dropout right after a
       # shrink (the smaller queue wasn't enough) doubles that wait, up to
       # SHRINK_AFTER_MAX, so the queue settles instead of going back and
-      # forth (#shrink_wait).
+      # forth (#shrink_wait).  Profiles with a +hold:+ rule (:low) keep their
+      # queue instead (QueueRule::Hold): +:hold+ overrides the profile's
+      # settings (a Hash; true for the defaults, false for the growing
+      # queue).  AUDIO_ADAPTIVE=0 fixes the queue either way.
       #
       # +:conceal+ chooses what plays when the queue runs dry anyway (see
       # Concealment.settings; AUDIO_CONCEAL wins): by default
@@ -244,7 +253,7 @@ module MB
       def initialize(
         channels: 2, sample_rate: 48000, device: nil, profile: nil, buffer_size: nil, latency: nil, period: nil,
         backends: nil, device_rate: nil, resample: :fastest, set_device_rate: false, adaptive: true, capture: 0, cue: 0,
-        conceal: nil
+        conceal: nil, hold: nil
       )
         raise ArgumentError, 'Channels must be positive' if channels < 1
         raise ArgumentError, "cue: must be 0 to #{channels - 1} (got #{cue.inspect})" unless cue.is_a?(Integer) && cue >= 0 && (cue == 0 || cue < channels)
@@ -276,6 +285,9 @@ module MB
         set_device_rate = ENV.key?('AUDIO_SET_DEVICE_RATE') ? ENV['AUDIO_SET_DEVICE_RATE'] == '1' : set_device_rate
         @adaptive = ENV.key?('AUDIO_ADAPTIVE') ? ENV['AUDIO_ADAPTIVE'] != '0' : adaptive
         @concealment = Concealment.settings(ENV['AUDIO_CONCEAL'].to_s.empty? ? conceal : nil)
+        hold = settings[:hold] if hold.nil?
+        hold = settings[:hold] || {} if hold == true
+        @hold = hold ? hold.to_h : nil
 
         # A mono output still opens two channels, so mono plays on both
         # speakers (and on both JACK playback ports).
@@ -312,10 +324,10 @@ module MB
         }
         @underruns_seen = 0
         @last_write = nil
-        @base_queue = @playback.queue_limit
-        @last_change = MB::U.clock_now
-        @shrink_wait = SHRINK_AFTER
-        @last_adapt = nil # (:grow or :shrink: the queue's last change)
+        @last_exit = nil
+        @busy = 0.0
+        @busy_frames = 0
+        @load = nil
 
         @sample_rate = @playback.sample_rate.to_f
         @device_rate = @playback.device_rate.to_f
@@ -323,6 +335,10 @@ module MB
         @device_name = @playback.device_name
         @period = @playback.period
         @device_buffer = @period * @playback.periods
+
+        @base_queue = @playback.queue_limit
+        rule = { base: @base_queue, max: @playback.max_queue, rate: @device_rate, profile: @profile, say: ->(text, severity) { say(text, severity) } }
+        @rule = @hold && @adaptive ? QueueRule::Hold.new(settings: @hold, **rule) : QueueRule::Grow.new(**rule)
 
         if @playback.resampling?
           warn "#{@device_name} runs at #{@device_rate.round} Hz; resampling from #{requested_rate} Hz (#{resample})"
@@ -338,8 +354,9 @@ module MB
       # queue is full.  Returns the number of frames written.
       def write(data)
         raise "Expected #{@channels} channels, got #{data.length}" unless data.length == @channels
+        entered = clock
         frames = @playback.write(data)
-        adapt if @adaptive
+        adapt(entered, frames) if @adaptive
         warn_repeats if !Jack.audio_repeats_reported && @playback.repeated != 0
         frames
       end
@@ -395,17 +412,35 @@ module MB
       # dropouts), and the wait back to SHRINK_AFTER.
       def reset_queue
         @playback.queue_limit = @base_queue
-        @last_change = MB::U.clock_now
-        @shrink_wait = SHRINK_AFTER
-        @last_adapt = nil
+        @rule.reset(clock)
         nil
       end
 
       # Seconds without dropouts before an adaptive output's grown queue
       # shrinks by a third: SHRINK_AFTER, doubled after each dropout that
-      # followed a shrink (up to SHRINK_AFTER_MAX).
+      # followed a shrink (up to SHRINK_AFTER_MAX).  A held queue (+:hold+)
+      # comes back after its +recover+ seconds.
       def shrink_wait
-        @shrink_wait
+        @rule.state[:shrink_wait]
+      end
+
+      # The queue's size for the profile (device frames; at least two of
+      # the server's periods), where an adaptive queue comes back to.
+      def base_queue
+        @base_queue
+      end
+
+      # The most a held queue (+:hold+) rises to, in device frames (nil for
+      # a growing queue: #max_queue).
+      def queue_ceiling
+        @rule.is_a?(QueueRule::Hold) ? @rule.ceiling : nil
+      end
+
+      # The writer's load over its last half second: time spent outside
+      # #write (rendering, waiting for Ruby's lock) over the audio written,
+      # so 1.0 means the writer only just keeps up (nil before a window).
+      def writer_load
+        @load
       end
 
       # The sound card's period (frames per callback).
@@ -415,10 +450,12 @@ module MB
 
       # The adaptive queue's state, for readers on other threads (e.g.
       # DropoutProbe): :queue_limit and :base_queue (device frames),
-      # :shrink_wait (seconds), :last_adapt (:grow, :shrink, or nil), and
-      # :last_change (MB::U.clock_now of the queue's last change or dropout).
+      # :shrink_wait (seconds), :last_adapt (:grow, :shrink, or nil; a held
+      # queue's :steady, :raised, :capped), :last_change (MB::U.clock_now
+      # of the queue's last change or dropout), :rule (:grow or :hold), and
+      # for a held queue :mode, :ceiling (frames), and :load (#writer_load).
       def adapt_state
-        { queue_limit: @playback.queue_limit, base_queue: @base_queue, shrink_wait: @shrink_wait, last_adapt: @last_adapt, last_change: @last_change, adaptive: @adaptive }
+        { queue_limit: @playback.queue_limit, base_queue: @base_queue, adaptive: @adaptive, **@rule.state }
       end
 
       # The dropout trace (FastAudio::Playback#trace_start; read by
@@ -533,48 +570,55 @@ module MB
         (PROFILES[:safe][:latency] * rate).round
       end
 
-      # Grows the queue by half (up to #max_queue) when the sound card ran
-      # out of audio while something was writing to it.  A gap between
-      # writes (e.g. between sounds played with MB::Sound.play) isn't
-      # counted.
-      def adapt
-        underruns = @playback.stats[:underruns]
-        now = MB::U.clock_now
+      # Seconds of audio per writer load window (see #writer_load).
+      LOAD_WINDOW = 0.5
+
+      # Tells the queue's rule (QueueRule) about this write, which
+      # +entered+ #write at MB::U.clock_now and queued +frames+, and sets
+      # the queue limit it returns: the dropouts since the last write while
+      # something was writing (a gap between writes, e.g. between sounds
+      # played with MB::Sound.play, isn't counted), and the writer's load
+      # (time outside #write over the audio written, per LOAD_WINDOW).
+      # Allocates nothing unless the queue changes or a message is said.
+      def adapt(entered, frames)
+        underruns = @playback.underruns
+        now = clock
         active = @last_write && now - @last_write < latency + 0.1
 
-        limit = @playback.queue_limit
-        if underruns > @underruns_seen && active
-          # A dropout after a shrink: the smaller queue wasn't enough, so
-          # wait twice as long before trying it again (ux-notes-1: the
-          # maintainer's queue went 50 <-> 75 ms nine times in a session)
-          backoff = @last_adapt == :shrink && @shrink_wait < SHRINK_AFTER_MAX
-          @shrink_wait = [@shrink_wait * 2, SHRINK_AFTER_MAX].min if backoff
-          @playback.queue_limit = (limit * 1.5).ceil # clamped to max_queue
-          grown = @playback.queue_limit
-          if grown > limit
-            wait = backoff ? " (#{secs(@shrink_wait)} s without dropouts before lowering it again)" : ''
-            warn "Audio dropout: raising the output queue to #{ms(grown)} ms#{wait}"
-            @last_adapt = :grow
+        if active && @last_exit
+          @busy += entered - @last_exit
+          @busy_frames += frames
+          if @busy_frames >= LOAD_WINDOW * @device_rate
+            @load = @busy * @device_rate / @busy_frames
+            @busy = 0.0
+            @busy_frames = 0
           end
-          @last_change = now
-        elsif limit > @base_queue && now - @last_change >= @shrink_wait
-          # No dropouts for a while (e.g. after startup stalls): shrink back
-          # by a third at a time, down to where the queue started
-          @playback.queue_limit = [(limit / 1.5).floor, @base_queue].max
-          warn "No audio dropouts for #{secs(@shrink_wait)} s: lowering the output queue to #{ms(@playback.queue_limit)} ms"
-          @last_change = now
-          @last_adapt = :shrink
+        else
+          @busy = 0.0
+          @busy_frames = 0
         end
+
+        limit = @playback.queue_limit
+        to = @rule.step(now: now, dropouts: underruns - @underruns_seen, active: active, limit: limit, load: active ? @load : nil)
+        @playback.queue_limit = to if to && to != limit # (clamped to two periods and max_queue)
 
         @underruns_seen = underruns
         @last_write = now
+        @last_exit = now
       end
 
-      def ms(frames)
-        (frames * 1000.0 / @device_rate).round
+      # The time for the queue's rule and the writer's load
+      # (MB::U.clock_now; specs give a virtual clock).
+      def clock
+        MB::U.clock_now
       end
 
-      def secs(s) = s >= 1 ? s.round.to_s : format('%g', s.round(2))
+      # Says +text+ (from the queue's rule): :warn lines through warn (the
+      # messages pane opens for them while a screen is up), :note lines
+      # dimmed (Internal.device_note).
+      def say(text, severity = :warn)
+        severity == :note ? Internal.device_note(text) : warn(text)
+      end
 
       def warn_repeats
         n = @playback.repeated
