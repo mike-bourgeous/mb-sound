@@ -179,6 +179,11 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
           6.times { |i| press('z', 20.0 + i / 6.0); kb.tick(20.0 + i / 6.0 + 0.1) }
           kb.tick(30)
           expect(ons.(20, 22)).to eq(6)
+          # An arpeggio whose keys come around again after exactly the
+          # repeat delay (learned by now) plays every strike (keys-tap-1)
+          12.times { |i| press('zcb'[i % 3], 40.0 + i * delay / 3); kb.tick(40.0 + i * delay / 3) }
+          kb.tick(50)
+          expect(ons.(40, 45)).to eq(12)
         end
       end
     end
@@ -201,6 +206,150 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       expect(t.press(:b, 5.3)).to eq(:strike) # a gap that isn't a repeat ends the repeating
       expect(t.state(:c, 0)).to eq(:idle)
       expect(t.press(:c, 6.0, repeat: true)).to eq(:repeat)
+      # Another key since this key's last event: a strike, from either state
+      expect(t.press(:d, 8.0)).to eq(:new)
+      expect(t.press(:e, 8.2)).to eq(:new)
+      d = 8.0 + t.delay
+      expect(t.press(:d, d)).to eq(:strike) # (pressed, other_key; a delay gap without :e)
+      expect(t.press(:d, d + 0.05)).to eq(:repeat) # (nothing between: short gap)
+      t.other_key # (a key the tracker does not classify)
+      expect(t.state(:d, d + 0.07)).to eq(:repeating)
+      expect(t.press(:d, d + 0.07)).to eq(:strike) # (repeating, other_key)
+      expect(t.press(:d, d + 0.07, repeat: true)).to eq(:repeat) # (a reported repeat still wins)
+      expect(t.press(:e, d + 5.0)).to eq(:strike) # (idle, other_key: a record ran out, another key since)
+      expect(t.press(:f, d + 5.1)).to eq(:new) # (idle, never pressed)
+      expect(t.press(:f, d + 7.0)).to eq(:new) # (idle, nothing between)
+    end
+
+    # keys-tap-1 (the maintainer, 2026-12-02, Konsole, no key-ups: "I'm
+    # getting dropped notes when I try to play a fast arpeggio"): each key
+    # was classified by its own last event, so a key coming around again
+    # about the repeat delay later was dropped as the first autorepeat.
+    # The OS repeats only the last key pressed.
+    describe 'fast arpeggios' do
+      ons = ->(log) { log.select { |e| e[0] == :on }.map { |e| e[1] } }
+
+      # Plays +keys+ +cycles+ times at +rate+ notes a second from +t0+.
+      def arpeggio(keys, rate, cycles, t0 = 0.0)
+        (keys.length * cycles).times do |i|
+          t = t0 + i / rate.to_f
+          press(keys[i % keys.length], t)
+          kb.tick(t)
+        end
+      end
+
+      %i[tap legato hold].each do |mode|
+        it "plays every strike of C E G at 6 a second and C E G C at 8 a second in :#{mode}" do
+          kb.off_mode = mode
+          arpeggio('zcb', 6, 4)
+          kb.tick(10)
+          expect(ons.(out.log)).to eq([48, 52, 55] * 4)
+          out.log.clear
+          arpeggio('zcb,', 8, 4, 20.0)
+          kb.tick(30)
+          expect(ons.(out.log)).to eq([48, 52, 55, 60] * 4)
+          expect(out.sounding).to be_empty if mode != :legato
+        end
+      end
+
+      it 'restrikes the returning key in :hold, and a held chord still sustains through repeats of its last key' do
+        kb.off_mode = :hold
+        arpeggio('zcb', 6, 2)
+        expect(out.log.count { |e| e[0] == :off && e[1] == 48 }).to eq(1) # (C ended by its restrike, not cut short)
+        kb.tick(5)
+        out.log.clear
+        press('z', 10.0)
+        press('c', 10.02)
+        hold('b', 10.04, 12.0)
+        expect(out.sounding.sort).to eq([48, 52, 55])
+        expect(ons.(out.log).length).to eq(3)
+        kb.tick(12.2)
+        expect(out.sounding).to be_empty
+      end
+
+      # His phrase from a take (synthetic timings): A4 C5 A4 C5 G5 C5 G5 C5
+      # A4 C5 A4 C5, slow (250 ms a note: each key back after about 0.5 s)
+      # and fast (105 ms: back after about 210 ms), after the tracker had
+      # learned a short delay; the fast one lost a note in three.
+      [nil, 0.21, 0.26, 0.5].each do |delay|
+        it "plays every note of a slow and a fast phrase with a learned delay of #{delay.inspect}" do
+          kb.repeat_delay = delay if delay
+          phrase = ['y', 'i', 'y', 'i', ']', 'i', ']', 'i', 'y', 'i', 'y', 'i'] # (A4 C5 G5)
+          [[0.25, 0.0], [0.105, 10.0], [0.125, 20.0]].each do |step, t0|
+            phrase.each_with_index { |c, i| press(c, t0 + i * step); kb.tick(t0 + i * step) }
+          end
+          kb.tick(40)
+          expect(ons.(out.log)).to eq([69, 72, 69, 72, 79, 72, 79, 72, 69, 72, 69, 72] * 3)
+        end
+      end
+
+      it 'learns intervals of at most 0.1 s, so a slowing one-key tremolo cannot widen the short-gap window past 0.18 s' do
+        tr = MB::Sound::UI::Keyboard::HoldTracker.new
+        now = 0.0
+        gap = 0.06
+        tr.press(:a, now)
+        80.times do
+          now += gap
+          tr.press(:a, now)
+          gap *= 1.1 if gap < tr.repeat_gap * 0.98
+        end
+        expect(tr.interval).to be <= 0.1
+        expect(tr.repeat_gap).to be <= 0.18
+      end
+
+      it 'restrikes a chord note in :hold when its key comes back while the chord holds' do
+        kb.off_mode = :hold
+        press('z', 0.0)
+        press('c', 0.02)
+        hold('b', 0.04, 1.2)
+        out.log.clear
+        press('c', 1.2) # (the c record ran out at 0.69; the chord still holds)
+        expect(out.log).to eq([[:off, 52, 0, 1.2], [:on, 52, 96, 0, 1.2]])
+        kb.all_off(2)
+      end
+
+      it 'still plays one note for an autorepeat stream of one held key in :tap' do
+        kb.off_mode = :tap
+        hold('z', 0.0, 2.0) # (a press, then after 0.5 s one every 35 ms)
+        kb.tick(3)
+        expect(ons.(out.log)).to eq([48])
+      end
+
+      it 'counts keys that are not notes: a strike after one is never a repeat' do
+        press('z', 0.0)
+        press('k', 0.25) # (not the keyboard's: the screen's key)
+        press('z', 0.5)
+        press('`', 1.0) # (the note-off mode key: hold)
+        press('z', 1.5)
+        kb.tick(5)
+        expect(ons.(out.log)).to eq([48, 48, 48])
+      end
+
+      # Random walks: distinct consecutive keys at any gap from 60 ms to
+      # 1.3 s, in every legacy mode, after any learned delay: one note-on
+      # per strike.
+      it 'plays every strike of seeded random arpeggios in every legacy mode' do
+        keys = %w[z x c v b n m , s d]
+        rng = Random.new(1202)
+        %i[tap legato hold].each do |mode|
+          [nil, 0.25, 0.5, 0.66].each do |delay|
+            kb.off_mode = mode
+            kb.repeat_delay = delay if delay
+            out.log.clear
+            t = 100.0
+            last = nil
+            strikes = 60.times.map do
+              k = (keys - [last]).sample(random: rng)
+              t += 0.06 + rng.rand * 1.24
+              press(k, t)
+              kb.tick(t)
+              last = k
+            end
+            kb.all_off(t + 10)
+            expect(out.log.count { |e| e[0] == :on }).to eq(strikes.length), "#{mode} delay #{delay.inspect}"
+          end
+        end
+      end
     end
 
     it 'holds a chord as long as its last key repeats (the OS repeats only that one)' do

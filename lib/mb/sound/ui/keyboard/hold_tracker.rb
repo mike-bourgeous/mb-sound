@@ -12,14 +12,26 @@ module MB
         # walk every pair):
         #
         # - :idle (no record, or its time ran out) --press--> :pressed
-        #   (returns :new)
+        #   (returns :new; :strike after another key's event if the key
+        #   has a record, so :hold restrikes a note its chord still holds)
         # - :pressed --press after a short gap (<= #repeat_gap: no person
         #   strikes one key that fast) or about the learned repeat delay
         #   (within #tolerance)--> :repeating (:repeat); any other gap is a
         #   new strike, staying :pressed (:strike)
         # - :repeating --press after a short gap--> :repeating (:repeat);
         #   a longer gap --> :pressed (:strike)
+        # - :pressed or :repeating --press after another key's event
+        #   (:other_key)--> :pressed (:strike), whatever the gap
         # - any --terminal-reported repeat (kitty)--> :repeating (:repeat)
+        #
+        # Operating systems repeat only the key pressed last, so a press is
+        # an autorepeat only if no other key (a note key or any other key
+        # the keyboard sees, #other_key) came since this key's last event:
+        # an arpeggio key coming around again after about the repeat delay
+        # (C E G at 6 notes a second, C E G C in 16ths at 120 BPM) is a
+        # strike (keys-tap-1: those strikes were dropped as first repeats).
+        # Only a key struck again with nothing in between is classified by
+        # its gap.
         #
         # Learning: the interval from repeats; the delay from the gap
         # before the first repeat, including retroactively: a press counted
@@ -62,6 +74,18 @@ module MB
           # Gaps longer than this are never a repeat delay.
           MAX_DELAY = 1.2
 
+          # The repeat intervals the tracker learns (seconds): at most 10
+          # per second, so #repeat_gap stays under 0.18 s (keys-tap-1:
+          # a one-key tremolo slowing down step by step taught intervals up
+          # to the old 0.2 s bound, a short-gap window of 0.36 s that ate
+          # same-key restrikes up to almost 3 a second).
+          MIN_INTERVAL = 0.008
+          MAX_INTERVAL = 0.1
+
+          # The last key (#other_key) when it was not one the tracker
+          # classifies.
+          OTHER = Object.new.freeze
+
           # Per-key states and what a press does in each ([result, next]).
           STATES = %i[idle pressed repeating].freeze
           TRANSITIONS = {
@@ -70,11 +94,14 @@ module MB
             [:pressed, :delay_gap] => %i[repeat repeating],
             [:pressed, :other_gap] => %i[strike pressed],
             [:pressed, :reported_repeat] => %i[repeat repeating],
+            [:pressed, :other_key] => %i[strike pressed],
             [:repeating, :short_gap] => %i[repeat repeating],
             [:repeating, :delay_gap] => %i[strike pressed],
             [:repeating, :other_gap] => %i[strike pressed],
             [:repeating, :reported_repeat] => %i[repeat repeating],
+            [:repeating, :other_key] => %i[strike pressed],
             [:idle, :reported_repeat] => %i[repeat repeating],
+            [:idle, :other_key] => %i[strike pressed],
           }.freeze
 
           # The repeat delay and interval (learned).
@@ -89,6 +116,7 @@ module MB
             @learned = false
             @keys = {}
             @group = 0
+            @last_key = nil
           end
 
           # Sets the repeat delay (seconds) outright, as learned.
@@ -116,16 +144,21 @@ module MB
             s = @keys[key]
             state = s.nil? || now > expires(s) ? :idle : s[:state]
             gap = s && now - s[:last]
-            event = classify(state, gap, repeat)
+            others = @last_key != key # (another key's event since this key's last)
+            @last_key = key
+            event = classify(state, gap, repeat, others)
             result, nxt = TRANSITIONS.fetch([state, event])
+            # (a gap with other keys in it is never the OS repeat delay)
+            maybe = gap && !others && gap <= MAX_DELAY ? gap : nil
 
             case result
             when :new
               # (a key struck again soon after its record ran out: that gap
               # may still turn out to be the repeat delay)
-              @keys[key] = { state: nxt, at: now, last: now, repeats: 0, group: group_for(now), maybe_delay: gap && gap <= MAX_DELAY ? gap : nil }
+              @keys[key] = { state: nxt, at: now, last: now, repeats: 0, group: group_for(now), maybe_delay: maybe }
             when :strike
-              s.merge!(state: nxt, at: now, last: now, repeats: 0, maybe_delay: gap <= MAX_DELAY ? gap : nil)
+              s.merge!(state: nxt, at: now, last: now, repeats: 0, maybe_delay: maybe)
+              s[:group] = group_for(now, s) if state == :idle # (its old chord is long gone)
             when :repeat
               s ||= (@keys[key] = { state: nxt, at: now, last: now, repeats: 0, group: group_for(now), maybe_delay: nil })
               learn(s, gap, event) if gap
@@ -151,16 +184,25 @@ module MB
             times.to_h { |k, _| [k, groups[@keys[k][:group]]] }
           end
 
+          # Records an event of a key the tracker does not classify (an
+          # octave or mode key, a key of another pane): the OS would repeat
+          # that key now, so the next press of any tracked key is a strike.
+          def other_key
+            @last_key = OTHER
+          end
+
           # Forgets every key.
           def clear
             @keys.clear
+            @last_key = nil
           end
 
           private
 
           # The event class of a press in +state+ after +gap+ seconds.
-          def classify(state, gap, reported)
+          def classify(state, gap, reported, others)
             return :reported_repeat if reported
+            return :other_key if others && gap
             return :press if state == :idle
             return :short_gap if gap <= repeat_gap
             return :delay_gap if (gap - @delay).abs <= tolerance
@@ -178,12 +220,16 @@ module MB
 
           # Joins a chord of keys pressed within CHORD seconds (not yet
           # repeating), else starts a group.
-          def group_for(now)
-            near = @keys.each_value.find { |s| s[:repeats] == 0 && (now - s[:at]).abs <= CHORD }
+          def group_for(now, own = nil)
+            near = @keys.each_value.find { |s| !s.equal?(own) && s[:repeats] == 0 && (now - s[:at]).abs <= CHORD }
             near ? near[:group] : (@group += 1)
           end
 
           # Follows the OS's repeat timing from the gaps between events.
+          # Only presses of the last key pressed with no other key between
+          # get here as :short_gap or :delay_gap (or carry a maybe_delay), so
+          # other keys never teach; delays are learned within 0.15..MAX_DELAY,
+          # intervals within MIN_INTERVAL..MAX_INTERVAL.
           def learn(s, gap, event)
             if s[:repeats] == 0 && event == :delay_gap
               learn_delay(gap)
@@ -191,7 +237,7 @@ module MB
               # The press before this short-gap repeat was the OS's first repeat
               learn_delay(s[:maybe_delay])
             end
-            @interval = (@interval * 0.8 + gap * 0.2).clamp(0.008, 0.2) if event == :short_gap && s[:repeats] > 0 && gap.between?(0.008, 0.2)
+            @interval = (@interval * 0.8 + gap * 0.2).clamp(MIN_INTERVAL, MAX_INTERVAL) if event == :short_gap && s[:repeats] > 0 && gap.between?(MIN_INTERVAL, MAX_INTERVAL)
           end
 
           def learn_delay(gap)
