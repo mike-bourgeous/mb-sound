@@ -107,4 +107,11 @@ RSpec.describe(MB::Sound::RecordMethods, :aggregate_failures) do
     expect(MB::Sound::Session::DeviceWires.for(s).entries.values.map(&:how)).to eq([:replay, :replay])
     expect(MB::Sound::Session.with_context(session: s) { MB::Sound.wires }.keys).to eq(['x', 'y'])
   end
+
+  it "names a named live input in a track wire's text (wires showed live MIDI Stream)" do
+    s = new_session
+    s.midi_in('x').input = keyboard([60, 0.1, 0.4])
+    run(s, ['track(:lead, q: 1) { |c| c.number * c.gate }', 'wire :lead, midi("x")', 'wire :lead, midi("x").transpose(2)'], 1)
+    expect(MB::Sound::Session.with_context(session: s) { MB::Sound.wires }).to eq(lead: 'live midi("x").transpose(2)')
+  end
 end
