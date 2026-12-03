@@ -2466,9 +2466,12 @@ module MB
         `arm :lead` plays the lead and Enter captures what you just played
         into it (with nothing armed a default patch plays).  Most terminals
         send no key-up, so notes are a fixed length there
-        (`ui.keyboard.tap = 0.5`); with the kitty keyboard protocol (kitty,
-        WezTerm, Ghostty, foot, iTerm2 with its setting) they end on
-        key-up.  Tab is step entry: Enter puts the clip's Ruby
+        (`ui.keyboard.tap = 0.5`) and a key's autorepeats are skipped: a
+        press after any other key always plays (arpeggios), a key struck
+        again alone near the OS repeat delay may not
+        (`ui.keyboard.repeat_delay = 0.25` sets it); with the kitty
+        keyboard protocol (kitty, WezTerm, Ghostty, foot, iTerm2 with its
+        setting) they end on key-up.  Tab is step entry: Enter puts the clip's Ruby
         (`seq(C3, E3, G3.n4).n8`) on the console line.  Notes from a MIDI
         keyboard light the piano too, in a second color.
         `ui.keyboard.scale = scale(:dorian, :d)` locks the keys in mash
