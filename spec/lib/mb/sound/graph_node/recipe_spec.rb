@@ -483,6 +483,7 @@ RSpec.describe(MB::Sound::GraphNode::Recipe, :aggregate_failures) do
         'per-note pitch and reverse (drummer chops)' => 'a Sample made from an NArray (per_note_marks_spec.rb round trips reverse marks on a 909)',
         'sampler choke groups (SamplerVoice choke)' => 'Samples made from NArrays (bundles save them as assets; see sampler_graph_io_spec.rb)',
         'sampler voices ending with their sound (ends: :envelope)' => 'Samples made from NArrays (bundles save them as assets; see sampler_piano_cost_spec.rb for ends: printed)',
+        'sampler pitch reach (partial levels growing)' => 'Samples made from NArrays (bundles save them as assets; see sampler_graph_io_spec.rb)',
         'loop players (LoopPlayer)' => 'Samples made from NArrays (bundles save them as assets; see sampler_graph_io_spec.rb)',
         'region lanes (RegionPlayer)' => 'Samples made from NArrays (region_player_spec.rb round trips a lane of breakbeat(:jungle))',
         'sampler lanes (a tracker channel)' => 'Samples made from NArrays (bundles save them as assets; see tracker/set_spec.rb)',

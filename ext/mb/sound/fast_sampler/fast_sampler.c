@@ -52,6 +52,14 @@
  * splitmix64 state (one random draw per note-on, for random round robins).
  * All are updated in place.
  *
+ * A spec with a @reach_limit (Wavetable::PartialSpec: only the levels a
+ * reach needs, sampler-reach-2) is read exactly as all of its table's
+ * levels only up to that speed.  A note that would read one faster stops
+ * the call before anything is kept: +state+, +counters+, and +rng+ are
+ * left as they were (+out+ partly written), and play returns [table
+ * index, speed] instead of +out+, so the caller can build the levels
+ * that speed needs and call again with the same arguments.
+ *
  * The Ruby mirror (MB::Sound::Sampler::KernelRuby.play) gives exactly the
  * same samples (specs check it), so keep the operations identical; built
  * with -ffp-contract=off.
@@ -68,6 +76,8 @@
 #include "mb_wavetable.h"
 
 #include "granular.h"
+
+static ID id_reach_limit;
 
 enum {
 	REGION_TABLE = 0,
@@ -145,6 +155,7 @@ struct smp_ctx {
 	struct wt_table tables[2];
 	struct wt_sel sels[2];
 	long loaded[2]; // table index in each slot (-1 none)
+	double limits[2]; // the loaded tables' reach limits (INFINITY for all levels)
 	int mode;
 	struct wt_sinc ks;
 };
@@ -157,10 +168,13 @@ static void smp_load(struct smp_ctx *c, int slot, long table)
 	if (table < 0 || table >= RARRAY_LEN(c->specs)) {
 		rb_raise(rb_eArgError, "Sampler region table %ld is out of range", table);
 	}
-	wt_read_table(rb_ary_entry(c->specs, table), &c->tables[slot]);
+	VALUE spec = rb_ary_entry(c->specs, table);
+	wt_read_table(spec, &c->tables[slot]);
 	if (c->tables[slot].mode != 1 || c->tables[slot].has_loop || c->tables[slot].cs != 1) {
 		rb_raise(rb_eArgError, "Sampler tables must be real sample-mode tables without loops");
 	}
+	VALUE limit = rb_ivar_get(spec, id_reach_limit);
+	c->limits[slot] = NIL_P(limit) ? INFINITY : NUM2DBL(limit);
 	c->loaded[slot] = table;
 	c->sels[slot].valid = 0;
 }
@@ -401,6 +415,7 @@ static VALUE ruby_play(VALUE self, VALUE buffer, VALUE specs, VALUE regions, VAL
 		}
 	}
 	c.loaded[0] = c.loaded[1] = -1;
+	c.limits[0] = c.limits[1] = INFINITY;
 	c.sels[0].valid = c.sels[1].valid = 0;
 
 	// The interpolation mode, checked against the first table's guard
@@ -484,6 +499,13 @@ static VALUE ruby_play(VALUE self, VALUE buffer, VALUE specs, VALUE regions, VAL
 	if (cur.active) smp_load(&c, 0, (long)c.regions[cur.region * SMP_REGION_COLS + REGION_TABLE]);
 	if (tail.active) smp_load(&c, 1, (long)c.regions[tail.region * SMP_REGION_COLS + REGION_TABLE]);
 
+	// (restored if a read passes its table's reach limit)
+	double cnt_saved[128];
+	memcpy(cnt_saved, cnt, sizeof(cnt_saved));
+	uint64_t rs_saved = *rs;
+	long over_table = -1;
+	double over_speed = 0;
+
 	for (size_t i = 0; i < length; i++) {
 		double t = mb_signal_at(&trig, i);
 		double n = mb_signal_at(&num, i);
@@ -515,9 +537,19 @@ static VALUE ruby_play(VALUE self, VALUE buffer, VALUE specs, VALUE regions, VAL
 				sp = cur.base * (mb_signal_at(&freq, i) / cur.nhz);
 			}
 			cur.speed = sp;
+			if (fabs(sp) > c.limits[cur.slot]) {
+				over_table = c.loaded[cur.slot];
+				over_speed = fabs(sp);
+				break;
+			}
 			v = smp_step(&c, &cur, sp);
 		}
 		if (tail.active) {
+			if (fabs(tail.speed) > c.limits[tail.slot]) {
+				over_table = c.loaded[tail.slot];
+				over_speed = fabs(tail.speed);
+				break;
+			}
 			double g = left / (double)declick;
 			double tv = smp_step(&c, &tail, tail.speed);
 			v = v + tv * g;
@@ -538,6 +570,19 @@ static VALUE ruby_play(VALUE self, VALUE buffer, VALUE specs, VALUE regions, VAL
 		}
 
 		out[i] = v;
+	}
+
+	if (over_table >= 0) {
+		memcpy(cnt, cnt_saved, sizeof(cnt_saved));
+		*rs = rs_saved;
+		RB_GC_GUARD(trig_v);
+		RB_GC_GUARD(num_v);
+		RB_GC_GUARD(freq_v);
+		RB_GC_GUARD(gate_v);
+		RB_GC_GUARD(start_v);
+		RB_GC_GUARD(shift_v);
+		RB_GC_GUARD(choke_v);
+		return rb_ary_new_from_args(2, LONG2NUM(over_table), DBL2NUM(over_speed));
 	}
 
 	smp_put(st, &cur);
@@ -563,6 +608,7 @@ void Init_fast_sampler(void)
 	VALUE sound = rb_define_module_under(mb, "Sound");
 	VALUE fast_sampler = rb_define_module_under(sound, "FastSampler");
 
+	id_reach_limit = rb_intern("@reach_limit");
 	rb_define_module_function(fast_sampler, "play", ruby_play, 8);
 	rb_define_const(fast_sampler, "REGION_COLS", INT2FIX(SMP_REGION_COLS));
 	rb_define_const(fast_sampler, "STATE_LENGTH", INT2FIX(SMP_STATE_LENGTH));

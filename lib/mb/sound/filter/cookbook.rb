@@ -49,6 +49,14 @@ module MB
         # The +:shelf_slope+ should be 1.0 to have maximum slope without
         # overshoot.  See comments on https://www.musicdsp.org/en/latest/Filters/197-rbj-audio-eq-cookbook.html
         def initialize(filter_type, f_samp, f_center, db_gain: nil, quality: nil, bandwidth_oct: nil, shelf_slope: nil)
+          # (every instance variable in one order: the filter types' branches
+          # of #set_parameters set them in different orders, and dynamic
+          # processing sets its buffers lazily; 8 shape variations made a
+          # performance warning in a spec process, sampler-reach-2)
+          @filter_type = @sample_rate = @center_frequency = @cutoff = @db_gain = @amp = @omega = nil
+          @quality = @bandwidth_oct = @shelf_slope = @f0_max = nil
+          @b0 = @b1 = @b2 = @a1 = @a2 = nil
+          @dynamic_out = @dynamic_copy = @dynamic_coeffs = @dynamic_state = nil
           set_parameters(filter_type, f_samp, f_center, db_gain: db_gain, quality: quality, bandwidth_oct: bandwidth_oct, shelf_slope: shelf_slope)
           super(@b0, @b1, @b2, @a1, @a2, sample_rate: f_samp)
         end

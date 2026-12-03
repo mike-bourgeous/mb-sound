@@ -327,13 +327,10 @@ module MB
           complex ? Numo::Pocketfft.fft(Numo::DComplex.cast(data)) : Numo::Pocketfft.rfft(Numo::DFloat.cast(data))
         end
 
-        # Builds the sample-mode levels of +data+ (1D audio): [levels,
-        # loop_levels] of Hashes (data: 2D [1, count + 2 * GUARD], count:,
-        # rate:, bandwidth: in cycles per source sample).  +loop+ is a Range
-        # of whole source samples, or nil.
-        def sample_levels(data, spacing, complex, loop, sample_rate, emphasis)
-          n = data.length
-          ls, le = loop ? [loop.begin, loop.end] : [nil, nil]
+        # The bandwidths (cycles per source sample, brightest first) of the
+        # sample-mode levels for level +spacing+ (a ratio) at the source's
+        # +sample_rate+: every level, as .sample_levels builds them.
+        def sample_bands(spacing, sample_rate)
           bands = []
           b = 0.5
           ratio = spacing.is_a?(Array) ? 2.0 : spacing
@@ -341,6 +338,22 @@ module MB
             bands << b
             b /= ratio
           end
+          bands
+        end
+
+        # Builds the sample-mode levels of +data+ (1D audio): [levels,
+        # loop_levels] of Hashes (data: 2D [1, count + 2 * GUARD], count:,
+        # rate:, bandwidth: in cycles per source sample).  +loop+ is a Range
+        # of whole source samples, or nil.  +levels+ (a Range of level
+        # indices into .sample_bands) builds only those: each level depends
+        # only on its own band, so a table that grows its levels later holds
+        # the same data as a build of all of them (sampler-reach-2).
+        def sample_levels(data, spacing, complex, loop, sample_rate, emphasis, levels: nil)
+          n = data.length
+          ls, le = loop ? [loop.begin, loop.end] : [nil, nil]
+          bands = sample_bands(spacing, sample_rate)
+          bands = bands[levels] || [] if levels
+          return [[], loop && []] if bands.empty?
 
           # Attack (or the whole one-shot): the audio before the loop with the
           # loop repeated after it (so the band-limited start of the loop is
@@ -363,7 +376,7 @@ module MB
           padded[0...head.length] = head
 
           spectrum = spectrum_of(padded, complex)
-          levels = bands.map { |band|
+          built = bands.map { |band|
             rate = 2.0 * OVERSAMPLE * band
             new_total = (total * rate / 2).round * 2
             rate = new_total.to_f / total
@@ -391,7 +404,7 @@ module MB
             { data: wrap_guard(res.reshape(1, m)), count: m, rate: m.to_f / len, bandwidth: band }
           }
 
-          [levels, loop_levels]
+          [built, loop_levels]
         end
       end
 

@@ -487,7 +487,11 @@ module MB
       end
 
       # Use the class methods (.from_harmonics, .from_samples, ...).
-      def initialize(mode: :cycle, spectra: nil, frames: nil, data: nil, size: nil, complex: false, mips: :default, interpolation: nil, align: false, aligned: false, harmonics: nil, normalize: nil, root: nil, loop: nil, sample_rate: 48000, name: nil, source_info: nil)
+      #
+      # +build_levels+ false (Sample::Audio#table) leaves a sample table's
+      # levels to its first #kernel_spec, which may build only the levels a
+      # reach needs (see #kernel_spec's +reach+).
+      def initialize(mode: :cycle, spectra: nil, frames: nil, data: nil, size: nil, complex: false, mips: :default, interpolation: nil, align: false, aligned: false, harmonics: nil, normalize: nil, root: nil, loop: nil, sample_rate: 48000, name: nil, source_info: nil, build_levels: true)
         raise ArgumentError, "Unknown wavetable mode #{mode.inspect} (#{MODES.join(', ')})" unless MODES.include?(mode)
         raise ArgumentError, "Unknown normalize #{normalize.inspect} (nil or :loudness)" unless normalize.nil? || normalize == :loudness
         raise ArgumentError, 'Only cycle tables can be normalized by loudness (see KeyMap for samples)' if normalize && mode != :cycle
@@ -511,6 +515,9 @@ module MB
         # variations" in a suite run).
         @frames = @data = @size = @frame_count = @spectra = @half_means = nil
         @root = @loop = @sample_rate = @level_sets = @derivative_spectra = @sync_levels = nil
+        @level_prefix = nil # (sample levels built so far by emphasis, while not all are; see #prefix_levels)
+        @sample_bandwidths = nil
+        @level_mutex = Mutex.new
 
         if mode == :cycle
           build_cycle(spectra, frames, size, align)
@@ -519,8 +526,9 @@ module MB
         end
 
         @level_sets = {}
+        @level_prefix = {}
         freeze_contents
-        level_set(emphasis?(nil))
+        level_set(emphasis?(nil)) if build_levels || !partial_levels?
       end
 
       # The band-limited levels (Level structs), brightest first, read by
@@ -591,15 +599,31 @@ module MB
       # wrap around instead of clamping, see Tone#wavetable, else 0).  With
       # +sync+ (band-limited cycle tables), the levels and thresholds are
       # the sync levels' (see #sync_levels and FastWavetable.sync).
-      def kernel_spec(sample_rate, interpolation = nil, sync: false, scan_wrap: false)
+      #
+      # +reach+ (sample mode without a loop, with levels; the sampler,
+      # sampler-reach-2): the fastest speed (source samples per output
+      # sample) the spec will be read at.  Only the levels a read at that
+      # speed or slower selects are built and given (a PartialSpec, whose
+      # #reach_limit is the fastest speed it reads exactly as all levels
+      # would): reads up to it select the same levels with the same weights
+      # (see #reach_levels), so they give the same values.  The levels
+      # grow when a faster reach asks for more.  A reach needing every
+      # level, or a table whose levels are all built, gives the full spec.
+      def kernel_spec(sample_rate, interpolation = nil, sync: false, scan_wrap: false, reach: nil)
         emphasis = emphasis?(interpolation)
+        if reach && partial_levels? && !@level_sets.key?(emphasis)
+          n = reach_levels(sample_rate, reach)
+          return partial_spec(sample_rate, interpolation, n) if n
+        end
         sync = false unless sync && @mode == :cycle && @spacing
         scan_wrap = !!scan_wrap && @mode == :cycle && @frame_count > 1
         by_rate = @kernel_specs[sample_rate] ||= {}
         # (an Integer key: an Array key allocated one per buffer of every
         # wavetable tone)
         by_rate[(emphasis ? 4 : 0) | (sync ? 2 : 0) | (scan_wrap ? 1 : 0)] ||= begin
-          hi, lo = thresholds(sample_rate, sync: sync)
+          # (a table whose levels grow knows their bandwidths unbuilt: the
+          # default interpolation's levels aren't built for another's)
+          hi, lo = thresholds(sample_rate, sync: sync, bandwidths: partial_levels? ? sample_bandwidths : nil)
           levels, loop_levels = sync ? [sync_level_set(emphasis), nil] : level_set(emphasis)
           [
             @mode == :cycle ? 0 : 1,
@@ -623,6 +647,70 @@ module MB
         end
       end
 
+      # A kernel spec (see #kernel_spec) holding only the first levels of
+      # a sample table, those a read up to #reach_limit (source samples per
+      # output sample) selects: reads up to it give exactly what the full
+      # spec gives.  #table and #interpolation make a spec of more levels
+      # (`spec.table.kernel_spec(rate, spec.interpolation, reach: faster)`;
+      # sampler-reach-2).
+      class PartialSpec < Array
+        attr_reader :reach_limit, :table, :sample_rate, :interpolation
+
+        def initialize(entries, reach_limit, table, sample_rate, interpolation)
+          super(entries)
+          @reach_limit = reach_limit
+          @table = table
+          @sample_rate = sample_rate
+          @interpolation = interpolation
+          freeze
+        end
+
+        # (immutable: kernel checks share it; Kernels.deep_copy)
+        def kernel_copy
+          self
+        end
+      end
+
+      # True for a sample table whose levels may be built a few at a time
+      # (sample mode with levels and no loop: Sample::Audio#table; see
+      # #kernel_spec's +reach+).
+      def partial_levels?
+        @mode == :sample && !@spacing.nil? && !@spacing.is_a?(Array) && @loop.nil?
+      end
+
+      # Sample mode with levels: the bandwidths of all of the table's levels
+      # (cycles per source sample), known without building them.
+      def sample_bandwidths
+        @sample_bandwidths ||= Builder.sample_bands(@spacing, @sample_rate).freeze
+      end
+
+      # The number of levels (brightest first) a read at +speed+ (source
+      # samples per output sample, at +sample_rate+) or slower can select
+      # with a weight, or nil if that is every level: the level the speed
+      # falls in, and the next one if the speed is inside its crossfade
+      # (the thresholds of #thresholds; a read alone in its level still
+      # reads the next with weight 0, which a table without it reads as
+      # the level itself: the same value).
+      def reach_levels(sample_rate, speed)
+        return nil unless speed.finite?
+        bw = sample_bandwidths
+        hi, lo = thresholds(sample_rate, bandwidths: bw)
+        n = bw.length
+        k = 0
+        k += 1 while k < n - 1 && speed > hi[k]
+        need = k + 1
+        need += 1 if k < n - 1 && speed > lo[k]
+        need < n ? need : nil
+      end
+
+      # Bytes of level data built so far (every interpolation's levels).
+      def built_level_bytes
+        @level_mutex.synchronize {
+          sets = @level_sets.values.flat_map { |levels, loops| levels + (loops || []) }
+          (sets + @level_prefix.values.flatten).uniq { |l| l.data.__id__ }.sum { |l| l.data.byte_size }
+        }
+      end
+
       # Cycle mode: the spectra (a contiguous DComplex [frames, harmonics +
       # 1]; from the frames for tables made without them) that the kernels
       # use for exact derivatives of the table (sync events and phase warp
@@ -639,9 +727,9 @@ module MB
       # +sync+, for the sync levels: under #sync_ceiling, each level
       # crossfading into the next all the way from the level above's
       # threshold (see #sync_levels).
-      def thresholds(sample_rate, sync: false)
+      def thresholds(sample_rate, sync: false, bandwidths: nil)
         top = sync ? sync_ceiling(sample_rate) : ceiling(sample_rate)
-        bw = (sync ? sync_levels : levels).map(&:bandwidth)
+        bw = bandwidths || (sync ? sync_levels : levels).map(&:bandwidth)
         hi = bw.map { |b| b.finite? ? top / b : Float::INFINITY }
         lo = hi.each_with_index.map { |h, k|
           next h if k == hi.length - 1
@@ -978,11 +1066,61 @@ module MB
       # [levels, loop levels] with or without +emphasis+ (built on first use;
       # see #levels).
       def level_set(emphasis)
+        set = @level_sets[emphasis]
+        return set if set
+        return @level_mutex.synchronize { @level_sets[emphasis] ||= full_from_prefix(emphasis) } if partial_levels?
+
         @level_sets[emphasis] ||= begin
           levels, loop_levels = @mode == :cycle ? build_cycle_levels(emphasis) : build_sample_levels(emphasis)
           levels.each { |l| l.data.freeze }
           loop_levels&.each { |l| l.data.freeze }
           [levels.freeze, loop_levels&.freeze].freeze
+        end
+      end
+
+      # A growing sample table's every level (under @level_mutex): the
+      # levels built so far, then the rest.
+      def full_from_prefix(emphasis)
+        have = @level_prefix.delete(emphasis) || []
+        rest, = Builder.sample_levels(@data, @spacing, @complex, nil, @sample_rate, emphasis, levels: have.length..)
+        levels = have + rest.map { |l| Level.new(l[:data].freeze, l[:count], l[:rate], l[:bandwidth]) }
+        [levels.freeze, nil].freeze
+      end
+
+      # The first +n+ levels of a growing sample table, building those not
+      # built yet (see #kernel_spec's +reach+).
+      def prefix_levels(emphasis, n)
+        @level_mutex.synchronize {
+          full = @level_sets[emphasis]
+          next full[0][0...n] if full
+
+          have = (@level_prefix[emphasis] ||= [])
+          if have.length < n
+            built, = Builder.sample_levels(@data, @spacing, @complex, nil, @sample_rate, emphasis, levels: have.length...n)
+            built.each { |l| have << Level.new(l[:data].freeze, l[:count], l[:rate], l[:bandwidth]) }
+          end
+          have[0...n]
+        }
+      end
+
+      # The PartialSpec of the first +n+ levels at +sample_rate+ for
+      # +interpolation+ (cached; see #kernel_spec's +reach+).
+      def partial_spec(sample_rate, interpolation, n)
+        emphasis = emphasis?(interpolation)
+        by_rate = @kernel_specs[sample_rate] ||= {}
+        key = (emphasis ? 4 : 0) | (n << 3)
+        by_rate[key] || begin
+          levels = prefix_levels(emphasis, n)
+          bw = sample_bandwidths
+          hi, lo = thresholds(sample_rate, bandwidths: bw[0...n])
+          limit = thresholds(sample_rate, bandwidths: bw)[1][n - 1]
+          entries = [
+            1, @frame_count,
+            levels.map(&:data).freeze, levels.map(&:count).freeze, Numo::DFloat.cast(levels.map(&:rate)).freeze,
+            hi.freeze, lo.freeze, @half_means.freeze,
+            nil, nil, nil, 0.0, 0.0, @size.to_f, GUARD, nil, nil, 0,
+          ]
+          by_rate[key] ||= PartialSpec.new(entries, limit, self, sample_rate, interpolation)
         end
       end
 

@@ -621,7 +621,9 @@ module MB
         # drum voices' skipping), and node set (see Strip#graph_node_set),
         # from one walk here, on the thread that builds it, rather than by
         # the render thread where it waits and starts
-        input.prime
+        # (realtime: sampler voices build every playback level here, see
+        # SamplerVoice#prime_render)
+        Internal.with_local(:mb_sound_prime_realtime, @realtime) { input.prime }
         description = shorten(description || playable.description)
 
         # Its code compiled here rather than where it lands, or in the

@@ -96,7 +96,7 @@ RSpec.describe 'Loading SoundFont kits', :aggregate_failures do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, buffer_size: n, sleep: false), realtime: false)
       rendering = false
       in_render = 0
-      allow(MB::Sound::Wavetable::Builder).to receive(:sample_levels).and_wrap_original { |m, *a| in_render += 1 if rendering; m.call(*a) }
+      allow(MB::Sound::Wavetable::Builder).to receive(:sample_levels).and_wrap_original { |m, *a, **k| in_render += 1 if rendering; m.call(*a, **k) }
       out = []
       MB::Sound::Session.with_context(session: s) {
         MB::Sound.bpm 120
@@ -211,6 +211,20 @@ RSpec.describe 'Loading SoundFont kits', :aggregate_failures do
       MB::Sound.live = true
       expect { kit.sampler(beat, voices: 2) }.to output(/Spec GM Kit: building playback tables for 4 samples \(first use\)/).to_stdout
       expect { kit.sampler(beat, voices: 2) }.not_to output.to_stdout
+    ensure
+      MB::Sound.live = false
+    end
+
+    it 'counts audio buffers, not zones, in that line (zones sharing a sample)' do
+      MB::Sound.live = true
+      smp = MB::Sound::Sample.new(Numo::SFloat.new(500).rand(-1, 1), name: 'shared')
+      inst = MB::Sound::Sampler::Instrument.new(name: 'Shared') { |i|
+        (36..41).each { |k| i.region(smp.gain(k / 64.0), keys: k) }
+        i.region(smp.rev, keys: 42)
+      }
+      msg = nil
+      expect { msg = MB::Sound::Sampler::Reach.notice(inst, nil) }.to output(/Shared: building/).to_stdout
+      expect(msg).to eq('Shared: building playback tables for 1 sample (7 zones) (first use)')
     ensure
       MB::Sound.live = false
     end

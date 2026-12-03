@@ -102,12 +102,12 @@ module MB
         # specs Array gets the real tables of keys covered later (#cover),
         # and +holes+ (true for each region reading the stand-in) is
         # cleared as they come.
-        def tables(instrument, c, sample_rate, mips:, interpolation:)
-          key = [instrument, c, sample_rate, mips, interpolation]
+        def tables(instrument, c, sample_rate, mips:, interpolation:, up: nil)
+          key = [instrument, c, sample_rate, mips, interpolation, up]
           entry = @mutex.synchronize { @tables[key] } || begin
-            specs, rows, slots = instrument.kernel_tables(c, sample_rate, mips: mips, interpolation: interpolation, reach: self, slots: true)
+            specs, rows, slots = instrument.kernel_tables(c, sample_rate, mips: mips, interpolation: interpolation, reach: self, slots: true, up: up)
             holes = Array.new(rows.shape[0], false)
-            slots.each { |index, _regions, _m, interp, ks| ks.each { |k| holes[k] = true } if specs[index].equal?(Reach.placeholder_spec(sample_rate, interp)) }
+            slots.each { |index, _regions, _m, interp, ks, _speed| ks.each { |k| holes[k] = true } if specs[index].equal?(Reach.placeholder_spec(sample_rate, interp)) }
             @mutex.synchronize { @tables[key] ||= [specs, rows, slots, holes] }
           end
           [entry[0], entry[1], entry[3]]
@@ -158,10 +158,10 @@ module MB
           entries.map { |(inst, *), _| inst }.uniq.each { |inst| Reach.notice(inst, nil, new_keys) } if notice
           @mutex.synchronize { @keys = (@keys | new_keys).sort.freeze }
           Reach.yielding {
-            entries.each do |(_instrument, c, rate, _mips, _interp), (specs, _rows, slots, holes)|
-              slots.each do |index, regions, m, interp, ks|
+            entries.each do |(_instrument, c, rate, _mips, _interp, _up), (specs, _rows, slots, holes)|
+              slots.each do |index, regions, m, interp, ks, speed|
                 next unless specs[index].equal?(Reach.placeholder_spec(rate, interp)) && regions.any? { |r| covers?(r) }
-                specs[index] = Instrument.table_spec(regions[0].sample, c, m, rate, interp)
+                specs[index] = Instrument.table_spec(regions[0].sample, c, m, rate, interp, speed)
                 ks.each { |k| holes[k] = false }
               end
             end
@@ -178,10 +178,14 @@ module MB
           return nil unless MB::Sound.live?
           regions = instrument.layers ? instrument.layers.flat_map(&:regions) : instrument.regions
           regions = regions.select { |r| keys ? keys.any? { |k| k.between?(r.keys[0], r.keys[1]) } : reach.covers?(r) } if reach || keys
-          todo = regions.map(&:sample).uniq.reject { |s| s.audio.table?(0, s.mips.nil? ? instrument.mips : s.mips) }
+          # (audio buffers, not zones: SoundFont zones share samples, and
+          # views of one audio share its tables; sampler-reach-2)
+          todo = regions.reject { |r| r.sample.audio.table?(0, r.sample.mips.nil? ? instrument.mips : r.sample.mips) }
           return nil if todo.empty?
           name = instrument.name || 'sampler'
-          msg = "#{name}: building playback tables for #{todo.length} sample#{'s' if todo.length != 1} (first use)"
+          n = todo.map { |r| r.sample.audio }.uniq.length
+          zones = todo.length == n ? '' : " (#{todo.length} zones)"
+          msg = "#{name}: building playback tables for #{n} sample#{'s' if n != 1}#{zones} (first use)"
           $stdout.puts "\e[2m#{msg}\e[0m"
           $stdout.flush
           msg
@@ -195,6 +199,26 @@ module MB
         # runs the block (Internal.yielding_to_render).
         def self.yielding(&block)
           Internal.yielding_to_render(&block)
+        end
+
+        # Semitones of pitch reach above a voice's keys and transpose that
+        # its tables start with when they can grow (see .growable? and
+        # GraphNode::SamplerVoice): a MIDI bend's default range (2) plus one
+        # for vibrato and modulation (sampler-read study's rule).
+        HEADROOM = 3.0
+
+        # True if sampler voices built now may start with part of their
+        # playback levels and build the rest inside a buffer when a note
+        # reaches past them (GraphNode::SamplerVoice#grow_reach): built for
+        # a non-realtime Session (renders, bounces), or outside any Session
+        # and live mode (scripts, specs; a realtime Session adding the
+        # graph builds the rest first, SamplerVoice#prime_render).  Voices
+        # built for a realtime Session or in live mode build every level a
+        # bend, glide, tuning, or pitch mark may need, so no buffer anyone
+        # hears waits for a build.
+        def self.growable?
+          s = Session.context&.session
+          s ? !s.realtime? : !MB::Sound.live?
         end
 
         # The placeholder's kernel spec at +rate+ for +interpolation+.

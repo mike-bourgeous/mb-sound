@@ -356,6 +356,20 @@ module GraphSweep
         c.clip.synth(voices: 2) { |v, _i| inst.play(v) * 0.5 + st.play(v, transpose: 3)[0] * 0.25 } +
           brk.chop(0, [1, 3], brk[2].rev, MB::Sound::Rest).loop.sampler(brk) * 0.5 + smp[0...400].node
       }],
+      # Playback levels by pitch reach (sampler-reach-2): tables built for
+      # the regions' keys plus headroom, a frequency swept far past them
+      # (the kernel stops and the voice grows its tables inside a buffer),
+      # a looping 44.1 kHz sample and a reversed one
+      ['sampler pitch reach (partial levels growing)', ->(c) {
+        r = Random.new(4)
+        d = Numo::SFloat.cast(Array.new(4000) { (r.rand * 2 - 1) * 0.5 })
+        smp = MB::Sound::Sample.new(d, sample_rate: 44_100)
+        inst = MB::Sound::Sampler::Instrument.new(mips: :octave) { |i|
+          i.region(smp.looped(1000...3000), keys: 0..62)
+          i.region(smp.rev, keys: 63..66, tune: 5)
+        }
+        inst.play(c.notes, freq: c.mod(100, 4000, 3)) * 0.5 + inst.play(trigger: c.trigger, number: 65, transpose: 7)
+      }],
       # Choke groups (SF2 exclusive classes, SFZ group/off_by): the
       # allocator's :choke events stop SamplerVoices, fading those without
       # an envelope
