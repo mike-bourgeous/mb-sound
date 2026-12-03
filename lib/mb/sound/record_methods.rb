@@ -357,11 +357,13 @@ module MB
           list = dw.entries.empty? ? 'nothing is wired into the keyboard\'s input' : "wired into the keyboard's input: #{dw.entries.values.map(&:text).join(', ')}"
           return MB::Sound.live_error(ArgumentError.new("unwire: #{missing.map { |n| Session::DeviceWires.source_text(n) }.join(', ')} isn't wired (#{list})"))
         end
-        session.command("unwire #{names.map { |n| dw[n].text }.join(', ')}") {
+        texts = names.map { |n| dw[n].text }
+        session.command("unwire #{texts.join(', ')}") {
           before = dw.undo_state
           names.each { |n| dw.unwire(n) }
           session.note_undo_extra(dw, before, dw.undo_state)
         }
+        Internal.console_puts("\e[2munwire #{texts.join(', ')}: out of the keyboard's input (undo puts it back)\e[0m") unless Session.context&.replaying?
         nil
       end
 
