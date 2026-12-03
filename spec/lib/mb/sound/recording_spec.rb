@@ -200,6 +200,16 @@ RSpec.describe(MB::Sound::RecordMethods) do
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.track(:odd, q: 1) { |c| c.ghost_chords(1) }
         expect { MB::Sound.arm(:odd) }.to output(/can't monitor live MIDI \(NoMethodError: ghost_chords isn't available on live MIDI input.{0,200}\); recording still works\n\z/).to_stderr
+        # (fixes-22: `tracks` said only "no monitor")
+        expect(MB::Sound.tracks[:odd]).to match(/armed \(monitor failed: NoMethodError: ghost_chords isn't available on live MIDI input[^\n]*\)/)
+        expect(s.arrangement.arms[:odd].state).to eq(:silent)
+
+        # a patch that builds clears it
+        MB::Sound.track(:odd, q: 1) { |c| c.number * c.gate }
+        MB::Sound.arm(:odd)
+        expect(MB::Sound.tracks[:odd]).to include('armed')
+        expect(MB::Sound.tracks[:odd]).not_to include('monitor failed')
+        expect(s.arrangement.arms[:odd].problem).to be_nil
       end
     end
   end

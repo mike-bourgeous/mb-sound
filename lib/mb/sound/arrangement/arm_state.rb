@@ -28,9 +28,11 @@ module MB
       #
       # +wire+ is the Wire of a track armed on a stream (`wire :lead,
       # stream`, `arm :lead, input: stream`; its +input+ is then the
-      # track's wire input, Session::Name.wire), else nil.
-      class Arm < Data.define(:input, :monitor, :state, :wire)
-        def initialize(input:, monitor:, state:, wire: nil)
+      # track's wire input, Session::Name.wire), else nil.  +problem+ is
+      # why a wanted monitor isn't playing when it failed to build (the
+      # error's class and first line, for `tracks`; fixes-22), else nil.
+      class Arm < Data.define(:input, :monitor, :state, :wire, :problem)
+        def initialize(input:, monitor:, state:, wire: nil, problem: nil)
           super
         end
 
