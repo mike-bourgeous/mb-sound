@@ -234,10 +234,17 @@ module MB
         # keys are built; the other slots hold Reach.placeholder's spec (the
         # same slots and rows as without it).  +slots+ true returns, third,
         # each slot's [index, [regions], mips, interpolation, [region
-        # indices]] (Reach#cover fills the placeholders later).  A table built here gives the GVL
+        # indices], speed reach or nil] (Reach#cover fills the placeholders later).  A table built here gives the GVL
         # to other threads (Thread.pass) before the next one: building a
         # kit's tables takes seconds and holds it otherwise.
-        def kernel_tables(c, sample_rate, mips: nil, interpolation: nil, reach: nil, slots: false)
+        #
+        # +up+ (semitones, or nil for every level; sampler-reach-2) builds
+        # only the levels each table's regions read up to +up+ semitones
+        # above their highest key (#speed_reach; Wavetable#kernel_spec's
+        # +reach+): the voice's transpose and its pitch inputs' bound.  An
+        # instrument with a split key builds every level (the split region
+        # plays at any key).
+        def kernel_tables(c, sample_rate, mips: nil, interpolation: nil, reach: nil, slots: false, up: nil)
           raise ArgumentError, 'A layered instrument plays through its layers (see #play)' if @layers
           stereo = channel_count == 2
           # (one slot per sample table: an Audio's table per channel and
@@ -259,21 +266,46 @@ module MB
             row(s, slot_of.(r, k, s, m, interp), sample_rate, keys: r.keys, vel: r.vel, seq: r.seq, rand: r.rand, root: r.root || s.root, keytrack: r.keytrack,
                 veltrack: r.veltrack, tune: r.tune, gain: r.gain * (stereo ? Instrument.pan_gain(r.pan.to_f, c, s.channel_count) : 1.0), offset: r.offset, interp: code)
           }
-          tables = list.map { |s, m, interp, regs, _|
+          rows = Numo::DFloat.cast(rows)
+          speeds = up.nil? || @split ? [] : Instrument.speed_reach(rows, up)
+          tables = list.each_with_index.map { |(s, m, interp, regs, _), i|
             next Reach.placeholder_spec(sample_rate, interp) if reach && regs.none? { |r| reach.covers?(r) }
-            Instrument.table_spec(s, c, m, sample_rate, interp)
+            Instrument.table_spec(s, c, m, sample_rate, interp, speeds[i])
           }
-          out = [tables, Numo::DFloat.cast(rows)]
-          out << list.each_with_index.map { |(_, m, interp, regs, ks), i| [i, regs, m, interp, ks] } if slots
+          out = [tables, rows]
+          out << list.each_with_index.map { |(_, m, interp, regs, ks), i| [i, regs, m, interp, ks, speeds[i]] } if slots
+          out
+        end
+
+        # The fastest speed (source samples per output sample) at which the
+        # regions of each table (by the region rows' TABLE column; see
+        # #kernel_tables) start a note, +up+ semitones above their highest
+        # key: the kernel's base speed (Sampler::KernelRuby.note_on) for
+        # the note number at the top of the key range (a number rounding
+        # to the region's highest key, or to its lowest for a negative
+        # keytrack), with a margin for rounding.  An Array by table index.
+        def self.speed_reach(rows, up)
+          k = KernelRuby
+          out = []
+          rows.shape[0].times do |j|
+            r = rows[j, true].to_a
+            kt = r[k::KEYTRACK]
+            n = kt >= 0 ? r[k::HIKEY] + 0.5 : r[k::LOKEY] - 0.5
+            sp = 2.0**(((n - r[k::ROOT]) * kt + r[k::TUNE] + up) / 12.0) * r[k::RATE] * (1 + 1e-9)
+            t = r[k::TABLE].to_i
+            out[t] = sp if out[t].nil? || sp > out[t]
+          end
           out
         end
 
         # The kernel spec of sample +s+'s table for channel +c+ (see
-        # #kernel_tables), giving other threads the GVL after building one.
-        def self.table_spec(s, c, m, sample_rate, interp)
+        # #kernel_tables), with the levels a read up to +speed+ needs (nil:
+        # every level; Wavetable#kernel_spec's +reach+), giving other
+        # threads the GVL after building one.
+        def self.table_spec(s, c, m, sample_rate, interp, speed = nil)
           audio = s.audio
           built = audio.table?(c % s.channel_count, m)
-          spec = audio.table(c % s.channel_count, m).kernel_spec(sample_rate, interp)
+          spec = audio.table(c % s.channel_count, m).kernel_spec(sample_rate, interp, reach: speed)
           Thread.pass unless built
           spec
         end

@@ -47,6 +47,23 @@ module MB
       # tables only for the regions on the keys it covers; others read a
       # silent stand-in until the Reach covers them (a swap's clip).
       #
+      # Playback levels by pitch reach (sampler-reach-2): a sample's table
+      # holds only the levels the voice can read (Wavetable#kernel_spec's
+      # +reach+, Instrument#kernel_tables's +up+), so the output is the
+      # same as with every level.  A voice whose pitch nothing moves after
+      # the build (no +freq+, a numeric +shift+) builds the levels of its
+      # regions' keys and +transpose+ (a kit's tune knob rebuilds the
+      # voice).  Others follow bends, glides, tunings, and pitch marks that
+      # no build can bound, so a voice built for a realtime Session, or in
+      # live mode, builds every level (#prime_render grows one built
+      # elsewhere when a realtime Session adds it); one built for a render
+      # (a non-realtime Session, scripts' renders, specs) starts from its
+      # keys, transpose, and Sampler::Reach::HEADROOM, and when a note
+      # would read faster than its tables reach, the kernel stops before
+      # keeping anything (FastSampler.play) and the voice builds the levels
+      # that speed needs, then plays the buffer again (#grow_reach): the
+      # same samples, a build inside a buffer nobody hears in real time.
+      #
       # A plan boundary for now.
       class SamplerVoice
         include GraphNode
@@ -71,6 +88,8 @@ module MB
           @instrument = instrument
           @reach = once ? nil : reach
           @holes = nil # (regions reading the Reach's stand-in table; see #check_reach)
+          @up = nil # (semitones of pitch reach above the regions' keys, nil for every level; see #reach_up)
+          @grows = 0 # (buffers played again after building levels; see #grow_reach)
           @channel = Integer(channel)
           @once = !!once
           if @once
@@ -200,8 +219,34 @@ module MB
           inputs[5] = shift
           inputs[6] = choke
           out = Kernels.sampler_play(@buf, @specs, @regions, @state, @counters, @rng, inputs, config)
+          while out.is_a?(Array)
+            # (a note would read past its table's levels: build them and
+            # play the buffer again, the state as it was; see #grow_reach)
+            grow_reach(out[0], out[1])
+            out = Kernels.sampler_play(@buf, @specs, @regions, @state, @counters, @rng, inputs, config)
+          end
           check_reach if @holes
           out
+        end
+
+        # Buffers this voice played again after building playback levels a
+        # note reached past (see the class description; 0 for voices with
+        # every level).
+        attr_reader :grows
+
+        # Semitones of pitch reach above the regions' keys the voice's
+        # tables were built for, or nil for every level (see the class
+        # description).
+        attr_reader :up
+
+        # Session#add's preparation on the thread adding the graph
+        # (GraphNodeInput#prime): a realtime Session's voices build every
+        # level the voice's pitch inputs may need there, not inside a
+        # buffer of the render thread (see the class description).
+        def prime_render
+          return nil unless Thread.current[:mb_sound_prime_realtime] && @up && !exact_pitch?
+          build_tables(full: true)
+          nil
         end
 
         def sources
@@ -249,15 +294,52 @@ module MB
           @reach.missed(@instrument, r) if r >= 0 && @holes[r]
         end
 
-        def build_tables
+        def build_tables(full: false)
+          @up = full ? nil : reach_up
           if @reach
-            @specs, @regions, @holes = @reach.tables(@instrument, @channel, @sample_rate, mips: @mips, interpolation: @interpolation)
+            @specs, @regions, @holes = @reach.tables(@instrument, @channel, @sample_rate, mips: @mips, interpolation: @interpolation, up: @up)
           else
-            @specs, @regions = @instrument.kernel_tables(@channel, @sample_rate, mips: @mips, interpolation: @interpolation)
+            @specs, @regions = @instrument.kernel_tables(@channel, @sample_rate, mips: @mips, interpolation: @interpolation, up: @up)
           end
           sinc = MB::Sound::Wavetable::INTERPOLATIONS[:sinc]
           @sinc = @regions[true, Sampler::KernelRuby::INTERP].to_a.include?(sinc.to_f)
           @config = nil
+        end
+
+        # True if nothing moves the voice's pitch after its build: no
+        # +freq+ and a numeric +shift+ (the regions' keys and the
+        # transpose bound every speed).
+        def exact_pitch?
+          @freq.nil? && @shift.is_a?(Numeric)
+        end
+
+        # The semitones above the regions' keys the tables reach (see the
+        # class description), or nil for every level.
+        def reach_up
+          base = @transpose + (@shift.is_a?(Numeric) ? @shift : 0.0)
+          return base if exact_pitch?
+          Sampler::Reach.growable? ? base + Sampler::Reach::HEADROOM : nil
+        end
+
+        # Builds the levels table +index+ needs for reads at +speed+ (and a
+        # semitone faster, so a bend creeping up doesn't build every
+        # buffer), putting its spec into the voice's specs (shared with the
+        # other voices of its instrument or Reach).  Called with the state
+        # as it was before the buffer (see #sample).  On a realtime render
+        # thread (a voice no realtime Session#add prepared) the build is
+        # what a full build would have done at the start, now inside a
+        # buffer: said once (Internal.warn_once_per_site).
+        def grow_reach(index, speed)
+          @grows += 1
+          spec = @specs[index]
+          raise ArgumentError, "Sampler table #{index} read at #{speed} has no reach limit" unless spec.respond_to?(:reach_limit)
+          if speed <= spec.reach_limit
+            return # (another voice grew the shared spec already)
+          end
+          if Thread.current.name == 'MB::Sound::Session'
+            Internal.warn_once_per_site(:sampler_render_build, "#{@instrument.name || 'sampler'}: building playback levels on the render thread (a voice no realtime Session#add prepared)")
+          end
+          @specs[index] = spec.table.kernel_spec(spec.sample_rate, spec.interpolation, reach: speed * 2.0**(1 / 12.0))
         end
 
         def input(x)
