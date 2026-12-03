@@ -114,4 +114,27 @@ RSpec.describe(MB::Sound::RecordMethods, :aggregate_failures) do
     run(s, ['track(:lead, q: 1) { |c| c.number * c.gate }', 'wire :lead, midi("x")', 'wire :lead, midi("x").transpose(2)'], 1)
     expect(MB::Sound::Session.with_context(session: s) { MB::Sound.wires }).to eq(lead: 'live midi("x").transpose(2)')
   end
+
+  # (the pty replay: opening live MIDI switched to the :low profile, which
+  # replaced the default Session, and the ports pane's Enter again wired
+  # anew instead of unwiring)
+  it 'keeps the wires when an output switch replaces the default Session' do
+    old = MB::Sound::Session.default
+    old.midi_in(nil).input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
+    old.midi_in('x').input = keyboard([60, 0.1, 0.4])
+    MB::Sound.wire(MB::Sound.midi('x').transpose(12))
+    expect(MB::Sound.wires.keys).to eq(['x'])
+    input_stream = old.midi_in(nil).input
+    MB::Sound::Session.use_output(nil, chosen: false) # (as live MIDI's switch to :low does)
+    fresh = MB::Sound::Session.default
+    expect(fresh).not_to equal(old)
+    expect(MB::Sound.wires.keys).to eq(['x'])
+    expect(fresh.midi_in(nil).sources.length).to eq(1)
+    MB::Sound.unwire('x')
+    expect(MB::Sound.wires).to eq({})
+    expect(input_stream).not_to be_nil
+  ensure
+    MB::Sound::Session.default.close
+    MB::Sound.close_midi
+  end
 end

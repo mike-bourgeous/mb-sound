@@ -52,22 +52,79 @@ module MB
         # The text of source +name+ wired as it is (`midi("x")`).
         def self.source_text(name) = "midi(#{RubyValue.to_ruby(name.to_s)})"
 
-        # This +session+'s DeviceWires (made on first use).
-        def self.for(session)
-          STORE[session] ||= new(session)
+        @lock = Mutex.new
+        @pending = nil
+
+        class << self
+          # This +session+'s DeviceWires (made on first use).  The default
+          # Session's wires follow it when an output switch (`latency
+          # :low`, which opening live MIDI may do; Session.use_output)
+          # replaces it: the next default Session takes over the wires of
+          # the closed one (#take_over).
+          def for(session)
+            @lock.synchronize {
+              w = STORE[session]
+              return w if w
+              w = STORE[session] = new(session)
+              old = @pending
+              if old && !old.session.equal?(session) && console?(session)
+                @pending = nil
+                w.take_over(old)
+              end
+              w
+            }
+          end
+
+          # Called by Session.use_output with the default Session it
+          # closes: its wires (if any) go to the next default Session.
+          def hand_over(session)
+            @lock.synchronize {
+              w = STORE[session]
+              @pending = w if w && !w.entries.empty?
+            }
+          end
+
+          # The wires of +session+ (nil: none) by source port name, for
+          # the :midi_ports pane and `midi_ports`; never takes the render
+          # lock.
+          def by_port(session)
+            return {} unless session
+            w = STORE[session] || (self.for(session) if @pending)
+            w ? w.entries.values.select(&:port).to_h { |e| [e.port, e] } : {}
+          end
+
+          private
+
+          # True if +session+ is the console's default Session (no context
+          # Session on this thread).
+          def console?(session)
+            Session.context&.session.nil? && Session.existing.equal?(session)
+          end
         end
 
-        # The wires of +session+ (nil: none) by source port name, for the
-        # :midi_ports pane and `midi_ports`; never takes the render lock.
-        def self.by_port(session)
-          w = session && STORE[session]
-          w ? w.entries.values.select(&:port).to_h { |e| [e.port, e] } : {}
-        end
+        attr_reader :session
 
         def initialize(session)
           @session = session
           @wires = {}
+          @input_stream = nil
           @lock = Mutex.new
+        end
+
+        # Takes over the wires of +old+ (a DeviceWires of a closed Session):
+        # the default input reads the live input +old+'s did (where JACK
+        # connections land), and merged streams merge here.
+        def take_over(old)
+          stream = old.instance_variable_get(:@input_stream)
+          input = @session.midi_in(nil)
+          if stream && input.input.nil? && !(stream.source.respond_to?(:closed?) && stream.source.closed?)
+            input.input = stream
+          end
+          @input_stream = stream
+          old.entries.each do |n, e|
+            e = e.with(stream: input.add_source(e.stream, label: :wire)) if %i[merge rtmidi].include?(e.how) && e.stream
+            @lock.synchronize { @wires[n] = e }
+          end
         end
 
         # The wires, a Hash from name to Entry.
@@ -158,6 +215,7 @@ module MB
           input = @session.midi_in(nil)
           midi = default_midi_input
           text = DeviceWires.source_text(name)
+          @input_stream = input.input
           if midi&.api == :jack
             FastAudio.jack_connect(port, midi.port) or raise IOError, "JACK could not connect #{port} to #{midi.port}"
             Entry.new(name: name, port: port, how: :jack, stream: nil, text: text)

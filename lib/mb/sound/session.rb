@@ -235,6 +235,7 @@ module MB
         if @default && !@default.closed?
           raise ArgumentError, 'Stop the background players first (e.g. panic)' unless @default.idle?
           @left_behind = @default.arrangement.tracks.keys.freeze
+          DeviceWires.hand_over(@default)
           @default.close
         end
 

@@ -94,7 +94,7 @@ module MB
       # "midi(\"jack-keyboard\") into the keyboard's input"`).
       def wires
         session = Session.current
-        keyboard = Session::DeviceWires::STORE[session]&.entries || {}
+        keyboard = Session::DeviceWires.for(session).entries
         session.arrangement.wires.merge(keyboard.transform_values { |e| "#{e.text} into the keyboard's input" })
       end
 
@@ -304,9 +304,23 @@ module MB
       # Runs `wire` into the keyboard's input for +target+ (see
       # #keyboard_wire_target), one undo step, and says what it did.
       def keyboard_wire(target)
-        session = Session.current
-        dw = Session::DeviceWires.for(session)
         kind, name, *rest = target
+        # The default input's live input first: opening it may switch to
+        # the :low latency profile, which replaces the default Session
+        # (the wire then belongs to the new one)
+        if kind == :source && !Session.current.midi_in(nil).replaying?
+          attach_session_midi(Session.current, nil)
+        end
+        session = Session.current
+        # (a pane key's line runs with the screen's Session as its context,
+        # which that switch may just have closed: the wire goes to the new
+        # default Session; arm-low-1 looks at commands whose Session closes
+        # under them in general)
+        if session.closed?
+          session = Session.default
+          Session.with_context(session: session) { attach_session_midi(session, nil) } if kind == :source
+        end
+        dw = Session::DeviceWires.for(session)
         old = dw[name]
         entry = nil
         begin
@@ -393,7 +407,8 @@ module MB
       def keyboard_default_patch(session)
         return unless keyboard_screen?
         link = UI.keyboard.out
-        link.ensure_monitor if link.respond_to?(:ensure_monitor) && link.target_session.equal?(session)
+        return unless link.respond_to?(:ensure_monitor)
+        Session.with_context(session: session) { link.ensure_monitor if link.target_session.equal?(session) }
       rescue StandardError => e
         Internal.console_puts("keyboard: #{e.class}: #{e.message}")
       end
