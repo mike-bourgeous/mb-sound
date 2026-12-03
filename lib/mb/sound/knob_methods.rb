@@ -43,9 +43,12 @@ module MB
           raise ArgumentError, "knob #{name.inspect}: share:, follow:, and description: are for knobs inside a rack's block (arack(:dub) { |sig| sig * knob(#{name.inspect}, 0.5, share: true) })"
         end
 
-        session = Session.current
+        # (live MIDI opens before the knob is defined: opening it may
+        # switch an empty session's output, and the knob goes in the
+        # session current after that; arm-low-1)
+        session = spec[:cc] ? attach_knob_input(Session.current, name) : Session.current
         k = session.knob(name, default, **spec)
-        listen_knob_midi(session, k) if k && spec[:cc]
+        k.listen(session.knob_midi) if k && spec[:cc] && !k.listening
         k
       end
 
@@ -175,9 +178,10 @@ module MB
       # input (#midi_stream; see GraphNode::Knob#listen for :pickup and
       # :jump takeover).  Returns the knob.
       def learn(name)
-        session = Session.current
+        Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
+        session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
         k = session.knob!(knob_name(name))
-        listen_knob_midi(session, k)
+        k.listen(session.knob_midi) unless k.listening
         session.learn(k.name)
       end
 
@@ -213,15 +217,26 @@ module MB
       # Points knobs at the session's MIDI input (see
       # Session::Knobs#knob_midi), attaching live MIDI input to it.
       def listen_knob_midi(session, k)
+        attach_knob_input(session, k.name)
+        k.listen(session.knob_midi) unless k.listening
+      end
+
+      # Attaches live MIDI input to +session+'s knob input (see
+      # Session::Knobs#knob_midi) for knob +name+, warning if there is
+      # none.  Returns the session current after (opening live MIDI may
+      # switch an empty session's output; see
+      # PlaybackMethods#live_midi_latency): callers holding knobs keep
+      # their session, since knobs are set state.
+      def attach_knob_input(session, name)
         input = session.knob_midi
         if input.is_a?(Session::MidiInput)
           begin
             attach_live_midi(session, input.name)
           rescue => e
-            warn "Knob #{k.name.inspect}: no live MIDI input (#{e.class}: #{e.message})"
+            warn "Knob #{name.inspect}: no live MIDI input (#{e.class}: #{e.message})"
           end
         end
-        k.listen(input) unless k.listening
+        Session.current
       end
 
       # Attaches live MIDI input for the knobs in +knobs+ (a Hash from

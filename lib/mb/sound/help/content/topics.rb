@@ -60,6 +60,10 @@ module MB
       about <<~TEXT
         Read and write sound files (anything ffmpeg knows), play files and
         live input through graphs, and choose the output and its latency.
+        Choose them first: `latency :low` and `use_output` start a new
+        session without the set's tracks, knobs, and scenes (a line says
+        what they dropped), so run them before building a set, or start
+        with AUDIO_PROFILE=low.
       TEXT
       commands :read, :write, :list, :file_input, :file_output, :input, :output, :use_output, :latency, :loopback, :close_outputs
       note :audio_io
@@ -1827,7 +1831,13 @@ module MB
 
     Help.topic :midi, 'MIDI', group: :perform do
       about <<~TEXT
-        `midi` is a Notes on live input; `synth` allocates voices from any
+        `midi` is a Notes on live input; opening it (`midi`, `arm`)
+        switches to the :low latency profile (about 18 ms from key to
+        sound) while nothing has played yet, keeping the set; once
+        something has played it stays on :default (about 63 ms), since a
+        new output starts a new session: run `latency :low` before
+        building the set, or start with AUDIO_PROFILE=low (`latency
+        :default` first keeps :default).  `synth` allocates voices from any
         MIDI source; transforms (echo, arp, chord, strum, ...) work on
         Streams, Notes, and Clips; mod_sum and friends route modulation.
         Stuck note on live input (a keyboard dropped a note-off)?  Press
@@ -2055,7 +2065,9 @@ module MB
         bend, and pressure in the clip, `cc: :split` in a clip of their own,
         `captures[:lead_1_cc]`); an armed track's live monitor is its own
         player, :"name/live", which `stop :name` leaves playing and
-        `disarm` stops.  `rec_audio` records the master bus to a file;
+        `disarm` stops (for the :low latency while playing armed tracks,
+        `latency :low` goes before the tracks; see `help :midi`).
+        `rec_audio` records the master bus to a file;
         `render` bounces graphs offline (`render 'drop.flac', from: :drop,
         bars: 8 { song }` renders one section, exactly as in the whole
         song; scripts take `--from drop --to breakdown`, and `--take
