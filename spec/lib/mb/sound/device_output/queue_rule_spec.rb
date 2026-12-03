@@ -101,6 +101,37 @@ RSpec.describe(MB::Sound::DeviceOutput::QueueRule, :aggregate_failures) do
       end
     end
 
+    # A random walk of dropouts and loads (seeded): the queue stays between
+    # the profile's size and the ceiling, each "frequent" or "Cannot hold"
+    # line comes once per episode, and quiet always brings it back.
+    it 'stays between its size and the ceiling on random walks, and always comes back' do
+      5.times do |seed|
+        rng = Random.new(seed)
+        said.clear
+        r = described_class.new(base: 512, max: 4080, rate: 48000, profile: :low, say: say, now: 0.0)
+        limit = 512
+        t = 0.0
+        2000.times do
+          t += rng.rand(0.001..0.4)
+          drops = rng.rand < 0.15 ? rng.rand(1..3) : 0
+          load = rng.rand < 0.1 ? rng.rand(0.9..1.6) : rng.rand(0.2..0.9)
+          to = r.step(now: t, dropouts: drops, active: true, limit: limit, load: load)
+          limit = to if to
+          expect(limit).to be_between(512, 1024), "seed #{seed} at #{t}"
+          expect(described_class::TRANSITIONS.keys).to include(r.mode)
+          expect(r.mode == :steady).to eq(limit == 512) if r.mode != :steady || to
+        end
+        # (a frequent line only after the queue came back to its size)
+        frequent = said.each_index.select { |i| said[i][1].include?('are frequent') }
+        backs = said.each_index.select { |i| said[i][1].include?('is back at') }
+        frequent.each_cons(2) { |a, b| expect(backs.any? { |x| x > a && x < b }).to eq(true), "seed #{seed}" }
+
+        limit = r.step(now: t + 10.5, dropouts: 0, active: true, limit: limit, load: 0.5) || limit
+        expect(limit).to eq(512)
+        expect(r.mode).to eq(:steady)
+      end
+    end
+
     it 'takes its settings from the profile and refuses unknown ones' do
       r = described_class.new(base: 512, max: 4080, rate: 48000, profile: :low, say: say, settings: { dropouts: 5, ceiling: 3 })
       expect(r.settings[:dropouts]).to eq(5)
