@@ -15,7 +15,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
   end
 
   # A JACK Playback with one port per name.  The dummy server runs at 48 kHz
-  # with 256-frame periods.
+  # with 256-frame periods (JackDummy.period; MB_SPEC_JACK_PERIOD changes it).
   def jack_playback(names, sample_rate: 48000, queue: 2048, capture: 0, in_channels: names.length)
     fa::Playback.new(
       nil, -1, client, in_channels, names.length, sample_rate, 0, 0, queue, capture, 2, false, 0, names
@@ -36,18 +36,19 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     changes = fa.jack_period_changes
     expect(fa.jack_info[:period_changes]).to eq(changes)
 
-    expect(fa.jack_set_buffer_size(1024)).to eq(0)
-    wait_until! { fa.jack_period_changes > changes && fa.jack_info[:buffer_size] == 1024 }
-    p.period = 1024
-    expect(p.period).to eq(1024)
-    expect(p.queue_limit).to eq(2048) # (two periods)
+    big = start == 1024 ? 2048 : 1024
+    expect(fa.jack_set_buffer_size(big)).to eq(0)
+    wait_until! { fa.jack_period_changes > changes && fa.jack_info[:buffer_size] == big }
+    p.period = big
+    expect(p.period).to eq(big)
+    expect(p.queue_limit).to eq(2 * big) # (two periods)
     p.queue_limit = 100
-    expect(p.queue_limit).to eq(2048) # (the floor follows)
+    expect(p.queue_limit).to eq(2 * big) # (the floor follows)
 
     fa.jack_set_buffer_size(256)
     wait_until! { fa.jack_info[:buffer_size] == 256 }
     p.period = 256
-    expect(p.queue_limit).to eq(2048) # (the queue only rises)
+    expect(p.queue_limit).to eq(2 * big) # (the queue only rises)
     p.queue_limit = 100
     expect(p.queue_limit).to eq(512)
     expect { p.period = 8192 }.to raise_error(ArgumentError, /does not fit/)
@@ -67,7 +68,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     info = fa.jack_info
     expect(info[:client_name]).to eq(client)
     expect(info[:sample_rate]).to eq(48000)
-    expect(info[:buffer_size]).to eq(256)
+    expect(info[:buffer_size]).to eq(JackDummy.period)
 
     wait_until! { fa.jack_info[:cycles] > 2 }
     expect(fa.jack_info[:cycles]).to be > 2
@@ -80,7 +81,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     expect(p.device_name).to eq(client)
     expect(p.sample_rate).to eq(48000)
     expect(p.device_rate).to eq(48000)
-    expect(p.period).to eq(256)
+    expect(p.period).to eq(JackDummy.period)
     expect(p.resampling?).to eq(false)
 
     left = Numo::SFloat.linspace(0, 1, 2048)
@@ -128,7 +129,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     # The device clock and JACK's frame counter advance together
     wait_until! { p.jack_clock[:frame_time] != first[:frame_time] }
     later = p.jack_clock
-    expect((later[:frame_time] - first[:frame_time]) % 256).to eq(0)
+    expect((later[:frame_time] - first[:frame_time]) % JackDummy.period).to eq(0)
     expect(later[:frames_played] - first[:frames_played]).to eq((later[:frame_time] - first[:frame_time]) & 0xffff_ffff)
 
     # Ring frame x plays at frame_time + x - read_pos, which is captured
@@ -199,7 +200,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     inp = jack_capture(['in_1', 'in_2'])
     expect(inp.jack_ports).to eq(["#{client}:in_1", "#{client}:in_2"])
     expect(inp.backend).to eq(:jack)
-    expect(inp.period).to eq(256)
+    expect(inp.period).to eq(JackDummy.period)
     expect(fa.jack_ports("^#{client}:", false, 0).sort).to eq(["#{client}:in_1", "#{client}:in_2", "#{client}:out_1", "#{client}:out_2"])
 
     expect(fa.jack_connect("#{client}:out_1", "#{client}:in_1")).to eq(true)

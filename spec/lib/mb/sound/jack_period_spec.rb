@@ -8,11 +8,11 @@
 # change).  spec/lib/mb/sound/pipewire_period_spec.rb runs the request
 # against a real PipeWire daemon where one is installed.
 RSpec.describe('JACK periods', :aggregate_failures) do
-  ENV_NAMES = %w[AUDIO_BACKEND OUTPUT_DEVICE DEVICE JACK_CLIENT_NAME AUDIO_PROFILE AUDIO_ASK_PERIOD AUDIO_ADAPTIVE
+  JACK_PERIOD_ENV_NAMES = %w[AUDIO_BACKEND OUTPUT_DEVICE DEVICE JACK_CLIENT_NAME AUDIO_PROFILE AUDIO_ASK_PERIOD AUDIO_ADAPTIVE
                  PIPEWIRE_QUANTUM PIPEWIRE_LATENCY PIPEWIRE_PROPS].freeze
 
   around(:each) do |ex|
-    saved = ENV_NAMES.to_h { |k| [k, ENV.delete(k)] }
+    saved = JACK_PERIOD_ENV_NAMES.to_h { |k| [k, ENV.delete(k)] }
     ex.run
   ensure
     saved.each { |k, v| v ? ENV[k] = v : ENV.delete(k) }
