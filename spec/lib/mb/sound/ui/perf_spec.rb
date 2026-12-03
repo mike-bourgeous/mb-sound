@@ -303,6 +303,7 @@ RSpec.describe(MB::Sound::UI::Perf) do
       allow(cap).to receive(:listen) { heard.shift }
       allow(cap).to receive(:wait).and_call_original
       allow(cap).to receive(:wait).with(2.0).and_return(true) # (the set settling: not needed here)
+      session.output # (the demo played: its output opened; a silent capture opens nothing, fixes-23)
       cap.run(seconds: 1.0, dir: tmp_path('cap'), out: out)
       expect(lines.first).to eq('demo')
       expect(lines).to include('stop :all') # (what it started, it stops)

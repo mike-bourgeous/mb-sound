@@ -924,15 +924,17 @@ module MB
 
           # What a capture's printout and files say about the sound: whether
           # it was audible, the song, the tempo, the buffer size, and the
-          # rate the render thread wrote buffers at.
+          # rate the render thread wrote buffers at (nil for both while the
+          # output hasn't opened: a silent capture opens nothing; fixes-23).
           def self.conditions(session, heard)
             arr = session.arrangement
             doc = arr.demo_document
             song = doc && !arr.tracks.empty? ? "demo #{doc.name.to_s.to_sym.inspect}" : (arr.tracks.empty? ? 'no set' : "a set of #{arr.tracks.length} tracks")
+            open = session.output_open?
             {
               playing: heard[:audible], peak_db: heard[:peak_db], players: heard[:players].length,
               song: song, bpm: (session.transport.bpm.to_f.round(1) rescue nil),
-              buffer: (session.buffer_size rescue nil), sample_rate: (session.sample_rate rescue nil),
+              buffer: open ? (session.buffer_size rescue nil) : nil, sample_rate: open ? (session.sample_rate rescue nil) : nil,
             }
           end
 
