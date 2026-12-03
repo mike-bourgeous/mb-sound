@@ -617,7 +617,9 @@ module MB
       def adapt(entered, frames)
         underruns = @playback.underruns
         now = clock
-        active = @last_write && now - @last_write < latency + 0.1
+        # (the most the queue and the card hold, not #latency's current
+        # fill: no stats Hash per write)
+        active = @last_write && now - @last_write < (@playback.queue_limit + @device_buffer) / @device_rate + 0.1
 
         if active && @last_exit
           @busy += entered - @last_exit
