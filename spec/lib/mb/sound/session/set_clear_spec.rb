@@ -126,6 +126,60 @@ RSpec.describe('MB::Sound::Session#clear_set', :aggregate_failures) do
     expect(session.resumable?(:kept)).to eq(false)
   end
 
+  # arm-low-1: what an output switch would drop (live MIDI's implicit
+  # switch happens only when it is empty; latency and use_output name it).
+  describe '#held_parts' do
+    it 'is empty for a fresh Session and counts the set, the other names, and the players' do
+      expect(session.held_parts).to eq([])
+      build_set
+      parts = session.held_parts
+      expect(parts).to include('2 tracks', '1 scene', '2 knobs', '1 bus', 'a master chain', '1 clock', '1 mute group')
+      expect(parts.grep(/\A\d+ players?\z/)).not_to be_empty
+      expect(session.held_parts(names: true)).to include('2 tracks (:lead, :pad)', '2 knobs (:echo, :cut)')
+      expect(session.set_summary).to eq('2 tracks, 1 scene, 2 knobs, 1 bus, and a master chain') # (unchanged)
+    end
+
+    it 'joins two parts without a comma' do
+      expect(MB::Sound::Session::SetClear.join_parts(['1 track', '1 knob'])).to eq('1 track and 1 knob')
+      expect(MB::Sound::Session::SetClear.join_parts(['a', 'b', 'c'])).to eq('a, b, and c')
+      expect(MB::Sound::Session::SetClear.count_part(6, 'track', %i[a b c d e f])).to eq('6 tracks (:a, :b, :c, :d, ...)')
+    end
+
+    # The relation that keeps one list: whatever the session guard counts
+    # as state a spec left behind is something an output switch would drop.
+    it 'is not empty whenever the session guard sees set state' do
+      builders = {
+        track: -> { MB::Sound.track(:t) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } } },
+        scene: -> { MB::Sound.scene(:a) },
+        knob: -> { MB::Sound.knob(:k, 0.5) },
+        bus: -> { MB::Sound.bus(:b) { |sig| sig } },
+        rack: -> { MB::Sound.arack(:r) { |sig| sig } },
+        clock: -> { MB::Sound.clock(:c, 1/2r) },
+        group: -> { MB::Sound.mutes(:g, :x) },
+        scheduled: -> { MB::Sound.at_bar(9) { nil } },
+        player: -> { MB::Sound.bg(:p, 220.hz.sine.at(0.1)) },
+        stopped: -> { MB::Sound.bg(:s, 220.hz.sine.at(0.1)) && MB::Sound.stop(:s, fade: 0) },
+        metadata: -> { MB::Sound.meta(:m, artist: 'x') },
+        marker: -> { MB::Sound.marker(:mk, at: MB::Sound.bar(3)) },
+        master: -> { MB::Sound.master { |mix| mix.softclip } },
+      }
+      builders.each do |what, build|
+        s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, channels: 2,
+                                   transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+        begin
+          MB::Sound::Session.with_context(session: s) { build.call }
+          2.times { s.process_buffer(800) }
+          guard = SessionGuard.leftovers(s, state: false)
+          held = s.held_parts
+          expect(guard.nil? || !held.empty?).to eq(true), "#{what}: the guard sees #{guard.inspect}, held_parts is empty"
+          expect(held).not_to be_empty, "#{what}: held_parts is empty"
+        ensure
+          s.close
+        end
+      end
+    end
+  end
+
   it 'refuses while a track is armed' do
     build_set
     session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new) # (no live MIDI device here)

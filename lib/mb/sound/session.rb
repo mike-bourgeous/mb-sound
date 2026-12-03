@@ -212,6 +212,14 @@ module MB
         @left_behind || []
       end
 
+      # What the last .use_output dropped with the default session it
+      # closed, as #held_parts with names ("1 track (:piano)", "2 knobs"),
+      # so PlaybackMethods#latency and #use_output can say so (arm-low-1).
+      # Empty if it dropped nothing (or there was none).
+      def self.dropped
+        @dropped || []
+      end
+
       # True if the default session's output was chosen by the user (given
       # to .use_output with +chosen: true+, e.g. through
       # PlaybackMethods#use_output or #latency), rather than opened
@@ -231,9 +239,11 @@ module MB
       # PlaybackMethods#use_output.  Pass +chosen: false+ when the output
       # wasn't the user's choice (see .output_chosen?).
       def self.use_output(output, chosen: true)
+        @dropped = [].freeze
         if @default && !@default.closed?
           raise ArgumentError, 'Stop the background players first (e.g. panic)' unless @default.idle?
           @left_behind = @default.arrangement.tracks.keys.freeze
+          @dropped = @default.held_parts(names: true).freeze
           @default.close
         end
 
@@ -1196,6 +1206,25 @@ module MB
           channels, cue = output_channels # (twice the channels for CUE ports; see Cue)
           cue > 0 ? MB::Sound.output(channels: channels, cue: cue, shared: false) : MB::Sound.output(channels: channels, shared: false)
         end
+      end
+
+      # Gives this Session +output+ (an output object, as for .new) before
+      # its own output opens (see #output), keeping everything the Session
+      # holds: live MIDI's switch to the :low latency profile uses it for a
+      # set built before anything played (arm-low-1; see
+      # PlaybackMethods#live_midi_latency).  Nothing has read the output's
+      # rate or buffer size yet then (readers before the output opens take
+      # 48000 Hz, as every latency profile runs).  Returns true, or false
+      # when the output is open already, the Session is closed, or it sends
+      # CUE to ports (the output then takes twice the channels; see Cue);
+      # the caller closes an output that wasn't taken.
+      def give_output(output)
+        @mutex.synchronize {
+          return false if @closed || !@output.nil? || output_channels[1] > 0
+
+          @output = output
+        }
+        true
       end
 
       # True once the output has been given or opened (see #output).

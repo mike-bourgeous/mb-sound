@@ -73,6 +73,79 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
       expect(MB::Sound::Session.default.output.profile).to eq(:default)
     end
 
+    # arm-low-1: `track :piano, piano` then `arm :piano` switched outputs
+    # (the switch read only players and master effects), closing the
+    # session that held the track.
+    it 'gives a session holding a set whose output has not opened the :low output, keeping the set' do
+      MB::Sound.track(:piano) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
+      session = MB::Sound::Session.default
+      expect(session.output_open?).to eq(false)
+      expect { expect(MB::Sound.live_midi_latency).to eq(:low) }.to output(/\ALive MIDI: using the :low latency profile, keeping the set/).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.arrangement.tracks.keys).to eq([:piano])
+      expect(session.output.profile).to eq(:low)
+      expect(MB::Sound::Session.output_chosen?).to eq(false)
+      expect { expect(MB::Sound.live_midi_latency).to eq(:low) }.not_to output.to_stderr
+    end
+
+    it 'leaves the output of a session holding a set whose output is open, saying how to get :low' do
+      MB::Sound.track(:piano) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
+      session = MB::Sound::Session.default
+      session.output # (opened, as a first sound opens it)
+      expect { expect(MB::Sound.live_midi_latency).to eq(nil) }.to output(
+        /\ALive MIDI: staying on the :default latency \(about 63 ms from key to sound\), since a new output would start a new session without the 1 track \(:piano\); for about 18 ms, run `latency :low` before building the set, or start with AUDIO_PROFILE=low\n\z/
+      ).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.arrangement.tracks.keys).to eq([:piano])
+      expect(session.output.profile).to eq(:default)
+      expect(MB::Sound.live_midi_latency(quiet: true)).to eq(nil)
+    end
+
+    it 'keeps :default for a set when chosen with latency :default or AUDIO_PROFILE (the way back)' do
+      MB::Sound.latency(:default)
+      MB::Sound.track(:piano) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
+      expect(MB::Sound.live_midi_latency).to eq(nil)
+      expect(MB::Sound::Session.default.output.profile).to eq(:default)
+      MB::Sound::Session.default.close
+
+      ENV['AUDIO_PROFILE'] = 'default'
+      MB::Sound.track(:piano) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
+      expect(MB::Sound.live_midi_latency).to eq(nil)
+      expect(MB::Sound::Session.default.output.profile).to eq(:default)
+    end
+
+    it 'leaves a session sending CUE to ports alone (its output takes twice the channels)' do
+      MB::Sound.track(:piano) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
+      session = MB::Sound::Session.default
+      session.cue_output = :ports
+      expect(session.give_output(MB::Sound::NullOutput.new(channels: 2))).to eq(false)
+      expect(session.output_open?).to eq(false)
+    end
+
+    it 'keeps sessions holding any kind of set state' do
+      {
+        knob: -> { MB::Sound.knob(:cut, 0.5) },
+        bus: -> { MB::Sound.bus(:wet) { |sig| sig } },
+        scene: -> { MB::Sound.scene(:a) },
+        clock: -> { MB::Sound.clock(:half, 1/2r) },
+        scheduled: -> { MB::Sound.at_bar(9) { nil } },
+      }.each do |what, build|
+        build.call
+        session = MB::Sound::Session.default
+        session.output # (opened: an unopened one takes :low, see above)
+        expect { expect(MB::Sound.live_midi_latency).to eq(nil) }.to output(/staying on the :default latency/).to_stderr, what.to_s
+        expect(session).not_to be_closed, what.to_s
+        expect { MB::Sound.reset_scheduler }.to output(/cancelled 1 scheduled block/).to_stderr if what == :scheduled
+        session.close
+      end
+    end
+
+    it 'never switches inside a command pinned to a session (scheduled blocks, take replays)' do
+      session = MB::Sound::Session.default
+      MB::Sound::Session.with_context(session: session) { expect(MB::Sound.live_midi_latency).to eq(nil) }
+      expect(session).not_to be_closed
+    end
+
     it 'does nothing for outputs other than the sound card' do
       ENV['OUTPUT_TYPE'] = 'null'
       expect(MB::Sound.live_midi_latency).to eq(nil)

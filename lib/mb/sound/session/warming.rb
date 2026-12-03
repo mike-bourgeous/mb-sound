@@ -271,6 +271,11 @@ module MB
           @warm_lock.synchronize { @warm_log.dup }
         end
 
+        # True for a session made by #warm_sandbox.
+        def sandbox?
+          @sandbox
+        end
+
         # A throwaway Session for warm-ups and rehearsals: this session's
         # tempo, meter, channels, rate, and buffer size, and copies of its
         # knobs (at their values), named racks, and clocks; never warming

@@ -249,7 +249,8 @@ module MB
         def repeat_delay = @tracker.delay
 
         def repeat_delay=(seconds)
-          raise ArgumentError, "Repeat delays are 0.15..1.2 seconds (got #{seconds.inspect})" unless seconds.is_a?(Numeric) && seconds.between?(0.15, 1.2)
+          range = HoldTracker::MIN_DELAY..HoldTracker::MAX_DELAY
+          raise ArgumentError, "Repeat delays are #{range} seconds (got #{seconds.inspect})" unless seconds.is_a?(Numeric) && range.cover?(seconds)
           @lock.synchronize { @tracker.delay = seconds }
         end
 
@@ -291,6 +292,7 @@ module MB
         def key(k, now = @clock.call)
           r = @lock.synchronize do
             r = @entry == :step ? @step.key(k, now) : nil
+            @tracker.other_key unless r.nil? || k.release? # (step entry's keys: see #play_key)
             r = play_key(k, now) if r.nil?
             changed! if r
             r
@@ -451,6 +453,9 @@ module MB
           semis, vel = note_of(k)
           return note_key(k, semis, vel, now) if semis
 
+          # The OS repeats only the last key pressed: after this one, a note
+          # key's next press is a strike, not a repeat (HoldTracker)
+          @tracker.other_key unless k.release?
           return false if k.release? && k.key != ' '
           a = KEYMAP[MB::Term::Input::Key.of(k.key)] or return false # (modifiers as without: Shift-Up is Up)
           case a.name
@@ -491,7 +496,10 @@ module MB
         def note_key(k, semis, vel, now)
           ch = KEYS.key(semis)
           note = note_for(semis)
-          return true if note.nil? || note > 127 # (a silent key of the scale lock, or off the top)
+          if note.nil? || note > 127 # (a silent key of the scale lock, or off the top)
+            @tracker.other_key unless k.release?
+            return true
+          end
 
           mode = resolved_mode
           if mode == :release
