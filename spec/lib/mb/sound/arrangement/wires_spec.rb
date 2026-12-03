@@ -210,7 +210,11 @@ RSpec.describe(MB::Sound::Arrangement::Wires) do
         expect { b.eval('wire :lead, :keys') }.to raise_error(ArgumentError, /arm :lead, input: :keys/)
         expect { b.eval('wire :lead') }.to raise_error(ArgumentError, /give the stream/)
         # (ux-friction-1 round 2: his `wire`, `wire 2`, `wire 2, :keys` for the keyboard pane)
-        ['wire', 'wire 2', 'wire 2, :keys'].each do |line|
+        # (ux-friction-5: his bare `connect`, looking for how to connect a device)
+        ['wire', 'connect'].each do |line|
+          expect { b.eval(line) }.to raise_error(ArgumentError, /wire midi\("name"\); into one track: wire :lead, midi\("name"\) or arm :lead, input: "name".*midi_ports/), line
+        end
+        ['wire 2', 'wire 2, :keys'].each do |line|
           expect { b.eval(line) }.to raise_error(ArgumentError, /the keyboard pane plays armed tracks: arm :x .*a numbered player plays no notes/), line
         end
         expect { b.eval('wire :lead, echo(1.n8, 3)') }.to raise_error(ArgumentError, /midi\.through\(echo/)

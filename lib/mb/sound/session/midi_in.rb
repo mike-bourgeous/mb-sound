@@ -26,9 +26,13 @@ module MB
               m = @midi_inputs[name] = MidiInput.new(self, name)
               m.replay([], base_epoch: @replay_epoch || 0) if @replay_mode
               # Wire inputs read after the others: their streams may read
-              # the others' taps (`wire :lead, midi.arp(:up)`)
+              # the others' taps (`wire :lead, midi.arp(:up)`); the default
+              # input reads after the named ones, since a stream merged
+              # into it may read their taps (`wire midi("x").arp(:up)`,
+              # Session::DeviceWires)
               plain, wires = @midi_inputs.values.partition { |i| !i.wire_input? }
-              @midi_pump = (plain + wires).freeze
+              named, default = plain.partition { |i| !i.name.nil? }
+              @midi_pump = (named + default + wires).freeze
               m
             end
           }

@@ -96,7 +96,15 @@ module MB
           unless name.is_a?(Symbol)
             # (ux-friction-1 round 2: the maintainer's `wire 2, :keys`, for
             # the keyboard pane to play player 2's sound)
-            keys = name.is_a?(Integer) || name.nil? ? "; the keyboard pane plays armed tracks: arm :x (a track: track(:x) { |v| v.hz.ramp }); a numbered player plays no notes" : ''
+            # (ux-friction-5: his bare `connect`, looking for how to connect
+            # a MIDI device)
+            if name.nil?
+              return MB::Sound.live_error(ArgumentError.new(
+                'wire (also connect) needs what to wire: a MIDI device into the keyboard (which plays the armed tracks: arm :x; else its default patch): ' \
+                'wire midi("name"); into one track: wire :lead, midi("name") or arm :lead, input: "name"; a stream: wire :lead, midi.arp(:up); midi_ports lists the devices'
+              ))
+            end
+            keys = name.is_a?(Integer) ? "; the keyboard pane plays armed tracks: arm :x (a track: track(:x) { |v| v.hz.ramp }); a numbered player plays no notes" : ''
             return MB::Sound.live_error(ArgumentError.new("wire takes a track name and a stream: wire :lead, midi.arp(:up) (got #{name.inspect[0, 60]})#{keys}"))
           end
           if stream.nil?

@@ -14,10 +14,16 @@ module MB
         # the shared client, or RtMidi's lists; never the render lock, never
         # a subprocess), the tracks from the Arrangement (its own lock).
         #
-        # Mode keys: Up/Down pick a port; Enter (and e) put `track :name,
-        # midi_out("port")` on the console to name and run; a or Space play
-        # a test note on the picked destination; x all notes off on every
-        # channel of its port (`midi_out("port").panic(:all)`).
+        # Mode keys: Up/Down pick a port; Enter (and e) on a destination put
+        # `track :name, midi_out("port")` on the console to name and run;
+        # Enter on a source runs `wire midi("name")`, which connects it to
+        # the keyboard's input (the armed tracks, else the keyboard's
+        # default patch; Session::DeviceWires), or `unwire midi("name")` on
+        # a source wired so (ux-friction-5, the maintainer: "pressing enter
+        # on a midi port should bind it to the keyboard even if no track is
+        # armed"); a or Space play a test note on the picked destination; x
+        # all notes off on every channel of its port
+        # (`midi_out("port").panic(:all)`).
         class MidiPorts < Pane
           # Seconds between port list reads.
           REFRESH = 1.0
@@ -26,13 +32,13 @@ module MB
           BLIP = 0.3
 
           def initialize = super(:midi_ports, rate: 4, height: 8, width: 52, title: 'midi ports', min_height: 2,
-                                              description: 'MIDI devices and programs: destinations and sources, their connections, the tracks playing to them (Enter: a track line; a: a test note)')
+                                              description: 'MIDI devices and programs: destinations and sources, their connections, the tracks playing to them (Enter: a track line, or a source into the keyboard; a: a test note)')
 
           mode_keys do
             group 'MIDI ports'
             on [:up, 'k'], :pick_port, -1, help: 'the port before, after', label: 'Up Down'
             on [:down, 'j'], :pick_port, 1, help: 'the port before, after', label: 'Up Down'
-            on :enter, :track_line, help: 'a track playing to the picked destination onto the console (name it, Enter runs it)'
+            on :enter, :track_line, help: 'a destination: a track playing to it onto the console (name it, Enter runs it); a source: wire it into the keyboard (again: unwire)'
             on 'e', :edit_line, help: PaneKeys::EDIT_HELP
             on ['a', ' '], :test_note, help: 'a test note on the picked destination (which synth is it?)', label: 'a Space'
             on 'x', :port_panic, help: 'all notes off on every channel of the picked destination'
@@ -58,6 +64,9 @@ module MB
               names = tracks.select { |_, (api, n)| api == p.api && (n == p.name || p.connections.include?(n)) }.keys
               extra = []
               extra << names.map(&:inspect).join(' ') unless names.empty?
+              if (w = (state[:wired] || {})[p.name])
+                extra << (w.how == :merge ? "→ keys (#{w.text.sub(/\Amidi\([^)]*\)\./, '')})" : '→ keys')
+              end
               extra << "↔ #{p.connections.length}" unless p.connections.empty?
               extra << 'hw' if p.physical
               c.text_fit(x + 1, y, extra.join('  '), [c.w - x - 1, 0].max, :dim) unless extra.empty?
@@ -71,13 +80,21 @@ module MB
             i = (picked_index(state, ports) + d).clamp(0, ports.length - 1)
             p = ports[i]
             state[:pick] = [p.api, p.name, p.direction]
-            "#{p.direction == :out ? 'destination' : 'source'} #{p.name}#{p.direction == :out ? ' (Enter: a track line, a: a test note)' : ''}"
+            hint =
+              if p.direction == :out then ' (Enter: a track line, a: a test note)'
+              elsif (state[:wired] || {})[p.name] then ' (wired into the keyboard; Enter: unwire)'
+              else ' (Enter: wire it into the keyboard)'
+              end
+            "#{p.direction == :out ? 'destination' : 'source'} #{p.name}#{hint}"
           end
 
           def key_scroll(state, *) = key_pick_port(state, 1)
 
-          # Enter: `track :name, midi_out("port")` onto the console.
+          # Enter: `track :name, midi_out("port")` onto the console; on a
+          # source, runs `wire midi("name")` (`unwire` if wired).
           def key_track_line(state)
+            p = picked(state) or return 'no MIDI ports'
+            return wire_line(state, p, refresh_wired(state)) unless p.direction == :out
             r = edit_line(state)
             return r if r.is_a?(String)
             PaneKeys::Paste[r.code, 'name the track, then Enter runs it']
@@ -86,7 +103,7 @@ module MB
           # e: Enter's line (PaneKeys#key_edit_line).
           def edit_line(state)
             p = picked(state) or return 'no MIDI ports'
-            return "#{p.name} is a source (keyboards and programs sending MIDI): arm a track and connect it (MIDI_DEVICE, midi)" unless p.direction == :out
+            return wire_line(state, p, refresh_wired(state)) unless p.direction == :out
             PaneKeys::Run["track #{MidiPorts.track_name(p).inspect}, midi_out(#{p.name.inspect})"]
           end
 
@@ -105,6 +122,19 @@ module MB
             p = picked(state) or return 'no MIDI ports'
             return "#{p.name} is a source; x sends all notes off to a destination (→)" unless p.direction == :out
             PaneKeys::Run["midi_out(#{p.name.inspect}).panic(:all)", "all notes off on #{p.name}"]
+          end
+
+          # The line Enter runs on source +p+: `wire midi("name")` into the
+          # keyboard's input, or `unwire midi("name")` if +wired+ (the wires
+          # by source port) has it.  The name is the port's client when one
+          # source has it, else the port's whole name.
+          def wire_line(state, p, wired)
+            if (w = wired[p.name])
+              return PaneKeys::Run["unwire #{w.text}", "#{p.name} out of the keyboard's input"]
+            end
+            sources = (state[:ports] || []).select { |x| x.direction == :in && x.api == p.api }
+            name = p.client && sources.count { |x| x.client == p.client } == 1 ? p.client : p.name
+            PaneKeys::Run["wire #{Session::DeviceWires.source_text(name)}", "#{p.name} into the keyboard's input (Enter again: unwire)"]
           end
 
           # A track name for port +p+: its first word with letters (not
@@ -131,9 +161,16 @@ module MB
                 state[:error] = "MIDI ports: #{e.message.lines.first.strip}"
               end
               state[:tracks] = MidiOutMethods.track_ports(Session.existing)
+              state[:wired] = Session::DeviceWires.by_port(Session.existing)
               state[:sent] = sent_counts
             end
             state[:ports]
+          end
+
+          # The wires into the keyboard's input by source port, read now (a
+          # key acts on what is wired, not on the last refresh).
+          def refresh_wired(state)
+            state[:wired] = Session::DeviceWires.by_port(Session.existing)
           end
 
           # Messages sent so far by each shared output, by the port it
