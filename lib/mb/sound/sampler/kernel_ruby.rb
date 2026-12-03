@@ -12,6 +12,9 @@ module MB
         TABLE, LOKEY, HIKEY, LOVEL, HIVEL, SEQ_LENGTH, SEQ_POSITION, LORAND, HIRAND, ROOT, KEYTRACK, TUNE, GAIN,
           START, STOP, LOOP_START, LOOP_END, LOOP_MODE, REVERSE, FADE_IN, FADE_OUT, VELTRACK, RATE, OFFSET, INTERP = (0..24).to_a
 
+        # A read past a Wavetable::PartialSpec's reach limit (see #step).
+        class ReachError < RuntimeError; end
+
         # One note's state (as in C): SMP_VOICE values.
         VOICE = 10
 
@@ -67,6 +70,7 @@ module MB
           cur.slot = 0
           tail.slot = 1
           seed = [rng[0].to_i]
+          saved = counters.dup # (restored if a read passes its table's reach limit)
 
           values = Array.new(count)
           count.times do |i|
@@ -96,9 +100,13 @@ module MB
               sp = cur.base
               sp = cur.base * ((freq_a ? freq_a[i] : freq_s) / cur.nhz) if has_freq && cur.nhz > 0
               cur.speed = sp
+              over = over_reach(ctx, cur, sp)
+              return stop_over(out, values, i, counters, saved, over) if over
               v = step(ctx, cur, sp)
             end
             if tail.active
+              over = over_reach(ctx, tail, tail.speed)
+              return stop_over(out, values, i, counters, saved, over) if over
               g = left / declick.to_f
               tv = step(ctx, tail, tail.speed)
               v = v + tv * g
@@ -126,6 +134,24 @@ module MB
 
           out[true] = values
           out
+        end
+
+        # The early return of a call stopped by a read past a table's reach
+        # (as C: the samples before it written, the counters restored).
+        def stop_over(out, values, i, counters, saved, over)
+          out[0...i] = values[0...i] if i > 0
+          counters[true] = saved
+          over
+        end
+
+        # [table index, speed] if note +v+ reading at +sp+ would pass its
+        # table's reach limit (a Wavetable::PartialSpec holds only the
+        # levels a reach needs; see FastSampler.play), else nil.
+        def over_reach(ctx, v, sp)
+          t = ctx[:regions][v.region][TABLE].to_i
+          spec = ctx[:specs][t]
+          return nil unless spec.respond_to?(:reach_limit) && sp.abs > spec.reach_limit
+          [t, sp.abs]
         end
 
         def get(state, o)
@@ -163,6 +189,9 @@ module MB
 
           m = sp.abs
           spec = ctx[:specs][r[TABLE].to_i]
+          # (the guard: a read past the levels built would differ from a
+          # full table's; #play stops before, see #over_reach)
+          raise ReachError, "sampler read at #{m} past its table's reach limit #{spec.reach_limit}" if spec.respond_to?(:reach_limit) && m > spec.reach_limit
           mode = r[INTERP].to_i
           mode = ctx[:interp] if mode < 0
           re = Wavetable::KernelRuby.value(spec, p, m, 0.0, mode)
