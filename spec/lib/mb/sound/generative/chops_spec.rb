@@ -86,13 +86,18 @@ RSpec.describe('MB::Sound#chops (break-chop phrases)', :aggregate_failures) do
     expect(edited(none, 1.0)).to eq(0)
   end
 
-  it 'plays what its bars say through the drummer chop, and reversed steps as swells' do
+  it 'plays what its bars say through the drummer chop, reversed steps marked (swelled with reverse: :swell)' do
     c = chopper
     n = (0...64).find { |k| c.bar(k, energy: 1.0).any? { |s| s.is_a?(Array) && s[2] } }
     clip = MB::Sound.chops(drummer, seed: 4, energy: 1.0)
     steps = c.bar(n, energy: 1.0)
     expect(clip.events_for(n)).to eq(drummer.to_clip.chop(*steps).events.sort_by(&:start))
-    expect(clip.events_for(n).count { |e| e.velocity == 0.25 }).to be >= 1
+    expect(clip.events_for(n).count(&:reverse)).to be >= 1
+    # (the marks later bars carry, for kits built for the clip)
+    expect(MB::Sound::MIDI.marked?(MB::Sound.chops(drummer, seed: 4, energy: 0), :reverse)).to be(true)
+    expect(MB::Sound::MIDI.marked?(MB::Sound.chops(drummer, seed: 4, reverse: :swell), :reverse)).to be(false)
+    swelled = MB::Sound.chops(drummer, seed: 4, energy: 1.0, reverse: :swell)
+    expect(swelled.events_for(n).count { |e| e.velocity == 0.25 }).to be >= 1
   end
 
   it 'chops the slices of a break, knowing the shipped break\'s drummer' do

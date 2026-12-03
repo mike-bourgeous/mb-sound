@@ -360,8 +360,8 @@ module MB
       # known for the shipped breaks, else a backbeat guess.  +steps+ and
       # +step+ are a bar's steps (16 sixteenths).  +reverse+ and +pitch+ say
       # how reversed and pitched steps play on a drummer (Sequence::Chop:
-      # by default pitch marks, which SoundFont and sample kits play and
-      # drum machines ignore, and a swell for a reversed hit); slices play
+      # by default as marks, which kits play pitched and, where the hit is
+      # a sample, backwards, and synthesized drums swell); slices play
       # both for real.
       #
       #     drummer = grid(16, kick: 'X.....x...X..x..|X.....x..xX.....', snare: '....X..3.2..X..3|.2..X..3.2..X.32',
@@ -369,7 +369,7 @@ module MB
       #     bg :drums, kit(:acoustic).(chops(drummer, energy: knob(:energy), seed: 4))
       #     bg :breaks, chops(breakbeat(:jungle).slices(32), seed: 4)
       #     turn :energy, 0.9, over: 8     # more edits, the rising roll
-      def chops(source, phrase: 8, energy: 0.5, edits: :all, fill: true, scale: nil, roles: nil, reverse: :swell, pitch: :mark, steps: 16, step: 1.n16,
+      def chops(source, phrase: 8, energy: 0.5, edits: :all, fill: true, scale: nil, roles: nil, reverse: :mark, pitch: :mark, steps: 16, step: 1.n16,
                 seed: nil, align: :timeline, lead: 0)
         raise ArgumentError, "chops' steps is an Integer from 2 to 256 (got #{steps.inspect})" unless steps.is_a?(Integer) && steps.between?(2, 256)
         step = Generative.length_of(step, :step)
@@ -397,11 +397,14 @@ module MB
         params = { energy: energy }.select { |_, v| !v.respond_to?(:call) && MIDI::Param.param?(v) }
         params[:key] = Generative::KeyFollow::Param.new(scale) if follow
         name = "chops(seed: #{seed})"
+        # (the marks later bars may carry, for kits built for the clip)
+        marks = source.is_a?(Sample::Slices) ? [:pitch] : [(:pitch if pitch == :mark), (:reverse if reverse == :mark)].compact
+        marks = nil if marks.empty?
         clip =
           if params.empty?
-            Sequence::Clip.generate(cycle, values: c.values, seed: seed, name: name, align: align) { |n, dice| c.events(n, dice, key: scale) }
+            Sequence::Clip.generate(cycle, values: c.values, seed: seed, name: name, align: align, marks: marks) { |n, dice| c.events(n, dice, key: scale) }
           else
-            Sequence::Clip.generate(cycle, values: c.values, seed: seed, name: name, align: align, lead: lead, params: params) { |n, dice, **v|
+            Sequence::Clip.generate(cycle, values: c.values, seed: seed, name: name, align: align, lead: lead, params: params, marks: marks) { |n, dice, **v|
               c.events(n, dice, **{ key: scale }.merge(v))
             }
           end

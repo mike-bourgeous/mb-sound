@@ -407,6 +407,18 @@ module GraphSweep
         }
         beat.loop.sampler(kit, voices: 4).mixdown * 0.5
       }],
+      # Per-note pitch and reverse (chop-gen-2): a drummer chop with pitched
+      # and reversed steps on a sampler kit (reversed hits on the
+      # instrument's reversed regions, a second voice), a 909 (pitched
+      # bodies, the sampled hats reversed, the rest swelled), and a 808
+      ['per-note pitch and reverse (drummer chops)', ->(c) {
+        d = Numo::SFloat.cast(Array.new(1200) { |i| Math.sin(i * 0.11) * Math.exp(-i / 400.0) })
+        inst = MB::Sound::Sampler::Instrument.new { |i| (36..46).each { |k| i.region(MB::Sound::Sample[d], keys: k, keytrack: 0) } }
+        drummer = c.s.grid(32, kick: 'x...', snare: '..x.', hat: 'xxxx')
+        steps = [0, [2, 3], [1, 0, { rev: true }], [2, 0, { rev: true }], 3, [2, 7]]
+        drummer.to_clip.chop(*steps, per: 1/32r).loop.sampler(inst, voices: 3) * 0.3 + c.s.tr909(drummer.chop(*steps, per: 1/32r).loop) * 0.3 +
+          c.s.tr808(drummer.to_clip.chop(*steps, per: 1/32r).loop) * 0.3
+      }],
       # A tracker channel (tracker-1): one sampler voice following bend,
       # CC 7, CC 10, and CC 20 lanes tick by tick, its volume lane at 0
       # while the lane sleeps (the Synth idle-skip fix: channel nodes read

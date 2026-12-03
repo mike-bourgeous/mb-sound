@@ -19,9 +19,10 @@ module MB
       # - :mark (the default): every hit carries a pitch mark (Seq::Step#pitch;
       #   0 for unpitched steps), as a slice chop's hits do, so SoundFont and
       #   sample kits (`kit(:acoustic)`, `sf2(...)`, `sampler`) play the hit
-      #   that much higher and `clip.transpose(n)` moves the marks, not the
-      #   drums.  Drum machines built from synth voices (tr808, tr909,
-      #   `kit { ... }`) have no per-hit tune and ignore marks.  MIDI out
+      #   that much higher, drum machines (tr808, tr909, `kit { ... }`)
+      #   tune the hit's tonal layers by it (Drums::Hit#pitch_mark: bodies, FM
+      #   tones, samples; noise and metal keep their pitch), and
+      #   `clip.transpose(n)` moves the marks, not the drums.  MIDI out
       #   sends a mark as a pitch bend at MIDI::Event::PITCH_MARK_BEND_RANGE
       #   before the note-on (as every marked note), which drum channels of
       #   most synths ignore.
@@ -36,14 +37,22 @@ module MB
       #   their drum.
       # - false: semitones are ignored.
       #
-      # +reverse+ says what a reversed step plays, since only a sample (a
-      # slice of a break) can play backwards: :swell (the default) plays
-      # each of the step's hits three times across the step, rising in
-      # velocity (SWELL) into the next step, like a reversed hit's rise;
-      # :skip plays nothing there; :hit plays the step forwards.
+      # +reverse+ says how a reversed step plays:
+      # - :mark (the default): its hits carry a reverse mark
+      #   (Sequence::Event#reverse), so SoundFont and sample kits and kit
+      #   voices playing samples (the 909's cymbals) play them backwards
+      #   (Notes#reverse_mark), drum machines' synthesized voices, which
+      #   have nothing to play backwards, swell into the next step instead
+      #   (MIDI::Transform::Swell), and MIDI out sends the mark as
+      #   MIDI::Event::REVERSE_CC around the note-on.
+      # - :swell: each of the step's hits plays three times across the
+      #   step, rising in velocity (SWELL) into the next, like a reversed
+      #   hit's rise, written as notes (for MIDI gear that doesn't know the
+      #   CC).
+      # - :skip: nothing plays there; :hit: the step plays forwards.
       module Chop
         # What reversed steps play on drummers (see the module description).
-        REVERSE = %i[swell skip hit].freeze
+        REVERSE = %i[mark swell skip hit].freeze
 
         # How semitones play on drummers (see the module description).
         PITCH = [:mark, :velocity, :toms, false].freeze
@@ -134,7 +143,7 @@ module MB
         # The events of the chop +steps+ of a drummer whose steps are
         # +table+ (from .by_step), in steps of +per+ (see the module
         # description for +reverse+ and +pitch+).
-        def events(table, steps, per:, reverse: :swell, pitch: :mark)
+        def events(table, steps, per:, reverse: :mark, pitch: :mark)
           out = []
           last = nil # (indices in out of the last hit's events, for ties)
           tops = pitch == :velocity ? velocity_tops(steps, table.length) : nil
@@ -185,6 +194,10 @@ module MB
           semis = Interval.semitones(h.semitones).to_f
           # (pitch: :velocity: semitones below the step's top pitch)
           semis -= top if top
+          if h.reverse && reverse == :mark
+            list.each { |off, e| out << hit_event(e, t + off, e.length, semis, h.velocity || 1.0, pitch).tap { |x| x.reverse = true } }
+            return
+          end
           if h.reverse && reverse != :hit
             return if reverse == :skip
             list.each do |_, e|
@@ -229,7 +242,7 @@ module MB
         #
         #     beat = grid(16, kick: 'X.....x...X..x..', snare: '....X..3.2..X..3').to_clip
         #     tr909(beat.chop(0, T, 2, 7, 4, T, 6, 7, 8, 9, 10, T, 12, 13, [12, 0, rev: true], 15).loop)
-        def chop(*steps, per: 1/16r, reverse: :swell, pitch: :mark)
+        def chop(*steps, per: 1/16r, reverse: :mark, pitch: :mark)
           per = Generative.length_of(per, :per)
           Chop.check_options(reverse, pitch)
           table = Chop.by_step(@events, @length, per)
@@ -246,7 +259,7 @@ module MB
         #
         #     drummer = grid(16, kick: 'X.....x...X..x..', snare: '....X..3.2..X..3')
         #     tr909(drummer.chop(0, T, 2, 7, 4, T, 6, 7, 8, 9, 10, T, 12, 13, 14, 15).loop)
-        def chop(*steps, per: 1/16r, reverse: :swell, pitch: :mark)
+        def chop(*steps, per: 1/16r, reverse: :mark, pitch: :mark)
           raise ArgumentError, 'A chop needs a grid with rows' if @rows.empty?
           Kit.new(@rows.transform_values { |c| c.chop(*steps, per: per, reverse: reverse, pitch: pitch) })
         end

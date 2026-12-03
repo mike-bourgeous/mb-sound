@@ -202,7 +202,7 @@ module MB
           raise ArgumentError, 'reverse: and pitch: are for drummer chops; slices play reversed and pitched steps for real' if reverse || !pitch.nil?
           slices.chop(*steps, per: per)
         when Sequence::Clip, Sequence::Kit
-          slices.chop(*steps, per: per, reverse: reverse || :swell, pitch: pitch.nil? ? :mark : pitch)
+          slices.chop(*steps, per: per, reverse: reverse || :mark, pitch: pitch.nil? ? :mark : pitch)
         else
           raise ArgumentError, "chop takes slices (rec.slices(16)) or a drummer (a grid or drum clip) first, got #{slices.inspect}"
         end

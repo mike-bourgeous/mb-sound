@@ -60,8 +60,12 @@ RSpec.describe('MB::Sound::Sequence::Chop (drummer chops)', :aggregate_failures)
     expect(beat.chop([4, 5], pitch: false).events.map(&:pitch).uniq).to eq([nil])
   end
 
-  it 'swells a reversed step into the next, or skips it, or plays it forwards' do
-    swell = beat.chop([4, 0, rev: true], 0)
+  it 'marks a reversed step\'s hits by default, or swells it into the next, skips it, or plays it forwards' do
+    marked = beat.chop([4, 0, rev: true], 0)
+    expect(marked.events.select { |e| e.start == 0 }.map(&:reverse).uniq).to eq([true])
+    expect(marked.events.reject { |e| e.start == 0 }.map(&:reverse).uniq).to eq([nil])
+    expect(marked.events.map { |e| [e.value, e.start, e.velocity] }).to eq(beat.chop(4, 0).events.map { |e| [e.value, e.start, e.velocity] })
+    swell = beat.chop([4, 0, rev: true], 0, reverse: :swell)
     s = swell.events.select { |e| e.value == 38 }
     expect(s.map(&:start)).to eq([0r, 1/48r, 1/24r])
     expect(s.map(&:velocity)).to eq([0.25, 0.45, 0.7].map { |g| (1.0 * g).clamp(0, 1) })
@@ -91,7 +95,7 @@ RSpec.describe('MB::Sound::Sequence::Chop (drummer chops)', :aggregate_failures)
     expect { beat.chop([4, 2, revers: true]) }.to raise_error(ArgumentError, /did you mean :reverse/)
     expect { beat.chop([4]) }.to raise_error(ArgumentError, /\[slice, semitones\]/)
     expect { beat.chop(:k) }.to raise_error(ArgumentError, /step numbers/)
-    expect { beat.chop(0, reverse: :back) }.to raise_error(ArgumentError, /reverse: is :swell/)
+    expect { beat.chop(0, reverse: :back) }.to raise_error(ArgumentError, /reverse: is :mark, :swell/)
     expect { beat.chop(0, pitch: :bend) }.to raise_error(ArgumentError, /pitch: is :mark/)
     expect { beat.chop(0, per: 3/40r) }.to raise_error(ArgumentError, /whole number/)
     brk = MB::Sound::Sample[Numo::SFloat.zeros(800), sample_rate: 48000].slices(4)
