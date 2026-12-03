@@ -64,6 +64,28 @@ module MB
       commands :read, :write, :list, :file_input, :file_output, :input, :output, :use_output, :latency, :loopback, :close_outputs
       note :audio_io
       see :record
+      section do |d|
+        d.heading('Latency and PipeWire')
+        d.para('`latency :low` keeps its 11 ms queue through occasional dropouts (xruns on the status row; ' \
+               '`dropouts` explains them); three within 10 s raise it, at most to 21 ms, and it comes back ' \
+               'after 10 s without dropouts.  The other profiles raise their queue after each dropout.')
+        d.para("Under PipeWire's JACK, mb-sound asks for its buffer as the period (quantum) of its own " \
+               'client while it plays, so `latency` says "pulls 256 frames" on :low; PIPEWIRE_QUANTUM or ' \
+               'PIPEWIRE_LATENCY in the environment win, and AUDIO_ASK_PERIOD=0 turns it off.  A real jackd ' \
+               'is never asked (it would change every client): set its period yourself (jackd -p 256).')
+        d.para('For a setting that lasts past a reboot (pw-metadata changes only the running PipeWire), ' \
+               'put this in ~/.config/pipewire/jack.conf.d/mb-sound.conf (the client is named "sound" ' \
+               'when bin/sound.rb runs):')
+        d.code_block(<<~CONF)
+          jack.rules = [
+            { matches = [ { client.name = "sound" } ]
+              actions = { update-props = { node.force-quantum = 256 } } }
+          ]
+        CONF
+        d.note('(node.latency = 256/48000 instead only asks, and PipeWire ignores it while another JACK ' \
+               'program runs; the default quantum for everything is default.clock.quantum under ' \
+               'context.properties in ~/.config/pipewire/pipewire.conf.d/.)')
+      end
       example 'render a beat to a file, then play the file' do
         path = File.join(Dir.tmpdir, 'try_beat.flac')
         render path, tr909(grid(16, kick: 'x...x...x...x...', hat: '..x...x...x...x.').loop), bars: 2, overwrite: true

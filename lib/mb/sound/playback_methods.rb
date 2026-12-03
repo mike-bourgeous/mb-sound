@@ -491,6 +491,12 @@ module MB
       # current output's profile (nil if it has none).  Also available as
       # #lag.
       #
+      # :low keeps its queue through occasional dropouts and raises it (at
+      # most to twice its size) only when they are frequent or the render
+      # can't keep up (DeviceOutput::QueueRule::Hold); the other profiles'
+      # queues grow after each dropout.  Under PipeWire's JACK the output
+      # asks for its buffer size as the period (Jack.ask_period).
+      #
       # Example (bin/sound.rb):
       #     latency :low     # about 16-19 ms on the user's Mac
       #     lag :default     # about 45-56 ms
