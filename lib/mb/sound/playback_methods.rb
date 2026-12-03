@@ -527,10 +527,17 @@ module MB
       # Does nothing (returns nil) when a profile was chosen: AUDIO_PROFILE
       # (which scripts' -L/--latency-profile and +profile:+ set), or an
       # output given to #latency or #use_output.  Also nothing for outputs
-      # other than the sound card (OUTPUT_TYPE ffmpeg or null).  Prints a
-      # hint instead of switching when the background session has players
-      # or master effects (switching restarts the session).  Returns :low
-      # when the session plays (or will play) through the :low profile.
+      # other than the sound card (OUTPUT_TYPE ffmpeg or null).  Switches
+      # only while the background session holds nothing a new session
+      # would lose (Session#held_parts: no players, tracks, knobs, scenes,
+      # buses, racks, flow, master chain, or scheduled blocks), since
+      # switching restarts the session; otherwise prints one line saying
+      # how to get the :low profile (arm-low-1: `track :piano, piano` then
+      # `arm :piano` closed the session holding the track, and arm went on
+      # with the closed one).  Never switches inside a command pinned to a
+      # session (Session.with_context: scheduled blocks, take replays),
+      # which goes on with that session.  Returns :low when the session
+      # plays (or will play) through the :low profile.
       #
       # Example (bin/sound.rb; #midi calls it):
       #     live_midi_latency    # => :low
@@ -538,14 +545,15 @@ module MB
         return nil if !ENV['AUDIO_PROFILE'].to_s.empty? || Session.output_chosen? || Internal.detect_output != :device
 
         session = Session.default
-        if session.output_open?
-          out = session.output
-          return :low if out.respond_to?(:profile) && out.profile == :low
+        out = session.output_open? ? session.output : nil
+        return :low if out.respond_to?(:profile) && out.profile == :low
+        return nil if Session.context&.session
 
-          unless session.idle? && session.master_bypassed?
-            warn 'Live MIDI: `latency :low` lowers the latency once players and master effects are stopped' unless quiet
-            return nil
-          end
+        held = session.held_parts(names: true)
+        held << 'master effects' if held.empty? && !session.master_bypassed?
+        unless held.empty? && session.idle?
+          warn kept_latency_note(out, held) unless quiet
+          return nil
         end
 
         switch_output(MB::Sound.output(output_type: :device, channels: 2, shared: false, profile: :low), chosen: false)
@@ -1676,6 +1684,20 @@ module MB
       def switch_output(output, chosen: true)
         Session.use_output(output, chosen: chosen)
         retarget_live_midi if respond_to?(:retarget_live_midi, true)
+      end
+
+      # The one line #live_midi_latency prints when it leaves the output
+      # +out+ (nil if not opened yet) alone because the session holds
+      # +held+ (Session#held_parts): the latency now and the order that
+      # gets :low.
+      def kept_latency_note(out, held)
+        profile = out.respond_to?(:profile) ? out.profile : :default # (a new DeviceOutput's without AUDIO_PROFILE, which skips the switch)
+        typical = MIDI::LiveSource::TYPICAL_LATENCY
+        now = typical[profile] ? " (about #{(typical[profile] * 1000).round} ms from key to sound)" : ''
+        low = typical[:low] ? "for about #{(typical[:low] * 1000).round} ms, " : ''
+        "Live MIDI: staying on the #{profile.inspect} latency#{now}, since a new output would start a new session " \
+          "without the #{Session::SetClear.join_parts(held)}; #{low}run `latency :low` before building the set, " \
+          'or start with AUDIO_PROFILE=low'
       end
 
       # Ends a render whose sounds ended at session frame +ended+ (see
