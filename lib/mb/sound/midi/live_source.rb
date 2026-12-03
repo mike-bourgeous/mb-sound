@@ -66,6 +66,12 @@ module MB
         # The timing modes (see the class comment).
         TIMINGS = [:exact, :asap].freeze
 
+        # About how long :exact timing puts between a key and its sound
+        # with DeviceOutput's latency profiles, in seconds, from the
+        # measurement in the class comment (only the profiles measured),
+        # for messages (PlaybackMethods#live_midi_latency).
+        TYPICAL_LATENCY = { low: 0.018, default: 0.063 }.freeze
+
         # The MIDI::Input (or a compatible object with #read_raw,
         # #frame_times?, #frame_rate, and #close) being read.
         attr_reader :input

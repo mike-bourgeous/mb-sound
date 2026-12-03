@@ -33,9 +33,10 @@ module MB
       # see #wire).  Returns the :arm journal entries.  Also available as
       # #arm_track.
       def arm(*names, monitor: true, input: nil)
-        session = Session.current
-        attach_session_midi(session, input) unless Arrangement::Wire.stream?(input)
-        session.arrangement.arm(*names, monitor: monitor, input: input)
+        attach_session_midi(Session.current, input) unless Arrangement::Wire.stream?(input)
+        # (the session current after opening live MIDI, which may have
+        # switched outputs; arm-low-1)
+        Session.current.arrangement.arm(*names, monitor: monitor, input: input)
       end
       alias arm_track arm
 
@@ -112,6 +113,7 @@ module MB
         end
 
         attach_recording_midi(session, input, names)
+        session = Session.current # (opening live MIDI may switch outputs; see #arm)
         session.arrangement.record(length, *names, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
       end
       alias record rec
@@ -162,6 +164,7 @@ module MB
 
         session = Session.current
         attach_recording_midi(session, input, names)
+        session = Session.current # (opening live MIDI may switch outputs; see #arm)
         session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
       end
       alias capture_midi capture
@@ -202,7 +205,7 @@ module MB
         names = armed.keys if names.empty?
         # (a wired track's input plays its stream, not live input)
         inputs = names.map { |n| armed[n] }.uniq
-        (inputs.empty? ? [nil] : inputs).each { |i| attach_session_midi(session, i) unless Session::Name.wired(i) }
+        (inputs.empty? ? [nil] : inputs).each { |i| attach_session_midi(Session.current, i) unless Session::Name.wired(i) }
       end
 
       # The scheduled block's time inside one (see Session::Changes#now).

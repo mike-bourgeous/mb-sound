@@ -99,19 +99,84 @@ module MB
         # a master chain, and a flow", led by the demo it came from ("demo
         # :night_bus: ..."); empty for an empty set.
         def set_summary
-          arr = arrangement
-          count = ->(n, what) { n.zero? ? nil : "#{n} #{what}#{'s' unless n == 1}" }
-          parts = [
-            count.(arr.tracks.length, 'track'), count.(arr.scenes.length, 'scene'),
-            count.(@knob_lock.synchronize { @knobs.length }, 'knob'), count.(@mutex.synchronize { @buses.length }, 'bus').to_s.sub(/buss\z/, 'buses'),
-            (@master_block || @master_preset) && 'a master chain', arr.last_form && 'a flow',
-          ].reject { |p| p.nil? || p.empty? }
-          text = parts.length > 1 ? "#{parts[0..-2].join(', ')}, and #{parts.last}" : parts.join
-          doc = arr.demo_document&.path
+          text = SetClear.join_parts(set_parts)
+          doc = arrangement.demo_document&.path
           doc && !text.empty? ? "demo #{File.basename(doc, GraphIO::EXTENSION).to_sym.inspect} (#{text})" : text
         end
 
+        # What closing this Session would lose that a new one wouldn't
+        # have, as counted parts for messages ("1 track (:piano)", "2
+        # knobs", "a master chain"): #set_summary's parts, the other kinds
+        # of names (racks, clocks, mute groups, slots; see Names), markers,
+        # set metadata, players (playing, starting, or stopped for resume),
+        # and scheduled blocks.  Empty when nothing would be lost
+        # (arm-low-1: an implicit output switch, as live MIDI's switch to
+        # the :low latency profile, happens only then, see
+        # PlaybackMethods#live_midi_latency; Session.use_output keeps what
+        # an explicit one dropped for its message, Session.dropped).  With
+        # +names+, track, knob, and player names follow their counts.
+        def held_parts(names: false)
+          parts = set_parts(names: names)
+          kinds = self.names.to_h.values.reject { |k| COUNTED_KINDS.include?(k) }.tally
+          kinds.each { |kind, n| parts << SetClear.count_part(n, KIND_LABELS.fetch(kind) { kind.to_s.tr('_', ' ') }) }
+          parts << 'markers' unless @markers.nil? || @markers.to_h.empty?
+          parts << 'set metadata' unless @metadata.empty?
+          playing = @mutex.synchronize { @players.keys }
+          parts << SetClear.count_part(playing.length, 'player', names && playing) unless playing.empty?
+          parts << 'a queued start' if playing.empty? && queued_start?
+          stopped = @mutex.synchronize { @stopped.keys }
+          parts << SetClear.count_part(stopped.length, 'stopped player', names && stopped) unless stopped.empty?
+          blocks = @scheduler.scheduled.length
+          parts << SetClear.count_part(blocks, 'scheduled block') unless blocks.zero?
+          parts
+        end
+
+        # Joins parts ("2 tracks", "1 knob", "a flow") into "2 tracks, 1
+        # knob, and a flow" ("2 tracks and 1 knob" for two, "" for none).
+        def self.join_parts(parts)
+          return parts.join(' and ') if parts.length <= 2
+
+          "#{parts[0..-2].join(', ')}, and #{parts.last}"
+        end
+
+        # "2 tracks (:lead, :pad)" for +n+ +what+, with +names+ (the first
+        # NAMES_SHOWN of them) if given.
+        def self.count_part(n, what, names = nil)
+          text = "#{n} #{what}#{'s' unless n == 1}".sub(/buss\z/, 'buses')
+          return text unless names && !names.empty?
+
+          shown = names.first(NAMES_SHOWN).map(&:inspect)
+          shown << '...' if names.length > NAMES_SHOWN
+          "#{text} (#{shown.join(', ')})"
+        end
+
+        # The most names #count_part lists.
+        NAMES_SHOWN = 4
+
+        # Name kinds #set_parts counts from their own tables (#held_parts
+        # counts the other kinds from the names).
+        COUNTED_KINDS = [:track, :knob, :bus].freeze
+
+        # How #held_parts says name kinds whose Symbol isn't the word.
+        KIND_LABELS = { group: 'mute group' }.freeze
+
         private
+
+        # The parts of #set_summary: tracks, scenes, knobs, buses, the
+        # master chain, and the flow, counted (+names+ as in #held_parts).
+        def set_parts(names: false)
+          arr = arrangement
+          tracks = arr.tracks.keys
+          knobs = @knob_lock.synchronize { @knobs.keys }
+          buses = @mutex.synchronize { @buses.length }
+          [
+            (SetClear.count_part(tracks.length, 'track', names && tracks) unless tracks.empty?),
+            (SetClear.count_part(arr.scenes.length, 'scene') unless arr.scenes.empty?),
+            (SetClear.count_part(knobs.length, 'knob', names && knobs) unless knobs.empty?),
+            (SetClear.count_part(buses, 'bus') unless buses.zero?),
+            (@master_block || @master_preset) && 'a master chain', arr.last_form && 'a flow',
+          ].select { |p| p }
+        end
 
         # The set as it is now (see SetState).
         def set_state
