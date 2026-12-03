@@ -23,6 +23,19 @@ module MB
 
         module_function
 
+        # Gives +out+ memory if it has none yet, as the C kernels' write
+        # pointer does (nary_get_pointer_for_write), and returns it.  A
+        # buffer from Numo::SFloat.new has no memory until written; Numo's
+        # range and element stores into it raise, while #allocate gives it
+        # uninitialized memory like the C kernel (a no-op for a buffer that
+        # has memory).  Write-only mirrors call it after their checks pass.
+        # (One edge differs: for a view of such a buffer the C kernels
+        # raise, while #allocate gives the view's parent memory; Numo has
+        # no view predicate to tell, and nothing makes such views.)
+        def write_ready(out)
+          out.allocate
+        end
+
         def narray?(v, types = TYPES)
           v.is_a?(Numo::NArray) && types.include?(v.class)
         end
@@ -128,6 +141,7 @@ module MB
           return nil unless narray?(out) && src.class == out.class && contiguous1?(out)
           return nil unless shape_ok?(src, out.size) && !out.frozen?
 
+          write_ready(out)
           out[true] = src if out.size > 0
           out
         end
@@ -136,6 +150,7 @@ module MB
           return nil unless narray?(out, REAL) && writable?(out) && narray?(src, REAL)
           return nil unless shape_ok?(src, out.size)
 
+          write_ready(out)
           out[true] = src if out.size > 0
           out
         end
@@ -154,6 +169,7 @@ module MB
           y = (x * x) * ((x * -2.0) + 3.0) if kind == 1
           y = y * out_scale
           y = y + out_lo
+          write_ready(out)
           out[true] = y
           out
         end
@@ -177,6 +193,7 @@ module MB
             x = Numo::NMath.exp(x)
           end
           x[t.ge(1.0)] = to if ends
+          write_ready(out)
           out[pos...(pos + n)] = x
           out
         end
@@ -244,6 +261,7 @@ module MB
 
           offset += n if offset < 0
           before = n - offset
+          write_ready(target)
           if length <= before
             target[0...length] = source[offset...(offset + length)]
           else
@@ -280,6 +298,7 @@ module MB
           return nil if use_dry && !(real_number?(dry) && data.class == Numo::SFloat && shape_ok?(data, out.size))
 
           w = f32(wet)
+          write_ready(out)
           if use_dry
             out[true] = (delayed * w) + (data * f32(dry))
           else
@@ -292,6 +311,7 @@ module MB
           ok = (src.class == Numo::SComplex && out.class == Numo::SFloat) || (src.class == Numo::DComplex && out.class == Numo::DFloat)
           return nil unless ok && writable?(out) && shape_ok?(src, out.size)
 
+          write_ready(out)
           out[true] = imag ? src.imag : src.real
           out
         end
@@ -307,6 +327,7 @@ module MB
           law = Integer(law)
           return nil if law < 0 || law > 2
 
+          (gains + outs).each { |w| write_ready(w) }
           p = position.clip(-1.0, 1.0)
           gl, gr = gains
           if law == 0
@@ -358,6 +379,7 @@ module MB
           return nil unless narray?(out, REAL) && writable?(out) && from.is_a?(Integer) && to.is_a?(Integer) && real_number?(value)
           return nil if from < 0 || to < from || to > out.size
 
+          write_ready(out)
           out[from...to] = value.to_f if to > from
           out
         end
@@ -407,6 +429,7 @@ module MB
           return nil unless out.class == Numo::SFloat && src.class == Numo::SFloat && writable?(out) && contiguous1?(src)
           return nil if oo < 0 || so < 0 || length < 0 || oo + length > out.size || so + length > src.size
 
+          write_ready(out)
           out[oo...(oo + length)] = src[so...(so + length)] if length > 0
           out
         end

@@ -391,6 +391,22 @@ module MB
           buf.equal?(out) || !buf.contiguous? ? buf.dup : buf
         end
 
+        # The mirror's copy of an NArray without memory yet (from
+        # Numo::SFloat.new: a buffer the kernel fills).  Each half would
+        # give its own buffer uninitialized memory, so values a kernel leaves
+        # alone (a partial fill) would differ by chance; the caller's buffer
+        # is filled with zeros first, which its unset contents may be
+        # anyway, and copied.  A frozen one, or a view of such a buffer
+        # (which the C kernels refuse), gets a fresh buffer of its shape.
+        def unallocated_copy(x)
+          return x.class.new(*x.shape) if x.frozen?
+
+          x.fill(0)
+          x.dup
+        rescue RuntimeError
+          x.class.new(*x.shape)
+        end
+
         # A deep copy of +x+ for the mirror's half of a check: NArrays,
         # Arrays, Hashes, and Strings are copied (keeping frozen and inplace
         # flags, and objects appearing twice appear twice in the copy),
@@ -404,7 +420,7 @@ module MB
             c = begin
               x.dup
             rescue RuntimeError
-              x.class.new(*x.shape) # (unallocated: a buffer the kernel fills)
+              unallocated_copy(x)
             end
             c.inplace! if x.inplace?
             c.freeze if x.frozen?

@@ -64,6 +64,7 @@ module MB
             check_mix_buffer(o, count, 'Output', i)
             raise ArgumentError, "Output #{i} is also input #{inputs.index { |x| x.equal?(o) }}" if inputs.any? { |x| x.equal?(o) }
 
+            Arithmetic.write_ready(o)
             acc = Numo::SFloat.zeros(count)
             cols.times do |j|
               c = matrix[i, j]
