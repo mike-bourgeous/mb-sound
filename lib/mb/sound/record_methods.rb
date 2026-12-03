@@ -190,7 +190,9 @@ module MB
 
         session = Session.current
         attach_recording_midi(session, input, names)
-        session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
+        r = session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
+        capture_monitor_note(session, names) if r && !(r.respond_to?(:empty?) && r.empty?)
+        r
       end
       alias capture_midi capture
 
@@ -208,6 +210,20 @@ module MB
       end
 
       private
+
+      # After a capture into tracks that stay armed with their monitors
+      # (by design: the performer plays on over the loop), says so and
+      # names how to stop either (ux-friction-5).
+      def capture_monitor_note(session, names)
+        return if Session.context&.replaying?
+        arr = session.arrangement
+        names = arr.armed.keys if names.empty?
+        live = names.select { |n| arr.arms[n]&.monitoring? }
+        return if live.empty?
+        list = live.map(&:inspect).join(', ')
+        Internal.console_puts("\e[2mcapture #{list}: the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
+                              "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)\e[0m")
+      end
 
       # Gives the session's MIDI input live input unless it replays a take
       # (see MidiMethods#attach_live_midi); warns if there is no MIDI input.
