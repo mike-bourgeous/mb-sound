@@ -1843,9 +1843,10 @@ module MB
 
     Help.topic :midi, 'MIDI', group: :perform do
       about <<~TEXT
-        `midi` is a Notes on live input; opening it (`midi`, `arm`)
-        switches to the :low latency profile (about 18 ms from key to
-        sound) while nothing has played yet, keeping the set; once
+        `midi` is a Notes on live input; opening it (`midi`, `arm`, the
+        midi_ports pane's Enter) switches to the :low latency profile
+        (about 18 ms from key to sound) while nothing has played yet,
+        keeping the set; once
         something has played it stays on :default (about 63 ms), since a
         new output starts a new session: run `latency :low` before
         building the set, or start with AUDIO_PROFILE=low (`latency
