@@ -262,6 +262,7 @@ module MB
         @zeros = nil
         @skippable_base = nil
         @idle_nodes = nil
+        @idle_ending = nil
         @catch_base = nil
         @catch_ups = nil
         @slept = nil
@@ -731,6 +732,12 @@ module MB
           next [] unless @skippable_base[idx]
 
           NodeTraits.idle_checked(g.reject { |n| sets.each_with_index.any? { |set, j| j != idx && set[n.__id__] } })
+        }
+        # Those that don't end with a volume envelope (Notes#end_voice_with:
+        # asked when the lane's voice has ended, #track_lane_cells)
+        @idle_ending = @idle_nodes.each_with_index.map { |list, idx|
+          notes = @notes[idx]
+          notes.voice_ends.empty? ? list : list.reject { |n| notes.ending?(n) }
         }
 
         # The lane's own nodes drawing random numbers as they render
@@ -1435,7 +1442,16 @@ module MB
         end
 
         stop = start + bufs[0].length
-        if run.sleep_due?(stop) && @notes[idx].voice_idle? && NodeTraits.all_idle?(@idle_nodes[idx])
+        return unless run.sleep_due?(stop)
+
+        notes = @notes[idx]
+        if notes.voice_idle? && NodeTraits.all_idle?(@idle_nodes[idx])
+          @skipping[idx] = true
+          @skip_generation[idx] = @allocator.lanes[idx].generation
+        elsif notes.voice_ended? && NodeTraits.all_idle?(@idle_ending[idx])
+          # (a voice that ends with its volume envelope: its looped samples
+          # and modulation envelopes stop here, unheard; piano-cost-1)
+          notes.end_voice!
           @skipping[idx] = true
           @skip_generation[idx] = @allocator.lanes[idx].generation
         end

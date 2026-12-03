@@ -167,6 +167,14 @@ module MB
       # the factor of the original hardware and most players, by default; 1.0 for the
       # specification's own centibels); +wheel+ false leaves out the default
       # vibrato from the mod wheel and aftertouch (one LFO per voice).
+      # +pairs+ :linked plays left and right zones whose stereo link the file
+      # lost as two hard-panned mono layers, as before piano-cost-1 (the
+      # default :all joins them into one stereo sample: the same samples
+      # with half the voices).  +ends+ :envelope ends voices once their
+      # sound has finished (the volume envelope done, or a one-shot sample
+      # ended under a long release), so idle synth lanes sleep: a looped
+      # piano's lanes otherwise render silence for good (Instrument#play's
+      # +ends+ says what changes).
       #
       #     sf2('GM.sf2').presets
       #     piano = sf2('GM.sf2', preset: 0)
@@ -183,10 +191,11 @@ module MB
       #
       #     sf2('Black_Pearl')                         # an acoustic kit by name
       #     sf2('FluidR3_GM', preset: [128, 8])        # GM's Room kit
-      def sf2(path, selector = nil, preset: selector, name: nil, mips: :octave, attenuation: Sampler::SF2::EMU_ATTENUATION, wheel: true, roles: true)
+      def sf2(path, selector = nil, preset: selector, name: nil, mips: :octave, attenuation: Sampler::SF2::EMU_ATTENUATION, wheel: true, roles: true,
+              pairs: :all, ends: :sample)
         font = Sampler::SF2.open(path)
-        return font if preset.nil? && name.nil? && mips == :octave && attenuation == Sampler::SF2::EMU_ATTENUATION && wheel && roles
-        font.instrument(preset, name: name, mips: mips, attenuation: attenuation, wheel: wheel, roles: roles, path: path)
+        return font if preset.nil? && name.nil? && mips == :octave && attenuation == Sampler::SF2::EMU_ATTENUATION && wheel && roles && pairs == :all && ends == :sample
+        font.instrument(preset, name: name, mips: mips, attenuation: attenuation, wheel: wheel, roles: roles, pairs: pairs, ends: ends, path: path)
       end
       alias soundfont sf2
 

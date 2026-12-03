@@ -48,6 +48,8 @@ module MB
 
         def initialize
           @data = [MODE_HELD]
+          @steady_from = nil # (#steady_value's last value and its float32)
+          @steady_f32 = nil
         end
 
         # Starts a new block of held values (FILL/GLIDE/BUFFER entries
@@ -77,6 +79,20 @@ module MB
 
           held!
           fill(0, count, value)
+        end
+
+        # The value (as the buffer would hold it, float32) if the list is
+        # one held value over at least +count+ samples (#steady!), else nil.
+        def steady_value(count)
+          d = @data
+          return nil unless d.length == 9 && d[0] == MODE_HELD && d[1] == FILL && d[2] == 0 && d[3] >= count
+
+          v = d[4]
+          unless v == @steady_from && !@steady_from.nil?
+            @steady_from = v
+            @steady_f32 = Plan.float32(v)
+          end
+          @steady_f32
         end
 
         # +value+ from sample +from+ to +to+ (exclusive).
@@ -282,6 +298,9 @@ module MB
         alias inspect to_s
       end
 
+      # Plan.steady_scratch's buffers by length.
+      STEADY_SCRATCH = {}
+
       class << self
         # +feeders+ (see EventList) with the ones whose class groups its
         # feeds (.plan_group, e.g. Notes nodes on one stream) grouped, in
@@ -306,6 +325,13 @@ module MB
         # +x+ rounded to float32, as a Float.
         def float32(x)
           [x].pack('f').unpack1('f')
+        end
+
+        # A frozen SFloat of +count+ zeros, one per length, for callers that
+        # need a buffer only for its length (Notes::Node#advance handing a
+        # holding Smoother its steady value).
+        def steady_scratch(count)
+          STEADY_SCRATCH[count] ||= Numo::SFloat.zeros(count).freeze
         end
       end
 

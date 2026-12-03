@@ -114,6 +114,44 @@ module SF2Writer
     chunk('LIST', type + data)
   end
 
+  # A layered, looped piano-like font at +path+ (piano-cost-1), shaped like
+  # FluidR3_GM's grand piano: key ranges from +splits+ by
+  # +velocity_layers+ velocity layers, each zone a left sample panned hard
+  # left and a right sample panned hard right (+linked+ false writes partner
+  # 0, as that font does), looped (sampleModes 1), with a volume envelope
+  # decaying to silence over +decay+ timecents and releasing over
+  # +release+, a lowpass at 12000 Hz with the modulation envelope (released
+  # over +mod_release+ timecents: ~100 s by default) turning it down 1000
+  # cents, and the mod wheel's default vibrato.  +odd+ (a key range index)
+  # gives that range's right zones a hold one sample longer, so they can't
+  # join their left zones.
+  def layered_piano(path, splits: [21, 48, 60, 72, 109], velocity_layers: 3, linked: false, release: -1200, decay: 2400,
+                    mod_release: 7973, odd: nil, rate: 32000)
+    samples = []
+    zones = []
+    splits.each_cons(2).with_index do |(lo, hi), ri|
+      velocity_layers.times do |vl|
+        root = (lo + hi) / 2
+        f = 440.0 * 2**((root - 69) / 12.0)
+        loop = [1000, 1000 + (rate / f * 8).round]
+        il = samples.length
+        samples << { name: "r#{ri}v#{vl}L", data: sine(f, 4000, rate: rate, amp: 0.2 + 0.1 * vl), rate: rate, pitch: root, loop: loop, type: 4, link: linked ? il + 1 : 0 }
+        samples << { name: "r#{ri}v#{vl}R", data: sine(f * 1.001, 4000, rate: rate, amp: 0.25 + 0.1 * vl), rate: rate, pitch: root, loop: loop, type: 2, link: linked ? il : 0 }
+        common = {
+          key_range: [lo, hi - 1], vel_range: [vl * 128 / velocity_layers, (vl + 1) * 128 / velocity_layers - 1], sample_modes: 1,
+          decay_vol_env: decay, sustain_vol_env: 1000, release_vol_env: release,
+          initial_filter_fc: 12623, mod_env_to_filter_fc: -1000, attack_mod_env: -12000, release_mod_env: mod_release,
+        }
+        zones << common.merge(pan: -500, sample_id: il)
+        right = common.merge(pan: 500, sample_id: il + 1)
+        right[:hold_vol_env] = -11959 if odd == ri
+        zones << right
+      end
+    end
+    write(path, samples: samples, instruments: [{ name: 'Spec Piano', zones: zones }],
+                presets: [{ name: 'Spec Piano', program: 0, zones: [{ instrument: 0 }] }], info: { 'INAM' => 'Spec Piano' })
+  end
+
   # A sine of +freq+ Hz at +rate+ for +n+ samples at +amp+.
   def sine(freq, n, rate: 44100, amp: 0.5)
     Array.new(n) { |i| amp * Math.sin(2 * Math::PI * freq * i / rate) }

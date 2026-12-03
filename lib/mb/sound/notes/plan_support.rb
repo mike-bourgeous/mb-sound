@@ -132,8 +132,20 @@ module MB
           if @plan_member || @plan_region
             plan_feed(count)
             # The smoother runs as #sample would run it (Op::Smooth isn't
-            # run for a skipped lane)
-            @smoother&.process(plan_event_list.render(count), nil, plan_jumps)
+            # run for a skipped lane); a settled smoother holding a steady
+            # value only counts the samples, without the list rendered into
+            # a new buffer (piano-cost-1: a sleeping lane's wheel and
+            # pressure smoothers rendered 13 objects a buffer)
+            if (sm = @smoother)
+              list = plan_event_list
+              jumps = plan_jumps
+              value = list.steady_value(count)
+              if value && sm.holding?(value, jumps)
+                sm.process(Plan.steady_scratch(count), value, jumps)
+              else
+                sm.process(list.render(count), nil, jumps)
+              end
+            end
             true
           else
             sample(count) && true

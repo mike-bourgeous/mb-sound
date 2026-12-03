@@ -277,6 +277,8 @@ module MB
         @sample_rate = sample_rate.to_f
         @nodes = {}
         @envelopes = []
+        @voice_ends = nil # [[envelope, nodes], ...] (see #end_voice_with)
+        @ending = nil # the nodes of @voice_ends by identity
         @quiet_check = nil
         @level_check = nil
       end
@@ -951,6 +953,72 @@ module MB
         envelope
       end
 
+      # Records one voice's sound: sampler +voices+ multiplied by a volume
+      # +envelope+ (registered here too), with +modulators+ (modulation
+      # envelopes) heard only through them.  Their product is silent once
+      # either factor has finished: the envelope idle at 0 (a looped
+      # sample would play on at zero gain) or every voice idle (a one-shot
+      # sample has ended while its envelope still releases: SoundFont kits
+      # release over 100 s).  Then, with no note held, these nodes no
+      # longer keep the voice awake (#voice_ended?), and a Synth lane or
+      # sub-lane that falls asleep there, after a cell of exact silence,
+      # ends the notes of all of them (#end_voice!: Envelope#end_note!,
+      # GraphNode::SamplerVoice#end_note!), instead of rendering silence
+      # for good (piano-cost-1).  Instrument#play(ends: :envelope) calls
+      # this.  Returns +envelope+.
+      def end_voice_with(envelope, voices, modulators = [])
+        register(envelope)
+        group = [envelope, voices.dup.freeze, modulators.dup.freeze].freeze
+        (@voice_ends ||= []) << group
+        @ending ||= {}.compare_by_identity
+        [envelope, *voices, *modulators].each { |n| @ending[n] = true }
+        envelope
+      end
+
+      # The [envelope, voices, modulators] groups #end_voice_with recorded
+      # (empty if none).
+      def voice_ends
+        @voice_ends || []
+      end
+
+      # True if +node+ was given to #end_voice_with.
+      def ending?(node)
+        !@ending.nil? && @ending.key?(node)
+      end
+
+      # True if the sound of +group+ (one of #voice_ends) has finished: its
+      # envelope idle at 0, or every one of its voices idle.
+      def self.voice_finished?(group)
+        group[0].idle? || group[1].all?(&:idle?)
+      end
+
+      # True if #end_voice_with recorded voices and they can end now: no
+      # note held, every recorded voice finished (Notes.voice_finished?),
+      # and every other registered envelope idle.
+      def voice_ended?
+        return false if @voice_ends.nil? || held?
+
+        ending = @ending
+        @voice_ends.all? { |g| Notes.voice_finished?(g) } && @envelopes.all? { |e| ending.key?(e) || e.idle? }
+      end
+
+      # Ends the notes of every node of the finished groups in +groups+
+      # (#voice_ends by default; see #end_voice_with).  Synth lanes and
+      # sub-lanes call it where they fall asleep with the voice ended.
+      def end_voice!(groups = @voice_ends)
+        return if groups.nil?
+
+        groups.each do |g|
+          next unless Notes.voice_finished?(g)
+
+          env, voices, mods = g
+          env.end_note! unless env.idle?
+          voices.each(&:end_note!)
+          mods.each(&:end_note!)
+        end
+        nil
+      end
+
       # True if this instance's gate, trigger, and choke nodes end on their
       # grid (no envelopes made through it and no #quiet_check; see
       # Notes::Node).
@@ -1057,7 +1125,7 @@ module MB
       # without an input event (Envelope#busy_through?), so #voice_idle?
       # can't turn true in that time (Synth#sleep_candidate).
       def busy_through?(frames)
-        @envelopes.any? { |e| e.respond_to?(:busy_through?) && e.busy_through?(frames) }
+        @envelopes.any? { |e| !ending?(e) && e.respond_to?(:busy_through?) && e.busy_through?(frames) }
       end
 
       # True if every envelope made through this instance (see #env,

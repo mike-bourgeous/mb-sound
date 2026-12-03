@@ -385,6 +385,21 @@ module GraphSweep
         inst = MB::Sound::Sampler::Instrument.layered(a, b)
         c.clip.synth(voices: 2) { |v, _i| inst.play(v) }.mixdown * 0.5
       }],
+      # Voices that end with their sound (piano-cost-1, Instrument#play
+      # ends: :envelope): looped regions under a volume envelope with a
+      # modulation envelope (the voice ends once the envelope has
+      # finished), one-shots under a long release (once the sample has
+      # ended), in lanes and a narrow layer (a sub-lane)
+      ['sampler voices ending with their sound (ends: :envelope)', ->(c) {
+        d = Numo::SFloat.cast(Array.new(3000) { |i| Math.sin(i * 0.05) })
+        smp = MB::Sound::Sample[d].looped(1000...2900)
+        mod = { sources: { me: { env: { segments: [[1, 0.001, 0], [0, 50.0, 0]], release_at: 1 } } }, cutoff: [[:me, -600]] }
+        looped = MB::Sound::Sampler::Instrument.new(envelope: [0.002, 0.02, 0.6, 0.03], filter: { cutoff: 4000 }, modulation: mod, ends: :envelope) { |i|
+          i.region(smp, keys: 0..127)
+        }
+        hit = MB::Sound::Sampler::Instrument.new(envelope: [0.001, 0.0, 1.0, 40.0]) { |i| i.region(MB::Sound::Sample[d[0...600]], keys: 40..70, keytrack: 0) }
+        c.clip.synth(voices: 2) { |v, _i| looped.play(v) * 0.4 + MB::Sound::Sampler::Instrument.layered(looped, hit).play(v, ends: :envelope).mixdown * 0.4 }
+      }],
       # A drum kit playing roles (drum-gen-1): a kit with the acoustic
       # SoundFont layout (one-key regions 35..61, ZoneMap envelopes, two
       # layers) moved by its Drums::Roles map, played by a beats clip of

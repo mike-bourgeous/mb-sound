@@ -360,13 +360,22 @@ module MB
           (own + branches).each { |n| n.graph(include_tees: true).each { |u| read[u] = true } }
           catch_ups = NodeTraits.catching_up(nodes.reject { |n| read[n] })
 
+          idle = NodeTraits.idle_checked(nodes)
+          mine_set = {}.compare_by_identity
+          nodes.each { |n| mine_set[n] = true }
+          ends = @notes.voice_ends.select { |env, _| mine_set[env] }
           @analysis = {
             watch: watch,
             nodes: nodes,
             advance: own,
             branches: branches,
             envelopes: nodes.select { |n| n.is_a?(MB::Sound::Notes::NoteEnvelope) },
-            idle: NodeTraits.idle_checked(nodes),
+            idle: idle,
+            # voices ending with a volume envelope in this sub-lane
+            # (Notes#end_voice_with): the pairs, and the idle-checked nodes
+            # that don't end with one (piano-cost-1)
+            ends: ends,
+            idle_ending: ends.empty? ? idle : idle.reject { |n| @notes.ending?(n) },
             catch_ups: catch_ups,
           }
           @reason = reason
@@ -608,7 +617,12 @@ module MB
           return count if g >= count
 
           idle = a[:idle]
-          if idle.any? { |n| n.respond_to?(:sustaining?) && n.sustaining? }
+          # (voices that end with their volume envelope are not waited for
+          # while it releases; a held note waits for an event as a looped
+          # voice does)
+          ending = !a[:ends].empty?
+          idle = a[:idle_ending] if ending && !@notes.held?
+          if (ending && @notes.held?) || idle.any? { |n| n.respond_to?(:sustaining?) && n.sustaining? }
             from = @clock_lag == 0 ? @reader.cursor : @lane.advance(@reader.cursor, @clock_lag, @rate)
             return count if @lane.first_pending_time(from, @lane.advance(from, count - o, @rate)).nil?
           elsif idle.any? { |n| n.respond_to?(:busy_through?) && n.busy_through?(g - o) }
@@ -635,7 +649,14 @@ module MB
             c += 1
           end
 
-          if run.sleep_due?(start + bufs[0].length) && NodeTraits.all_idle?(a[:idle])
+          return unless run.sleep_due?(start + bufs[0].length)
+
+          if NodeTraits.all_idle?(a[:idle])
+            @asleep = true
+            @generation = @lane.generation
+          elsif !a[:ends].empty? && !@notes.held? && a[:ends].all? { |g| MB::Sound::Notes.voice_finished?(g) } && NodeTraits.all_idle?(a[:idle_ending])
+            # (its looped samples and modulation envelopes stop here, unheard)
+            @notes.end_voice!(a[:ends])
             @asleep = true
             @generation = @lane.generation
           end

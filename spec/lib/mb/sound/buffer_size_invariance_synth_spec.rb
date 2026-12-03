@@ -2,6 +2,8 @@
 # buffer_size_invariance_spec.rb (split in test-speed-2 for rake
 # spec:parallel): samplers, drum machine voices, and Synths that skip idle
 # lanes or sleep sub-lanes.  Helpers in spec/support/buffer_size_helpers.rb.
+require_relative '../../../support/sf2_writer'
+
 RSpec.describe 'Buffer size invariance (samplers, drums, Synth lanes)' do
   include BufferSizeHelpers
 
@@ -284,6 +286,22 @@ RSpec.describe 'Buffer size invariance (samplers, drums, Synth lanes)' do
         clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::B4, nil, MB::Sound::E3, MB::Sound::C3, nil, nil, MB::Sound::A4).n8.loop
         expect_invariant(-> { clip.synth(voices: 4) { |v| wide.play(v) } }, seconds: 2.5)
         expect_invariant(-> { clip.synth(voices: 3) { |v| MB::Sound::Sampler::Instrument.layered(wide, narrow).play(v) } }, seconds: 2.5)
+      end
+    end
+
+    # (piano-cost-1: a FluidR3-style piano, every zone looped, lost-link
+    # left and right zones joined into stereo samples but for one key
+    # range, which plays as a narrow layer; a modulation envelope releasing
+    # over 100 s; voices that end with their volume envelope or not)
+    [:sample, :envelope].each do |ends|
+      it "gives the same samples for a looped SoundFont piano with ends: #{ends.inspect}, in lanes and a narrow layer" do
+        piano = MB::Sound.sf2(SF2Writer.layered_piano(tmp_path('piano.sf2'), odd: 2, release: -2400), 0)
+        expect(piano.layers.length).to eq(2)
+        clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E4, nil, MB::Sound::G4, MB::Sound::C3, nil, nil, MB::Sound::A5, nil, nil, nil, nil).n8.loop
+        syn = nil
+        expect_invariant(-> { (syn = clip.synth(voices: 3) { |v| piano.play(v, ends: ends) }).mono }, seconds: 3)
+        synth = syn.graph.find { |n| n.is_a?(MB::Sound::Synth) }
+        expect(synth.skipped_lanes).not_to be_empty if ends == :envelope
       end
     end
   end

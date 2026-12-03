@@ -217,7 +217,7 @@ RSpec.describe('render-path allocations') do
 
       it 'at 128 frames' do
         start_kit(session)
-        expect_budget(objects: 130, bytes: 9_500) # (sf2-cost-1, no YJIT: before 333.5 objects, 26.8 kB; after 117.8, 8.3 kB: Notes and MIDI stream Rationals lead)
+        expect_budget(objects: 95, bytes: 7_000) # (sf2-cost-1, no YJIT: before 333.5 objects, 26.8 kB; after 117.8, 8.3 kB; piano-cost-1: 81.9, 5.6 kB, sleeping lanes' settled smoothers no longer render their steady event lists: Notes and MIDI stream Rationals lead)
       end
 
       it 'at 512 frames (blocks crossing grid points)' do
@@ -230,10 +230,32 @@ RSpec.describe('render-path allocations') do
         # (sf2-cost-1, no YJIT: before 1219 objects, 159 kB, a lane's block
         # split at each grid point while its envelope released; after 376,
         # 44.7 kB: the pieces left are note events, Notes' Rationals lead)
-        expect(m.objects_per_buffer).to be <= 420, m.report
-        expect(m.bytes_per_buffer).to be <= 50_000, m.report
+        # (piano-cost-1: 335, 38.5 kB)
+        expect(m.objects_per_buffer).to be <= 380, m.report
+        expect(m.bytes_per_buffer).to be <= 45_000, m.report
       ensure
         s&.close
+      end
+    end
+
+    # A looped SoundFont piano as a patch track (piano-cost-1, the
+    # maintainer's FluidR3_GM piano): velocity layers, every zone looped,
+    # lost-link left and right zones joined, a 100 s modulation release,
+    # four notes in eighths; voices ending with their sound or not.
+    describe 'a looped SoundFont piano' do
+      [:sample, :envelope].each do |ends|
+        it "with ends: #{ends.inspect}" do
+          font = MB::Sound.sf2(SF2Writer.layered_piano(tmp_path('piano.sf2')), 0, ends: ends)
+          ctx {
+            MB::Sound.track(:piano, font)
+            MB::Sound.bg(:piano, MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::C5).n8.loop)
+          }
+          # (piano-cost-1, no YJIT: 68.4 objects, 4.6 kB with :sample, 68.8,
+          # 5.2 kB with :envelope; a sleeping lane's settled wheel and
+          # pressure smoothers rendered their steady event lists in Ruby
+          # before: 107.8 and 206.7 objects; MIDI stream Rationals lead)
+          expect_budget(objects: 80, bytes: 6_500)
+        end
       end
     end
 
