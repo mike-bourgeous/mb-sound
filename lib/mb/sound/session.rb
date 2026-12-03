@@ -212,6 +212,14 @@ module MB
         @left_behind || []
       end
 
+      # What the last .use_output dropped with the default session it
+      # closed, as #held_parts with names ("1 track (:piano)", "2 knobs"),
+      # so PlaybackMethods#latency and #use_output can say so (arm-low-1).
+      # Empty if it dropped nothing (or there was none).
+      def self.dropped
+        @dropped || []
+      end
+
       # True if the default session's output was chosen by the user (given
       # to .use_output with +chosen: true+, e.g. through
       # PlaybackMethods#use_output or #latency), rather than opened
@@ -231,9 +239,11 @@ module MB
       # PlaybackMethods#use_output.  Pass +chosen: false+ when the output
       # wasn't the user's choice (see .output_chosen?).
       def self.use_output(output, chosen: true)
+        @dropped = [].freeze
         if @default && !@default.closed?
           raise ArgumentError, 'Stop the background players first (e.g. panic)' unless @default.idle?
           @left_behind = @default.arrangement.tracks.keys.freeze
+          @dropped = @default.held_parts(names: true).freeze
           @default.close
         end
 

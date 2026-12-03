@@ -188,6 +188,27 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
       expect(session.midi_in.held_notes.map(&:note)).to eq([60])
     end
 
+    # The explicit switches still start a new session (whether they should
+    # carry the set over is the maintainer's open question), but say what
+    # went instead of dropping it silently.
+    it 'latency and use_output name what the new session dropped (nothing for an empty one)' do
+      expect { MB::Sound.latency(:low) }.not_to output.to_stderr
+      define_track
+      MB::Sound.knob(:cut, 0.5)
+      expect { MB::Sound.latency(:safe) }.to output(
+        /\Alatency :safe started a new session without the set: 1 track \(:piano\) and 1 knob \(:cut\) dropped; set the latency before building a set, or start with AUDIO_PROFILE=safe\n\z/
+      ).to_stderr
+      expect(MB::Sound::Session.default.arrangement.tracks).to be_empty
+      expect(MB::Sound::Session.dropped).to eq(['1 track (:piano)', '1 knob (:cut)'])
+
+      define_track
+      expect { MB::Sound.use_output(:device) }.to output(
+        /\Ause_output started a new session without the set: 1 track \(:piano\) dropped; choose the output before building a set\n\z/
+      ).to_stderr
+      expect { MB::Sound.lag(:default) }.not_to output.to_stderr
+      expect(MB::Sound::Session.dropped).to eq([])
+    end
+
     it 'a knob with a controller in a fresh console switches to :low and keeps the knob' do
       # (the knob used to be defined before live MIDI opened, so the switch
       # closed the session holding it)

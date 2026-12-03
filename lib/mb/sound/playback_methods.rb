@@ -462,7 +462,10 @@ module MB
       # and #close, e.g. an FFMPEGOutput streaming to a URL), an output type
       # Symbol for MB::Sound.output (e.g. :device, :ffmpeg, :null), or nil
       # to go back to the automatic output.  The background session restarts
-      # with the new output (master effects too), so stop all players first.
+      # with the new output (master effects too), so stop all players first,
+      # and choose the output before building a set: the new session starts
+      # without the old one's tracks, knobs, scenes, and buses, and a line
+      # says what was dropped.
       # Returns the new output (nil for the automatic one).
       #
       # Example (bin/sound.rb):
@@ -474,14 +477,16 @@ module MB
           output = MB::Sound.output(output_type: output, channels: 2, shared: false)
         end
 
-        switch_output(output)
+        switch_output(output, label: 'use_output', hint: 'choose the output before building a set')
         output
       end
 
       # With a +profile+ (:low, :default, :video, or :safe; see
       # DeviceOutput::PROFILES), plays background sounds through the sound
       # card with that latency from now on: the background session restarts
-      # with a new output (see #use_output), so stop all players first.
+      # with a new output (see #use_output), so stop all players first, and
+      # choose the latency before building a set (a set's tracks, knobs, and
+      # scenes stay in the old session; a line says what was dropped).
       # Light patches (e.g. a few band-limited oscillators) can use :low;
       # heavy graphs need :default or :safe.  An AUDIO_PROFILE environment
       # variable still takes precedence.  Without a profile, prints what the
@@ -512,7 +517,8 @@ module MB
           return MB::Sound.live_error(ArgumentError.new("latency #{profile.inspect}: no such profile#{hint}; the profiles are #{names.map(&:inspect).join(', ')}"))
         end
         type = Internal.detect_output == :null ? :null : :device
-        use_output(MB::Sound.output(output_type: type, channels: 2, shared: false, profile: name))
+        switch_output(MB::Sound.output(output_type: type, channels: 2, shared: false, profile: name),
+                      label: "latency #{name.inspect}", hint: "set the latency before building a set, or start with AUDIO_PROFILE=#{name}")
         name
       end
       alias lag latency
@@ -1680,10 +1686,19 @@ module MB
 
       # Replaces the background session's output (see Session.use_output),
       # and points live MIDI sources opened by #midi at the new output's
-      # clock (see MIDI::LiveSource#output=).
-      def switch_output(output, chosen: true)
+      # clock (see MIDI::LiveSource#output=).  With a +label+ (the command,
+      # "latency :low"), prints one line naming what the closed session
+      # held (Session.dropped), if anything, then +hint+.
+      def switch_output(output, chosen: true, label: nil, hint: nil)
         Session.use_output(output, chosen: chosen)
         retarget_live_midi if respond_to?(:retarget_live_midi, true)
+        dropped = Session.dropped
+        return if label.nil? || dropped.empty?
+
+        # (arm-low-1: the dropped set went silently before; carrying it
+        # over is an open question, so this says what went and the order
+        # that keeps it)
+        warn "#{label} started a new session without the set: #{Session::SetClear.join_parts(dropped)} dropped#{"; #{hint}" if hint}"
       end
 
       # The one line #live_midi_latency prints when it leaves the output
