@@ -885,10 +885,13 @@ module MB
           state += ', soloed' if @session.soloed?(tr.name)
           state += ', held (unhold brings it back)' if @session.track_held?(tr.name)
           arm = arms[tr.name]
+          # (a monitor that failed to build says why: the error's first
+          # line; fixes-22)
+          why = arm&.problem ? "monitor failed: #{arm.problem}" : 'no monitor'
           if arm&.wired?
-            state += arm.monitoring? ? ", wired: #{arm.wire.text}" : ", wired (no monitor): #{arm.wire.text}"
+            state += arm.monitoring? ? ", wired: #{arm.wire.text}" : ", wired (#{why}): #{arm.wire.text}"
           elsif arm
-            state += arm.monitoring? ? ', armed' : ', armed (no monitor)'
+            state += arm.monitoring? ? ', armed' : ", armed (#{why})"
           end
           state = "trigger, #{state}" if tr.trigger
           k = @session.fader(tr.name)

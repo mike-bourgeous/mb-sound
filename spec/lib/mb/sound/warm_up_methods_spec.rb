@@ -29,7 +29,7 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
   # silent.  A new private warm_up_* step joins this sweep by its name.
   it 'leaves the shared transport and the Sessions as they were after each warm-up step' do
     steps = MB::Sound::WarmUpMethods.private_instance_methods(false).grep(/\Awarm_up_/).sort
-    expect(steps).to include(:warm_up_plans, :warm_up_slots, :warm_up_notes)
+    expect(steps).to include(:warm_up_plans, :warm_up_slots, :warm_up_notes, :warm_up_live_output)
     t = MB::Sound::Sequence.transport
     before = [t.position, t.generation, t.bpm, t.bar_length(0)]
     session = MB::Sound::Session.existing # (spec_helper may keep an idle default Session between examples)
@@ -39,6 +39,22 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
       expect([t.position, t.generation, t.bpm, t.bar_length(0)]).to eq(before), "#{step} moved the shared transport"
       expect(MB::Sound::Session.existing).to equal(session), "#{step} changed Session.existing"
       expect(MB::Sound::Session.context&.session).to be_nil, "#{step} left a Session in the thread's context"
+    end
+  end
+
+  # (fixes-22: a fresh console's first live buffer compiled these on the
+  # render thread, 18-26 ms against the 11 ms :low queue)
+  it 'runs the live output stages (safety limiter, monitor trim, fades) in closed offline Sessions' do
+    sessions = []
+    allow(MB::Sound::Session).to receive(:new).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |s| sessions << s } }
+    MB::Sound.send(:warm_up_live_output)
+    expect(sessions.map(&:buffer_size)).to eq(MB::Sound::WarmUpMethods::LIVE_OUTPUT_BUFFERS)
+    sessions.each do |s|
+      expect(s).to be_closed
+      expect(s.realtime?).to eq(false)
+      expect(s.safety_limiter).to eq(true)
+      expect(s.instance_variable_get(:@monitor)).to eq(true)
+      expect(s.frame).to eq(20 * s.buffer_size)
     end
   end
 

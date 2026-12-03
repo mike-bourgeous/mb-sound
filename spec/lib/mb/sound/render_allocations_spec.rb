@@ -85,6 +85,11 @@ RSpec.describe('render-path allocations') do
   end
 
   describe 'budgets per 128-frame buffer' do
+    # (before the warm-ups: under MB_SOUND_KERNELS=check a piano's 1500
+    # warm-up buffers take half a minute, and AllocationBudget.measure
+    # would skip the example anyway)
+    before { (reason = AllocationBudget.unmeasurable) and skip(reason) }
+
     # Plans without check mode, also under MB_SOUND_PLAN_CHECK=1: its
     # unfused rerun and state snapshots of every block allocate on their
     # own, and these budgets are for what a render allocates (omnibus13)

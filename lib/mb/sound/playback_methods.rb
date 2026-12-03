@@ -540,20 +540,23 @@ module MB
       # Does nothing (returns nil) when a profile was chosen: AUDIO_PROFILE
       # (which scripts' -L/--latency-profile and +profile:+ set), or an
       # output given to #latency or #use_output.  Also nothing for outputs
-      # other than the sound card (OUTPUT_TYPE ffmpeg or null).  A session
-      # holding a set whose output hasn't opened yet (`track :piano, piano`
-      # then `arm :piano` in a fresh console) takes the :low output itself
-      # and keeps the set (Session#give_output).  Otherwise switches
-      # only while the background session holds nothing a new session
-      # would lose (Session#held_parts: no players, tracks, knobs, scenes,
-      # buses, racks, flow, master chain, or scheduled blocks), since
-      # switching restarts the session; otherwise prints one line saying
-      # how to get the :low profile (arm-low-1: `track :piano, piano` then
-      # `arm :piano` closed the session holding the track, and arm went on
-      # with the closed one).  Never switches inside a command pinned to a
-      # session (Session.with_context: scheduled blocks, take replays),
-      # which goes on with that session.  Returns :low when the session
-      # plays (or will play) through the :low profile.
+      # other than the sound card (OUTPUT_TYPE ffmpeg or null).
+      #
+      # A session whose output hasn't opened yet takes the :low output
+      # itself (Session#give_output), keeping whatever it holds: a fresh
+      # console's `midi`, a set built before anything played (`track
+      # :piano, piano` then `arm :piano`), and a line pinned to the default
+      # session (Session.with_context: the MIDI ports pane's Enter runs
+      # `wire midi("name")` that way), since no new session starts.  Once
+      # the output is open, switches only an unpinned session holding
+      # nothing a new session would lose (Session#held_parts: no players,
+      # tracks, knobs, scenes, buses, racks, flow, master chain, or
+      # scheduled blocks), since that restarts the session; otherwise
+      # prints one line saying how to get the :low profile (arm-low-1:
+      # `track :piano, piano` then `arm :piano` closed the session holding
+      # the track, and arm went on with the closed one).  Lines pinned to
+      # another session, and take replays, change nothing.  Returns :low
+      # when the session plays (or will play) through the :low profile.
       #
       # Example (bin/sound.rb; #midi calls it):
       #     live_midi_latency    # => :low
@@ -563,16 +566,20 @@ module MB
         session = Session.default
         out = session.output_open? ? session.output : nil
         return :low if out.respond_to?(:profile) && out.profile == :low
-        return nil if Session.context&.session
 
+        ctx = Session.context
+        pinned = ctx&.session
+        return nil if (pinned && !pinned.equal?(session)) || ctx&.replaying?
+
+        # (an output not opened yet, in a fresh console or under a set built
+        # before anything played: the session takes :low itself, keeping
+        # what it holds; chosen overnight 2026-12-03 for the maintainer to
+        # confirm, pinned lines since fixes-22)
         held = session.held_parts(names: true)
         held << 'master effects' if held.empty? && !session.master_bypassed?
-        unless held.empty? && session.idle?
-          # (a set built before anything played, as `track` then `arm`: the
-          # session takes the :low output itself, keeping the set; chosen
-          # overnight 2026-12-03 for the maintainer to confirm)
-          return :low if out.nil? && session.idle? && give_low_output(session, quiet)
+        return :low if out.nil? && session.idle? && give_low_output(session, quiet, kept: !held.empty?)
 
+        if pinned || !(held.empty? && session.idle?)
           warn kept_latency_note(out, held) unless quiet
           return nil
         end
@@ -1717,28 +1724,34 @@ module MB
       end
 
       # Gives +session+ (whose output hasn't opened) a :low device output,
-      # saying so unless +quiet+ (see #live_midi_latency).  Returns true if
-      # it took it.
-      def give_low_output(session, quiet)
+      # saying so unless +quiet+ (", keeping the set" when +kept+; see
+      # #live_midi_latency).  Returns true if it took it.
+      def give_low_output(session, quiet, kept: true)
         low = MB::Sound.output(output_type: :device, channels: 2, shared: false, profile: :low)
         unless session.give_output(low)
           low.close
           return false
         end
         retarget_live_midi if respond_to?(:retarget_live_midi, true)
-        warn 'Live MIDI: using the :low latency profile, keeping the set (-L, AUDIO_PROFILE, or `latency` choose another)' unless quiet
+        warn "Live MIDI: using the :low latency profile#{', keeping the set' if kept} (-L, AUDIO_PROFILE, or `latency` choose another)" unless quiet
         true
       end
 
       # The one line #live_midi_latency prints when it leaves the output
       # +out+ (nil if not opened yet) alone because the session holds
-      # +held+ (Session#held_parts): the latency now and the order that
-      # gets :low.
+      # +held+ (Session#held_parts), or (+held+ empty) because the line
+      # runs pinned to the session (a pane key's line can't start a new
+      # one): the latency now and the order that gets :low.
       def kept_latency_note(out, held)
         profile = out.respond_to?(:profile) ? out.profile : :default # (a new DeviceOutput's without AUDIO_PROFILE, which skips the switch)
         typical = MIDI::LiveSource::TYPICAL_LATENCY
         now = typical[profile] ? " (about #{(typical[profile] * 1000).round} ms from key to sound)" : ''
         low = typical[:low] ? "for about #{(typical[:low] * 1000).round} ms, " : ''
+        if held.empty?
+          return "Live MIDI: staying on the #{profile.inspect} latency#{now}, since a line run from a pane or a " \
+            "scheduled block keeps its session; #{low}run `latency :low` at the console, or start with AUDIO_PROFILE=low"
+        end
+
         "Live MIDI: staying on the #{profile.inspect} latency#{now}, since a new output would start a new session " \
           "without the #{Session::SetClear.join_parts(held)}; #{low}run `latency :low` before building the set, " \
           'or start with AUDIO_PROFILE=low'

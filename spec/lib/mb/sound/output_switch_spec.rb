@@ -38,7 +38,8 @@ module OutputSwitchSites
     'lib/mb/sound/midi_methods.rb#attach_live_midi' => 'fetches Session.current again after live_midi_latency',
     'lib/mb/sound/playback_methods.rb#use_output' => 'an explicit switch: returns the output; names what it dropped',
     'lib/mb/sound/playback_methods.rb#latency' => 'an explicit switch: returns the profile; names what it dropped',
-    'lib/mb/sound/playback_methods.rb#live_midi_latency' => 'switches only an empty, unpinned default session',
+    'lib/mb/sound/playback_methods.rb#live_midi_latency' => 'gives a default session whose output has not opened the :low ' \
+                                                            'output (no new session, also pinned); switches only an empty, unpinned one',
     'lib/mb/sound/playback_methods.rb#switch_output' => 'the switch itself (Session.use_output)',
     'lib/mb/sound/player.rb#new_session' => 'bin/player.rb starts a fresh session per file on purpose and keeps the new one',
     'lib/mb/sound/record_methods.rb#arm' => 'uses Session.current after attaching live MIDI',
@@ -47,7 +48,8 @@ module OutputSwitchSites
     'lib/mb/sound/record_methods.rb#attach_session_midi' => 'passes the session it is given to attach_live_midi (see there)',
     'lib/mb/sound/record_methods.rb#attach_recording_midi' => 'attaches each input to Session.current',
     'lib/mb/sound/record_methods.rb#keyboard_wire' => 'attaches the default input, then uses Session.current (a pane ' \
-                                                      "line runs pinned: no switch); the command block's attach finds it open",
+                                                      'line runs pinned: :low by give_output only, no switch); the command ' \
+                                                      "block's attach finds it open",
   }.freeze
 
   # ["file#method", line] for each call of a switcher in +path+.
@@ -170,6 +172,7 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
       it "#{name} never goes on with the closed session when a switch happens" do
         define_track
         old = MB::Sound::Session.default
+        old.output # (open: a session whose output hasn't opened takes :low itself)
         # (forces the switch the set would prevent, as a command fetching
         # its session before a switch would meet it)
         allow_any_instance_of(MB::Sound::Session).to receive(:held_parts).and_return([])
@@ -184,6 +187,58 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
         expect(MB::Sound::Session.current).not_to be_closed
         expect(MB::Sound::Session.current.output.profile).to eq(:low)
       end
+
+      # (fixes-22: the MIDI ports pane's Enter runs `wire midi("name")`
+      # pinned to the screen's session, and stayed at :default in a fresh
+      # console while a typed line took :low)
+      it "#{name} run pinned to the default session (a pane key's line) gives its fresh output :low, keeping the set" do
+        define_track
+        session = MB::Sound::Session.default
+        expect {
+          MB::Sound::Session.with_context(session: session) { instance_exec(&command) }
+        }.to output(/using the :low latency profile, keeping the set/).to_stderr
+        expect(MB::Sound::Session.current).to equal(session)
+        expect(session).not_to be_closed
+        expect(session.arrangement.tracks.keys).to eq([:piano])
+        expect(session.output.profile).to eq(:low)
+      end
+    end
+
+    it 'midi pinned to the default session in a fresh console takes :low without starting a session' do
+      session = MB::Sound::Session.default
+      expect {
+        MB::Sound::Session.with_context(session: session) { MB::Sound.midi }
+      }.to output(/\ALive MIDI: using the :low latency profile \(-L/).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.output.profile).to eq(:low)
+    end
+
+    it 'midi typed in a fresh console keeps the session too (it takes the :low output)' do
+      session = MB::Sound::Session.default
+      expect { MB::Sound.midi }.to output(/\ALive MIDI: using the :low latency profile \(-L/).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.output.profile).to eq(:low)
+    end
+
+    it 'a pinned line on an open :default output stays there, saying how to get :low' do
+      session = MB::Sound::Session.default
+      session.output
+      expect {
+        MB::Sound::Session.with_context(session: session) { MB::Sound.midi }
+      }.to output(/\ALive MIDI: staying on the :default latency \(about \d+ ms from key to sound\), since a line run from a pane or a scheduled block keeps its session; for about \d+ ms, run `latency :low` at the console/).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.output.profile).to eq(:default)
+    end
+
+    it 'a line pinned to another session leaves the default session alone' do
+      other = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, channels: 2)
+      session = MB::Sound::Session.default
+      expect {
+        MB::Sound::Session.with_context(session: other) { MB::Sound.live_midi_latency }
+      }.not_to output.to_stderr
+      expect(session.output_open?).to eq(false)
+    ensure
+      other&.close
     end
 
     it "the maintainer's track then arm: the track is armed and a key played sounds through it" do

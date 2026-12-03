@@ -140,10 +140,34 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
       end
     end
 
-    it 'never switches inside a command pinned to a session (scheduled blocks, take replays)' do
+    # (fixes-22: a pane key's line, as the MIDI ports pane's Enter, runs
+    # pinned; giving the output starts no session, so it may)
+    it 'inside a command pinned to the session, gives an output not opened yet :low but never switches' do
       session = MB::Sound::Session.default
-      MB::Sound::Session.with_context(session: session) { expect(MB::Sound.live_midi_latency).to eq(nil) }
+      expect {
+        MB::Sound::Session.with_context(session: session) { expect(MB::Sound.live_midi_latency).to eq(:low) }
+      }.to output(/\ALive MIDI: using the :low latency profile \(/).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.output.profile).to eq(:low)
+      session.close
+
+      session = MB::Sound::Session.default
+      session.output
+      expect {
+        MB::Sound::Session.with_context(session: session) { expect(MB::Sound.live_midi_latency).to eq(nil) }
+      }.to output(/staying on the :default latency .*a line run from a pane or a scheduled block keeps its session/).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
       expect(session).not_to be_closed
+    end
+
+    it 'changes nothing while a take replays' do
+      session = MB::Sound::Session.default
+      expect {
+        MB::Sound::Session.with_perform(source: :replay) {
+          MB::Sound::Session.with_context(session: session) { expect(MB::Sound.live_midi_latency).to eq(nil) }
+        }
+      }.not_to output.to_stderr
+      expect(session.output_open?).to eq(false)
     end
 
     it 'does nothing for outputs other than the sound card' do

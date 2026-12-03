@@ -119,6 +119,7 @@ module MB
         calls.times { graph.sample(buffer) }
         warm_up_plans(buffer)
         warm_up_slots(buffer)
+        warm_up_live_output
 
         if midi
           warm_up_notes(calls: [calls, 60].min, buffer: buffer)
@@ -139,6 +140,37 @@ module MB
       end
 
       private
+
+      # Buffer sizes of #warm_up_live_output's sessions (the :low and
+      # :default latency profiles').
+      LIVE_OUTPUT_BUFFERS = [256, 512].freeze
+
+      # The output stages only a live Session runs (fixes-22): the safety
+      # limiter (here limiting: a sine over its ceiling), the monitor trim,
+      # and the players' fade-in, in short offline Sessions with those
+      # stages on, so YJIT has compiled them before a live session's first
+      # buffer.  Cold, a fresh console's first live buffer (the session
+      # `arm` starts, before the monitor lands) took 18-26 ms on the render
+      # thread, 17-25 ms of it YJIT compiling these and the session's mix,
+      # against an 11 ms :low queue; with this, 8-9 ms (the Linux desktop,
+      # load 2-6; what is left: the realtime-only branches of the session's
+      # mix and the sound card's writes).  Costs 25-45 ms of warm_up.  The
+      # underruns at an armed monitor's start come mostly from the
+      # monitor's warm-up compiling beside the render thread (YJIT holds
+      # the GVL while it compiles; design/notes/arrangement.md).  The sessions have their
+      # own Transports (see #warm_up_slots).  (+_buffer+: the warm-up
+      # steps' common argument; these run at the profiles' sizes.)
+      def warm_up_live_output(_buffer = nil)
+        LIVE_OUTPUT_BUFFERS.each do |n|
+          s = Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false, buffer_size: n), channels: 2, buffer_size: n,
+                          transport: Sequence::Transport.new, monitor: true, safety_limiter: true,
+                          fade_in: Session::DEFAULT_FADE_IN, fade_out: Session::DEFAULT_FADE_OUT)
+          GraphNode::Recipe.quietly { s.add(220.hz.sine.at(4.0), name: :warm_live) }
+          20.times { s.process_buffer(n) }
+        ensure
+          s&.close
+        end
+      end
 
       # Builds and compiles a fused plan (see Plan) again and again, so
       # the planner's Ruby is compiled before a live graph's first block

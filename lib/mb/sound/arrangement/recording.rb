@@ -40,12 +40,15 @@ module MB
         # Applies +event+ (see Arm::TABLE) to track +name+'s arm state,
         # creating it from +input+ and +monitor+ when disarmed.  Returns the
         # new Arm, or nil once disarmed.
-        def arm_event(name, event, input: nil, monitor: true, wire: nil)
+        # +problem+ (with :arm_silent) says why the monitor failed to
+        # build; a monitor playing clears it.
+        def arm_event(name, event, input: nil, monitor: true, wire: nil, problem: nil)
           @mutex.synchronize {
             @arms ||= {}
             arm = @arms[name] || Arm.new(input: input, monitor: monitor, state: :disarmed, wire: wire)
-            arm = arm.with(input: input, monitor: monitor, wire: wire) if %i[arm arm_silent].include?(event)
+            arm = arm.with(input: input, monitor: monitor, wire: wire, problem: problem) if %i[arm arm_silent].include?(event)
             nxt = arm.on(event)
+            nxt = nxt.with(problem: nil) if nxt&.monitoring? && nxt.problem
             nxt ? @arms[name] = nxt : @arms.delete(name)
             nxt
           }
@@ -365,8 +368,9 @@ module MB
             elsif prior&.wired?
               @session.wire_midi(prior.input, nil, time, data: { track: tr.name })
             end
-          if want && !keep && !start_monitor(tr, input, wire: wire, time: wire ? time : nil)
-            arm_event(tr.name, :arm_silent, input: input, monitor: monitor, wire: wire)
+          started = want && !keep ? start_monitor(tr, input, wire: wire, time: wire ? time : nil) : true
+          if !started || started.is_a?(MonitorFailure)
+            arm_event(tr.name, :arm_silent, input: input, monitor: monitor, wire: wire, problem: started && started.message)
           end
           # (armed again without a monitor: the monitor stops, as the arm
           # state now says; before, it played on and the next sync_arms
@@ -489,8 +493,13 @@ module MB
           arm = arms[tr.name]
           return unless arm&.monitoring? && @session.playing_after_queue?(Session::Name.monitor(tr.name))
           # (a patch that fails to build leaves the old monitor playing)
-          arm_event(tr.name, :redefine) if start_monitor(tr, arm.input, wire: arm.wire)
+          started = start_monitor(tr, arm.input, wire: arm.wire)
+          arm_event(tr.name, :redefine) if started && !started.is_a?(MonitorFailure)
         end
+
+        # What #start_monitor returns when the track's patch can't build on
+        # live input: +message+ is the error's class and first line.
+        MonitorFailure = Data.define(:message)
 
         # Starts the player that monitors armed track +tr+ (see #arm), now
         # or at +time+ (a wire's launch point).
@@ -503,7 +512,9 @@ module MB
                     # MIDI, e.g. ghost_chords; the track still arms, silent)
                     where = patch_line(tr.patch, e)
                     notice_patch_problem("Track #{tr.name.inspect} can't monitor #{wire ? 'its wire' : 'live MIDI'} (#{e.class}: #{e.message}#{where ? " at #{where}" : ''}); recording still works")
-                    return nil
+                    first = e.message.to_s.lines.first.to_s.strip
+                    first = "#{first[0, 117]}..." if first.length > 120
+                    return MonitorFailure.new(message: "#{e.class}: #{first}")
                   end
           what = wire ? "wired: #{wire.text}" : "armed; #{input ? "MIDI input #{input.inspect}" : 'live MIDI'}"
           name = Session::Name.monitor(tr.name)
