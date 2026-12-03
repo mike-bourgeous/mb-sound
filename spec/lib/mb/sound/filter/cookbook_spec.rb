@@ -603,6 +603,16 @@ RSpec.describe(MB::Sound::Filter::Cookbook, :aggregate_failures) do
     end
   end
 
+  it 'keeps one instance variable order for every filter type, before and after dynamic processing (no shape variations)' do
+    a = MB::Sound::Filter::Cookbook.new(:lowpass, 48000, 1000, quality: 2)
+    b = MB::Sound::Filter::Cookbook.new(:peak, 48000, 1000, db_gain: 3, bandwidth_oct: 1)
+    c = MB::Sound::Filter::Cookbook.new(:highshelf, 48000, 1000, db_gain: 3, shelf_slope: 1)
+    expect(b.instance_variables).to eq(a.instance_variables)
+    expect(c.instance_variables).to eq(a.instance_variables)
+    a.dynamic_process(Numo::SFloat.zeros(16), cutoff: Numo::SFloat.new(16).fill(500), quality: Numo::SFloat.new(16).fill(1))
+    expect(a.instance_variables).to eq(b.instance_variables)
+  end
+
   describe '#dynamic_process buffers' do
     let(:input) { Numo::SFloat.linspace(-1, 1, 300).map { |v| Math.sin(v * 40) } }
     let(:cutoff) { Numo::SFloat.linspace(200, 4000, 300) }
