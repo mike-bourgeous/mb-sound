@@ -211,7 +211,7 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
 
   # ux-friction-5: his `ui.load` got "private method 'load' called"
   it 'says where the load shows for ui.load, with a screen or without' do
-    expect { MB::Sound::UI.facade.load }.to raise_error(NoMethodError, /status row's "load NN%" meter.*ui\.show :cpu.*dropouts/)
-    expect { MB::Sound::UI::Pending.new.load }.to raise_error(NoMethodError, /ui\.show :cpu/)
+    expect { expect(MB::Sound::UI.facade.load).to be_nil }.to output(/status row's "load NN%" meter.*ui\.show :cpu.*dropouts/).to_stdout
+    expect { MB::Sound::UI::Pending.new.load }.to output(/ui\.show :cpu/).to_stdout
   end
 end

@@ -45,13 +45,15 @@ module MB
       class Facade
         # Where the load shows (ux-friction-5: the maintainer typed
         # `ui.load`, wanting to see it, and got Kernel's private #load):
-        # raises NoMethodError naming the status row's meter, the cpu pane,
-        # and `dropouts`.
+        # prints a line naming the status row's meter, the cpu pane, and
+        # `dropouts` (as other ui commands a screen lacks do), returning
+        # nil.
         LOAD_HINT = 'ui.load: the render load is the status row\'s "load NN%" meter (with its last seconds); ' \
                     'ui.show :cpu shows the load of each player, bus, and the master chain; dropouts probes the dropouts and their causes'
 
         def load(*)
-          raise NoMethodError, LOAD_HINT
+          $stdout.puts "\e[33m#{LOAD_HINT}\e[0m"
+          nil
         end
 
         # The mode: :tiles, :band, :hidden (tiles hidden with Ctrl-Z), :off.
