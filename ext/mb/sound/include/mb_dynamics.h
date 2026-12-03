@@ -44,7 +44,9 @@ enum dyn_param {
 	DP_HOLD_UP, // 1: hold delays rising gain (compressors), 0: falling (gates)
 	DP_LINK, // 1: one detector for every channel
 	DP_LOOKAHEAD, // whole samples of audio delay
-	DP_AUTO_MAKEUP, // 1: the makeup follows DT_SHIFT and DT_SCALE (half the gain change at 0 dBFS back), 0: DP_MAKEUP
+	DP_AUTO_MAKEUP, // the share of the gain change at DP_AUTO_REF given back as makeup, recomputed as DT_SHIFT and DT_SCALE move (0.5 for makeup: :auto, 1 for auto_makeup:); 0: DP_MAKEUP stays
+	DP_AUTO_REF, // dB: the detector level whose gain change the automatic makeup gives back (0 for makeup: :auto)
+	DP_AUTO_TRIM, // dB added to the automatic makeup (makeup: given with auto_makeup:)
 	DP_COUNT
 };
 
@@ -112,7 +114,10 @@ static inline void mb_dyn_compand(float *const *out, long nch, const struct mb_s
 	int hold_up = par[DP_HOLD_UP] != 0;
 	int link = par[DP_LINK] != 0;
 	long la = (long)par[DP_LOOKAHEAD];
-	int auto_makeup = par[DP_AUTO_MAKEUP] != 0;
+	double auto_share = par[DP_AUTO_MAKEUP];
+	int auto_makeup = auto_share != 0;
+	double auto_ref = par[DP_AUTO_REF];
+	double auto_trim = par[DP_AUTO_TRIM];
 	long ndet = link ? 1 : nch;
 	double gain[ndet];
 
@@ -149,16 +154,18 @@ static inline void mb_dyn_compand(float *const *out, long nch, const struct mb_s
 			mix = 1.0;
 		}
 		if (auto_makeup && (shift != last_shift || scale != last_scale)) {
-			// Half the gain change at 0 dBFS back, as
-			// DynamicsMethods#dyn_makeup computes it for numbers
-			double g0 = (mb_dyn_curve(seg, nseg, -shift) + shift) * scale;
+			// The share of the gain change at the reference level back
+			// (half at 0 dBFS for makeup: :auto), as Dynamics#initialize
+			// computes it for numbers
+			double x0 = auto_ref - shift;
+			double g0 = (mb_dyn_curve(seg, nseg, x0) - x0) * scale;
 			if (g0 < min_gain) {
 				g0 = min_gain;
 			}
 			if (g0 > max_gain) {
 				g0 = max_gain;
 			}
-			makeup = -0.5 * g0;
+			makeup = auto_trim - auto_share * g0;
 		}
 		last_shift = shift;
 		last_scale = scale;

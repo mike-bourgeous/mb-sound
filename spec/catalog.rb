@@ -33,7 +33,10 @@ module Catalog
   # 2026-11-21: "ok")
   # 18 000 until note-within-1 added within (18 037 bytes: a question for
   # the maintainer, as before); 18 200 with master-ai's own raise
-  BUDGET = 18_200
+  # 18 300 since room-smash-1 added room_smash (18 200 bytes on its own) and
+  # melodic-808-1's :bass808 topic adds 55 more (a question for the
+  # maintainer, as before)
+  BUDGET = 18_300
 
   # Characters for a description, and bytes for a whole line
   DESCRIPTION_MAX = 80
@@ -54,7 +57,7 @@ module Catalog
     'Filters and EQ' => %i[filter lp1 hp1 lp4 diode formant filter_bank peq peq_series bandpass_series hilbert_iir clip_rate inertia smooth derivative integral],
     'Distortion and shaping' => %i[softclip asoftclip clip aclip quantize aquantize decimate ease aease shape_db ashape_db chebyshev sample_hold],
     'Delays, reverb, chorus, tremolo, feedback' => %i[delay feedback_delay multitap haas ping_pong dual_delay tape_echo reverb convolve chorus phaser flanger rotary tremolo feedback],
-    'Dynamics, loudness, mastering' => %i[compress compand expand noise_gate limit duck swell transients squeeze bands mono_below ride master loudness_meter],
+    'Dynamics, loudness, mastering' => %i[compress compand expand noise_gate limit duck swell transients squeeze room_smash bands mono_below ride master loudness_meter],
     'Channels, panning, blending' => %i[pan balance place stereo mono left right swap mid_side from_mid_side width matrix blend],
     'Time, length, and units' => %i[until and_then ringdown sounding seconds samples bars cycles radians],
     'Rates, rendering, and debugging' => %i[oversample resample bounce spy clear_spies debug],

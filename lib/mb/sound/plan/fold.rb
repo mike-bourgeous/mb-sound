@@ -77,7 +77,12 @@ module MB
 
         # Warns once per kind of folded product (the describing node's class
         # and the other factor's node class) unless Plan.fold_warnings is
-        # false.
+        # false.  A zero written as a number (a Multiplier's constant factor
+        # of 0, such as `space: 0` or `sigh: 0` reaching `wet * space`; see
+        # GraphNode::Multiplier#zero_site) is a choice, not a patch bug, so
+        # it warns only when Plan.fold_warnings is :all
+        # (MB_SOUND_PLAN_FOLD_WARN=all), naming where the 0 was written
+        # (fixes-20: the notice named only a class and an object id).
         def self.report(folds)
           return if folds.empty? || !Plan.fold_warnings
 
@@ -85,14 +90,24 @@ module MB
           folds.each do |f|
             next unless f.primary
 
+            site = zero_site(f)
+            next if site && Plan.fold_warnings != :all
+
             other = f.folded.is_a?(Value) && f.folded.op&.node ? Plan.class_label(f.folded.op.node) : f.folded.to_s
-            key = [Plan.class_label(f.node), other]
+            key = [Plan.class_label(f.node), other, site]
             next if @warned[key]
 
             @warned[key] = true
-            warn "Plan: folded 0 * x to 0 in #{Plan.node_label(f.node)} (x from #{other}); an infinite or NaN x would " \
+            where = site ? ", the 0 written at #{site}" : ''
+            warn "Plan: folded 0 * x to 0 in #{Plan.node_label(f.node)} (x from #{other}#{where}); an infinite or NaN x would " \
               "no longer give NaN there.  Plan.explain lists every fold; Plan.fold_warnings = false silences this."
           end
+        end
+
+        # Where the zero factor of fold +f+ was written as a number
+        # ("file:line"), or nil.
+        def self.zero_site(f)
+          f.node.is_a?(GraphNode::Multiplier) ? f.node.zero_site : nil
         end
       end
     end

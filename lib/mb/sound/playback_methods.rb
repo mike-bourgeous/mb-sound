@@ -1491,6 +1491,7 @@ module MB
           next Session.with_context(session: session) { s.play } if s.is_a?(Tracker::Set)
           session.add(s, on: :now)
         }
+        start_pos = transport.position # (see the rebase below)
         Session.with_context(session: session) { block.call } if block
 
         label = filename.is_a?(String) ? File.basename(filename) : 'output'
@@ -1562,6 +1563,18 @@ module MB
         }
         session.advance_idle = true
         mix = nil
+        # (fixes-20: a flow playing plus `go :x, on: :now` in the block
+        # seeks the timeline ahead to the flow's section :x, past the end
+        # bar, and the render wrote an empty file: a jump ahead before the
+        # first frame, in the block or as the first buffer starts, moves
+        # bars: with it, so they count from where the timeline landed)
+        rebase = bars && !from && !to
+        rebase_to = ->(pos) {
+          origin = transport.bar_at(pos)
+          end_time = -> { transport.bar_position(origin + bars.to_r) }
+          rebase = false
+        }
+        rebase_to.(transport.position) if rebase && transport.position > start_pos
         begin
           until frames_left.call <= 0 || (session.idle? && !waiting.call)
             # The end bar's frame is found in the span holding it (see
@@ -1571,6 +1584,7 @@ module MB
             count = end_pos ? MB::M.min(buffer_size, max_frames - frames + skip) : MB::M.min(buffer_size, frames_left.call)
             mix = session.process_buffer(count, until_pos: end_pos)
             count = mix.empty? ? 0 : mix[0].length if end_pos
+            rebase_to.(transport.position) if rebase && frames == 0 && count == 0 && transport.position > start_pos
             frames += count - skip
             skip = 0
             progress.update(:render, frames: frames)

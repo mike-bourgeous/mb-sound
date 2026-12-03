@@ -106,6 +106,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `swell/anti_duck(sidechain, amount:, threshold:, ...)` #duck mirrored: turns this up while sidechain is loud
 - `transients/transient_shaper(attack:, sustain:, ...)` A transient shaper: attack and sustain levels
 - `squeeze(preset, depth:, time:, ...)` Multiband upward + downward compression ("squeeze it to eleven")
+- `room_smash(preset, ...)` Drum smash: wet room, deep compressor, softclip
 - `bands/multiband(*frequencies, order:)` Splits this signal into Linkwitz-Riley bands for the block to process
 - `mono_below(frequency, order:)` Makes everything below frequency (Hz or a Pitch) mono
 - `ride(target, start:, range:, ...)` Rides this signal's level toward target LUFS with a slow gain (Rider)
@@ -188,6 +189,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:stereo` Stereo and channels: stereo channels per_channel spread
 - `:drums` Drums: tr808 tr909 kit drum_kit grid euclid
 - `:booms` Booms and impacts: boom cinematic_boom
+- `:bass808` Melodic 808 bass: bass808 melodic808
 - `:sq80` SQ-80 voice and patches: sq80 sq80_patches sq80_env
 - `:sampler` Sampler: bounce, slice, chop: bounce capture_audio chop sampler sfz breakbeat regions
 - `:trackers` Tracker modules: MOD, 669, S3M, XM, IT: mod_import tracker_import mod_samples

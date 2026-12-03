@@ -190,12 +190,49 @@ module MB
         # moving slices, and played live the keys trigger the same slices.
         #
         #     brk.chop(:k, T, :h, :g, [:s, 2], brk[:s].rev, R, :kk)
+        #
+        # A tie holds a hit's key down, but a slice is silent after its own
+        # end: one slice followed only by ties for longer than the slice
+        # lasts (`brk.chop(0, *[T] * 31)`) plays one hit, then silence, and
+        # warns once per call site, naming chop(*(0..n)) (every slice in
+        # turn) and a named run (#name) held as one hit.
         def chop(*steps, per: 1/16r, from: 36, spread: 1)
           from = Sample.note_number(from).round
           list = chop_list
           values = steps.map { |s| chop_step(s, list, from, Integer(spread)) }
+          tied_slice_notice(steps, per)
           MB::Sound.seq(*values).len(per).played_by(chop_instrument(from, spread))
         end
+
+        # Warns when +steps+ are one slice followed only by ties that hold
+        # it past its end (see #chop; melodic-808-1: a Bench line's
+        # `brk.chop(0, *[T] * 31)` played one hit per two bars).  Named
+        # runs of several slices (`chop(:full, *[T] * 31)`) are left alone.
+        def tied_slice_notice(steps, per)
+          return if steps.length < 2
+          return unless steps.drop(1).all? { |s| s.is_a?(Sequence::Seq::Step) && s.tie? && s.value.nil? }
+
+          first = steps[0]
+          first = first[0] if first.is_a?(Array)
+          slice = case first
+                  when Sample then first if (0...length).any? { |i| absolute(i) == [first.start, first.stop] }
+                  when Symbol then self[first] if @names[first].is_a?(Integer)
+                  when Integer then self[first % length]
+                  end
+          return if slice.nil?
+
+          held = Sequence.current_transport.seconds(Sequence::Duration.whole_notes(per) * steps.length)
+          return if slice.seconds >= held
+
+          what = first.is_a?(Sample) ? 'a slice' : "slice #{first.inspect}"
+          Internal.warn_once_per_site(
+            :chop_tied_slice,
+            "chop: #{what} followed only by ties holds its key for #{steps.length} steps (#{held.round(2)} s), " \
+            "but a slice is silent after its own end (#{slice.seconds.round(2)} s), so this plays one hit, then silence; " \
+            "chop(*(0..#{length - 1})) plays every slice in turn, and name(all: 0..#{length - 1}).chop(:all, ...) holds the whole run as one hit"
+          )
+        end
+        private :tied_slice_notice
 
         # What plays a chop from +from+, +spread+ keys apart (see
         # Sequence::PlayedBy): these slices for the default keymap, else

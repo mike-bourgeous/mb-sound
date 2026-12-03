@@ -46,8 +46,21 @@ module MB
       #
       #     flow L.flow.techno_chain
       #     flow L.flow.techno_chain(seed: 4), loop: true
+      #
+      # Given sections as data (+source+ an Array of [name, length] or
+      # [name, length, { times: 2 }] steps, or a Hash of name => length;
+      # see Form.data_block), plays them in order, the same as writing them
+      # out in a block:
+      #
+      #     flow [[:dawn, 8], [:day, 16, { times: 2 }], [:dusk, 8]]
+      #     flow({ dawn: 8, day: 16, dusk: 8 })
       def flow(source = nil, bars: {}, length: nil, loop: false, play: true, seed: nil, warm_up: :auto, at: nil, on: nil, in: nil, &block)
         arrangement = Session.current.arrangement
+        if source.is_a?(Array) || source.is_a?(Hash)
+          raise ArgumentError, 'flow takes sections as data or a block, not both' if block
+          block = Form.data_block(source)
+          source = nil
+        end
         if source
           raise ArgumentError, 'flow takes a section chain or a block, not both' if block
           src = source

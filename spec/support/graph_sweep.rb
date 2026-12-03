@@ -569,7 +569,11 @@ module GraphSweep
           # (effects-5: mode, level, and pitch nodes; modes in a list; lanes; a whistling barber pole)
           c.sig.phaser(5, stages: 8, feedback: -1.1, oscillate: c.mod(0, 3, 2), level: c.mod(0.5, 2, 3), pitch: c.mod(300, 900, 0.7)) +
           c.stereo_sig.phaser(:swirl, feedback: [-1.1, c.mod(-1.2, -0.8, 2)], oscillate: [0, 2], level: [1, 0.5]).mixdown +
-          c.stereo_sig.phaser(:circle, rate: 3).mixdown + c.sig.phaser(:barberpole, rate: 5, feedback: -1.05, oscillate: 1, pitch: 200..800)
+          c.stereo_sig.phaser(:circle, rate: 3).mixdown + c.sig.phaser(:barberpole, rate: 5, feedback: -1.05, oscillate: 1, pitch: 200..800) +
+          # (effects-6: sweeps locked to a clip's note / 4 and / 2, a barber pole at audio rate, a whistle gated by the note)
+          c.sig.phaser(rate: c.notes.freq / 4, feedback: 0.6) + c.sig.phaser(:barberpole, rate: c.notes.freq / 2) +
+          c.sig.phaser(:barberpole, rate: 300) +
+          c.sig.phaser(stages: 8, feedback: -1.15, oscillate: 1, pitch: c.notes.freq, depth: 0, level: c.notes.amp_env(0.002, 0.01, 0.5, 0.01))
       }],
 
       # Dynamics
@@ -586,6 +590,13 @@ module GraphSweep
       }],
       ['compress, expand, duck with live threshold, ratio, mix (delays-2)', ->(c) {
         c.stereo_sig.compress(threshold: c.mod(0.02, 0.3), ratio: c.mod(1, 8), mix: c.mod(0, 1), makeup: :auto).mixdown.expand(threshold: c.mod(0.001, 0.05), ratio: c.mod(1, 4)).duck(c.trigger, threshold: c.mod(0.01, 0.2))
+      }],
+      ['compress with reference-level auto makeup and a trim, live threshold and ratio (room-smash-1)', ->(c) {
+        c.stereo_sig.compress(threshold: c.mod(0.003, 0.3), ratio: c.mod(1, 8), auto_makeup: true, makeup: -3.db).mixdown +
+          c.sig.compand({ -60.db => -60.db, -20.db => -30.db, 0.db => -24.db }, auto_makeup: -24.db)
+      }],
+      ['room_smash (room, live smash, punch, drive, blend; mono and stereo)', ->(c) {
+        c.sig.room_smash(room: 0.5, punch: 5.ms) + c.stereo_sig.room_smash(smash: c.mod(0.2, 1), drive: c.mod(0.5, 3), blend: c.mod(0, 1)).mixdown
       }],
       ['compand unlinked with shaped segments', ->(c) { c.stereo_sig.compand([[-60.db, -70.db, :smooth], [-20.db, -20.db], [0.db, -8.db]], link: false) }],
       ['limit (true peak, unlinked) after squeeze', ->(c) { c.stereo_sig.squeeze(:eleven, depth: 0.5).limit(ceiling: -3.db, link: false) }],
@@ -652,7 +663,7 @@ module GraphSweep
       ['notes nodes', ->(c) {
         n = c.notes
         n.gate + n.trigger + n.number / 100.constant + n.velocity + n.lift + n.choke + n.freq / 1000.constant +
-          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.cc(74)
+          n.bend + n.pressure + n.aftertouch + n.poly_pressure + n.mod + n.key_trigger + n.accent + n.cc(74) + n.trigger(legato: true)
       }],
       ['notes envelopes and voice helpers', ->(c) {
         n = c.notes
@@ -661,6 +672,16 @@ module GraphSweep
       ['notes lfo and fade-in', ->(c) { c.notes.lfo(5, delay: 0.002) + c.notes.lfo(3, shape: :noise) + c.notes.hz.vibrato(5).sine }],
       ['synth', ->(c) { c.clip.synth(voices: 2) { |v, _i| v.hz.saw.filter(:lowpass, cutoff: v.cutoff(1000)) * v.amp_env(0.001, 0.002, 0.5, 0.002) } }],
       ['synth stereo voices', ->(c) { c.clip.synth(voices: 2) { |v, _i| (v.hz.saw * v.env).pan(0.3) } }],
+      # The melodic 808 (melodic-808-1): legato strikes, two rings struck in
+      # turn and choked, a gliding slide, the drive stage
+      ['melodic 808 (bass808)', ->(c) {
+        clip = c.s.events([0r, 1r/128, 40, 0.8], [1r/128, 1r/128, 43, 0.6, { slid: true }], [1r/64, 1r/64, 45, 0.9], [3r/64, 1r/128, 40, 1.0], length: 1r/16, loop: true)
+        c.s.bass808(clip, :dirty_808, decay: 0.05, release: 0.01, glide: 0.002)
+      }],
+      ['melodic 808, other shapers and keytrack (melodic-808-2)', ->(c) {
+        clip = c.s.events([0r, 1r/128, 40, 0.8], [1r/128, 1r/128, 55, 0.6, { slid: true }], [1r/64, 1r/64, 64, 0.9], length: 1r/32, loop: true)
+        %i[triode fold fuzz].map { |sh| c.s.bass808(clip, :jungle_808, shaper: sh, drive: 0.6, keytrack: -3, decay: 0.05, release: 0.01) }.reduce(:+)
+      }],
       # Controller lanes (midi-import-1): stepped and fitted CC lanes and a
       # bend with an RPN range, read by synth voices
       ['synth on a clip with controller lanes', ->(c) {
@@ -684,6 +705,14 @@ module GraphSweep
           voice(:closed_hat) { metal * env(0.01) * velocity }
           tr808 :open_hat
           choke :open_hat, :closed_hat
+        }
+      }],
+      # (fixes-20) console commands in a kit block (Internal::ForwardCommands):
+      # a tween as a machine voice's knob and inside a named hit's block
+      ['drums kit builder with console commands', ->(c) {
+        c.s.kit(c.s.grid(32, kick: 'x.x.', snare: '.x.x')) {
+          tr909 :snare, snare: { tone: tween([0.2, 0.9], 1.n32) }
+          voice(:kick) { |h| h.body(tween([60.0, 45.0], 1.n32), decay: 0.1) + h.click }
         }
       }],
       # Live kit knobs (kit-live-1): voice settings given as knobs that move

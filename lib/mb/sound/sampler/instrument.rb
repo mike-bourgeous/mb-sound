@@ -444,6 +444,10 @@ module MB
         # Sampler::Reach; swaps cover the new clip's keys before they land:
         # MIDI::ClipSource#prepare_clip).
         def sampler(source, voices: 1, **options, &block)
+          # (a grid Kit plays its rows stacked, looping if they loop:
+          # `bg :drums, grid(16, kick: 'x...', snare: '....x...')` on a
+          # SoundFont kit track raised "Cannot make a MIDI stream from Kit")
+          source = source.to_clip if source.is_a?(Sequence::Kit)
           inst = self
           tail = source.is_a?(Sequence::Clip) ? { tail: 0 } : {}
           reach = options.key?(:reach) ? options.delete(:reach) : Reach.for(self, source)

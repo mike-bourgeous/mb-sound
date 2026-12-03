@@ -80,6 +80,18 @@ module MB
           @options = nil
         end
 
+        # Calls the section (or step) +name+, a name held in a variable:
+        # `scenes.each { |name, bars| send(name, bars) }` (fixes-20: a
+        # song writer's guess, which took send as a section name; Ruby's
+        # __send__ works too).  Also #public_send.
+        def send(name, *args, **options, &block)
+          __send__(name, *args, **options, &block)
+        end
+
+        def public_send(name, *args, **options, &block)
+          __send__(name, *args, **options, &block)
+        end
+
         # Plays the steps in the block +count+ times.
         def repeat(count, &block)
           ::Kernel.raise ::ArgumentError, "repeat needs a positive Integer (got #{count.inspect})" unless count.is_a?(::Integer) && count > 0

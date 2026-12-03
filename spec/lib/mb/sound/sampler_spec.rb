@@ -151,6 +151,27 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
       expect((a.abs > 0).where[-1]).to be_within(2).of(1199)
       expect((b.abs > 0).where[-1]).to be_within(2).of(599)
     end
+
+    # (fixes-20, melodic-808-1's finding: a Bench line's `brk.chop(0, *[T]
+    # * 31)` played one hit per two bars, since a tied slice is silent after
+    # its own end)
+    it 'warns when one slice followed only by ties holds its key past the slice, naming chop(*(0..n)) and a named run' do
+      t = MB::Sound::Tie
+      brk = MB::Sound::Sample[Numo::SFloat.ones(4800)].slices(4) # 25 ms slices
+      expect { brk.chop(0, t, t, t) }.to output(
+        /warning: chop: slice 0 followed only by ties holds its key for 4 steps \(0\.5 s\), but a slice is silent after its own end \(0\.03 s\), so this plays one hit, then silence; chop\(\*\(0\.\.3\)\) plays every slice in turn, and name\(all: 0\.\.3\)\.chop\(:all, \.\.\.\) holds the whole run as one hit/
+      ).to_stderr
+      expect { brk.name(k: 1).chop(:k, t) }.to output(/chop: slice :k followed only by ties/).to_stderr
+      expect { brk.chop([2, 3], t) }.to output(/chop: slice 2 followed only by ties/).to_stderr
+      expect { brk.chop(brk[3].rev, t) }.to output(/chop: a slice followed only by ties/).to_stderr
+      # (ties after several hits, a lone slice, a named run of slices, and a
+      # slice longer than its hold are fine)
+      expect { brk.chop(0, 1, t, t) }.not_to output.to_stderr
+      expect { brk.name(two: 0..1).chop(:two, t, t, t) }.not_to output.to_stderr
+      expect { brk.chop(0) }.not_to output.to_stderr
+      long = MB::Sound::Sample[Numo::SFloat.ones(96_000)].slices(2) # 1 s slices
+      expect { long.chop(0, t, t, t) }.not_to output.to_stderr
+    end
   end
 
   describe 'pitch marks' do

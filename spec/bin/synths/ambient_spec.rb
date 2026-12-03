@@ -16,6 +16,16 @@ RSpec.describe('bin/synths/ambient.rb') do
     expect(env.max - env.min).to be > 3
   end
 
+  # (fixes-20: `space: 0.0` built wet * 0, a product the plan layer folds,
+  # and printed its notice in a song's renders)
+  it 'leaves the room\'s reverb out at a space of the number 0' do
+    sig = (220.hz.triangle * MB::Sound.adsr(0.01, 0.1, 0, 0.1)).until(0.1).stereo
+    dry = MB::Sound.ambient_room(sig, space: 0, decay: 1)
+    expect(dry.graph.grep(MB::Sound::GraphNode::Reverb)).to be_empty
+    expect(MB::Sound.ambient_room(sig, space: 0.5, decay: 1).graph.grep(MB::Sound::GraphNode::Reverb)).not_to be_empty
+    expect(MB::Sound.ambient_room(sig, space: 0.5.constant, decay: 1).graph.grep(MB::Sound::GraphNode::Reverb)).not_to be_empty
+  end
+
   it 'plays the rin higher and brighter in its room' do
     rin = render_patch(MB::Sound.ambient_rin_voice(patch_notes([MB::Sound::G4.number, 0, 0.2, 1.0])), 3)
     expect(rin.length).to eq(2)

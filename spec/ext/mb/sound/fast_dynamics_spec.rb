@@ -25,8 +25,8 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
       dyn::Transfer.corners(-40, [[-40, 2.0, 1.0], [-20, 1.0, 0.25]], knee: 6).table
     }
 
-    def params(mode: 0, min: -60.0, max: 12.0, makeup: 1.5, hold_up: 1, link: 1, la: 0, auto: 0)
-      Numo::DFloat[mode, min, max, makeup, hold_up, link, la, auto]
+    def params(mode: 0, min: -60.0, max: 12.0, makeup: 1.5, hold_up: 1, link: 1, la: 0, auto: 0, ref: 0.0, trim: 0.0)
+      Numo::DFloat[mode, min, max, makeup, hold_up, link, la, auto, ref, trim]
     end
 
     # Runs kernel and mirror in several blocks from the same state, expecting
@@ -100,9 +100,18 @@ RSpec.describe('MB::Sound::FastDynamics', :aggregate_failures) do
       scale = Numo::SFloat.linspace(0.2, 1.5, 900)
       mix = Numo::SFloat.linspace(-0.2, 1.2, 900) # (clamped to 0..1)
       a = compare(1, 900, ins: [x], controls: [shift, scale, mix], blocks: [1, 450, 449])
-      compare(1, 900, ins: [x], controls: [shift, 1.0, 1.0], prm: params(auto: 1), blocks: [300, 600])
-      compare(1, 900, ins: [x], controls: [-6.0, scale, 0.5], prm: params(auto: 1, mode: 1))
+      compare(1, 900, ins: [x], controls: [shift, 1.0, 1.0], prm: params(auto: 0.5), blocks: [300, 600])
+      compare(1, 900, ins: [x], controls: [-6.0, scale, 0.5], prm: params(auto: 0.5, mode: 1))
       b = compare(1, 900, ins: [x], controls: [0.0, 1.0, mix.clip(0, 1)], blocks: [1, 450, 449])
+      expect(a).not_to eq(b)
+    end
+
+    it 'matches the Ruby mirror with the reference-level auto makeup and its trim (room-smash-1)' do
+      x = bursty(900)
+      shift = Numo::SFloat.linspace(-30, 6, 900)
+      scale = Numo::SFloat.linspace(0.3, 1.2, 900)
+      a = compare(1, 900, ins: [x], controls: [shift, scale, 1.0], prm: params(auto: 1, ref: -18.0, trim: 2.5), blocks: [1, 450, 449])
+      b = compare(1, 900, ins: [x], controls: [shift, scale, 1.0], prm: params(auto: 0.5), blocks: [900])
       expect(a).not_to eq(b)
     end
 

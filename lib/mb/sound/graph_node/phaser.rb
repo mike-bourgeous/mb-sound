@@ -58,9 +58,22 @@ module MB
         # The saturator's level (+level:+, effects-5): the loop limits at
         # level * tanh(Y / level), so the whistle's level scales with it (1
         # the effects-4 loop; 14 is the .acd converter's in at 1/14, out x
-        # 14); clamped to OSC_MIN_LEVEL..OSC_MAX_LEVEL in the kernel.
+        # 14); clamped to OSC_MIN_LEVEL..OSC_MAX_LEVEL in the kernel.  Since
+        # effects-6 a level node plays the whistle like a VCA: the stages'
+        # states split into the input's part and the feedback's, and the
+        # level's glide (OSC_LEVEL_TAU) scales the oscillation's states each
+        # sample (it used to regrow at the loop's rate, half a second from
+        # the floor).
         OSC_MIN_LEVEL = 1e-6
         OSC_MAX_LEVEL = 1e4
+
+        # How a level node glides (effects-6): two one-poles of this time
+        # constant in seconds (a gate from the floor reaches half level in
+        # 8.7 ms, with no corner at its start: as click-free as the gate
+        # smoothed over 30 ms, measured), the glided level snapping to its
+        # target within this relative distance.
+        OSC_LEVEL_TAU = 0.005
+        OSC_LEVEL_SNAP = 1e-9
 
         # The lowest stage frequency in Hz (as in the kernel).
         MIN_HZ = 1.0
@@ -82,13 +95,17 @@ module MB
         # wet level (each window scaled by 2/3).
         BARBER_CHAINS = 3
 
-        # The fastest barber pole in passes a second (effects-5, rate x
-        # direction; a moving direction is clipped here, a fixed one past it
-        # raises): past audio rate each chain's jump back is a transient
+        # The fastest barber pole in passes a second (rate x direction; a
+        # moving rate or direction is clipped here, a fixed one past it
+        # raises): at audio rates each chain's jump back is a transient
         # whose timing jitters by a sample, aliasing that grows with the
-        # speed (a 1 kHz sine: -46 dB off the pole's sideband grid at 13.7
-        # passes a second, -42 at 37, -35 at 137, -27 at 370, -14 at 1370).
-        BARBER_MAX_HZ = 40.0
+        # speed.  effects-5 stopped at 40 (a 1 kHz sine: -43 dB off the
+        # pole's sideband grid at 37 passes a second, -35 at 137, -27 at
+        # 370); since effects-6 the ramps are band-limited at audio rates
+        # (Tone#lfo's saw), -59 / -52 / -44.5 dB there, so 400 keeps the
+        # aliasing under what 40 allowed: room for sweeps locked to a
+        # note's subharmonic (`rate: notes.freq / 4`).
+        BARBER_MAX_HZ = 400.0
 
         # LFO shapes.
         SHAPES = %i[sine triangle].freeze
@@ -219,8 +236,9 @@ module MB
           end
 
           # (and the flush grid count, see Filter::SVF::FLUSH_GRID; oscillating: the
-          # bandpass's two states and the last output before it, and the kick's mark)
-          @state = Numo::DFloat.zeros(stages + (oscillate ? 5 : 1))
+          # bandpass's two states and the last output before it, the kick's mark,
+          # and the last level)
+          @state = Numo::DFloat.zeros(oscillate ? 2 * stages + 7 : stages + 1)
           @out = nil
           @node_type_name = 'Phaser'
         end
@@ -471,14 +489,14 @@ module MB
         # self-oscillating loop: see ruby_phaser_osc in ext/mb/sound/
         # fast_filter and OSC_MAX_FEEDBACK): the same double operations in
         # the same order, inputs read as float32 values.  +state+ holds
-        # stages + 4 values; +mode+ (the oscillation mode, 0 the lowest; a
+        # 2 stages + 7 values; +mode+ (the oscillation mode, 0 the lowest; a
         # fraction between two) and +level+ (the saturator's level) are
         # signal inputs; +tuned+ makes +center+ the mode's frequency.
         def self.process_osc_ruby(out, x, sweep, center, range, depth, feedback, dry, wet, state, sample_rate, mode, level, tuned)
           rate = sample_rate.to_f
           raise ArgumentError, 'Sample rate must be positive and finite' unless rate > 0 && rate.finite?
-          unless state.is_a?(Numo::DFloat) && state.length >= 7 && state.length <= 69
-            raise ArgumentError, 'The oscillating phaser state must be a contiguous DFloat of 7 to 69 values (one per stage, two bandpass states, the last output, the flush grid count, and the kick mark)'
+          unless state.is_a?(Numo::DFloat) && state.length >= 11 && state.length <= 135 && (state.length - 7).even?
+            raise ArgumentError, 'The oscillating phaser state must be a contiguous DFloat of 11 to 135 values (one per stage, two bandpass states, the last output, the flush grid count, the kick mark, the level glide\'s two, and one per stage for the feedback\'s part)'
           end
           raise ArgumentError, 'The oscillation mode must be at least 0' if mode.is_a?(Numeric) && !(mode.to_f >= 0)
 
@@ -494,8 +512,20 @@ module MB
           ms = signal_values(mode, n)
           ls = signal_values(level, n)
 
-          stages = state.length - 5
+          stages = (state.length - 7) / 2
+          wo = stages + 7 # (the feedback's part of the stages' states)
           st = state.to_a
+          # (a level node splits the stages' states into the input's part and
+          # the feedback's, so a moving level can scale the oscillation alone;
+          # a fixed level runs the single chain, folding in any feedback part)
+          split = ls.is_a?(Array)
+          unless split
+            stages.times do |jj|
+              next if st[wo + jj] == 0.0
+              st[jj] = st[jj] + st[wo + jj]
+              st[wo + jj] = 0.0
+            end
+          end
           pi_over_rate = Math::PI / rate
           fc_max = rate * Filter::FourPole::MAX_CUTOFF_RATIO
           half_ln2 = 0.5 * Math.log(2.0)
@@ -509,6 +539,9 @@ module MB
           fk = st[stages + 3]
           fk = fk >= 0 && fk < Filter::SVF::FLUSH_GRID ? fk.to_i : 0
           kicked = st[stages + 4]
+          l1 = st[stages + 5]
+          le = st[stages + 6]
+          la = 1.0 - Math.exp(-1.0 / (OSC_LEVEL_TAU * rate))
           fl = ->(v) { !v.finite? || v.abs < flush ? 0.0 : v }
 
           last_mode = Float::NAN
@@ -539,6 +572,31 @@ module MB
               lv = lv.nan? ? 1.0 : OSC_MIN_LEVEL
             elsif lv > OSC_MAX_LEVEL
               lv = OSC_MAX_LEVEL
+            end
+            # (a level node glides through two one-poles and takes the
+            # oscillation's states along each sample, the bandpass's and the
+            # stages' feedback part, so the whistle follows a gate quickly and
+            # without a click; effects-6)
+            if split && le > 0
+              if lv != l1 || l1 != le
+                l1 = l1 + (lv - l1) * la
+                l1 = lv if (lv - l1).abs <= OSC_LEVEL_SNAP * lv
+                nl = le + (l1 - le) * la
+                nl = l1 if (l1 - nl).abs <= OSC_LEVEL_SNAP * l1
+                ratio = nl / le
+                s1 = s1 * ratio
+                s2 = s2 * ratio
+                j = 0
+                while j < stages
+                  st[wo + j] = st[wo + j] * ratio
+                  j += 1
+                end
+                le = nl
+              end
+              lv = le
+            else
+              l1 = lv
+              le = lv
             end
 
             cw = at(cs, i)
@@ -597,7 +655,17 @@ module MB
               b = alpha * b + beta * st[j]
               j += 1
             end
-            c1 = a_all * (xi + k * q0) + b
+            if split
+              bw = 0.0
+              j = 0
+              while j < stages
+                bw = alpha * bw + beta * st[wo + j]
+                j += 1
+              end
+              c1 = a_all * (xi + k * q0) + b + bw
+            else
+              c1 = a_all * (xi + k * q0) + b
+            end
             c2 = a_all * k * p
             y = yl
             OSC_NEWTON.times do
@@ -609,15 +677,37 @@ module MB
             sat = lv * Math.tanh(y / lv)
             w = p * sat + q0
 
-            u = xi + k * w
-            j = 0
-            while j < stages
-              sv = st[j]
-              v = (u - sv) * gg
-              lp = v + sv
-              st[j] = lp + v
-              u = 2.0 * lp - u
-              j += 1
+            if split
+              # (the input and the feedback through their own states: the same
+              # linear chain, superposed)
+              u = xi
+              uw = k * w
+              j = 0
+              while j < stages
+                sv = st[j]
+                v = (u - sv) * gg
+                lp = v + sv
+                st[j] = lp + v
+                u = 2.0 * lp - u
+                sv = st[wo + j]
+                v = (uw - sv) * gg
+                lp = v + sv
+                st[wo + j] = lp + v
+                uw = 2.0 * lp - uw
+                j += 1
+              end
+              u = u + uw
+            else
+              u = xi + k * w
+              j = 0
+              while j < stages
+                sv = st[j]
+                v = (u - sv) * gg
+                lp = v + sv
+                st[j] = lp + v
+                u = 2.0 * lp - u
+                j += 1
+              end
             end
 
             hp = (sat - (r2 + g2) * s1 - s2) / dd
@@ -635,6 +725,7 @@ module MB
             if fk >= Filter::SVF::FLUSH_GRID
               fk = 0
               stages.times { |jj| st[jj] = fl.(st[jj]) }
+              stages.times { |jj| st[wo + jj] = fl.(st[wo + jj]) }
               s1 = fl.(s1)
               s2 = fl.(s2)
               yl = fl.(yl)
@@ -642,11 +733,14 @@ module MB
           end
 
           stages.times { |jj| state[jj] = st[jj] }
+          stages.times { |jj| state[wo + jj] = st[wo + jj] }
           state[stages] = s1
           state[stages + 1] = s2
           state[stages + 2] = yl
           state[stages + 3] = fk.to_f
           state[stages + 4] = kicked
+          state[stages + 5] = l1
+          state[stages + 6] = le
           out
         end
 
@@ -941,8 +1035,9 @@ module MB
 
         # A barber-pole phaser on +side+ at signed speed +direction+ (a
         # number or a node; see .barber_speed): BARBER_CHAINS phasers, each
-        # swept once across the range per LFO cycle by a ramp (exact: an
-        # aliased saw, below audio rates), a third of a cycle apart, each
+        # swept once across the range per LFO cycle by a ramp (an LFO saw:
+        # exact below 15 passes a second, band-limited at audio rates, where
+        # an exact jump aliases; effects-6), a third of a cycle apart, each
         # chain's wet faded by a raised cosine that is silent where its ramp
         # jumps back, so the notches seem to climb (or fall) forever, like a
         # Shepard-Risset tone.  The windows sum to 1 (2/3 each at three
@@ -957,7 +1052,7 @@ module MB
           rate = barber_rate(s[:rate], numeric ? direction.abs : direction, sample_rate)
           chains = Array.new(n) { |i|
             offset = phase + i / n.to_f
-            ramp = ModulationLfo.rate_tone(rate, sample_rate: sample_rate, what: 'phaser').asaw
+            ramp = ModulationLfo.rate_tone(rate, sample_rate: sample_rate, what: 'phaser').saw
             ramp.with_phase(offset % 1) unless offset % 1 == 0
             # (the ramp is at its middle at phase 0 and jumps at 0.5; the
             # window peaks at its middle and is 0 at the jump)

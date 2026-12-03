@@ -478,7 +478,7 @@ module MB
           unless folds.empty?
             lines << "Folded 0 * x to 0 (Plan::Fold; x still computed every block): #{folds.length}"
             folds.group_by { |f| Plan.class_label(f.node) }.each do |label, fs|
-              lines << "  #{label}: #{fs.map { |f| "#{Plan.node_label(f.node)} (0 * #{f.folded})" }.first(8).join(', ')}#{fs.length > 8 ? ", ... (#{fs.length})" : ''}"
+              lines << "  #{label}: #{fs.map { |f| "#{Plan.node_label(f.node)} (0 * #{f.folded}#{(s = Fold.zero_site(f)) ? ", 0 at #{s}" : ''})" }.first(8).join(', ')}#{fs.length > 8 ? ", ... (#{fs.length})" : ''}"
             end
           end
           others = @order.select { |n| (n.is_a?(GraphNode) || n.is_a?(MultiDescribable)) && !n.is_a?(GraphNode::Tee::Branch) && !@region_of[n] }

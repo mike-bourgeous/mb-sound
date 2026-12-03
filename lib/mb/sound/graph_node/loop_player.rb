@@ -74,19 +74,30 @@ module MB
 
         # What a live player plays while the stretch for a new tempo is
         # made off the render thread (+interim+ among Sample#follow's
-        # stretch options; see Restretch): :hold, the stretch it was
-        # playing, read at the new speed (its pitch moves with the tempo
-        # until the new one is ready); :slice, a slice stretch at the new
+        # stretch options; see Restretch): :hold (the default), the
+        # stretch it has nearest the new tempo (the one it was playing,
+        # or one made for a tempo nearer), re-timed in the time domain
+        # with its pitch kept (Retime, WSOLA: from the first sample of the
+        # change, nothing made ahead); :slice, a slice stretch at the new
         # tempo made first (milliseconds; cut at the markers or onsets,
         # crossfaded like a loop sequencer's slices: SLICE_FASTER,
-        # SLICE_SLOWER), :hold until that is ready; :coarse, the phase
+        # SLICE_SLOWER), :hold until that is ready (slices cut every few
+        # periods of a low tone resample it: a bass loop's slices played
+        # 110 cents sharp at 128 instead of 120 BPM); :coarse, the phase
         # vocoder without the shape lock and with half the overlap made
-        # first.  Followers whose own stretch is quick (:slice, :none,
-        # :cyclic) hold.
-        INTERIMS = [:hold, :slice, :coarse].freeze
+        # first, :hold until then; :varispeed, the stretch it was playing
+        # read at the new speed (the pitch moves with the tempo until the
+        # new one is ready: what :hold did until stretch-live-2, opt-in).
+        # Followers whose own stretch is quick (:slice, :none, :cyclic)
+        # hold.
+        INTERIMS = [:hold, :slice, :coarse, :varispeed].freeze
 
         # The interim for spectral followers when none is given.
-        DEFAULT_INTERIM = :slice
+        DEFAULT_INTERIM = :hold
+
+        # The most channel mixes (Retime's guides) kept per player besides
+        # those of what plays.
+        GUIDES = 4
 
         # The :slice interim's options sped up and slowed down: how a
         # loop sequencer's renders of sliced loops measured (each slice
@@ -96,8 +107,8 @@ module MB
         SLICE_FASTER = { mode: :slice, slot_fade: 2/3r, fade_law: :power }.freeze
         SLICE_SLOWER = { mode: :slice, fill: :repeat, fade_law: :parabola }.freeze
 
-        # Seconds a live player crossfades from what it played to a
-        # stretch made off the render thread.
+        # Seconds a :varispeed player crossfades from what it played to
+        # another stretch (the others move through Retime#switch).
         SWAP_FADE = 0.05
 
         # Clocked :stretch players restretch when the loop's length on the
@@ -162,6 +173,10 @@ module MB
           @interim_data = nil
           @interim_key = nil
           @failed_key = nil
+          @retime = Retime.new(sample_rate: @sample_rate, align: LoopPlayer.spectral?(@stretch_options)) # (pitch-kept reads of a stretch made for another tempo, and moves between stretches)
+          @guides = {}.compare_by_identity # (stretch data => its channels' mix, for Retime)
+          @source_guide = nil
+          @phase_inc = 0.0 # (loop phase per frame in the buffer being made)
           @buf = nil
           @timeline_paused = nil
           @timeline_launch = nil
@@ -215,8 +230,9 @@ module MB
           phase = Numo::DFloat.new(count).seq * (step / @whole_notes).to_f + base.to_f
           phase -= phase.floor
 
+          @phase_inc = (step / @whole_notes).to_f
           if @stream
-            @buf[true] = @stream.pull(@channel, phase, (step / @whole_notes).to_f)
+            @buf[true] = @stream.pull(@channel, phase, @phase_inc)
           elsif @follow_mode == :stretch
             play_stretch(ratio_for(wnps), phase)
           else
@@ -257,9 +273,14 @@ module MB
         # whether or not the sample has loop points, unless the options
         # say.
         def self.loop_stretch(options)
+          spectral?(options) && !options.key?(:wrap) ? options.merge(wrap: true).freeze : options
+        end
+
+        # True if Sample#stretch +options+ make a spectral stretch
+        # (:spectral, :paul, and their aliases).
+        def self.spectral?(options)
           mode = (options[:mode] || :cyclic).to_sym
-          spectral = %i[spectral paul].include?(Sample::Spectral::MODE_ALIASES.fetch(mode, mode))
-          spectral && !options.key?(:wrap) ? options.merge(wrap: true).freeze : options
+          %i[spectral paul].include?(Sample::Spectral::MODE_ALIASES.fetch(mode, mode))
         end
 
         # The interim (INTERIMS) for stretch options +options+ (see
@@ -267,9 +288,7 @@ module MB
         def self.interim_for(options)
           i = options[:interim]
           raise ArgumentError, "interim: is one of #{INTERIMS.inspect} (got #{i.inspect})" unless i.nil? || INTERIMS.include?(i)
-          mode = (options[:mode] || :cyclic).to_sym
-          spectral = %i[spectral paul].include?(Sample::Spectral::MODE_ALIASES.fetch(mode, mode))
-          return :hold unless spectral
+          return :hold unless spectral?(options)
           i || DEFAULT_INTERIM
         end
 
@@ -277,8 +296,8 @@ module MB
         # Offline: the stretch made at once (#stretched).  Live (on a
         # realtime render thread, Restretch.background?): a stretch not
         # made yet goes to a worker, and the player plays the interim
-        # meanwhile.  Both crossfade (SWAP_FADE) whenever what plays
-        # changes (#play_target).
+        # meanwhile.  Both move from one stretch to the next without a
+        # glide whenever what plays changes (#play_target).
         def play_stretch(ratio, phase)
           key = ratio.round(12)
           return play_target(stretched(ratio), key, key, phase) unless Restretch.background?
@@ -294,21 +313,79 @@ module MB
             target = @interim_data if @interim_key == key
           end
           if target.nil?
-            # (:hold: what played, at the new speed; nothing yet: silence)
-            target = @playing
-            target_key = @playing_key
+            # (:hold: the stretch nearest the new tempo, re-timed with its
+            # pitch kept; :varispeed: what played, at the new speed)
+            target, target_key = hold_target(key)
             return BufferHelper.zero(@buf) if target.nil?
           end
           play_target(target, target_key, key, phase)
         end
 
+        # [data, key] of the stretch to hold while the one for +key+ is
+        # made: the one made for the tempo nearest (what plays, a stretch
+        # cached for another tempo, or the sample itself, which is the
+        # stretch for its own tempo), what plays on ties; :varispeed holds
+        # what plays.
+        def hold_target(key)
+          return [@playing, @playing_key] if @interim == :varispeed
+
+          best = @playing
+          best_key = @playing_key
+          dist = @playing ? Math.log(@playing_key / key).abs : Float::INFINITY
+          [[1.0, @source_data], *@stretches].each do |k, d|
+            next if d.equal?(best)
+            dk = Math.log(k / key).abs
+            next unless dk < dist - 1e-9
+            best = d
+            best_key = k
+            dist = dk
+          end
+          [best, best_key]
+        end
+
         # Fills @buf from +target+ (the stretch made for +target_key+) at
-        # loop +phase+s for the ratio +key+, crossfading over SWAP_FADE
-        # from what played before whenever it changes: live and offline
-        # alike (stretches for two tempos have unrelated phases, so until
-        # stretch-attacks-1 an offline render's hard switch clicked at
-        # every tempo change and every 1/4 BPM step of a ramp).
+        # loop +phase+s for the ratio +key+.  The stretch for this tempo
+        # plays as made; one made for another tempo plays re-timed with
+        # its pitch kept (Retime); when +target+ changes, the re-timed read
+        # moves to it where it best continues what played and then lines
+        # up with its own read (Retime#switch): live and offline alike
+        # (stretches for two tempos have unrelated phases: an offline
+        # render's hard switch clicked at every tempo change until
+        # stretch-attacks-1, and its 50 ms crossfade bent the pitch until
+        # stretch-live-2).  :varispeed crossfades instead
+        # (#play_crossfade).
         def play_target(target, target_key, key, phase)
+          return play_crossfade(target, target_key, key, phase) if @interim == :varispeed
+
+          exact = target_key == key
+          reading = @retime.active?(@frames)
+          unless target.equal?(@playing)
+            if @playing
+              @retime.start(@playing, guide_for(@playing), @frames, phase[0] * @playing.length) unless reading
+              @retime.switch(target, guide_for(target))
+              reading = true
+            end
+            @playing = target
+          end
+          @playing_key = target_key
+          if !reading && !exact
+            @retime.start(@playing, guide_for(@playing), @frames, phase[0] * @playing.length)
+            reading = true
+          end
+
+          if reading
+            @retime.read(@buf, phase, @frames, @phase_inc, exact)
+            @retime.stop if exact && @retime.done?
+          else
+            read_into(@buf, @playing, true, phase)
+          end
+          @buf
+        end
+
+        # #play_target for :varispeed: a stretch made for another tempo
+        # read at this tempo's speed (the pitch moved), and a crossfade
+        # over SWAP_FADE from what played whenever it changes.
+        def play_crossfade(target, target_key, key, phase)
           unless target.equal?(@playing)
             if @playing
               @fade_from = @playing
@@ -335,8 +412,8 @@ module MB
 
         # Fills +buf+ from +data+ at loop +phase+s: the nearest samples
         # when +exact+ (the stretch made for this ratio: positions on whole
-        # samples stay there), else linearly interpolated (a stretch made
-        # for another tempo, read at this one's speed).
+        # samples stay there), else linearly interpolated (:varispeed: a
+        # stretch made for another tempo, read at this one's speed).
         def read_into(buf, data, exact, phase)
           n = data.length
           if exact
@@ -352,6 +429,27 @@ module MB
             buf[true] = a + (b - a) * frac
           end
           buf
+        end
+
+        # The channels' mix of stretch +data+ (Retime's guide, so every
+        # channel's player re-times alike), or nil (a mono loop, or a mix
+        # no longer kept: this channel guides itself).
+        def guide_for(data)
+          return nil if @loop_sample.mono?
+          return @source_guide ||= Restretch.guide(@loop_sample) if data.equal?(@source_data)
+          @guides[data]
+        end
+
+        # Keeps +guide+ for stretch +data+ (nil: nothing to keep), and
+        # drops the oldest beyond GUIDES, never those of what plays.
+        def keep_guide(data, guide)
+          return if guide.nil?
+          @guides[data] = guide
+          while @guides.length > GUIDES
+            old = @guides.each_key.find { |d| !d.equal?(@playing) && !d.equal?(@fade_from) && !d.equal?(data) }
+            break if old.nil?
+            @guides.delete(old)
+          end
         end
 
         # Asks the workers for the stretch for +ratio+ (key +key+), and
@@ -381,6 +479,7 @@ module MB
             return nil
           end
           d = j.channels[@channel]
+          keep_guide(d, j.guide)
           @stretches[jk] = d
           @stretches.delete(@stretches.keys.first) while @stretches.length > CACHE
           jk == key ? d : nil
@@ -393,6 +492,7 @@ module MB
           @interim_job = nil
           return if j.failed?
           @interim_data = j.channels[@channel]
+          keep_guide(@interim_data, j.guide)
           @interim_key = j.ratio.round(12)
         end
 
@@ -411,7 +511,13 @@ module MB
         def stretched(ratio)
           key = ratio.round(12)
           d = @stretches.delete(key)
-          d ||= (ratio - 1).abs < 1e-12 ? @source_data : @loop_sample.stretch(ratio, **@loop_stretch).data(@channel)
+          if d.nil? && (ratio - 1).abs < 1e-12
+            d = @source_data
+          elsif d.nil?
+            s = @loop_sample.stretch(ratio, **@loop_stretch)
+            d = s.data(@channel)
+            keep_guide(d, Restretch.guide(s))
+          end
           @stretches[key] = d
           @stretches.delete(@stretches.keys.first) while @stretches.length > CACHE
           d
@@ -419,18 +525,7 @@ module MB
 
         # Catmull-Rom interpolation of +x+ (looping) at positions +pos+.
         def cubic(x, pos)
-          n = x.length
-          i = pos.floor
-          t = pos - i
-          i = Numo::Int64.cast(i)
-          x0 = Numo::DFloat.cast(x[(i - 1 + n) % n])
-          x1 = Numo::DFloat.cast(x[i % n])
-          x2 = Numo::DFloat.cast(x[(i + 1) % n])
-          x3 = Numo::DFloat.cast(x[(i + 2) % n])
-          a = -0.5 * x0 + 1.5 * x1 - 1.5 * x2 + 0.5 * x3
-          b = x0 - 2.5 * x1 + 2 * x2 - 0.5 * x3
-          c = -0.5 * x0 + 0.5 * x2
-          ((a * t + b) * t + c) * t + x1
+          Retime.cubic(x, pos)
         end
 
         def timeline_start(time, _origin)
@@ -499,6 +594,7 @@ module MB
           phase -= phase.floor
           @clock_rf = a + count
 
+          @phase_inc = last_inc
           if @stream
             @buf[true] = @stream.pull(@channel, phase, last_inc)
           elsif @follow_mode == :stretch
@@ -528,3 +624,4 @@ module MB
 end
 
 require_relative 'loop_player_restretch'
+require_relative 'loop_player_retime'

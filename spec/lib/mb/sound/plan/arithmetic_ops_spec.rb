@@ -402,15 +402,24 @@ RSpec.describe(MB::Sound::Plan::Fold) do
     MB::Sound::Plan.check = old_check
   end
 
-  it 'lists folds in Plan.explain and warns once per kind of node' do
+  # (fixes-20: `space: 0` in a synth voice and `tr808(sigh: 0)` printed the
+  # notice with only a class and an object id; a number written as 0 is a
+  # choice, so it warns only with fold_warnings :all, saying where)
+  it 'lists folds in Plan.explain with where a written 0 came from, and warns about written zeros only with fold_warnings :all' do
     MB::Sound::Plan.fold_warnings = true
     MB::Sound::Plan::Fold.instance_variable_set(:@warned, nil)
+    line = __LINE__ + 1
     g = src.new(seed: 1) * 1 * 0 + src.new(seed: 2) * 1 * 0
     text = nil
-    expect { text = MB::Sound::Plan.explain(g) }.to output(/folded 0 \* x to 0/).to_stderr
-    expect(text).to include('Folded 0 * x to 0').and include('x still computed')
-    expect { MB::Sound::Plan.install(g); g.sample(10) }.not_to output.to_stderr
+    expect { text = MB::Sound::Plan.explain(g) }.not_to output.to_stderr
+    expect(text).to include('Folded 0 * x to 0').and include('x still computed').and include("0 at #{__FILE__.delete_prefix("#{Dir.pwd}/")}:#{line}")
+
+    MB::Sound::Plan.fold_warnings = :all
+    expect { MB::Sound::Plan.explain(g) }.to output(/folded 0 \* x to 0 in GraphNode::Multiplier\/\d+ \(x from GraphNode::Multiplier, the 0 written at .*arithmetic_ops_spec\.rb:#{line}\)/).to_stderr
+    expect { MB::Sound::Plan.install(g); g.sample(10) }.not_to output.to_stderr # (once per kind and place)
+    line2 = __LINE__ + 1
     g2 = src.new(seed: 3) * 1 * 0 + 1
-    expect { MB::Sound::Plan.install(g2); g2.sample(10) }.not_to output.to_stderr
+    expect { MB::Sound::Plan.install(g2); g2.sample(10) }.to output(/the 0 written at .*arithmetic_ops_spec\.rb:#{line2}\)/).to_stderr
+    expect(MB::Sound::GraphNode::Multiplier.new([src.new(seed: 4), 2]).zero_site).to be_nil
   end
 end

@@ -298,9 +298,13 @@ module MB
         `direction: :up` for notches that climb forever (a number or knob:
         its sign the way, its size the speed), `lean: -1` for feedback only
         on the way down, `lanes: 4` for LFOs spread around the circle,
-        `oscillate: 0, feedback: -1.05` for a self-oscillating whistle,
-        with `pitch:` to tune it (a note node sings a melody), `level:`
-        for its loudness, and a list of modes for several at once).
+        `rate: notes.freq / 4` to lock a sweep to the note's subharmonics).
+
+        Phaser whistles: `oscillate: 0, feedback: -1.05` self-oscillates,
+        `pitch:` tunes it (a note node sings a melody), `level:` sets its
+        loudness (`level: notes.amp_env`: a gate plays it), and a list of
+        modes whistles several at once.
+
         Antialiased shapers, among them
         `shape_db`: transfer curves drawn in dB, per sample, with presets
         (`L.fx.shape_db`: :soft_knee, :fuzz, :fold_back, :gate, :asymmetric),
@@ -380,13 +384,27 @@ module MB
         running ahead of a slow one marks an attack, a slow one staying
         above a fast one marks a decaying tail.  Each is turned up or down
         by its amount, at any level.
+
+        `auto_makeup: true` on compress, compand, or squeeze gives back
+        the gain change at -18 dBFS, so moving the threshold or ratio
+        keeps a steady level where it was (off by default).  `room_smash`
+        is a whole drum chain in one call: a fully wet room, a
+        compressor at -50 dB with a 5 ms attack, makeup that follows it,
+        and a clipper that catches the attacks; knobs `room:`, `smash:`,
+        `punch:`, `drive:`, `blend:` (0.5 for parallel compression), and
+        `clip:` (:firm, :soft for full-scale attacks, :hard or :crush for
+        lower ones).
       TEXT
-      dsl :compress, :expand, :noise_gate, :duck, :swell, :transients, :compand, :limit, :bands, :squeeze, :loudness_meter
+      dsl :compress, :expand, :noise_gate, :duck, :swell, :transients, :compand, :limit, :bands, :squeeze, :room_smash, :loudness_meter
       note :dynamics
       see :mixing
       example 'punchier drums, shorter tails' do
         beat = tr808(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...', hat: 'x.x.x.x.x.x.x.x.').loop)
         bg :try, beat.transients(attack: 6.db, sustain: -6.db).at(-12.db)
+      end
+      example 'a drum room smash, half parallel' do
+        beat = tr909(grid(16, kick: 'x...x...x...x...', snare: '....x.......x...', hat: 'x.x.x.x.x.x.x.x.').loop)
+        bg :try, beat.room_smash(blend: 0.5).at(-15.db)
       end
       example 'ducking a pad under a kick' do
         kick = tr808(grid(16, kick: 'x...x...x...x...').loop)
@@ -547,6 +565,66 @@ module MB
           tr909 :kick
           voice(:boom, gm: 49) { |h| h.boom(:impact) }
         }.at(-15.5.db)
+      end
+    end
+
+    Help.topic :bass808, 'Melodic 808 bass', group: :sound do
+      about <<~TEXT
+        `bass808` is a melodic 808: the TR-808 kick's body played on notes
+        as a bass.  Each note strikes the kick's resonator at the note's
+        pitch, starting punch above it and falling onto it over sweep, so
+        it lands in tune; the ring falls 60 dB over decay while the note
+        is held and over release after it.  It is mono: a note that starts
+        while another is held (a slide, `~A1`, or any overlap) glides there
+        over glide without a new strike (retrigger: :always strikes every
+        note, still gliding).  A strike while the last note rings plays on
+        a second ring and chokes the first, so it starts clean.  Then the
+        kick's click (click, its brightness tone) and a drive stage (drive:
+        up to 30 dB into the shaper; shaper: :fuzz, a dB-curve fuzz, the
+        default, :soft, the kick's soft clipper, :triode, a Chebyshev tube
+        curve with a strong second harmonic, :fold, a wavefolder; cutoff, a
+        gentle lowpass after it) for the harmonics that carry an 808 on
+        small speakers.  It takes a clip (or any MIDI
+        source; none: live `midi`), a pitch for one half note
+        (`bass808(E1)`), a preset, and settings: `bass808(clip, :dirty_808,
+        decay: 1.5)`.  Presets: :trap_808 (the default: a long ring,
+        slides, some fuzz under a lowpass), :dirty_808 (fuzz driven hard, a
+        bigger punch),
+        :jungle_808 (melodic jungle: a short fall, then a ring held as
+        long as the note, a touch of drive), :clean_808 (a gentle fall,
+        then a held sine).  Settings (Params, so they are knobs on a
+        track): decay, release, glide, punch (a share of the note's
+        frequency: 0.45 is the 808 kick's pitch sigh, 1 an octave, 20 a
+        zap; or an Interval: 12.st, 50.cents, 1.oct), sweep (how long that
+        fall takes), settle, settle_time, and settle_curve (a slow pitch
+        envelope after the fall: cents sharp, seconds to land on the note,
+        its shape in dB; off at settle 0), drive, drive_track (dB per octave of drive from
+        E2: negative drives high notes less), shaper, cutoff, tone, click,
+        keytrack (dB per octave from E2: -3 evens out a line spanning
+        octaves), retrigger, level.
+
+        The presets are library entries: `play L.inst.trap_808` plays an
+        808 line, `track :bass, seq(E1.n2, (~G1).n4, A1.n4).loop,
+        L.inst.trap_808` plays one on a track with its settings as knobs
+        (`turn :"bass/drive", 0.8`; hand-tune the settle the same way:
+        `turn :"bass/settle", 80`, `turn :"bass/settle_time", 0.9`,
+        `turn :"bass/settle_curve", 15`).  Slides are note marks:
+        `(~G1).n4` slides from G1 into the next note.
+      TEXT
+      commands :bass808, :melodic808
+      note :library
+      see :drums, :sequences, :library
+      example 'an 808 line with slides' do
+        bg :try, bass808(seq(E1.n4, E1.n8, (~G1).n8, A1.n4, R.n8, E1.n8).loop).at(-6.5.db)
+      end
+      example 'a distorted 808, every note struck' do
+        bg :try, bass808(seq(E1.n8, E1.n8, (~G1).n8, A1.n8, R.n4, D2.n8, C2.n8).loop, :dirty_808, retrigger: :always).at(-6.db)
+      end
+      example 'a slow pitch settle after each strike' do
+        bg :try, bass808(seq(E1.n1, A1.n2, G1.n2).loop, :jungle_808, settle: 80, settle_time: 0.9, settle_curve: 15).at(-7.db)
+      end
+      example 'a long held 808' do
+        bg :try, bass808(seq(E1.n1, (~E1).n2, G1.n2).loop, :clean_808).at(-7.db)
       end
     end
 
@@ -771,9 +849,10 @@ module MB
         fill the same span at any tempo, lined up with bar 1 (`align:
         :launch` counts from the launch), restretched when `bpm` changes
         (live, on a worker thread: the loop plays its `interim:`
-        meanwhile, `:slice` slices at the new tempo by default, `:hold`
-        the old stretch at the new speed, or `:coarse` a quicker
-        vocoder, then crossfades to the new stretch).
+        meanwhile, `:hold` by default, the old stretch re-timed with its
+        pitch kept, `:coarse` a quicker vocoder, `:slice` slices at the
+        new tempo, or `:varispeed` the old stretch at the new speed, the
+        pitch moving, then moves to the new stretch in phase).
         `follow` keeps the pitch: drums with the slice stretch, notes and
         pads with the phase vocoder (`sample.material` decides from name
         words or how noisy it sounds; `stretch: :slice` or `:spectral`
@@ -1239,6 +1318,9 @@ module MB
         `flow do intro 4; verse 8; ... end` plays sections (scenes of the
         same name) with labels, gotos, and picks decided at commit points;
         perform it with loop!, onward, goto, skip, finish, practice, seek.
+        Sections as data: `flow [[:intro, 4], [:verse, 8, { times: 2 }]]`
+        or `flow({ intro: 4, verse: 8 })`, and in a block `send(name,
+        bars)` plays a section whose name is in a variable.
         `flow` alone shows it (where it is, what comes next, how to end
         it), `sections` lists its sections like `players` (the one playing,
         the next), `section` alone names the one playing; `start` (or

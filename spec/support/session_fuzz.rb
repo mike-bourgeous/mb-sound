@@ -968,6 +968,23 @@ module SessionFuzz
       ])
       "bg :#{s.bg_name}, #{source}.synth(voices: 2) { |v| v.tone.saw.lp4(v.freq.within(400.hz..800.hz)) * v.env * 0.1 }#{s.on}"
     },
+    ->(s) {
+      # (stretch-live-2) a stereo loop following the tempo: at each tempo
+      # its channels move to the new stretch through re-timed reads
+      # (LoopPlayer::Retime: grains placed by the channels' mix, then a
+      # drift onto the new stretch's own read), the same at any buffer
+      # size, and a ramp or a tempo LFO lands a change inside a drift
+      l = '(seq(A3, E4).n8.loop.tone.saw * 0.2).multi_sample(800, 30)'
+      r = '(seq(C4, G4, E4).n8.loop.tone.triangle * 0.2).multi_sample(800, 30)'
+      "bg :#{s.bg_name}, Sample[[#{l}, #{r}], bpm: 120, beats: 1].follow(stretch: { mode: :spectral, lock: :peaks, window: 1024.samples, interim: :#{s.pick(%w[hold coarse])} })#{s.on}"
+    },
+    ->(s) {
+      # (fixes-20) a looping grid's rows stacked into one clip that loops,
+      # polymetric rows repeated to their common length (Kit#to_clip
+      # dropped the loop): a drum machine plays it by GM notes
+      beat = s.pick(["grid(16, kick: 'x...x...', snare: '....x...')", "grid(16, kick: 'x..', hat: 'x.x.')", "grid(8, bd: 'x.x.', ch: '.x', cp: '..x.')"])
+      "bg :#{s.bg_name}, tr808(#{beat}.loop.to_clip) * 0.5#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 

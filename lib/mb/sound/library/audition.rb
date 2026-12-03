@@ -5,8 +5,9 @@ module MB
       # library-instruments-1, audition-1, ui-scaffold-1): the maintainer's
       # guesses `play L.fx.bar`, `play L.inst.x`.  Instruments play a demo
       # phrase (struck ones moved toward their resonator's typical pitch;
-      # booms one hit), kits a beat, resonator effects one strike of their struck
-      # instrument (Struck), clips on their instrument, other effects their
+      # booms one hit; melodic 808s an 808 line), kits a beat, resonator
+      # effects one strike of their struck instrument (Struck), clips on
+      # their instrument, other effects their
       # first Listening Bench material, the audition mix (Library::Bench,
       # audition-1, library-2), mastering chains the same mix through
       # them, envelope presets a triangle and some noise shaped by them,
@@ -68,6 +69,13 @@ module MB
           if entry.family == :boom
             return Playable.wrap(entry.ping, "#{path} hit once (at #{Boom.home_note(entry.name).name})", true,
               "a boom hits once per note: #{path}.ping(E1) hits at a note, #{path}.(clip) plays it from notes, track :fx, #{path}")
+          end
+
+          if entry.family == :bass808
+            # (a bass line in its register, slides included, not the demo
+            # phrase two octaves up)
+            return Playable.wrap(entry.(Bass808.phrase), "#{path} playing an 808 line in E (slides into A1 and from D2 down to E1)", true,
+              "an 808 plays notes, gliding into slides: #{path}.(seq(E1.n4, (~G1).n4, A1.n2)), or track :bass, #{path}")
           end
 
           case entry.kind

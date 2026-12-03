@@ -45,6 +45,17 @@ RSpec.describe('Plan: Notes nodes and envelopes') do
       end
     end
 
+    # (melodic-808-1: its feed keeps note-offs, chokes, and all notes off,
+    # which Trigger's leaves out, so legato note-ons stay legato)
+    it 'matches the legato trigger, also through a seek' do
+      r = compare { |v| v.trigger(legato: true) * 0.5 }
+      expect(r.regions.first.members.grep(MB::Sound::Notes::LegatoTrigger)).not_to be_empty
+      compare { |v, c|
+        c.before_block(30) { v.stream.seek(2.0) }
+        v.trigger(legato: true) + v.gate
+      }
+    end
+
     it 'matches the held note marks (accent, pitch mark, flam mark)' do
       r = compare { |v| v.accent * 0.5 + v.accent(0.3) * 0.25 + v.pitch_mark * 0.01 + v.flam_mark }
       expect(op_names(r)).to include(:Events)
