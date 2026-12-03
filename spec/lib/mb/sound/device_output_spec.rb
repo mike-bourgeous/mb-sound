@@ -226,7 +226,10 @@ RSpec.describe(MB::Sound::DeviceOutput, :aggregate_failures) do
 
       89.times { tick(o, 0.1) }
       expect(o.queue_limit).to eq(1024)
-      11.times { tick(o, 0.1) }
+      # (12 ticks, past the 10 s mark: a hundred 0.1 s steps added to the
+      # real monotonic clock sum to 10 s or a hair under it depending on
+      # the clock's value, i.e. the machine's uptime)
+      12.times { tick(o, 0.1) }
       expect(o.queue_limit).to eq(512)
       expect(@said.last).to eq([:note, "No audio dropouts for 10 s: the output queue is back at :low's 11 ms"])
     end
