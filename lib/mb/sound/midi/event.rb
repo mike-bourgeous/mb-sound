@@ -52,6 +52,12 @@ module MB
       #   later (Drums::Flams).  MIDI 1.0 has no per-note flam: as bytes a
       #   flam-marked note-on is the plain note-on (outside gear hears one
       #   hit), so flams live in clips and Streams, not in .mid files.
+      # - +reverse+: true on a note-on whose sample plays backwards (a
+      #   clip event's reverse mark, a drummer chop's reversed step), else
+      #   nil.  Sampler voices read it through Notes#reverse_mark.  As MIDI
+      #   1.0 bytes, a reversed note-on is REVERSE_CC at 127, the note-on,
+      #   then REVERSE_CC at 0; incoming, a note-on while REVERSE_CC is 64
+      #   or more on its channel plays reversed (a pedal or button).
       # - +length_hint+: a note-on's expected length, when its source knows
       #   it at the note-on (midi-consol-1, 2026-10-16): a
       #   Sequence::Duration (whole notes, so it follows tempo changes) or
@@ -77,7 +83,7 @@ module MB
       #     Event.parse("\x90\x3c\x40")          # note_on C4 (60), velocity 64/127
       #     Event.note_on(60, 0.5, channel: 9)   # normalized velocity
       #     Event.bend(-1.0).bend_semitones      # => -2.0
-      class Event < Data.define(:type, :channel, :note, :value, :velocity, :raw, :bytes, :time, :bend_range, :legato, :pitch, :flam, :length_hint)
+      class Event < Data.define(:type, :channel, :note, :value, :velocity, :raw, :bytes, :time, :bend_range, :legato, :pitch, :flam, :length_hint, :reverse)
         # The pitch bend range in semitones when nothing else sets it.
         DEFAULT_BEND_RANGE = 2
 
@@ -106,13 +112,14 @@ module MB
         # (0xf1 to 0xf6; sysex and realtime messages are handled separately).
         SYSTEM_DATA_BYTES = { 0xf1 => 1, 0xf2 => 2, 0xf3 => 1, 0xf6 => 0 }.freeze
 
-        def initialize(type:, time: 0r, channel: nil, note: nil, value: nil, velocity: nil, raw: nil, bytes: nil, bend_range: nil, legato: false, pitch: nil, flam: nil, length_hint: nil)
+        def initialize(type:, time: 0r, channel: nil, note: nil, value: nil, velocity: nil, raw: nil, bytes: nil, bend_range: nil, legato: false, pitch: nil, flam: nil, length_hint: nil,
+                       reverse: nil)
           bytes = bytes.pack('C*') if bytes.is_a?(Array)
           bytes = bytes.b.freeze if bytes && !(bytes.frozen? && bytes.encoding == Encoding::BINARY)
           super(
             type: type, channel: channel, note: note, value: value, velocity: velocity, raw: raw, bytes: bytes,
             time: time.to_r, bend_range: bend_range, legato: !!legato, pitch: pitch&.to_f,
-            flam: flam == true ? true : flam&.to_f, length_hint: length_hint
+            flam: flam == true ? true : flam&.to_f, length_hint: length_hint, reverse: reverse ? true : nil
           )
         end
 
@@ -245,24 +252,43 @@ module MB
         # fit (finer than a cent).
         PITCH_MARK_BEND_RANGE = 24.0
 
+        # The CC a reversed note-on is sent between (see +reverse+ above):
+        # 89, one of MIDI 1.0's undefined controllers, at 127 before the
+        # note-on and 0 after it.
+        REVERSE_CC = 89
+
         def self.note_bytes(type, channel, note, raw)
           return nil unless note.is_a?(Integer) && note.between?(0, 127) && channel.between?(0, 15)
           [STATUS[type] | channel, note, raw]
         end
 
-        # A note-on event.  +velocity+ is 0..1 and is kept as given (not
-        # rounded to a MIDI value); the raw velocity is at least 1, since 0
-        # would mean note-off.  See the class description for +:legato+.
-        def self.note_on(note, velocity = 1.0, channel: 0, time: 0r, legato: false, pitch: nil, flam: nil, length_hint: nil)
-          raw = MB::M.max(raw7(velocity), 1)
+        # The bytes of a note-on with its marks (see +pitch+ and +reverse+
+        # in the class description): a pitch bend for a pitch mark, then
+        # REVERSE_CC around the note-on for a reverse mark; nil if the note
+        # can't be sent.
+        def self.note_on_bytes(channel, note, raw, pitch: nil, reverse: nil)
           bytes = note_bytes(:note_on, channel, note, raw)
-          if bytes && pitch
+          return nil unless bytes
+          if reverse
+            bytes = [0xb0 | channel, REVERSE_CC, 127] + bytes + [0xb0 | channel, REVERSE_CC, 0]
+          end
+          if pitch
             b = bend_raw((pitch.to_f / PITCH_MARK_BEND_RANGE).clamp(-1.0, 1.0))
             bytes = [0xe0 | channel, b & 0x7f, b >> 7] + bytes
           end
+          bytes
+        end
+
+        # A note-on event.  +velocity+ is 0..1 and is kept as given (not
+        # rounded to a MIDI value); the raw velocity is at least 1, since 0
+        # would mean note-off.  See the class description for +:legato+,
+        # +:pitch+, and +:reverse+.
+        def self.note_on(note, velocity = 1.0, channel: 0, time: 0r, legato: false, pitch: nil, flam: nil, length_hint: nil, reverse: nil)
+          raw = MB::M.max(raw7(velocity), 1)
+          bytes = note_on_bytes(channel, note, raw, pitch: pitch, reverse: reverse)
           new(
             type: :note_on, channel: channel, note: note, value: velocity.to_f, velocity: velocity.to_f,
-            raw: raw, bytes: bytes, time: time, legato: legato, pitch: pitch, flam: flam, length_hint: length_hint
+            raw: raw, bytes: bytes, time: time, legato: legato, pitch: pitch, flam: flam, length_hint: length_hint, reverse: reverse
           )
         end
 
@@ -410,6 +436,7 @@ module MB
         # rebuilding the bytes (nil if +note+ can't be sent as MIDI).
         def with_note(note)
           b = (note? || type == :poly_pressure) ? Event.note_bytes(type, channel, note, raw) : bytes
+          b = Event.note_on_bytes(channel, note, raw, pitch: pitch, reverse: reverse) if type == :note_on
           with(note: note, bytes: b)
         end
 
@@ -418,7 +445,8 @@ module MB
         def with_velocity(velocity)
           raw = Event.raw7(velocity)
           raw = MB::M.max(raw, 1) if type == :note_on
-          with(velocity: velocity.to_f, value: velocity.to_f, raw: raw, bytes: Event.note_bytes(type, channel, note, raw))
+          b = type == :note_on ? Event.note_on_bytes(channel, note, raw, pitch: pitch, reverse: reverse) : Event.note_bytes(type, channel, note, raw)
+          with(velocity: velocity.to_f, value: velocity.to_f, raw: raw, bytes: b)
         end
 
         # Returns a note event (note-on, note-off, poly pressure, or glide)
@@ -440,6 +468,8 @@ module MB
           return self if self.channel.nil? || channel == self.channel
           raise ArgumentError, "MIDI channels are Integers from 0 to 15 (got #{channel.inspect})" unless channel.is_a?(Integer) && channel.between?(0, 15)
 
+          return with(channel: channel, bytes: bytes && Event.note_on_bytes(channel, note, raw, pitch: pitch, reverse: reverse)) if type == :note_on
+
           b = bytes
           if b && !b.empty? && b.getbyte(0) >= 0x80 && b.getbyte(0) < 0xf0
             b = b.dup
@@ -451,7 +481,7 @@ module MB
         def to_s
           t = MB::M.sigfigs(time.to_f, 6)
           desc = case type
-                 when :note_on, :note_off then "#{note} v#{MB::M.sigfigs(velocity, 3)}#{' legato' if legato}"
+                 when :note_on, :note_off then "#{note} v#{MB::M.sigfigs(velocity, 3)}#{' legato' if legato}#{' rev' if reverse}"
                  when :choke, :glide then note.to_s
                  when :cc, :poly_pressure then "#{note}=#{MB::M.sigfigs(value, 3)}"
                  when :bend then "#{MB::M.sigfigs(value, 4)}#{" (#{MB::M.sigfigs(bend_semitones, 4)} st)" if bend_range}"

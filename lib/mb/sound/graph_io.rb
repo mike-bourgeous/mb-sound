@@ -96,7 +96,10 @@ module MB
       # or sees them): MIDI channel arguments print counted from 1
       # (`riff.stream(channel: 2)`, `.channel(10)`, `cc(1, channel: 2)`);
       # older documents' 0-based ones load shifted by one (Loader
-      # #old_midi_arguments; MIDI::Channel).
+      # #old_midi_arguments; MIDI::Channel).  Format 17 (chop-gen-2,
+      # 2026-12-03): event rows may carry a reverse mark (`[0r, 1/16r,
+      # 38, 1.0, { reverse: true }]`, Sequence::Event#reverse), which
+      # older mb-sound refuses as an unknown mark; nothing older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -117,6 +120,7 @@ module MB
         14 => :beat_family,
         15 => :track_hashes,
         16 => :midi_one_based,
+        17 => :reverse_marks,
       }.freeze
       FORMAT = FORMATS.keys.max
 
