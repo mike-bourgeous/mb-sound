@@ -7,9 +7,10 @@ module MB
         # keyboard: armed tracks monitor their input through it (see
         # Arrangement#arm).  It has the clip output methods (#notes, #tone,
         # #amp_env, #synth, ...), each on a new tap of the input (see
-        # MidiInput#stream), and the clip transforms that work live
-        # (#transpose, #humanize, #swing, as stream transforms); other clip
-        # methods raise.  Unlike a
+        # MidiInput#stream), and #transpose; other clip methods raise
+        # (an instrument plays the notes it is given: feel that moves notes
+        # in time, such as humanize or swing, belongs with what makes the
+        # notes; ux-friction-5).  Unlike a
         # Clip's, its Notes apply the sustain pedals.
         class LiveClip
           # The Session::MidiInput played.
@@ -39,24 +40,6 @@ module MB
           # The input transposed (see MIDI::Stream#transpose).
           def transpose(step, scale: nil, root: nil)
             self.class.new(@input, @transforms + [[:transpose, [step], { scale: scale, root: root }]])
-          end
-
-          # The input humanized live (see MIDI::Stream#humanize): a patch
-          # that loosens its clip (`midi.humanize(0.01)`, a library
-          # instrument's chords) monitors too.  +time+ means what it means
-          # for Sequence::Clip#humanize (a number is whole notes), but live
-          # notes only move later, and every note draws anew (+:vary+ is
-          # accepted and ignored).
-          def humanize(time = Sequence::Clip::HUMANIZE_TIME, velocity: 0, seed: nil, vary: nil)
-            time = Sequence::Duration.new(Sequence::Duration.whole_notes(time)) if time.is_a?(Numeric)
-            self.class.new(@input, @transforms + [[:humanize, [time], { velocity: velocity, seed: seed }]])
-          end
-
-          # The input swung live (see MIDI::Stream#swing and
-          # Sequence::Clip#swing: the same amount and grid; live notes
-          # only move later).
-          def swing(amount = Sequence::Feel::SWING, grid = Sequence::Feel::GRID)
-            self.class.new(@input, @transforms + [[:swing, [amount, grid], {}]])
           end
 
           %i[trigger gate number hz freq].each do |m|

@@ -1,12 +1,12 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 16,
   name: "fm_ep",
   kind: :synth,
-  saved: "2026-11-13T06:47:09Z",
-  mb_sound: "0.12.0.usegit (366bde7)",
+  saved: "2026-12-03T07:14:48Z",
+  mb_sound: "0.12.0.usegit (cb95162)",
   from: "bin/synths/library_voices.rb",
-  description: "FM electric piano: a sine phase-modulated by a sine at the note (the body, its bark falling fast after the strike, harder notes brighter) plus a tine pair, a sine modulated at 14 times the note for a short metallic ting; a quick drop after the strike into a long decay, shorter up the keyboard; chord notes humanized by a few milliseconds (FM / PM (two operator pairs); from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "FM electric piano: a sine phase-modulated by a sine at the note (the body, its bark falling fast after the strike, harder notes brighter) plus a tine pair, a sine modulated at 14 times the note for a short metallic ting; a quick drop after the strike into a long decay, shorter up the keyboard (FM / PM (two operator pairs); from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
   tags: [:fm, :pm, :electric_piano, :keys],
   options: { patch: :fm_ep }
 inputs midi: :notes
@@ -16,7 +16,7 @@ param :tine, (0.0..4.0).at(1.4), description: "Tine pair's modulation index at t
 param :decay, (0.05..12.0).at(4.0), description: "Seconds the tail decays at C4 (an octave up: 0.7 times as long)"
 param :release, (0.01..5.0).at(0.3), description: "Release in seconds"
 
-synth(midi.humanize(0.01, seed: 900450186894289455), voices: 8) { |v|
+synth(midi, voices: 8) { |v|
   sig = v.velocity
   sig2 = v.hz
   sig3 = v.freq

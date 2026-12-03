@@ -1,9 +1,12 @@
 # Live MIDI input dressed as a clip: what an armed or wired track's patch
-# gets in place of a clip, so the clip transforms a library instrument calls
-# on its input must work live too (ux-friction-5: the maintainer's
-# `track :piano, L.inst.fm_ep` then `wire :piano, midi(...)` printed "Track
-# :piano can't monitor its wire (... humanize isn't a graph method of a
-# Session::MidiInput::LiveClip)", since fm_ep humanizes its chords).
+# gets in place of a clip.  ux-friction-5: the maintainer's `track :piano,
+# L.inst.fm_ep` then `wire :piano, midi(...)` printed "Track :piano can't
+# monitor its wire (... humanize isn't a graph method of a
+# Session::MidiInput::LiveClip)" and stayed silent, since fm_ep humanized
+# its input.  His rule: "no library _instrument_ should use a
+# future-looking stream processor like .humanize without a very good
+# reason, and that belongs either on a generator itself or on a
+# library-saved stream effect rack".
 RSpec.describe(MB::Sound::Session::MidiInput::LiveClip, :aggregate_failures) do
   let(:ev) { MB::Sound::MIDI::Event }
   let(:sessions) { [] }
@@ -22,42 +25,71 @@ RSpec.describe(MB::Sound::Session::MidiInput::LiveClip, :aggregate_failures) do
     MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
   end
 
-  # Instrument entries that can't play live input, with the reason (none
-  # today; a new one needs its reason here, or a LiveClip method).
+  # Stream processors that move notes in time and need to see notes ahead
+  # (on a clip they move notes earlier too; live they can only delay, which
+  # adds latency to everything played): they belong on the generator or
+  # clip that makes the notes, or a saved stream effect rack, never on an
+  # instrument's input.
+  LOOK_AHEAD = %i[humanize swing groove quantize strum shift legato].freeze
+
+  # Instrument entries allowed a look-ahead processor on their input, each
+  # with its very good reason (none).
+  ALLOWED_LOOK_AHEAD = {}.freeze
+
+  # Instrument entries that can't play live input, with the reason (none).
   KNOWN_NOT_LIVE = {}.freeze
 
-  it 'builds every library instrument on live input (an armed or wired track monitors it)' do
+  let(:instruments) { MB::Sound::Library.index.entries(kind: :instrument) }
+
+  # Builds each of +entries+ on live input and plays a chord through it;
+  # returns what failed.  (Two halves: building 92 instruments takes ~6 s.)
+  def live_failures(entries)
     s = new_session
-    live = described_class.new(s.midi_in(nil))
-    failures = MB::Sound::Library.index.entries(kind: :instrument).filter_map do |e|
+    entries.filter_map do |e|
       next if KNOWN_NOT_LIVE.key?(e.name)
+      input = s.midi_in(:"probe_#{e.name}")
+      # (kick, rimshot, snare, C4, and a conga: kits play some of these)
+      input.input = keyboard([36, 0.01, 0.2], [37, 0.01, 0.2], [38, 0.01, 0.2], [60, 0.01, 0.2], [64, 0.01, 0.2])
       begin
         s.arrangement.track(:probe, e)
-        s.arrangement.tracks[:probe].build(live)
-        nil
+        graph = s.arrangement.tracks[:probe].build(described_class.new(input))
+        s.add(graph, name: :probe_player, on: :now, fade: 0)
+        peak = Array.new(5) { s.process_buffer(800).map { |c| c.abs.max }.max }.max
+        s.remove(:probe_player, fade: 0)
+        "L.inst.#{e.name}: silent on live input" unless peak > 1e-4
       rescue => err
         "L.inst.#{e.name}: #{err.class}: #{err.message.lines.first.strip}"
       end
     end
-    expect(failures).to eq([])
   end
 
-  it 'humanizes and swings live input as stream transforms, delaying notes only' do
-    s = new_session
-    live = described_class.new(s.midi_in(nil))
-    h = live.humanize(0.01, velocity: 0.1, seed: 4, vary: false)
-    expect(h).to be_a(described_class)
-    expect(h.stream.source).to be_a(MB::Sound::MIDI::Transform::Humanize)
-    expect(live.swing(0.6, 8).stream.source).to be_a(MB::Sound::MIDI::Transform::Swing)
+  [0, 1].each do |half|
+    it "builds and plays every library instrument on live input (an armed or wired track monitors it; half #{half + 1})" do
+      expect(live_failures(instruments.select.with_index { |_, i| i % 2 == half })).to eq([])
+    end
+  end
 
-    src = keyboard([60, 0.1, 0.3], [64, 0.5, 0.7])
-    stream = src.humanize(MB::Sound::Sequence::Duration.new(0.01r), seed: 4)
-    times = []
-    reader = stream.reader
-    5.times { |i| times.concat(reader.next(0.2).select(&:note_on?).map(&:time)) }
-    expect(times.length).to eq(2)
-    expect(times[0]).to be_between(0.1, 0.1 + 0.02 + 1e-9) # 0.01 whole notes at 120 bpm: up to 20 ms later
-    expect(times[1]).to be_between(0.5, 0.5 + 0.02 + 1e-9)
+  it 'finds no look-ahead stream processor on an instrument document input (it belongs on the generator or clip, or a saved stream effect rack)' do
+    found = instruments.filter_map { |e|
+      path = e.location.to_s
+      next unless path.end_with?('.rb') && File.file?(path) && !ALLOWED_LOOK_AHEAD.key?(e.name)
+      text = File.read(path)
+      names = text.scan(/^inputs\s+(.*)$/).join(' ').scan(/(\w+):\s*:notes/).flatten
+      names.filter_map { |n|
+        m = text.match(/\b#{Regexp.escape(n)}\s*\.\s*(#{LOOK_AHEAD.join('|')})\b/)
+        if m
+          "L.inst.#{e.name} (#{File.basename(path)}) calls #{n}.#{m[1]} on its input: an instrument plays the notes it is given; " \
+            'feel that moves notes in time belongs on the generator or clip, or a saved stream effect rack ' \
+            '(or list the entry in ALLOWED_LOOK_AHEAD with its very good reason)'
+        end
+      }
+    }.flatten
+    expect(found).to eq([])
+  end
+
+  it 'refuses a look-ahead clip method on live input' do
+    live = described_class.new(new_session.midi_in(nil))
+    expect { live.humanize(0.01) }.to raise_error(NoMethodError, /isn't available on live MIDI input/)
   end
 
   it 'monitors a track wired from live MIDI on L.inst.fm_ep (his piano), with no notice' do
