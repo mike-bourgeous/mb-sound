@@ -1206,6 +1206,25 @@ module MB
         end
       end
 
+      # Gives this Session +output+ (an output object, as for .new) before
+      # its own output opens (see #output), keeping everything the Session
+      # holds: live MIDI's switch to the :low latency profile uses it for a
+      # set built before anything played (arm-low-1; see
+      # PlaybackMethods#live_midi_latency).  Nothing has read the output's
+      # rate or buffer size yet then (readers before the output opens take
+      # 48000 Hz, as every latency profile runs).  Returns true, or false
+      # when the output is open already, the Session is closed, or it sends
+      # CUE to ports (the output then takes twice the channels; see Cue);
+      # the caller closes an output that wasn't taken.
+      def give_output(output)
+        @mutex.synchronize {
+          return false if @closed || !@output.nil? || output_channels[1] > 0
+
+          @output = output
+        }
+        true
+      end
+
       # True once the output has been given or opened (see #output).
       def output_open?
         !@output.nil?

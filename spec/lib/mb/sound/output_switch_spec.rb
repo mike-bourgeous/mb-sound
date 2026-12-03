@@ -144,14 +144,25 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
     }.freeze
 
     commands.each do |name, command|
-      it "#{name} keeps a session holding a set (no switch), saying how to get :low" do
+      it "#{name} keeps a session holding a set whose output is open (no switch), saying how to get :low" do
         define_track
         session = MB::Sound::Session.default
+        session.output # (opened, as a first sound opens it)
         expect { instance_exec(&command) }.to output(/staying on the :default latency .*1 track \(:piano\).*`latency :low` before building the set/).to_stderr
         expect(MB::Sound::Session.current).to equal(session)
         expect(session).not_to be_closed
         expect(session.arrangement.tracks.keys).to eq([:piano])
         expect(session.output.profile).to eq(:default)
+      end
+
+      it "#{name} gives a session holding a set whose output has not opened the :low output, keeping the set" do
+        define_track
+        session = MB::Sound::Session.default
+        expect { instance_exec(&command) }.to output(/using the :low latency profile, keeping the set/).to_stderr
+        expect(MB::Sound::Session.current).to equal(session)
+        expect(session).not_to be_closed
+        expect(session.arrangement.tracks.keys).to eq([:piano])
+        expect(session.output.profile).to eq(:low)
       end
 
       it "#{name} never goes on with the closed session when a switch happens" do
@@ -179,7 +190,8 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
       peak = 0.0
       session.add_tap { |mix| peak = [peak, mix.map { |c| c.abs.max }.max].max }
       entry = nil
-      expect { entry = MB::Sound.arm(:piano) }.to output(/staying on the :default latency/).to_stderr
+      expect { entry = MB::Sound.arm(:piano) }.to output(/using the :low latency profile, keeping the set/).to_stderr
+      expect(session.output.profile).to eq(:low)
       expect(entry).to be_a(MB::Sound::Session::Journal::Entry)
       expect(session.arrangement.armed).to eq({ piano: nil })
       expect(wait_until { session.players.key?(:'piano/live') }).to eq(true)
