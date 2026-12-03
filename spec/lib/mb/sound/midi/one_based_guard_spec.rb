@@ -32,6 +32,7 @@ module OneBasedGuard
     'MB::Sound::MIDI::Event.choke(channel)' => WIRE,
     'MB::Sound::MIDI::Event.glide(channel)' => WIRE,
     'MB::Sound::MIDI::Event.note_bytes(channel)' => WIRE,
+    'MB::Sound::MIDI::Event.note_on_bytes(channel)' => WIRE,
     'MB::Sound::MIDI::Event.note_off(channel)' => WIRE,
     'MB::Sound::MIDI::Event.note_on(channel)' => WIRE,
     'MB::Sound::MIDI::Event.poly_pressure(channel)' => WIRE,

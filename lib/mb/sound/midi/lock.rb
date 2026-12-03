@@ -128,7 +128,7 @@ module MB
           n = Transform::Transpose.whole(n)
           return e.with_note(n) if n.is_a?(Integer) || micro == :note
           whole = n.round
-          Event.note_on(whole, e.velocity, channel: e.channel, time: e.time, legato: e.legato, pitch: (e.pitch || 0) + (n - whole).to_f, flam: e.flam, length_hint: e.length_hint)
+          Event.note_on(whole, e.velocity, channel: e.channel, time: e.time, legato: e.legato, pitch: (e.pitch || 0) + (n - whole).to_f, flam: e.flam, length_hint: e.length_hint, reverse: e.reverse)
         end
 
         # Scale degrees on the keys (Stream#degrees): white keys walk the

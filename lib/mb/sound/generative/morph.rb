@@ -148,6 +148,13 @@ module MB
         SIDE_NAMES = %w[a b].freeze
 
         # A morph from Side +a+ to Side +b+ by +morph+ (see .clip).
+        # The note marks either Side's producer may make (Generator#marks),
+        # or nil.
+        def self.marks_of(*sides)
+          m = sides.flat_map { |x| (x.producer.respond_to?(:marks) && x.producer.marks) || [] }.uniq
+          m.empty? ? nil : m
+        end
+
         def initialize(a, b, morph:)
           @sides = [a, b].freeze
           length = [a.length, b.length].max
@@ -163,7 +170,7 @@ module MB
           reach = @sides.each_with_index.map { |s, i| (@counts[i] - 1) * s.length + side_reach(s) }.max
           @dice = Dice.new(a.seed, :morph, b.seed)
           @hold = @sides.map { |s| s.slots.hold }.max
-          super(length, seed: a.seed, name: name, reach: MB::M.max(reach, length), steer: steer, slots: a.slots) { |cycle, _dice, **values|
+          super(length, seed: a.seed, name: name, reach: MB::M.max(reach, length), steer: steer, slots: a.slots, marks: Morph.marks_of(a, b)) { |cycle, _dice, **values|
             cycle_events(cycle, values.empty? ? @fixed : values)
           }
         end
