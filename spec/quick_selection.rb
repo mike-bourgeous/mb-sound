@@ -48,6 +48,7 @@ module QuickSelection
     spec/lib/mb/sound/graph_node/dsl_shadowing_spec.rb
     spec/lib/mb/sound/name_clash_guard_spec.rb
     spec/lib/mb/sound/midi/one_based_guard_spec.rb
+    spec/lib/mb/sound/output_open_guard_spec.rb
     spec/lib/mb/sound/ui/term_integration_spec.rb
     spec/lib/mb/sound/ui/overlay_guard_spec.rb
     spec/valgrind/memcheck_selection_spec.rb

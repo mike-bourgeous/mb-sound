@@ -124,9 +124,22 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
     expect(lines[3]).to start_with('Pull: PipeWire pulls 1024 frames at a time')
     expect(lines.length).to eq(4)
 
-    expect(described_class.report(nil)).to eq('Audio out: not open (it opens when something plays)')
+    expect(described_class.report(nil)).to start_with('Audio out: not open yet (it opens when something plays: ')
     null = MB::Sound::NullOutput.new(channels: 2, sample_rate: 48000, buffer_size: 800)
     expect(described_class.report(null)).to start_with('Audio out: NullOutput at 48000 Hz, buffer 800 frames (no sound card')
+  end
+
+  it 'says which profile an output that has not opened will take (fixes-23)' do
+    profile = ENV.delete('AUDIO_PROFILE')
+    ENV['OUTPUT_TYPE'] = 'device'
+    expect(described_class.report(nil)).to eq('Audio out: not open yet (it opens when something plays: latency :default, or :low if live MIDI opens first)')
+    ENV['AUDIO_PROFILE'] = 'safe'
+    expect(described_class.report(nil)).to eq('Audio out: not open yet (it opens when something plays: latency :safe (AUDIO_PROFILE))')
+    ENV.delete('AUDIO_PROFILE')
+    ENV['OUTPUT_TYPE'] = 'null'
+    expect(described_class.report(nil)).to eq('Audio out: not open yet (it opens when something plays: no sound card (OUTPUT_TYPE=null))')
+  ensure
+    profile ? ENV['AUDIO_PROFILE'] = profile : ENV.delete('AUDIO_PROFILE')
   end
 
   it 'finds the JACK library the process loaded, from /proc/self/maps where there is one' do

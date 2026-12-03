@@ -1,3 +1,4 @@
+require_relative '../../../../support/allocation_budget'
 RSpec.describe(MB::Sound::Plot::Live, :aggregate_failures) do
   let(:plot) { MB::Sound::Plot }
   let(:looks) { MB::Sound::Plot::Text::LOOKS.keys }
@@ -245,6 +246,7 @@ RSpec.describe(MB::Sound::Plot::Live, :aggregate_failures) do
     end
 
     it 'allocates nothing in a steady scope frame' do
+      AllocationBudget.c_kernels_only
       pane = MB::Sound::UI::Panes::Scope.new
       g = MB::Sound::Kernels.cell_grid.new(80, 12)
       c = MB::Sound::UI::Canvas.new(g, 0, 0, 80, 12)

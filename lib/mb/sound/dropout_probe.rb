@@ -267,7 +267,11 @@ module MB
       # What is probed, in one line: the output (or that it has no trace)
       # and the system probe's priority.
       def describe
-        "#{@traced ? describe_output : "#{@output.class} has no dropout trace (no underruns to see; render timings only)"}#{@latency_probe ? "; system probe #{@latency_probe.stats[:priority]}" : ''}"
+        out = if @output.nil? then 'the output once it opens (none yet; the probe opens nothing)'
+              elsif @traced then describe_output
+              else "#{@output.class} has no dropout trace (no underruns to see; render timings only)"
+              end
+        "#{out}#{@latency_probe ? "; system probe #{@latency_probe.stats[:priority]}" : ''}"
       end
 
       # Stops the probe, analyzes what is left, and (with +json+) writes the
@@ -353,14 +357,14 @@ module MB
           started: @started_at&.iso8601(3),
           stopped: @stopped_at&.iso8601(3),
           seconds: elapsed.round(3),
-          output: out.inspect,
+          output: out ? out.inspect : 'no output opened while probing',
           traced: @traced,
           backend: out.respond_to?(:backend) ? out.backend.to_s : nil,
           device: out.respond_to?(:device_name) ? out.device_name : nil,
           profile: out.respond_to?(:profile) ? out.profile.to_s : nil,
           rate: @rate,
           sample_rate: out.respond_to?(:sample_rate) ? out.sample_rate : nil,
-          buffer: @session.buffer_size,
+          buffer: out ? @session.buffer_size : nil, # (asking an unopened session would open its output)
           period: out.respond_to?(:period) ? out.period : nil,
           base_queue_ms: state[:base_queue] && @rate ? (state[:base_queue] * 1000.0 / @rate).round(1) : nil,
           adaptive: state[:adaptive],
@@ -437,10 +441,20 @@ module MB
       end
 
       # Starts the dropout trace on the session's output (again after the
-      # Session switched outputs, e.g. live MIDI's :low profile).
+      # Session switched outputs, e.g. live MIDI's :low profile).  Waits
+      # while the session's output hasn't opened: reading it would open it
+      # at the default latency profile, and live MIDI then could no longer
+      # give the session the :low output (fixes-23: a console started with
+      # MB_SOUND_DROPOUT_PROBE=1, or `dropouts` typed before anything
+      # played, kept `arm` off :low).  Each poll looks again; the first
+      # attach after #start says so.
       def attach_output
+        return if @session.respond_to?(:output_open?) && !@session.output_open?
+
         out = @session.output
         return if out.equal?(@output)
+
+        late = @started_at && @thread && @outputs == 0
 
         @output&.trace_stop if @traced
         @output = out
@@ -459,6 +473,7 @@ module MB
           @underruns0 = out.underruns
           @written_before = out.frames_written
         end
+        say("dropouts: the output opened; probing #{describe}") if late
       end
 
       # True when the session's render thread isn't the one watched (a new
@@ -516,7 +531,7 @@ module MB
           now = self.class.mono_ns
           @offset = Process.clock_gettime(Process::CLOCK_REALTIME, :nanosecond) - now
           follow_session if @options[:follow]
-          attach_output unless @session.output.equal?(@output)
+          attach_output
           drain_trace
           drain_log
           drain_stacks if @stacks_on

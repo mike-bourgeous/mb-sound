@@ -1,3 +1,4 @@
+require_relative '../../../support/allocation_budget'
 # Metadata never acts as data (metadata-2): every graph sweep factory
 # (spec/support/graph_sweep.rb), built again with metadata that looks like
 # data on every node it has, inner ones too (GraphSweep.meta_everywhere:
@@ -61,6 +62,7 @@ RSpec.describe('metadata invariance', :aggregate_failures) do
   end
 
   it 'allocates the same while rendering' do
+    AllocationBudget.c_kernels_only
     factory = GraphSweep.factories.find { |n, _| n.start_with?('metadata on every node') }[1]
     # (the first build warms process-wide caches: counted apart)
     counts = [false, false, true, false, true].map do |meta|

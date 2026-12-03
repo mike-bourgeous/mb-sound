@@ -100,10 +100,21 @@ module MB
           "Audio out: #{out.backend} #{name}#{pipewire_jack?(out) ? " (PipeWire's JACK)" : ''} at #{rate}, buffer #{out.buffer_size} frames (latency #{out.profile.inspect})#{period}#{tail}"
         end
 
+        # What `latency` prints before the output opens (it opens nothing):
+        # when it will open and with which profile.
+        def unopened
+          env = ENV['AUDIO_PROFILE'].to_s.delete_prefix(':')
+          how = if !env.empty? then "latency :#{env} (AUDIO_PROFILE)"
+                elsif Internal.detect_output == :device then 'latency :default, or :low if live MIDI opens first'
+                else "no sound card (OUTPUT_TYPE=#{Internal.detect_output})"
+                end
+          "Audio out: not open yet (it opens when something plays: #{how})"
+        end
+
         # What `latency` prints for +out+ (lines): the open line, the queue
-        # and latency, the underruns (xruns) so far.
+        # and latency, the underruns (xruns) so far; #unopened for nil.
         def report(out)
-          return "Audio out: not open (it opens when something plays)" if out.nil?
+          return unopened if out.nil?
           return "Audio out: #{out.class.name.split('::').last} at #{out.sample_rate.round} Hz, buffer #{out.buffer_size} frames (no sound card#{Internal.detect_output == :null ? ', OUTPUT_TYPE=null' : ''})" unless out.is_a?(DeviceOutput)
           return "Audio out: #{out.inspect}" if out.closed?
 

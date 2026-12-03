@@ -60,6 +60,8 @@ module MB
           if m[:traced]
             out << format('Output: %s %s at %d Hz (writes at %d Hz), buffer %d, period %s, queue %s ms%s, concealment %s',
               m[:backend], m[:device].inspect, @rate.round, m[:sample_rate].to_f.round, m[:buffer].to_i, m[:period].inspect, m[:base_queue_ms], m[:adaptive] ? ' (adaptive)' : '', m[:conceal])
+          elsif m[:outputs].to_i == 0
+            out << 'Output: none opened while probing (nothing played)'
           else
             out << 'Output: no dropout trace (not a DeviceOutput: no underruns to see)'
           end

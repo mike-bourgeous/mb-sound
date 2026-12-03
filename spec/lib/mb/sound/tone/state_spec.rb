@@ -1,3 +1,4 @@
+require_relative '../../../../support/allocation_budget'
 RSpec.describe(MB::Sound::Tone::State) do
   it 'starts at the given phase, unprimed' do
     s = described_class.new(phase: 0.25)
@@ -91,7 +92,10 @@ RSpec.describe(MB::Sound::Tone::State) do
         expect(out_c.abs.max).to be > 0.1
       end
 
-      # Steady state: queueing and adding allocate no objects
+      # Steady state: queueing and adding allocate no objects (the C
+      # kernels'; the comparison above runs in every kernel mode)
+      next if AllocationBudget.kernel_modes
+
       st = described_class.new
       out = Numo::SFloat.zeros(128)
       st.queue_jump(0.5, 0.01, 0.9)

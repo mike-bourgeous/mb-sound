@@ -493,8 +493,10 @@ module MB
       # output gets (DeviceReport.report: backend, device, rate, buffer,
       # period, how many frames the sound server pulls at a time, the queue,
       # and the underruns (xruns) so far; console-offers-1) and returns the
-      # current output's profile (nil if it has none).  Also available as
-      # #lag.
+      # current output's profile (nil if it has none).  Before the output
+      # has opened it says so and returns nil, opening nothing: asking would
+      # otherwise open it at the default profile, and live MIDI could no
+      # longer give the session :low (fixes-23).  Also available as #lag.
       #
       # :low keeps its queue through occasional dropouts and raises it (at
       # most to twice its size) only when they are frequent or the render
@@ -509,7 +511,13 @@ module MB
       #     latency          # prints the facts, => :default
       def latency(profile = nil)
         if profile.nil?
-          out = Session.default.output
+          session = Session.default
+          unless session.output_open?
+            puts DeviceReport.unopened
+            return nil
+          end
+
+          out = session.output
           puts DeviceReport.report(out)
           return out.respond_to?(:profile) ? out.profile : nil
         end

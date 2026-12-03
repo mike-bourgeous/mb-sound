@@ -72,6 +72,33 @@ module KernelCheckExtras
       MB::Sound::Kernels.smoothstep_buf(Numo::SFloat.zeros(16))
       MB::Sound::Kernels.smootherstep_buf(Numo::SFloat.zeros(16).inplace!)
     },
+    # (fixes-23: buffers from Numo::SFloat.new have no memory until written;
+    # the C kernels' write pointer gives them some, and the mirrors of the
+    # kernels that only write their output must too: a range store into one
+    # raised in the mirror, so every display tone of the wave view failed in
+    # check mode.  Partial writes compare too: the untouched values are the
+    # check's zeros on both sides.  Each call must write, not decline.)
+    'write-only kernels into fresh buffers' => -> {
+      k = MB::Sound::Kernels
+      f = -> { Numo::SFloat.new(8) }
+      src = Numo::SFloat.new(8).seq(1)
+      results = [
+        k.fill_range(f.(), 2, 6, 1.0), k.copy(f.(), src), k.copy_range(f.(), 1, src, 0, 4),
+        k.cast_copy(f.(), Numo::DFloat.new(8).seq), k.complex_part(f.(), Numo::SComplex.new(8).seq, true),
+        k.mix(f.(), 0.5, [[src, 1.0]]), k.product(f.(), 0.5, [[src, nil]]), k.circular_read(src, 5, 6, f.()),
+        k.ease_plain(f.(), src, 0.0, 0.1, 0, true, 1.0, 0.0), k.knob_ramp(f.(), 2, 4, 0, 16, 0, 1.0, 1.0, 0.0, 0.0, 1.0),
+        k.wet_dry(f.(), src, 0.5, src, 0.5), k.pan(0, Numo::SFloat.new(8).fill(0.2), src, [f.(), f.()], [f.(), f.()]),
+        k.matrix_mix(Numo::DFloat[[1.0, 0.5]], [src, src], [f.()]),
+      ]
+      raise "a kernel declined: #{results.map(&:nil?).inspect}" if results.any?(&:nil?)
+    },
+    'the wave view\'s display tones (inputs from fresh buffers)' => -> {
+      d = MB::Sound::UI::WaveView::ToneDisplay.new(MB::Sound::Tone.new(wave_type: :square, frequency: 110).pwm(0.5.constant))
+      w = MB::Sound::UI::WaveView::ToneDisplay.new(MB::Sound::Tone.new(wave_type: :sine, frequency: 110).wavetable(:basic_norm, scan: 0.5.constant))
+      l = MB::Sound::UI::WaveView::ToneDisplay.new(2.hz.lfo.triangle)
+      [d, w, l].each { |v| raise v.why if v.why }
+      [d.cycle(110.0, 0.2, Float::NAN), w.cycle(220.0, Float::NAN, 0.7), l.cycle(2.0, Float::NAN, Float::NAN)]
+    },
   }.freeze
 
   # The kernel names each factory and scene reached in check mode in this
