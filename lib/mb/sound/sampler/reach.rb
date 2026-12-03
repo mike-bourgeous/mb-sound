@@ -178,10 +178,14 @@ module MB
           return nil unless MB::Sound.live?
           regions = instrument.layers ? instrument.layers.flat_map(&:regions) : instrument.regions
           regions = regions.select { |r| keys ? keys.any? { |k| k.between?(r.keys[0], r.keys[1]) } : reach.covers?(r) } if reach || keys
-          todo = regions.map(&:sample).uniq.reject { |s| s.audio.table?(0, s.mips.nil? ? instrument.mips : s.mips) }
+          # (audio buffers, not zones: SoundFont zones share samples, and
+          # views of one audio share its tables; sampler-reach-2)
+          todo = regions.reject { |r| r.sample.audio.table?(0, r.sample.mips.nil? ? instrument.mips : r.sample.mips) }
           return nil if todo.empty?
           name = instrument.name || 'sampler'
-          msg = "#{name}: building playback tables for #{todo.length} sample#{'s' if todo.length != 1} (first use)"
+          n = todo.map { |r| r.sample.audio }.uniq.length
+          zones = todo.length == n ? '' : " (#{todo.length} zones)"
+          msg = "#{name}: building playback tables for #{n} sample#{'s' if n != 1}#{zones} (first use)"
           $stdout.puts "\e[2m#{msg}\e[0m"
           $stdout.flush
           msg

@@ -214,5 +214,19 @@ RSpec.describe 'Loading SoundFont kits', :aggregate_failures do
     ensure
       MB::Sound.live = false
     end
+
+    it 'counts audio buffers, not zones, in that line (zones sharing a sample)' do
+      MB::Sound.live = true
+      smp = MB::Sound::Sample.new(Numo::SFloat.new(500).rand(-1, 1), name: 'shared')
+      inst = MB::Sound::Sampler::Instrument.new(name: 'Shared') { |i|
+        (36..41).each { |k| i.region(smp.gain(k / 64.0), keys: k) }
+        i.region(smp.rev, keys: 42)
+      }
+      msg = nil
+      expect { msg = MB::Sound::Sampler::Reach.notice(inst, nil) }.to output(/Shared: building/).to_stdout
+      expect(msg).to eq('Shared: building playback tables for 1 sample (7 zones) (first use)')
+    ensure
+      MB::Sound.live = false
+    end
   end
 end
