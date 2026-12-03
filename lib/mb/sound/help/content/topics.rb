@@ -681,10 +681,16 @@ module MB
         true]` is the same as `brk[:s].rev`.  `chop` works on a drummer
         too, in the same steps counted in sixteenths: `drummer.chop(0, T, 2,
         7, 4, T, [4, 2], 7)` (a grid or drum clip) plays on any kit or over
-        MIDI, the pitch as a mark that SoundFont and sample kits play
-        (`pitch: :velocity` or `:toms` for drum machines and MIDI), a
-        reversed step as a swell into the next (`reverse: :skip`, `:hit`).
-        `chops(brk)` generates chop phrases (`help :generative`).  `brk.keymap(split:
+        MIDI.  Every kit plays the pitch: SoundFont and sample kits pitch
+        the sample, drum machines their tonal voices (bodies; noise and
+        metal keep theirs; `pitch: :velocity` or `:toms` instead).  A
+        reversed step plays the hit's first sixteenth backwards where the
+        hit is a sample (SoundFont kits, the 909's cymbals) and swells into
+        the next step on synthesized drums; MIDI out sends it as CC 89
+        around the note (`reverse: :swell` writes the swell as notes,
+        `:skip`, `:hit`; a live keyboard holding CC 89 plays reversed into
+        `sampler(midi, reverse: true)`).  `chops(brk)` generates chop
+        phrases (`help :generative`).  `brk.keymap(split:
         C4)` plays the last slice chromatically above C4.  Play with
         `clip.sampler(brk)` (one truncating voice), `sample.play(v)` in a
         synth, `sfz(path)` and `sf2(path, preset)` instruments (`help
@@ -1084,10 +1090,9 @@ module MB
         key's scale, ghosts moved) and a pitched snare roll ending every
         `phrase:` (8 bars; the rising roll at higher energy); `edits:
         %i[stutter climb]` picks the edits, `fill: :rise` the fill.  Pitched
-        hits play pitched on SoundFont and sample kits; drum machines ignore
-        the pitch (`pitch: :velocity` or `:toms` instead), and a reversed
-        hit swells into the next step on a drummer (`help :sampler` for
-        `chop` of a drummer).  Steer them live: options like `density:`, `mutate:`,
+        hits play pitched on every kit, and reversed hits backwards where
+        the hit is a sample, as a swell on synthesized drums (`help
+        :sampler` for `chop` of a drummer).  Steer them live: options like `density:`, `mutate:`,
         `energy:`, `chance:` take knobs (`knob(:busy)`, `cc(1)`, tempo LFOs,
         `knob(:reg).choose(A2..A4, A3..A5)` for `range:`), read for the
         start of what they steer.  `beats` reads every beat (`decide:
