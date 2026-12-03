@@ -60,6 +60,7 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
       ).to_stdout
     }.to output(
       "Audio out: PipeWire pulls 1024 frames at a time, twice mb-sound's 512-frame buffer, so the screens get new audio half as often and sound comes later; " \
+      "only :low asks PipeWire for its buffer as the period; AUDIO_ASK_PERIOD=1 bin/sound.rb makes every latency profile ask (:default too), " \
       "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=512/48000 bin/sound.rb, " \
       "or set it for everything with `pw-metadata -n settings 0 clock.force-quantum 512` (0 undoes it)\n"
     ).to_stderr

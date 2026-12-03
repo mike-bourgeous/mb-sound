@@ -165,7 +165,8 @@ module MB
 
           fix =
             if pipewire_jack?(out)
-              "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=#{b}/#{rate} bin/sound.rb, " \
+              "#{out.respond_to?(:ask_period?) && !out.ask_period? ? "only :low asks PipeWire for its buffer as the period; AUDIO_ASK_PERIOD=1 bin/sound.rb makes every latency profile ask (#{out.profile.inspect} too), " : ''}" \
+                "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=#{b}/#{rate} bin/sound.rb, " \
                 "or set it for everything with `pw-metadata -n settings 0 clock.force-quantum #{b}` (0 undoes it)"
             elsif out.backend == :jack
               "set the JACK server's period (buffer size) to #{b} frames (jackd -p #{b}, or your JACK control app)"

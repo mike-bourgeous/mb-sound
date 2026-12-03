@@ -73,10 +73,11 @@ module MB
         d.para('`latency :low` keeps its 11 ms queue through occasional dropouts (xruns on the status row; ' \
                '`dropouts` explains them); three within 10 s raise it, at most to 21 ms, and it comes back ' \
                'after 10 s without dropouts.  The other profiles raise their queue after each dropout.')
-        d.para("Under PipeWire's JACK, mb-sound asks for its buffer as the period (quantum) of its own " \
-               'client while it plays, so `latency` says "pulls 256 frames" on :low; PIPEWIRE_QUANTUM or ' \
-               'PIPEWIRE_LATENCY in the environment win, and AUDIO_ASK_PERIOD=0 turns it off.  A real jackd ' \
-               'is never asked (it would change every client): set its period yourself (jackd -p 256).')
+        d.para("Under PipeWire's JACK, :low asks for its buffer as the period (quantum) of mb-sound's own " \
+               'client while it plays, so `latency` says "pulls 256 frames"; the other profiles leave the ' \
+               'quantum alone unless you start with AUDIO_ASK_PERIOD=1 (every profile asks; =0: none asks).  ' \
+               'PIPEWIRE_QUANTUM or PIPEWIRE_LATENCY in the environment win.  A real jackd is never asked ' \
+               '(it would change every client): set its period yourself (jackd -p 256).')
         d.para('For a setting that lasts past a reboot (pw-metadata changes only the running PipeWire), ' \
                'put this in ~/.config/pipewire/jack.conf.d/mb-sound.conf (the client is named "sound" ' \
                'when bin/sound.rb runs):')

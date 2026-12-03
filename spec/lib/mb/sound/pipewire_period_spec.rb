@@ -27,31 +27,38 @@ RSpec.describe('PipeWire period request', :aggregate_failures) do
     end
     J.open
     step(:open)
+    first = MB::Sound::DeviceOutput.new(backends: [:jack], profile: :default)
+    play(first, 0.2)
+    step(:default_first, first)
+    first.close
     low = MB::Sound::DeviceOutput.new(backends: [:jack], profile: :low)
     step(:low, low)
     play(low, 0.3)
     step(:low_played, low)
     default = MB::Sound::DeviceOutput.new(backends: [:jack], profile: :default)
     low.close
-    play(default, 0.3)
+    deadline = MB::U.clock_now + 2
+    play(default, 0.05) until default.period == 1024 || MB::U.clock_now > deadline
+    play(default, 0.2)
     step(:default, default)
     default.close
-    deadline = MB::U.clock_now + 2
-    sleep 0.01 until J.info[:buffer_size] != 512 || MB::U.clock_now > deadline
     step(:closed)
     J.close
   RUBY
 
   def steps(out) = out.lines.map { |l| JSON.parse(l, symbolize_names: true) }.to_h { |s| [s[:step].to_sym, s] }
 
-  it 'asks PipeWire for the write size and gets it, follows the outputs, and gives it back' do
+  # (only :low asks by default: :default leaves PipeWire's quantum alone,
+  # and once :low closes the request is taken back)
+  it 'asks PipeWire for the write size on :low and gets it, not on :default, and gives it back' do
     out, err, status = PipeWireDummy.run_ruby(CHILD, { 'JACK_CLIENT_NAME' => 'mbspec_pw' })
     expect(status.success?).to eq(true), err
     s = steps(out)
     expect(s[:open]).to include(pipewire: true, server: 1024, asked: nil)
+    expect(s[:default_first]).to include(server: 1024, period: 1024, asked: nil)
     expect(s[:low]).to include(server: 256, period: 256, queue: 512, asked: 256)
     expect(s[:low_played]).to include(server: 256, period: 256)
-    expect(s[:default]).to include(server: 512, period: 512, queue: 2400, asked: 512)
+    expect(s[:default]).to include(server: 1024, period: 1024, queue: 2400, asked: nil)
     expect(s[:closed]).to include(server: 1024, asked: nil)
     # Only the client's own node: the global settings stay as they were
     expect(PipeWireDummy.metadata('settings')).to include('clock.force-quantum' => '0')

@@ -112,8 +112,14 @@ module MB
       # can't keep up, and never past a ceiling (QueueRule::Hold, whose
       # DEFAULTS this Hash overrides); the other profiles' queues grow
       # after each dropout (QueueRule::Grow; see +:adaptive+).
+      #
+      # +ask_period:+ true (:low) asks PipeWire's JACK for the write size
+      # as the period (see +:ask_period+ in #initialize); the other profiles
+      # ask only with AUDIO_ASK_PERIOD=1 or +ask_period: true+ (live-low-1:
+      # a forced 400- or 800-frame quantum on a real card is untested, and
+      # :default would force the whole desktop graph each time it plays).
       PROFILES = {
-        low: { buffer_size: 256, period: 128, latency: 0, hold: {}.freeze }.freeze,
+        low: { buffer_size: 256, period: 128, latency: 0, hold: {}.freeze, ask_period: true }.freeze,
         default: { buffer_size: 512, period: 128, latency: 0.05 }.freeze,
         video: { buffer_size: 400, period: 128, latency: 0.05 }.freeze,
         safe: { buffer_size: 800, period: nil, latency: 0.085 }.freeze,
@@ -245,10 +251,12 @@ module MB
       # settings (a Hash; true for the defaults, false for the growing
       # queue).  AUDIO_ADAPTIVE=0 fixes the queue either way.
       #
-      # +:ask_period+ (default true; AUDIO_ASK_PERIOD=0 turns it off): under
-      # PipeWire's JACK, an output whose writes are smaller than the
-      # server's period asks for its write size as the period (see
-      # Jack.ask_period); on a real jackd it never does.
+      # +:ask_period+: under PipeWire's JACK, an output whose writes are
+      # smaller than the server's period asks for its write size as the
+      # period (see Jack.ask_period; never on a real jackd).  nil (the
+      # default) follows the profile's +ask_period:+ (:low only);
+      # AUDIO_ASK_PERIOD=1 makes every profile ask, AUDIO_ASK_PERIOD=0 none,
+      # and the environment wins over the argument.
       #
       # +:conceal+ chooses what plays when the queue runs dry anyway (see
       # Concealment.settings; AUDIO_CONCEAL wins): by default
@@ -258,7 +266,7 @@ module MB
       def initialize(
         channels: 2, sample_rate: 48000, device: nil, profile: nil, buffer_size: nil, latency: nil, period: nil,
         backends: nil, device_rate: nil, resample: :fastest, set_device_rate: false, adaptive: true, capture: 0, cue: 0,
-        conceal: nil, hold: nil, ask_period: true
+        conceal: nil, hold: nil, ask_period: nil
       )
         raise ArgumentError, 'Channels must be positive' if channels < 1
         raise ArgumentError, "cue: must be 0 to #{channels - 1} (got #{cue.inspect})" unless cue.is_a?(Integer) && cue >= 0 && (cue == 0 || cue < channels)
@@ -293,7 +301,9 @@ module MB
         hold = settings[:hold] if hold.nil?
         hold = settings[:hold] || {} if hold == true
         @hold = hold ? hold.to_h : nil
-        ask_period = ENV['AUDIO_ASK_PERIOD'] != '0' if ENV.key?('AUDIO_ASK_PERIOD')
+        ask_period = settings[:ask_period] || false if ask_period.nil?
+        ask_period = ENV['AUDIO_ASK_PERIOD'] != '0' if ENV.key?('AUDIO_ASK_PERIOD') && !ENV['AUDIO_ASK_PERIOD'].empty?
+        @ask_period = ask_period
 
         # A mono output still opens two channels, so mono plays on both
         # speakers (and on both JACK playback ports).
@@ -549,6 +559,12 @@ module MB
       # Jack.ask_period: the smallest write of the outputs open), or nil.
       def asked_period
         @asking ? Jack.asked_period : nil
+      end
+
+      # True if this output takes part in the period request when the
+      # server's period is larger than its writes (see +:ask_period+).
+      def ask_period?
+        @ask_period
       end
 
       def closed?
