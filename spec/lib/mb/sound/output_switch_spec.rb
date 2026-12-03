@@ -46,6 +46,8 @@ module OutputSwitchSites
     'lib/mb/sound/record_methods.rb#capture' => 'uses Session.current after attaching live MIDI',
     'lib/mb/sound/record_methods.rb#attach_session_midi' => 'passes the session it is given to attach_live_midi (see there)',
     'lib/mb/sound/record_methods.rb#attach_recording_midi' => 'attaches each input to Session.current',
+    'lib/mb/sound/record_methods.rb#keyboard_wire' => 'attaches the default input, then uses Session.current (a pane ' \
+                                                      "line runs pinned: no switch); the command block's attach finds it open",
   }.freeze
 
   # ["file#method", line] for each call of a switcher in +path+.

@@ -12,8 +12,7 @@
 #   ring_mod_bell AM and ring modulation: a sine times a sine at an
 #                 inharmonic ratio, the modulation fading as the note decays
 #   fm_ep         phase modulation, two operator pairs: an electric piano
-#                 whose bark falls after the strike, a short metallic tine,
-#                 chord notes humanized by a few milliseconds
+#                 whose bark falls after the strike, a short metallic tine
 #   fm_bass       operator feedback (fm_feedback): a sine that turns
 #                 saw-like as its feedback envelope opens, with a sub sine
 #   sync_lead     hard sync: a saw restarted by the note, its own pitch
@@ -110,8 +109,7 @@ module MB::Sound
       approach: 'FM / PM (two operator pairs)',
       about: 'FM electric piano: a sine phase-modulated by a sine at the note (the body, its bark falling fast ' \
              'after the strike, harder notes brighter) plus a tine pair, a sine modulated at 14 times the note for ' \
-             'a short metallic ting; a quick drop after the strike into a long decay, shorter up the keyboard; chord ' \
-             'notes humanized by a few milliseconds',
+             'a short metallic ting; a quick drop after the strike into a long decay, shorter up the keyboard',
       tags: %i[fm pm electric_piano keys],
       voices: 8,
       knobs: {
@@ -123,9 +121,6 @@ module MB::Sound
       },
       level: 0.33,
       dc_block: 20,
-      # (notes later by up to 10 ms each, seeded: chord notes don't strike
-      # on one sample; live notes are delayed by up to that much)
-      humanize: 0.01,
       build: ->(v, k) {
         vel = v.velocity
         keyed = 2 ** ((60 - v.number) / 24.0)
@@ -447,7 +442,6 @@ module MB::Sound
       [name, value.is_a?(Numeric) ? value.to_f.constant.named(name.to_s) : value]
     }
     k = k.merge(s[:prepare].call) if s[:prepare]
-    midi = midi.humanize(s[:humanize], seed: next_seed) if s[:humanize]
     out = synth(midi, voices: voices || s[:voices]) { |v| s[:build].call(v, k) * s[:level] }
     out = out.filter(:highpass, cutoff: s[:dc_block], quality: 0.7071) if s[:dc_block]
     s[:chorus] ? out.chorus(s[:chorus]) : out

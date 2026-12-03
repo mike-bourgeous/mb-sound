@@ -143,6 +143,22 @@ module MB
             wire = Wire.of(input, 'arm ..., input:') or return nil
           end
 
+          # Tracks armed already as asked are left alone (ux-friction-5: the
+          # maintainer's `arm :piano` twice rebuilt the monitor and printed
+          # its notices again); a dim line says so.
+          unless wire
+            same, trs = trs.partition { |tr|
+              a = arms[tr.name]
+              a && !a.wired? && a.input == input && (monitor ? a.monitoring? : !a.monitoring?)
+            }
+            unless same.empty?
+              list = same.map { |tr| tr.name.inspect }.join(', ')
+              Internal.console_puts("\e[2marm #{list}: already armed#{monitor ? ' (its monitor plays)' : ''}; disarm #{list} stops it\e[0m") unless Session.context&.replaying?
+            end
+            return nil if trs.empty?
+            names = trs.map(&:name)
+          end
+
           entries = nil
           @session.command("arm #{names.map(&:inspect).join(', ')}") {
             before = undo_state

@@ -77,11 +77,60 @@ RSpec.describe(MB::Sound::UI::Panes::MidiPorts, :aggregate_failures) do
       end
       expect(got).to eq([[0x90, 60, 100], [0x80, 60, 0]])
 
-      # a source has no track line
+      # a source: Enter wires it into the keyboard's input (next example)
       j = state[:ports].index { |p| p.name == 'mbspec_keys:out' }
       state[:pick] = [:jack, 'mbspec_keys:out', :in]
       expect(j).not_to be_nil
-      expect(pane.key_action(:track_line, state)).to match(/is a source/)
+      expect(pane.key_action(:track_line, state).code).to eq('wire midi("mbspec_keys")')
+    end
+
+    # ux-friction-5 (the maintainer: "pressing enter on a midi port should
+    # bind it to the keyboard even if no track is armed"; "just wire the
+    # existing JACK MIDI port")
+    it "wires a source into the keyboard's input port with Enter (a JACK connection), and unwires it with Enter again" do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), realtime: false, channels: 1)
+      allow(MB::Sound::Session).to receive(:existing).and_return(s)
+      b = MB::Sound::Take.console_binding
+      state = { mode: true }
+      draw(state)
+      state[:pick] = [:jack, 'mbspec_keys:out', :in]
+      r = pane.key_action(:track_line, state)
+      expect(r).to be_a(MB::Sound::UI::PaneKeys::Run)
+      expect(r.code).to eq('wire midi("mbspec_keys")')
+      expect {
+        MB::Sound::Session.with_context(session: s) { b.eval(r.code) }
+      }.to output(/wire midi\("mbspec_keys"\): mbspec_keys:out now plays into mbspec_pp:midi_in\S*, the keyboard's input: nothing yet: arm :name plays a track; unwire midi\("mbspec_keys"\) takes it out/).to_stdout
+      port = MB::Sound::Session::DeviceWires.for(s).input_port
+      expect(MB::Sound::FastAudio.jack_connections(port)).to eq(['mbspec_keys:out'])
+      expect(MB::Sound::Session.with_context(session: s) { MB::Sound.wires }).to eq('mbspec_keys' => %q{midi("mbspec_keys") into the keyboard's input})
+      # no second input stays open for the source
+      expect(MB::Sound::FastAudio.jack_connections('mbspec_keys:out')).to eq([port])
+
+      # the notes arrive on the default input (what armed tracks and the keyboard's default patch hear)
+      @keys.send_bytes([0x90, 61, 90].pack('C*'))
+      deadline = MB::U.clock_now + 3
+      s.process_buffer(800) until s.midi_log.any? { |i, *, bytes| i.nil? && bytes == [0x90, 61, 90] } || MB::U.clock_now > deadline
+      expect(s.midi_log.select { |i, *| i.nil? }.map(&:last)).to include([0x90, 61, 90])
+
+      state[:at] = -10
+      text = draw(state).join("\n")
+      expect(text).to match(/mbspec_keys:out.*→ keys/)
+      expect(MB::Sound.midi_ports(:in).to_s).to match(/mbspec_keys:out.*into the keyboard's input/)
+
+      r2 = pane.key_action(:track_line, state)
+      expect(r2.code).to eq('unwire midi("mbspec_keys")')
+      MB::Sound::Session.with_context(session: s) { b.eval(r2.code) }
+      expect(MB::Sound::FastAudio.jack_connections(port)).to eq([])
+      expect(MB::Sound::Session.with_context(session: s) { MB::Sound.wires }).to eq({})
+
+      # undo puts the connection back
+      MB::Sound::Session.with_context(session: s) { s.undo }
+      expect(MB::Sound::FastAudio.jack_connections(port)).to eq(['mbspec_keys:out'])
+    ensure
+      MB::Sound.close_midi
+      s&.close
+      MB::Sound::Session.default.close
+      MB::Sound.rewind
     end
 
     it 'shows the tracks playing to a port' do

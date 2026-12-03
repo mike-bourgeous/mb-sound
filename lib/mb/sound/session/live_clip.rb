@@ -7,7 +7,10 @@ module MB
         # keyboard: armed tracks monitor their input through it (see
         # Arrangement#arm).  It has the clip output methods (#notes, #tone,
         # #amp_env, #synth, ...), each on a new tap of the input (see
-        # MidiInput#stream), and #transpose; other clip methods raise.  Unlike a
+        # MidiInput#stream), and #transpose; other clip methods raise
+        # (an instrument plays the notes it is given: feel that moves notes
+        # in time, such as humanize or swing, belongs with what makes the
+        # notes; ux-friction-5).  Unlike a
         # Clip's, its Notes apply the sustain pedals.
         class LiveClip
           # The Session::MidiInput played.

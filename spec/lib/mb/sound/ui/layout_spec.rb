@@ -85,6 +85,10 @@ RSpec.describe(MB::Sound::UI::Layout, :aggregate_failures) do
     l = ui.layout_named(:my_mini)
     expect(l.pane_names).to eq(%i[transport form])
     expect(ui.layout_options[:my_mini]).to eq(at: :bottom)
+
+    # (ux-friction-5: his `ui :Mine` for his :mine) another capitalization
+    expect(ui.layout_named(:My_Mini)).to equal(l)
+    expect(ui.layout_named(:DECK)).to equal(ui.layout_named(:deck))
   ensure
     ENV['MB_SOUND_UI_DIR'] = old
     ui.layouts.delete(:my_mini)

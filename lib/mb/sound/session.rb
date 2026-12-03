@@ -29,6 +29,7 @@ require_relative 'session/key_changes'
 require_relative 'session/tempo_changes'
 require_relative 'session/midi_in'
 require_relative 'session/per_session'
+require_relative 'session/device_wires'
 require_relative 'session/audio_recording'
 require_relative 'session/stems'
 require_relative 'session/cue'
@@ -244,6 +245,7 @@ module MB
           raise ArgumentError, 'Stop the background players first (e.g. panic)' unless @default.idle?
           @left_behind = @default.arrangement.tracks.keys.freeze
           @dropped = @default.held_parts(names: true).freeze
+          DeviceWires.hand_over(@default)
           @default.close
         end
 

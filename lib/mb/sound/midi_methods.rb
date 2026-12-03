@@ -146,6 +146,19 @@ module MB
         nil
       end
 
+      # Closes the one live MIDI input #midi opened for +connect+ (a later
+      # `midi(connect)` opens it again) and stops the current Session's
+      # input of that name reading it.  Returns nil.
+      private def close_midi_input(connect)
+        stream = (@live_midi_streams || {}).delete(connect) or return nil
+        (@live_midi || {}).delete_if { |(c, _), _| c == connect }
+        input = Session.current.midi_in(connect)
+        @live_midi_taps&.delete(input)
+        input.input = nil if input.input.equal?(stream)
+        stream.source.close
+        nil
+      end
+
       # A polyphonic MB::Sound::Synth: +source+ is a MIDI source (a Notes
       # such as a synth script's `midi`, a MIDI::Stream or Source, a
       # Sequence::Clip, or a MIDI filename), or nil for live MIDI (#midi).

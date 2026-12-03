@@ -36,7 +36,10 @@ module MB
         attach_session_midi(Session.current, input) unless Arrangement::Wire.stream?(input)
         # (the session current after opening live MIDI, which may have
         # switched outputs; arm-low-1)
-        Session.current.arrangement.arm(*names, monitor: monitor, input: input)
+        session = Session.current
+        r = session.arrangement.arm(*names, monitor: monitor, input: input)
+        keyboard_default_patch(session) if r # (rings out `keyboard/live`)
+        r
       end
       alias arm_track arm
 
@@ -51,24 +54,50 @@ module MB
       # clip plays on beside it.  Clips go on tracks with #swap.  One undo
       # step.  Also available as #connect.
       #
+      # With no track, the MIDI goes to the keyboard's input (the default
+      # input, which the terminal keyboard plays into): the armed tracks
+      # hear it, or the keyboard's default patch while nothing is armed
+      # (see Session::DeviceWires).  A source as it is (`midi("name")`, or
+      # its name) is connected to the existing MIDI input port (on JACK a
+      # port connection; with RtMidi a second input); a stream made from
+      # one (`midi("name").arp(:up)`) or a MIDI file is merged into the
+      # input.  One wire per source; unwire takes it out.
+      #
       #     wire :lead, midi.arp(:up, 16, octaves: 2)
       #     wire :keys, riff.stream.echo(1.n8, 3, pitch: 7.st), on: :bar
+      #     wire midi('jack-keyboard')              # into the keyboard's input
+      #     wire midi('jack-keyboard').arp(:up, 16) # arpeggiated
       def wire(name = nil, stream = nil, monitor: true, at: nil, on: nil, in: nil)
+        if stream.nil? && (target = keyboard_wire_target(name, 'wire'))
+          return target == :refused ? nil : keyboard_wire(target)
+        end
         Session.current.arrangement.wire(name, stream, monitor: monitor, at: at, on: on, in: binding.local_variable_get(:in))
       end
       alias connect wire
 
       # Stops the streams wired into tracks +names+ (every wired track if
       # none are named) at each track's launch point (+on:+, +in:+,
-      # +at:+); the tracks are disarmed.  One undo step.
+      # +at:+); the tracks are disarmed.  One undo step.  A source or
+      # stream (`unwire midi("name")`, or the source's name) takes a wire
+      # into the keyboard's input out (see #wire); bare `unwire` leaves
+      # those.
       def unwire(*names, at: nil, on: nil, in: nil)
-        Session.current.arrangement.unwire(*names, at: at, on: on, in: binding.local_variable_get(:in))
+        keyboard, tracks = names.partition { |n| !n.is_a?(Symbol) && !n.is_a?(Array) }
+        unless keyboard.empty?
+          r = keyboard_unwire(keyboard)
+          return r if tracks.empty?
+        end
+        Session.current.arrangement.unwire(*tracks, at: at, on: on, in: binding.local_variable_get(:in))
       end
 
       # The wired tracks: a Hash from track name to the stream wired into
-      # it, as Ruby (`live ...` for live streams).
+      # it, as Ruby (`live ...` for live streams); wires into the
+      # keyboard's input follow, by source name (`"jack-keyboard" =>
+      # "midi(\"jack-keyboard\") into the keyboard's input"`).
       def wires
-        Session.current.arrangement.wires
+        session = Session.current
+        keyboard = Session::DeviceWires.for(session).entries
+        session.arrangement.wires.merge(keyboard.transform_values { |e| "#{e.text} into the keyboard's input" })
       end
 
       # Disarms tracks (every armed track if none are named) and stops
@@ -165,7 +194,9 @@ module MB
         session = Session.current
         attach_recording_midi(session, input, names)
         session = Session.current # (opening live MIDI may switch outputs; see #arm)
-        session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
+        r = session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
+        capture_monitor_note(session, names) if r && !(r.respond_to?(:empty?) && r.empty?)
+        r
       end
       alias capture_midi capture
 
@@ -183,6 +214,20 @@ module MB
       end
 
       private
+
+      # After a capture into tracks that stay armed with their monitors
+      # (by design: the performer plays on over the loop), says so and
+      # names how to stop either (ux-friction-5).
+      def capture_monitor_note(session, names)
+        return if Session.context&.replaying?
+        arr = session.arrangement
+        names = arr.armed.keys if names.empty?
+        live = names.select { |n| arr.arms[n]&.monitoring? }
+        return if live.empty?
+        list = live.map(&:inspect).join(', ')
+        Internal.console_puts("\e[2mcapture #{list}: the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
+                              "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)\e[0m")
+      end
 
       # Gives the session's MIDI input live input unless it replays a take
       # (see MidiMethods#attach_live_midi); warns if there is no MIDI input.
@@ -206,6 +251,169 @@ module MB
         # (a wired track's input plays its stream, not live input)
         inputs = names.map { |n| armed[n] }.uniq
         (inputs.empty? ? [nil] : inputs).each { |i| attach_session_midi(Session.current, i) unless Session::Name.wired(i) }
+      end
+
+      # What `wire x` with no track wires into the keyboard's input:
+      # [:source, name] for a source as it is, [:merge, name, stream,
+      # text, port] for a stream; nil when +obj+ names a track (or is no
+      # MIDI: the track wire's errors apply), :refused after a live_error.
+      def keyboard_wire_target(obj, command)
+        return nil if obj.nil? || obj.is_a?(Symbol) || obj.is_a?(Integer) || obj.is_a?(Sequence::Clip) || obj.is_a?(Sequence::Kit)
+        session = Session.current
+        if obj.is_a?(String)
+          # (a String that names a track keeps meaning the track)
+          return nil if session.arrangement.tracks.key?(obj.to_sym)
+          return [:source, obj]
+        end
+        stream = begin
+          MIDI::Stream.for(obj)
+        rescue ArgumentError, TypeError
+          return nil
+        end
+        chain = []
+        s = stream
+        while s.source.is_a?(MIDI::Transform)
+          chain.unshift(s.source)
+          s = s.source.parent
+        end
+        root = s.source
+        if root.is_a?(Session::MidiInput::Tap)
+          hub = root.hub
+          if hub.name.nil?
+            # (the keyboard's own input: merging a stream of it back into
+            # it would feed it its own notes)
+            MB::Sound.live_error(ArgumentError.new(
+              "#{command} #{chain.empty? ? 'midi' : "midi.#{chain.map(&:to_s).join('.')}"}: that is the keyboard's input itself, so it can't be wired into it; " \
+              "a track can play it: arm :lead, input: midi#{chain.empty? ? '' : ".#{chain.map(&:to_s).join('.')}"} (or wire :lead, midi...); " \
+              "a device into the keyboard's input: wire midi(\"name\") (midi_ports lists sources)"
+            ))
+            return :refused
+          end
+          name = hub.name.to_s
+          return [:source, name, hub] if chain.empty?
+          text = "#{Session::DeviceWires.source_text(name)}.#{chain.map(&:to_s).join('.')}"
+          return [:merge, name, stream, text, hub_port(hub)]
+        end
+        return nil if root.respond_to?(:hub) # (a track's input)
+        text = Arrangement::Wire.text(stream)
+        [:merge, text, stream, text, nil]
+      end
+
+      # The source port a named input reads (full name), or nil.
+      def hub_port(hub)
+        live = hub.input&.source
+        live.respond_to?(:input) && live.input.respond_to?(:connected_to) ? live.input.connected_to : nil
+      end
+
+      # Runs `wire` into the keyboard's input for +target+ (see
+      # #keyboard_wire_target), one undo step, and says what it did.
+      def keyboard_wire(target)
+        kind, name, *rest = target
+        # The default input's live input first: opening it may switch to
+        # the :low latency profile, which replaces the default Session
+        # (the wire then belongs to the new one)
+        if kind == :source && !Session.current.midi_in(nil).replaying?
+          attach_session_midi(Session.current, nil)
+        end
+        # (then the session current after it, as every command opening live
+        # MIDI does; a pane key's line runs pinned to the screen's Session,
+        # where live MIDI never switches; arm-low-1, output_switch_spec)
+        session = Session.current
+        dw = Session::DeviceWires.for(session)
+        old = dw[name]
+        entry = nil
+        begin
+          session.command("wire #{kind == :source ? Session::DeviceWires.source_text(name) : rest[1]}") {
+            before = dw.undo_state
+            entry =
+              if kind == :source
+                dw.wire(name) { attach_session_midi(session, nil) }
+              else
+                dw.merge(name, rest[0], text: rest[1], port: rest[2])
+              end
+            session.note_undo_extra(dw, before, dw.undo_state) unless entry.equal?(old)
+          }
+        rescue MIDI::Ports::NotFound, MIDI::Ports::Ambiguous, IOError, FastAudio::Error, FastMIDI::Error => e
+          return MB::Sound.live_error(e)
+        end
+        release_named_midi(session, rest[0]) if kind == :source && rest[0]
+        if entry.equal?(old)
+          Internal.console_puts("\e[2m#{entry.ruby}: already wired into the keyboard's input (unwire #{entry.text} takes it out)\e[0m") unless Session.context&.replaying?
+          return nil
+        end
+        keyboard_default_patch(session)
+        unless entry.how == :replay
+          armed = session.arrangement.armed.keys
+          via = case entry.how
+                when :jack then "#{entry.port} now plays into #{dw.input_port || 'the default input'}, the keyboard's input"
+                when :rtmidi then "#{entry.port} now plays into the keyboard's input (a second MIDI input: this MIDI system connects one source per input)"
+                else "now plays into the keyboard's input#{" (from #{entry.port})" if entry.port}"
+                end
+          plays = armed.empty? ? (keyboard_screen? ? "the keyboard's default patch (nothing armed; arm :name plays a track)" : 'nothing yet: arm :name plays a track') : "the armed tracks (#{armed.map(&:inspect).join(', ')})"
+          Internal.console_puts("#{entry.ruby}: #{via}: #{plays}; unwire #{entry.text} takes it out#{"; it replaces #{old.ruby}" if old}")
+        end
+        nil
+      end
+
+      # Takes wires into the keyboard's input out (see #unwire).
+      def keyboard_unwire(objs)
+        session = Session.current
+        dw = Session::DeviceWires.for(session)
+        names = objs.map { |o|
+          t = keyboard_wire_target(o, 'unwire')
+          return nil if t == :refused
+          release_named_midi(session, t[2]) if t && t[0] == :source && t[2]
+          t ? t[1] : o.to_s
+        }
+        missing = names.reject { |n| dw[n] }
+        unless missing.empty?
+          list = dw.entries.empty? ? 'nothing is wired into the keyboard\'s input' : "wired into the keyboard's input: #{dw.entries.values.map(&:text).join(', ')}"
+          return MB::Sound.live_error(ArgumentError.new("unwire: #{missing.map { |n| Session::DeviceWires.source_text(n) }.join(', ')} isn't wired (#{list})"))
+        end
+        texts = names.map { |n| dw[n].text }
+        session.command("unwire #{texts.join(', ')}") {
+          before = dw.undo_state
+          names.each { |n| dw.unwire(n) }
+          session.note_undo_extra(dw, before, dw.undo_state)
+        }
+        Internal.console_puts("\e[2munwire #{texts.join(', ')}: out of the keyboard's input (undo puts it back)\e[0m") unless Session.context&.replaying?
+        nil
+      end
+
+      # Closes the named input +hub+ that `midi("name")` opened for a
+      # `wire` into the keyboard's input (the source plays into the
+      # default input instead), unless a track is armed on it or a wire
+      # reads it.
+      def release_named_midi(session, hub)
+        name = hub.name
+        return if session.arrangement.armed.value?(name)
+        dw = Session::DeviceWires::STORE[session]
+        return if dw&.entries&.any? { |n, e| n == name.to_s && e.how == :merge }
+        return if session.arrangement.send(:arms).any? { |_, a| a.wired? && reads_hub?(a.wire.stream, hub) }
+        close_midi_input(name)
+      end
+
+      # True if +stream+ reads named input +hub+ (through its transforms).
+      def reads_hub?(stream, hub)
+        s = stream
+        s = s.source.parent while s.source.is_a?(MIDI::Transform)
+        s.source.respond_to?(:hub) && s.source.hub.equal?(hub)
+      end
+
+      # Starts the keyboard's default patch while nothing is armed, or
+      # rings it out once a track is armed (the terminal keyboard's
+      # player, `keyboard/live`; only with a terminal UI screen up).
+      def keyboard_default_patch(session)
+        return unless keyboard_screen?
+        link = UI.keyboard.out
+        return unless link.respond_to?(:ensure_monitor)
+        Session.with_context(session: session) { link.ensure_monitor if link.target_session.equal?(session) }
+      rescue StandardError => e
+        Internal.console_puts("keyboard: #{e.class}: #{e.message}")
+      end
+
+      def keyboard_screen?
+        defined?(UI) && UI.respond_to?(:screen) && !UI.screen.nil?
       end
 
       # The scheduled block's time inside one (see Session::Changes#now).

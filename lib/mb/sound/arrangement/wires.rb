@@ -40,7 +40,22 @@ module MB
         # else "live" and what it is.  +clip_text+ gives a root clip's
         # text, +lit+ (a Recipe::RubyWriter) the arguments'.
         def self.text(stream, clip_text: nil, lit: nil)
-          ruby(stream.lineage, clip_text: clip_text, lit: lit) || "live #{stream}"
+          ruby(stream.lineage, clip_text: clip_text, lit: lit) || named_input_text(stream) || "live #{stream}"
+        end
+
+        # "live midi("name")" (and its transforms) for a stream of a named
+        # live input (ux-friction-5: `wires` said "live MIDI Stream" for
+        # the maintainer's `wire :piano, midi('jack-keyboard')`), else nil.
+        def self.named_input_text(stream)
+          chain = []
+          s = stream
+          while s.source.is_a?(MIDI::Transform)
+            chain.unshift(s.source)
+            s = s.source.parent
+          end
+          root = s.source
+          return nil unless root.is_a?(Session::MidiInput::Tap) && root.hub.name.is_a?(String)
+          "live #{Session::DeviceWires.source_text(root.hub.name)}#{chain.map { |t| ".#{t}" }.join}"
         end
 
         # Lineage +lineage+ as Ruby that makes the stream again
@@ -96,7 +111,15 @@ module MB
           unless name.is_a?(Symbol)
             # (ux-friction-1 round 2: the maintainer's `wire 2, :keys`, for
             # the keyboard pane to play player 2's sound)
-            keys = name.is_a?(Integer) || name.nil? ? "; the keyboard pane plays armed tracks: arm :x (a track: track(:x) { |v| v.hz.ramp }); a numbered player plays no notes" : ''
+            # (ux-friction-5: his bare `connect`, looking for how to connect
+            # a MIDI device)
+            if name.nil?
+              return MB::Sound.live_error(ArgumentError.new(
+                'wire (also connect) needs what to wire: a MIDI device into the keyboard (which plays the armed tracks: arm :x; else its default patch): ' \
+                'wire midi("name"); into one track: wire :lead, midi("name") or arm :lead, input: "name"; a stream: wire :lead, midi.arp(:up); midi_ports lists the devices'
+              ))
+            end
+            keys = name.is_a?(Integer) ? "; the keyboard pane plays armed tracks: arm :x (a track: track(:x) { |v| v.hz.ramp }); a numbered player plays no notes" : ''
             return MB::Sound.live_error(ArgumentError.new("wire takes a track name and a stream: wire :lead, midi.arp(:up) (got #{name.inspect[0, 60]})#{keys}"))
           end
           if stream.nil?

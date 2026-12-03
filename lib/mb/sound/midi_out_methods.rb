@@ -43,7 +43,7 @@ module MB
       #     midi_ports :out
       def midi_ports(direction = nil)
         rows = MIDI::Ports.list(direction)
-        MidiOutMethods.listing(rows, MidiOutMethods.track_ports(Session.existing))
+        MidiOutMethods.listing(rows, MidiOutMethods.track_ports(Session.existing), Session::DeviceWires.by_port(Session.existing))
       rescue FastMIDI::Error, FastAudio::Error => e
         MB::Sound.live_error(e)
       end
@@ -51,9 +51,10 @@ module MB
 
       # A listing that prints one port per line (see #midi_ports).
       class Listing < Array
-        def initialize(rows, tracks)
+        def initialize(rows, tracks, wired = {})
           super(rows)
           @tracks = tracks
+          @wired = wired
         end
 
         # Track names playing to +port+ (a Port).
@@ -65,7 +66,8 @@ module MB
           return '(no MIDI ports)' if empty?
           map { |p|
             t = tracks_for(p)
-            "#{p}#{"  tracks: #{t.map(&:inspect).join(', ')}" unless t.empty?}"
+            w = p.direction == :in ? @wired[p.name] : nil
+            "#{p}#{"  tracks: #{t.map(&:inspect).join(', ')}" unless t.empty?}#{"  #{w.ruby} into the keyboard's input" if w}"
           }.join("\n")
         end
 
@@ -80,8 +82,8 @@ module MB
 
       class << self
         # See Listing.
-        def listing(rows, tracks)
-          Listing.new(rows, tracks)
+        def listing(rows, tracks, wired = {})
+          Listing.new(rows, tracks, wired)
         end
 
         # Track name => [api, port name] for every track of +session+ that

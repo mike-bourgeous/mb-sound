@@ -1836,7 +1836,10 @@ module MB
         synths: `midi.channel(10)` keeps the drums, `cc(1, channel: 2)`
         listens to channel 2, `C4.to_midi(channel: 1)` (channel 0 raises).
         `sysex.capture` saves patch dumps from hardware to .syx files in
-        the background (`sysex.load` reads them).
+        the background (`sysex.load` reads them).  `midi('name')` opens a
+        keyboard or program by name as its own input; `wire
+        midi('name')` (no track) plays it into the keyboard's input
+        instead, as the terminal keyboard does (help :wire).
       TEXT
       commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :mod_sum, :mod_scale, :sysex
       dsl :gate, :trigger, :velocity, :amp_env, :hz, :cutoff, :reso, :arp, :echo, :chord, :within
@@ -1859,7 +1862,9 @@ module MB
         synths (channel 0 or program 0 raises).  `midi_out('SQ-80').test` plays a test note; `midi_out(port:
         'to_surge')` makes a port another program connects to.  `ui.show
         :midi_ports` (alias `:midi_devices`) shows them in a pane: Enter
-        puts a track line on the console, a plays a test note.
+        on a destination puts a track line on the console, a plays a test
+        note; Enter on a source runs `wire midi("name")`, which plays it
+        into the keyboard's input (again: `unwire`), marked `→ keys`.
       TEXT
       commands :midi_out, :midi_ports
       note :midi
@@ -1908,6 +1913,15 @@ module MB
         instrument is `swap :lead, clip`; `arm :lead, input: stream` wires
         it now.  Channels count from 1 here as everywhere:
         `riff.stream(channel: 2)`, `midi.channel(10)`, `.rechannel(3)`.
+        With no track, `wire midi('jack-keyboard')` (also `connect`, or
+        the source's name) plays a device into the keyboard's input, as
+        the terminal keyboard does: the armed tracks, else the keyboard's
+        default patch.  On JACK it connects the device to mb-sound's
+        existing MIDI input port.  `wire midi('jack-keyboard').arp(:up,
+        16)` (or a MIDI file) merges the stream in instead, one wire per
+        device; `unwire midi('jack-keyboard')` takes it out.  A stream of
+        the keyboard's input itself (`midi.arp`) can't go back into it:
+        `arm :lead, input: midi.arp(:up)` plays it on a track.
       TEXT
       commands :wire, :unwire, :wires
       note :arrangement
@@ -2054,9 +2068,11 @@ module MB
         bend, and pressure in the clip, `cc: :split` in a clip of their own,
         `captures[:lead_1_cc]`); an armed track's live monitor is its own
         player, :"name/live", which `stop :name` leaves playing and
-        `disarm` stops (for the :low latency while playing armed tracks,
-        `latency :low` goes before the tracks; see `help :midi`).
-        `rec_audio` records the master bus to a file;
+        `disarm` stops (after a capture you stay armed over the loop:
+        the console says so; for the :low latency while playing armed
+        tracks, `latency :low` goes before the tracks; see `help :midi`).
+        A wired device (`wire midi('x')`, no track) records like the
+        keyboard.  `rec_audio` records the master bus to a file;
         `render` bounces graphs offline (`render 'drop.flac', from: :drop,
         bars: 8 { song }` renders one section, exactly as in the whole
         song; scripts take `--from drop --to breakdown`, and `--take
