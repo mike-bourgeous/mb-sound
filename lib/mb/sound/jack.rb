@@ -14,6 +14,13 @@ module MB
     # connections); later rewiring (qjackctl, qpwgraph, session managers) is
     # left alone.
     module Jack
+      # Seconds .ask_period waits for the server to take a new period.
+      ASK_WAIT = 0.25
+
+      # Environment variables through which the user asks PipeWire's JACK
+      # for a quantum himself; while one is set, .ask_period asks nothing.
+      USER_PERIOD_ENV = %w[PIPEWIRE_QUANTUM PIPEWIRE_LATENCY].freeze
+
       class << self
         # Opens the shared client (named DeviceOutput.client_name) if needed,
         # raising FastAudio::Error if no JACK server answers.  The client
@@ -66,10 +73,92 @@ module MB
             '(MB::Sound::Jack.info counts them).'
         end
 
-        # Closes the shared client (its outputs and inputs stop).
+        # Closes the shared client (its outputs and inputs stop; PipeWire
+        # forgets the period it asked for with the client's node).
         def close
           FastAudio.jack_close
+          @asks&.clear
+          @asked = nil
         end
+
+        # True if the process's libjack is PipeWire's (pipewire-jack, loaded
+        # from PipeWire's folder through pw-jack or its ld.so drop-in, e.g.
+        # .../pipewire-0.3/jack/libjack.so.0; it talks only to PipeWire,
+        # while jackd2's talks only to jackd).  Read from /proc/self/maps
+        # once libjack is loaded (false before, and on systems without
+        # /proc).
+        def pipewire?
+          return @pipewire unless @pipewire.nil?
+
+          lib = library
+          return false if lib.nil?
+          @pipewire = lib.include?('pipewire')
+        end
+
+        # The path of the libjack the process loaded, or nil.
+        def library
+          return nil unless File.readable?('/proc/self/maps')
+
+          File.foreach('/proc/self/maps') do |l|
+            path = l.split(' ', 6)[5]&.strip
+            return path if path && File.basename(path).start_with?('libjack.so')
+          end
+          nil
+        rescue SystemCallError
+          nil
+        end
+
+        # Asks the server for +frames+ per cycle on behalf of +owner+ (a
+        # DeviceOutput, which calls .release_period when it closes), if the
+        # client is under PipeWire's JACK (.pipewire?) and the user didn't
+        # ask PipeWire for a quantum himself (USER_PERIOD_ENV, or
+        # node.latency/node.force-quantum in PIPEWIRE_PROPS).  The request
+        # is the smallest that open owners asked for, made once the server's
+        # period is larger than an owner's (and followed while any owner
+        # asks: `latency :default` after `latency :low` asks for 512 again);
+        # with no owner left it is taken back.  Waits up to ASK_WAIT for the
+        # server to take a new request.  Returns the frames asked for, or
+        # nil when nothing was asked (not PipeWire, the user's own setting,
+        # or the server's period already small enough).
+        #
+        # Under PipeWire the request is jack_set_buffer_size, which
+        # pipewire-jack turns into node.force-quantum on this client's node
+        # alone (while it is active; checked against PipeWire 1.4.2, and its
+        # source since 0.3.65): a client's node.latency request (what
+        # PIPEWIRE_LATENCY sets) is read only when the client opens, and
+        # PipeWire ignores it while another JACK client runs, since every
+        # pipewire-jack client locks the quantum by default.  Real jackd
+        # servers are never asked: jack_set_buffer_size changes every
+        # client's period there, with a glitch.
+        def ask_period(owner, frames)
+          return nil unless asking?
+
+          (@asks ||= {})[owner.object_id] = Integer(frames)
+          apply_period
+        end
+
+        # Forgets +owner+'s request (see .ask_period); takes the request
+        # back when no owner is left.  Returns the frames still asked for,
+        # or nil.
+        def release_period(owner)
+          return nil unless @asks&.delete(owner.object_id)
+          apply_period(wait: false)
+        end
+
+        # The frames the client asked the server for (see .ask_period), or
+        # nil.
+        def asked_period
+          @asked
+        end
+
+        # True if .ask_period would ask: PipeWire's JACK, without the user's
+        # own quantum setting in the environment.
+        def asking?
+          return false unless open? && pipewire?
+          return false if USER_PERIOD_ENV.any? { |k| !ENV[k].to_s.empty? }
+          !ENV['PIPEWIRE_PROPS'].to_s.match?(/node\.(latency|force-quantum)/)
+        end
+
 
         # Returns +count+ free port names: "#{prefix}_N" numbered after the
         # highest number in use on the client (as JackFFI numbered ports),
@@ -117,6 +206,34 @@ module MB
         # The full names of the ports connected to +port+.
         def connections(port)
           FastAudio.jack_connections(port)
+        end
+
+        private
+
+        # Sets the server's period to the smallest request, if it changed.
+        def apply_period(wait: true)
+          want = @asks&.values&.min
+          if want.nil?
+            FastAudio.jack_set_buffer_size(0) if @asked && open? # (0: PipeWire takes the force back)
+            @asked = nil
+            return nil
+          end
+          return @asked if @asked == want
+
+          server = info&.dig(:buffer_size).to_i
+          return nil if @asked.nil? && server <= want
+
+          return nil unless FastAudio.jack_set_buffer_size(want) == 0
+          @asked = want
+          wait_for_period(want) if wait
+          want
+        end
+
+        # Waits up to ASK_WAIT for the server's period to become +frames+.
+        def wait_for_period(frames)
+          deadline = MB::U.clock_now + ASK_WAIT
+          sleep 0.002 until info&.dig(:buffer_size) == frames || MB::U.clock_now > deadline
+          nil
         end
       end
     end

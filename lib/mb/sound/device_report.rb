@@ -36,7 +36,6 @@ module MB
 
       @state = nil
       @warned = false
-      @pipewire = nil
 
       class << self
         # Prints what changed since the last call (the console's thread,
@@ -96,6 +95,8 @@ module MB
           name = out.backend == :jack ? "client #{out.device_name.inspect}" : out.device_name.inspect
           period = out.backend == :jack ? '' : ", period #{out.period}"
           tail = pull ? ", pulls #{pull} frames" : ", pull size known after a second of sound (`latency` shows it)"
+          asked = out.respond_to?(:asked_period) ? out.asked_period : nil
+          tail += " (asked #{server(out)} for #{asked})" if asked
           "Audio out: #{out.backend} #{name}#{pipewire_jack?(out) ? " (PipeWire's JACK)" : ''} at #{rate}, buffer #{out.buffer_size} frames (latency #{out.profile.inspect})#{period}#{tail}"
         end
 
@@ -132,29 +133,15 @@ module MB
           lines.join("\n")
         end
 
-        # True if +out+ is a JACK output through PipeWire's libjack (the
-        # library loaded from PipeWire's folder, e.g. .../pipewire-0.3/jack/
-        # through pw-jack or its ld.so drop-in; PipeWire's libjack talks only
-        # to PipeWire, jackd2's only to jackd).  Read once from
-        # /proc/self/maps (Linux; false elsewhere).
+        # True if +out+ is a JACK output through PipeWire's libjack (see
+        # Jack.pipewire?).
         def pipewire_jack?(out)
-          return false unless out.respond_to?(:backend) && out.backend == :jack
-
-          @pipewire = jack_library.to_s.include?('pipewire') if @pipewire.nil?
-          @pipewire
+          out.respond_to?(:backend) && out.backend == :jack && Jack.pipewire?
         end
 
-        # The path of the libjack the process loaded, or nil.
+        # The path of the libjack the process loaded, or nil (Jack.library).
         def jack_library
-          return nil unless File.readable?('/proc/self/maps')
-
-          File.foreach('/proc/self/maps') do |l|
-            path = l.split(' ', 6)[5]&.strip
-            return path if path && File.basename(path).start_with?('libjack.so')
-          end
-          nil
-        rescue SystemCallError
-          nil
+          Jack.library
         end
 
         # Plain words for what pulls: "PipeWire", "the JACK server", or
@@ -173,6 +160,9 @@ module MB
           often = pull == 2 * b ? 'half as often' : 'less often'
           what = "#{server(out)} pulls #{pull} frames at a time, #{times} mb-sound's #{b}-frame buffer, " \
                  "so the screens get new audio #{often} and sound comes later"
+          limited = limit_advice(out, pull)
+          return limited if limited
+
           fix =
             if pipewire_jack?(out)
               "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=#{b}/#{rate} bin/sound.rb, " \
@@ -193,11 +183,21 @@ module MB
           warn "Audio out: #{pull_advice(out, pull)}"
         end
 
+        # What limits the period when the server pulls more than mb-sound
+        # asked for (see Jack.ask_period), or nil.
+        def limit_advice(out, pull)
+          asked = out.respond_to?(:asked_period) ? out.asked_period : nil
+          return nil unless asked && pull && pull > asked
+
+          "#{server(out)} still pulls #{pull} frames after mb-sound asked for #{asked}: a forced quantum outranks the request " \
+            "(`pw-metadata -n settings` shows a global clock.force-quantum; `pw-top` shows each client's QUANT), " \
+            "or the device's own limits (clock.min-quantum, clock.quantum-floor)"
+        end
+
         # Forgets what was reported (specs).
         def reset!
           @state = nil
           @warned = false
-          @pipewire = nil
         end
       end
     end

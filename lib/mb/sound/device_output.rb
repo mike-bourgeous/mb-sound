@@ -245,6 +245,11 @@ module MB
       # settings (a Hash; true for the defaults, false for the growing
       # queue).  AUDIO_ADAPTIVE=0 fixes the queue either way.
       #
+      # +:ask_period+ (default true; AUDIO_ASK_PERIOD=0 turns it off): under
+      # PipeWire's JACK, an output whose writes are smaller than the
+      # server's period asks for its write size as the period (see
+      # Jack.ask_period); on a real jackd it never does.
+      #
       # +:conceal+ chooses what plays when the queue runs dry anyway (see
       # Concealment.settings; AUDIO_CONCEAL wins): by default
       # (Concealment::DEFAULT) :repeat grains of the last audio played,
@@ -253,7 +258,7 @@ module MB
       def initialize(
         channels: 2, sample_rate: 48000, device: nil, profile: nil, buffer_size: nil, latency: nil, period: nil,
         backends: nil, device_rate: nil, resample: :fastest, set_device_rate: false, adaptive: true, capture: 0, cue: 0,
-        conceal: nil, hold: nil
+        conceal: nil, hold: nil, ask_period: true
       )
         raise ArgumentError, 'Channels must be positive' if channels < 1
         raise ArgumentError, "cue: must be 0 to #{channels - 1} (got #{cue.inspect})" unless cue.is_a?(Integer) && cue >= 0 && (cue == 0 || cue < channels)
@@ -288,6 +293,7 @@ module MB
         hold = settings[:hold] if hold.nil?
         hold = settings[:hold] || {} if hold == true
         @hold = hold ? hold.to_h : nil
+        ask_period = ENV['AUDIO_ASK_PERIOD'] != '0' if ENV.key?('AUDIO_ASK_PERIOD')
 
         # A mono output still opens two channels, so mono plays on both
         # speakers (and on both JACK playback ports).
@@ -296,6 +302,8 @@ module MB
 
         max_queue = @adaptive ? [max_adaptive_queue(requested_rate), queue].max : 0
         @jack_connections = nil
+        @asking = false
+        @period_warned = false
 
         if backends&.first == :jack
           # Ports on the shared JACK client (see MB::Sound::Jack), falling
@@ -303,12 +311,21 @@ module MB
           begin
             names = Jack.port_names('out', @device_channels - cue)
             names += Jack.port_names('cue', cue) if cue > 0
+            # (before the playback opens, so it starts at the period it
+            # gets; Jack.ask_period waits briefly for PipeWire's answer)
+            @asking = ask_period && Jack.asking?
+            if @asking
+              jack_rate = Jack.info&.dig(:sample_rate).to_i
+              Jack.ask_period(self, jack_rate > 0 ? (@buffer_size * jack_rate / requested_rate.to_f).round : @buffer_size)
+            end
             @playback = FastAudio::Playback.new(
               backends, -1, self.class.client_name, channels, @device_channels, requested_rate, 0, 0,
               queue, capture, quality, false, max_queue, names, @concealment
             )
             @jack_connections = Jack.connect(@playback.jack_ports, device, output: true)
           rescue FastAudio::Error => e
+            Jack.release_period(self) if @asking
+            @asking = false
             backends = backends.drop(1)
             raise if backends.empty?
             warn "JACK: #{e.message}; trying #{backends.join(', ')}"
@@ -335,7 +352,12 @@ module MB
         @device_name = @playback.device_name
         @period = @playback.period
         @device_buffer = @period * @playback.periods
+        @jack = @backend == :jack
+        @period_changes = @jack ? FastAudio.jack_period_changes : nil
 
+        # The queue the profile asked for, at the card's rate (the playback
+        # keeps at least two periods; #follow_period recomputes from it)
+        @wanted_queue = (queue * @device_rate / requested_rate).ceil
         @base_queue = @playback.queue_limit
         rule = { base: @base_queue, max: @playback.max_queue, rate: @device_rate, profile: @profile, say: ->(text, severity) { say(text, severity) } }
         @rule = @hold && @adaptive ? QueueRule::Hold.new(settings: @hold, **rule) : QueueRule::Grow.new(**rule)
@@ -356,6 +378,7 @@ module MB
         raise "Expected #{@channels} channels, got #{data.length}" unless data.length == @channels
         entered = clock
         frames = @playback.write(data)
+        follow_period if @jack && FastAudio.jack_period_changes != @period_changes
         adapt(entered, frames) if @adaptive
         warn_repeats if !Jack.audio_repeats_reported && @playback.repeated != 0
         frames
@@ -513,8 +536,19 @@ module MB
       # Stops the sound card.  Safe to call more than once.
       def close
         @playback.close
+        if @asking
+          @asking = false
+          Jack.release_period(self)
+        end
         self.class.track(self, false)
         nil
+      end
+
+      # The period the shared JACK client asked the server for while this
+      # output takes part in the request (see +:ask_period+ and
+      # Jack.ask_period: the smallest write of the outputs open), or nil.
+      def asked_period
+        @asking ? Jack.asked_period : nil
       end
 
       def closed?
@@ -605,6 +639,34 @@ module MB
         @underruns_seen = underruns
         @last_write = now
         @last_exit = now
+      end
+
+      # The JACK server's period changed (another client's request, ours,
+      # or the server's own; FastAudio.jack_period_changes): the playback,
+      # #period, #latency, and the queue follow it (the queue's size for
+      # the profile is at least two periods; a queue at its size stays at
+      # it).  On the writer's thread, once per change.
+      def follow_period
+        @period_changes = FastAudio.jack_period_changes
+        n = Jack.info&.dig(:buffer_size).to_i
+        return if n <= 0 || n == @period
+
+        was = @playback.queue_limit
+        begin
+          @playback.period = n # (raises the queue to two periods if needed)
+        rescue ArgumentError => e
+          # (a fixed queue's small ring: AUDIO_ADAPTIVE=0 and a period that
+          # grew past half of it; the server's pulls run it dry until the
+          # output reopens)
+          warn "Audio out: #{e.message}; `latency` (or a new output) reopens it" unless @period_warned
+          @period_warned = true
+          return
+        end
+        @period = n
+        @device_buffer = n * @playback.periods
+        @base_queue = [@wanted_queue, 2 * n].max.clamp(nil, @playback.max_queue)
+        to = @rule.rebase(@base_queue, was, max: @playback.max_queue)
+        @playback.queue_limit = to if to && to != @playback.queue_limit
       end
 
       # The time for the queue's rule and the writer's load
