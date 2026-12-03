@@ -229,6 +229,13 @@ module MB
           adaptive? ? @state[5] >= @state[4] : @state[6] >= @settle
         end
 
+        # True if #process of a buffer of +constant+ (a Float) with +jumps+
+        # would return that buffer untouched (settled at that value), so a
+        # caller may pass any buffer of the right length.
+        def holding?(constant, jumps = nil)
+          !@state.nil? && constant == @state[1] && settled? && (jumps.nil? || jumps.empty?)
+        end
+
         # Returns the smoothed +buf+ (an SFloat): +buf+ itself while settled
         # and +buf+ is +constant+ (its Float value, or nil if unknown) at the
         # held value, else a reused buffer.  +jumps+ lists sample offsets
