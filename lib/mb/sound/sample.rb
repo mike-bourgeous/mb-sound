@@ -67,13 +67,15 @@ module MB
         end
 
         # The sample-mode Wavetable (no loop; the sampler loops) for channel
-        # +c+ with level spacing +mips+, built on first use and kept.
+        # +c+ with level spacing +mips+, made on first use and kept.  Its
+        # levels are built by its first kernel spec: only those a reach
+        # needs, or all (Wavetable#kernel_spec's +reach+, sampler-reach-2).
         def table(c, mips = :default)
           key = [c % @channels.length, mips]
           @mutex.synchronize {
-            @tables[key] ||= Wavetable.from_samples(
-              @channels[key[0]], mode: :sample, root: 261.6255653005986, mips: mips, sample_rate: @sample_rate,
-              name: 'sample'
+            @tables[key] ||= Wavetable.new(
+              mode: :sample, data: @channels[key[0]], root: 261.6255653005986, mips: mips, sample_rate: @sample_rate,
+              name: 'sample', build_levels: false
             )
           }
         end

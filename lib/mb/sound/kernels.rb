@@ -410,6 +410,9 @@ module MB
             c.freeze if x.frozen?
             seen[x] = c
           when Array
+            # (immutable Arrays that know it, like Wavetable::PartialSpec)
+            return seen[x] = x.kernel_copy if x.respond_to?(:kernel_copy)
+
             c = seen[x] = []
             x.each { |v| c << deep_copy(v, seen) }
             c.freeze if x.frozen?

@@ -96,7 +96,7 @@ RSpec.describe 'Loading SoundFont kits', :aggregate_failures do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, buffer_size: n, sleep: false), realtime: false)
       rendering = false
       in_render = 0
-      allow(MB::Sound::Wavetable::Builder).to receive(:sample_levels).and_wrap_original { |m, *a| in_render += 1 if rendering; m.call(*a) }
+      allow(MB::Sound::Wavetable::Builder).to receive(:sample_levels).and_wrap_original { |m, *a, **k| in_render += 1 if rendering; m.call(*a, **k) }
       out = []
       MB::Sound::Session.with_context(session: s) {
         MB::Sound.bpm 120
