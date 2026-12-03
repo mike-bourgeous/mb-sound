@@ -190,4 +190,26 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
     end
     end
   end
+
+  # ux-friction-5: the maintainer's `arm :piano` typed twice rebuilt the
+  # monitor and printed its notices again
+  describe 'arming an armed track again' do
+    it 'leaves it alone with a dim line, and still re-arms with other settings' do
+      s = new_session
+      in_session(s) do
+        s.arrangement.track(:lead) { |c| c.number * c.gate }
+        s.arrangement.arm(:lead)
+        s.process_buffer(800)
+        count = s.journal.entries.length
+        r = nil
+        expect { r = s.arrangement.arm(:lead) }.to output(/\e\[2marm :lead: already armed \(its monitor plays\); disarm :lead stops it/).to_stdout
+        expect(r).to be_nil
+        s.process_buffer(800)
+        expect(s.journal.entries.length).to eq(count) # (no :arm change, no new monitor)
+        expect(s.players.key?(:"lead/live")).to eq(true)
+        expect { s.arrangement.arm(:lead, monitor: false) }.not_to output.to_stdout
+        expect(s.arrangement.arms[:lead].monitoring?).to eq(false)
+      end
+    end
+  end
 end
