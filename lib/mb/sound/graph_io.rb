@@ -101,6 +101,9 @@ module MB
       # looping): `tween` plays once by default, so looping tweens print
       # `loop: true`; older documents' tweens without `loop:` load with
       # `loop: true`, as they played then (Loader#old_tween_arguments).
+      # The same format raised the :hot mastering preset's softclipper 3 dB
+      # (the maintainer, 2026-12-03); older documents' `:hot` without
+      # `clip_limit:` load with `clip_limit: 0.db` (Loader#old_hot_arguments).
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this

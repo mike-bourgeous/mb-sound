@@ -3,8 +3,8 @@
 graph 17,
   name: "tunnel_vision",
   kind: :set,
-  saved: "2026-12-03T05:25:01Z",
-  mb_sound: "0.12.0.usegit (f924a85)",
+  saved: "2026-12-03T06:15:06Z",
+  mb_sound: "0.12.0.usegit (b7d7e20)",
   from: "bin/songs/tunnel_vision.rb",
   description: "Set :tunnel_vision (\"Tunnel Vision\", drum & bass at 174 BPM in F minor, the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, the basses ducked by the drums' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; its flow (play_form doc.form).  `demo :tunnel_vision` loads it.",
   meta: { origin: "From bin/songs/tunnel_vision.rb, Kez Volta's song in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." }
@@ -36,7 +36,7 @@ kit = grid(16, kick: "X.........X.....", snare: "....X.......X...", clap: ".....
 kit_outro = Sequence::Kit.new({ kick: kit[:kick], snare: kit[:snare], clap: kit[:clap], rim: kit[:rim], hat: kit[:hat].swing(0.52), open_hat: kit[:open_hat], shaker: kit[:shaker].swing(0.52), crash: kit[:crash].every(8), low_tom: kit[:low_tom] }).loop(align: :launch).named(:kit_outro)
 kit = grid(16, kick: "X.........X.....", snare: "................", clap: "................", rim: "................", hat: "7.4.7.4.7.4.7.45", open_hat: "................", shaker: "................", crash: "................", low_tom: "................")
 kit_tail = Sequence::Kit.new({ kick: kit[:kick], snare: kit[:snare], clap: kit[:clap], rim: kit[:rim], hat: kit[:hat].swing(0.52), open_hat: kit[:open_hat], shaker: kit[:shaker].swing(0.52), crash: kit[:crash].every(8), low_tom: kit[:low_tom] }).loop(align: :launch).named(:kit_tail)
-master(:hot, lufs: -9.0, measure: :bars, clip_limit: 3.0.db) { |mix|
+master(:hot, lufs: -9.0, measure: :bars) { |mix|
   mix.filter(:highpass, cutoff: air, quality: 0.7)
 }
 bus(:hall) { |sig|

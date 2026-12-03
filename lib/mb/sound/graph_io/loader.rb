@@ -869,6 +869,7 @@ module MB
               unless (b && args.empty? && kwargs.empty?) || preset
                 raise error(node, "master takes a block (master { |mix| ... }) or a mastering preset (master :club, lufs: -8; #{Mastering.names.map(&:inspect).join(', ')})")
               end
+              kwargs = old_hot_arguments(args, kwargs) if @old_tween
               MB::Sound.master(*args, **kwargs, &(b && build_proc(b, scope)))
             when :track
               MB::Sound.track(*args, **kwargs, &(b && build_proc(b, scope)))
@@ -1248,7 +1249,10 @@ module MB
 
           args, kwargs = old_db_arguments(receiver, name, args, kwargs) if @old_db
           args, kwargs = old_midi_arguments(receiver, name, args, kwargs) if @old_midi
-          kwargs = old_tween_arguments(receiver, name, kwargs) if @old_tween
+          if @old_tween
+            kwargs = old_tween_arguments(receiver, name, kwargs)
+            kwargs = old_hot_arguments(args, kwargs) if %i[master mastering].include?(name) && !receiver.equal?(MB::Sound)
+          end
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1297,6 +1301,15 @@ module MB
         def old_tween_arguments(receiver, name, kwargs)
           return kwargs unless name == :tween && receiver.equal?(MB::Sound) && !kwargs.key?(:loop)
           kwargs.merge(loop: true)
+        end
+
+        # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)
+        # in a document older than format 17, when :hot's softclipper sat at
+        # full scale: `clip_limit: 0.db` where it gave none (the preset's
+        # is 3 dB since; fixes-21), so it plays and saves as it did.
+        def old_hot_arguments(args, kwargs)
+          return kwargs unless args.first == :hot && !kwargs.key?(:clip_limit)
+          kwargs.merge(clip_limit: 0.db)
         end
 
         def old_midi_arguments(receiver, name, args, kwargs)

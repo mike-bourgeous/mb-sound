@@ -110,16 +110,27 @@ RSpec.describe(MB::Sound::Mastering, :aggregate_failures) do
     # (fixes-21: Tunnel Vision's master moves drive from the clipper to the
     # limiter; the maintainer: "Put more of the drive into the limiter and
     # less into the clipper")
-    it "scales :hot's softclipper by clip_limit:, printing it back, the default unchanged" do
+    it "scales :hot's softclipper by clip_limit:, 3 dB by default (the maintainer, 2026-12-03), printing it back" do
       clip = ->(p) { p.steps.find { |st| st[0] == :softclip }[1] }
-      expect(clip.(described_class.from_preset(:hot))).to eq([0.6, 1.0])
-      p = described_class.from_preset(:hot, clip_limit: 3.db)
-      expect(clip.(p)[1]).to be_within(1e-12).of(10**(3 / 20.0))
-      expect(clip.(p)[0]).to be_within(1e-12).of(0.6 * 10**(3 / 20.0))
-      expect(p.call_ruby).to eq(':hot, clip_limit: 3.db')
+      d = clip.(described_class.from_preset(:hot))
+      expect(d[1]).to be_within(1e-12).of(10**(3 / 20.0))
+      expect(d[0]).to be_within(1e-12).of(0.6 * 10**(3 / 20.0))
+      expect(clip.(described_class.from_preset(:hot, clip_limit: 0.db))).to eq([0.6, 1.0]) # (the song's own hard clip)
+      p = described_class.from_preset(:hot, clip_limit: 6.db)
+      expect(clip.(p)[1]).to be_within(1e-12).of(10**(6 / 20.0))
+      expect(p.call_ruby).to eq(':hot, clip_limit: 6.db')
       expect(MB::Sound.module_eval(p.to_ruby)).to eq(p)
       expect { described_class.from_preset(:hot, clip_limit: 0.5) }.to raise_error(ArgumentError, /clip_limit/)
       expect { described_class.from_preset(:club, clip_limit: 3.db) }.to raise_error(ArgumentError, /would ignore clip_limit: \(an option of :hot\)/)
+    end
+
+    it "loads :hot in documents older than format 17 with its old hard clip (clip_limit: 0.db), saving it back" do
+      g = MB::Sound.module_eval('noise.at(0.1).master(:hot)', __FILE__, __LINE__)
+      text = MB::Sound::GraphIO.dump(g, name: 'h')
+      expect(text).to include('.master(:hot)')
+      old = MB::Sound::GraphIO.load(text.sub(/^graph 17\b/, 'graph 16'))
+      expect(MB::Sound::GraphIO.dump(old, name: 'h')).to include('.master(:hot, clip_limit: 0.db)')
+      expect(MB::Sound::GraphIO.dump(MB::Sound::GraphIO.load(text), name: 'h')).to include('.master(:hot)')
     end
 
     it 'refuses options a preset would ignore (N14), and measure options without their measure' do
