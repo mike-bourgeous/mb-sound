@@ -249,7 +249,8 @@ module MB
         def repeat_delay = @tracker.delay
 
         def repeat_delay=(seconds)
-          raise ArgumentError, "Repeat delays are 0.15..1.2 seconds (got #{seconds.inspect})" unless seconds.is_a?(Numeric) && seconds.between?(0.15, 1.2)
+          range = HoldTracker::MIN_DELAY..HoldTracker::MAX_DELAY
+          raise ArgumentError, "Repeat delays are #{range} seconds (got #{seconds.inspect})" unless seconds.is_a?(Numeric) && range.cover?(seconds)
           @lock.synchronize { @tracker.delay = seconds }
         end
 

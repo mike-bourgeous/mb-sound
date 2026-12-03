@@ -71,15 +71,32 @@ module MB
           # Keys pressed within this many seconds hold together.
           CHORD = 0.06
 
-          # Gaps longer than this are never a repeat delay.
+          # Bounds of what the tracker learns, from the systems' own ranges
+          # (design/notes/terminal_ui.md, Key repeats: X11/XKB, KDE Plasma,
+          # GNOME, the Linux console, macOS, Windows; keys-tap-2).
+          #
+          # Delays (seconds): MIN_DELAY is the short-gap window (KDE allows
+          # 100 ms, macOS 225 ms in its settings and less by `defaults`;
+          # anything shorter is a repeat by its gap anyway); MAX_DELAY covers
+          # the longest slider settings of Windows and the console (1 s) with
+          # room for jitter.  Gaps longer than this are never a repeat delay.
+          MIN_DELAY = REPEAT_GAP
           MAX_DELAY = 1.2
 
-          # The repeat intervals the tracker learns (seconds): at most 10
-          # per second, so #repeat_gap stays under 0.18 s (keys-tap-1:
-          # a one-key tremolo slowing down step by step taught intervals up
-          # to the old 0.2 s bound, a short-gap window of 0.36 s that ate
-          # same-key restrikes up to almost 3 a second).
-          MIN_INTERVAL = 0.008
+          # Intervals (seconds): MIN_INTERVAL is KDE's fastest rate (200 per
+          # second; macOS floors at 1/60 s); events of one key closer than
+          # that with nothing between are still repeats (no one restrikes a
+          # key that fast), they only teach nothing (batched reads arrive
+          # microseconds apart).  MAX_INTERVAL: at most 10 per second, so
+          # #repeat_gap stays under 0.18 s (keys-tap-1: a one-key tremolo
+          # slowing step by step taught intervals up to the old 0.2 s bound,
+          # a short-gap window of 0.36 s that ate same-key restrikes up to
+          # almost 3 a second).  Every system's default (25-30 per second)
+          # and the fastest settings fit; OS rates slower than the 90 ms
+          # window (below about 11 per second: slow Windows, console, and
+          # KDE settings) are never learned at all, since their first
+          # repeats look like strikes, and retrigger in :tap and :hold.
+          MIN_INTERVAL = 0.005
           MAX_INTERVAL = 0.1
 
           # The last key (#other_key) when it was not one the tracker
@@ -228,8 +245,8 @@ module MB
           # Follows the OS's repeat timing from the gaps between events.
           # Only presses of the last key pressed with no other key between
           # get here as :short_gap or :delay_gap (or carry a maybe_delay), so
-          # other keys never teach; delays are learned within 0.15..MAX_DELAY,
-          # intervals within MIN_INTERVAL..MAX_INTERVAL.
+          # other keys never teach; delays are learned within
+          # MIN_DELAY..MAX_DELAY, intervals within MIN_INTERVAL..MAX_INTERVAL.
           def learn(s, gap, event)
             if s[:repeats] == 0 && event == :delay_gap
               learn_delay(gap)
@@ -241,7 +258,7 @@ module MB
           end
 
           def learn_delay(gap)
-            return unless gap.between?(0.15, MAX_DELAY)
+            return unless gap.between?(MIN_DELAY, MAX_DELAY)
             @delay = @learned ? (@delay * 0.5 + gap * 0.5) : gap
             @learned = true
           end

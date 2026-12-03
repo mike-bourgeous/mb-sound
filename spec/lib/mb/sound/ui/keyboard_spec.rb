@@ -308,6 +308,45 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
         kb.all_off(2)
       end
 
+      # keys-tap-2: the systems' own repeat ranges (terminal_ui.md, Key
+      # repeats).  Three holds of 3 s each; the first may retrigger once
+      # while the timing is learned.
+      describe 'at the bounds of OS repeat settings' do
+        def holds(delay, rate)
+          3.times.map do |h|
+            n = out.log.count { |e| e[0] == :on }
+            hold('z', h * 10.0, h * 10.0 + 3.0, delay: delay, interval: 1.0 / rate)
+            kb.tick(h * 10.0 + 6)
+            out.log.count { |e| e[0] == :on } - n
+          end
+        end
+
+        {
+          'KDE fastest delay (100 ms)' => [0.1, 25], 'a fast macOS delay (150 ms)' => [0.15, 30], 'the longest Windows and console delay (1 s)' => [1.0, 25],
+          '30 per second (Windows, console fastest)' => [0.25, 30], '60 per second (the macOS floor)' => [0.25, 60], '200 per second (KDE fastest)' => [0.25, 200],
+        }.each do |name, (delay, rate)|
+          %i[tap hold].each do |mode|
+            it "plays one note per hold in :#{mode} at #{name}, once learned" do
+              kb.off_mode = mode
+              first, *rest = holds(delay, rate)
+              expect(first).to be <= 2
+              expect(rest).to eq([1, 1])
+              tr = kb.instance_variable_get(:@tracker)
+              expect(tr.delay).to be_within(0.005).of(delay)
+              expect(tr.interval).to be_between(described_class::HoldTracker::MIN_INTERVAL, described_class::HoldTracker::MAX_INTERVAL)
+            end
+          end
+        end
+
+        # The documented trade: rates slower than the 90 ms short-gap
+        # window are never learned (their repeats look like strikes)
+        it 'retriggers a held key at 2 per second in :tap (slower than the short-gap window)' do
+          kb.off_mode = :tap
+          expect(holds(0.5, 2).min).to be > 1
+          expect(kb.instance_variable_get(:@tracker).interval).to be <= described_class::HoldTracker::MAX_INTERVAL
+        end
+      end
+
       it 'still plays one note for an autorepeat stream of one held key in :tap' do
         kb.off_mode = :tap
         hold('z', 0.0, 2.0) # (a press, then after 0.5 s one every 35 ms)
