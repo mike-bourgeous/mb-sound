@@ -1,3 +1,4 @@
+require_relative '../../../../support/allocation_budget'
 RSpec.describe(MB::Sound::GraphNode::ChannelMixer, :aggregate_failures) do
   describe MB::Sound::GraphNode::ChannelMixer::Matrix do
     let(:identity3) { Matrix[[1, 0, 0], [0, 1, 0], [0, 0, 1]] }
@@ -133,6 +134,7 @@ RSpec.describe(MB::Sound::GraphNode::ChannelMixer, :aggregate_failures) do
     end
 
     it 'pans a moving position without allocating' do
+      AllocationBudget.c_kernels_only
       per_buffer = ->(&block) {
         5.times(&block)
         before = GC.stat(:total_allocated_objects)

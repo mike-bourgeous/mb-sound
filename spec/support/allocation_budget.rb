@@ -55,12 +55,28 @@ module AllocationBudget
   # Why allocation budgets can't be measured with the current kernel modes
   # (a String), or nil when every kernel runs C.
   def self.unmeasurable
+    shown = kernel_modes or return nil
+    "allocation budgets measure the C kernels; with kernels #{shown} the Ruby mirrors allocate per sample"
+  end
+
+  # The kernel modes other than C, as MB_SOUND_KERNELS says them ("check",
+  # "fast_ui=ruby"), or nil when every kernel runs C.
+  def self.kernel_modes
     k = MB::Sound::Kernels
     modes = k.overrides.reject { |_, m| m == :c }
     return nil if k.mode == :c && modes.empty?
 
-    shown = k.mode == :c ? modes.map { |n, m| "#{n}=#{m}" }.join(',') : k.mode
-    "allocation budgets measure the C kernels; with kernels #{shown} the Ruby mirrors allocate per sample"
+    k.mode == :c ? modes.map { |n, m| "#{n}=#{m}" }.join(',') : k.mode.to_s
+  end
+
+  # Skips the running example unless every kernel runs C, for examples
+  # that measure the C path without .measure: a GC.stat count around a few
+  # lines, or a realtime timing (+why+ says what then; fixes-23: under
+  # MB_SOUND_KERNELS=check such examples failed by design, not by a kernel
+  # mismatch).  Returns nil when it doesn't skip.
+  def self.c_kernels_only(why = nil)
+    shown = kernel_modes or return nil
+    skip_example(why ? "#{why}; with kernels #{shown} the Ruby mirrors run instead" : unmeasurable)
   end
 
   # Skips the running example (RSpec's skip, which marks it skipped).

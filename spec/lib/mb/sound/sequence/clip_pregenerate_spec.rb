@@ -1,3 +1,4 @@
+require_relative '../../../../support/allocation_budget'
 # Generator clips made ahead of their landing (bg-latency-2, 2026-11-22):
 # the buffer where `bg`, `swap`, or a scene starts a generated beat used to
 # compute the generator's look-back cycles, a unit's events and an edge
@@ -97,8 +98,10 @@ RSpec.describe(MB::Sound::Sequence::Clip, '#pregenerate', :aggregate_failures) d
         expect(audio.abs.max).to be > 0.4
         # (the landing buffer's allocations: 660-890 objects, 3200-3800
         # before; the rest is the swap, the chase, and the notes)
-        expect(objects).to be < 1200, "#{n} frames"
-        expect(@landing_objects).to be > objects
+        unless AllocationBudget.kernel_modes # (allocations measure the C kernels)
+          expect(objects).to be < 1200, "#{n} frames"
+          expect(@landing_objects).to be > objects
+        end
       end
     end
   end

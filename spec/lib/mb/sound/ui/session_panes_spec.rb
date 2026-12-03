@@ -1,3 +1,4 @@
+require_relative '../../../../support/allocation_budget'
 require_relative '../../../../support/ui_helpers'
 
 # The set's panes (ux-1 r3 items 29 and 32): buses and sends with the
@@ -353,6 +354,9 @@ RSpec.describe('UI session panes', :aggregate_failures) do
       end
 
       it 'stops a track of a loaded demo with x, plays it again with Space on the next bar, and shows a level key at once' do
+        # (its pump renders the demo against the clock: 345% load in check
+        # mode, and the waits for bars and fades time out)
+        AllocationBudget.c_kernels_only('the pump renders a demo in real time')
         ui::Panes::Tracks.clock = nil
         @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
         expect { MB::Sound::Session.with_context(session: @session) { MB::Sound.demo(:night_bus); MB::Sound.go(:groove, on: :now) } }.to output(/night_bus/).to_stdout

@@ -1,3 +1,4 @@
+require_relative '../../../../support/allocation_budget'
 require_relative '../../../../support/ui_helpers'
 
 # The painter's guard (research-ui-2's test strategy): with a realtime
@@ -47,6 +48,7 @@ RSpec.describe('UI painter timing', :aggregate_failures) do
   end
 
   it 'keeps the render thread waiting for the GVL well under a buffer' do
+    AllocationBudget.c_kernels_only('render and paint timings measure the C kernels')
     slow_before = slowdown
 
     # Six detuned saws through four-pole filters: a few percent of real time

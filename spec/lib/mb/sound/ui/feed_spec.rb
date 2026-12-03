@@ -1,3 +1,4 @@
+require_relative '../../../../support/allocation_budget'
 require_relative '../../../../support/ui_helpers'
 
 # The render thread's side of the terminal UI: Session#ui_feed, snapshots
@@ -161,6 +162,7 @@ RSpec.describe(MB::Sound::UI::Feed, :aggregate_failures) do
     end
 
     it 'allocates only a few objects per buffer' do
+      AllocationBudget.c_kernels_only
       m = described_class.new(2, 48000)
       b = [Numo::SFloat.new(128).rand(-1, 1), Numo::SFloat.new(128).rand(-1, 1)]
       20.times { m.process(b) }
