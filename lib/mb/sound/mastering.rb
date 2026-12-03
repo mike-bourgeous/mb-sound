@@ -242,7 +242,8 @@ module MB
         defaults: { lufs: -8.5, ceiling: -0.5.db, mono: false, glue: true, measure: :bars },
         notes: 'A drum & bass club master as a preset: ' \
                'a 2:1 glue compressor at -14 dBFS on the mix as it arrives (before the trim), the trim ' \
-               '(11 dB of drive in the song it came from), a hard softclip(0.6, 1.0), and a true-peak limiter at -0.5 dBTP (60 ms release).  ' \
+               '(11 dB of drive in the song it came from), a hard softclip(0.6, 1.0), and a true-peak limiter at -0.5 dBTP (60 ms release); ' \
+               'clip_limit: 3.db lifts the clipper 3 dB, so the limiter takes more of the drive.  ' \
                'Louder and brighter drops than :club, with audible clipping on dense parts.  Renders measure ' \
                'the bars\' loudness distribution by default (measure: :bars, the quieter quarter of the bars at ' \
                'the target), so the clipper closes the gap between drops and breakdowns.  `drive: 11.db` is that ' \
@@ -262,12 +263,16 @@ module MB
         source: 'Long-term average spectrum matching as in reference-matching mastering tools (the tilt only: a slope, not ' \
                 'a matching EQ curve); BS.1770-4 (loudness, true peak); listen-1 (2026-10-30)'
 
+      # :hot's softclipper: softclip(0.6, 1.0) times +clip_limit:+ (1.0,
+      # full scale, unless given).
+      HOT_CLIP = [0.6, 1.0].freeze
+
       # Options of .from_preset: every preset takes COMMON_OPTIONS, and some
       # their own (PRESET_OPTIONS); an option a preset would ignore raises
       # (decks-1, 2026-10-22; Nev's N14: `master(:vinyl, clip: true)` was
       # accepted and did nothing).
       COMMON_OPTIONS = %i[lufs platform ceiling drive ride mono glue measure loudest_bars percentile energy].freeze
-      PRESET_OPTIONS = { club: %i[clip air], vinyl: %i[clip de_ess], match: %i[reference tilt] }.freeze
+      PRESET_OPTIONS = { club: %i[clip air], vinyl: %i[clip de_ess], match: %i[reference tilt], hot: %i[clip_limit] }.freeze
       OPTIONS = (COMMON_OPTIONS + PRESET_OPTIONS.values.flatten).uniq.freeze
 
       # What a render's target measures (+measure:+): the song's integrated
@@ -561,11 +566,22 @@ module MB
 
         # Kez's chain (see the :hot preset): the glue reads the mix
         # before the trim, as in bin/synths/dnb.rb's dnb_master.
+        # +clip_limit:+ (1.0, full scale, by default) scales the softclipper
+        # (threshold and limit): above 1 the peaks it would have flattened
+        # reach the true-peak limiter instead, which takes more of the
+        # drive (fixes-21, the maintainer on Tunnel Vision: "Put more of
+        # the drive into the limiter and less into the clipper").  Measured:
+        # a higher threshold alone barely changed the clipping, since the
+        # trimmed peaks pass full scale and meet the limit of 1.0.
         def hot_steps(o, _target, ceiling)
           steps = mono_steps(o)
           steps << [:compress, [], { threshold: -14.db, ratio: 2, knee: 6, attack: 0.01, release: 0.12 }] if o[:glue]
           steps << [:trim, [], {}]
-          steps << [:softclip, [0.6, 1.0], {}]
+          k = o[:clip_limit] ? Decibels.gain_of(o[:clip_limit], 'clip_limit', above_one: true) : 1.0
+          unless k.is_a?(Numeric) && k >= 1 && k <= 4
+            raise ArgumentError, "clip_limit: scales :hot's softclipper, 1 (full scale) to 4 (got #{o[:clip_limit].inspect})"
+          end
+          steps << [:softclip, HOT_CLIP.map { |v| v * k }, {}]
           steps << [:limit, [], { ceiling: ceiling, release: 0.06 }]
         end
 

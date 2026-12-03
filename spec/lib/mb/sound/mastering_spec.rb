@@ -107,6 +107,21 @@ RSpec.describe(MB::Sound::Mastering, :aggregate_failures) do
       expect(MB::Sound.module_eval(p.to_ruby)).to eq(p)
     end
 
+    # (fixes-21: Tunnel Vision's master moves drive from the clipper to the
+    # limiter; the maintainer: "Put more of the drive into the limiter and
+    # less into the clipper")
+    it "scales :hot's softclipper by clip_limit:, printing it back, the default unchanged" do
+      clip = ->(p) { p.steps.find { |st| st[0] == :softclip }[1] }
+      expect(clip.(described_class.from_preset(:hot))).to eq([0.6, 1.0])
+      p = described_class.from_preset(:hot, clip_limit: 3.db)
+      expect(clip.(p)[1]).to be_within(1e-12).of(10**(3 / 20.0))
+      expect(clip.(p)[0]).to be_within(1e-12).of(0.6 * 10**(3 / 20.0))
+      expect(p.call_ruby).to eq(':hot, clip_limit: 3.db')
+      expect(MB::Sound.module_eval(p.to_ruby)).to eq(p)
+      expect { described_class.from_preset(:hot, clip_limit: 0.5) }.to raise_error(ArgumentError, /clip_limit/)
+      expect { described_class.from_preset(:club, clip_limit: 3.db) }.to raise_error(ArgumentError, /would ignore clip_limit: \(an option of :hot\)/)
+    end
+
     it 'refuses options a preset would ignore (N14), and measure options without their measure' do
       expect { described_class.from_preset(:streaming, clip: true) }.to raise_error(ArgumentError, /master :streaming would ignore clip: \(an option of :club and :vinyl\)/)
       expect { described_class.from_preset(:vinyl, air: :static) }.to raise_error(ArgumentError, /would ignore air: \(an option of :club\)/)

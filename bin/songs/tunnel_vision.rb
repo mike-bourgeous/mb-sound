@@ -105,6 +105,17 @@ module MB::Sound
   # quarter of the bars reaches -9.0 LUFS; see the header and
   # Mastering::MEASURES)
   TV_MASTER = :hot
+  # dB the :hot master's softclipper sits above full scale (Mastering's
+  # clip_limit:; the preset's own is 0 dB): the true-peak limiter takes
+  # more of the drive and the clipper less (fixes-21, the maintainer's
+  # Bench note on the louder grid digits: "Put more of the drive into the
+  # limiter and less into the clipper but keep the new curve").  Measured
+  # on the first 16 bars: the clipper's share of 50 ms windows with over
+  # 1 dB of reduction 15.4% at 0 dB (12.9% with the old digit curve), 9.8%
+  # at 3 dB, its worst -6.8 to -5.6 dB; the limiter's typical reduction
+  # -0.1 to -1.2 dB, worst -2.1 to -4.4 dB; -8.86 to -8.96 LUFS at -0.5
+  # dBTP.
+  TV_CLIP = 3.0
   TV_LUFS = -9.0
   TV_MEASURE = :bars
   # With --measure sections: the share of the mix's distance between
@@ -226,7 +237,7 @@ module MB::Sound
   # as +measure+ (Mastering::MEASURES: :bars, the default, on the quieter
   # quarter of the bars; :loudest on the loudest 16 bars; :integrated on
   # the whole song).  +air+ is the club preset's air stage.
-  def self.tunnel_vision(drive: TV_DRIVE, ceiling: TV_CEILING, buses: true, hall: TV_HALL, lift: TV_LIFT, master: TV_MASTER, lufs: TV_LUFS, air: :static, measure: TV_MEASURE, energy: TV_ENERGY)
+  def self.tunnel_vision(drive: TV_DRIVE, ceiling: TV_CEILING, buses: true, hall: TV_HALL, lift: TV_LIFT, master: TV_MASTER, lufs: TV_LUFS, air: :static, measure: TV_MEASURE, energy: TV_ENERGY, clip: TV_CLIP)
     c = tv_clips
     k = tv_kits
     bpm 174
@@ -244,6 +255,7 @@ module MB::Sound
       options = { lufs: lufs, measure: measure }
       options[:energy] = energy if measure == :sections
       options[:air] = air if master == :club
+      options[:clip_limit] = clip.db if master == :hot && clip != 0
       master(master, **options) { |mix| mix.filter(:highpass, cutoff: knob(:air), quality: 0.7) }
     else
       master { |mix| dnb_master(mix, drive: drive, ceiling: ceiling, air: knob(:air)) }
@@ -323,9 +335,10 @@ module MB::Sound
       energy: [TV_ENERGY, Float, '-E', 'With --measure sections: the share of the mix\'s section-to-section loudness the master keeps (1 keeps it, 0 brings every section to the target)', 0.0..1.0],
       air: [:static, Symbol, "The club master's air stage before its limiters", %i[static dynamic band none]],
       dnb_master: [false, "Kez's master at a fixed drive instead of a measured one (-D, -C)"],
+      clip: [TV_CLIP, Float, 'dB the master softclipper sits above full scale (0 the preset\'s; higher leaves more of the drive to the limiter)', 0.0..12.0],
     ) { |p|
       tunnel_vision(drive: p.drive, ceiling: p.ceiling, buses: p.buses, hall: p.hall, lift: p.lift, master: p.dnb_master ? nil : TV_MASTER,
-        air: p.air == :none ? false : p.air, measure: p.measure, energy: p.energy)
+        air: p.air == :none ? false : p.air, measure: p.measure, energy: p.energy, clip: p.clip)
       tunnel_vision_form
     }
   end
