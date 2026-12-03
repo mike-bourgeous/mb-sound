@@ -34,7 +34,7 @@ RSpec.describe MB::Sound::Library::Generators, 'generators keep playing', :aggre
     MB::Sound.use_output(MB::Sound::NullOutput.new(channels: 2, sleep: :virtual))
     expect {
       MB::Sound.track(:drums, :tr909)
-      MB::Sound.latency(:video)
+      expect { MB::Sound.latency(:video) }.to output(/latency :video started a new session without the set: 1 track \(:drums\) dropped/).to_stderr
     }.to output(//).to_stdout
     expect(MB::Sound::Session.default.arrangement.tracks).to be_empty
     expect(MB::Sound::Session.left_behind).to eq([:drums])
