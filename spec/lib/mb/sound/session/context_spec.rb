@@ -43,6 +43,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_wavetable_shape: 'wavetable shape cache of this thread',
     mb_sound_synth_lane: 'Synth.with_lane: the lane a voice block builds',
     mb_sound_reach_clips: 'Sampler::Reach.covering: clips a carrying rebuild\'s drum kits cover too',
+    mb_sound_prime_realtime: 'Session#add around GraphNodeInput#prime: true for a realtime Session (SamplerVoice#prime_render builds every level)',
     mb_sound_script_declarations: 'ScriptRunner.declarations_of: the script being scanned',
     mb_sound_recipe: 'GraphNode::Recipe recording state',
     mb_sound_quiet_seconds: 'DelayMethods.quiet_seconds: no deprecation warning',
