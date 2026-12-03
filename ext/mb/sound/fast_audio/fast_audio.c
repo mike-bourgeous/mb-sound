@@ -297,7 +297,40 @@ static VALUE ruby_jack_info(VALUE self)
 	rb_hash_aset(h, ID2SYM(rb_intern("cycles")), SIZET2NUM(mb_jack_cycles()));
 	rb_hash_aset(h, ID2SYM(rb_intern("skipped_cycles")), SIZET2NUM(mb_jack_cycles_skipped()));
 	rb_hash_aset(h, ID2SYM(rb_intern("repeated_cycles")), SIZET2NUM(mb_jack_cycles_repeated()));
+	rb_hash_aset(h, ID2SYM(rb_intern("period_changes")), SIZET2NUM(mb_jack_period_changes()));
 	return h;
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.jack_set_buffer_size(frames) -> Integer
+ *
+ * Asks the JACK server for +frames+ per cycle (jack_set_buffer_size) and
+ * returns libjack's result (0 on success; -1 if the shared client isn't
+ * open or libjack lacks the call).  Under PipeWire's libjack this forces
+ * the quantum for the shared client's node only (node.force-quantum, while
+ * the client is active; 0 takes the force back), unless the user's
+ * jack.conf sets jack.global-buffer-size, which makes it the global
+ * clock.force-quantum setting; on a real jackd it changes every client's
+ * period.  MB::Sound::Jack.ask_period decides when to call it.
+ */
+static VALUE ruby_jack_set_buffer_size(VALUE self, VALUE frames)
+{
+	(void)self;
+	return INT2NUM(mb_jack_set_buffer_size(NUM2UINT(frames)));
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.jack_period_changes -> Integer
+ *
+ * How many times a JACK server announced a new buffer size to the shared
+ * client (its buffer size callback) since the process started; a new count
+ * means the period changed (read the new one from .jack_info).  Allocates
+ * nothing (DeviceOutput#write compares it).
+ */
+static VALUE ruby_jack_period_changes(VALUE self)
+{
+	(void)self;
+	return SIZET2NUM(mb_jack_period_changes());
 }
 
 /*
@@ -1914,6 +1947,54 @@ static VALUE playback_resampling(VALUE self)
 static VALUE playback_period(VALUE self)
 {
 	return UINT2NUM(open_device(self)->period);
+}
+
+/*
+ * call-seq: playback.period = frames
+ *
+ * For JACK playbacks: the server's new period (after a buffer size change,
+ * FastAudio.jack_period_changes).  Keeps the queue at least two periods
+ * (raising #max_queue too, as far as the ring holds a period more), and
+ * #period, #queue_limit= and the queue's floor follow it.  Returns the
+ * queue limit.  Call from the writing thread.
+ */
+static VALUE playback_set_period(VALUE self, VALUE frames)
+{
+	struct playback *p = get_playback(self);
+	struct dev_info *info = open_device(self);
+	size_t n = NUM2SIZET(frames);
+	if (!p->jack) {
+		rb_raise(rb_eArgError, "Only a JACK playback follows the server's period");
+	}
+	if (n == 0 || n >= p->capacity / 2) {
+		rb_raise(rb_eArgError, "A period of %zu frames does not fit this playback's ring (%zu frames)", n, p->capacity);
+	}
+
+	pthread_mutex_lock(&p->lock);
+	info->period = (ma_uint32)n;
+	size_t min = 2 * n;
+	size_t room = p->capacity - n; // (a period more stays in the ring for repeated cycles)
+	if (p->max_queue < min) {
+		p->max_queue = min < room ? min : room;
+	}
+	if (p->queue_limit < min) {
+		p->queue_limit = min < p->max_queue ? min : p->max_queue;
+	}
+	size_t limit = p->queue_limit;
+	pthread_mutex_unlock(&p->lock);
+
+	return SIZET2NUM(limit);
+}
+
+/*
+ * call-seq: playback.underruns -> Integer
+ *
+ * Times the device ran out of queued audio (stats[:underruns], without
+ * building the Hash: DeviceOutput#write reads it every write).
+ */
+static VALUE playback_underruns(VALUE self)
+{
+	return SIZET2NUM(atomic_load(&get_playback(self)->underruns));
 }
 
 /* The number of periods in the device's own buffer. */
@@ -4179,6 +4260,8 @@ void Init_fast_audio(void)
 	rb_define_module_function(fast_audio, "jack_open", ruby_jack_open, 1);
 	rb_define_module_function(fast_audio, "jack_info", ruby_jack_info, 0);
 	rb_define_module_function(fast_audio, "jack_frame_time", ruby_jack_frame_time, 0);
+	rb_define_module_function(fast_audio, "jack_set_buffer_size", ruby_jack_set_buffer_size, 1);
+	rb_define_module_function(fast_audio, "jack_period_changes", ruby_jack_period_changes, 0);
 	rb_define_module_function(fast_audio, "jack_close", ruby_jack_close, 0);
 	rb_define_module_function(fast_audio, "jack_stall", ruby_jack_stall, 2);
 	rb_define_module_function(fast_audio, "jack_frame_log", ruby_jack_frame_log, 1);
@@ -4211,6 +4294,8 @@ void Init_fast_audio(void)
 	rb_define_method(playback, "device_rate", playback_device_rate, 0);
 	rb_define_method(playback, "resampling?", playback_resampling, 0);
 	rb_define_method(playback, "period", playback_period, 0);
+	rb_define_method(playback, "period=", playback_set_period, 1);
+	rb_define_method(playback, "underruns", playback_underruns, 0);
 	rb_define_method(playback, "periods", playback_periods, 0);
 	rb_define_method(playback, "device_name", playback_device_name, 0);
 	rb_define_method(playback, "backend", playback_backend, 0);

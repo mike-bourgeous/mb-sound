@@ -82,6 +82,17 @@ const char *mb_jack_client_name(void);
 uint32_t mb_jack_sample_rate(void);
 uint32_t mb_jack_buffer_size(void);
 size_t mb_jack_cycles(void);
+// Asks the server for +frames+ per cycle (jack_set_buffer_size).  Under
+// PipeWire's libjack (pipewire-jack, by default) that sets
+// node.force-quantum on this client's node alone, and 0 takes it back; a
+// real jackd changes the period of every client.  Returns 0 on success, -1
+// if the client isn't open or libjack lacks the call, else libjack's error.
+int mb_jack_set_buffer_size(uint32_t frames);
+// How many times the server announced a new buffer size (the client's
+// buffer size callback, run on a JACK thread that isn't the process
+// thread; counted since the process started, so a change shows as a new
+// count).
+size_t mb_jack_period_changes(void);
 // Cycles the server skipped or repeated for this client (asynchronous
 // servers, when the client was late; see mb_jack.c), since it opened.
 size_t mb_jack_cycles_skipped(void);

@@ -26,6 +26,41 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     expect(fa.jack_server?).to eq(true)
   end
 
+  # live-low-1: the buffer size callback counts, jack_set_buffer_size asks
+  # (on jackd it changes every client's period), and a playback follows
+  it 'counts period changes, sets the buffer size, and lets a playback follow the period' do
+    p = fa::Playback.new(nil, -1, client, 2, 2, 48000, 0, 0, 512, 0, 2, false, 4096, ['out_1', 'out_2']).tap { |pb| @opened << pb }
+    start = JackDummy.period
+    expect(p.period).to eq(start)
+    expect(p.underruns).to eq(p.stats[:underruns])
+    changes = fa.jack_period_changes
+    expect(fa.jack_info[:period_changes]).to eq(changes)
+
+    expect(fa.jack_set_buffer_size(1024)).to eq(0)
+    wait_until! { fa.jack_period_changes > changes && fa.jack_info[:buffer_size] == 1024 }
+    p.period = 1024
+    expect(p.period).to eq(1024)
+    expect(p.queue_limit).to eq(2048) # (two periods)
+    p.queue_limit = 100
+    expect(p.queue_limit).to eq(2048) # (the floor follows)
+
+    fa.jack_set_buffer_size(256)
+    wait_until! { fa.jack_info[:buffer_size] == 256 }
+    p.period = 256
+    expect(p.queue_limit).to eq(2048) # (the queue only rises)
+    p.queue_limit = 100
+    expect(p.queue_limit).to eq(512)
+    expect { p.period = 8192 }.to raise_error(ArgumentError, /does not fit/)
+  ensure
+    fa.jack_set_buffer_size(start) if start && fa.jack_info
+  end
+
+  it 'refuses a period for a miniaudio playback' do
+    p = fa::Playback.new([:null], -1, 'x', 2, 2, 48000, 0, 0, 4096, 0, 2, false, 0).tap { |pb| @opened << pb }
+    expect { p.period = 256 }.to raise_error(ArgumentError, /Only a JACK playback/)
+    expect(p.underruns).to eq(0)
+  end
+
   it 'opens one client and reports the server settings' do
     expect(fa.jack_info).to be_nil
     fa.jack_open(client)
