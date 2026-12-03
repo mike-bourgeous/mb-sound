@@ -15,7 +15,21 @@ require 'objspace'
 # to the VM or Numo (no source file) count in the totals but not in #top.
 # Debug checks that walk graphs on the render path are off meanwhile
 # (Session::Strip.structure_check, which spec_helper turns on).
+#
+# Budgets are for the C kernels: under MB_SOUND_KERNELS=check or ruby the
+# mirrors allocate per sample (about 30,000 objects a buffer for the small
+# song), so #measure skips the example there.  With GC off, everything a
+# window allocates stays until it ends (with its allocation record and the
+# walk's keys, about 0.8 kB an object), so a window stops with
+# WindowTooBig past MAX_OBJECTS instead of growing the process without
+# bound (fixes-22: render_allocations_spec in check mode reached 27 GB).
 module AllocationBudget
+  # Objects one measured window may allocate (about 1.6 GB of memory with
+  # GC off; budgeted windows allocate at most a few hundred thousand).
+  MAX_OBJECTS = 2_000_000
+
+  class WindowTooBig < RuntimeError; end
+
   Result = Struct.new(:buffers, :objects, :bytes, :sites, keyword_init: true) do
     def objects_per_buffer = objects.to_f / buffers
     def bytes_per_buffer = bytes.to_f / buffers
@@ -38,9 +52,31 @@ module AllocationBudget
     end
   end
 
+  # Why allocation budgets can't be measured with the current kernel modes
+  # (a String), or nil when every kernel runs C.
+  def self.unmeasurable
+    k = MB::Sound::Kernels
+    modes = k.overrides.reject { |_, m| m == :c }
+    return nil if k.mode == :c && modes.empty?
+
+    shown = k.mode == :c ? modes.map { |n, m| "#{n}=#{m}" }.join(',') : k.mode
+    "allocation budgets measure the C kernels; with kernels #{shown} the Ruby mirrors allocate per sample"
+  end
+
+  # Skips the running example (RSpec's skip, which marks it skipped).
+  def self.skip_example(reason)
+    RSpec.current_example.example_group_instance.skip(reason)
+  end
+
   # Runs the block +buffers+ times in the measured window (after the
-  # caller's warm-up).  Returns a Result.
-  def self.measure(buffers:)
+  # caller's warm-up).  Returns a Result.  Skips the current example when
+  # kernels aren't all C (see .unmeasurable), and raises WindowTooBig once
+  # the window passes +max_objects+.
+  def self.measure(buffers:, max_objects: MAX_OBJECTS)
+    if (reason = unmeasurable)
+      skip_example(reason)
+    end
+
     root = File.expand_path('../..', __dir__)
     check = MB::Sound::Session::Strip.structure_check
     MB::Sound::Session::Strip.structure_check = false
@@ -49,26 +85,38 @@ module AllocationBudget
     gen = GC.count
     a0 = GC.stat(:total_allocated_objects)
     ObjectSpace.trace_object_allocations do
-      buffers.times { yield }
+      buffers.times do |i|
+        yield
+        n = GC.stat(:total_allocated_objects) - a0
+        next if n <= max_objects
+
+        raise WindowTooBig, format('the measured window allocated %d objects in %d of %d buffers (%.0f a buffer), over %d: stopped, since GC is off while it runs', n, i + 1, buffers, n.to_f / (i + 1), max_objects)
+      end
     end
     objects = GC.stat(:total_allocated_objects) - a0
 
-    sites = Hash.new { |h, k| h[k] = [0, 0] }
+    # Counted by [file, line, class] first: with GC still off, one Array
+    # and the file String an object, not a formatted key each
+    raw = Hash.new { |h, k| h[k] = [0, 0] }
     bytes = 0
     ObjectSpace.each_object do |o|
       next unless ObjectSpace.allocation_generation(o) == gen
       file = ObjectSpace.allocation_sourcefile(o) or next
       size = ObjectSpace.memsize_of(o)
       bytes += size
-      klass = Kernel.instance_method(:class).bind_call(o)
-      key = "#{file.delete_prefix("#{root}/").sub(%r{\A.*/gems/}, 'gem ')}:#{ObjectSpace.allocation_sourceline(o)} #{klass}"
-      s = sites[key]
+      s = raw[[file, ObjectSpace.allocation_sourceline(o), Kernel.instance_method(:class).bind_call(o)]]
       s[0] += 1
       s[1] += size
     end
+    sites = Hash.new { |h, k| h[k] = [0, 0] }
+    raw.each do |(file, line, klass), (c, b)|
+      s = sites["#{file.delete_prefix("#{root}/").sub(%r{\A.*/gems/}, 'gem ')}:#{line} #{klass}"]
+      s[0] += c
+      s[1] += b
+    end
     Result.new(buffers: buffers, objects: objects, bytes: bytes, sites: sites)
   ensure
-    MB::Sound::Session::Strip.structure_check = check
+    MB::Sound::Session::Strip.structure_check = check unless check.nil?
     ObjectSpace.trace_object_allocations_clear
     GC.enable
   end
