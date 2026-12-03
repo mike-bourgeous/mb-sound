@@ -292,7 +292,7 @@ RSpec.describe('script runner scripts', :smoke) do
       text, status = runs.take('dropout_probe live')
       expect(status).to be_success, text
       # (the adaptive queue's notes about the dropouts it was made to have)
-      expect_script_warnings(/Audio dropout: raising the output queue/, /No audio dropouts for [\d.]+ s: lowering/)
+      expect_script_warnings(/Audio dropouts?: raising the output queue/, /No audio dropouts for [\d.]+ s: lowering/)
       expect(text).to include('Likely causes:', 'Marks (things done on purpose)', "Dropout log: #{json}")
       data = JSON.parse(File.read(json))
       marks = data['marks']
@@ -311,7 +311,7 @@ RSpec.describe('script runner scripts', :smoke) do
     it 'starts processes through the process starter while playing (--inject spawn)', smoke_run: 'dropout_probe spawns' do
       text, status = runs.take('dropout_probe spawns')
       expect(status).to be_success, text
-      expect_script_warnings(/No audio dropouts for [\d.]+ s: lowering/, /Audio dropout: raising the output queue/)
+      expect_script_warnings(/No audio dropouts for [\d.]+ s: lowering/, /Audio dropouts?: raising the output queue/)
       data = JSON.parse(File.read(spawn_json))
       expect(data['marks'].map { |m| m['label'] }.uniq).to eq(['spawn'])
       expect(data['marks'].length).to be >= 3
