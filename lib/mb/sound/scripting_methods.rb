@@ -33,11 +33,15 @@ module MB
       # +description+ (also for #synth_script) is the text --save writes
       # into the graph document's header (`description: "..."`): a String,
       # or a Proc called with the parameters (e.g. to describe the patch
-      # picked with -p), returning a String or nil.
-      def effect_script(input_channels: nil, live_channels: nil, profile: nil, description: nil, **params, &block)
+      # picked with -p), returning a String or nil.  It says what the sound
+      # is; +origin+ (a String or Proc the same way) says where it came
+      # from (who made it, for which song, history), saved as the
+      # document's descriptive metadata (`meta: { origin: "..." }`), out
+      # of library listings and help (`entry.meta[:origin]` reads it).
+      def effect_script(input_channels: nil, live_channels: nil, profile: nil, description: nil, origin: nil, **params, &block)
         raise ArgumentError, 'Pass a block that turns the input into a graph' unless block
         ScriptRunner.declared!(:effect, params, caller_locations(1, 1)[0]&.absolute_path)
-        r = runner(:effect, params, input_channels: input_channels, live_channels: live_channels, profile: profile, description: description)
+        r = runner(:effect, params, input_channels: input_channels, live_channels: live_channels, profile: profile, description: description, origin: origin)
         script_errors { r.run_effect(&block) }
       end
 
@@ -57,10 +61,10 @@ module MB
       #       midi.synth(voices: 6) { |v| v.hz.saw.filter(:lowpass, cutoff: v.cutoff(p.cutoff)) * v.amp_env }
       #     }
       #     MB::Sound.synth_script { |midi| midi.hz.square * midi.amp_env }   # mono
-      def synth_script(profile: nil, description: nil, **params, &block)
+      def synth_script(profile: nil, description: nil, origin: nil, **params, &block)
         raise ArgumentError, 'Provide a block that turns the MIDI input into a node graph' unless block
         ScriptRunner.declared!(:synth, params, caller_locations(1, 1)[0]&.absolute_path)
-        r = runner(:synth, params, profile: profile, description: description)
+        r = runner(:synth, params, profile: profile, description: description, origin: origin)
         script_errors { r.run_synth(&block) }
       end
 
@@ -126,6 +130,9 @@ module MB
         script = caller_locations(2, 1)[0]&.absolute_path || $0
         MB::U.sigquit_backtrace # Ctrl-\ prints every thread's backtrace
         ColorPolicy.strip_output!
+        # (MB_SOUND_SHORT_ERRORS=1 prints an error ending the script short,
+        # as for song files; fixes-21)
+        ExitClose.error_printer = ErrorFormat.method(:print_script_error)
         ScriptRunner.new(kind, params, script: script, **options)
       rescue ScriptRunner::UsageError => e
         $stderr.puts "#{File.basename(script.to_s)}: #{e.message}\n\n"

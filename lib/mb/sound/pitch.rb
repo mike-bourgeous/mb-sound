@@ -315,8 +315,16 @@ module MB
       def gain(gain) = tone.gain(gain)
       alias amp gain
       def with_phase(phase) = tone.with_phase(phase)
+      # A sine at this pitch, frequency-modulated by +tone+ with +index+
+      # in Hz, a number or a node such as an envelope (see Tone#fm):
+      # `220.hz.fm(550.hz, fm_env(0.002, 1.5) * 900)`.
       def fm(tone, index = nil) = self.tone.fm(tone, index)
+      # A sine at this pitch, frequency-modulated by +tone+ with +index+
+      # in semitones, a number or a node (see Tone#log_fm):
+      # `100.hz.log_fm(env(0.001, 0.25, 0, 0.1), 24)` drops two octaves.
       def log_fm(tone, index = nil) = self.tone.log_fm(tone, index)
+      # A sine at this pitch, phase-modulated by +tone+ with +index+ in
+      # cycles, a number or a node (see Tone#pm): `110.hz.pm(330.hz, 0.4)`.
       def pm(tone, index = nil) = self.tone.pm(tone, index)
       def fm_feedback(amount, gain: nil, dc: false) = tone.fm_feedback(amount, gain: gain, dc: dc)
       alias fm_fb fm_feedback

@@ -232,6 +232,9 @@ RSpec.configure do |config|
     # The same for the ringing-sum hint bg prints once per process
     # (GraphNode::RingHint); its specs turn it on.
     MB::Sound::GraphNode::RingHint.enabled = false
+    # The kits by kind's fallback and missing-drum lines print once per
+    # process (fixes-21: scripts too); their specs turn them on.
+    MB::Sound::Drums::InstalledKits.enabled = false
     # (no installed SoundFont plays in specs: synthetic fonts only, in the
     # folders a spec gives Sampler::FontPath.only; drum-gen-1)
     MB::Sound::Sampler::FontPath.only = []

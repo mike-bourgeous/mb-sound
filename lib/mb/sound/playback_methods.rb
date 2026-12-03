@@ -1531,7 +1531,7 @@ module MB
               span = known ? "bars 1-#{transport.bar_at(known).ceil - 1}" : "the song up to #{from.inspect}"
               if known.nil? || transport.bar_at(known) - 1 > RenderProgress::LONG_PREROLL_BARS
                 progress.notice("\e[2mrender: playing #{span} unheard first, so #{from.inspect} starts as it would in the song " \
-                                "(preroll: false, or a script's --seek, starts there fresh and sooner)\e[0m")
+                                "(preroll: false, or a song_script's --seek, starts there fresh and sooner)\e[0m")
               end
             end
             skip = RenderWindow.preroll(session, from, buffer_size: buffer_size, limit: limit, progress: progress)

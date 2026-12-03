@@ -61,11 +61,18 @@ lowpass, the classic synth filter: the number is its cutoff in hertz, and
 play A2.saw.lp4(600, resonance: 0.5).at(-16.db).for(2)
 ```
 
-The cutoff can move.  A sweep from 200 Hz up to 4 kHz over one bar and
-back down over the next:
+The cutoff can move.  `tween` goes from one value to the next and stays
+there: a rise from 200 Hz up to 4 kHz over one bar, then held open:
 
 ```ruby
 play A1.saw.lp4(tween([200.hz, 4000.hz], 1.bar), resonance: 0.6).at(-16.db).for(2.bars)
+```
+
+With `loop: true` it comes back: up over one bar, down over the next, and
+again for as long as it plays (here two bars):
+
+```ruby
+play A1.saw.lp4(tween([200.hz, 4000.hz], 1.bar, loop: true), resonance: 0.6).at(-16.db).for(2.bars)
 ```
 
 ## Envelopes

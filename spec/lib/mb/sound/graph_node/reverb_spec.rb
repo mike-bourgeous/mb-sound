@@ -442,7 +442,9 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
     it 'warns when an output is sampled again before the others' do
       out = 1.constant.reverb(:room, output_channels: 2)
       out[0].sample(100)
-      expect { out[0].sample(100) }.to output(/sampled again/).to_stderr
+      again = -> { out[0].sample(100) }
+      expect { again.() }.to output(/the reverb.* with 2 outputs had output 0 read again before the others: something reads its outputs one at a time/).to_stderr
+      expect { 3.times { again.() } }.not_to output.to_stderr # (once per call site)
     end
   end
 

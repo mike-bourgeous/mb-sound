@@ -1249,7 +1249,15 @@ module MB
         def sample_internal(count, index:)
           if @sampled_set.include?(index)
             if @sampled_set.length != @output_channels
-              warn "Output #{index} sampled again before all others sampled.  Sampled so far: #{@sampled_set}"
+              # (once per call site, not every buffer, saying which reverb and
+              # why: a persona's per-channel bounce printed 42 of these and
+              # then filtered every later render's output; fixes-21)
+              name = respond_to?(:graph_node_name) && graph_node_name ? " #{graph_node_name}" : ''
+              MB::Sound::Internal.warn_once_per_site(
+                :reverb_output_order,
+                "the reverb#{name} with #{@output_channels} outputs had output #{index} read again before the others: " \
+                "something reads its outputs one at a time (play, bounce, or mix the whole bundle)"
+              )
             end
             @sampled_set.clear
             update(count)

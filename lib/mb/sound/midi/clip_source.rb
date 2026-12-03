@@ -433,7 +433,7 @@ module MB
 
         # A note-on Event for the clip +event+ at stream +time+, or nil.
         def note_event(event, time)
-          event && Event.note_on(event.value, event.velocity, channel: @channel, time: time, pitch: event.pitch, flam: event.flam)
+          event && Event.note_on(event.value, event.velocity, channel: @channel, time: time, pitch: event.pitch, flam: event.flam, reverse: event.reverse)
         end
 
         # Seeks to +time+ seconds into the clip at the current tempo.
@@ -748,7 +748,7 @@ module MB
               seconds = event.flam.is_a?(Numeric) && event.flam > 0 ? event.flam.to_f : @flam_lead
               lead = MB::M.max((seconds * @flam_rate).round, 1) / @flam_rate
               step = from + Sequence::TempoMap.seconds_for(time - wn_from, wnps)
-              e = Event.note_on(event.value, event.velocity, channel: @channel, time: MB::M.max(step - lead, from), pitch: event.pitch, flam: event.flam)
+              e = Event.note_on(event.value, event.velocity, channel: @channel, time: MB::M.max(step - lead, from), pitch: event.pitch, flam: event.flam, reverse: event.reverse)
               @flam_queue << [e, step]
             end
             @flam_queue = @flam_queue.each_with_index.sort_by { |(e, _step), i| [e.time, i] }.map(&:first)
@@ -978,7 +978,7 @@ module MB
               # The note's length from here (its note-on may have moved to
               # a read start), in whole notes so it follows the tempo
               hint = Sequence::Duration.new(MB::M.max(cycle * @clip.length + event.start + event.length - time, 0r))
-              Event.note_on(event.value, event.velocity, channel: @channel, time: t, pitch: event.pitch, flam: event.flam, length_hint: hint)
+              Event.note_on(event.value, event.velocity, channel: @channel, time: t, pitch: event.pitch, flam: event.flam, length_hint: hint, reverse: event.reverse)
             else
               Event.note_off(event.value, channel: @channel, time: t)
             end

@@ -91,4 +91,20 @@ RSpec.describe('API guesses from the 2026-10-27 take', :aggregate_failures) do
     expect(error_of('bus').message).to include('bus needs a name: `bus(:verb) { |sig| sig.reverb(:hall, mix: 1) }`')
     expect(error_of('preset :dnb_reesee').message).to include('did you mean') # (documents keep their suggestion)
   end
+
+  # (fixes-21: the third persona round's guesses, each supported or
+  # answered with the working spelling; one row per guess)
+  it "supports or answers the third persona round's guesses" do
+    rec = 'MB::Sound::Sample.new(Numo::SFloat.new(4800).fill(0.25))'
+    # supported: a rate first, a node fm index, a stereo bundle's bounce
+    expect(run("#{rec}.lofi(18_900, bits: 12).data") == run("#{rec}.lofi(rate: 18_900, bits: 12).data")).to eq(true)
+    expect(run('220.hz.fm(660.hz, 0.2.hz.lfo.at(0..500)).sample(800).abs.max')).to be > 0.5
+    expect(run('seq(C4).n4.synth(voices: 1) { |v| v.hz.saw * v.env }.at(0.2).chorus.bounce(1.n16, bpm: 120).channel_count')).to eq(2)
+    expect(run('tween([0, 1], 1.bar).to_ruby')).to eq('tween([0, 1], 1.bar)') # (one-shot by default)
+    # answered: a chord's length, fractions as loop points, a drum machine's tune
+    expect(MB::Sound::ErrorFormat.summary(error_of('[C5, Eb5].n2'))).to include('seq([C5, Ds5]).n2')
+    expect(error_of("#{rec}.looped(0.35..0.95)").message).to include('Floats seconds', '0.100 s, 4800 samples')
+    expect(MB::Sound::ErrorFormat.summary(error_of('L.kit.tr808.tune(-3)'))).to include('did you mean L.kit.tr808.(clip, kick: { tune: 50 }')
+    expect(error_of("#{rec}.lofi([1])").message).to include('lofi(rate: 18_900, bits: 12)')
+  end
 end

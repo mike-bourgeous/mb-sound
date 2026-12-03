@@ -207,6 +207,42 @@ module MB
         end
       end
 
+      # 1 while the latest note-on is reversed, else 0 (see
+      # Notes#reverse_mark): its reverse mark (MIDI::Event#reverse, from a
+      # clip event's), or, from live MIDI 1.0, MIDI::Event::REVERSE_CC at 64
+      # or more on its channel when it played (a pedal or button held).
+      class ReverseMark < NoteNode
+        def initialize(stream, notes: nil, sample_rate: 48000)
+          super
+          @held = [false] * 16
+          @reverse = stream.first_note&.reverse ? 1.0 : 0.0
+          @node_type_name = 'Notes ReverseMark'
+        end
+
+        def value
+          @reverse
+        end
+
+        private
+
+        def level
+          @reverse
+        end
+
+        def note_on(event)
+          @reverse = event.reverse || (event.channel && @held[event.channel]) ? 1.0 : 0.0
+        end
+
+        def chase(event)
+          @reverse = event.reverse ? 1.0 : 0.0
+        end
+
+        def other(event)
+          return unless event.type == :cc && event.note == MIDI::Event::REVERSE_CC && event.channel
+          @held[event.channel] = event.raw >= 64
+        end
+      end
+
       # The latest note-on's flam mark (MIDI::Event#flam), held until the
       # next note-on: 0 for none, seconds, or DEFAULT (-1) for a mark of
       # true (the kit's spacing); see Notes#flam_mark.

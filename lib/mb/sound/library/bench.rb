@@ -353,6 +353,23 @@ module MB
           lufs.nil? || !lufs.finite? || lufs < -70
         end
 
+        # The library's instrument level of +entry+ (an instrument; fixes-21,
+        # library.md, Instrument levels): each phrase of its Bench role
+        # (#materials_for) rendered at gain 1, before the master, measured
+        # (#measure); returns [phrase key, LUFS, dBTP] of the louder one, or
+        # nil when none renders.  Phrases with no notes the entry plays (the
+        # percussion kits on the busy beat) are left out.
+        def level_of(entry)
+          rows = materials_for(entry).filter_map do |m|
+            data, = MB::Sound.with_seed(0) { prepare(*render_graph(bpm: m.bpm, max_seconds: m.max_seconds) { graph(entry, m) }) }
+            [m.key, *measure(data)]
+          rescue MB::Sound::SourceMismatch, GraphIO::LoadError => e
+            raise unless e.is_a?(MB::Sound::SourceMismatch) || e.message.include?('SourceMismatch')
+            nil
+          end
+          rows.select { |r| r[1]&.finite? }.max_by { |r| r[1] }
+        end
+
         # [integrated LUFS, true peak dBTP] of +data+: the integrated
         # loudness over its first +frames+ (nil: all of it), the true peak
         # over all of it.  Effect renders are measured over their dry

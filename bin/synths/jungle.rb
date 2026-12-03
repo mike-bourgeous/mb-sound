@@ -100,7 +100,9 @@ module MB::Sound
     bpm: 165 / 2 ** (3 / 12.0), seed: 165,
     rows: {
       kick:     'X.....x...X.....|X.x.......X..x..',
-      snare:    '....X..3.3..X..3|.3..X..3....X.3.',
+      # (ghosts at 1: velocity 1/3, as the 3s pressed the shipped record
+      # before grid digits became sqrt(d / 9); fixes-21)
+      snare:    '....X..1.1..X..1|.1..X..1....X.1.',
       hat:      'x.x.x.x.x.xxx.x.|x.x.x.x.x.x.x.xx',
       open_hat: '..............x.|......x.........',
     }
@@ -282,12 +284,30 @@ module MB::Sound
     end
   end
 
-  # Where the patches came from, for preset descriptions (--save writes
-  # it into the document): +what+ is the patch (a Symbol) or a phrase.
+  # What each patch sounds like, for preset descriptions.
+  JUNGLE_ABOUT = {
+    breaks: 'a sliced two-bar funk break on key zones (one slice per key, each cutting the last) at 12 bits, through tape softclip',
+    sub: 'a sine with a little second harmonic, gliding between legato notes',
+    reese: 'two saws 16 cents apart and an octave sine under a lowpass breathing on a two-bar LFO, warmly softclipped',
+    keys: 'the tine piano with a stereo tremolo, in a hall',
+    pad: 'five saws per note with a slow attack, a Juno chorus, and a hall',
+    flute: 'triangle and sine with bandpassed breath, delayed vibrato, a dotted-eighth echo, and a hall',
+    perc: 'a ride, shaker, and crash kit (GM notes)',
+  }.freeze
+
+  # What a patch sounds like, for preset descriptions (--save writes it
+  # into the document): +what+ is the patch (a Symbol) or a phrase.  Where
+  # it came from is .jungle_origin (the document's metadata).
   def self.jungle_description(what)
-    what = "90s jungle patch :#{what}" if what.is_a?(Symbol)
-    "#{what} from bin/synths/jungle.rb, " \
-      'first made by Nev Ashdown (Skylark Junction), a fictional 90s atmospheric jungle producer, ' \
+    return "#{what}." unless what.is_a?(Symbol)
+    about = JUNGLE_ABOUT[what]
+    "90s jungle #{what}#{about && ": #{about}"}."
+  end
+
+  # Where the patches came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.jungle_origin(_what = nil)
+    'From bin/synths/jungle.rb, first made by Nev Ashdown (Skylark Junction), a fictional 90s atmospheric jungle producer, ' \
       'for the song "Memory Card" (bin/songs/memory_card.rb) ' \
       'in the persona panel experiment of 2026-10-13 (research branch research-persona-jungle).'
   end
@@ -295,6 +315,7 @@ module MB::Sound
   if main_script?(__FILE__)
     synth_script(
       description: ->(p) { jungle_description(p.patch) },
+      origin: method(:jungle_origin),
       patch: [:keys, Symbol, '-p', 'Patch to play', [:breaks, :sub, :reese, :keys, :pad, :flute, :perc]],
       cutoff: [nil, Float, '-c', 'Lowpass cutoff in Hz (breaks 16000, pad 2400)', 20.0..16000.0],
       grit: [nil, Float, 'Breaks crusher wet share 0..1 (0.25)', 0.0..1.0],

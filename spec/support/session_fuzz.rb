@@ -129,10 +129,10 @@ module SessionFuzz
   # Looping tweens (timeline-aligned): their output is a function of the
   # timeline position alone (with gains that bring them near 0.5)
   TWEENS = [
-    'tween([200.0, 1000.0], 1.bar, curve: :linear) * 0.0005', 'tween([300.0, 3000.0, 800.0], [1.beat, 3.beats]) * 0.0002',
-    'tween([0.0, 1.0, 0.3], 2.beats, curve: :bounce) * 0.5', 'tween([100.0, 900.0], 3.beats, curve: :elastic) * 0.0005',
+    'tween([200.0, 1000.0], 1.bar, curve: :linear, loop: true) * 0.0005', 'tween([300.0, 3000.0, 800.0], [1.beat, 3.beats], loop: true) * 0.0002',
+    'tween([0.0, 1.0, 0.3], 2.beats, curve: :bounce, loop: true) * 0.5', 'tween([100.0, 900.0], 3.beats, curve: :elastic, loop: true) * 0.0005',
     # (a curve per step, fewer curves than steps, uneven steps; tween-curves-1)
-    'tween([0.0, 1.0, 0.25, 0.75], [1.beat, 2.beats], curve: [:fast, :hold, :sharp]) * 0.5',
+    'tween([0.0, 1.0, 0.25, 0.75], [1.beat, 2.beats], curve: [:fast, :hold, :sharp], loop: true) * 0.5',
   ].freeze
   # Tweens that don't loop, for :timeline's bus chain check (first steps
   # long enough that launches in 2-3 bar songs land in them; fix-bus-tween-1)
@@ -140,6 +140,8 @@ module SessionFuzz
     'tween([0.0, 1.0], 4.bars, loop: false, curve: :linear)',
     'tween([0.2, 0.9, 0.4], [3.bars, 1.bar], loop: false)',
     'tween([0.1, 0.8, 0.3, 0.6], [5.beats, 7.beats, 1.bar], loop: false, curve: [:fast, :slow, :elastic])',
+    # (one-shot by default since fixes-21)
+    'tween([0.3, 0.7, 0.2], [2.bars, 1.bar], curve: :smooth)',
   ].freeze
   # Library instruments for `track :t1, ...` (light ones: one voice each)
   INSTRUMENTS = [':dnb_sub', 'L.inst.jungle.jungle_sub', ':dnb_sub'].freeze
@@ -984,6 +986,22 @@ module SessionFuzz
       # dropped the loop): a drum machine plays it by GM notes
       beat = s.pick(["grid(16, kick: 'x...x...', snare: '....x...')", "grid(16, kick: 'x..', hat: 'x.x.')", "grid(8, bd: 'x.x.', ch: '.x', cp: '..x.')"])
       "bg :#{s.bg_name}, tr808(#{beat}.loop.to_clip) * 0.5#{s.on}"
+    },
+    ->(s) {
+      # (chop-gen-1) break-chop phrases of a drummer on a drum machine
+      # (energy on the knob :busy, read for each bar's start; two-bar
+      # phrases so fills come around), a written drummer chop with a
+      # pitched and a reversed step, or chops of the shipped break on its
+      # sampler (following the session key for the climbs); chop-gen-2:
+      # pitched and reversed steps tune the 808's pinged voices and swell
+      # its snare, or play reversed on a sampler (a second voice)
+      drummer = "grid(16, kick: 'X.....x...X..x..', snare: '....X..3.2..X..3', hat: 'x.x.x.x.x.x.x.x.')"
+      case s.rng.rand(4)
+      when 0 then "bg :#{s.bg_name}, tr808(chops(#{drummer}, phrase: 2, energy: knob(:busy), seed: #{s.rng.rand(1..9)})) * 0.5#{s.on}"
+      when 1 then "bg :#{s.bg_name}, tr808(#{drummer}.chop(0, T, 2, 7, 4, T, [4, 2], 7, 8, 9, 10, T, 12, 13, [12, 0, rev: true], 15).loop) * 0.5#{s.on}"
+      when 2 then "bg :#{s.bg_name}, breakbeat(:jungle).slices(32).then { |b| chops(b, phrase: 2, seed: #{s.rng.rand(1..9)}).sampler(b) } * 0.4#{s.on}"
+      else "bg :#{s.bg_name}, #{drummer}.to_clip.chop(0, [4, 3], [12, 0, rev: true], 7, [4, 0, rev: true], 13).loop.sampler(breakbeat(:jungle).slices(16).keymap, voices: 2) * 0.4#{s.on}"
+      end
     },
     # (new commands go here, at the end)
   ].freeze

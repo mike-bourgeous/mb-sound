@@ -334,21 +334,15 @@ RSpec.describe(MB::Sound::Boom, :aggregate_failures) do
     end
   end
 
-  # Levels: one hit at the default velocity at about -26.3 LUFS through the
-  # default master (6 dB under the library's instrument loudness, so a boom
-  # sits against a 909 beat at its default level; boom-3, the maintainer's
-  # pick), or its peak at -9 dBFS there when that comes first (:cinematic's
-  # click)
+  # Levels: 6 dB under the library's instrument level (boom-3, the
+  # maintainer's pick against a 909 beat), -18 LUFS on the louder of the
+  # boom role's Bench phrases at gain 1, unless the true peak would pass +6
+  # dBTP (fixes-21, the maintainer 2026-12-02: "Level them all")
   MB::Sound::Boom.preset_names.each do |name|
-    it "plays #{name} at about -26.3 LUFS, or peaking at -9 dBFS, through the default master" do
-      MB::Sound.seed(0)
-      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
-      MB::Sound.render(out, MB::Sound.boom(described_class.home_note(name), name), seconds: 12)
-      data = out.captured.map { |c| Numo::DFloat.cast(c) }
-      peak = 20 * Math.log10(data.map { |c| c.abs.max }.max)
-      lufs = MB::Sound.loudness(data).integrated
-      expect(peak).to be <= -8.5
-      expect(lufs <= -25.3 && (lufs >= -27.3 || peak >= -9.5)).to eq(true), "#{name}: #{lufs.round(2)} LUFS, peak #{peak.round(2)} dBFS"
+    it "plays #{name} 6 dB under the library's instrument level" do
+      entry = MB::Sound::Library.index.entries(kind: :instrument).find { |e| e.family == :boom && e.name == name }
+      key, lufs, peak = MB::Sound::Library::Bench.level_of(entry)
+      expect(lufs >= -18.3 && lufs <= -17.7 || (peak - 6).abs <= 0.3 && lufs < -17.7).to eq(true), "#{name} on #{key}: #{lufs.round(2)} LUFS, #{peak.round(2)} dBTP"
     end
   end
 end

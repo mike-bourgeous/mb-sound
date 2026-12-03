@@ -30,7 +30,7 @@ module MB
         document: ->(name) { :"sq80_#{name}" } # (listed as presets/sq80_glass etc.: L.inst.sq80_glass)
 
       preset :classic, tags: %i[keys formant],
-        about: 'The voice as first built (bin/synths/sq80_voice.rb), an octave down: a formant wave, a SYNTH 3-style wave a few cents up, and a blipped PRIME an octave below them into a driven four-pole; 32nd-note filter chop and poly pressure flutter.',
+        about: 'The voice as first built, an octave down: a formant wave, a SYNTH 3-style wave a few cents up, and a blipped PRIME an octave below them into a driven four-pole; 32nd-note filter chop and poly pressure flutter.',
         transpose: -12, level: 1.99
 
       preset :flutter_pad, tags: %i[pad slow],

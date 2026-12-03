@@ -123,12 +123,47 @@ RSpec.describe MB::Sound::Tone do
     it_behaves_like 'modulation sources', :fm
 
     pending 'expected output'
+
+    def fm_run(node, buffers = 12)
+      SpecBuffers.join(Array.new(buffers) { node.sample(800).dup })
+    end
+
+    it 'takes a node as the index, playing the same as that number (fixes-21)' do
+      ref = fm_run(220.hz.fm(660.hz, 500))
+      expect(fm_run(220.hz.fm(660.hz, 500.constant))).to eq(ref)
+      expect(fm_run(MB::Sound::Pitch.new(220).fm(660.hz, 500.constant))).to eq(ref)
+    end
+
+    it 'takes an envelope as the index (an index envelope)' do
+      out = fm_run(220.hz.fm(550.hz, MB::Sound.fm_env(0.002, 0.1) * 900))
+      ref = fm_run(220.hz.fm(550.hz.at(1) * (MB::Sound.fm_env(0.002, 0.1) * 900)))
+      expect(out).to eq(ref)
+      expect(out.abs.max).to be > 0.9
+    end
+
+    it 'makes a linear pitch envelope from a node modulator and an index' do
+      out = fm_run(100.hz.fm(MB::Sound.env(0.001, 0.25, 0, 0.1), 300), 30)
+      crossings = ->(a) { (a[1..] * a[0...-1]).lt(0).count_true }
+      # 400 Hz falling to 100 Hz: about twice 100 Hz's crossings over the
+      # first 0.1 s, then 100 Hz (20 crossings per 0.1 s) after the envelope
+      expect(crossings.(out[0...4800])).to be_between(32, 60)
+      expect(crossings.(out[19200...24000])).to be_between(19, 21)
+    end
   end
 
   describe '#log_fm' do
     it_behaves_like 'modulation sources', :log_fm
 
     pending 'expected output'
+
+    it 'reads the index as semitones, a number or a node (fixes-21)' do
+      run = ->(node) { SpecBuffers.join(Array.new(60) { node.sample(800).dup }) }
+      crossings = ->(a) { (a[1..] * a[0...-1]).lt(0).count_true }
+      # 7 semitones above 100 Hz is 149.83 Hz: about 300 crossings a second
+      expect(crossings.(run.(100.hz.log_fm(1.constant, 7)))).to be_between(298, 301)
+      expect(crossings.(run.(100.hz.log_fm(1.constant, 7.constant)))).to be_between(298, 301)
+      expect(run.(100.hz.log_fm(200.hz, 2))).to eq(run.(100.hz.log_fm(200.hz.at(2))))
+    end
   end
 
   describe '#pm' do

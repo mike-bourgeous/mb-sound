@@ -1,5 +1,8 @@
 RSpec.describe('bin/synths/wave_voices.rb') do
-  before(:all) { require File.expand_path('../../../bin/synths/wave_voices.rb', __dir__) }
+  before(:all) do
+    require File.expand_path('../../../bin/synths/wave_voices.rb', __dir__)
+    require File.expand_path('../../../bin/save_presets.rb', __dir__) # (LIBRARY_LEVELS)
+  end
 
   after { MB::Sound.rewind }
 
@@ -107,7 +110,8 @@ RSpec.describe('bin/synths/wave_voices.rb') do
   it 'loads every preset to the same samples as the script, and follows the grit and cutoff params' do
     patches.product([0, 0.5, 1]).each do |p, grit|
       MB::Sound.seed(0)
-      direct = render_patch(MB::Sound.wave_voice(phrase(p), p, grit: grit), 0.5)[0]
+      # (the presets play at the library's instrument level: LIBRARY_LEVELS)
+      direct = render_patch(MB::Sound.library_level(MB::Sound.wave_voice(phrase(p), p, grit: grit), p), 0.5)[0]
       MB::Sound.seed(0)
       loaded = render_patch(MB::Sound.preset(p, midi: MB::Sound::Notes.new(phrase(p)), session: false, grit: grit), 0.5)[0]
       expect(loaded).to eq(direct), "#{p} grit #{grit}"

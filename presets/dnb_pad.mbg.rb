@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 9,
+graph 17,
   name: "dnb_pad",
   kind: :synth,
-  saved: "2026-11-07T04:26:29Z",
-  mb_sound: "0.12.0.usegit (debcdfb)",
+  saved: "2026-12-02T07:16:38Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/dnb.rb",
-  description: "Drum & bass patch :pad from bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm).",
+  description: "Drum & bass pad: a minor-ninth pad: three detuned saws per note, a slow swell, a hall.",
+  meta: { origin: "From bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, for the song \"Tunnel Vision\" (bin/songs/tunnel_vision.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." },
   options: { patch: :pad, lfo_depth: nil, lfo_bars: nil, resonance: nil, slope: nil, low_cut: nil, drive: nil, glide: nil, decay: nil, grit: nil, echo: nil, drop: nil }
 inputs midi: :notes
 param :cutoff, (20.0..10000.0).at(2600.0), description: "Lowpass cutoff in Hz (reese 2400 around its LFO, sub 110, neuro 600 and pluck 500 under their envelopes, pad 2600)"
@@ -18,4 +19,4 @@ synth(midi, voices: 10, seed: drawn_seed(900450186894289455)) { |v|
     p.saw
   }
   saws.lp4(cutoff, resonance: 0.1) * v.env(attack, 0.5, 0.8, release, gm: false) * 0.25
-}.filter(:highpass, cutoff: 200, quality: 0.7).reverb(:hall, mix: 0.35, output_channels: 2)
+}.filter(:highpass, cutoff: 200, quality: 0.7).reverb(:hall, mix: 0.35, output_channels: 2).at(7.3.db)

@@ -72,6 +72,11 @@ module MB
           @inner.steered?
         end
 
+        # The note marks the generator's events may carry (Generator#marks).
+        def marks
+          @inner.marks
+        end
+
         # The decision lead of a steered generator (see Steer), or nil.
         def lead
           @inner.lead

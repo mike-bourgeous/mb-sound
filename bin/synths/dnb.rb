@@ -379,30 +379,45 @@ module MB::Sound
     end
   end
 
-  # What a patch's preset description adds after where it came from (see
-  # .dnb_description).
+  # What each patch sounds like, for preset descriptions (see
+  # .dnb_description); the reese adds how its knobs work.
   DNB_ABOUT = {
-    reese: 'Its cutoff breathes on a tempo LFO (lfo_depth octaves either side, one cycle every lfo_bars bars; both turn live); ' \
+    reese: 'six detuned saws through a 4-pole lowpass breathing on a tempo LFO, softclipped, highpassed off the sub.  ' \
+      'Its cutoff breathes on a tempo LFO (lfo_depth octaves either side, one cycle every lfo_bars bars; both turn live); ' \
       'lfo_depth: 0 leaves the cutoff to cutoff alone, which takes a number, a knob, or a tween ' \
       '(preset :dnb_reese, midi: clip, lfo_depth: 0, cutoff: tween([300.hz, 3000.hz], 4.bars)).  ' \
       'slope: 12 swaps lp4 (24 dB/octave) for a 2-pole lowpass on the same resonance knob, chosen when it builds ' \
-      '(preset :dnb_reese, midi: clip, slope: 12); low_cut (two highpasses, 150 Hz) turns live, 0 letting the fundamental through.',
+      '(preset :dnb_reese, midi: clip, slope: 12); low_cut (two highpasses, 150 Hz) turns live, 0 letting the fundamental through',
+    sub: 'one sine through a 110 Hz lowpass, gliding between legato notes, with a quiet second and third harmonic for small speakers',
+    neuro: 'the switch-up bass: saws and a square an octave up into a diode ladder jumping on sixteenths, talking formants, a crusher, squeezed',
+    pad: 'a minor-ninth pad: three detuned saws per note, a slow swell, a hall',
+    pluck: 'a liquid pluck: a square through a closing lowpass, a dotted-eighth delay, and a plate',
+    boom: 'the impact: a sine falling two octaves onto the note, into a hall',
+    drums: 'a TR-808 kit pushed to drum & bass tunings (GM notes), with parallel compression',
+    master: 'a club master: a highpass, glue compression, drive into a softclipper, and a true-peak limiter',
   }.freeze
 
-  # Where the patches came from, for preset descriptions (--save writes
-  # it into the document): +what+ is the patch (a Symbol) or a phrase.
+  # What a patch sounds like, for preset descriptions (--save writes it
+  # into the document): +what+ is the patch (a Symbol) or a phrase.  Where
+  # it came from is .dnb_origin (the document's metadata).
   def self.dnb_description(what)
+    return "#{what}." unless what.is_a?(Symbol)
     about = DNB_ABOUT[what]
-    what = "Drum & bass patch :#{what}" if what.is_a?(Symbol)
-    "#{what} from bin/synths/dnb.rb, " \
-      'first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, ' \
+    "Drum & bass #{what}#{about && ": #{about}"}."
+  end
+
+  # Where the patches came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.dnb_origin(_what = nil)
+    'From bin/synths/dnb.rb, first made by Kez Volta, a fictional modern EDM / UK drum & bass producer-DJ, ' \
       'for the song "Tunnel Vision" (bin/songs/tunnel_vision.rb) ' \
-      "in the persona panel experiment of 2026-10-13 (research branch research-persona-edm).#{about && " #{about}"}"
+      'in the persona panel experiment of 2026-10-13 (research branch research-persona-edm).'
   end
 
   if main_script?(__FILE__)
     synth_script(
       description: ->(p) { dnb_description(p.patch) },
+      origin: method(:dnb_origin),
       patch: [:reese, Symbol, '-p', 'Patch to play', [:reese, :sub, :neuro, :pad, :pluck, :boom, :drums]],
       cutoff: [nil, Float, '-c', 'Lowpass cutoff in Hz (reese 2400 around its LFO, sub 110, neuro 600 and pluck 500 under their envelopes, pad 2600)', 20.0..10000.0],
       lfo_depth: [nil, Float, 'Reese cutoff LFO depth in octaves either side of the cutoff (0.8; 0 for no LFO)', 0.0..1.0],

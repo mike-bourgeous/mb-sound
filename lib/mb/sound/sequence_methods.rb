@@ -34,12 +34,12 @@ module MB
       end
 
       # Note marks an #events row may give in its trailing Hash.
-      EVENT_MARKS = [:probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam].freeze
+      EVENT_MARKS = [:probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, :reverse].freeze
 
       # Returns a Sequence::Clip of explicit events, one Array per event:
       # [start, length, value, velocity], plus a Hash of note marks
       # (probability:, accented:, slid:, condition: [n, from], fill_mark:
-      # [:fill or :nofill, name], pitch: semitones, flam: true or seconds) when it has any.  Starts and lengths are
+      # [:fill or :nofill, name], pitch: semitones, flam: true or seconds, reverse: true) when it has any.  Starts and lengths are
       # whole notes (exact Rationals); values are note numbers (or any
       # number, or a Pitch).  This is how graph documents and #to_ruby
       # write clips that have no recipe (a recorded or captured clip,
@@ -66,6 +66,7 @@ module MB
           raise ArgumentError, "Event marks are a Hash (got #{marks.inspect})" unless marks.is_a?(Hash)
           unknown = marks.keys - EVENT_MARKS
           raise ArgumentError, "Unknown event marks #{unknown.map(&:inspect).join(', ')} (#{EVENT_MARKS.join(', ')})" unless unknown.empty?
+          marks = marks.merge(reverse: Sequence::Event.reverse_mark(marks[:reverse])) if marks.key?(:reverse)
           Sequence::Event.new(start: start.to_r, length: len.to_r, value: value, velocity: velocity, **marks)
         }
         length = length.check_length("events' length:").whole_notes if length.is_a?(Sequence::Duration)
@@ -351,16 +352,21 @@ module MB
       # +step+, along +curve+ (a MB::Sound::Curve name such as :smoothstep
       # (default), :elastic, :bounce, :squiggle, :steps, :back, a Curve, or a
       # Proc): automation for a cutoff, a detune, a mix, ... following the
-      # session's tempo and timeline.  +step+ is the time between two
-      # keyframes, not the length of the whole tween: a length (e.g.
-      # `1.bar`, `2.beats`, `3.n16`; a plain number counts bars) or an
-      # Array of lengths, one per value (cycling), so N values take N steps
-      # per loop (N - 1 to reach the last one).  Values are keyframes: each is the
-      # output at the start of its step, and the step tweens to the next
-      # value (arriving as the next step starts, or after +time+ and then
-      # holding).  The last value holds, or with +loop: true+ (default)
-      # tweens back to the first over the last step; repeat a value to hold
-      # it.  +overshoot:+ and +cycles:+ go to a named curve.
+      # session's tempo.  A tween plays once and holds its last value:
+      # `tween([300.hz, 3000.hz], 2.bars)` rises over two bars and stays
+      # open.  It starts at its first keyframe when it launches, wherever
+      # that is on the timeline.  +loop: true+ repeats it (back to the
+      # first value over the last step), for LFO-like sweeps.
+      #
+      # +step+ is the time between two keyframes, not the length of the
+      # whole tween: a length (e.g. `1.bar`, `2.beats`, `3.n16`; a plain
+      # number counts bars) or an Array of lengths, one per value
+      # (cycling), so N values reach the last one after N - 1 steps (and
+      # take N steps per loop when looping).  Values are keyframes: each is
+      # the output at the start of its step, and the step tweens to the
+      # next value (arriving as the next step starts, or after +time+ and
+      # then holding); repeat a value to hold it.  +overshoot:+ and
+      # +cycles:+ go to a named curve.
       #
       # +curve+ may be a list, one curve per step (step i, from value i to
       # the next, takes entry i), cycling like +step+ lengths when shorter:
@@ -376,7 +382,8 @@ module MB
       # step the timeline is in, from wherever that step would be (since
       # 2026-10-11; it used to hold the first keyframe for the launch bar).
       # +align: :launch+ counts its cycles from the launch instead, so it
-      # starts at its first keyframe wherever it is launched.
+      # starts at its first keyframe wherever it is launched (+align:+
+      # matters only for looping tweens).
       #
       # Pitches (`300.hz`, Notes) tween in octaves and give Hz, so cutoffs
       # move evenly in pitch and overshoots stay above 0 Hz; plain numbers
@@ -384,21 +391,25 @@ module MB
       # numbers raises.  Built on a Clip (Sequence::Clip#tween), so clips of
       # values tween the same way.
       #
-      #     # 300 -> 3000 Hz during bar 1, 3000 -> 800 during bar 2, back to 300 during bar 3
-      #     # (three bars per loop: the length is per step)
-      #     bg :pad, 110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz, 800.hz], 1.bar, curve: :elastic), quality: 4) * 0.3
-      #     tween([0, 1, 0.3], 1.bar, curve: :bounce, loop: false)    # a bouncing mix knob, then 0.3
+      # (Until 2026-12-01 tweens looped by default; documents saved before
+      # then load with +loop: true+ where they gave no +loop:+.)
+      #
+      #     # a filter that opens over two bars and stays open
+      #     bg :pad, 110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz], 2.bars), quality: 4) * 0.3
+      #     tween([0, 1, 0.3], 1.bar, curve: :bounce)    # a bouncing mix knob, then 0.3
       #     tween([0, 12, 12, 7], 2.beats, curve: :steps, cycles: 4)  # stepped automation, holding 12 for a step
-      #     tween([200, 1000], 1.bar, align: :launch)  # from 200 wherever it launches
+      #     # looping: 300 -> 3000 Hz during bar 1, 3000 -> 800 during bar
+      #     # 2, back to 300 during bar 3 (three bars per loop: the length
+      #     # is per step)
+      #     bg :pad, 110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz, 800.hz], 1.bar, curve: :elastic, loop: true), quality: 4) * 0.3
+      #     tween([200, 1000], 1.bar, loop: true, align: :launch)  # a loop from 200 wherever it launches
       #     # a curve per step: up fast, slowly down to 0.4, hold it for a
-      #     # bar, jump to 0.8, then back to 0 along :sharp
+      #     # bar, then jump to 0.8 and stay there (looping, the last
+      #     # step's :sharp would take it back to 0)
       #     tween([0, 1, 0.4, 0.8], [1.beat, 3.beats, 1.bar, 2.beats], curve: [:fast, :slow, :hold, :sharp])
-      #     # 2 bars per step: up for 2 bars, down for 2 (5000 Hz after 2
-      #     # bars, back at 100 Hz after 4), then 2 bars from 100 to 100
-      #     # (the loop back to the first keyframe): 6 bars per loop
-      #     tween([100.hz, 5000.hz, 100.hz], 2.bars)
-      #     tween([100.hz, 5000.hz], 2.bars)   # up and down in 4 bars
-      def tween(values, step = 1.bar, curve: :smoothstep, time: nil, overshoot: nil, cycles: nil, log: nil, loop: true, align: :timeline)
+      #     tween([100.hz, 5000.hz, 100.hz], 2.bars)   # up for 2 bars, down for 2, then holds 100 Hz
+      #     tween([100.hz, 5000.hz], 2.bars, loop: true)   # up and down in 4 bars, again and again
+      def tween(values, step = 1.bar, curve: :smoothstep, time: nil, overshoot: nil, cycles: nil, log: nil, loop: false, align: :timeline)
         values = Array(values)
         raise ArgumentError, 'A tween needs at least one value' if values.empty?
         Sequence::Clip.tween_values(values, log) # checks the values early

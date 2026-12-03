@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "grain_pad",
   kind: :synth,
-  saved: "2026-11-13T02:12:13Z",
-  mb_sound: "0.12.0.usegit (db7df14)",
+  saved: "2026-12-02T07:18:54Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
-  description: "Grain pad: a cloud of short grains read from a two-second tone bounced from oscillators (an A3 triangle with upper partials slightly off their harmonics, slowly beating), each grain tuned to the note, spread in stereo (granular; from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Grain pad: a cloud of short grains read from a two-second tone bounced from oscillators (an A3 triangle with upper partials slightly off their harmonics, slowly beating), each grain tuned to the note, spread in stereo (granular)",
   tags: [:granular, :grains, :cloud, :pad],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :grain_pad }
 inputs midi: :notes
 param :position, (0.0..1.0).at(0.35), description: "Where in the source tone the grains read (0..1)"
@@ -21,4 +22,4 @@ asset "assets/grain_source.flac", sha256: "3f47e73fe641ac9fed3cdb0bba33b63ff0253
 
 synth(midi, voices: 6) { |v|
   Sample["assets/grain_source.flac"].grains(freq: v.freq, trigger: v.trigger, max_grains: 16, density: density, size: size, position: position, spread: spread, pitch_spread: detune, pan_spread: 0.7) * v.env(attack, 0.5, 0.9, release, gm: false) * 0.38
-}
+}.at(-0.4.db)

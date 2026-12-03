@@ -121,6 +121,11 @@ module MB
         # which print through their lineage.
         BUILDER_CLASSES = %w[MB::Sound::Drums::Builder MB::Sound::Drums::Hit MB::Sound::Sample].freeze
 
+        # Classes whose methods sort with the node DSL (fixes-21: `help
+        # ".fm"` led with the drum hit's fm, and a persona read it as the
+        # oscillator's): the oscillators people write most.
+        PRIMARY_CLASSES = %w[MB::Sound::Tone MB::Sound::Pitch].freeze
+
         # Where an entry sorts among others of its name (lower first):
         # console, node DSL, builders and views people write (above), other
         # surfaces; undocumented ones last (see #find_all).
@@ -128,7 +133,11 @@ module MB
           base = case entry.surface
                  when 'console' then 0
                  when 'GraphNode DSL' then 1
-                 else BUILDER_CLASSES.include?(entry.owner.name) ? 2 : 3
+                 else
+                   if PRIMARY_CLASSES.include?(entry.owner.name) then 1
+                   elsif BUILDER_CLASSES.include?(entry.owner.name) then 2
+                   else 3
+                   end
                  end
           entry.documented? ? base : base + 10
         end
@@ -205,6 +214,10 @@ module MB
         def entries_for(mod, surface)
           mod.public_instance_methods(false).sort.map { |n|
             um = mod.instance_method(n)
+            # (past modules prepended to +mod+, to its own definition: help
+            # :bg read Reference::FollowsClip's undocumented wrapper;
+            # fixes-21)
+            um = um.super_method while um.owner != mod && um.super_method
             Entry.new(name: n, owner: mod, surface: surface, original: (um.original_name == n ? nil : um.original_name), unbound: um)
           }
         end

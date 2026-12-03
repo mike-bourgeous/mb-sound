@@ -1,12 +1,13 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 7,
+graph 17,
   name: "square_bass",
   kind: :synth,
-  saved: "2026-10-30T06:34:54Z",
-  mb_sound: "0.12.0.usegit (28b121e2)",
+  saved: "2026-12-02T07:18:28Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/wave_voices.rb",
-  description: "Wave voice :square_bass: Plucked square bass for bass lines: a square plus a saw an octave down, a resonant 4-pole plucked 4 octaves open by a fast envelope; grit 0..1 holds the oscillators at the Ensoniq DOC's 38.46 kHz (from bin/synths/wave_voices.rb: the research-sq80 prototype voice of 2026-10-06, rebuilt from library nodes in protos-1, 2026-10-23)",
+  description: "Wave voice :square_bass: Plucked square bass for bass lines: a square plus a saw an octave down, a resonant 4-pole plucked 4 octaves open by a fast envelope; grit 0..1 holds the oscillators at the Ensoniq DOC's 38.46 kHz",
+  meta: { origin: "From bin/synths/wave_voices.rb: the research-sq80 prototype voice of 2026-10-06, rebuilt from library nodes in protos-1, 2026-10-23." },
   options: { patch: :square_bass, voices: nil }
 inputs midi: :notes
 param :grit, (0.0..1.0).at(0.0), description: "Grit 0..1: the oscillators held at the DOC's 38.46 kHz, aliasing (1: the prototype's grit)"
@@ -21,4 +22,4 @@ synth(midi, voices: 4) { |v|
   amp = v.env([[1.0, 0.002], [0.8, 0.3], [0.7, 0.3], [0.0, 0.12]], release_at: 3, curve: 0, sensitivity: 0.5..1.0)
   out = (mix * 0.35).lp4(cut, resonance: reso, drive: 2.5, tuning: :hardware) * amp
   out * 3.08
-}
+}.at(-2.3.db)

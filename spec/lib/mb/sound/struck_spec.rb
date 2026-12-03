@@ -132,22 +132,14 @@ RSpec.describe(MB::Sound::Struck, :aggregate_failures) do
     end
   end
 
-  # Levels: about -20.3 LUFS through the default master on Struck.phrase
-  # (the membrane's peak caps it lower: below full scale)
+  # Levels: the library's instrument level, -12 LUFS on the louder of the
+  # struck role's Bench phrases at gain 1, or the true peak at +6 dBTP (the
+  # membrane; fixes-21, the maintainer 2026-12-02: "Level them all")
   MB::Sound::GraphNode::ModalResonator.presets.keys.each do |name|
-    it "plays #{name} at about -20.3 LUFS on its phrase" do
-      MB::Sound.seed(1)
-      phrase = described_class.phrase(name)
-      clip = phrase | phrase | phrase | phrase
-      MB::Sound.bpm(100)
-      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
-      MB::Sound.render(out, MB::Sound.struck(clip, name), bars: 4)
-      data = out.captured.map { |c| Numo::SFloat.cast(c) }
-      if name == :membrane
-        expect(data.map { |c| c.abs.max }.max).to be_between(0.5, 0.9)
-      else
-        expect(MB::Sound.loudness(data).integrated).to be_within(1).of(-20.3)
-      end
+    it "plays #{name} at the library's instrument level" do
+      entry = MB::Sound::Library.index.entries(kind: :instrument).find { |e| e.family == :struck && e.name == name }
+      key, lufs, peak = MB::Sound::Library::Bench.level_of(entry)
+      expect(lufs >= -12.3 && lufs <= -11.7 || (peak - 6).abs <= 0.3 && lufs < -11.7).to eq(true), "#{name} on #{key}: #{lufs.round(2)} LUFS, #{peak.round(2)} dBTP"
     ensure
       MB::Sound.bpm(120)
     end
