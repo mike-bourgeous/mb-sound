@@ -22,6 +22,15 @@ module MB
       #   (the hit's velocity, held), #bursts (repeated hits: claps),
       #   #repeats (the hit again at given delays), #mix.
       #
+      # Per-hit pitch and reverse (chop-gen-2): when the kit's source may
+      # carry pitch marks (a drummer chop's `[k, 2]`, Drums.pitched?),
+      # #body, #fm, #boom, and #sample follow each hit's mark (#pitch_mark:
+      # semitones, held from the hit), so climbing snares climb; #noise,
+      # #click, and #metal keep their pitch.  When it may carry reverse
+      # marks (Drums.reversed?), #sample plays reverse-marked hits
+      # backwards; a voice without a #sample plays them as a swell
+      # (MIDI::Transform::Swell; see Machine#build_voice).
+      #
       # Layers are graph nodes, so they mix with + and scale with *, and
       # every other DSL method works on them too:
       #
@@ -39,7 +48,7 @@ module MB
         # Layer and helper names, which knobs may not use.
         METHODS = [
           :trigger, :t, :velocity, :env, :sweep, :body, :ping, :noise, :click, :metal, :sample, :fm, :bursts, :repeats, :mix, :boom,
-          :knobs, :name, :machine, :hz,
+          :knobs, :name, :machine, :hz, :pitch_mark, :pitched, :sampled?,
         ].freeze
 
         # The voice name.
@@ -52,15 +61,61 @@ module MB
         attr_reader :knobs
 
         # Made by Drums::Machine for each voice of a kit: +trigger+ is the
-        # accented trigger, +knobs+ the voice's knob values.
-        def initialize(trigger, knobs:, name:, machine:)
+        # accented trigger, +knobs+ the voice's knob values.  +pitch+ and
+        # +reverse+ (nodes, or nil when the source carries no such marks)
+        # are the hits' pitch marks (semitones) and reverse marks (0 or 1),
+        # held from each hit: Taps the Voice fills from its Notes
+        # (Notes#pitch_mark, #reverse_mark), like the trigger.
+        def initialize(trigger, knobs:, name:, machine:, pitch: nil, reverse: nil)
           @trigger = trigger
           @knobs = knobs.dup.freeze
           @name = name
           @machine = machine
+          @pitch = pitch
+          @reverse = reverse
+          @pitch_used = false # (#pitch_used?)
+          @reverse_used = false # (#reverse_used?)
+          @ratio = nil # (#pitched: 2 ** (pitch / 12), made once)
+          @sampled = false # (#sampled?)
           @knobs.each_key do |k|
             define_singleton_method(k) { @knobs[k] }
           end
+        end
+
+        # The hit's pitch mark in semitones (a node held from each hit, from
+        # the source's marks: a drummer chop's `[k, 2]`), or 0 when the
+        # kit's source carries none.
+        def pitch_mark
+          return 0 unless @pitch
+          @pitch_used = true
+          @pitch
+        end
+
+        # +freq+ (Hz, a Pitch, or a node) raised by each hit's #pitch_mark: a
+        # tonal layer of your own following the marks (#body and #fm do).
+        def pitched(freq)
+          f = Drums.hz(freq)
+          return f unless @pitch
+          @ratio ||= Drums.exp2(pitch_mark * (1 / 12.0))
+          f * @ratio
+        end
+
+        # True if the voice's layers read the hits' pitch marks (#pitch_mark;
+        # the Voice then fills its pitch Tap).
+        def pitch_used?
+          @pitch_used
+        end
+
+        # True if the voice's layers read the hits' reverse marks (a
+        # #sample of a source with reverse marks).
+        def reverse_used?
+          @reverse_used
+        end
+
+        # True once the voice's block has played a #sample: its reversed
+        # hits play backwards (a voice without one swells instead).
+        def sampled?
+          @sampled
         end
 
         # The value of knob +k+.
@@ -106,7 +161,7 @@ module MB
         # at 4x the pitch); +drop+ and +drop_time+ add a second, slower
         # bend (a tom's droop).  Alias #ping.
         def body(freq, decay: 0.3, sweep: 0, sweep_time: 0.03, drop: 0, drop_time: 0.1, phase: 0)
-          f = Drums.hz(freq)
+          f = pitched(freq)
           bend = mult(self.sweep(sweep, sweep_time), self.sweep(drop, drop_time, curve: 30))
           @trigger.ping(one?(bend) ? f : bend * f, decay: decay, phase: phase)
         end
@@ -148,7 +203,9 @@ module MB
         # Sampler::Instrument#play (`interpolation: :none, mips: false` is
         # the grainy drop-sample read).
         def sample(sample, tune: 0, decay: nil, curve: 60, interpolation: :optimal, mips: nil)
+          @sampled = true
           inst = sample.is_a?(MB::Sound::Sampler::Instrument) ? sample : sample.to_instrument(keytrack: 0)
+          tune = (tune.is_a?(MB::Sound::Interval) ? tune.semitones : tune) + pitch_mark if @pitch
           root = inst.regions.first&.root || inst.regions.first&.sample&.root || 60
           options = { trigger: @trigger, number: root, interpolation: interpolation }
           options[:mips] = mips unless mips.nil?
@@ -163,8 +220,16 @@ module MB
             # -74 dBFS); a ringing hit keeps its pitch
             options[:shift] = tune
           end
-          s = inst.play(**options)
-          s * (decay.nil? ? velocity : env(decay, curve: curve))
+          amp = decay.nil? ? velocity : env(decay, curve: curve)
+          return inst.play(**options) * amp unless @reverse
+
+          # Reverse-marked hits on the instrument's reversed regions (the
+          # hit's first sixteenth, backwards), held at the velocity: the
+          # decay envelope shapes forward hits only
+          @reverse_used = true
+          r = @reverse
+          back = inst.reversed(MB::Sound::Sampler::Instrument.reverse_samples).play(**options.merge(trigger: @trigger * r))
+          inst.play(**options.merge(trigger: @trigger * (1.0 - r))) * amp + back * velocity
         end
 
         # A two-operator FM tone restarted by every hit: a sine carrier at
@@ -174,7 +239,7 @@ module MB
         # envelope of +decay+.  +sweep+ and +sweep_time+ bend the pitch as
         # for #body.
         def fm(freq, ratio: 1.4, index: 0.5, decay: 0.3, index_decay: nil, sweep: 0, sweep_time: 0.03)
-          f = Drums.hz(freq)
+          f = pitched(freq)
           bend = self.sweep(sweep, sweep_time)
           f = bend * f unless one?(bend)
           fnode = f.is_a?(Numeric) ? f.constant : f
@@ -195,7 +260,7 @@ module MB
         #     kit { voice(:boom, gm: 49) { |h| h.boom(:impact) }; tr909 except: :crash }
         def boom(name = :cinematic, tune: nil, **settings)
           s = MB::Sound::Boom.settings(name, **settings)
-          MB::Sound::Boom.voice(@trigger, tune.nil? ? MB::Sound::Boom.home_note(name).frequency : tune, s.slice(*MB::Sound::Boom::VOICE_KEYS))
+          MB::Sound::Boom.voice(@trigger, pitched(tune.nil? ? MB::Sound::Boom.home_note(name).frequency : tune), s.slice(*MB::Sound::Boom::VOICE_KEYS))
         end
 
         # The trigger repeated +count+ times +spacing+ apart (seconds or a

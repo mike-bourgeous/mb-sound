@@ -100,6 +100,31 @@ module MB
         ],
       }.freeze
 
+      # The drummer each shipped break was played from (grid rows in
+      # sixteenths; jungle: bin/synths/jungle.rb's .jungle_record), so
+      # generators know where its kicks, snares, and ghosts are (#chops).
+      BREAK_DRUMMERS = {
+        jungle: {
+          kick:     'X.....x...X.....|X.x.......X..x..',
+          snare:    '....X..3.3..X..3|.3..X..3....X.3.',
+          hat:      'x.x.x.x.x.xxx.x.|x.x.x.x.x.x.x.xx',
+          open_hat: '..............x.|......x.........',
+        }.freeze,
+      }.freeze
+
+      # The drummer rows (BREAK_DRUMMERS) of +slices+ when they are a
+      # shipped break cut into its sixteenths (`breakbeat(:jungle).slices(32)`,
+      # names allowed), else nil.
+      def self.break_drummer(slices)
+        s = slices.sample
+        return nil unless s.lineage.nil? && s.file && (name = breakbeat_name(s.file))
+        rows = BREAK_DRUMMERS[name] or return nil
+        steps = rows.values.first.delete('|').length
+        root = slices
+        root = root.lineage[0] while root.lineage && root.lineage[1] == :name && root.lineage[0].is_a?(Sample::Slices)
+        root.lineage && root.lineage[1] == :slices && root.lineage[2] == [steps] && root.lineage[3].empty? ? rows : nil
+      end
+
       # A break that ships with mb-sound (see BREAKS): a Sample with its
       # tempo, to slice and chop (`breakbeat(:jungle).slices(32)`, then
       # `brk.chop(:k, T, [:s, 2], brk[:s].rev)`).  Prints as
@@ -165,12 +190,22 @@ module MB
       end
       alias soundfont sf2
 
-      # A chop pattern for +slices+ (see Sample::Slices#chop).
+      # A chop pattern for +slices+ (see Sample::Slices#chop), or of a
+      # drummer (a grid or drum clip: Sequence::Chop, Clip#chop), in the
+      # same steps.  +reverse+ and +pitch+ are for drummers (Sequence::Chop).
       #
       #     amen = chop(brk, :k, T, :h, :g, [:s, 2], brk[:s].rev)
-      def chop(slices, *steps, per: 1/16r)
-        raise ArgumentError, "chop takes slices first (rec.slices(16)), got #{slices.inspect}" unless slices.is_a?(Sample::Slices)
-        slices.chop(*steps, per: per)
+      #     tr909(chop(drummer, 0, T, 2, 7, 4, T, 6, 7, 8, 9, 10, T, 12, 13, [12, 0, rev: true], 15))
+      def chop(slices, *steps, per: 1/16r, reverse: nil, pitch: nil)
+        case slices
+        when Sample::Slices
+          raise ArgumentError, 'reverse: and pitch: are for drummer chops; slices play reversed and pitched steps for real' if reverse || !pitch.nil?
+          slices.chop(*steps, per: per)
+        when Sequence::Clip, Sequence::Kit
+          slices.chop(*steps, per: per, reverse: reverse || :mark, pitch: pitch.nil? ? :mark : pitch)
+        else
+          raise ArgumentError, "chop takes slices (rec.slices(16)) or a drummer (a grid or drum clip) first, got #{slices.inspect}"
+        end
       end
 
       # A synth playing MIDI +source+ (a clip, stream, file, live MIDI) on

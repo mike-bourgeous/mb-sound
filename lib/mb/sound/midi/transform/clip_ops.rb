@@ -247,6 +247,33 @@ module MB
             target == n ? e : e.with_note(Transpose.whole(target))
           end
         end
+
+        # Plays each reverse-marked note (Event#reverse) as a swell: three
+        # strokes across its length (its length hint, else a sixteenth
+        # note), rising in velocity (Sequence::Chop::SWELL) into what comes
+        # next, the stand-in for a reversed hit where nothing can play
+        # backwards (chop-gen-2: a drum machine's synthesized voices,
+        # Drums::Machine#kit and TR808.kit).  Other notes pass unchanged;
+        # the strokes carry no reverse mark.
+        class Swell < NoteMap
+          # The span a note without a length hint swells over.
+          SPAN = Sequence::Duration.whole_notes(1/16r)
+
+          def initialize(parent, **options)
+            super(parent, **options)
+            @node_type_name = 'swell'
+          end
+
+          private
+
+          def map_on(e)
+            return [[e, 0r]] unless e.reverse
+
+            span = seconds_of(e.length_hint || SPAN)
+            plain = e.with(reverse: nil)
+            Sequence::Chop::SWELL.map { |frac, gain| [plain.with_velocity((e.velocity * gain).clamp(0.0, 1.0)), span * frac] }
+          end
+        end
       end
     end
   end

@@ -49,10 +49,10 @@ RSpec.describe('Tweens (MB::Sound.tween, Clip#tween, smooth(curve:))') do
       it 'loads documents older than format 17 with loop: true where they gave no loop:, saving it back' do
         graph = MB::Sound.module_eval('110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz], 1.beat), quality: 2)', __FILE__, __LINE__)
         doc = MB::Sound::GraphIO.dump(graph, name: 'tw')
-        expect(doc).to match(/^graph 17\b/)
+        expect(doc).to match(/^graph #{MB::Sound::GraphIO::FORMAT}\b/)
         expect(doc).to include('tween([300.hz, 3000.hz], 1.beat)')
 
-        old = doc.sub(/^graph 17\b/, 'graph 16')
+        old = doc.sub(/^graph \d+\b/, 'graph 16')
         loaded = MB::Sound::GraphIO.load(old)
         looped = MB::Sound.module_eval('110.hz.saw.filter(:lowpass, cutoff: tween([300.hz, 3000.hz], 1.beat, loop: true), quality: 2)', __FILE__, __LINE__)
         expect(RecipeHelpers.max_diff(RecipeHelpers.render(loaded, buffers: 300), RecipeHelpers.render(looped, buffers: 300))).to eq(0)

@@ -104,6 +104,10 @@ module MB
       # The same format raised the :hot mastering preset's softclipper 3 dB
       # (the maintainer, 2026-12-03); older documents' `:hot` without
       # `clip_limit:` load with `clip_limit: 0.db` (Loader#old_hot_arguments).
+      # Format 18 (chop-gen-1, 2026-12-03): event rows may carry a
+      # reverse mark (`[0r, 1/16r, 38, 1.0, { reverse: true }]`,
+      # Sequence::Event#reverse), which older mb-sound refuses as an
+      # unknown mark; nothing older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -125,6 +129,7 @@ module MB
         15 => :track_hashes,
         16 => :midi_one_based,
         17 => :tween_one_shot,
+        18 => :reverse_marks,
       }.freeze
       FORMAT = FORMATS.keys.max
 

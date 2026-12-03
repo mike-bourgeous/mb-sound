@@ -34,12 +34,12 @@ module MB
       end
 
       # Note marks an #events row may give in its trailing Hash.
-      EVENT_MARKS = [:probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam].freeze
+      EVENT_MARKS = [:probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, :reverse].freeze
 
       # Returns a Sequence::Clip of explicit events, one Array per event:
       # [start, length, value, velocity], plus a Hash of note marks
       # (probability:, accented:, slid:, condition: [n, from], fill_mark:
-      # [:fill or :nofill, name], pitch: semitones, flam: true or seconds) when it has any.  Starts and lengths are
+      # [:fill or :nofill, name], pitch: semitones, flam: true or seconds, reverse: true) when it has any.  Starts and lengths are
       # whole notes (exact Rationals); values are note numbers (or any
       # number, or a Pitch).  This is how graph documents and #to_ruby
       # write clips that have no recipe (a recorded or captured clip,
@@ -66,6 +66,7 @@ module MB
           raise ArgumentError, "Event marks are a Hash (got #{marks.inspect})" unless marks.is_a?(Hash)
           unknown = marks.keys - EVENT_MARKS
           raise ArgumentError, "Unknown event marks #{unknown.map(&:inspect).join(', ')} (#{EVENT_MARKS.join(', ')})" unless unknown.empty?
+          marks = marks.merge(reverse: Sequence::Event.reverse_mark(marks[:reverse])) if marks.key?(:reverse)
           Sequence::Event.new(start: start.to_r, length: len.to_r, value: value, velocity: velocity, **marks)
         }
         length = length.check_length("events' length:").whole_notes if length.is_a?(Sequence::Duration)

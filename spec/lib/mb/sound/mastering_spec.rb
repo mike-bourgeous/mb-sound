@@ -128,7 +128,7 @@ RSpec.describe(MB::Sound::Mastering, :aggregate_failures) do
       g = MB::Sound.module_eval('noise.at(0.1).master(:hot)', __FILE__, __LINE__)
       text = MB::Sound::GraphIO.dump(g, name: 'h')
       expect(text).to include('.master(:hot)')
-      old = MB::Sound::GraphIO.load(text.sub(/^graph 17\b/, 'graph 16'))
+      old = MB::Sound::GraphIO.load(text.sub(/^graph \d+\b/, 'graph 16'))
       expect(MB::Sound::GraphIO.dump(old, name: 'h')).to include('.master(:hot, clip_limit: 0.db)')
       expect(MB::Sound::GraphIO.dump(MB::Sound::GraphIO.load(text), name: 'h')).to include('.master(:hot)')
     end

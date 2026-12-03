@@ -24,15 +24,19 @@ module MB
         # for a clip's notes) and +:velocity_curve+ (the curve chosen from
         # its source, nil if given) describe the clips it can take in a
         # swap (see #plays_clip?).
-        # +:flams+ is true if the kit plays flam marks (see Drums.flams?).
+        # +:flams+ is true if the kit plays flam marks (see Drums.flams?),
+        # +:pitched+ and +:reversed+ if it plays pitch and reverse marks
+        # (Drums.pitched?, .reversed?; chop-gen-2).
         # +:silent+ names voices that play but aren't mixed (trigger voices that
         # sidechains read; see Machine::Builder#voice).
-        def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, silent: [], sample_rate: 48000)
+        def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, pitched: false, reversed: false, silent: [], sample_rate: 48000)
           raise ArgumentError, 'A drum kit needs at least one voice' if voices.empty?
 
           @clip_notes = clip_notes&.uniq&.freeze
           @auto_curve = velocity_curve
           @flams = !!flams
+          @pitched = !!pitched
+          @reversed = !!reversed
 
           @voices = voices.dup.freeze
           @samplers = @voices.transform_values(&:get_sampler)
@@ -110,6 +114,8 @@ module MB
         def plays_clip?(clip)
           return false if @auto_curve && Drums.velocity_curve(clip) != @auto_curve
           return false if !@flams && Drums.flams?(clip)
+          return false if !@pitched && Drums.pitched?(clip)
+          return false if !@reversed && Drums.reversed?(clip)
           return true if @clip_notes.nil?
 
           clip.values.all? { |v| @clip_notes.any? { |n| v == n } }

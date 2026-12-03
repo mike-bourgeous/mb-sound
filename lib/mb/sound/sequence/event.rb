@@ -22,8 +22,13 @@ module MB
       # that much higher; Clip#transpose moves it instead of +value+).
       # +flam+ is nil, true, or seconds: a flam mark (Seq::Step#flam; drum
       # kits play a grace stroke, then the hit that long later, true for
-      # the kit's own spacing).
-      Event = Struct.new(:start, :length, :value, :velocity, :probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, keyword_init: true) do
+      # the kit's own spacing).  +reverse+ is nil or true: a reverse mark
+      # (chop-gen-1: a drummer chop's reversed step, `[k, 0, rev: true]`):
+      # sampler voices play the note's sample backwards
+      # (Notes#reverse_mark), drum machines swell their synthesized voices
+      # into the next step (MIDI::Transform::Swell), and MIDI 1.0 sends it
+      # as MIDI::Event::REVERSE_CC around the note-on.
+      Event = Struct.new(:start, :length, :value, :velocity, :probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, :reverse, keyword_init: true) do
         # True if the event plays when the fills named +names+ (an Array,
         # empty outside fills) are playing (see +fill_mark+).
         def plays_in_fill?(names)
@@ -31,6 +36,13 @@ module MB
           mode, name = fill_mark
           active = name ? names.include?(name) : !names.empty?
           mode == :fill ? active : !active
+        end
+
+        # A reverse mark as events keep it: true, or nil for none (from
+        # true, false, or nil).
+        def self.reverse_mark(x)
+          raise ArgumentError, "An event's reverse: mark is true or false (got #{x.inspect})" unless x == true || x == false || x.nil?
+          x ? true : nil
         end
 
         # True for values Event#to_s prints as note names: Integers from
@@ -81,6 +93,7 @@ module MB
           s << ' ~' if slid
           s << " pitch#{pitch >= 0 ? '+' : ''}#{MB::M.sigfigs(pitch, 4)}" if pitch
           s << (flam == true ? ' flam' : " flam#{MB::M.sigfigs(flam * 1000, 3)}ms") if flam
+          s << ' rev' if reverse
           s
         end
 

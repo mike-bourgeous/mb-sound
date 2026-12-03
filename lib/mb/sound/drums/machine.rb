@@ -248,6 +248,8 @@ module MB
 
           seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
           flams = Drums.flams?(source)
+          pitched = Drums.pitched?(source)
+          reversed = Drums.reversed?(source)
           voices = {}
           @voices.each_value.with_index do |spec, idx|
             next unless sources.key?(spec.name)
@@ -258,7 +260,7 @@ module MB
               build_voice(
                 spec, sources[spec.name], chokers,
                 accent: accent, velocity_curve: velocity_curve || Drums.velocity_curve(source), flam: flam, flams: flams,
-                skip_idle: skip_idle, **knobs
+                pitched: pitched, reversed: reversed, skip_idle: skip_idle, **knobs
               )
             }
           end
@@ -266,7 +268,8 @@ module MB
           silent = voices.keys & silent_names
           if outputs == :mix
             clip_notes = source.is_a?(Sequence::Clip) && !source.performed? ? voices.keys.flat_map { |v| gm_notes(v, map) } : nil
-            k = Kit.new(voices, machine: @name, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: flams, silent: silent)
+            k = Kit.new(voices, machine: @name, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: flams,
+                                pitched: pitched, reversed: reversed, silent: silent)
             # (a copy for the RENDER pane: the same design, knobs, and seeds
             # from another source; hand-tune-1)
             k.copier = ->(src, names) {
@@ -284,8 +287,14 @@ module MB
         # Builds one Drums::Voice for +spec+ played by +source+ (one or an
         # Array of sources) with +chokers+ (sources whose hits choke it).
         # +flams+ is true if the source may carry flam marks (see
-        # Drums.flams?), +flam+ their default spacing.
-        def build_voice(spec, source, chokers, accent:, velocity_curve:, flam:, flams: false, skip_idle: true, **knobs)
+        # Drums.flams?), +flam+ their default spacing.  +pitched+ and
+        # +reversed+ say whether it may carry pitch and reverse marks
+        # (Drums.pitched?, .reversed?): the Hit then follows each hit's
+        # pitch, plays reversed hits of its #sample backwards, and a voice
+        # without a sample hears reversed hits as a swell
+        # (MIDI::Transform::Swell).  Marks need one Notes source (a voice
+        # several grid rows play keeps its pitch and plays forwards).
+        def build_voice(spec, source, chokers, accent:, velocity_curve:, flam:, flams: false, pitched: false, reversed: false, skip_idle: true, **knobs)
           own = knobs.slice(*COMMON_KNOBS)
           k = Drums.knobs(spec.name, spec.defaults, knobs.except(*COMMON_KNOBS))
           accent = own.fetch(:accent, accent)
@@ -293,29 +302,32 @@ module MB
           flam = own.fetch(:flam, flam)
 
           notes = []
-          triggers = ->(src, with_flams) {
-            (src.is_a?(Array) ? src : [src]).map { |s|
-              n = Drums.notes_for(s)
+          # (each source as [its Notes or nil, the source])
+          played = (source.is_a?(Array) ? source : [source]).map { |s| [Drums.notes_for(s), s] }
+          triggers = ->(list, with_flams, swell: false) {
+            list.map { |n, s|
+              n = Drums.swelled(n) if n && swell
               notes << n if n
               n ? Drums.hits(n, with_flams ? flam : nil, early: s.is_a?(Sequence::Clip)) : s
             }
           }
 
           tap = Voice::Tap.new('trigger')
-          inputs = [[Drums.mix(triggers.(source, flams)), tap]]
           trigger = Drums.accented(tap, accent, curve: velocity_curve)
+          # (the hits' marks reach the graph through Taps the voice fills,
+          # like the trigger: one Notes source only)
+          marks = played.length == 1 ? played[0][0] : nil
+          pitch_tap = pitched && marks ? Voice::Tap.new('pitch') : nil
+          reverse_tap = reversed && marks ? Voice::Tap.new('reverse') : nil
 
-          choke_tap = nil
-          unless chokers.empty?
-            choke_tap = Voice::Tap.new('choke')
-            inputs << [Drums.mix(triggers.(chokers.map { |c| own_notes(c) }, false)), choke_tap]
-          end
+          choke_tap = chokers.empty? ? nil : Voice::Tap.new('choke')
 
           # Branches made while building (unread ones don't keep a sleeping
           # voice reading; see Voice#boundary)
           graph = nil
+          hit = nil
           built = GraphNode::Tee.collect_branches {
-            hit = Hit.new(trigger, knobs: k, name: spec.name, machine: @name)
+            hit = Hit.new(trigger, knobs: k, name: spec.name, machine: @name, pitch: pitch_tap, reverse: reverse_tap)
             b = spec.block
             graph = b.arity == 0 ? hit.instance_exec(&b) : b.call(hit)
             graph = Drums.mix(graph.flatten) if graph.is_a?(Array)
@@ -327,6 +339,12 @@ module MB
             graph = graph * ChokeGate.new(tap, choke_tap) if choke_tap
             graph = graph.named("#{@name} #{spec.name}")
           }
+
+          # (a voice that played no sample hears reversed hits as a swell)
+          inputs = [[Drums.mix(triggers.(played, flams, swell: reversed && !hit.sampled?)), tap]]
+          inputs << [Drums.mix(triggers.(chokers.map { |c| o = own_notes(c); [Drums.notes_for(o), o] }, false)), choke_tap] if choke_tap
+          inputs << [marks.pitch_mark, pitch_tap, :held] if hit.pitch_used?
+          inputs << [marks.reverse_mark, reverse_tap, :held] if hit.reverse_used?
 
           Voice.new(
             graph, name: spec.name, machine: @name, inputs: inputs, notes: notes,
