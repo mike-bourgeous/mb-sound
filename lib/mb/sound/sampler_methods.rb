@@ -96,7 +96,7 @@ module MB
         jungle: [
           'jungle_breaks.mbg/assets/jungle_record.flac',
           'two bars of a funk break on a tuned-up TR-808, pressed at 138.75 BPM through a small room, ' \
-          '12-bit (Nev Ashdown\'s record for "Memory Card", bin/synths/jungle.rb .jungle_record)',
+          '12-bit (the record the jungle_breaks instrument plays; demo :memory_card)',
         ],
       }.freeze
 

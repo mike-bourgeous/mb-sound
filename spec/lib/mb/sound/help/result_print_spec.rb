@@ -27,7 +27,8 @@ RSpec.describe(MB::Sound::Help::PagePrinter) do
     lines = out.string.lines
     expect(lines.length).to eq(MB::Sound::Help.result_lines + 1)
     expect(lines.first).to start_with('=> #<Object')
-    expect(lines.last).to include('cut at 30 lines', 'pp _; nil')
+    expect(lines.last).to include('the first 30 lines', 'pp _; nil')
+    expect(lines.last).not_to include('result_lines') # (fixes-21: a persona copied the setting into his console calls)
   end
 
   it 'prints everything with result_lines nil, and leaves another printer alone' do

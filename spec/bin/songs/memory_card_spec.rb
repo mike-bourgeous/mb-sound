@@ -44,7 +44,7 @@ RSpec.describe('bin/songs/memory_card.rb') do
 
     snare = MB::Sound.memory_card_chops(snare: -3.db)[:a]
     plain = MB::Sound.memory_card_chops[:a]
-    keys = MB::Sound::MEMORY_CARD_SNARES.map { |n| MB::Sound.chop(n).events[0].value }
+    keys = MB::Sound::MEMORY_CARD_SNARES.map { |n| MB::Sound.memory_card_chop(n).events[0].value }
     vels = snare.events.group_by { |e| keys.include?(e.value) }.transform_values { |es| es.map(&:velocity).uniq }
     expect(vels[true].map { |v| v.round(4) }).to eq([(0.75 * -3.db.to_f).round(4)])
     expect(vels[false]).to eq([0.75])
@@ -53,7 +53,7 @@ RSpec.describe('bin/songs/memory_card.rb') do
 
   it 'chops by slice name, with pitched slices: keys of the break with pitch marks, three semitones up' do
     brk = MB::Sound.memory_card_break
-    clip = MB::Sound.chop(:k, MB::Sound::T, [:s, 2], MB::Sound::R, :rev)
+    clip = MB::Sound.memory_card_chop(:k, MB::Sound::T, [:s, 2], MB::Sound::R, :rev)
     keys = brk.chop(:k, :s, brk[:s2].rev).events.map(&:value)
     expect(clip.events.map(&:value)).to eq(keys)
     expect(clip.events.map(&:pitch)).to eq([3.0, 5.0, 3.0])

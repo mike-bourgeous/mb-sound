@@ -4,7 +4,7 @@ ARG DEBIAN_FRONTEND=none
 RUN apt-get -y update && apt-get -y upgrade && apt-get -y --no-install-recommends install \
 	build-essential bash-completion git pkgconf vim less ripgrep jq valgrind \
 	libsamplerate0-dev libasound2-dev libjack-jackd2-dev jackd2 ffmpeg \
-	avldrums.lv2-soundfont
+	avldrums.lv2-soundfont timgm6mb-soundfont
 
 COPY .bash_aliases /root/.bash_aliases
 COPY .bashrc /root/.bashrc

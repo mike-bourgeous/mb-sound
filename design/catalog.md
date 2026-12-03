@@ -177,7 +177,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 
 ### Make sounds
 
-- `:tones` Oscillators and pitches: silence impulse .ramp .square .triangle .sine .pulse .pwm .fm .pm .fm_feedback .sync .unison .swarm ...
+- `:tones` Oscillators and pitches: silence impulse .ramp .square .triangle .sine .pulse .pwm .fm .log_fm .pm .fm_feedback .sync .unison ...
 - `:pitch` Pitches, notes, and tuning: tuning .transpose .up .dn .oct .period .frequency
 - `:wavetables` Wavetables and shape morphs: wavetable_of .harmonics
 - `:unison` Unison and supersaws: .unison .swarm

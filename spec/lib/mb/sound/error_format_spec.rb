@@ -136,9 +136,25 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       e = (jazz.transpose(-2.5) rescue $!)
       expect(described_class.summary(e)).to include('turn :"drums/tune", -2.5', 'transpose would move the notes, which on a kit changes which drum plays')
       e = (MB::Sound::L.kit.tr909.tune(2) rescue $!)
-      expect(described_class.summary(e)).to include("tr909's voices have tune knobs of their own, in Hz: tr909(clip, kick: { tune: 50 }")
+      # (fixes-21: the working spelling first, in musician words)
+      expect(described_class.summary(e)).to include(
+        'did you mean L.kit.tr909.(clip, kick: { tune: 50 }, snare: { tune: 200 }) (a drum machine tunes each drum by itself, in Hz; ' \
+        'to move a whole kit by semitones, use a kit by kind such as L.kit.acoustic: turn :"drums/tune", 2)?'
+      )
       e = (jazz.frobnicate rescue $!)
       expect(described_class.summary(e)).not_to include('drums/tune')
+    end
+
+    # (fixes-21: a persona's `[C5, Eb5].n2`, a chord given its own length)
+    it 'points a length method on an Array of notes at a one-step seq' do
+      e = ([MB::Sound::C5, MB::Sound::Eb5].n2 rescue $!)
+      expect(described_class.summary(e)).to include('did you mean seq([C5, Ds5]).n2 (a chord with its own length; in a phrase: seq(G4.n8, seq([C5, Ds5]).n2, A4.n4))?')
+      e = ([60, 64].len(3.n8) rescue $!)
+      expect(described_class.summary(e)).to include('seq([60, 64]).len(3.n8)')
+      expect(described_class.summary(([1, 2].frobnicate rescue $!))).not_to include('seq(')
+      # (the hint's spelling works, and keeps the chord's notes together)
+      c = MB::Sound.seq(MB::Sound::G4.n8, MB::Sound.seq([MB::Sound::C5, MB::Sound::Eb5]).n2, MB::Sound::A4.n4)
+      expect(c.events.map { |ev| [ev.start, ev.length] }).to eq([[0r, 1/8r], [1/8r, 1/2r], [1/8r, 1/2r], [5/8r, 1/4r]])
     end
 
     it "points the maintainer's LFO, scale, and note guesses at what exists (ux-friction-1 round 2)" do

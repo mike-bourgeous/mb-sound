@@ -101,6 +101,7 @@ module MB
           *StereoDelayMethods.public_instance_methods(false), # (stereo in, stereo out)
           :blend, # (the effect gets the whole bundle)
           :slot, # (the content gets the whole bundle)
+          :bounce, # (one Sample as wide as the bundle; fixes-21)
           :inertia, # (:hardware mode reads neighboring channels)
           *MasteringMethods.public_instance_methods(false), # (one chain for every channel)
           *DynamicsMethods.public_instance_methods(false),

@@ -485,7 +485,7 @@ RSpec.describe(MB::Sound::Genre, :aggregate_failures) do
       t = genre[:techno]
       expect(t.roles[:bass].patch).to eq(:roller)
       expect(t.roles[:bass].duck).to eq(-4.db)
-      expect(t.roles[:bass].level).to eq(2.db)
+      expect(t.roles[:bass].level).to eq(2.3.db) # (2 dB before the roller's library trim of -0.3 dB; fixes-21)
       expect(t.sidechain).to eq([:drums, :kick])
       MB::Sound.knob(:cut, 400, range: 150..6000, curve: :exp)
 
@@ -538,6 +538,20 @@ RSpec.describe(MB::Sound::Genre, :aggregate_failures) do
       }
       expect(high_share.(1.0) - high_share.(0.1)).to be > 6
       expect { MB::Sound::Genre::Patches.stab(clip) }.not_to raise_error
+    end
+  end
+
+  # (fixes-21, the maintainer 2026-12-02: "Level them all")
+  describe 'patches at the library level' do
+    MB::Sound::Genre::Patches::LEVELS.each_key do |name|
+      it "plays #{name} at -12 LUFS on its louder Bench phrase, or its true peak at +6 dBTP" do
+        entry = MB::Sound::Library.index.entries(kind: :instrument).find { |e| e.family == :genre_patch && e.name == name }
+        key, lufs, peak = MB::Sound::Library::Bench.level_of(entry)
+        expect(lufs >= -12.3 && lufs <= -11.7 || (peak - 6).abs <= 0.3 && lufs < -11.7).to eq(true), "#{name} on #{key}: #{lufs.round(2)} LUFS, #{peak.round(2)} dBTP"
+      ensure
+        MB::Sound::Session.existing&.close
+        MB::Sound.rewind
+      end
     end
   end
 end

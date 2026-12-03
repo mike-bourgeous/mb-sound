@@ -6,7 +6,7 @@
 
 ## Quick reference
 
-- `Sample['x.flac']`, `bounce(graph)`, `capture_audio`; views `sample[a..b]`, `reverse`, `looped`, `fade`; edits `bits`, `lofi`, `stretch`, `mono`; `Sample::Slices` chops breaks into clips; instruments from `sfz` and `sf2`.
+- `Sample['x.flac']`, `bounce(graph)` (`node.bounce(len)` on a bundle makes one Sample as wide as it, fixes-21; `channels:` overrides), `capture_audio`; views `sample[a..b]`, `reverse`, `looped`, `fade`; edits `bits`, `lofi`, `stretch`, `mono`; `Sample::Slices` chops breaks into clips; instruments from `sfz` and `sf2`.
 - Seeks inside one-shots: `inst.play(v, resume: :auto | true | false)` (`Notes#resumes?`, `MIDI::Source::Chase#resume`, `Allocator#resume_lane`; below).
 - Kit cost (below, sf2-cost-1): `spec/lib/mb/sound/sampler_kit_cost_spec.rb` (blocks per lane), the SoundFont kit budgets in `render_allocations_spec.rb`; `sf2(path, 0, wheel: false)` drops the mod-wheel vibrato a kit seldom needs (25% of its cost, the same samples while the wheel and pressure rest).
 - Kit loading (below, bg-latency-1): `Sampler::Reach` (a drum kit built for a clip builds the tables of the clip's keys only; swaps cover new keys on the calling thread, `MIDI::ClipSource#prepare_clip`), `SF2.opened` / `SF2::RECENT_FONTS` (fonts kept while used), `spec/lib/mb/sound/sampler/kit_loading_spec.rb`.

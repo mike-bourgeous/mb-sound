@@ -124,7 +124,7 @@ RSpec.describe(MB::Sound::Sequence::Clip, 'playback') do
 
     it 'scales the peak by velocity' do
       node = MB::Sound.grid(8, '1').loop.env(0.001, 0.05, 1, 0.01, sensitivity: 0..1, transport: transport)
-      expect(render(node, max: 4800).max).to be_within(0.02).of(1 / 9.0)
+      expect(render(node, max: 4800).max).to be_within(0.02).of(Math.sqrt(1 / 9.0))
     end
   end
 

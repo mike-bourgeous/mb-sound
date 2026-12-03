@@ -24,8 +24,7 @@ module MB
     # bin/synths/dnb.rb and presets/dnb_*.mbg.rb).
     Genre.define :dnb, 'Drum & bass (modern UK)' do
       about 'A DJ-friendly roller: two-step drums, a Reese over a separate mono sub, ' \
-            'a breakdown of minor 9th pads and a liquid pluck, a switch-up second drop.  ' \
-            'From Kez Volta ("Tunnel Vision") in the persona panel of 2026-10-13.'
+            'a breakdown of minor 9th pads and a liquid pluck, a switch-up second drop.'
       tempo 174, range: 170..176
       meter 4, 4
       phrases 8, 16, 32
@@ -93,14 +92,14 @@ module MB
       # not sidechain, that's cosplay"); before, a ghost 808 kick played the
       # drop kit's kick row under every scene.  A little of every track but
       # the sub goes to a :hall bus, as in Tunnel Vision's bus version.)
-      role :drums, :dnb_drums, level: -1.db, send: { hall: -24.db }, about: 'two-step 808 kit at DnB tunings, parallel compression'
-      role :bass, :dnb_reese, params: { cutoff: :cut }, level: -2.db, duck: -8.db, send: { hall: -20.db }, about: 'the Reese: detuned saws, highpassed off the sub'
-      role :sub, :dnb_sub, level: -9.db, duck: -12.db, about: 'a clean mono sine an octave down'
-      role :neuro, :dnb_neuro, params: { grit: :grit }, level: -5.5.db, duck: -8.db, send: { hall: -20.db }, about: 'the switch-up bass for drop 2'
-      role :pad, :dnb_pad, level: -4.5.db, about: 'minor 9th pads'
-      role :pluck, :dnb_pluck, params: { echo: :space }, level: -7.db, about: 'liquid pluck with a dotted-eighth delay'
-      role :impact, :dnb_boom, send: { hall: -20.db }, about: 'a falling sine hit on the downbeat'
-      role :riser, :riser, params: { bars: 4 }, fade: 1/8r, send: { hall: -18.db }, about: 'noise riser (a fill scene)'
+      role :drums, :dnb_drums, level: 0.4.db, send: { hall: -24.db }, about: 'two-step 808 kit at DnB tunings, parallel compression'
+      role :bass, :dnb_reese, params: { cutoff: :cut }, level: -3.0.db, duck: -8.db, send: { hall: -20.db }, about: 'the Reese: detuned saws, highpassed off the sub'
+      role :sub, :dnb_sub, level: -3.7.db, duck: -12.db, about: 'a clean mono sine an octave down'
+      role :neuro, :dnb_neuro, params: { grit: :grit }, level: -3.3.db, duck: -8.db, send: { hall: -20.db }, about: 'the switch-up bass for drop 2'
+      role :pad, :dnb_pad, level: -11.8.db, about: 'minor 9th pads'
+      role :pluck, :dnb_pluck, params: { echo: :space }, level: -12.0.db, about: 'liquid pluck with a dotted-eighth delay'
+      role :impact, :dnb_boom, level: -3.5.db, send: { hall: -20.db }, about: 'a falling sine hit on the downbeat'
+      role :riser, :riser, level: -7.7.db, params: { bars: 4 }, fade: 1/8r, send: { hall: -18.db }, about: 'noise riser (a fill scene)'
 
       sidechain :drums, only: :kick
       # The hall: highpassed so the kick's body stays out, wet only, ducked

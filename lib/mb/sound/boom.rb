@@ -75,7 +75,7 @@ module MB
       param :room, 0.675, range: 0.0..1.0, description: 'Reverb room size of the room-size form (read when built)'
       param :damping, 0.95, range: 0.0..1.0, description: 'Reverb high-frequency damping (0 bright, 1 dark; read when built)'
       param :width, 0.278, range: 0.0..1.0, description: 'Stereo width of the tail (0 mono, 1 the reverb as it is)'
-      param :level, 0.517, range: 0.0..4.0, description: 'Output gain (presets: one hit at the default velocity at about -26.3 LUFS through the default master, or its peak at -9 dBFS there: 6 dB under the instrument convention)'
+      param :level, 0.481, range: 0.0..4.0, description: 'Output gain (presets: 6 dB under the library\'s instrument level, about -18 LUFS on a boom phrase before the master)'
       param :voices, 4, range: 1..16, description: 'Booms that ring at once'
 
       # Body attack in seconds (the strike's rise).
@@ -112,10 +112,12 @@ module MB
       # "big kick" boom (boom-1; see design/notes/library.md, Booms), with
       # a dark :hall tail (boom-4, the maintainer's picks: the :hall, damping
       # 0.95, and the rumble as before, without rumble_fall).  Every
-      # preset's level puts one hit 6 dB under the library's instrument
-      # loudness (about -26.3 LUFS through the default master,
-      # or its peak at -9 dBFS there; boom-3, the maintainer's pick against
-      # a 909 beat at its default level).
+      # preset's level puts it 6 dB under the library's instrument level:
+      # -18 LUFS on the louder of the boom role's two Bench phrases at gain
+      # 1, unless its true peak would pass +6 dBTP (fixes-21, the
+      # maintainer 2026-12-02: "Level them all", booms 6 dB under, as his
+      # boom-3 pick against a 909 beat had them; library.md, Instrument
+      # levels).
       preset :cinematic, about: 'A cinematic boom: a punchy strike falling two octaves onto a long sub, a click, a dark hall',
         tags: %i[deep sub hit]
 
@@ -123,20 +125,20 @@ module MB
         tags: %i[sub drop slow],
         note: 28, drop: 2.0, sweep: 2.4, sweep_curve: 6.0, punch: 0.0, decay: 3.5, curve: 6.0, click: 0.0, noise: 0.0, rumble: 0.0,
         drive: 0.15, vel_depth: 0.0, vel_bright: 0.0, below: 1.5, floor: 30.0,
-        tail: 0.3, tail_length: 3.0, reverb: :space, damping: 0.6, width: 0.5, level: 0.288
+        tail: 0.3, tail_length: 3.0, reverb: :space, damping: 0.6, width: 0.5, level: 0.227
 
       preset :impact, about: 'A short, tight impact: a fast dive onto a short low thud, a hard click, a small bright room',
         tags: %i[short tight hit],
         note: 28, drop: 2.92, sweep: 0.07, sweep_curve: 40.0, punch: 0.6, punch_time: 0.03, decay: 0.35, curve: 45.0,
         click: 0.8, click_tone: 4000.0, noise: 0.15, noise_tone: 5000.0, noise_decay: 0.25, rumble: 0.1, rumble_tone: 1500.0, rumble_decay: 0.4,
-        drive: 0.4, tail: 0.331, tail_length: 0.3, reverb: :room, damping: 0.5, width: 0.6, level: 0.681
+        drive: 0.4, tail: 0.331, tail_length: 0.3, reverb: :room, damping: 0.5, width: 0.6, level: 0.546
 
       preset :trailer, about: 'A long trailer boom: a deep strike over a held sub, a rumble, a huge wide hall that darkens as it decays',
         tags: %i[huge long wide],
         note: 28, drop: 2.0, sweep: 0.4, sweep_curve: 30.0, shape: 0.2, punch: 0.35, punch_time: 0.1, decay: 6.0, curve: 6.0,
         sub: 0.5, sub_decay: 7.0, click: 0.6, click_tone: 1500.0, noise: 0.15, noise_tone: 3000.0, noise_decay: 1.5,
         rumble: 0.5, rumble_tone: 600.0, rumble_decay: 5.0, rumble_fall: 2.0, drive: 0.35, tail: 0.768, tail_length: 8.0, reverb: :hall,
-        tail_tone: 800.0, width: 0.9, level: 0.223
+        tail_tone: 800.0, width: 0.9, level: 0.143
 
       module_function
 

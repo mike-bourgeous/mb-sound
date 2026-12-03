@@ -1,13 +1,14 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 11,
+graph 17,
   name: "nylon_pluck",
   kind: :synth,
-  saved: "2026-11-13T02:28:30Z",
-  mb_sound: "0.12.0.usegit (fa5909f)",
+  saved: "2026-12-02T07:18:53Z",
+  mb_sound: "0.12.0.usegit (0254da3)",
   from: "bin/synths/library_voices.rb",
-  description: "Plucked string: a feedback loop one period long, excited by a noise pick and damped in the loop (bin/synths/pluck.rb's string), dry (Karplus-Strong (feedback loop); from bin/synths/library_voices.rb, library-voices-1, 2026-11-13)",
+  description: "Plucked string: a feedback loop one period long, excited by a noise pick and damped in the loop, dry (Karplus-Strong (feedback loop))",
   tags: [:karplus, :feedback, :string, :guitar, :pluck],
+  meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :nylon_pluck }
 inputs midi: :notes
 
@@ -29,4 +30,4 @@ synth(midi, voices: 6) { |v|
     s = ((d + d.delay(1.samples)) * (sig6 * 0.5)).filter(:lowpass, cutoff: sig7, quality: 0.7071067811865476)
     s + sig5
   } * v.amp_env([[0, sig2 * sig4, 0, :exp], [1, sig2 * (sig4 + 1), 0, :exp], [0, 0.08]]) * 4 * 0.5
-}.filter(:highpass, cutoff: 20, quality: 0.7071)
+}.filter(:highpass, cutoff: 20, quality: 0.7071).at(5.3.db)

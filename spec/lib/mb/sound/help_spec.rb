@@ -928,6 +928,58 @@ RSpec.describe MB::Sound::Help do
     end
   end
 
+  # (fixes-21, a persona's sessions: help ".fm" led with the drum hit's fm
+  # and listed undocumented copies, help ".arp" printed "(no doc comment)",
+  # pages ended with lib/ paths a reader of the gem can't open, and doc
+  # comments carried branch names and verdicts)
+  describe 'method pages for musicians' do
+    def page(n) = MB::U.remove_ansi(MB::Sound::Help.page_for(n).to_s)
+
+    it 'puts the oscillator first, leaves out undocumented copies, sources, and history, and shows them all with .full' do
+      fm = page('.fm')
+      expect(fm.lines.first).to include('Tone method')
+      expect(fm.index('Pitch method')).to be < fm.index('Drums::Hit method')
+      expect(fm).not_to include('(no doc comment)')
+      expect(fm).not_to match(%r{lib/mb/sound/\S+\.rb:\d+})
+      expect(fm).to include('Also Unison::Pending, Unison::PendingChannels')
+      full = MB::U.remove_ansi(MB::Sound::Help.page_for('.fm').full.to_s)
+      expect(full).to include('Unison::Pending method', 'lib/mb/sound/tone.rb:')
+    end
+
+    it "shows the method an undocumented delegate passes to (Notes' and Clip's MIDI transforms)" do
+      arp = page('.arp')
+      expect(arp).to include('Passes to MIDI::Stream#arp:', 'Returns an arpeggiator stream')
+      expect(arp.lines.first).to start_with('arp(mode = ..., rate = ..., **options)')
+    end
+
+    it 'leaves out parenthesized history in the default page' do
+      w = MB::Sound::Help::MethodPage.method(:without_history)
+      expect(w.('Reads drop-sample, like the hardware (maintainer\'s Bench verdicts, 2026-10-13).')).to eq('Reads drop-sample, like the hardware.')
+      expect(w.('A cycle (fixed in stretch-fixes-3) of `seq(C4)` (a clip) here.')).to eq('A cycle of `seq(C4)` (a clip) here.')
+      expect(w.('Values (0..1; 0.5 default) stay.')).to eq('Values (0..1; 0.5 default) stay.')
+      expect(w.('Nested (as `f(x)` was, ux-1 item 3) goes.')).to eq('Nested goes.')
+    end
+
+    it "documents every console command's own definition, past prepended wrappers (help :bg read an undocumented one)" do
+      expect(page(:bg)).to include('Plays a sound in the background')
+      undocumented = index.console_methods.reject(&:documented?).map(&:name)
+      expect(undocumented).to eq([])
+    end
+
+    it "heads a library entry's knobs Params, what entry.params returns" do
+      expect(MB::U.remove_ansi(MB::Sound::Help.page_for(MB::Sound::L.inst.dnb_reese).to_s)).to include('Params  (name, default, range; entry.params)')
+    end
+
+    it "keeps where an entry came from out of its page, and shows it with .full (the maintainer, 2026-12-02)" do
+      page = MB::Sound::Help.page_for(MB::Sound::L.inst.jungle_pad)
+      text = MB::U.remove_ansi(page.to_s)
+      expect(text).not_to include('persona', 'Nev Ashdown')
+      expect(text.gsub(/\s+/, ' ')).to include('help(L.inst.jungle_pad).full or L.inst.jungle_pad.meta[:origin] says where it came from')
+      full = MB::U.remove_ansi(page.full.to_s).gsub(/\s+/, ' ')
+      expect(full).to include('Where it came from', 'first made by Nev Ashdown', 'persona panel experiment')
+    end
+  end
+
   describe 'help and lesson as console commands (ux-1 item 28)' do
     def text(x) = MB::U.remove_ansi(x.to_s)
     let(:b) { g = 110.hz.saw.lp4(800); binding.tap { g } }

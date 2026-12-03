@@ -129,10 +129,10 @@ module SessionFuzz
   # Looping tweens (timeline-aligned): their output is a function of the
   # timeline position alone (with gains that bring them near 0.5)
   TWEENS = [
-    'tween([200.0, 1000.0], 1.bar, curve: :linear) * 0.0005', 'tween([300.0, 3000.0, 800.0], [1.beat, 3.beats]) * 0.0002',
-    'tween([0.0, 1.0, 0.3], 2.beats, curve: :bounce) * 0.5', 'tween([100.0, 900.0], 3.beats, curve: :elastic) * 0.0005',
+    'tween([200.0, 1000.0], 1.bar, curve: :linear, loop: true) * 0.0005', 'tween([300.0, 3000.0, 800.0], [1.beat, 3.beats], loop: true) * 0.0002',
+    'tween([0.0, 1.0, 0.3], 2.beats, curve: :bounce, loop: true) * 0.5', 'tween([100.0, 900.0], 3.beats, curve: :elastic, loop: true) * 0.0005',
     # (a curve per step, fewer curves than steps, uneven steps; tween-curves-1)
-    'tween([0.0, 1.0, 0.25, 0.75], [1.beat, 2.beats], curve: [:fast, :hold, :sharp]) * 0.5',
+    'tween([0.0, 1.0, 0.25, 0.75], [1.beat, 2.beats], curve: [:fast, :hold, :sharp], loop: true) * 0.5',
   ].freeze
   # Tweens that don't loop, for :timeline's bus chain check (first steps
   # long enough that launches in 2-3 bar songs land in them; fix-bus-tween-1)
@@ -140,6 +140,8 @@ module SessionFuzz
     'tween([0.0, 1.0], 4.bars, loop: false, curve: :linear)',
     'tween([0.2, 0.9, 0.4], [3.bars, 1.bar], loop: false)',
     'tween([0.1, 0.8, 0.3, 0.6], [5.beats, 7.beats, 1.bar], loop: false, curve: [:fast, :slow, :elastic])',
+    # (one-shot by default since fixes-21)
+    'tween([0.3, 0.7, 0.2], [2.bars, 1.bar], curve: :smooth)',
   ].freeze
   # Library instruments for `track :t1, ...` (light ones: one voice each)
   INSTRUMENTS = [':dnb_sub', 'L.inst.jungle.jungle_sub', ':dnb_sub'].freeze

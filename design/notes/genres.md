@@ -7,6 +7,7 @@
 ## Quick reference
 
 - `genre :dnb` (`:jungle`, `:ambient`, `:funk`, `:house`, `:techno`); `t = genre(:dnb, tempo: 170)`, `t.setup`, `t.play`, `t.short(60)`, `t.to_ruby`, `t.generative(seed:)`, `t.endless`; new ones with `Genre.define`.
+- Role levels of roles playing library presets include those presets' library trims (fixes-21: `level:` lowered by what `bin/save_presets.rb`'s LIBRARY_LEVELS raised the preset, so each template sounds as before; library.md, Instrument levels).
 - Code `lib/mb/sound/genre.rb` + `genre/`; spec `spec/lib/mb/sound/genre_spec.rb`; demo `bin/songs/genre_demo.rb -G dnb`; help `help :genres`.
 
 Branch `genre-1` (2026-10-13).  Maintainer, after the persona panel: "The persona experiment was very useful. I'd like to capture the genre information as flow structures or something, and potentially repeat the experiment when there are more features."  Sources: the panel (`research-persona-panel` 0c08a17d: transcript, briefs), the personas' research notes and songs (`research-persona-edm`, `-jungle`, `-zen`, `-looper`), the merged songs (`bin/songs/tunnel_vision.rb`, `memory_card.rb`, `tin_roof.rb`, `loop_church.rb`), and their patch scripts (`bin/synths/dnb.rb`, `jungle.rb`, `ambient.rb`, `funk.rb`, `electric_pianos.rb`) and presets.

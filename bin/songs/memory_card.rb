@@ -98,12 +98,16 @@ module MB::Sound
   # slice names (see .jungle_slices; :rev is the snare run backwards),
   # [name, semitones] for pitched slices, and Tie/Rest (T/R) steps, three
   # semitones up so the record lands on the song's grid; e.g.
-  # chop(:k, T, :h, :g, [:s, 2]).  Every hit carries a pitch mark, so
-  # `chop(...).transpose(2)` pitches the hits, not the slices.
+  # memory_card_chop(:k, T, :h, :g, [:s, 2]).  Every hit carries a pitch
+  # mark, so `memory_card_chop(...).transpose(2)` pitches the hits, not
+  # the slices.  (Named for the song, not `chop`: a `chop` here replaced
+  # the library's console `chop` for anything that loaded the song, and
+  # set documents printed the library word with this one's snare:;
+  # fixes-21.)
   #
   # +snare+ (a gain) plays the snare slices (MEMORY_CARD_SNARES) that much quieter or louder, through their
   # velocities (the breaks voice's gain follows velocity / 0.75).
-  def self.chop(*steps, snare: 1.0)
+  def self.memory_card_chop(*steps, snare: 1.0)
     brk = memory_card_break
     rev = brk[:s2].rev
     vel = 0.75 * snare.to_f
@@ -128,7 +132,7 @@ module MB::Sound
   # The chop patterns (looping clips, named).
   def self.memory_card_chops(snare: 1.0)
     roll_up = (0...16).map { |i| [:s, (i * 6 / 15.0).round] }
-    chop = ->(*steps) { self.chop(*steps, snare: snare) }
+    chop = ->(*steps) { memory_card_chop(*steps, snare: snare) }
     s = snare.to_f
     {
       full: chop.(:full, *[T] * 31),

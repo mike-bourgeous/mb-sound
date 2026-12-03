@@ -20,8 +20,10 @@ module MB
           most_bars = bars.empty? ? '' : " (#{bars.length == 1 ? 'bar' : 'bars'} #{bars.join(', ')})"
           text = format('what the chain did: %+.1f dB typical, at most %+.1f dB%s', typical, most, most_bars)
           if low_swing
-            text += format('; below %d Hz the gain swings %.1f dB within a bar (median', low_hz, low_swing)
-            text += low_bar ? format(', %.1f dB in bar %s)', low_bar_swing, low_bar) : ')'
+            # ("(median, 13.5 dB in bar 23)" read as a median of 13.5;
+            # fixes-21)
+            text += format('; below %d Hz the gain swings within a bar: typically %.1f dB', low_hz, low_swing)
+            text += format(', at most %.1f dB in bar %s', low_bar_swing, low_bar) if low_bar
             text += ': the low end ducks under the hits (pumping)' if low_swing >= ChainEffect::PUMPING_DB
           end
           text

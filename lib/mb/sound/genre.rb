@@ -787,7 +787,8 @@ module MB
           @title = text
         end
 
-        # Where the template came from and what it is (a sentence or two).
+        # What the template is (a sentence or two; where it came from stays
+        # in the comment above its Genre.define).
         def about(text)
           @about = text
         end

@@ -32,6 +32,11 @@ program ends when everything has finished playing: `.repeat(2)` plays the
 bass line twice, and `.until(2.bars)` stops the hats after two bars.  A
 `.loop` without an end plays until Ctrl-C (the program warns you).
 
+When something goes wrong, Ruby prints the error with the lines that led
+to it; the line of your file is among them.  `MB_SOUND_SHORT_ERRORS=1
+ruby song.rb` prints one line instead, your file's line first
+(`song.rb:5: ArgumentError: ...`).
+
 ## A song with a length
 
 `song_script` wraps a song so it knows how long it is, and it gets a set
