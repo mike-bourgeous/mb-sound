@@ -492,12 +492,42 @@ module MB
           what = wire ? "wired: #{wire.text}" : "armed; #{input ? "MIDI input #{input.inspect}" : 'live MIDI'}"
           name = Session::Name.monitor(tr.name)
           description = "#{tr.name}: live monitor (#{what})"
+          # (the warm-up's copy plays notes: see #monitor_warm_clip)
+          warm = -> { GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(Recording.monitor_warm_input) } }
           if time
-            @session.add(graph, name: name, start_time: time, fade: 0, description: description)
+            @session.add(graph, name: name, start_time: time, fade: 0, description: description, warm: warm)
           else
-            @session.add(graph, name: name, on: :now, fade: 0, description: description)
+            @session.add(graph, name: name, on: :now, fade: 0, description: description, warm: warm)
           end
         end
+
+        # What a monitor's warm-up (Session::Warming) plays its copy of the
+        # track's patch with instead of live MIDI: a LiveClip on the
+        # sandbox's MIDI input (Session.current, the warm-up's box), which
+        # plays #monitor_warm_clip as a stream, as the live monitor reads
+        # the session's input.
+        def self.monitor_warm_input
+          input = Session.current.midi_in
+          input.add_source(monitor_warm_clip.stream)
+          Session::MidiInput::LiveClip.new(input)
+        end
+
+        # The notes of #monitor_warm_input: a two-note chord and a third
+        # note 20 ms apart, looping, so the warm-up's buffers strike, hold,
+        # and release voices.  arm-low-1: the warm-up copied the
+        # monitor from its recipe, which can't print a LiveClip, so it
+        # failed, and the first buffers after `arm` (58-100 ms, 2-30 ms
+        # after) and the first key (40-50 ms, nearly all YJIT compiling the
+        # voice path) ran cold on the render thread: a dropout at the first
+        # sound at :low.  Warm-ups never touch the live graph, so what plays
+        # is unchanged.  Built in the warm-up's sandbox (Session.current).
+        def self.monitor_warm_clip
+          step = Session.current.transport.whole_notes_of(MONITOR_WARM_STEP).to_r
+          MB::Sound.events([0r, step, 60, 0.8], [0r, step, 64, 0.8], [step * 2, step, 67, 0.6], length: step * 4, loop: true, align: :launch)
+        end
+
+        # The spacing of #monitor_warm_clip's notes, in seconds.
+        MONITOR_WARM_STEP = 1/50r
       end
     end
   end
