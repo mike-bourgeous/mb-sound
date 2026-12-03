@@ -619,6 +619,14 @@ module MB
         return name if name.is_a?(Layout) || name.is_a?(MB::Term::Viewports::Layout)
         raise ArgumentError, "Layout names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
 
+        # Another capitalization of one layout's name means that layout
+        # (ux-friction-5: the maintainer's `ui :Mine` for his :mine; on a
+        # case-insensitive disk the file would load under a second name)
+        unless layouts.key?(name) || tile_layouts.key?(name) || saved_layouts.include?(name)
+          same = (layouts.keys + tile_layouts.keys + saved_layouts).uniq.select { |k| k.to_s.casecmp?(name.to_s) }
+          return layout_named(same.first) if same.length == 1
+        end
+
         path = File.join(layouts_dir, "#{name}.rb")
         reload = File.file?(path) && (@layout_mtimes ||= {})[path] != File.mtime(path)
         return tile_layouts[name] if tile_layouts.key?(name) && !reload
