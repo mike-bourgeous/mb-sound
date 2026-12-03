@@ -60,11 +60,21 @@ module MB
         # SoundFont drum kits), or nil.
         attr_reader :drum_map
 
+        # When #play's voices end by default: :sample (when the sample
+        # ends; a looped one never does) or :envelope (also once the
+        # #envelope has finished, or a one-shot sample has ended under it;
+        # see #play's +ends+).
+        attr_reader :ends
+
         # Creates an instrument from +regions+ (Regions), then calls the
         # block (if any) with the instrument to add regions (#region) before
         # it is frozen.  +split+: a key (Note or number) for a split
         # keyboard, or nil; +mips+: the voices' default table level spacing.
-        def initialize(regions = [], split: nil, mips: :default, envelope: nil, filter: nil, modulation: nil, name: nil, lineage: nil, layers: nil, drum_map: nil)
+        def initialize(regions = [], split: nil, mips: :default, envelope: nil, filter: nil, modulation: nil, name: nil, lineage: nil, layers: nil, drum_map: nil,
+                       ends: :sample)
+          raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless ENDS.include?(ends)
+
+          @ends = ends
           @drum_map = drum_map
           @layers = layers&.dup&.freeze
           raise ArgumentError, 'Layers are Sampler::Instruments' if @layers && !@layers.all?(Instrument)
@@ -289,6 +299,28 @@ module MB
         # the pan law: `law: :linear` is the trackers' -6 dB middle).
         # Tracker::Import's tracks play this way.
         #
+        # +ends+ (piano-cost-1; the instrument's #ends by default, :sample
+        # unless it was made with `ends: :envelope`, e.g.
+        # `sf2(path, preset: 0, ends: :envelope)`): :sample keeps a voice
+        # playing until its sample ends, and its synth lane awake while any
+        # envelope moves: a looped sample (every zone of a SoundFont piano)
+        # loops on at zero gain after the volume envelope has finished, and
+        # a one-shot under a long release (SoundFont kits release over
+        # 100 s) keeps its envelope releasing after the sample has ended,
+        # so the lane renders silence for good.  :envelope ends the voice
+        # once either has finished (the envelope idle at 0, or every
+        # sampler voice idle): where its synth lane (or sub-lane) falls
+        # asleep after a cell of exact silence, the sampler voices, the
+        # volume envelope, and the modulation envelopes stop
+        # (Notes#end_voice_with), and the lane sleeps until its next note.
+        # What it changes: the next note on that lane starts without the
+        # old note's 64-sample declick tail under its attack and with its
+        # envelopes from 0 (as a SoundFont player's new voice does), and,
+        # since ended lanes are free again, the synth allocates notes to
+        # them instead of stealing lanes that only looked busy (so a
+        # re-struck key's release rings on its own lane rather than being
+        # cut).  Instruments without an envelope ignore it.
+        #
         # +resume+ (regions-1): at a content jump (a seek, `render(from:,
         # preroll: false)`, a looping clip launched or a form seeking
         # mid-section) inside a note that sounded before it in the content
@@ -302,12 +334,14 @@ module MB
         # on the lane its allocator gives it); a clip swap resumes nothing
         # from before the swap, and clips on their own clocks nothing.
         def play(source = nil, trigger: nil, number: nil, freq: :auto, gate: :auto, shift: :auto, start: nil, transpose: 0, declick: DECLICK,
-                 interpolation: nil, mips: nil, seed: nil, steal_fade: true, lanes: false, resume: :auto, reach: nil)
+                 interpolation: nil, mips: nil, seed: nil, steal_fade: true, lanes: false, resume: :auto, reach: nil, ends: nil)
           if source && !source.is_a?(MB::Sound::Notes)
             raise ArgumentError, "Play a sampler from a synth voice (v), trigger:/number:, or a MIDI source (got #{source.inspect})" unless midi_source?(source)
             return sampler(source, transpose: transpose, start: start, declick: declick, interpolation: interpolation, mips: mips, steal_fade: steal_fade, lanes: lanes,
-                                   **(resume == :auto ? {} : { resume: resume }))
+                                   **(resume == :auto ? {} : { resume: resume }), **(ends.nil? ? {} : { ends: ends }))
           end
+          ends = @ends if ends.nil?
+          raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless ENDS.include?(ends)
           raise ArgumentError, "resume: is :auto, true, or false (got #{resume.inspect})" unless [:auto, true, false].include?(resume)
           resume = source && (resume == :auto ? resumes? : resume)
 
@@ -323,7 +357,7 @@ module MB
             end
             start ||= source.cc(lane[:start], smooth: false) if lane[:start]
             out = play(source, trigger: trigger, number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose, declick: declick,
-                               interpolation: interpolation, mips: mips, seed: seed, steal_fade: steal_fade, resume: resume, reach: reach)
+                               interpolation: interpolation, mips: mips, seed: seed, steal_fade: steal_fade, resume: resume, reach: reach, ends: ends)
             out = out * source.cc(lane[:volume], default: 127, smooth: smooth) if lane[:volume]
             out = out.pan(source.cc(lane[:pan], range: -1.0..1.0, default: 64, smooth: smooth), law: lane[:law]) if lane[:pan]
             return out
@@ -352,8 +386,12 @@ module MB
           choke_time = steal_fade && steal_fade != true ? Length.seconds(steal_fade).to_f : nil
           raise ArgumentError, "steal_fade: is true, false, or a length above 0 (got #{steal_fade.inspect})" if choke_time && !(choke_time > 0)
           voice(source, trigger: trigger, number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose, declick: declick,
-                        interpolation: interpolation, mips: mips, seed: seed, shared: {}, choke: choke, choke_time: choke_time, resume: resume, reach: reach)
+                        interpolation: interpolation, mips: mips, seed: seed, shared: {}, choke: choke, choke_time: choke_time, resume: resume, reach: reach,
+                        ends: ends == :envelope && !source.nil?)
         end
+
+        # The values of #play's +ends:+.
+        ENDS = [:sample, :envelope].freeze
 
         # True if #play resumes notes by default (+resume: :auto+): every
         # sample is a one-shot and no envelope would hold the voice back.
@@ -381,14 +419,14 @@ module MB
         # (+scope+: a Hash holding the layer's ZoneValue::Index), so a
         # piano's second layer costs nothing on notes outside its keys.
         def voice(source, trigger:, number:, freq:, gate:, shift:, start:, transpose:, declick:, interpolation:, mips:, seed:, shared:, layer: false, choke: nil,
-                  scope: nil, choke_time: nil, resume: false, reach: nil)
+                  scope: nil, choke_time: nil, resume: false, reach: nil, ends: false)
           if @layers
             n = channel_count
             alloc = source && source.stream.respond_to?(:allocator) ? source.stream.allocator : nil
             outs = @layers.each_with_index.map { |l, li|
               o = l.send(:voice, source, trigger: trigger, number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose,
                                          declick: declick, interpolation: interpolation, mips: mips, seed: seed, shared: shared, layer: true, choke: choke,
-                                         scope: part?(l, alloc) ? {} : nil, choke_time: choke_time, resume: resume, reach: reach)
+                                         scope: part?(l, alloc) ? {} : nil, choke_time: choke_time, resume: resume, reach: reach, ends: ends)
               if part?(l, alloc)
                 part = GraphNode::SubLane.new(o, notes: source, wake: l.wake_check(mono: alloc.mono?), name: l.name || "layer #{li + 1}")
                 o = part.outputs.length == 1 ? part.outputs[0] : MB::Sound.channels(*part.outputs)
@@ -400,6 +438,9 @@ module MB
           end
 
           local = scope || shared
+          # (what was registered before this voice: the rest ends with its
+          # envelope, with +ends+)
+          before = ends && @envelope ? source.envelopes : nil
           mask = layer && source ? per_note(coverage, source, local) : nil
           mods = @modulation && source ? modulators(source, shared, mask, local) : nil
           if mods && mods[:pitch]
@@ -417,7 +458,12 @@ module MB
           out = nodes.length == 1 ? nodes[0] : MB::Sound.channels(*nodes)
           if source && @envelope
             opts = mask ? { mask: mask } : {}
-            out = out * (@envelope.is_a?(Hash) ? source.env(**per_note(@envelope, source, local), **opts) : source.env(*@envelope, **opts))
+            env = @envelope.is_a?(Hash) ? source.env(**per_note(@envelope, source, local), **opts) : source.env(*@envelope, **opts)
+            out = out * env
+            if before
+              made = source.envelopes.reject { |e| e.equal?(env) || nodes.any? { |n| n.equal?(e) } || before.any? { |b| b.equal?(e) } }
+              source.end_voice_with(env, nodes, made)
+            end
           end
           if @filter
             f = per_note(@filter, source || { number: number, velocity: 1.constant }, local) # (ZoneMaps read velocity 127 without Notes)
@@ -528,10 +574,10 @@ module MB
 
         # This instrument with lineage +lineage+ (how it prints; see
         # GraphNode::Recipe::RubyWriter).
-        def with_lineage(lineage)
-          return Instrument.new(layers: @layers, mips: @mips, name: @name, lineage: lineage, drum_map: @drum_map) if @layers
+        def with_lineage(lineage, ends: @ends)
+          return Instrument.new(layers: @layers, mips: @mips, name: @name, lineage: lineage, drum_map: @drum_map, ends: ends) if @layers
           Instrument.new(@regions, split: @split, mips: @mips, envelope: @envelope, filter: @filter, modulation: @modulation, name: @name, lineage: lineage,
-                                   drum_map: @drum_map)
+                                   drum_map: @drum_map, ends: ends)
         end
 
         # This instrument with its keys moved by +map+ ({ key => key it
@@ -546,13 +592,13 @@ module MB
           if @layers
             # (a layer left without regions, every key of it moved away, is dropped)
             kept = @layers.reject { |l| l.remapped_regions(map).empty? }.map { |l| l.remap_keys(map) }
-            return kept[0].remap_keys({}, lineage: lineage, drum_map: drum_map) if kept.length == 1
-            return Instrument.new(layers: kept, mips: @mips, name: @name, lineage: lineage, drum_map: drum_map)
+            return kept[0].remap_keys({}, lineage: lineage, drum_map: drum_map).with_lineage(lineage, ends: @ends) if kept.length == 1
+            return Instrument.new(layers: kept, mips: @mips, name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
           end
           moved = map.reject { |_, to| to.nil? }
           remap = ->(v) { Instrument.remap_value(v, moved) }
           Instrument.new(remapped_regions(map), split: @split, mips: @mips, envelope: remap.(@envelope), filter: remap.(@filter),
-                                                modulation: remap.(@modulation), name: @name, lineage: lineage, drum_map: drum_map)
+                                                modulation: remap.(@modulation), name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
         end
 
         # The regions #remap_keys gives for +map+ (one layer's): copies for
@@ -588,10 +634,10 @@ module MB
         # matching region of every layer (SF2 zones that overlap; a layer's
         # own envelope and filter apply to its voice).  Each layer costs a
         # sampler voice per note.
-        def self.layered(*instruments, name: nil, mips: :default, lineage: nil)
+        def self.layered(*instruments, name: nil, mips: :default, lineage: nil, ends: :sample)
           instruments = instruments.flatten
-          return instruments[0].with_lineage(lineage) if instruments.length == 1 && lineage
-          new(layers: instruments, mips: mips, name: name, lineage: lineage)
+          return instruments[0].with_lineage(lineage, ends: ends) if instruments.length == 1 && lineage
+          new(layers: instruments, mips: mips, name: name, lineage: lineage, ends: ends)
         end
 
         # The lanes #play follows by default with +lanes: true+ (CC

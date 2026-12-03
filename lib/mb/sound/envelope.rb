@@ -1019,6 +1019,13 @@ module MB
         @state[STATE_STAGE] == STAGE_ENDED
       end
 
+      # Ends the note it plays (idle at 0, as #reset leaves it), where its
+      # output can't be heard: Notes#end_voice! ends a modulation envelope
+      # this way once the voice's volume envelope has finished.
+      def end_note!
+        reset
+      end
+
       # True if this envelope runs once by itself (no gate or trigger).
       def one_shot?
         @gate.nil? && @trigger.nil?

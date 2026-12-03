@@ -99,11 +99,10 @@ module MB
         # them out).
         WHEEL_VIBRATO = 50.0
 
-        # Whether hard-panned left and right zones whose stereo link the
-        # file lost play as one stereo sample (see Font#unlinked_twins?;
-        # the same samples with half the voices).  Specs turn it off to
-        # compare with the two mono layers.
-        JOIN_UNLINKED = true
+        # The values of Font#instrument's +pairs+: :all joins linked stereo
+        # pairs and lost-link twins (Font#unlinked_twins?), :linked only
+        # linked pairs.
+        PAIRS = [:all, :linked].freeze
 
         # Generators ignored without a mention: effects sends and unused
         # numbers.
@@ -243,8 +242,8 @@ module MB
           end
 
           # An Instrument for +preset+ of the font at +path+ (see Font#[]).
-          def load(path, preset: nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true)
-            open(path).instrument(preset, name: name, mips: mips, attenuation: attenuation, wheel: wheel, path: path)
+          def load(path, preset: nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, pairs: :all, ends: :sample)
+            open(path).instrument(preset, name: name, mips: mips, attenuation: attenuation, wheel: wheel, pairs: pairs, ends: ends, path: path)
           end
 
           # Seconds for +timecents+.
@@ -389,7 +388,18 @@ module MB
           # half-open hat or high tom plays what this kit has for it
           # (Instrument#drum_map); +roles+ false plays the keys as the font
           # maps them.
-          def instrument(selector = nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, roles: true, path: @path)
+          #
+          # +pairs+: :all (the default) plays left and right zones as one
+          # stereo sample when the file links them, and also when it lost
+          # the link but they are otherwise the same (#unlinked_twins?: the
+          # same samples with half the voices); :linked joins only linked
+          # pairs, as before piano-cost-1 (two hard-panned mono layers).
+          # +ends+: the instrument's Instrument#ends (:sample, or :envelope
+          # to end voices whose sound has finished, so idle lanes sleep).
+          def instrument(selector = nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, roles: true, pairs: :all, ends: :sample, path: @path)
+            raise ArgumentError, "pairs: is :all or :linked (got #{pairs.inspect})" unless PAIRS.include?(pairs)
+            raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless Instrument::ENDS.include?(ends)
+
             p = preset(selector)
             sel = selector.nil? || selector.is_a?(Preset) ? [p.bank, p.program] : selector
             kw = { preset: sel }
@@ -398,16 +408,18 @@ module MB
             kw[:attenuation] = attenuation unless attenuation == EMU_ATTENUATION
             kw[:wheel] = false unless wheel
             kw[:roles] = false unless roles
+            kw[:pairs] = pairs unless pairs == :all
+            kw[:ends] = ends unless ends == :sample
             lineage = [:sf2, :sf2, [path], kw].freeze
-            key = [p.index, name, mips, attenuation, !!wheel, !!roles]
-            inst = @mutex.synchronize { @instrument_cache[key] } || build(p, name: name || p.name, mips: mips, attenuation: attenuation, wheel: wheel).then { |i|
+            key = [p.index, name, mips, attenuation, !!wheel, !!roles, pairs]
+            inst = @mutex.synchronize { @instrument_cache[key] } || build(p, name: name || p.name, mips: mips, attenuation: attenuation, wheel: wheel, pairs: pairs).then { |i|
               roles ? drum_roles(i, p) : i
             }.tap { |i|
               @mutex.synchronize { @instrument_cache[key] ||= i }
             }
             # (the copy handed out keeps this Font cached while it lives; the
             # cached one doesn't, or the Font would keep itself)
-            SF2.keep(inst.with_lineage(lineage), self)
+            SF2.keep(inst.with_lineage(lineage, ends: ends), self)
           end
 
           # +inst+ (preset +p+'s instrument) with its keys moved by its kit's
@@ -663,11 +675,11 @@ module MB
 
           # --- Building instruments ---------------------------------------
 
-          def build(p, name:, mips:, attenuation:, wheel:)
+          def build(p, name:, mips:, attenuation:, wheel:, pairs: :all)
             zones = zones(p)
             raise ArgumentError, "#{@path}: preset #{p} has no playable zones" if zones.empty?
 
-            parts = pair_stereo(zones)
+            parts = pair_stereo(zones, twins: pairs == :all)
             layers = []
             parts.each do |part|
               layer = layers.find { |l| l.none? { |q| overlap?(q, part) } }
@@ -687,8 +699,8 @@ module MB
 
           # The zones as parts ({ zone:, right: zone or nil, index:,
           # unlinked: }), linked stereo pairs with the same ranges joined, and
-          # unlinked twins (see #unlinked_twins?) joined too.
-          def pair_stereo(zones)
+          # with +twins+, unlinked twins (see #unlinked_twins?) joined too.
+          def pair_stereo(zones, twins: true)
             used = {}
             parts = []
             zones.each_with_index do |z, i|
@@ -701,7 +713,7 @@ module MB
                   !used[k] && zones[k].sample.index == z.sample.link && zones[k].keys == z.keys && zones[k].vel == z.vel &&
                     zones[k].sample.type & (LEFT | RIGHT) != 0 && zones[k].sample.type & (LEFT | RIGHT) != z.sample.type & (LEFT | RIGHT)
                 }
-                if j.nil? && JOIN_UNLINKED
+                if j.nil? && twins
                   j = zones.each_index.find { |k| !used[k] && unlinked_twins?(z, zones[k]) }
                   unlinked = !j.nil?
                 end

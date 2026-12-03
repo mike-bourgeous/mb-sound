@@ -218,9 +218,7 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       def two_builds(**options)
         joined = SF2Writer.layered_piano(tmp_path('joined.sf2'), **options)
         apart = SF2Writer.layered_piano(tmp_path('apart.sf2'), **options)
-        a = m.sf2(joined, 0)
-        stub_const('MB::Sound::Sampler::SF2::JOIN_UNLINKED', false)
-        [a, m.sf2(apart, 0)]
+        [m.sf2(joined, 0), m.sf2(apart, 0, pairs: :linked)]
       end
 
       it 'play as one stereo sample at the hard pan level, with the same samples as the two mono layers' do
@@ -239,6 +237,14 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
         joined, apart = two_builds(odd: 2)
         expect(joined.layers.map { |l| l.regions.length }).to eq([12, 3])
         expect(play(joined, clip, 96000, size: 512)).to eq(play(apart, clip, 96000, size: 512))
+      end
+
+      it 'print pairs: :linked, which keeps them apart, and refuse other values' do
+        joined, apart = two_builds
+        notes = m.seq(m::A4.n8).notes
+        expect(m.synth(notes, voices: 1) { |v| apart.play(v) }.to_ruby).to match(/sf2\(".*apart.sf2", preset: 0, pairs: :linked\)\.play\(v\)/)
+        expect(m.synth(notes, voices: 1) { |v| joined.play(v) }.to_ruby).not_to include('pairs:')
+        expect { m.sf2(apart.lineage[2][0], 0, pairs: :some) }.to raise_error(ArgumentError, /pairs: is :all or :linked/)
       end
 
       it 'leave linked pairs as they were (0 dB, the pan ignored)' do

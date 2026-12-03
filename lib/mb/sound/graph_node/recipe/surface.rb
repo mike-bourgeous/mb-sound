@@ -100,7 +100,7 @@ module MB
             },
             'MB::Sound::Sampler::Instrument' => {
               reason: 'readers and the region builder (instruments print through their lineage)',
-              names: %i[channel_count envelope kernel_tables lineage mips name region regions samples split],
+              names: %i[channel_count ends envelope kernel_tables lineage mips name region regions samples split],
             },
           }.freeze
 

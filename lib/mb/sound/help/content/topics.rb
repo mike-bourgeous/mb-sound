@@ -812,6 +812,17 @@ module MB
         per preset when it loads.  Levels follow the attenuation scale
         most SoundFont players use (`attenuation: 1.0` for the
         specification's).
+        Left and right zones whose stereo link the file lost play as one
+        stereo sample too (the same sound with half the voices;
+        `pairs: :linked` keeps them as two panned mono layers).
+
+        Looped samples (a piano's) never end by themselves, so a synth
+        lane that played one keeps rendering silence; `ends: :envelope`
+        ends a voice once its volume envelope has finished (or a one-shot
+        has ended under a long release), so idle lanes sleep and an armed
+        piano costs almost nothing between notes:
+        `track :piano, sf2('FluidR3_GM', preset: 0, ends: :envelope)`.
+        (It changes the next note on a lane slightly, so it is opt-in.)
         `mips: :default` reads smoother tables (more memory) than the
         `:octave` default.
 

@@ -145,6 +145,17 @@ module MB
 
         ADOPT_IVARS = %i[@state @counters @rng @started].freeze
 
+        # Ends the sounding note and its declick tail at once, leaving the
+        # voice #idle? with its round robins and random stream as they are
+        # (Notes#end_voice!: a voice heard only through a volume envelope
+        # that has finished, so nothing audible is cut).
+        def end_note!
+          k = Sampler::KernelRuby
+          @state[0...k::LAST_REGION] = 0
+          @state[k::CHOKE_LEFT] = 0
+          self
+        end
+
         # True when no note is sounding (Notes#register uses this, so a
         # synth keeps one-shot voices until their samples end).
         def idle?
