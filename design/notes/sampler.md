@@ -292,4 +292,14 @@ The sampler-read study (`research-sampler-read`, its variant B) found that a sam
 - **Growing inside a buffer** (render voices; the safety net everywhere): `FastSampler.play` (and `Sampler::KernelRuby`) reads each loaded table's `@reach_limit` and, when a note would read faster, stops the call before keeping anything (state not written, round robin counters and random state put back) and returns `[table index, speed]`; `SamplerVoice#grow_reach` builds the levels that speed needs (a semitone more) and plays the buffer again (`#grows` counts them).  On a realtime render thread (a path no `Session#add` prepared) the build is said once.  A carrying rebuild whose tables reach less than the voice it takes over builds every level in `carry_fits?`.  The Ruby mirror's `step` raises `ReachError` for any read past a limit (the guard; check mode runs it beside C).
 - **Guards**: `spec/lib/mb/sound/sampler_reach_levels_spec.rb` (byte-identical renders against every level with a synthetic SoundFont piano and kit at 128/256/800-frame buffers, plans on and off: a wheel sweep to the range's edges, a 24-semitone bend past the reach, a glide with legato moves and a tuning change mid-note, the kit tune knob turned across -24..+24 while rendering; the kernels' stop leaving state alone; the carry rule) and the graph sweep's "sampler pitch reach" factory (a frequency swept far past the tables, under memcheck too).
 
+Measured (the shared 7950X, load 2.5-20, trunk and branch alternated, medians of 2 fresh processes; building a 16-voice synth of the avldrums Black Pearl kit or an 8-voice FluidR3 Grand Piano; CPU s / level MB / GCs / kept RSS MB):
+
+| case | live, trunk = branch | render, trunk | render, branch |
+|---|---|---|---|
+| whole kit | 2.5 / 296 / 260 / 375 | 2.5 / 296 / 261 / 373 | 1.9 / 222 / 176 / 297 |
+| a beat's keys (Reach) | 0.34 / 21 / 24 / 60 | 0.33 / 21 / 24 / 66 | 0.25 / 15 / 16 / 72 |
+| piano | 1.1 / 119 / 105 / 200 | 1.1 / 119 / 105 / 213 | 0.73 / 60 / 44 / 121 |
+
+Live (synth voices, every level) nothing changes.  Renders: 25-35% less CPU, 25% (kits) and 50% (piano, 32 kHz samples) less level memory, a third to half the collections.  The study's 27 renders and three more (the piano bent 24 semitones, a glide down three octaves with a tuning change, the kit tune knob turned -24..+24) are byte-identical to the trunk at 512-frame buffers (seven of them at 128 too).  The rest of a table after its base levels (what a grow builds) took up to 45 ms for the longest Black Pearl and piano samples.
+
 The live answer, decided for now (2026-12-03): no table build inside a buffer anyone hears, so voices played live from Notes keep every level; what this saves live is limited to fixed-pitch voices.  Options for more (static bounds per clip, base levels first with the rest built right after off the render thread) are in the round's report.
