@@ -205,6 +205,49 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect(ratio).to be_within(0.01).of(Math.tan(angle))
     end
 
+    describe 'left and right zones whose stereo link the file lost' do
+      # (FluidR3_GM's grand piano names partner 0 for all of them, so they
+      # played as two mono layers panned hard: four sampler voices a note;
+      # piano-cost-1)
+      let(:clip) {
+        st = m::Sequence::Seq::Step
+        notes = [[30, 0.2], [50, 0.5], [64, 0.9], [66, 0.4], [71, 1.0], [90, 0.7], [64, 0.3], [100, 0.95]]
+        m::Sequence::Seq.new(notes.map { |k, v| st.new(value: k, velocity: v) }).n8
+      }
+
+      def two_builds(**options)
+        joined = SF2Writer.layered_piano(tmp_path('joined.sf2'), **options)
+        apart = SF2Writer.layered_piano(tmp_path('apart.sf2'), **options)
+        a = m.sf2(joined, 0)
+        stub_const('MB::Sound::Sampler::SF2::JOIN_UNLINKED', false)
+        [a, m.sf2(apart, 0)]
+      end
+
+      it 'play as one stereo sample at the hard pan level, with the same samples as the two mono layers' do
+        joined, apart = two_builds
+        expect(apart.layers.length).to eq(2)
+        expect(joined.layers).to be_nil
+        expect(joined.regions.map { |r| r.sample.channel_count }.uniq).to eq([2])
+        expect(joined.regions.map(&:pan).uniq).to eq([0])
+        expect(joined.regions.map(&:gain).uniq).to eq([Math.sqrt(2)])
+        [800, 367].each do |size|
+          expect(play(joined, clip, 96000, size: size)).to eq(play(apart, clip, 96000, size: size))
+        end
+      end
+
+      it 'stay apart where anything else differs, with the same samples' do
+        joined, apart = two_builds(odd: 2)
+        expect(joined.layers.map { |l| l.regions.length }).to eq([12, 3])
+        expect(play(joined, clip, 96000, size: 512)).to eq(play(apart, clip, 96000, size: 512))
+      end
+
+      it 'leave linked pairs as they were (0 dB, the pan ignored)' do
+        inst = m.sf2(SF2Writer.layered_piano(tmp_path('linked.sf2'), linked: true), 0)
+        expect(inst.layers).to be_nil
+        expect(inst.regions.map(&:gain).uniq).to eq([1.0])
+      end
+    end
+
     it 'skips ROM and compressed samples and tolerates missing terminal records, listing what it leaves out' do
       path = font(
         samples: [{ name: 'ok', data: SF2Writer.sine(441, 1000) }, { name: 'rom', data: [0.0] * 10, type: 0x8001 }],

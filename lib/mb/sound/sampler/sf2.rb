@@ -99,6 +99,12 @@ module MB
         # them out).
         WHEEL_VIBRATO = 50.0
 
+        # Whether hard-panned left and right zones whose stereo link the
+        # file lost play as one stereo sample (see Font#unlinked_twins?;
+        # the same samples with half the voices).  Specs turn it off to
+        # compare with the two mono layers.
+        JOIN_UNLINKED = true
+
         # Generators ignored without a mention: effects sends and unused
         # numbers.
         QUIET = %i[chorus_effects_send reverb_effects_send unused1 unused2 unused3 unused4 unused5 reserved1 reserved2 reserved3 end_oper].freeze
@@ -679,8 +685,9 @@ module MB
             insts.length == 1 ? insts[0] : Instrument.layered(insts, name: name, mips: mips)
           end
 
-          # The zones as parts ({ zone:, right: zone or nil, index: }),
-          # linked stereo pairs with the same ranges joined.
+          # The zones as parts ({ zone:, right: zone or nil, index:,
+          # unlinked: }), linked stereo pairs with the same ranges joined, and
+          # unlinked twins (see #unlinked_twins?) joined too.
           def pair_stereo(zones)
             used = {}
             parts = []
@@ -688,23 +695,57 @@ module MB
               next if used[i]
               used[i] = true
               partner = nil
+              unlinked = false
               if z.sample.type & (LEFT | RIGHT) != 0
                 j = zones.each_index.find { |k|
                   !used[k] && zones[k].sample.index == z.sample.link && zones[k].keys == z.keys && zones[k].vel == z.vel &&
                     zones[k].sample.type & (LEFT | RIGHT) != 0 && zones[k].sample.type & (LEFT | RIGHT) != z.sample.type & (LEFT | RIGHT)
                 }
+                if j.nil? && JOIN_UNLINKED
+                  j = zones.each_index.find { |k| !used[k] && unlinked_twins?(z, zones[k]) }
+                  unlinked = !j.nil?
+                end
                 if j
                   used[j] = true
                   partner = zones[j]
                 end
               end
               if partner && z.sample.type & RIGHT != 0
-                parts << { zone: partner, right: z, index: i }
+                parts << { zone: partner, right: z, index: i, unlinked: unlinked }
               else
-                parts << { zone: z, right: partner, index: i }
+                parts << { zone: z, right: partner, index: i, unlinked: unlinked }
               end
             end
             parts
+          end
+
+          # True if zones +a+ and +b+ are the two halves of a stereo sample
+          # whose link the file lost (FluidR3_GM's piano names partner 0 for
+          # every left and right sample): one a left sample panned hard
+          # left, the other a right sample panned hard right, with the same
+          # ranges, the same generators otherwise, and samples of the same
+          # length, loop points, rate, pitch, and correction.  Two mono
+          # voices panned hard left and right play exactly what one stereo
+          # voice plays at the hard pan's +3 dB (Instrument.pan_gain), so
+          # #add_region joins them at that gain: the same samples, bit for
+          # bit, with half the voices, envelopes, and filters (piano-cost-1).
+          def unlinked_twins?(a, b)
+            ta = a.sample.type & (LEFT | RIGHT)
+            tb = b.sample.type & (LEFT | RIGHT)
+            return false if ta == 0 || tb == 0 || ta == tb || a.keys != b.keys || a.vel != b.vel || a.modulators != b.modulators
+
+            left, right = ta == LEFT ? [a, b] : [b, a]
+            return false unless left.generators[:pan] <= -500 && right.generators[:pan] >= 500
+
+            # (a generator one zone lists at its default and the other leaves
+            # out counts as equal: both read the default)
+            ga = a.generators
+            gb = b.generators
+            same = (ga.keys | gb.keys).all? { |k| k == :pan || k == :sample_id || ga[k] == gb[k] }
+            sa = a.sample
+            sb = b.sample
+            same && sa.stop - sa.start == sb.stop - sb.start && sa.loop_start - sa.start == sb.loop_start - sb.start &&
+              sa.loop_end - sa.start == sb.loop_end - sb.start && sa.rate == sb.rate && sa.pitch == sb.pitch && sa.correction == sb.correction
           end
 
           def overlap?(a, b)
@@ -739,13 +780,18 @@ module MB
             pan = (pan + part[:right].generators[:pan]) / 2.0 if part[:right]
             pan = 0 if part[:right] && g[:pan] <= -450 && part[:right].generators[:pan] >= 450
             cb = g[:initial_attenuation].clamp(0, 1440) * attenuation
+            gain = 10.0**(-cb / 200.0)
+            # (unlinked twins keep the level of their two hard-panned mono
+            # voices: pan_gain's sqrt(2) times cos 0 or sin pi/2, both
+            # exactly 1, so the same double; see #unlinked_twins?)
+            gain *= Math.sqrt(2) if part[:unlinked]
             # exclusiveClass (an instrument generator, 0 none): a choke group
             # within the preset (section 8.1.2: other notes of the class end
             # as fast as possible)
             exclusive = g[:exclusive_class] & 0xffff
             inst.region(
               s, keys: z.keys[0]..z.keys[1], vel: z.vel[0]..z.vel[1], root: root, keytrack: g[:scale_tuning] / 100.0, veltrack: 1,
-              tune: g[:coarse_tune] + (g[:fine_tune] + sh.correction) / 100.0, gain: 10.0**(-cb / 200.0), pan: pan.clamp(-500, 500) / 500.0,
+              tune: g[:coarse_tune] + (g[:fine_tune] + sh.correction) / 100.0, gain: gain, pan: pan.clamp(-500, 500) / 500.0,
               choke: exclusive == 0 ? nil : exclusive
             )
           end
