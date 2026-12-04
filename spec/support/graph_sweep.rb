@@ -279,6 +279,12 @@ module GraphSweep
       ['signal events as notes (on: NoteSource, EventStream, a voice per event)', ->(c) {
         c.sig(220).on(:extremes, :onset, level: 0.3, lookahead: 0.002, voices: 3, seed: 2) { |e| e.trigger.ping(2400, decay: 0.002) }
       }],
+      # (torn-woofer-1: the cone, its detectors, slips, Doppler, a live
+      # drive and a live level)
+      ['torn woofer (SpeakerCone: every part, live drive and level)', ->(c) {
+        c.sig(55).torn_woofer(:wrecked, port: 0.5, cap: 0.5, drive: c.mod(1.5, 2.5), rub: c.mod(0, 1), latency: 0.001, seed: 3) +
+          c.sig(330).torn_woofer(:healthy, impulses: :sample, intermod: 2, seed: 4)
+      }],
       ['knob (held)', ->(c) { c.sig.filter(:lowpass, cutoff: MB::Sound::GraphNode::Knob.new(:held, 800, range: 50..4000, curve: :exp), quality: 2) }],
       ['knob moves (Knob, Knob::Reader: a ramp, a jump, a followed node)', ->(c) {
         k = MB::Sound::GraphNode::Knob.new(:sweep, 300, range: 50..4000, curve: :exp)
