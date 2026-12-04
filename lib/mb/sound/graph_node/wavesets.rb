@@ -308,6 +308,7 @@ module MB
         def every(v, name)
           v = GraphNode.build_setting(v)
           return nil if v.nil? || v == false
+          v = v.map { |x| GraphNode.build_setting(x) } if v.is_a?(Array) # (params in a graph document)
           a, b = v.is_a?(Array) ? v : [1, v]
           unless a.is_a?(Integer) && b.is_a?(Integer) && b >= 1 && a >= 1 && a <= b && (!v.is_a?(Array) || v.length == 2)
             raise ArgumentError, "Wavesets #{name} is a whole number n (one unit of every n) or [a, b] (a units of every b; got #{v.inspect})"
@@ -336,6 +337,7 @@ module MB
         # most 1 in magnitude.
         def harmonic_list(v)
           return nil if v.nil?
+          v = v.map { |a| GraphNode.build_setting(a) } if v.is_a?(Array) # (params in a graph document)
           unless v.is_a?(Array) && !v.empty? && v.all? { |a| a.is_a?(Numeric) && a.real? }
             raise ArgumentError, "Wavesets harmonics is an Array of amplitudes for the unit and its harmonics, e.g. [1, 0.5, 0.25] (got #{v.inspect})"
           end
@@ -356,6 +358,7 @@ module MB
         end
 
         def hz(v)
+          v = GraphNode.build_setting(v)
           return nil if v.nil?
           v = v.frequency if v.respond_to?(:frequency) && !v.is_a?(Numeric)
           raise ArgumentError, "Wavesets band ends are frequencies (got #{v.inspect})" unless v.is_a?(Numeric) && v.real? && v >= 0

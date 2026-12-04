@@ -286,7 +286,7 @@ module GraphSweep
           c.sig(330).torn_woofer(:healthy, impulses: :sample, intermod: 2, seed: 4)
       }],
       ['wavesets (Wavesets: windows, reshaping, keep-time and stretch)', ->(c) {
-        c.sig(220).wavesets(replace: 2, shuffle: 3, omit_every: 4, harmonics: [1, 0.5], quirk: 2, envelope: :rise,
+        c.sig(220).wavesets(replace: 2, shuffle: 3, omit_every: [1, 4], harmonics: [1, 0.5], quirk: 2, envelope: :rise,
           interpolate: true, repeat: 2, max: 0.005, seed: 2) +
           c.sig(330).wavesets(substitute: :square, group: 2, reverse_chance: 0.5, divide: 2, stretch: true, max: 0.005, seed: 3) +
           c.sig(110).wavesets(average: 3, band: 50..1000, detect: c.sig(110).lp1(400), max: 0.005)
