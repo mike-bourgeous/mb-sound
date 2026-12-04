@@ -21,14 +21,15 @@ module MB
       # - +swing+: the travel since the previous extreme.
       # - +interval+: seconds since the previous Hit of the kind, or nil.
       # - +hz+: 1 / the time since the previous event of the kind (also one
-      #   the holdoff dropped), or measured over several cycles (see
-      #   Cycles), or nil.
+      #   the holdoff dropped), or nil.
+      # - +pitch+: for upward crossings, the frequency a PitchFollower
+      #   measures over several crossings (robust on voices), or nil.
       # - +count+: how many Hits of the kind came before.
       # - +late+: frames later than the latency allowed (0 when in time).
       # - +release+: true on the Hit marking the end of an excursion past a
       #   limit (:above, :below).
-      Hit = Data.define(:kind, :frame, :time, :value, :amplitude, :slope, :accel, :swing, :interval, :hz, :count, :late, :release) do
-        def initialize(kind:, frame:, time:, value: 0.0, amplitude: 0.0, slope: 0.0, accel: 0.0, swing: 0.0, interval: nil, hz: nil, count: 0, late: 0, release: false)
+      Hit = Data.define(:kind, :frame, :time, :value, :amplitude, :slope, :accel, :swing, :interval, :hz, :pitch, :count, :late, :release) do
+        def initialize(kind:, frame:, time:, value: 0.0, amplitude: 0.0, slope: 0.0, accel: 0.0, swing: 0.0, interval: nil, hz: nil, pitch: nil, count: 0, late: 0, release: false)
           super
         end
 

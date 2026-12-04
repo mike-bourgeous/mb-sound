@@ -19,6 +19,13 @@ module MB
       #   note until the next Hit of its kind), or at the excursion's end
       #   for limits (:above, :below).
       #
+      # A pitch follower (+note: :pitch+ with +length: :next+) holds its
+      # note while the pitch stays within FOLLOW_TOLERANCE semitones of it
+      # (a new note every cycle would restart the voice's envelope every
+      # few milliseconds: the maintainer did not hear prototype 2's
+      # sub-octave square), and ends it once no crossing came for
+      # FOLLOW_GAP.
+      #
       # Latency: every Hit lands +latency+ frames after its sample (see
       # Collector), so the node is read no further ahead than the stream;
       # the sound the events belong to is the node delayed as much
@@ -32,9 +39,15 @@ module MB
         # The lowest velocity an event plays at (MIDI's 1 of 127).
         MIN_VELOCITY = 1 / 127.0
 
+        # How far a pitch follower's pitch moves (semitones) before it
+        # plays a new note, and how long it holds a note after the last
+        # crossing (seconds).
+        FOLLOW_TOLERANCE = 0.5
+        FOLLOW_GAP = 0.05
+
         # +node+ the detection signal (one channel); +kinds+ base kinds;
         # +latency+ in frames; +detector+ the Collector options
-        # (hysteresis, holdoff, level, jump, hold, cycles); the rest as
+        # (hysteresis, holdoff, level, jump, hold); the rest as
         # SignalDetector#notes describes them.
         def initialize(node, kinds, latency:, detector: {}, notes: nil, note: nil, velocity: :amplitude, scale: nil, pressure: nil,
                        pressure_scale: nil, length: LENGTH, channel: 1)
@@ -53,7 +66,9 @@ module MB
           @frame = 0            # input frames read from the node
           @pending = []         # [frame, order, seq, Event], sorted
           @seq = 0
-          @open = {}            # kind => [note, frame] of the note held until the next Hit (length: :next)
+          @open = {}            # kind => [note, frame, last frame] of the note held until the next Hit (length: :next)
+          @follow = @length == :next && @notes.value?(:pitch)
+          @gap = (FOLLOW_GAP * @sample_rate).round
           @limit_notes = {}     # kind => note of the open excursion
           @signal_ended = false
           @end_frame = nil
@@ -111,6 +126,7 @@ module MB
 
             @collector.run(buf)
             @frame += buf.length
+            end_quiet_notes if @follow
             finish if buf.length < want
           end
         end
@@ -118,7 +134,7 @@ module MB
         def finish
           @signal_ended = true
           @collector.finish
-          @open.each { |kind, (note, f)| queue(MB::M.max(@frame, f + 1), 0, MIDI::Event.note_off(note, channel: @channel)) }
+          @open.each_value { |note, f, last| queue([@frame, f + 1, last + 1].max, 0, MIDI::Event.note_off(note, channel: @channel)) }
           @open.clear
           @limit_notes.each_value { |note| queue(@frame, 0, MIDI::Event.note_off(note, channel: @channel)) }
           @limit_notes.clear
@@ -147,11 +163,16 @@ module MB
           if h.kind == :above || h.kind == :below
             @limit_notes[h.kind] = note
           elsif @length == :next
+            prev = @open[h.kind]
+            if prev && @follow && (note - prev[0]).abs <= FOLLOW_TOLERANCE
+              # (a pitch follower holds its note while the pitch stays)
+              prev[2] = f
+              return
+            end
             # (the held note ends just after the next starts, so mono synths
             # glide on legato instead of restriking every event)
-            prev = @open[h.kind]
             queue(f, 3, MIDI::Event.note_off(prev[0], channel: @channel)) if prev
-            @open[h.kind] = [note, f]
+            @open[h.kind] = [note, f, f]
           else
             queue(f + @length, 0, MIDI::Event.note_off(note, channel: @channel))
           end
@@ -160,6 +181,16 @@ module MB
           if @pressure
             p = MB::M.clamp(value_of(h, @pressure, @pressure_scale), 0.0, 1.0)
             queue(f, 2, MIDI::Event.poly_pressure(note, p, channel: @channel))
+          end
+        end
+
+        # Ends a pitch follower's notes once no crossing came for the gap
+        # (in the input read so far).
+        def end_quiet_notes
+          @open.delete_if do |_kind, (note, _, last)|
+            next false if @frame - (last - @latency) < @gap
+            queue(MB::M.max(last + @gap, @frame), 0, MIDI::Event.note_off(note, channel: @channel))
+            true
           end
         end
 
@@ -178,7 +209,8 @@ module MB
           return n unless n == :pitch
           return NOTES[h.kind] if h.kind == :above || h.kind == :below
 
-          h.hz && @tuning.number_of(h.hz)
+          hz = h.pitch || (h.kind == :up ? nil : h.hz)
+          hz && @tuning.number_of(hz)
         end
 
         def value_of(h, attr, scale)

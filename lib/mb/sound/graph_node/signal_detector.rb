@@ -364,26 +364,32 @@ module MB
           make_output([:count, n]) { |ch| StepOutput.new(self, ch, [:count, n], [:up]) }
         end
 
-        # The time between upward crossings in seconds, measured over the
-        # last +cycles+ cycles (0 until there have been enough).
-        def period(cycles: 1)
-          c = cycles_value(cycles)
-          make_output([:period, c]) { |ch| StepOutput.new(self, ch, [:period, c], [:up]) }
+        # The time between the last two upward crossings, in seconds (0
+        # until there have been two).
+        def period
+          make_output([:period]) { |ch| StepOutput.new(self, ch, :period, [:up]) }
         end
 
-        # The frequency in Hz (1 / #period, measured over the last +cycles+
-        # cycles; 0 until there have been enough): a crossing-rate pitch
-        # follower.  Several cycles average away the jitter of voices and
-        # noisy signals (detect on a lowpassed copy too, so harmonics and
-        # formants add no crossings).
-        #
-        #     ev = voice.detect(detect: voice.lp4(330).lp4(330), hysteresis: 0.01)
-        #     play (ev.hz(cycles: 4).smooth(20.ms) * 2).tone.sine     # a sine an octave up
-        def hz(cycles: 1)
-          c = cycles_value(cycles)
-          make_output([:hz, c]) { |ch| StepOutput.new(self, ch, [:hz, c], [:up]) }
+        # The frequency of the last cycle in Hz (1 / #period; 0 until there
+        # have been two upward crossings): a crossing-rate follower, for
+        # clean signals or a lowpassed +detect:+ copy (see #pitch for
+        # voices and other signals with harmonics).
+        def hz
+          make_output([:hz]) { |ch| StepOutput.new(self, ch, :hz, [:up]) }
         end
         alias frequency hz
+
+        # A pitch follower in Hz, measured over several crossings (see
+        # SignalEvents::PitchFollower): the period back to the last upward
+        # crossing that looks like this one (slope and trough), the median
+        # of the last three; 0 until one matched.  It follows voices and
+        # signals rich in harmonics, where #hz jumps by octaves.
+        #
+        #     ev = voice.detect(hysteresis: 0.01)
+        #     play ev.dry + (ev.pitch.smooth(20.ms) * 2).tone.sine * 0.3     # a sine an octave up
+        def pitch
+          make_output([:pitch]) { |ch| StepOutput.new(self, ch, :pitch, [:up]) }
+        end
 
         # The magnitude of the last half-cycle's peak or trough (0 before
         # the first).
@@ -439,7 +445,7 @@ module MB
         # - +notes+: a Hash of kind (or group) => note (`peak: C2, mid:
         #   D2`), or +note+: one note for every kind; :pitch plays each
         #   event at the detected frequency (fractional notes; measured
-        #   over +cycles+ cycles).  General MIDI drums by default
+        #   over several crossings, see #pitch).  General MIDI drums by default
         #   (SignalEvents::NOTES: kicks on onsets and peaks).
         # - +velocity+: the attribute velocity comes from (:amplitude,
         #   :slope, :accel, :swing, :value, :hz, or a fixed number) and
@@ -452,10 +458,10 @@ module MB
         #     ev = bass.detect
         #     play ev.dry + kit(:acoustic).(ev.notes(:peak))           # a kick on every peak
         #     riff = ev.notes(:extremes).clip(2)                       # two bars of peaks and troughs as a clip
-        def notes(*kinds, level: 0.5, jump: SignalEvents::ONSET_JUMP, hold: SignalEvents::ONSET_HOLD, cycles: 1, **options)
+        def notes(*kinds, level: 0.5, jump: SignalEvents::ONSET_JUMP, hold: SignalEvents::ONSET_HOLD, **options)
           base = SignalEvents.kinds_of(kinds)
           signal = @detect_nodes.length == 1 ? @detect_nodes[0] : Channels.new(@detect_nodes.map(&:get_sampler)).mono
-          detector = { hysteresis: @hyst, holdoff: @holdoff, level: level, jump: jump, hold: hold, cycles: cycles }
+          detector = { hysteresis: @hyst, holdoff: @holdoff, level: level, jump: jump, hold: hold }
           source = SignalEvents::NoteSource.new(signal, base, latency: @latency, detector: detector, **options)
           SignalEvents::EventStream.new(source, delayed)
         end
@@ -506,7 +512,7 @@ module MB
           end
 
           late = false
-          outs.each { |o| late = true if o.add_event(kind, n, idx, t, height, @detectors[ch]) }
+          outs.each { |o| late = true if o.add_event(kind, n, idx, t, height, amplitude, slope) }
           @late_events[ch] += 1 if late
         end
 
@@ -544,12 +550,6 @@ module MB
           else
             raise ArgumentError, "A #{what} must be a number or Decibels (got #{level.inspect})"
           end
-        end
-
-        def cycles_value(cycles)
-          c = Integer(cycles)
-          raise ArgumentError, "cycles must be a whole number of 1 or more (got #{cycles.inspect})" if c < 1
-          c
         end
 
         def add_level(lv)
@@ -754,7 +754,7 @@ module MB
           end
 
           # Adds an event (see SignalDetector#event); true if it was late.
-          def add_event(_kind, n, idx, t, height, _detector)
+          def add_event(_kind, n, idx, t, height, _amplitude, _slope)
             if @bandlimited
               w = BANDLIMIT_HALF_WIDTH
               c = t + @latency
@@ -855,7 +855,7 @@ module MB
             'Events sync'
           end
 
-          def add_event(_kind, n, _idx, t, _height, _detector)
+          def add_event(_kind, n, _idx, t, _height, _amplitude, _slope)
             q = t + @latency
             late = q.ceil < n
             q = n.to_f if late
@@ -876,7 +876,7 @@ module MB
             @value = 0.0
             @count = 0
             @last_t = nil
-            @cycles = mode.is_a?(Array) && (mode[0] == :hz || mode[0] == :period) && mode[1] > 1 ? SignalEvents::Cycles.new(mode[1]) : nil
+            @follower = mode == :pitch ? SignalEvents::PitchFollower.new(owner.sample_rate) : nil
             # Changes to come: positions and values, read from @head
             @positions = []
             @values = []
@@ -888,11 +888,11 @@ module MB
             "Events #{m}"
           end
 
-          def add_event(kind, n, idx, t, height, detector)
+          def add_event(kind, n, idx, t, height, amplitude, slope)
             pos = idx + @latency
             late = pos < n
             pos = n if late
-            value = next_value(kind, t, height)
+            value = next_value(kind, t, height, amplitude, slope)
             return late if value.nil?
             # (positions stay in order: a change sooner than the last one
             # moves to it, and the later change wins)
@@ -926,7 +926,7 @@ module MB
 
           private
 
-          def next_value(kind, t, height)
+          def next_value(kind, t, height, amplitude, slope)
             case @mode
             when :gate
               kind == @on ? 1.0 : 0.0
@@ -935,20 +935,18 @@ module MB
               base == :above || base == :below ? 1.0 : 0.0
             when :amplitude
               height
+            when :period, :hz
+              last = @last_t
+              @last_t = t
+              return nil if last.nil? || t <= last
+              s = (t - last) / sample_rate
+              @mode == :period ? s : 1.0 / s
+            when :pitch
+              p = @follower.push(t, slope, amplitude)
+              p && sample_rate / p
             else
               mode, n = @mode
               case mode
-              when :period, :hz
-                if @cycles
-                  p = @cycles.push(t)
-                else
-                  last = @last_t
-                  @last_t = t
-                  p = last && t > last ? t - last : nil
-                end
-                return nil if p.nil?
-                s = p / sample_rate
-                mode == :period ? s : 1.0 / s
               when :divide
                 @count += 1
                 ((@count - 1) % n) < n / 2.0 ? 1.0 : -1.0
@@ -978,7 +976,7 @@ module MB
             'Events phase'
           end
 
-          def add_event(_kind, n, _idx, t, _height, _detector)
+          def add_event(_kind, n, _idx, t, _height, _amplitude, _slope)
             q = t + @latency
             late = q.ceil < n
             q = n.to_f if late

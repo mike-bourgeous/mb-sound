@@ -16,10 +16,10 @@ module MB
         # +hysteresis+ a linear amount or Decibels; +holdoff+ a length;
         # +level+ for level kinds (a number or Decibels; the onset level
         # too), +jump+ (a ratio or Decibels) and +hold+ (a length) for
-        # onsets; +cycles+ the cycles +hz+ is measured over.  With a block,
+        # onsets.  With a block,
         # each Hit is yielded as it is found instead of kept.
         def initialize(kinds, sample_rate:, lookahead:, hysteresis: Detector::HYSTERESIS, holdoff: 0, level: 0.5,
-                       jump: ONSET_JUMP, hold: ONSET_HOLD, cycles: 1, frames: false, &block)
+                       jump: ONSET_JUMP, hold: ONSET_HOLD, frames: false, &block)
           @kinds = kinds
           @sample_rate = sample_rate.to_f
           @latency = frames ? Integer(lookahead) : Length.samples(lookahead, sample_rate: @sample_rate).round
@@ -40,7 +40,7 @@ module MB
               @detector.add_onset(lv, jump: j, hold: h)
             end
           end
-          @cycles = cycles == 1 ? nil : kinds.to_h { |k| [k, Cycles.new(cycles)] }
+          @pitch = kinds.include?(:up) ? PitchFollower.new(@sample_rate) : nil
           @block = block
           @hits = block ? nil : []
         end
@@ -78,15 +78,15 @@ module MB
             late = n - frame
             frame = n
           end
-          hz = @detector.last_hz
-          if @cycles && !release
-            p = @cycles[base].push(t)
-            hz = p && @sample_rate / p
+          pitch = nil
+          if @pitch && base == :up
+            p = @pitch.push(t, slope, amplitude)
+            pitch = p && @sample_rate / p
           end
           d = @detector
           hit = Hit.new(
             kind: base, frame: frame, time: t, value: value, amplitude: amplitude, slope: slope, accel: accel, swing: d.last_swing,
-            interval: d.last_interval, hz: hz, count: d.last_count, late: late, release: release,
+            interval: d.last_interval, hz: d.last_hz, pitch: pitch, count: d.last_count, late: late, release: release,
           )
           @block ? @block.call(hit) : @hits << hit
         end

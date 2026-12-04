@@ -235,13 +235,42 @@ RSpec.describe(MB::Sound::SignalEvents, :aggregate_failures) do
     end
   end
 
-  describe MB::Sound::SignalEvents::Cycles do
-    it 'measures the period over several cycles' do
-      c = described_class.new(3)
-      expect([0.0, 10.0, 21.0].map { |t| c.push(t) }).to eq([nil, nil, nil])
-      expect(c.push(30.0)).to eq(10.0)
-      expect(c.push(41.0)).to be_within(1e-12).of(31.0 / 3)
-      expect { described_class.new(0) }.to raise_error(ArgumentError, /1 or more/)
+  describe MB::Sound::SignalEvents::PitchFollower do
+    # A sung-like line (a saw with vibrato through a formant): several
+    # upward crossings a period, so the time since the last one jumps by
+    # octaves and fifths
+    def voice_line
+      MB::Sound.seq(MB::Sound::A3.n4, MB::Sound::E4.n4).loop.synth(voices: 1) { |v|
+        v.hz.vibrato(5.5, depth: 0.15).saw.formant(:a) * v.amp_env(0.01, 0.2, 0.8, 0.05)
+      }
+    end
+
+    # Cents from the line's notes (A3 for the first half second, E4 for
+    # the next) for each [time, hz], away from the note changes.
+    def cents(pairs)
+      pairs.filter_map { |t, hz|
+        sec = t / rate.to_f
+        ph = sec % 0.5
+        next if hz.nil? || ph < 0.06 || ph > 0.45
+        target = sec % 1.0 < 0.5 ? 220.0 : 440 * 2**(-5 / 12.0)
+        (1200 * Math.log2(hz / target)).abs
+      }.sort
+    end
+
+    it 'follows a voice over several crossings, where the crossing rate jumps by octaves' do
+      hits = find(render(voice_line, rate * 2, [800]), :up, hysteresis: 0.01)
+      follower = cents(hits.map { |h| [h.time, h.pitch] })
+      raw = cents(hits.map { |h| [h.time, h.hz] })
+      expect(follower[follower.length / 2]).to be < 15 # (the vibrato is 15 cents)
+      expect(follower[(follower.length * 0.9).floor]).to be < 25
+      expect(raw[raw.length / 2]).to be > 300
+    end
+
+    it 'is an output of the detector' do
+      ev = voice_line.detect(hysteresis: 0.01, lookahead: 0)
+      p = render(ev.pitch, rate, [800])
+      expect(p[20000]).to be_within(220 * 0.02).of(220)
+      expect(p[44000]).to be_within(330 * 0.02).of(440 * 2**(-5 / 12.0))
     end
   end
 
@@ -274,11 +303,20 @@ RSpec.describe(MB::Sound::SignalEvents, :aggregate_failures) do
       expect(off.time - ons[0].time).to eq(Rational(1440, 48000))
     end
 
-    it 'plays the detected frequency with note: :pitch, measured over cycles: n' do
+    it 'plays the detected frequency with note: :pitch' do
       ons = 220.hz.sine.detect(lookahead: 0).notes(:up, note: :pitch).reader.events(0r, 0.05r).select(&:note_on?)
+      expect(ons.length).to be > 5
       expect(ons.map(&:note)).to all(be_within(0.01).of(MB::Sound::A3.number))
-      four = 220.hz.sine.detect(lookahead: 0).notes(:up, note: :pitch, cycles: 4).reader.events(0r, 0.05r).select(&:note_on?)
-      expect(four.length).to eq(ons.length - 3)
+    end
+
+    it 'holds a pitch follower note while the pitch stays, ending it after the crossings stop' do
+      line = MB::Sound.seq(MB::Sound::A3.n8, MB::Sound::C4.n8).synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.001, 0.01, 1, 0.001) }
+      events = line.detect(lookahead: 0).notes(:up, note: :pitch, length: :next).reader.events(0r, 1r)
+      ons = events.select(&:note_on?)
+      expect(ons.map { |e| e.note.round }).to eq([MB::Sound::A3.number, MB::Sound::C4.number])
+      off = events.select(&:note_off?).last
+      # (the line ends after two eighths at 120 BPM: 0.5 s, plus its release)
+      expect(off.time.to_f).to be_within(0.06).of(0.5 + 0.05)
     end
 
     it 'gives the detector input delayed by the latency as #dry, lined up with the events' do

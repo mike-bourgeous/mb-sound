@@ -15,8 +15,8 @@ module MB
     # sub-sample times, onsets), Hit (one detection and its attributes, for
     # notes and SignalEvents.find), GraphNode::SignalDetector (the bundle
     # of outputs behind GraphNode#detect), NoteSource and EventStream (the
-    # detections as a MIDI::Stream: SignalDetector#notes), Cycles (a period
-    # measured over several crossings), and the DSL in
+    # detections as a MIDI::Stream: SignalDetector#notes), PitchFollower (a
+    # pitch measured over several crossings), and the DSL in
     # GraphNode::SignalEventMethods (#detect, #on, the thin shortcuts).
     # Design note: design/notes/signal_events.md.
     module SignalEvents
@@ -59,7 +59,7 @@ module MB
       # Attributes a velocity, a poly pressure, or an impulse height can
       # come from, with the value that maps to 1 (a full-scale sine at
       # 100 Hz for slopes and turns; :hz maps 20 Hz..20 kHz onto 0..1 on a
-      # log scale).
+      # log scale, and :pitch too).
       ATTRIBUTES = {
         amplitude: 1.0,
         value: 1.0,
@@ -67,6 +67,7 @@ module MB
         slope: 2 * Math::PI * 100,
         accel: (2 * Math::PI * 100)**2,
         hz: nil,
+        pitch: nil,
       }.freeze
 
       # The default lookahead (the maintainer, 2026-12-04: "50ms for 20Hz?
@@ -125,14 +126,14 @@ module MB
       #
       #     SignalEvents.find(sample, :up).map(&:time)   # rising zero crossings (fractional frames)
       def self.find(data, *kinds, lookahead: 0, sample_rate: nil, hysteresis: Detector::HYSTERESIS, holdoff: 0,
-                    level: 0.5, jump: ONSET_JUMP, hold: ONSET_HOLD, cycles: 1)
+                    level: 0.5, jump: ONSET_JUMP, hold: ONSET_HOLD)
         if data.respond_to?(:data) && data.respond_to?(:sample_rate)
           sample_rate ||= data.sample_rate
           data = data.data(0)
         end
         sample_rate ||= 48000
         collector = Collector.new(kinds_of(kinds), sample_rate: sample_rate, lookahead: lookahead, hysteresis: hysteresis,
-                                  holdoff: holdoff, level: level, jump: jump, hold: hold, cycles: cycles)
+                                  holdoff: holdoff, level: level, jump: jump, hold: hold)
         collector.run(data)
         collector.finish
         collector.hits.sort_by { |h| [h.frame, h.time] }
@@ -143,7 +144,7 @@ end
 
 require_relative 'signal_events/detector'
 require_relative 'signal_events/hit'
-require_relative 'signal_events/cycles'
+require_relative 'signal_events/pitch_follower'
 require_relative 'signal_events/collector'
 require_relative 'signal_events/note_source'
 require_relative 'signal_events/event_stream'

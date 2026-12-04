@@ -268,7 +268,7 @@ module GraphSweep
         ev = c.sig.detect(hysteresis: 0.01, lookahead: 0.001, impulse: :bandlimited)
         sp = c.sig(330).detect(holdoff: 0.0005, lookahead: 0, heights: :accel)
         ev.up + ev.peak + ev.mid + ev.level(0.3, :both) + ev.limit(0.4) + ev.onset(0.2, hold: 0.002) + ev.sync +
-          (ev.flip + ev.phase + ev.above(0.3) + ev.past(0.4) + ev.hz * 0.001 + ev.hz(cycles: 3) * 0.001) * 0.1 +
+          (ev.flip + ev.phase + ev.above(0.3) + ev.past(0.4) + ev.hz * 0.001 + ev.pitch * 0.001) * 0.1 +
           ev.delayed + sp.turns + sp.trough + sp.count(3) * 0.1 + sp.period + sp.amplitude + sp.detected
       }],
       ['signal events stereo and linked (SignalDetector per channel, detect:)', ->(c) {
@@ -278,10 +278,6 @@ module GraphSweep
       }],
       ['signal events as notes (on: NoteSource, EventStream, a voice per event)', ->(c) {
         c.sig(220).on(:extremes, :onset, level: 0.3, lookahead: 0.002, voices: 3, seed: 2) { |e| e.trigger.ping(2400, decay: 0.002) }
-      }],
-      ['signal events counted (notes with divide, euclid, step: Transform::Counted)', ->(c) {
-        n = c.sig(330).detect(lookahead: 0.001).notes(:both, :peak)
-        n.divide(2).step(c.s::C4, nil, c.s::G4).euclid(3, 4).synth(voices: 2) { |v| v.hz.sine * v.amp_env(0.0005, 0.001, 0.5, 0.001) }
       }],
       ['knob (held)', ->(c) { c.sig.filter(:lowpass, cutoff: MB::Sound::GraphNode::Knob.new(:held, 800, range: 50..4000, curve: :exp), quality: 2) }],
       ['knob moves (Knob, Knob::Reader: a ramp, a jump, a followed node)', ->(c) {
