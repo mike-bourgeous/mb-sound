@@ -142,6 +142,7 @@ module MB
 end
 
 require_relative 'signal_events/detector'
+require_relative 'signal_events/impulse_ring'
 require_relative 'signal_events/hit'
 require_relative 'signal_events/cycles'
 require_relative 'signal_events/collector'
