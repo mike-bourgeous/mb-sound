@@ -16,11 +16,13 @@ module MB
         # +turns+ (changes of direction), +mid+, +mid_up+, +mid_down+ (the
         # fastest point of each swing), +level(x, :up)+ and +above(x)+
         # (level crossings and their gate), +limit(x)+ and +past(x)+
-        # (excursions past +-x and their gate), +onset(x)+ (one per hit),
-        # +gate+, +flip+, +divide(n)+, +count(n)+, +period+, +hz+,
-        # +pitch+ (a follower for voices), +amplitude+, +phase+, +sync+ (Tone#sync
-        # pulses), +delayed+ (alias +dry+: this signal delayed to match),
-        # +detected+, and +notes(*kinds)+ (the events as a MIDI stream).
+        # (excursions past +-x and their gate), +onset(x)+ (one per hit).
+        #
+        # Values and more: +gate+, +flip+, +divide(n)+, +count(n)+,
+        # +period+, +hz+, +pitch+ (a follower for voices), +amplitude+,
+        # +phase+, +sync+ (Tone#sync pulses), +delayed+ (alias +dry+:
+        # this signal delayed to match), +detected+, and +notes(*kinds)+
+        # (the events as a MIDI stream).
         #
         # +lookahead+ (a length, 50 ms by default) is the latency of every
         # output, so late-known moments (half-cycle peaks, turns) land on

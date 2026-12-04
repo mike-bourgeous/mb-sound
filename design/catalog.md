@@ -206,6 +206,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:soundfonts` SoundFonts (.sf2): sf2 soundfont
 - `:loops` Loop files and tempo-following loops: loops .follow
 - `:granular` Grains and spectral stretch: .grains .stretch
+- `:signal_events` Signal events: moments of a waveform
 - `:random` Randomness and seeds: seed with_seed next_seed random_seed .rnd .noise .humanize .chance
 - `:textures` Textures: dust, drift, resonators: dust drift noise
 - `:recipes` Recipes: rain, wind, bells, pumps: dust drift tween
