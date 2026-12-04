@@ -77,6 +77,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `chebyshev(*amounts, ...)` Waveshaping by harmonic amounts (Chebyshev polynomials)
 - `sample_hold/sah(trigger, range:, seed:)` Samples and holds this node at each rising edge of trigger (SampleHold)
 - `torn_woofer/blown_speaker(preset, seed:, only:, ...)` A damaged speaker whose cone motion drives flaps, rub, pops (TornWoofer)
+- `wavesets(...)` Waveset distortion: cycles between zero crossings reshaped or moved
 
 ### Delays, reverb, chorus, tremolo, feedback
 

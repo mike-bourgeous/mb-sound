@@ -285,6 +285,12 @@ module GraphSweep
         c.sig(55).torn_woofer(:wrecked, port: 0.5, cap: 0.5, drive: c.mod(1.5, 2.5), rub: c.mod(0, 1), latency: 0.001, seed: 3) +
           c.sig(330).torn_woofer(:healthy, impulses: :sample, intermod: 2, seed: 4)
       }],
+      ['wavesets (Wavesets: windows, reshaping, keep-time and stretch)', ->(c) {
+        c.sig(220).wavesets(replace: 2, shuffle: 3, omit_every: 4, harmonics: [1, 0.5], quirk: 2, envelope: :rise,
+          interpolate: true, repeat: 2, max: 0.005, seed: 2) +
+          c.sig(330).wavesets(substitute: :square, group: 2, reverse_chance: 0.5, divide: 2, stretch: true, max: 0.005, seed: 3) +
+          c.sig(110).wavesets(average: 3, band: 50..1000, detect: c.sig(110).lp1(400), max: 0.005)
+      }],
       ['knob (held)', ->(c) { c.sig.filter(:lowpass, cutoff: MB::Sound::GraphNode::Knob.new(:held, 800, range: 50..4000, curve: :exp), quality: 2) }],
       ['knob moves (Knob, Knob::Reader: a ramp, a jump, a followed node)', ->(c) {
         k = MB::Sound::GraphNode::Knob.new(:sweep, 300, range: 50..4000, curve: :exp)
