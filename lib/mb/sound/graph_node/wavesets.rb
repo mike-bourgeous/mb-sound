@@ -206,7 +206,7 @@ module MB
 
         # Restarts segmenting and empties the buffers.
         def reset
-          @in = Numo::DFloat.zeros(CAPACITY)
+          @in = Numo::SFloat.zeros(CAPACITY) # (the input's precision; copied without views)
           @out = Numo::DFloat.zeros(CAPACITY)
           @mask = CAPACITY - 1
           @in_n = 0           # input samples received
@@ -389,11 +389,11 @@ module MB
             data = data.real if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
             start = @in_n & @mask
             if start + n <= CAPACITY
-              @in[start...(start + n)] = n == data.length ? data : data[0...n]
+              Kernels.copy_range(@in, start, data, 0, n) || (@in[start...(start + n)] = n == data.length ? data : data[0...n])
             else
               first = CAPACITY - start
-              @in[start...CAPACITY] = data[0...first]
-              @in[0...(n - first)] = data[first...n]
+              Kernels.copy_range(@in, start, data, 0, first) || (@in[start...CAPACITY] = data[0...first])
+              Kernels.copy_range(@in, 0, data, first, n - first) || (@in[0...(n - first)] = data[first...n])
             end
             @in_n += n
 

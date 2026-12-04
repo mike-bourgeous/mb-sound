@@ -324,7 +324,10 @@ module MB
 
             an = accel.abs / @w2
             swing = @dx.last_swing
-            @flap_settings.each_with_index do |f, k|
+            # (a while loop: each_with_index allocates per call)
+            k = -1
+            while (k += 1) < @flap_settings.length
+              f = @flap_settings[k]
               next if swing < f[:slack]
               excess = an - f[:threshold]
               next if excess <= 0
@@ -411,7 +414,9 @@ module MB
           BufferHelper.zero(buf) if got < count
           if got > 0
             data = data.real if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
-            buf[0...got] = got == data.length ? data : data[0...got]
+            unless Kernels.copy_range(buf, 0, data, 0, got)
+              buf[0...got] = got == data.length ? data : data[0...got]
+            end
           end
           got
         end

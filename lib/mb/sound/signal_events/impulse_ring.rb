@@ -8,6 +8,8 @@ module MB
       # GraphNode::SignalDetector's impulse outputs and
       # GraphNode::SpeakerCone's flap, pop, stop, and slip trains use it.
       # Grows by itself when an impulse lands further ahead than it holds.
+      # Impulses add up in single precision, the precision of the output
+      # buffers.
       class ImpulseRing
         # Half the width of a band-limited impulse's windowed sinc, in
         # samples (the sinc spans 2 * HALF_WIDTH + 1 samples).
@@ -22,7 +24,7 @@ module MB
         attr_reader :base
 
         def initialize
-          @ring = Numo::DFloat.zeros(256)
+          @ring = Numo::SFloat.zeros(256)
           @mask = 255
           @base = 0     # (the next output position to render)
           @last = -1    # (the last position holding anything)
@@ -78,14 +80,16 @@ module MB
             ensure_room(length)
             cap = @ring.length
             pos = @base & @mask
+            # (Kernels.copy_range copies without Numo views: no objects
+            # per buffer for an SFloat output)
             if pos + length <= cap
-              buf[0...length] = @ring[pos...(pos + length)]
+              copy(buf, 0, pos, length)
               BufferHelper.fill(@ring, 0, pos, pos + length)
             else
               first = cap - pos
-              buf[0...first] = @ring[pos...cap]
+              copy(buf, 0, pos, first)
               BufferHelper.fill(@ring, 0, pos, cap)
-              buf[first...length] = @ring[0...(length - first)]
+              copy(buf, first, 0, length - first)
               BufferHelper.fill(@ring, 0, 0, length - first)
             end
           end
@@ -95,13 +99,18 @@ module MB
 
         private
 
+        # Copies +n+ ring samples from +from+ to +buf+ at +at+.
+        def copy(buf, at, from, n)
+          Kernels.copy_range(buf, at, @ring, from, n) || (buf[at...(at + n)] = @ring[from...(from + n)])
+        end
+
         # Grows the ring to hold positions @base...(@base + need).
         def ensure_room(need)
           cap = @ring.length
           return if need <= cap
           new_cap = cap
           new_cap <<= 1 while new_cap < need
-          grown = Numo::DFloat.zeros(new_cap)
+          grown = Numo::SFloat.zeros(new_cap)
           cap.times do |i|
             p = @base + i
             grown[p & (new_cap - 1)] = @ring[p & @mask]
