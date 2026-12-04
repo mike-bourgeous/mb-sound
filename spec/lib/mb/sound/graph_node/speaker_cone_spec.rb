@@ -211,6 +211,18 @@ RSpec.describe(MB::Sound::GraphNode::SpeakerCone, :aggregate_failures) do
     end
   end
 
+  it 'runs only the detectors it is asked for' do
+    opts = { drive: 1.8, flaps: [{ threshold: 0 }], chuff_threshold: 0.2 }
+    all = collect_all(cone(30.hz.sine.at(0.5), **opts), 9600)
+    none = collect_all(cone(30.hz.sine.at(0.5), events: [], **opts), 9600)
+    turns = collect_all(cone(30.hz.sine.at(0.5), events: :turns, **opts), 9600)
+    %i[pops flap0 chuffs].each { |k| expect(none[k].abs.max).to eq(0) }
+    expect(turns[:pops]).to eq(all[:pops])
+    expect(turns[:chuffs].abs.max).to eq(0)
+    %i[cone excursion velocity wind stop].each { |k| expect(none[k]).to eq(all[k]) }
+    expect { cone(30.hz.sine, events: [:flaps]) }.to raise_error(ArgumentError, /:turns and :speed/)
+  end
+
   it 'refuses outputs read with different counts in one frame' do
     c = cone(50.hz.sine)
     c.cone.sample(100)

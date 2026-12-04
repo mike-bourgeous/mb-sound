@@ -150,6 +150,12 @@ module MB
         # Flap settings and their defaults.
         FLAP_DEFAULTS = { slack: 0.05, threshold: 0.1, delay: 0.0008, level: 1.0, jitter: 0.2 }.freeze
 
+        # The detectors (+events:+): :turns (the displacement's: flaps and
+        # pops) and :speed (the velocity's: chuffs); a speaker that plays
+        # none of their parts leaves them out (each costs about a quarter
+        # of the cone's time).
+        EVENTS = %i[turns speed].freeze
+
         # Seeded jitter values per stream (counter-based: the n-th event of
         # a stream reads entry n of its table).
         JITTER_TABLE = 4096
@@ -161,11 +167,12 @@ module MB
         # See the class description.  +drive+ is a number or a node (read
         # per sample: an amplifier level that moves); +latency+ in seconds
         # (or a Length; raised to hold the Doppler shift's travel); +tail+
-        # seconds after the input ends.
+        # seconds after the input ends; +events+ the detectors to run
+        # (EVENTS).
         def initialize(input, fs: 45, q: 0.7, drive: 1.0, stiffen: 0.4, limit: 1.8, bounce: 0.3, bl: 0.0, doppler: 0.0,
             hysteresis: 0.01, flaps: [], wind_threshold: 0.05, chuff_threshold: 0.3, pop_start: 0.3,
             rub_start: nil, rub_floor: 0.0, winding: 0.04, screech_rate: 0.0, jitter: 0.3,
-            latency: 0.002, impulses: :bandlimited, tail: 0.25, seed: nil, sample_rate: nil)
+            latency: 0.002, impulses: :bandlimited, tail: 0.25, events: EVENTS, seed: nil, sample_rate: nil)
           raise ArgumentError, "SpeakerCone input must be a graph node (got #{input.inspect})" unless input.respond_to?(:sample)
           raise ArgumentError, "SpeakerCone impulses: is :bandlimited or :sample (got #{impulses.inspect})" unless %i[bandlimited sample].include?(impulses)
 
@@ -215,6 +222,11 @@ module MB
           lat = MB::M.max(lat, (@doppler.abs * @limit).ceil + 3) if @doppler != 0
           @latency = lat
           @impulse_mode = impulses
+          events = Array(events)
+          bad = events - EVENTS
+          raise ArgumentError, "SpeakerCone events: names #{EVENTS.map(&:inspect).join(' and ')} (got #{bad.map(&:inspect).join(', ')})" unless bad.empty?
+          @turn_events = events.include?(:turns)
+          @speed_events = events.include?(:speed)
           @tail_samples = Integer(Length.samples(tail, sample_rate: @sample_rate).round)
 
           # Jitter tables (one per stream: flap heights and delays, rub,
@@ -423,8 +435,8 @@ module MB
           end
 
           model(count)
-          @dx.run(@xs, count)
-          @dv.run(@vs, count)
+          @dx.run(@xs, count) if @turn_events
+          @dv.run(@vs, count) if @speed_events
 
           FIRST_TRAIN.upto(@outputs.length - 1) do |i|
             @trains[i - FIRST_TRAIN].render(@outbufs[i], count)

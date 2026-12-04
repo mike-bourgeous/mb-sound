@@ -235,6 +235,7 @@ module MB
               winding: num.(:winding),
               screech_rate: use.(:screech) ? num.(:screech_rate) : 0.0,
               latency: s[:latency] || 0.002, impulses: s[:impulses] || :bandlimited,
+              events: [(:turns if !flaps.empty? || use.(:pops)), (:speed if use.(:chuffs))].compact,
               seed: dice.int(0..(2**31), :cone), sample_rate: sr
             )
 
