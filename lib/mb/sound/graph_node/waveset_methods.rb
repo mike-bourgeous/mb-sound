@@ -26,20 +26,25 @@ module MB
         # (Wavesets, after Wishart).
         #
         # Operations (GraphNode::Wavesets has the details): +repeat+ N,
-        # +omit_every+ / +omit_chance+, +reverse_every+ / +reverse_chance+
-        # (fractions as keywords: n for one unit of every n, [a, b] for a of
-        # every b, or a probability), +shuffle+ K (local: +shuffle_span+,
-        # +shuffle_max+), +average+ N, +substitute+ (:sine, :triangle,
-        # :square, :saw, or a one-cycle Numo array), +multiply+ k, +divide+
-        # k, and after the Composers Desktop Project's descriptions
-        # +replace+ N (the loudest of N fills them all), +harmonics+ [a1,
-        # a2, ...], +band+ (a Range of Hz: units outside go silent),
-        # +quirk+ p (a power curve per unit), +envelope+ (:rise, :fall,
-        # :trough, :peak over +envelope_units+), +interpolate+ (repeats
-        # morph toward the next unit).  Segmenting: +hysteresis+, +detect+
-        # (a sidechain), +min+, +max+, +group+.  +stretch+ true plays every
-        # unit and lets the output run long; otherwise the input's timeline
-        # is kept, #latency samples late.
+        # +shuffle+ K (local: +shuffle_span+, +shuffle_max+), +average+ N,
+        # +substitute+ (:sine, :triangle, :square, :saw, or a one-cycle
+        # Numo array), +multiply+ k, +divide+ k.
+        #
+        # Fractions are keywords: +omit_every+ / +reverse_every+ n (one
+        # unit of every n) or [a, b] (a of every b), +omit_chance+ /
+        # +reverse_chance+ a probability.
+        #
+        # After the Composers Desktop Project's descriptions: +replace+ N
+        # (the loudest of N fills them all), +harmonics+ [a1, a2, ...],
+        # +band+ (a Range of Hz: units outside go silent), +quirk+ p (a
+        # power curve per unit), +envelope+ (:rise, :fall, :trough, :peak
+        # over +envelope_units+), +interpolate+ (repeats morph toward the
+        # next unit).
+        #
+        # Segmenting: +hysteresis+, +detect+ (a sidechain), +min+, +max+,
+        # +group+.  +stretch+ true plays every unit and lets the output run
+        # long; otherwise the input's timeline is kept, #latency samples
+        # late.
         #
         #     play voice.wavesets(repeat: 3)
         #     play bass.wavesets(substitute: :square, group: 2)       # an octave-down square

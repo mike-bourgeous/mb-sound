@@ -1125,6 +1125,61 @@ module MB
       end
     end
 
+    Help.topic :torn_woofer, 'Torn woofers and wavesets', group: :sound do
+      about <<~TEXT
+        `sig.torn_woofer(:torn_cone)` plays a sound through a damaged
+        speaker (alias `blown_speaker`): a model of the cone's motion
+        (it swings far on bass and barely on highs, compresses big
+        swings, and hits its stop) whose turnarounds, speed, travel, and
+        acceleration drive the damage: torn `flaps` slapping at every
+        turnaround, a loose dust `cap`, `wind` through holes at
+        mid-travel, `chuffs`, a `port`'s tonal chuff, a voice coil's
+        metallic `rub` (stick-slip at the cone's speed over the winding
+        pitch), torn edges' `screech` on every note, the surround's
+        `pops` at the end of every big swing, and `stop` clacks.  The
+        bass's motion also bends the highs (`intermod:`: the force factor
+        and a Doppler shift).
+
+        Presets: :healthy, :loose_dust_cap, :pinholes, :loose, :torn,
+        :torn_cone (the default), :rubbing_coil, :blown, :shredded,
+        :wrecked, :kicked_in; drivers (`driver:`) :woofer_12, :woofer_15,
+        :woofer_8, :guitar_12, :sub_18.  Every part's level is live: a
+        number, dB, a node, or a knob (`rub: knob(:rub, 0.5)`), and
+        `damage:` scales them all; `drive:` pushes the cone harder (a
+        node moves it); `only: :rub` plays one part alone.
+
+        `sig.wavesets(...)` cuts a sound at its upward zero crossings and
+        treats each cycle as a unit (Trevor Wishart's waveset
+        distortion): `repeat: 3`, `substitute: :sine`, `divide: 2`,
+        `multiply: 2`, `average: 4`, `shuffle: 4` (local), and fractions
+        as keywords: `omit_every: 3` (one of every 3), `omit_every: [2,
+        5]`, `omit_chance: 0.3`, `reverse_every:`, `reverse_chance:`.
+        After the Composers Desktop Project's descriptions: `replace: 4`
+        (the loudest of each 4 fills them), `harmonics: [1, 0.5]`,
+        `band: 80..400` (cycles outside go silent), `quirk: 2` (a power
+        curve per cycle), `envelope: :rise`, `interpolate: true`
+        (repeats morph into the next cycle).  `group: 2` makes units of
+        two cycles (with `substitute: :square`, an octave down); the
+        output keeps the input's timeline, `latency` samples late, unless
+        `stretch: true`.
+      TEXT
+      dsl :torn_woofer, :wavesets
+      note :signal_events
+      see :signal_events, :effects
+      example 'a bass line through a torn 15" woofer with a scraping coil' do
+        bass = seq(E1, R, E1, G1, R, E1, A1, D1).n8.loop.then { |c| c.tone.saw.lp4(500) * c.amp_env * 0.6 }
+        bg :try, bass.torn_woofer(:torn_cone, driver: :woofer_15, rub: 0.8, misalign: 0.6).at(-7.db)
+      end
+      example 'a broken speaker or leaky car sub: wavesets averaged into a torn cone' do
+        bass = seq(A1, R, A1, C2, R, A1, G1, R).n8.loop.then { |c| c.tone.saw.lp4(400) * c.amp_env * 0.5 }
+        bg :try, bass.wavesets(average: 4).torn_woofer(:torn_cone).at(-5.db)
+      end
+      example 'an octave-down square from a bass, cycle by cycle' do
+        bass = seq(E2, E2, G2, E2, A2, E2, D3, B2).n8.loop.then { |c| c.tone.saw.lp4(1400) * c.amp_env * 0.6 }
+        bg :try, (bass + bass.wavesets(substitute: :square, group: 2, hysteresis: 0.02).lp4(900) * 0.4).at(-10.db)
+      end
+    end
+
     Help.topic :random, 'Randomness and seeds', group: :sound do
       about <<~TEXT
         Everything random (phases, noise, unison layouts, synth lanes) draws

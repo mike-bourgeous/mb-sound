@@ -150,6 +150,23 @@ delayed to match.  `ev.peak` strikes a sound on every peak,
 `ev.onset(0.2)` gives one hit per drum hit, and `sig.on(:onset) { |e|
 kick.play(e) }` plays a sample on each (`help :signal_events`).
 
+The same moments drive a damaged speaker.  `torn_woofer` models a
+cone's swing, and its turnarounds, speed, and travel make torn flaps
+slap, holes wheeze, a voice coil scrape, and the surround pop on every
+big swing.  `wavesets` treats each cycle of a sound as a unit to
+repeat, reshape, or rearrange.  Together, a broken speaker:
+
+<!-- check: bars=2 -->
+```ruby
+stop :bass, fade: 0
+sub = seq(A1, R, A1, C2, R, A1, G1, R).n8.loop.then { |c| c.tone.saw.lp4(400) * c.amp_env * 0.5 }
+bg :sub, sub.wavesets(average: 4).torn_woofer(:torn_cone, rub: 0.6, misalign: 0.5).at(-12.db)
+```
+
+Every part's level is live (`rub: knob(:rub, 0.5)`), `only: :pops`
+plays one part alone, and `help :torn_woofer` lists the presets and the
+waveset operations.
+
 ## The master
 
 Everything ends in the master.  `master { |mix| ... }` puts effects on
