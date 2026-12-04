@@ -264,6 +264,21 @@ module GraphSweep
       ['ringdown', ->(c) { c.sig.until(0.003).ringdown }],
       ['sounding (Sounding)', ->(c) { c.s.noise * c.sig.until(0.003).sounding(hold: 0.001, fade: 0.0005) }],
       ['sample_hold', ->(c) { c.sig.sample_hold(c.trigger) + c.mod(0, 1).sah(range: -1..1) }],
+      ['signal events (SignalDetector: impulse, sync, step, phase, delayed outputs)', ->(c) {
+        ev = c.sig.detect(hysteresis: 0.01, lookahead: 0.001, impulse: :bandlimited)
+        sp = c.sig(330).detect(holdoff: 0.0005, lookahead: 0, heights: :accel)
+        ev.up + ev.peak + ev.mid + ev.level(0.3, :both) + ev.limit(0.4) + ev.onset(0.2, hold: 0.002) + ev.sync +
+          (ev.flip + ev.phase + ev.above(0.3) + ev.past(0.4) + ev.hz * 0.001 + ev.hz(cycles: 3) * 0.001) * 0.1 +
+          ev.delayed + sp.turns + sp.trough + sp.count(3) * 0.1 + sp.period + sp.amplitude + sp.detected
+      }],
+      ['signal events stereo and linked (SignalDetector per channel, detect:)', ->(c) {
+        st = c.stereo_sig.detect(lookahead: 0.0005)
+        ln = c.stereo_sig.detect(detect: c.sig(55), lookahead: 0.0005)
+        st.peak + st.dry + ln.flip * 0.1 + ln.dry
+      }],
+      ['signal events as notes (on: NoteSource, EventStream, a voice per event)', ->(c) {
+        c.sig(220).on(:extremes, :onset, level: 0.3, lookahead: 0.002, voices: 3, seed: 2) { |e| e.trigger.ping(2400, decay: 0.002) }
+      }],
       ['knob (held)', ->(c) { c.sig.filter(:lowpass, cutoff: MB::Sound::GraphNode::Knob.new(:held, 800, range: 50..4000, curve: :exp), quality: 2) }],
       ['knob moves (Knob, Knob::Reader: a ramp, a jump, a followed node)', ->(c) {
         k = MB::Sound::GraphNode::Knob.new(:sweep, 300, range: 50..4000, curve: :exp)

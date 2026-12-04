@@ -35,6 +35,7 @@ require_relative 'graph_node/mastering_methods'
 require_relative 'graph_node/modulation_methods'
 require_relative 'graph_node/tremolo_methods'
 require_relative 'graph_node/slot_methods'
+require_relative 'graph_node/signal_event_methods'
 
 module MB
   module Sound
@@ -101,6 +102,7 @@ module MB
       include ModulationMethods
       include TremoloMethods
       include SlotMethods
+      include SignalEventMethods
 
       # The per-channel DSL call that made this node, if any (see
       # ChannelDispatch and ChannelGroup).
@@ -566,6 +568,7 @@ require_relative 'graph_node/buffer_adapter'
 require_relative 'graph_node/resample'
 require_relative 'graph_node/quantize'
 require_relative 'graph_node/sample_hold'
+require_relative 'graph_node/signal_detector'
 require_relative 'graph_node/tremolo'
 require_relative 'graph_node/decimator'
 require_relative 'graph_node/sampler_voice'

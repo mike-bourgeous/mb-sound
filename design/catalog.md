@@ -160,6 +160,16 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `multi_sample(count, times)` Concatenates times calls of #sample(count) into one array
 - `slot(name, &block)` A named hole whose content swaps live (rack slots)
 
+### Signal events
+
+- `detect(detect:, hysteresis:, ...)` Moments in this signal's shape as outputs on one clock
+- `on/on_event(*kinds, voices:, dry:, ..., &block)` Plays a voice at each moment of this signal's shape, plus the delayed input
+- `zero_crossings(direction, ...)` Impulses at zero crossings (direction :up, :down, or :both)
+- `peaks(local:, ...)` Impulses at peaks, one per positive half-cycle (local: every local maximum)
+- `troughs(local:, ...)` Impulses at troughs (see #peaks)
+- `midpoints(...)` Impulses at the fastest point of every swing (mid-travel)
+- `level_crossings(level, direction, ...)` Impulses where this signal crosses level going direction
+
 ### Also on every node
 
 - Naming, printing, saving: graph_node_name inspect inspect_full meta name_or_id named note to_ruby/to_rb with_meta

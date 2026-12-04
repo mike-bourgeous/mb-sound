@@ -259,6 +259,7 @@ require_relative 'sound/midi/streams'
 require_relative 'sound/generative/key_follow' # (a MIDI::Param; gen-ux-1)
 require_relative 'sound/notes'
 require_relative 'sound/synth'
+require_relative 'sound/signal_events' # (a MIDI::Source of graph nodes)
 require_relative 'sound/midi/out_node'
 require_relative 'sound/midi/destination'
 require_relative 'sound/drums'

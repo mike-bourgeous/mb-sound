@@ -36,7 +36,10 @@ module Catalog
   # 18 300 since room-smash-1 added room_smash (18 200 bytes on its own) and
   # melodic-808-1's :bass808 topic adds 55 more (a question for the
   # maintainer, as before)
-  BUDGET = 18_300
+  # 19 000 on signal-events-1: the Signal events group (detect, on, and
+  # five thin shortcuts) takes about 650 bytes (a question for the
+  # maintainer, as before)
+  BUDGET = 19_000
 
   # Characters for a description, and bytes for a whole line
   DESCRIPTION_MAX = 80
@@ -62,6 +65,7 @@ module Catalog
     'Time, length, and units' => %i[until and_then ringdown sounding seconds samples bars cycles radians],
     'Rates, rendering, and debugging' => %i[oversample resample bounce spy clear_spies debug],
     'Plumbing' => %i[tee get_sampler proc with_buffer as_input multi_sample slot],
+    'Signal events' => %i[detect on zero_crossings peaks troughs midpoints level_crossings],
   }.freeze
 
   # Methods defined by metaprogramming (so with no doc comment of their
