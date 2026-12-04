@@ -56,7 +56,7 @@ module DocsIndex
       'oscillators' => 'Oscillators and antialiasing', 'envelopes' => 'Envelopes', 'filters' => 'Filters', 'filter_bank' => 'Filter banks', 'delays' => 'Delays',
       'chorus' => 'Chorus', 'phaser' => 'Phaser', 'modulation' => 'Modulation effects', 'reverbs' => 'Reverbs', 'dynamics' => 'Dynamics', 'drums' => 'Drum machines', 'sampler' => 'Sampler',
       'textures' => 'Textures', 'granular' => 'Granular and spectral stretch', 'loops' => 'Loop files and tempo-following loops',
-      'regions' => 'Timeline regions',
+      'regions' => 'Timeline regions', 'signal_events' => 'Signal events',
       'sq80' => 'SQ-80 voice',
     },
     'Notes and structure' => {

@@ -129,6 +129,27 @@ bg :pad, (A2.saw + E3.saw).lp4(900).at(-28.db).duck(:drums, only: :kick, amount:
 `duck(:drums, only: :kick)` listens to the kick of the part named
 `:drums`, wherever it plays.
 
+## Sounds that follow a sound's shape
+
+`detect` finds moments in a sound's shape (where it crosses zero, each
+peak, each drum hit) and gives each as something to play.  A flip-flop
+on a bass's crossings is a square an octave below it, the trick of an
+octave pedal:
+
+<!-- check: bars=2 -->
+```ruby
+stop :pad, fade: 0
+stop :drums, fade: 0
+bass = seq(E2, E2, G2, E2, A2, E2, D3, B2).n8.loop.then { |c| c.tone.saw.lp4(1400) * c.amp_env * 0.7 }
+ev = bass.detect(detect: bass.filter(:lowpass, cutoff: 160, quality: 0.6), hysteresis: 0.02)
+bg :bass, (ev.dry + ev.flip.lp4(700) * ev.dry.abs.lp1(25) * 1.3).at(-16.db)
+```
+
+Everything `detect` gives comes 50 ms late, so `ev.dry` is the bass
+delayed to match.  `ev.peak` strikes a sound on every peak,
+`ev.onset(0.2)` gives one hit per drum hit, and `sig.on(:onset) { |e|
+kick.play(e) }` plays a sample on each (`help :signal_events`).
+
 ## The master
 
 Everything ends in the master.  `master { |mix| ... }` puts effects on

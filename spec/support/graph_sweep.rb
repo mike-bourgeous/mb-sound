@@ -268,7 +268,7 @@ module GraphSweep
         ev = c.sig.detect(hysteresis: 0.01, lookahead: 0.001, impulse: :bandlimited)
         sp = c.sig(330).detect(holdoff: 0.0005, lookahead: 0, heights: :accel)
         ev.up + ev.peak + ev.mid + ev.level(0.3, :both) + ev.limit(0.4) + ev.onset(0.2, hold: 0.002) + ev.sync +
-          (ev.flip + ev.phase + ev.above(0.3) + ev.past(0.4) + ev.hz * 0.001 + ev.hz(cycles: 3) * 0.001) * 0.1 +
+          (ev.flip + ev.phase + ev.above(0.3) + ev.past(0.4) + ev.hz * 0.001 + ev.pitch * 0.001) * 0.1 +
           ev.delayed + sp.turns + sp.trough + sp.count(3) * 0.1 + sp.period + sp.amplitude + sp.detected
       }],
       ['signal events stereo and linked (SignalDetector per channel, detect:)', ->(c) {
