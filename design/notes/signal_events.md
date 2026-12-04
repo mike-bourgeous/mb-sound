@@ -71,7 +71,7 @@ Not planned (a plan boundary), no carry (`fresh:`), recorded (the class is on `R
 | every kind, band-limited | +0.042 | +0.131 |
 | `on(:extremes) { ping }` | +0.029 | +0.074 |
 
-Pure Ruby; per-event work allocates no objects beyond Floats, but each buffer allocates a handful of Numo views and arrays (not under the allocation budgets).  A C kernel with the Ruby core as its mirror is for later.
+Pure Ruby.  The Detector allocates no objects in steady state (torn-woofer-1: #parabola's results go to instance variables instead of an Array, #run reads Numo buffers in place; a guard in `signal_events_spec.rb` allows one per buffer), and `ImpulseRing` renders through `Kernels.copy_range` (single precision, no Numo views); the bundle's other outputs still allocate a few views per buffer.  A C kernel with the Ruby core as its mirror is for later.
 
 ## Open
 
@@ -95,7 +95,7 @@ His Bench notes on the prototypes (2026-12-04), and what was done:
 
 Presets (library family `:torn_woofer`): healthy, loose_dust_cap (alias dusty), pinholes, loose, torn, torn_cone, rubbing_coil, blown, shredded, wrecked, kicked_in, on drivers woofer_12 (default), woofer_15, woofer_8, guitar_12, sub_18.  His Bench picks keep prototype 3's part levels (torn_cone on the break, sub, and mix; loose_dust_cap on the 808; blown on the riff with guitar_12 and drive 3; the damage sweep at 2.5); prototype 2's names (loose, torn, shredded, wrecked) are translated into the physical model.  The default is :torn_cone, his most picked (a question for him; :torn was the other candidate).
 
-Cost (Mac container, i9-9880H, YJIT, 800-sample buffers, best of 3 runs of 10 s, the small mix input at 0.026 s per second of audio): healthy +0.08, torn_cone +0.11, torn +0.11, wrecked +0.14, wrecked with port and cap +0.15 (before `events:` dropped unused detectors); the cone alone on a saw: model loop 0.026, the two detectors 0.028, the Doppler read 0.012.  A C kernel for the cone loop (with this Ruby as its mirror) would take most of it.
+Cost (Mac container, i9-9880H, YJIT, 800-sample buffers, best of 3 runs of 10 s, the small mix input at 0.026 s per second of audio): healthy +0.08, torn_cone +0.11, torn +0.11, wrecked +0.14, wrecked with port and cap +0.15 (before `events:` dropped unused detectors); the cone alone on a saw: model loop 0.026, the two detectors 0.028, the Doppler read 0.012.  After `events:` and the allocation work, the Bench renders averaged 2.1 s of CPU per 8 s render (85 renders, wavesets and chains included).  The cone allocates nothing per buffer beyond its input (guard in `speaker_cone_spec.rb`, at most 2); wavesets about 7 (the output buffer protocol and arrays of crossings).  A C kernel for the cone loop (with this Ruby as its mirror) would take most of the time.
 
 ## Wavesets (torn-woofer-1, 2026-12-04)
 
