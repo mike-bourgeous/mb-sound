@@ -225,6 +225,11 @@ module MB
           @last_count = 0
           @last_swing = 0.0
 
+          # (#parabola's results)
+          @par_t = 0.0
+          @par_v = 0.0
+          @par_c = 0.0
+
           reset_turns
         end
 
@@ -272,7 +277,8 @@ module MB
         def run(buf, length = buf.length)
           return self if @finished || length <= 0
 
-          values = buf.is_a?(Array) ? buf : (buf.length == length ? buf.to_a : buf[0...length].to_a)
+          # (Numo arrays are read in place: no Array per buffer)
+          values = buf
           prev = @prev
           n = @position
           levels = @levels
@@ -480,7 +486,10 @@ module MB
         end
 
         def emit_extreme(n, kind)
-          t, v, curv = parabola(@hc_idx, @hc_prev, @hc_val, @hc_next)
+          parabola(@hc_idx, @hc_prev, @hc_val, @hc_next)
+          t = @par_t
+          v = @par_v
+          curv = @par_c
           @last_extreme = v.abs
           swing = @last_extreme_value ? (v - @last_extreme_value).abs : 0.0
           @last_extreme_value = v
@@ -488,17 +497,24 @@ module MB
         end
 
         # The vertex of a parabola through (idx - 1, a), (idx, b), (idx +
-        # 1, c): [time, value, curvature (the second difference)] (the
-        # sample itself if a neighbor is missing or the points are
-        # collinear).
+        # 1, c), in @par_t (time), @par_v (value), and @par_c (curvature,
+        # the second difference): the sample itself if a neighbor is
+        # missing or the points are collinear.  (Instance variables, not
+        # an Array: no object per extreme or turn.)
         def parabola(idx, a, b, c)
-          return [idx.to_f, b, 0.0] if a.nil? || c.nil?
-          den = a - 2.0 * b + c
-          return [idx.to_f, b, 0.0] if den == 0
+          den = a.nil? || c.nil? ? 0 : a - 2.0 * b + c
+          if den == 0
+            @par_t = idx.to_f
+            @par_v = b
+            @par_c = 0.0
+            return
+          end
           d = 0.5 * (a - c) / den
           d = 0.5 if d > 0.5
           d = -0.5 if d < -0.5
-          [idx + d, b - 0.25 * (a - c) * d, den]
+          @par_t = idx + d
+          @par_v = b - 0.25 * (a - c) * d
+          @par_c = den
         end
 
         def level_step(s, n, prev, cur)
@@ -813,12 +829,17 @@ module MB
         # segment's midpoint (amplitude: half the segment's travel), then
         # starts the next segment from the opposite extreme seen since.
         def turn(n, new_dir)
-          t, val, curv = parabola(@ext_idx, @ext_prev, @ext, @ext_next)
+          parabola(@ext_idx, @ext_prev, @ext, @ext_next)
+          t = @par_t
+          val = @par_v
+          curv = @par_c
           travel = (val - @seg_start_val).abs
           r = @sample_rate
 
           if @cur_v && @seg_started
-            vt, vv, = parabola(@cur_v_idx, @cur_v_prev, @cur_v, @cur_v_next)
+            parabola(@cur_v_idx, @cur_v_prev, @cur_v, @cur_v_next)
+            vt = @par_t
+            vv = @par_v
             # (the slope v[n] = x[n] - x[n - 1] belongs at n - 0.5)
             emit(new_dir == -1 ? :mid_up : :mid_down, n, @cur_v_idx, vt - 0.5, @cur_v_x, travel * 0.5, vv * r, 0.0, travel)
           end

@@ -1,3 +1,5 @@
+require_relative '../../../support/allocation_budget'
+
 # Signal events: the detector core (SignalEvents::Detector through
 # SignalEvents.find), onsets, the notes adapter (NoteSource / EventStream
 # from SignalDetector#notes), and the reactive builder GraphNode#on.  The
@@ -417,6 +419,23 @@ RSpec.describe(MB::Sound::SignalEvents, :aggregate_failures) do
     it 'says how to call it without a block, and what the latency is called' do
       expect { 55.hz.sine.on(:peak) }.to raise_error(ArgumentError, /on\(:peak\) \{ \|e\|/)
       expect { 55.hz.sine.on(:peak, latency: 5.ms) { |e| e.trigger } }.to raise_error(ArgumentError, /lookahead:/)
+    end
+  end
+
+  describe 'allocation (torn-woofer-1)' do
+    # A sink as the bundle's: named parameters (a splat would allocate)
+    let(:sink) do
+      Class.new { def signal_event(kind, n, idx, t, value, amplitude, slope, accel) = nil }.new
+    end
+
+    it 'allocates no object per buffer in steady state, turns and all' do
+      buf = Numo::SFloat.new(800).seq.map { |i| Math.sin(i * 0.05) * 0.8 + 0.3 }
+      d = MB::Sound::SignalEvents::Detector.new(sink, turns: true)
+      d.add_level(0.5)
+      d.add_limit(0.9)
+      200.times { d.run(buf, 800) }
+      m = AllocationBudget.measure(buffers: 100) { d.run(buf, 800) }
+      expect(m.objects_per_buffer).to be <= 1, m.report
     end
   end
 end

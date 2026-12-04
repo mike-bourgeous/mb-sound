@@ -1,3 +1,5 @@
+require_relative '../../../../support/allocation_budget'
+
 RSpec.describe(MB::Sound::GraphNode::SpeakerCone, :aggregate_failures) do
   # Samples every output of +core+ together in buffers of +size+ (an Integer
   # or an Array cycled) for +total+ samples; returns a Hash of name => data.
@@ -239,5 +241,16 @@ RSpec.describe(MB::Sound::GraphNode::SpeakerCone, :aggregate_failures) do
     expect { cone(50.hz.sine, pop_start: 1.5) }.to raise_error(ArgumentError, /pop_start/)
     expect { cone(50.hz.sine, flaps: [{ thresh: 1 }]) }.to raise_error(ArgumentError, /unknown settings/)
     expect { cone(50.hz.sine, bl: -1) }.to raise_error(ArgumentError, /bl/)
+  end
+
+  it 'allocates no objects per buffer beyond its input in steady state' do
+    build = ->(cone) { src = (55.hz.saw.lp4(400) * 0.7); cone ? cone(src, rub_floor: 0.5, screech_rate: 900, flaps: [{}, {}]).cone : src }
+    src = build.(false)
+    300.times { src.sample(800) }
+    base = AllocationBudget.measure(buffers: 100) { src.sample(800) }
+    c = build.(true)
+    300.times { c.sample(800) }
+    m = AllocationBudget.measure(buffers: 100) { c.sample(800) }
+    expect(m.objects_per_buffer - base.objects_per_buffer).to be <= 2, m.report
   end
 end
