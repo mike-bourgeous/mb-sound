@@ -148,14 +148,15 @@ module MB
 
       # An SFZ instrument (Sampler::Instrument) from +path+ (see
       # Sampler::SFZ), its voices reading tables at level spacing +mips+
-      # (:octave by default, the lighter one for big sets).  +ends+ as for
+      # (:octave by default, the lighter one for big sets; :raw with +taps+
+      # as for #sf2).  +ends+ as for
       # #sf2: voices of a file with an amplitude envelope end once their
       # sound has finished (:envelope), or with their samples (:sample).
       #
       #     piano = sfz('piano/piano.sfz')
       #     synth(midi) { |v| piano.play(v) }
-      def sfz(path, name: nil, mips: :octave, ends: Sampler::Instrument::DEFAULT_ENDS)
-        Sampler::SFZ.load(path, name: name, mips: mips, ends: ends)
+      def sfz(path, name: nil, mips: :octave, taps: nil, ends: Sampler::Instrument::DEFAULT_ENDS)
+        Sampler::SFZ.load(path, name: name, mips: mips, taps: taps, ends: ends)
       end
 
       # A SoundFont 2 instrument (Sampler::Instrument) from +path+ (see
@@ -165,7 +166,8 @@ module MB
       # preset, the SF2::Font: `font.presets` lists them, `font[0]`,
       # `font['Pad']`, `font[128, 0]` choose one, and `font.play(v)` plays
       # the first.  Voices read tables at level spacing +mips+ (:octave by
-      # default); +attenuation+ scales the font's initialAttenuation (0.4,
+      # default; :raw reads the raw frames through a stretched sinc of
+      # +taps+ taps, with no tables to build: Instrument#play); +attenuation+ scales the font's initialAttenuation (0.4,
       # the factor of the original hardware and most players, by default; 1.0 for the
       # specification's own centibels); +wheel+ false leaves out the default
       # vibrato from the mod wheel and aftertouch (one LFO per voice).
@@ -194,12 +196,12 @@ module MB
       #
       #     sf2('Black_Pearl')                         # an acoustic kit by name
       #     sf2('FluidR3_GM', preset: [128, 8])        # GM's Room kit
-      def sf2(path, selector = nil, preset: selector, name: nil, mips: :octave, attenuation: Sampler::SF2::EMU_ATTENUATION, wheel: true, roles: true,
+      def sf2(path, selector = nil, preset: selector, name: nil, mips: :octave, taps: nil, attenuation: Sampler::SF2::EMU_ATTENUATION, wheel: true, roles: true,
               pairs: :all, ends: Sampler::Instrument::DEFAULT_ENDS)
         font = Sampler::SF2.open(path)
-        return font if preset.nil? && name.nil? && mips == :octave && attenuation == Sampler::SF2::EMU_ATTENUATION && wheel && roles && pairs == :all &&
+        return font if preset.nil? && name.nil? && mips == :octave && taps.nil? && attenuation == Sampler::SF2::EMU_ATTENUATION && wheel && roles && pairs == :all &&
                        ends == Sampler::Instrument::DEFAULT_ENDS
-        font.instrument(preset, name: name, mips: mips, attenuation: attenuation, wheel: wheel, roles: roles, pairs: pairs, ends: ends, path: path)
+        font.instrument(preset, name: name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, roles: roles, pairs: pairs, ends: ends, path: path)
       end
       alias soundfont sf2
 

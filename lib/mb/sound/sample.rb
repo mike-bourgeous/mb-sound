@@ -63,6 +63,7 @@ module MB
 
         # True if #table(c, mips) is built.
         def table?(c, mips = :default)
+          mips = false if mips == :raw
           @mutex.synchronize { @tables.key?([c % @channels.length, mips]) }
         end
 
@@ -70,7 +71,10 @@ module MB
         # +c+ with level spacing +mips+, made on first use and kept.  Its
         # levels are built by its first kernel spec: only those a reach
         # needs, or all (Wavetable#kernel_spec's +reach+, sampler-reach-2).
+        # +mips+ :raw (the raw frames: Wavetable#sinc_spec) is the table
+        # without levels, `mips: false`.
         def table(c, mips = :default)
+          mips = false if mips == :raw
           key = [c % @channels.length, mips]
           @mutex.synchronize {
             @tables[key] ||= Wavetable.new(

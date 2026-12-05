@@ -34,6 +34,13 @@ enum wt_interp {
 	WT_OPTIMAL = 3,
 	WT_SINC = 4,
 	WT_OPTIMAL6 = 5,
+	// A Kaiser-windowed sinc whose kernel comes with the table (struct
+	// wt_sinc's scale; Wavetable#sinc_spec), designed from the data's own
+	// rate and stretched by the motion so faster reads stay band-limited:
+	// the sampler's no-build read of the raw frames (mips: :raw).  Only
+	// kernels that load a kernel per table take it (fast_sampler), so
+	// wt_read_interp does not.
+	WT_SINC_STRETCHED = 6,
 };
 
 // The last interpolation code the table kernels take (wt_read_interp)
@@ -148,6 +155,12 @@ struct wt_sinc {
 	long table_length;
 	double half;
 	double resolution;
+	// WT_SINC_STRETCHED only: the stretch per stored sample of motion (the
+	// kernel widens by max(1, motion * scale)), and the motion of the read
+	// (stored source samples per output sample at level rate 1), set by the
+	// caller before each value
+	double scale;
+	double m;
 };
 
 static inline const double *wt_dfloat(VALUE v, long length, const char *name)
@@ -279,6 +292,28 @@ static inline void wt_read_sinc(VALUE kernel, struct wt_sinc *k)
 	k->table_length = RNARRAY_SHAPE(table)[0];
 	k->half = NUM2DBL(rb_ary_entry(kernel, 1));
 	k->resolution = NUM2DBL(rb_ary_entry(kernel, 2));
+}
+
+// Reads a stretched sinc kernel (WT_SINC_STRETCHED; Wavetable#sinc_spec's
+// kernel: [table, half, resolution, scale]).
+static inline void wt_read_stretched_sinc(VALUE kernel, struct wt_sinc *k)
+{
+	if (!RB_TYPE_P(kernel, T_ARRAY) || RARRAY_LEN(kernel) != 4) {
+		rb_raise(rb_eArgError, "A stretched sinc kernel is an Array of [table, half, resolution, scale]");
+	}
+	VALUE table = rb_ary_entry(kernel, 0);
+	if (CLASS_OF(table) != numo_cDFloat || RNARRAY_NDIM(table) != 1 || !RTEST(nary_check_contiguous(table)) || RNARRAY_SHAPE(table)[0] < 2) {
+		rb_raise(rb_eArgError, "The stretched sinc kernel table must be a contiguous 1D DFloat NArray");
+	}
+	k->table = (const double *)(nary_get_pointer_for_read(table) + nary_get_offset(table));
+	k->table_length = RNARRAY_SHAPE(table)[0];
+	k->half = NUM2DBL(rb_ary_entry(kernel, 1));
+	k->resolution = NUM2DBL(rb_ary_entry(kernel, 2));
+	k->scale = NUM2DBL(rb_ary_entry(kernel, 3));
+	k->m = 0;
+	if (!(k->half >= 1 && k->half <= 64) || !(k->resolution >= 1) || !(k->scale > 0) || k->scale > 1e6) {
+		rb_raise(rb_eArgError, "The stretched sinc kernel needs a half width of 1 to 64, a resolution of at least 1, and a positive scale");
+	}
 }
 
 // Reads the interpolation code and (for sinc) its kernel, checking that the
@@ -447,6 +482,37 @@ static inline __attribute__((always_inline)) void wt_frames(long count, double s
 	*fs = f - fl;
 }
 
+// A stretched sinc read (WT_SINC_STRETCHED) of one row of level +l+
+// (+cs+ floats per sample) at +q+ stored samples, the read moving +ms+
+// stored samples per output sample: the kernel widens by s = max(1, ms *
+// scale), so a faster read stays band-limited.  Samples outside the row
+// (past its guard) read as zeros, while the weight sum still counts them
+// (no shortcut at whole positions: a kernel cut below Nyquist isn't zero
+// at the other whole samples).  Mirror: Wavetable::KernelRuby.stretched.
+static inline __attribute__((always_inline)) double wt_stretched_read(const float *d, long cs, long count, double q, double ms, const struct wt_sinc *k)
+{
+	double s = ms * k->scale;
+	if (!(s > 1)) {
+		s = 1;
+	}
+	long lo = -WT_GUARD;
+	long hi = count + WT_GUARD - 1;
+	double reach = k->half * s;
+	long kmin = (long)ceil(q - reach);
+	long kmax = (long)floor(q + reach);
+	double inv = 1.0 / s;
+	double sum = 0;
+	double wsum = 0;
+	for (long kk = kmin; kk <= kmax; kk++) {
+		double w = wt_sinc_weight(k, fabs((double)kk - q) * inv);
+		if (kk >= lo && kk <= hi) {
+			sum += d[(WT_GUARD + kk) * cs] * w;
+		}
+		wsum += w;
+	}
+	return wsum != 0 ? sum / wsum : 0;
+}
+
 // Level +k+ at +u+ (cycles, or source samples in sample mode) into
 // *re/*im.
 static inline __attribute__((always_inline)) void wt_level_value(const struct wt_table *t, int k, double u, long fa, long fb, double fs, int mode, int cs, const struct wt_sinc *ks, double *re, double *im)
@@ -475,6 +541,14 @@ static inline __attribute__((always_inline)) void wt_level_value(const struct wt
 		}
 		fa = 0;
 		fb = -1;
+		if (mode == WT_SINC_STRETCHED) {
+			double ms = ks->m * t->rates[k];
+			*re = wt_stretched_read(l->data, cs, l->count, q, ms, ks);
+			if (cs == 2) {
+				*im = wt_stretched_read(l->data + 1, cs, l->count, q, ms, ks);
+			}
+			return;
+		}
 	}
 
 	long ra = fa * l->stride;
@@ -564,6 +638,7 @@ static inline __attribute__((always_inline)) void wt_value_dispatch(const struct
 			case WT_CUBIC: wt_value_sel(t, u, sel, WT_CUBIC, 1, ks, re, im); break;
 			case WT_OPTIMAL: wt_value_sel(t, u, sel, WT_OPTIMAL, 1, ks, re, im); break;
 			case WT_OPTIMAL6: wt_value_sel(t, u, sel, WT_OPTIMAL6, 1, ks, re, im); break;
+			case WT_SINC_STRETCHED: wt_value_sel(t, u, sel, WT_SINC_STRETCHED, 1, ks, re, im); break;
 			default: wt_value_sel(t, u, sel, WT_SINC, 1, ks, re, im); break;
 		}
 	} else {

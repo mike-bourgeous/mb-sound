@@ -149,6 +149,11 @@ module MB
       # Interpolators (see the class description) and their kernel codes.
       INTERPOLATIONS = { none: 0, linear: 1, cubic: 2, optimal: 3, sinc: 4, optimal6: 5 }.freeze
 
+      # The kernel code of the stretched sinc read (StretchedSinc,
+      # #sinc_spec): not an interpolation name, since its kernel comes with
+      # each table (the sampler's `mips: :raw`).
+      STRETCHED_SINC = 6
+
       # Wrapping modes for phases outside 0...1 in GraphNode::Wavetable.
       WRAP_MODES = [:wrap, :bounce, :clamp, :zero, :shape].freeze
 
@@ -682,6 +687,41 @@ module MB
         # (immutable: kernel checks share it; Kernels.deep_copy)
         def kernel_copy
           self
+        end
+      end
+
+      # A kernel spec (see #kernel_spec) of a sample table's raw frames that
+      # carries its stretched sinc kernel (#sinc, StretchedSinc's [table,
+      # half, resolution, scale]; the sampler kernel reads it for regions
+      # coded STRETCHED_SINC).
+      class SincSpec < Array
+        attr_reader :sinc, :taps
+
+        def initialize(entries, sinc, taps)
+          super(entries)
+          @sinc = sinc
+          @taps = taps
+          freeze
+        end
+
+        # (immutable: kernel checks share it; Kernels.deep_copy)
+        def kernel_copy
+          self
+        end
+      end
+
+      # The spec of this sample table's raw frames (a table without
+      # band-limited levels, `mips: false`) read through a stretched sinc
+      # of +taps+ taps designed from the table's sample rate for playback at
+      # +sample_rate+ (StretchedSinc.raw; cached): no levels are built.
+      def sinc_spec(sample_rate, taps)
+        raise ArgumentError, 'Stretched sinc reads take a sample table without levels (mips: false)' unless @mode == :sample && @spacing.nil? && @loop.nil?
+
+        by_rate = @kernel_specs[sample_rate] ||= {}
+        key = -StretchedSinc.check_taps(taps) # (negative: apart from #kernel_spec's keys)
+        by_rate[key] || begin
+          entries = kernel_spec(sample_rate, :none)
+          by_rate[key] ||= SincSpec.new(entries, StretchedSinc.raw(taps, @sample_rate, sample_rate.to_f), taps)
         end
       end
 
@@ -1270,6 +1310,7 @@ require_relative 'wavetable/builder'
 require_relative 'wavetable/tools'
 require_relative 'wavetable/kernel_ruby'
 require_relative 'wavetable/emphasis'
+require_relative 'wavetable/stretched_sinc'
 require_relative 'wavetable/key_map'
 require_relative 'wavetable/library'
 require_relative 'wavetable/loudness'

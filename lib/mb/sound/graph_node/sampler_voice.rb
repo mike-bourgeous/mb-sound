@@ -83,7 +83,7 @@ module MB
         attr_reader :seed
 
         def initialize(instrument, channel: 0, trigger: nil, number: nil, freq: nil, gate: nil, shift: nil, start: nil, transpose: 0, declick: Sampler::DECLICK,
-                       interpolation: nil, mips: nil, seed: nil, once: false, choke: nil, choke_fade: true, choke_time: nil, resume: nil, reach: nil, sample_rate: 48000)
+                       interpolation: nil, mips: nil, taps: nil, seed: nil, once: false, choke: nil, choke_fade: true, choke_time: nil, resume: nil, reach: nil, sample_rate: 48000)
           raise ArgumentError, "A sampler voice plays a Sampler::Instrument (got #{instrument.inspect})" unless instrument.is_a?(Sampler::Instrument)
           @instrument = instrument
           @reach = once ? nil : reach
@@ -122,6 +122,7 @@ module MB
           raise ArgumentError, "Declick is a number of samples, 0 or more (got #{declick})" if @declick < 0
           @interpolation = interpolation&.to_sym
           @mips = mips
+          @taps = taps
           @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
           @sample_rate = sample_rate.to_f
           @node_type_name = 'SamplerVoice'
@@ -316,9 +317,9 @@ module MB
         def build_tables(full: false)
           @up = full ? nil : reach_up
           if @reach
-            @specs, @regions, @holes = @reach.tables(@instrument, @channel, @sample_rate, mips: @mips, interpolation: @interpolation, up: @up)
+            @specs, @regions, @holes = @reach.tables(@instrument, @channel, @sample_rate, mips: @mips, interpolation: @interpolation, taps: @taps, up: @up)
           else
-            @specs, @regions = @instrument.kernel_tables(@channel, @sample_rate, mips: @mips, interpolation: @interpolation, up: @up)
+            @specs, @regions = @instrument.kernel_tables(@channel, @sample_rate, mips: @mips, interpolation: @interpolation, taps: @taps, up: @up)
           end
           sinc = MB::Sound::Wavetable::INTERPOLATIONS[:sinc]
           @sinc = @regions[true, Sampler::KernelRuby::INTERP].to_a.include?(sinc.to_f)

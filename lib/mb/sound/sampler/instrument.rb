@@ -28,8 +28,20 @@ module MB
         attr_reader :split
 
         # The level spacing voices read the samples' tables with by default
-        # (Wavetable mips: :default, :octave, ...; sfz instruments :octave).
+        # (Wavetable mips: :default, :octave, ...; sfz instruments :octave),
+        # or :raw: the raw frames through a stretched sinc of #taps taps, with
+        # no table to build (see #play).
         attr_reader :mips
+
+        # The taps of the stretched sinc :raw reads use (nil: RAW_TAPS).
+        attr_reader :taps
+
+        # The stretched sinc's taps for `mips: :raw` unless an instrument or
+        # a voice says otherwise: 44 at 44.1 kHz keeps images under about -65
+        # dB with a passband flat to 18 kHz (the sampler-read study's E18-65;
+        # 38 taps -55 dB, 54 taps -80 dB; 48 kHz data needs fewer: 26, 34,
+        # 40).
+        RAW_TAPS = 44
 
         # The envelope #play multiplies in: [attack, decay, sustain,
         # release] (from SFZ ampeg_*), a Hash of Notes#env options (SF2
@@ -76,7 +88,7 @@ module MB
           samples = length && (length.is_a?(Integer) ? length : Length.samples(length, sample_rate: 48000).round)
           @reversed ||= {}
           @reversed[samples] ||= if @layers
-                                   Instrument.new(layers: @layers.map { |l| l.reversed(samples) }, mips: @mips, name: @name && "#{@name} reversed", drum_map: @drum_map,
+                                   Instrument.new(layers: @layers.map { |l| l.reversed(samples) }, mips: @mips, taps: @taps, name: @name && "#{@name} reversed", drum_map: @drum_map,
                                                   ends: @ends)
                                  else
                                    regions = @regions.map { |r|
@@ -84,7 +96,7 @@ module MB
                                      s = s.trim(0...samples).fade(in: REVERSE_FADE) if samples && s.length > samples
                                      r.dup.tap { |c| c.sample = s.rev; c.offset = 0 }.freeze
                                    }
-                                   Instrument.new(regions, split: @split, mips: @mips, envelope: @envelope, filter: @filter, modulation: @modulation,
+                                   Instrument.new(regions, split: @split, mips: @mips, taps: @taps, envelope: @envelope, filter: @filter, modulation: @modulation,
                                                            name: @name && "#{@name} reversed", drum_map: @drum_map, ends: @ends)
                                  end
         end
@@ -109,7 +121,7 @@ module MB
         # block (if any) with the instrument to add regions (#region) before
         # it is frozen.  +split+: a key (Note or number) for a split
         # keyboard, or nil; +mips+: the voices' default table level spacing.
-        def initialize(regions = [], split: nil, mips: :default, envelope: nil, filter: nil, modulation: nil, name: nil, lineage: nil, layers: nil, drum_map: nil,
+        def initialize(regions = [], split: nil, mips: :default, taps: nil, envelope: nil, filter: nil, modulation: nil, name: nil, lineage: nil, layers: nil, drum_map: nil,
                        ends: DEFAULT_ENDS)
           raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless ENDS.include?(ends)
 
@@ -123,6 +135,7 @@ module MB
           @split = split.nil? ? nil : Sample.note_number(split).round
           raise ArgumentError, "The split key must be 0 to 127 (got #{@split})" if @split && !@split.between?(0, 127)
           @mips = mips
+          @taps = taps.nil? ? nil : Wavetable::StretchedSinc.check_taps(taps)
           @envelope = case envelope
                       when nil then nil
                       when Hash then envelope.dup.freeze
@@ -255,7 +268,7 @@ module MB
         # +reach+): the voice's transpose and its pitch inputs' bound.  An
         # instrument with a split key builds every level (the split region
         # plays at any key).
-        def kernel_tables(c, sample_rate, mips: nil, interpolation: nil, reach: nil, slots: false, up: nil)
+        def kernel_tables(c, sample_rate, mips: nil, interpolation: nil, taps: nil, reach: nil, slots: false, up: nil)
           raise ArgumentError, 'A layered instrument plays through its layers (see #play)' if @layers
           stereo = channel_count == 2
           # (one slot per sample table: an Audio's table per channel and
@@ -269,16 +282,27 @@ module MB
             i
           }
 
+          taps = Wavetable::StretchedSinc.check_taps(taps || @taps || RAW_TAPS)
           rows = @regions.each_with_index.map { |r, k|
             s = r.sample
-            interp = (interpolation || s.interpolation || Sampler::INTERPOLATION).to_sym
-            code = Wavetable::INTERPOLATIONS.fetch(interp) { raise ArgumentError, "Unknown interpolation #{interp.inspect}" }
             m = mips.nil? ? (s.mips.nil? ? @mips : s.mips) : mips
+            asked = interpolation || s.interpolation
+            if m == :raw
+              # (the raw frames through a stretched sinc of +taps+: the slot's
+              # interpolation is its tap count; see .table_spec)
+              raise ArgumentError, "#{s}: mips: :raw reads with its own sinc (taps:), not interpolation: #{asked.inspect}; give a level spacing (mips: :octave) with interpolation:" if asked
+              interp = taps
+              code = Wavetable::STRETCHED_SINC
+            else
+              interp = (asked || Sampler::INTERPOLATION).to_sym
+              code = Wavetable::INTERPOLATIONS.fetch(interp) { raise ArgumentError, "Unknown interpolation #{interp.inspect}" }
+            end
             row(s, slot_of.(r, k, s, m, interp), sample_rate, keys: r.keys, vel: r.vel, seq: r.seq, rand: r.rand, root: r.root || s.root, keytrack: r.keytrack,
                 veltrack: r.veltrack, tune: r.tune, gain: r.gain * (stereo ? Instrument.pan_gain(r.pan.to_f, c, s.channel_count) : 1.0), offset: r.offset, interp: code)
           }
           rows = Numo::DFloat.cast(rows)
           speeds = up.nil? || @split ? [] : Instrument.speed_reach(rows, up)
+          list.each_with_index { |(_, m, _), i| speeds[i] = nil if m == :raw } # (no levels to reach)
           tables = list.each_with_index.map { |(s, m, interp, regs, _), i|
             next Reach.placeholder_spec(sample_rate, interp) if reach && regs.none? { |r| reach.covers?(r) }
             Instrument.table_spec(s, c, m, sample_rate, interp, speeds[i])
@@ -315,6 +339,8 @@ module MB
         # threads the GVL after building one.
         def self.table_spec(s, c, m, sample_rate, interp, speed = nil)
           audio = s.audio
+          return audio.table(c % s.channel_count, :raw).sinc_spec(sample_rate, interp) if m == :raw # (+interp+: the taps)
+
           built = audio.table?(c % s.channel_count, m)
           spec = audio.table(c % s.channel_count, m).kernel_spec(sample_rate, interp, reach: speed)
           Thread.pass unless built
@@ -423,10 +449,11 @@ module MB
         # a forward note doesn't cut a reversed one still ringing (they
         # play on separate voices).
         def play(source = nil, trigger: nil, number: nil, freq: :auto, gate: :auto, shift: :auto, start: nil, transpose: 0, declick: DECLICK,
-                 interpolation: nil, mips: nil, seed: nil, steal_fade: true, lanes: false, resume: :auto, reach: nil, reverse: :auto, ends: nil)
+                 interpolation: nil, mips: nil, taps: nil, seed: nil, steal_fade: true, lanes: false, resume: :auto, reach: nil, reverse: :auto, ends: nil)
           if source && !source.is_a?(MB::Sound::Notes)
             raise ArgumentError, "Play a sampler from a synth voice (v), trigger:/number:, or a MIDI source (got #{source.inspect})" unless midi_source?(source)
             return sampler(source, transpose: transpose, start: start, declick: declick, interpolation: interpolation, mips: mips, steal_fade: steal_fade, lanes: lanes,
+                                   **(taps.nil? ? {} : { taps: taps }),
                                    **(resume == :auto ? {} : { resume: resume }), **(reverse == :auto ? {} : { reverse: reverse }), **(ends.nil? ? {} : { ends: ends }))
           end
           ends = @ends if ends.nil?
@@ -439,7 +466,7 @@ module MB
             r = source.reverse_mark
             trig = trigger || source.trigger
             opts = { number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose, declick: declick, interpolation: interpolation,
-                     mips: mips, seed: seed, steal_fade: steal_fade, lanes: lanes, reach: reach, reverse: false, ends: ends }
+                     mips: mips, taps: taps, seed: seed, steal_fade: steal_fade, lanes: lanes, reach: reach, reverse: false, ends: ends }
             fwd = play(source, trigger: trig * (1.0 - r), resume: resume, **opts)
             back = reversed(Instrument.reverse_samples).play(source, trigger: trig * r, resume: false, **opts)
             return fwd + back
@@ -457,7 +484,7 @@ module MB
             end
             start ||= source.cc(lane[:start], smooth: false) if lane[:start]
             out = play(source, trigger: trigger, number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose, declick: declick,
-                               interpolation: interpolation, mips: mips, seed: seed, steal_fade: steal_fade, resume: resume, reach: reach, ends: ends)
+                               interpolation: interpolation, mips: mips, taps: taps, seed: seed, steal_fade: steal_fade, resume: resume, reach: reach, ends: ends)
             out = out * source.cc(lane[:volume], default: 127, smooth: smooth) if lane[:volume]
             out = out.pan(source.cc(lane[:pan], range: -1.0..1.0, default: 64, smooth: smooth), law: lane[:law]) if lane[:pan]
             return out
@@ -486,7 +513,7 @@ module MB
           choke_time = steal_fade && steal_fade != true ? Length.seconds(steal_fade).to_f : nil
           raise ArgumentError, "steal_fade: is true, false, or a length above 0 (got #{steal_fade.inspect})" if choke_time && !(choke_time > 0)
           voice(source, trigger: trigger, number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose, declick: declick,
-                        interpolation: interpolation, mips: mips, seed: seed, shared: {}, choke: choke, choke_time: choke_time, resume: resume, reach: reach,
+                        interpolation: interpolation, mips: mips, taps: taps, seed: seed, shared: {}, choke: choke, choke_time: choke_time, resume: resume, reach: reach,
                         ends: ends == :envelope && !source.nil?)
         end
 
@@ -526,14 +553,14 @@ module MB
         # note it plays (see #wake_check), with zone values of its own
         # (+scope+: a Hash holding the layer's ZoneValue::Index), so a
         # piano's second layer costs nothing on notes outside its keys.
-        def voice(source, trigger:, number:, freq:, gate:, shift:, start:, transpose:, declick:, interpolation:, mips:, seed:, shared:, layer: false, choke: nil,
+        def voice(source, trigger:, number:, freq:, gate:, shift:, start:, transpose:, declick:, interpolation:, mips:, seed:, shared:, taps: nil, layer: false, choke: nil,
                   scope: nil, choke_time: nil, resume: false, reach: nil, ends: false)
           if @layers
             n = channel_count
             alloc = source && source.stream.respond_to?(:allocator) ? source.stream.allocator : nil
             outs = @layers.each_with_index.map { |l, li|
               o = l.send(:voice, source, trigger: trigger, number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose,
-                                         declick: declick, interpolation: interpolation, mips: mips, seed: seed, shared: shared, layer: true, choke: choke,
+                                         declick: declick, interpolation: interpolation, mips: mips, taps: taps, seed: seed, shared: shared, layer: true, choke: choke,
                                          scope: part?(l, alloc) ? {} : nil, choke_time: choke_time, resume: resume, reach: reach, ends: ends)
               if part?(l, alloc)
                 part = GraphNode::SubLane.new(o, notes: source, wake: l.wake_check(mono: alloc.mono?), name: l.name || "layer #{li + 1}")
@@ -558,7 +585,7 @@ module MB
           nodes = Array.new(channel_count) { |c|
             GraphNode::SamplerVoice.new(
               self, channel: c, trigger: trigger, number: number, freq: freq, gate: gate, shift: shift, start: start, transpose: transpose,
-              declick: declick, interpolation: interpolation, mips: mips, seed: seed, choke: choke, choke_fade: @envelope.nil?, choke_time: choke_time,
+              declick: declick, interpolation: interpolation, mips: mips, taps: taps, seed: seed, choke: choke, choke_fade: @envelope.nil?, choke_time: choke_time,
               resume: resume ? source : nil, reach: reach
             )
           }
@@ -683,8 +710,8 @@ module MB
         # This instrument with lineage +lineage+ (how it prints; see
         # GraphNode::Recipe::RubyWriter).
         def with_lineage(lineage, ends: @ends)
-          return Instrument.new(layers: @layers, mips: @mips, name: @name, lineage: lineage, drum_map: @drum_map, ends: ends) if @layers
-          Instrument.new(@regions, split: @split, mips: @mips, envelope: @envelope, filter: @filter, modulation: @modulation, name: @name, lineage: lineage,
+          return Instrument.new(layers: @layers, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: @drum_map, ends: ends) if @layers
+          Instrument.new(@regions, split: @split, mips: @mips, taps: @taps, envelope: @envelope, filter: @filter, modulation: @modulation, name: @name, lineage: lineage,
                                    drum_map: @drum_map, ends: ends)
         end
 
@@ -701,11 +728,11 @@ module MB
             # (a layer left without regions, every key of it moved away, is dropped)
             kept = @layers.reject { |l| l.remapped_regions(map).empty? }.map { |l| l.remap_keys(map) }
             return kept[0].remap_keys({}, lineage: lineage, drum_map: drum_map).with_lineage(lineage, ends: @ends) if kept.length == 1
-            return Instrument.new(layers: kept, mips: @mips, name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
+            return Instrument.new(layers: kept, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
           end
           moved = map.reject { |_, to| to.nil? }
           remap = ->(v) { Instrument.remap_value(v, moved) }
-          Instrument.new(remapped_regions(map), split: @split, mips: @mips, envelope: remap.(@envelope), filter: remap.(@filter),
+          Instrument.new(remapped_regions(map), split: @split, mips: @mips, taps: @taps, envelope: remap.(@envelope), filter: remap.(@filter),
                                                 modulation: remap.(@modulation), name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
         end
 
@@ -742,10 +769,10 @@ module MB
         # matching region of every layer (SF2 zones that overlap; a layer's
         # own envelope and filter apply to its voice).  Each layer costs a
         # sampler voice per note.
-        def self.layered(*instruments, name: nil, mips: :default, lineage: nil, ends: DEFAULT_ENDS)
+        def self.layered(*instruments, name: nil, mips: :default, taps: nil, lineage: nil, ends: DEFAULT_ENDS)
           instruments = instruments.flatten
           return instruments[0].with_lineage(lineage, ends: ends) if instruments.length == 1 && lineage
-          new(layers: instruments, mips: mips, name: name, lineage: lineage, ends: ends)
+          new(layers: instruments, mips: mips, taps: taps, name: name, lineage: lineage, ends: ends)
         end
 
         # The lanes #play follows by default with +lanes: true+ (CC

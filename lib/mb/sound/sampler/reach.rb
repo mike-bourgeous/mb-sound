@@ -102,10 +102,10 @@ module MB
         # specs Array gets the real tables of keys covered later (#cover),
         # and +holes+ (true for each region reading the stand-in) is
         # cleared as they come.
-        def tables(instrument, c, sample_rate, mips:, interpolation:, up: nil)
-          key = [instrument, c, sample_rate, mips, interpolation, up]
+        def tables(instrument, c, sample_rate, mips:, interpolation:, taps: nil, up: nil)
+          key = [instrument, c, sample_rate, mips, interpolation, taps, up]
           entry = @mutex.synchronize { @tables[key] } || begin
-            specs, rows, slots = instrument.kernel_tables(c, sample_rate, mips: mips, interpolation: interpolation, reach: self, slots: true, up: up)
+            specs, rows, slots = instrument.kernel_tables(c, sample_rate, mips: mips, interpolation: interpolation, taps: taps, reach: self, slots: true, up: up)
             holes = Array.new(rows.shape[0], false)
             slots.each { |index, _regions, _m, interp, ks, _speed| ks.each { |k| holes[k] = true } if specs[index].equal?(Reach.placeholder_spec(sample_rate, interp)) }
             @mutex.synchronize { @tables[key] ||= [specs, rows, slots, holes] }
@@ -223,6 +223,8 @@ module MB
 
         # The placeholder's kernel spec at +rate+ for +interpolation+.
         def self.placeholder_spec(rate, interpolation)
+          # (an Integer: the taps of a raw read, Instrument.table_spec)
+          return placeholder.sinc_spec(rate, interpolation) if interpolation.is_a?(Integer)
           placeholder.kernel_spec(rate, interpolation)
         end
       end

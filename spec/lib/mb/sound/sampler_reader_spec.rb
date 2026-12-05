@@ -119,4 +119,114 @@ RSpec.describe('Sampler reads: 2x levels and the 6-point interpolator (sampler-r
       expect(db).to be < -100, "note #{note}: #{db.round(1)} dB"
     end
   end
+
+  describe 'raw reads through a stretched sinc (mips: :raw)' do
+    let(:sinc) { MB::Sound::Wavetable::StretchedSinc }
+
+    it 'designs kernels whose Kaiser stopband meets the study tap counts' do
+      # (44.1 kHz data flat to 18 kHz: 38/44/54 taps for -55/-65/-80 dB;
+      # 48 kHz data: 26/34/40)
+      { [38, 44100] => 55, [44, 44100] => 65, [54, 44100] => 80, [26, 48000] => 55, [34, 48000] => 65, [40, 48000] => 80 }.each do |(taps, rate), db|
+        stop = [rate, 48000].min / 2.0
+        expect(sinc.attenuation(taps, 18000.0, stop, rate.to_f)).to be >= db - 3, "#{taps} taps at #{rate}" # (Kaiser's formula is an estimate)
+      end
+      k = sinc.raw(44, 32000, 48000)
+      expect(k[3]).to eq(2.0 * 16000 / 32000)
+      expect(sinc.raw(44, 96000, 48000)[3]).to eq(0.5) # (faster data: the stop edge is the output's folding)
+      expect { sinc.raw(7, 44100, 48000) }.to raise_error(ArgumentError, /taps: is an Integer from 8 to 64/)
+      expect { sinc.raw(65, 44100, 48000) }.to raise_error(ArgumentError, /taps:/)
+    end
+
+    # The worst image re the recorded level (at or under 20 kHz) and the
+    # lowest level of tones up to 18 kHz, for +taps+ at +rate+ and +shift+.
+    def probe(taps, rate, shift)
+      n = 8192
+      t = Numo::DFloat.new(n).seq
+      win = 0.5 - 0.5 * Numo::NMath.cos(t * (2 * Math::PI / n))
+      worst = -999.0
+      lowest = 0.0
+      [1000.0, 9000.0, 15000.0, 17900.0, rate / 2 * 0.985].each do |f|
+        x = Numo::SFloat.cast(Numo::NMath.sin(Numo::DFloat.new((rate * 0.6).round).seq * (2 * Math::PI / rate * f)) * 0.5)
+        inst = MB::Sound::Sampler::Instrument.new { |i| i.region(MB::Sound::Sample.new(x, sample_rate: rate), root: 60) }
+        specs, regions = inst.kernel_tables(0, 48000, mips: :raw, taps: taps)
+        st = Numo::DFloat.zeros(mirror::STATE_LENGTH)
+        st[mirror::LAST_REGION] = -1
+        trig = Numo::SFloat.zeros(2048 + n)
+        trig[0] = 1
+        out = Numo::SFloat.zeros(2048 + n)
+        MB::Sound::FastSampler.play(out, specs, regions, st, Numo::DFloat.zeros(128), Numo::UInt64[1], [trig, 60.0 + shift, nil, nil, 0.0, 0.0, nil],
+                                    [440.0, 64, -1, 3, nil, 0.0, 144, 0])
+        y = Numo::DFloat.zeros(4 * n)
+        y[0...n] = Numo::DFloat.cast(out[2048..]) * win
+        spec = Numo::Pocketfft.rfft(y).abs
+        full = win.sum * 0.25
+        fo = f * 2.0**(shift / 12.0)
+        next if fo > 23000
+        bin = (fo * 4 * n / 48000.0).round
+        near = [bin - 40, 0].max..[bin + 40, spec.length - 1].min
+        lowest = [lowest, 20 * Math.log10(spec[near].max / full)].min if f <= 18000 && fo <= 18000
+        spec[near] = 0
+        spec[0..8] = 0
+        worst = [worst, 20 * Math.log10(spec[0..(20000.0 * 4 * n / 48000).floor].max / full)].max
+      end
+      [worst, lowest]
+    end
+
+    it 'keeps images under -65 dB re the recording with 44 taps on 44.1 kHz data, flat to 18 kHz' do
+      # (measured 2026-12-05 with 24 tones at 14 shifts: -68 dB below pitch,
+      # -75 to -95 dB above; tones to 18 kHz within 0.04 dB)
+      [-7, 0, 7].each do |sh|
+        img, low = probe(44, 44100.0, sh)
+        expect(img).to be < -65, "shift #{sh}: #{img.round(1)} dB"
+        expect(low).to be > -0.15, "shift #{sh}: #{low.round(2)} dB"
+      end
+      img, = probe(34, 48000.0, -5)
+      expect(img).to be < -65
+    end
+
+    it 'builds no levels, plays in a voice, and refuses an interpolation with it' do
+      r = Random.new(9)
+      s = MB::Sound::Sample.new(Numo::SFloat.cast(Array.new(3000) { (r.rand * 2 - 1) * 0.4 }), sample_rate: 44_100)
+      inst = MB::Sound::Sampler::Instrument.new(mips: :raw, taps: 54) { |i| i.region(s, root: 60) }
+      expect(inst.taps).to eq(54)
+      specs, = inst.kernel_tables(0, 48000)
+      expect(specs[0].taps).to eq(54)
+      table = s.audio.table(0, :raw)
+      expect(table).to equal(s.audio.table(0, false))
+      expect(table.built_level_bytes).to eq((3000 + 2 * w::GUARD) * 4)
+      expect(inst.kernel_tables(0, 48000, taps: 20)[0][0].taps).to eq(20)
+
+      node = inst.play(trigger: 1.0, number: 64)
+      out = Numo::SFloat.zeros(0).concatenate(*Array.new(4) { node.sample(800).dup })
+      expect(out.abs.max).to be > 0.1
+
+      expect { inst.kernel_tables(0, 48000, interpolation: :cubic) }.to raise_error(ArgumentError, /mips: :raw reads with its own sinc/)
+      expect(inst.kernel_tables(0, 48000, interpolation: :cubic, mips: :octave)[1][0, mirror::INTERP]).to eq(2)
+      expect { MB::Sound::Sampler::Instrument.new(taps: 100) }.to raise_error(ArgumentError, /taps:/)
+      expect { s.grains(mips: :raw) }.to raise_error(ArgumentError, /mips: :raw/)
+    end
+
+    it 'prints reads only when given, and loads them back' do
+      brk = MB::Sound::Sample.new(Numo::SFloat.cast(Array.new(8000) { |i| Math.sin(i * 0.05) * Math.exp(-i / 3000.0) })).slices(4)
+      clip = brk.chop(0, 1, 2, 3).n16.loop
+      plain = clip.sampler(brk).to_ruby
+      expect(plain).not_to include('interpolation')
+      expect(plain).not_to include('taps')
+      expect(clip.sampler(brk, interpolation: :optimal).to_ruby).to include('interpolation: :optimal')
+      raw = clip.sampler(brk, mips: :raw, taps: 54)
+      expect(raw.to_ruby).to include('mips: :raw, taps: 54')
+
+      inst = MB::Sound::Sampler::Instrument.new(mips: :raw, taps: 40) { |i| i.region(brk[0]) }
+      g = MB::Sound.seq(60).n4.loop.sampler(inst)
+      dir = File.dirname(tmp_path('x'))
+      path = MB::Sound::GraphIO.save(File.join(dir, 'raw'), g, name: 'raw')
+      text = File.read(path)
+      expect(text).to include('mips: :raw, taps: 40')
+      MB::Sound.seed(1)
+      back = MB::Sound::GraphIO.load(path)
+      a = Array.new(6) { g.sample(800).dup }
+      b = Array.new(6) { back.sample(800).dup }
+      expect(a.zip(b).map { |x, y| (x - y).abs.max }.max).to be < 1e-5
+    end
+  end
 end

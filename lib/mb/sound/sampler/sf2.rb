@@ -242,8 +242,8 @@ module MB
           end
 
           # An Instrument for +preset+ of the font at +path+ (see Font#[]).
-          def load(path, preset: nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, pairs: :all, ends: Instrument::DEFAULT_ENDS)
-            open(path).instrument(preset, name: name, mips: mips, attenuation: attenuation, wheel: wheel, pairs: pairs, ends: ends, path: path)
+          def load(path, preset: nil, name: nil, mips: :octave, taps: nil, attenuation: EMU_ATTENUATION, wheel: true, pairs: :all, ends: Instrument::DEFAULT_ENDS)
+            open(path).instrument(preset, name: name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, pairs: pairs, ends: ends, path: path)
           end
 
           # Seconds for +timecents+.
@@ -397,7 +397,7 @@ module MB
           # +ends+: the instrument's Instrument#ends (:envelope, the default,
           # ends voices whose sound has finished, so idle lanes sleep;
           # :sample keeps them playing as before voice-ends-1).
-          def instrument(selector = nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, roles: true, pairs: :all, ends: Instrument::DEFAULT_ENDS, path: @path)
+          def instrument(selector = nil, name: nil, mips: :octave, taps: nil, attenuation: EMU_ATTENUATION, wheel: true, roles: true, pairs: :all, ends: Instrument::DEFAULT_ENDS, path: @path)
             raise ArgumentError, "pairs: is :all or :linked (got #{pairs.inspect})" unless PAIRS.include?(pairs)
             raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless Instrument::ENDS.include?(ends)
 
@@ -406,14 +406,15 @@ module MB
             kw = { preset: sel }
             kw[:name] = name if name
             kw[:mips] = mips unless mips == :octave
+            kw[:taps] = taps if taps
             kw[:attenuation] = attenuation unless attenuation == EMU_ATTENUATION
             kw[:wheel] = false unless wheel
             kw[:roles] = false unless roles
             kw[:pairs] = pairs unless pairs == :all
             kw[:ends] = ends unless ends == Instrument::DEFAULT_ENDS
             lineage = [:sf2, :sf2, [path], kw].freeze
-            key = [p.index, name, mips, attenuation, !!wheel, !!roles, pairs]
-            inst = @mutex.synchronize { @instrument_cache[key] } || build(p, name: name || p.name, mips: mips, attenuation: attenuation, wheel: wheel, pairs: pairs).then { |i|
+            key = [p.index, name, mips, taps, attenuation, !!wheel, !!roles, pairs]
+            inst = @mutex.synchronize { @instrument_cache[key] } || build(p, name: name || p.name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, pairs: pairs).then { |i|
               roles ? drum_roles(i, p) : i
             }.tap { |i|
               @mutex.synchronize { @instrument_cache[key] ||= i }
@@ -676,7 +677,7 @@ module MB
 
           # --- Building instruments ---------------------------------------
 
-          def build(p, name:, mips:, attenuation:, wheel:, pairs: :all)
+          def build(p, name:, mips:, attenuation:, wheel:, taps: nil, pairs: :all)
             zones = zones(p)
             raise ArgumentError, "#{@path}: preset #{p} has no playable zones" if zones.empty?
 
@@ -691,11 +692,11 @@ module MB
 
             insts = layers.each_with_index.map { |parts_in_layer, n|
               envelope, filter, modulation = layer_settings(parts_in_layer, wheel)
-              Instrument.new(mips: mips, envelope: envelope, filter: filter, modulation: modulation, name: layers.length == 1 ? name : "#{name} layer #{n + 1}") { |i|
+              Instrument.new(mips: mips, taps: taps, envelope: envelope, filter: filter, modulation: modulation, name: layers.length == 1 ? name : "#{name} layer #{n + 1}") { |i|
                 parts_in_layer.each { |q| add_region(i, q, attenuation) }
               }
             }
-            insts.length == 1 ? insts[0] : Instrument.layered(insts, name: name, mips: mips)
+            insts.length == 1 ? insts[0] : Instrument.layered(insts, name: name, mips: mips, taps: taps)
           end
 
           # The zones as parts ({ zone:, right: zone or nil, index:,

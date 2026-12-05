@@ -127,6 +127,7 @@ module MB
           @interpolation = (interpolation || sample.interpolation || MB::Sound::Sampler::INTERPOLATION).to_sym
           MB::Sound::Wavetable::INTERPOLATIONS.fetch(@interpolation) { raise ArgumentError, "Unknown interpolation #{interpolation.inspect}" }
           @mips = mips.nil? ? (sample.mips.nil? ? :default : sample.mips) : mips
+          raise ArgumentError, 'Grains read band-limited levels or mips: false; mips: :raw is the sampler\'s no-build read' if @mips == :raw
           @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
           @outputs = [Output.new(self, 0), Output.new(self, 1)].freeze
           @node_type_name = 'Grains'

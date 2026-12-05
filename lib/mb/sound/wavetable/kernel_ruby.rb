@@ -815,7 +815,7 @@ module MB
           datas = spec[2]
           n = datas.length
           fa, fb, fs = frames(spec[1], scan, spec[17])
-          return level(spec, 0, u, fa, fb, fs, interp) if n == 1
+          return level(spec, 0, u, fa, fb, fs, interp, m) if n == 1
 
           hi = spec[5]
           lo = spec[6]
@@ -825,13 +825,13 @@ module MB
           # Always two levels, the second weighted 0 outside crossfades (see
           # wt_value_sel in C: the same cost at every pitch)
           t = k < n - 1 && m > lo[k] ? (m - lo[k]) / (hi[k] - lo[k]) : 0.0
-          v1 = level(spec, k, u, fa, fb, fs, interp)
-          v2 = level(spec, k < n - 1 ? k + 1 : k, u, fa, fb, fs, interp)
+          v1 = level(spec, k, u, fa, fb, fs, interp, m)
+          v2 = level(spec, k < n - 1 ? k + 1 : k, u, fa, fb, fs, interp, m)
           v1 + (v2 - v1) * t
         end
 
-        # Level +k+'s value at +u+.
-        def level(spec, k, u, fa, fb, fs, interp)
+        # Level +k+'s value at +u+ (+m+: the motion, for the stretched sinc).
+        def level(spec, k, u, fa, fb, fs, interp, m = 0.0)
           guard = spec[14]
 
           if spec[0] == 0
@@ -845,8 +845,42 @@ module MB
           q = u * spec[4][k]
           i = q.floor
           return 0.0 if i < -(guard - SINC_HALF) || i > spec[3][k] + guard - SINC_HALF - 1
+          return stretched(spec[2][k], spec[3][k], q, m * spec[4][k], spec.sinc, guard) if interp == STRETCHED_SINC
 
           interpolate(spec[2][k], 0, nil, 0.0, q, interp, guard)
+        end
+
+        # The stretched sinc read (see wt_stretched_read in C) of the one
+        # row of +data+ (+count+ samples past +guard+) at +q+, moving +ms+
+        # stored samples per output sample, through +kernel+
+        # (Wavetable::StretchedSinc).
+        def stretched(data, count, q, ms, kernel, guard)
+          table, half, res, scale = kernel
+          s = ms * scale
+          s = 1.0 unless s > 1
+          lo = -guard
+          hi = count + guard - 1
+          reach = half * s
+          inv = 1.0 / s
+          sum = 0.0
+          wsum = 0.0
+          ((q - reach).ceil..(q + reach).floor).each do |kk|
+            w = table_weight(table, res, (kk - q).abs * inv)
+            sum += data[0, guard + kk] * w if kk >= lo && kk <= hi
+            wsum += w
+          end
+          wsum != 0 ? sum / wsum : 0.0
+        end
+
+        # A sinc table's weight at +x+ samples from the center (linearly
+        # interpolated, +res+ entries per sample; wt_sinc_weight in C).
+        def table_weight(table, res, x)
+          u = x * res
+          j = u.to_i
+          return 0.0 if j + 1 >= table.length
+
+          f = u - j
+          table[j] + (table[j + 1] - table[j]) * f
         end
 
         # Interpolates rows +fa+ and +fb+ (blended by +fs+; +fb+ nil for one
