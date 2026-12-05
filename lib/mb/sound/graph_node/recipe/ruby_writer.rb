@@ -1462,7 +1462,7 @@ module MB
               args = inst.layers.map { |l| instrument_text(l, indent) }
               args << "mips: #{value(inst.mips, indent)}" unless inst.mips == :default
               args << "name: #{value(inst.name, indent)}" if inst.name
-              args << "ends: #{value(inst.ends, indent)}" unless inst.ends == :sample
+              args << "ends: #{value(inst.ends, indent)}" unless inst.ends == MB::Sound::Sampler::Instrument::DEFAULT_ENDS
               return "Sampler::Instrument.layered(#{args.join(', ')})"
             end
 
@@ -1473,7 +1473,7 @@ module MB
             kw[:filter] = inst.filter if inst.filter
             kw[:modulation] = inst.modulation if inst.modulation
             kw[:name] = inst.name if inst.name
-            kw[:ends] = inst.ends unless inst.ends == :sample
+            kw[:ends] = inst.ends unless inst.ends == MB::Sound::Sampler::Instrument::DEFAULT_ENDS
             args = kw.map { |k, v| "#{key_text(k)} #{value(v, indent)}" }
             inner = "#{indent}  "
             lines = inst.regions.map { |r|

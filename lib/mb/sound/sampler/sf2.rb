@@ -242,7 +242,7 @@ module MB
           end
 
           # An Instrument for +preset+ of the font at +path+ (see Font#[]).
-          def load(path, preset: nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, pairs: :all, ends: :sample)
+          def load(path, preset: nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, pairs: :all, ends: Instrument::DEFAULT_ENDS)
             open(path).instrument(preset, name: name, mips: mips, attenuation: attenuation, wheel: wheel, pairs: pairs, ends: ends, path: path)
           end
 
@@ -394,9 +394,10 @@ module MB
           # the link but they are otherwise the same (#unlinked_twins?: the
           # same samples with half the voices); :linked joins only linked
           # pairs, as before piano-cost-1 (two hard-panned mono layers).
-          # +ends+: the instrument's Instrument#ends (:sample, or :envelope
-          # to end voices whose sound has finished, so idle lanes sleep).
-          def instrument(selector = nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, roles: true, pairs: :all, ends: :sample, path: @path)
+          # +ends+: the instrument's Instrument#ends (:envelope, the default,
+          # ends voices whose sound has finished, so idle lanes sleep;
+          # :sample keeps them playing as before voice-ends-1).
+          def instrument(selector = nil, name: nil, mips: :octave, attenuation: EMU_ATTENUATION, wheel: true, roles: true, pairs: :all, ends: Instrument::DEFAULT_ENDS, path: @path)
             raise ArgumentError, "pairs: is :all or :linked (got #{pairs.inspect})" unless PAIRS.include?(pairs)
             raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless Instrument::ENDS.include?(ends)
 
@@ -409,7 +410,7 @@ module MB
             kw[:wheel] = false unless wheel
             kw[:roles] = false unless roles
             kw[:pairs] = pairs unless pairs == :all
-            kw[:ends] = ends unless ends == :sample
+            kw[:ends] = ends unless ends == Instrument::DEFAULT_ENDS
             lineage = [:sf2, :sf2, [path], kw].freeze
             key = [p.index, name, mips, attenuation, !!wheel, !!roles, pairs]
             inst = @mutex.synchronize { @instrument_cache[key] } || build(p, name: name || p.name, mips: mips, attenuation: attenuation, wheel: wheel, pairs: pairs).then { |i|

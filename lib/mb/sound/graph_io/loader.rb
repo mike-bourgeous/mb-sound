@@ -176,6 +176,10 @@ module MB
           # Whether tweens without loop: loop (documents before format 17,
           # when tweens looped by default; see #old_tween_arguments)
           @old_tween = false
+          # Whether sampler instruments made without ends: keep their
+          # voices until their samples end (documents before format 19,
+          # when ends: :sample was the default; see #old_ends_arguments)
+          @old_ends = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -580,6 +584,7 @@ module MB
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
               @old_tween = !GraphIO.since?(version, :tween_one_shot)
+              @old_ends = !GraphIO.since?(version, :voice_ends)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -1253,6 +1258,7 @@ module MB
             kwargs = old_tween_arguments(receiver, name, kwargs)
             kwargs = old_hot_arguments(args, kwargs) if %i[master mastering].include?(name) && !receiver.equal?(MB::Sound)
           end
+          kwargs = old_ends_arguments(receiver, name, args, kwargs) if @old_ends
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1302,6 +1308,23 @@ module MB
           return kwargs unless name == :tween && receiver.equal?(MB::Sound) && !kwargs.key?(:loop)
           kwargs.merge(loop: true)
         end
+
+        # Keywords for a call making a sampler instrument in a document
+        # older than format 19, when instruments kept their voices until
+        # their samples ended unless given `ends: :envelope`: `ends: :sample`
+        # where it gave no `ends:` (so it plays as it did, and saves again
+        # with it).  sf2 with only a path is the font, not an instrument.
+        def old_ends_arguments(receiver, name, args, kwargs)
+          return kwargs if kwargs.key?(:ends)
+          made = if receiver.equal?(MB::Sound)
+                   name == :sfz || (OLD_ENDS_FONTS.include?(name) && (args.length > 1 || !kwargs.empty?))
+                 else
+                   receiver.equal?(Sampler::Instrument) && OLD_ENDS_CLASS_METHODS.include?(name)
+                 end
+          made ? kwargs.merge(ends: :sample) : kwargs
+        end
+        OLD_ENDS_FONTS = %i[sf2 soundfont].freeze
+        OLD_ENDS_CLASS_METHODS = %i[new layered].freeze
 
         # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)
         # in a document older than format 17, when :hot's softclipper sat at

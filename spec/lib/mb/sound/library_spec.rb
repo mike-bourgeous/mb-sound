@@ -1,4 +1,5 @@
 require 'fileutils'
+require_relative '../../../support/sf2_writer'
 
 # The library core (library-core-1; design/notes/library.md): entries, the
 # index, Presettable, shelves and library files, save/save!/bump, collect,
@@ -325,6 +326,25 @@ RSpec.describe MB::Sound::Library do
       expect((once - old).abs.max).to be > 0.01
     end
 
+    it 'plays a format 2 file\'s SoundFont instrument as ends: :sample, as it played then (library format 3)' do
+      dir = File.join(user, 'ins')
+      FileUtils.mkdir_p(dir)
+      font = SF2Writer.layered_piano(File.join(dir, 'piano.sf2'), release: -1200)
+      body = "instrument :%s do |midi|\n  sf2(\"piano.sf2\", 0).sampler(midi, voices: 1)\nend\n"
+      write('ins/keys.rb', "library 2\n#{format(body, 'old_keys')}")
+      write('ins/now.rb', "library #{MB::Sound::Library::FORMAT}\n#{format(body, 'new_keys')}")
+      # (one voice, a note every 2 s held for 1 s: the lane is reused after
+      # its voice ended)
+      clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::Rest, MB::Sound::E4, MB::Sound::Rest).n2.loop
+      old = render(MB::Sound.preset(:old_keys, midi: MB::Sound::Notes.new(clip)).mixdown, 200)
+      now = render(MB::Sound.preset(:new_keys, midi: MB::Sound::Notes.new(clip)).mixdown, 200)
+      kept = render(MB::Sound.sf2(font, 0, ends: :sample).sampler(clip, voices: 1).mixdown, 200)
+      ends = render(MB::Sound.sf2(font, 0).sampler(clip, voices: 1).mixdown, 200)
+      expect(old).to eq(kept)
+      expect(now).to eq(ends)
+      expect((kept - ends).abs.max).to be > 1e-3
+    end
+
     it 'adds loop: true to a format 1 statement it promotes into a format 2 file' do
       project = File.dirname(tmp_path('song/x'))
       FileUtils.mkdir_p(project)
@@ -333,7 +353,7 @@ RSpec.describe MB::Sound::Library do
         write('presets/ins/old.rb', "library 1\ninstrument :sw_old2 do |midi|\n  midi.synth { |v| v.hz.saw.lp4(tween([200.hz, 4000.hz], 1.n32)) * 0.2 }\nend\n", dir: project)
         expect { MB::Sound.promote(:sw_old2) }.to output(/Promoted/).to_stdout
         text = File.read(File.join(user, 'ins/old.rb'))
-        expect(text).to start_with("library 2\n")
+        expect(text).to start_with("library #{MB::Sound::Library::FORMAT}\n")
         expect(text).to include('tween([200.hz, 4000.hz], 1.n32, loop: true)')
       end
     end
@@ -358,7 +378,7 @@ RSpec.describe MB::Sound::Library do
         expect { done = MB::Sound.collect }.to output(/Collected reverb :big_plate from the user shelf to presets\/fx\/mine\.rb/).to_stdout
         expect(done.map { |e, _| e.name }).to eq(%i[big_plate hall]) # (built-ins stay with the gem, pinned)
         expect(done.last[1]).to eq(File.join(project, 'presets/pins.rb'))
-        expect(File.read(File.join(project, 'presets/fx/mine.rb'))).to eq("library 2\n\nreverb :big_plate, room_size: 0.6, decay: 3.5, tags: %i[glassy]\n")
+        expect(File.read(File.join(project, 'presets/fx/mine.rb'))).to eq("library #{MB::Sound::Library::FORMAT}\n\nreverb :big_plate, room_size: 0.6, decay: 3.5, tags: %i[glassy]\n")
         expect { expect(index.lookup(:reverb, :big_plate).shelf.name).to eq(:project) }.not_to output.to_stderr
         expect { MB::Sound.collect }.to output(/Nothing to collect|already in/).to_stdout
 
@@ -375,7 +395,7 @@ RSpec.describe MB::Sound::Library do
         write('presets/fx/song.rb', "chorus :song_juno, rates: [0.3], min: 0.001, max: 0.004\n", dir: project)
         expect { expect(MB::Sound.promote(:song_juno, family: :chorus)).to be_nil }.to output(/Not copied: chorus :song_juno differs/).to_stderr
         expect { MB::Sound.promote!(:song_juno, family: :chorus) }.to output(/\(replaced\)/).to_stdout
-        expect(File.read(File.join(user, 'fx/song.rb'))).to eq("library 2\n\nchorus :song_juno, rates: [0.3], min: 0.001, max: 0.004\n")
+        expect(File.read(File.join(user, 'fx/song.rb'))).to eq("library #{MB::Sound::Library::FORMAT}\n\nchorus :song_juno, rates: [0.3], min: 0.001, max: 0.004\n")
       end
     end
 
@@ -388,7 +408,7 @@ RSpec.describe MB::Sound::Library do
         expect { MB::Sound.collect }.to output(/Pinned built-in reverb :hall \(mb-sound #{Regexp.escape(version)}\) in presets\/pins\.rb\nPinned built-in preset :dnb_sub/).to_stdout
         pins = File.join(project, 'presets/pins.rb')
         text = File.read(pins)
-        expect(text).to start_with("library 2\n\n# Built-in presets this song used, pinned by collect")
+        expect(text).to start_with("library #{MB::Sound::Library::FORMAT}\n\n# Built-in presets this song used, pinned by collect")
         hall = lib::Pins.fingerprint(MB::Sound::GraphNode::Reverb.presets[:hall])
         expect(hall).to match(/\A\h{16}\z/)
         expect(text).to include(%(pin :reverb, :hall, mb_sound: #{version.inspect}, fingerprint: "#{hall}"))

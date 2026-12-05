@@ -55,7 +55,9 @@ module MB
 
         # Library file text of format +version+ with its meaning kept in
         # the current format: tweens without `loop:` gain `loop: true`
-        # before format 2 (tweens looped by default then), and a `library
+        # before format 2 (tweens looped by default then), calls making
+        # sampler instruments without `ends:` gain `ends: :sample` before
+        # format 3 (see GraphIO::Loader#old_ends_arguments), and a `library
         # N` line names the current format.  Text without changes to make
         # comes back as it was.
         def self.upgrade(text, version)
@@ -65,11 +67,20 @@ module MB
           until stack.empty?
             n = stack.pop
             next unless n
-            if n.is_a?(Prism::CallNode) && n.name == :tween && n.receiver.nil? && n.closing_loc
+            if n.is_a?(Prism::CallNode)
               args = n.arguments&.arguments || []
               kw = args.last.is_a?(Prism::KeywordHashNode) ? args.last : nil
-              unless kw&.elements&.any? { |e| e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == 'loop' }
+              if version < 2 && n.name == :tween && n.receiver.nil? && n.closing_loc && !keyword?(kw, 'loop')
                 inserts << [n.closing_loc.start_offset, args.empty? ? 'loop: true' : ', loop: true']
+              end
+              if version < 3 && old_ends_call?(n, args, kw) && !keyword?(kw, 'ends')
+                inserts << if n.closing_loc
+                             [n.closing_loc.start_offset, args.empty? ? 'ends: :sample' : ', ends: :sample']
+                           elsif args.empty?
+                             [n.message_loc.end_offset, '(ends: :sample)']
+                           else
+                             [n.arguments.location.end_offset, ', ends: :sample']
+                           end
               end
             end
             stack.concat(n.compact_child_nodes)
@@ -78,6 +89,24 @@ module MB
           inserts.sort_by { |at, _| -at }.each { |at, s| out.insert(at, s) }
           out.sub(/^(\s*library\s+)\d+/) { "#{$1}#{Library::FORMAT}" }
         end
+
+        # Whether +kw+ (a Prism::KeywordHashNode or nil) gives keyword
+        # +name+.
+        def self.keyword?(kw, name)
+          !!kw&.elements&.any? { |e| e.respond_to?(:key) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == name }
+        end
+
+        # Whether Prism call +n+ makes a sampler instrument whose ends:
+        # format 3 changed (GraphIO::Loader#old_ends_arguments): sfz, sf2
+        # with more than a path, Sampler::Instrument.new and .layered.
+        def self.old_ends_call?(n, args, kw)
+          if n.receiver.nil?
+            n.name == :sfz || (%i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?))
+          else
+            %i[new layered].include?(n.name) && n.receiver.slice.delete_prefix('::').sub(/\AMB::Sound::/, '') == 'Sampler::Instrument'
+          end
+        end
+        private_class_method :keyword?, :old_ends_call?
 
         # The entries of the library file at +path+ on +shelf+ (an Array);
         # its `pin` lines (Library::Pins) are added to +pins+ if given.
@@ -111,6 +140,8 @@ module MB
               raise error(st, "the file is library format #{version}, newer than this mb-sound reads (#{Library::FORMAT}); update mb-sound") if version > Library::FORMAT
               # (format 1 tweens looped unless given loop: false)
               @old_tween = version < 2
+              # (format 2 instruments kept voices until their samples ended)
+              @old_ends = version < 3
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)

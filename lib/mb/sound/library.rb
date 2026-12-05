@@ -36,7 +36,12 @@ module MB
       # `loop: true` (GraphIO::FORMATS 17); format 1 files' tweens without
       # `loop:` load looping, as they played then, and statements copied
       # out of them gain `loop: true` (FileLoader.upgrade).
-      FORMAT = 2
+      # Format 3 (voice-ends-1, 2026-12-05): sampler instruments end voices
+      # with their sound by default (GraphIO::FORMATS 19); older files'
+      # `sf2(...)` (with a preset), `sfz(...)`, `Sampler::Instrument.new`
+      # and `.layered` calls without `ends:` load with `ends: :sample`, and
+      # statements copied out of them gain it (FileLoader.upgrade).
+      FORMAT = 3
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

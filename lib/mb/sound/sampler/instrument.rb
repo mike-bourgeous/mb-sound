@@ -76,7 +76,8 @@ module MB
           samples = length && (length.is_a?(Integer) ? length : Length.samples(length, sample_rate: 48000).round)
           @reversed ||= {}
           @reversed[samples] ||= if @layers
-                                   Instrument.new(layers: @layers.map { |l| l.reversed(samples) }, mips: @mips, name: @name && "#{@name} reversed", drum_map: @drum_map)
+                                   Instrument.new(layers: @layers.map { |l| l.reversed(samples) }, mips: @mips, name: @name && "#{@name} reversed", drum_map: @drum_map,
+                                                  ends: @ends)
                                  else
                                    regions = @regions.map { |r|
                                      s = r.sample
@@ -84,7 +85,7 @@ module MB
                                      r.dup.tap { |c| c.sample = s.rev; c.offset = 0 }.freeze
                                    }
                                    Instrument.new(regions, split: @split, mips: @mips, envelope: @envelope, filter: @filter, modulation: @modulation,
-                                                           name: @name && "#{@name} reversed", drum_map: @drum_map)
+                                                           name: @name && "#{@name} reversed", drum_map: @drum_map, ends: @ends)
                                  end
         end
 
@@ -98,10 +99,10 @@ module MB
         # SoundFont drum kits), or nil.
         attr_reader :drum_map
 
-        # When #play's voices end by default: :sample (when the sample
-        # ends; a looped one never does) or :envelope (also once the
-        # #envelope has finished, or a one-shot sample has ended under it;
-        # see #play's +ends+).
+        # When #play's voices end by default: :envelope (DEFAULT_ENDS; also
+        # once the #envelope has finished, or a one-shot sample has ended
+        # under it) or :sample (only when the sample ends; a looped one
+        # never does).  See #play's +ends+.
         attr_reader :ends
 
         # Creates an instrument from +regions+ (Regions), then calls the
@@ -109,7 +110,7 @@ module MB
         # it is frozen.  +split+: a key (Note or number) for a split
         # keyboard, or nil; +mips+: the voices' default table level spacing.
         def initialize(regions = [], split: nil, mips: :default, envelope: nil, filter: nil, modulation: nil, name: nil, lineage: nil, layers: nil, drum_map: nil,
-                       ends: :sample)
+                       ends: DEFAULT_ENDS)
           raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless ENDS.include?(ends)
 
           @ends = ends
@@ -372,27 +373,29 @@ module MB
         # the pan law: `law: :linear` is the trackers' -6 dB middle).
         # Tracker::Import's tracks play this way.
         #
-        # +ends+ (piano-cost-1; the instrument's #ends by default, :sample
-        # unless it was made with `ends: :envelope`, e.g.
-        # `sf2(path, preset: 0, ends: :envelope)`): :sample keeps a voice
-        # playing until its sample ends, and its synth lane awake while any
-        # envelope moves: a looped sample (every zone of a SoundFont piano)
-        # loops on at zero gain after the volume envelope has finished, and
-        # a one-shot under a long release (SoundFont kits release over
-        # 100 s) keeps its envelope releasing after the sample has ended,
-        # so the lane renders silence for good.  :envelope ends the voice
-        # once either has finished (the envelope idle at 0, or every
-        # sampler voice idle): where its synth lane (or sub-lane) falls
-        # asleep after a cell of exact silence, the sampler voices, the
-        # volume envelope, and the modulation envelopes stop
-        # (Notes#end_voice_with), and the lane sleeps until its next note.
-        # What it changes: the next note on that lane starts without the
-        # old note's 64-sample declick tail under its attack and with its
+        # +ends+ (piano-cost-1; the default since voice-ends-1: the
+        # instrument's #ends, :envelope unless it was made with
+        # `ends: :sample`, e.g. `sf2(path, preset: 0, ends: :sample)`):
+        # :envelope ends a voice once its sound has finished (the volume
+        # envelope idle at 0, or every sampler voice idle): where its synth
+        # lane (or sub-lane) falls asleep after a cell of exact silence,
+        # the sampler voices, the volume envelope, and the modulation
+        # envelopes stop (Notes#end_voice_with), and the lane sleeps until
+        # its next note.  The next note on that lane starts with its
         # envelopes from 0 (as a SoundFont player's new voice does), and,
         # since ended lanes are free again, the synth allocates notes to
         # them instead of stealing lanes that only looked busy (so a
         # re-struck key's release rings on its own lane rather than being
-        # cut).  Instruments without an envelope ignore it.
+        # cut).  :sample, the behavior before voice-ends-1, keeps a voice
+        # playing until its sample ends, and its synth lane awake while
+        # any envelope moves: a looped sample (every zone of a SoundFont
+        # piano) loops on at zero gain after the volume envelope has
+        # finished, and a one-shot under a long release (SoundFont kits
+        # release over 100 s) keeps its envelope releasing after the
+        # sample has ended, so the lane renders silence for good (the next
+        # note on it then starts under the old note's 64-sample declick
+        # tail, and a kit hit attacks from the release level).
+        # Instruments without an envelope ignore it.
         #
         # +resume+ (regions-1): at a content jump (a seek, `render(from:,
         # preroll: false)`, a looping clip launched or a form seeking
@@ -489,6 +492,14 @@ module MB
 
         # The values of #play's +ends:+.
         ENDS = [:sample, :envelope].freeze
+
+        # How voices end unless an instrument or a #play call says
+        # otherwise (voice-ends-1, the maintainer's Bench verdict of
+        # 2026-12-04: :envelope sounds the same or slightly smoother and
+        # lets idle synth lanes sleep).  `ends: :sample` keeps the earlier
+        # behavior.  Every default of the option (Instrument.new,
+        # .layered, sf2, sfz) and the printing of instruments read this.
+        DEFAULT_ENDS = :envelope
 
         # True if #play resumes notes by default (+resume: :auto+): every
         # sample is a one-shot and no envelope would hold the voice back.
@@ -731,7 +742,7 @@ module MB
         # matching region of every layer (SF2 zones that overlap; a layer's
         # own envelope and filter apply to its voice).  Each layer costs a
         # sampler voice per note.
-        def self.layered(*instruments, name: nil, mips: :default, lineage: nil, ends: :sample)
+        def self.layered(*instruments, name: nil, mips: :default, lineage: nil, ends: DEFAULT_ENDS)
           instruments = instruments.flatten
           return instruments[0].with_lineage(lineage, ends: ends) if instruments.length == 1 && lineage
           new(layers: instruments, mips: mips, name: name, lineage: lineage, ends: ends)

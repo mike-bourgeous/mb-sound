@@ -1371,7 +1371,18 @@ module MB
           z = @zeros_entry
           z[0] = zeros(count)
           measure_lane(idx, z)
-          return outs.length == 1 && @channels == 1 ? zeros(count) : Array.new(outs.length) { zeros(count) }
+          return zeros(count) if outs.length == 1 && @channels == 1
+
+          # (the lane's own reused Array for several outputs, as below: a
+          # new one per sleeping stereo lane per buffer led a SoundFont
+          # kit's allocations once voices ended by default, voice-ends-1)
+          bufs.clear
+          c = 0
+          while c < outs.length
+            bufs << zeros(count)
+            c += 1
+          end
+          return bufs
         else
           bufs.replace(whole)
         end
