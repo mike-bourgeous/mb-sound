@@ -226,10 +226,11 @@ RSpec.describe('render-path allocations') do
       # a new length, and sleeping stereo lanes reused their Array, the
       # :envelope kit made 112.1 objects, 8.5 kB at 128 frames and 369.6,
       # 48.8 kB at 512; after, 86.9, 6.7 kB and 303.0, 40.0 kB)
-      [nil, :envelope].each do |ends|
+      # (nil: the default, :envelope since voice-ends-1)
+      [nil, :sample].each do |ends|
         it "at 128 frames#{" with ends: #{ends.inspect}" if ends}" do
           start_kit(session, ends: ends)
-          expect_budget(objects: 95, bytes: 7_000) # (sf2-cost-1, no YJIT: before 333.5 objects, 26.8 kB; after 117.8, 8.3 kB; piano-cost-1: 81.9, 5.6 kB, sleeping lanes' settled smoothers no longer render their steady event lists: Notes and MIDI stream Rationals lead; voice-ends-1: 70.9, 4.9 kB)
+          expect_budget(objects: 95, bytes: 7_000) # (sf2-cost-1, no YJIT: before 333.5 objects, 26.8 kB; after 117.8, 8.3 kB; piano-cost-1: 81.9, 5.6 kB, sleeping lanes' settled smoothers no longer render their steady event lists: Notes and MIDI stream Rationals lead; voice-ends-1: 86.9, 6.7 kB by default, ends: :envelope; 70.9, 4.9 kB with :sample)
         end
       end
 
@@ -237,8 +238,8 @@ RSpec.describe('render-path allocations') do
         expect_kit_512(nil)
       end
 
-      it 'at 512 frames with ends: :envelope' do
-        expect_kit_512(:envelope)
+      it 'at 512 frames with ends: :sample' do
+        expect_kit_512(:sample)
       end
 
       def expect_kit_512(ends)
@@ -251,7 +252,7 @@ RSpec.describe('render-path allocations') do
         # (sf2-cost-1, no YJIT: before 1219 objects, 159 kB, a lane's block
         # split at each grid point while its envelope released; after 376,
         # 44.7 kB: the pieces left are note events, Notes' Rationals lead)
-        # (piano-cost-1: 335, 38.5 kB; voice-ends-1: 273.9, 30.6 kB)
+        # (piano-cost-1: 335, 38.5 kB; voice-ends-1: 303.0, 40.0 kB by default, ends: :envelope; 273.9, 30.6 kB with :sample)
         expect(m.objects_per_buffer).to be <= 380, m.report
         expect(m.bytes_per_buffer).to be <= 45_000, m.report
       ensure
@@ -264,9 +265,10 @@ RSpec.describe('render-path allocations') do
     # lost-link left and right zones joined, a 100 s modulation release,
     # four notes in eighths; voices ending with their sound or not.
     describe 'a looped SoundFont piano' do
-      [:sample, :envelope].each do |ends|
-        it "with ends: #{ends.inspect}" do
-          font = MB::Sound.sf2(SF2Writer.layered_piano(tmp_path('piano.sf2')), 0, ends: ends)
+      # (nil: the default, :envelope since voice-ends-1)
+      [nil, :sample, :envelope].each do |ends|
+        it "with ends: #{ends ? ends.inspect : 'the default'}" do
+          font = MB::Sound.sf2(SF2Writer.layered_piano(tmp_path('piano.sf2')), 0, **(ends ? { ends: ends } : {}))
           ctx {
             MB::Sound.track(:piano, font)
             MB::Sound.bg(:piano, MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::C5).n8.loop)

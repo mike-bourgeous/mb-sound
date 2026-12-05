@@ -108,6 +108,14 @@ module MB
       # reverse mark (`[0r, 1/16r, 38, 1.0, { reverse: true }]`,
       # Sequence::Event#reverse), which older mb-sound refuses as an
       # unknown mark; nothing older changes.
+      # Format 19 (voice-ends-1, 2026-12-05; the maintainer's Bench
+      # verdict on piano-voices-1): sampler instruments end voices with
+      # their sound by default (Sampler::Instrument::DEFAULT_ENDS
+      # :envelope), so instruments print `ends: :sample` when they keep
+      # the earlier behavior and nothing by default; older documents'
+      # `sf2(...)` (with a preset), `sfz(...)`, `Sampler::Instrument.new`
+      # and `.layered` calls without `ends:` load with `ends: :sample`, as
+      # they played then (Loader#old_ends_arguments).
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -130,6 +138,7 @@ module MB
         16 => :midi_one_based,
         17 => :tween_one_shot,
         18 => :reverse_marks,
+        19 => :voice_ends,
       }.freeze
       FORMAT = FORMATS.keys.max
 

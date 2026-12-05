@@ -50,12 +50,17 @@ module MB
         # the samples' playback tables with level spacing +mips+ (:octave by
         # default: about 8 times the audio in memory instead of :default's
         # 13.7, for big multisample sets; :default for the smoothest
-        # brightness when pitching far from the roots).
-        def load(path, name: nil, mips: :octave)
+        # brightness when pitching far from the roots).  +ends+: the
+        # instrument's Instrument#ends (Instrument::DEFAULT_ENDS unless
+        # given; matters only for files with an amplitude envelope).
+        def load(path, name: nil, mips: :octave, ends: Instrument::DEFAULT_ENDS)
           path = path.to_s
           real = defined?(GraphIO::FileGuard) ? GraphIO::FileGuard.resolve(path, 'reading an SFZ file') : path
           text = File.read(real)
-          parse(text, base: path, name: name || File.basename(path, '.*'), mips: mips).with_lineage([:sfz, :sfz, [path], mips == :octave ? {} : { mips: mips }])
+          kw = {}
+          kw[:mips] = mips unless mips == :octave
+          kw[:ends] = ends unless ends == Instrument::DEFAULT_ENDS
+          parse(text, base: path, name: name || File.basename(path, '.*'), mips: mips).with_lineage([:sfz, :sfz, [path], kw], ends: ends)
         end
 
         # Parses SFZ +text+; sample paths are relative to the directory of
