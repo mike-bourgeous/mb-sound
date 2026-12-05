@@ -124,7 +124,7 @@ module MB
           @window = Granular.window(window)
           @normalize = NORMALIZE.fetch(normalize) { raise ArgumentError, "normalize: is true/:power, :amplitude, or false (got #{normalize.inspect})" }
           @mean_square = @normalize == 2 ? @window[0...-1].mean.to_f : Granular.mean_square(@window)
-          @interpolation = (interpolation || sample.interpolation || :optimal).to_sym
+          @interpolation = (interpolation || sample.interpolation || MB::Sound::Sampler::INTERPOLATION).to_sym
           MB::Sound::Wavetable::INTERPOLATIONS.fetch(@interpolation) { raise ArgumentError, "Unknown interpolation #{interpolation.inspect}" }
           @mips = mips.nil? ? (sample.mips.nil? ? :default : sample.mips) : mips
           @seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)

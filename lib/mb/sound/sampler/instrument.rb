@@ -238,7 +238,7 @@ module MB
         # +sample_rate+ (see FastSampler.play), with level spacing +mips+ and
         # +interpolation+ for every region, or (nil) each sample's own
         # (Sample#read_as: the lofi presets read drop-sample with no levels),
-        # else #mips and :optimal.
+        # else #mips and Sampler::INTERPOLATION.
         #
         # With a Sampler::Reach (+reach+), only the tables of regions on its
         # keys are built; the other slots hold Reach.placeholder's spec (the
@@ -270,7 +270,7 @@ module MB
 
           rows = @regions.each_with_index.map { |r, k|
             s = r.sample
-            interp = (interpolation || s.interpolation || :optimal).to_sym
+            interp = (interpolation || s.interpolation || Sampler::INTERPOLATION).to_sym
             code = Wavetable::INTERPOLATIONS.fetch(interp) { raise ArgumentError, "Unknown interpolation #{interp.inspect}" }
             m = mips.nil? ? (s.mips.nil? ? @mips : s.mips) : mips
             row(s, slot_of.(r, k, s, m, interp), sample_rate, keys: r.keys, vel: r.vel, seq: r.seq, rand: r.rand, root: r.root || s.root, keytrack: r.keytrack,
@@ -330,10 +330,12 @@ module MB
         # Options: +transpose+ (semitones), +start+ (a 0..1 fraction of the
         # region, a number or node read at each note-on), +declick+ (samples
         # a re-struck note fades over; Sampler::DECLICK), +interpolation+
-        # (:optimal; :none for the classic aliasing read), +mips+
+        # (Sampler::INTERPOLATION, :optimal6; :optimal for the earlier 4x
+        # read; :none for the classic aliasing read), +mips+
         # (#mips by default; false for no band-limited levels), each nil
         # for each sample's own read (Sample#read_as; the lofi presets read
-        # drop-sample with no levels, else :optimal and #mips), +seed+
+        # drop-sample with no levels, else Sampler::INTERPOLATION and
+        # #mips), +seed+
         # (round robins), +freq+ (a node of Hz or a Pitch, instead of the
         # Notes' frequency), +gate+, +shift+ (semitones read at each
         # note-on, instead of the Notes' #pitch_mark).

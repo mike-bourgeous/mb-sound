@@ -34,11 +34,11 @@ module MB
       # one-shot instruments without an envelope (regions-1).
       #
       # Playback reads the samples' band-limited levels (sample-mode
-      # Wavetable levels, +mips+ apart, +interpolation+ :optimal), so
+      # Wavetable levels, +mips+ apart, +interpolation+ Sampler::INTERPOLATION), so
       # pitching up doesn't alias; `interpolation: :none, mips: false` is
       # the old drop-sample sound.  Left nil, each sample reads as it says
       # (Sample#read_as: the lofi presets read drop-sample with no levels),
-      # else :optimal at the instrument's #mips.  The kernel is MB::Sound::FastSampler.play
+      # else Sampler::INTERPOLATION at the instrument's #mips.  The kernel is MB::Sound::FastSampler.play
       # (exact Ruby mirror Sampler::KernelRuby.play); output is the same at
       # any buffer size.  Never ends (like other voices), except with +once+
       # (Sample#node): one note at the first sample, ending when it does.
@@ -297,7 +297,7 @@ module MB
 
           # (every region carries its own interpolation code; the sinc kernel
           # goes along whenever a region reads with it)
-          interp = @interpolation || :optimal
+          interp = @interpolation || Sampler::INTERPOLATION
           code = MB::Sound::Wavetable::INTERPOLATIONS.fetch(interp) { raise ArgumentError, "Unknown interpolation #{interp.inspect}" }
           sinc = interp == :sinc || @sinc ? MB::Sound::Wavetable::SINC_KERNEL : nil
           choke = MB::M.max(1, (@choke_time * @sample_rate).round)

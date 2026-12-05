@@ -12,6 +12,17 @@ module MB
       # Samples over which a re-struck voice fades its old note (1.3 ms).
       DECLICK = 64
 
+      # How samples are read unless a voice or Sample says otherwise
+      # (Instrument#play's +interpolation+, Sample#read_as): Niemitalo's
+      # 6-point, 5th-order interpolator for 2x data over band-limited levels
+      # stored at 2x (Wavetable::SAMPLE_OVERSAMPLE).  The maintainer's
+      # choice after the sampler-read study (2026-12-04): its levels build
+      # in about 40% of the time of :optimal's 4x levels and keep a third of
+      # the memory, for about 30% more read time per voice; the two differ
+      # by -110 dB or less.  `interpolation: :optimal` is the earlier read
+      # (4x levels, 4-point), exactly.
+      INTERPOLATION = :optimal6
+
       # Clip#sampler: plays the clip on a sampler instrument.
       module ClipMethods
         # A synth playing this clip on +instrument+ (an Instrument, Sample,

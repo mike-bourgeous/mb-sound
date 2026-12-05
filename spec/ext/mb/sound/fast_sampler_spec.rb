@@ -66,7 +66,7 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
   # The kernel alone at +block+ samples per call.
   def run(inst, n, inputs, block:, declick: 64, seed: 99)
     specs, regions = inst.kernel_tables(0, 48000)
-    config = [440.0, declick, inst.split || -1, 3, nil, 0.0, 144, 0]
+    config = [440.0, declick, inst.split || -1, MB::Sound::Wavetable::INTERPOLATIONS[MB::Sound::Sampler::INTERPOLATION], nil, 0.0, 144, 0]
     st = Numo::DFloat.zeros(mirror::STATE_LENGTH)
     st[mirror::LAST_REGION] = -1
     cnt = Numo::DFloat.zeros(128)
@@ -88,7 +88,8 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
       i.region(sinc, keys: 72..127, root: 72)
     }
     specs, regions = inst.kernel_tables(0, 48000)
-    expect(regions[true, mirror::INTERP].to_a).to eq([3, 0, 4].map(&:to_f))
+    default = MB::Sound::Wavetable::INTERPOLATIONS[MB::Sound::Sampler::INTERPOLATION]
+    expect(regions[true, mirror::INTERP].to_a).to eq([default, 0, 4].map(&:to_f))
     expect(specs.length).to eq(3)
 
     n = 9000
@@ -126,7 +127,7 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
                 Numo::DFloat.zeros(128), Numo::UInt64[1], [1.0, 60.0, nil, nil, 0.0, 0.0, nil], no_sinc)
     }.to raise_error(ArgumentError, /sinc kernel/)
     bad = regions.dup
-    bad[0, mirror::INTERP] = 7
+    bad[0, mirror::INTERP] = 99
     expect {
       fast.play(Numo::SFloat.zeros(10), specs, bad, Numo::DFloat.zeros(mirror::STATE_LENGTH).tap { |x| x[mirror::LAST_REGION] = -1 },
                 Numo::DFloat.zeros(128), Numo::UInt64[1], [1.0, 60.0, nil, nil, 0.0, 0.0, nil], config.(3))
@@ -336,9 +337,12 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
     inst = instrument { |i| i.region(s) }
     n = 3000
     ins = [signal(n, [[0, 1.0], [1500, 0.5]]), 66.5, nil, nil, 0.0, Numo::SFloat.new(n).fill(0.5), nil]
-    [:none, :linear, :cubic, :optimal, :sinc].each do |interp|
+    MB::Sound::Wavetable::INTERPOLATIONS.each_key do |interp|
       compare(inst, n, ins, interpolation: interp)
     end
+    # (pitched up across levels, where the 2x levels' crossfades read)
+    up = [ins[0], 79.25, nil, nil, 0.0, 0.0, nil]
+    compare(inst, n, up, interpolation: :optimal6)
     compare(inst, n, ins, mips: false, interpolation: :cubic)
   end
 
