@@ -7,7 +7,7 @@ Every named thing (presets at every scale: effects, instruments, kits, clips, ge
 ## Quick reference
 
 - Presettable classes: `extend Presettable`, `preset_family :reverb, kind:, keys:, apply:`, `param`, one `preset :hall, ..., tags:, about:, aliases:` line each; `X.presets`, `.preset_settings(:hall)`, `.preset_entry`.  Migrated: Reverb, Chorus, ModalResonator (`.from_preset`), Envelope (`Envelope.from_preset`, `Envelope::Curves`), Lofi, `DynamicsMethods::Squeeze`, Mastering (`Mastering.from_preset`, `.built_presets`), SQ80; Genre::Patches, tr808/tr909, and the fitted kit designs (`L.kit.fit909_kick`, `Drums::Fits`) register entries in code.
-- Library files: `library 2`, family lines (`reverb :big_plate, decay: 3.5, tags: %i[bright]`), `instrument :x do |midi| ... end` (irack), `chain :x do |sig| ... end` (arack), `clip :x, seq(...)`.
+- Library files: `library 3`, family lines (`reverb :big_plate, decay: 3.5, tags: %i[bright]`), `instrument :x do |midi| ... end` (irack), `chain :x do |sig| ... end` (arack), `clip :x, seq(...)`.
 - Console help: `help :library`.  Curated knobs: the synth scripts' `*_KNOBS` (bin/save_presets.rb).  Instruments never humanize or swing their input.
 - Struck instruments: `struck(clip, :bar)`, `L.inst.bar` (each resonator preset), `L.fx.bar.ping(C5)`; booms `boom(G1, :trailer)`; 808 bass `bass808(clip)`; auditions: `play L.fx.bar` / `play L.inst.x` / `play L.fx.hall` (`Library::Audition`; effects on the 4-bar audition mix).
 - Params over time: give a node (`preset :dnb_reese, midi: clip, lfo_depth: 0, cutoff: tween([300.hz, 3000.hz], 4.bars)`, `knob(:cut)`); on a track `turn :"bass/cutoff", 0 => 400, 2.bars => 3000`; choice params are given, not knobs (`slope: 12`; below, The Reese's LFO params, slope and low cut).
@@ -99,7 +99,7 @@ Collisions (maintainer 2026-10-24, after Teo): user, project, and gem shelves wa
 Any `*.rb` on a shelf that isn't a graph document or inside a bundle (`presets/fx/reverb.rb`, `presets/ins/keys.rb`): `Library::FileLoader < GraphIO::Loader` parses it with the documents' limits and forbidden-syntax checks and walks it (no eval):
 
 ```ruby
-library 2                                                    # format, optional
+library 3                                                    # format, optional
 wide = 0.6                                                   # locals may hold shared values
 reverb :big_plate, room_size: wide, decay: 3.5, tags: %i[bright big], about: 'A big bright plate'
 chain :dub, side: :audio, tags: %i[echo] do |sig, side:|     # an arack (ports like arack's)
