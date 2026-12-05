@@ -211,8 +211,8 @@ RSpec.describe('render-path allocations') do
                               presets: [{ name: 'Kit', program: 0, zones: [{ instrument: 0 }] }])
       end
 
-      def start_kit(sess)
-        font = MB::Sound.sf2(kit_font)
+      def start_kit(sess, ends: nil)
+        font = MB::Sound.sf2(kit_font, **(ends ? { ends: ends } : {}))
         beat = MB::Sound.grid(16, kick: 'x...x...x...x...', snare: '....x.......x..x', closed_hat: 'xx.xxx.xxx.xxx.x', open_hat: '..x...x...x...x.').to_clip.loop
         MB::Sound::Session.with_context(session: sess) {
           MB::Sound.track(:drums, font)
@@ -220,22 +220,38 @@ RSpec.describe('render-path allocations') do
         }
       end
 
-      it 'at 128 frames' do
-        start_kit(session)
-        expect_budget(objects: 95, bytes: 7_000) # (sf2-cost-1, no YJIT: before 333.5 objects, 26.8 kB; after 117.8, 8.3 kB; piano-cost-1: 81.9, 5.6 kB, sleeping lanes' settled smoothers no longer render their steady event lists: Notes and MIDI stream Rationals lead)
+      # (voice-ends-1: voices ending with their sound let lanes sleep and
+      # wake on the grid, reading Notes in pieces of a few lengths; before
+      # Notes kept constant buffers of other lengths and made one Rational
+      # a new length, and sleeping stereo lanes reused their Array, the
+      # :envelope kit made 112.1 objects, 8.5 kB at 128 frames and 369.6,
+      # 48.8 kB at 512; after, 86.9, 6.7 kB and 303.0, 40.0 kB)
+      [nil, :envelope].each do |ends|
+        it "at 128 frames#{" with ends: #{ends.inspect}" if ends}" do
+          start_kit(session, ends: ends)
+          expect_budget(objects: 95, bytes: 7_000) # (sf2-cost-1, no YJIT: before 333.5 objects, 26.8 kB; after 117.8, 8.3 kB; piano-cost-1: 81.9, 5.6 kB, sleeping lanes' settled smoothers no longer render their steady event lists: Notes and MIDI stream Rationals lead; voice-ends-1: 70.9, 4.9 kB)
+        end
       end
 
       it 'at 512 frames (blocks crossing grid points)' do
+        expect_kit_512(nil)
+      end
+
+      it 'at 512 frames with ends: :envelope' do
+        expect_kit_512(:envelope)
+      end
+
+      def expect_kit_512(ends)
         out = MB::Sound::NullOutput.new(channels: 2, buffer_size: 512, sleep: false)
         s = MB::Sound::Session.new(output: out, transport: transport, channels: 2, buffer_size: 512, realtime: false, raise_errors: true)
-        start_kit(s)
+        start_kit(s, ends: ends)
         MB::Sound::Session.with_context(session: s) { 400.times { s.process_buffer } }
         m = MB::Sound::Session.with_context(session: s) { AllocationBudget.measure(buffers: 200) { s.process_buffer } }
         puts "\n\e[1m#{RSpec.current_example.description}\e[0m\n#{m.report}" if ENV['ALLOC_REPORT']
         # (sf2-cost-1, no YJIT: before 1219 objects, 159 kB, a lane's block
         # split at each grid point while its envelope released; after 376,
         # 44.7 kB: the pieces left are note events, Notes' Rationals lead)
-        # (piano-cost-1: 335, 38.5 kB)
+        # (piano-cost-1: 335, 38.5 kB; voice-ends-1: 273.9, 30.6 kB)
         expect(m.objects_per_buffer).to be <= 380, m.report
         expect(m.bytes_per_buffer).to be <= 45_000, m.report
       ensure
