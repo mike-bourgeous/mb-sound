@@ -180,7 +180,8 @@ module MB
           regions = regions.select { |r| keys ? keys.any? { |k| k.between?(r.keys[0], r.keys[1]) } : reach.covers?(r) } if reach || keys
           # (audio buffers, not zones: SoundFont zones share samples, and
           # views of one audio share its tables; sampler-reach-2)
-          todo = regions.reject { |r| r.sample.audio.table?(0, r.sample.mips.nil? ? instrument.mips : r.sample.mips) }
+          # (raw reads, mips: :raw, build nothing)
+          todo = regions.reject { |r| m = r.sample.mips.nil? ? instrument.mips : r.sample.mips; m == :raw || r.sample.audio.table?(0, m) }
           return nil if todo.empty?
           name = instrument.name || 'sampler'
           n = todo.map { |r| r.sample.audio }.uniq.length

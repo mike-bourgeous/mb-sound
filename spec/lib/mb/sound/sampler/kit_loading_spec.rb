@@ -228,5 +228,14 @@ RSpec.describe 'Loading SoundFont kits', :aggregate_failures do
     ensure
       MB::Sound.live = false
     end
+
+    it 'says nothing for raw reads, which build no tables (mips: :raw)' do
+      MB::Sound.live = true
+      smp = MB::Sound::Sample.new(Numo::SFloat.new(500).rand(-1, 1), name: 'raw')
+      inst = MB::Sound::Sampler::Instrument.new(name: 'Raw', mips: :raw) { |i| (36..41).each { |k| i.region(smp.gain(k / 64.0), keys: k) } }
+      expect { expect(MB::Sound::Sampler::Reach.notice(inst, nil)).to be_nil }.not_to output.to_stdout
+    ensure
+      MB::Sound.live = false
+    end
   end
 end
