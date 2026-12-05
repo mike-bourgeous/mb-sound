@@ -202,7 +202,7 @@ module MB
         # velocity until the next hit.  +interpolation+ and +mips+ as for
         # Sampler::Instrument#play (`interpolation: :none, mips: false` is
         # the grainy drop-sample read).
-        def sample(sample, tune: 0, decay: nil, curve: 60, interpolation: :optimal, mips: nil)
+        def sample(sample, tune: 0, decay: nil, curve: 60, interpolation: MB::Sound::Sampler::INTERPOLATION, mips: nil)
           @sampled = true
           inst = sample.is_a?(MB::Sound::Sampler::Instrument) ? sample : sample.to_instrument(keytrack: 0)
           tune = (tune.is_a?(MB::Sound::Interval) ? tune.semitones : tune) + pitch_mark if @pitch

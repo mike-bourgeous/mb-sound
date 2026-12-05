@@ -370,6 +370,19 @@ module GraphSweep
         }
         inst.play(c.notes, freq: c.mod(100, 4000, 3)) * 0.5 + inst.play(trigger: c.trigger, number: 65, transpose: 7)
       }],
+      # Sample reads (sampler-reader-1): the default 2x levels with the
+      # 6-point interpolator, the earlier 4x 4-point read, and raw frames
+      # through a stretched sinc (mips: :raw) swept far above and below the
+      # recorded pitch (the kernel widens above 1), 44.1 and 32 kHz data
+      ['sampler reads (:optimal6, :optimal, raw stretched sinc)', ->(c) {
+        r = Random.new(6)
+        d = Numo::SFloat.cast(Array.new(3000) { (r.rand * 2 - 1) * 0.5 })
+        a = MB::Sound::Sample.new(d, sample_rate: 44_100)
+        b = MB::Sound::Sample.new(d[0...2000], sample_rate: 32_000).looped(500...1800)
+        inst = MB::Sound::Sampler::Instrument.new { |i| i.region(a, keys: 0..62); i.region(b, keys: 63..127) }
+        inst.play(c.notes) * 0.3 + inst.play(c.notes, interpolation: :optimal) * 0.3 +
+          inst.play(c.notes, freq: c.mod(60, 3000, 2), mips: :raw, taps: 24) * 0.3
+      }],
       # Choke groups (SF2 exclusive classes, SFZ group/off_by): the
       # allocator's :choke events stop SamplerVoices, fading those without
       # an envelope

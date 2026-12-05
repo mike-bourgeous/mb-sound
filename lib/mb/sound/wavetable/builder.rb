@@ -376,8 +376,9 @@ module MB
           padded[0...head.length] = head
 
           spectrum = spectrum_of(padded, complex)
+          over = Wavetable.level_oversample(emphasis)
           built = bands.map { |band|
-            rate = 2.0 * OVERSAMPLE * band
+            rate = 2.0 * over * band
             new_total = (total * rate / 2).round * 2
             rate = new_total.to_f / total
             res = resample_band(padded, band, new_total, complex, emphasis, spectrum: spectrum)
@@ -399,7 +400,7 @@ module MB
           loop_spectrum = loop && spectrum_of(data[ls...le], complex)
           loop_levels = loop && bands.map { |band|
             len = le - ls
-            m = [(len * OVERSAMPLE * band).round * 2, 8].max
+            m = [(len * over * band).round * 2, 8].max
             res = resample_band(data[ls...le], band, m, complex, emphasis, spectrum: loop_spectrum)
             { data: wrap_guard(res.reshape(1, m)), count: m, rate: m.to_f / len, bandwidth: band }
           }

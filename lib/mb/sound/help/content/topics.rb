@@ -885,6 +885,22 @@ module MB
         `mips: :default` reads smoother tables (more memory) than the
         `:octave` default.
 
+        Reads: samples play from band-limited tables built on first use,
+        stored at twice their band and read by a 6-point interpolator
+        (`interpolation: :optimal6`, the default; `interpolation:
+        :optimal` is the earlier 4x read, which takes about twice as long
+        to build and keeps twice the memory; the two differ by -110 dB or
+        less).  `mips: :raw` builds nothing: the raw frames play through
+        a sinc of `taps:` taps (44 by default), for when load time
+        matters most: a kit loads almost at once and keeps a quarter to a
+        third of the memory, but each voice reads about 3 times longer
+        (54 taps: 3.5), whole renders take 10-30% longer, and the top
+        rolls off from 18 kHz of the recording, so a sample pitched down
+        gets darker (7 semitones down: from about 12 kHz).  Images stay
+        under -55 / -65 / -80 dB with 38 / 44 / 54 taps on 44.1 kHz
+        samples, 30 / 34 / 42 on 48 kHz ones:
+        `sf2('Black_Pearl', mips: :raw, taps: 54)`.
+
         A name without a slash finds an installed font: `sf2('Black_Pearl')`
         (on $MB_SOUND_SOUNDFONTS, /usr/share/sounds/sf2 and the other
         SoundFont folders, ~/Library/Audio/Sounds/Banks on a Mac; Tab

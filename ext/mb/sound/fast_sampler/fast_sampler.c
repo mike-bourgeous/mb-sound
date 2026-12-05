@@ -35,7 +35,11 @@
  * +config+ is [a4 Hz, declick samples, split key, interpolation code, sinc
  * kernel, transpose semitones, choke samples, choke fade (0 or 1)].  Each region's REGION_INTERP column is its
  * own interpolation code (a lofi Sample's drop-sample read), or -1 for
- * config's; the sinc kernel must be given if any region reads with sinc.  With a split key (-1 for none), notes from
+ * config's; the sinc kernel must be given if any region reads with sinc.
+ * A region coded WT_SINC_STRETCHED (6; mips: :raw, the no-build read)
+ * reads its table's own kernel: the spec's @sinc ivar (a
+ * Wavetable::SincSpec: [table, half, resolution, scale], designed from
+ * the sample's rate), widened by the read's speed above 1.  With a split key (-1 for none), notes from
  * it up play the region the voice last played below it, chromatically
  * from the split key (a sampler's split keyboard: slices below, the last
  * slice pitched above).
@@ -78,6 +82,7 @@
 #include "granular.h"
 
 static ID id_reach_limit;
+static ID id_sinc;
 
 enum {
 	REGION_TABLE = 0,
@@ -158,6 +163,7 @@ struct smp_ctx {
 	double limits[2]; // the loaded tables' reach limits (INFINITY for all levels)
 	int mode;
 	struct wt_sinc ks;
+	struct wt_sinc sks[2]; // the loaded tables' stretched sinc kernels (Wavetable::SincSpec)
 };
 
 static void smp_load(struct smp_ctx *c, int slot, long table)
@@ -175,6 +181,12 @@ static void smp_load(struct smp_ctx *c, int slot, long table)
 	}
 	VALUE limit = rb_ivar_get(spec, id_reach_limit);
 	c->limits[slot] = NIL_P(limit) ? INFINITY : NUM2DBL(limit);
+	VALUE sinc = rb_ivar_get(spec, id_sinc);
+	if (NIL_P(sinc)) {
+		memset(&c->sks[slot], 0, sizeof(c->sks[slot]));
+	} else {
+		wt_read_stretched_sinc(sinc, &c->sks[slot]);
+	}
 	c->loaded[slot] = table;
 	c->sels[slot].valid = 0;
 }
@@ -234,7 +246,12 @@ static inline double smp_step(struct smp_ctx *c, struct smp_voice *v, double sp)
 	if (mode < 0) {
 		mode = c->mode;
 	}
-	wt_value_dispatch(&c->tables[v->slot], p, &c->sels[v->slot], mode, &c->ks, &re, &im);
+	const struct wt_sinc *ks = &c->ks;
+	if (mode == WT_SINC_STRETCHED) {
+		c->sks[v->slot].m = m;
+		ks = &c->sks[v->slot];
+	}
+	wt_value_dispatch(&c->tables[v->slot], p, &c->sels[v->slot], mode, ks, &re, &im);
 
 	double g = v->gain;
 	double fi = r[REGION_FADE_IN];
@@ -429,8 +446,15 @@ static VALUE ruby_play(VALUE self, VALUE buffer, VALUE specs, VALUE regions, VAL
 	_Bool need_sinc = 0;
 	for (long k = 0; k < c.nregions; k++) {
 		double m = c.regions[k * SMP_REGION_COLS + REGION_INTERP];
-		if (!(m >= -1 && m <= WT_SINC) || m != floor(m)) {
+		if (!(m >= -1 && m <= WT_SINC_STRETCHED) || m != floor(m)) {
 			rb_raise(rb_eArgError, "Sampler region %ld has a bad interpolation code", k);
+		}
+		if (m == WT_SINC_STRETCHED) {
+			// (a stretched sinc reads the kernel its table brings)
+			VALUE spec = rb_ary_entry(specs, (long)c.regions[k * SMP_REGION_COLS + REGION_TABLE]);
+			if (NIL_P(rb_ivar_get(spec, id_sinc))) {
+				rb_raise(rb_eArgError, "Sampler region %ld reads with a stretched sinc, so its table needs a sinc kernel (Wavetable#sinc_spec)", k);
+			}
 		}
 		if (m == WT_SINC) {
 			need_sinc = 1;
@@ -609,6 +633,7 @@ void Init_fast_sampler(void)
 	VALUE fast_sampler = rb_define_module_under(sound, "FastSampler");
 
 	id_reach_limit = rb_intern("@reach_limit");
+	id_sinc = rb_intern("@sinc");
 	rb_define_module_function(fast_sampler, "play", ruby_play, 8);
 	rb_define_const(fast_sampler, "REGION_COLS", INT2FIX(SMP_REGION_COLS));
 	rb_define_const(fast_sampler, "STATE_LENGTH", INT2FIX(SMP_STATE_LENGTH));

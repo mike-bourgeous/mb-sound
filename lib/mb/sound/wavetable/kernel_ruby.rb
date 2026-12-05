@@ -18,6 +18,21 @@ module MB
           [0.00986988334359864, -0.00989340017126506],
         ].freeze
 
+        # Olli Niemitalo's optimal 6-point, 5th-order interpolator for 2x
+        # oversampled data, z-form: for c0..c5, the coefficients of the
+        # pairs y[1] +- y[0], y[2] +- y[-1], y[3] +- y[-2] (even sums for c0,
+        # c2, c4, odd differences for c1, c3, c5).  As printed in the paper
+        # (section 6.13, "Optimal 2x (6-point, 5th-order) (z-form)"); the
+        # same numbers as OPT6_C* in mb_wavetable.h.
+        OPTIMAL6 = [
+          [0.40513396007145713, 0.09251794438424393, 0.00234806603570670],
+          [0.28342806338906690, 0.21703277024054901, 0.01309294748731515],
+          [-0.191337682540351941, 0.16187844487943592, 0.02946017143111912],
+          [-0.16471626190554542, -0.00154547203542499, 0.03399271444851909],
+          [0.03845798729588149, -0.05712936104242644, 0.01866750929921070],
+          [0.04317950185225609, -0.01802814255926417, 0.00152170021558204],
+        ].map(&:freeze).freeze
+
         # Taps on each side of the center for sinc interpolation.
         SINC_HALF = DelayLine::SINC_HALF
 
@@ -800,7 +815,7 @@ module MB
           datas = spec[2]
           n = datas.length
           fa, fb, fs = frames(spec[1], scan, spec[17])
-          return level(spec, 0, u, fa, fb, fs, interp) if n == 1
+          return level(spec, 0, u, fa, fb, fs, interp, m) if n == 1
 
           hi = spec[5]
           lo = spec[6]
@@ -810,13 +825,13 @@ module MB
           # Always two levels, the second weighted 0 outside crossfades (see
           # wt_value_sel in C: the same cost at every pitch)
           t = k < n - 1 && m > lo[k] ? (m - lo[k]) / (hi[k] - lo[k]) : 0.0
-          v1 = level(spec, k, u, fa, fb, fs, interp)
-          v2 = level(spec, k < n - 1 ? k + 1 : k, u, fa, fb, fs, interp)
+          v1 = level(spec, k, u, fa, fb, fs, interp, m)
+          v2 = level(spec, k < n - 1 ? k + 1 : k, u, fa, fb, fs, interp, m)
           v1 + (v2 - v1) * t
         end
 
-        # Level +k+'s value at +u+.
-        def level(spec, k, u, fa, fb, fs, interp)
+        # Level +k+'s value at +u+ (+m+: the motion, for the stretched sinc).
+        def level(spec, k, u, fa, fb, fs, interp, m = 0.0)
           guard = spec[14]
 
           if spec[0] == 0
@@ -830,8 +845,42 @@ module MB
           q = u * spec[4][k]
           i = q.floor
           return 0.0 if i < -(guard - SINC_HALF) || i > spec[3][k] + guard - SINC_HALF - 1
+          return stretched(spec[2][k], spec[3][k], q, m * spec[4][k], spec.sinc, guard) if interp == STRETCHED_SINC
 
           interpolate(spec[2][k], 0, nil, 0.0, q, interp, guard)
+        end
+
+        # The stretched sinc read (see wt_stretched_read in C) of the one
+        # row of +data+ (+count+ samples past +guard+) at +q+, moving +ms+
+        # stored samples per output sample, through +kernel+
+        # (Wavetable::StretchedSinc).
+        def stretched(data, count, q, ms, kernel, guard)
+          table, half, res, scale = kernel
+          s = ms * scale
+          s = 1.0 unless s > 1
+          lo = -guard
+          hi = count + guard - 1
+          reach = half * s
+          inv = 1.0 / s
+          sum = 0.0
+          wsum = 0.0
+          ((q - reach).ceil..(q + reach).floor).each do |kk|
+            w = table_weight(table, res, (kk - q).abs * inv)
+            sum += data[0, guard + kk] * w if kk >= lo && kk <= hi
+            wsum += w
+          end
+          wsum != 0 ? sum / wsum : 0.0
+        end
+
+        # A sinc table's weight at +x+ samples from the center (linearly
+        # interpolated, +res+ entries per sample; wt_sinc_weight in C).
+        def table_weight(table, res, x)
+          u = x * res
+          j = u.to_i
+          return 0.0 if j + 1 >= table.length
+
+          f = u - j
+          table[j] + (table[j + 1] - table[j]) * f
         end
 
         # Interpolates rows +fa+ and +fb+ (blended by +fs+; +fb+ nil for one
@@ -886,6 +935,29 @@ module MB
             c3 = odd1 * OPTIMAL[3][0] + odd2 * OPTIMAL[3][1]
             c4 = even1 * OPTIMAL[4][0] + even2 * OPTIMAL[4][1]
             (((c4 * z + c3) * z + c2) * z + c1) * z + c0
+
+          when 5
+            ym2 = row.(base - 2)
+            ym1 = row.(base - 1)
+            y0 = row.(base)
+            y1 = row.(base + 1)
+            y2 = row.(base + 2)
+            y3 = row.(base + 3)
+            z = t - 0.5
+            even1 = y1 + y0
+            odd1 = y1 - y0
+            even2 = y2 + ym1
+            odd2 = y2 - ym1
+            even3 = y3 + ym2
+            odd3 = y3 - ym2
+            k = OPTIMAL6
+            c0 = even1 * k[0][0] + even2 * k[0][1] + even3 * k[0][2]
+            c1 = odd1 * k[1][0] + odd2 * k[1][1] + odd3 * k[1][2]
+            c2 = even1 * k[2][0] + even2 * k[2][1] + even3 * k[2][2]
+            c3 = odd1 * k[3][0] + odd2 * k[3][1] + odd3 * k[3][2]
+            c4 = even1 * k[4][0] + even2 * k[4][1] + even3 * k[4][2]
+            c5 = odd1 * k[5][0] + odd2 * k[5][1] + odd3 * k[5][2]
+            ((((c5 * z + c4) * z + c3) * z + c2) * z + c1) * z + c0
 
           else
             return row.(base) if t == 0

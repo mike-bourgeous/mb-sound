@@ -68,8 +68,12 @@ module MB
         # between them is within 1e-7 of the response).
         GRID = 16384
 
-        # Interpolators whose levels are emphasized.
-        INTERPOLATORS = [:optimal].freeze
+        # Interpolators whose levels are emphasized (at most three: their
+        # index is part of Wavetable's kernel spec cache keys).  :optimal6
+        # (the 6-point, 5th-order design for 2x data) droops more than
+        # :optimal at the top of its band, so its 2x levels are emphasized
+        # the same way.
+        INTERPOLATORS = [:optimal, :optimal6].freeze
 
         # The gain that undoes +interpolation+'s droop at +f+ cycles per
         # stored sample.

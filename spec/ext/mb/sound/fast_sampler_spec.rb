@@ -35,10 +35,11 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
   # Runs the kernel and the mirror over +n+ samples in blocks of +block+
   # and expects identical samples, states, counters, and random states.
   # Returns the output.
-  def compare(inst, n, inputs, block: 128, declick: 64, interpolation: :optimal, transpose: 0.0, seed: 99, mips: :default, choke_fade: 0)
-    specs, regions = inst.kernel_tables(0, 48000, mips: mips, interpolation: interpolation)
+  def compare(inst, n, inputs, block: 128, declick: 64, interpolation: :optimal, transpose: 0.0, seed: 99, mips: :default, choke_fade: 0, taps: nil)
+    interpolation = nil if mips == :raw
+    specs, regions = inst.kernel_tables(0, 48000, mips: mips, interpolation: interpolation, taps: taps)
     sinc = interpolation == :sinc ? MB::Sound::Wavetable::SINC_KERNEL : nil
-    config = [440.0, declick, inst.split || -1, MB::Sound::Wavetable::INTERPOLATIONS[interpolation], sinc, transpose, 144, choke_fade]
+    config = [440.0, declick, inst.split || -1, MB::Sound::Wavetable::INTERPOLATIONS[interpolation || :optimal], sinc, transpose, 144, choke_fade]
     sa = Numo::DFloat.zeros(mirror::STATE_LENGTH)
     sa[mirror::LAST_REGION] = -1
     sb = sa.dup
@@ -66,7 +67,7 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
   # The kernel alone at +block+ samples per call.
   def run(inst, n, inputs, block:, declick: 64, seed: 99)
     specs, regions = inst.kernel_tables(0, 48000)
-    config = [440.0, declick, inst.split || -1, 3, nil, 0.0, 144, 0]
+    config = [440.0, declick, inst.split || -1, MB::Sound::Wavetable::INTERPOLATIONS[MB::Sound::Sampler::INTERPOLATION], nil, 0.0, 144, 0]
     st = Numo::DFloat.zeros(mirror::STATE_LENGTH)
     st[mirror::LAST_REGION] = -1
     cnt = Numo::DFloat.zeros(128)
@@ -88,7 +89,8 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
       i.region(sinc, keys: 72..127, root: 72)
     }
     specs, regions = inst.kernel_tables(0, 48000)
-    expect(regions[true, mirror::INTERP].to_a).to eq([3, 0, 4].map(&:to_f))
+    default = MB::Sound::Wavetable::INTERPOLATIONS[MB::Sound::Sampler::INTERPOLATION]
+    expect(regions[true, mirror::INTERP].to_a).to eq([default, 0, 4].map(&:to_f))
     expect(specs.length).to eq(3)
 
     n = 9000
@@ -126,7 +128,7 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
                 Numo::DFloat.zeros(128), Numo::UInt64[1], [1.0, 60.0, nil, nil, 0.0, 0.0, nil], no_sinc)
     }.to raise_error(ArgumentError, /sinc kernel/)
     bad = regions.dup
-    bad[0, mirror::INTERP] = 7
+    bad[0, mirror::INTERP] = 99
     expect {
       fast.play(Numo::SFloat.zeros(10), specs, bad, Numo::DFloat.zeros(mirror::STATE_LENGTH).tap { |x| x[mirror::LAST_REGION] = -1 },
                 Numo::DFloat.zeros(128), Numo::UInt64[1], [1.0, 60.0, nil, nil, 0.0, 0.0, nil], config.(3))
@@ -336,10 +338,41 @@ RSpec.describe('MB::Sound::FastSampler', :aggregate_failures) do
     inst = instrument { |i| i.region(s) }
     n = 3000
     ins = [signal(n, [[0, 1.0], [1500, 0.5]]), 66.5, nil, nil, 0.0, Numo::SFloat.new(n).fill(0.5), nil]
-    [:none, :linear, :cubic, :optimal, :sinc].each do |interp|
+    MB::Sound::Wavetable::INTERPOLATIONS.each_key do |interp|
       compare(inst, n, ins, interpolation: interp)
     end
+    # (pitched up across levels, where the 2x levels' crossfades read)
+    up = [ins[0], 79.25, nil, nil, 0.0, 0.0, nil]
+    compare(inst, n, up, interpolation: :optimal6)
     compare(inst, n, ins, mips: false, interpolation: :cubic)
+  end
+
+  it 'matches the mirror reading raw frames through stretched sincs (mips: :raw), at, below, and above pitch' do
+    r = Random.new(5)
+    s = MB::Sound::Sample.new(Numo::SFloat.cast(Array.new(5000) { (r.rand * 2 - 1) * 0.5 }), sample_rate: 44_100)
+    inst = instrument { |i| i.region(s.looped(1000...4000), root: 60) }
+    n = 3000
+    freq = Numo::SFloat.cast(Array.new(n) { |i| 261.6255653005986 * 2**(Math.sin(i / 400.0) * 14 / 12) }) # (+-14 semitones: the kernel widens above 1)
+    [8, 44, 64].each do |taps|
+      [60.0, 47.5, 73.0].each do |num|
+        compare(inst, n, [signal(n, [[0, 1.0], [1700, 0.6]]), num, nil, nil, 0.0, 0.0, nil], mips: :raw, taps: taps)
+      end
+      compare(inst, n, [signal(n, [[0, 1.0]]), 60.0, freq, nil, 0.0, 0.0, nil], mips: :raw, taps: taps)
+    end
+    # (the start and end of the sample: reads past the guard count as zeros)
+    compare(instrument { |i| i.region(s[0...300], root: 60) }, 600, [signal(600, [[0, 1.0]]), 72.0, nil, nil, 0.0, 0.0, nil], mips: :raw, taps: 64)
+
+    specs, regions = inst.kernel_tables(0, 48000, mips: :raw)
+    expect(specs[0]).to be_a(MB::Sound::Wavetable::SincSpec)
+    expect(specs[0].taps).to eq(MB::Sound::Sampler::Instrument::RAW_TAPS)
+    expect(regions[0, mirror::INTERP]).to eq(MB::Sound::Wavetable::STRETCHED_SINC)
+
+    # A stretched sinc region needs its table's kernel
+    plain, = inst.kernel_tables(0, 48000, mips: false, interpolation: :cubic)
+    st = Numo::DFloat.zeros(mirror::STATE_LENGTH).tap { |x| x[mirror::LAST_REGION] = -1 }
+    expect {
+      fast.play(Numo::SFloat.zeros(10), plain, regions, st, Numo::DFloat.zeros(128), Numo::UInt64[1], [1.0, 60.0, nil, nil, 0.0, 0.0, nil], [440.0, 64, -1, 3, nil, 0.0, 144, 0])
+    }.to raise_error(ArgumentError, /stretched sinc/)
   end
 
   it 'gives the same samples at any buffer size' do

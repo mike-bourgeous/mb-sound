@@ -1461,6 +1461,7 @@ module MB
             if inst.layers
               args = inst.layers.map { |l| instrument_text(l, indent) }
               args << "mips: #{value(inst.mips, indent)}" unless inst.mips == :default
+              args << "taps: #{value(inst.taps, indent)}" if inst.taps
               args << "name: #{value(inst.name, indent)}" if inst.name
               args << "ends: #{value(inst.ends, indent)}" unless inst.ends == MB::Sound::Sampler::Instrument::DEFAULT_ENDS
               return "Sampler::Instrument.layered(#{args.join(', ')})"
@@ -1469,6 +1470,7 @@ module MB
             kw = {}
             kw[:split] = inst.split if inst.split
             kw[:mips] = inst.mips unless inst.mips == :default
+            kw[:taps] = inst.taps if inst.taps
             kw[:envelope] = inst.envelope if inst.envelope
             kw[:filter] = inst.filter if inst.filter
             kw[:modulation] = inst.modulation if inst.modulation

@@ -59,7 +59,7 @@ module MB
 
         # Sample reads (+interpolation:+), as Sampler::Instrument#play
         # options.  :band_limited is the sampler's own read (half-octave
-        # band-limited levels at 4x, :optimal interpolation): flat to the
+        # band-limited levels at 2x, Sampler::INTERPOLATION): flat to the
         # sample's Nyquist frequency, then a brick wall that rings for
         # milliseconds before and after every transient (measured: -28 dB
         # 1 ms before a click, -40 dB 4 ms after), heard on cymbals as a

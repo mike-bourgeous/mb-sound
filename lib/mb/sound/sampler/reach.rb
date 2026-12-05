@@ -102,10 +102,10 @@ module MB
         # specs Array gets the real tables of keys covered later (#cover),
         # and +holes+ (true for each region reading the stand-in) is
         # cleared as they come.
-        def tables(instrument, c, sample_rate, mips:, interpolation:, up: nil)
-          key = [instrument, c, sample_rate, mips, interpolation, up]
+        def tables(instrument, c, sample_rate, mips:, interpolation:, taps: nil, up: nil)
+          key = [instrument, c, sample_rate, mips, interpolation, taps, up]
           entry = @mutex.synchronize { @tables[key] } || begin
-            specs, rows, slots = instrument.kernel_tables(c, sample_rate, mips: mips, interpolation: interpolation, reach: self, slots: true, up: up)
+            specs, rows, slots = instrument.kernel_tables(c, sample_rate, mips: mips, interpolation: interpolation, taps: taps, reach: self, slots: true, up: up)
             holes = Array.new(rows.shape[0], false)
             slots.each { |index, _regions, _m, interp, ks, _speed| ks.each { |k| holes[k] = true } if specs[index].equal?(Reach.placeholder_spec(sample_rate, interp)) }
             @mutex.synchronize { @tables[key] ||= [specs, rows, slots, holes] }
@@ -180,7 +180,8 @@ module MB
           regions = regions.select { |r| keys ? keys.any? { |k| k.between?(r.keys[0], r.keys[1]) } : reach.covers?(r) } if reach || keys
           # (audio buffers, not zones: SoundFont zones share samples, and
           # views of one audio share its tables; sampler-reach-2)
-          todo = regions.reject { |r| r.sample.audio.table?(0, r.sample.mips.nil? ? instrument.mips : r.sample.mips) }
+          # (raw reads, mips: :raw, build nothing)
+          todo = regions.reject { |r| m = r.sample.mips.nil? ? instrument.mips : r.sample.mips; m == :raw || r.sample.audio.table?(0, m) }
           return nil if todo.empty?
           name = instrument.name || 'sampler'
           n = todo.map { |r| r.sample.audio }.uniq.length
@@ -223,6 +224,8 @@ module MB
 
         # The placeholder's kernel spec at +rate+ for +interpolation+.
         def self.placeholder_spec(rate, interpolation)
+          # (an Integer: the taps of a raw read, Instrument.table_spec)
+          return placeholder.sinc_spec(rate, interpolation) if interpolation.is_a?(Integer)
           placeholder.kernel_spec(rate, interpolation)
         end
       end

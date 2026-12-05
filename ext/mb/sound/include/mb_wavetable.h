@@ -33,7 +33,18 @@ enum wt_interp {
 	WT_CUBIC = 2,
 	WT_OPTIMAL = 3,
 	WT_SINC = 4,
+	WT_OPTIMAL6 = 5,
+	// A Kaiser-windowed sinc whose kernel comes with the table (struct
+	// wt_sinc's scale; Wavetable#sinc_spec), designed from the data's own
+	// rate and stretched by the motion so faster reads stay band-limited:
+	// the sampler's no-build read of the raw frames (mips: :raw).  Only
+	// kernels that load a kernel per table take it (fast_sampler), so
+	// wt_read_interp does not.
+	WT_SINC_STRETCHED = 6,
 };
+
+// The last interpolation code the table kernels take (wt_read_interp)
+#define WT_INTERP_MAX WT_OPTIMAL6
 
 enum wt_wrap {
 	WT_WRAP = 0,
@@ -62,6 +73,32 @@ enum wt_wrap {
 #define OPT_C3O 0.15578800670302476
 #define OPT_C4E 0.00986988334359864
 #define OPT_C4O -0.00989340017126506
+
+// Niemitalo's optimal 6-point, 5th-order interpolator for 2x oversampled
+// data (z-form), as printed in "Polynomial Interpolators for High-Quality
+// Resampling of Oversampled Audio" (Olli Niemitalo, 2001), section 6.13,
+// routine "Optimal 2x (6-point, 5th-order) (z-form)"; checked digit for
+// digit against the paper (sampler-reader-1).  Rows c0..c5, columns the
+// pairs 1, 2, 3 (y[1] +- y[0], y[2] +- y[-1], y[3] +- y[-2]); see
+// Wavetable::KernelRuby::OPTIMAL6.
+#define OPT6_C0_1 0.40513396007145713
+#define OPT6_C0_2 0.09251794438424393
+#define OPT6_C0_3 0.00234806603570670
+#define OPT6_C1_1 0.28342806338906690
+#define OPT6_C1_2 0.21703277024054901
+#define OPT6_C1_3 0.01309294748731515
+#define OPT6_C2_1 -0.191337682540351941
+#define OPT6_C2_2 0.16187844487943592
+#define OPT6_C2_3 0.02946017143111912
+#define OPT6_C3_1 -0.16471626190554542
+#define OPT6_C3_2 -0.00154547203542499
+#define OPT6_C3_3 0.03399271444851909
+#define OPT6_C4_1 0.03845798729588149
+#define OPT6_C4_2 -0.05712936104242644
+#define OPT6_C4_3 0.01866750929921070
+#define OPT6_C5_1 0.04317950185225609
+#define OPT6_C5_2 -0.01802814255926417
+#define OPT6_C5_3 0.00152170021558204
 
 // floor() without a library call (x86-64 compilers call floor() unless
 // SSE4.1 is enabled); the same result for any value that fits a long.
@@ -118,6 +155,12 @@ struct wt_sinc {
 	long table_length;
 	double half;
 	double resolution;
+	// WT_SINC_STRETCHED only: the stretch per stored sample of motion (the
+	// kernel widens by max(1, motion * scale)), and the motion of the read
+	// (stored source samples per output sample at level rate 1), set by the
+	// caller before each value
+	double scale;
+	double m;
 };
 
 static inline const double *wt_dfloat(VALUE v, long length, const char *name)
@@ -251,12 +294,34 @@ static inline void wt_read_sinc(VALUE kernel, struct wt_sinc *k)
 	k->resolution = NUM2DBL(rb_ary_entry(kernel, 2));
 }
 
+// Reads a stretched sinc kernel (WT_SINC_STRETCHED; Wavetable#sinc_spec's
+// kernel: [table, half, resolution, scale]).
+static inline void wt_read_stretched_sinc(VALUE kernel, struct wt_sinc *k)
+{
+	if (!RB_TYPE_P(kernel, T_ARRAY) || RARRAY_LEN(kernel) != 4) {
+		rb_raise(rb_eArgError, "A stretched sinc kernel is an Array of [table, half, resolution, scale]");
+	}
+	VALUE table = rb_ary_entry(kernel, 0);
+	if (CLASS_OF(table) != numo_cDFloat || RNARRAY_NDIM(table) != 1 || !RTEST(nary_check_contiguous(table)) || RNARRAY_SHAPE(table)[0] < 2) {
+		rb_raise(rb_eArgError, "The stretched sinc kernel table must be a contiguous 1D DFloat NArray");
+	}
+	k->table = (const double *)(nary_get_pointer_for_read(table) + nary_get_offset(table));
+	k->table_length = RNARRAY_SHAPE(table)[0];
+	k->half = NUM2DBL(rb_ary_entry(kernel, 1));
+	k->resolution = NUM2DBL(rb_ary_entry(kernel, 2));
+	k->scale = NUM2DBL(rb_ary_entry(kernel, 3));
+	k->m = 0;
+	if (!(k->half >= 1 && k->half <= 64) || !(k->resolution >= 1) || !(k->scale > 0) || k->scale > 1e6) {
+		rb_raise(rb_eArgError, "The stretched sinc kernel needs a half width of 1 to 64, a resolution of at least 1, and a positive scale");
+	}
+}
+
 // Reads the interpolation code and (for sinc) its kernel, checking that the
 // guard samples cover the interpolator.
 static inline int wt_read_interp(VALUE interp, VALUE sinc, const struct wt_table *t, struct wt_sinc *k)
 {
 	int mode = NUM2INT(interp);
-	if (mode < WT_NONE || mode > WT_SINC) {
+	if (mode < WT_NONE || mode > WT_INTERP_MAX) {
 		rb_raise(rb_eArgError, "Invalid interpolation code %d", mode);
 	}
 
@@ -342,6 +407,29 @@ static inline __attribute__((always_inline)) double wt_interpolate(const float *
 			return (((c4 * z + c3) * z + c2) * z + c1) * z + c0;
 		}
 
+		case WT_OPTIMAL6: {
+			double ym2 = wt_tap(d, cs, ra, rb, fs, base - 2);
+			double ym1 = wt_tap(d, cs, ra, rb, fs, base - 1);
+			double y0 = wt_tap(d, cs, ra, rb, fs, base);
+			double y1 = wt_tap(d, cs, ra, rb, fs, base + 1);
+			double y2 = wt_tap(d, cs, ra, rb, fs, base + 2);
+			double y3 = wt_tap(d, cs, ra, rb, fs, base + 3);
+			double z = t - 0.5;
+			double even1 = y1 + y0;
+			double odd1 = y1 - y0;
+			double even2 = y2 + ym1;
+			double odd2 = y2 - ym1;
+			double even3 = y3 + ym2;
+			double odd3 = y3 - ym2;
+			double c0 = even1 * OPT6_C0_1 + even2 * OPT6_C0_2 + even3 * OPT6_C0_3;
+			double c1 = odd1 * OPT6_C1_1 + odd2 * OPT6_C1_2 + odd3 * OPT6_C1_3;
+			double c2 = even1 * OPT6_C2_1 + even2 * OPT6_C2_2 + even3 * OPT6_C2_3;
+			double c3 = odd1 * OPT6_C3_1 + odd2 * OPT6_C3_2 + odd3 * OPT6_C3_3;
+			double c4 = even1 * OPT6_C4_1 + even2 * OPT6_C4_2 + even3 * OPT6_C4_3;
+			double c5 = odd1 * OPT6_C5_1 + odd2 * OPT6_C5_2 + odd3 * OPT6_C5_3;
+			return ((((c5 * z + c4) * z + c3) * z + c2) * z + c1) * z + c0;
+		}
+
 		default: {
 			if (t == 0) {
 				return wt_tap(d, cs, ra, rb, fs, base);
@@ -394,6 +482,46 @@ static inline __attribute__((always_inline)) void wt_frames(long count, double s
 	*fs = f - fl;
 }
 
+// A stretched sinc read (WT_SINC_STRETCHED) of one row of level +l+
+// (+cs+ floats per sample) at +q+ stored samples, the read moving +ms+
+// stored samples per output sample: the kernel widens by s = max(1, ms *
+// scale), so a faster read stays band-limited.  Samples outside the row
+// (past its guard) read as zeros, while the weight sum still counts them
+// (no shortcut at whole positions: a kernel cut below Nyquist isn't zero
+// at the other whole samples).  Mirror: Wavetable::KernelRuby.stretched.
+static inline __attribute__((always_inline)) double wt_stretched_read(const float *d, long cs, long count, double q, double ms, const struct wt_sinc *k)
+{
+	double s = ms * k->scale;
+	if (!(s > 1)) {
+		s = 1;
+	}
+	long lo = -WT_GUARD;
+	long hi = count + WT_GUARD - 1;
+	double reach = k->half * s;
+	long kmin = (long)ceil(q - reach);
+	long kmax = (long)floor(q + reach);
+	double inv = 1.0 / s;
+	double sum = 0;
+	double wsum = 0;
+	if (kmin >= lo && kmax <= hi) {
+		// (every tap inside the row: the same sums without the check)
+		for (long kk = kmin; kk <= kmax; kk++) {
+			double w = wt_sinc_weight(k, fabs((double)kk - q) * inv);
+			sum += d[(WT_GUARD + kk) * cs] * w;
+			wsum += w;
+		}
+	} else {
+		for (long kk = kmin; kk <= kmax; kk++) {
+			double w = wt_sinc_weight(k, fabs((double)kk - q) * inv);
+			if (kk >= lo && kk <= hi) {
+				sum += d[(WT_GUARD + kk) * cs] * w;
+			}
+			wsum += w;
+		}
+	}
+	return wsum != 0 ? sum / wsum : 0;
+}
+
 // Level +k+ at +u+ (cycles, or source samples in sample mode) into
 // *re/*im.
 static inline __attribute__((always_inline)) void wt_level_value(const struct wt_table *t, int k, double u, long fa, long fb, double fs, int mode, int cs, const struct wt_sinc *ks, double *re, double *im)
@@ -422,6 +550,14 @@ static inline __attribute__((always_inline)) void wt_level_value(const struct wt
 		}
 		fa = 0;
 		fb = -1;
+		if (mode == WT_SINC_STRETCHED) {
+			double ms = ks->m * t->rates[k];
+			*re = wt_stretched_read(l->data, cs, l->count, q, ms, ks);
+			if (cs == 2) {
+				*im = wt_stretched_read(l->data + 1, cs, l->count, q, ms, ks);
+			}
+			return;
+		}
 	}
 
 	long ra = fa * l->stride;
@@ -510,6 +646,8 @@ static inline __attribute__((always_inline)) void wt_value_dispatch(const struct
 			case WT_LINEAR: wt_value_sel(t, u, sel, WT_LINEAR, 1, ks, re, im); break;
 			case WT_CUBIC: wt_value_sel(t, u, sel, WT_CUBIC, 1, ks, re, im); break;
 			case WT_OPTIMAL: wt_value_sel(t, u, sel, WT_OPTIMAL, 1, ks, re, im); break;
+			case WT_OPTIMAL6: wt_value_sel(t, u, sel, WT_OPTIMAL6, 1, ks, re, im); break;
+			case WT_SINC_STRETCHED: wt_value_sel(t, u, sel, WT_SINC_STRETCHED, 1, ks, re, im); break;
 			default: wt_value_sel(t, u, sel, WT_SINC, 1, ks, re, im); break;
 		}
 	} else {

@@ -484,6 +484,7 @@ RSpec.describe(MB::Sound::GraphNode::Recipe, :aggregate_failures) do
         'sampler choke groups (SamplerVoice choke)' => 'Samples made from NArrays (bundles save them as assets; see sampler_graph_io_spec.rb)',
         'sampler voices ending with their sound (ends: :envelope)' => 'Samples made from NArrays (bundles save them as assets; see sampler_piano_cost_spec.rb for ends: printed)',
         'sampler pitch reach (partial levels growing)' => 'Samples made from NArrays (bundles save them as assets; see sampler_graph_io_spec.rb)',
+        'sampler reads (:optimal6, :optimal, raw stretched sinc)' => 'Samples made from NArrays (bundles save them as assets; sampler_reader_spec.rb round trips a raw read)',
         'loop players (LoopPlayer)' => 'Samples made from NArrays (bundles save them as assets; see sampler_graph_io_spec.rb)',
         'region lanes (RegionPlayer)' => 'Samples made from NArrays (region_player_spec.rb round trips a lane of breakbeat(:jungle))',
         'sampler lanes (a tracker channel)' => 'Samples made from NArrays (bundles save them as assets; see tracker/set_spec.rb)',
