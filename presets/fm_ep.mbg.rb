@@ -3,10 +3,10 @@
 graph 18,
   name: "fm_ep",
   kind: :synth,
-  saved: "2026-12-03T07:46:19Z",
-  mb_sound: "0.12.0.usegit (110ee08)",
+  saved: "2026-12-05T00:37:05Z",
+  mb_sound: "0.12.0.usegit (5ec074d)",
   from: "bin/synths/library_voices.rb",
-  description: "FM electric piano: a sine phase-modulated by a sine at the note (the body, its bark falling fast after the strike, harder notes brighter) plus a tine pair, a sine modulated at 14 times the note for a short metallic ting; a quick drop after the strike into a long decay, shorter up the keyboard (FM / PM (two operator pairs))",
+  description: "FM electric piano: a sine phase-modulated by a sine at the note (the body, its bark falling fast after the strike, harder notes brighter) plus a tine pair, a sine modulated at 14 times the note for a short metallic ting; a quick drop after the strike into a long decay, shorter up the keyboard; it plays notes as given, live too (for loose chords, humanize the clip: riff.humanize) (FM / PM (two operator pairs))",
   tags: [:fm, :pm, :electric_piano, :keys],
   meta: { origin: "From bin/synths/library_voices.rb, library-voices-1, 2026-11-13." },
   options: { patch: :fm_ep }

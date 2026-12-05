@@ -209,7 +209,7 @@ module MB
             [phrase(:drums_beat, entry), phrase(:drums_busy, entry), template_material(entry)].compact
           when :instrument
             role = role_of(entry)
-            [*ROLE_MATERIALS.fetch(role).map { |k| phrase(k, entry) }, template_material(entry)].compact
+            [*ROLE_MATERIALS.fetch(role).map { |k| felt(entry, phrase(k, entry)) }, template_material(entry)].compact
           when :clip
             [Material.new(key: :clip, title: 'the clip on its instrument', about: 'the clip itself, on the instrument it plays on', bpm: 120, max_seconds: 12,
               source: -> { clip = entry.call; clip.respond_to?(:looping?) && clip.looping? ? once(clip, 2) : clip })]
@@ -221,7 +221,17 @@ module MB
         # The Material named +key+ for +entry+ (see #materials_for), or nil.
         def material(entry, key)
           key = key.to_sym
-          materials_for(entry).find { |m| m.key == key } || (entry.kind == :instrument || entry.kind == :kit ? (phrase(key, entry) rescue nil) : nil)
+          materials_for(entry).find { |m| m.key == key } || (entry.kind == :instrument || entry.kind == :kit ? (felt(entry, phrase(key, entry)) rescue nil) : nil)
+        end
+
+        # +material+ (a generic phrase) with the player's feel for an
+        # instrument in Audition::FELT (see there), its notes saying so;
+        # others unchanged.  A genre template's phrase keeps its own feel.
+        # (A --vs checkout from before the feel loads these files beside
+        # an Audition without #felt?: its phrases play as written there.)
+        def felt(entry, material)
+          return material unless Audition.respond_to?(:felt?) && Audition.felt?(entry)
+          material.with(about: "#{material.about}, #{Audition.feel_words}", source: -> { Audition.feel(entry, material.build) })
         end
 
         # An effect's audio material.
