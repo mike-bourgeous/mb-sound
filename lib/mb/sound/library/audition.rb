@@ -26,6 +26,17 @@ module MB
         # play with.
         ENVELOPE_DEMO = [0.01, 0.3, 0.6, 0.5].freeze
 
+        # Instruments whose demo phrase and Bench phrases are humanized
+        # (Clip#humanize at its default, +/-4 ms, seeded from MB::Sound's
+        # seed), where the instrument once humanized its own input
+        # (humanize-feel-1, 2026-12-05).  Instruments never move notes in
+        # time on their input, since live input can't look ahead (the
+        # maintainer, 2026-12-03; live_clip_spec), so the feel goes on the
+        # clips that feed them, and live playing stays as played.  The
+        # maintainer: "build humanize into the right places where it would
+        # have existed on the instrument before"; "+/- 4ms would be better".
+        HUMANIZED = %i[fm_ep].freeze
+
         # What `audition` started (see LibraryMethods#audition): +path+ the
         # entry's head path, +what+ it plays, +where+ (:cue or :main), the
         # journal +change+.  Prints as one line.
@@ -40,6 +51,13 @@ module MB
         end
 
         module_function
+
+        # +clip+ humanized if +entry+ is in HUMANIZED (see there), else
+        # +clip+ itself.  Kits, grids, and other sources pass unchanged.
+        def feel(entry, clip)
+          return clip unless entry.kind == :instrument && HUMANIZED.include?(entry.name) && clip.is_a?(Sequence::Clip)
+          clip.humanize(seed: MB::Sound.next_seed)
+        end
 
         # The rows of +rows+ (a grid's { row => pattern }) that kit entry
         # +entry+ plays: all of them, or for an entry listing its voices
@@ -81,7 +99,7 @@ module MB
           case entry.kind
           when :instrument
             begin
-              Playable.wrap(entry.(Playable.demo_phrase), "#{path} playing a demo phrase", true,
+              Playable.wrap(entry.(feel(entry, Playable.demo_phrase)), "#{path} playing a demo phrase", true,
                 "an instrument plays notes: #{path}.(clip), or track :x, #{path}")
             rescue SourceMismatch, GraphIO::LoadError => e
               # (a drum instrument plays none of the phrase's notes: the

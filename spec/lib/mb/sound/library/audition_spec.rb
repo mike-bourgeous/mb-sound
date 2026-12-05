@@ -104,4 +104,47 @@ RSpec.describe(MB::Sound::Library::Audition, :aggregate_failures) do
     expect { described_class.entry_for(:hal) }.to raise_error(ArgumentError, /audition :hal: nothing under L.all is :hal.*hall/m)
     expect { described_class.entry_for('hall') }.to raise_error(ArgumentError, /takes a library entry/)
   end
+
+  # (humanize-feel-1: fm_ep humanized its own input until ux-friction-5
+  # moved look-ahead processing off instruments; the maintainer: "build
+  # humanize into the right places where it would have existed on the
+  # instrument before", "+/- 4ms would be better")
+  describe 'HUMANIZED' do
+    def instrument(name) = MB::Sound::Library.index.entries(kind: :instrument).find { |e| e.name == name }
+    def starts(clip) = clip.events.map(&:start).sort
+
+    it 'names library instruments only' do
+      described_class::HUMANIZED.each do |name|
+        expect(instrument(name)).not_to be_nil, "HUMANIZED names #{name.inspect}, not a library instrument"
+      end
+    end
+
+    it "humanizes fm_ep's demo phrase and Bench phrases by +/-4 ms, seeded, and leaves other instruments alone" do
+      fm_ep = instrument(:fm_ep)
+      other = instrument(:fm_bass)
+      plain = MB::Sound::Playable.demo_phrase
+      limit = MB::Sound::Sequence::Duration.whole_notes(MB::Sound::Sequence::Feel::HUMANIZE_TIME)
+
+      felt = MB::Sound.with_seed(3) { described_class.feel(fm_ep, plain) }
+      expect(MB::Sound.with_seed(3) { described_class.feel(fm_ep, plain) }.events).to eq(felt.events)
+      expect(MB::Sound.with_seed(4) { described_class.feel(fm_ep, plain) }.events).not_to eq(felt.events)
+      moved = felt.events.zip(plain.events).map { |a, b| (a.start - b.start).abs }
+      expect(moved.max).to be <= limit
+      expect(moved.count(&:positive?)).to be >= plain.events.length - 2
+      # The closing chord's three notes strike apart, within 8 ms
+      chord = felt.events.select { |e| e.start >= plain.events.map(&:start).max - limit }
+      expect(chord.length).to eq(3)
+      expect(chord.map(&:start).max - chord.map(&:start).min).to be_between(0, 2 * limit).exclusive
+
+      expect(described_class.feel(other, plain)).to equal(plain)
+
+      bench = MB::Sound::Library::Bench
+      bench.materials_for(fm_ep).each do |m|
+        expect(m.about).to end_with('humanized (+/-4 ms)')
+        expect(MB::Sound.with_seed(0) { starts(m.build) }).not_to eq(starts(bench.phrase(m.key, fm_ep).build))
+      end
+      expect(bench.material(fm_ep, :lead_line).about).to end_with('humanized (+/-4 ms)')
+      expect(bench.materials_for(other).map(&:about).grep(/humanized/)).to be_empty
+    end
+  end
 end
