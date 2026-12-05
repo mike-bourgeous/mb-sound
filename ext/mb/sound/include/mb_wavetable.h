@@ -503,12 +503,21 @@ static inline __attribute__((always_inline)) double wt_stretched_read(const floa
 	double inv = 1.0 / s;
 	double sum = 0;
 	double wsum = 0;
-	for (long kk = kmin; kk <= kmax; kk++) {
-		double w = wt_sinc_weight(k, fabs((double)kk - q) * inv);
-		if (kk >= lo && kk <= hi) {
+	if (kmin >= lo && kmax <= hi) {
+		// (every tap inside the row: the same sums without the check)
+		for (long kk = kmin; kk <= kmax; kk++) {
+			double w = wt_sinc_weight(k, fabs((double)kk - q) * inv);
 			sum += d[(WT_GUARD + kk) * cs] * w;
+			wsum += w;
 		}
-		wsum += w;
+	} else {
+		for (long kk = kmin; kk <= kmax; kk++) {
+			double w = wt_sinc_weight(k, fabs((double)kk - q) * inv);
+			if (kk >= lo && kk <= hi) {
+				sum += d[(WT_GUARD + kk) * cs] * w;
+			}
+			wsum += w;
+		}
 	}
 	return wsum != 0 ? sum / wsum : 0;
 }

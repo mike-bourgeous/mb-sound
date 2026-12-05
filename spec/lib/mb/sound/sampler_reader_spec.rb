@@ -133,6 +133,11 @@ RSpec.describe('Sampler reads: 2x levels and the 6-point interpolator (sampler-r
       k = sinc.raw(44, 32000, 48000)
       expect(k[3]).to eq(2.0 * 16000 / 32000)
       expect(sinc.raw(44, 96000, 48000)[3]).to eq(0.5) # (faster data: the stop edge is the output's folding)
+      # (one kernel for every rate under 44.1 kHz: a SoundFont piano's 13
+      # sample rates from 30.4 to 32 kHz designed 13 kernels, 0.15 s, before)
+      expect(sinc.raw(44, 31000, 48000)).to equal(sinc.raw(44, 30970, 48000))
+      expect(sinc.raw(44, 31000, 48000)).to equal(sinc.raw(44, 44100, 48000))
+      expect(sinc.raw(44, 48000, 48000)).not_to equal(sinc.raw(44, 44100, 48000))
       expect { sinc.raw(7, 44100, 48000) }.to raise_error(ArgumentError, /taps: is an Integer from 8 to 64/)
       expect { sinc.raw(65, 44100, 48000) }.to raise_error(ArgumentError, /taps:/)
     end

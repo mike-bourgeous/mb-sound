@@ -45,21 +45,26 @@ module MB
           taps = check_taps(taps)
           raise ArgumentError, "The stop edge (#{stop}) must be above the pass edge (#{pass}) and at most half the rate (#{rate})" unless stop > pass && pass > 0 && stop <= rate / 2.0 + 1e-9
 
-          key = [taps, pass.to_f, stop.to_f, rate.to_f]
+          # (by the edges relative to the rate: data at any rate under 44.1 kHz
+          # shares one kernel, as SoundFonts' 30-32 kHz samples do)
+          pass = (pass.to_f / rate).round(12)
+          stop = (stop.to_f / rate).round(12)
+          rate = 1.0
+          key = [taps, pass, stop]
           @mutex.synchronize { @kernels[key] } || begin
             half = taps / 2.0
             fc = (pass + stop) / 2.0 / rate
             beta = beta(attenuation(taps, pass, stop, rate))
-            i0b = bessel_i0(beta)
             n = (half * RESOLUTION).floor
+            x = Numo::DFloat.new(n + 1).seq / RESOLUTION
+            r = x / half
+            win = bessel_i0(Numo::NMath.sqrt((1 - r * r).clip(0, 1)) * beta) / bessel_i0(beta)
+            y = x * (2 * fc)
+            sinc = Numo::NMath.sin(y * Math::PI) / (y * Math::PI)
+            sinc[0] = 1.0
             table = Numo::DFloat.zeros(n + 2)
-            (0..n).each do |j|
-              x = j.to_f / RESOLUTION
-              r = x / half
-              win = r < 1 ? bessel_i0(beta * Math.sqrt(1 - r * r)) / i0b : 0.0
-              y = 2 * fc * x
-              table[j] = 2 * fc * (y == 0 ? 1.0 : Math.sin(Math::PI * y) / (Math::PI * y)) * win
-            end
+            table[0..n] = sinc * win * (2 * fc)
+            table[n] = 0.0 if r[n] >= 1 # (the window's edge: nothing at or past half)
             k = [table.freeze, half, RESOLUTION.to_f, 2.0 * stop / rate].freeze
             @mutex.synchronize { @kernels[key] ||= k }
           end
@@ -94,16 +99,15 @@ module MB
           end
         end
 
-        # The modified Bessel function of the first kind, order 0 (series).
+        # The modified Bessel function of the first kind, order 0 (series),
+        # of a Float or a DFloat.
         def bessel_i0(x)
-          sum = 1.0
-          term = 1.0
-          k = 1
-          loop do
-            term *= (x / (2.0 * k))**2
-            sum += term
-            break if term < sum * 1e-17
-            k += 1
+          sum = x.is_a?(Numeric) ? 1.0 : Numo::DFloat.ones(x.size)
+          term = sum.dup
+          q = (x * 0.5)**2
+          (1..60).each do |k|
+            term = term * q / (k * k)
+            sum = sum + term
           end
           sum
         end
