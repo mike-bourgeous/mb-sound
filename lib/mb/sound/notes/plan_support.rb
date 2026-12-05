@@ -13,7 +13,7 @@ module MB
         # caches, references to the stream and other nodes), left out of
         # check mode snapshots.
         PLAN_SKIP = [
-          :@stream, :@notes, :@reader, :@buf, :@steady, :@steady_value, :@slots, :@smoother, :@jumps,
+          :@stream, :@notes, :@reader, :@buf, :@steady, :@steady_value, :@steady_others, :@slots, :@smoother, :@jumps,
           :@step, :@step_count, :@step_rate, :@rate_r, :@outs, :@bufs,
           :@node_type_name, :@graph_node_name, :@named, :@graph_recipe, :@graph_io_document, :@channel_group,
           :@feedback_sources, :@internal_tee, :@handled_spies, :@curve, :@gm_time,

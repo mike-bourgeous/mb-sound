@@ -29,15 +29,15 @@ RSpec.describe('SoundFont kit render cost', :aggregate_failures) do
   end
 
   # Plays +clip+ on a patch track of the kit at +size+-frame buffers for
-  # +seconds+; returns [session, left, right].
-  def run(clip, size, seconds, path: kit_path)
+  # +seconds+ (+ends+ nil for the default); returns [session, left, right].
+  def run(clip, size, seconds, path: kit_path, ends: nil)
     m.rewind
     m.seed(1)
     out = m::Sampler::CaptureOutput.new(channels: 2, buffer_size: size)
     s = m::Session.new(output: out, realtime: false)
     @sessions << s
     m::Session.with_context(session: s) {
-      m.track(:drums, m.sf2(path))
+      m.track(:drums, ends ? m.sf2(path, ends: ends) : m.sf2(path))
       m.bg(:drums, clip)
     }
     (seconds * 48000 / size).ceil.times { |i| yield i * size / 48000.0 if block_given?; s.process_buffer }
@@ -64,9 +64,11 @@ RSpec.describe('SoundFont kit render cost', :aggregate_failures) do
     [pieces, ->(t) { counting = t >= after }]
   end
 
-  it 'renders a lane waiting out a long release in whole blocks, not split at each grid point' do
+  it 'renders a lane waiting out a long release in whole blocks, not split at each grid point (ends: :sample)' do
+    # (the default since voice-ends-1, ends: :envelope, sleeps such a lane
+    # once its hit has ended instead: sampler_piano_cost_spec.rb)
     pieces, clock = count_pieces(512, 2.5)
-    _, l512, r512 = run(beat, 512, 4) { |t| clock.(t) }
+    _, l512, r512 = run(beat, 512, 4, ends: :sample) { |t| clock.(t) }
     # (a lane splits a block only where it could fall asleep; with its
     # envelope releasing for 100 s it can't, so its blocks stay whole but
     # for note events and the idle spare lanes: 148 pieces to 2200 whole
@@ -76,6 +78,16 @@ RSpec.describe('SoundFont kit render cost', :aggregate_failures) do
     expect(pieces[:piece]).to be < pieces[:whole] / 10
 
     # the same samples as blocks that never cross a grid point
+    _, l400, r400 = run(beat, 400, 4, ends: :sample)
+    expect(l512).to eq(l400)
+    expect(r512).to eq(r400)
+    expect(l512.abs.max).to be > 0.1
+  end
+
+  it 'by default (ends: :envelope), splits where a lane falls asleep after its hit, the same samples at any buffer size' do
+    pieces, clock = count_pieces(512, 2.5)
+    _, l512, r512 = run(beat, 512, 4) { |t| clock.(t) }
+    expect(pieces[:piece]).to be > 0
     _, l400, r400 = run(beat, 400, 4)
     expect(l512).to eq(l400)
     expect(r512).to eq(r400)

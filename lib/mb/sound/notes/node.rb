@@ -92,6 +92,7 @@ module MB
           @step = nil
           @steady_value = nil
           @steady = nil
+          @steady_others = nil
           @slots = nil
           @first_fill = nil
           @uniform = nil
@@ -361,13 +362,18 @@ module MB
         end
 
         # The length of +count+ samples in Rational seconds at the node's
-        # sample rate (cached for the last count and rate).
+        # sample rate (cached for the last count and rate; a new count
+        # makes one Rational: synth lanes that sleep and wake read pieces
+        # of varying lengths, voice-ends-1).
         def step(count)
-          if count != @step_count || @sample_rate != @step_rate
-            @step_count = count
+          if @sample_rate != @step_rate
             @step_rate = @sample_rate
             @rate_r = @sample_rate.to_r
-            @step = Rational(count) / @rate_r
+            @step_count = nil
+          end
+          if count != @step_count
+            @step_count = count
+            @step = Rational(count * @rate_r.denominator, @rate_r.numerator)
           end
           @step
         end
@@ -387,6 +393,11 @@ module MB
         #
         # Nodes with several outputs (see EnvelopeInputs) pass a +slot+ name
         # for each output's buffer.
+        #
+        # A few buffers of other lengths are kept beside the last one
+        # (STEADY_KEPT): a synth lane that sleeps and wakes on the grid
+        # reads its notes in pieces of a few lengths, which would make a
+        # new buffer at every change of length (voice-ends-1).
         def constant_buffer(count, value, slot = nil)
           return slot_buffer(slot, count, value) if slot
 
@@ -395,9 +406,33 @@ module MB
             return buf unless GraphNode::Tee.shared_check && !steady_intact?(buf, value)
           end
 
+          if buf
+            others = (@steady_others ||= Array.new(2 * STEADY_KEPT))
+            # (another kept length: swapped with the last one)
+            i = 0
+            while i < others.length
+              b = others[i]
+              if b && b.length == count && others[i + 1] == value && (!GraphNode::Tee.shared_check || steady_intact?(b, value))
+                others[i] = buf
+                others[i + 1] = @steady_value
+                @steady_value = value
+                return @steady = b
+              end
+              i += 2
+            end
+            # (the last one replaces the oldest kept: entries shift down)
+            others.pop
+            others.pop
+            others.unshift(buf, @steady_value)
+          end
+
           @steady_value = value
           @steady = Numo::SFloat.new(count).fill(value).freeze
         end
+
+        # How many constant buffers of other lengths or values
+        # #constant_buffer keeps beside its last one.
+        STEADY_KEPT = 3
 
         # #constant_buffer for the output +slot+.
         def slot_buffer(slot, count, value)

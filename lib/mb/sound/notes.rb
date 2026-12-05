@@ -964,8 +964,8 @@ module MB
       # sub-lane that falls asleep there, after a cell of exact silence,
       # ends the notes of all of them (#end_voice!: Envelope#end_note!,
       # GraphNode::SamplerVoice#end_note!), instead of rendering silence
-      # for good (piano-cost-1).  Instrument#play(ends: :envelope) calls
-      # this.  Returns +envelope+.
+      # for good (piano-cost-1).  Instrument#play calls this unless given
+      # (or made with) `ends: :sample`.  Returns +envelope+.
       def end_voice_with(envelope, voices, modulators = [])
         register(envelope)
         group = [envelope, voices.dup.freeze, modulators.dup.freeze].freeze

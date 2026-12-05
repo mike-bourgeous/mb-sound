@@ -293,15 +293,17 @@ RSpec.describe 'Buffer size invariance (samplers, drums, Synth lanes)' do
     # left and right zones joined into stereo samples but for one key
     # range, which plays as a narrow layer; a modulation envelope releasing
     # over 100 s; voices that end with their volume envelope or not)
-    [:sample, :envelope].each do |ends|
-      it "gives the same samples for a looped SoundFont piano with ends: #{ends.inspect}, in lanes and a narrow layer" do
-        piano = MB::Sound.sf2(SF2Writer.layered_piano(tmp_path('piano.sf2'), odd: 2, release: -2400), 0)
+    # (nil: the default, :envelope since voice-ends-1, as the instrument's
+    # own setting; :sample as the instrument's, the others per call)
+    [nil, :sample, :envelope].each do |ends|
+      it "gives the same samples for a looped SoundFont piano with ends: #{ends ? ends.inspect : 'the default'}, in lanes and a narrow layer" do
+        piano = MB::Sound.sf2(SF2Writer.layered_piano(tmp_path('piano.sf2'), odd: 2, release: -2400), 0, **(ends == :sample ? { ends: :sample } : {}))
         expect(piano.layers.length).to eq(2)
         clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E4, nil, MB::Sound::G4, MB::Sound::C3, nil, nil, MB::Sound::A5, nil, nil, nil, nil).n8.loop
         syn = nil
-        expect_invariant(-> { (syn = clip.synth(voices: 3) { |v| piano.play(v, ends: ends) }).mono }, seconds: 3)
+        expect_invariant(-> { (syn = clip.synth(voices: 3) { |v| ends == :envelope ? piano.play(v, ends: ends) : piano.play(v) }).mono }, seconds: 3)
         synth = syn.graph.find { |n| n.is_a?(MB::Sound::Synth) }
-        expect(synth.skipped_lanes).not_to be_empty if ends == :envelope
+        expect(synth.skipped_lanes).not_to be_empty unless ends == :sample
       end
     end
   end

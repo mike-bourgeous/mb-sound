@@ -148,12 +148,14 @@ module MB
 
       # An SFZ instrument (Sampler::Instrument) from +path+ (see
       # Sampler::SFZ), its voices reading tables at level spacing +mips+
-      # (:octave by default, the lighter one for big sets).
+      # (:octave by default, the lighter one for big sets).  +ends+ as for
+      # #sf2: voices of a file with an amplitude envelope end once their
+      # sound has finished (:envelope), or with their samples (:sample).
       #
       #     piano = sfz('piano/piano.sfz')
       #     synth(midi) { |v| piano.play(v) }
-      def sfz(path, name: nil, mips: :octave)
-        Sampler::SFZ.load(path, name: name, mips: mips)
+      def sfz(path, name: nil, mips: :octave, ends: Sampler::Instrument::DEFAULT_ENDS)
+        Sampler::SFZ.load(path, name: name, mips: mips, ends: ends)
       end
 
       # A SoundFont 2 instrument (Sampler::Instrument) from +path+ (see
@@ -170,11 +172,12 @@ module MB
       # +pairs+ :linked plays left and right zones whose stereo link the file
       # lost as two hard-panned mono layers, as before piano-cost-1 (the
       # default :all joins them into one stereo sample: the same samples
-      # with half the voices).  +ends+ :envelope ends voices once their
-      # sound has finished (the volume envelope done, or a one-shot sample
-      # ended under a long release), so idle synth lanes sleep: a looped
-      # piano's lanes otherwise render silence for good (Instrument#play's
-      # +ends+ says what changes).
+      # with half the voices).  +ends+ :envelope (the default since
+      # voice-ends-1) ends voices once their sound has finished (the volume
+      # envelope done, or a one-shot sample ended under a long release), so
+      # idle synth lanes sleep; :sample keeps the earlier behavior, where a
+      # looped piano's lanes render silence for good (Instrument#play's
+      # +ends+ says what differs).
       #
       #     sf2('GM.sf2').presets
       #     piano = sf2('GM.sf2', preset: 0)
@@ -192,9 +195,10 @@ module MB
       #     sf2('Black_Pearl')                         # an acoustic kit by name
       #     sf2('FluidR3_GM', preset: [128, 8])        # GM's Room kit
       def sf2(path, selector = nil, preset: selector, name: nil, mips: :octave, attenuation: Sampler::SF2::EMU_ATTENUATION, wheel: true, roles: true,
-              pairs: :all, ends: :sample)
+              pairs: :all, ends: Sampler::Instrument::DEFAULT_ENDS)
         font = Sampler::SF2.open(path)
-        return font if preset.nil? && name.nil? && mips == :octave && attenuation == Sampler::SF2::EMU_ATTENUATION && wheel && roles && pairs == :all && ends == :sample
+        return font if preset.nil? && name.nil? && mips == :octave && attenuation == Sampler::SF2::EMU_ATTENUATION && wheel && roles && pairs == :all &&
+                       ends == Sampler::Instrument::DEFAULT_ENDS
         font.instrument(preset, name: name, mips: mips, attenuation: attenuation, wheel: wheel, roles: roles, pairs: pairs, ends: ends, path: path)
       end
       alias soundfont sf2
