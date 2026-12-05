@@ -1,4 +1,5 @@
 require 'fileutils'
+require_relative '../../../support/sf2_writer'
 
 # The library core (library-core-1; design/notes/library.md): entries, the
 # index, Presettable, shelves and library files, save/save!/bump, collect,
@@ -323,6 +324,25 @@ RSpec.describe MB::Sound::Library do
       once = swept(:sw_new, '', 2)
       expect(once).to eq(swept(:sw_once, ', loop: false', 2))
       expect((once - old).abs.max).to be > 0.01
+    end
+
+    it 'plays a format 2 file\'s SoundFont instrument as ends: :sample, as it played then (library format 3)' do
+      dir = File.join(user, 'ins')
+      FileUtils.mkdir_p(dir)
+      font = SF2Writer.layered_piano(File.join(dir, 'piano.sf2'), release: -1200)
+      body = "instrument :%s do |midi|\n  sf2(\"piano.sf2\", 0).sampler(midi, voices: 1)\nend\n"
+      write('ins/keys.rb', "library 2\n#{format(body, 'old_keys')}")
+      write('ins/now.rb', "library #{MB::Sound::Library::FORMAT}\n#{format(body, 'new_keys')}")
+      # (one voice, a note every 2 s held for 1 s: the lane is reused after
+      # its voice ended)
+      clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::Rest, MB::Sound::E4, MB::Sound::Rest).n2.loop
+      old = render(MB::Sound.preset(:old_keys, midi: MB::Sound::Notes.new(clip)).mixdown, 200)
+      now = render(MB::Sound.preset(:new_keys, midi: MB::Sound::Notes.new(clip)).mixdown, 200)
+      kept = render(MB::Sound.sf2(font, 0, ends: :sample).sampler(clip, voices: 1).mixdown, 200)
+      ends = render(MB::Sound.sf2(font, 0).sampler(clip, voices: 1).mixdown, 200)
+      expect(old).to eq(kept)
+      expect(now).to eq(ends)
+      expect((kept - ends).abs.max).to be > 1e-3
     end
 
     it 'adds loop: true to a format 1 statement it promotes into a format 2 file' do
