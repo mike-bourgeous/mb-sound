@@ -37,10 +37,11 @@ module MB
         attr_reader :taps
 
         # The stretched sinc's taps for `mips: :raw` unless an instrument or
-        # a voice says otherwise: 44 at 44.1 kHz keeps images under about -65
-        # dB with a passband flat to 18 kHz (the sampler-read study's E18-65;
-        # 38 taps -55 dB, 54 taps -80 dB; 48 kHz data needs fewer: 26, 34,
-        # 40).
+        # a voice says otherwise: 44 at 44.1 kHz keeps images under -65 dB
+        # with a passband flat to 18 kHz (the sampler-read study's E18-65).
+        # Measured worst images over -24..+12 semitones (sampler-reader-1):
+        # 44.1 kHz data 38 / 44 / 54 taps -57 / -68 / -86 dB; 48 kHz data
+        # 30 / 34 / 42 taps -59 / -68 / -87 dB.
         RAW_TAPS = 44
 
         # The envelope #play multiplies in: [attack, decay, sustain,
