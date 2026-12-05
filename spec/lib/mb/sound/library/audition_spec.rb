@@ -108,43 +108,79 @@ RSpec.describe(MB::Sound::Library::Audition, :aggregate_failures) do
   # (humanize-feel-1: fm_ep humanized its own input until ux-friction-5
   # moved look-ahead processing off instruments; the maintainer: "build
   # humanize into the right places where it would have existed on the
-  # instrument before", "+/- 4ms would be better")
-  describe 'HUMANIZED' do
+  # instrument before", then "a very light strum+reduced humanize might be
+  # good enough for now")
+  describe 'FELT' do
     def instrument(name) = MB::Sound::Library.index.entries(kind: :instrument).find { |e| e.name == name }
     def starts(clip) = clip.events.map(&:start).sort
+    def whole(length) = MB::Sound::Sequence::Duration.whole_notes(length)
 
     it 'names library instruments only' do
-      described_class::HUMANIZED.each do |name|
-        expect(instrument(name)).not_to be_nil, "HUMANIZED names #{name.inspect}, not a library instrument"
+      described_class::FELT.each do |name|
+        expect(instrument(name)).not_to be_nil, "FELT names #{name.inspect}, not a library instrument"
       end
     end
 
-    it "humanizes fm_ep's demo phrase and Bench phrases by +/-4 ms, seeded, and leaves other instruments alone" do
+    it "strums fm_ep's chords lightly and humanizes every note a little, seeded; other instruments play as written" do
       fm_ep = instrument(:fm_ep)
       other = instrument(:fm_bass)
       plain = MB::Sound::Playable.demo_phrase
-      limit = MB::Sound::Sequence::Duration.whole_notes(MB::Sound::Sequence::Feel::HUMANIZE_TIME)
+      strum = whole(described_class::FEEL_STRUM[0])
+      wiggle = whole(described_class::FEEL_HUMANIZE)
+      expect(described_class::FEEL_STRUM[1]).to eq(:down)
 
       felt = MB::Sound.with_seed(3) { described_class.feel(fm_ep, plain) }
       expect(MB::Sound.with_seed(3) { described_class.feel(fm_ep, plain) }.events).to eq(felt.events)
       expect(MB::Sound.with_seed(4) { described_class.feel(fm_ep, plain) }.events).not_to eq(felt.events)
-      moved = felt.events.zip(plain.events).map { |a, b| (a.start - b.start).abs }
-      expect(moved.max).to be <= limit
-      expect(moved.count(&:positive?)).to be >= plain.events.length - 2
-      # The closing chord's three notes strike apart, within 8 ms
-      chord = felt.events.select { |e| e.start >= plain.events.map(&:start).max - limit }
+
+      # Single notes move by the humanize only
+      line = plain.events.first(4).zip(felt.events.sort_by(&:start).first(4))
+      expect(line.map { |a, b| (b.start - a.start).abs }.max).to be <= wiggle
+      expect(line.count { |a, b| b.start != a.start }).to be >= 3
+
+      # The closing chord rolls low to high over about the strum, each note
+      # within the humanize of its strummed place
+      chord_start = plain.events.map(&:start).max
+      chord = felt.events.select { |e| e.start >= chord_start - wiggle }.sort_by { |e| e.value.to_i }
       expect(chord.length).to eq(3)
-      expect(chord.map(&:start).max - chord.map(&:start).min).to be_between(0, 2 * limit).exclusive
+      chord.each_with_index do |e, i|
+        expect((e.start - (chord_start + strum * i / 2)).abs).to be <= wiggle
+      end
+      spread = chord.map(&:start).max - chord.map(&:start).min
+      expect(spread).to be_between(strum - 2 * wiggle, strum + 2 * wiggle)
 
       expect(described_class.feel(other, plain)).to equal(plain)
+    end
 
+    it 'keeps the strum on a loop and draws new humanize offsets each cycle, and leaves a chord at the start rolled' do
+      fm_ep = instrument(:fm_ep)
+      strum = whole(described_class::FEEL_STRUM[0])
+      wiggle = whole(described_class::FEEL_HUMANIZE)
+      chord = MB::Sound.seq([MB::Sound::A3, MB::Sound::C4, MB::Sound::E4]).n2
+
+      loop = MB::Sound.with_seed(0) { described_class.feel(fm_ep, chord.loop) }
+      expect(loop).to be_looping
+      cycles = (0..2).map { |c| loop.events_for(c).sort_by { |e| e.value.to_i }.map(&:start) }
+      expect(cycles.uniq.length).to eq(3)
+      cycles.each do |times|
+        times.each_with_index { |t, i| expect((t - strum * i / 2).abs).to be <= wiggle }
+      end
+
+      once = MB::Sound.with_seed(0) { described_class.feel(fm_ep, chord) }
+      times = once.events.sort_by { |e| e.value.to_i }.map(&:start)
+      expect(times.min).to be >= 0
+      expect(times.max - times.min).to be >= strum - 2 * wiggle
+    end
+
+    it "gives fm_ep's Bench phrases the feel, saying so" do
+      fm_ep = instrument(:fm_ep)
       bench = MB::Sound::Library::Bench
       bench.materials_for(fm_ep).each do |m|
-        expect(m.about).to end_with('humanized (+/-4 ms)')
+        expect(m.about).to end_with(', strummed 6 ms down, humanized +/-2 ms')
         expect(MB::Sound.with_seed(0) { starts(m.build) }).not_to eq(starts(bench.phrase(m.key, fm_ep).build))
       end
-      expect(bench.material(fm_ep, :lead_line).about).to end_with('humanized (+/-4 ms)')
-      expect(bench.materials_for(other).map(&:about).grep(/humanized/)).to be_empty
+      expect(bench.material(fm_ep, :lead_line).about).to end_with('humanized +/-2 ms')
+      expect(bench.materials_for(instrument(:fm_bass)).map(&:about).grep(/humanized/)).to be_empty
     end
   end
 end

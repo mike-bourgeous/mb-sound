@@ -26,16 +26,27 @@ module MB
         # play with.
         ENVELOPE_DEMO = [0.01, 0.3, 0.6, 0.5].freeze
 
-        # Instruments whose demo phrase and Bench phrases are humanized
-        # (Clip#humanize at its default, +/-4 ms, seeded from MB::Sound's
-        # seed), where the instrument once humanized its own input
-        # (humanize-feel-1, 2026-12-05).  Instruments never move notes in
-        # time on their input, since live input can't look ahead (the
-        # maintainer, 2026-12-03; live_clip_spec), so the feel goes on the
-        # clips that feed them, and live playing stays as played.  The
-        # maintainer: "build humanize into the right places where it would
-        # have existed on the instrument before"; "+/- 4ms would be better".
-        HUMANIZED = %i[fm_ep].freeze
+        # Instruments whose demo phrase and Bench phrases are played with a
+        # keyboard player's feel (#feel), where the instrument once
+        # humanized its own input (humanize-feel-1, 2026-12-05).
+        # Instruments never move notes in time on their input, since live
+        # input can't look ahead (the maintainer, 2026-12-03;
+        # live_clip_spec), so the feel goes on the clips that feed them,
+        # and live playing stays as played.  The maintainer: "build
+        # humanize into the right places where it would have existed on the
+        # instrument before", then "a very light strum+reduced humanize
+        # might be good enough for now".
+        FELT = %i[fm_ep].freeze
+
+        # The feel's strum: each chord rolled from its first note to its
+        # last over this length, in this direction (MIDI::Stream#strum).
+        FEEL_STRUM = [MB::Sound::Length::Seconds.new(0.006), :down].freeze
+
+        # The feel's humanize: every note moved up to this much either way
+        # after the strum (Sequence::Clip#humanize; half the library's
+        # default), so a looping clip draws new offsets each cycle while
+        # its strum stays.
+        FEEL_HUMANIZE = MB::Sound::Length::Seconds.new(0.002)
 
         # What `audition` started (see LibraryMethods#audition): +path+ the
         # entry's head path, +what+ it plays, +where+ (:cue or :main), the
@@ -52,11 +63,24 @@ module MB
 
         module_function
 
-        # +clip+ humanized if +entry+ is in HUMANIZED (see there), else
-        # +clip+ itself.  Kits, grids, and other sources pass unchanged.
+        # True if instrument +entry+ plays its phrases with the feel (FELT).
+        def felt?(entry) = entry.kind == :instrument && FELT.include?(entry.name)
+
+        # +clip+ with the feel for an instrument in FELT (see there): its
+        # chords strummed (FEEL_STRUM, baked into the clip), then every note
+        # humanized (FEEL_HUMANIZE, seeded from MB::Sound's seed, so
+        # `with_seed` rebuilds it); else +clip+ itself.  Kits, grids, and
+        # other sources pass unchanged.
         def feel(entry, clip)
-          return clip unless entry.kind == :instrument && HUMANIZED.include?(entry.name) && clip.is_a?(Sequence::Clip)
-          clip.humanize(seed: MB::Sound.next_seed)
+          return clip unless felt?(entry) && clip.is_a?(Sequence::Clip)
+          clip.bake(MB::Sound.strum(*FEEL_STRUM)).humanize(FEEL_HUMANIZE, seed: MB::Sound.next_seed)
+        end
+
+        # The feel in words, for Bench notes: "strummed 6 ms down,
+        # humanized +/-2 ms".
+        def feel_words
+          ms = ->(length) { (length.to_f * 1000).round(1).to_s.delete_suffix('.0') }
+          "strummed #{ms.(FEEL_STRUM[0])} ms #{FEEL_STRUM[1]}, humanized +/-#{ms.(FEEL_HUMANIZE)} ms"
         end
 
         # The rows of +rows+ (a grid's { row => pattern }) that kit entry

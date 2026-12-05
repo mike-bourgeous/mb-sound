@@ -13,7 +13,8 @@
 #                 inharmonic ratio, the modulation fading as the note decays
 #   fm_ep         phase modulation, two operator pairs: an electric piano
 #                 whose bark falls after the strike, a short metallic tine;
-#                 notes play as given (its auditions humanize their phrases)
+#                 notes play as given (its auditions strum and humanize
+#                 their phrases lightly)
 #   fm_bass       operator feedback (fm_feedback): a sine that turns
 #                 saw-like as its feedback envelope opens, with a sub sine
 #   sync_lead     hard sync: a saw restarted by the note, its own pitch
@@ -54,7 +55,7 @@
 #     bpm 110
 #     play L.inst.fm_ep                                  # the demo phrase
 #     play L.inst.fm_ep.(seq(A3, C4, E4, G4).n8, index: 3)
-#     play L.inst.fm_ep.(seq([A3, C4, E4], [G3, B3, D4]).n2.humanize)   # loose chords
+#     play L.inst.fm_ep.(seq([A3, C4, E4], [G3, B3, D4]).n2.bake(strum(6.ms)).humanize(2.ms))  # its audition feel
 #     bg :bass, L.inst.fm_bass.(seq(A1, A1, R, A2, A1, R, G1, E1).n8.loop)
 #     track :lead, seq(A4, C5, E5, D5).n4.loop, :sync_lead; turn :"lead/sweep", 0 => 1, 2.bars => 6
 

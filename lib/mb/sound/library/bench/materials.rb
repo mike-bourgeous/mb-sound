@@ -224,12 +224,12 @@ module MB
           materials_for(entry).find { |m| m.key == key } || (entry.kind == :instrument || entry.kind == :kit ? (felt(entry, phrase(key, entry)) rescue nil) : nil)
         end
 
-        # +material+ (a generic phrase) humanized for an instrument listed
-        # in Audition::HUMANIZED (see there), its notes saying so; others
-        # unchanged.  A genre template's phrase keeps its own feel.
+        # +material+ (a generic phrase) with the player's feel for an
+        # instrument in Audition::FELT (see there), its notes saying so;
+        # others unchanged.  A genre template's phrase keeps its own feel.
         def felt(entry, material)
-          return material unless entry.kind == :instrument && Audition::HUMANIZED.include?(entry.name)
-          material.with(about: "#{material.about}, humanized (+/-4 ms)", source: -> { Audition.feel(entry, material.build) })
+          return material unless Audition.felt?(entry)
+          material.with(about: "#{material.about}, #{Audition.feel_words}", source: -> { Audition.feel(entry, material.build) })
         end
 
         # An effect's audio material.
