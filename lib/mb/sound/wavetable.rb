@@ -98,6 +98,13 @@ module MB
       # Levels are stored this many times above their highest harmonic.
       OVERSAMPLE = 4
 
+      # Sample-mode levels read by these interpolators are stored this many
+      # times above their band instead of OVERSAMPLE (see
+      # .level_oversample): :optimal6, Niemitalo's 6-point, 5th-order
+      # design for 2x data, reads 2x levels as accurately as :optimal reads
+      # 4x ones (sampler-reader-1).  Cycle-mode levels stay at OVERSAMPLE.
+      SAMPLE_OVERSAMPLE = { optimal6: 2 }.freeze
+
       # Extra samples stored before and after each level row (wrapped
       # around in cycle mode), so interpolators read without wrapping.
       GUARD = 16
@@ -140,7 +147,7 @@ module MB
       DEFAULT_MIPS = :half_octave
 
       # Interpolators (see the class description) and their kernel codes.
-      INTERPOLATIONS = { none: 0, linear: 1, cubic: 2, optimal: 3, sinc: 4 }.freeze
+      INTERPOLATIONS = { none: 0, linear: 1, cubic: 2, optimal: 3, sinc: 4, optimal6: 5 }.freeze
 
       # Wrapping modes for phases outside 0...1 in GraphNode::Wavetable.
       WRAP_MODES = [:wrap, :bounce, :clamp, :zero, :shape].freeze
@@ -163,6 +170,13 @@ module MB
       @of_lock = Mutex.new
 
       class << self
+        # How many times above their band the sample-mode levels with
+        # +emphasis+ (an interpolator's name, or nil for unemphasized levels)
+        # are stored (see SAMPLE_OVERSAMPLE).
+        def level_oversample(emphasis)
+          SAMPLE_OVERSAMPLE.fetch(emphasis, OVERSAMPLE)
+        end
+
         # A table of sine harmonics: +amplitudes+ (first for harmonic 1) with
         # +phases+ (cycles or Phases, e.g. 0.25 for a cosine; nil for all 0,
         # every harmonic a sine starting at 0), each an Array or 1D NArray,
@@ -620,7 +634,7 @@ module MB
         by_rate = @kernel_specs[sample_rate] ||= {}
         # (an Integer key: an Array key allocated one per buffer of every
         # wavetable tone)
-        by_rate[(emphasis ? 4 : 0) | (sync ? 2 : 0) | (scan_wrap ? 1 : 0)] ||= begin
+        by_rate[(emphasis_key(emphasis) << 2) | (sync ? 2 : 0) | (scan_wrap ? 1 : 0)] ||= begin
           # (a table whose levels grow knows their bandwidths unbuilt: the
           # default interpolation's levels aren't built for another's)
           hi, lo = thresholds(sample_rate, sync: sync, bandwidths: partial_levels? ? sample_bandwidths : nil)
@@ -1063,6 +1077,13 @@ module MB
         Emphasis::INTERPOLATORS.include?(interpolation) ? interpolation : nil
       end
 
+      # A small Integer for +emphasis+ in the kernel spec cache's keys (an
+      # Integer key: an Array allocated one per buffer of every wavetable
+      # tone; nil 0, then Emphasis::INTERPOLATORS in order from 1).
+      def emphasis_key(emphasis)
+        emphasis ? Emphasis::INTERPOLATORS.index(emphasis) + 1 : 0
+      end
+
       # [levels, loop levels] with or without +emphasis+ (built on first use;
       # see #levels).
       def level_set(emphasis)
@@ -1108,7 +1129,7 @@ module MB
       def partial_spec(sample_rate, interpolation, n)
         emphasis = emphasis?(interpolation)
         by_rate = @kernel_specs[sample_rate] ||= {}
-        key = (emphasis ? 4 : 0) | (n << 3)
+        key = (n << 4) | (emphasis_key(emphasis) << 2) # (full specs' keys are under 16)
         by_rate[key] || begin
           levels = prefix_levels(emphasis, n)
           bw = sample_bandwidths

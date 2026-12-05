@@ -33,7 +33,11 @@ enum wt_interp {
 	WT_CUBIC = 2,
 	WT_OPTIMAL = 3,
 	WT_SINC = 4,
+	WT_OPTIMAL6 = 5,
 };
+
+// The last interpolation code the table kernels take (wt_read_interp)
+#define WT_INTERP_MAX WT_OPTIMAL6
 
 enum wt_wrap {
 	WT_WRAP = 0,
@@ -62,6 +66,32 @@ enum wt_wrap {
 #define OPT_C3O 0.15578800670302476
 #define OPT_C4E 0.00986988334359864
 #define OPT_C4O -0.00989340017126506
+
+// Niemitalo's optimal 6-point, 5th-order interpolator for 2x oversampled
+// data (z-form), as printed in "Polynomial Interpolators for High-Quality
+// Resampling of Oversampled Audio" (Olli Niemitalo, 2001), section 6.13,
+// routine "Optimal 2x (6-point, 5th-order) (z-form)"; checked digit for
+// digit against the paper (sampler-reader-1).  Rows c0..c5, columns the
+// pairs 1, 2, 3 (y[1] +- y[0], y[2] +- y[-1], y[3] +- y[-2]); see
+// Wavetable::KernelRuby::OPTIMAL6.
+#define OPT6_C0_1 0.40513396007145713
+#define OPT6_C0_2 0.09251794438424393
+#define OPT6_C0_3 0.00234806603570670
+#define OPT6_C1_1 0.28342806338906690
+#define OPT6_C1_2 0.21703277024054901
+#define OPT6_C1_3 0.01309294748731515
+#define OPT6_C2_1 -0.191337682540351941
+#define OPT6_C2_2 0.16187844487943592
+#define OPT6_C2_3 0.02946017143111912
+#define OPT6_C3_1 -0.16471626190554542
+#define OPT6_C3_2 -0.00154547203542499
+#define OPT6_C3_3 0.03399271444851909
+#define OPT6_C4_1 0.03845798729588149
+#define OPT6_C4_2 -0.05712936104242644
+#define OPT6_C4_3 0.01866750929921070
+#define OPT6_C5_1 0.04317950185225609
+#define OPT6_C5_2 -0.01802814255926417
+#define OPT6_C5_3 0.00152170021558204
 
 // floor() without a library call (x86-64 compilers call floor() unless
 // SSE4.1 is enabled); the same result for any value that fits a long.
@@ -256,7 +286,7 @@ static inline void wt_read_sinc(VALUE kernel, struct wt_sinc *k)
 static inline int wt_read_interp(VALUE interp, VALUE sinc, const struct wt_table *t, struct wt_sinc *k)
 {
 	int mode = NUM2INT(interp);
-	if (mode < WT_NONE || mode > WT_SINC) {
+	if (mode < WT_NONE || mode > WT_INTERP_MAX) {
 		rb_raise(rb_eArgError, "Invalid interpolation code %d", mode);
 	}
 
@@ -340,6 +370,29 @@ static inline __attribute__((always_inline)) double wt_interpolate(const float *
 			double c3 = odd1 * OPT_C3E + odd2 * OPT_C3O;
 			double c4 = even1 * OPT_C4E + even2 * OPT_C4O;
 			return (((c4 * z + c3) * z + c2) * z + c1) * z + c0;
+		}
+
+		case WT_OPTIMAL6: {
+			double ym2 = wt_tap(d, cs, ra, rb, fs, base - 2);
+			double ym1 = wt_tap(d, cs, ra, rb, fs, base - 1);
+			double y0 = wt_tap(d, cs, ra, rb, fs, base);
+			double y1 = wt_tap(d, cs, ra, rb, fs, base + 1);
+			double y2 = wt_tap(d, cs, ra, rb, fs, base + 2);
+			double y3 = wt_tap(d, cs, ra, rb, fs, base + 3);
+			double z = t - 0.5;
+			double even1 = y1 + y0;
+			double odd1 = y1 - y0;
+			double even2 = y2 + ym1;
+			double odd2 = y2 - ym1;
+			double even3 = y3 + ym2;
+			double odd3 = y3 - ym2;
+			double c0 = even1 * OPT6_C0_1 + even2 * OPT6_C0_2 + even3 * OPT6_C0_3;
+			double c1 = odd1 * OPT6_C1_1 + odd2 * OPT6_C1_2 + odd3 * OPT6_C1_3;
+			double c2 = even1 * OPT6_C2_1 + even2 * OPT6_C2_2 + even3 * OPT6_C2_3;
+			double c3 = odd1 * OPT6_C3_1 + odd2 * OPT6_C3_2 + odd3 * OPT6_C3_3;
+			double c4 = even1 * OPT6_C4_1 + even2 * OPT6_C4_2 + even3 * OPT6_C4_3;
+			double c5 = odd1 * OPT6_C5_1 + odd2 * OPT6_C5_2 + odd3 * OPT6_C5_3;
+			return ((((c5 * z + c4) * z + c3) * z + c2) * z + c1) * z + c0;
 		}
 
 		default: {
@@ -510,6 +563,7 @@ static inline __attribute__((always_inline)) void wt_value_dispatch(const struct
 			case WT_LINEAR: wt_value_sel(t, u, sel, WT_LINEAR, 1, ks, re, im); break;
 			case WT_CUBIC: wt_value_sel(t, u, sel, WT_CUBIC, 1, ks, re, im); break;
 			case WT_OPTIMAL: wt_value_sel(t, u, sel, WT_OPTIMAL, 1, ks, re, im); break;
+			case WT_OPTIMAL6: wt_value_sel(t, u, sel, WT_OPTIMAL6, 1, ks, re, im); break;
 			default: wt_value_sel(t, u, sel, WT_SINC, 1, ks, re, im); break;
 		}
 	} else {

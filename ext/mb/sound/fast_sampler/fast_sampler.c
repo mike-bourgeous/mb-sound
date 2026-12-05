@@ -429,7 +429,7 @@ static VALUE ruby_play(VALUE self, VALUE buffer, VALUE specs, VALUE regions, VAL
 	_Bool need_sinc = 0;
 	for (long k = 0; k < c.nregions; k++) {
 		double m = c.regions[k * SMP_REGION_COLS + REGION_INTERP];
-		if (!(m >= -1 && m <= WT_SINC) || m != floor(m)) {
+		if (!(m >= -1 && m <= WT_INTERP_MAX) || m != floor(m)) {
 			rb_raise(rb_eArgError, "Sampler region %ld has a bad interpolation code", k);
 		}
 		if (m == WT_SINC) {
