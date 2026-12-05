@@ -8,7 +8,7 @@ RSpec.describe(MB::Sound::GraphNode::SubLane, :aggregate_failures) do
   # per-zone envelope and filter values (ZoneValues), a modulation envelope
   # on its cutoff, and a vibrato LFO whose delay changes from zone to zone
   # (read through a FadeIn, a Notes node a sleeping sub-lane advances).
-  def layered(b_regions: nil)
+  def layered(b_regions: nil, ends: nil)
     d = Numo::SFloat.cast(Array.new(4000) { |i| Math.sin(i * 0.05) + 0.3 * Math.sin(i * 0.31) })
     smp = m::Sample[d].looped(1000...3900)
     zm = ->(a, b) { m::Sampler::ZoneMap.new([[0..72, 0..127, a], [73..127, 0..127, b]]) }
@@ -21,7 +21,7 @@ RSpec.describe(MB::Sound::GraphNode::SubLane, :aggregate_failures) do
       envelope: { segments: [[1, zm.(0.001, 0.004), 0], [zm.(0.5, 0.3), 0.05, 6], [0, 0.02, 100]], release_at: 2, sensitivity: nil },
       filter: { cutoff: zm.(900, 3000), quality: 0.9 }, modulation: mod, name: 'B'
     ) { |i| b_regions ? b_regions.call(i, smp) : i.region(smp[0...3000].looped(500...2900), keys: 61..90, tune: 12) }
-    m::Sampler::Instrument.layered(a, b, name: 'AB')
+    m::Sampler::Instrument.layered(a, b, name: 'AB', **(ends ? { ends: ends } : {}))
   end
 
   # Notes below, inside, and above layer B's keys, overlapping, with a gap
@@ -70,8 +70,17 @@ RSpec.describe(MB::Sound::GraphNode::SubLane, :aggregate_failures) do
     expect(parts[0].map(&:to_s)).to eq(['Sub-lane B'])
   end
 
-  it 'sleeps while a layer has no region for the notes, with the same samples as rendering it, at any buffer size' do
-    inst = layered
+  # (voice-ends-1: with voices that end with their sound, a sub-lane
+  # under a held note waited for an event before it split its block at a
+  # grid point, so it fell asleep only where a buffer ended on the grid:
+  # 15200 samples asleep at 800-sample buffers, 4000 at 367 and 368)
+  [:sample, :envelope].each do |ends|
+    it "sleeps while a layer has no region for the notes, with the same samples as rendering it, at any buffer size (ends: #{ends.inspect})" do
+      expect_layer_sleeps(layered(ends: ends))
+    end
+  end
+
+  def expect_layer_sleeps(inst)
     make = -> { riff.synth(voices: 4) { |v| inst.play(v) } }
     total = 96_000
     ref, plain = render(make, [800], total, sub: false)

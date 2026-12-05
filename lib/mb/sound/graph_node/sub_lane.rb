@@ -619,10 +619,14 @@ module MB
           idle = a[:idle]
           # (voices that end with their volume envelope are not waited for
           # while it releases; a held note waits for an event as a looped
-          # voice does)
+          # voice does, unless nothing of the sub-lane sounds anyway, e.g. a
+          # layer without a region for the note: it may sleep at the grid
+          # point, as #track_cells would let it, at every buffer size;
+          # voice-ends-1)
           ending = !a[:ends].empty?
           idle = a[:idle_ending] if ending && !@notes.held?
-          if (ending && @notes.held?) || idle.any? { |n| n.respond_to?(:sustaining?) && n.sustaining? }
+          waits = ending && @notes.held? && !NodeTraits.all_idle?(idle)
+          if waits || idle.any? { |n| n.respond_to?(:sustaining?) && n.sustaining? }
             from = @clock_lag == 0 ? @reader.cursor : @lane.advance(@reader.cursor, @clock_lag, @rate)
             return count if @lane.first_pending_time(from, @lane.advance(from, count - o, @rate)).nil?
           elsif idle.any? { |n| n.respond_to?(:busy_through?) && n.busy_through?(g - o) }
