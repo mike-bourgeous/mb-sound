@@ -182,5 +182,13 @@ RSpec.describe(MB::Sound::Library::Audition, :aggregate_failures) do
       expect(bench.material(fm_ep, :lead_line).about).to end_with('humanized +/-2 ms')
       expect(bench.materials_for(instrument(:fm_bass)).map(&:about).grep(/humanized/)).to be_empty
     end
+
+    it 'leaves the Bench phrases as written beside an Audition without the feel (a --vs checkout from before it)' do
+      fm_ep = instrument(:fm_ep)
+      stub_const('MB::Sound::Library::Audition', Module.new)
+      materials = MB::Sound::Library::Bench.materials_for(fm_ep)
+      expect(materials.map(&:about).grep(/humanized/)).to be_empty
+      expect(starts(materials[0].build)).to eq(starts(MB::Sound::Library::Bench.phrase(materials[0].key, fm_ep).build))
+    end
   end
 end

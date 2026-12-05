@@ -227,8 +227,10 @@ module MB
         # +material+ (a generic phrase) with the player's feel for an
         # instrument in Audition::FELT (see there), its notes saying so;
         # others unchanged.  A genre template's phrase keeps its own feel.
+        # (A --vs checkout from before the feel loads these files beside
+        # an Audition without #felt?: its phrases play as written there.)
         def felt(entry, material)
-          return material unless Audition.felt?(entry)
+          return material unless Audition.respond_to?(:felt?) && Audition.felt?(entry)
           material.with(about: "#{material.about}, #{Audition.feel_words}", source: -> { Audition.feel(entry, material.build) })
         end
 
