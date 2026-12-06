@@ -171,6 +171,11 @@ MB::Sound::UI::Switch::LineSave.install!
 # (MB::Sound::UI::ReplHistory)
 MB::Sound::UI::ReplHistory.install!
 
+# Lines other threads print while a line is being typed at the plain prompt
+# (dropout notices, MIDI notices, warnings) go above the prompt, and the line
+# is drawn again below them (MB::Sound::UI::AbovePrompt)
+MB::Sound::UI::AbovePrompt.install!
+
 # Pry 0.16 reads with Reline's multiline editor, which treats piped input as
 # one paste and evaluates it as a single block (so `printf 'a\nb\n' |
 # bin/sound.rb` stopped at the first error and printed no results).  Read
