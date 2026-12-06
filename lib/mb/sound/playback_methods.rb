@@ -501,9 +501,9 @@ module MB
       # :low keeps its queue through occasional dropouts and raises it (at
       # most to twice its size) only when they are frequent or the render
       # can't keep up (DeviceOutput::QueueRule::Hold); the other profiles'
-      # queues grow after each dropout.  Under PipeWire's JACK a :low output
-      # asks for its buffer size as the period (Jack.ask_period;
-      # AUDIO_ASK_PERIOD=1 makes every profile ask).
+      # queues grow after each dropout.  Under PipeWire's JACK every
+      # profile asks for its buffer size as the period (Jack.ask_period;
+      # AUDIO_ASK_PERIOD=0 asks nothing).
       #
       # Example (bin/sound.rb):
       #     latency :low     # about 16-19 ms on the user's Mac
