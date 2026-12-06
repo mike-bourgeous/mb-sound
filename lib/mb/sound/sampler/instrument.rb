@@ -716,6 +716,90 @@ module MB
                                    drum_map: @drum_map, ends: ends)
         end
 
+        # This instrument +semitones+ higher (an Interval such as -12.st, or
+        # a number; sf2-friction-1, the maintainer's guesses `.transpose(-12)`
+        # and `sf2(..., transpose: -12)`): every region's tune moves, so
+        # every key plays its own regions pitched by the interval (a drum
+        # kit's keys keep their drums, as the kits' tune knob does).  A
+        # SoundFont or SFZ instrument prints and saves as its file call with
+        # +transpose:+ (`sf2("FluidR3_GM", preset: "Choir", transpose: -12)`),
+        # others as `<instrument>.transpose(n)`.
+        #
+        #     choir = sf2('FluidR3_GM', preset: 'Choir').transpose(-12)
+        #     track :vox, sf2('FluidR3_GM', preset: 'Choir', transpose: -12)   # the same
+        def transpose(semitones)
+          st = Interval.semitones(semitones).to_f
+          raise ArgumentError, "transpose takes a finite number of semitones (got #{semitones.inspect})" unless st.finite?
+          return self if st == 0
+
+          lineage = transposed_lineage(st)
+          out = if @layers
+                  Instrument.new(layers: @layers.map { |l| l.transpose(st) }, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: @drum_map, ends: @ends)
+                else
+                  regions = @regions.map { |r| r.dup.tap { |c| c.tune = r.tune + st }.freeze }
+                  Instrument.new(regions, split: @split, mips: @mips, taps: @taps, envelope: @envelope, filter: @filter, modulation: @modulation, name: @name,
+                                          lineage: lineage, drum_map: @drum_map, ends: @ends)
+                end
+          (font = SF2.owner_of(self)) ? SF2.keep(out, font) : out
+        end
+        # (the library kits call it tune: their knob :"drums/tune"; prints as transpose)
+        alias tune transpose
+
+        # The semitones #transpose added to this instrument's file call
+        # (its lineage's +transpose:+), 0 for none.
+        def transposed
+          return 0 unless @lineage && %i[sf2 sfz].include?(@lineage[0])
+          @lineage[3].fetch(:transpose, 0)
+        end
+
+        # The lineage of this instrument moved +st+ semitones (see
+        # #transpose): a file call gets (or adds to) its +transpose:+.
+        def transposed_lineage(st)
+          return nil unless @lineage
+          parent, name, args, kwargs = @lineage
+          return [self, :transpose, [Instrument.semitone_value(st)], {}].freeze unless %i[sf2 sfz].include?(parent)
+          total = transposed + st
+          kw = kwargs.reject { |k, _| k == :transpose }
+          kw[:transpose] = Instrument.semitone_value(total) unless total == 0
+          [parent, name, args, kw.freeze].freeze
+        end
+        private :transposed_lineage
+
+        # The widest level spacing ratio sf2/sfz take for +mips:+ (two
+        # octaves of bandwidth between levels).
+        MAX_MIPS_RATIO = 4.0
+
+        # Raises unless +mips+ is a level spacing for +what+'s (sf2, sfz)
+        # +mips:+: a name (Wavetable::SPACINGS, :default, :raw), false, or a
+        # ratio above 1 up to MAX_MIPS_RATIO (sf2-friction-1: `mips: 200`,
+        # typed while looking for a transpose, built one level and said
+        # nothing).
+        def self.check_mips(mips, what)
+          ok = case mips
+               when false, nil, :none, :default, :raw then true
+               when Symbol then Wavetable::SPACINGS.key?(mips)
+               when Numeric then mips > 1 && mips <= MAX_MIPS_RATIO
+               else false
+               end
+          return if ok
+          raise ArgumentError, "#{what}: mips: #{mips.inspect} isn't a level spacing: mips: chooses how the playback tables space their " \
+                               "band-limited levels (#{Wavetable::SPACINGS.keys.map(&:inspect).join(', ')}, :raw, or a ratio above 1 up to " \
+                               "#{RubyValue.text(MAX_MIPS_RATIO.round)}); pitch is transpose: (semitones: transpose: -12)"
+        end
+
+        # The +transpose:+ of +what+ (sf2, sfz) given +transpose+ and its
+        # other name +tune+ (nil when not given), raising when both are.
+        def self.tune_alias(what, transpose, tune)
+          return transpose if tune.nil?
+          raise ArgumentError, "#{what}: give transpose: or tune: (the same setting), not both" unless transpose == 0
+          tune
+        end
+
+        # +st+ semitones as written: an Integer when whole.
+        def self.semitone_value(st)
+          st == st.round ? st.round : st
+        end
+
         # This instrument with its keys moved by +map+ ({ key => key it
         # plays like, or nil for silence }; Drums::Roles::Map#remap): a key
         # mapped to another plays that key's regions exactly as they play
@@ -727,7 +811,9 @@ module MB
           return self if map.empty? && drum_map.equal?(@drum_map)
           if @layers
             # (a layer left without regions, every key of it moved away, is dropped)
-            kept = @layers.reject { |l| l.remapped_regions(map).empty? }.map { |l| l.remap_keys(map) }
+            # (each layer knows the kit's map too: the voices play layers, and
+            # a sidechain notice asks a voice's instrument whether it is a kit)
+            kept = @layers.reject { |l| l.remapped_regions(map).empty? }.map { |l| l.remap_keys(map, drum_map: drum_map) }
             return kept[0].remap_keys({}, lineage: lineage, drum_map: drum_map).with_lineage(lineage, ends: @ends) if kept.length == 1
             return Instrument.new(layers: kept, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
           end

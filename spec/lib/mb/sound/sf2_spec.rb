@@ -84,6 +84,47 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect(f.play(m.seq(m::C4.n4).notes).sample(800).abs.max).to be > 0.01 # the first preset
     end
 
+    # sf2-friction-1: the maintainer's take of 2026-12-06 ("Might be nice
+    # to have a search function by name here", after "Pad" matched five).
+    it 'searches preset names by words: font.presets("pad"), and names the close ones when none match' do
+      f = m.sf2(path)
+      found = f.presets('pad')
+      expect(found.map(&:name)).to eq(['Warm Pad', 'Metal Pad'])
+      expect(found.query).to eq('pad')
+      expect(found.to_s).to eq("spec.sf2: 2 presets matching \"pad\"\n000:089 Warm Pad\n000:093 Metal Pad")
+      expect(f.presets(:metal, 'PAD').map(&:name)).to eq(['Metal Pad'])
+      expect(f.presets('pad warm').map(&:name)).to eq(['Warm Pad'])
+      expect(f.presets('padd').to_a).to eq([])
+      expect(f.presets('padd').to_s).to eq("spec.sf2: no preset matches \"padd\"; close by word:\n000:089 Warm Pad\n000:093 Metal Pad")
+      expect(f.presets('zzz').to_s).to eq('spec.sf2: no preset matches "zzz"')
+      expect { f.presets('  ') }.to raise_error(ArgumentError, /presets takes words/)
+      expect(f.presets.to_s).to start_with('spec.sf2: 4 presets') # unchanged without words
+    end
+
+    it 'says close names by word, the drum a name is, and the bank a number is when a preset is missing' do
+      f = m.sf2(path)
+      expect { f.preset('Grand Pianos') }.to raise_error(ArgumentError, /no preset "Grand Pianos" \(did you mean "Grand Piano"\?\)/)
+      expect { f.preset('Metallophone') }.to raise_error(ArgumentError, /no preset "Metallophone" \(close by word: 000:093 Metal Pad\)/)
+      expect { f.preset('Strings') }.to raise_error(ArgumentError, /no preset "Strings" \(spec presets: sf2\(".*spec.sf2"\).presets\("Strings"\) searches by word\)/)
+      # a drum's name: a key of the kit, not a preset
+      expect { f.preset('Ride') }.to raise_error(ArgumentError,
+                                                 /no preset "Ride" \("Ride" is a drum, not a preset: sf2\(".*", preset: \[128, 0\]\) \(Standard\) plays :ride on key 51\)/)
+      # a number that is a bank: the drum kits
+      expect { f.preset(128) }.to raise_error(ArgumentError, /no preset 128 \(bank 128 is the drum kits: sf2\(".*", preset: \[128, 0\]\) is Standard; its presets: 0 Standard; kit\(:gm\)/)
+      expect { f.preset([0, 5]) }.to raise_error(ArgumentError, /counted from 0/)
+      expect { f.preset('Pad') }.to raise_error(ArgumentError, /matches 2 presets: .*; name one\z/)
+    end
+
+    it 'warns once when a name chose a preset by containing a drum\'s name ("Cymbal" chose "Reverse Cymbal")' do
+      inst = [{ name: 'I', zones: [{ sample_id: 0 }] }]
+      p2 = font(file: 'cymbal.sf2', samples: [{ name: 's', data: SF2Writer.sine(441, 100) }], instruments: inst,
+                presets: [{ name: 'Reverse Cymbal', program: 119, zones: [{ instrument: 0 }] }, { name: 'Standard', bank: 128, program: 0, zones: [{ instrument: 0 }] }])
+      f = m.sf2(p2)
+      expect { expect(f.preset('Cymbal').name).to eq('Reverse Cymbal') }.to output(/"Cymbal" chose 000:119 Reverse Cymbal; "Cymbal" is a drum.*key 49/).to_stderr
+      expect { f.preset('Cymbal') }.not_to output.to_stderr
+      expect { f.preset('Reverse Cymbal') }.not_to output.to_stderr
+    end
+
     it 'refuses files that are not SoundFonts' do
       bad = tmp_path('x.sf2')
       File.binwrite(bad, 'RIFF....WAVEfmt ')
@@ -471,6 +512,101 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
         [77, 128, 333].each { |size| expect(play(kit, clip, 24000, size: size)[0]).to eq(ref), "buffer size #{size}" }
         expect(play(kit, clip, 9000, size: 7)[0]).to eq(ref[0...9000])
       end
+    end
+  end
+
+  # sf2-friction-1: the maintainer's four guesses at an octave down,
+  # `.tune(-12)`, `.transpose(-12)`, `transpose: -12`, `tune: -12`, all
+  # errors; then `mips: 200`, accepted without a word.
+  describe 'transposing' do
+    let(:io) { MB::Sound::GraphIO }
+
+    it 'pitches every note by transpose: or #transpose (tune: and #tune are other names), printing transpose: on the sf2 call' do
+      path = sine_font({ sample_modes: 1 })
+      clip = m.seq(m::A4.n1)
+      ref = freq(play(m.sf2(path, 0), clip, 48000)[0][2000..])
+      expect(ref).to be_within(0.5).of(441)
+      [
+        m.sf2(path, 0, transpose: -12), m.sf2(path, 0).transpose(-12), m.sf2(path, 0, tune: -12.st), m.sf2(path, 0).tune(-5).transpose(-7.st),
+      ].each do |inst|
+        expect(inst.lineage).to eq([:sf2, :sf2, [path], { preset: 0, transpose: -12 }])
+        expect(freq(play(inst, clip, 48000)[0][2000..])).to be_within(0.5).of(441 / 2.0)
+      end
+      expect(m.sf2(path, 0, transpose: 7).transpose(-7).lineage).to eq([:sf2, :sf2, [path], { preset: 0 }])
+      expect(m.sf2(path, 0, transpose: 0.5).lineage[3]).to eq({ preset: 0, transpose: 0.5 })
+      expect(m.sf2(path, transpose: 2).lineage[3]).to eq({ preset: [0, 0], transpose: 2 }) # the first preset
+      expect { m.sf2(path, 0, transpose: 1, tune: 2) }.to raise_error(ArgumentError, /transpose: or tune: .*not both/)
+      graph = m.synth(m.seq(m::A4.n8).notes, voices: 1) { |v| m.sf2(path, 0, transpose: -12).play(v) }
+      expect(graph.to_ruby).to include(%{sf2(#{path.inspect}, preset: 0, transpose: -12).play(v)})
+    end
+
+    it 'saves and loads a transposed instrument, and prints other instruments as .transpose(n)' do
+      dir = File.dirname(tmp_path('x'))
+      FileUtils.cp(sine_font({ sample_modes: 1 }), File.join(dir, 'sine.sf2'))
+      doc = <<~DOC
+        graph 20, name: "s"
+        inputs :midi
+        synth(midi, voices: 1) { |v| sf2("sine.sf2", preset: 0, transpose: -12).play(v) }
+      DOC
+      File.write(File.join(dir, 't.mbg.rb'), doc)
+      g = io.load(File.join(dir, 't.mbg.rb'), inputs: { midi: m.seq(m::A4.n1).notes })
+      out = Numo::SFloat.hstack(Array.new(60) { g.sample(800).dup })
+      expect(freq(out[2000..])).to be_within(0.5).of(441 / 2.0)
+      text = io.dump(g, inputs: { midi: m.seq(m::A4.n1).notes })
+      expect(text).to include('sf2("sine.sf2", preset: 0, transpose: -12)')
+      # (format 20 names the keyword, so an older mb-sound says the document is newer)
+      expect(io::FORMATS.key(:sf2_transpose)).to eq(20)
+      expect(text).to match(/^graph #{io::FORMAT},/)
+      expect(io::FORMAT).to be >= 20
+      File.write(File.join(dir, 'back.mbg.rb'), text)
+      back = io.load(File.join(dir, 'back.mbg.rb'), inputs: { midi: m.seq(m::A4.n1).notes })
+      expect(io.dump(back, inputs: { midi: m.seq(m::A4.n1).notes })).to include('sf2("sine.sf2", preset: 0, transpose: -12)')
+      # a document of format 19 without it loads as before
+      File.write(File.join(dir, 'old.mbg.rb'), doc.sub('graph 20,', 'graph 19,').sub(', transpose: -12', ''))
+      old = io.load(File.join(dir, 'old.mbg.rb'), inputs: { midi: m.seq(m::A4.n1).notes })
+      out = Numo::SFloat.hstack(Array.new(60) { old.sample(800).dup })
+      expect(freq(out[2000..])).to be_within(0.5).of(441)
+
+      # an instrument of a sample: <lineage>.transpose(n)
+      s = m::Sample.new(Numo::SFloat.new(4800).rand(-0.5, 0.5), name: 'x')
+      inst = m::Sampler::Instrument.new { |i| i.region(s) }
+      t = inst.transpose(-3)
+      expect(t.regions[0].tune).to eq(-3.0)
+      expect(t.lineage).to be_nil # (prints region by region, the tune in each)
+      expect(inst.transpose(0)).to equal(inst)
+    end
+
+    it 'keeps a track\'s transposed SoundFont instrument through a set document, and swaps it on a playing track' do
+      dir = File.dirname(tmp_path('fonts/x'))
+      FileUtils.mkdir_p(dir)
+      FileUtils.cp(sine_font({ sample_modes: 1 }), File.join(dir, 'Spec_Sine.sf2'))
+      MB::Sound::Sampler::FontPath.only = [dir]
+      sessions = Array.new(2) { MB::Sound::Session.new(realtime: false, channels: 2, master_gain: 1) }
+      a, b = sessions
+      MB::Sound::Session.with_context(session: a) do
+        MB::Sound.track(:lead, MB::Sound.sf2('Spec_Sine', 0))
+        MB::Sound.bg(:lead, MB::Sound.seq(MB::Sound::A4.n1).loop)
+        4.times { a.process_buffer(800) }
+        MB::Sound.track(:lead, MB::Sound.sf2('Spec_Sine', 0, transpose: -12)) # (a playing track: rebuilds at its launch point)
+        a.process_buffer(800)
+        out = SpecBuffers.join(Array.new(150) { a.process_buffer(800)[0].dup })
+        expect(freq(out[-24000..])).to be_within(0.5).of(441 / 2.0)
+      end
+      text = io.dump(a.arrangement, name: 'tr')
+      expect(text).to include('track :lead, lead, sf2("Spec_Sine", preset: 0, transpose: -12)')
+      io.load(text, session: b, base_dir: dir)
+      expect(io.dump(b.arrangement, name: 'tr')).to include('track :lead, lead, sf2("Spec_Sine", preset: 0, transpose: -12)')
+    ensure
+      sessions&.each(&:close)
+      MB::Sound.rewind
+    end
+
+    it 'refuses a number past a level spacing for mips:, naming transpose: for pitch' do
+      path = sine_font
+      expect { m.sf2(path, 0, mips: 200) }.to raise_error(ArgumentError, /sf2: mips: 200 isn't a level spacing.*up to 4\); pitch is transpose:/)
+      expect { m.sf2(path, 0, mips: :octav) }.to raise_error(ArgumentError, /mips: :octav isn't a level spacing/)
+      expect(m.sf2(path, 0, mips: 2).lineage[3]).to eq({ preset: 0, mips: 2 })
+      expect(m.sf2(path, 0, mips: :raw).mips).to eq(:raw)
     end
   end
 

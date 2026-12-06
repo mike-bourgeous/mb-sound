@@ -139,6 +139,7 @@ module MB
         17 => :tween_one_shot,
         18 => :reverse_marks,
         19 => :voice_ends,
+        20 => :sf2_transpose,
       }.freeze
       FORMAT = FORMATS.keys.max
 

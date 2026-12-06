@@ -18,12 +18,19 @@ module MB
           w = width
           out = []
           stamp = @s.clock
-          flow = (MB::Sound.flow rescue nil)
+          # (read here, not through the flow command, which prints its own
+          # "no flow yet" or "not playing" line above the page:
+          # sf2-friction-1, the maintainer's first `now` of 2026-12-06)
+          pb = @s.arrangement.playback
+          playing = pb && !pb.ended? ? pb : nil
+          loaded = playing ? nil : (TransportMethods.loaded_flow(@s.arrangement) rescue nil)
+          flow = playing
           head = "#{c(:title, 'now')} #{c(:key, stamp.to_s.sub(/^#<Stamp (\S+).*/, 'bar \1'))}  #{c(:dim, "#{fmt(MB::Sound.bpm)} bpm")}"
           head << "  #{c(:dim, 'paused')}" if @s.players.empty?
           out << head
           out << "  #{c(:dim, GCQuiet.status)}" if GCQuiet.held? # (gc :quiet: memory grows until gc :normal)
           out << "  #{c(:head, 'flow')} #{flow.inspect.lines.first.chomp.sub(/\A#<Form::Playback /, '').chomp('>')}" if flow
+          out << "  #{c(:head, 'flow')} #{c(:dim, "not playing#{pb ? ': it ended' : ''}; start or play_form plays it")}" if loaded
 
           players = @s.players
           strip = @s.strip_info

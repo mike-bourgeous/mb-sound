@@ -37,6 +37,9 @@ module MB
           ~/Library/Audio/Sounds/Banks
         ].freeze
 
+        # The most fonts a missing name's error lists (see #missing).
+        MISSING_LIST = 10
+
         # Raised for a name that matches several fonts.
         class Ambiguous < ArgumentError; end
 
@@ -90,11 +93,30 @@ module MB
           dirs.flat_map { |d| fonts(MediaIndex.for(d, extensions: EXTENSIONS)).map { |f| File.basename(f, '.*') } }.uniq { |n| stem(n) }.sort_by(&:downcase)
         end
 
-        # A message for +name+ when no font has it: the folders searched.
+        # A message for +name+ when no font has it: the fonts whose names
+        # contain it (sf2-friction-1: "GM" is in "FluidR3_GM" and
+        # "TimGM6mb"), else a did-you-mean and the fonts there are, then the
+        # folders searched.  A part of a name is never chosen by itself:
+        # the error names the candidates, and the full name is what a set
+        # saves.
         def missing(name)
           d = dirs
           where = d.empty? ? 'no SoundFont folder exists' : "searched #{d.join(', ')}"
-          "no SoundFont named #{name.inspect} (#{where}; MB_SOUND_SOUNDFONTS adds folders#{suggestion(name)})"
+          "no SoundFont named #{name.inspect} (#{candidates(name)}#{where}; MB_SOUND_SOUNDFONTS adds folders)"
+        end
+
+        # The fonts to offer for a missing +name+ (see #missing), ending in
+        # "; ", or ''.
+        def candidates(name)
+          all = names
+          return '' if all.empty?
+          want = stem(name)
+          containing = want.empty? ? [] : all.select { |n| stem(n).include?(want) }
+          return "#{containing.length == 1 ? 'did you mean' : 'one of'} #{containing.map(&:inspect).join(', ')}?; " if containing.any?
+          s = DidYouMean::SpellChecker.new(dictionary: all).correct(name.to_s).first
+          listed = all.first(MISSING_LIST)
+          more = all.length > listed.length ? ", and #{all.length - listed.length} more (Sampler::FontPath.names)" : ''
+          "#{s ? "did you mean #{s.inspect}? " : ''}fonts here: #{listed.join(', ')}#{more}; "
         end
 
         # The lookup form of a font file or name: its base name without the
@@ -110,12 +132,6 @@ module MB
           idx.paths
         end
 
-        def suggestion(name)
-          require 'did_you_mean'
-          all = names
-          s = DidYouMean::SpellChecker.new(dictionary: all).correct(name.to_s).first
-          s ? "; did you mean #{s.inspect}?" : ''
-        end
       end
     end
   end

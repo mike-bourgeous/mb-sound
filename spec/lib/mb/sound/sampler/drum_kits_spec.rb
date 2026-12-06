@@ -58,6 +58,13 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     expect(font_path.find('Nothing')).to be_nil
     expect { font_path.find('Spec') }.to raise_error(font_path::Ambiguous, /Spec_GM, Spec_Pearl_4_LV2/)
     expect { MB::Sound.sf2('Spec_Perl') }.to raise_error(ArgumentError, /no SoundFont named "Spec_Perl".*did you mean "Spec_Pearl_4_LV2"/)
+    # (sf2-friction-1: `sf2('GM', ...)` listed only the folder) a part of
+    # a name lists the fonts holding it; a miss lists the fonts there
+    expect { MB::Sound.sf2('GM') }.to raise_error(ArgumentError, /\Ano SoundFont named "GM" \(did you mean "Spec_GM"\?; searched /)
+    expect { MB::Sound.sf2('pec') }.to raise_error(ArgumentError, /\Ano SoundFont named "pec" \(one of "Spec_GM", "Spec_Pearl_4_LV2"\?; searched /)
+    expect { MB::Sound.sf2('Zzzz') }.to raise_error(ArgumentError, /\Ano SoundFont named "Zzzz" \(fonts here: Spec_GM, Spec_Pearl_4_LV2; searched /)
+    stub_const('MB::Sound::Sampler::FontPath::MISSING_LIST', 1)
+    expect { MB::Sound.sf2('Zzzz') }.to raise_error(ArgumentError, /fonts here: Spec_GM, and 1 more \(Sampler::FontPath.names\); searched /)
 
     inst = MB::Sound.sf2('Spec_Pearl', preset: [0, 0])
     expect(inst.lineage).to eq([:sf2, :sf2, ['Spec_Pearl'], { preset: [0, 0] }])
