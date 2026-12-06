@@ -51,6 +51,43 @@ module MB
           !FastAudio.jack_info.nil?
         end
 
+        # True if the shared client was open and its server went away
+        # (shut down, restarted, or dropped the client): its ports are
+        # gone until MB::Sound::Reconnector opens a new client.
+        def lost?
+          FastAudio.jack_lost?
+        end
+
+        # Opens a new shared client after its server went away (one
+        # attempt, without .open's few seconds of retries; libjack's
+        # messages are silenced while it opens), raising FastAudio::Error
+        # if no server answers.  For MB::Sound::Reconnector,
+        # which reopens the ports that were on the old client and makes
+        # their connections again (.remembered_connections).
+        def reopen
+          ExitClose.register(self)
+          FastAudio.jack_close if lost?
+          @asked = nil # (the server forgot the period it was asked for)
+          FastAudio.jack_open(DeviceOutput.client_name, false)
+          nil
+        end
+
+        # How many times the shared client has opened in this process
+        # (FastAudio.jack_generation): ports opened under an earlier count
+        # went away with their client.
+        def generation
+          FastAudio.jack_generation
+        end
+
+        # The connections of the shared client's ports as the server
+        # announced them (made by this process, qpwgraph, or anyone else),
+        # as [[our port (no client prefix), the other port (full name),
+        # true if ours is the output], ...]: kept through a server that
+        # went away (FastAudio.jack_remembered).
+        def remembered_connections
+          FastAudio.jack_remembered
+        end
+
         # The shared client's name (JACK may add a suffix if the name was
         # taken), or nil if it isn't open.
         def client_name

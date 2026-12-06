@@ -191,10 +191,18 @@ module MB
           FastAudio.jack_server?
         end
         
-        # Called by outputs as they open and close, so open outputs are
-        # closed at exit before Ruby tears down (see ExitClose).
+        # Called by outputs and inputs (DeviceOutput, DeviceInput,
+        # MIDI::Input, MIDI::Output) as they open and close, so open ones
+        # are closed at exit before Ruby tears down (see ExitClose), and
+        # reopened after their device or server goes away (Reconnector).
         def track(output, open)
-          open ? ExitClose.register(output) : ExitClose.unregister(output)
+          if open
+            ExitClose.register(output)
+            Reconnector.track(output)
+          else
+            ExitClose.unregister(output)
+            Reconnector.untrack(output)
+          end
         end
       end
 
@@ -315,61 +323,21 @@ module MB
         @asking = false
         @period_warned = false
 
-        if backends&.first == :jack
-          # Ports on the shared JACK client (see MB::Sound::Jack), falling
-          # back to the other backends if no JACK server answers
-          begin
-            names = Jack.port_names('out', @device_channels - cue)
-            names += Jack.port_names('cue', cue) if cue > 0
-            # (before the playback opens, so it starts at the period it
-            # gets; Jack.ask_period waits briefly for PipeWire's answer)
-            jack_rate = Jack.info&.dig(:sample_rate).to_i
-            ask_frames = jack_rate > 0 ? (@buffer_size * jack_rate / requested_rate.to_f).round : @buffer_size
-            @asking = ask_period && Jack.asking?(ask_frames)
-            Jack.ask_period(self, ask_frames) if @asking
-            @playback = FastAudio::Playback.new(
-              backends, -1, self.class.client_name, channels, @device_channels, requested_rate, 0, 0,
-              queue, capture, quality, false, max_queue, names, @concealment
-            )
-            @jack_connections = Jack.connect(@playback.jack_ports, device, output: true)
-          rescue FastAudio::Error => e
-            Jack.release_period(self) if @asking
-            @asking = false
-            backends = backends.drop(1)
-            raise if backends.empty?
-            warn "JACK: #{e.message}; trying #{backends.join(', ')}"
-          end
-        end
-
-        @playback ||= self.class.opening(kind: :output) {
-          FastAudio::Playback.new(
-            backends, self.class.device_index(device, backends: backends), self.class.client_name,
-            channels, @device_channels, requested_rate, device_rate, period, queue, capture,
-            quality, set_device_rate, max_queue, nil, @concealment
-          )
+        # What #reopen opens again (see Reconnector)
+        @open_settings = {
+          backends: backends, device: device, requested_rate: requested_rate, device_rate: device_rate, period: period,
+          queue: queue, capture: capture, quality: quality, set_device_rate: set_device_rate, max_queue: max_queue, cue: cue,
         }
+        @jack_names = nil
+        @jack_generation = nil
+        @playback = nil
         @underruns_seen = 0
         @last_write = nil
         @last_exit = nil
         @busy = 0.0
         @busy_frames = 0
         @load = nil
-
-        @sample_rate = @playback.sample_rate.to_f
-        @device_rate = @playback.device_rate.to_f
-        @backend = @playback.backend
-        @device_name = @playback.device_name
-        @period = @playback.period
-        @device_buffer = @period * @playback.periods
-        @jack = @backend == :jack
-        @period_changes = @jack ? FastAudio.jack_period_changes : nil
-
-        # The queue the profile asked for, at the card's rate (the playback
-        # keeps at least two periods; #follow_period recomputes from it)
-        @wanted_queue = (queue * @device_rate / requested_rate).ceil
-        @base_queue = @playback.queue_limit
-        rule = { base: @base_queue, max: @playback.max_queue, rate: @device_rate, profile: @profile, say: ->(text, severity) { say(text, severity) } }
-        @rule = @hold && @adaptive ? QueueRule::Hold.new(settings: @hold, **rule) : QueueRule::Grow.new(**rule)
+        open_playback(nil)
 
         if @playback.resampling?
           warn "#{@device_name} runs at #{@device_rate.round} Hz; resampling from #{requested_rate} Hz (#{resample})"
@@ -570,6 +538,40 @@ module MB
         @playback.closed?
       end
 
+      # True if the sound card stopped by itself (unplugged, its server gone,
+      # or the JACK server dropped the shared client): #write raises
+      # FastAudio::Error until #reopen (Reconnector does that).
+      def stopped?
+        @playback.stopped?
+      end
+
+      # True if this output has to #reopen to play again: its device
+      # stopped, or (JACK) its ports went with a shared client that the
+      # server dropped (Reconnector).
+      def reconnect_needed?
+        return true if @playback.stopped?
+        @jack && (Jack.lost? || @jack_generation != Jack.generation)
+      end
+
+      # Opens the sound card again with the same settings (Reconnector,
+      # after the device or its server went away): on JACK the same ports
+      # on the shared client (which must be open again; their connections
+      # are Reconnector's), else the same device (by name or index, or the
+      # default) on the backend that opened.  The queue starts over at the
+      # profile's size.  Raises FastAudio::Error (or Unavailable) if it
+      # can't open yet, leaving the stopped output as it was.  Returns
+      # self.
+      def reopen
+        old = @playback
+        if @asking
+          @asking = false
+          Jack.release_period(self)
+        end
+        open_playback(@jack ? @jack_names : nil, reopen: true)
+        old.close
+        self
+      end
+
       # The full names of this output's ports on the shared JACK client (see
       # MB::Sound::Jack), or nil if it isn't a JACK output.
       def jack_ports
@@ -612,6 +614,87 @@ module MB
       alias to_s inspect
 
       private
+
+      # Opens the sound card with the settings #initialize worked out
+      # (@open_settings) and sets what follows from it.  +jack_names+
+      # (#reopen) are the JACK ports to register again: the reopen stays on
+      # JACK and connects nothing (Reconnector makes the old connections
+      # again); nil (a new output) names new ports, connects them once, and
+      # falls back to the next backend if no JACK server answers.
+      # +:reopen+ leaves stderr alone (see .opening).
+      def open_playback(jack_names, reopen: false)
+        s = @open_settings
+        backends = s[:backends]
+        cue = s[:cue]
+        playback = nil
+
+        if backends&.first == :jack
+          # Ports on the shared JACK client (see MB::Sound::Jack), falling
+          # back to the other backends if no JACK server answers
+          begin
+            names = jack_names || Jack.port_names('out', @device_channels - cue)
+            names += Jack.port_names('cue', cue) if cue > 0 && jack_names.nil?
+            # (before the playback opens, so it starts at the period it
+            # gets; Jack.ask_period waits briefly for PipeWire's answer)
+            jack_rate = Jack.info&.dig(:sample_rate).to_i
+            ask_frames = jack_rate > 0 ? (@buffer_size * jack_rate / s[:requested_rate].to_f).round : @buffer_size
+            @asking = @ask_period && Jack.asking?(ask_frames)
+            Jack.ask_period(self, ask_frames) if @asking
+            playback = FastAudio::Playback.new(
+              backends, -1, self.class.client_name, @channels, @device_channels, s[:requested_rate], 0, 0,
+              s[:queue], s[:capture], s[:quality], false, s[:max_queue], names, @concealment
+            )
+            @jack_connections = jack_names ? [] : Jack.connect(playback.jack_ports, s[:device], output: true)
+          rescue FastAudio::Error => e
+            Jack.release_period(self) if @asking
+            @asking = false
+            raise if jack_names
+            backends = backends.drop(1)
+            raise if backends.empty?
+            s[:backends] = backends # (a reopen tries what opened)
+            warn "JACK: #{e.message}; trying #{backends.join(', ')}"
+          end
+        end
+
+        playback ||= begin
+          open = -> {
+            FastAudio::Playback.new(
+              backends, self.class.device_index(s[:device], backends: backends), self.class.client_name,
+              @channels, @device_channels, s[:requested_rate], s[:device_rate], s[:period], s[:queue], s[:capture],
+              s[:quality], s[:set_device_rate], s[:max_queue], nil, @concealment
+            )
+          }
+          # (a reopen runs on Reconnector's thread, where capturing the
+          # process's stderr would break other threads' writes to it)
+          reopen ? open.call : self.class.opening(kind: :output, &open)
+        end
+        @playback = playback
+        @underruns_seen = 0
+        @last_write = nil
+        @last_exit = nil
+        @busy = 0.0
+        @busy_frames = 0
+        @load = nil
+
+        @sample_rate = playback.sample_rate.to_f
+        @device_rate = playback.device_rate.to_f
+        @backend = playback.backend
+        @device_name = playback.device_name
+        @period = playback.period
+        @device_buffer = @period * playback.periods
+        @jack = @backend == :jack
+        @period_changes = @jack ? FastAudio.jack_period_changes : nil
+        @jack_names = @jack ? playback.jack_ports.map { |n| n.split(':', 2).last } : nil
+        @jack_generation = @jack ? Jack.generation : nil
+
+        # The queue the profile asked for, at the card's rate (the playback
+        # keeps at least two periods; #follow_period recomputes from it)
+        @wanted_queue = (s[:queue] * @device_rate / s[:requested_rate]).ceil
+        @base_queue = playback.queue_limit
+        rule = { base: @base_queue, max: playback.max_queue, rate: @device_rate, profile: @profile, say: ->(text, severity) { say(text, severity) } }
+        @rule = @hold && @adaptive ? QueueRule::Hold.new(settings: @hold, **rule) : QueueRule::Grow.new(**rule)
+        nil
+      end
 
       # The largest queue (frames at +rate+) an adaptive output grows to: the
       # :safe profile's.

@@ -37,7 +37,7 @@ module MB
         def write_output(bufs)
           output.write(bufs)
         rescue FastAudio::Error, IOError => e
-          raise unless Thread.current.equal?(@thread) && output.respond_to?(:reconnect_needed?) && output.reconnect_needed?
+          raise unless Thread.current[:mb_sound_render_session].equal?(self) && output.respond_to?(:reconnect_needed?) && output.reconnect_needed?
           @output_lost = e
         end
 
@@ -45,6 +45,7 @@ module MB
         # until the output goes away (then Reconnector takes over, and the
         # thread ends quietly).
         def render_loop
+          Thread.current[:mb_sound_render_session] = self # (before @thread is set: see #write_output)
           render_or_pause until @closed || @output_lost # (pauses fade out and in; see PauseFade)
           return unless (e = @output_lost)
 

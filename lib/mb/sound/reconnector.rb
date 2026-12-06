@@ -73,6 +73,7 @@ module MB
       @pending = []
       @restored = 0
       @last_error = nil
+      @jack_reopen = false
 
       class << self
         # :connected, :retrying, or :gave_up (see TRANSITIONS).
@@ -198,6 +199,7 @@ module MB
             @snapshot = nil
             @lost_at = nil
             @last_error = nil
+            @jack_reopen = false
             @stopping = false
           }
           nil
@@ -273,9 +275,13 @@ module MB
         # something couldn't open yet (what did open stays open).
         def attempt
           @attempt_lock.synchronize do
-            if Jack.lost?
+            # (Jack.reopen closes the lost client first, so a failed open
+            # leaves no lost client behind to tell the next attempt)
+            @jack_reopen = true if Jack.lost?
+            if @jack_reopen
               @snapshot ||= Jack.remembered_connections
               Jack.reopen
+              @jack_reopen = false
             end
             devices.select(&:reconnect_needed?).sort_by { |d| order_of(d) }.each(&:reopen)
             restore_connections

@@ -35,6 +35,7 @@ require_relative 'session/stems'
 require_relative 'session/cue'
 require_relative 'session/monitor_trim'
 require_relative 'session/pause_fade'
+require_relative 'session/reconnect'
 require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
 require_relative 'session/buses'
@@ -105,6 +106,7 @@ module MB
       include Stems
       include MonitorTrim
       include PauseFade
+      include Reconnect
       include TransportPause
       include SafetyLimiter
       include UIFeed
@@ -365,6 +367,7 @@ module MB
         @paused = false
         @render_error = nil # (see #render_error)
         init_pause_fade
+        init_reconnect
         init_transport_pause
 
         @players = {}
@@ -1336,7 +1339,7 @@ module MB
 
         # The safety limiter (without a master chain) and the monitor trim
         # reach only the output (see SafetyLimiter, MonitorTrim)
-        output.write(pause_faded(monitored(cue_frame(safety_limited(mix), count)))) # with CUE (see Cue); pauses fade (PauseFade)
+        write_output(pause_faded(monitored(cue_frame(safety_limited(mix), count)))) # with CUE (see Cue); pauses fade (PauseFade); a gone output: Reconnect
         record_mix(mix, @frame - count)
         call_taps(mix)
         @ui_feed&.publish(self, mix, count, @load)
@@ -1597,6 +1600,7 @@ module MB
         return if @closed
         @closed = true
         ExitClose.unregister(self)
+        Reconnector.forget(self)
         @output.release_writer if @output.respond_to?(:release_writer) # (a virtual clock's; NullOutput)
         @thread&.join(5)
         MB::Sound::UI::Yielding.unfollow(@thread) if @thread && defined?(MB::Sound::UI::Yielding) # (yielders stop following it)
@@ -2563,13 +2567,14 @@ module MB
       # Starts the background rendering thread if it isn't running.
       def start_thread
         return if @thread&.alive?
+        return if Reconnector.waiting?(self) # (it starts the thread once the output is back)
 
         @thread = Thread.new do
           # Scheduled like interactive audio on macOS (QoS), so a busy
           # machine (e.g. waking the screen) doesn't starve the renderer
           FastAudio.boost_thread_priority
 
-          render_or_pause until @closed # (pauses fade out and in; see PauseFade)
+          render_loop # (until closed, or until the output goes away: Reconnect)
         rescue => e
           @render_error = e
           warn "Background session stopped with an error: #{e.class}: #{e.message}"

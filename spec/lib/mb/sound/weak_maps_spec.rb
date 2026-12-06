@@ -51,7 +51,7 @@ RSpec.describe('weak maps in lib/') do
     'ui/sound_panes.rb SHOWN', 'ui/sound_panes.rb KNOB_LINES', 'ui/sound_panes.rb CODE_LINES', 'ui/sound_panes.rb WRAPS',
     'ui/chrome.rb BADGES', 'ui/chrome.rb TITLES', 'ui/keys.rb HINTS', 'ui/signals.rb OURS', 'ui/picker.rb WORDS',
     'ui/picker.rb DETAILS', 'sequence/grid.rb ROW_NAMES', 'generative/key_follow.rb CACHE', 'arrangement/literal_binding.rb KEYS_BY_NODES',
-    'plan/installation.rb Plan.watch[obj]',
+    'plan/installation.rb Plan.watch[obj]', 'reconnector.rb @devices',
   ].freeze
 
   # The weak maps lib/ makes: { 'WeakKeyMap' => ["path NAME", ...], 'WeakMap' => [...] }, named by

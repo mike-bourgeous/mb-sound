@@ -73,7 +73,7 @@ module MB
         def render_or_pause
           if next_pause_state == :paused
             n = buffer_size
-            output.write(Array.new(output.channels) { Numo::SFloat.zeros(n) })
+            write_output(Array.new(output.channels) { Numo::SFloat.zeros(n) })
           else
             process_buffer
           end

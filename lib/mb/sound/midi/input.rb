@@ -188,10 +188,13 @@ module MB
             end
           end
 
+          @queue_bytes = queue_size * 16
+          @jack_generation = nil
           if @api == :jack
             @port_name = port_name || Jack.port_names('midi_in', 1, numbered: false).first
-            @input = FastAudio::JackMIDIInput.new(client, @port_name, queue_size * 16)
+            @input = FastAudio::JackMIDIInput.new(client, @port_name, @queue_bytes)
             @rate = Jack.info[:sample_rate].to_f
+            @jack_generation = Jack.generation
             FastAudio.jack_connect(@connected_to, @input.port_name) if @connected_to
           else
             @port_name = port_name || (@api == :core && connect.nil? ? client : 'midi_in')
@@ -215,6 +218,37 @@ module MB
           events = @input.read(false)
           warn_repeats if @input.repeated != 0
           events
+        rescue FastAudio::Error
+          raise unless reconnect_needed?
+
+          # Nothing arrives while the JACK server is gone (Reconnector
+          # reopens the port)
+          Reconnector.stopped(self)
+          NO_EVENTS
+        end
+
+        NO_EVENTS = [].freeze
+
+        # True if this input has to #reopen to receive again: its JACK port
+        # went with a shared client that the server dropped (Reconnector).
+        # RtMidi inputs (ALSA sequencer, CoreMIDI) don't depend on an audio
+        # server.
+        def reconnect_needed?
+          @api == :jack && !@input.closed? && (Jack.lost? || @jack_generation != Jack.generation)
+        end
+
+        # Opens the same JACK port again on the shared client (which must
+        # be open again; Reconnector makes the port's old connections).
+        # Messages queued in the old port are gone.  Returns self.
+        def reopen
+          return self unless @api == :jack
+
+          old = @input
+          @input = FastAudio::JackMIDIInput.new(DeviceOutput.client_name, @port_name, @queue_bytes)
+          @rate = Jack.info[:sample_rate].to_f
+          @jack_generation = Jack.generation
+          old.close
+          self
         end
 
         # Messages lost before #read_raw: too long for RtMidi's buffer (see
