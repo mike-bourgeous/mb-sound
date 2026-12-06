@@ -22,7 +22,8 @@ module MB
       # terminal, or on a dumb terminal, writes go out as before.
       #
       # Take::Output still keeps every such line for the take: when this
-      # hook is outside its hook (prepended later), it hands the text on.
+      # IO hook is outside its hook (prepended later), it hands the text on;
+      # warnings pass every hook on Warning's singleton class first.
       module AbovePrompt
         @lock = Mutex.new
         @pending = +''
@@ -34,18 +35,24 @@ module MB
           def write(*args)
             return super unless AbovePrompt.defer?
 
-            AbovePrompt.keep(args.join, singleton_class, Capture, Take::Output::Capture)
+            AbovePrompt.keep(args.join, take_after: AbovePrompt.take_after?(singleton_class))
             args.sum { |a| a.to_s.bytesize }
           end
         end
 
-        # Prepended to Warning's singleton class (Ruby writes warnings to the
-        # original stderr without its #write).
+        # Prepended to the Warning module itself, below every hook on its
+        # singleton class (Take::Output's, UI::Messages', a spec's warning
+        # guard): those see each warning as before, and only the final
+        # write, which Ruby makes to the original stderr without its #write,
+        # waits for Reline's thread.  (Prepended to the singleton class at
+        # first, it hid the warning from the hooks below it whenever it
+        # kept it: a spec's warning guard saw a deliberate warning in one
+        # run and not in others.)
         module WarningCapture
           def warn(msg, category: nil, **kw)
             return super unless AbovePrompt.defer?
 
-            AbovePrompt.keep(msg.to_s, Warning.singleton_class, WarningCapture, Take::Output::WarningCapture)
+            AbovePrompt.keep(msg.to_s)
             nil
           end
         end
@@ -90,13 +97,13 @@ module MB
         end
 
         class << self
-          # Hooks $stdout, $stderr, Warning, and Reline's line editor.
+          # Hooks $stdout, $stderr, the Warning module, and Reline's line editor.
           # Idempotent; bin/sound.rb calls it.
           def install!
             return unless defined?(::Reline::LineEditor)
 
             ::Reline::LineEditor.prepend(Editor) unless ::Reline::LineEditor.ancestors.include?(Editor)
-            Warning.singleton_class.prepend(WarningCapture) unless Warning.singleton_class.include?(WarningCapture)
+            ::Warning.prepend(WarningCapture) unless ::Warning.ancestors.include?(WarningCapture)
             hook_ios
             @installed = true
             nil
@@ -123,15 +130,23 @@ module MB
             false
           end
 
-          # Keeps +text+ for Reline's thread to print.  The take keeps it
-          # too unless its own hook (+take_mod+ in +klass+'s ancestors)
-          # comes after +mod+ (and so has kept it already).
-          def keep(text, klass, mod, take_mod)
-            anc = klass.ancestors
-            ti = anc.index(take_mod)
-            Take::Output.wrote([text]) if ti.nil? || ti > anc.index(mod)
+          # Keeps +text+ for Reline's thread to print, and hands it to the
+          # take when Take::Output's hook comes after this one (+take_after+;
+          # it would never see it).  Warnings always reach Take::Output's
+          # hook first (WarningCapture sits below it).
+          def keep(text, take_after: false)
+            Take::Output.wrote([text]) if take_after
             @lock.synchronize { @pending << text }
             nil
+          end
+
+          # True if Take::Output's IO hook comes after Capture in +klass+'s
+          # ancestors (or is missing), so it hasn't seen a write Capture
+          # keeps.
+          def take_after?(klass)
+            anc = klass.ancestors
+            ti = anc.index(Take::Output::Capture)
+            ti.nil? || ti > anc.index(Capture)
           end
 
           # The text kept since the last call, or nil.

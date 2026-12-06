@@ -66,6 +66,12 @@ RSpec.describe('bin/sound.rb notices above the prompt', :aggregate_failures) do
     Process.wait(pid)
     pid = nil
     expect($?.success?).to eq(true)
+    # (the deliberate warning passes every Warning hook once, the warning
+    # guard's included, before its write waits for Reline: the deferral
+    # sits below them; it used to hide the warning from the hooks below it)
+    warned = WarningGuard.take_subprocess
+    expect(warned.map(&:message).grep(/a warned notice/).length).to eq(1), warned.inspect
+    expect(warned.map(&:message).grep_v(/a warned notice/)).to eq([])
   ensure
     if pid
       Process.kill(:KILL, pid) rescue nil
