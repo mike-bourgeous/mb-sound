@@ -141,6 +141,11 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
     expect { expect(R.reconnect).to eq(true) }.to output("Audio is connected; nothing to reconnect\n").to_stdout
   end
 
+  it 'is the console command `reconnect`, with a help page' do
+    expect { expect(MB::Sound.reconnect).to eq(true) }.to output("Audio is connected; nothing to reconnect\n").to_stdout
+    expect(MB::Sound::Help::TOPICS.fetch(:files).commands).to include(:reconnect)
+  end
+
   it 'forgets a Session that closes while it waits' do
     ramp_session
     allow(@out).to receive(:reopen).and_raise(MB::Sound::FastAudio::Error, 'no device yet')

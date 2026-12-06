@@ -481,6 +481,22 @@ module MB
         output
       end
 
+      # Reconnects audio now after the audio server (JACK, PipeWire) or the
+      # sound card went away: the same attempt that runs by itself in the
+      # background for a minute after audio goes away (Reconnector).  It
+      # reopens the shared JACK client with the same name, the same output,
+      # input, and MIDI ports, and their connections (to the speakers, MIDI
+      # keyboards, synths, wires, armed inputs), or the same sound card,
+      # then plays on where sound stopped, with the set as it was.  Returns
+      # true if audio is back (or never went away), false if the server or
+      # device still doesn't answer.
+      #
+      # Example (bin/sound.rb):
+      #     reconnect   # after "Audio: still gone after 60 s"
+      def reconnect
+        Reconnector.reconnect
+      end
+
       # With a +profile+ (:low, :default, :video, or :safe; see
       # DeviceOutput::PROFILES), plays background sounds through the sound
       # card with that latency from now on: the background session restarts
