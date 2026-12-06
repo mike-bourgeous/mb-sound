@@ -214,7 +214,8 @@ module MB
         # #apply_timing runs again), as a Hash
         # ({name:, from:, profile:, paced:, gap_ms:, short:} and +text+, a line ("terminal:
         # XTerm(390), unpaced"; "terminal: Konsole 23.08 (KONSOLE_VERSION,
-        # no XTVERSION answer), paced 12 ms"), for ui.frame_rate and NAV f.
+        # no XTVERSION answer), paced 12 ms"), for ui.frame_rate; +short+
+        # ("Konsole 23.08.5 paced", nil when unpaced) ends NAV f's readout.
         def terminal_info
           @terminal_info ||= describe_terminal
         end
@@ -233,7 +234,9 @@ module MB
             else @terminal_asked ? 'unknown (no XTVERSION answer)' : 'unknown'
             end
           how = paced ? "paced #{(gap * 1000).round} ms" : gap ? 'unpaced (ui.pace :exact)' : 'unpaced'
-          short = "#{tmux ? tmux : @terminal_answer || pr&.name || 'terminal?'}#{paced ? ' paced' : ''}"
+          # (NAV f's row names the terminal only when it paces writes: the
+          # row is full already; ui.frame_rate[:terminal] has the rest)
+          short = paced ? "#{@terminal_answer || pr.name} paced" : nil
           { name: name, from: from, profile: pr&.name, paced: paced, gap_ms: gap && (gap * 1000).round(1), text: "terminal: #{name}, #{how}", short: short }
         end
 
@@ -300,7 +303,7 @@ module MB
           # (what was detected, and whether writes are paced for it:
           # term-detect-1)
           term = terminal_info
-          text += " · #{term[:short]}"
+          text += " · #{term[:short]}" if term[:short]
           { terminal: term[:text], fps: f, cpu_ms: cpu, kb_per_s: kbs.round(1), pacing: pace, rates: @rates.to_h, live_panes: slow && { name: slow[0], fps: slow[1] }, text: text }
         end
 

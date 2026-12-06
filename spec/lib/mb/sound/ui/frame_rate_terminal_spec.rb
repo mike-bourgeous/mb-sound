@@ -66,7 +66,7 @@ RSpec.describe(MB::Sound::UI::FrameRate, :aggregate_failures) do
       expect($stdout.string).to eq('')
       expect(@tiles.terminal_info[:text]).to eq('terminal: XTerm(390), unpaced')
       expect(@tiles.frame_rate[:terminal]).to eq('terminal: XTerm(390), unpaced')
-      expect(@tiles.frame_rate[:text]).to end_with(' · XTerm(390)')
+      expect(@tiles.frame_rate[:text]).not_to include('XTerm', 'terminal', 'paced') # (NAV f's row: only a paced terminal is named)
     end
 
     it 'paces Konsole 23.08 by its answer and says once that it shows at most about 83 frames a second' do
@@ -120,7 +120,9 @@ RSpec.describe(MB::Sound::UI::FrameRate, :aggregate_failures) do
   # console's startup answer, so a new one can't trust the environment
   # alone)
   it 'goes by the console\'s startup answer on every screen that paces frames' do
-    screens = ObjectSpace.each_object(Class).select { |c| c < described_class }
+    # (named classes that include it themselves: other specs' anonymous
+    # subclasses of a screen don't count)
+    screens = ObjectSpace.each_object(Class).select { |c| c < described_class && c.name && !(c.superclass < described_class) }
     expect(screens).to include(ui::Band, ui::Tiles)
     term = UIHelpers::FakeTerminal.new(30, 100)
     build = {
