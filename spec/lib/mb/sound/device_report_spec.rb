@@ -261,6 +261,15 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
       }.not_to output.to_stderr
       expect(described_class.report(o).lines.last.chomp).to eq("Pull: #{line.delete_prefix('Audio out: ')}")
 
+      # A change while playing prints its plain line only; `latency` still
+      # says why (fixes-24, the maintainer, 2026-12-06: "Open and latency
+      # only")
+      jack(128)
+      expect {
+        expect { described_class.poll(session_of(o)) }.to output("Audio out: PipeWire now pulls 128 frames at a time (was 256)\n").to_stdout
+      }.not_to output.to_stderr
+      expect(described_class.report(o).lines.last.chomp).to start_with('Pull: PipeWire pulls 128 frames: another program (sound-179, node.force-quantum 256) keeps it smaller')
+
       forces(global: 128)
       expect(described_class.smaller_line(o, 128)).to include('pulls 128 frames: PipeWire\'s settings (clock.force-quantum 128) keeps it smaller')
       allow(MB::Sound::PipeWire).to receive(:forces).and_return(nil)
