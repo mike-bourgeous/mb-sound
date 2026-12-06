@@ -70,6 +70,10 @@ RSpec.describe('the shared JACK client across a server restart', :aggregate_fail
     FA.jack_connect('mbspec_rc:out_1', 'system:playback_1')
     FA.jack_disconnect('mbspec_rc:out_1', 'system:playback_1')
     FA.jack_forget('midi_out', 'mbspec_rc:midi_in')
+    # (the server announces the disconnection on its notification thread,
+    # which can come after jack_disconnect sees the graph change: slower
+    # under Valgrind)
+    wait.('the disconnection announced') { FA.jack_remembered.none? { |port, _, _| port == 'out_1' } }
     say.("after #{FA.jack_remembered.sort.inspect}")
     pb2.close
     min.close
