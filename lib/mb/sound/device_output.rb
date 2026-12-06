@@ -323,11 +323,10 @@ module MB
             names += Jack.port_names('cue', cue) if cue > 0
             # (before the playback opens, so it starts at the period it
             # gets; Jack.ask_period waits briefly for PipeWire's answer)
-            @asking = ask_period && Jack.asking?
-            if @asking
-              jack_rate = Jack.info&.dig(:sample_rate).to_i
-              Jack.ask_period(self, jack_rate > 0 ? (@buffer_size * jack_rate / requested_rate.to_f).round : @buffer_size)
-            end
+            jack_rate = Jack.info&.dig(:sample_rate).to_i
+            ask_frames = jack_rate > 0 ? (@buffer_size * jack_rate / requested_rate.to_f).round : @buffer_size
+            @asking = ask_period && Jack.asking?(ask_frames)
+            Jack.ask_period(self, ask_frames) if @asking
             @playback = FastAudio::Playback.new(
               backends, -1, self.class.client_name, channels, @device_channels, requested_rate, 0, 0,
               queue, capture, quality, false, max_queue, names, @concealment

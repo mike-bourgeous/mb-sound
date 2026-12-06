@@ -17,9 +17,23 @@ module MB
       # Seconds .ask_period waits for the server to take a new period.
       ASK_WAIT = 0.25
 
-      # Environment variables through which the user asks PipeWire's JACK
-      # for a quantum himself; while one is set, .ask_period asks nothing.
+      # Environment variables through which the user (or the system: Ubuntu
+      # Studio exports PIPEWIRE_QUANTUM from /etc/profile.d into every login
+      # session) asks PipeWire's JACK for a quantum, "frames/rate": a
+      # force (PIPEWIRE_QUANTUM: node.force-quantum) or a request
+      # (PIPEWIRE_LATENCY: node.latency).  See USER_PERIOD_POLICY.
       USER_PERIOD_ENV = %w[PIPEWIRE_QUANTUM PIPEWIRE_LATENCY].freeze
+
+      # What a quantum in USER_PERIOD_ENV means for .ask_period
+      # (pw-quantum-1, the maintainer's pick of 2026-12-06): :smaller asks
+      # anyway when the output wants fewer frames than the variable names
+      # (the variable is often inherited, not chosen: `latency :low` wins),
+      # and leaves the variable alone when it names the same or fewer;
+      # :respect asks nothing while one is set (the policy before); :ignore
+      # asks as if none were set.  A node quantum in PIPEWIRE_PROPS, or a
+      # variable whose value isn't "frames[/rate]", always counts as the
+      # user's choice.
+      USER_PERIOD_POLICY = :smaller
 
       class << self
         # Opens the shared client (named DeviceOutput.client_name) if needed,
@@ -110,15 +124,17 @@ module MB
 
         # Asks the server for +frames+ per cycle on behalf of +owner+ (a
         # DeviceOutput, which calls .release_period when it closes), if the
-        # client is under PipeWire's JACK (.pipewire?) and the user didn't
-        # ask PipeWire for a quantum himself (USER_PERIOD_ENV, or
-        # node.latency/node.force-quantum in PIPEWIRE_PROPS).  The request
+        # client is under PipeWire's JACK (.pipewire?) and the environment
+        # doesn't settle the quantum (.asking?: a USER_PERIOD_ENV quantum of
+        # +frames+ or fewer, or node.latency/node.force-quantum in
+        # PIPEWIRE_PROPS; a larger inherited quantum is asked over, by
+        # USER_PERIOD_POLICY).  The request
         # is the smallest that open owners asked for, made once the server's
         # period is larger than an owner's (and followed while any owner
         # asks: `latency :default` after `latency :low` asks for 512 again);
         # with no owner left it is taken back.  Waits up to ASK_WAIT for the
         # server to take a new request.  Returns the frames asked for, or
-        # nil when nothing was asked (not PipeWire, the user's own setting,
+        # nil when nothing was asked (not PipeWire, the environment's setting,
         # or the server's period already small enough).
         #
         # Under PipeWire the request is jack_set_buffer_size, which
@@ -131,7 +147,7 @@ module MB
         # servers are never asked: jack_set_buffer_size changes every
         # client's period there, with a glitch.
         def ask_period(owner, frames)
-          return nil unless asking?
+          return nil unless asking?(frames)
 
           (@asks ||= {})[owner.object_id] = Integer(frames)
           apply_period
@@ -151,12 +167,30 @@ module MB
           @asked
         end
 
-        # True if .ask_period would ask: PipeWire's JACK, without the user's
-        # own quantum setting in the environment.
-        def asking?
+        # True if .ask_period would ask for +frames+ (nil: any request):
+        # PipeWire's JACK, and nothing in the environment that
+        # USER_PERIOD_POLICY lets win (see .user_period).
+        def asking?(frames = nil)
           return false unless open? && pipewire?
-          return false if USER_PERIOD_ENV.any? { |k| !ENV[k].to_s.empty? }
-          !ENV['PIPEWIRE_PROPS'].to_s.match?(/node\.(latency|force-quantum)/)
+          return false if ENV['PIPEWIRE_PROPS'].to_s.match?(/node\.(latency|force-quantum)/)
+
+          name, value, q = user_period
+          return true if name.nil? || USER_PERIOD_POLICY == :ignore
+          return false if USER_PERIOD_POLICY == :respect || q.nil?
+          frames.nil? || Integer(frames) < q
+        end
+
+        # The first quantum setting of USER_PERIOD_ENV in the environment,
+        # as [name, value, frames] (frames nil when the value isn't
+        # "frames[/rate]"), or nil when none is set.
+        def user_period
+          USER_PERIOD_ENV.each do |k|
+            v = ENV[k].to_s.strip
+            next if v.empty?
+            q = v[%r{\A(\d+)(?:/\d+)?\z}, 1]&.to_i
+            return [k, v, q&.positive? ? q : nil]
+          end
+          nil
         end
 
 
@@ -214,7 +248,7 @@ module MB
         def apply_period(wait: true)
           want = @asks&.values&.min
           if want.nil?
-            FastAudio.jack_set_buffer_size(0) if @asked && open? # (0: PipeWire takes the force back)
+            FastAudio.jack_set_buffer_size(release_frames) if @asked && open?
             @asked = nil
             return nil
           end
@@ -227,6 +261,14 @@ module MB
           @asked = want
           wait_for_period(want) if wait
           want
+        end
+
+        # What the last release sets the node's force back to: what an
+        # inherited PIPEWIRE_QUANTUM had forced before mb-sound asked over
+        # it, else 0 (PipeWire takes the force back).
+        def release_frames
+          name, _, q = user_period
+          name == 'PIPEWIRE_QUANTUM' && q ? q : 0
         end
 
         # Waits up to ASK_WAIT for the server's period to become +frames+.
