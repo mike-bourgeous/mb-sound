@@ -229,7 +229,7 @@ module MB
         def strip_all_change(kind, at:, fade:, start_time:, &update)
           fade = bars_or_nil(fade) if fade
           time = start_time ? start_time.to_r : launch_time(at, [], default: nil)
-          [change(kind, :strip, time, data: { fade: fade }) { |_t| update.call; apply_strip(fade) }]
+          [change(kind, :strip, time, data: { fade: fade, all: true }) { |_t| update.call; apply_strip(fade) }]
         end
 
         # Every mute and solo flag, for undo.
