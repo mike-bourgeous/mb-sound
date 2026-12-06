@@ -673,14 +673,15 @@ module MB
 
         public
 
+        # (with the segment layout as its extra, as Envelope#plan_snapshot)
         def plan_snapshot
-          Plan::Snapshot.capture(self, [:@state, :@time, :@start_time, :@idle_at_start, :@frames])
+          Plan::Snapshot.capture(self, [:@state, :@time, :@start_time, :@idle_at_start, :@frames], state_layout)
         end
 
         def plan_restore(snapshot)
           snapshot.data.each do |iv, v|
             if iv == :@state
-              @state[0..] = v # plans hold this NArray
+              restore_state(v, Envelope.snapshot_layout(snapshot)) # (in place: plans hold this NArray)
             else
               instance_variable_set(iv, v)
             end
