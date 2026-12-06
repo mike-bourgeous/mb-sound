@@ -386,6 +386,45 @@ module MB
           x + width
         end
 
+        # A meter (see #meter) +width+ cells wide with +str+ right-aligned
+        # over its end: the bar in +role+ up to the text; the text in
+        # +text_role+ where the bar is empty and reversed in +over+'s color
+        # where it is filled (a cell at least half full), so the bar reads
+        # on through the digits in every theme (the terminal's own
+        # background becomes the digits' color).  A text wider than the
+        # meter starts where the meter does.  Allocates nothing on a native
+        # grid.  Returns the column after the meter (or the text).
+        def meter_text(fraction, str, width: @w, x: 0, y: @row, role: :key, text_role: :text, over: role)
+          f = fraction.to_f
+          f = 0.0 unless f.finite?
+          eighths = (f.clamp(0.0, 1.0) * width * 8).round
+          n = str.length
+          ts = width > n ? width - n : 0
+          if ts > 0
+            run = (Thread.current[:mb_sound_meter_run] ||= +'')
+            run.clear
+            i = 0
+            while i < ts
+              e = eighths - i * 8
+              run << EIGHTHS[e < 0 ? 0 : e > 8 ? 8 : e]
+              i += 1
+            end
+            text(x, y, run, role)
+          end
+          tx = x + ts
+          text(tx, y, str, text_role)
+          k = (eighths + 4) / 8 - ts # (text cells over the filled part: at least half full)
+          k = n if k > n
+          room = @w - tx
+          limit = n > room ? room - 1 : room # (an ellipsis keeps its cell)
+          k = limit if k > limit
+          if k > 0 && y >= 0 && y < @h && tx >= 0
+            attr = Cells::REVERSE | (MB::Term::Themes.bold?(over) ? Cells::BOLD : 0)
+            put_limited(@x + tx, @y + y, str, Cells.pack(Theme.rgb(over)), attr, k)
+          end
+          x + (width > n ? width : n)
+        end
+
         # A sparkline of +values+ from +lo+ to +hi+ (the last values that
         # fit +width+).  Returns the column after it.
         def sparkline(values, lo: 0.0, hi: 1.0, width: @w, x: 0, y: @row, role: :key)

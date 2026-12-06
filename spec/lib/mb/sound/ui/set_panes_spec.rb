@@ -160,7 +160,7 @@ RSpec.describe('UI round 4 panes', :aggregate_failures) do
       lines = draw(:racks, snap, w: 50)
       expect(lines[0]).to eq('bass/dub  effect  lat 72 smp')
       expect(lines[1]).to eq('  in sig:audio side:audio?  out audio')
-      expect(lines[2]).to match(/\A  space\s+█+.*0\.6 0\.\.1\z/)
+      expect(lines[2]).to match(/\A  space\s+█+.*0\.60 0\.\.1\z/)
       expect(lines[3]).to match(/\A  tone\s+█+.*1800 Hz 600\.\.8000 exp\z/)
       expect(draw(:racks, ui_fake_snapshot.with(slow: ui_fake_slow.with(racks: [].freeze)))[0]).to start_with('no racks')
     end
@@ -400,7 +400,7 @@ RSpec.describe('UI round 4 panes', :aggregate_failures) do
       pump = Thread.new { until stop; @session.process_buffer; sleep 0.005; end }
       expect(@term.wait_for('t> ')).to eq(true)
       @tiles.show(:racks, at: :queue)
-      expect(@term.wait_for(/space .*0\.3 0\.\.1/)).to eq(true), @term.text
+      expect(@term.wait_for(/space .*0\.30 0\.\.1/)).to eq(true), @term.text
       expect(wait_until { @session.knobs.keys.any? { |k| k.to_s.end_with?('dub/space') } }).to eq(true)
       @term.write("\x1d")
       expect(@term.wait_for(' NAV ')).to eq(true)
