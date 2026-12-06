@@ -157,6 +157,11 @@ MB::Sound::UI::FirstLineSpaces.install!
 MB::Sound::UI::BackspaceJoins.install!
 MB::Sound::UI::NudgeKeys.install!
 
+# Up and Down walk the lines in the order they ran, as the screen shows them:
+# repeats stay, and edits to a recalled line are dropped once a line runs
+# (MB::Sound::UI::ReplHistory)
+MB::Sound::UI::ReplHistory.install!
+
 # Pry 0.16 reads with Reline's multiline editor, which treats piped input as
 # one paste and evaluates it as a single block (so `printf 'a\nb\n' |
 # bin/sound.rb` stopped at the first error and printed no results).  Read
