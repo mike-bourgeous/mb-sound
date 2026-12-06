@@ -44,7 +44,15 @@ module MB
       # typed while paused landed (Session#pause_held_frames; nil
       # otherwise): the timeline stands still then, so its position can't
       # tell those lines apart (pause-tails-1).
-      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, keyword_init: true)
+      #
+      # +started+ is the monotonic clock (MB::U.clock_now) when the line
+      # began, and +took+ its wall time in seconds once it finished (nil
+      # while it runs): in the console from #begin_line until Pry asks for
+      # the next prompt (Take::Output's window: the evaluation and the
+      # printing of its result, not the typing of the next line), for #line
+      # until its code returns.  Only #save_debug writes it (`# took 1.84 s`;
+      # take-timing-1).
+      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, keyword_init: true)
 
       # Commands that play in the foreground or show things (they would
       # block or draw during a replay), skipped by replays: lines that start
@@ -268,7 +276,7 @@ module MB
         line = @mutex.synchronize {
           @next_id += 1
           Line.new(id: @next_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
-                   held: session.pause_held_frames)
+                   held: session.pause_held_frames, started: MB::U.clock_now)
         }
         @mutex.synchronize { @lines << line }
         @printed_lock.synchronize do
@@ -332,18 +340,40 @@ module MB
         @printed_lock.synchronize { [@printed.map(&:dup), @printed_dropped] }
       end
 
-      # Stops recording the current line (Pry's :after_eval hook).
+      # Stops recording the current line (Pry's :after_eval hook).  Its
+      # time runs on until the next prompt (see #finish_line).
       def end_line
         Session.set_context_fields(take_line: nil)
       end
 
+      # Records +line+'s wall time (Line#took) unless it has one: Take::Output
+      # calls it when Pry asks for the next prompt, #line when its code
+      # returns.  One clock read; nothing allocated.
+      def finish_line(line)
+        line.took ||= MB::U.clock_now - line.started if line&.started
+        nil
+      end
+
       # Evaluates +code+ in +binding+ as a console line (for scripts and
-      # specs that perform without Pry).  Returns the result.
+      # specs that perform without Pry, and the UI's lines).  Returns the
+      # result.
       def line(code, binding)
-        begin_line(code)
+        l = begin_line(code)
         binding.eval(code)
       ensure
+        finish_line(l)
         end_line
+      end
+
+      # A line's wall time as save_debug writes it: whole milliseconds
+      # under a second ("took 12 ms", "took <1 ms"), else seconds with two
+      # decimals ("took 1.84 s"); "still running when saved" without one.
+      def self.took_text(seconds)
+        return 'still running when saved' if seconds.nil?
+        ms = (seconds * 1000).round
+        return 'took <1 ms' if ms < 1
+        return "took #{ms} ms" if ms < 1000
+        format('took %.2f s', seconds)
       end
 
       # The journal entries for the changes this take's lines made.
@@ -482,13 +512,15 @@ module MB
           by_line = entries.select(&:line).group_by(&:line)
           out << "  # Console output as comments (take.save_debug; a replay ignores them): `# printed:`\n"
           out << "  # lines under the console line that printed them, `# printed at <bar position>:`\n"
-          out << "  # lines other threads printed between lines.\n"
+          out << "  # lines other threads printed between lines; `# took 1.84 s` is a line's wall time\n"
+          out << "  # from its start until the console's next prompt.\n"
           out << "  # (the oldest #{dropped} printed line#{dropped == 1 ? ' was' : 's were'} dropped: a take keeps #{Output::LIMIT})\n" if dropped > 0
         end
         lines.each do |l|
           printed_between(out, between, seqs[l.id]) if printed
           if l.skipped
             out << "  # skipped (foreground): #{l.code.lines.first.to_s.strip}\n"
+            took_line(out, l) if printed
             printed_lines(out, by_line[l.id]) if printed
             next
           end
@@ -499,6 +531,7 @@ module MB
           out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}\n"
           l.code.each_line { |c| out << "    #{c.chomp}\n" }
           out << "  RUBY\n"
+          took_line(out, l) if printed
           printed_lines(out, by_line[l.id]) if printed
         end
         printed_between(out, between, nil) if printed
@@ -653,6 +686,11 @@ module MB
       # "1 line", "3 lines".
       def count_of(n, noun)
         "#{n} #{noun}#{n == 1 ? '' : 's'}"
+      end
+
+      # Writes line +l+'s wall time as a comment (see .took_text).
+      def took_line(out, l)
+        out << "  # #{Take.took_text(l.took)}\n"
       end
 
       # Writes the kept Output::Entry rows of a console line as comments.
