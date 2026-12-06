@@ -35,10 +35,12 @@ module MB
         # it overlaps the next note); +tie+ is true for a step that holds the
         # previous note one more step (MB::Sound::Tie); +reverse+ is true for
         # a note played backwards (Sequence::Event's reverse mark; set by
-        # `Step.new(reverse: true)`, no DSL word yet).  Marks return new
+        # `Step.new(reverse: true)`, no DSL word yet); +nudge+ moves the note
+        # that fraction of its step earlier (negative) or later (a grid's
+        # `<` and `>` marks, Grid::NUDGE each; nil for none).  Marks return new
         # Steps and chain in any order: `~!A1`, `!A1.up`, `A1.!.~`,
         # `A1.acc.s!.n8`.
-        Step = Struct.new(:value, :length, :velocity, :probability, :legato, :clip, :accented, :slid, :tie, :condition, :fill_mark, :pitch, :flam, :chord, :reverse, keyword_init: true) do
+        Step = Struct.new(:value, :length, :velocity, :probability, :legato, :clip, :accented, :slid, :tie, :condition, :fill_mark, :pitch, :flam, :chord, :reverse, :nudge, keyword_init: true) do
           # #pitch and #flam below replace the members' readers (and read them
           # without an argument).
           remove_method :pitch, :flam
@@ -271,7 +273,10 @@ module MB
               if s.clip
                 events.concat(s.clip.events.map { |e| e.with(start: e.start + t) })
               elsif !s.rest?
-                held = [s, t, len, len, s.slid]
+                # (a nudged step's note starts off the step, drum-grid-1;
+                # notes nudged before the clip's start keep their early
+                # start, see Clip#first_cycle_events)
+                held = [s, s.nudge ? t + s.nudge * len : t, len, len, s.slid]
               end
             end
             t += len
@@ -399,10 +404,17 @@ module MB
             if s.tie? && !units.empty?
               units.last << s
             else
+              # (a nudged note mirrors too: early becomes late, as
+              # Clip#reverse mirrors its start)
+              s = Step.new(**s.to_h, nudge: -s.nudge) if s.nudge
               units << [s.clip ? Step.new(**s.to_h.merge(clip: s.clip.reverse)) : s]
             end
           end
-          Seq.new(units.reverse.flatten(1), seed: @seed, loop: @loop, align: @align)
+          steps = units.reverse.flatten(1)
+          # (and, as Clip#reverse, never before the start: a late last
+          # note reversed starts on the first step)
+          steps[0] = Step.new(**steps[0].to_h, nudge: nil) if steps[0]&.nudge&.negative?
+          Seq.new(steps, seed: @seed, loop: @loop, align: @align)
         end
         alias retrograde reverse
 

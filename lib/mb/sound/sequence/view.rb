@@ -86,7 +86,8 @@ module MB
         # drawn as ?, so every event with a chance shows).
         def self.cycle_events(clip, cycle)
           list = clip.looping? ? clip.events_for(cycle) : clip.events
-          list.select { |e| e.start >= 0 && e.start < clip.length }
+          # (a note nudged early before the start shows on the first step)
+          list.select { |e| e.start < clip.length && (e.start >= 0 || e.end_time > 0) }
         end
 
         # [steps per whole note, exact?] for +events+ within +length+.

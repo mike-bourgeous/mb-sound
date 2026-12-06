@@ -32,7 +32,9 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     ['chop with toms', 'chop([1, 4], [2, 0, rev: true], 0, pitch: :toms, reverse: :skip)', false],
   ].freeze
 
-  def chars = %w[x X . . . ? 5]
+  # (drum-grid-1: nudged hits, `<x` early and `>5` late, so notes off the
+  # step, an early downbeat included, go through every transform)
+  def chars = @plain ? %w[x X . . . ? 5] : %w[x X . . . ? 5 <x >5]
 
   # A seeded random grid kit: 1-4 rows of GM drums, all +steps+ long
   # (polymetric: 4, 6, or 8 steps a row) at 16ths, maybe looping.
@@ -170,6 +172,7 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
   end
 
   it 'shows random kits as grid rows that parse back to the same rows' do
+    @plain = true # (show draws nudged hits on their nearest step; Clip#to_grid writes the marks)
     rng = Random.new(RSpec.configuration.seed + 3)
     12.times do
       kit = random_kit(rng, polymeter: rng.rand < 0.5)

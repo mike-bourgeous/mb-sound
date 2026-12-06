@@ -28,6 +28,48 @@ RSpec.describe(MB::Sound::Sequence::Grid) do
     end
   end
 
+  # drum-grid-1: nudge marks for played notes off the grid (Clip#to_grid)
+  describe 'nudge marks' do
+    let(:unit) { described_class::NUDGE }
+
+    it 'moves the next hit early or late by NUDGE of a step each, without taking a step' do
+      s = described_class.parse(16, 'x...<x...>>9...<<<x...', value: 36)
+      expect(s.length).to eq(1)
+      expect(s.events.map { |e| [e.start, e.length] }).to eq([
+        [0r, 1/16r], [4/16r - unit / 16, 1/16r], [8/16r + 2 * unit / 16, 1/16r], [12/16r - 3 * unit / 16, 1/16r],
+      ])
+      expect(s.steps.map(&:nudge).compact).to eq([-unit, 2 * unit, -3 * unit])
+    end
+
+    it 'raises for marks that are not right before a hit, mixed, too many, or at the end' do
+      expect { described_class.parse(16, 'x<.') }.to raise_error(ArgumentError, /right before a hit, not before "\."/)
+      expect { described_class.parse(16, '< x') }.to raise_error(ArgumentError, /right before a hit/)
+      expect { described_class.parse(16, '<>x') }.to raise_error(ArgumentError, /mixes < and >/)
+      expect { described_class.parse(16, '<<<<x') }.to raise_error(ArgumentError, /At most 3 nudge marks/)
+      expect { described_class.parse(16, 'x...<') }.to raise_error(ArgumentError, /not at the end/)
+    end
+
+    it 'keeps a downbeat nudged early before the next bar of a seq of grids' do
+      beat = MB::Sound.seq(MB::Sound.grid(16, kick: 'x...x...'), MB::Sound.grid(16, kick: '<x...x..'))
+      expect(beat[:kick].events.map(&:start)).to eq([0r, 1/4r, 1/2r - unit / 16, 3/4r])
+    end
+
+    it 'plays an early downbeat of a loop at the end of the cycle before (at 0 in the first cycle)' do
+      loop = MB::Sound.grid(16, kick: '<x...x...').loop[:kick]
+      ons = loop.edges(0r, 1r).select { |_, type| type == :on }.map(&:first)
+      expect(ons).to eq([0r, 1/4r, 1/2r - unit / 16, 3/4r, 1r - unit / 16])
+
+      # (a looping stack of rows, as drum kits that play by note get it)
+      stack = MB::Sound.grid(16, kick: '<x...x...', snare: '..x.....').loop.to_clip
+      kicks = stack.edges(0r, 1r).select { |_, type, e| type == :on && e.value == 36 }.map(&:first)
+      expect(kicks).to eq(ons)
+    end
+
+    it 'shows a hit nudged before the start on the first step' do
+      expect(MB::Sound.grid(16, kick: '<x...x...').show(step: 16).rows[:kick]).to eq('x...x...')
+    end
+  end
+
   describe '.register' do
     after { described_class::SYMBOLS.delete('o') }
 
