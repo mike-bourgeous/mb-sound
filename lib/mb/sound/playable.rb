@@ -207,6 +207,12 @@ module MB
       # A one-line message for something that can't be played: its type and
       # the ways to play it that it has.
       def unplayable_message(sound)
+        if sound.is_a?(Sampler::SF2::Preset)
+          # (desktop-notes-5: a preset header from font.presets; its font
+          # plays it)
+          return "Can't play #{sound.inspect}: it names a preset of a font (from font.presets); " \
+                 "font.preset(#{sound.name.inspect}) or sf2(\"font\", preset: #{sound.name.inspect}) plays it"
+        end
         ways = []
         ways << '`play x.node`' if sound.respond_to?(:node) || sound.respond_to?(:to_node)
         ways << '`play x.synth { |v| v.hz.saw * v.amp_env }`' if sound.respond_to?(:synth)

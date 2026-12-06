@@ -82,7 +82,7 @@ module MB
             path = Sampler::FontPath.find(name) rescue nil
             next unless path
             font = Sampler::SF2.open(name) rescue next
-            next unless (font.preset(preset) rescue nil)
+            next unless (font.preset_header(preset) rescue nil)
             return [name, preset]
           end
           nil

@@ -84,6 +84,40 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect(f.play(m.seq(m::C4.n4).notes).sample(800).abs.max).to be > 0.01 # the first preset
     end
 
+    # desktop-notes-5: his `gm = sf2(font)`, then `track :clicks,
+    # gm.preset('Gun Shot')` ("Can't play MB::Sound::Sampler::SF2::Preset"),
+    # and "What does it mean to load a soundfont without a preset: then?"
+    it 'plays font.preset(name) as sf2(font, preset: name) does, says what a font is for, and names the preset a whole font plays on a track' do
+      f = m.sf2(path)
+      inst = f.preset('Warm Pad')
+      expect(inst).to be_a(MB::Sound::Sampler::Instrument)
+      expect(inst.lineage).to eq(m.sf2(path, preset: 'Warm Pad').lineage)
+      expect(inst.lineage.last).to eq(preset: 'Warm Pad') # (printed and saved as sf2("...", preset: "Warm Pad"))
+      expect(f.preset_header('Warm Pad')).to have_attributes(bank: 0, program: 89)
+      expect(f.inspect).to match(/\A#<SoundFont Spec Font \(spec\.sf2: 4 presets, \d+ samples\): \.presets lists them, \.presets\('pad'\) finds some, \.preset\('name'\) plays one>\z/)
+      expect(MB::Sound::Playable.unplayable_message(f.presets.first)).to eq(
+        "Can't play #<SF2 preset 000:000 Grand Piano>: it names a preset of a font (from font.presets); " \
+        'font.preset("Grand Piano") or sf2("font", preset: "Grand Piano") plays it'
+      )
+
+      s = MB::Sound::Session.new(realtime: false)
+      MB::Sound.live = true
+      out = StringIO.new
+      old = $stdout
+      $stdout = out
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:keys, f)
+        MB::Sound.track(:pad, f.preset('Warm Pad'))
+      }
+      $stdout = old
+      expect(out.string).to include("track :keys plays spec's first preset, 000:000 Grand Piano (one of 4: font.preset('name') or sf2(\"spec\", preset: ...) plays another; font.presets lists them)")
+      expect(out.string).not_to include('track :pad plays')
+    ensure
+      $stdout = old if old
+      MB::Sound.live = false
+      s&.close
+    end
+
     # sf2-friction-1: the maintainer's take of 2026-12-06 ("Might be nice
     # to have a search function by name here", after "Pad" matched five).
     it 'searches preset names by words: font.presets("pad"), and names the close ones when none match' do

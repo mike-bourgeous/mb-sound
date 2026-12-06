@@ -385,6 +385,7 @@ module MB
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
+        font_notice(name, voice) if voice.is_a?(Sampler::SF2::Font)
         check_quant(q) if q
         lead = 1.attack if lead == :attack
         check_offset(:lead, lead) unless lead.is_a?(Length::Attack)
@@ -1118,6 +1119,21 @@ module MB
       end
 
       private
+
+      # Says (live) which preset track +name+ plays when given a whole
+      # SoundFont +font+ of more than one preset (its first, as Playable
+      # plays a font), and how to choose another (desktop-notes-5: the
+      # maintainer's "What does it mean to load a soundfont without a
+      # preset: then?").  A one-preset font (a drum kit file) says nothing.
+      def font_notice(name, font)
+        return unless MB::Sound.live? && !Session.context&.replaying?
+        list = font.presets
+        return if list.length < 2
+
+        file = File.basename(font.path.to_s, '.*')
+        $stdout.puts "\e[2mtrack #{name.inspect} plays #{file}'s first preset, #{list.first} (one of #{list.length}: " \
+                     "font.preset('name') or sf2(#{file.inspect}, preset: ...) plays another; font.presets lists them)\e[0m"
+      end
 
       # (#rehearse after its checks) Plays the form's copy, then its first
       # section again in a new sandbox: the song's start, where every
