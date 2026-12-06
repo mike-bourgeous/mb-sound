@@ -133,16 +133,20 @@ RSpec.describe('bin/sound.rb with ui :tiles', :aggregate_failures) do
     type.('q')
     expect(alt_off.call).to eq(true), text.call
     type.("33\r")
-    expect(wait.('=> 33')).to eq(true), text.call
+    # (raised at once: a lost line leaves the console in a continuation
+    # prompt, where the steps below can't run)
+    raise "the kept line didn't come back:\n#{text.call}" unless wait.('=> 33')
     type.("kept + 1\r")
-    expect(wait.('=> 34')).to eq(true), text.call
+    raise "the kept line didn't come back:\n#{text.call}" unless wait.('=> 34')
 
     # exit with the tiles on: at_exit gives the terminal back
     type.("ui :tiles\r")
     expect(wait.(' REPL ')).to eq(true)
     type.("exit\r")
-    Process.wait(pid)
-    expect($?.success?).to eq(true)
+    d = MB::U.clock_now + 30
+    st = nil
+    sleep 0.05 until (st = Process.waitpid2(pid, Process::WNOHANG)) || MB::U.clock_now > d
+    expect(st&.last&.success?).to eq(true), text.call # (an exit within 30 s)
     sleep 0.1
     expect(lock.synchronize { [vt.alt?, vt.cursor_visible?, vt.bracketed_paste?] }).to eq([false, true, false])
   ensure
