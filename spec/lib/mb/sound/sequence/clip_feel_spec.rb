@@ -397,5 +397,81 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
       b = gen.bake(MB::Sound.strum(lfo), cycles: 12)
       expect_same_ons(played(b, 1).sort_by { |v, t| [t, v] }, played(g, 12).sort_by { |v, t| [t, v] })
     end
+
+    # clip-baked-2 (the maintainer, 2026-12-06: `L.gen.chord_pad.call.doubletime.strum(..., :alternate)`
+    # plays one chord per cycle, "so :alternate wouldn't alternate")
+    describe 'counts over the run (an :alternate or :random strum, a :random arp)' do
+      include BufferSizeHelpers
+
+      let(:gen) { MB::Sound::L.gen.chord_pad.call.doubletime }
+      let(:odd) { MB::Sound.seq([MB::Sound::C4, MB::Sound::E4, MB::Sound::G4], [MB::Sound::A3, MB::Sound::C4, MB::Sound::E4], [MB::Sound::F3, MB::Sound::A3, MB::Sound::C4]).n4.loop }
+
+      # The notes of each chord (note-ons at one time, within +window+
+      # whole notes of its first) in the order they're played.
+      def strokes(ons, window = 1/16r)
+        ons.sort_by { |v, t| [t, v] }.slice_when { |(_, a), (_, b)| b - a > window }.map { |c| c.sort_by { |v, t| [t, v] }.map(&:first) }
+      end
+
+      it 'plays one chord per cycle of the maintainer\'s generator (doubletime: one bar each)' do
+        expect(gen.length).to eq(1r)
+        (0...16).each do |k|
+          expect(gen.events_for(k).map(&:start).uniq).to eq([0r])
+        end
+      end
+
+      it 'alternates and shuffles chord after chord over 16+ cycles, as the live stream does' do
+        cases = {
+          'alternate strum on the generator' => [gen, :strum, [30.ms, :alternate]],
+          'random strum on the generator' => [gen, :strum, [30.ms, :random], { seed: 4 }],
+          'random arp on the generator' => [gen, :arp, [:random, 16], { seed: 5 }],
+          'alternate strum on a loop of three chords' => [odd, :strum, [20.ms, :alternate]],
+          'random strum on a loop' => [odd, :strum, [20.ms, :random], { seed: 6 }],
+          'random arp on a loop' => [odd, :arp, [:random, 16], { seed: 7 }],
+        }
+        cases.each do |name, (clip, op, args, kwargs)|
+          kwargs ||= {}
+          c = clip.public_send(op, *args, **kwargs)
+          expect(c).to be_a(MB::Sound::Sequence::Clip), name
+          cycles = (16 / clip.length).ceil
+          baked = played(c, cycles)
+          live = live_ons(clip.stream.public_send(op, *args, **kwargs), cycles * clip.length)
+          expect(baked.length).to be > 30, name
+          expect_same_ons(baked.sort_by { |v, t| [t, v] }, live)
+        end
+
+        # Strokes really alternate cycle to cycle (they all went down before)
+        s = strokes(played(gen.strum(30.ms, :alternate), 16))
+        expect(s.length).to eq(16)
+        s.each_with_index { |notes, i| expect(notes).to eq(i.even? ? notes.sort : notes.sort.reverse), "chord #{i}" }
+        # Random steps differ from cycle to cycle (they repeated before)
+        r = gen.arp(:random, 16, seed: 5)
+        expect((0...8).map { |k| r.events_for(k).map(&:value) }.uniq.length).to be > 4
+      end
+
+      it 'gives a cycle a launch or seek lands on the counts of the cycles before it' do
+        [[gen, [30.ms, :alternate]], [gen, [30.ms, :random, { seed: 4 }]], [odd, [20.ms, :alternate]]].each do |clip, (spread, dir, kw)|
+          from_start = clip.strum(spread, dir, **(kw || {}))
+          played(from_start, 16)
+          [10, 3, 15, 10].each do |k|
+            seeked = clip.strum(spread, dir, **(kw || {}))
+            expect(seeked.events_for(k)).to eq(from_start.events_for(k)), "#{dir} cycle #{k}"
+            expect(seeked.events_for(k - 1)).to eq(from_start.events_for(k - 1))
+          end
+        end
+        # A seeded random strum draws from its one seed whatever the order
+        a = gen.strum(30.ms, :random, seed: 4)
+        b = gen.strum(30.ms, :random, seed: 4)
+        expect((0..9).to_a.reverse.map { |k| b.events_for(k) }.reverse).to eq((0..9).map { |k| a.events_for(k) })
+      end
+
+      it 'plays the same at any buffer size' do
+        quick = MB::Sound::Sequence::Clip.generate(1.n4, seed: 3) { |cycle, dice|
+          root = [48, 53, 55, 50][cycle % 4] + (dice.chance(0.5, :up) ? 12 : 0)
+          [[0r, 1/8r, root, 0.5], [0r, 1/8r, root + 4, 0.5], [0r, 1/8r, root + 7, 0.5]]
+        }
+        make = -> { quick.strum(1.n16, :alternate).synth(voices: 3) { |v| v.tone.sine * v.amp_env(0.001, 0.02, 0.5, 0.01) } }
+        expect_invariant(make, seconds: 2.1, sizes: [[128], [1]], one_sample_seconds: 0.65)
+      end
+    end
   end
 end

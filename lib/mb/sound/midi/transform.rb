@@ -108,6 +108,21 @@ module MB
           node_type_name
         end
 
+        # What this transform counts from note to note over a whole run
+        # that a bake cut into cycles carries from one cycle to the next
+        # (Sequence::Clip#bake_cycles and #bake_varying; clip-baked-2), as
+        # a frozen Array, or nil when it counts nothing that matters (the
+        # default): an :alternate strum's strokes, a seeded transform's
+        # seed and draws.
+        def counters
+          nil
+        end
+
+        # Continues from +counters+ (an Array from #counters of the same
+        # transform at the end of the cycle before).
+        def counters=(counters)
+        end
+
         private
 
         def balance_notes?

@@ -1464,10 +1464,14 @@ module MB
         # ghost chords): every clip transform works per cycle on generator
         # clips (maintainer decision 5, 2026-10-16).  +extra_cycles+: how
         # many cycles past a generator's reach the map may move events (see
-        # Generative::Producer#cycle_mapped).
-        def map_cycles(length: @length, values: @values, controls: @controls, extra_cycles: 0, &map)
+        # Generative::Producer#cycle_mapped).  +producer_map+, if given, is
+        # called with each producer and returns the map for its cycles
+        # (#bake_cycles counts per producer), +map+ then being the base
+        # events' map.
+        def map_cycles(length: @length, values: @values, controls: @controls, extra_cycles: 0, producer_map: nil, &map)
           variations = @variations.map { |v|
-            v.block.is_a?(Generative::Producer) ? Variation.new(name: v.name, block: v.block.cycle_mapped(map, extra_cycles: extra_cycles)) : v
+            next v unless v.block.is_a?(Generative::Producer)
+            Variation.new(name: v.name, block: v.block.cycle_mapped(producer_map ? producer_map.call(v.block) : map, extra_cycles: extra_cycles))
           }
           with_events(map.call(@events, 0), length: length, variations: variations, values: values, controls: controls)
         end
