@@ -24,6 +24,7 @@ module MB
     #     take                 # what has been played so far
     #     take.save            # writes a replay script and prints its path
     #     take.save 'sets/night_bus.rb'
+    #     take.save_debug :tmp, 'a bug'   # with what the console printed (Take::Output)
     #     take.restart         # starts a new take
     class Take
       # Notes, tags, and other descriptions of the take (`take.note('the
@@ -192,6 +193,16 @@ module MB
         @autosave = nil # (the #autosave! thread)
         @autosave_path = nil
         @carried_meta = nil # (Meta::Carrier: #note, #with_meta)
+        # What the console printed (Take::Output; #add_printed, #printed)
+        @printed_lock = Mutex.new
+        @printed = []
+        @printed_seq = 0
+        @printed_dropped = 0
+        @printed_line = nil # (the console line whose output @printed_count counts)
+        @printed_count = 0
+        @printed_between = 0 # (lines from other threads since the last console line began)
+        @printed_last_line = @printed_last_between = nil # (the last Entry kept of each group: dropped lines count on it)
+        @line_seqs = {} # (line id => the last printed seq before it began)
       end
 
       # Decisions made during the take by params read ahead of time (see
@@ -251,6 +262,7 @@ module MB
       def begin_line(code)
         if code.to_s.strip.empty?
           Session.set_context_fields(take_line: nil)
+          Output.line_began(self, nil)
           return nil
         end
         line = @mutex.synchronize {
@@ -259,7 +271,12 @@ module MB
                    held: session.pause_held_frames)
         }
         @mutex.synchronize { @lines << line }
+        @printed_lock.synchronize do
+          @line_seqs[line.id] = @printed_seq
+          @printed_between = 0
+        end
         Session.set_context_fields(take_line: [self, line])
+        Output.line_began(self, line)
         line
       end
 
@@ -267,6 +284,52 @@ module MB
       # issued, code], ...]; ui.note keeps them with each UI note).
       def recent_lines(n = 8)
         @mutex.synchronize { @lines.last(n).map { |l| [l.issued, l.code] } }
+      end
+
+      # Keeps +text+ (one line, cleaned by Take::Output) as printed by
+      # console +line+ (a Line), or, with +line+ nil, by another thread
+      # between lines, at the timeline position the render thread last
+      # published.  Within Output's limits; returns the Entry kept, or nil.
+      def add_printed(line, text)
+        s = session
+        if line.nil?
+          rec = s.transport_record
+          pos = rec ? rec[:pos] : s.transport.position
+          epoch = s.epoch - @start_epoch
+        end
+        @printed_lock.synchronize do
+          if line
+            unless @printed_line.equal?(line)
+              @printed_line = line
+              @printed_count = 0
+            end
+            @printed_count += 1
+            over = @printed_count > Output::LINE_LIMIT
+          else
+            @printed_between += 1
+            over = @printed_between > Output::BETWEEN_LIMIT
+          end
+          if over
+            last = line ? @printed_last_line : @printed_last_between
+            last.more += 1 if last
+            next nil
+          end
+          @printed_seq += 1
+          e = Output::Entry.new(@printed_seq, line&.id, pos, epoch, text, 0)
+          line ? (@printed_last_line = e) : (@printed_last_between = e)
+          @printed << e
+          while @printed.length > Output::LIMIT
+            @printed.shift
+            @printed_dropped += 1
+          end
+          e
+        end
+      end
+
+      # The console output kept so far (Output::Entry copies, oldest first;
+      # see Take::Output), and how many older lines the limit dropped.
+      def printed
+        @printed_lock.synchronize { [@printed.map(&:dup), @printed_dropped] }
       end
 
       # Stops recording the current line (Pry's :after_eval hook).
@@ -362,7 +425,10 @@ module MB
       end
 
       # The replay script (see #save).
-      def to_ruby(title: nil, note: nil)
+      #
+      # With +printed: true+ (Take#save_debug), what the console printed
+      # goes in as comments (see Take::Output); the code is the same.
+      def to_ruby(title: nil, note: nil, printed: false)
         lines = @mutex.synchronize { @lines.dup }
         title ||= "take started #{@start[:time]}"
 
@@ -409,9 +475,21 @@ module MB
           rows.each { |name, epoch, pos, value| out << "    [#{name.inspect}, #{epoch}, #{ruby_value(pos)}, #{ruby_value(value)}],\n" }
           out << "  ]\n"
         end
+        if printed
+          entries, dropped = self.printed
+          seqs = @printed_lock.synchronize { @line_seqs.dup }
+          between = entries.reject(&:line)
+          by_line = entries.select(&:line).group_by(&:line)
+          out << "  # Console output as comments (take.save_debug; a replay ignores them): `# printed:`\n"
+          out << "  # lines under the console line that printed them, `# printed at <bar position>:`\n"
+          out << "  # lines other threads printed between lines.\n"
+          out << "  # (the oldest #{dropped} printed line#{dropped == 1 ? ' was' : 's were'} dropped: a take keeps #{Output::LIMIT})\n" if dropped > 0
+        end
         lines.each do |l|
+          printed_between(out, between, seqs[l.id]) if printed
           if l.skipped
             out << "  # skipped (foreground): #{l.code.lines.first.to_s.strip}\n"
+            printed_lines(out, by_line[l.id]) if printed
             next
           end
           if (writes = library_writes(l)) && !writes.empty?
@@ -421,7 +499,9 @@ module MB
           out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}\n"
           l.code.each_line { |c| out << "    #{c.chomp}\n" }
           out << "  RUBY\n"
+          printed_lines(out, by_line[l.id]) if printed
         end
+        printed_between(out, between, nil) if printed
         out << "end.main(ARGV, __FILE__)\n"
         out
       end
@@ -450,19 +530,21 @@ module MB
       #     take.save :tmp, 'UX friction'
       #     take.save note: 'second verse idea'
       def save(path = nil, note_text = nil, repo: false, note: note_text)
-        note = note&.to_s&.strip
-        note = nil if note&.empty?
-        name = "take_#{Time.now.strftime('%Y%m%d_%H%M%S')}#{Take.file_words(note)}.rb"
-        path = File.join(self.class.tmp_dir, name) if path == :tmp
-        raise ArgumentError, "take.save takes a path or :tmp (got #{path.inspect}), then a note: take.save :tmp, 'UX friction'" if path.is_a?(Symbol)
-        path = File.expand_path(path.to_s) if path # `~/x.rb` is a home path, as in a shell
-        path = "#{path}.rb" if path && File.extname(path).empty? # a take is a script (`take.save 'tmp/verse'` writes tmp/verse.rb)
-        path ||= File.join(home || (repo && Internal.checkout_dir ? File.join(Internal.checkout_dir, 'sets') : self.class.data_dir), name)
-        FileUtils.mkdir_p(File.dirname(path))
-        File.write(path, to_ruby(note: note))
-        File.chmod(0o755, path)
-        puts "Saved the take#{note ? " (#{note.lines.first.strip})" : ''} to \e[1m#{path}\e[0m"
-        path
+        write_take(path, note, repo: repo, printed: false)
+      end
+
+      # Saves the take as #save does, with what the console printed while
+      # it ran kept as comments (see Take::Output): each line's output
+      # under it (`# printed: ...`), and what other threads printed
+      # between lines at its timeline position (`# printed at 59/40r:
+      # ...`).  For debugging hand-offs: the code, and so the
+      # replay, is the same as #save's; plain #save leaves the output out
+      # (the maintainer, 2026-12-06: "others' takes ... don't have to
+      # include all the output").  Returns the path.
+      #
+      #     take.save_debug :tmp, 'a stuck note'
+      def save_debug(path = nil, note_text = nil, repo: false, note: note_text)
+        write_take(path, note, repo: repo, printed: true)
       end
 
       # A note's first words for a file name (`_ux_friction`, at most 40
@@ -549,6 +631,48 @@ module MB
 
       private
 
+      # #save and #save_debug.
+      def write_take(path, note, repo:, printed:)
+        cmd = printed ? 'take.save_debug' : 'take.save'
+        note = note&.to_s&.strip
+        note = nil if note&.empty?
+        name = "take_#{Time.now.strftime('%Y%m%d_%H%M%S')}#{Take.file_words(note)}.rb"
+        path = File.join(self.class.tmp_dir, name) if path == :tmp
+        raise ArgumentError, "#{cmd} takes a path or :tmp (got #{path.inspect}), then a note: #{cmd} :tmp, 'UX friction'" if path.is_a?(Symbol)
+        path = File.expand_path(path.to_s) if path # `~/x.rb` is a home path, as in a shell
+        path = "#{path}.rb" if path && File.extname(path).empty? # a take is a script (`take.save 'tmp/verse'` writes tmp/verse.rb)
+        path ||= File.join(home || (repo && Internal.checkout_dir ? File.join(Internal.checkout_dir, 'sets') : self.class.data_dir), name)
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, to_ruby(note: note, printed: printed))
+        File.chmod(0o755, path)
+        what = printed ? " with #{count_of(self.printed[0].length, 'printed line')}" : ''
+        puts "Saved the take#{what}#{note ? " (#{note.lines.first.strip})" : ''} to \e[1m#{path}\e[0m"
+        path
+      end
+
+      # "1 line", "3 lines".
+      def count_of(n, noun)
+        "#{n} #{noun}#{n == 1 ? '' : 's'}"
+      end
+
+      # Writes the kept Output::Entry rows of a console line as comments.
+      def printed_lines(out, entries)
+        entries&.each do |e|
+          out << "  # printed: #{e.text}\n"
+          out << "  # printed: (#{count_of(e.more, 'more line')})\n" if e.more > 0
+        end
+      end
+
+      # Writes (and takes from +between+) the lines other threads printed
+      # up to seq +upto+ (all for nil), with their timeline positions.
+      def printed_between(out, between, upto)
+        while (e = between.first) && (upto.nil? || e.seq <= upto)
+          between.shift
+          out << "  # printed at #{ruby_value(e.pos)}#{e.epoch.to_i > 0 ? ", epoch #{e.epoch}" : ''}: #{e.text}\n"
+          out << "  # printed: (#{count_of(e.more, 'more line')})\n" if e.more > 0
+        end
+      end
+
       # The library writes line +l+ made live (save, collect, promote:
       # recorded as its choices by Library::Saving and LibraryMethods),
       # which its replay skips.
@@ -610,3 +734,4 @@ end
 
 require_relative 'take/replay'
 require_relative 'take/reader'
+require_relative 'take/output'

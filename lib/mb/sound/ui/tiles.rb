@@ -2135,6 +2135,7 @@ module MB
         def print_to_repl(text)
           if @host
             @host.print_above(text)
+            Take::Output.note(text) # (never reaches $stdout: kept for the take here)
           else
             text.each_line { |l| UI.messages.add(l, severity: :note) }
           end

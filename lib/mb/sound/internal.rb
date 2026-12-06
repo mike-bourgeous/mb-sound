@@ -496,6 +496,7 @@ module MB
           host = s.respond_to?(:host) ? s.host : nil
           if host.respond_to?(:print_above)
             host.print_above(text.to_s)
+            Take::Output.note(text) # (never reaches $stdout: kept for the take here)
             return nil
           end
           if UI.owns_terminal?

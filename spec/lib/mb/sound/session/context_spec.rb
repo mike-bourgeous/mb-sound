@@ -55,6 +55,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_param_peek: 'MIDI::Param.peek: reads that decide nothing',
     mb_sound_color_text: 'ColorPolicy.with_color: text made for the tiled screen\'s page pane keeps its colors whatever the output',
     scene_profile: 'bin/scene_profile.rb measurements',
+    mb_sound_output_quiet: 'Take::Output.quiet: what this thread prints is not kept with the take (UI frames, the live scope, nested warning hooks)',
   }.freeze
 
   it 'lists every thread-local key in lib/, bin/, and gems/ with what it holds' do
