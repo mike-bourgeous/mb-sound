@@ -24,12 +24,23 @@ module MB
 
       # Raises +error+ (an Exception) unless in live mode; in live mode
       # prints it as a warning and returns nil, so the caller can skip the
-      # rejected change and keep playing.
+      # rejected change and keep playing.  The warning ends the message's
+      # last sentence before the "(live mode: ignored)" tag, so the tag
+      # isn't read as part of a suggested command (clip-baked-1: "...
+      # `wire :keys, stream` (live mode: ignored)" read as if wiring were
+      # ignored).
       def live_error(error)
         raise error unless live?
 
-        warn "\e[33m#{error.class}: #{error.message}\e[0m (live mode: ignored)"
+        warn "\e[33m#{error.class}: #{LiveMethods.sentence(error.message)}\e[0m (live mode: ignored)"
         nil
+      end
+
+      # +message+ ending in a period unless it already ends in sentence
+      # punctuation (see #live_error).
+      def self.sentence(message)
+        text = message.to_s.rstrip
+        text.empty? || text.match?(/[.!?:]\z/) ? text : "#{text}."
       end
     end
   end
