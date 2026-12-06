@@ -200,23 +200,29 @@ module MB
       # the band and left Pry's input line under its border).  +pry+ is
       # the Pry instance (nil outside the console: plain output).
       def self.show(page, output = $stdout, pry = nil)
-        text = Help.for_output(page.to_s, output)
         screen = defined?(UI) && UI.respond_to?(:screen) ? UI.screen : nil
         if screen.respond_to?(:page)
+          # (in its colors: the page pane draws them in the screen's theme,
+          # and the screen's color mode decides what reaches the terminal;
+          # help-page-color-1)
+          text = ColorPolicy.with_color { page.to_s }
           title = page.respond_to?(:title) && page.method(:title).arity.zero? ? page.title : nil
           params = screen.method(:page).parameters.map(&:last)
           if params.include?(:links)
             # (rows naming other pages: Up/Down pick one, Enter reads it,
             # Backspace comes back; ux-friction-3)
-            plain = MB::U.remove_ansi(text)
             where = pry&.current_binding
-            screen.page(plain, title: title, help: true, links: page_links(plain), follow: ->(subject) { page_text(subject, where) })
+            screen.page(text, title: title, help: true, links: page_links(MB::U.remove_ansi(text)), follow: ->(subject) { page_text(subject, where) })
           elsif params.include?(:help)
-            screen.page(MB::U.remove_ansi(text), title: title, help: true)
+            screen.page(text, title: title, help: true)
           else
-            screen.page(MB::U.remove_ansi(text), title: title)
+            screen.page(text, title: title)
           end
-        elsif screen.nil? && pry && ColorPolicy.animate?(output) && Pry.config.pager
+          return nil
+        end
+
+        text = Help.for_output(page.to_s, output)
+        if screen.nil? && pry && ColorPolicy.animate?(output) && Pry.config.pager
           Pry::Pager.new(pry).page(text.end_with?("\n") ? text : "#{text}\n")
         else
           output.puts(text)
@@ -422,13 +428,13 @@ module MB
       end
 
       # The page pane's text, title, and links for `help` +subject+ (a
-      # row followed with Enter; see .page_links): [plain text, "HELP ·
-      # title", links].
+      # row followed with Enter; see .page_links): [text in its colors,
+      # "HELP · title", links].
       def self.page_text(subject, binding = nil)
         page = page_for_text(subject, binding)
-        text = MB::U.remove_ansi(page.to_s)
+        text = ColorPolicy.with_color { page.to_s }
         title = page.respond_to?(:title) && page.method(:title).arity.zero? ? page.title : nil
-        [text, ['HELP', title].compact.reject { |t| t.to_s.empty? }.join(' · '), page_links(text)]
+        [text, ['HELP', title].compact.reject { |t| t.to_s.empty? }.join(' · '), page_links(MB::U.remove_ansi(text))]
       end
 
       # Sets up Pry for the console (bin/sound.rb): Pry commands named like

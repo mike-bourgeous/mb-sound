@@ -64,6 +64,8 @@ module MB
       #       c.meter s.load.to_f, width: 10
       #     end
       class Canvas
+        Cells = MB::Term::Cells
+
         # Eighth blocks for meters (0 to 8 eighths).
         EIGHTHS = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'].freeze
 
@@ -192,6 +194,67 @@ module MB
             @grid.put_text(gx + m, gy, BLANKS, fg, attr, n - m) if m < n
           end
           x + n
+        end
+
+        # Writes line +i+ of +styled+ (a StyledText: colored text parsed
+        # when it was shown) at (+x+, +y+) in its styles, resolved in the
+        # current theme, fitted to +n+ columns as #text_fit fits (an
+        # ellipsis when anything but blanks is cut).  +marks+ draw over
+        # it: [[column, text, role, attr], ...] (attribute bits such as
+        # MB::Term::Cells::REVERSE; search matches in the page pane), each
+        # in +mark_role+ instead of its own when given; +marks_only+ draws
+        # only the marks (over a row drawn otherwise).  Allocates nothing
+        # on a native grid.  Returns the column after it.
+        def styled(x, y, styled, i, n, marks: nil, mark_role: nil, marks_only: false)
+          str = styled.text(i) || ''
+          runs = styled.runs(i)
+          return text_fit(x, y, str, n, :text) if runs.nil? && marks.nil?
+
+          n = @w - x if n > @w - x
+          return x + n if y < 0 || y >= @h || x < 0 || n <= 0
+
+          cut = str.length > n && str.match?(NONBLANK, n)
+          limit = cut ? n - 1 : n
+          gx = @x + x
+          gy = @y + y
+          if marks_only
+            # (the row is drawn already)
+          elsif runs
+            k = 0
+            while k < runs.length
+              col, seg, style = runs[k]
+              break if col >= limit
+              put_limited(gx + col, gy, seg, StyledText.fg(style), StyledText.attr(style), limit - col)
+              k += 1
+            end
+          else
+            put_limited(gx, gy, str, StyledText.fg(StyledText::PLAIN), StyledText.attr(StyledText::PLAIN), limit)
+          end
+          if cut && !marks_only
+            style = styled.style_at(i, limit)
+            put_limited(gx + limit, gy, ELLIPSIS, StyledText.fg(style), StyledText.attr(style), 1)
+          end
+          if marks
+            k = 0
+            while k < marks.length
+              col, seg, role, attr = marks[k]
+              k += 1
+              next if col >= limit
+              role = mark_role if mark_role
+              put_limited(gx + col, gy, seg, Cells.pack(Theme.rgb(role)), attr | (MB::Term::Themes.bold?(role) ? Cells::BOLD : 0), limit - col)
+            end
+          end
+          x + n
+        end
+
+        # +str+ from grid cell (+gx+, +gy+), at most +max+ characters
+        # (put_text on a native grid; a cut copy on others).
+        private def put_limited(gx, gy, str, fg, attr, max)
+          if @grid.respond_to?(:put_text)
+            @grid.put_text(gx, gy, str, fg, attr, max)
+          else
+            @grid.put_run(gx, gy, str.length > max ? str[0, max] : str, fg, nil, attr)
+          end
         end
 
         # +str+ cut to +room+ columns: with a final ellipsis when anything

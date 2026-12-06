@@ -10,6 +10,7 @@ require_relative 'ui/chart_worker'
 require_relative 'ui/tone_cycle'
 require 'mb/term'
 require_relative 'ui/canvas'
+require_relative 'ui/styled_text'
 require_relative 'ui/sections'
 require_relative 'ui/density'
 require_relative 'ui/listing'
@@ -535,7 +536,7 @@ module MB
             line = Thread.current[:mb_sound_pry_command]
             screen = UI.screen
             return super unless line && screen.is_a?(Tiles) && PryPages.to_page?(line, text, screen)
-            screen.page(MB::U.remove_ansi(text.to_s), title: line)
+            screen.page(text.to_s, title: line) # (in its colors: StyledText)
             nil
           end
         end

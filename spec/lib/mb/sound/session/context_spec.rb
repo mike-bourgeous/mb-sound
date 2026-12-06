@@ -53,6 +53,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_knob_reset: 'Arrangement::TrackKnobs.resetting: a new instrument starts every reused knob at its own value',
     mb_sound_generator_homes: 'Library::Generators.with_homes: the defaults of the generator params moving params steer, while an entry builds (motifs density home)',
     mb_param_peek: 'MIDI::Param.peek: reads that decide nothing',
+    mb_sound_color_text: 'ColorPolicy.with_color: text made for the tiled screen\'s page pane keeps its colors whatever the output',
     scene_profile: 'bin/scene_profile.rb measurements',
   }.freeze
 

@@ -1294,9 +1294,9 @@ module MB
             on [:page_down, ' '], :scroll, :page_down, help: 'scroll a line, a page', label: 'j k PgUp PgDn b Space'
             on [:home, 'g'], :scroll, :top, help: 'top, bottom', label: 'Home End g G'
             on [:end, 'G'], :scroll, :bottom, help: 'top, bottom', label: 'Home End g G'
-            on '/', :find, help: 'search the page (n the next match, N the one before)', label: '/ n N'
-            on 'n', :find_next, 1, help: 'search the page (n the next match, N the one before)', label: '/ n N'
-            on 'N', :find_next, -1, help: 'search the page (n the next match, N the one before)', label: '/ n N'
+            on '/', :find, help: 'search the page, every match highlighted (any case unless the search has a capital letter; n the next match, N the one before)', label: '/ n N'
+            on 'n', :find_next, 1, help: 'search the page, every match highlighted (any case unless the search has a capital letter; n the next match, N the one before)', label: '/ n N'
+            on 'N', :find_next, -1, help: 'search the page, every match highlighted (any case unless the search has a capital letter; n the next match, N the one before)', label: '/ n N'
             on 'y', :copy_text, help: 'copy the whole page (OSC 52)'
             on 'q', :close, help: 'close the page (back to what opened it)'
           end
@@ -1306,17 +1306,30 @@ module MB
             doc 'Enter', 'read the page (Esc back to what opened it, q closes it)'
           end
 
-          # The text's lines, and the first line shown.
+          # The text's lines (plain, without escape sequences), and the first
+          # line shown.
           attr_reader :lines, :offset
+
+          # The text's lines with their colors (a StyledText).
+          attr_reader :styled
+
+          # The search's matches ([[line, column], ...] in page order), and
+          # the current one (an index into them, or nil).
+          attr_reader :matches, :match
 
           def initialize
             super(:page, rate: 4, height: 20, width: 80, title: 'page', min_height: 3,
                          description: 'a help page (or Pry\'s show-doc, show-source, cat) to read while the tiled screen is up: it takes the focus; Esc goes back, q closes it')
-            @lines = [].freeze
+            @styled = StyledText.parse('')
+            @lines = @styled.lines
             @offset = 0
             @rows = 1
             @find = nil
             @found = nil
+            @searched = false
+            @matches = [].freeze
+            @match = nil
+            @marks = [].freeze
             @links = [].freeze
             @pick = nil
             @follow = nil
@@ -1328,15 +1341,17 @@ module MB
           # (Backspace).
           attr_reader :links, :pick, :history
 
-          # Shows +text+ from its top; +title+ is the pane's title (nil:
-          # "page").  +links+ are rows naming other pages, opened with
+          # Shows +text+ from its top, in its colors (SGR sequences drawn in
+          # the theme's roles; see StyledText); +title+ is the pane's title
+          # (nil: "page").  +links+ are rows naming other pages, opened with
           # +follow+ (see UI::Tiles#page); a page shown from outside starts
           # a new history.
           def show(text, title: nil, links: nil, follow: nil, keep_history: false)
             @history.clear unless keep_history
-            @lines = text.to_s.lines.map(&:chomp).freeze
+            @styled = StyledText.parse(text)
+            @lines = @styled.lines
             @offset = 0
-            @found = nil
+            clear_find
             @title = title.to_s.empty? ? 'page' : title.to_s
             @title_text = nil
             @links = (links || []).freeze
@@ -1352,12 +1367,18 @@ module MB
             @rows = [c.h - 1, 1].max
             @offset = @offset.clamp(0, [@lines.length - @rows, 0].max)
             picked = @pick && @links[@pick]&.first
-            @lines[@offset, @rows].to_a.each_with_index do |l, y|
-              if picked == @offset + y
-                c.run(0, y, c.fit(l, c.w).ljust([c.w, 1].max)[0, c.w], :key, reverse: true)
+            # (a while loop over the shown rows: no slice or block per frame)
+            y = 0
+            while y < @rows && @offset + y < @lines.length
+              i = @offset + y
+              marks = @marks[i]
+              if picked == i
+                c.run_pad(0, y, @lines[i], c.w, :key, reverse: true)
+                c.styled(0, y, @styled, i, c.w, marks: marks, mark_role: CURRENT_ROLE, marks_only: true) if marks
               else
-                c.text_fit(0, y, l, c.w, :text)
+                c.styled(0, y, @styled, i, c.w, marks: marks)
               end
+              y += 1
             end
             last = [@offset + @rows, @lines.length].min
             c.text_fit(0, c.h - 1, status_text(state, last), c.w, :dim)
@@ -1374,7 +1395,7 @@ module MB
                    else
                      "#{@links.empty? ? '' : 'Up Down pick a page, Enter reads it, '}#{@history.empty? ? '' : 'Backspace back, '}j k PgUp PgDn, / search, Esc, q closes"
                    end
-            "lines #{@offset + 1}-#{last} of #{@lines.length}#{@found ? "  /#{@find}" : ''}  #{keys}"
+            "lines #{@offset + 1}-#{last} of #{@lines.length}#{find_status}  #{keys}"
           end
 
           # Up/Down: the row naming a page before or after the one picked
@@ -1406,7 +1427,7 @@ module MB
 
             subject = @links[@pick][1]
             text, title, links = @follow.call(subject)
-            @history << [@lines, @title, @offset, @links, @pick]
+            @history << [@styled, @title, @offset, @links, @pick]
             show(text, title: title || @title, links: links, follow: @follow, keep_history: true)
             nil
           rescue StandardError => e
@@ -1416,28 +1437,41 @@ module MB
           # Backspace: the page before.
           def key_back(_state)
             prev = @history.pop or return 'no page before this one'
-            @lines, @title, @offset, @links, @pick = prev
+            @styled, @title, @offset, @links, @pick = prev
+            @lines = @styled.lines
             @title_text = nil
-            @found = nil
+            clear_find
             nil
           end
 
           # / : the search prompt (its answer: #key_found).
           def key_find(_state) = PaneKeys::Ask['/', '', :found]
 
-          # Scrolls to the first line from the top showing +text+ (a
-          # case-insensitive substring).
+          # Finds every match of +text+ (any case, unless it has a capital
+          # letter: smart case, as less -i and vim's smartcase), highlights
+          # them, and scrolls to the first one from the top.
           def key_found(_state, text)
+            clear_find
             @find = text.to_s
-            @found = nil
             return 'nothing to search for' if @find.empty?
-            seek_match(0, 1)
+            find_all
+            return "not found: #{@find}" if @matches.empty?
+            go_match(0, scroll: true)
           end
 
-          # n / N: the next match after (before) the one shown.
+          # n / N: the next match after (before) the current one, wrapping;
+          # scrolls only when it is off the screen.
           def key_find_next(_state, dir)
             return 'no search yet (/)' unless @find && !@find.empty?
-            seek_match((@found || @offset) + dir, dir)
+            find_all unless @searched # (the last search, on a page shown since)
+            return "not found: #{@find}" if @matches.empty?
+            if @match.nil?
+              # (the first match from the top of the screen down, or the
+              # last one above it)
+              k = dir > 0 ? @matches.index { |i, _| i >= @offset } || 0 : @matches.rindex { |i, _| i < @offset } || @matches.length - 1
+              return go_match(k)
+            end
+            go_match((@match + dir) % @matches.length)
           end
 
           def key_scroll(_state, by)
@@ -1457,20 +1491,76 @@ module MB
 
           private
 
-          # Shows the first line from +from+ (going +dir+, wrapping) that
-          # holds the search text; a message if none does.
-          def seek_match(from, dir)
-            n = @lines.length
-            return "not found: #{@find}" if n.zero?
-            want = @find.downcase
-            n.times do |k|
-              i = (from + dir * k) % n
-              next unless @lines[i].downcase.include?(want)
-              @found = i
-              @offset = (i - 1).clamp(0, [n - @rows, 0].max)
-              return nil
+          # Mark roles: every match, and the current one.
+          MATCH_ROLE = :key
+          CURRENT_ROLE = :warn
+
+          # No search: no matches or highlights.
+          def clear_find
+            @found = nil
+            @searched = false
+            @matches = [].freeze
+            @match = nil
+            @marks = [].freeze
+          end
+
+          # Every match of the search on the page (see #key_found), and
+          # their highlights per line (drawn by Canvas#styled).
+          def find_all
+            fold = !@find.match?(/[[:upper:]]/)
+            want = fold ? @find.downcase : @find
+            found = []
+            @lines.each_with_index do |l, i|
+              hay = fold ? l.downcase : l
+              # (a downcased line can differ in length only for rare
+              # characters; matches are then placed by the folded columns)
+              at = hay.index(want)
+              while at
+                found << [i, at].freeze
+                at = hay.index(want, at + [want.length, 1].max)
+              end
             end
-            "not found: #{@find}"
+            @matches = found.freeze
+            @searched = true
+          end
+
+          # Makes match +k+ current (its highlight stronger), scrolling it
+          # onto the screen (its line second from the top) when +scroll+ or
+          # when it is off the screen.
+          def go_match(k, scroll: false)
+            @match = k
+            i = @matches[k][0]
+            @found = i
+            if scroll || i < @offset || i >= @offset + @rows
+              @offset = (i - 1).clamp(0, [@lines.length - @rows, 0].max)
+            end
+            build_marks
+            nil
+          end
+
+          # The highlights per line: [[column, text, role, attr], ...]
+          # (nil for lines without a match), made when the search or the
+          # current match changes, never per frame.
+          def build_marks
+            marks = []
+            n = @find.length
+            @matches.each_with_index do |(i, col), k|
+              current = k == @match
+              seg = @lines[i][col, n]
+              next if seg.nil? || seg.empty?
+              attr = MB::Term::Cells::REVERSE | (current ? MB::Term::Cells::BOLD : 0)
+              (marks[i] ||= []) << [col, seg.freeze, current ? CURRENT_ROLE : MATCH_ROLE, attr].freeze
+            end
+            marks.map! { |m| m&.freeze }
+            @marks = marks.freeze
+          end
+
+          # The status row's search part: "/term  match 2 of 7", or "no
+          # match".
+          def find_status
+            return '' unless @searched && @find && !@find.empty?
+            return "  /#{@find}  no match" if @matches.empty?
+            "  /#{@find}  match #{@match.to_i + 1} of #{@matches.length}"
           end
         end
 
