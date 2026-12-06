@@ -300,6 +300,34 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
       expect(s.graph.grep(MB::Sound::MIDI::ClipSource).map(&:clip)).to eq([chords])
     end
 
+    # clip-baked-2 (the maintainer, 2026-12-06: "Yes" to a clip's synth
+    # defaulting to its polyphony, capped at 8; at least 2, so a line's
+    # releases ring under its next note as before)
+    it 'defaults voices to the clip\'s polyphony, 2 to 8' do
+      s = MB::Sound
+      voice = proc { |v| v.gate }
+      expect(chords.synth(&voice).voices).to eq(2)
+      four = s.seq([s::C4, s::E4, s::G4, s::B4], [s::A3, s::C4, s::E4]).n2
+      expect(four.synth(&voice).voices).to eq(4)
+      expect(four.loop.strum(30.ms).synth(&voice).voices).to eq(4)
+      # baked echoes count, and a loop's notes ringing past its end
+      # (a half note echoed every eighth: four notes at once, the loop's
+      # echoes ringing over the start of the next cycle)
+      expect(s.seq(s::C4).n2.loop.echo(1.n8, 3, pitch: 7.st).synth(&voice).voices).to eq(4)
+      ev = ->(start, length, value) { MB::Sound::Sequence::Event.new(start: start, length: length, value: value) }
+      # (60 rings past the loop's end over 64 and 62 at the next start)
+      long = MB::Sound::Sequence::Clip.new([ev.(0r, 1/4r, 64), ev.(1/10r, 1/10r, 62), ev.(1/2r, 3/4r, 60), ev.(3/4r, 1/4r, 67)], length: 1r, loop: true)
+      expect(long.synth(&voice).voices).to eq(3)
+      expect(long.send(:polyphony)).to eq(3)
+      expect(MB::Sound::Sequence::Clip.new(long.events, length: 1r).send(:polyphony)).to eq(2)
+      ten = s.seq((48..66).step(2).to_a).n1
+      expect(ten.synth(&voice).voices).to eq(8)
+      # generators: as many as a stream's synth
+      expect(s::L.gen.chord_pad.call.synth(&voice).voices).to eq(8)
+      expect(four.synth(voices: 3, &voice).voices).to eq(3)
+      expect(MB::Sound::Sequence::Clip.new([], length: 1r).synth(&voice).voices).to eq(2)
+    end
+
     it 'passes options to the synth' do
       s = chords.synth(voices: 3, spares: 0) { |v| v.gate }
       expect(s.lanes.length).to eq(3)
