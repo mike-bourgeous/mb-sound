@@ -110,6 +110,45 @@ module MB
             base + (p <= 1 ? p * amount * 2 : amount * 2 + (p - 1) * (2 - amount * 2)) * grid
           end
 
+          # The position #swing_warp moved to +position+ (whole notes): its
+          # inverse, so a swung note's place on the straight grid
+          # (Clip#to_grid reads played notes against the grid this way).
+          # Exact for Rationals.
+          def unswing(position, amount, grid)
+            pair = grid * 2
+            base = (position / pair).floor * pair
+            q = (position - base) / grid # 0..2 within the swung pair
+            split = amount * 2
+            base + (q <= split ? q / split : 1 + (q - split) / (2 - split)) * grid
+          end
+
+          # The fewest offbeat notes .detect_swing reads a swing from.
+          SWING_MIN_HITS = 3
+
+          # Swings closer to straight than this read as straight.
+          SWING_STRAIGHT = 0.02
+
+          # The swing amount (see #swing_warp) that notes starting at
+          # +starts+ (whole notes) play with on +grid+ (whole notes per
+          # step), or nil when they play straight or too few play offbeats:
+          # the median of where each note on the second step of a pair
+          # starts, as a share of the pair (notes nudged around it don't
+          # move a median), rounded to hundredths (Clip#to_grid).
+          def detect_swing(starts, grid)
+            pair = grid * 2
+            shares = starts.filter_map { |t|
+              q = ((t.to_r % pair) / grid).to_f
+              q / 2 if q > 0.5 && q < 1.6
+            }.sort
+            return nil if shares.length < SWING_MIN_HITS
+
+            mid = shares.length / 2
+            median = shares.length.odd? ? shares[mid] : (shares[mid - 1] + shares[mid]) / 2
+            amount = (median * 100).round / 100.0
+            return nil if (amount - 0.5).abs < SWING_STRAIGHT || amount <= 0 || amount >= 1
+            amount
+          end
+
           # True if a cycle condition [n, from] (Clip#every, Seq::Step#every;
           # nil for none) lets a note play in 0-based +cycle+ (a loop cycle
           # for clips, a bar of the timeline for streams).

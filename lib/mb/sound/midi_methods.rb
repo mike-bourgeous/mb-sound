@@ -64,12 +64,16 @@ module MB
       # as a Sequence::Kit with one row per drum, named like grid rows
       # (:kick, :snare, :closed_hat, ...), so drum machines play it like a
       # grid: `tr909(midi_kit('beat.mid'))`.  +bars:+, +from:+, +loop:+,
-      # and +timing:+ as for #midi_clip.
+      # and +timing:+ as for #midi_clip.  +map:+ names the rows by a drum
+      # map (a map file's name, see Sequence::DrumMap) for a file played
+      # on a kit with its own layout.  `midi_kit(...).to_grid` writes the
+      # beat as grids to edit (Sequence::DrumGrid).
       #
       #     beat = midi_kit('n2a.mid', bars: 2)
       #     bg :drums, tr808(beat)
-      def midi_kit(filename, track: nil, bars: nil, from: 0, loop: true, timing: :score)
-        MB::Sound::MIDI::Import.new(midi_import_path(filename)).kit(track: track, bars: bars, from: from, loop: loop, timing: timing)
+      #     midi_kit('n2a.mid', bars: 2).to_grid
+      def midi_kit(filename, track: nil, bars: nil, from: 0, loop: true, timing: :score, map: nil)
+        MB::Sound::MIDI::Import.new(midi_import_path(filename)).kit(track: track, bars: bars, from: from, loop: loop, timing: timing, map: map)
       end
 
       # Lists the tracks of the MIDI file +filename+ (MIDI::Import::TrackList,

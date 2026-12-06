@@ -228,12 +228,7 @@ module MB
           end
 
           def hit_char(e)
-            return '?' if e.probability && e.probability < 1
-            accent = e.accented || e.velocity >= Clip::ACCENT_VELOCITY
-            return accent ? 'F' : 'f' if e.flam
-            return 'X' if accent
-            return 'x' if (e.velocity - Clip::DEFAULT_VELOCITY).abs < 1e-9
-            Grid::DIGIT_OF.(e.velocity).to_s
+            Grid.hit_char(e)
           end
 
           # +cells+ as a String with | at bar lines.

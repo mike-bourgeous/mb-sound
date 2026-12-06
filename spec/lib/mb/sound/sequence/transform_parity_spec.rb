@@ -168,7 +168,7 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     expect(missing.sort).to eq([]), "Clip methods missing from Kit (add them to Kit and #transforms, or to #kit_exempt with a reason): #{missing.sort.join(' ')}"
     swept = transforms.map { |_, code, _| code[/\A\w+/].to_sym }.uniq
     mirrored = kit_class.public_instance_methods(false) & clip_methods
-    unswept = mirrored - swept - %i[each show loop stretch halftime half_time doubletime double_time legato fill nofill groove maybe shuffle retrograde]
+    unswept = mirrored - swept - %i[each show to_grid loop stretch halftime half_time doubletime double_time legato fill nofill groove maybe shuffle retrograde]
     expect(unswept.sort).to eq([]), "Kit transforms the parity sweep doesn't run: #{unswept.sort.join(' ')}"
   end
 
@@ -179,6 +179,24 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
       kit = random_kit(rng, polymeter: rng.rand < 0.5)
       again = s.grid(16, **kit.show.rows)
       kit.each { |name, row| expect(rows(again[name])).to eq(rows(row)), "#{kit.show}" }
+    end
+  end
+
+  # (drum-grid-1: Clip#to_grid writes a kit back as grids; with the swing
+  # left out the nudge marks are exact, so the text builds the same notes)
+  it 'writes random kits as grids that build the same notes' do
+    rng = Random.new(RSpec.configuration.seed + 4)
+    12.times do
+      kit = random_kit(rng, polymeter: rng.rand < 0.5)
+      g = kit.to_grid(swing: nil)
+      clip = kit.rows.values.all?(&:looping?) ? kit.to_clip : kit.rows.values.reduce(:&)
+      again = MB::Sound.instance_eval(g.text)
+      want = (clip.looping? ? clip.events_for(0) : clip.events).map { |e| [e.start, e.value, e.velocity.round(9), e.probability, e.accented] }.sort_by(&:inspect)
+      got_clip = again.rows.values.all?(&:looping?) ? again.to_clip : again.rows.values.reduce(:&)
+      got = (got_clip.looping? ? got_clip.events_for(0) : got_clip.events).map { |e| [e.start, e.value, e.velocity.round(9), e.probability, e.accented] }.sort_by(&:inspect)
+      expect(got).to eq(want), "#{kit}\n#{g.text}"
+      expect(got_clip.looping?).to eq(clip.looping?), "#{kit}\n#{g.text}"
+      expect(got_clip.length).to eq(clip.length)
     end
   end
 

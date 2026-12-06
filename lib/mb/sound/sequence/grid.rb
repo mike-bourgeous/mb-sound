@@ -89,6 +89,19 @@ module MB
         DIGIT_OF = ->(v) { (v * v * 9).round.clamp(1, 9) }
         (1..9).each { |d| SYMBOLS[d.to_s] = { velocity: DIGIT_VELOCITY.(d) } }
 
+        # The grid character for a hit +event+ (Clip#show, Clip#to_grid):
+        # ? for a chance, f / F for a flam (F accented), X for an accent
+        # (or full velocity), x for the default velocity, else the digit
+        # nearest its velocity (DIGIT_OF).
+        def self.hit_char(e)
+          return '?' if e.probability && e.probability < 1
+          accent = e.accented || e.velocity >= Clip::ACCENT_VELOCITY
+          return accent ? 'F' : 'f' if e.flam
+          return 'X' if accent
+          return 'x' if (e.velocity - Clip::DEFAULT_VELOCITY).abs < 1e-9
+          DIGIT_OF.(e.velocity).to_s
+        end
+
         # Adds or replaces a grid character.  +attrs+ is a Hash of Seq::Step
         # attributes (e.g. `{ velocity: 0.3 }`), :rest, :tie, :ignore, or
         # :early / :late (a nudge mark, see NUDGE).

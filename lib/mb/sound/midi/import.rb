@@ -291,9 +291,13 @@ module MB
         # else the TR-808 voice it plays), each row a clip of that drum's
         # hits over the same window (see #clip for +bars:+, +from:+,
         # +loop:+, +timing:+).  Notes no drum name covers are left out
-        # with a warning.
-        def kit(track: nil, bars: nil, from: 0, loop: true, timing: :score, transport: nil)
+        # with a warning.  +map:+ names the rows by a drum map instead
+        # (Sequence::DrumMap: a map file's name or a DrumMap), for files
+        # played on a kit with its own layout; each note the map names is
+        # its own row (drum-grid-1).
+        def kit(track: nil, bars: nil, from: 0, loop: true, timing: :score, transport: nil, map: nil)
           check_options(bars, from, :auto, false, timing)
+          map = Sequence::DrumMap.of(map) if map
           indexes = drum_tracks(track)
           evs = indexes.flat_map { |i| @channel_events[i] }.sort_by.with_index { |(t, _), j| [t, j] }
           notes = pair_notes(evs, sustain: false)
@@ -311,12 +315,12 @@ module MB
             next_on[note] = on
             [on, fin, note, vel]
           }.reverse_each do |on, off, note, vel|
-            name = Import.drum_name(note)
+            name = map ? map.name_of(note) : Import.drum_name(note)
             next unknown << note unless name
             a = pos.call(on)
             (rows[name] ||= []) << Sequence::Event.new(start: a, length: pos.call(MB::M.min(off, stop)) - a, value: note, velocity: vel)
           end
-          warn "midi_kit: left out notes #{unknown.uniq.sort.join(', ')} of #{File.basename(@path.to_s)} (no drum name)" unless unknown.empty?
+          warn "midi_kit: left out notes #{unknown.uniq.sort.join(', ')} of #{File.basename(@path.to_s)} (no drum name#{" on the #{map.name.inspect} map" if map})" unless unknown.empty?
           raise ArgumentError, "No drum notes in #{File.basename(@path.to_s)} (tracks: #{track_choices(indexes.map { |i| tracks[i] })})" if rows.empty?
 
           Sequence::Kit.new(rows.to_h { |name, list| [name, Sequence::Clip.new(list, length: length, loop: loop, performed: true)] })
