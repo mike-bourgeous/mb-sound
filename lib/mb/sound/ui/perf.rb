@@ -124,6 +124,8 @@ module MB
           @typed_keys = 0
           @ack_sent = nil
           @ack_wrote = nil
+          @ack_stamp = false # (the next #wrote stamps the query's write)
+          @ack_lock = Mutex.new # (#reply on the input thread, #wrote on the painter)
           @ack_from_start = Array.new(ACK_RING, 0.0)
           @ack_from_end = Array.new(ACK_RING, 0.0)
           @ack_count = 0
@@ -204,9 +206,15 @@ module MB
         def wrote(t0, t1)
           @write_start ||= t0
           @write_end = t1
-          if @ack_sent == :pending
-            @ack_sent = t0
-            @ack_wrote = t1
+          if @ack_stamp
+            @ack_lock.synchronize do
+              # (unless its answer came first: #reply took it)
+              if @ack_stamp
+                @ack_stamp = false
+                @ack_sent = t0
+                @ack_wrote = t1
+              end
+            end
           end
           if @last_written
             g = t1 - @last_written
@@ -266,10 +274,21 @@ module MB
             return nil unless @ack_sent.is_a?(Float) && now - @ack_sent > ACK_TIMEOUT
             @ack_lost += 1
             @ack_sent = nil
+            @ack_stamp = false
           end
           return nil if now < @ack_due
           @ack_due = now + @ack_every
-          @ack_sent = :pending
+          # (sent from now, the frame's write stamping it: the answer may
+          # come before that stamp, on a busy machine where the painter
+          # waits for the GVL after its write; it used to arrive while the
+          # query was still :pending, went to the input as keys, and left
+          # the query unanswered for ACK_TIMEOUT: 0 acks answered in a
+          # one-second bench recording, fixes-24)
+          @ack_lock.synchronize do
+            @ack_sent = now
+            @ack_wrote = nil
+            @ack_stamp = true
+          end
           @ack_queries += 1
           ACK_QUERIES[@ack_kind]
         end
@@ -293,12 +312,16 @@ module MB
           case e.kind
           when :device, :cursor
             want = @ack_kind == :da1 ? :device : :cursor
-            return false unless e.kind == want && @ack_sent.is_a?(Float)
-            i = @ack_count % ACK_RING
-            @ack_from_start[i] = now - @ack_sent
-            @ack_from_end[i] = now - @ack_wrote
-            @ack_count += 1
-            @ack_sent = nil
+            return false unless e.kind == want
+            @ack_lock.synchronize do
+              return false unless @ack_sent
+              i = @ack_count % ACK_RING
+              @ack_from_start[i] = now - @ack_sent
+              @ack_from_end[i] = now - (@ack_wrote || @ack_sent)
+              @ack_count += 1
+              @ack_sent = nil
+              @ack_stamp = false
+            end
             true
           when :dcs
             @identity[:xtversion] = e.data.sub(/\A>\|/, '')
