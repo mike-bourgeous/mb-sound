@@ -505,6 +505,36 @@ RSpec.describe(MB::Sound::Session::Buses) do
       expect(kick.abs.max).to be > 0.1
     end
 
+    # sf2-friction-1: after `track :drums, sf2(font, preset: [128, 0])` in a
+    # demo whose bass ducks under `only: :kick`, the line printed four
+    # times (the swap, two scene launches, a rebuild), and said nothing
+    # about SoundFont kits, which have no drum voices.
+    it 'says once per cause that a track has no node for only:, and what works for a SoundFont kit' do
+      require_relative '../../../../support/sf2_writer'
+      path = tmp_path('kit.sf2')
+      SF2Writer.drum_kit(path, keys: 35..61, name: 'Standard', bank: 128)
+      kit = MB::Sound.sf2(path, [128, 0])
+      session.add(session.bus_tap(:drums, only: :kick) * 0, name: :rd)
+      play_kit = -> { session.add(kit.sampler(MB::Sound.grid(4, kick: 'x...').loop, voices: 2).mono, name: :drums, fade: 0) }
+      expect { play_kit.() }.to output(/\A:drums has no node named :kick for a sidechain: it plays a SoundFont kit, .*duck\(:drums\) without only: follows the whole kit/).to_stderr
+      run(800)
+      expect {
+        session.remove(:drums, fade: 0)
+        run(800)
+        play_kit.()
+        run(800)
+      }.not_to output.to_stderr
+
+      # found again (a drum machine), then missing again: it says so again
+      session.remove(:drums, fade: 0)
+      run(800)
+      session.add(MB::Sound.tr808(MB::Sound.grid(4, kick: 'x...').loop), name: :drums, fade: 0)
+      run(800)
+      session.remove(:drums, fade: 0)
+      run(800)
+      expect { session.add(0.1.constant, name: :drums, fade: 0) }.to output(/:drums has no node named :kick for a sidechain \(a drum voice, or a node given .named\(:kick\)\); it reads silence/).to_stderr
+    end
+
     # Kez's K10 (panel 2): a bus chain running its input through a Synth
     # failed ("A master effects chain asked for 799 samples, but the mix
     # buffer has 800"): a lane waking inside a buffer (the send turned up
