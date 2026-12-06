@@ -28,6 +28,7 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     ['permute', 'permute(%s)', true],
     ['vel', 'vel(0.7)', false],
     ['vel clamped', 'vel(1.5)', false],
+    ['remap', 'remap(:gm)', false],
     ['chop', 'chop(3, MB::Sound::Tie, 0, [1, 2], [2, 0, rev: true], MB::Sound::Rest, 9, [5, 3, vel: 0.5])', false],
     ['chop with toms', 'chop([1, 4], [2, 0, rev: true], 0, pitch: :toms, reverse: :skip)', false],
   ].freeze

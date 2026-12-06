@@ -62,7 +62,7 @@ module MB
         when MB::Sound::Phase then phase(v)
         when MB::Sound::Pitch then pitch(v)
         when MB::Sound::Scale then scale(v)
-        when MB::Sound::Curve then v.to_ruby
+        when MB::Sound::Curve, MB::Sound::Sequence::DrumMap then v.to_ruby
         when MB::Sound::Param::Ranged then "(#{nested.call(v.range)}).at(#{nested.call(v.default)})"
         when MB::Sound::Generative::Value then v.to_ruby { |x| nested.call(x) }
         when MB::Sound::Library::Generators::Path then v.text

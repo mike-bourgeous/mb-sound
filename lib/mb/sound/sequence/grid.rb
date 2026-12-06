@@ -140,8 +140,12 @@ module MB
         end
 
         # Returns the note number for a grid row name: a GM_DRUMS or
-        # ROW_ALIASES Symbol, a Note, or a Numeric.
+        # ROW_ALIASES Symbol, a Note, or a Numeric.  +map+ is a Hash of
+        # row names to notes looked up first, or a DrumMap (drum-grid-1)
+        # whose names (and the GM names it knows) are the rows.
         def self.row_value(name, map = {})
+          return map.note!(name) if map.is_a?(DrumMap)
+
           v = map.fetch(name) { name.is_a?(Symbol) ? GM_DRUMS.fetch(name) { ROW_ALIASES[name] } : name }
           v = v.number if v.is_a?(MB::Sound::Note)
           unless v.is_a?(Numeric)
