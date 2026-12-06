@@ -349,7 +349,15 @@ module MB
       def write(data)
         raise "Expected #{@channels} channels, got #{data.length}" unless data.length == @channels
         entered = clock
-        frames = @playback.write(data)
+        pb = @playback
+        frames = begin
+          pb.write(data)
+        rescue IOError, FastAudio::Error
+          # (Reconnector reopened the output while this write waited on the
+          # old device: write to the new one)
+          raise if pb.equal?(@playback)
+          @playback.write(data)
+        end
         follow_period if @jack && FastAudio.jack_period_changes != @period_changes
         adapt(entered, frames) if @adaptive
         warn_repeats if !Jack.audio_repeats_reported && @playback.repeated != 0
@@ -538,6 +546,13 @@ module MB
       # FastAudio::Error until #reopen (Reconnector does that).
       def stopped?
         @playback.stopped?
+      end
+
+      # True if the device stopped pulling for its stall timeout while
+      # #write waited for room (#stopped? too; miniaudio devices, which
+      # don't always say when they stop: see FastAudio::Playback#stalled?).
+      def stalled?
+        @playback.stalled?
       end
 
       # True if this output has to #reopen to play again: its device

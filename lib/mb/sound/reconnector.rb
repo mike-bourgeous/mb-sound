@@ -221,7 +221,8 @@ module MB
           if Jack.lost?
             Jack.pipewire? ? 'PipeWire went away' : 'the JACK server went away'
           elsif device.respond_to?(:device_name)
-            "#{device.is_a?(DeviceInput) ? 'the input' : 'the output'} #{device.device_name.inspect} stopped"
+            how = device.respond_to?(:stalled?) && device.stalled? ? 'stopped responding' : 'stopped'
+            "#{device.is_a?(DeviceInput) ? 'the input' : 'the output'} #{device.device_name.inspect} #{how}"
           else
             "the audio device stopped#{" (#{error.message})" if error}"
           end
