@@ -14,7 +14,7 @@ module MB
       #     class Scope < Pane
       #       keys do
       #         group 'Scope'
-      #         on 'L', :cycle_look, help: 'next look (braille, quad, ...)'
+      #         on 'l', :cycle_look, help: 'next look (braille, quad, ...)'
       #       end
       #
       #       def key_cycle_look(state)

@@ -1,5 +1,6 @@
 require 'fileutils'
 
+require_relative 'ui/smooth'
 require_relative 'ui/snapshot'
 require_relative 'ui/bus_meter'
 require_relative 'ui/poll'
@@ -16,6 +17,7 @@ require_relative 'ui/density'
 require_relative 'ui/listing'
 require_relative 'ui/pane'
 require_relative 'ui/pane_keys'
+require_relative 'ui/plot_look'
 require_relative 'ui/turn_gesture'
 require_relative 'ui/carried_values'
 require_relative 'ui/knob_turns'
@@ -179,6 +181,7 @@ module MB
         session: ['the set: launch lane, the clip matrix and clip detail, racks and the picked rack drawn, landed changes, buses, MIDI, around the console', '160x45 and up'],
         mixer: ['the mix: buses with input, output, and send meters, the master meters, CPU, the console over a scope', '120x40 and up'],
         keys: ['the console over the keyboard, starting in KEYS mode', '100x30 and up'],
+        blank: ['just the console under the one-row transport bar (ui.close :transport: the console alone; NAV, ?, flashes, and messages still show)', 'any size'],
         sound: ['sound design: the voice in sections or as a front panel (a track\'s knobs and params to turn), the picked row\'s preview, the graph\'s code, a render of one note, the CUE line, the console below, the library picker beside the tracks; fewer panes on smaller screens (80x24: the panel, its preview, the console, NAV l the picker for a while; the keys pane from 160x50)', '80x24 and up'],
         tuner: ['hand-tuning, steps 1 and 2 (tuner, NAV h): the tuner\'s list of references, then of synths to pair, with lengths, summaries, and scores; the tracks, the CUE line, the console', '80x24 and up'],
         tuning: ['hand-tuning, step 3: ui :sound with the tune strip (the reference, what is heard, refine, the keys: b A/B, R refine, A apply, E retune, # note, w W back to the tuner\'s steps)', '80x24 and up'],
@@ -296,6 +299,14 @@ module MB
             }
             pane :audition, height: 1
             repl weight: 2, min: 8
+          },
+          # Just the console (ui-looks-1, the maintainer, 2026-12-06: "a
+          # truly empty layout like `ui :blank` that just has the REPL and
+          # _maybe_ the transport bar at the top"): the one-row transport
+          # bar over the REPL; `ui.close :transport` leaves the REPL alone
+          blank: MB::Term::Viewports.layout(:blank, focus: :repl) {
+            pane :transport, height: 1
+            repl
           },
           # The mix (ux-r4): buses with their input, output, and send
           # meters beside the master's, the console over a scope
@@ -469,10 +480,35 @@ module MB
       # The tiled layout named +name+ (a MB::Term::Viewports::Layout with a repl
       # pane): defined, built in, or saved.  Raises with suggestions.
       def self.tiles_layout_named(name)
-        return name if name.is_a?(MB::Term::Viewports::Layout)
+        return canonical_looks(name) if name.is_a?(MB::Term::Viewports::Layout)
         l = layout_named(name)
         raise ArgumentError, "Layout #{name.inspect} has no repl pane, so it shows as a band (`ui #{name.inspect}`); a tiled layout needs `repl`" unless l.is_a?(MB::Term::Viewports::Layout)
-        l
+        canonical_looks(l)
+      end
+
+      # Tiled layout +layout+ with its panes' `look:` options in their
+      # canonical names (`look: :scope`, the Braille look's name until
+      # ui-looks-1, becomes `look: :braille`, so listings and `ui.save`
+      # print the new name); +layout+ itself when nothing changes.
+      def self.canonical_looks(layout)
+        root = canonical_looks_of(layout.root)
+        root.equal?(layout.root) ? layout : layout.with(root: root)
+      end
+
+      # (one node of .canonical_looks: a Viewports Pane, Split, or Tabs)
+      private_class_method def self.canonical_looks_of(node)
+        case node
+        when MB::Term::Viewports::Pane
+          look = node.opts[:look]
+          return node if look.nil?
+          name = Plot::Text.look_name(look)
+          name == look ? node : node.with(opts: node.opts.merge(look: name))
+        when MB::Term::Viewports::Split, MB::Term::Viewports::Tabs
+          kids = node.children.map { |c| canonical_looks_of(c) }
+          kids.each_with_index.all? { |c, i| c.equal?(node.children[i]) } ? node : node.with(children: kids)
+        else
+          node
+        end
       end
 
       # Writes layout text +text+ as +name+ in .layouts_dir.  Returns the

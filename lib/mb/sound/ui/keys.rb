@@ -73,6 +73,13 @@ module MB
           on [:page_down, :alt], :scroll, :page_down, help: 'scroll the REPL back, forward (typing: back to live)'
         end
 
+        # Keys of focused panes that several kinds share, for help :ui
+        # (the `?` overlay lists the focused pane's own keys instead).
+        PANE_DOCS = Keymap.new(:pane_docs) do
+          group 'Focused panes'
+          doc PlotLook::KEY, "a plot pane (scope, spectrum, plot): its next look (#{PlotLook::CYCLE.first(3).join(', ')}, ...; ui.look)"
+        end
+
         # Keys the Router reads itself in the REPL (doc lines).
         REPL_DOCS = Keymap.new(:repl_docs) do
           group 'REPL'
@@ -268,7 +275,7 @@ module MB
           # inputrc (Tiles::KEY_HELP, built at load time).
           def table(live: true)
             %i[repl nav once grab step].to_h { |m|
-              [m, m == :repl && !live ? merge(REPL_DEFAULTS.help_groups, REPL_DOCS.help_groups) : groups(m)]
+              [m, m == :repl && !live ? merge(REPL_DEFAULTS.help_groups, REPL_DOCS.help_groups) : m == :nav ? groups(m) + PANE_DOCS.help_groups : groups(m)]
             }.merge(elsewhere: [['Outside the tiles', ELSEWHERE.map { |k, band, off| [k, band == off ? "band, no UI: #{band}" : "band: #{band}; no UI: #{off}"] }]])
           end
 

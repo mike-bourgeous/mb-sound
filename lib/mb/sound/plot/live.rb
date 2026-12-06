@@ -7,7 +7,7 @@ module MB
       # a frame costs only the marks.  The text is exactly what
       # Plot::Text.render gives for the same chart.
       #
-      #     pane = MB::Sound::Plot::Live.new(width: 60, height: 16, look: :scope)
+      #     pane = MB::Sound::Plot::Live.new(width: 60, height: 16, look: :braille)
       #     loop do
       #       print "\e[H", pane.redraw(MB::Sound::Plot.waveform(buffer, range: -1.0..1.0))
       #     end

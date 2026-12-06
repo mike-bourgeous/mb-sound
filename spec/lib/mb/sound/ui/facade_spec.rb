@@ -87,7 +87,7 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
 
   it 'refuses a mistyped ui.smooth or ui.pace with a did-you-mean (his `ui.smooth :omn`), and sets the pacing on the running screen' do
     expect { facade.smooth(:omn) }.to raise_error(ArgumentError, /got :omn; did you mean :on\?/)
-    expect(ui::Feed.every_buffer).to eq(false)
+    expect(ui::Feed.every_buffer).to eq(true) # (unchanged: the default since ui-looks-1)
     expect { facade.pace(:termnal) }.to raise_error(ArgumentError, /did you mean :terminal\?/)
     expect(facade.pace).to eq(:terminal) # (the default since pace-default-1)
     t, tiles_term = ui_tiles(:tiles)
@@ -167,9 +167,11 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
     tiles_term&.close
   end
 
-  it 'turns every-buffer snapshots, snapshot-timed frames, and echo wake on and off together with ui.smooth, off by default (ui-perf-2)' do
+  it 'turns every-buffer snapshots, snapshot-timed frames, and echo wake on and off together with ui.smooth, on by default (ui-perf-2, ui-looks-1)' do
     ui = MB::Sound::UI
-    expect(facade.smooth).to eq(:off)
+    expect(facade.smooth).to eq(:on)
+    expect(facade.smooth(:off)).to eq(:off)
+    expect([ui::Feed.every_buffer, ui::FrameRate.snapshot_timed, ui::Tiles.echo_wake]).to eq([false, false, false])
     expect(facade.smooth(:on)).to eq(:on)
     expect([ui::Feed.every_buffer, ui::FrameRate.snapshot_timed, ui::Tiles.echo_wake]).to eq([true, true, true])
     expect(facade.smooth).to eq(:on)
@@ -180,8 +182,12 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
     expect(t.instance_variable_get(:@pacer).timing).to be_nil
     expect([ui::Feed.every_buffer, ui::FrameRate.snapshot_timed, ui::Tiles.echo_wake]).to eq([false, false, false])
     expect { facade.smooth(:fast) }.to raise_error(ArgumentError, /:on or :off/)
+    expect(ui::Smooth.default('MB_SOUND_UI_ECHO_WAKE', {})).to eq(true)
+    expect(ui::Smooth.default('MB_SOUND_UI_ECHO_WAKE', { 'MB_SOUND_UI_SMOOTH' => '0' })).to eq(false)
+    expect(ui::Smooth.default('MB_SOUND_UI_ECHO_WAKE', { 'MB_SOUND_UI_SMOOTH' => '0', 'MB_SOUND_UI_ECHO_WAKE' => '1' })).to eq(true)
+    expect(ui::Smooth.default('MB_SOUND_UI_ECHO_WAKE', { 'MB_SOUND_UI_ECHO_WAKE' => '0' })).to eq(false)
   ensure
-    ui::Feed.every_buffer = ui::FrameRate.snapshot_timed = ui::Tiles.echo_wake = false
+    ui::Smooth.restore_defaults
     t&.stop
     tiles_term&.close
   end

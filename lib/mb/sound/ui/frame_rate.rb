@@ -13,13 +13,13 @@ module MB
         WINDOW = 2.0
 
         class << self
-          # ui-perf-1 (an option, off by default): the painter times its
+          # ui-perf-1 (on by default since ui-looks-1, UI::Smooth): the painter times its
           # frames to the render thread's snapshots (UI::Pacer#timing,
           # SnapshotTiming), for screens made after it is set.
-          # MB_SOUND_UI_SNAPSHOT_TIMED=1 turns it on at start.
+          # MB_SOUND_UI_SNAPSHOT_TIMED=0 (or MB_SOUND_UI_SMOOTH=0) turns it off at start.
           attr_accessor :snapshot_timed
         end
-        self.snapshot_timed = ENV['MB_SOUND_UI_SNAPSHOT_TIMED'] == '1' || ENV['MB_SOUND_UI_SMOOTH'] == '1'
+        self.snapshot_timed = Smooth.default('MB_SOUND_UI_SNAPSHOT_TIMED')
 
         # The painter's pacing (konsole-pacing, 2026-11-21; `ui.pace`):
         # :exact writes frames on the target's deadlines; :terminal also

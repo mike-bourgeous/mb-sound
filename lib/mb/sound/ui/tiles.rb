@@ -212,7 +212,7 @@ module MB
           @session = session
           @repl_mode = repl
           @mode = color
-          @look = look
+          @look = look.nil? ? :auto : PlotLook.canonical!(look)
           @glyphs = glyphs
           @fixed_size = size
           @clock = clock || -> { MB::U.clock_now }
@@ -251,7 +251,7 @@ module MB
           @chrome = nil
           @density = nil
           @rows, @cols = @fixed_size || [24, 80]
-          @tiler = MB::Term::Viewports::Tiler.new(layout, @cols, @rows - 1)
+          @tiler = MB::Term::Viewports::Tiler.new(UI.canonical_looks(layout), @cols, @rows - 1)
           # Panes' declared minimum heights (UI::Pane#min_height), and widths:
           # the console keeps REPL_MIN_COLS (ux-fix-1: `ui :studio` at 80x24
           # left it 12 columns between fixed-width panes, which give way
@@ -667,9 +667,18 @@ module MB
 
         # Shows pane +name+ in the focused slot (or +at+).  The REPL pane
         # is never replaced: on it, +name+ goes beside it instead.
-        def show(name, at: nil)
+        # +options+ are the pane's placement options (UI::Pane#placement_options:
+        # +rate:+ for every pane, +look:+ for plot panes), kept in the
+        # layout as a layout's `pane :scope, look: :braille` keeps them, so
+        # `ui.save` saves them; an option the pane doesn't take raises,
+        # naming the ones it does.
+        #
+        #     ui.show :scope, look: :braille
+        #     ui.show :meters, rate: 30
+        def show(name, at: nil, **options)
           name = pane_arg(name)
           at = pane_arg(at) if at
+          options = placement_options!(name, options)
           tile do |t|
             at ||= t.focus
             if at == :repl && name != :repl && @host && !t.layout.panes.include?(name)
@@ -677,14 +686,25 @@ module MB
             else
               t.show(name, at: at)
             end
+            options.each { |k, v| t.set_option(name, k, v) }
           end
         end
 
-        # The look of plot pane +pane+ (default: the focused pane; a scope or
-        # spectrum): +name+ a Plot look (:scope Braille, :quad, :blocks,
-        # :mosaic, :spark, :ascii, or :auto), or nil for the next one in
-        # Panes::Scope::LOOK_CYCLE.  Kept in the layout's pane options, so
-        # `ui.save` saves it.  Returns the look.
+        # +options+ for pane +name+ checked and made canonical
+        # (Pane#placement_value!), or raises.
+        private def placement_options!(name, options)
+          return options if options.empty?
+          pane = @panes[name]
+          raise ArgumentError, "#{name.inspect} takes no options (got #{options.keys.map(&:inspect).join(', ')})" unless pane.respond_to?(:placement_value!)
+          options.to_h { |k, v| [k, pane.placement_value!(k, v)] }
+        end
+
+        # The look of plot pane +pane+ (default: the focused pane; a scope,
+        # spectrum, or another UI::PlotLook pane): +name+ a Plot look
+        # (:braille, :quad, :blocks, :mosaic, :spark, :ascii, or :auto;
+        # :scope is :braille), or nil for the next one in PlotLook::CYCLE
+        # (`l` on the focused plot pane).  Kept in the layout's pane
+        # options, so `ui.save` saves it.  Returns the look.
         #
         #     ui.look            # the focused scope's next look
         #     ui.look :quad, pane: :spectrum
@@ -692,13 +712,12 @@ module MB
           pane ||= @tiler.focus
           raise ArgumentError, "#{pane.inspect} isn't a plot pane (scope, spectrum): its look is fixed" unless @panes[pane]&.plot?
           if name.nil?
-            cycle = Panes::Scope::LOOK_CYCLE
+            cycle = PlotLook::CYCLE
             now = @states[pane][:look] || @tiler.layout.options_of(pane)[:look]
+            now = Plot::Text.look_name(now) if now
             name = cycle[((cycle.index(now) || -1) + 1) % cycle.length]
           end
-          unless name == :auto || Plot::Text::LOOKS.key?(name)
-            raise ArgumentError, "Unknown look #{name.inspect} (:auto, #{Plot::Text::LOOKS.keys.map(&:inspect).join(', ')})"
-          end
+          name = PlotLook.canonical!(name)
           tile { |t| t.set_option(pane, :look, name) }
           flash("#{pane}: look #{name.inspect}", :ok)
           name
@@ -1459,6 +1478,12 @@ module MB
           when :event then event(a.args[0])
           when :nop then nil
           when :pane_key then pane_action(@tiler.focus, a.args[0].name, *a.args[0].args)
+          when :look # (a plot pane's l: its next look, flashed)
+            begin
+              look(nil, pane: a.args[0] || @tiler.focus)
+            rescue ArgumentError => e
+              flash(Tiles.one_line(e.message), :warn)
+            end
           else
             if @on_action && !respond_to?(a.name)
               @on_action.call(a)
@@ -2272,17 +2297,17 @@ module MB
         end
 
         class << self
-          # ui-perf-1 (an option, off by default): the REPL's output wakes
+          # ui-perf-1 (on by default since ui-looks-1, UI::Smooth): the REPL's output wakes
           # the painter once after each key typed into it.  A key wakes the
           # painter at once, but Pry's echo comes back through the pty about
           # 0.6 ms later and misses that frame, so typing showed on the next
           # deadline (key to visible ~9 ms at 60/s).  One wake per key, within
           # ECHO_WINDOW of it: a flood of console output wakes nothing more.
-          # MB_SOUND_UI_ECHO_WAKE=1 turns it on at start (for screens started
-          # after).
+          # MB_SOUND_UI_ECHO_WAKE=0 (or MB_SOUND_UI_SMOOTH=0) turns it off at
+          # start (for screens started after).
           attr_accessor :echo_wake
         end
-        self.echo_wake = ENV['MB_SOUND_UI_ECHO_WAKE'] == '1' || ENV['MB_SOUND_UI_SMOOTH'] == '1'
+        self.echo_wake = Smooth.default('MB_SOUND_UI_ECHO_WAKE')
 
         # Seconds after a REPL key its echo may wake the painter.
         ECHO_WINDOW = 0.1

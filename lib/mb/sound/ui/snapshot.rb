@@ -560,7 +560,7 @@ module MB
         end
 
         class << self
-          # ui-perf-1 (an option, off by default): capture the parts and
+          # ui-perf-1 (on by default since ui-looks-1, UI::Smooth): capture the parts and
           # the transport at the end of a buffer's render whenever none is
           # pending, not only after the painter took the last snapshot, and
           # publish after the write of any buffer during which the painter
@@ -573,10 +573,10 @@ module MB
           # for the painter: with short buffers its parts and transport may
           # be up to a frame old when published), so the render thread
           # allocates no more than by default.
-          # MB_SOUND_UI_EVERY_BUFFER=1 turns it on at start.
+          # MB_SOUND_UI_EVERY_BUFFER=0 (or MB_SOUND_UI_SMOOTH=0) turns it off at start.
           attr_accessor :every_buffer
         end
-        self.every_buffer = ENV['MB_SOUND_UI_EVERY_BUFFER'] == '1' || ENV['MB_SOUND_UI_SMOOTH'] == '1'
+        self.every_buffer = Smooth.default('MB_SOUND_UI_EVERY_BUFFER')
 
         # True when no capture is pending and the painter has taken the last
         # snapshot (the Session then calls #capture), or with
