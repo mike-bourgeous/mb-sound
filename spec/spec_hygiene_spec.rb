@@ -91,6 +91,33 @@ RSpec.describe('spec hygiene') do
     expect(hits).to eq([]), "#{hits.join("\n")}\nGive the spec's constant a name unique to its file"
   end
 
+  # fixes-24: outputs on miniaudio's null sound card, JACK, or PipeWire
+  # pull on the wall clock, so a loaded machine makes them drop out, and
+  # their queue rule says so in a warning (output_open_guard_spec's :low
+  # startup dropout and pipewire_period_spec's children failed a merge
+  # gate).  A spec file playing on one keeps the notices out (adaptive:
+  # false, AUDIO_ADAPTIVE=0) or lets its children print them
+  # (allow_queue_notices), or says here why it needs neither.
+  it 'keeps the output queue\'s dropout notices out of specs that play on a wall-clock device' do
+    plays = /AUDIO_BACKEND'\]\s*=\s*'null'|'AUDIO_BACKEND'\s*=>\s*'null'|AUDIO_BACKEND=null|backends: \[:(null|jack)\]|PipeWireDummy\.(run|start)_ruby/
+    handled = /adaptive: false|AUDIO_ADAPTIVE|allow_queue_notices|expect_script_warnings\(.*output queue/
+    exempt = {
+      'spec/bin/audio_load_check_spec.rb' => 'plays at :safe and a 200 ms queue, already the most an adaptive queue grows to',
+      'spec/bin/midi_check_spec.rb' => 'lists the audio backends; opens no output',
+      'spec/bin/record_spec.rb' => 'records from the null capture device into a file; opens no output',
+      'spec/lib/mb/sound/device_input_spec.rb' => 'inputs only',
+      'spec/lib/mb/sound/device_report_spec.rb' => 'never writes: the queue rule runs only in DeviceOutput#write',
+    }
+    missing = Dir.chdir(root) { Dir['spec/**/*_spec.rb'] }.sort.filter_map { |f|
+      text = File.read(File.join(root, f))
+      f if text.match?(plays) && !text.match?(handled) && !exempt.key?(f)
+    }
+    expect(missing).to eq([]), "#{missing.join("\n")}\nplays on a wall-clock device: pass adaptive: false or set AUDIO_ADAPTIVE=0 " \
+                               '(in process), call allow_queue_notices (children), or list the file here with a reason'
+    stale = exempt.keys.reject { |f| File.exist?(File.join(root, f)) && File.read(File.join(root, f)).match?(plays) }
+    expect(stale).to eq([]), "no longer plays on a device: #{stale.join(', ')}"
+  end
+
   # omnibus12: set state left in the default Session reached later
   # examples (support/session_guard.rb; spec_helper closes such a Session
   # before every example)
