@@ -345,16 +345,19 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
 
     # The mono mix of a track playing a looping three-note clip on preset
     # +first+, given preset +second+ at 1.5 s (landing on bar 2), for 5 bars.
-    def swap_presets(first, second)
+    # (with more presets, each later one given a bar after the one before)
+    def swap_presets(first, *later, clip: MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::Rest).n8.loop)
       path = two_envelope_font(tmp_path('two_envelopes.sf2'))
       out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
       s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.track(:keys, MB::Sound.sf2(path, preset: first))
-        MB::Sound.bg(:keys, MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::Rest).n8.loop)
+        MB::Sound.bg(:keys, clip)
       end
-      s.process_buffer while s.frame < 72_000
-      MB::Sound::Session.with_context(session: s) { MB::Sound.track(:keys, MB::Sound.sf2(path, preset: second)) }
+      later.each_with_index do |preset, k|
+        s.process_buffer while s.frame < 72_000 + 96_000 * k
+        MB::Sound::Session.with_context(session: s) { MB::Sound.track(:keys, MB::Sound.sf2(path, preset: preset)) }
+      end
       s.process_buffer while s.frame < 480_000
       [Numo::DFloat.cast(out.captured[0])[0...480_000], s.last_carry, s.players.keys]
     ensure
@@ -372,6 +375,21 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
           note = mix[(384_000 + 12_000 * k)...(384_000 + 12_000 * k + 6000)]
           expect(rms_db(note)).to be > -40, "note #{k} of the last bar"
         end
+      end
+    end
+
+    # (a second reproduction: the n109 demo's pad track given a pad
+    # preset, another with more segments, then the first again; a chord
+    # voice of the second, released, woke in the first's fewer segments)
+    it 'plays a chord track on after preset 1, preset 0, and preset 1 again' do
+      hit = MB::Sound.seq(MB::Sound::C4, MB::Sound::Rest).n4
+      chords = (hit & hit.transpose(4) & hit.transpose(7)).loop
+      mix, carry, players = swap_presets(1, 0, 1, clip: chords)
+      expect(carry).not_to be_nil
+      expect(players).to include(:keys)
+      # (both chords of the last bar sound, on beats 1 and 3)
+      [0, 48_000].each do |at|
+        expect(rms_db(mix[(384_000 + at)...(384_000 + at + 6000)])).to be > -40, "the chord at #{at} of the last bar"
       end
     end
   end
