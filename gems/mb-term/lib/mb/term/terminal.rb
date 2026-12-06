@@ -18,7 +18,8 @@ module MB
 
       # Features found by #probe: :sync (DEC 2026 recognized), :ambiguous
       # (1 or 2 columns), :kitty (the keyboard protocol answered), :device
-      # (DA1 answered).  Missing keys were not answered.
+      # (DA1 answered), :xtversion (the terminal's XTVERSION answer, its
+      # name and version).  Missing keys were not answered.
       attr_reader :features
 
       def initialize(input:, output:)
@@ -89,34 +90,17 @@ module MB
       def probe(timeout: 0.3, glyph: "▽")
         return @features unless @input.respond_to?(:wait_readable) && @input.tty?
 
-        dec = Input::Decoder.new
-        dec.expect_cpr = true
         # Ambiguous width: the cursor's column after one ambiguous glyph
-        write("\e[1;1H#{glyph}\e[6n\e[1;1H\e[2K\e[?2026$p\e[?u\e[c")
-        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
-        @skipped = []
-        loop do
-          left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          break if left <= 0 || !@input.wait_readable(left)
-          dec.feed(@input.read_nonblock(4096, exception: false).to_s).each do |e|
-            case e
-            when Input::Reply
-              case e.kind
-              when :cursor then @features[:ambiguous] = e.data[1] - 1 == 2 ? 2 : 1
-              when :mode then @features[:sync] = e.data[1].to_i.between?(1, 4) if e.data[0] == 2026
-              when :kitty then @features[:kitty] = true
-              when :device then @features[:device] = e.data
-              end
-            else
-              @skipped << e # typed during the probe: handed to the reader
-            end
-          end
-          break if @features.key?(:device)
-        end
-        @features
-      rescue SystemCallError, IOError
-        @features
+        ask("\e[1;1H#{glyph}\e[6n\e[1;1H\e[2K\e[?2026$p\e[?u#{XTVERSION}\e[c", timeout)
       end
+
+      # XTVERSION: the terminal answers ESC P >| name and version ST
+      # ("XTerm(390)", "Konsole 23.08.5", "kitty(0.32.2)"), or ignores it.
+      XTVERSION = "\e[>0q".freeze
+
+      # The answer to XTVERSION in raw input (the name is the capture), for
+      # readers outside an Input::Decoder (the band's cursor report).
+      XTVERSION_ANSWER = /\eP>\|([^\e]*)\e\\/
 
       # Events typed while #probe waited (taken once).
       def typed_during_probe
@@ -128,6 +112,43 @@ module MB
       # OSC 52: asks the terminal to put +text+ on the system clipboard.
       def copy(text)
         write("\e]52;c;#{[text].pack('m0')}\a")
+      end
+
+      private
+
+      # Writes +queries+ (ending with DA1, the fence) and reads the answers
+      # into #features until DA1's comes or +timeout+ seconds pass; other
+      # input is kept for #typed_during_probe.
+      def ask(queries, timeout)
+        dec = Input::Decoder.new
+        dec.expect_cpr = true
+        dec.expect_dcs = true
+        write(queries)
+        deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + timeout
+        @skipped = []
+        @features.delete(:device)
+        loop do
+          left = deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          break if left <= 0 || !@input.wait_readable(left)
+          dec.feed(@input.read_nonblock(4096, exception: false).to_s).each do |e|
+            case e
+            when Input::Reply
+              case e.kind
+              when :cursor then @features[:ambiguous] = e.data[1] - 1 == 2 ? 2 : 1
+              when :mode then @features[:sync] = e.data[1].to_i.between?(1, 4) if e.data[0] == 2026
+              when :kitty then @features[:kitty] = true
+              when :device then @features[:device] = e.data
+              when :dcs then @features[:xtversion] = e.data.sub(/\A>\|/, '') if e.data.start_with?('>|')
+              end
+            else
+              @skipped << e # typed during the probe: handed to the reader
+            end
+          end
+          break if @features.key?(:device)
+        end
+        @features
+      rescue SystemCallError, IOError
+        @features
       end
     end
   end
