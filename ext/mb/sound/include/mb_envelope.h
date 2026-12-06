@@ -407,9 +407,14 @@ static inline int mb_env_process(const struct mb_env_args *a, float *o, size_t n
 		// checks; bit for bit the same.  Parameters given as signals always
 		// take the general path (user decision 2026-10-09: specialize only on
 		// inputs constant in the patch, so a note's cost doesn't depend on
-		// whether its inputs happen to hold still).
+		// whether its inputs happen to hold still).  The segment must still
+		// be an exp segment: one whose shape became S while its exp plan ran
+		// (a shape change mid-segment, or a state carried from an exp
+		// envelope into an S one) re-plans on the general path, as the Ruby
+		// mirror does (swap-envelope-1: the run kept the old exp plan).
 		size_t run_end = i;
 		if (stage == ENV_SEGMENT && planned && plan_shape == ENV_SHAPE_EXP && seg >= 0 && seg < nseg &&
+				seg_shapes[seg] == ENV_SHAPE_EXP &&
 				!seg_times[seg].f && !seg_times[seg].d && !seg_curves[seg].f && !seg_curves[seg].d &&
 				!seg_levels[seg].f && !seg_levels[seg].d) {
 			double t = seg_times[seg].scalar;

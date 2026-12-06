@@ -68,15 +68,87 @@ module MB
         true
       end
 
+      # The kernel state with the segment layout it indexes (#state_layout,
+      # the snapshot's extra), so a restore into an envelope of another
+      # layout translates it (#restore_state).
       def plan_snapshot
-        Plan::Snapshot.capture(self, [:@state])
+        Plan::Snapshot.capture(self, [:@state], state_layout)
       end
 
       def plan_restore(snapshot)
-        @state[0..] = snapshot.data[:@state]
+        restore_state(snapshot.data[:@state], Envelope.snapshot_layout(snapshot))
+      end
+
+      # The segment layout a kernel state's segment index refers to:
+      # [segment count, release node, loop node or -1].
+      def state_layout
+        [@names.length, @release_node, @loop_node || -1]
+      end
+
+      # The layout of an envelope snapshot (#plan_snapshot's extra; nil
+      # for a snapshot without one, read as this envelope's own).
+      def self.snapshot_layout(snapshot)
+        x = snapshot.plain[1]
+        x.is_a?(Array) && x.length == 3 && x[0].is_a?(Integer) ? x : nil
+      end
+
+      # Puts kernel state +state+ (STATE_SIZE values), taken from an
+      # envelope whose segments had +layout+ (#state_layout; nil for this
+      # envelope's own), into this envelope.  The one place state enters
+      # an envelope from outside (plan check mode, Session::Carry, the
+      # render pane's copies), so the kernel never sees a segment index
+      # outside its own segment list (swap-envelope-1: a SoundFont preset
+      # with a hold segment swapped for one without left idle voices at
+      # segment 3 of 3, and the next note in such a lane raised "Segment
+      # index 3 out of range in envelope state", stopping the player).
+      #
+      # The same layout copies the state as it is (sample for sample).
+      # Another layout carries what the state means, not its index (see
+      # #translate_state!): a note in a segment before the release goes on
+      # in the segment as far before the new release (a decay stays a
+      # decay), a releasing note goes on releasing, both from the level it
+      # has, over the new segment's whole time; a sustained note glides to
+      # the new sustain level over the new decay; idle, ended, choking,
+      # and pending envelopes stay so.
+      def restore_state(state, layout = nil)
+        @state[0..] = state
+        own = state_layout
+        translate_state!(layout) if layout && layout != own
+        seg = @state[STATE_SEGMENT]
+        @state[STATE_SEGMENT] = seg.finite? ? seg.to_i.clamp(0, own[0] - 1) : 0
+        self
       end
 
       private
+
+      # Moves the copied state's segment from +layout+ (the old envelope's
+      # [segments, release node, loop node]) to this envelope's segments
+      # by meaning (see #restore_state).
+      def translate_state!(layout)
+        _, old_release, _ = layout
+        nseg, release, _ = state_layout
+        stage = @state[STATE_STAGE].to_i
+        seg = @state[STATE_SEGMENT].to_i
+        case stage
+        when STAGE_SEGMENT
+          @state[STATE_SEGMENT] = if seg >= old_release
+                                    (release + seg - old_release).clamp(release, nseg - 1)
+                                  else
+                                    (release - (old_release - seg)).clamp(0, release - 1)
+                                  end
+        when STAGE_SUSTAIN
+          @state[STATE_STAGE] = STAGE_SEGMENT
+          @state[STATE_SEGMENT] = release - 1
+        else
+          # (idle, ended, choke, pending: the index isn't read until a note
+          # starts at segment 0; an idle envelope stays "after its last")
+          @state[STATE_SEGMENT] = stage == STAGE_PENDING ? 0 : nseg - 1
+          return
+        end
+        @state[STATE_POSITION] = 0
+        @state[STATE_PLANNED] = 0
+      end
+
 
       # The value #sample reads for input or parameter +key+ after its node
       # ended (see #read_input, #fit).

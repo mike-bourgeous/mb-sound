@@ -110,6 +110,19 @@ module SessionFuzz
   TEMPOS = [112, 120, 126, 137.5, 150, 174].freeze
   SHAPES = %i[saw square triangle sine].freeze
 
+  # Note envelope arguments of other segment layouts (swap-envelope-1's
+  # command): ADSR, two segments, a hold, a delay and a hold, a loop, two
+  # release segments, S segments
+  ENV_LAYOUTS = [
+    '0.002, 0.05, 0.6, 0.02',
+    'segments: [[1, 0.003], [0, 0.04]], release_at: 1',
+    'segments: [[1, 0.002], [1, 0.02], [0.5, 0.03], [0, 0.03]], release_at: 3',
+    'segments: [[0, 0.01], [1, 0.002], [1, 0.02], [0.5, 0.03], [0, 0.03]], release_at: 4',
+    'segments: [[1, 0.004], [0.3, 0.02], [1, 0.02], [0, 0.03]], release_at: 3, loop: 1',
+    'segments: [[1, 0.002], [0.5, 0.03], [0.2, 0.02], [0, 0.04]], release_at: 2',
+    'segments: [[1, 0.004], [0.5, 0.03], [0, 0.03]], release_at: 2, shape: :s',
+  ].freeze
+
   MELODIC = [
     'seq(C4, E4, G4).n8.loop', 'seq(A3, R, C4.n4, E4).n16.loop', 'seq(C3.n4, G3.n8.dotted, Eb3.n16).loop',
     'seq(C5, D5).n8', 'seq(F3, A3, C4, E4).n4.loop', 'seq(G4.n16, B4.n16, D5.n8).loop',
@@ -1049,6 +1062,36 @@ module SessionFuzz
       when 1 then "bg :#{s.bg_name}, tr808(#{beat}.loop.to_clip) * 0.5#{s.on}"
       else "bg :#{s.bg_name}, tr808(#{beat}.swing(0.6).loop.to_grid.kit) * 0.5#{s.on}"
       end
+    },
+    ->(s) {
+      # (swap-envelope-1) a playing track redefined with a synth or a
+      # sampler patch whose note envelope has another segment layout (two
+      # to five segments, a loop, two release segments, S segments): the
+      # carry moves each voice's envelope state by its meaning, never by
+      # its raw segment index (a SoundFont preset with a hold segment
+      # swapped for one without left idle lanes at segment 3 of 3; the
+      # next note such a lane got, bars later, stopped the player)
+      # (twice, a beat apart, each landing on the next beat: the second
+      # carries the first one's layout into its own; half the time the
+      # first comes back a beat later, A -> B -> A, as a pad track given
+      # one SoundFont preset, another, then the first again stopped with
+      # the same error, a releasing chord voice of the second at segment 3
+      # of the first's 3)
+      next if s.swappable.empty?
+
+      t = s.pick(s.swappable)
+      patch = -> {
+        env = "v.env(#{s.pick(ENV_LAYOUTS)})"
+        if s.rng.rand < 0.5
+          "track(:#{t}, q: 1/4r) { |clip| clip.synth(voices: #{s.rng.rand(1..3)}) { |v| v.hz.#{s.pick(SHAPES)} * #{env} } * 0.3 }"
+        else
+          "track(:#{t}, q: 1/4r) { |clip| sampler(clip, Sample[(220.hz.triangle * 0.5).multi_sample(800, 6)], voices: #{s.rng.rand(1..3)}) { |v, x| x * #{env} } * 0.3 }"
+        end
+      }
+      a = patch.call
+      b = patch.call
+      back = s.rng.rand < 0.5 ? "; after(in: 2.beats) { #{a} }" : ''
+      "#{a}; after(in: 1.beat) { #{b} }#{back}"
     },
     # (new commands go here, at the end)
   ].freeze

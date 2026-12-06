@@ -236,6 +236,25 @@ RSpec.describe(MB::Sound::Envelope, 'multi-segment envelopes') do
     end
   end
 
+  # (swap-envelope-1: the C kernel's exp runs checked the plan's shape, not
+  # the segment's, so an exp plan kept running after its segment became an
+  # S segment, where the general path and the Ruby mirror re-plan)
+  it 're-plans a running exp segment whose shape became S, in both kernels alike' do
+    %i[attack decay release].each do |stage|
+      gate = 0.0.constant
+      e = MB::Sound::Envelope.new(attack: 0.004, decay: 0.01, sustain: 0.5, release: 0.01, gate: gate)
+      gate.constant = 1
+      e.sample(stage == :attack ? 50 : 300)
+      if stage == :release
+        gate.constant = 0
+        20.times { e.sample(8) unless e.stage == :release }
+      end
+      expect(e.stage).to eq(stage)
+      e.shape = :s
+      expect { MB::Sound::Kernels.with(:check) { e.sample(64) } }.not_to raise_error, stage.to_s
+    end
+  end
+
   describe MB::Sound::SQ80 do
     it 'converts panel times from the manual chart' do
       expect(MB::Sound::SQ80.time(0)).to eq(0)

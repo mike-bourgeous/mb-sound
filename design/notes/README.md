@@ -82,7 +82,7 @@ Every node has `outputs`/`channel_count`; `GraphNode::Channels` is the bundle (`
 
 ### [Envelopes](envelopes.md)
 
-`MB::Sound::Envelope` (`fast_envelope`, mirror `Envelope.process_ruby`) is a state machine over curved segments landing exactly on target at whole samples: curves in signed dB (presets `:analog` default, `:snappy`, `:pad`, ...), shapes `:exp`/`:s`, multi-segment `env([[level, time, curve, shape], ...], release_at:, loop:)`, inputs `gate:`/`trigger:`/`velocity:`/`choke:`, and `.sensitivity(range | nil)` / `.no_velocity` in chains.  Constructors `adsr`, `env`, `amp_env`, `fm_env`, `filter_env`, `sq80_env`.  Kernel "runs" specialize only on constants of the patch (user rule).
+`MB::Sound::Envelope` (`fast_envelope`, mirror `Envelope.process_ruby`) is a state machine over curved segments landing exactly on target at whole samples: curves in signed dB (presets `:analog` default, `:snappy`, `:pad`, ...), shapes `:exp`/`:s`, multi-segment `env([[level, time, curve, shape], ...], release_at:, loop:)`, inputs `gate:`/`trigger:`/`velocity:`/`choke:`, and `.sensitivity(range | nil)` / `.no_velocity` in chains.  Constructors `adsr`, `env`, `amp_env`, `fm_env`, `filter_env`, `sq80_env`.  Kernel "runs" specialize only on constants of the patch (user rule).  States carried into another envelope (rebuilds, plan check mode) go through `#restore_state`: as they are for the same segment layout, by stage and level for another.
 
 ### [Filter System](filters.md)
 

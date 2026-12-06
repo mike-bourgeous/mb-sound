@@ -1169,6 +1169,9 @@ module MB
         st = state.to_a
         stage = st[STATE_STAGE].to_i
         seg = st[STATE_SEGMENT].to_i
+        # (as the C kernel refuses; Envelope#restore_state keeps carried
+        # states in range)
+        raise ArgumentError, "Segment index #{seg} out of range in envelope state" unless seg >= 0 && seg < nseg
         e = st[STATE_POSITION]
         y = st[STATE_LEVEL]
         peak = st[STATE_PEAK]

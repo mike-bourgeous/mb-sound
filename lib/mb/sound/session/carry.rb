@@ -21,7 +21,8 @@ module MB
       # old one's samples.
       #
       # What carries by snapshot: Tones, Envelopes and note envelopes
-      # (their stage and level), filters (SVF/biquad, four-pole, diode),
+      # (their stage and level; translated by meaning into an envelope of
+      # another segment layout, Envelope#restore_state), filters (SVF/biquad, four-pole, diode),
       # resonators, companders, decimators, sample-and-holds, smoothers,
       # drifts and dust, Notes nodes (held notes, note numbers, velocities,
       # controllers, glides), and the Synth's allocator (which lane holds
@@ -307,8 +308,10 @@ module MB
         # handing its state back: its stream's chase is left as it is).
         def restore_carried(n, snap, chase:)
           if n.is_a?(Notes::NoteEnvelope)
-            # (its stage and level; its stream time is the new graph's)
-            n.instance_variable_get(:@state)[0..] = snap.data[:@state]
+            # (its stage and level, translated into its own segments when
+            # the old envelope had others: Envelope#restore_state; its
+            # stream time is the new graph's)
+            n.restore_state(snap.data[:@state], Envelope.snapshot_layout(snap))
           elsif n.is_a?(Notes::Node)
             reader = n.plan_reader
             cursor = reader.cursor

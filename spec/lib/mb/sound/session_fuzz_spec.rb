@@ -86,6 +86,18 @@ RSpec.describe('session fuzzing') do
     end
   end
 
+  # Seeds whose songs redefine a playing track with a note envelope of
+  # fewer segments, then wake a lane idle since (swap-envelope-1: before
+  # Envelope#restore_state, :runs failed with "Segment index 3 out of range
+  # in envelope state"), as generated with the 49 commands of their day
+  it 'renders seeds 349 and 641, redefinitions to fewer envelope segments, without an error', render_budget: { seconds: 60, reason: 'two random songs, once each' } do
+    [349, 641].each do |seed|
+      song = SessionFuzz.generate(Random.new(seed), commands: 49)
+      expect(song.code).to include('v.env('), "seed #{seed} no longer redefines a track's envelope"
+      expect(SessionFuzz.check(:runs, song)).to be_nil, "seed #{seed}"
+    end
+  end
+
   # The 2026-10-30 batch soak's finds (batch-fixes-1030), as generated with
   # the 16 commands of their day: every relation, as the soak checked them
   it 'holds every relation for seeds 766010 and 766044', :slow, render_budget: { seconds: 200, reason: 'two random songs, every relation' } do

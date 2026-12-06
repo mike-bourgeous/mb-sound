@@ -1,3 +1,5 @@
+require_relative '../../../../support/sf2_writer'
+
 # Running state carried across a track's rebuild (sound-design-2,
 # Session::Carry): a bind (or a build knob's turn) mid-note keeps the held
 # notes in their voices with their phases, envelope stages and levels, and
@@ -318,6 +320,78 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
     expect(sources.map(&:clip)).to all(equal(later))
   ensure
     s&.close
+  end
+
+  # (swap-envelope-1: a track playing one SoundFont preset given another
+  # carries its voices' note envelopes, whose segment lists follow each
+  # preset's generators: a hold segment makes four, none three.  The carry
+  # copied each state as it was, so lanes idle after a four-segment note
+  # sat at segment 3 of 3, and the next note the allocator gave such a
+  # lane, bars later, raised "Segment index 3 out of range in envelope
+  # state" and stopped the player.  Envelope#restore_state translates
+  # states of another layout.)
+  describe 'a sampler track given a SoundFont preset with other envelope segments' do
+    # A font of two presets on one sine: 0 with a hold (four volume
+    # envelope segments), 1 without (three)
+    def two_envelope_font(path)
+      data = Array.new(4800) { |i| Math.sin(2 * Math::PI * 440 * i / 48_000.0) * 0.5 }
+      zone = { key_range: [0, 127], sample_id: 0 }
+      SF2Writer.write(path,
+        samples: [{ name: 'sine', data: data, rate: 48_000, pitch: 69, loop: [0, 4800] }],
+        instruments: [{ name: 'Hold', global: { hold_vol_env: -2400 }, zones: [zone] }, { name: 'Plain', zones: [zone] }],
+        presets: [{ name: 'Hold', program: 0, zones: [{ instrument: 0 }] }, { name: 'Plain', program: 1, zones: [{ instrument: 1 }] }])
+      path
+    end
+
+    # The mono mix of a track playing a looping three-note clip on preset
+    # +first+, given preset +second+ at 1.5 s (landing on bar 2), for 5 bars.
+    # (with more presets, each later one given a bar after the one before)
+    def swap_presets(first, *later, clip: MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::Rest).n8.loop)
+      path = two_envelope_font(tmp_path('two_envelopes.sf2'))
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:keys, MB::Sound.sf2(path, preset: first))
+        MB::Sound.bg(:keys, clip)
+      end
+      later.each_with_index do |preset, k|
+        s.process_buffer while s.frame < 72_000 + 96_000 * k
+        MB::Sound::Session.with_context(session: s) { MB::Sound.track(:keys, MB::Sound.sf2(path, preset: preset)) }
+      end
+      s.process_buffer while s.frame < 480_000
+      [Numo::DFloat.cast(out.captured[0])[0...480_000], s.last_carry, s.players.keys]
+    ensure
+      s&.close
+    end
+
+    [[0, 1], [1, 0]].each do |first, second|
+      it "plays on after preset #{first} gives way to preset #{second}, every lane waking for its notes" do
+        mix, carry, players = swap_presets(first, second)
+        expect(carry).not_to be_nil
+        expect(players).to include(:keys)
+        # (every eighth note of the last bar sounds: past the swap, the
+        # allocator has given notes to every lane of the eight)
+        3.times do |k|
+          note = mix[(384_000 + 12_000 * k)...(384_000 + 12_000 * k + 6000)]
+          expect(rms_db(note)).to be > -40, "note #{k} of the last bar"
+        end
+      end
+    end
+
+    # (a second reproduction: the n109 demo's pad track given a pad
+    # preset, another with more segments, then the first again; a chord
+    # voice of the second, released, woke in the first's fewer segments)
+    it 'plays a chord track on after preset 1, preset 0, and preset 1 again' do
+      hit = MB::Sound.seq(MB::Sound::C4, MB::Sound::Rest).n4
+      chords = (hit & hit.transpose(4) & hit.transpose(7)).loop
+      mix, carry, players = swap_presets(1, 0, 1, clip: chords)
+      expect(carry).not_to be_nil
+      expect(players).to include(:keys)
+      # (both chords of the last bar sound, on beats 1 and 3)
+      [0, 48_000].each do |at|
+        expect(rms_db(mix[(384_000 + at)...(384_000 + at + 6000)])).to be > -40, "the chord at #{at} of the last bar"
+      end
+    end
   end
 
   # (fix-fuzz-1107: a carrying rebuild's player goes on as the one it
