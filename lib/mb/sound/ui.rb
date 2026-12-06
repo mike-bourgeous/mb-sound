@@ -776,7 +776,18 @@ module MB
           $stdout.puts "\e[33m#{text}\e[0m"
           messages.clear
         end
+        # (how to bring it back, when a key closed it: Tiles#ui_off)
+        if (note = @off_note)
+          $stdout.puts "\e[2m#{note}\e[0m" if was
+          @off_note = nil
+        end
         nil
+      end
+
+      class << self
+        # A line UI.off prints once after the screen is off (plumbing: NAV
+        # q sets it, Tiles#ui_off), or nil.
+        attr_accessor :off_note
       end
 
       class << self

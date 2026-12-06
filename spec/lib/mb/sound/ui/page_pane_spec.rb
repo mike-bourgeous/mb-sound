@@ -82,6 +82,54 @@ RSpec.describe(MB::Sound::UI::Panes::Page, :aggregate_failures) do
     expect(draw[-1]).to include('match 5 of 5')
   end
 
+  # ui-friction-7, the maintainer's answer to the highlight question: "New
+  # theme roles"
+  it 'draws matches in the :match and :match_current theme roles, which keep the key and warn look in every built-in theme' do
+    %i[default paper phosphor mono].each do |theme|
+      MB::Term::Themes.use(theme)
+      expect(MB::Term::Themes.rgb(:match)).to eq(MB::Term::Themes.rgb(:key)), theme.to_s
+      expect(MB::Term::Themes.rgb(:match_current)).to eq(MB::Term::Themes.rgb(:warn)), theme.to_s
+      expect([MB::Term::Themes.bold?(:match), MB::Term::Themes.bold?(:match_current)]).to eq([false, true]), theme.to_s
+    end
+    MB::Term::Themes.define(:match_roles_spec) do
+      role :match, [10, 20, 30]
+      role :match_current, [40, 50, 60]
+    end
+    MB::Term::Themes.use(:match_roles_spec)
+    pane.show(text)
+    pane.key_found({}, 'turn')
+    draw
+    expect(cell(0, 0)).to eq([cells.pack([40, 50, 60]), cells::REVERSE]) # (not bold: this theme's role isn't)
+    expect(cell(2, 3)).to eq([cells.pack([10, 20, 30]), cells::REVERSE])
+  ensure
+    MB::Term::Themes.use(:default)
+    MB::Term::Themes.all.delete(:match_roles_spec)
+  end
+
+  # ui-friction-7, the maintainer: "I'd also like empty `/` to go to the
+  # next match, and empty `?` to go to the previous match or search upward"
+  it 'searches up with ?, and goes to the next or previous match with / or ? and Enter alone' do
+    pane.show(text)
+    expect(pane.key_find({})).to eq(MB::Sound::UI::PaneKeys::Ask['/', '', :found])
+    expect(pane.key_find_back({})).to eq(MB::Sound::UI::PaneKeys::Ask['?', '', :found_back])
+    expect(pane.key_found({}, '')).to eq('nothing to search for') # (no search yet)
+    expect(pane.key_found_back({}, '')).to eq('nothing to search for')
+    expect(pane.key_found_back({}, 'turn')).to be_nil
+    expect(pane.match).to eq(4) # (the last one on the page)
+    expect(draw[-1]).to include('?turn  match 5 of 5')
+    pane.key_found_back({}, '')
+    expect(pane.match).to eq(3) # (the one before, as N)
+    pane.key_found({}, '')
+    pane.key_found({}, '')
+    expect(pane.match).to eq(0) # (the next, as n, wrapping)
+    pane.key_found({}, 'knob')
+    expect([pane.match, pane.matches.length]).to eq([0, pane.matches.length])
+    expect(draw[-1]).to include('/knob  match 1 of')
+    expect(MB::Sound::UI::Panes::Page.mode_keymap.help_groups.flatten.join(' ')).to include('/ ? n N', 'Ctrl-] ?', "the screen's keys")
+    expect(draw(120)[-1]).to include('/ ? search', 'Ctrl-] ? keys')
+    expect(pane.refuse_hint).to include('Ctrl-] then ? lists')
+  end
+
   it 'matches case only when the search has a capital letter (smart case)' do
     pane.show(text)
     pane.key_found({}, 'Turn')
@@ -116,7 +164,7 @@ RSpec.describe(MB::Sound::UI::Panes::Page, :aggregate_failures) do
     pane.key_pick({}, 1)
     rows = draw
     expect(rows[3]).to start_with('  turn  turns a knob')
-    expect(cell(16, 3)).to eq([packed(:warn), cells::REVERSE]) # (a match on the picked row, in the current match's color)
+    expect(cell(16, 3)).to eq([packed(:match_current), cells::REVERSE | cells::BOLD]) # (a match on the picked row, as the current match is drawn; bold since the :match_current role, ui-friction-7)
     pane.show('another page with knob')
     expect(pane.matches).to be_empty
     expect(draw[-1]).not_to include('/knob')

@@ -58,7 +58,7 @@ RSpec.describe(MB::Sound::UI::Band, :aggregate_failures) do
     expect(lines.pop).to eq(BAND_RULE) # (the rule toward the console)
     expect(lines[1]).to match(/\ATRACKS +QUEUED +KNOBS\z/)
     expect(lines[2]).to match(/cut +█+[▏▎▍▌▋▊▉]? +2400 Hz\z/)
-    expect(lines[3]).to match(/drive +█+[▏▎▍▌▋▊▉]? +0\.3\z/)
+    expect(lines[3]).to match(/drive +█+[▏▎▍▌▋▊▉]? +0\.30\z/)
     cpu = lines.index { |l| l.include?('MASTER') }
     expect(lines[cpu + 1]).to include('all  31% max 45%')
     # Parts by load, the master and buses included

@@ -48,30 +48,50 @@ RSpec.describe('the knobs pane', :aggregate_failures) do
   # ux-friction-6, the maintainer: "The numeric formatter for the energy
   # knob keeps changing its display width, which makes the knob bar bounce
   # back and forth whenever there's an omitted trailing zero.  Should use
-  # constant width for bar".
-  it 'keeps every meter one constant width ending in one column, the numbers right-aligned, while values turn' do
+  # constant width for bar"; ui-friction-7, his pick "Both": digits at the
+  # knob range's precision, trailing zeros kept, and a full-width bar with
+  # the number drawn over it in another color where they overlap.
+  it 'draws every bar to the pane\'s edge with the value over its end at the knob\'s precision, while values turn' do
     rows = [0.3, 0.32, 0.5, 0.01, 0.0123, 0.00123, 1.0].map { |v|
       knobs = snap.knobs.map { |k| k.name == :drive ? k.with(value: v) : k }.freeze
       draw(snap.with(knobs: knobs), {})
     }
-    meter_end = ->(line) { line.rindex(/[▏▎▍▌▋▊▉█]/) }
     rows.each do |lines|
-      expect(lines[0]).to eq('cut      ███████████████▎        2400 Hz')
-      expect(lines[3]).to eq('bass/du… ████████▉               1800 Hz')
-      expect(lines[1].length).to eq(lines[0].length - 3) # (the number's last digit under cut's)
+      expect(lines[0]).to eq('cut      ██████████████████████▌ 2400 Hz')
+      expect(lines[3]).to eq('bass/du… █████████████▏          1800 Hz')
+      expect(lines.first(4).map(&:length).uniq).to eq([40]) # (every row to the edge)
     end
-    expect(rows.map { |l| l[1][-6..] }).to eq([0.3, 0.32, 0.5, 0.01, 0.0123, 0.0012, 1].map { |v| v.to_s.rjust(6) })
-    expect(rows.map { |l| meter_end.(l[1]) }).to eq([15, 15, 19, 9, 9, nil, 29]) # (one 21-cell meter from column 9, filled by value)
+    expect(rows.map { |l| l[1][-4..] }).to eq(%w[0.30 0.32 0.50 0.01 0.01 0.00 1.00])
+    expect(rows.map { |l| l[1].rindex(/[▏▎▍▌▋▊▉█]/) }).to eq([18, 18, 24, 9, 9, nil, 35]) # (one 31-cell bar from column 9, its last 4 under the number)
   end
 
-  it 'sizes a knob\'s number column from its range, fits values to it, and lets a cramped row show its number' do
+  it 'colors the number reversed in the bar\'s color where the bar is filled, and plain where it is not, in every theme' do
+    full = snap.knobs.map { |k| k.name == :drive ? k.with(value: 0.97) : k }.freeze
+    %i[default paper phosphor mono].each do |theme|
+      MB::Term::Themes.use(theme)
+      g = grid_of(snap.with(knobs: full), {})
+      key = MB::Term::Cells.pack(MB::Term::Themes.rgb(:key))
+      text = MB::Term::Cells.pack(MB::Term::Themes.rgb(:text))
+      cell = ->(x) { i = 40 + x; [g.char(x, 1), g.instance_variable_get(:@fg)[i], g.instance_variable_get(:@attr)[i] & MB::Term::Cells::REVERSE] }
+      rev = MB::Term::Cells::REVERSE
+      expect((36..39).map(&cell)).to eq([['0', key, rev], ['.', key, rev], ['9', key, rev], ['7', text, 0]]), theme.to_s # (the bar ends under the 9)
+    end
+  ensure
+    MB::Term::Themes.use(:default)
+  end
+
+  it 'shows knob values at a fixed precision from the range: decimals for a linear knob, 3 figures on an exp curve, none when stepped' do
     pn = ui::Panes
-    expect(pn.knob_width(ui_knob_spec(:e, 0.5, 0.01..1.0))).to eq(6) # (0.0123)
-    expect(pn.knob_width(ui_knob_spec(:c, 800.0, 20.0..20_000.0, curve: :exp, unit: 'Hz'))).to eq(5) # (20000)
-    expect(pn.knob_width(ui_knob_spec(:p, 0.0, -1.0..1.0))).to eq(7) # (-0.0111)
-    expect([pn.fit(0.53, 6), pn.fit(0.00123, 6), pn.fit(0.000012, 6), pn.fit(-0.00001, 6), pn.fit(123_456, 5), pn.fit(nil, 4)]).to eq(['0.53', '0.0012', '0', '-1e-05', '123456', '-']) # (a tiny value too wide rounds to 0)
-    expect(pn.knob_column(6, 0.53, 3, 20)).to eq(6)
-    expect(pn.knob_column(6, 0.53, 3, 9)).to eq(4) # (room for "0.53" and a 3-cell meter, not for 6)
+    unit = ui_knob_spec(:e, 0.5, 0.0..1.0)
+    expect([0.5, 0.53, 1.0, 0.0, -0.0001].map { |v| pn.knob_text(unit, v) }).to eq(%w[0.50 0.53 1.00 0.00 0.00])
+    expect(pn.knob_text(ui_knob_spec(:p, 0.0, -1.0..1.0), -0.5)).to eq('-0.50')
+    expect(pn.knob_text(ui_knob_spec(:g, 0.0, -12.0..12.0), 3.0)).to eq('3.0')
+    expect(pn.knob_text(ui_knob_spec(:w, 10.0, 0.0..1000.0), 512.4)).to eq('512')
+    expect(pn.knob_text(ui_knob_spec(:t, 0.1, 0.0..0.1), 0.05)).to eq('0.050')
+    cut = ui_knob_spec(:c, 800.0, 20.0..20_000.0, curve: :exp, unit: 'Hz')
+    expect([20.0, 99.96, 150.0, 2400.0, 9.996, 0.5].map { |v| pn.knob_text(cut, v) }).to eq(['20.0 Hz', '100 Hz', '150 Hz', '2400 Hz', '10.0 Hz', '0.500 Hz'])
+    expect(pn.knob_text(ui_knob_spec(:n, 2, 0..8), 3)).to eq('3') # (stepped: an Integer range)
+    expect([pn.knob_number(nil, 2), pn.knob_number(-Float::INFINITY, 2)]).to eq(['-', '-inf'])
   end
 
   it 'draws the same cells and colors outside its mode as after leaving it, with no more allocations than before' do
@@ -128,7 +148,7 @@ RSpec.describe('the knobs pane', :aggregate_failures) do
     pane.key_tick(st)
     pane.lines_ran(st)
     @now += ui::KnobTurns::PENDING + 0.01
-    expect(draw(snap, st)[1]).to end_with('0.3') # (past PENDING: the snapshot's again)
+    expect(draw(snap, st)[1]).to end_with('0.30') # (past PENDING: the snapshot's again)
 
     # A held key: repeats 33 ms apart after a 0.4 s delay, every one a step on, one commit
     previews = [key(st, :turn, ui::KnobTurns::STEP)]

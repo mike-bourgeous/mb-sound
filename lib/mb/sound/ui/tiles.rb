@@ -47,7 +47,7 @@ module MB
           repl: 'Ctrl-] nav  Ctrl-W one NAV key  Alt-PgUp scroll  F2 keys',
           once: 'one NAV key, then back: arrows pane  Ctrl-W last pane  z zoom  a k t ... into  Ctrl-] stay  Esc back  ? keys',
           overlay: 'Esc closes  a key listed here closes it and acts',
-          nav: '? keys  1-9/arrows pane  p last  Enter into it  i REPL  k keys  z zoom  s/v split  x close  S-arrows size  =  u/^R undo  [] tabs  / search  y copy  : cmd',
+          nav: '? keys  1-9/arrows pane  p last  Enter into it  i REPL  k keys  z zoom  s/v split  x close  S-arrows size  =  u/^R undo  [] tabs  / search  y copy  : cmd  q off',
           grab: 'Ctrl-] nav  F2 back  z..m q..] notes  -/+ octave  Up/Dn velocity  Space sustain  Esc all off  Enter capture  ` note-off  Tab step',
           step: 'Ctrl-] back  z..m notes  1-7 length  8 dot  9 triplet  r rest  t tie  a accent  ` slide  BkSp undo  p play  w swap in  Enter done  Tab play',
         }.freeze
@@ -271,6 +271,7 @@ module MB
           @jump_map = MB::Term::Input::Keymap.new(:jumps) { group 'Jump' }
           @router.add_keymap(@jump_map)
           @on_action = on_action
+          @play_keys = play_keys
           @focus_last = nil
           @once_focus = nil
           @mode_pane = nil
@@ -433,6 +434,29 @@ module MB
         # True while hidden with Ctrl-Z (#hide): `ui` (or Ctrl-Z again)
         # shows it again with the same panes, scrollback, and REPL.
         def hidden? = @hidden == true
+
+        # NAV q and Ctrl-W q (ui-friction-7, the maintainer's "`NAV q`
+        # should close the UI, unless there's a good reason not to", then
+        # "`^W q` same"): turns the console's screen off as `ui off` does
+        # (typed into the console, which prints how to bring it back).
+        # The focused pane's own q comes first (the page, plot, tuner, and
+        # picker close themselves), and a script screen's q (its keymap's
+        # quit); a screen that isn't the console's says so.
+        def ui_off
+          return if pane_mode_key(Q_KEY)
+          if !@host && @play_keys && (a = @play_keys[Q_KEY])
+            return act(a)
+          end
+          unless @host && UI.tiles.equal?(self)
+            return flash('q: closes the console\'s screen (ui off); this screen isn\'t one', :dim)
+          end
+          UI.off_note = "screen off: ui #{@layout_name.inspect} brings it back (Ctrl-Z hides it instead, keeping its changes)"
+          UI.off
+          nil
+        end
+
+        # The q key (#ui_off).
+        Q_KEY = MB::Term::Input::Key.of('q')
 
         # Leaves the tiled screen for the plain console without stopping
         # anything (Ctrl-Z): the session keeps playing, and the REPL's pty
@@ -742,7 +766,7 @@ module MB
 
         # Shows +text+ in the page pane: split off the console's slot below
         # it (the console keeps REPL_MIN_ROWS), focused and in its view
-        # mode (UI::Panes::Page: j k, PgUp PgDn, g G, / search, y copy;
+        # mode (UI::Panes::Page: j k, PgUp PgDn, g G, / ? search, y copy;
         # omnibus15, the maintainer: "help in the UI should change focus to
         # the pager where help is displayed").  Esc and q go back to what
         # opened the page (+opener+: the focused pane, the REPL while
@@ -1333,6 +1357,14 @@ module MB
           true
         end
 
+        # What a key the focused pane's mode doesn't bind says (the pane's
+        # #refuse_hint: the page, whose ? searches up), or nil for the
+        # Router's own words.
+        def pane_refuse_hint
+          pane = @panes[@tiler.focus]
+          pane.respond_to?(:refuse_hint) ? pane.refuse_hint : nil
+        end
+
         # The focused pane's keymap (pane kinds declare one; see
         # UI::PaneKeys), consulted first in NAV.
         def pane_keymap
@@ -1464,6 +1496,7 @@ module MB
               }
             end
           when :keys then keys
+          when :ui_off then ui_off
           when :enter then enter
           when :jump then jump(a.args[0])
           when :key_help then key_help

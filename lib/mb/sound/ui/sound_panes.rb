@@ -297,14 +297,10 @@ module MB
                 km[4] = " #{Panes.fmt(spec.range.begin)}..#{Panes.fmt(spec.range.end)}#{spec.curve == :exp ? ' exp' : ''}".freeze
               end
               range = c.w < 40 ? '' : km[4]
-              # (a constant-width meter: the value's column is as wide as
-              # the knob's widest; ux-friction-6)
-              unit = spec.unit
-              uw = unit ? unit.length + 1 : 0
-              numw = Panes.knob_column(Panes.knob_width(spec), value, uw, c.w - x - range.length - 3)
-              mw = (c.w - x - numw - uw - range.length - 3).clamp(3, 32)
-              x = c.meter(spec.position(value.to_f).to_f, width: mw, x: x + 1, y: y, role: :key)
-              x = Panes.knob_value(c, x + 1, y, value, unit, numw, turning ? :queued : :text)
+              # (the bar to the range, at most 40 cells, the value over its
+              # end: its width never moves; ui-friction-7)
+              x = Panes.knob_meter(c, x + 1, y, (c.w - x - range.length - 2).clamp(3, 40), spec, value,
+                                   role: turning ? :queued : :text, over: turning ? :queued : :key)
               c.text_fit(x, y, range, [c.w - x, 0].max, :dim)
               y += 1
               i += 1

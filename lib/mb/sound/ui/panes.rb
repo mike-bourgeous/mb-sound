@@ -48,75 +48,78 @@ module MB
           end
         end
 
-        # The width of the number column a knob with Knob::Spec +spec+ needs
-        # (see .fit): the wider of its range's ends as .fmt prints them and
-        # three significant figures of the smallest value that keeps them
-        # (the range's low end on an exponential curve, else a hundredth of
-        # its largest end), plus a minus sign when the range goes below 0.
-        # Knob rows reserve it, so a meter keeps its width while the value
-        # turns (ux-friction-6: the maintainer's "the knob bar bounce[s]
-        # back and forth whenever there's an omitted trailing zero").
-        def knob_width(spec)
-          KNOB_WIDTHS[spec] ||= begin
-            KNOB_WIDTHS.clear if KNOB_WIDTHS.length >= MEMO_MAX
-            lo = spec.range.begin.to_f
-            hi = spec.range.end.to_f
-            small = spec.curve == :exp ? lo.abs : MB::M.max(lo.abs, hi.abs) / 100.0
-            frac = small > 0 && small < 100 ? format('%.3g', small * 1.11).length : 0
-            w = MB::M.max(MB::M.max(fmt(lo).length, fmt(hi).length), frac + (lo < 0 ? 1 : 0))
-            MB::M.max(w, 1)
+        # The digits after the decimal point a knob with Knob::Spec +spec+
+        # always shows, or nil for three significant figures: 0 for a
+        # stepped knob (an Integer range), nil on an exponential curve (its
+        # values span decades: 20.0 Hz and 8000 Hz), else enough for a
+        # hundredth of its range's largest end (0..1: 2, 0.50 and 0.53;
+        # -12..12: 1; 0..1000: 0).  Trailing zeros stay, so the digits
+        # don't shift as the knob turns (ui-friction-7: the maintainer's
+        # "keep trailing zeros, padding each value to its knob range's
+        # precision").
+        def knob_decimals(spec)
+          KNOB_DECIMALS.fetch(spec) do
+            KNOB_DECIMALS.clear if KNOB_DECIMALS.length >= MEMO_MAX
+            KNOB_DECIMALS[spec] =
+              if spec.param.stepped?
+                0
+              elsif spec.curve == :exp
+                nil
+              else
+                m = MB::M.max(spec.range.begin.to_f.abs, spec.range.end.to_f.abs)
+                m > 0 ? (2 - Math.log10(m).floor).clamp(0, 6) : 2
+              end
           end
         end
 
-        # Number column widths by Knob::Spec (see .knob_width), by identity.
-        KNOB_WIDTHS = {}.compare_by_identity
+        # Decimals by Knob::Spec (see .knob_decimals), by identity.
+        KNOB_DECIMALS = {}.compare_by_identity
 
-        # +v+ as .fmt prints it if that fits in +width+ characters, else
-        # with as many decimals as fit ("0.0012" for 0.00123 in 6; a number
-        # too large for any keeps all of its digits).  Frozen strings, kept
-        # per width and value.
-        def fit(v, width)
-          return '-' if v.nil?
-          memo = (FIT_MEMO[width] ||= {})
+        # +v+ as a knob with Knob::Spec +spec+ shows it, with its unit after
+        # a space: the knob's fixed decimals (.knob_decimals), or three
+        # significant figures with trailing zeros kept (whole numbers from
+        # 100).  Frozen strings, kept per spec and value.
+        def knob_text(spec, v)
+          memo = (KNOB_TEXTS[spec] ||= {})
           memo[v] ||= begin
             memo.clear if memo.length >= MEMO_MAX
-            s = fmt(v)
-            f = v.to_f
-            if s.length > width && f.finite?
-              whole = f.abs.floor.to_s.length + (f < 0 ? 1 : 0)
-              d = width - whole - 1
-              s = d >= 1 ? format("%.#{d}f", f) : f.round.to_s
-              s = '0' if s.match?(/\A-?0\.0+\z/) # (a tiny value rounded away)
-            end
-            s.freeze
+            KNOB_TEXTS.clear if KNOB_TEXTS.length >= MEMO_MAX
+            n = knob_number(v, knob_decimals(spec))
+            (spec.unit ? "#{n} #{spec.unit}" : n).freeze
           end
         end
 
-        # Fitted values kept (.fit), per width.
-        FIT_MEMO = {}
+        # Knob texts by Knob::Spec (see .knob_text), by identity.
+        KNOB_TEXTS = {}.compare_by_identity
 
-        # Draws one knob row's value at +x+, row +y+ of canvas +c+: the
-        # number fitted to and right-aligned in +width+ (see .knob_width),
-        # then the unit after a space, if any, in +role+.  Returns the
-        # column after the unit.
-        def knob_value(c, x, y, value, unit, width, role)
-          t = fit(value, width)
-          pad = width - t.length
-          x = c.text(x + (pad > 0 ? pad : 0), y, t, role)
-          unit ? c.text(x + 1, y, unit, role) : x
+        # +v+ with +decimals+ digits after the point, or (nil) three
+        # significant figures keeping trailing zeros, whole from 100.
+        def knob_number(v, decimals)
+          return '-' if v.nil?
+          f = v.to_f
+          return fmt(f) unless f.finite?
+          unless decimals
+            return f.round.to_s if f.abs >= 99.95 || f == 0
+            decimals = (2 - Math.log10(f.abs).floor).clamp(0, 9)
+            r = f.round(decimals)
+            return r.round.to_s if r.abs >= 100
+            decimals = (2 - Math.log10(r.abs).floor).clamp(0, 9) # (9.996 rounds to 10.0)
+          end
+          s = format("%.#{decimals}f", f)
+          s.match?(/\A-0?\.?0*\z/) ? s.delete_prefix('-') : s # (no "-0.00")
         end
 
-        # The number column width a knob row uses: +width+ (see
-        # .knob_width) when it, the unit (+unit_w+: a space and the unit,
-        # or 0), and the shortest meter fit in +room+ columns; else what is
-        # left after the meter's 3 cells and the unit, but never less than
-        # +value+'s own text, so a cramped row shows its number (and its
-        # meter moves with it, as before ux-friction-6).
-        def knob_column(width, value, unit_w, room)
-          return width if width + unit_w + 3 <= room
-          left = room - unit_w - 3
-          own = fit(value, width).length
-          left > own ? left : own
+        # Draws one knob row's meter from +x+ on row +y+ of canvas +c+,
+        # +width+ cells, with the knob's text (.knob_text) right-aligned
+        # over its end (Canvas#meter_text: in +over+'s color reversed where
+        # the bar is filled, in +role+ elsewhere; ui-friction-7, the
+        # maintainer's "a full-width bar with the number drawn over it in
+        # another color where they overlap").  +bar+ is the bar's role.
+        # Returns the column after the meter.
+        def knob_meter(c, x, y, width, spec, value, bar: :key, role: :text, over: bar)
+          pos = spec ? spec.position(value.to_f).to_f : 0.0
+          text = spec ? knob_text(spec, value) : fmt(value)
+          c.meter_text(pos, text, width: width, x: x, y: y, role: bar, text_role: role, over: over)
         end
 
         # .db right-justified to 5 columns, kept per value.
@@ -920,39 +923,13 @@ module MB
             end
             name_w = [[knobs.map { |k| k.name.to_s.length }.max, 4].max, 8].min
             return draw_mode(c, knobs, state, name_w) if state[:mode]
-            numw = value_columns(knobs, state)
-            col = numw + state[:unit_w]
             knobs.first(c.h).each_with_index do |k, y|
-              spec = k.spec
               x = c.line(y, [c.pad(k.name, name_w), :name], ' ')
-              w = Panes.knob_column(numw, k.value, col - numw, c.w - x - 1)
-              mw = [c.w - x - w - (col - numw) - 1, 3].max
-              x = c.meter(spec.position(k.value).to_f, width: mw, x: x, y: y, role: :key)
-              Panes.knob_value(c, x + 1, y, k.value, spec.unit, w, :text)
+              # (every row's bar to the pane's edge, the value over its end:
+              # one width, ending in one column; ui-friction-7)
+              Panes.knob_meter(c, x, y, c.w - x, k.spec, k.value)
             end
           end
-
-          # The width of the number column of +knobs+' rows (the widest
-          # Panes.knob_width), with the unit column's (a space and the
-          # longest unit) in state[:unit_w]: every row's meter has the same
-          # constant width, ending in one column (ux-friction-6).
-          def value_columns(knobs, state)
-            numw = 1
-            unitw = 0
-            i = 0
-            n = knobs.length
-            while i < n
-              spec = knobs[i].spec
-              w = Panes.knob_width(spec)
-              numw = w if w > numw
-              u = spec.unit
-              unitw = u.length + 1 if u && u.length + 1 > unitw
-              i += 1
-            end
-            state[:unit_w] = unitw
-            numw
-          end
-          private :value_columns
 
           # Up/Down: the previous or next knob (a held gesture's line goes
           # out first).
@@ -1071,18 +1048,12 @@ module MB
             top = pick if pick < top
             top = pick - c.h + 1 if c.h > 0 && pick >= top + c.h
             state[:top] = top = top.clamp(0, [n - c.h, 0].max)
-            numw = value_columns(knobs, state)
-            col = numw + state[:unit_w]
             knobs[top, c.h].each_with_index do |k, y|
-              spec = k.spec
               v, turning = shown_value(state, k.name, k)
               sel = top + y == pick
               x = c.run(0, y, c.pad(k.name, name_w), sel ? :key : :name, reverse: sel)
               x = c.text(x, y, ' ')
-              w = Panes.knob_column(numw, v, col - numw, c.w - x - 1)
-              mw = [c.w - x - w - (col - numw) - 1, 3].max
-              x = c.meter(spec.position(v).to_f, width: mw, x: x, y: y, role: :key)
-              Panes.knob_value(c, x + 1, y, v, spec.unit, w, turning ? :queued : :text)
+              Panes.knob_meter(c, x, y, c.w - x, k.spec, v, role: turning ? :queued : :text, over: turning ? :queued : :key)
             end
           end
 
@@ -1294,17 +1265,25 @@ module MB
             on [:page_down, ' '], :scroll, :page_down, help: 'scroll a line, a page', label: 'j k PgUp PgDn b Space'
             on [:home, 'g'], :scroll, :top, help: 'top, bottom', label: 'Home End g G'
             on [:end, 'G'], :scroll, :bottom, help: 'top, bottom', label: 'Home End g G'
-            on '/', :find, help: 'search the page, every match highlighted (any case unless the search has a capital letter; n the next match, N the one before)', label: '/ n N'
-            on 'n', :find_next, 1, help: 'search the page, every match highlighted (any case unless the search has a capital letter; n the next match, N the one before)', label: '/ n N'
-            on 'N', :find_next, -1, help: 'search the page, every match highlighted (any case unless the search has a capital letter; n the next match, N the one before)', label: '/ n N'
+            find = 'search down, up (every match highlighted; any case unless the search has a capital letter; / or ? then Enter alone: the next, the previous match; n N the same)'
+            on '/', :find, help: find, label: '/ ? n N'
+            on '?', :find_back, help: find, label: '/ ? n N'
+            on 'n', :find_next, 1, help: find, label: '/ ? n N'
+            on 'N', :find_next, -1, help: find, label: '/ ? n N'
             on 'y', :copy_text, help: 'copy the whole page (OSC 52)'
             on 'q', :close, help: 'close the page (back to what opened it)'
+            # (? searches up here, as in less and vim: the screen's keys
+            # are a NAV key away; ui-friction-7)
+            doc 'Ctrl-] ?', "the screen's keys (? here searches up; Ctrl-W ? too)"
           end
 
           keys do
             group 'Page'
             doc 'Enter', 'read the page (Esc back to what opened it, q closes it)'
           end
+
+          # What an unbound key in the page's mode says (Router#pane_key).
+          def refuse_hint = "not a key of the page (Esc back, q closes; Ctrl-] then ? lists the screen's keys, ? here searches up)"
 
           # The text's lines (plain, without escape sequences), and the first
           # line shown.
@@ -1325,6 +1304,7 @@ module MB
             @offset = 0
             @rows = 1
             @find = nil
+            @find_prompt = '/'
             @found = nil
             @searched = false
             @matches = [].freeze
@@ -1391,9 +1371,9 @@ module MB
             keys = if !state[:mode]
                      'Enter reads, q closes'
                    elsif @links.empty? && @history.empty?
-                     'j k PgUp PgDn g G, / search, y copy, Esc back, q closes'
+                     'j k PgUp PgDn g G, / ? search, y copy, Esc back, q closes, Ctrl-] ? keys'
                    else
-                     "#{@links.empty? ? '' : 'Up Down pick a page, Enter reads it, '}#{@history.empty? ? '' : 'Backspace back, '}j k PgUp PgDn, / search, Esc, q closes"
+                     "#{@links.empty? ? '' : 'Up Down pick a page, Enter reads it, '}#{@history.empty? ? '' : 'Backspace back, '}j k PgUp PgDn, / ? search, Esc, q closes, Ctrl-] ? keys"
                    end
             "lines #{@offset + 1}-#{last} of #{@lines.length}#{find_status}  #{keys}"
           end
@@ -1447,16 +1427,27 @@ module MB
           # / : the search prompt (its answer: #key_found).
           def key_find(_state) = PaneKeys::Ask['/', '', :found]
 
+          # ? : the search prompt upward (its answer: #key_found_back;
+          # ui-friction-7, the maintainer's "empty `?` to go to the previous
+          # match or search upward").
+          def key_find_back(_state) = PaneKeys::Ask['?', '', :found_back]
+
           # Finds every match of +text+ (any case, unless it has a capital
           # letter: smart case, as less -i and vim's smartcase), highlights
-          # them, and scrolls to the first one from the top.
+          # them, and scrolls to the first one from the top.  An empty
+          # +text+ goes to the next match of the last search, as n does (as
+          # less and vim do; the maintainer: "I'd also like empty `/` to go
+          # to the next match").
           def key_found(_state, text)
-            clear_find
-            @find = text.to_s
-            return 'nothing to search for' if @find.empty?
-            find_all
-            return "not found: #{@find}" if @matches.empty?
-            go_match(0, scroll: true)
+            return key_find_next(nil, 1) if text.to_s.empty? && @find && !@find.empty?
+            new_find(text, '/', 0)
+          end
+
+          # #key_found upward: the last match on the page; an empty +text+
+          # the match before the current one, as N does.
+          def key_found_back(_state, text)
+            return key_find_next(nil, -1) if text.to_s.empty? && @find && !@find.empty?
+            new_find(text, '?', -1)
           end
 
           # n / N: the next match after (before) the current one, wrapping;
@@ -1491,9 +1482,22 @@ module MB
 
           private
 
-          # Mark roles: every match, and the current one.
-          MATCH_ROLE = :key
-          CURRENT_ROLE = :warn
+          # Mark roles: every match, and the current one (theme roles,
+          # reversed; :match_current is bold in the built-in themes).
+          MATCH_ROLE = :match
+          CURRENT_ROLE = :match_current
+
+          # A new search for +text+ typed after +prompt+ ('/' or '?'),
+          # going to match +k+ (0 the first, -1 the last).
+          def new_find(text, prompt, k)
+            clear_find
+            @find = text.to_s
+            @find_prompt = prompt
+            return 'nothing to search for' if @find.empty?
+            find_all
+            return "not found: #{@find}" if @matches.empty?
+            go_match(k % @matches.length, scroll: true)
+          end
 
           # No search: no matches or highlights.
           def clear_find
@@ -1548,8 +1552,8 @@ module MB
               current = k == @match
               seg = @lines[i][col, n]
               next if seg.nil? || seg.empty?
-              attr = MB::Term::Cells::REVERSE | (current ? MB::Term::Cells::BOLD : 0)
-              (marks[i] ||= []) << [col, seg.freeze, current ? CURRENT_ROLE : MATCH_ROLE, attr].freeze
+              # (bold from the role: Canvas#styled adds it)
+              (marks[i] ||= []) << [col, seg.freeze, current ? CURRENT_ROLE : MATCH_ROLE, MB::Term::Cells::REVERSE].freeze
             end
             marks.map! { |m| m&.freeze }
             @marks = marks.freeze
@@ -1559,8 +1563,8 @@ module MB
           # match".
           def find_status
             return '' unless @searched && @find && !@find.empty?
-            return "  /#{@find}  no match" if @matches.empty?
-            "  /#{@find}  match #{@match.to_i + 1} of #{@matches.length}"
+            return "  #{@find_prompt}#{@find}  no match" if @matches.empty?
+            "  #{@find_prompt}#{@find}  match #{@match.to_i + 1} of #{@matches.length}"
           end
         end
 

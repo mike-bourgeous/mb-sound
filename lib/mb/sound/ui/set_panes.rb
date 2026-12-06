@@ -524,16 +524,12 @@ module MB
                 sel = state[:mode] && kn == picked
                 x = c.run(0, y, "  #{c.fit(short, 8).ljust(8)}", sel ? :key : :name, reverse: sel)
                 range = spec ? " #{Panes.fmt(spec.range.begin)}..#{Panes.fmt(spec.range.end)}#{spec.curve == :exp ? ' exp' : ''}" : ''
-                # (a constant-width meter: the value's column is as wide as
-                # the knob's widest; ux-friction-6)
-                unit = spec&.unit
-                uw = unit ? unit.length + 1 : 0
-                numw = spec ? Panes.knob_width(spec) : Panes.fmt(value).length
-                numw = Panes.knob_column(numw, value, uw, c.w - x - range.length - 2)
-                mw = [c.w - x - numw - uw - range.length - 2, 3].max
-                x = c.meter(spec ? spec.position(value).to_f : 0.0, width: mw, x: x + 1, y: y, role: k ? :key : :dim)
-                # (the queued color while a gesture turns it: its line comes when the keys stop)
-                x = Panes.knob_value(c, x + 1, y, value, unit, numw, target ? :queued : :text)
+                # (the bar to the range, the value over its end: its width
+                # never moves; the queued color while a gesture turns it,
+                # its line coming when the keys stop; ui-friction-7)
+                bar = k ? :key : :dim
+                x = Panes.knob_meter(c, x + 1, y, MB::M.max(c.w - x - range.length - 1, 3), spec, value,
+                                     bar: bar, role: target ? :queued : :text, over: target ? :queued : bar)
                 c.text_fit(x, y, range, [c.w - x, 0].max, :dim)
                 y += 1
               end
