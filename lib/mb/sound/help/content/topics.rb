@@ -904,7 +904,9 @@ module MB
     Help.topic :soundfonts, 'SoundFonts (.sf2)', group: :sound do
       about <<~TEXT
         `font = sf2('GM.sf2')` opens a SoundFont 2 file; `font.presets`
-        lists its presets (bank:program name).  Choose one with
+        lists its presets (bank:program name), and `font.presets('pad')`
+        the ones whose names hold every word given (`presets('synth
+        bass')`; none matching, it lists names close by word).  Choose one with
         `sf2('GM.sf2', 0)` (a GM program in bank 0: 0 is the piano),
         `sf2(path, preset: 'Strings')` (a name, or the one name containing
         it), `sf2(path, preset: [128, 0])` (bank 128: GM drum kits), or
@@ -915,7 +917,13 @@ module MB
         Instrument: `synth(midi) { |v| piano.play(v) }`,
         `beat.sampler(kit, voices: 8)`, or a track's patch.  Only the
         chosen preset's samples are read (a 30 MB GM font opens in a few
-        hundredths of a second).
+        hundredths of a second).  `transpose: -12` (semitones, or
+        `-12.st`) pitches every note, `sf2(path, preset: 'Choir',
+        transpose: -12)`; `instrument.transpose(-12)` is the same, and
+        `tune:` another name for it.  A drum kit preset plays every drum
+        in one sampler, so a sidechain `duck(:drums, only: :kick)` finds
+        no kick in it: duck under the whole kit (`duck(:drums)`) or keep
+        the kick on a drum machine.
 
         What carries over: key and velocity zones, root keys and tuning,
         loops, stereo pairs, pans, attenuation, the volume envelope,
