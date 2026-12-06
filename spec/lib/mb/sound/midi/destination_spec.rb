@@ -216,6 +216,70 @@ RSpec.describe(MB::Sound::MIDI::Destination, :aggregate_failures) do
     expect(d.log.last[1]).to eq([0xfc])
   end
 
+  # (fixes-24, the maintainer's console, 2026-12-06: `track :drums,
+  # midi_out('KRONOS')` warned Ambiguous, then made the track anyway, and
+  # `midi_out(/KORG.*KRONOS/)` found nothing)
+  describe 'finding its port in the console (live mode)' do
+    def port(name, api: :jack)
+      client, rest = name.split(':', 2)
+      MB::Sound::MIDI::Ports::Port.new(api: api, name: name, client: client, port: rest, direction: :out, connections: [], physical: true, own: false, index: nil)
+    end
+
+    let(:kronos) { port('Midi-Bridge:KORG INC- KRONOS at usb-0000:15:00-0-12- high speed:(playback_0) KRONOS _ SOUND') }
+    let(:mio) { port('Midi-Bridge:iConnectivity mioXL at usb-0000:15:00-0-10-1- full speed:(playback_1) mioXL Korg KRONOS') }
+
+    around(:each) do |ex|
+      MB::Sound.live = true
+      ex.run
+    ensure
+      MB::Sound.live = false
+      MB::Sound::MIDI::Destination.close
+    end
+
+    before(:each) do
+      list = [kronos, mio]
+      allow(MB::Sound::MIDI::Ports).to receive(:list).and_return(list)
+      allow(MB::Sound::MIDI::Ports).to receive(:find) { |name, _dir, **| MB::Sound::MIDI::Ports.choose(list, name, :out) or raise MB::Sound::MIDI::Ports::NotFound.new('No MIDI destination', list.map(&:name)) }
+      # (an output that takes everything and sends nothing)
+      sink = Class.new {
+        def port = 'mbspec:midi_out'
+        def closed? = false
+        def method_missing(*) = nil
+        def respond_to_missing?(*) = true
+      }
+      allow(MB::Sound::MIDI::Output).to receive(:new) { sink.new }
+      allow(MB::Sound::FastAudio).to receive(:jack_connect)
+    end
+
+    it 'leaves the track as it was when the name matches several ports' do
+      s = session_at(800)
+      d = nil
+      expect {
+        d = MB::Sound.midi_out('KRONOS')
+        expect(s.arrangement.track(:drums, d)).to be_nil
+      }.to output(/Ambiguous: 2 MIDI destinations match "KRONOS".*"KRONOS _ SOUND".*"mioXL Korg KRONOS".*track :drums wasn't changed: midi_out\("KRONOS"\) matches several ports/m).to_stderr
+      expect(d.lookup).to eq(:ambiguous)
+      expect(s.arrangement.tracks).not_to have_key(:drums)
+    end
+
+    it 'keeps a Regexp\'s port as a name that finds it alone, which prints and saves' do
+      s = session_at(800)
+      d = MB::Sound.midi_out(/KORG.*KRONOS/, channel: 2)
+      expect(d.port).to eq(kronos)
+      expect(d.to_ruby).to eq('midi_out("KRONOS _ SOUND", channel: 2)')
+      s.arrangement.track(:drums, d)
+      expect(s.arrangement.tracks).to have_key(:drums)
+    end
+
+    it 'still makes the track when the port is missing, saying it plays nothing' do
+      s = session_at(800)
+      expect {
+        s.arrangement.track(:synth, MB::Sound.midi_out('SQ-80'))
+      }.to output(/No MIDI destination.*track :synth plays nothing: midi_out\("SQ-80"\) found no port/m).to_stderr
+      expect(s.arrangement.tracks).to have_key(:synth)
+    end
+  end
+
   it 'refuses effect inserts on a MIDI out track' do
     s = session_at(800)
     s.arrangement.track(:k, MB::Sound.midi_out(log: true))

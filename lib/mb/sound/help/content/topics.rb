@@ -1944,6 +1944,11 @@ module MB
         midi_out('KRONOS', channel: 1, program: 12)` makes a track whose
         sound is the synth: `bg :kronos, riff`, scenes, flows, generators,
         swaps, stops, mutes, `pause` and `panic` all play or end its notes.
+        A port is named by part of its name, its words in any order
+        (`midi_out('kronos sound')`), or a Regexp on the full name
+        (`midi_out(/KORG.*KRONOS/)`, kept as a name that finds it); when
+        several match, the error shows a name for each, and the track is
+        left as it was.
         Notes leave so the synth sounds with mb-sound's own audio at the
         speakers (on JACK to the sample: the output queue's latency is
         added); `offset: 4.ms` moves one synth later for its own response

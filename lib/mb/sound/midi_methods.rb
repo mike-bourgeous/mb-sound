@@ -117,6 +117,7 @@ module MB
       #     midi('Launchkey')                                     # a keyboard by name
       #     dry = midi(sustain: false); play dry.hz.saw * dry.gate   # ignore the pedals
       def midi(connect = nil, quiet: false, sustain: true)
+        connect = Internal.midi_port_text(connect, :in) or return nil if connect.is_a?(Regexp)
         @live_midi ||= {}
         input = attach_live_midi(Session.current, connect, quiet: quiet)
         key = [connect, !!sustain]
