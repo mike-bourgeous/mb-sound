@@ -64,7 +64,7 @@ module MB
           # (Ruby's spelling suggestions for these, write and collect, lead
           # nowhere)
           suggestions.replace([hint.call(*e.args.first(1))])
-        elsif console && (hint = WORD_GUESSES[e.name])
+        elsif console && (hint = word_guess(e.name))
           # (bare words and calls alike: `devices`, `unarm :ride`)
           suggestions.replace([hint.call(*(e.is_a?(NoMethodError) ? e.args.first(1) : []))])
         elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || value_guess(e))
@@ -104,11 +104,15 @@ module MB
         'midi_ports (MIDI devices; ui.show :midi_ports keeps them on screen), latency (the audio output in use), ' \
           'or from a shell bin/audio_check.rb --list (the audio devices)'
       }
-      UNARM = ->(name = :lead, *) {
-        n = name.is_a?(Symbol) ? name.inspect : ':lead'
-        "disarm #{n} (stops #{n}'s live monitor; arm #{n} again plays the keys through it)"
-      }
-      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, unarm: UNARM }.freeze
+      # (`unarm` is disarm's alias since desktop-notes-5; the un- words
+      # that aren't commands come from Help::Opposites)
+      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES }.freeze
+
+      # The word guess for console word +name+ (WORD_GUESSES, then
+      # Help::Opposites' un- words, once help is loaded), or nil.
+      def word_guess(name)
+        WORD_GUESSES[name] || (defined?(Help::Opposites) ? Help::Opposites.word_guesses[name] : nil)
+      end
 
       # Console words for emptying the set, and what does it (ux-friction-3:
       # the maintainer tried `clear`, `reset`, `session.clear`, `clear

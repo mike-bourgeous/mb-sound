@@ -70,6 +70,12 @@ module MB
         session.input_lock || MIDI::Lock::Style.new(:off)
       end
 
+      # Keys as played again: the same as `lock :off` (desktop-notes-5:
+      # un- is the opposite action; Help::Opposites).
+      def unlock
+        lock(:off)
+      end
+
       # With no arguments, returns the session key's mode (a scale name).
       # Otherwise changes the mode to +name+ (a scale name, :dorian,
       # :phrygian, :minor_pentatonic, ...) at the launch point, keeping the

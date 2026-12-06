@@ -56,15 +56,17 @@ RSpec.describe(MB::Sound::ErrorFormat) do
 
     # (sf2-friction-1, his take of 2026-12-06: `devices`, `unarm :ride`
     # twice before `disarm`, `launch :bell, :bell_1, :now`)
-    it 'points devices at where devices are listed, unarm at disarm, and a third launch argument at on:' do
+    it 'points devices at where devices are listed, the un- words that are no commands at what works, and a third launch argument at on:' do
       e = (MB::Sound.module_eval('devices') rescue $!)
       expect(described_class.summary(e)).to eq("NameError: undefined local variable or method 'devices' (did you mean midi_ports (MIDI devices; " \
                                                'ui.show :midi_ports keeps them on screen), latency (the audio output in use), or from a shell ' \
                                                'bin/audio_check.rb --list (the audio devices)?)')
-      e = (MB::Sound.module_eval('unarm :ride') rescue $!)
-      expect(described_class.summary(e)).to eq("NoMethodError: undefined method 'unarm' (did you mean disarm :ride (stops :ride's live monitor; " \
-                                               'arm :ride again plays the keys through it)?)')
-      expect(described_class.summary((MB::Sound.module_eval('unarm') rescue $!))).to include('disarm :lead')
+      # (desktop-notes-5: `unarm` is disarm's alias now; the un- words left
+      # out name the working form, Help::Opposites::LEFT_OUT)
+      expect(MB::Sound.method(:unarm).original_name).to eq(:disarm)
+      e = (MB::Sound.module_eval('unfeed :keys') rescue $!)
+      expect(described_class.summary(e)).to eq("NoMethodError: undefined method 'unfeed' (did you mean feed :keys, :bus, 0 (a send of 0 turns it off)?)")
+      expect(described_class.summary((MB::Sound.module_eval('disconnect') rescue $!))).to include('did you mean unwire (connect is wire)')
       e = (MB::Sound.module_eval('launch :bell, :bell_1, :now') rescue $!)
       expect(described_class.summary(e)).to eq('ArgumentError: wrong number of arguments (given 3, expected 0..2) (did you mean launch :bell, :bell_1, on: :now ' \
                                                '(the launch point is a keyword: on: :now, :beat, :bar, or bars; in: 2.bars; at: a bar)?)')

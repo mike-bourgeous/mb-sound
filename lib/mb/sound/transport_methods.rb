@@ -77,6 +77,17 @@ module MB
       end
       alias start_playback start
 
+      # Plays on after #pause (or #suspend), as #start does then
+      # (+resync+ as there); unlike #pause and #start it never pauses or
+      # starts a flow, so with nothing paused it only says so
+      # (desktop-notes-5: un- is the opposite action; Help::Opposites).
+      def unpause(resync: false)
+        s = Session.current
+        return start(resync: resync) if s.transport_paused? || (s.realtime? && s.paused?)
+
+        Status.new(s.idle? ? :idle : :playing, s.stamp(s.now), 'not paused (pause pauses; start plays the loaded flow)')
+      end
+
       # Toggles the transport: pauses a Session that is playing, plays on
       # when it is paused, and starts the loaded flow (as #start) when
       # nothing has started yet.  NAV Space in the tiles does the same.
