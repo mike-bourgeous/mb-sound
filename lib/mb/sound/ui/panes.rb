@@ -1481,6 +1481,8 @@ module MB
         # REPL pane, which hosts the console's terminal and is never
         # replaced (tuner-fixes-1).  q closes it.
         class PlotView < Pane
+          include PlotLook
+
           mode_keys do
             group 'Plot'
             on 'q', :close, help: 'close the plot (ui.plot false)'
@@ -1504,10 +1506,6 @@ module MB
             self
           end
 
-          def plot?
-            true
-          end
-
           def draw(c, _s, state, look: nil)
             c.clear
             return if c.w <= 0 || c.h <= 0
@@ -1521,7 +1519,7 @@ module MB
               return
             end
             cells = c.grid.class
-            lk = look == :auto || look.nil? ? :scope : look
+            lk = PlotLook.resolve(look, c.w, c.h)
             live = state[:live]
             if live.nil? || live.width != c.w || live.height != c.h || state[:cells] != cells || state[:look] != lk
               live = state[:live] = Plot::Live.new(width: c.w, height: c.h, look: lk, cells: cells)
@@ -1559,36 +1557,29 @@ module MB
         end
 
         # A scope of the master mix through Plot::Live (look :auto by
-        # default: Braille for short or wide panes, see .auto_look;
-        # `ui look: :quad`, a layout's `pane :scope, look: :blocks`, or
-        # `ui.look` on the focused pane to change it).  Draws its cells into
-        # the screen's grid like every pane (never its own terminal bytes,
-        # which would paint over overlays: ui-fix-3).
+        # default: Braille at every size, see .auto_look; `ui.look :quad`,
+        # `ui.show :scope, look: :blocks`, a layout's `pane :scope, look:
+        # :blocks`, or NAV `l` on the focused pane to change it).  Draws its
+        # cells into the screen's grid like every pane (never its own
+        # terminal bytes, which would paint over overlays: ui-fix-3).
         class Scope < Pane
-          # The looks `ui.look` cycles through, Braille first.
-          LOOK_CYCLE = %i[scope quad blocks mosaic spark ascii].freeze
+          include PlotLook
 
-          # Rows up to which :auto picks Braille whatever the width.
-          AUTO_BRAILLE_ROWS = 16
-
-          # The look :auto means for a +w+ x +h+ pane: :scope (Braille, the
-          # finest trace) for short or wide panes, :quad for tall narrow ones
-          # (ux-1 r3 item 4; measured 2026-10-17: the same painter CPU as
-          # :quad within noise, about 2x the bytes per scope frame, 1.9 kB
-          # per written frame of :tiles at 120x40, ~56 kB/s at 30 frames/s,
-          # far under a terminal's throughput).
-          def self.auto_look(w, h)
-            h <= AUTO_BRAILLE_ROWS || w >= 3 * h ? :scope : :quad
-          end
+          # The look :auto means for a +w+ x +h+ pane: :braille, the finest
+          # trace, at every size (ui-looks-1, 2026-12-06; the maintainer:
+          # "I think the only reason to disable Braille was for speed, but
+          # we've made optimizations since then").  Measured on the Mac
+          # container that day: Braille costs 1.2-1.5x quadrants' painter
+          # CPU (0.84 vs 0.56 ms per scope frame at 200x50) and about the
+          # same bytes (7.6 vs 8.3 kB per frame at 200x50; the spectrum
+          # +20%).  Until then tall narrow panes (over 16 rows and under 3x
+          # wider than tall) took :quad.
+          def self.auto_look(_w = nil, _h = nil) = :braille
 
           def initialize(name = :scope, look: nil)
             super(name, rate: 30, height: 6, width: 40, needs: [:scope], title: name.to_s, min_height: 3,
                         description: name == :spectrum ? 'the master mix\'s spectrum, log frequency with note names (look: Braille by default)' : 'a scope of the master mix (look: Braille by default; ui.look cycles)')
             @look = look
-          end
-
-          def plot?
-            true
           end
 
           # Draws the plot into +c+'s rectangle of the screen grid, in the
@@ -1600,8 +1591,7 @@ module MB
             return if w <= 0 || h <= 0
             cells = c.grid.class
             live = state[:live]
-            lk = @look || look || :auto
-            lk = Scope.auto_look(w, h) if lk == :auto
+            lk = PlotLook.resolve(@look || look, w, h)
             if live.nil? || live.width != w || live.height != h || state[:cells] != cells || state[:look] != lk
               live = state[:live] = Plot::Live.new(width: w, height: h, look: lk, cells: cells)
               state[:cells] = cells

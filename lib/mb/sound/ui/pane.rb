@@ -109,13 +109,36 @@ module MB
           copy
         end
 
+        # Options of a pane's placement (in the layout, beside its size:
+        # `pane :scope, rate: 15`, `ui.show :meters, rate: 30`), with what
+        # they mean; plot panes add +look:+ (PlotLook).
+        PLACEMENT_OPTIONS = { rate: 'redraws per second for this placement (a positive number)' }.freeze
+
+        # This pane's placement options: { name => what it means }.
+        def placement_options = PLACEMENT_OPTIONS
+
+        # Checks placement option +key+'s +value+ for this pane, returning
+        # the value to keep (canonical), or raises ArgumentError naming the
+        # options it takes (with a did-you-mean).
+        def placement_value!(key, value)
+          opts = placement_options
+          unless opts.key?(key)
+            near = DidYouMean::SpellChecker.new(dictionary: opts.keys.map(&:to_s)).correct(key.to_s).first
+            raise ArgumentError, "#{name.inspect} takes no option #{key.inspect}#{near ? " (did you mean #{near}:?)" : ''}; its options: #{opts.map { |k, v| "#{k}: #{v}" }.join('; ')}"
+          end
+          if key == :rate && !(value.nil? || (value.is_a?(Numeric) && value > 0))
+            raise ArgumentError, "#{name.inspect}'s rate is a positive number of redraws per second (got #{value.inspect})"
+          end
+          value
+        end
+
         # Rows the pane takes when its jump letter puts it, for a while, on
         # a screen whose layout (pane names +names+) lacks it (Tiles#jump;
         # the library picker beside the inspector on ui :sound's 80x24
         # layout), or nil: its jump letter isn't bound there.
         def temporary_rows(_names) = nil
 
-        # True for Plot::Live panes (scope, spectrum), whose look can change
+        # True for Plot::Live panes (scope, spectrum; UI::PlotLook), whose look can change
         # (`ui.look`) and whose #draw takes the screen's look as +look:+.
         # Every pane, plot panes too, draws only into its Canvas: the
         # screen's one grid, under the overlays (ui-fix-3).

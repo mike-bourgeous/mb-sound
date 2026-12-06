@@ -24,7 +24,7 @@ RSpec.describe(MB::Sound::UI::HelpIndex, :aggregate_failures) do
 
   it 'finds the scope pane, its looks, and play\'s scope slot with help scope (the maintainer\'s miss)' do
     text = page('scope')
-    expect(text).to include('Terminal UI', 'pane scope', 'look scope', 'ui.look')
+    expect(text).to include('Terminal UI', 'pane scope', 'look scope', 'look braille', 'ui.look')
   end
 
   it 'suggests near names and regex search when nothing matches' do

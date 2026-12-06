@@ -87,7 +87,7 @@ module MB
           @position = at
           @messages_seen = UI.messages.seq
           @mode = color
-          @look = look
+          @look = look.nil? ? :auto : PlotLook.canonical!(look)
           @glyphs = glyphs
           @fixed_size = size
           @clock = clock || -> { MB::U.clock_now }

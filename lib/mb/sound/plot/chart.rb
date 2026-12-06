@@ -2,7 +2,7 @@ module MB
   module Sound
     module Plot
       # Output methods shared by Chart and Figure.  Text options: +look+
-      # (Plot::Text::LOOKS: :scope, :blocks, :mosaic, :quad, :spark,
+      # (Plot::Text::LOOKS: :braille, :blocks, :mosaic, :quad, :spark,
       # :ascii), +color+ (:truecolor, :ansi256, :ansi16, :none, or :auto
       # from the environment), +theme+ (:dark or :light).  Image options:
       # +theme+ (:paper, :studio, :phosphor).

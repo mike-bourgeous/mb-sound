@@ -1,12 +1,12 @@
 # Plotting
 
 <!-- summary -->
-`MB::Sound::Plot` (`lib/mb/sound/plot/`) draws every plot in pure Ruby (no gnuplot; `spec/support/no_gnuplot.rb` fails specs that start it): Scales -> Coords -> Marks -> guides -> Chart/Figure -> renderers for terminal text (looks `Plot::Text::LOOKS`, Braille `:scope` by default), SVG, PNG, and inline images.  Build with `Plot.chart { x :time; line data }`, `Plot.figure { chart { ... } }`, the presets (`Plot.waveform`, `spectrum`, ...), or the console's `chart`/`figure`/`plot`; charts `show`, `to_svg`, and `save('x.svg' | .png | .txt | .ans | .html)`.  Live panes use `Plot::Live` over the C text kernels in `fast_ui` (exact mirrors of the Ruby; `MB_SOUND_KERNELS=fast_ui=ruby`, kernels.md), and UI panes never write their own bytes.
+`MB::Sound::Plot` (`lib/mb/sound/plot/`) draws every plot in pure Ruby (no gnuplot; `spec/support/no_gnuplot.rb` fails specs that start it): Scales -> Coords -> Marks -> guides -> Chart/Figure -> renderers for terminal text (looks `Plot::Text::LOOKS`, Braille `:braille` by default, `:scope` its old alias), SVG, PNG, and inline images.  Build with `Plot.chart { x :time; line data }`, `Plot.figure { chart { ... } }`, the presets (`Plot.waveform`, `spectrum`, ...), or the console's `chart`/`figure`/`plot`; charts `show`, `to_svg`, and `save('x.svg' | .png | .txt | .ans | .html)`.  Live panes use `Plot::Live` over the C text kernels in `fast_ui` (exact mirrors of the Ruby; `MB_SOUND_KERNELS=fast_ui=ruby`, kernels.md), and UI panes never write their own bytes.
 <!-- /summary -->
 
 ## Quick reference
 
-- Text looks: `Plot::Text::LOOKS` (`:scope` Braille, `:blocks`, `:mosaic`, `:quad`, `:spark`, `:ascii`).
+- Text looks: `Plot::Text::LOOKS` (`:braille` Braille, `:blocks`, `:mosaic`, `:quad`, `:spark`, `:ascii`; `Plot::Text::LOOK_ALIASES` keeps `:scope`, the Braille look's name until ui-looks-1, 2026-12-06; `Text.look_name`).
 - Builders: `Plot.chart(title:) { ... }`, `Plot.figure { chart { ... } }`; charts `save('x.svg' | .png | .txt | .ans | .html)`.
 - Live panes: `Plot::Live.new(width:, height:, look:)` with `#redraw(chart)`, `#frame(chart, row:, col:)` / `#write(io, chart, ...)`, and `#draw(chart, grid, x:, y:)`, which blits into a screen grid so overlays stay on top (`overlay_guard_spec.rb`).
 - A live scope without a chart (ui-perf-2): `Plot::Live#trace(chart)` keeps a `Live::Trace` of a drawn chart of plain lines over the index; `#retrace(samples, grid, x:, y:)` draws the same cells from new samples of the same length with nothing allocated (`UI::Panes::Scope`; filling looks keep the chart: their Area decimates x as irregular points; live_spec compares both paths).
@@ -34,7 +34,7 @@ Marks draw into a `Raster` of sub-cell dots holding color indexes with prioritie
 
 | look | canvas | dots per cell | colors per cell | frame |
 |---|---|---|---|---|
-| `:scope` (default) | Braille | 2x4 | 1 | box axes, dotted grid |
+| `:braille` (default; alias `:scope`) | Braille | 2x4 | 1 | box axes, dotted grid |
 | `:blocks` | half blocks | 1x2 | 2 (true per-pixel color) | box axes, lines filled to 0 |
 | `:mosaic` | sextants (Unicode 13 legacy computing) | 2x3 | 2 | labels only |
 | `:quad` | quadrants | 2x2 | 2 | box axes |

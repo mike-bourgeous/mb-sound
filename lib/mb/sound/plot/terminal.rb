@@ -9,7 +9,7 @@ module MB
       # Environment overrides:
       # - PLOT_WIDTH / PLOT_HEIGHT: text plot size in columns and lines
       # - PLOT_COLOR: truecolor, 256, 16, or none (also NO_COLOR)
-      # - PLOT_LOOK: the default text look (scope, blocks, mosaic, quad, spark, ascii)
+      # - PLOT_LOOK: the default text look (braille, blocks, mosaic, quad, spark, ascii; scope is braille)
       # - PLOT_THEME: dark or light (terminal background)
       # - PLOT_IMAGES: sixel, kitty, iterm, or 1 (detected) to show plots as
       #   inline images by default; 0 never
@@ -46,7 +46,7 @@ module MB
 
         # The default text look (a Symbol).
         def look(env = ENV)
-          env['PLOT_LOOK']&.to_sym || :scope
+          env['PLOT_LOOK']&.to_sym || :braille
         end
 
         # The default terminal theme (:dark or :light).

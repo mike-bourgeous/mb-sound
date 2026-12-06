@@ -15,6 +15,7 @@ require_relative 'ui/density'
 require_relative 'ui/listing'
 require_relative 'ui/pane'
 require_relative 'ui/pane_keys'
+require_relative 'ui/plot_look'
 require_relative 'ui/turn_gesture'
 require_relative 'ui/carried_values'
 require_relative 'ui/knob_turns'
@@ -468,10 +469,35 @@ module MB
       # The tiled layout named +name+ (a MB::Term::Viewports::Layout with a repl
       # pane): defined, built in, or saved.  Raises with suggestions.
       def self.tiles_layout_named(name)
-        return name if name.is_a?(MB::Term::Viewports::Layout)
+        return canonical_looks(name) if name.is_a?(MB::Term::Viewports::Layout)
         l = layout_named(name)
         raise ArgumentError, "Layout #{name.inspect} has no repl pane, so it shows as a band (`ui #{name.inspect}`); a tiled layout needs `repl`" unless l.is_a?(MB::Term::Viewports::Layout)
-        l
+        canonical_looks(l)
+      end
+
+      # Tiled layout +layout+ with its panes' `look:` options in their
+      # canonical names (`look: :scope`, the Braille look's name until
+      # ui-looks-1, becomes `look: :braille`, so listings and `ui.save`
+      # print the new name); +layout+ itself when nothing changes.
+      def self.canonical_looks(layout)
+        root = canonical_looks_of(layout.root)
+        root.equal?(layout.root) ? layout : layout.with(root: root)
+      end
+
+      # (one node of .canonical_looks: a Viewports Pane, Split, or Tabs)
+      private_class_method def self.canonical_looks_of(node)
+        case node
+        when MB::Term::Viewports::Pane
+          look = node.opts[:look]
+          return node if look.nil?
+          name = Plot::Text.look_name(look)
+          name == look ? node : node.with(opts: node.opts.merge(look: name))
+        when MB::Term::Viewports::Split, MB::Term::Viewports::Tabs
+          kids = node.children.map { |c| canonical_looks_of(c) }
+          kids.each_with_index.all? { |c, i| c.equal?(node.children[i]) } ? node : node.with(children: kids)
+        else
+          node
+        end
       end
 
       # Writes layout text +text+ as +name+ in .layouts_dir.  Returns the
