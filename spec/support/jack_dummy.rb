@@ -150,6 +150,11 @@ module JackDummy
       status
     end
 
+    # True while the server #start (or #restart_server) launched runs.
+    def running?
+      !@pid.nil?
+    end
+
     # Starts the server again under the same name after #kill_server (a
     # restarted server, for reconnect specs; reconnect-1).  Returns nil, or
     # the reason it did not start.
