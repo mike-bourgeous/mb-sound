@@ -62,22 +62,55 @@ module MB
       # ":pager should be an alias"; and of the library picker, titled
       # "library" on screen, ":library should be an alias for it" (the
       # `help :library` topic is another namespace).
-      PANE_ALIASES = { pager: :page, library: :picker, midi_devices: :midi_ports, ports: :midi_ports }.freeze
+      # (desktop-notes-5: his `ui.show :midi_output_devices` after
+      # :midi_devices worked; the pane lists destinations and sources
+      # together)
+      PANE_ALIASES = { pager: :page, library: :picker, midi_devices: :midi_ports, ports: :midi_ports, midi_outputs: :midi_ports, midi_inputs: :midi_ports }.freeze
       MB::Term::Viewports.pane_aliases = PANE_ALIASES
 
       # Every pane there is (`ui.panes`): built-in, defined with `pane`,
       # and from pane files.  Frozen; prints as a table; one registry feeds
       # it, help :ui, help search, and the palette's `show` completion.
-      PaneCatalog = Data.define(:entries) do
+      #
+      # +query+ is the search a filtered catalog answers (`ui.panes(/midi/)`,
+      # `ui.panes('midi')`; desktop-notes-5, the maintainer's "Pane search
+      # would be nice"), and +total+ how many panes there are.  The table
+      # fits the width the console prints into (UI.console_size: the tiled
+      # screen's REPL pane, else the terminal), cutting the layouts column
+      # first, then open, then the pane's other names, then what.
+      PaneCatalog = Data.define(:entries, :query, :total) do
+        def initialize(entries:, query: nil, total: nil)
+          super(entries: entries, query: query, total: total || entries.length)
+        end
+
         def to_s = lines.join("\n")
         def inspect = to_s
         def pretty_print(q) = q.text(to_s)
         def names = entries.map(&:name)
         def [](name) = entries.find { |e| e.name == name }
 
-        def lines
+        # The table's lines, fit into +width+ columns.
+        def lines(width: UI.print_width)
+          if query && entries.empty?
+            return ["no pane matches #{query.inspect} by name or description (ui.panes lists all #{total})"]
+          end
+
           rows = entries.map { |e| [[e.name, *e.aliases].join(', '), e.description || '', e.layouts.map(&:inspect).join(' '), e.open] }
-          Sound::Table.new(rows, header: %w[pane what layouts open], title: "#{entries.length} panes (ui.list: what is on screen)").lines(color: false)
+          title = query ? "#{entries.length} of #{total} panes matching #{query.inspect} (ui.panes lists them all)" : "#{entries.length} panes (ui.list: what is on screen)"
+          Sound::Table.new(rows, header: %w[pane what layouts open], title: title, width: width, shrink: [2, 3, 0, 1], min: 12).lines(color: false)
+        end
+      end
+
+      # A Proc telling whether text matches +query+ (a Regexp, or a String
+      # or Symbol found ignoring case), or nil for no query.
+      def PaneCatalog.matcher(query)
+        case query
+        when nil then nil
+        when Regexp then ->(text) { text.match?(query) }
+        when String, Symbol
+          q = query.to_s.downcase
+          ->(text) { text.downcase.include?(q) }
+        else raise ArgumentError, "ui.panes takes a Regexp or words to find in pane names and descriptions (got #{query.inspect})"
         end
       end
 
@@ -85,7 +118,7 @@ module MB
       # them): name => the command.
       ON_DEMAND_PANES = { message: 'ui.message n', page: 'help (a page while the tiled screen is up), ui.page false closes it',
                          plot: 'plot, spectrum, chart { } (while the tiled screen is up), ui.plot false closes it',
-                         midi_ports: 'ui.show :midi_ports (alias :midi_devices; or `pane :midi_ports` in a layout of yours)' }.freeze
+                         midi_ports: 'ui.show :midi_ports (or `pane :midi_ports` in a layout of yours)' }.freeze
 
       # The set's panes, shown by `ui :session` (and buses in :studio's
       # tabs) rather than on the :wall, which shows every other pane.
@@ -133,7 +166,8 @@ module MB
 
         # Every pane kind (see PaneCatalog; +open+ is how to show one in the
         # tiles: `ui.show :name`, `:show :name` in the palette, or a layout).
-        def pane_catalog
+        def pane_catalog(query = nil)
+          match = PaneCatalog.matcher(query)
           used = Hash.new { |h, k| h[k] = [] }
           { **layouts, **tile_layouts, **show_layouts }.each do |lname, l|
             names = l.is_a?(MB::Term::Viewports::Layout) ? l.panes : walk_names(l)
@@ -146,7 +180,20 @@ module MB
                           description: p.description, rate: p.rate, height: p.height, min_height: p.min_height,
                           layouts: used[p.name].uniq.freeze, open: open, aliases: PANE_ALIASES.select { |_, n| n == p.name }.keys.freeze)
           end
-          PaneCatalog.new(entries: entries.freeze)
+          return PaneCatalog.new(entries: entries.freeze) unless match
+
+          found = entries.select { |e| [e.name, *e.aliases].any? { |n| match.(n.to_s) } || match.(e.description.to_s) }
+          PaneCatalog.new(entries: found.freeze, query: query, total: entries.length)
+        end
+
+        # The width console output fits (tables, listings): the tiled
+        # screen's REPL pane or the console under the band
+        # (UI.console_size), else the terminal's.
+        def print_width
+          s = console_size
+          s ? s[0] : MB::U.width
+        rescue StandardError
+          80
         end
 
         # The current Session's clocks for Listing (none without a Session).
@@ -198,8 +245,10 @@ module MB
                       keys: UI.keys_info, messages: UI.messages_info, pacing: (@pacer.readout rescue nil))
         end
 
-        # Every pane kind there is (see UI.pane_catalog).
-        def panes = UI.pane_catalog
+        # Every pane kind there is (see UI.pane_catalog), or those whose
+        # name or description matches +query+ (`ui.panes(/midi/)`,
+        # `ui.panes('midi')`).
+        def panes(query = nil) = UI.pane_catalog(query)
       end
     end
   end

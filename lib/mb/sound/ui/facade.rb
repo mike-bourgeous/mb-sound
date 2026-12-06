@@ -19,7 +19,7 @@ module MB
       class Pending
         # Facade commands that need no screen (a bare `ui` before them
         # shows nothing).
-        QUIET = %i[note notes bind unbind key_table keyboard mode off keys perf pace].freeze
+        QUIET = %i[note notes bind unbind key_table keyboard mode off keys perf pace panes].freeze
 
         def method_missing(name, *args, **opts, &block)
           return super unless UI.facade.respond_to?(name)
@@ -55,6 +55,10 @@ module MB
           $stdout.puts "\e[33m#{LOAD_HINT}\e[0m"
           nil
         end
+
+        # Every pane kind, or those matching +query+ (see UI.pane_catalog),
+        # with or without a screen up.
+        def panes(query = nil) = UI.pane_catalog(query)
 
         # The mode: :tiles, :band, :hidden (tiles hidden with Ctrl-Z), :off.
         def mode

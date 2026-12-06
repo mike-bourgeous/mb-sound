@@ -14,7 +14,7 @@ RSpec.describe('UI listings', :aggregate_failures) do
     end
     expect(cat[:scope].layouts).to include(:band, :tiles)
     expect(cat[:message].open).to eq('ui.message n')
-    expect(cat.to_s).to include('pane', 'scope', 'Braille')
+    expect(cat.lines(width: 400).join("\n")).to include('pane', 'scope', 'Braille')
     expect(cat).to be_frozen
   end
 
@@ -70,7 +70,7 @@ RSpec.describe('UI listings', :aggregate_failures) do
 
   it "takes :pager for :page everywhere a pane name goes, and refuses a name that is no pane with a did-you-mean (ux-friction-1)" do
     expect(ui.pane_catalog[:page].aliases).to eq([:pager])
-    expect(ui.pane_catalog.to_s).to match(/page, pager/)
+    expect(ui.pane_catalog.lines(width: 400).join("\n")).to match(/page, pager/)
     expect(MB::Term::Viewports.layout(:alias_test, focus: :pager) { tabs :pager, :scope, active: :pager }.panes).to eq(%i[page scope])
 
     term = UIHelpers::FakeTerminal.new(40, 120)
@@ -97,9 +97,9 @@ RSpec.describe('UI listings', :aggregate_failures) do
   # ":library should be an alias for it"; `help :library` is a help topic,
   # another namespace)
   it 'takes :library for the picker everywhere a pane name goes, beside :pager, and did-you-means a mistyped one' do
-    expect(ui::PANE_ALIASES).to eq(pager: :page, library: :picker, midi_devices: :midi_ports, ports: :midi_ports)
+    expect(ui::PANE_ALIASES).to eq(pager: :page, library: :picker, midi_devices: :midi_ports, ports: :midi_ports, midi_outputs: :midi_ports, midi_inputs: :midi_ports)
     expect(ui.pane_catalog[:picker].aliases).to eq([:library])
-    expect(ui.pane_catalog.to_s).to match(/picker, library/)
+    expect(ui.pane_catalog.lines(width: 400).join("\n")).to match(/picker, library/)
     expect(ui.pane_catalog.names).not_to include(:library)
     expect(ui.layout_table.map(&:first)).not_to include(:library)
     expect(MB::Term::Viewports.layout(:alias_test2, focus: :library) { tabs :library, :scope, active: :library }.panes).to eq(%i[picker scope])
@@ -130,5 +130,29 @@ RSpec.describe('UI listings', :aggregate_failures) do
     expect(l.panes).to eq([])
     expect(ui.size).to be_a(ui::Size)
     expect(l.to_s).to start_with('ui off')
+  end
+  # (desktop-notes-5: his `ui.panes /midi/` raised "wrong number of
+  # arguments", his note "Pane search would be nice", and "The wrapping
+  # here makes the table hard to read" of the table in a narrower REPL pane)
+  it 'finds panes by name, other name, or description, fits the table into the width it prints in, and needs no screen' do
+    found = MB::Sound.ui.panes(/midi/)
+    expect(ui.screen).to be_nil
+    expect(found.names).to include(:midi, :midi_ports)
+    expect(found.names).not_to include(:scope)
+    expect(found.to_s.lines.first).to match(/\A\d+ of \d+ panes matching \/midi\//)
+    expect(MB::Sound.ui.panes('MIDI').names).to eq(found.names)
+    expect(MB::Sound.ui.panes(:braille).names).to include(:scope)
+    expect(MB::Sound.ui.panes('pager').names).to eq([:page])
+    expect(MB::Sound.ui.panes('zebra').to_s).to match(/no pane matches "zebra" by name or description \(ui.panes lists all \d+\)/)
+    expect { MB::Sound.ui.panes(3) }.to raise_error(ArgumentError, /Regexp or words/)
+
+    wide = ui.pane_catalog.lines(width: 400)
+    narrow = ui.pane_catalog.lines(width: 120)
+    expect(wide.drop(1).map(&:length).max).to be > 120
+    expect(narrow.drop(1).map(&:length).max).to be <= 120
+    expect(narrow.length).to eq(wide.length)
+    expect(narrow.find { |l| l.start_with?('scope') }).to match(/\Ascope +│ a scope of the master mix.*│ :band .*…/)
+    expect(ui.pane_name(:midi_outputs)).to eq(:midi_ports)
+    expect(ui.pane_name(:midi_inputs)).to eq(:midi_ports)
   end
 end

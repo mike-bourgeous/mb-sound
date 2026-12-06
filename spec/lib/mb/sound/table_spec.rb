@@ -30,4 +30,12 @@ RSpec.describe(MB::Sound::Table, :aggregate_failures) do
   it 'is what the console table prints' do
     expect { MB::Sound.table({ 'sin' => ->(x) { Math.sin(x) } }, range: 0..1, steps: 3) }.to output("  # │      sin\n────┼─────────\n0.0 │ 0.0\n0.5 │ 0.479426\n1.0 │ 0.841471\n").to_stdout
   end
+  it 'fits a width by narrowing the columns named in shrink: first to last, cutting their cells with an ellipsis' do
+    rows = [['a', 'x' * 30, 'y' * 30], ['b', 'short', 'z']]
+    t = MB::Sound::Table.new(rows, header: %w[k what more], width: 40, shrink: [2, 1], min: 6)
+    lines = t.lines(color: false)
+    expect(lines.map(&:length).max).to be <= 40
+    expect(lines[2]).to eq("a │ #{'x' * 26}… │ yyyyy…")
+    expect(MB::Sound::Table.new(rows, header: %w[k what more], width: 200, shrink: [2]).lines(color: false)[2]).to eq("a │ #{'x' * 30} │ #{'y' * 30}")
+  end
 end
