@@ -68,8 +68,8 @@ slots none (slots come with live swaps,…│                                   
                                         │                                                                                                                                                          │
                                         ├─ CLIP MATRIX ────────────────────────────────────────────────────────────────────────── 9 ─┬─ CLIP DETAIL ────────────────────────────────────────── 10 ─┤
                                         │        intro      ▶drop        break       slots                                           │beat_a  1 bar  loop  on drums  8 notes                       │
-                                       …│▶drums  ■          ▶beat_a      fill                                                        │kick  !██████······████████······████████······████████······├─ MIDI ──────────────────────────── 11 ─
-─ LANDED ────────────────────────── 12 ─┤▶bass  ▷bass_a     ▶bass_a     ◆bass_b 2.0  bass_1                                          │snare ······████████····················████████·············│no MIDI yet
+                                       …│▶drums  ■          ▶beat_a      fill                                                        │kick  !██████······████████······████████······████████······├─ MIDI IN ───────────────────────── 11 ─
+─ LANDED ────────────────────────── 12 ─┤▶bass  ▷bass_a     ▶bass_a     ◆bass_b 2.0  bass_1                                          │snare ······████████····················████████·············│no MIDI in yet (notes: C4 = 60)
 nothing landed yet                      │ lead   ■           hook        ·                                                           │hat   ····················████████····················███████│
                                         │ pad   ▷chords     ▶chords     ◆■                                                           │                                                             │
                                         │                                                                                            │                                                             │

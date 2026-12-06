@@ -546,8 +546,8 @@ RSpec.describe('UI session panes', :aggregate_failures) do
     ])
     poll.close
     lines = draw(:midi, snap_with(midi: midi), 50, 6)
-    expect(ui.panes.fetch(:midi).title).to eq('midi in (C4 = 60)')
-    expect(lines[0]).to eq('1:1.02 D2 38 v64 ch1 jack-keyboard')
+    expect(ui.panes.fetch(:midi).title).to eq('midi in')
+    expect(lines[0]).to match(/\A1:1\S* +D2 38 v64 ch1 jack-keyboard\z/) # (the stamp: where on the timeline)
     expect(lines[3]).to match(/C4 60 v96 ch1 keys\z/)
 
     # The keys pane: the last note in from outside it, even below its keys

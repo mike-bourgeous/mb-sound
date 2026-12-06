@@ -471,13 +471,13 @@ module MB
         # incoming MIDI events ... I want to see what events are coming in
         # from jack-keyboard").  `ui.show :midi` puts it on any screen.
         class Midi < Pane
-          def initialize = super(:midi, rate: 8, height: 8, width: 36, title: 'midi in (C4 = 60)', min_height: 2,
+          def initialize = super(:midi, rate: 8, height: 8, width: 36, title: 'midi in', min_height: 2,
                                         description: 'MIDI in: controllers mapped to knobs (hardware vs knob) and the latest events, note name and number (C4 = 60), velocity, channel, port')
 
           def draw_body(c, s, _state)
             m = s&.midi
             if m.nil? || (m.events.empty? && m.mapped.empty?)
-              c.puts ['no MIDI in yet (arm a track or play the keys; C4 = 60)', :dim]
+              c.puts ['no MIDI in yet (notes: C4 = 60)', :dim]
               return
             end
             values = s.knobs.to_h { |k| [k.name, k] }

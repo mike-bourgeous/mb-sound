@@ -13,8 +13,8 @@ bass/dub  effect  a│                                        │
 in sig:audio side:…├─ CLIP MATRIX ───── 8 ─┬─ CLIP DE… ─ 9 ─┼─ BUSES ────── 10 ─
 knobs  space 0.6 (…│        int… ▶drop     │beat_a  1 bar  …│● verb    → master
 ┌ sig ┐           …│▶drums  ■    ▶bea…     │kick  !███·████·│ ← pad    -12.0 dB
-─ LANDED ───── 11 ─┤▶bass  ▷bas… ▶bas…     │snare ·██···██··├─ MIDI ─────── 12 ─
-nothing landed yet │ lead   ■     hook     │hat   ···██···██│no MIDI yet
+─ LANDED ───── 11 ─┤▶bass  ▷bas… ▶bas…     │snare ·██···██··├─ MIDI IN ──── 12 ─
+nothing landed yet │ lead   ■     hook     │hat   ···██···██│no MIDI in yet (no…
                    │ pad   ▷cho… ▶cho…     │                │
                    │                       │                │
                    │                       │                │

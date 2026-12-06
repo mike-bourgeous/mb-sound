@@ -28,8 +28,8 @@ slots none (slots come with …│                                              
                   │  ┌ duck ─│                                                            │
 ┌ side ┐          └──▸input  ├─ CLIP MATRIX ───────────────── 9 ─┬─ CLIP DETAIL ───── 10 ─┤
 │      ├─────────────▸sidecha│        intro ▶drop   break  slots │beat_a  1 bar  loop  on…│
-└──────┘           ┌┄▸up    …│▶drums  ■     ▶beat…  fill         │kick  !██·███··███·███··├─ MIDI ───────────────── 11 ─
-─ LANDED ─────────────── 12 ─┤▶bass  ▷bass… ▶bass… ◆… 2.0  bass… │snare ··███······███····│no MIDI yet
+└──────┘           ┌┄▸up    …│▶drums  ■     ▶beat…  fill         │kick  !██·███··███·███··├─ MIDI IN ────────────── 11 ─
+─ LANDED ─────────────── 12 ─┤▶bass  ▷bass… ▶bass… ◆… 2.0  bass… │snare ··███······███····│no MIDI in yet (notes: C4 = …
 nothing landed yet           │ lead   ■      hook   ·            │hat   ······███······███│
                              │ pad   ▷chor… ▶chor… ◆■            │                        │
                              │                                   │                        │
