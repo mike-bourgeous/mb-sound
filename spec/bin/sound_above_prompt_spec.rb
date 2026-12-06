@@ -39,12 +39,22 @@ RSpec.describe('bin/sound.rb notices above the prompt', :aggregate_failures) do
     type = ->(s) { s.each_char { |c| w.write(c); sleep 0.003 } }
 
     expect(wait.(/MB::Sound\(0\) >/, 60)).to eq(true), text.call
-    # (a thread that prints once the line being typed holds "1 + ")
-    type.("Thread.new { d = Time.now + 20; sleep 0.01 until Reline.line_buffer.to_s.include?('1 + ') || Time.now > d; " \
+    # (a thread that prints once the line being typed is exactly "1 + ":
+    # the text is built so that it isn't in the line typed here, since
+    # Reline's buffer may still hold that line when the thread starts;
+    # desktop-notes-5's second runner failure, where it fired at once)
+    type.("Thread.new { want = ['1', '+'].join(' ') + ' '; d = Time.now + 10; sleep 0.01 until Reline.line_buffer.to_s == want || Time.now > d; " \
+          "next puts('trigger timed out') unless Reline.line_buffer.to_s == want; " \
           "warn 'a warned notice'; $stderr.puts 'a stderr notice'; puts 'a stdout notice' }; :started\r")
-    expect(wait.('=> :started')).to eq(true), text.call
+    # (each step that later steps depend on stops the example at once,
+    # with the screen, rather than waiting out every later timeout)
+    step = ->(what, why, t = 10) { wait.(what, t) or raise "#{why}; the screen:\n#{text.call}" }
+    step.(/^=> :started/, 'line 1 printed no result')
+    early = text.call.lines.map(&:rstrip).any? { |l| ['a warned notice', 'a stderr notice', 'a stdout notice'].include?(l) || l.start_with?('=> a ') }
+    raise "the thread printed before 1 + was typed:\n#{text.call}" if early
     type.('1 + ')
-    expect(wait.('a stdout notice')).to eq(true), text.call
+    step.('a stdout notice', 'no notices after typing 1 + ')
+    expect(text.call.lines.map(&:rstrip)).not_to include('trigger timed out')
     expect(wait.(/a stdout notice *\n.*MB::Sound\(0\) > 1 \+ *$/)).to eq(true), text.call
     lines = text.call.lines.map(&:rstrip)
     i = lines.index('a warned notice')
