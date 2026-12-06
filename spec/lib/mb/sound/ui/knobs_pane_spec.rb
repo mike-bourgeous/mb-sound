@@ -22,8 +22,9 @@ RSpec.describe('the knobs pane', :aggregate_failures) do
 
   def key(state, action, *args) = pane.key_action(action, state, *args)
 
-  # The pane's body as drawn before it had keys (master-ai 3eb6e06b), as
-  # the oracle for "no look change outside the mode".
+  # The pane's body as drawn before ux-friction-6 (master-ai 72e3601fe),
+  # each meter as wide as its value's text left room for: the allocation
+  # oracle.
   def old_body(c, s)
     name_w = [[s.knobs.map { |k| k.name.to_s.length }.max, 4].max, 8].min
     s.knobs.first(c.h).each_with_index do |k, y|
@@ -44,15 +45,36 @@ RSpec.describe('the knobs pane', :aggregate_failures) do
     ui::Panes::Knobs.clock = nil
   end
 
-  it 'draws the same cells and colors outside its mode as before it had keys, with no more allocations' do
-    [[40, 6], [40, 3], [28, 6]].each do |w, h|
-      ours = MB::Term::Cells.new(w, h)
-      theirs = MB::Term::Cells.new(w, h)
-      st = {}
-      pane.draw_body(ui::Canvas.new(ours, 0, 0, w, h), snap, st)
-      old_body(ui::Canvas.new(theirs, 0, 0, w, h), snap)
-      expect(ours.to_text(:ansi256)).to eq(theirs.to_text(:ansi256)), "#{w}x#{h}"
+  # ux-friction-6, the maintainer: "The numeric formatter for the energy
+  # knob keeps changing its display width, which makes the knob bar bounce
+  # back and forth whenever there's an omitted trailing zero.  Should use
+  # constant width for bar".
+  it 'keeps every meter one constant width ending in one column, the numbers right-aligned, while values turn' do
+    rows = [0.3, 0.32, 0.5, 0.01, 0.0123, 0.00123, 1.0].map { |v|
+      knobs = snap.knobs.map { |k| k.name == :drive ? k.with(value: v) : k }.freeze
+      draw(snap.with(knobs: knobs), {})
+    }
+    meter_end = ->(line) { line.rindex(/[▏▎▍▌▋▊▉█]/) }
+    rows.each do |lines|
+      expect(lines[0]).to eq('cut      ███████████████▎        2400 Hz')
+      expect(lines[3]).to eq('bass/du… ████████▉               1800 Hz')
+      expect(lines[1].length).to eq(lines[0].length - 3) # (the number's last digit under cut's)
     end
+    expect(rows.map { |l| l[1][-6..] }).to eq([0.3, 0.32, 0.5, 0.01, 0.0123, 0.0012, 1].map { |v| v.to_s.rjust(6) })
+    expect(rows.map { |l| meter_end.(l[1]) }).to eq([15, 15, 19, 9, 9, nil, 29]) # (one 21-cell meter from column 9, filled by value)
+  end
+
+  it 'sizes a knob\'s number column from its range, fits values to it, and lets a cramped row show its number' do
+    pn = ui::Panes
+    expect(pn.knob_width(ui_knob_spec(:e, 0.5, 0.01..1.0))).to eq(6) # (0.0123)
+    expect(pn.knob_width(ui_knob_spec(:c, 800.0, 20.0..20_000.0, curve: :exp, unit: 'Hz'))).to eq(5) # (20000)
+    expect(pn.knob_width(ui_knob_spec(:p, 0.0, -1.0..1.0))).to eq(7) # (-0.0111)
+    expect([pn.fit(0.53, 6), pn.fit(0.00123, 6), pn.fit(0.000012, 6), pn.fit(-0.00001, 6), pn.fit(123_456, 5), pn.fit(nil, 4)]).to eq(['0.53', '0.0012', '0', '-1e-05', '123456', '-']) # (a tiny value too wide rounds to 0)
+    expect(pn.knob_column(6, 0.53, 3, 20)).to eq(6)
+    expect(pn.knob_column(6, 0.53, 3, 9)).to eq(4) # (room for "0.53" and a 3-cell meter, not for 6)
+  end
+
+  it 'draws the same cells and colors outside its mode as after leaving it, with no more allocations than before' do
     # (after keys in the mode and leaving it: the same again)
     st = { mode: true }
     draw(snap, st)
@@ -65,7 +87,7 @@ RSpec.describe('the knobs pane', :aggregate_failures) do
     count = ->(&b) { 3.times(&b); GC.disable; a = GC.stat(:total_allocated_objects); 20.times(&b); n = GC.stat(:total_allocated_objects) - a; GC.enable; n }
     ours = count.() { pane.draw_body(c, snap, st) }
     theirs = count.() { old_body(c, snap) }
-    expect(ours).to be < theirs + 20 # (less than one object a draw more: the state's snapshot slot, once)
+    expect(ours).to be < theirs + 20 # (less than one object a draw more: the state's slots, once)
   end
 
   it 'picks a knob with a reversed cursor only in its mode, scrolling to it' do

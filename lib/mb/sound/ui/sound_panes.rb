@@ -292,17 +292,19 @@ module MB
                 i += 1
                 next
               end
-              unless km[3] && km[1].eql?(value) && km[2].equal?(spec)
-                km[1] = value
+              unless km[4] && km[2].equal?(spec)
                 km[2] = spec
-                km[3] = "#{Panes.fmt(value)}#{spec.unit ? " #{spec.unit}" : ''}".freeze
                 km[4] = " #{Panes.fmt(spec.range.begin)}..#{Panes.fmt(spec.range.end)}#{spec.curve == :exp ? ' exp' : ''}".freeze
               end
-              vtext = km[3]
               range = c.w < 40 ? '' : km[4]
-              mw = (c.w - x - vtext.length - range.length - 3).clamp(3, 32)
+              # (a constant-width meter: the value's column is as wide as
+              # the knob's widest; ux-friction-6)
+              unit = spec.unit
+              uw = unit ? unit.length + 1 : 0
+              numw = Panes.knob_column(Panes.knob_width(spec), value, uw, c.w - x - range.length - 3)
+              mw = (c.w - x - numw - uw - range.length - 3).clamp(3, 32)
               x = c.meter(spec.position(value.to_f).to_f, width: mw, x: x + 1, y: y, role: :key)
-              x = c.text(x + 1, y, vtext, turning ? :queued : :text)
+              x = Panes.knob_value(c, x + 1, y, value, unit, numw, turning ? :queued : :text)
               c.text_fit(x, y, range, [c.w - x, 0].max, :dim)
               y += 1
               i += 1
@@ -608,6 +610,14 @@ module MB
             end
           end
 
+          # A knob's value +value+ as param row +v+ (named +name+) shows it
+          # (see #draw_param): in the param's unit when the knob sets it
+          # directly (+direct+), else in the knob's (Knob::Spec +spec+).
+          def param_value_text(v, value, spec, name, direct)
+            ((direct ? value_text(v, value, unit: v.unit || Panes.unit_of(spec, name)) : value_text(v, value, unit: spec.unit)) ||
+             Panes.fmt(value)).freeze
+          end
+
           # One param row: name, a meter for a knob, the value, what else
           # moves it (a knob's name dim).  Returns the next row.
           def draw_param(c, y, info, n, name, v, knobs, state, sel:, indent: 2)
@@ -619,7 +629,7 @@ module MB
             # (the row's texts kept per row and param, by identity: a poll's
             # rows are new objects; values rebuilt when they change; drawn
             # every frame; ui-perf-2 round 3)
-            pm = ((PARAM_TEXTS[n] ||= {})[name] ||= Array.new(13))
+            pm = ((PARAM_TEXTS[n] ||= {})[name] ||= Array.new(14))
             if k&.spec
               value, turning = shown_value(state, kn, k)
               # (a knob that sets the param through arithmetic, a click's
@@ -628,17 +638,24 @@ module MB
               # 0.4Hz filter doing?")
               direct = v.label == kn || !n.param_knobs.key?(name)
               unless pm[3] && pm[0].eql?(value) && pm[1] == direct && pm[2].equal?(k.spec)
+                # (the value column's width: as wide as the range's ends
+                # print, growing to the widest value shown since, so the
+                # meter keeps its width while the knob turns; ux-friction-6)
+                pm[13] = nil unless pm[1] == direct && pm[2].equal?(k.spec)
                 pm[0] = value
                 pm[1] = direct
                 pm[2] = k.spec
-                pm[3] = ((direct ? value_text(v, value, unit: v.unit || Panes.unit_of(k.spec, name)) : value_text(v, value, unit: k.spec.unit)) ||
-                         Panes.fmt(value)).freeze
+                pm[3] = param_value_text(v, value, k.spec, name, direct)
+                pm[13] ||= MB::M.max(param_value_text(v, k.spec.range.begin, k.spec, name, direct).length, param_value_text(v, k.spec.range.end, k.spec, name, direct).length)
+                pm[13] = pm[3].length if pm[3].length > pm[13]
               end
               vtext = pm[3]
+              vw = pm[13]
               more = (pm[4] ||= (mods.empty? ? '' : "← #{mods.join(', ')}").freeze)
-              mw = (c.w - x - vtext.length - more.length - (kn.is_a?(Symbol) ? kn.length : kn.to_s.length) - 6).clamp(3, 16)
+              mw = (c.w - x - vw - more.length - (kn.is_a?(Symbol) ? kn.length : kn.to_s.length) - 6).clamp(3, 16)
               x = c.meter(k.spec.position(value.to_f).to_f, width: mw, x: x + 1, y: y, role: :key)
-              x = c.text(x + 1, y, vtext, turning ? :queued : (masked ? :dim : :text))
+              c.text(x + 1, y, vtext, turning ? :queued : (masked ? :dim : :text))
+              x += 1 + vw
               x = c.text(x + 1, y, more, :dim) unless more.empty?
               tail =
                 if masked then sel ? (pm[5] ||= "  #{masked}".freeze) : NOT_HEARD_TAIL
