@@ -110,6 +110,7 @@ module MB
       @jack_reopen = false
       @marked = false
       @said_waiting = false
+      @look_now = false
 
       class << self
         # :connected, :retrying, or :gave_up (see TRANSITIONS).
@@ -131,7 +132,11 @@ module MB
           return device unless device.respond_to?(:reopen) && device.respond_to?(:reconnect_needed?)
           @mutex.synchronize {
             @devices[device] = true
-            start_worker if routed?(device) # (the watch: see #work)
+            if routed?(device) # (the watch: see #work)
+              @look_now = true
+              start_worker
+              wake
+            end
           }
           device
         end
@@ -325,6 +330,7 @@ module MB
         def work
           wait = FIRST_WAIT
           seen = FastAudio.jack_graph_changes
+          @look_now = true
           loop do
             break if @stopping
 
@@ -349,9 +355,19 @@ module MB
             else
               break unless watching?
 
-              seen = FastAudio.jack_wait_graph(seen, watch_wait)
-              break if @stopping
-              seen = settle(seen)
+              if @look_now
+                # (a look at once: when the thread starts, and for an output
+                # just tracked, the announcements of what happened before the
+                # thread first ran are not counted from; under load a new
+                # thread ran after a rewiring by hand and waited WATCH_WAIT
+                # without looking, reconnect-ports-spec-wait)
+                @look_now = false
+                seen = FastAudio.jack_graph_changes
+              else
+                seen = FastAudio.jack_wait_graph(seen, watch_wait)
+                break if @stopping
+                seen = settle(seen)
+              end
               watch_step unless @state == :retrying || Jack.lost?
             end
           end
