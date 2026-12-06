@@ -96,6 +96,31 @@ RSpec.describe('bin/sound.rb with ui :tiles', :aggregate_failures) do
     type.("1 + 2\r")
     expect(wait.('=> 3')).to eq(true), text.call
 
+    # NAV q and Ctrl-W q close the screen as `ui off` does, with a line
+    # saying how to bring it back (ui-friction-7)
+    alt_off = lambda {
+      d = MB::U.clock_now + 10
+      sleep 0.05 while lock.synchronize { vt.alt? } && MB::U.clock_now < d
+      lock.synchronize { !vt.alt? }
+    }
+    type.("ui :tiles\r")
+    expect(wait.(' REPL ')).to eq(true)
+    type.('half = ')
+    w.write("\x1d")
+    expect(wait.(' NAV ')).to eq(true)
+    type.('q')
+    expect(alt_off.call).to eq(true), text.call
+    expect(wait.('screen off: ui :tiles brings it back', of: all_text)).to eq(true), all_text.call.lines.last(20).join
+    type.("21\r") # (the line being edited came back at the prompt)
+    expect(wait.('=> 21')).to eq(true), text.call
+    type.("ui :tiles\r")
+    expect(wait.(' REPL ')).to eq(true)
+    w.write("\x17")
+    type.('q')
+    expect(alt_off.call).to eq(true), text.call
+    type.("2 + 2\r")
+    expect(wait.('=> 4')).to eq(true), text.call
+
     # exit with the tiles on: at_exit gives the terminal back
     type.("ui :tiles\r")
     expect(wait.(' REPL ')).to eq(true)

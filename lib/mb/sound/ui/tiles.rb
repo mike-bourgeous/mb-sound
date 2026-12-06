@@ -271,6 +271,7 @@ module MB
           @jump_map = MB::Term::Input::Keymap.new(:jumps) { group 'Jump' }
           @router.add_keymap(@jump_map)
           @on_action = on_action
+          @play_keys = play_keys
           @focus_last = nil
           @once_focus = nil
           @mode_pane = nil
@@ -430,6 +431,29 @@ module MB
         # True while hidden with Ctrl-Z (#hide): `ui` (or Ctrl-Z again)
         # shows it again with the same panes, scrollback, and REPL.
         def hidden? = @hidden == true
+
+        # NAV q and Ctrl-W q (ui-friction-7, the maintainer's "`NAV q`
+        # should close the UI, unless there's a good reason not to", then
+        # "`^W q` same"): turns the console's screen off as `ui off` does
+        # (typed into the console, which prints how to bring it back).
+        # The focused pane's own q comes first (the page, plot, tuner, and
+        # picker close themselves), and a script screen's q (its keymap's
+        # quit); a screen that isn't the console's says so.
+        def ui_off
+          return if pane_mode_key(Q_KEY)
+          if !@host && @play_keys && (a = @play_keys[Q_KEY])
+            return act(a)
+          end
+          unless @host && UI.tiles.equal?(self)
+            return flash('q: closes the console\'s screen (ui off); this screen isn\'t one', :dim)
+          end
+          UI.off_note = "screen off: ui #{@layout_name.inspect} brings it back (Ctrl-Z hides it instead, keeping its changes)"
+          UI.off
+          nil
+        end
+
+        # The q key (#ui_off).
+        Q_KEY = MB::Term::Input::Key.of('q')
 
         # Leaves the tiled screen for the plain console without stopping
         # anything (Ctrl-Z): the session keeps playing, and the REPL's pty
@@ -1442,6 +1466,7 @@ module MB
               }
             end
           when :keys then keys
+          when :ui_off then ui_off
           when :enter then enter
           when :jump then jump(a.args[0])
           when :key_help then key_help

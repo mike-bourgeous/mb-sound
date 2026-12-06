@@ -37,7 +37,8 @@ module MB
           on '#', :ui_note, help: 'a UI note for the next refinement round (a prompt; ui.notes lists them)'
           on '?', :key_help, help: 'this help (a key listed here closes it and acts)'
           doc 'Ctrl-]', 'back to where NAV came from (REPL, KEYS, a prompt)'
-          doc 'Ctrl-Z', 'hide the tiles (the set plays on; Ctrl-Z or ui: back)'
+          # (one row with Ctrl-Z: the overlay keeps its height)
+          on 'q', :ui_off, help: 'close the screen (ui off), hide it (the set plays on; Ctrl-Z or ui: back)', label: 'q Ctrl-Z'
         end
 
         # Jump letters of the built-in panes (pane name => letter, as bound
@@ -95,6 +96,7 @@ module MB
           doc 'any NAV key', 'that action, then back where you were (z zooms, u undoes, ...)'
           doc 'arrows Tab 1-9 p', 'focus a pane and go into it, as Enter would'
           doc 'a k t e i ...', 'jump into that pane'
+          doc 'q', 'close the screen, as NAV q (ui off)'
           doc 'Ctrl-W', 'the pane focused before, gone into (again: back)'
           doc 'Ctrl-]', 'stay in NAV'
           doc 'Esc', 'back, nothing done'
