@@ -112,6 +112,17 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
       wait("a line matching #{pattern.inspect}", timeout) { |_| said.any? { |l| l.match?(pattern) } }
     end
 
+    # The audio lines once one matching +pattern+ has been said.  The child
+    # publishes a state a moment before it prints the line that tells of
+    # it, and a line printed after a state's answer is only read with the
+    # next one, so reading the lines right after a state wait can miss the
+    # newest (a suite run got only the "went away" line where "is back;
+    # waiting for the sound card's ports" was expected).
+    def audio_lines_after(pattern)
+      wait_said(pattern)
+      audio_lines
+    end
+
     # Waits until sound flows: the output linked, pulled, and the Session
     # rendering (two states apart).
     def wait_flowing(what)
@@ -164,7 +175,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     s = @child.wait('the server back') { |st| st['state'] == 'waiting_ports' }
     expect(s['waiting']).to eq(true) # (the Session plays on only once its ports are linked)
     expect(s['conns']).to eq([[], []])
-    expect(@child.audio_lines).to match([
+    expect(@child.audio_lines_after(/\AAudio: PipeWire is back after/)).to match([
       /\AAudio: PipeWire went away; reconnecting in the background/,
       /\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/,
     ])
@@ -176,11 +187,12 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     s = @child.wait_flowing('audio back')
     expect(s['conns']).to eq(CARD_A.map { |p| [p] })
     expect(PipeWireDummy.links).to include(['sound:out_1', 'card_a:playback_FL'], ['sound:out_2', 'card_a:playback_FR'])
-    expect(@child.audio_lines.last).to match(/\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/)
+    expect(@child.audio_lines_after(/\AAudio is back after/).last).to match(/\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/)
     expect(@child.audio_lines.length).to eq(3)
 
     @child.send_command('reconnect')
     @child.wait('reconnect answered') { |_| @child.said.include?('reconnect true') }
+    @child.wait_said(/\AAudio is connected; nothing to reconnect\z/)
     expect(@child.said).to include('Audio is connected; nothing to reconnect')
   end
 
@@ -202,12 +214,12 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     expect(PipeWireDummy.restart).to eq(nil)
     s = @child.wait('the server back') { |st| st['state'] == 'waiting_ports' }
     expect(s).to include('waiting' => true, 'conns' => [[], []])
-    expect(@child.audio_lines.last).to match(/\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/)
+    expect(@child.audio_lines_after(/\AAudio: PipeWire is back after/).last).to match(/\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/)
 
     PipeWireDummy.create_sink('card_a', description: 'Card A')
     s = @child.wait_flowing('audio back')
     expect(s['conns']).to eq(CARD_A.map { |p| [p] })
-    expect(@child.audio_lines.last).to match(/\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/)
+    expect(@child.audio_lines_after(/\AAudio is back after/).last).to match(/\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/)
   end
 
   it 'connects by its rule to a card that comes back under other names, saying so' do
@@ -216,7 +228,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     s = @child.wait_flowing('audio back on Card B')
     expect(s['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']])
     expect(PipeWireDummy.links).to include(['sound:out_1', 'card_b:playback_FL'], ['sound:out_2', 'card_b:playback_FR'])
-    expect(@child.audio_lines.last).to match(
+    expect(@child.audio_lines_after(/\AAudio is back after/).last).to match(
       /\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 0 connections restored\); the ports it was connected to did not come back; connected to Card B:playback_FL, Card B:playback_FR\z/
     )
 
@@ -249,12 +261,12 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     t = MB::U.clock_now
     s = @child.wait('the grace over') { |_| MB::U.clock_now - t > 1.0 }
     expect(s).to include('state' => 'waiting_ports', 'waiting' => true, 'conns' => [[], []], 'routes' => 'user')
-    expect(@child.audio_lines.last).to match(/waiting for the sound card's ports \(Recorder:playback_FL, Recorder:playback_FR\)\z/)
+    expect(@child.audio_lines_after(/waiting for the sound card's ports \(Recorder:/).last).to match(/waiting for the sound card's ports \(Recorder:playback_FL, Recorder:playback_FR\)\z/)
 
     @child.send_command('reconnect')
     s = @child.wait_flowing('audio back by the rule')
     expect(s['conns']).to eq(CARD_A.map { |p| [p] })
-    expect(@child.audio_lines.last).to match(
+    expect(@child.audio_lines_after(/\AAudio is back after/).last).to match(
       /\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 0 connections restored\); the ports it was connected to did not come back; connected to Card A:playback_FL, Card A:playback_FR\z/
     )
   end
@@ -267,6 +279,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     )
     @child.send_command('reconnect')
     @child.wait('reconnect answered') { |_| @child.said.include?('reconnect false') }
+    @child.wait_said(/\AAudio: PipeWire is back, but there are no playback ports to connect to yet/)
     expect(@child.said).to include(
       'Audio: PipeWire is back, but there are no playback ports to connect to yet (waiting for Card A:playback_FL, Card A:playback_FR); they are connected when they appear'
     )
@@ -275,7 +288,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     PipeWireDummy.create_sink('card_b', description: 'Card B')
     s = @child.wait_flowing('audio back on Card B')
     expect(s['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']])
-    expect(@child.audio_lines.last).to match(/\AAudio is back after [\d.]+ s .*; connected to Card B:playback_FL, Card B:playback_FR\z/)
+    expect(@child.audio_lines_after(/\AAudio is back after/).last).to match(/\AAudio is back after [\d.]+ s .*; connected to Card B:playback_FL, Card B:playback_FR\z/)
   end
 
   it 'follows a card unplugged and plugged back in while playing' do
@@ -290,12 +303,13 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     ])
     @child.send_command('reconnect')
     @child.wait('reconnect answered') { |_| @child.said.include?('reconnect true') }
+    @child.wait_said(/\AAudio out: there are no playback ports to connect to;/)
     expect(@child.said).to include('Audio out: there are no playback ports to connect to; the output is connected when they appear')
 
     PipeWireDummy.create_sink('card_a', description: 'Card A')
     s = @child.wait_flowing('audio back on Card A')
     expect(s['conns']).to eq(CARD_A.map { |p| [p] })
-    expect(@child.audio_lines.last).to eq('Audio out: connected to Card A:playback_FL, Card A:playback_FR again')
+    expect(@child.audio_lines_after(/\AAudio out: connected to Card A:playback_FL, Card A:playback_FR again\z/).last).to eq('Audio out: connected to Card A:playback_FL, Card A:playback_FR again')
   end
 
   it 'waits for a named card, and `reconnect` falls back to the physical ports and later moves back' do
@@ -308,7 +322,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     @child.send_command('reconnect')
     s = @child.wait_flowing('audio back on Card B')
     expect(s['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']])
-    expect(@child.audio_lines.last).to match(
+    expect(@child.audio_lines_after(/using the physical playback ports\z/).last).to match(
       /; connected to Card B:playback_FL, Card B:playback_FR; the named device "Card A" is still gone; using the physical playback ports\z/
     )
 
@@ -316,6 +330,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     expect(@child.state['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']]) # (nothing moves by itself)
     @child.send_command('reconnect')
     @child.wait('moved back') { |st| st['conns'] == CARD_A.map { |p| [p] } }
+    @child.wait_said(/\AAudio out: switched back to the named device "Card A"/)
     expect(@child.said).to include('Audio out: switched back to the named device "Card A" (connected to Card A:playback_FL, Card A:playback_FR)')
   end
 end
