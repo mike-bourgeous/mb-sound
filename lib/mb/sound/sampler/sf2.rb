@@ -150,9 +150,16 @@ module MB
         class PresetList
           include Enumerable
 
-          def initialize(presets, file)
+          # The search a list answers (Font#presets with words), else nil.
+          attr_reader :query
+
+          # +query+ the words searched for (nil for every preset); +close+
+          # the presets close by word, printed when none matched.
+          def initialize(presets, file, query: nil, close: [])
             @presets = presets.freeze
             @file = file
+            @query = query
+            @close = close.freeze
           end
 
           def each(&block) = @presets.each(&block)
@@ -162,7 +169,13 @@ module MB
           def to_a = @presets.dup
 
           def to_s
-            (["#{File.basename(@file.to_s)}: #{@presets.length} preset#{'s' if @presets.length != 1}"] + @presets.map(&:to_s)).join("\n")
+            file = File.basename(@file.to_s)
+            if @query && @presets.empty?
+              close = @close.empty? ? '' : "; close by word:\n#{@close.map(&:to_s).join("\n")}"
+              return "#{file}: no preset matches #{@query.inspect}#{close}"
+            end
+            matching = @query ? " matching #{@query.inspect}" : ''
+            (["#{file}: #{@presets.length} preset#{'s' if @presets.length != 1}#{matching}"] + @presets.map(&:to_s)).join("\n")
           end
 
           def inspect = to_s
@@ -230,6 +243,11 @@ module MB
 
           # Keeps +font+ alive as long as +object+ (an Instrument it made)
           # is (see .open).  Returns +object+.
+          # The Font kept for +object+ (see #keep), or nil.
+          def owner_of(object)
+            @mutex.synchronize { @owners[object] }
+          end
+
           def keep(object, font)
             @mutex.synchronize { @owners[object] = font }
             object
@@ -334,9 +352,55 @@ module MB
             @info['INAM'].to_s.empty? ? File.basename(@path, '.*') : @info['INAM']
           end
 
-          # Every preset, sorted by bank and program (a PresetList).
-          def presets
-            PresetList.new(preset_headers.sort_by { |p| [p.bank, p.program, p.index] }, @path)
+          # Every preset, sorted by bank and program (a PresetList).  Given
+          # +words+ (sf2-friction-1: "a search function by name"), the
+          # presets whose names hold every word, ignoring case and order
+          # (`font.presets('pad')`, `font.presets('synth bass')`,
+          # `font.presets(:choir)`); when none do, the list is empty and
+          # prints the names close by word (PresetList#to_s).
+          #
+          #     sf2('FluidR3_GM').presets('pad')
+          #     # FluidR3_GM.sf2: 5 presets matching "pad"
+          #     # 000:088 New Age ...
+          def presets(*words)
+            all = preset_headers.sort_by { |p| [p.bank, p.program, p.index] }
+            return PresetList.new(all, @path) if words.empty?
+
+            query = words.map(&:to_s).join(' ')
+            want = Font.words(query)
+            raise ArgumentError, "presets takes words to search for (got #{words.map(&:inspect).join(', ')})" if want.empty?
+            found = all.select { |p| name = p.name.downcase; want.all? { |w| name.include?(w) } }
+            PresetList.new(found, @path, query: query, close: found.empty? ? close_by_word(all, query) : [])
+          end
+
+          # The words of +text+ for searches: lowercase runs of letters and
+          # digits.
+          def self.words(text) = text.to_s.downcase.scan(/[[:alnum:]]+/)
+
+          # True if preset word +have+ is close to searched word +want+: the
+          # same, one starting the other (3 letters or more), a shared start
+          # of 3 letters or more and at least half the shorter word
+          # ("chorus" and "choir"), or one letter apart ("ooh" and "ohh").
+          def self.close_word?(want, have)
+            return true if want == have
+            short, long = want.length <= have.length ? [want, have] : [have, want]
+            return true if short.length >= 3 && long.start_with?(short)
+            shared = want.each_char.zip(have.each_char).take_while { |a, b| a == b }.length
+            return true if shared >= 3 && shared * 2 >= short.length
+            want.length >= 3 && have.length == want.length && want.each_char.zip(have.each_char).count { |a, b| a != b } == 1
+          end
+
+          # The presets of +list+ with names close to +text+ by word (see
+          # .close_word?), the most words matched first, at most +limit+.
+          def close_by_word(list, text, limit: 8)
+            want = Font.words(text)
+            return [] if want.empty?
+            scored = list.filter_map { |p|
+              have = Font.words(p.name)
+              n = want.count { |w| have.any? { |h| Font.close_word?(w, h) } }
+              [p, n] if n > 0
+            }
+            scored.sort_by { |p, n| [-n, p.bank, p.program, p.index] }.first(limit).map(&:first)
           end
 
           # The Preset for +selector+: nil (the first by bank and program),
@@ -360,11 +424,78 @@ module MB
                     when String, Symbol then preset_named(list, selector.to_s)
                     else raise ArgumentError, "Choose a preset by program, [bank, program], or name (got #{selector.inspect})"
                     end
-            unless found
-              zero = selector.is_a?(Integer) || selector.is_a?(Array) ? ' (preset numbers are the file\'s own, counted from 0 as SoundFont editors show them: GM program 1, the piano, is preset 0)' : ''
-              raise ArgumentError, "#{@path}: no preset #{selector.inspect}#{suggestions(list, selector)}#{zero}"
-            end
+            raise ArgumentError, "#{@path}: no preset #{selector.inspect}#{missing_hint(list, selector)}" unless found
+            warn_drum_name(found, selector) if selector.is_a?(String) || selector.is_a?(Symbol)
             found
+          end
+
+          # What to say after "no preset +selector+" (sf2-friction-1): for a
+          # number that is a bank of the font (128, the drum kits), how to
+          # choose a preset in it; for other numbers, how presets count; for
+          # a name, a did-you-mean, the drum it names (a kit's key, not a
+          # preset), and the names close by word.
+          def missing_hint(list, selector)
+            case selector
+            when Integer
+              kits = list.select { |p| p.bank == selector }.sort_by { |p| [p.program, p.index] }
+              unless kits.empty?
+                what = selector == 128 ? 'the drum kits' : 'a bank'
+                first = kits.first
+                return " (bank #{selector} is #{what}: sf2(#{@path.inspect}, preset: [#{selector}, #{first.program}]) is #{first.name}; " \
+                       "#{bank_list(kits)}#{selector == 128 ? '; kit(:gm) is a library kit' : ''})"
+              end
+              ' (preset numbers are the file\'s own, counted from 0 as SoundFont editors show them: GM program 1, the piano, is preset 0)'
+            when Array
+              ' (preset numbers are the file\'s own, counted from 0 as SoundFont editors show them: GM program 1, the piano, is preset 0)'
+            when String, Symbol
+              parts = []
+              spelled = suggestions(list, selector)
+              parts << spelled.strip.delete_prefix('(').delete_suffix(')') unless spelled.empty?
+              drum = drum_hint(list, selector)
+              parts << drum if drum
+              spelled_names = spelled.scan(/"([^"]*)"/).flatten
+              close = close_by_word(list, selector.to_s).reject { |p| spelled_names.include?(p.name) }
+              parts << "close by word: #{close.map(&:to_s).join(', ')}" unless close.empty?
+              parts << "#{File.basename(@path.to_s, '.*')} presets: sf2(#{@path.inspect}).presets(#{selector.to_s.inspect}) searches by word" if close.empty? && spelled.empty? && drum.nil?
+              parts.empty? ? '' : " (#{parts.join('; ')})"
+            else
+              ''
+            end
+          end
+
+          # The programs of +kits+ (one bank's presets), for #missing_hint.
+          def bank_list(kits)
+            shown = kits.first(6).map { |p| "#{p.program} #{p.name}" }
+            more = kits.length > 6 ? ", and #{kits.length - 6} more" : ''
+            "its presets: #{shown.join(', ')}#{more}"
+          end
+
+          # The drum name +text+ is (a GM drum or a grid row name: "Ride",
+          # "Cymbal"), as [role, key], or nil.
+          def drum_name(text)
+            key = Font.words(text).join('_').to_sym
+            note = Sequence::Grid::GM_DRUMS[key] || Sequence::Grid::ROW_ALIASES[key]
+            note ? [key, note] : nil
+          end
+
+          # "+text+ is a drum..." when +text+ names a drum (see #drum_name),
+          # else nil.
+          def drum_hint(list, text)
+            role, note = drum_name(text)
+            return nil unless role
+            kit = list.select { |p| p.bank == 128 }.min_by { |p| [p.program, p.index] }
+            where = kit ? "sf2(#{@path.inspect}, preset: [128, #{kit.program}]) (#{kit.name})" : 'a drum kit preset'
+            "#{text.to_s.inspect} is a drum, not a preset: #{where} plays #{role.inspect} on key #{note}"
+          end
+
+          # Warns once per preset when a name chose +found+ by containing it
+          # and also names a drum ("Cymbal" chose "Reverse Cymbal", where a
+          # drum kit's cymbal may have been meant).
+          def warn_drum_name(found, selector)
+            return if found.name.casecmp?(selector.to_s) || found.bank == 128
+            hint = drum_hint(preset_headers, selector) or return
+            return unless Font.first_notice?(@file, [:drum, found.index])
+            warn "SF2 #{File.basename(@path.to_s)}: #{selector.to_s.inspect} chose #{found}; #{hint}"
           end
 
           # An Instrument playing +selector+ (see #preset), +bank+ given
@@ -397,8 +528,10 @@ module MB
           # +ends+: the instrument's Instrument#ends (:envelope, the default,
           # ends voices whose sound has finished, so idle lanes sleep;
           # :sample keeps them playing as before voice-ends-1).
-          def instrument(selector = nil, name: nil, mips: :octave, taps: nil, attenuation: EMU_ATTENUATION, wheel: true, roles: true, pairs: :all, ends: Instrument::DEFAULT_ENDS, path: @path)
+          def instrument(selector = nil, name: nil, mips: :octave, taps: nil, attenuation: EMU_ATTENUATION, wheel: true, roles: true, pairs: :all, ends: Instrument::DEFAULT_ENDS,
+                         transpose: 0, path: @path)
             raise ArgumentError, "pairs: is :all or :linked (got #{pairs.inspect})" unless PAIRS.include?(pairs)
+            Instrument.check_mips(mips, 'sf2')
             raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless Instrument::ENDS.include?(ends)
 
             p = preset(selector)
@@ -421,7 +554,7 @@ module MB
             }
             # (the copy handed out keeps this Font cached while it lives; the
             # cached one doesn't, or the Font would keep itself)
-            SF2.keep(inst.with_lineage(lineage, ends: ends), self)
+            SF2.keep(inst.with_lineage(lineage, ends: ends), self).transpose(transpose)
           end
 
           # +inst+ (preset +p+'s instrument) with its keys moved by its kit's
@@ -623,7 +756,11 @@ module MB
             return exact.min_by { |p| [p.bank, p.program] } unless exact.empty?
             partial = list.select { |p| p.name.downcase.include?(down) }
             return partial[0] if partial.length == 1
-            raise ArgumentError, "#{@path}: #{name.inspect} matches #{partial.length} presets: #{partial.first(8).map(&:to_s).join(', ')}" if partial.length > 1
+            if partial.length > 1
+              partial = partial.sort_by { |p| [p.bank, p.program, p.index] }
+              more = partial.length > 8 ? ", and #{partial.length - 8} more (sf2(#{@path.inspect}).presets(#{name.inspect}) lists them)" : ''
+              raise ArgumentError, "#{@path}: #{name.inspect} matches #{partial.length} presets: #{partial.first(8).map(&:to_s).join(', ')}#{more}; name one"
+            end
             nil
           end
 
