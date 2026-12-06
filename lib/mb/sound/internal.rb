@@ -548,10 +548,14 @@ module MB
       # (Playable's soft synth), and `launch` then replaced the track's
       # instrument with it ("I wanted to put the sequence on cue on the
       # existing instrument"); `bg :bowl, stream` did the same at the
-      # track's launch point.  Clip#echo returns a Clip since then
-      # (Stream::CLIP_BAKED); the other clip transforms (arp, strum, chord,
-      # ...) still return Streams, which Clip#bake makes clips, and live
-      # input can't become a clip without recording it.
+      # track's launch point.  Clip#echo, #arp, #strum, and #chord return
+      # Clips since then (Stream::CLIP_BAKED; clip-baked-1 added the last
+      # three after `bg :keys, generator.strum` refused its Stream), so the
+      # streams of clips left are `clip.stream.strum(...)` (the live form,
+      # pointed back at `clip.strum(...)`), the key-following transforms
+      # (snap, degrees, lock), and through, which Clip#bake makes clips
+      # (the key then fixed); live input can't become a clip without
+      # recording it.
       def stream_for_track_error(command, name, stream, any: false)
         return nil unless stream.is_a?(MIDI::Stream) || stream.is_a?(Notes)
         unless any
@@ -562,12 +566,32 @@ module MB
         nodes = stream.is_a?(MIDI::Stream) ? [stream.source, *(stream.graph rescue [])] : []
         if nodes.any?(MIDI::ClipSource)
           what = stream.source.is_a?(MIDI::Transform) ? stream.source.to_s : nil
-          op = what&.[](/\A([a-z_]+)\(/, 1) || 'arp'
-          ArgumentError.new(
-            "#{command} #{name.inspect}: #{what ? "#{what} is" : 'that is'} a live MIDI stream of a clip (clip.#{op}(...) returns one), not a clip, so it can't play on #{where}; " \
-            "bake the #{op} into a clip: `riff.bake(#{op}(...))` instead of `riff.#{op}(...)` (a loop's notes wrap to its start)" \
-            "#{wire_hint(name)}"
-          )
+          op = what&.[](/\A([a-z_]+)\(/, 1)&.to_sym
+          subject = "#{command} #{name.inspect}: #{what ? "#{what} is" : 'that is'} a live MIDI stream of a clip"
+          if op.nil?
+            # (riff.stream itself)
+            ArgumentError.new("#{subject}, not a clip, so it can't play on #{where}; pass the clip itself: `riff` instead of `riff.stream`#{wire_hint(name)}")
+          elsif MIDI::Stream::CLIP_BAKED.include?(op)
+            # (clip.stream.strum(...): the clip method itself bakes)
+            ArgumentError.new(
+              "#{subject} (clip.stream.#{op}(...) makes one), not a clip, so it can't play on #{where}; " \
+              "`riff.#{op}(...)` gives a clip played through the #{op} (a loop's notes wrap to its start, a generator keeps generating)" \
+              "#{wire_hint(name)}"
+            )
+          else
+            # (snap, degrees, lock, through, or a chain ending in another
+            # stream transform)
+            keyed = %i[snap degrees lock].include?(op)
+            made = if keyed then " (clip.#{op}(...) returns one: it follows the session key as it plays)"
+                   elsif MIDI::Stream::CLIP_TRANSFORMS.include?(op) then " (clip.#{op}(...) returns one)"
+                   else ''
+                   end
+            ArgumentError.new(
+              "#{subject}#{made}, not a clip, so it can't play on #{where}; bake it into a clip: `riff.bake(#{op}(...))`" \
+              "#{keyed ? ' (the key is then fixed as it is now)' : " (a loop's notes wrap to its start)"}" \
+              "#{wire_hint(name)}"
+            )
+          end
         elsif (tr = name.is_a?(Symbol) && Session.current.arrangement.tracks[name]) && tr.patch?
           # (ux-friction-4, the maintainer's take of 2026-11-21: `swap
           # :drums, midi`, then `wire :drums, midi`, to play the kit from

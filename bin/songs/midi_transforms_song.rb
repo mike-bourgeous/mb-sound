@@ -116,10 +116,11 @@ module MB::Sound
     bloom = c[:lead].echo(1.n16, 11, pitch: 2, scale: c[:scale], velocity: 0.86, gate: 0.6)
       .synth(voices: 16) { |v| transforms_pluck(v) } * 3
     drums = tr808(c[:drums], hat: { level: 0.5 }) * 0.3
-    arp = c[:chords].arp(:updown, 16, octaves: 2, gate: 0.7, swing: 0.56, velocity: [1, 0.55, 0.8, 0.55])
+    # (live streams of the clips: the swap at bar 9 swaps the clip under the arp)
+    arp = c[:chords].stream.arp(:updown, 16, octaves: 2, gate: 0.7, swing: 0.56, velocity: [1, 0.55, 0.8, 0.55])
       .synth(voices: 8) { |v| transforms_pluck(v, cutoff: 900, decay: 0.3, level: 0.9) }
     bass = c[:bass].synth(voices: 6) { |v| transforms_pluck(v, cutoff: 160, decay: 0.35, level: 0.9) }
-    strum = c[:chords2].strum(1.n16, :alternate).synth(voices: 12) { |v| transforms_pad(v) }
+    strum = c[:chords2].stream.strum(1.n16, :alternate).synth(voices: 12) { |v| transforms_pad(v) }
 
     master { |mix| mix.reverb(:hall, wet: -10.db).softclip(0.6, 0.98) }
 

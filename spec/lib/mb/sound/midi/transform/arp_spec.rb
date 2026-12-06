@@ -213,7 +213,8 @@ RSpec.describe(MB::Sound::MIDI::Transform::Arp, :midi_transforms) do
 
   it 'arpeggiates clips and live Notes' do
     clip = MB::Sound.seq(MB::Sound::A3.n2) & MB::Sound.seq(MB::Sound::C4.n2)
-    expect(clip.arp(:up, 8)).to be_a(MB::Sound::MIDI::Stream)
+    expect(clip.arp(:up, 8)).to be_a(MB::Sound::Sequence::Clip) # (baked: Stream::CLIP_BAKED)
+    expect(clip.stream.arp(:up, 8)).to be_a(MB::Sound::MIDI::Stream)
     n = MB::Sound::Notes.new(held(60, 64)).arp(:down, 16)
     expect(n).to be_a(MB::Sound::Notes)
     expect(n.to_s).to include('arp(:down, n16)')
@@ -223,11 +224,15 @@ RSpec.describe(MB::Sound::MIDI::Transform::Arp, :midi_transforms) do
   # the other clip transforms whose two arguments have disjoint types)
   it 'takes the mode and rate in either order, and strum its spread and direction, recording the canonical order' do
     clip = MB::Sound.seq(MB::Sound::A3.n2) & MB::Sound.seq(MB::Sound::C4.n2)
-    expect(clip.arp(16, :up).lineage.steps).to eq([[:arp, [:up, 16], {}]])
+    expect(clip.stream.arp(16, :up).lineage.steps).to eq([[:arp, [:up, 16], {}]])
     expect(clip.stream.arp(1.n16, :down).lineage.steps).to eq([[:arp, [:down, 1.n16], {}]])
     expect(MB::Sound.arp(8, :updown).steps.first[1]).to eq([:updown, 8])
-    expect(clip.strum(:up, 30.ms).lineage.steps).to eq([[:strum, [30.ms, :up], {}]])
-    expect(clip.arp(:up).lineage.steps).to eq([[:arp, [:up], {}]])
+    expect(clip.stream.strum(:up, 30.ms).lineage.steps).to eq([[:strum, [30.ms, :up], {}]])
+    expect(clip.stream.arp(:up).lineage.steps).to eq([[:arp, [:up], {}]])
+    # (the baked clip transforms print the canonical order too)
+    expect(clip.arp(16, :up).to_ruby).to end_with('.arp(:up, 16)')
+    expect(clip.strum(:up, 30.ms).to_ruby).to end_with('.strum(30.ms, :up)')
+    expect(clip.arp(16, :up).events).to eq(clip.arp(:up, 16).events)
     expect { clip.arp(:up, :down) }.to raise_error(ArgumentError, /got :down/) # (two names: as written, the rate refuses it)
     a = read_events(MB::Sound::Notes.new(held(60, 64)).arp(16, :down).stream) rescue nil
     b = read_events(MB::Sound::Notes.new(held(60, 64)).arp(:down, 16).stream) rescue nil

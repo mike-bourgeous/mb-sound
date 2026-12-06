@@ -1003,6 +1003,23 @@ module SessionFuzz
       else "bg :#{s.bg_name}, #{drummer}.to_clip.chop(0, [4, 3], [12, 0, rev: true], 7, [4, 0, rev: true], 13).loop.sampler(breakbeat(:jungle).slices(16).keymap, voices: 2) * 0.4#{s.on}"
       end
     },
+    ->(s) {
+      # (clip-baked-1) a clip strummed, arpeggiated, or chorded into a clip
+      # on a synth track (Stream::CLIP_BAKED), the strum's spread sometimes
+      # a tempo LFO read per chord per cycle, sometimes on a melody
+      # generator (baked cycle by cycle)
+      next if s.swappable.empty?
+
+      t = s.pick(s.swappable)
+      fx = s.pick(['strum(20.ms)', 'strum(:up, 1.n32)', 'arp(:up, 16)', 'chord(7.st)', 'strum(2.bars.lfo.at(0.005..0.04))', 'strum(30.ms, :alternate)'])
+      chords = if s.rng.rand < 0.3
+                 "melody(scale(:minor, :a), 4, seed: #{s.rng.rand(1..9)}, vary: true).loop.chord(7.st)"
+               else
+                 c = s.pick(FREQ_CLIPS)
+                 "(#{c} & #{c}.transpose(4))"
+               end
+      "swap :#{t}, #{chords}.#{fx}#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 

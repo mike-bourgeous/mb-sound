@@ -1106,6 +1106,10 @@ module MB
         `clip.echo(3.n16, 3, pitch: 7.st)` bakes echoes into the clip
         (a generator keeps generating, echoed cycle by cycle); an Array of
         gaps is cycled like `pitch:` (`echo([3.n32, 5.n32], 4)`).
+        `clip.strum(30.ms)`, `clip.arp(:up, 16)`, and `clip.chord(:min7)`
+        bake the same way (a strum's spread may move:
+        `clip.strum(3.bars.lfo.at(0.01..1))`, seconds read once per
+        chord); `clip.stream.strum(30.ms)` is the live stream.
         `clip.show` prints a clip as text: `:grid` (grid characters, so a
         kit's `show.rows` parse back), `:roll` (a piano roll), or
         `:degrees` (scale degrees in the session key).
@@ -1975,8 +1979,8 @@ module MB
       example 'an arp wired in, then swapped for another on the next bar' do
         track(:try_lead, q: 1) { |c| c.synth(voices: 4) { |v| v.hz.saw.at(-16.db).lp4(1400) * v.env(0.002, 0.1, 0.4, 0.08) } }
         chords = (seq(A3, F3).n1 & seq(C4, A3).n1 & seq(E4, C4).n1).loop
-        wire :try_lead, chords.arp(:up, 16, octaves: 2)
-        after(1) { wire :try_lead, chords.arp(:down, 8) }
+        wire :try_lead, chords.stream.arp(:up, 16, octaves: 2)
+        after(1) { wire :try_lead, chords.stream.arp(:down, 8) }
         after(3) { unwire :try_lead }
       end
     end

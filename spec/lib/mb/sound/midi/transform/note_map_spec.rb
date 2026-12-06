@@ -171,7 +171,9 @@ RSpec.describe(MB::Sound::MIDI::Transform::NoteMap, :midi_transforms) do
     n = MB::Sound::Notes.new(note_stream, sustain: false).chord(:maj)
     expect(n).to be_a(MB::Sound::Notes)
     expect(n.sustain?).to eq(false)
-    expect(MB::Sound.seq(MB::Sound::C4).chord(:maj)).to be_a(MB::Sound::MIDI::Stream)
+    expect(MB::Sound.seq(MB::Sound::C4).chord(:maj).events.map(&:value)).to eq([60, 64, 67]) # (a Clip: Stream::CLIP_BAKED)
+    expect(MB::Sound.seq(MB::Sound::C4).stream.chord(:maj)).to be_a(MB::Sound::MIDI::Stream)
+    expect(MB::Sound.seq(MB::Sound::C4).snap(:minor, :a)).to be_a(MB::Sound::MIDI::Stream) # (follows keys live)
     expect(MB::Sound::MIDI::Stream::CLIP_TRANSFORMS).not_to include(:select)
   end
 end

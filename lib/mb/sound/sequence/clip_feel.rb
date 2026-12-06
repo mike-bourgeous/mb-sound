@@ -194,9 +194,13 @@ module MB
 
           # Find how many cycles the transform's tail spans, then play enough
           # cycles before and after the baked one for a steady state
+          # (the transforms' timeline starts so that the baked copies sit at
+          # the clip positions of cycles 0...cycles, where params such as a
+          # tempo LFO strum spread are read, as for live clips; see
+          # ClipParams)
           _, tail = Clip.bake_notes(unrolled(cycles, 0), apply, transport)
           warm = (tail / @length).ceil + 1
-          notes, = Clip.bake_notes(unrolled(cycles, warm, warm + cycles + 1), apply, transport)
+          notes, = Clip.bake_notes(unrolled(cycles, warm, warm + cycles + 1), apply, transport, start: -warm * @length)
 
           # Copies warm...warm + cycles hold cycles 0...cycles, after warm-up
           # copies that play the same cycles in loop order
@@ -241,20 +245,58 @@ module MB
           src = self
           length = @length
           map_cycles(extra_cycles: extra) { |events, cycle|
-            Clip.bake_cycle(events.each_with_index.select { |e, i| src.plays?(e, cycle, i) }.map(&:first), length, apply, bpm, bar_length)
+            Clip.bake_cycle(events.each_with_index.select { |e, i| src.plays?(e, cycle, i) }.map(&:first), length, apply, bpm, bar_length, start: cycle * length)
           }
         end
         private :bake_cycles
 
+        # A looping clip (not a generator) played through +fx+ (as for
+        # #bake) one cycle at a time as each cycle is made (a Variation),
+        # for transforms with moving parameters (MIDI::Param: knobs, tempo
+        # LFOs, cc, clips) that the baked clip transforms read per cycle:
+        # `chords.loop.strum(3.bars.lfo.at(0.01..1))` strums each chord with
+        # the LFO's value at its clip position (the timeline position for
+        # timeline-aligned loops; see ClipParams), cycle after cycle, where
+        # #bake would keep one cycle's reads.  What a cycle's notes ring past
+        # its end plays over the next cycle (up to one clip length).  As for
+        # #bake_cycles, lengths in seconds are read at the tempo when the
+        # clip is made, and what the transform carries from note to note
+        # (an :alternate strum's stroke, an arp's latch) starts fresh each
+        # cycle.  (Private: the transforms call it.)
+        def bake_varying(fx, name)
+          apply = fx.respond_to?(:apply) ? fx.method(:apply) : fx
+          raise ArgumentError, "#{self} doesn't loop (bake it instead)" unless @loop
+          current = Sequence.current_transport
+          bpm = current.bpm
+          bar_length = current.bar_length
+          length = @length
+          with_events(@events, variations: @variations + [Variation.new(name: name, block: ->(events, cycle, clip) {
+            played = events.each_with_index.select { |e, i| clip.plays?(e, cycle, i) }.map(&:first)
+            Clip.bake_cycle(played, length, apply, bpm, bar_length, start: cycle * length).map { |e|
+              # (a variation's notes may start up to one clip length past
+              # its cycle)
+              e.start < 2 * length ? e : nil
+            }.compact
+          })])
+        end
+        private :bake_varying
+
+        # True if any of +args+ or +kwargs+' values is a moving parameter
+        # (MIDI::Param.param?; see #bake_varying).
+        def self.param_arguments?(args, kwargs)
+          args.any? { |a| MIDI::Param.param?(a) } || kwargs.each_value.any? { |v| MIDI::Param.param?(v) }
+        end
+
         # The Events of one generated cycle (+events+, starts relative to
         # the cycle, +length+ whole notes long) played through +apply+ at
-        # +bpm+ (see #bake_cycles).
-        def self.bake_cycle(events, length, apply, bpm, bar_length)
+        # +bpm+, the transforms' timeline at +start+ (the cycle's clip
+        # position) where the cycle starts (see #bake_cycles).
+        def self.bake_cycle(events, length, apply, bpm, bar_length, start: 0r)
           return events if events.empty?
           lo = events.map(&:start).min
           shift = lo < 0 ? -lo : 0r
           clip = Clip.new(events.map { |e| e.with(start: e.start + shift, probability: nil, condition: nil) }, length: length + shift)
-          notes, = bake_notes(clip, apply, Transport.new(bpm: bpm, bar_length: bar_length))
+          notes, = bake_notes(clip, apply, Transport.new(bpm: bpm, bar_length: bar_length), start: start - shift)
           notes.map { |start, len, value, velocity| Event.new(start: start - shift, length: len, value: value, velocity: velocity) }
         end
 
@@ -276,13 +318,18 @@ module MB
         # Plays +clip+ (not looping) through +apply+ at +transport+'s tempo
         # and returns [notes, tail]: notes as [start, length, value,
         # velocity] in whole notes, and how far (whole notes) the output
-        # ran past the clip's end.  Used by #bake.
-        def self.bake_notes(clip, apply, transport)
+        # ran past the clip's end.  The transforms' timeline is at +start+
+        # (whole notes) where the clip starts, so params and grids read the
+        # positions the notes have in the clip being baked (the clip source
+        # itself plays from its start).  Used by #bake.
+        def self.bake_notes(clip, apply, transport, start: 0r)
           wnps = transport.whole_notes_per_second
           stream = MIDI::Stream.new(MIDI::ClipSource.new(clip, transport: transport))
           out = apply.call(stream)
           out = MIDI::Stream.for(out)
-          [out, *out.graph].grep(TimelineNode).uniq.each { |n| n.start_at(0r, transport: transport) }
+          [out, *out.graph].grep(TimelineNode).uniq.each { |n|
+            n.start_at(n.is_a?(MIDI::ClipSource) ? 0r : start, transport: transport)
+          }
           reader = out.reader
 
           step = 1/4r # seconds per read
