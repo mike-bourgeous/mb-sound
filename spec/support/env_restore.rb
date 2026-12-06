@@ -7,7 +7,9 @@
 # them freely; the value it started with comes back after it, so the class
 # of leak is closed here rather than in each spec.
 module EnvRestore
-  NAMES = %w[OUTPUT_TYPE INPUT_TYPE MB_SOUND_CHECKOUT_TMP MB_SOUND_GOLDEN_DIR].freeze
+  # (PipeWire's quantum variables since pw-quantum-1: the device report and
+  # the period request read them)
+  NAMES = %w[OUTPUT_TYPE INPUT_TYPE MB_SOUND_CHECKOUT_TMP MB_SOUND_GOLDEN_DIR PIPEWIRE_QUANTUM PIPEWIRE_LATENCY PIPEWIRE_PROPS].freeze
 
   def self.snapshot = NAMES.to_h { |n| [n, ENV[n]] }
 

@@ -145,15 +145,19 @@ RSpec.describe('JACK periods', :aggregate_failures) do
       expect(output(profile: :default, ask_period: true).ask_period?).to eq(true)
     end
 
-    it "lets the user's own PipeWire settings win, and turns off with ask_period: false or AUDIO_ASK_PERIOD=0" do
+    it "leaves an environment quantum of the same size or smaller alone, and turns off with ask_period: false or AUDIO_ASK_PERIOD=0" do
       expect(MB::Sound::FastAudio).not_to receive(:jack_set_buffer_size)
-      ENV['PIPEWIRE_QUANTUM'] = '512/48000'
+      ENV['PIPEWIRE_QUANTUM'] = '256/48000'
+      expect(output(profile: :low).asked_period).to be_nil
+      ENV['PIPEWIRE_QUANTUM'] = '128/48000'
+      expect(output(profile: :low).asked_period).to be_nil
+      ENV['PIPEWIRE_QUANTUM'] = 'lots' # (not frames/rate: the user's choice)
       expect(output(profile: :low).asked_period).to be_nil
       ENV.delete('PIPEWIRE_QUANTUM')
       ENV['PIPEWIRE_LATENCY'] = '128/48000'
       expect(output(profile: :low).asked_period).to be_nil
       ENV.delete('PIPEWIRE_LATENCY')
-      ENV['PIPEWIRE_PROPS'] = '{ node.force-quantum = 64 }'
+      ENV['PIPEWIRE_PROPS'] = '{ node.force-quantum = 2048 }' # (always the user's choice)
       expect(output(profile: :low).asked_period).to be_nil
       ENV.delete('PIPEWIRE_PROPS')
 
@@ -161,6 +165,42 @@ RSpec.describe('JACK periods', :aggregate_failures) do
       ENV['AUDIO_ASK_PERIOD'] = '0'
       expect(output(profile: :low).asked_period).to be_nil
       expect(server_period).to eq(1024)
+    end
+
+    # (pw-quantum-1, the maintainer's pick of 2026-12-06: an inherited
+    # PIPEWIRE_QUANTUM, e.g. Ubuntu Studio's from /etc/profile.d, no longer
+    # stops `latency :low`)
+    it 'asks over an environment quantum that names more frames, and gives its force back on release' do
+      ENV['PIPEWIRE_QUANTUM'] = '1024/48000'
+      allow(MB::Sound::FastAudio).to receive(:jack_set_buffer_size).and_call_original
+      low = output(profile: :low)
+      expect(low.asked_period).to eq(256)
+      expect(server_period).to eq(256)
+      low.close
+      # (back to what PIPEWIRE_QUANTUM forced, not 0, which would drop it)
+      expect(MB::Sound::FastAudio).to have_received(:jack_set_buffer_size).with(1024)
+      expect(MB::Sound::FastAudio).not_to have_received(:jack_set_buffer_size).with(0)
+      expect(server_period).to eq(1024)
+
+      ENV.delete('PIPEWIRE_QUANTUM')
+      ENV['PIPEWIRE_LATENCY'] = '1024/48000'
+      low = output(profile: :low)
+      expect(low.asked_period).to eq(256)
+      low.close
+      expect(MB::Sound::FastAudio).to have_received(:jack_set_buffer_size).with(0) # (a request has no force to give back)
+    end
+
+    it 'keeps the policy in one constant: :respect asks nothing while a variable is set, :ignore asks anyway' do
+      MB::Sound::Jack.open
+      ENV['PIPEWIRE_QUANTUM'] = '128/48000'
+      expect(MB::Sound::Jack.asking?(256)).to eq(false)
+      expect(MB::Sound::Jack.asking?(64)).to eq(true)
+      stub_const('MB::Sound::Jack::USER_PERIOD_POLICY', :respect)
+      expect(MB::Sound::Jack.asking?(64)).to eq(false)
+      stub_const('MB::Sound::Jack::USER_PERIOD_POLICY', :ignore)
+      expect(MB::Sound::Jack.asking?(256)).to eq(true)
+      ENV['PIPEWIRE_PROPS'] = 'node.latency = 64/48000'
+      expect(MB::Sound::Jack.asking?(32)).to eq(false)
     end
   end
 end

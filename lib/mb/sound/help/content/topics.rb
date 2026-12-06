@@ -76,7 +76,8 @@ module MB
         d.para("Under PipeWire's JACK, :low asks for its buffer as the period (quantum) of mb-sound's own " \
                'client while it plays, so `latency` says "pulls 256 frames"; the other profiles leave the ' \
                'quantum alone unless you start with AUDIO_ASK_PERIOD=1 (every profile asks; =0: none asks).  ' \
-               'PIPEWIRE_QUANTUM or PIPEWIRE_LATENCY in the environment win.  A real jackd is never asked ' \
+               'A PIPEWIRE_QUANTUM or PIPEWIRE_LATENCY in the environment naming the same or fewer frames wins; ' \
+               'one naming more is asked over, with a line saying so.  A real jackd is never asked ' \
                '(it would change every client): set its period yourself (jackd -p 256).')
         d.para('For a setting that lasts past a reboot (pw-metadata changes only the running PipeWire), ' \
                'put this in ~/.config/pipewire/jack.conf.d/mb-sound.conf (the client is named "sound" ' \
@@ -90,6 +91,43 @@ module MB
         d.note('(node.latency = 256/48000 instead only asks, and PipeWire ignores it while another JACK ' \
                'program runs; the default quantum for everything is default.clock.quantum under ' \
                'context.properties in ~/.config/pipewire/pipewire.conf.d/.)')
+        d.heading('When PipeWire still pulls more')
+        d.para('`latency` then says why: this process\'s PIPEWIRE_QUANTUM, a global force, or other programs\' ' \
+               'forces.  PIPEWIRE_QUANTUM=1024/48000 in a program\'s environment forces its quantum ' \
+               '(node.force-quantum) while it runs, and the last program started with one wins.  Some ' \
+               'systems export it for every program from /etc/profile.d.  Programs keep what they had at ' \
+               'login until you log out and in, and `unset PIPEWIRE_QUANTUM` in .bashrc reaches only ' \
+               'terminals, not programs started from menus.  Per program:')
+        d.code_block(<<~SH)
+          env -u PIPEWIRE_QUANTUM jack-keyboard     # without the forced quantum
+          pw-jack -p 256 jack-keyboard              # with 256 frames (PIPEWIRE_QUANTUM=256/48000)
+          Exec=env -u PIPEWIRE_QUANTUM jack-keyboard   # in a launcher (~/.local/share/applications/*.desktop)
+        SH
+        d.para('A global force (clock.force-quantum, PipeWire\'s settings) outranks every program\'s own, ' \
+               'mb-sound\'s too; it lasts until PipeWire restarts.')
+        d.para('Ubuntu Studio does both: its Audio Configuration writes /etc/profile.d/ubuntustudio-pwjack.sh ' \
+               '(PIPEWIRE_QUANTUM="1024/48000" by default, and back to 1024 after each upgrade of its ' \
+               'ubuntustudio-pipewire-config package), and ubuntustudio-pwconfig-start.service sets the global ' \
+               'force from it at every PipeWire start.  Either set the buffer size in the Audio Configuration ' \
+               '(both follow it), or let mb-sound\'s `latency` decide: mask the service (it is enabled for every user, so a user\'s disable is not enough), clear the force, ' \
+               'comment out the line in the profile.d file (as root), log out and in, and check the line again ' \
+               'after upgrades:')
+        d.code_block(<<~SH)
+          systemctl --user status ubuntustudio-pwconfig-start.service   # is it there and enabled?
+          systemctl --user mask ubuntustudio-pwconfig-start.service     # for you (unmask undoes it)
+          sudo systemctl --global disable ubuntustudio-pwconfig-start.service   # or for every user
+          pw-metadata -n settings 0 clock.force-quantum 0
+          sudoedit /etc/profile.d/ubuntustudio-pwjack.sh                # put # before the export
+        SH
+        d.para('To look:')
+        d.code_block(<<~SH)
+          pw-metadata -n settings                       # clock.force-quantum, min-, max-quantum
+          pw-metadata -n settings 0 clock.force-quantum 0   # clear the global force
+          pw-top -bn2                                   # each program's QUANT: read the second block
+          pw-top -bn1                                   # only lists the programs (QUANT reads 0 there)
+          pw-dump | grep -n force-quantum               # which nodes force one
+          tr '\\0' '\\n' < /proc/PID/environ | grep PIPEWIRE   # what a program inherited
+        SH
       end
       example 'render a beat to a file, then play the file' do
         path = File.join(Dir.tmpdir, 'try_beat.flac')
