@@ -64,6 +64,9 @@ module MB
           # (Ruby's spelling suggestions for these, write and collect, lead
           # nowhere)
           suggestions.replace([hint.call(*e.args.first(1))])
+        elsif console && (hint = WORD_GUESSES[e.name])
+          # (bare words and calls alike: `devices`, `unarm :ride`)
+          suggestions.replace([hint.call(*(e.is_a?(NoMethodError) ? e.args.first(1) : []))])
         elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || value_guess(e))
           suggestions.replace([hint])
         elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e))
@@ -91,6 +94,21 @@ module MB
           "or ui.note '...' (a note about what you hear, with the screen)"
       }
       GUESSES = { attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK }.freeze
+
+      # Console words (bare or called) with no command, and what they meant
+      # (sf2-friction-1, the maintainer's take of 2026-12-06: `devices`,
+      # then `unarm :ride` twice before `disarm`): name => Proc of the
+      # first argument giving the suggestion.  No console command lists
+      # audio devices; the hint says where they are listed.
+      DEVICES = ->(*) {
+        'midi_ports (MIDI devices; ui.show :midi_ports keeps them on screen), latency (the audio output in use), ' \
+          'or from a shell bin/audio_check.rb --list (the audio devices)'
+      }
+      UNARM = ->(name = :lead, *) {
+        n = name.is_a?(Symbol) ? name.inspect : ':lead'
+        "disarm #{n} (stops #{n}'s live monitor; arm #{n} again plays the keys through it)"
+      }
+      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, unarm: UNARM }.freeze
 
       # Console words for emptying the set, and what does it (ux-friction-3:
       # the maintainer tried `clear`, `reset`, `session.clear`, `clear

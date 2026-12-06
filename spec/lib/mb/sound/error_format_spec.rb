@@ -54,6 +54,19 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       end
     end
 
+    # (sf2-friction-1, his take of 2026-12-06: `devices`, and `unarm :ride`
+    # twice before `disarm`)
+    it 'points devices at where devices are listed, and unarm at disarm' do
+      e = (MB::Sound.module_eval('devices') rescue $!)
+      expect(described_class.summary(e)).to eq("NameError: undefined local variable or method 'devices' (did you mean midi_ports (MIDI devices; " \
+                                               'ui.show :midi_ports keeps them on screen), latency (the audio output in use), or from a shell ' \
+                                               'bin/audio_check.rb --list (the audio devices)?)')
+      e = (MB::Sound.module_eval('unarm :ride') rescue $!)
+      expect(described_class.summary(e)).to eq("NoMethodError: undefined method 'unarm' (did you mean disarm :ride (stops :ride's live monitor; " \
+                                               'arm :ride again plays the keys through it)?)')
+      expect(described_class.summary((MB::Sound.module_eval('unarm') rescue $!))).to include('disarm :lead')
+    end
+
     it 'clears the screen with clear, saying once what empties the set, and points clear :form at the commands that clear parts' do
       MB::Sound::Internal.instance_variable_set(:@clear_told, nil)
       expect { MB::Sound::Internal.console_clear }.to output("\e[H\e[2J\e[2mclear clears the screen; clear_set empties the set (tracks, scenes, flow, knobs, buses, racks)\e[0m\n").to_stdout
