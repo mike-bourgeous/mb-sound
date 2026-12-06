@@ -28,6 +28,7 @@ module MB
       # True if text printed to +io+ may be colored (see the module
       # description).  +env+ is for specs.
       def color?(io = $stdout, env: ENV)
+        return true if Thread.current[:mb_sound_color_text]
         force = env['FORCE_COLOR'].to_s
         return true unless force.empty? || force == '0'
         return false unless env['NO_COLOR'].to_s.empty?
@@ -49,6 +50,18 @@ module MB
         io.respond_to?(:tty?) && io.tty?
       rescue IOError
         false
+      end
+
+      # Runs the block with .color? true on this thread, whatever the
+      # output: text made for a screen that draws colors in its own theme
+      # (the tiled screen's page pane; its color mode decides what reaches
+      # the terminal; help-page-color-1).  Returns the block's value.
+      def with_color
+        was = Thread.current[:mb_sound_color_text]
+        Thread.current[:mb_sound_color_text] = true
+        yield
+      ensure
+        Thread.current[:mb_sound_color_text] = was
       end
 
       # +text+ without SGR color codes.
