@@ -247,6 +247,18 @@ module MB
 
       WARNED_LOCK = Mutex.new
 
+      # True the first time +cause+ is given for +kind+ and whenever it
+      # differs from the last one given for +kind+, else false: a notice
+      # said once per cause, though the code path saying it runs several
+      # times for one command (desktop-notes-5: one Enter on a MIDI source
+      # printed the live MIDI latency note four times).
+      def first_for_cause?(kind, cause)
+        WARNED_LOCK.synchronize {
+          @causes ||= {}
+          @causes[kind] == cause ? false : (@causes[kind] = cause; true)
+        }
+      end
+
       # Returns true if the given Array looks like a (possibly nested)
       # numeric array, false if it's not an array or contains non-numeric
       # data.  Only checks the first element of an array.

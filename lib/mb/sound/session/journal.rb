@@ -84,7 +84,13 @@ module MB
         Entry = Data.define(:seq, :kind, :subject, :issued, :commits, :lands, :status, :source, :line, :data, :undoes) do
           # Text for the console, e.g. "bg :bass lands 9:1".
           def to_s
-            what = kind == :key ? "key #{data.values_at(:root, :mode).compact.map(&:to_s).join(' ')}" : "#{kind} #{subject.inspect}"
+            # (an unmute or unsolo of every player says "all": desktop-notes-5,
+            # a bare `unsolo` printed "#<unsolo :strip landed ...>", naming
+            # the change's subject, which read as a scene :strip)
+            what = if kind == :key then "key #{data.values_at(:root, :mode).compact.map(&:to_s).join(' ')}"
+                   elsif data.is_a?(Hash) && data[:all] then "#{kind} all"
+                   else "#{kind} #{subject.inspect}"
+                   end
             case status
             when :queued then "#{what} lands #{lands} (queued)#{fade_text}"
             when :landed then "#{what} landed #{lands}#{fade_text}"

@@ -614,7 +614,10 @@ module MB
         return :low if out.nil? && session.idle? && give_low_output(session, quiet, kept: !held.empty?)
 
         if pinned || !(held.empty? && session.idle?)
-          warn kept_latency_note(out, held) unless quiet
+          # (once per cause: one Enter on a MIDI source opened several
+          # inputs, each asking; desktop-notes-5)
+          note = kept_latency_note(out, held)
+          warn note unless quiet || !Internal.first_for_cause?(:kept_latency, [session.object_id, note])
           return nil
         end
 

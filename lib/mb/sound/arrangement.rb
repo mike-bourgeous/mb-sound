@@ -385,6 +385,7 @@ module MB
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
+        font_notice(name, voice) if voice.is_a?(Sampler::SF2::Font)
         check_quant(q) if q
         lead = 1.attack if lead == :attack
         check_offset(:lead, lead) unless lead.is_a?(Length::Attack)
@@ -753,7 +754,11 @@ module MB
         sc = @mutex.synchronize { @scenes[name] }
         if sc.nil?
           known = scenes.keys
-          return MB::Sound.live_error(ArgumentError.new("No scene #{name.inspect}#{known.empty? ? '' : " (scenes: #{known.map(&:inspect).join(', ')})"}"))
+          # (desktop-notes-5: his `go :breackdown` listed the scenes; the
+          # did-you-mean comes first)
+          close = known.empty? ? [] : DidYouMean::SpellChecker.new(dictionary: known.map(&:to_s)).correct(name.to_s).first(2)
+          mean = close.empty? ? '' : " (did you mean #{close.map { |n| n.to_sym.inspect }.join(' or ')}?)"
+          return MB::Sound.live_error(ArgumentError.new("No scene #{name.inspect}#{mean}#{known.empty? ? '' : " (scenes: #{known.map(&:inspect).join(', ')})"}"))
         end
 
         knob_values = sc.values.select { |k, v| KEY_VALUES.include?(k) || tempo_value?(k) || @session.names.kind(k) == :knob || control_value?(k, v) || @session.track_strip_knob?(k) }
@@ -886,9 +891,20 @@ module MB
         sc.others == :keep || tr.trigger ? :keep : :off
       end
 
-      # A listing of the tracks: name => "q:1 bass_a (playing)".
-      def track_info
-        tracks.transform_values { |tr|
+      # A listing of the tracks: name => "q:1 bass_a (playing)", ending
+      # with the instrument a track plays when it is known (see
+      # #instrument_label): "q:1 bar (playing) sf2 Harpsichord".  Given
+      # +query+ (a String, Symbol, or Regexp; desktop-notes-5), only the
+      # tracks whose name or line matches it, ignoring case for words:
+      # `tracks('harpsichord')`.
+      def track_info(query = nil)
+        match = case query
+                when nil then nil
+                when Regexp then ->(t) { t.match?(query) }
+                when String, Symbol then (q = query.to_s.downcase) && ->(t) { t.downcase.include?(q) }
+                else raise ArgumentError, "tracks takes words or a Regexp to find in track names and lines (got #{query.inspect})"
+                end
+        info = tracks.transform_values { |tr|
           state = @session.playing_after_queue?(tr.name) ? 'playing' : 'stopped'
           state += ', muted' if @session.muted?(tr.name)
           state += ', soloed' if @session.soloed?(tr.name)
@@ -908,8 +924,33 @@ module MB
           what = tr.patch? ? (tr.clip ? name_of(tr.clip) : 'no clip') : 'graph'
           lead = tr.ahead && !tr.ahead.zero? ? " #{tr.ahead > 0 ? 'ahead' : 'behind'} #{MB::M.sigfigs((@session.transport.seconds_of(tr.ahead.abs) * 1000).to_f, 3)} ms" : ''
           lead += ' (attack capped)' if tr.capped
-          "#{pair(:q, (tr.q || @quant).inspect)} #{what}#{lead} (#{state})"
+          inst = instrument_label(tr)
+          "#{pair(:q, (tr.q || @quant).inspect)} #{what}#{lead} (#{state})#{" #{inst}" if inst}"
         }
+        match ? info.select { |name, line| match.(name.to_s) || match.(line) } : info
+      end
+
+      # A short name for the instrument track +tr+ plays (desktop-notes-5,
+      # the maintainer: "There is still a harpsichord somewhere but I cannot
+      # find which track"): "sf2 Harpsichord" or "sfz Name" for a sampler
+      # instrument, the library path for a library entry ("L.inst.bar"),
+      # "midi_out(...)" for a MIDI destination; nil for patch blocks and
+      # graphs (their Ruby is `ruby :name`).
+      def instrument_label(tr)
+        return nil unless tr.patch?
+        voice = InstrumentPatch.voice_of(tr.patch)
+        case voice
+        when Sampler::SF2::Font then "sf2 #{voice.presets.first&.name}"
+        when Sampler::Instrument
+          kind = voice.lineage.is_a?(Array) && %i[sf2 sfz].include?(voice.lineage[0]) ? voice.lineage[0] : :sampler
+          "#{kind} #{voice.name}".rstrip
+        when MIDI::Destination then voice.to_ruby
+        else
+          entry = InstrumentPatch.entry_of(tr.patch)
+          entry&.head_path
+        end
+      rescue StandardError
+        nil
       end
 
       # A listing of the scenes: name => "pad:chords_a bass:bass_a", with
@@ -1118,6 +1159,21 @@ module MB
       end
 
       private
+
+      # Says (live) which preset track +name+ plays when given a whole
+      # SoundFont +font+ of more than one preset (its first, as Playable
+      # plays a font), and how to choose another (desktop-notes-5: the
+      # maintainer's "What does it mean to load a soundfont without a
+      # preset: then?").  A one-preset font (a drum kit file) says nothing.
+      def font_notice(name, font)
+        return unless MB::Sound.live? && !Session.context&.replaying?
+        list = font.presets
+        return if list.length < 2
+
+        file = File.basename(font.path.to_s, '.*')
+        $stdout.puts "\e[2mtrack #{name.inspect} plays #{file}'s first preset, #{list.first} (one of #{list.length}: " \
+                     "font.preset('name') or sf2(#{file.inspect}, preset: ...) plays another; font.presets lists them)\e[0m"
+      end
 
       # (#rehearse after its checks) Plays the form's copy, then its first
       # section again in a new sandbox: the song's start, where every

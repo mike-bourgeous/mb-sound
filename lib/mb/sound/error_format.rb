@@ -64,10 +64,10 @@ module MB
           # (Ruby's spelling suggestions for these, write and collect, lead
           # nowhere)
           suggestions.replace([hint.call(*e.args.first(1))])
-        elsif console && (hint = WORD_GUESSES[e.name])
+        elsif console && (hint = word_guess(e.name))
           # (bare words and calls alike: `devices`, `unarm :ride`)
           suggestions.replace([hint.call(*(e.is_a?(NoMethodError) ? e.args.first(1) : []))])
-        elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || value_guess(e))
+        elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || master_guess(e) || value_guess(e))
           suggestions.replace([hint])
         elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e))
           suggestions.replace([hint])
@@ -104,11 +104,15 @@ module MB
         'midi_ports (MIDI devices; ui.show :midi_ports keeps them on screen), latency (the audio output in use), ' \
           'or from a shell bin/audio_check.rb --list (the audio devices)'
       }
-      UNARM = ->(name = :lead, *) {
-        n = name.is_a?(Symbol) ? name.inspect : ':lead'
-        "disarm #{n} (stops #{n}'s live monitor; arm #{n} again plays the keys through it)"
-      }
-      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, unarm: UNARM }.freeze
+      # (`unarm` is disarm's alias since desktop-notes-5; the un- words
+      # that aren't commands come from Help::Opposites)
+      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES }.freeze
+
+      # The word guess for console word +name+ (WORD_GUESSES, then
+      # Help::Opposites' un- words, once help is loaded), or nil.
+      def word_guess(name)
+        WORD_GUESSES[name] || (defined?(Help::Opposites) ? Help::Opposites.word_guesses[name] : nil)
+      end
 
       # Console words for emptying the set, and what does it (ux-friction-3:
       # the maintainer tried `clear`, `reset`, `session.clear`, `clear
@@ -170,10 +174,18 @@ module MB
       LAUNCH_POINT = -> {
         'launch :bell, :bell_1, on: :now (the launch point is a keyword: on: :now, :beat, :bar, or bars; in: 2.bars; at: a bar)'
       }
-      # [name, path pattern, arguments given] => suggestion.
+      # (desktop-notes-5: the maintainer's `loop :breakdown` while a demo's
+      # flow played, which reached Ruby's Kernel#loop)
+      LOOP_SECTION = -> {
+        'practice :breakdown (goes to that section of the playing flow next and repeats it until onward), ' \
+          'or loop! (repeats the section playing now)'
+      }
+      # [name, path pattern (nil: Ruby's own Kernel method), arguments
+      # given (nil: any)] => suggestion.
       ARITY_GUESSES = {
         [:sampler, %r{/sampler/(?:sf2|instrument)\.rb\z}, 0] => SAMPLER_SOURCE,
         [:launch, %r{/(?:cue|arrangement)_methods\.rb\z}, 3] => LAUNCH_POINT,
+        [:loop, nil, nil] => LOOP_SECTION,
       }.freeze
 
       # The ARITY_GUESSES suggestion for Ruby's arity ArgumentError +e+
@@ -182,7 +194,11 @@ module MB
         given = e.message[/\Awrong number of arguments \(given (\d+), expected/, 1] or return nil
 
         loc = e.backtrace_locations&.first or return nil
-        ARITY_GUESSES.each { |(name, path, n), hint| return hint.call if n == given.to_i && loc.base_label == name.to_s && loc.path.to_s.match?(path) }
+        ARITY_GUESSES.each do |(name, path, n), hint|
+          next unless n.nil? || n == given.to_i
+          found = path ? loc.base_label == name.to_s && loc.path.to_s.match?(path) : loc.label == "Kernel##{name}"
+          return hint.call if found
+        end
         nil
       end
 
@@ -194,6 +210,24 @@ module MB
 
         hint = NODE_GUESSES[e.name]
         hint.respond_to?(:call) ? hint.call(node) : hint
+      rescue StandardError
+        nil
+      end
+
+      # Methods people call on what `master` shows to change the chain
+      # (desktop-notes-5: the maintainer's `master.chain`, wanting "to inject
+      # a volume level change before the master pipeline because
+      # everything is saturating").
+      # (String methods such as prepend, insert, and << are the View's own.)
+      MASTER_EDITS = %i[chain append unshift push before after pre post gain volume level trim fx effects].freeze
+
+      # What turns the mix down before the master chain, and how a chain
+      # changes, for NoMethodError +e+ on a MasterRack::View, or nil.
+      def master_guess(e)
+        return nil unless e.receiver.is_a?(Session::MasterRack::View) && MASTER_EDITS.include?(e.name)
+
+        'master_gain -16.db (the master gain comes before the master chain: it turns the mix down going in; -10 dB by default, ' \
+          'post: true moves it after), or master { |mix| ... } (a new chain; master alone shows the one playing)'
       rescue StandardError
         nil
       end

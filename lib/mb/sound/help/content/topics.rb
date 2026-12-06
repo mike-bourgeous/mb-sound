@@ -915,7 +915,8 @@ module MB
         `sf2('GM.sf2', 0)` (a GM program in bank 0: 0 is the piano),
         `sf2(path, preset: 'Strings')` (a name, or the one name containing
         it), `sf2(path, preset: [128, 0])` (bank 128: GM drum kits), or
-        `font[48]`, `font['Pad']`, `font[128, 0]`.  Preset numbers are
+        `font.preset('Pad')`, `font[48]`, `font['Pad']`, `font[128, 0]`
+        (`track :x, font` plays its first preset).  Preset numbers are
         the file's own, counted from 0 as SoundFont editors show them (GM
         program 1, the piano, is preset 0), unlike MIDI channels and
         programs elsewhere, which count from 1.  Each is a sampler
@@ -1515,7 +1516,7 @@ module MB
         Space) toggles: the bar stops, sounding notes
         release, loops and drones fade out and hold their place, and
         echoes and reverbs ring out; playing on (`pause` again, `start`,
-        or a bare `resume`) doesn't retrigger notes (`start resync: true`
+        `unpause`, or a bare `resume`) doesn't retrigger notes (`start resync: true`
         puts tempo-synced LFOs back on the grid).
         `suspend` is the old freeze (silence, nothing renders).  `outro
         in: 4.bars` and `stop :all` end the flow too; `go :scene` during
@@ -1534,7 +1535,7 @@ module MB
         ramps on its first pass and holds the value after (`from:` starts
         each pass over).  With no flow playing it says so; write `over: 4`.
       TEXT
-      commands :flow, :start, :pause, :play_form, :section, :sections, :loop!, :onward, :goto, :skip, :finish, :practice, :seek, :marker, :meter, :suspend
+      commands :flow, :start, :pause, :unpause, :play_form, :section, :sections, :loop!, :onward, :unloop!, :goto, :skip, :finish, :practice, :seek, :marker, :meter, :suspend
       note :arrangement
       see :sets, :long_form
       example 'a tiny song form' do
@@ -2132,7 +2133,8 @@ module MB
         :along` snaps each key to the nearest scale note, `lock :chord`
         plays the current chord's tones (`from:` a clip of chords or
         degrees like [1, 6, 4, 5]; `extend: :above` stacks 7ths and 9ths
-        above the chord, `bass: :root_fifth` below it), `lock :off`.
+        above the chord, `bass: :root_fifth` below it), `lock :off` (or
+        `unlock`).
         Keywords override one option (`lock :chord, extend: true`), and
         streams take the same styles: `riff.stream.lock(:mash)`,
         `midi.degrees(:minor_pentatonic, layout: :fit)`, `midi.snap(:chord,
@@ -2145,7 +2147,7 @@ module MB
         (`v.freq(marks: false)` leaves them out); `micro: :note` gives
         fractional note numbers instead (no MIDI bytes).
       TEXT
-      commands :lock, :key
+      commands :lock, :unlock, :key
       dsl :degrees, :snap
       note :midi
       see :key, :midi, :ui
@@ -2203,7 +2205,7 @@ module MB
         bend, and pressure in the clip, `cc: :split` in a clip of their own,
         `captures[:lead_1_cc]`); an armed track's live monitor is its own
         player, :"name/live", which `stop :name` leaves playing and
-        `disarm` stops (after a capture you stay armed over the loop:
+        `disarm` (or `unarm`) stops (after a capture you stay armed over the loop:
         the console says so; for the :low latency while playing armed
         tracks, `latency :low` goes before the tracks; see `help :midi`).
         A wired device (`wire midi('x')`, no track) records like the
@@ -2218,7 +2220,7 @@ module MB
         stream go quiet while the keyboard plays it; `unhold` brings the
         clip back in time) until KEYS ends.
       TEXT
-      commands :take, :arm, :disarm, :armed, :hold, :unhold, :rec, :capture, :captures, :rec_audio, :stop_rec_audio, :recordings, :render, :write
+      commands :take, :arm, :disarm, :unarm, :armed, :hold, :unhold, :rec, :capture, :captures, :rec_audio, :stop_rec_audio, :recordings, :render, :write
       note :arrangement
       see :midi, :presets
     end
@@ -2671,7 +2673,7 @@ module MB
       end
       section do |d|
         # (The pane catalog, ui.panes: ux-1 r3 item 40)
-        d.heading('Panes  (ui.panes; ui.list: what is on screen; ui.size)')
+        d.heading('Panes  (ui.panes; ui.panes(/midi/) finds some; ui.list: what is on screen; ui.size)')
         d.rows(UI.pane_catalog.entries.map { |e| [e.name.inspect, "#{"(also #{e.aliases.map(&:inspect).join(', ')}) " unless e.aliases.empty?}#{e.description} (#{e.open})"] }, max_label: 12, wrap: true)
         d.heading('Sizes  (one decision per terminal size: UI::Density)')
         d.rows(UI::Density.table.map { |t| t.split(': ', 2) }, max_label: 20)

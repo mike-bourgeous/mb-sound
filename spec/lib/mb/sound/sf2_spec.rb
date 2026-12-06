@@ -84,6 +84,59 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect(f.play(m.seq(m::C4.n4).notes).sample(800).abs.max).to be > 0.01 # the first preset
     end
 
+    # desktop-notes-5: his `gm = sf2(font)`, then `track :clicks,
+    # gm.preset('Gun Shot')` ("Can't play MB::Sound::Sampler::SF2::Preset"),
+    # and "What does it mean to load a soundfont without a preset: then?"
+    it 'plays font.preset(name) as sf2(font, preset: name) does, says what a font is for, and names the preset a whole font plays on a track' do
+      f = m.sf2(path)
+      inst = f.preset('Warm Pad')
+      expect(inst).to be_a(MB::Sound::Sampler::Instrument)
+      expect(inst.lineage).to eq(m.sf2(path, preset: 'Warm Pad').lineage)
+      expect(inst.lineage.last).to eq(preset: 'Warm Pad') # (printed and saved as sf2("...", preset: "Warm Pad"))
+      expect(f.preset_header('Warm Pad')).to have_attributes(bank: 0, program: 89)
+      expect(f.inspect).to match(/\A#<SoundFont Spec Font \(spec\.sf2: 4 presets, \d+ samples\): \.presets lists them, \.presets\('pad'\) finds some, \.preset\('name'\) plays one>\z/)
+      expect(MB::Sound::Playable.unplayable_message(f.presets.first)).to eq(
+        "Can't play #<SF2 preset 000:000 Grand Piano>: it names a preset of a font (from font.presets); " \
+        'font.preset("Grand Piano") or sf2("font", preset: "Grand Piano") plays it'
+      )
+
+      s = MB::Sound::Session.new(realtime: false)
+      MB::Sound.live = true
+      out = StringIO.new
+      old = $stdout
+      $stdout = out
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:keys, f)
+        MB::Sound.track(:pad, f.preset('Warm Pad'))
+      }
+      $stdout = old
+      expect(out.string).to include("track :keys plays spec's first preset, 000:000 Grand Piano (one of 4: font.preset('name') or sf2(\"spec\", preset: ...) plays another; font.presets lists them)")
+      expect(out.string).not_to include('track :pad plays')
+    ensure
+      $stdout = old if old
+      MB::Sound.live = false
+      s&.close
+    end
+
+    # desktop-notes-5: "There is still a harpsichord somewhere but I cannot
+    # find which track"; tracks listed clips and states, not instruments
+    it 'lists the instrument each track plays, and finds tracks by it: tracks("warm pad")' do
+      s = MB::Sound::Session.new(realtime: false)
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:rain, m.sf2(path, preset: 'Warm Pad'))
+        MB::Sound.track(:keys, m.sf2(path))
+        MB::Sound.track(:lead) { |c| c.synth { |v| v.hz.saw } }
+        expect(MB::Sound.tracks).to eq(rain: 'q:1 no clip (stopped) sf2 Warm Pad', keys: 'q:1 no clip (stopped) sf2 Grand Piano',
+                                       lead: 'q:1 no clip (stopped)')
+        expect(MB::Sound.tracks('warm pad').keys).to eq([:rain])
+        expect(MB::Sound.tracks(/piano|pad/i).keys).to eq(%i[rain keys])
+        expect(MB::Sound.tracks(:lead).keys).to eq([:lead])
+        expect { MB::Sound.tracks(3) }.to raise_error(ArgumentError, /words or a Regexp/)
+      }
+    ensure
+      s&.close
+    end
+
     # sf2-friction-1: the maintainer's take of 2026-12-06 ("Might be nice
     # to have a search function by name here", after "Pad" matched five).
     it 'searches preset names by words: font.presets("pad"), and names the close ones when none match' do
@@ -113,6 +166,23 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect { f.preset(128) }.to raise_error(ArgumentError, /no preset 128 \(bank 128 is the drum kits: sf2\(".*", preset: \[128, 0\]\) is Standard; its presets: 0 Standard; kit\(:gm\)/)
       expect { f.preset([0, 5]) }.to raise_error(ArgumentError, /counted from 0/)
       expect { f.preset('Pad') }.to raise_error(ArgumentError, /matches 2 presets: .*; name one\z/)
+    end
+
+    # desktop-notes-5: his guesses after sf2-friction-1, on a general MIDI
+    # font: "Ah" matched two pianos by containing it; "Ooh", "Oohs", and
+    # "Ah Voices" found nothing close
+    it 'ranks whole words and word starts over inner letters when a name is guessed' do
+      inst = [{ name: 'I', zones: [{ sample_id: 0 }] }]
+      names = ['Yamaha Grand Piano', 'Bright Yamaha Grand', 'Ahh Choir', 'Ohh Voices', 'Space Voice']
+      gm = font(file: 'voices.sf2', samples: [{ name: 's', data: SF2Writer.sine(441, 100) }], instruments: inst,
+                presets: names.each_with_index.map { |n, i| { name: n, program: [0, 1, 52, 53, 91][i], zones: [{ instrument: 0 }] } })
+      f = m.sf2(gm)
+      expect(f.preset_header('Ah').name).to eq('Ahh Choir')
+      expect { f.preset_header('Yamaha') }.to raise_error(ArgumentError, /matches 2 presets: 000:000 Yamaha Grand Piano, 000:001 Bright Yamaha Grand; name one/)
+      expect { f.preset_header('Ooh') }.to raise_error(ArgumentError, /close by word: 000:053 Ohh Voices/)
+      expect { f.preset_header('Oohs') }.to raise_error(ArgumentError, /close by word: 000:053 Ohh Voices/)
+      expect { f.preset_header('Ah Voices') }.to raise_error(ArgumentError, /close by word: 000:053 Ohh Voices, 000:091 Space Voice, 000:052 Ahh Choir\)/)
+      expect(f.presets('ah voices').to_s).to include("close by word:\n000:053 Ohh Voices\n000:091 Space Voice\n000:052 Ahh Choir")
     end
 
     it 'warns once when a name chose a preset by containing a drum\'s name ("Cymbal" chose "Reverse Cymbal")' do

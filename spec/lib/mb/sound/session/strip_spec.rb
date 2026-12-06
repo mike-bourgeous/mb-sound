@@ -447,6 +447,10 @@ RSpec.describe(MB::Sound::Session::Strip) do
     expect(data[72000 - 800 + 300]).to eq(3)
     expect(session.strip_info[:soloed]).to eq([])
     expect(session.journal.changes.last).to have_attributes(kind: :unsolo, subject: :strip, status: :landed)
+    # (desktop-notes-5: it printed "#<unsolo :strip landed ...>", which read
+    # as a scene :strip)
+    expect(session.journal.changes.last.inspect).to match(/\A#<unsolo all landed \d+:[\d.]+>\z/)
+    expect(session.unmute(start_time: 2r).first.entry.to_s).to start_with('unmute all lands')
 
     session.undo(at: :now)
     expect(run(1600)[-1]).to eq(1)

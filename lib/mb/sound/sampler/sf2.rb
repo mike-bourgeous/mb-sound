@@ -390,18 +390,44 @@ module MB
             want.length >= 3 && have.length == want.length && want.each_char.zip(have.each_char).count { |a, b| a != b } == 1
           end
 
+          # How well preset word +have+ answers searched word +want+: 3 the
+          # same (or the same without a plural s: "oohs" and "ooh"), 2 one
+          # starting the other (2 letters or more: "ah" and "ahh"), 1 close
+          # (.close_word?, also without a plural s: "oohs" and "ohh"), else 0.
+          def self.word_score(want, have)
+            ws = want.length > 3 ? want.delete_suffix('s') : want
+            hs = have.length > 3 ? have.delete_suffix('s') : have
+            return 3 if want == have || ws == hs
+            short, long = want.length <= have.length ? [want, have] : [have, want]
+            return 2 if short.length >= 2 && long.start_with?(short)
+            close_word?(want, have) || close_word?(ws, hs) ? 1 : 0
+          end
+
           # The presets of +list+ with names close to +text+ by word (see
-          # .close_word?), the most words matched first, at most +limit+.
+          # .word_score), the best matched first (desktop-notes-5: whole
+          # words and word starts over close spellings), at most +limit+.
           def close_by_word(list, text, limit: 8)
             want = Font.words(text)
             return [] if want.empty?
             scored = list.filter_map { |p|
               have = Font.words(p.name)
-              n = want.count { |w| have.any? { |h| Font.close_word?(w, h) } }
+              n = want.sum { |w| have.map { |h| Font.word_score(w, h) }.max || 0 }
               [p, n] if n > 0
             }
             scored.sort_by { |p, n| [-n, p.bank, p.program, p.index] }.first(limit).map(&:first)
           end
+
+          # The playable Instrument for preset +selector+ (desktop-notes-5:
+          # the maintainer's `gm = sf2(font)` then `track :clicks,
+          # gm.preset('Gun Shot')`, which handed a track the preset's
+          # header, and "What does it mean to load a soundfont without a
+          # preset: then?"): the same as `sf2(font, preset: selector)` (and
+          # `font[selector]`), printed and saved as that; +options+ as
+          # #instrument takes them.  #preset_header gives the header.
+          #
+          #     gm = sf2('TimGM6mb')
+          #     track :clicks, gm.preset('Gun Shot')
+          def preset(selector = nil, **options) = instrument(selector, **options)
 
           # The Preset for +selector+: nil (the first by bank and program),
           # an Integer program in bank 0 (GM: 0 is the piano), [bank,
@@ -410,7 +436,7 @@ module MB
           # numbers are the file's own, counted from 0 as SoundFont editors
           # show them (not converted like MIDI programs elsewhere, which
           # count from 1; MIDI::Program).
-          def preset(selector = nil)
+          def preset_header(selector = nil)
             list = preset_headers
             raise ArgumentError, "#{@path}: the font has no presets" if list.empty?
 
@@ -534,7 +560,7 @@ module MB
             Instrument.check_mips(mips, 'sf2')
             raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless Instrument::ENDS.include?(ends)
 
-            p = preset(selector)
+            p = preset_header(selector)
             sel = selector.nil? || selector.is_a?(Preset) ? [p.bank, p.program] : selector
             kw = { preset: sel }
             kw[:name] = name if name
@@ -579,14 +605,14 @@ module MB
           # What preset +selector+'s instrument leaves out: a Hash of
           # descriptions and zone counts (warned about once when built).
           def skipped(selector = nil)
-            p = preset(selector)
+            p = preset_header(selector)
             zones(p) unless @skipped.key?(p.index)
             @skipped[p.index].dup
           end
 
           # The Zones of preset +selector+, in file order.
           def zones(selector = nil)
-            p = preset(selector)
+            p = preset_header(selector)
             skipped = Hash.new(0)
             out = []
             pz = zone_list(@presets, @preset_bags, @pgen, p.index)
@@ -651,8 +677,12 @@ module MB
             "#{name} (#{File.basename(@path)}: #{preset_headers.length} presets, #{[@samples.length - 1, 0].max} samples)"
           end
 
+          # Says what a font is for (desktop-notes-5: "What does it mean to
+          # load a soundfont without a preset: then?").
           def inspect
-            "#<#{self.class.name} #{self}>"
+            n = preset_headers.length
+            uses = n > 1 ? ": .presets lists them, .presets('pad') finds some, .preset('name') plays one" : ': plays as an instrument (track :x, font)'
+            "#<SoundFont #{self}#{uses}>"
           end
 
           private
@@ -756,8 +786,16 @@ module MB
             return exact.min_by { |p| [p.bank, p.program] } unless exact.empty?
             partial = list.select { |p| p.name.downcase.include?(down) }
             return partial[0] if partial.length == 1
+            # (desktop-notes-5: "Ah" matched "Bright Yamaha Grand", "Yamaha
+            # Grand Piano", and "Ahh Choir" by containing it: names whose
+            # words start with the words given come first, and one such name
+            # is the choice)
             if partial.length > 1
-              partial = partial.sort_by { |p| [p.bank, p.program, p.index] }
+              want = Font.words(name)
+              order = ->(l) { l.sort_by { |p| [p.bank, p.program, p.index] } }
+              starts = partial.select { |p| have = Font.words(p.name); want.all? { |w| have.any? { |h| h.start_with?(w) } } }
+              return starts[0] if starts.length == 1
+              partial = order.(starts) + order.(partial - starts)
               more = partial.length > 8 ? ", and #{partial.length - 8} more (sf2(#{@path.inspect}).presets(#{name.inspect}) lists them)" : ''
               raise ArgumentError, "#{@path}: #{name.inspect} matches #{partial.length} presets: #{partial.first(8).map(&:to_s).join(', ')}#{more}; name one"
             end

@@ -203,6 +203,8 @@ RSpec.describe(MB::Sound::Arrangement) do
     session.mute_group(:grp, :a)
     expect { expect(set.track(:grp) { |c| c.number }).to be_nil }.to output(/already a group/).to_stderr
     expect { expect(set.go(:nope)).to be_nil }.to output(/No scene :nope/).to_stderr
+    # (desktop-notes-5: his `go :breackdown`)
+    expect { set.go(:onee) }.to output(/No scene :onee \(did you mean :one\?\) \(scenes: :one, :two\)/).to_stderr
   ensure
     MB::Sound.live = false
   end

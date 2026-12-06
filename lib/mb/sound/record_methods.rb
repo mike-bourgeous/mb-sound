@@ -102,11 +102,16 @@ module MB
       end
 
       # Disarms tracks (every armed track if none are named) and stops
-      # their monitors.  Also available as #disarm_track.
+      # their monitors.  Also available as #unarm (desktop-notes-5, the
+      # maintainer: "Alias unarm to disarm; generally want un- to be the
+      # opposite action"; Help::Opposites), #disarm_track, and
+      # #unarm_track.
       def disarm(*names)
         Session.current.arrangement.disarm(*names)
       end
+      alias unarm disarm
       alias disarm_track disarm
+      alias unarm_track disarm
 
       # The armed tracks (a Hash from name to MIDI input name).  Also
       # available as #armed_tracks.

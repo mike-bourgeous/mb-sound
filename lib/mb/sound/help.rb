@@ -15,6 +15,7 @@ require_relative 'help/entry_page'
 require_relative 'help/lessons'
 require_relative 'help/guide'
 require_relative 'help/coverage'
+require_relative 'help/opposites'
 require_relative 'help/welcome'
 require_relative 'help/help_methods'
 

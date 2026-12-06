@@ -161,9 +161,12 @@ module MB
         MB::Sound.live_error(e)
       end
 
-      # Lists the tracks: name => "q:1 bass_a (playing)".
-      def tracks
-        Session.current.arrangement.track_info
+      # Lists the tracks: name => "q:1 bass_a (playing)", with the
+      # instrument a track plays when known ("sf2 Harpsichord",
+      # "L.inst.bar").  Words or a Regexp keep the tracks whose name or line
+      # matches: `tracks('harpsichord')` finds the tracks playing it.
+      def tracks(query = nil)
+        Session.current.arrangement.track_info(query)
       end
 
       # Defines a scene (see Arrangement#scene): the state of every track,

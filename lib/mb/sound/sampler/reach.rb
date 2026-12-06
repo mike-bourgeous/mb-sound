@@ -183,13 +183,42 @@ module MB
           # (raw reads, mips: :raw, build nothing)
           todo = regions.reject { |r| m = r.sample.mips.nil? ? instrument.mips : r.sample.mips; m == :raw || r.sample.audio.table?(0, m) }
           return nil if todo.empty?
-          name = instrument.name || 'sampler'
+          track, session = Arrangement::TrackKnobs.current
+          name = instrument.name
+          # (desktop-notes-5, the maintainer after `demo :n109` printed
+          # "sampler: building playback tables for 1 sample (first use)" six
+          # times: "would be more helpful if they showed which track was
+          # building them")
+          label = if track then "track #{track.inspect}#{" (#{name})" if name}"
+                  else name || 'sampler'
+                  end
           n = todo.map { |r| r.sample.audio }.uniq.length
           zones = todo.length == n ? '' : " (#{todo.length} zones)"
-          msg = "#{name}: building playback tables for #{n} sample#{'s' if n != 1}#{zones} (first use)"
+          msg = "#{label}: building playback tables for #{n} sample#{'s' if n != 1}#{zones} (first use)"
+          return msg unless notice_once(track ? [track, name, session.object_id] : [nil, instrument.object_id])
           $stdout.puts "\e[2m#{msg}\e[0m"
           $stdout.flush
           msg
+        end
+
+        # Seconds within which the same track's (or instrument's) notice
+        # prints once: one command building a track's synth twice (a demo
+        # builds each sampler track's patch for two clips) says it once.
+        NOTICE_REPEAT = 2.0
+
+        @notice_mutex = Mutex.new
+        @noticed = {}
+
+        # True unless notice +key+ printed within NOTICE_REPEAT seconds
+        # (then it is kept as printed now).
+        def self.notice_once(key)
+          now = MB::U.clock_now
+          @notice_mutex.synchronize {
+            @noticed.delete_if { |_, t| now - t > NOTICE_REPEAT } if @noticed.length > 16
+            last = @noticed[key]
+            @noticed[key] = now
+            last.nil? || now - last > NOTICE_REPEAT
+          }
         end
 
         # Runs the block (a build of playback tables: seconds of Ruby and

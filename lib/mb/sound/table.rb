@@ -24,7 +24,14 @@ module MB
       # values (a column each).  +header+: column names (nil: a Hash's keys,
       # else none), +title+ a line above, +separate_rows+ rules between
       # rows, +show_nil+ prints nil values as "nil".
-      def initialize(data, header: nil, title: nil, separate_rows: false, show_nil: false)
+      #
+      # +width+ fits the table into that many columns (desktop-notes-5: the
+      # maintainer's "The wrapping here makes the table hard to read" of
+      # `ui.panes` in a narrower REPL pane): the columns in +shrink+ (their
+      # indexes, the first shrunk first, each to +min+ characters at least)
+      # are narrowed and their longer cells cut with "…".  Columns not in
+      # +shrink+ keep their width.
+      def initialize(data, header: nil, title: nil, separate_rows: false, show_nil: false, width: nil, shrink: [], min: 8)
         if data.is_a?(Hash)
           header = data.keys if header.nil?
           cols = data.values.map { |v| Array(v) }
@@ -36,6 +43,9 @@ module MB
         @title = title
         @separate_rows = separate_rows
         @show_nil = show_nil
+        @width = width
+        @shrink = shrink
+        @min = min
       end
 
       # The table as text: +color+ true for theme colors (default: when
@@ -52,6 +62,7 @@ module MB
         numeric = (0...ncol).map { |c| cells.all? { |r| r[c].empty? || r[c].match?(/\A[-+]?[\d.,_]+(e[-+]?\d+)?\z/i) } && cells.any? { |r| !r[c].empty? } }
         cells = cells.map { |r| r.each_with_index.map { |v, c| numeric[c] ? align_decimal(cells.map { |x| x[c] }, v) : v } }
         widths = (0...ncol).map { |c| ([@header&.[](c).to_s.length] + cells.map { |r| r[c].length }).compact.max }
+        cells = fit(cells, widths) if @width
 
         g = UI.glyphs == :ascii ? { v: '|', h: '-', x: '+' } : { v: '│', h: '─', x: '┼' }
         paint = color ? ->(text, role, bold: false, bg: nil) { sgr(text, role, bold, bg) } : ->(text, *_, **_) { text }
@@ -90,6 +101,26 @@ module MB
       end
 
       private
+
+      # Narrows the #shrink columns of +widths+ (changed in place) until a
+      # row fits #width (columns joined by 3 characters), and returns
+      # +cells+ with the cells of narrowed columns cut to fit.
+      def fit(cells, widths)
+        over = widths.sum + 3 * [widths.length - 1, 0].max - @width
+        cut = []
+        @shrink.each do |c|
+          break if over <= 0
+          next unless widths[c]
+          floor = [@min, @header&.[](c).to_s.length].max
+          by = [widths[c] - floor, over].min
+          next if by <= 0
+          widths[c] -= by
+          over -= by
+          cut << c
+        end
+        return cells if cut.empty?
+        cells.map { |r| r.each_with_index.map { |v, c| cut.include?(c) && v.length > widths[c] ? "#{v[0, widths[c] - 1]}…" : v } }
+      end
 
       # A value as table text: nil blank (or "nil"), floats to 6
       # significant figures, everything else its to_s without escapes.
