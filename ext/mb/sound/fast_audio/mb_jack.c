@@ -18,6 +18,7 @@
 typedef struct jack_client_t jack_client_t;
 typedef struct jack_port_t jack_port_t;
 typedef uint32_t jack_nframes_t;
+typedef uint32_t jack_port_id_t;
 typedef struct {
 	jack_nframes_t time;
 	size_t size;
@@ -63,6 +64,9 @@ static struct {
 	void (*set_info_function)(void (*func)(const char *));
 	int (*set_buffer_size)(jack_client_t *client, jack_nframes_t nframes); // optional
 	int (*set_buffer_size_callback)(jack_client_t *client, int (*callback)(jack_nframes_t, void *), void *arg); // optional
+	int (*set_port_connect_callback)(jack_client_t *client, void (*callback)(jack_port_id_t, jack_port_id_t, int, void *), void *arg); // optional
+	jack_port_t *(*port_by_id)(jack_client_t *client, jack_port_id_t id); // optional
+	int (*port_flags)(const jack_port_t *port); // optional
 } jack;
 
 // The attached units, swapped as a whole (see mb_jack.h)
@@ -135,13 +139,37 @@ static int spare_capacity;
 static unsigned long spare_serial; // numbers the spare names
 static int held_ports; // ports registered for units (not spares)
 
+// The connections of this client's ports, as the server announced them
+// (its port connect callback, on a JACK thread that isn't the process
+// thread), kept for a reconnect: a server that went away forgets them,
+// and so does the one that comes back (reconnect-1).  Frozen once the
+// client is lost, so whatever a dying server announces doesn't change
+// what to restore; cleared when the client closes on purpose.  Guarded by
+// memory_lock.
+static struct mb_jack_connection memory[MB_JACK_MAX_MEMORY];
+static int memory_count;
+static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
+static char own_prefix[MB_JACK_NAME_MAX]; // "client:" of the client opening or open
+static size_t own_prefix_len;
+
 static void jack_silent(const char *msg)
 {
 	(void)msg;
 }
 
+// What jackd2's libjack prints (from its threads) when the server goes
+// away under a client; MB::Sound::Reconnector says it in one line instead
+static const char *const drop_chatter[] = {
+	"Cannot read socket fd", "CheckRes error", "JackSocketClientChannel read fail",
+};
+
 static void jack_stderr(const char *msg)
 {
+	for (size_t i = 0; i < sizeof(drop_chatter) / sizeof(drop_chatter[0]); i++) {
+		if (strncmp(msg, drop_chatter[i], strlen(drop_chatter[i])) == 0) {
+			return;
+		}
+	}
 	fprintf(stderr, "%s\n", msg);
 }
 
@@ -208,6 +236,9 @@ int mb_jack_load(void)
 	LOAD(set_info_function, "jack_set_info_function");
 	*(void **)&jack.set_buffer_size = dlsym(jack.lib, "jack_set_buffer_size");
 	*(void **)&jack.set_buffer_size_callback = dlsym(jack.lib, "jack_set_buffer_size_callback");
+	*(void **)&jack.set_port_connect_callback = dlsym(jack.lib, "jack_set_port_connect_callback");
+	*(void **)&jack.port_by_id = dlsym(jack.lib, "jack_port_by_id");
+	*(void **)&jack.port_flags = dlsym(jack.lib, "jack_port_flags");
 
 	loaded = 1;
 	return 0;
@@ -397,6 +428,96 @@ static int on_buffer_size(jack_nframes_t nframes, void *arg)
 	return 0;
 }
 
+// The index of the remembered connection (+ours+, +other+), or -1.
+// Call with memory_lock held.
+static int memory_find(const char *ours, const char *other)
+{
+	for (int i = 0; i < memory_count; i++) {
+		if (strcmp(memory[i].ours, ours) == 0 && strcmp(memory[i].other, other) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+// The server announced that ports +a+ and +b+ were connected or
+// disconnected (on a JACK notification thread, not the process thread):
+// a connection of one of our ports goes in or out of the memory (see
+// mb_jack_remembered).  +arg+ is the client (the static one may not be set
+// yet while it activates).
+static void on_port_connect(jack_port_id_t a, jack_port_id_t b, int connect, void *arg)
+{
+	jack_client_t *c = arg;
+	if (atomic_load(&client_lost) || own_prefix_len == 0) {
+		return;
+	}
+
+	jack_port_t *pa = jack.port_by_id(c, a);
+	jack_port_t *pb = jack.port_by_id(c, b);
+	if (pa == NULL || pb == NULL) {
+		return;
+	}
+	const char *na = jack.port_name(pa);
+	const char *nb = jack.port_name(pb);
+	if (na == NULL || nb == NULL) {
+		return;
+	}
+
+	// (a connection between two of our own ports is kept under the first)
+	int a_ours = strncmp(na, own_prefix, own_prefix_len) == 0;
+	int b_ours = strncmp(nb, own_prefix, own_prefix_len) == 0;
+	if (!a_ours && !b_ours) {
+		return;
+	}
+	jack_port_t *ours_port = a_ours ? pa : pb;
+	const char *ours = (a_ours ? na : nb) + own_prefix_len;
+	const char *other = a_ours ? nb : na;
+	if (strncmp(ours, "spare_", 6) == 0 || strlen(ours) >= MB_JACK_NAME_MAX || strlen(other) >= MB_JACK_NAME_MAX) {
+		return;
+	}
+	int output = (jack.port_flags(ours_port) & MB_JACK_PORT_IS_OUTPUT) != 0;
+
+	pthread_mutex_lock(&memory_lock);
+	if (!atomic_load(&client_lost)) {
+		int i = memory_find(ours, other);
+		if (connect && i < 0 && memory_count < MB_JACK_MAX_MEMORY) {
+			struct mb_jack_connection *m = &memory[memory_count++];
+			snprintf(m->ours, sizeof(m->ours), "%s", ours);
+			snprintf(m->other, sizeof(m->other), "%s", other);
+			m->ours_output = output;
+		} else if (!connect && i >= 0) {
+			memory[i] = memory[--memory_count];
+		}
+	}
+	pthread_mutex_unlock(&memory_lock);
+}
+
+int mb_jack_remembered(struct mb_jack_connection *out, int max)
+{
+	pthread_mutex_lock(&memory_lock);
+	int n = memory_count;
+	for (int i = 0; i < n && i < max; i++) {
+		out[i] = memory[i];
+	}
+	pthread_mutex_unlock(&memory_lock);
+	return n;
+}
+
+void mb_jack_forget(const char *ours, const char *other)
+{
+	pthread_mutex_lock(&memory_lock);
+	if (ours == NULL) {
+		memory_count = 0;
+	} else {
+		for (int i = memory_count - 1; i >= 0; i--) {
+			if (strcmp(memory[i].ours, ours) == 0 && (other == NULL || strcmp(memory[i].other, other) == 0)) {
+				memory[i] = memory[--memory_count];
+			}
+		}
+	}
+	pthread_mutex_unlock(&memory_lock);
+}
+
 static void on_shutdown(void *arg)
 {
 	(void)arg;
@@ -411,6 +532,11 @@ int mb_jack_is_open(void)
 	return client != NULL && client_pid == getpid() && !atomic_load(&client_lost);
 }
 
+int mb_jack_lost(void)
+{
+	return client != NULL && client_pid == getpid() && atomic_load(&client_lost);
+}
+
 // How long mb_jack_open keeps trying (ns) when a server it reached before
 // doesn't answer or a new client can't activate: a starved machine
 // stalls the server for a moment (live_source_spec's JACK group under
@@ -421,6 +547,9 @@ int mb_jack_is_open(void)
 
 // Set once a client opened in this process (a server answered).
 static int ever_opened;
+
+// Clients opened so far in this process (see mb_jack_generation).
+static _Atomic size_t client_opens;
 
 static long long open_now_ns(void)
 {
@@ -460,6 +589,16 @@ static jack_client_t *open_attempt(const char *name, const char **error)
 	if (jack.set_buffer_size_callback != NULL) {
 		jack.set_buffer_size_callback(c, on_buffer_size, NULL);
 	}
+	if (jack.set_port_connect_callback != NULL && jack.port_by_id != NULL && jack.port_flags != NULL) {
+		// (the prefix before the callback can run: activating announces
+		// connections)
+		pthread_mutex_lock(&memory_lock);
+		const char *cname = jack.get_client_name(c);
+		int len = snprintf(own_prefix, sizeof(own_prefix), "%s:", cname ? cname : "");
+		own_prefix_len = cname != NULL && len > 1 && len < (int)sizeof(own_prefix) ? (size_t)len : 0;
+		pthread_mutex_unlock(&memory_lock);
+		jack.set_port_connect_callback(c, on_port_connect, c);
+	}
 	if (jack.activate(c) != 0) {
 		jack.client_close(c);
 		*error = "Could not activate the JACK client";
@@ -469,7 +608,7 @@ static jack_client_t *open_attempt(const char *name, const char **error)
 	return c;
 }
 
-const char *mb_jack_open(const char *name)
+static const char *open_client(const char *name, int retry)
 {
 	if (mb_jack_load()) {
 		return "Could not load libjack";
@@ -494,7 +633,7 @@ const char *mb_jack_open(const char *name)
 	jack_client_t *c;
 	while ((c = open_attempt(name, &error)) == NULL) {
 		int reachable = ever_opened || strcmp(error, "Could not activate the JACK client") == 0;
-		if (!reachable || open_now_ns() + pause_ns > deadline) {
+		if (!retry || !reachable || open_now_ns() + pause_ns > deadline) {
 			return error;
 		}
 		struct timespec ts = { 0, pause_ns };
@@ -505,7 +644,23 @@ const char *mb_jack_open(const char *name)
 	client = c;
 	client_pid = getpid();
 	ever_opened = 1;
+	atomic_fetch_add(&client_opens, 1);
 	return NULL;
+}
+
+size_t mb_jack_generation(void)
+{
+	return atomic_load(&client_opens);
+}
+
+const char *mb_jack_open(const char *name)
+{
+	return open_client(name, 1);
+}
+
+const char *mb_jack_open_once(const char *name)
+{
+	return open_client(name, 0);
 }
 
 // Waits (up to a second) until every process cycle that might have seen the
@@ -569,6 +724,12 @@ void mb_jack_close(void)
 	pthread_mutex_lock(&change_lock);
 	jack_client_t *c = client;
 	client = NULL;
+	if (!atomic_load(&client_lost)) {
+		// Closed on purpose: nothing to reconnect (the memory stays after a
+		// lost server, for the client that reconnects)
+		atomic_store(&client_lost, 1); // (frozen while the ports go)
+		mb_jack_forget(NULL, NULL);
+	}
 	if (!atomic_load(&server_dropped)) {
 		jack.client_close(c); // deactivates first, then stops the process thread and frees every port
 	}

@@ -94,6 +94,7 @@ module JackDummy
       lock or return "another spec process kept its JACK dummy server for #{LOCK_TIMEOUT} s (#{LOCK_PATH})"
 
       @period = Integer(period || ENV['MB_SPEC_JACK_PERIOD'] || 256)
+      @sync = sync
       @name = "mbspec#{Process.pid}_#{rand(1 << 30)}"
       @old_server = ENV['JACK_DEFAULT_SERVER']
       ENV['JACK_DEFAULT_SERVER'] = @name
@@ -147,6 +148,16 @@ module JackDummy
       _, status = Process.wait2(@pid)
       @pid = nil
       status
+    end
+
+    # Starts the server again under the same name after #kill_server (a
+    # restarted server, for reconnect specs; reconnect-1).  Returns nil, or
+    # the reason it did not start.
+    def restart_server
+      raise 'JackDummy has no server name (call #start first)' unless @name
+      raise 'JackDummy is already running a server' if @pid
+
+      launch(@sync)
     end
 
     # The servers in JACK's registry, as [[slot, pid, name], ...] (empty if
