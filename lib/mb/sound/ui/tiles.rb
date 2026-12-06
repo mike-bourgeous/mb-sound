@@ -66,6 +66,31 @@ module MB
         # characters too).
         ONE_LINE_CONTROL = /[\x00-\x1f\x7f]/
 
+        # The first character of a prompt line's text to show in +width+
+        # cells with the cursor at +cursor+ (0..+length+), moving +scroll+
+        # (the last one) only as far as the cursor needs: a text that fits
+        # with the cursor after it starts at 0; otherwise the cursor stays
+        # at least a cell inside either edge (where an ellipsis may stand),
+        # so typing at the end shows the end, and moving back scrolls back
+        # only past the left edge.
+        def self.line_scroll(length, cursor, width, scroll)
+          return 0 if width <= 2 || length < width
+          margin = 1
+          scroll = cursor - margin if cursor - margin < scroll
+          scroll = cursor + margin + 1 - width if cursor + margin + 1 - width > scroll
+          scroll.clamp(0, MB::M.max(length + 1 - width, 0))
+        end
+
+        # The part of +text+ a prompt line shows from character +scroll+ in
+        # +width+ cells: +more+ (an ellipsis) in the first cell when the
+        # text starts before it, and in the last when it goes on past it.
+        def self.line_shown(text, scroll, width, more)
+          t = text[scroll, width] || ''
+          t = "#{more}#{t[1..]}" if scroll > 0 && !t.empty?
+          t = "#{t[0, width - 1]}#{more}" if scroll + width < text.length
+          t
+        end
+
         # +text+ as one line for a cell row: control characters become
         # spaces, and a multi-line text keeps its first line and " ...".
         def self.one_line(text)
@@ -171,6 +196,8 @@ module MB
           @line_cursor = @old_winch = @signals = @wake_r = @wake_w = nil
           @echo_key_at = nil # (Tiles.echo_wake: when the last REPL key arrived, until its echo wakes the painter)
           @status_canvas = @status_right = @status_right_key = nil # (draw_status's canvas and right-hand text, kept)
+          @line_scroll = 0 # (the status line's prompt: the first character shown; Tiles.line_scroll)
+          @line_scroll_for = nil # (the LineInput it scrolls)
           @pane_badge = @pane_hint = nil # (draw_status's pane badge and hint, kept: #pane_badge, #pane_hint)
           @layout_panes = nil # ([layout, its pane names]: #layout_panes)
           @attached = @poll = @polled_at = @poll_warned = @last = nil
@@ -2712,16 +2739,29 @@ module MB
           mode = @router.mode
           if mode == :line
             l = @router.line
-            if l.selected?
-              # (a value prompt's prefilled text, shown selected: the first
-              # printable key replaces it; sd-ux-fixes-1)
-              c.line(0, [l.prompt, :key])
-              w = @cols - l.prompt.length
-              @grid.put_run(l.prompt.length, y, l.text[0, w], MB::Term::Cells.pack(Theme.rgb(:key)), nil, MB::Term::Cells::REVERSE) if w > 0
-            else
-              c.line(0, [l.prompt, :key], l.text)
+            # (a text longer than the row scrolls sideways to keep the
+            # cursor in view, an ellipsis where it goes on; ux-friction-6:
+            # a long ui note showed an ellipsis and the cursor left the
+            # screen)
+            px = l.prompt.length
+            w = @cols - px
+            unless @line_scroll_for.equal?(l)
+              @line_scroll_for = l
+              @line_scroll = 0
             end
-            @line_cursor = [y, l.prompt.length + l.cursor]
+            sc = @line_scroll = Tiles.line_scroll(l.text.length, l.cursor, w, @line_scroll)
+            c.line(0, [l.prompt, :key])
+            if w > 0
+              shown = Tiles.line_shown(l.text, sc, w, Canvas::ELLIPSIS)
+              if l.selected?
+                # (a value prompt's prefilled text, shown selected: the first
+                # printable key replaces it; sd-ux-fixes-1)
+                @grid.put_run(px, y, shown, MB::Term::Cells.pack(Theme.rgb(:key)), nil, MB::Term::Cells::REVERSE)
+              else
+                c.text(px, 0, shown, nil)
+              end
+            end
+            @line_cursor = [y, px + l.cursor - sc]
             return
           end
           @line_cursor = nil

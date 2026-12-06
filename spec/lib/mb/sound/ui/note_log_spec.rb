@@ -183,4 +183,45 @@ RSpec.describe(MB::Sound::UI::NoteLog, :aggregate_failures) do
     expect(text).to include('- **screen**: ui :sound, 80x24', 'SOUND') # (the screen as it was)
     expect(text).not_to include('ui note: knob') # (not the prompt line)
   end
+
+  # ux-friction-6, the maintainer: "UI notes longer than the width of the
+  # screen just show an ellipsis instead of scrolling or wrapping to a new
+  # line, which makes typing such a longer note needlessly difficult."
+  it 'scrolls a prompt line longer than the screen to keep the cursor in view' do
+    @term = UIHelpers::FakeTerminal.new(24, 80)
+    @tiles = ui::Tiles.new(layout: ui.tiles_layout_named(:sound), input: @term.slave, output: @term.slave, repl: :none,
+                           probe: false, size: [24, 80], clock: -> { 0.0 }, source: -> { ui_fake_snapshot },
+                           keyboard: ui::Keyboard.new(out: UIHelpers::NullKeyboardOut.new))
+    @tiles.start(thread: false)
+    @tiles.refresh(0.0)
+    feed = ->(bytes) { @term.write(bytes); 10.times { @tiles.pump(0.01) }; @tiles.refresh(0.0) }
+    cursor = -> { @tiles.send(:cursor_bytes)[/\e\[(\d+);(\d+)H/, 2].to_i - 1 }
+    feed.("\x1d")
+    feed.('#')
+    words = (1..30).map { |i| "word#{i}" }.join(' ') # (200 characters)
+    feed.(words)
+    last = @tiles.to_text.lines.last.rstrip
+    expect(last).to start_with('ui note: …')
+    expect(last).to end_with('word29 word30')
+    expect(cursor.()).to eq(79) # (after the text, on the screen's last column)
+    feed.("\e[D" * 100) # (Left: back into the middle)
+    last = @tiles.to_text.lines.last.rstrip
+    expect(last).to end_with('…')
+    expect(cursor.()).to eq(10) # (scrolled back as the cursor passed the left edge)
+    expect(last[10..]).to start_with(words[100, 10]) # (from the character under the cursor)
+    feed.("\r")
+    expect(described_class.list.entries.map(&:last)).to eq([words])
+  end
+
+  it 'picks the first character a prompt line shows' do
+    t = ui::Tiles
+    expect(t.line_scroll(10, 10, 20, 0)).to eq(0) # (fits)
+    expect(t.line_scroll(30, 30, 20, 0)).to eq(11) # (typing at the end: the end and the cursor after it)
+    expect(t.line_scroll(30, 20, 20, 11)).to eq(11) # (within the window: no move)
+    expect(t.line_scroll(30, 5, 20, 11)).to eq(4) # (past the left edge)
+    expect(t.line_scroll(30, 28, 20, 4)).to eq(10) # (past the right edge: a cell inside it)
+    expect(t.line_shown('abcdefghij', 3, 5, '…')).to eq('…efg…')
+    expect(t.line_shown('abcdefghij', 0, 5, '…')).to eq('abcd…')
+    expect(t.line_shown('abcdefghij', 6, 5, '…')).to eq('…hij')
+  end
 end
