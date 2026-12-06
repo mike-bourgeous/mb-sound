@@ -2293,17 +2293,17 @@ module MB
         end
 
         class << self
-          # ui-perf-1 (an option, off by default): the REPL's output wakes
+          # ui-perf-1 (on by default since ui-looks-1, UI::Smooth): the REPL's output wakes
           # the painter once after each key typed into it.  A key wakes the
           # painter at once, but Pry's echo comes back through the pty about
           # 0.6 ms later and misses that frame, so typing showed on the next
           # deadline (key to visible ~9 ms at 60/s).  One wake per key, within
           # ECHO_WINDOW of it: a flood of console output wakes nothing more.
-          # MB_SOUND_UI_ECHO_WAKE=1 turns it on at start (for screens started
-          # after).
+          # MB_SOUND_UI_ECHO_WAKE=0 (or MB_SOUND_UI_SMOOTH=0) turns it off at
+          # start (for screens started after).
           attr_accessor :echo_wake
         end
-        self.echo_wake = ENV['MB_SOUND_UI_ECHO_WAKE'] == '1' || ENV['MB_SOUND_UI_SMOOTH'] == '1'
+        self.echo_wake = Smooth.default('MB_SOUND_UI_ECHO_WAKE')
 
         # Seconds after a REPL key its echo may wake the painter.
         ECHO_WINDOW = 0.1

@@ -266,6 +266,17 @@ RSpec.describe('UI round 4 panes', :aggregate_failures) do
       MB::Sound.rewind # the Session runs on the shared transport (spec/support/transport_guard.rb)
     end
 
+    # (#live_snap takes after a few untaken buffers, which every-buffer
+    # snapshots, on by default since ui-looks-1, would answer with the
+    # capture pending since the first of them; a painter takes every frame)
+    around do |ex|
+      old = ui::Feed.every_buffer
+      ui::Feed.every_buffer = false
+      ex.run
+    ensure
+      ui::Feed.every_buffer = old
+    end
+
     # A Snapshot of the session now (the feed's per-buffer data with Poll's
     # Slow), as the painter would see it.
     def live_snap

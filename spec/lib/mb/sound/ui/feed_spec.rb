@@ -55,7 +55,17 @@ RSpec.describe(MB::Sound::UI::Feed, :aggregate_failures) do
     expect(caps).to eq(published)
   end
 
-  it 'publishes a snapshot after a buffer only when the last one was taken' do
+  # (examples of the plain handshake, which every-buffer snapshots, on by
+  # default since ui-looks-1, change; `ui.smooth :off` still runs it)
+  around(:example, :plain_handshake) do |ex|
+    old = described_class.every_buffer
+    described_class.every_buffer = false
+    ex.run
+  ensure
+    described_class.every_buffer = old
+  end
+
+  it 'publishes a snapshot after a buffer only when the last one was taken', :plain_handshake do
     session.ui_feed = feed
     session.add(220.hz.triangle.at(-12.db), name: :tri)
     session.process_buffer
@@ -96,7 +106,7 @@ RSpec.describe(MB::Sound::UI::Feed, :aggregate_failures) do
     expect(kinds).to eq(saw: :player, verb: :bus, master: :master)
   end
 
-  it 'counts graph CPU time only while a feed is attached' do
+  it 'counts graph CPU time only while a feed is attached', :plain_handshake do
     session.add(220.hz.sine, name: :s)
     3.times { session.process_buffer }
     expect(session.ui_parts.first.cpu).to eq(0.0)

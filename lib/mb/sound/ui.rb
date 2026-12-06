@@ -1,5 +1,6 @@
 require 'fileutils'
 
+require_relative 'ui/smooth'
 require_relative 'ui/snapshot'
 require_relative 'ui/bus_meter'
 require_relative 'ui/poll'
