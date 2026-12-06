@@ -509,6 +509,7 @@ module MB
           @bus_readers = Hash.new { |h, k| h[k] = ::Set.new }
           @bus_only = Hash.new { |h, k| h[k] = ::Set.new }
           @bus_spied = {}.compare_by_identity
+          @bus_only_missing = ::Set.new # ([name, only] warned as missing; see #attach_bus_spies)
           @bus_signals = {}
           @bus_signal_span = {}
           @bus_span = 0
@@ -719,9 +720,14 @@ module MB
           onlys.each do |only|
             node = all.find { |n| bus_named?(n, only) }
             if node.nil?
-              warn "#{name.inspect} has no node named #{only.inspect} for a sidechain (a drum voice, or a node given .named(#{only.inspect})); it reads silence"
+              # (once per cause: a scene launch or rebuild of the same graph
+              # kind warned again each time, four times in one take; it warns
+              # again after the name was found once more)
+              next unless @bus_only_missing.add?([name, only])
+              warn bus_only_missing_text(name, only, all)
               next
             end
+            @bus_only_missing.delete([name, only])
             spied = (@bus_spied[node] ||= ::Set.new)
             next if spied.include?([name, only])
             spied << [name, only]
@@ -747,6 +753,22 @@ module MB
         end
 
         # True if graph node +n+ is the one `only: name` means.
+        # The line saying +name+'s graph (its nodes +all+) has no node
+        # named +only+ for an `only:` reader (sf2-friction-1): a SoundFont
+        # kit plays every drum in one sampler, so it has no drum voices to
+        # read; the line names what works there.
+        def bus_only_missing_text(name, only, all)
+          base = "#{name.inspect} has no node named #{only.inspect} for a sidechain"
+          kit = all.any? { |n| n.is_a?(GraphNode::SamplerVoice) && n.instrument.drum_map }
+          if kit
+            "#{base}: it plays a SoundFont kit, which plays every drum in one sampler, so no drum voice is named #{only.inspect}; " \
+              "the sidechain reads silence (duck(#{name.inspect}) without only: follows the whole kit, or play the #{only} from a drum machine track: " \
+              "tr909, tr808, and kit { voice ... } name their voices)"
+          else
+            "#{base} (a drum voice, or a node given .named(#{only.inspect})); it reads silence"
+          end
+        end
+
         def bus_named?(n, name)
           return true if n.is_a?(Drums::Voice) && n.name == name
           n.respond_to?(:named?) && n.named? && n.graph_node_name == name.to_s

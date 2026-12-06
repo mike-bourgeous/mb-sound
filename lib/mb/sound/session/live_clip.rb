@@ -81,6 +81,17 @@ module MB
             s.outputs.length > 1 ? GraphNode::Channels.new(s.outputs) : s
           end
 
+          # A sampler synth playing the input on +instrument+ (an
+          # Instrument, Sample, or Slices), as Clip#sampler, with the voices
+          # the patch gives (one by default, as on the clip it plays in
+          # scenes).  sf2-friction-1: N109's :vox, :answer, and :smear
+          # patches call `c.sampler(sample)`, so arming them printed "can't
+          # monitor live MIDI (... sampler isn't a graph method of a
+          # Session::MidiInput::LiveClip)".
+          def sampler(instrument, voices: 1, **options, &block)
+            MB::Sound.sampler(self, instrument, voices: voices, **options, &block)
+          end
+
           def looping?
             true
           end

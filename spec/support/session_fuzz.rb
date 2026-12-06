@@ -1194,7 +1194,11 @@ module SessionFuzz
     ensure
       $stderr = old_err
     end
-    @warnings = err.string.lines.reject { |l| EXPECTED_WARNINGS.any? { |re| l.match?(re) } }
+    lines = err.string.lines
+    @warnings = lines.reject { |l| EXPECTED_WARNINGS.any? { |re| l.match?(re) } }
+    # (expected notices print once per cause: a repeated one is a bug;
+    # sf2-friction-1, a missing sidechain node printed four times)
+    @warnings += lines.select { |l| ONCE_PER_CAUSE.any? { |re| l.match?(re) } }.tally.select { |_, n| n > 1 }.map { |l, n| "printed #{n} times: #{l}" }
     @hung = hung_wire_notes(session)
     @warm_failures = warm && session ? session.warmed.select { |w|
       w.result == :failed && WARM_FAILURES.any? { |re| w.reason.to_s.match?(re) } && WARM_EXPECTED.none? { |re| w.reason.to_s.match?(re) }
@@ -1393,6 +1397,10 @@ module SessionFuzz
     # (a stop of a wired track: the hint that its wire plays on; wire-1)
     /\Astop :\w+: its wire \(.*\) still plays through/,
   ].freeze
+
+  # EXPECTED_WARNINGS that print once per cause in a song (#warnings
+  # lists a repeated one).
+  ONCE_PER_CAUSE = [/has no node named :kick for a sidechain/].freeze
 
   # Errors that make a generated song invalid rather than show a bug
   # (commands for players other commands ended first)

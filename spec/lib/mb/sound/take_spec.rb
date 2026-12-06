@@ -825,6 +825,15 @@ RSpec.describe(MB::Sound::Take) do
     expect(t.recent_lines.map(&:last)).to eq(['x = 1', 'y = 2'])
   end
 
+  it "keeps a line open past with_context until end_line, which the spec guard does for an example that forgot (take_line_guard.rb)" do
+    t = MB::Sound::Take.new(session: session)
+    MB::Sound::Session.with_context(session: session) { t.begin_line("tempo 100\nbpm 90") }
+    expect(MB::Sound::Take.current_line_id).to eq(1) # (changes on this thread would be journaled as line 1)
+    expect(TakeLineGuard.close_open_line).to eq('line 1 ("tempo 100")')
+    expect(MB::Sound::Take.current_line_id).to be_nil
+    expect(TakeLineGuard.close_open_line).to be_nil
+  end
+
   it 'saves to the user data directory by default, or a set home' do
     allow(described_class).to receive(:data_dir).and_return(tmp_path('takes'))
     path = nil

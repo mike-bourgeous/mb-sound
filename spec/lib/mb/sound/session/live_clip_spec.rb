@@ -69,6 +69,34 @@ RSpec.describe(MB::Sound::Session::MidiInput::LiveClip, :aggregate_failures) do
     end
   end
 
+  # sf2-friction-1: `arm :smear` on N109 printed "Track :smear can't
+  # monitor live MIDI (... sampler isn't a graph method of a
+  # Session::MidiInput::LiveClip)": its patch calls `c.sampler(sample)`,
+  # and demo sets' track patches weren't covered by the guard above.
+  it 'builds and plays every demo set\'s track patches on live input (arm works on each)' do
+    failures = []
+    sounding = []
+    MB::Sound::DemoMethods::DEMOS.each_key do |name|
+      s = new_session
+      MB::Sound::GraphIO.load(MB::Sound::DemoMethods.demo_file(name), session: s)
+      s.arrangement.tracks.each do |tn, tr|
+        input = s.midi_in(:"probe_#{tn}")
+        input.input = keyboard([36, 0.01, 0.2], [38, 0.01, 0.2], [60, 0.01, 0.2], [64, 0.01, 0.2])
+        begin
+          graph = tr.build(described_class.new(input))
+          s.add(graph, name: :probe_player, on: :now, fade: 0)
+          peak = Array.new(5) { s.process_buffer(800).map { |c| c.abs.max }.max }.max
+          s.remove(:probe_player, fade: 0)
+          sounding << :"#{name}/#{tn}" if peak > 1e-4
+        rescue => err
+          failures << "#{name} :#{tn}: #{err.class}: #{err.message.lines.first.strip}"
+        end
+      end
+    end
+    expect(failures).to eq([])
+    expect(sounding).to include(:"n109/smear", :"n109/vox", :"n109/answer")
+  end
+
   it 'finds no look-ahead stream processor on an instrument document input (it belongs on the generator or clip, or a saved stream effect rack)' do
     found = instruments.filter_map { |e|
       path = e.location.to_s

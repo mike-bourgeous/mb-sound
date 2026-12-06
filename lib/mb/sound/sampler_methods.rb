@@ -155,8 +155,10 @@ module MB
       #
       #     piano = sfz('piano/piano.sfz')
       #     synth(midi) { |v| piano.play(v) }
-      def sfz(path, name: nil, mips: :octave, taps: nil, ends: Sampler::Instrument::DEFAULT_ENDS)
-        Sampler::SFZ.load(path, name: name, mips: mips, taps: taps, ends: ends)
+      def sfz(path, name: nil, mips: :octave, taps: nil, ends: Sampler::Instrument::DEFAULT_ENDS, transpose: 0, tune: nil)
+        transpose = Sampler::Instrument.tune_alias('sfz', transpose, tune)
+        Sampler::Instrument.check_mips(mips, 'sfz')
+        Sampler::SFZ.load(path, name: name, mips: mips, taps: taps, ends: ends).transpose(transpose)
       end
 
       # A SoundFont 2 instrument (Sampler::Instrument) from +path+ (see
@@ -196,12 +198,22 @@ module MB
       #
       #     sf2('Black_Pearl')                         # an acoustic kit by name
       #     sf2('FluidR3_GM', preset: [128, 8])        # GM's Room kit
+      #
+      # +transpose+ (semitones, or an Interval: -12.st) pitches every note
+      # (Sampler::Instrument#transpose; `sf2(...).transpose(-12)` is the
+      # same); +tune+ is another name for it, the word the library kits'
+      # tune knob uses, and prints as transpose:.
+      #
+      #     sf2('FluidR3_GM', preset: 'Choir', transpose: -12)   # an octave down
+      #     sf2('FluidR3_GM').presets('pad')                    # the presets named with "pad"
       def sf2(path, selector = nil, preset: selector, name: nil, mips: :octave, taps: nil, attenuation: Sampler::SF2::EMU_ATTENUATION, wheel: true, roles: true,
-              pairs: :all, ends: Sampler::Instrument::DEFAULT_ENDS)
+              pairs: :all, ends: Sampler::Instrument::DEFAULT_ENDS, transpose: 0, tune: nil)
+        transpose = Sampler::Instrument.tune_alias('sf2', transpose, tune)
         font = Sampler::SF2.open(path)
         return font if preset.nil? && name.nil? && mips == :octave && taps.nil? && attenuation == Sampler::SF2::EMU_ATTENUATION && wheel && roles && pairs == :all &&
-                       ends == Sampler::Instrument::DEFAULT_ENDS
-        font.instrument(preset, name: name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, roles: roles, pairs: pairs, ends: ends, path: path)
+                       ends == Sampler::Instrument::DEFAULT_ENDS && transpose == 0
+        font.instrument(preset, name: name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, roles: roles, pairs: pairs, ends: ends, transpose: transpose,
+                                path: path)
       end
       alias soundfont sf2
 
