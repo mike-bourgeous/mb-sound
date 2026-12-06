@@ -164,6 +164,11 @@ arm :keys
 
 Chapter 8 records what you play into clips.
 
+If notes come late, `latency` says how much the sound card takes at a
+time, and on Linux under PipeWire what forces it to take more (some
+systems force a large buffer on every program); `help :files` has the
+fixes.
+
 ## In a song file
 
 Everything above works in a song file (chapter 3): define the tracks and
