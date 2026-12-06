@@ -9,19 +9,17 @@ module MB
       # (or +dir+): now.txt (`now`), players.txt, changes.txt (the
       # journal), graphs/<player>.rb (each player's graph as Ruby, or why
       # not), ui.txt (`ui.list`: mode, layout, terminal size, panes; the
-      # screen's stats, messages, and text), take.rb (the take as
-      # `take.save_debug` writes it: the replay script with what the console
-      # printed and each line's wall time as comments; the plain script if
-      # that fails) and midi.txt (the last 500 MIDI events),
-      # threads.txt (every thread's backtrace), terminal.txt (the
-      # terminal's name from XTVERSION, its size, and the variables that
-      # describe it; see TerminalInfo), and with +exception+ (the console's
-      # crash dump, written by bin/sound.rb on an exception that ends it)
-      # exception.txt.  Each part that fails says why in its file and the
-      # rest still write.  Returns the folder.
+      # screen's stats, messages, and text), take.rb (the take),
+      # midi.txt (the last 500 MIDI events), threads.txt (every thread's
+      # backtrace), terminal.txt (the terminal's name from XTVERSION, its
+      # size, and the variables that describe it; see TerminalInfo), and
+      # with +exception+ (the console's crash dump, written by bin/sound.rb
+      # on an exception that ends it) exception.txt.  Each part that fails
+      # says why in its file and the rest still write.  Returns the folder.
       #
-      # A superset of `take.save_debug`: its take.rb is what save_debug
-      # writes (without a note), and the other files are the state around it.
+      # A superset of `take.save_debug`: take.rb is what save_debug writes
+      # (what the console printed and each line's wall time as comments; the
+      # plain take if that fails), the other files the state around it.
       #
       # An installed gem writes to the user data directory's tmp/debug/
       # instead (Internal.scratch_dir).
