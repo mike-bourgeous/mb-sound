@@ -611,6 +611,43 @@ RSpec.describe(MB::Sound::Take) do
     expect(diff).to eq(0), "max difference #{diff}"
   end
 
+  # (sf2-levels-1: the maintainer's take typed `go :breakdown` while the
+  # flow played, which seeks the flow back live; its replay launched the
+  # scene instead, never reached the seek's pass, and ran nothing after)
+  it 'replays a go typed during a flow as the flow seek it was live' do
+    lines = {
+      0 => [
+        'track(:t) { |c| c.notes.number * 0.01 }',
+        'scene :a, t: seq(C3).n4.loop',
+        'scene :b, t: seq(E3).n4.loop',
+        'scene :c, t: seq(G3).n4.loop',
+        'flow { a 2; b 2; c 2 }',
+      ],
+      530 => ['go :a'], # in c (bar 5): seeks back to a at 6:1
+    }
+    live, t = nil
+    expect { live, t = perform_lines(lines, buffers: 900) }.to output(/go :a: at 6:1 the flow seeks back to its section :a/).to_stdout
+    expect(session.journal.changes.count { |e| e.kind == :seek }).to eq(1)
+    expect(t.to_ruby).to include("ends_epoch: 1,\n")
+
+    MB::Sound.seed(5)
+    data = nil
+    expect { data = replay(t.replay, [800]) }.to output(/flow seeks back/).to_stdout
+    diff = (data[0...live.length] - live).abs.max
+    expect(diff).to eq(0), "max difference #{diff}"
+  end
+
+  # The class of the bug above: a command that acts differently when typed
+  # at the console tells so through ArrangementMethods.console_line?, which
+  # counts a replayed console line as typed, never by a bare context time.
+  it 'decides "typed at the console" only through ArrangementMethods.console_line?' do
+    root = File.expand_path('../../../../lib', __dir__)
+    raw = Dir.glob(File.join(root, '**/*.rb')).flat_map { |f|
+      File.readlines(f).each_with_index.filter_map { |l, i| f.delete_prefix("#{root}/") if l =~ /\b(context|ctx)&?\.time\.nil\?/ && l !~ /^\s*#/ }
+    }
+    expect(raw).to eq(['mb/sound/arrangement_methods.rb'])
+  end
+
   it 'replays a take that ends (players ring out) to where its timeline stops, at any buffer size' do
     # Live in 1000-frame buffers: the timeline stops at the end of the
     # buffer in which the last player ends (bar 2 + 1000 frames), which a
