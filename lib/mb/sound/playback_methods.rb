@@ -1003,7 +1003,7 @@ module MB
         name = player_name(name)
         session_command(name, label: "resume #{name.inspect}", kind: :resume) { |session, time|
           session.resume(name, at: point, fade: fade, start_time: point.given? ? nil : time).tap { |resumed|
-            if resumed.nil?
+            if resumed.nil? && !(name && session.failed_player(name)) # (#resume said why)
               what = name ? "#{name.inspect} (not stopped, or already playing)" : '(nothing has been stopped)'
               warn "No background player to resume #{what}"
             end

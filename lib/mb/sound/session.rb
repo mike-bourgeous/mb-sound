@@ -372,6 +372,7 @@ module MB
 
         @players = {}
         @stopped = {}
+        @failed_players = {} # (name => the error a player of that name stopped with; see #player_failed)
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
         @taps = []
@@ -800,6 +801,9 @@ module MB
             next nil if p.nil? || @players.each_value.any? { |o| o.name == name && o.current? }
             p
           }
+          if p.nil? && name && (failed = @mutex.synchronize { @failed_players[name] }) && !playing_after_queue?(name)
+            next MB::Sound.live_error(ArgumentError.new("#{name.inspect} stopped with an error (#{failed}), so there is nothing to resume#{failed_hint(name).sub(/; it can't resume\)\z/, ')')}"))
+          end
           next nil if p.nil? || @changes.any? { |c| c.subject == name && START_KINDS.include?(c.kind) }
 
           time = start_time ? start_time.to_r : launch_time(point, p.timeline_nodes)
@@ -812,6 +816,13 @@ module MB
             start_thread
           end
         }
+      end
+
+      # The error (class and first line) the last player named +name+
+      # stopped with, while no player of that name has started since, else
+      # nil (see #player_failed).
+      def failed_player(name)
+        @mutex.synchronize { @failed_players[name] }
       end
 
       # True if +name+ is the live monitor of a track that isn't armed (see
@@ -1931,6 +1942,7 @@ module MB
       # the name.
       def start_player(name:, input:, description:, timeline_nodes:, start:, fade:, after: nil, carried: nil, clip: nil)
         start_player_spies(name, input) # (readers' spies; see Buses)
+        @failed_players.delete(name)
         @next_serial += 1
         @players[@next_serial] = Player.new(
           serial: @next_serial,
@@ -2439,7 +2451,32 @@ module MB
         p.read_to = nil # not kept in step (see Strip#read_kept_graphs)
         retire(p)
         raise if @raise_errors
-        warn "Player #{p.name.inspect} (#{p.description}) stopped with an error: #{e.class}: #{e.message}\n\t#{e.backtrace&.first(5)&.join("\n\t")}"
+        player_failed(p, e)
+      end
+
+      # Says that player +p+ stopped with error +e+, how to play it again,
+      # and the error's first frames, and remembers the error for #resume
+      # (sf2-friction-1: after a player died, `resume :x` returned nil
+      # without a word, and nothing said that `bg :x` brings a track back).
+      def player_failed(p, e)
+        @mutex.synchronize { @failed_players[p.name] = "#{e.class}: #{e.message.lines.first.to_s.strip}" } if p.name.is_a?(Symbol)
+        warn "Player #{p.name.inspect} (#{p.description}) stopped with an error: #{e.class}: #{e.message}#{failed_hint(p.name)}\n\t#{e.backtrace&.first(5)&.join("\n\t")}"
+      end
+
+      # How to play player +name+ again after it stopped with an error
+      # (" (...)"), or '' for unnamed players: a track plays its clip again
+      # from its next launch point with `bg :x` (or a scene playing it);
+      # an armed track's monitor comes back with `arm`; other players start
+      # anew from their graph (an error leaves nothing to resume).
+      def failed_hint(name)
+        return '' unless name.is_a?(Symbol)
+        if (track = Session::Name.monitored(name))
+          " (disarm #{track.inspect}, then arm #{track.inspect} starts its monitor again)"
+        elsif @arrangement&.tracks&.key?(name)
+          " (bg #{name.inspect} plays it again from its next launch point, as a scene playing it does; it can't resume)"
+        else
+          " (bg #{name.inspect}, graph starts it anew; it can't resume)"
+        end
       end
 
       # Aligns the grids of the Synths in player +p+'s graph with the
