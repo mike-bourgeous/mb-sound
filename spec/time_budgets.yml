@@ -39,7 +39,7 @@ files:
   spec/lib/mb/sound/reconnect_ports_spec.rb:
     file: 40
     example: 12
-    reason: each example plays a Session in a child process through PipeWire's libjack (Ruby with mb-sound loads in about 1 s here, 2.3 s in the Mac container) while the spec restarts a private PipeWire daemon and makes sound card sinks again late, under other names, or not at all; the waits are for the reconnect itself (the daemon's restart, the route grace shortened to 0.3 s, a give-up shortened to 1.5 s); 6 examples took 14.1 s, the longest 4.0 s, alone on an idle 7950X container (reconnect-3, 2026-12-06)
+    reason: each example plays a Session in a child process through PipeWire's libjack (Ruby with mb-sound loads in about 1 s here, 2.3 s in the Mac container) while the spec restarts a private PipeWire daemon and makes sound card sinks again late, under other names, or not at all; the waits are for the reconnect itself (the daemon's restart, the route grace shortened to 0.3 s, a give-up shortened to 1.5 s); 7 examples took 15.5 s, the longest 4.0 s, alone on an idle 7950X container (reconnect-3, 2026-12-06)
   spec/lib/mb/sound/midi/destination_jack_slow_spec.rb:
     file: 90
     example: 90
