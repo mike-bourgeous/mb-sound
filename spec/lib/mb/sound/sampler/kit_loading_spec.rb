@@ -229,6 +229,36 @@ RSpec.describe 'Loading SoundFont kits', :aggregate_failures do
       MB::Sound.live = false
     end
 
+    # (desktop-notes-5: `demo :n109` printed "sampler: building playback
+    # tables for 1 sample (first use)" six times, two per sampler track,
+    # and the maintainer asked which track was building them)
+    it 'names the track building the tables, once per track and command' do
+      MB::Sound.live = true
+      s = MB::Sound::Session.new(realtime: false)
+      smp = ->(n) { MB::Sound::Sample.new(Numo::SFloat.new(500).rand(-1, 1), name: n) }
+      plain = ->(n) { MB::Sound::Sampler::Instrument.new { |i| i.region(smp.(n), keys: 36) } }
+      named = MB::Sound::Sampler::Instrument.new(name: 'Choir') { |i| i.region(smp.('c'), keys: 36) }
+      out = StringIO.new
+      old = $stdout
+      $stdout = out
+      MB::Sound::Arrangement::TrackKnobs.building(:vox, s) {
+        MB::Sound::Sampler::Reach.notice(plain.('a'), nil)
+        MB::Sound::Sampler::Reach.notice(plain.('b'), nil) # (the same track's second build in one command)
+      }
+      MB::Sound::Arrangement::TrackKnobs.building(:smear, s) { MB::Sound::Sampler::Reach.notice(plain.('c'), nil) }
+      MB::Sound::Arrangement::TrackKnobs.building(:pad, s) { MB::Sound::Sampler::Reach.notice(named, nil) }
+      $stdout = old
+      expect(out.string.lines.map { |l| l.gsub(/\e\[[0-9;]*m/, '').chomp }).to eq([
+        'track :vox: building playback tables for 1 sample (first use)',
+        'track :smear: building playback tables for 1 sample (first use)',
+        'track :pad (Choir): building playback tables for 1 sample (first use)',
+      ])
+    ensure
+      $stdout = old if old
+      s&.close
+      MB::Sound.live = false
+    end
+
     it 'says nothing for raw reads, which build no tables (mips: :raw)' do
       MB::Sound.live = true
       smp = MB::Sound::Sample.new(Numo::SFloat.new(500).rand(-1, 1), name: 'raw')
