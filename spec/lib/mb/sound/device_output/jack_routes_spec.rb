@@ -175,8 +175,21 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
     @graph.add_card('Card A')
     out = FakeRoutedOutput.new(nil)
     @graph.disconnect('sound:out_2', 'Card A:playback_FR')
-    expect(out.check_routes).to eq(nil)
+    expect(out.check_routes(1.0)).to eq(nil)
+    expect(out.route_state).to eq(:rule) # (its port may be about to go: a card's node announces its links removed first)
+    doubt = MB::Sound::DeviceOutput::JackRoutes::REWIRE_DOUBT
+    expect(out.route_grace_left(1.0)).to be > doubt - 0.01
+    expect(out.check_routes(1.0 + doubt)).to eq(nil)
     expect(out.route_state).to eq(:user)
+
+    # (and the port going within the doubt is a card going away)
+    @graph.links.clear # (the fake outputs share port names)
+    @graph.add_card('Card B')
+    other = FakeRoutedOutput.new('Card B')
+    @graph.links.clear
+    expect(other.check_routes(2.0)).to eq(nil)
+    @graph.remove_card('Card B')
+    expect(other.check_routes(2.1)).to eq(gone: ['Card B:playback_FL', 'Card B:playback_FR'])
   end
 
   it 'waits for its ports through a server restart, then reconnects by name or by rule' do

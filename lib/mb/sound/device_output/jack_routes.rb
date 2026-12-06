@@ -48,6 +48,12 @@ module MB
         # the server stops a moment later).
         TEARDOWN_WINDOW = 5.0
 
+        # Seconds a connection that went while its port is still there is
+        # given before it counts as removed by someone (:rewired): a sound
+        # card's node going away announces its connections removed a moment
+        # before its ports.
+        REWIRE_DOUBT = 0.5
+
         # [state, event] => the next state.  Events: :linked (connected by
         # the rule, or the rule's remembered ports came back), :gone (every
         # port it played into went away), :rewired (someone else changed
@@ -165,14 +171,25 @@ module MB
 
           case @route_state
           when :rule
-            return nil if links.sort == @rule_links.sort
+            if links.sort == @rule_links.sort
+              @doubt_since = nil
+              return nil
+            end
 
             extra = links - @rule_links
             missing = @rule_links - links
-            if !extra.empty? || missing.any? { |_, other| Jack.port?(other) }
+            unless extra.empty?
               route(:rewired)
               return nil
             end
+            if missing.any? { |_, other| Jack.port?(other) }
+              @doubt_since ||= now
+              return nil if now - @doubt_since < REWIRE_DOUBT # (its ports may be about to go too)
+              @doubt_since = nil
+              route(:rewired)
+              return nil
+            end
+            @doubt_since = nil
             if links.empty?
               gone = @rule_links.map(&:last)
               route(:gone)
@@ -202,12 +219,18 @@ module MB
           end
         end
 
-        # True while a waiting output still has time before its rule
-        # connects it to other ports (Reconnector checks again then).
+        # Seconds until this output's state may change with nothing
+        # announced (Reconnector looks again then): a waiting output's grace
+        # before its rule connects it to other ports, or the doubt over a
+        # connection that went while its port is still there; nil if none.
         def route_grace_left(now = clock)
-          return nil unless @route_state == :waiting && @waiting_since
-          left = ROUTE_GRACE - (now - @waiting_since)
-          left > 0 ? left : nil
+          left =
+            if @route_state == :waiting && @waiting_since
+              ROUTE_GRACE - (now - @waiting_since)
+            elsif @route_state == :rule && @doubt_since
+              REWIRE_DOUBT - (now - @doubt_since) + 0.01
+            end
+          left && left > 0 ? left : nil
         end
 
         # Connects this output's ports by its rule now, whatever its state
@@ -258,6 +281,7 @@ module MB
           @waiting_since = nil
           @seen_links = [] # (the last connections #check_routes saw)
           @unlinked_at = nil # (when they were gone at a look)
+          @doubt_since = nil # (see REWIRE_DOUBT)
         end
 
         # Connects a new output by its rule (#open_playback): :rule if
