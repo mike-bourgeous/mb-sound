@@ -8,9 +8,11 @@ require 'rbconfig'
 # in child processes (live-low-1: the period request).  Nothing touches the
 # user's PipeWire: the daemon's sockets are in its own XDG_RUNTIME_DIR.
 #
-#     before(:context) { @pw_error = PipeWireDummy.start }
-#     after(:context) { PipeWireDummy.stop }
-#     before(:each) { skip @pw_error if @pw_error }
+#     before(:each) { @pw_error = PipeWireDummy.start; skip @pw_error if @pw_error }
+#     after(:each) { PipeWireDummy.stop }
+#
+# (a daemon per example, about 0.1 s each: a shared one carries the last
+# example's quantum and settings into the next)
 #     PipeWireDummy.run_ruby(code)   # => [stdout, stderr, status]
 module PipeWireDummy
   # Where pw-jack points ld.so for PipeWire's libjack (Debian's layout).
