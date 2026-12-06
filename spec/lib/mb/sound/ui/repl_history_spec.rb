@@ -90,6 +90,53 @@ RSpec.describe(MB::Sound::UI::ReplHistory, :aggregate_failures) do
       expect(h.to_a).to eq(['y = 2', 'x = 1', 'z = 3', 'x = 1'])
     end
 
+    # The rule as an invariant over seeded random walks: whatever mix of
+    # typed lines, repeats, nudge runs, and screen-run lines comes, this
+    # session's entries are the lines as they ran (adjacent repeats once,
+    # a nudge run one entry) and the file's lines keep only those not run
+    it 'keeps the lines as they ran over random walks of typed, repeated, nudged, and screen-run lines' do
+      MB::Sound::UI::NudgeKeys.install!
+      pool = %w[a b c d e f]
+      20.times do |seed|
+        rng = Random.new(seed)
+        file = Array.new(8) { pool.sample(random: rng) }
+        path = tmp_path("pry_history_#{seed}")
+        File.write(path, file.join("\n") + "\n")
+        h = Pry::History.new(history: [], file_path: path)
+        h.saver = ->(_line) {}
+        h.load
+        ran = []
+        nudging = nil
+        30.times do
+          case rng.rand(4)
+          when 0, 1
+            l = pool.sample(random: rng)
+            h << l
+            ran << l
+            nudging = nil
+          when 2
+            # (a nudge run: its steps are one entry, the newest version)
+            l = "#{pool.sample(random: rng)}#{rng.rand(3)}"
+            MB::Sound::UI::NudgeKeys.submitting(l)
+            h << l
+            nudging ? ran[-1] = l : ran << l
+            nudging = true
+          else
+            l = pool.sample(random: rng)
+            MB::Sound::UI::ReplHistory.ran(l, save: false, history: h)
+            ran << l
+            nudging = nil
+          end
+        end
+        want = ran.chunk_while { |x, y| x == y }.map(&:first)
+        loaded = file.reverse.uniq.reverse - ran
+        got = h.to_a
+        expect(got.last(want.length)).to eq(want), "seed #{seed}: #{ran.inspect}"
+        expect(got.first(got.length - want.length)).to eq(loaded), "seed #{seed}: file #{file.inspect}, ran #{ran.inspect}"
+        MB::Sound::UI::NudgeHistory.flush
+      end
+    end
+
     it 'keeps the count of file lines right when an inputrc history-size drops the oldest' do
       config = Reline::Config.new
       config.instance_variable_set(:@history_size, 4)
