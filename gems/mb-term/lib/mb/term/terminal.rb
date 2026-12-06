@@ -98,10 +98,6 @@ module MB
       # ("XTerm(390)", "Konsole 23.08.5", "kitty(0.32.2)"), or ignores it.
       XTVERSION = "\e[>0q".freeze
 
-      # The answer to XTVERSION in raw input (the name is the capture), for
-      # readers outside an Input::Decoder (the band's cursor report).
-      XTVERSION_ANSWER = /\eP>\|([^\e]*)\e\\/
-
       # Events typed while #probe waited (taken once).
       def typed_during_probe
         s = @skipped || []

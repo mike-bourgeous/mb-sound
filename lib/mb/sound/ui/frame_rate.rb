@@ -162,13 +162,19 @@ module MB
         end
 
         # The terminal's TerminalProfile (when it shows what is written),
-        # unless set: from the terminal's XTVERSION answer once the screen
-        # asked (#terminal_identified), else from the environment
+        # unless set: from the terminal's XTVERSION answer (the console's
+        # at startup, MB::Sound::TerminalInfo, or the screen's own probe,
+        # #terminal_identified), else from the environment
         # (KONSOLE_VERSION); nil when unknown or for terminals without a
         # pacing rule.
         def terminal_profile
           return @terminal_profile if defined?(@terminal_profile)
-          @terminal_profile = TerminalProfile.detect
+          if TerminalInfo.asked?
+            @terminal_answer = TerminalInfo.version
+            @terminal_asked = true
+            @terminal_source = @terminal_answer ? :answer : :environment
+          end
+          @terminal_profile = TerminalProfile.detect(xtversion: @terminal_answer)
         end
 
         # Sets the profile (a TerminalProfile or nil; the bench's model
@@ -180,20 +186,21 @@ module MB
           apply_timing
         end
 
-        # The terminal's XTVERSION answer at the screen's start ("XTerm(390)",
-        # "Konsole 23.08.5"), or nil (not asked, or no answer).
+        # The terminal's XTVERSION answer ("XTerm(390)", "Konsole 23.08.5"),
+        # or nil (not asked, or no answer).
         attr_reader :terminal_answer
 
         # The screen asked the terminal its name at start (term-detect-1,
         # the maintainer, 2026-12-06: "The console prints warnings about
         # konsole even when run in xterm"; an xterm started from Konsole
         # inherits KONSOLE_VERSION): +answer+ is its XTVERSION answer, or
-        # nil when none came (then the environment decides, as before).  A
-        # terminal answering another name (XTerm, kitty, WezTerm, foot) is
-        # not Konsole, whatever the environment says.  Applies the pacing
-        # again, unless a profile was set (#terminal_profile=).  Returns the
-        # profile.
+        # nil when none came (then the console's startup answer, or else
+        # the environment, decides).  A terminal answering another name
+        # (XTerm, kitty, WezTerm, foot) is not Konsole, whatever the
+        # environment says.  Applies the pacing again, unless a profile was
+        # set (#terminal_profile=).  Returns the profile.
         def terminal_identified(answer)
+          answer ||= TerminalInfo.version if TerminalInfo.asked?
           @terminal_answer = answer
           @terminal_asked = true
           return @terminal_profile if @terminal_source == :set

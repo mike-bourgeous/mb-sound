@@ -4,8 +4,10 @@ require_relative '../../../../support/ui_helpers'
 # about konsole even when run in xterm, which does work at 120fps ... So
 # terminal detection should apply here and only show the warning for
 # affected konsole versions"): an xterm started from Konsole inherits
-# KONSOLE_VERSION, so the screens ask the terminal's own name (XTVERSION)
-# when they start and fall back to the environment only without an answer.
+# KONSOLE_VERSION, so the screens go by the terminal's own name
+# (XTVERSION: the tiles' start probe, else the console's startup answer,
+# MB::Sound::TerminalInfo) and fall back to the environment only without
+# an answer.
 RSpec.describe(MB::Sound::UI::FrameRate, :aggregate_failures) do
   let(:ui) { MB::Sound::UI }
 
@@ -13,6 +15,9 @@ RSpec.describe(MB::Sound::UI::FrameRate, :aggregate_failures) do
   around do |example|
     keys = %w[KONSOLE_VERSION TMUX STY]
     old_env = keys.to_h { |k| [k, ENV[k]] }
+    info = MB::Sound::TerminalInfo
+    old_info = %i[@version @queried @no_tty].to_h { |v| [v, info.instance_variable_get(v)] }
+    unasked!
     old_out = $stdout
     $stdout = StringIO.new
     ENV['KONSOLE_VERSION'] = '230805'
@@ -21,10 +26,20 @@ RSpec.describe(MB::Sound::UI::FrameRate, :aggregate_failures) do
     ui::FrameRate.pace_noticed = false
     example.run
   ensure
+    old_info&.each { |v, x| info.instance_variable_set(v, x) }
     old_env.each { |k, v| v ? ENV[k] = v : ENV.delete(k) }
     $stdout = old_out
     ui::FrameRate.pace = :terminal
     ui::FrameRate.pace_noticed = false
+  end
+
+  # TerminalInfo as if the console never asked (+answer+ nil), or as if
+  # its startup query got +answer+ (:none: asked, no answer).
+  def unasked!(answer = nil)
+    info = MB::Sound::TerminalInfo
+    info.instance_variable_set(:@queried, !answer.nil?)
+    info.instance_variable_set(:@no_tty, false)
+    info.instance_variable_set(:@version, answer == :none ? nil : answer)
   end
 
   # A tiled screen started on +term+ with its start probe (no threads, no
@@ -101,59 +116,46 @@ RSpec.describe(MB::Sound::UI::FrameRate, :aggregate_failures) do
     end
   end
 
-  # (a guard: a new kind of screen pacing frames asks the terminal too,
-  # rather than trusting the environment alone)
-  it 'is asked by every screen that paces frames' do
+  # (a guard: every kind of screen that paces frames goes by the
+  # console's startup answer, so a new one can't trust the environment
+  # alone)
+  it 'goes by the console\'s startup answer on every screen that paces frames' do
     screens = ObjectSpace.each_object(Class).select { |c| c < described_class }
     expect(screens).to include(ui::Band, ui::Tiles)
+    term = UIHelpers::FakeTerminal.new(30, 100)
+    build = {
+      ui::Band => -> { ui::Band.new(layout: ui.layouts.fetch(:band), io: StringIO.new, size: [30, 120]) },
+      ui::Tiles => -> { ui::Tiles.new(layout: ui.tiles_layout_named(:tiles), input: term.slave, output: term.slave, repl: :none, probe: false) },
+    }
     screens.each do |c|
-      expect(File.read(c.instance_method(:start).source_location[0])).to include('terminal_identified('), c.name
+      expect(build).to have_key(c), "#{c.name}: add it to this guard"
+      unasked!('XTerm(390)')
+      expect(build[c].call.terminal_profile).to be_nil, "#{c.name} with XTerm(390) answered"
+      unasked!(:none)
+      expect(build[c].call.terminal_profile&.name).to eq('Konsole 23.08'), "#{c.name} with no answer"
+      unasked!('Konsole 23.08.5')
+      expect(build[c].call.pacer.min_gap).to be_within(1e-9).of(0.012), "#{c.name} with Konsole 23.08.5 answered"
     end
+  ensure
+    term&.close
   end
 
-  # The band shares the terminal with Reline: it asks XTVERSION in the
-  # cursor report exchange it already makes at its start (the report
-  # fences the answer).
+  # The band shares the terminal with Reline and probes nothing: it goes by
+  # the console's startup answer (bin/sound.rb, TerminalInfo.query!).
   describe 'the band' do
-    def band_on(tty)
-      ui::Band.new(layout: ui.layouts.fetch(:band), io: tty, size: [30, 120]).tap { |b| b.instance_variable_set(:@starter, Thread.current) }
-    end
-
-    around do |example|
-      was = ui::Band.cursor_unanswered
-      ui::Band.cursor_unanswered = false
-      example.run
-    ensure
-      ui::Band.cursor_unanswered = was
-    end
-
     {
       'XTerm(390)' => [nil, 'terminal: XTerm(390), unpaced'],
       'Konsole 23.08.5' => [0.012, 'terminal: Konsole 23.08.5, paced 12 ms'],
-      nil => [0.012, 'terminal: Konsole 23.08 (KONSOLE_VERSION, no XTVERSION answer), paced 12 ms'],
+      :none => [0.012, 'terminal: Konsole 23.08 (KONSOLE_VERSION, no XTVERSION answer), paced 12 ms'],
+      nil => [0.012, 'terminal: Konsole 23.08 (KONSOLE_VERSION), paced 12 ms'],
     }.each do |answer, (gap, text)|
-      it "reads #{answer ? answer.inspect : 'no answer'} with the cursor report, keys typed around it going back to the input" do
-        require 'pty'
-        PTY.open do |master, tty|
-          master.write("x#{answer && "\eP>|#{answer}\e\\"}\e[12;5Ry")
-          band = band_on(tty)
-          expect(band.send(:cursor_row, tty, identify: true)).to eq(12)
-          expect(tty.read_nonblock(100)).to eq('xy')
-          expect(master.read_nonblock(4096)).to include("\e[>0q\e[6n")
-          expect(band.pacer.min_gap&.round(6)).to eq(gap)
-          expect(band.terminal_info[:text]).to eq(text)
-        end
-      end
-    end
-
-    it 'keeps the environment when the terminal does not answer the cursor report either' do
-      require 'pty'
-      stub_const('MB::Sound::UI::Band::CURSOR_TIMEOUT', 0.05)
-      PTY.open do |_master, tty|
-        band = band_on(tty)
-        expect(band.send(:cursor_row, tty, identify: true)).to be_nil
-        expect(band.terminal_answer).to be_nil
-        expect(band.terminal_info[:text]).to eq('terminal: Konsole 23.08 (KONSOLE_VERSION), paced 12 ms')
+      it "paces by #{answer.nil? ? 'the environment when the console never asked' : answer == :none ? 'the environment when the terminal did not answer' : answer.inspect}" do
+        unasked!(answer)
+        band = ui::Band.new(layout: ui.layouts.fetch(:band), io: StringIO.new, size: [30, 120])
+        expect(band.pacer.min_gap&.round(6)).to eq(gap)
+        expect(band.terminal_info[:text]).to eq(text)
+        band.target_fps = 120
+        expect($stdout.string.include?('Konsole before 26.04')).to eq(!gap.nil?)
       end
     end
   end

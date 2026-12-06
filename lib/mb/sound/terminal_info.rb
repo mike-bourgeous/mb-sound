@@ -33,6 +33,10 @@ module MB
         # True once .query! asked (or decided not to).
         def queried? = @queried
 
+        # True once .query! asked a terminal (stdin and stdout were one),
+        # answered or not.
+        def asked? = @queried && !@no_tty
+
         # Asks the terminal its name and version (XTVERSION, fenced by DA1)
         # and waits up to +timeout+ seconds, once per process; only when
         # +input+ and +output+ are terminals.  Bytes typed meanwhile go back

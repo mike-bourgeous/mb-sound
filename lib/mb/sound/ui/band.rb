@@ -134,7 +134,7 @@ module MB
 
           @active = true
           @starter = Thread.current
-          setup_terminal(identify: true)
+          setup_terminal
           install_winch
           RelineGuard.install
           @stopping = false
@@ -521,8 +521,8 @@ module MB
 
         # Scrolls the screen up to make room for the band, then sets the
         # scroll region and puts the cursor back on its line.
-        def setup_terminal(scroll: @height, identify: false)
-          row = cursor_row(identify: identify)
+        def setup_terminal(scroll: @height)
+          row = cursor_row
           a, b = region
           out = +"\e[#{@rows};1H#{"\n" * scroll}\e[#{a};#{b}r"
           # The cursor's line moved up with the screen
@@ -543,21 +543,14 @@ module MB
         # for it forever: where the terminal doesn't answer (a pty driver,
         # some multiplexers), a foreground `play` never returned, and the
         # next line typed was read as the report and lost (fixes-19).
-        #
-        # With +identify+ (the band's start) it asks the terminal's name
-        # (XTVERSION) in the same exchange: an answer comes before the
-        # cursor report, which fences it, so no extra wait; when the report
-        # comes, the name (or nil, no answer) sets the pacing
-        # (FrameRate#terminal_identified; term-detect-1: an xterm started
-        # from Konsole inherits KONSOLE_VERSION).
-        def cursor_row(input = $stdin, identify: false)
+        def cursor_row(input = $stdin)
           return nil unless Thread.current.equal?(@starter)
           return nil unless @io.respond_to?(:tty?) && @io.tty? && input.tty?
           return nil if Band.cursor_unanswered
           match = nil
           buf = +''
           input.raw do |raw|
-            @io.write(identify ? "#{MB::Term::Terminal::XTVERSION}\e[6n" : "\e[6n")
+            @io.write("\e[6n")
             @io.flush
             deadline = MB::U.clock_now + CURSOR_TIMEOUT
             while (left = deadline - MB::U.clock_now) > 0 && raw.wait_readable(left)
@@ -566,11 +559,6 @@ module MB
             end
           end
           rest = match ? match.pre_match + match.post_match : buf
-          if identify && match
-            name = nil
-            rest = rest.sub(MB::Term::Terminal::XTVERSION_ANSWER) { name = $1; '' }
-            terminal_identified(name)
-          end
           rest.bytes.reverse_each { |b| input.ungetbyte(b) } # (typed keys, for the prompt)
           Band.cursor_unanswered = true unless match
           match && match[1].to_i

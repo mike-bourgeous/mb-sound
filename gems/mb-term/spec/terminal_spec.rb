@@ -38,8 +38,4 @@ RSpec.describe(MB::Term::Terminal, :aggregate_failures) do
       expect(features).to have_key(:device)
     end
   end
-
-  it 'finds the answer in raw input with XTVERSION_ANSWER' do
-    expect("x\eP>|Konsole 23.08.5\e\\\e[12;5R"[described_class::XTVERSION_ANSWER, 1]).to eq('Konsole 23.08.5')
-  end
 end
