@@ -481,6 +481,22 @@ module MB
         output
       end
 
+      # Reconnects audio now after the audio server (JACK, PipeWire) or the
+      # sound card went away: the same attempt that runs by itself in the
+      # background for a minute after audio goes away (Reconnector).  It
+      # reopens the shared JACK client with the same name, the same output,
+      # input, and MIDI ports, and their connections (to the speakers, MIDI
+      # keyboards, synths, wires, armed inputs), or the same sound card,
+      # then plays on where sound stopped, with the set as it was.  Returns
+      # true if audio is back (or never went away), false if the server or
+      # device still doesn't answer.
+      #
+      # Example (bin/sound.rb):
+      #     reconnect   # after "Audio: still gone after 60 s"
+      def reconnect
+        Reconnector.reconnect
+      end
+
       # With a +profile+ (:low, :default, :video, or :safe; see
       # DeviceOutput::PROFILES), plays background sounds through the sound
       # card with that latency from now on: the background session restarts
@@ -1866,8 +1882,9 @@ module MB
           # while the sound plays: it hands the GVL to the render thread
           # whenever that wakes, as the painter does; the end of a play
           # held it 3-6 ms on :low's 11 ms queue, fixes-19)
+          # (the scope's frames are not kept with the take: Take::Output)
           Internal.yielding_to_render(session) {
-            visualize(graphical: graphical, spectrum: spectrum, stop: -> { ending.over? }, header: header)
+            Take::Output.quiet { visualize(graphical: graphical, spectrum: spectrum, stop: -> { ending.over? }, header: header) }
           }
         else
           Internal.wait_audio(session, 0.01) until ending.over?

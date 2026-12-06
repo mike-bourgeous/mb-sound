@@ -37,7 +37,8 @@ module MB
           on '#', :ui_note, help: 'a UI note for the next refinement round (a prompt; ui.notes lists them)'
           on '?', :key_help, help: 'this help (a key listed here closes it and acts)'
           doc 'Ctrl-]', 'back to where NAV came from (REPL, KEYS, a prompt)'
-          doc 'Ctrl-Z', 'hide the tiles (the set plays on; Ctrl-Z or ui: back)'
+          # (one row with Ctrl-Z: the overlay keeps its height)
+          on 'q', :ui_off, help: 'close the screen (ui off), hide it (the set plays on; Ctrl-Z or ui: back)', label: 'q Ctrl-Z'
         end
 
         # Jump letters of the built-in panes (pane name => letter, as bound
@@ -73,6 +74,13 @@ module MB
           on [:page_down, :alt], :scroll, :page_down, help: 'scroll the REPL back, forward (typing: back to live)'
         end
 
+        # Keys of focused panes that several kinds share, for help :ui
+        # (the `?` overlay lists the focused pane's own keys instead).
+        PANE_DOCS = Keymap.new(:pane_docs) do
+          group 'Focused panes'
+          doc PlotLook::KEY, "a plot pane (scope, spectrum, plot): its next look (#{PlotLook::CYCLE.first(3).join(', ')}, ...; ui.look)"
+        end
+
         # Keys the Router reads itself in the REPL (doc lines).
         REPL_DOCS = Keymap.new(:repl_docs) do
           group 'REPL'
@@ -81,7 +89,8 @@ module MB
           doc 'F2', 'KEYS (the keyboard pane)'
           doc 'Ctrl-BkSp Ctrl-Del', 'delete the word before, after the cursor'
           doc 'Ctrl-S-Del', 'delete to the end of the line'
-          doc 'PgUp PgDn', 'history search (Reline; your inputrc decides)'
+          doc 'Up Down', 'history in the order lines ran, as on the screen (repeats too); a recalled line edited but not run stays as it ran (UI::ReplHistory)'
+          doc 'PgUp PgDn', 'the previous, next line in that history starting with the text before the cursor (an empty line: as Up, Down); Up and Down go on from there (Reline\'s history-search; your inputrc decides)'
           doc 'Alt-Up Alt-Down', 'step the number at the cursor and run the line again (UI::NudgeKeys)'
           doc 'Alt-S-Up/Down Ctrl-Alt-Up/Down', 'a fine step (one more decimal), a coarse step (10)'
           doc 'Alt-S-Left/Right', 'the cursor to the previous, next number'
@@ -95,6 +104,7 @@ module MB
           doc 'any NAV key', 'that action, then back where you were (z zooms, u undoes, ...)'
           doc 'arrows Tab 1-9 p', 'focus a pane and go into it, as Enter would'
           doc 'a k t e i ...', 'jump into that pane'
+          doc 'q', 'close the screen, as NAV q (ui off)'
           doc 'Ctrl-W', 'the pane focused before, gone into (again: back)'
           doc 'Ctrl-]', 'stay in NAV'
           doc 'Esc', 'back, nothing done'
@@ -189,6 +199,7 @@ module MB
           ['F2', 'KEYS (the tiled :keys screen)', 'KEYS (the tiled :keys screen)'],
           ['Ctrl-W', 'Reline: delete a word (in the tiles: one NAV key)', 'Reline: delete a word'],
           ['Alt-PgUp Alt-PgDn', 'the terminal\'s own (scrollback: Shift-PgUp)', 'the terminal\'s own'],
+          ['Up Down PgUp PgDn', 'history in the order lines ran; PgUp PgDn: lines starting with the text before the cursor', 'history in the order lines ran; PgUp PgDn: lines starting with the text before the cursor'],
           ['Ctrl-BkSp Ctrl-Del', 'delete the word before, after', 'delete the word before, after'],
           ['Ctrl-S-Del', 'delete to the end of the line', 'delete to the end of the line'],
           ['Alt-Up Alt-Down', 'step the number at the cursor, run the line again (Esc then Up/Down within 0.5 s too)', 'step the number at the cursor, run the line again (Esc then Up/Down within 0.5 s too)'],
@@ -268,7 +279,7 @@ module MB
           # inputrc (Tiles::KEY_HELP, built at load time).
           def table(live: true)
             %i[repl nav once grab step].to_h { |m|
-              [m, m == :repl && !live ? merge(REPL_DEFAULTS.help_groups, REPL_DOCS.help_groups) : groups(m)]
+              [m, m == :repl && !live ? merge(REPL_DEFAULTS.help_groups, REPL_DOCS.help_groups) : m == :nav ? groups(m) + PANE_DOCS.help_groups : groups(m)]
             }.merge(elsewhere: [['Outside the tiles', ELSEWHERE.map { |k, band, off| [k, band == off ? "band, no UI: #{band}" : "band: #{band}; no UI: #{off}"] }]])
           end
 

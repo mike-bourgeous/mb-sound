@@ -135,3 +135,7 @@ The maintainer (2026-11-22): "I've got my KRONOS and SQ-80 wired up through a US
 - Not built (design.md has the plan): clock out (24 ppqn, Start/Stop/Continue/Song Position, `clock: true`, through the same timed queue), knobs bound to a destination's CCs, the RtMidi scheduled sender, reconnecting a port that comes back (CC 123 first), port aliases (a name for "Interface MIDI 1"), activity blips for sources.
 
 Registers (note-within-1, 2026-11-22): `stream.within(E1..E2)` / `midi.within(60.hz..120.hz)` moves notes by octaves into a range, keeping their degrees (`Transform::Within`, a NoteMap: note-offs and poly pressure follow the moved note); the same rules as `Clip#within` and `GraphNode#within` (sequences.md, Registers).
+
+## Through a server restart (reconnect-1, 2026-12-06)
+
+JACK MIDI ports (`MIDI::Input`, `MIDI::Output`) reopen in place under the same names when the JACK server comes back (`#reopen`, run by `Reconnector`), and their connections (keyboards, synths, `wire`s) are made again from what the server announced before it went (audio_io.md, "Reconnecting").  While the server is gone, inputs read nothing and outputs drop what they send instead of raising on the render thread (a live source's read raised inside its player before, which stopped the player).  Messages queued in the old ports are gone.  RtMidi ports (ALSA sequencer, CoreMIDI) don't depend on an audio server and stay as they are.

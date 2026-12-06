@@ -21,20 +21,38 @@ module MB
         end
 
         # The built-in looks:
-        # - :scope - Braille lines (2x4 dots per cell), box axes, dotted grid
+        # - :braille - Braille lines (2x4 dots per cell), box axes, dotted
+        #   grid (also :scope, its name until ui-looks-1; see LOOK_ALIASES)
         # - :blocks - half blocks (1x2 colored pixels per cell), filled areas
         # - :mosaic - sextants (2x3, two colors per cell), labels only
         # - :quad - quadrants (2x2, two colors per cell), box axes
         # - :spark - eighth blocks (1x8 per cell), filled, no axes
         # - :ascii - plain ASCII (1x3 per cell), no color
         LOOKS = {
-          scope: Look.new(name: :scope, canvas: :braille, frame: :box, grid: true),
+          braille: Look.new(name: :braille, canvas: :braille, frame: :box, grid: true),
           blocks: Look.new(name: :blocks, canvas: :half, frame: :box, fill: true),
           mosaic: Look.new(name: :mosaic, canvas: :sextant, frame: :ticks),
           quad: Look.new(name: :quad, canvas: :quadrant, frame: :box),
           spark: Look.new(name: :spark, canvas: :eighths, frame: :none, fill: true),
           ascii: Look.new(name: :ascii, canvas: :ascii, frame: :ascii, color: :none),
         }.freeze
+
+        # Other names of looks: :scope was the Braille look's name until
+        # ui-looks-1 (2026-12-06), kept so saved layouts and old lines work.
+        LOOK_ALIASES = { scope: :braille }.freeze
+
+        # The look named +name+'s canonical name (a Symbol; aliases resolved,
+        # Strings taken), or +name+ unchanged when it names no look.
+        def self.look_name(name)
+          sym = name.respond_to?(:to_sym) ? name.to_sym : name
+          LOOK_ALIASES.fetch(sym, sym)
+        end
+
+        # The names a look may be given, for error messages: the looks, then
+        # the aliases ("(:scope is :braille)").
+        def self.look_names_text
+          "#{LOOKS.keys.map(&:inspect).join(', ')}; #{LOOK_ALIASES.map { |a, l| "#{a.inspect} is #{l.inspect}" }.join(', ')}"
+        end
 
         # [dot columns, dot rows] per character cell for each canvas.
         CANVASES = {
@@ -51,7 +69,7 @@ module MB
         # The look, color mode, and theme for options as Text.render takes
         # them: [Look, color mode Symbol, Theme].
         def self.options(look, color, theme)
-          look = look.is_a?(Look) ? look : LOOKS.fetch((look || Terminal.look).to_sym) { raise ArgumentError, "Unknown look #{look.inspect} (#{LOOKS.keys.join(', ')})" }
+          look = look.is_a?(Look) ? look : LOOKS.fetch(look_name(look || Terminal.look)) { raise ArgumentError, "Unknown look #{look.inspect} (#{look_names_text})" }
           color = (color || look.color || Terminal.color_mode).to_sym
           color = :ansi256 if color == :'256'
           [look, color, Theme[theme || Terminal.theme]]

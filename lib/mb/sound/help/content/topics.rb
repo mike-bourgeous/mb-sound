@@ -63,9 +63,12 @@ module MB
         Choose them first: `latency :low` and `use_output` start a new
         session without the set's tracks, knobs, and scenes (a line says
         what they dropped), so run them before building a set, or start
-        with AUDIO_PROFILE=low.
+        with AUDIO_PROFILE=low.  When the audio server or sound card goes
+        away (PipeWire restarted, an interface unplugged), mb-sound
+        reconnects by itself for a minute and plays on with the set;
+        `reconnect` tries again by hand.
       TEXT
-      commands :read, :write, :list, :file_input, :file_output, :input, :output, :use_output, :latency, :loopback, :close_outputs
+      commands :read, :write, :list, :file_input, :file_output, :input, :output, :use_output, :latency, :reconnect, :loopback, :close_outputs
       note :audio_io
       see :record
       section do |d|
@@ -2156,6 +2159,8 @@ module MB
       about <<~TEXT
         The take logs every line and where each change landed (`take.save`
         replays it exactly; `take.save :tmp, 'a note'` keeps a note in it;
+        `take.save_debug :tmp, 'a note'` also keeps what the console
+        printed, as comments, for debugging;
         a replay never writes to your library: its `save` lines keep the
         graph in memory for later `preset` lines).  `rec`/`capture` record MIDI into armed tracks
         (loops follow the timeline's phase; `align: :launch` starts from
@@ -2528,9 +2533,10 @@ module MB
         `ui.perf :report`, `:stop`, `:save`; `ui.perf :capture` records a
         minute of the tiles and the sound screen in your terminal and saves
         it under tmp/ui-perf/captures/ (`ui.perf :cancel` stops it early).
-        `ui.smooth :on` (off by default; `ui.smooth` says which) makes the
+        Smooth frames are on by default (`ui.smooth :off` or
+        MB_SOUND_UI_SMOOTH=0 turn them off; `ui.smooth` says which): the
         scope and meters change on every frame at any buffer size and typing
-        show at once: a snapshot after every buffer, frames timed to them,
+        shows at once: a snapshot after every buffer, frames timed to them,
         and the console's echo waking the screen.  A terminal may show
         fewer frames than are written: Konsole before 26.04 shows a frame
         only 10 ms after output stops, so frames written closer show
@@ -2552,7 +2558,12 @@ module MB
 
         Your own panes: `pane :name do |c, s| ... end` (s a snapshot of the
         session, c the pane's canvas); arrange them with `layout`, keep a
-        layout with `ui.save`.  `ui.split :v`, `ui.zoom`, `ui.show :cpu`,
+        layout with `ui.save`.  `ui :blank` is just the console under the
+        transport bar (`ui.close :transport` for the console alone).  Plot
+        panes draw in Braille dots; `l` on a focused scope or spectrum
+        steps through the other looks (`ui.look :quad`), and `ui.show
+        :scope, look: :quad, rate: 30` sets a pane's options as it shows
+        it.  `ui.split :v`, `ui.zoom`, `ui.show :cpu`,
         `ui.save :mine` change the tiles from the prompt; a pane grows
         with Shift and the arrows in NAV (Ctrl-Shift: 5 at a time; on the
         REPL, Shift-Up makes it taller upwards) or `ui.resize :up, 5,

@@ -44,6 +44,9 @@ ENV['MB_SOUND_SPEED_WARNINGS'] ||= '0'
 # specs of the pacing set a UI::TerminalProfile themselves.
 ENV.delete('KONSOLE_VERSION')
 ENV.delete('MB_SOUND_UI_PACE')
+# Smooth frames are the default (ui-looks-1): specs see the default, not
+# a shell's MB_SOUND_UI_SMOOTH=0 or a part's own variable.
+%w[MB_SOUND_UI_SMOOTH MB_SOUND_UI_EVERY_BUFFER MB_SOUND_UI_SNAPSHOT_TIMED MB_SOUND_UI_ECHO_WAKE].each { |v| ENV.delete(v) }
 
 require 'mb/util'
 require 'mb/m/rspec_matchers'

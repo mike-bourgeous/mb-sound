@@ -388,7 +388,13 @@ RSpec.describe(MB::Sound::UI::Tiles, :aggregate_failures) do
   end
 
   it 'measures the frames it writes (fps), apart from the target, and shows them with NAV f (ux-1 item 12)' do
-    start(fps: 20, source: -> { ui_fake_snapshot(t: MB::U.clock_now, seq: (MB::U.clock_now * 100).to_i, scope_phase: MB::U.clock_now) })
+    # (240 columns: the status row is right-aligned and cut at its left,
+    # and under load the readout grows to about 170 characters, "28/30 Hz
+    # (transport 12/s) · 27 written · paint 12.1 write 0.7 wait 18.2+1.2 ms
+    # · late p99 12.6 / stall 89 ms · 1 missed · 44 kB/s · rates level 2
+    # (painter 0.50 of a frame, render 0.31)", so at 100 columns the counts
+    # this checks were cut off in loaded merge gates, 2026-12-06)
+    start(cols: 240, fps: 20, source: -> { ui_fake_snapshot(t: MB::U.clock_now, seq: (MB::U.clock_now * 100).to_i, scope_phase: MB::U.clock_now) })
     expect(@tiles.target_fps).to eq(20)
     sleep 2.1
     expect(@tiles.fps).to be_between(17, 21) # the painter's refreshes, as the status line counts them (ui-api-1)
@@ -399,7 +405,10 @@ RSpec.describe(MB::Sound::UI::Tiles, :aggregate_failures) do
     expect(@term.wait_for(' NAV ')).to eq(true)
     @term.type('f')
     # Refreshes against the target, frames written, and where a frame's time goes (ux-1 r3 item 23)
-    expect(@term.wait_for(%r{\d+/30 Hz · \d+ written · paint \d+\.\d write \d+\.\d wait \d+\.\d\+\d+\.\d ms})).to eq(true), @term.lines.last
+    # (a slow live pane's rate comes after the Hz under load: "(transport 12/s)")
+    readout = %r{\d+/30 Hz(?: \([^)]*\))? · \d+ written · paint \d+\.\d write \d+\.\d wait \d+\.\d\+\d+\.\d ms}
+    expect(@term.wait_for(readout)).to eq(true), @term.lines.last
+    expect(@tiles.frame_rate[:text]).to match(/\A#{readout}/) # (the readout alone, whatever the row's width)
     expect(@tiles.stats[:pacing]).to include(:refreshes, :written, :paint_ms, :write_ms, :oversleep_ms, :skipped)
     stats = @tiles.stats
     expect(stats[:pane_cpu_ms].keys).to include(:meters, :scope)
@@ -511,6 +520,42 @@ RSpec.describe(MB::Sound::UI::Tiles, :aggregate_failures) do
       expect(@term.wait_for(' NOTES ')).to eq(true), @term.text # (ui.page keeps a caller's title)
       @term.write('q')
       expect(wait_settled(@tiles) { @tiles.tiler.focus == :tracks && !@tiles.tiler.layout.panes.include?(:page) }).to eq(true), state.inspect
+    end
+
+    # ui-friction-7, the maintainer: "I'd also like empty `/` to go to the
+    # next match, and empty `?` to go to the previous match or search
+    # upward"; the screen's keys stay a NAV key away
+    it 'searches up with ? in the page, / or ? and Enter alone stepping, and shows the keys from Ctrl-] ? or Ctrl-W ?' do
+      start(:studio, rows: 40, cols: 120)
+      MB::Sound::UI.instance_variable_set(:@tiles, @tiles)
+      @tiles.page((1..12).map { |i| i.even? ? "row #{i} needle" : "row #{i}" }.join("\n"), title: 'notes')
+      expect(wait_settled(@tiles) { state == %i[page pane] }).to eq(true), state.inspect
+      @term.type('?')
+      expect(@term.wait_for(/^\?/)).to eq(true), @term.text # (a prompt, not the key overlay)
+      expect(@tiles.key_help?).to eq(false)
+      @term.type("needle\r")
+      expect(wait_until { page_pane.match == 5 }).to eq(true), page_pane.match.inspect # (the last of six: upward)
+      expect(@term.wait_for('?needle  match 6 of 6')).to eq(true), @term.text
+      @term.type("?\r")
+      expect(wait_until { page_pane.match == 4 }).to eq(true), page_pane.match.inspect
+      @term.type("/\r")
+      @term.type("/\r")
+      expect(wait_until { page_pane.match == 0 }).to eq(true), page_pane.match.inspect # (wrapping)
+      @term.type('Z')
+      expect(@term.wait_for('Ctrl-] then ? lists')).to eq(true), @term.text
+      @term.write("\x1d")
+      expect(wait_mode(@tiles, :nav)).to eq(true)
+      @term.type('?')
+      expect(wait_until { @tiles.key_help? }).to eq(true)
+      expect(@term.wait_for("the screen's keys (? here searches up")).to eq(true), @term.text # (the page's keys listed first)
+      @term.write("\e")
+      expect(wait_until { !@tiles.key_help? }).to eq(true)
+      @term.write("\x1d")
+      expect(wait_settled(@tiles) { state == %i[page pane] }).to eq(true), state.inspect
+      @term.write("\x17?")
+      expect(wait_until { @tiles.key_help? }).to eq(true)
+      @term.write("\e")
+      expect(wait_settled(@tiles) { state == %i[page pane] }).to eq(true), state.inspect # (back in the page)
     end
 
     # (ux-friction-3: from the drums topic's "Commands" rows he retyped

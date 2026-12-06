@@ -78,6 +78,17 @@ RSpec.describe(MB::Sound::Take) do
     rows = ->(r) { r.lines.map { |l| l.to_h.merge(code: l.code.chomp) } } # (heredocs end lines)
     expect(rows.(script)).to eq(rows.(direct))
     expect(script.ends).to eql(direct.ends)
+
+    # A debug take (take.save_debug: console output as comments) reads
+    # back as the same replay (take-output-1)
+    t.add_printed(t.lines.first, "printed by a line, with RUBY and 'quotes'")
+    t.add_printed(nil, 'printed between lines =begin')
+    debug = t.to_ruby(printed: true)
+    expect(debug).to include('  # printed: printed by a line', '  # printed at ')
+    script = eval(debug.sub(/\.main\(ARGV, __FILE__\)\n\z/, "\n")[/^MB::Sound::Take::Replay\.new.*/m], TOPLEVEL_BINDING) # rubocop:disable Security/Eval
+    start.(direct).each { |k, v| expect(RubyValueCheck.same?(start.(script)[k], v)).to eq(true), "#{k}: #{v.inspect} read back as #{start.(script)[k].inspect}" }
+    expect(rows.(script)).to eq(rows.(direct))
+    expect(script.ends).to eql(direct.ends)
   end
 
   it 'records lines with their issue times and where their changes landed' do

@@ -12,7 +12,7 @@ RSpec.describe('bin/plot_gallery.rb') do
     ids = html.scan(/ id="([^"]+)"/).flatten
     expect(ids.uniq.length).to eq(ids.length)
 
-    expect(File.read(File.join(dir, 'scope_waveform.ans'))).to include("\e[38;2;")
+    expect(File.read(File.join(dir, 'braille_waveform.ans'))).to include("\e[38;2;")
     expect(File.read(File.join(dir, 'paper_spectrum.svg'))).to start_with('<svg')
   end
 

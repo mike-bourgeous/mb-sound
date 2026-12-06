@@ -88,7 +88,7 @@ RSpec.describe(MB::Sound::Plot::Live, :aggregate_failures) do
     expect(live.layouts).to eq(3)
     live.redraw(plot.waveform(Numo::DFloat[3, -3, 3], title: nil))
     expect(live.layouts).to eq(4)
-    expect(live.inspect).to include('60x16', 'scope', '4 layouts')
+    expect(live.inspect).to include('60x16', 'braille', '4 layouts')
   end
 
   it 'blits the same chart again without drawing it, and draws a new one' do

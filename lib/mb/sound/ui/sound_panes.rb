@@ -297,14 +297,10 @@ module MB
                 km[4] = " #{Panes.fmt(spec.range.begin)}..#{Panes.fmt(spec.range.end)}#{spec.curve == :exp ? ' exp' : ''}".freeze
               end
               range = c.w < 40 ? '' : km[4]
-              # (a constant-width meter: the value's column is as wide as
-              # the knob's widest; ux-friction-6)
-              unit = spec.unit
-              uw = unit ? unit.length + 1 : 0
-              numw = Panes.knob_column(Panes.knob_width(spec), value, uw, c.w - x - range.length - 3)
-              mw = (c.w - x - numw - uw - range.length - 3).clamp(3, 32)
-              x = c.meter(spec.position(value.to_f).to_f, width: mw, x: x + 1, y: y, role: :key)
-              x = Panes.knob_value(c, x + 1, y, value, unit, numw, turning ? :queued : :text)
+              # (the bar to the range, at most 40 cells, the value over its
+              # end: its width never moves; ui-friction-7)
+              x = Panes.knob_meter(c, x + 1, y, (c.w - x - range.length - 2).clamp(3, 40), spec, value,
+                                   role: turning ? :queued : :text, over: turning ? :queued : :key)
               c.text_fit(x, y, range, [c.w - x, 0].max, :dim)
               y += 1
               i += 1
@@ -1348,9 +1344,7 @@ module MB
           # whole rather than caching it and moving only the playhead.
           def priority = @playhead ? :live : :list
 
-          def plot?
-            true
-          end
+          include PlotLook
 
           def draw(c, s, state, look: nil)
             w = c.w
@@ -1366,7 +1360,7 @@ module MB
               key = node_key(n)
             end
             cells = c.grid.class
-            lk = look && look != :auto ? look : Scope.auto_look(w, h)
+            lk = PlotLook.resolve(look, w, h)
             if key && @playhead
               # (an envelope's playhead moves every frame: built and drawn
               # here, as the frame's own picture)
@@ -1534,9 +1528,7 @@ module MB
           def initialize = super(:render, rate: 10, height: 12, width: 48, needs: [:inspect, :render], title: 'render', min_height: 3,
                                           description: 'a preview of one note through a copy of the inspected voice: a settled cycle, its spectrum, the envelope, peak, RMS, LUFS, redone when its knobs change')
 
-          def plot?
-            true
-          end
+          include PlotLook
 
           # The pane's PatchRender::Driver in +state+ (made on first use).
           def self.driver(state) = (state[:driver] ||= PatchRender::Driver.new)
@@ -1606,7 +1598,7 @@ module MB
             end
             state[:want_of] = [body.w, body.h, state[:view], look, body.grid.class, state[:cursor_time], state[:cursor_freq], state[:reference]]
             areas = Render.areas_of(body, state[:view] || :all).map { |view, a|
-              lk = look && look != :auto ? look : Scope.auto_look(a.w, a.h)
+              lk = PlotLook.resolve(look, a.w, a.h)
               [view, a.x - body.x, a.y - body.y, a.w, a.h, lk, body.grid.class].freeze
             }.freeze
             state[:want] = [areas, state[:cursor_time], state[:cursor_freq], state[:reference] != false].freeze
@@ -1706,7 +1698,7 @@ module MB
           # Draws +chart+ into +body+ through a Plot::Live kept per view.
           def plot(body, chart, state, view, look)
             cells = body.grid.class
-            lk = look && look != :auto ? look : Scope.auto_look(body.w, body.h)
+            lk = PlotLook.resolve(look, body.w, body.h)
             lives = (state[:lives] ||= {})
             live, was = lives[view]
             if live.nil? || live.width != body.w || live.height != body.h || was != [cells, lk]

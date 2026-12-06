@@ -20,6 +20,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_midi_zero_based: 'MIDI::Channel.zero_based: channel arguments read 0-based while an old take\'s line replays',
     mb_sound_span: 'the span a Session renders on this thread (Session.span; render path)',
     mb_sound_plan_deferral: 'the plan rebuild deferral of the render (render path)',
+    mb_sound_render_session: 'the Session whose render thread this is (Session::Reconnect: a write to a gone output ends the thread there)',
     mb_sound_tee_new_branches: 'Tee.collect_branches: branches made while building',
     mb_sound_warming_for: 'Warming#warm: the session a warm-up thread warms for (its render lock raises there: Changes::RenderLock)',
     mb_sound_tee_rate_pins: 'Tee.pin_rates: branches resampled out of an oversample region',
@@ -55,6 +56,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_param_peek: 'MIDI::Param.peek: reads that decide nothing',
     mb_sound_color_text: 'ColorPolicy.with_color: text made for the tiled screen\'s page pane keeps its colors whatever the output',
     scene_profile: 'bin/scene_profile.rb measurements',
+    mb_sound_output_quiet: 'Take::Output.quiet: what this thread prints is not kept with the take (UI frames, the live scope, nested warning hooks)',
   }.freeze
 
   it 'lists every thread-local key in lib/, bin/, and gems/ with what it holds' do

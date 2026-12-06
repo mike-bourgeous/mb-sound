@@ -55,7 +55,7 @@ RSpec.describe('UI listings', :aggregate_failures) do
     expect(tiles.size.to_s).to eq('40x120')
     s = l.panes.find { |p| p.name == :scope }
     expect(s.rect.to_s).to eq('120x39+0+0') # (the tree now, before a frame drew it)
-    expect(s).to have_attributes(zoomed: true, focused: true, kind: :scope, look: :scope)
+    expect(s).to have_attributes(zoomed: true, focused: true, kind: :scope, look: :braille)
     tiles.zoom(:scope)
     tiles.refresh(0.0)
     l = tiles.list

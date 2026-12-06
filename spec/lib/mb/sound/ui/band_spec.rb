@@ -58,7 +58,7 @@ RSpec.describe(MB::Sound::UI::Band, :aggregate_failures) do
     expect(lines.pop).to eq(BAND_RULE) # (the rule toward the console)
     expect(lines[1]).to match(/\ATRACKS +QUEUED +KNOBS\z/)
     expect(lines[2]).to match(/cut +█+[▏▎▍▌▋▊▉]? +2400 Hz\z/)
-    expect(lines[3]).to match(/drive +█+[▏▎▍▌▋▊▉]? +0\.3\z/)
+    expect(lines[3]).to match(/drive +█+[▏▎▍▌▋▊▉]? +0\.30\z/)
     cpu = lines.index { |l| l.include?('MASTER') }
     expect(lines[cpu + 1]).to include('all  31% max 45%')
     # Parts by load, the master and buses included
@@ -145,6 +145,10 @@ RSpec.describe(MB::Sound::UI::Band, :aggregate_failures) do
   end
 
   it 'redraws each pane at its own rate, passing the GVL between panes' do
+    # (deadline pacing: frames timed to snapshots, on by default since
+    # ui-looks-1, move the 8/s panes' turns by a frame)
+    timed = MB::Sound::UI::FrameRate.snapshot_timed
+    MB::Sound::UI::FrameRate.snapshot_timed = false
     band, = ui_fake_band(:deck)
     band.start(thread: false)
     drawn = Hash.new(0)
@@ -164,6 +168,8 @@ RSpec.describe(MB::Sound::UI::Band, :aggregate_failures) do
     expect(drawn).to eq(transport: 51, form: 8, tracks: 8, queue: 5, knobs: 51, meters: 51, cpu: 5, scope: 51)
     expect(Thread).to have_received(:pass).exactly(drawn.values.sum).times
     expect(band.stats[:yields]).to eq(drawn.values.sum)
+  ensure
+    MB::Sound::UI::FrameRate.snapshot_timed = timed unless timed.nil?
   end
 
   it 'shows a failing pane as an error and keeps drawing the others' do

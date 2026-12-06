@@ -1,0 +1,170 @@
+# Audio coming back after its device or server went away (reconnect-1; the
+# maintainer's pick of 2026-12-06, "Auto, keep playing").  These examples
+# stop miniaudio's null device under a realtime Session, as an unplugged
+# interface would (FastAudio::Playback#stop_device); the JACK and PipeWire
+# server restarts are in reconnect_jack_spec.rb.
+RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
+  R = MB::Sound::Reconnector unless defined?(R)
+
+  after(:each) do
+    @session&.close
+    @out&.close
+    R.reset!
+  end
+
+  # A realtime Session on the null device playing a ramp (one step a
+  # sample), with a tap keeping each buffer's frame and its first and last
+  # value.
+  def ramp_session
+    @out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:null], adaptive: false, conceal: false, capture: 48000)
+    @session = MB::Sound::Session.new(output: @out, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+    @taps = Queue.new
+    @session.add_tap { |mix| @taps << [@session.frame, mix[0][0], mix[0][-1]] }
+    @session.add(1.constant.integral(per: :sample) * 1e-6, name: :ramp)
+    wait_until!('the render thread writing') { @out.stats[:frames_written] > 4 * @session.buffer_size }
+    @session
+  end
+
+  def render_thread_alive?
+    @session.instance_variable_get(:@thread)&.alive?
+  end
+
+  def taps
+    list = []
+    list << @taps.pop until @taps.empty?
+    list
+  end
+
+  describe 'DeviceOutput#reopen' do
+    it 'opens the same device again in the same object after it stopped' do
+      @out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:null], adaptive: false)
+      old = @out.instance_variable_get(:@playback)
+      expect(@out.reconnect_needed?).to eq(false)
+
+      old.stop_device
+      expect(@out.stopped?).to eq(true)
+      expect(@out.reconnect_needed?).to eq(true)
+      expect { @out.write([Numo::SFloat.zeros(64)] * 2) }.to raise_error(MB::Sound::FastAudio::Error, /stopped/)
+
+      expect(@out.reopen).to equal(@out)
+      expect(old.closed?).to eq(true)
+      expect(@out.stopped?).to eq(false)
+      expect(@out.reconnect_needed?).to eq(false)
+      expect(@out.write([Numo::SFloat.zeros(64)] * 2)).to eq(64)
+    end
+  end
+
+  it 'stops the render thread quietly, keeps the set, and plays on from where sound stopped, faded in' do
+    ramp_session
+    MB::Sound::Session.with_context(session: @session) { MB::Sound.knob(:cut, 800.0, range: 100.0..4000.0) }
+    before = taps
+
+    expect {
+      @out.instance_variable_get(:@playback).stop_device
+      wait_until!('the session waiting') { @session.reconnecting? }
+      wait_until!('audio back') { R.state == :connected && render_thread_alive? && !@session.reconnecting? }
+      wait_until!('buffers after the reconnect') { @taps.length > 4 }
+    }.to output(/\AAudio: the output "NULL Playback Device" stopped; reconnecting in the background for up to a minute \(`reconnect` tries now\)\nAudio is back after [\d.]+ s\n\z/).to_stderr
+
+    after = taps
+    all = before + after
+    expect(all.each_cons(2).map { |a, b| b[0] - a[0] }.uniq).to eq([@session.buffer_size]) # (no buffer lost or repeated)
+    # (each buffer starts one step after the last one ended: one sample's
+    # step of the ramp, at the master gain)
+    step = (all[0][2] - all[0][1]) / (@session.buffer_size - 1)
+    expect(all.each_cons(2).map { |a, b| ((b[1] - a[2]) / step).round(3) }.uniq).to eq([1.0])
+    # (what the new playback played: silence, then the first buffer faded
+    # in over PauseFade::FADE_SECONDS)
+    fade = (MB::Sound::Session::PauseFade::FADE_SECONDS * 48000).round
+    played = first = nil
+    wait_until!('the first buffer played') {
+      played = @out.captured[0]
+      first = (0...played.length).find { |i| played[i] != 0 }
+      first && played.length > first + fade
+    }
+    expect(played[first].abs).to be < 0.02 * played[first + fade].abs
+    expect(@session.render_error).to eq(nil)
+    expect(@session.players.keys).to eq([:ramp])
+    expect(@session.knobs.keys).to eq([:cut])
+    expect(@out.stopped?).to eq(false)
+  end
+
+  it 'stays paused when the session was paused' do
+    ramp_session
+    @session.paused = true
+    wait_until!('paused') { @session.pause_state == :paused }
+
+    expect {
+      @out.instance_variable_get(:@playback).stop_device
+      wait_until!('the session waiting') { @session.reconnecting? }
+      wait_until!('audio back') { R.state == :connected && render_thread_alive? }
+    }.to output(/Audio is back/).to_stderr
+    frame = @session.frame
+    wait_until!('silence written') { @out.stats[:frames_written] > 4 * @session.buffer_size }
+    expect(@session.pause_state).to eq(:paused)
+    expect(@session.frame).to eq(frame) # (nothing renders while paused)
+
+    @session.paused = false
+    wait_until!('playing') { @session.pause_state == :playing }
+  end
+
+  it 'gives up after a minute, says how to try again, and `reconnect` brings it back' do
+    ramp_session
+    now = 1000.0
+    allow(R).to receive(:clock) { now }
+    allow(@out).to receive(:reopen).and_raise(MB::Sound::FastAudio::Error, 'no device yet')
+
+    expect {
+      @out.instance_variable_get(:@playback).stop_device
+      wait_until!('a failed attempt') { R.last_error }
+      now += 60
+      wait_until!('giving up') { R.state == :gave_up }
+    }.to output(/stopped; reconnecting.*\nAudio: still gone after 60 s \(no device yet\); `reconnect` tries again\n\z/).to_stderr
+    expect(R.instance_variable_get(:@thread)).to eq(nil)
+
+    # (nothing starts the render thread while the output is gone)
+    @session.add(220.hz.sine.at(0.01), name: :more)
+    expect(render_thread_alive?).to be_falsey
+    expect(@session.reconnecting?).to eq(true)
+
+    expect { expect(R.reconnect).to eq(false) }.to output("Audio: still gone (no device yet); `reconnect` tries again\n").to_stdout
+
+    allow(@out).to receive(:reopen).and_call_original
+    now += 5
+    expect { expect(R.reconnect).to eq(true) }.to output("Audio is back after 65.0 s\n").to_stderr
+    wait_until!('rendering') { render_thread_alive? && @taps.length > 2 }
+    expect(R.state).to eq(:connected)
+    expect(@session.players.keys).to contain_exactly(:ramp, :more)
+  end
+
+  it 'says there is nothing to reconnect while audio is connected' do
+    expect { expect(R.reconnect).to eq(true) }.to output("Audio is connected; nothing to reconnect\n").to_stdout
+  end
+
+  it 'is the console command `reconnect`, with a help page' do
+    expect { expect(MB::Sound.reconnect).to eq(true) }.to output("Audio is connected; nothing to reconnect\n").to_stdout
+    require 'mb/sound/help' # (help loads at the first `help`: HelpAutoload)
+    expect(MB::Sound::Help::TOPICS.fetch(:files).commands).to include(:reconnect)
+  end
+
+  it 'forgets a Session that closes while it waits' do
+    ramp_session
+    allow(@out).to receive(:reopen).and_raise(MB::Sound::FastAudio::Error, 'no device yet')
+    expect {
+      @out.instance_variable_get(:@playback).stop_device
+      wait_until!('waiting') { @session.reconnecting? }
+    }.to output(/stopped; reconnecting/).to_stderr
+    @session.close
+    expect(@session.reconnecting?).to eq(false)
+  end
+
+  it 'has a transition for every event in every state it can be in' do
+    states = R::TRANSITIONS.keys.map(&:first).uniq
+    expect(states).to contain_exactly(:connected, :retrying, :gave_up)
+    states.each do |s|
+      expect(R::TRANSITIONS).to include([s, :lost]), "#{s} + :lost"
+      expect(R::TRANSITIONS).to include([s, :back]), "#{s} + :back"
+    end
+    expect(R::TRANSITIONS.values.uniq).to contain_exactly(:connected, :retrying, :gave_up)
+  end
+end

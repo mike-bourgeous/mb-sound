@@ -613,11 +613,12 @@ module MB::Sound
       design_line: [nil, 'design: the console line that opens the sound-design screen (default: the acid bass)', String],
       key_rate: [nil, 'design: knob turns per second by arrow keys (default 8.3; 0 for none, e.g. an LFO patch held)', Float],
       out_latency: [nil, 'Output latency the null output reports, in buffers (a device\'s queue: meters and scopes show what is heard)', Float],
-      smooth: [false, 'ui.smooth :on: every-buffer snapshots, snapshot-timed frames, and echo wake (off by default)'],
+      smooth: [false, 'ui.smooth :on: every-buffer snapshots, snapshot-timed frames, and echo wake (the default since ui-looks-1; see --smooth-off)'],
+      smooth_off: [false, 'ui.smooth :off: none of the three (as MB_SOUND_UI_SMOOTH=0); the parts\' own options turn single ones back on'],
       live_waves: [false, 'ui.waves :live (MB_SOUND_UI_WAVES=live, passed to each scenario)'],
-      every_buffer: [false, 'Snapshots at every render buffer the painter took the last one in (UI::Feed.every_buffer; an option)'],
-      echo_wake: [false, 'The REPL\'s echo wakes the painter once after each key (UI::Tiles.echo_wake; an option)'],
-      snapshot_timed: [false, 'Frames timed to the render thread\'s snapshots (UI::FrameRate.snapshot_timed; an option)'],
+      every_buffer: [false, 'Snapshots at every render buffer the painter took the last one in (UI::Feed.every_buffer; on by default, for --smooth-off)'],
+      echo_wake: [false, 'The REPL\'s echo wakes the painter once after each key (UI::Tiles.echo_wake; on by default, for --smooth-off)'],
+      snapshot_timed: [false, 'Frames timed to the render thread\'s snapshots (UI::FrameRate.snapshot_timed; on by default, for --smooth-off)'],
       file_watch: [false, 'Record file system calls from the screen\'s threads (UI::FileWatch)'],
       gc_off: [false, 'Diagnosis: GC disabled while recording (what the garbage collector costs the waits; memory grows)'],
       late: [false, 'With --holders: which calls hand the GVL to the render thread late (FastUI::GVLYield.late_log), and the render waits over 2 ms that overlap a GC step'],
@@ -630,6 +631,7 @@ module MB::Sound
       quiet_header: [false, 'Skip the header line (one scenario of a multi-scenario run)'],
     ) { |_args, p|
       ENV['AUDIO_PROFILE'] = p.latency.to_s if p.latency
+      UI::Feed.every_buffer = UI::FrameRate.snapshot_timed = UI::Tiles.echo_wake = false if p.smooth_off
       UI::Feed.every_buffer = UI::FrameRate.snapshot_timed = UI::Tiles.echo_wake = true if p.smooth
       if p.live_waves
         ENV['MB_SOUND_UI_WAVES'] = 'live'
@@ -663,6 +665,7 @@ module MB::Sound
             args.push(flag, v.to_s) unless v.nil?
           end
           args << '--smooth' if p.smooth
+          args << '--smooth-off' if p.smooth_off
           args << '--every-buffer' if p.every_buffer
           args << '--snapshot-timed' if p.snapshot_timed
           args << '--echo-wake' if p.echo_wake

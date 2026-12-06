@@ -126,6 +126,10 @@ Pry.config.hooks.add_hook(:after_eval, :mb_sound_device_report) { |_result, _pry
 # The take saves itself every minute to the user data dir (autosave_*.rb), so
 # even a crash leaves it.
 MB::Sound::Take.current.autosave!
+# What the console prints (each line's output, and lines other threads print
+# between commands) is kept with the take, ANSI escapes removed, within limits;
+# only `take.save_debug` writes it, as comments (see MB::Sound::Take::Output)
+MB::Sound::Take::Output.install!
 Pry.config.hooks.add_hook(:before_eval, :mb_sound_take) { |code, _pry| MB::Sound::Take.current.begin_line(code) }
 Pry.config.hooks.add_hook(:after_eval, :mb_sound_take) { |_result, _pry| MB::Sound::Take.current.end_line }
 
@@ -156,6 +160,11 @@ MB::Sound::UI::EnterSubmits.install!
 MB::Sound::UI::FirstLineSpaces.install!
 MB::Sound::UI::BackspaceJoins.install!
 MB::Sound::UI::NudgeKeys.install!
+
+# Up and Down walk the lines in the order they ran, as the screen shows them:
+# repeats stay, and edits to a recalled line are dropped once a line runs
+# (MB::Sound::UI::ReplHistory)
+MB::Sound::UI::ReplHistory.install!
 
 # Pry 0.16 reads with Reline's multiline editor, which treats piped input as
 # one paste and evaluates it as a single block (so `printf 'a\nb\n' |

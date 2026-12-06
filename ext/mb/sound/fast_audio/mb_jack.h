@@ -32,10 +32,25 @@
 #define MB_JACK_KIND_MIDI 0x1
 #define MB_JACK_KIND_OUTPUT 0x2
 
+// Connections remembered for a reconnect (see mb_jack_remembered), and the
+// longest full port name kept (JACK's own limit is 320 bytes with the
+// terminator: a 64-byte client name, ':', and a 256-byte port name)
+#define MB_JACK_MAX_MEMORY 256
+#define MB_JACK_NAME_MAX 336
+
 #define MB_JACK_AUDIO_TYPE "32 bit float mono audio"
 #define MB_JACK_MIDI_TYPE "8 bit raw midi"
 
 struct mb_jack_unit;
+
+// A connection of one of the client's ports (see mb_jack_remembered): the
+// port's name without the client prefix, the other port's full name, and
+// whether ours is the output (the connection's source).
+struct mb_jack_connection {
+	char ours[MB_JACK_NAME_MAX];
+	char other[MB_JACK_NAME_MAX];
+	int ours_output;
+};
 
 // Called on JACK's realtime thread for every cycle while attached: no
 // allocation, no blocking, no Ruby.
@@ -70,6 +85,33 @@ int mb_jack_probe(void);
 // Opens the shared client named +name+ if it isn't open yet (in this
 // process).  Returns NULL on success, else a static error message.
 const char *mb_jack_open(const char *name);
+
+// Like mb_jack_open, but tries once, without mb_jack_open's few seconds of
+// retries for a server that answered before (a reconnect's background
+// thread retries on its own, without holding up the process).
+const char *mb_jack_open_once(const char *name);
+
+// True if the shared client was open in this process and the server
+// shut down or dropped it (mb_jack_close forgets it).
+int mb_jack_lost(void);
+
+// How many times the shared client has opened in this process: ports
+// registered under an earlier count are gone (the server dropped that
+// client, or it closed).
+size_t mb_jack_generation(void);
+
+// Copies up to +max+ remembered connections of the client's ports into
+// +out+ and returns how many there are: every connection the server
+// announced (the client's port connect callback) while the client was
+// connected, made by this process or anyone else, frozen when the client
+// is lost (so a reconnect can make them again), cleared when the client
+// closes on purpose.  Empty if libjack lacks jack_set_port_connect_callback.
+int mb_jack_remembered(struct mb_jack_connection *out, int max);
+
+// Forgets the remembered connection of our port +ours+ (no client prefix)
+// to +other+ (a full name), every one of +ours+ if +other+ is NULL, or
+// every one if +ours+ is NULL.
+void mb_jack_forget(const char *ours, const char *other);
 
 // True if the shared client is open in this process and the server hasn't
 // dropped it.

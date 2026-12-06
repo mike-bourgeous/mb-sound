@@ -12,7 +12,11 @@ module MB
       # headers"; ux-notes-2's background bands kept their names), each
       # kept apart from the ordinary roles (a heading in the title's or
       # the ok color doesn't read as one) and readable on the theme's
-      # background.
+      # background; :match and :match_current, search matches and the
+      # current one (drawn reversed: the color is the highlight, the text
+      # takes the terminal's background; ui-friction-7, the maintainer's
+      # "New theme roles"), in each theme its key and warn colors, the
+      # current one bold.
       module Theme
         ROLES = {
           text: [208, 208, 208],
@@ -35,6 +39,8 @@ module MB
           band_mod: [175, 135, 215],
           band_fx: [195, 175, 135],
           band_knobs: [160, 160, 160],
+          match: [95, 215, 255],
+          match_current: [255, 215, 95],
         }.freeze
 
         module_function
@@ -386,6 +392,45 @@ module MB
           x + width
         end
 
+        # A meter (see #meter) +width+ cells wide with +str+ right-aligned
+        # over its end: the bar in +role+ up to the text; the text in
+        # +text_role+ where the bar is empty and reversed in +over+'s color
+        # where it is filled (a cell at least half full), so the bar reads
+        # on through the digits in every theme (the terminal's own
+        # background becomes the digits' color).  A text wider than the
+        # meter starts where the meter does.  Allocates nothing on a native
+        # grid.  Returns the column after the meter (or the text).
+        def meter_text(fraction, str, width: @w, x: 0, y: @row, role: :key, text_role: :text, over: role)
+          f = fraction.to_f
+          f = 0.0 unless f.finite?
+          eighths = (f.clamp(0.0, 1.0) * width * 8).round
+          n = str.length
+          ts = width > n ? width - n : 0
+          if ts > 0
+            run = (Thread.current[:mb_sound_meter_run] ||= +'')
+            run.clear
+            i = 0
+            while i < ts
+              e = eighths - i * 8
+              run << EIGHTHS[e < 0 ? 0 : e > 8 ? 8 : e]
+              i += 1
+            end
+            text(x, y, run, role)
+          end
+          tx = x + ts
+          text(tx, y, str, text_role)
+          k = (eighths + 4) / 8 - ts # (text cells over the filled part: at least half full)
+          k = n if k > n
+          room = @w - tx
+          limit = n > room ? room - 1 : room # (an ellipsis keeps its cell)
+          k = limit if k > limit
+          if k > 0 && y >= 0 && y < @h && tx >= 0
+            attr = Cells::REVERSE | (MB::Term::Themes.bold?(over) ? Cells::BOLD : 0)
+            put_limited(@x + tx, @y + y, str, Cells.pack(Theme.rgb(over)), attr, k)
+          end
+          x + (width > n ? width : n)
+        end
+
         # A sparkline of +values+ from +lo+ to +hi+ (the last values that
         # fit +width+).  Returns the column after it.
         def sparkline(values, lo: 0.0, hi: 1.0, width: @w, x: 0, y: @row, role: :key)
@@ -450,6 +495,7 @@ module MB
       MB::Term::Themes.define(:default, based_on: :default) do
         Theme::ROLES.each { |name, rgb| role name, rgb.dup }
         role :title, Theme::ROLES[:title].dup, bold: true
+        role :match_current, Theme::ROLES[:match_current].dup, bold: true
         GLYPHS[:unicode].each { |k, v| glyphs(:unicode) { public_send(k, v) } if MB::Term::Themes::GLYPH_NAMES.include?(k) }
         GLYPHS[:ascii].each { |k, v| glyphs(:ascii) { public_send(k, v) } if MB::Term::Themes::GLYPH_NAMES.include?(k) }
         glyphs(:unicode) { rule '│'; hrule '─' }
@@ -476,6 +522,8 @@ module MB
         role :band_mod, [115, 50, 175]
         role :band_fx, [125, 100, 75]
         role :band_knobs, [80, 90, 110]
+        role :match, [0, 95, 175]
+        role :match_current, [160, 100, 0], bold: true
       end
 
       MB::Term::Themes.define(:phosphor) do
@@ -492,6 +540,8 @@ module MB
         role :band_mod, [0, 180, 165]
         role :band_fx, [180, 180, 60]
         role :band_knobs, [120, 150, 120]
+        role :match, [157, 255, 180]
+        role :match_current, [230, 255, 120], bold: true
       end
 
       MB::Term::Themes.define(:mono) do
@@ -517,6 +567,8 @@ module MB
         role :band_mod, 13
         role :band_fx, 15
         role :band_knobs, 15
+        role :match, 6
+        role :match_current, 3, bold: true
       end
     end
   end

@@ -236,7 +236,7 @@ A design, not yet built, for a full vimtutor-style tutorial in the live console:
 
 ### [Plotting](plotting.md)
 
-`MB::Sound::Plot` (`lib/mb/sound/plot/`) draws every plot in pure Ruby (no gnuplot; `spec/support/no_gnuplot.rb` fails specs that start it): Scales -> Coords -> Marks -> guides -> Chart/Figure -> renderers for terminal text (looks `Plot::Text::LOOKS`, Braille `:scope` by default), SVG, PNG, and inline images.  Build with `Plot.chart { x :time; line data }`, `Plot.figure { chart { ... } }`, the presets (`Plot.waveform`, `spectrum`, ...), or the console's `chart`/`figure`/`plot`; charts `show`, `to_svg`, and `save('x.svg' | .png | .txt | .ans | .html)`.  Live panes use `Plot::Live` over the C text kernels in `fast_ui` (exact mirrors of the Ruby; `MB_SOUND_KERNELS=fast_ui=ruby`, kernels.md), and UI panes never write their own bytes.
+`MB::Sound::Plot` (`lib/mb/sound/plot/`) draws every plot in pure Ruby (no gnuplot; `spec/support/no_gnuplot.rb` fails specs that start it): Scales -> Coords -> Marks -> guides -> Chart/Figure -> renderers for terminal text (looks `Plot::Text::LOOKS`, Braille `:braille` by default, `:scope` its old alias), SVG, PNG, and inline images.  Build with `Plot.chart { x :time; line data }`, `Plot.figure { chart { ... } }`, the presets (`Plot.waveform`, `spectrum`, ...), or the console's `chart`/`figure`/`plot`; charts `show`, `to_svg`, and `save('x.svg' | .png | .txt | .ans | .html)`.  Live panes use `Plot::Live` over the C text kernels in `fast_ui` (exact mirrors of the Ruby; `MB_SOUND_KERNELS=fast_ui=ruby`, kernels.md), and UI panes never write their own bytes.
 
 ### [Drawing: graphs, racks, and lanes on one path](drawing.md)
 
@@ -270,6 +270,7 @@ An installed gem has no checkout: code that writes files uses `Internal.user_dat
 Device I/O goes through bundled miniaudio (`fast_audio`) plus a small JACK backend (one client per process, ports added any time); `OUTPUT_TYPE`/`INPUT_TYPE` pick `device`, `ffmpeg`, or `null`.
 `DeviceOutput` writes a lock-free ring drained on the device thread, with latency profiles (`latency :low`; `:low`'s queue holds through occasional dropouts, the others' grow), resampling, a start that waits for a full queue, and underrun concealment.
 Under PipeWire's JACK every profile asks for its write size as the period (`Jack.ask_period`, also over a larger inherited PIPEWIRE_QUANTUM); outputs follow period changes; `latency` names what forces another one.
+`Reconnector` brings a gone server or card back, set and links kept (`reconnect`).
 Rules: never `jack_port_unregister` on an active JACK client; things closed at exit register with `ExitClose`; bin/ scripts set `RUBY_THREAD_TIMESLICE=10`.
 
 ### [Latency probe (`fast_latency`, `MB::Sound::LatencyProbe`, `bin/latency_probe.rb`)](latency_probe.md)

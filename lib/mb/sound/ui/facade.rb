@@ -233,15 +233,16 @@ module MB
           WaveView.mode = mode.to_sym
         end
 
-        # Smooth frames (ui-perf-2; off by default): with :on the render
+        # Smooth frames (ui-perf-2; on by default since ui-looks-1, the
+        # maintainer's "Yes, smooth by default", UI::Smooth): with :on the render
         # thread publishes a snapshot after every buffer the painter took
         # the last one in (Feed.every_buffer), the painter times its frames
         # to new snapshots (FrameRate.snapshot_timed), and the REPL's echo
         # wakes the painter once per key (Tiles.echo_wake), so scopes and
         # meters change on every frame at 60 fps at any buffer size and
         # typing shows in about a millisecond (bin/ui_bench.rb --smooth).
-        # With no argument, :on or :off; MB_SOUND_UI_SMOOTH=1 at start sets
-        # :on.  Takes effect on the running screen.  Returns the mode.
+        # With no argument, :on or :off; MB_SOUND_UI_SMOOTH=0 at start sets
+        # :off.  Takes effect on the running screen.  Returns the mode.
         #
         #     ui.smooth :on
         #     ui.smooth          # => :on

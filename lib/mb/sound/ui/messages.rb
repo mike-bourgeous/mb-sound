@@ -54,6 +54,7 @@ module MB
         def add(text, severity: :warn, now: Process.clock_gettime(Process::CLOCK_MONOTONIC))
           t = text.to_s.gsub(/\e\[[0-9;]*[A-Za-z]/, '').strip.gsub(/\s*\n\s*/, ' / ')
           return nil if t.empty?
+          Take::Output.note(t) # (a console take keeps it: messages aren't printed while a screen owns the terminal)
 
           @lock.synchronize do
             @seq += 1

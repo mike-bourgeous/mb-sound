@@ -78,35 +78,16 @@ module MB
         @buffer_size = Integer(ENV['AUDIO_BUFFER'] || buffer_size || settings[:buffer_size])
         queue = [(latency * requested_rate).round, @buffer_size * 2, 64].max
 
-        if backends&.first == :jack
-          # Ports on the shared JACK client (see MB::Sound::Jack), falling
-          # back to the other backends if no JACK server answers
-          begin
-            names = Jack.port_names('in', channels)
-            @capture = FastAudio::Capture.new(
-              backends, -1, DeviceOutput.client_name, channels, requested_rate, 0, 0, queue, quality, test_pattern, names
-            )
-            Jack.connect(@capture.jack_ports, device, output: false)
-          rescue FastAudio::Error => e
-            backends = backends.drop(1)
-            raise if backends.empty?
-            warn "JACK: #{e.message}; trying #{backends.join(', ')}"
-          end
-        end
-
-        @capture ||= DeviceOutput.opening(kind: :input) {
-          FastAudio::Capture.new(
-            backends, DeviceOutput.device_index(device, backends: backends, kind: :capture), DeviceOutput.client_name,
-            channels, requested_rate, device_rate, period, queue, quality, test_pattern
-          )
+        # What #reopen opens again (see Reconnector)
+        @open_settings = {
+          backends: backends, device: device, requested_rate: requested_rate, device_rate: device_rate, period: period,
+          queue: queue, quality: quality, test_pattern: test_pattern,
         }
-
-        @sample_rate = @capture.sample_rate.to_f
-        @device_rate = @capture.device_rate.to_f
-        @backend = @capture.backend
-        @device_name = @capture.device_name
-        @period = @capture.period
-        @device_buffer = @period * @capture.periods
+        @jack_names = nil
+        @jack_generation = nil
+        @capture = nil
+        @silence = nil # (zeros #read returns while stopped)
+        open_capture(nil)
 
         if @capture.resampling?
           warn "#{@device_name} records at #{@device_rate.round} Hz; resampling to #{requested_rate} Hz (#{resample})"
@@ -123,6 +104,36 @@ module MB
         data = @capture.read(frames)
         warn_repeats if !Jack.audio_repeats_reported && @capture.repeated != 0
         data
+      rescue FastAudio::Error
+        raise unless @capture.stopped?
+
+        # Silence while the device is gone, so the graphs reading it play on
+        # (Reconnector reopens it)
+        Reconnector.stopped(self)
+        @silence = Array.new(@channels) { Numo::SFloat.zeros(frames).freeze } if @silence.nil? || @silence[0].length != frames
+        @silence
+      end
+
+      # True if the sound card stopped by itself (see DeviceOutput#stopped?):
+      # #read returns silence until #reopen.
+      def stopped?
+        @capture.stopped?
+      end
+
+      # True if this input has to #reopen to record again (see
+      # DeviceOutput#reconnect_needed?).
+      def reconnect_needed?
+        return true if @capture.stopped?
+        @backend == :jack && (Jack.lost? || @jack_generation != Jack.generation)
+      end
+
+      # Opens the sound card again with the same settings (see
+      # DeviceOutput#reopen).  Returns self.
+      def reopen
+        old = @capture
+        open_capture(@backend == :jack ? @jack_names : nil, reopen: true)
+        old.close
+        self
       end
 
       # Graphs may read any number of frames at a time.
@@ -180,6 +191,54 @@ module MB
       alias to_s inspect
 
       private
+
+      # Opens the sound card with @open_settings (see DeviceOutput's
+      # #open_playback for +jack_names+).
+      def open_capture(jack_names, reopen: false)
+        s = @open_settings
+        backends = s[:backends]
+        capture = nil
+
+        if backends&.first == :jack
+          # Ports on the shared JACK client (see MB::Sound::Jack), falling
+          # back to the other backends if no JACK server answers
+          begin
+            names = jack_names || Jack.port_names('in', @channels)
+            capture = FastAudio::Capture.new(
+              backends, -1, DeviceOutput.client_name, @channels, s[:requested_rate], 0, 0, s[:queue], s[:quality], s[:test_pattern], names
+            )
+            Jack.connect(capture.jack_ports, s[:device], output: false) unless jack_names
+          rescue FastAudio::Error => e
+            raise if jack_names
+            backends = backends.drop(1)
+            raise if backends.empty?
+            s[:backends] = backends # (a reopen tries what opened)
+            warn "JACK: #{e.message}; trying #{backends.join(', ')}"
+          end
+        end
+
+        capture ||= begin
+          open = -> {
+            FastAudio::Capture.new(
+              backends, DeviceOutput.device_index(s[:device], backends: backends, kind: :capture), DeviceOutput.client_name,
+              @channels, s[:requested_rate], s[:device_rate], s[:period], s[:queue], s[:quality], s[:test_pattern]
+            )
+          }
+          # (a reopen runs on Reconnector's thread: see DeviceOutput's #open_playback)
+          reopen ? open.call : DeviceOutput.opening(kind: :input, &open)
+        end
+        @capture = capture
+
+        @sample_rate = capture.sample_rate.to_f
+        @device_rate = capture.device_rate.to_f
+        @backend = capture.backend
+        @device_name = capture.device_name
+        @period = capture.period
+        @device_buffer = @period * capture.periods
+        @jack_names = @backend == :jack ? capture.jack_ports.map { |n| n.split(':', 2).last } : nil
+        @jack_generation = @backend == :jack ? Jack.generation : nil
+        nil
+      end
 
       def warn_repeats
         n = @capture.repeated

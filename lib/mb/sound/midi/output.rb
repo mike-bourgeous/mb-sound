@@ -99,9 +99,12 @@ module MB
             end
           end
 
+          @queue_bytes = queue_bytes
+          @jack_generation = nil
           if @api == :jack
             @port_name = port_name || Jack.port_names('midi_out', 1, numbered: false).first
             @output = FastAudio::JackMIDIOutput.new(client, @port_name, queue_bytes)
+            @jack_generation = Jack.generation
             FastAudio.jack_connect(@output.port_name, @connected_to) if @connected_to
           else
             @port_name = port_name || (@api == :core && connect.nil? ? client : 'midi_out')
@@ -145,6 +148,9 @@ module MB
         def write_at(frame, status, data1 = 0, data2 = 0)
           raise ArgumentError, "#{@api} MIDI outputs can't send on exact frames (JACK only)" unless @api == :jack
           @output.write_at(frame, status, data1, data2)
+        rescue FastAudio::Error
+          lost_server
+          false
         end
 
         # Queues one short message (as #write_at) to leave +offset+ frames
@@ -159,6 +165,9 @@ module MB
         def write_after(playback, ahead, offset, status, data1 = 0, data2 = 0)
           raise ArgumentError, "#{@api} MIDI outputs can't send on exact frames (JACK only)" unless @api == :jack
           @output.write_after(playback, ahead, offset, status, data1, data2)
+        rescue FastAudio::Error
+          lost_server
+          false
         end
 
         # Drops the timed messages queued and not sent yet (JACK outputs;
@@ -225,8 +234,39 @@ module MB
           @output.closed?
         end
 
+        # True if this output has to #reopen to send again: its JACK port
+        # went with a shared client that the server dropped (Reconnector).
+        # RtMidi outputs don't depend on an audio server.
+        def reconnect_needed?
+          @api == :jack && !@output.closed? && (Jack.lost? || @jack_generation != Jack.generation)
+        end
+
+        # Opens the same JACK port again on the shared client (which must
+        # be open again; Reconnector makes the port's old connections).
+        # Timed messages queued in the old port are gone.  Returns self.
+        def reopen
+          return self unless @api == :jack
+
+          old = @output
+          @output = FastAudio::JackMIDIOutput.new(DeviceOutput.client_name, @port_name, @queue_bytes)
+          @jack_generation = Jack.generation
+          @too_large_seen = 0
+          old.close
+          self
+        end
+
         private def send_raw(bytes)
           @api == :jack ? @output.write(bytes) : @output.send_bytes(bytes)
+        rescue FastAudio::Error
+          lost_server
+        end
+
+        # A JACK write failed: messages are dropped while the server is
+        # gone (Reconnector reopens the port); any other failure raises.
+        private def lost_server
+          raise unless reconnect_needed?
+          Reconnector.stopped(self)
+          nil
         end
 
         def to_s

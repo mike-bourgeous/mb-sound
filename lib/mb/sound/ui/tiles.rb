@@ -47,7 +47,7 @@ module MB
           repl: 'Ctrl-] nav  Ctrl-W one NAV key  Alt-PgUp scroll  F2 keys',
           once: 'one NAV key, then back: arrows pane  Ctrl-W last pane  z zoom  a k t ... into  Ctrl-] stay  Esc back  ? keys',
           overlay: 'Esc closes  a key listed here closes it and acts',
-          nav: '? keys  1-9/arrows pane  p last  Enter into it  i REPL  k keys  z zoom  s/v split  x close  S-arrows size  =  u/^R undo  [] tabs  / search  y copy  : cmd',
+          nav: '? keys  1-9/arrows pane  p last  Enter into it  i REPL  k keys  z zoom  s/v split  x close  S-arrows size  =  u/^R undo  [] tabs  / search  y copy  : cmd  q off',
           grab: 'Ctrl-] nav  F2 back  z..m q..] notes  -/+ octave  Up/Dn velocity  Space sustain  Esc all off  Enter capture  ` note-off  Tab step',
           step: 'Ctrl-] back  z..m notes  1-7 length  8 dot  9 triplet  r rest  t tie  a accent  ` slide  BkSp undo  p play  w swap in  Enter done  Tab play',
         }.freeze
@@ -212,7 +212,7 @@ module MB
           @session = session
           @repl_mode = repl
           @mode = color
-          @look = look
+          @look = look.nil? ? :auto : PlotLook.canonical!(look)
           @glyphs = glyphs
           @fixed_size = size
           @clock = clock || -> { MB::U.clock_now }
@@ -251,7 +251,7 @@ module MB
           @chrome = nil
           @density = nil
           @rows, @cols = @fixed_size || [24, 80]
-          @tiler = MB::Term::Viewports::Tiler.new(layout, @cols, @rows - 1)
+          @tiler = MB::Term::Viewports::Tiler.new(UI.canonical_looks(layout), @cols, @rows - 1)
           # Panes' declared minimum heights (UI::Pane#min_height), and widths:
           # the console keeps REPL_MIN_COLS (ux-fix-1: `ui :studio` at 80x24
           # left it 12 columns between fixed-width panes, which give way
@@ -271,6 +271,7 @@ module MB
           @jump_map = MB::Term::Input::Keymap.new(:jumps) { group 'Jump' }
           @router.add_keymap(@jump_map)
           @on_action = on_action
+          @play_keys = play_keys
           @focus_last = nil
           @once_focus = nil
           @mode_pane = nil
@@ -357,6 +358,9 @@ module MB
           @term.enter(mouse: @mouse, kitty: @kitty, mode: UI::ConsoleKeys.mode_to_restore(@input))
           features = @probe ? @term.probe : {}
           @features = features
+          # (the terminal's own name decides its pacing, not an inherited
+          # KONSOLE_VERSION: term-detect-1)
+          terminal_identified(features[:xtversion]) if @probe
           @ambiguous = features[:ambiguous] || (::Reline.core.instance_variable_get(:@ambiguous_width) rescue nil) || 1
           @glyphs = :ascii if @ambiguous == 2 && @glyphs == :unicode && ENV['MB_SOUND_UI_GLYPHS'].to_s.empty?
           @rows, @cols = terminal_size
@@ -430,6 +434,29 @@ module MB
         # True while hidden with Ctrl-Z (#hide): `ui` (or Ctrl-Z again)
         # shows it again with the same panes, scrollback, and REPL.
         def hidden? = @hidden == true
+
+        # NAV q and Ctrl-W q (ui-friction-7, the maintainer's "`NAV q`
+        # should close the UI, unless there's a good reason not to", then
+        # "`^W q` same"): turns the console's screen off as `ui off` does
+        # (typed into the console, which prints how to bring it back).
+        # The focused pane's own q comes first (the page, plot, tuner, and
+        # picker close themselves), and a script screen's q (its keymap's
+        # quit); a screen that isn't the console's says so.
+        def ui_off
+          return if pane_mode_key(Q_KEY)
+          if !@host && @play_keys && (a = @play_keys[Q_KEY])
+            return act(a)
+          end
+          unless @host && UI.tiles.equal?(self)
+            return flash('q: closes the console\'s screen (ui off); this screen isn\'t one', :dim)
+          end
+          UI.off_note = "screen off: ui #{@layout_name.inspect} brings it back (Ctrl-Z hides it instead, keeping its changes)"
+          UI.off
+          nil
+        end
+
+        # The q key (#ui_off).
+        Q_KEY = MB::Term::Input::Key.of('q')
 
         # Leaves the tiled screen for the plain console without stopping
         # anything (Ctrl-Z): the session keeps playing, and the REPL's pty
@@ -664,9 +691,18 @@ module MB
 
         # Shows pane +name+ in the focused slot (or +at+).  The REPL pane
         # is never replaced: on it, +name+ goes beside it instead.
-        def show(name, at: nil)
+        # +options+ are the pane's placement options (UI::Pane#placement_options:
+        # +rate:+ for every pane, +look:+ for plot panes), kept in the
+        # layout as a layout's `pane :scope, look: :braille` keeps them, so
+        # `ui.save` saves them; an option the pane doesn't take raises,
+        # naming the ones it does.
+        #
+        #     ui.show :scope, look: :braille
+        #     ui.show :meters, rate: 30
+        def show(name, at: nil, **options)
           name = pane_arg(name)
           at = pane_arg(at) if at
+          options = placement_options!(name, options)
           tile do |t|
             at ||= t.focus
             if at == :repl && name != :repl && @host && !t.layout.panes.include?(name)
@@ -674,14 +710,25 @@ module MB
             else
               t.show(name, at: at)
             end
+            options.each { |k, v| t.set_option(name, k, v) }
           end
         end
 
-        # The look of plot pane +pane+ (default: the focused pane; a scope or
-        # spectrum): +name+ a Plot look (:scope Braille, :quad, :blocks,
-        # :mosaic, :spark, :ascii, or :auto), or nil for the next one in
-        # Panes::Scope::LOOK_CYCLE.  Kept in the layout's pane options, so
-        # `ui.save` saves it.  Returns the look.
+        # +options+ for pane +name+ checked and made canonical
+        # (Pane#placement_value!), or raises.
+        private def placement_options!(name, options)
+          return options if options.empty?
+          pane = @panes[name]
+          raise ArgumentError, "#{name.inspect} takes no options (got #{options.keys.map(&:inspect).join(', ')})" unless pane.respond_to?(:placement_value!)
+          options.to_h { |k, v| [k, pane.placement_value!(k, v)] }
+        end
+
+        # The look of plot pane +pane+ (default: the focused pane; a scope,
+        # spectrum, or another UI::PlotLook pane): +name+ a Plot look
+        # (:braille, :quad, :blocks, :mosaic, :spark, :ascii, or :auto;
+        # :scope is :braille), or nil for the next one in PlotLook::CYCLE
+        # (`l` on the focused plot pane).  Kept in the layout's pane
+        # options, so `ui.save` saves it.  Returns the look.
         #
         #     ui.look            # the focused scope's next look
         #     ui.look :quad, pane: :spectrum
@@ -689,13 +736,12 @@ module MB
           pane ||= @tiler.focus
           raise ArgumentError, "#{pane.inspect} isn't a plot pane (scope, spectrum): its look is fixed" unless @panes[pane]&.plot?
           if name.nil?
-            cycle = Panes::Scope::LOOK_CYCLE
+            cycle = PlotLook::CYCLE
             now = @states[pane][:look] || @tiler.layout.options_of(pane)[:look]
+            now = Plot::Text.look_name(now) if now
             name = cycle[((cycle.index(now) || -1) + 1) % cycle.length]
           end
-          unless name == :auto || Plot::Text::LOOKS.key?(name)
-            raise ArgumentError, "Unknown look #{name.inspect} (:auto, #{Plot::Text::LOOKS.keys.map(&:inspect).join(', ')})"
-          end
+          name = PlotLook.canonical!(name)
           tile { |t| t.set_option(pane, :look, name) }
           flash("#{pane}: look #{name.inspect}", :ok)
           name
@@ -720,7 +766,7 @@ module MB
 
         # Shows +text+ in the page pane: split off the console's slot below
         # it (the console keeps REPL_MIN_ROWS), focused and in its view
-        # mode (UI::Panes::Page: j k, PgUp PgDn, g G, / search, y copy;
+        # mode (UI::Panes::Page: j k, PgUp PgDn, g G, / ? search, y copy;
         # omnibus15, the maintainer: "help in the UI should change focus to
         # the pager where help is displayed").  Esc and q go back to what
         # opened the page (+opener+: the focused pane, the REPL while
@@ -1311,6 +1357,14 @@ module MB
           true
         end
 
+        # What a key the focused pane's mode doesn't bind says (the pane's
+        # #refuse_hint: the page, whose ? searches up), or nil for the
+        # Router's own words.
+        def pane_refuse_hint
+          pane = @panes[@tiler.focus]
+          pane.respond_to?(:refuse_hint) ? pane.refuse_hint : nil
+        end
+
         # The focused pane's keymap (pane kinds declare one; see
         # UI::PaneKeys), consulted first in NAV.
         def pane_keymap
@@ -1442,6 +1496,7 @@ module MB
               }
             end
           when :keys then keys
+          when :ui_off then ui_off
           when :enter then enter
           when :jump then jump(a.args[0])
           when :key_help then key_help
@@ -1456,6 +1511,12 @@ module MB
           when :event then event(a.args[0])
           when :nop then nil
           when :pane_key then pane_action(@tiler.focus, a.args[0].name, *a.args[0].args)
+          when :look # (a plot pane's l: its next look, flashed)
+            begin
+              look(nil, pane: a.args[0] || @tiler.focus)
+            rescue ArgumentError => e
+              flash(Tiles.one_line(e.message), :warn)
+            end
           else
             if @on_action && !respond_to?(a.name)
               @on_action.call(a)
@@ -2018,6 +2079,7 @@ module MB
           shown = Tiles.shown_code(run.code)
           whole = shown == run.code ? '' : "# (shortened here: the whole line ran, and the take keeps it)\n"
           print_to_repl("# #{run.note || 'ui'}\n#{whole}#{shown}\n#{out.string}#{result}\n")
+          record_ran(run.code)
           err ? flash(Tiles.one_line(result), :bad) : flash(Tiles.one_line("#{run.note || shown}  (#{shown})"), :ok)
           r
         end
@@ -2114,9 +2176,19 @@ module MB
             text = out.string
             text += err ? "#{err.class}: #{err.message}\n" : "=> #{r.inspect}\n"
             print_to_repl(":#{code}\n#{text}")
+            record_ran(code)
             err ? flash("#{err.class}: #{err.message}", :bad) : flash("=> #{r.inspect}", :ok)
             r
           end
+        end
+
+        # Adds +code+, a line this screen ran and printed above the prompt,
+        # to the console's history, so Up finds it where it shows
+        # (UI::ReplHistory; the history file only from the console's own
+        # REPL; a :command REPL is another program with its own history).
+        def record_ran(code)
+          return unless @host && @host.mode != :command
+          ReplHistory.ran(code, save: @host.mode == :adopt)
         end
 
         # Runs the block with $stdout and $stderr going to +io+.
@@ -2135,6 +2207,7 @@ module MB
         def print_to_repl(text)
           if @host
             @host.print_above(text)
+            Take::Output.note(text) # (never reaches $stdout: kept for the take here)
           else
             text.each_line { |l| UI.messages.add(l, severity: :note) }
           end
@@ -2268,17 +2341,17 @@ module MB
         end
 
         class << self
-          # ui-perf-1 (an option, off by default): the REPL's output wakes
+          # ui-perf-1 (on by default since ui-looks-1, UI::Smooth): the REPL's output wakes
           # the painter once after each key typed into it.  A key wakes the
           # painter at once, but Pry's echo comes back through the pty about
           # 0.6 ms later and misses that frame, so typing showed on the next
           # deadline (key to visible ~9 ms at 60/s).  One wake per key, within
           # ECHO_WINDOW of it: a flood of console output wakes nothing more.
-          # MB_SOUND_UI_ECHO_WAKE=1 turns it on at start (for screens started
-          # after).
+          # MB_SOUND_UI_ECHO_WAKE=0 (or MB_SOUND_UI_SMOOTH=0) turns it off at
+          # start (for screens started after).
           attr_accessor :echo_wake
         end
-        self.echo_wake = ENV['MB_SOUND_UI_ECHO_WAKE'] == '1' || ENV['MB_SOUND_UI_SMOOTH'] == '1'
+        self.echo_wake = Smooth.default('MB_SOUND_UI_ECHO_WAKE')
 
         # Seconds after a REPL key its echo may wake the painter.
         ECHO_WINDOW = 0.1
