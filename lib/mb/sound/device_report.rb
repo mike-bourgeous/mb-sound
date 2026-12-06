@@ -259,7 +259,7 @@ module MB
           hints = []
           if asked
             hints << "#{server(out)} still pulls #{pull} frames after mb-sound asked for #{asked}: a forced quantum outranks the request " \
-                     "(`pw-metadata -n settings` shows a global clock.force-quantum; `pw-top` shows each client's QUANT), " \
+                     "(`pw-metadata -n settings` shows a global clock.force-quantum; `pw-top -bn2` shows each client's QUANT in its second block), " \
                      'or the device\'s own limits (clock.min-quantum, clock.quantum-floor)'
           else
             if out.respond_to?(:ask_period?) && !out.ask_period?
@@ -270,7 +270,7 @@ module MB
               start += ", or set it for everything until PipeWire restarts with `pw-metadata -n settings 0 clock.force-quantum #{b}` (0 undoes it)" if b <= low_frames
               hints << start
             end
-            hints << "PipeWire's settings and other programs force nothing larger (`pw-top` shows each client's QUANT)" if pw && reasons.empty?
+            hints << "PipeWire's settings and other programs force nothing larger (`pw-top -bn2` shows each client's QUANT in its second block)" if pw && reasons.empty?
           end
           (reasons + hints).join('; ')
         end

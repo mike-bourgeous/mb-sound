@@ -248,7 +248,7 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
       forces
       text = described_class.pull_advice(low, 1024)
       expect(text).to end_with("PipeWire still pulls 1024 frames after mb-sound asked for 256: a forced quantum outranks the request " \
-                               "(`pw-metadata -n settings` shows a global clock.force-quantum; `pw-top` shows each client's QUANT), " \
+                               "(`pw-metadata -n settings` shows a global clock.force-quantum; `pw-top -bn2` shows each client's QUANT in its second block), " \
                                "or the device's own limits (clock.min-quantum, clock.quantum-floor)")
       allow(MB::Sound::PipeWire).to receive(:forces).and_return(nil)
     allow(MB::Sound::PipeWire).to receive(:force_service).and_return(nil)

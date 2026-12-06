@@ -123,7 +123,8 @@ module MB
         d.code_block(<<~SH)
           pw-metadata -n settings                       # clock.force-quantum, min-, max-quantum
           pw-metadata -n settings 0 clock.force-quantum 0   # clear the global force
-          pw-top -b -n 2                                # each program's QUANT
+          pw-top -bn2                                   # each program's QUANT: read the second block
+          pw-top -bn1                                   # only lists the programs (QUANT reads 0 there)
           pw-dump | grep -n force-quantum               # which nodes force one
           tr '\\0' '\\n' < /proc/PID/environ | grep PIPEWIRE   # what a program inherited
         SH
