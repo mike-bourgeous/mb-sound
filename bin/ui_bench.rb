@@ -454,7 +454,10 @@ module MB::Sound
     def stats(v) = UI::Perf.stats(v)
 
     # The sink's findings for the screen's +rects+ ({name => Rect}).
-    def sink_report(data, rects, t_from, key_panes: [])
+    # Rates are over the frames' span, and at least +seconds+ (the
+    # recording's length; fixes-24: one frame on a loaded machine made a
+    # span of nothing, and a rate of a million a second).
+    def sink_report(data, rects, t_from, key_panes: [], seconds: nil)
       frames = data['frames'].select { |f| f[0] >= t_from }
       times = frames.map(&:first)
       intervals = times.each_cons(2).map { |a, b| b - a }
@@ -463,7 +466,7 @@ module MB::Sound
       panes = rects.to_h do |name, r|
         hits = frames.select { |f| hit.(f, r) }.map(&:first)
         gaps = hits.each_cons(2).map { |a, b| b - a }
-        span = times.empty? ? 1.0 : [times.last - times.first, 1e-6].max
+        span = times.empty? ? seconds || 1.0 : [times.last - times.first, seconds || 1e-6].max
         [name, stats(gaps).merge(visible_per_s: (hits.length / span).round(1))]
       end
       # Key to visible: a typed key's send to the first frame changing a
@@ -502,8 +505,9 @@ module MB::Sound
     # display.  The sink's own "visible" numbers count every frame.
     # +key_panes+ (the scenario's): each typed key's send to the update
     # showing the first frame that changed those panes (key to shown; the
-    # sink's key_to_visible is key to frame).
-    def present_report(data, rects, t_from, profile, vsync: nil, key_panes: [])
+    # sink's key_to_visible is key to frame).  Rates are over the frames'
+    # span, and at least +seconds+ (as in .sink_report).
+    def present_report(data, rects, t_from, profile, vsync: nil, key_panes: [], seconds: nil)
       frames = data['frames'].select { |f| f[0] >= t_from }
       return { model: profile.name, frames: 0 } if frames.empty?
       ftimes = frames.map(&:first)
@@ -514,7 +518,7 @@ module MB::Sound
       at = ->(i) { vsync ? UI::TerminalProfile.vsync(updates[i], vsync) : updates[i] }
       delays = ftimes.each_with_index.filter_map { |t, k| shown[k] && at.(shown[k]) - t }
       used = shown.compact.uniq
-      span = [ftimes.last - ftimes.first, 1e-6].max
+      span = [ftimes.last - ftimes.first, seconds || 1e-6].max
       hit = ->(f, r) { f[6].any? { |y, x0, x1| y >= r.y && y < r.y + r.h && x1 >= r.x && x0 < r.x + r.w } }
       shown_times = ->(idx) { idx.map { |i| at.(i) }.uniq }
       all_t = shown_times.(used)
@@ -1024,7 +1028,7 @@ module MB::Sound
           run_delay_ms: delay, clean: %i[painter render].all? { |k| delay[k] && delay[k] < wall * 1000 * 0.01 }, cpu_s: cpu.round(2), wall_s: wall.round(2),
           snapshots_per_s: (published / wall).round(1), buffers_per_s: (bufs / wall).round(1), cpu_share_pct: cpu_share, device: device, demo: p.demo, line: p.line, fps: p.fps, yielding: UI::Yielding.on,
           file_calls: file_calls && file_calls.map { |m, path, loc, th| [m, path, loc, th] },
-          perf: s, sink_report: UIBench.sink_report(sink, rects, warm, key_panes: UIBench::KEY_PANES[sc] || []), machine: machine,
+          perf: s, sink_report: UIBench.sink_report(sink, rects, warm, key_panes: UIBench::KEY_PANES[sc] || [], seconds: p.seconds), machine: machine,
           pane_cpu_ms: screen.is_a?(UI::Tiles) ? screen.stats[:pane_cpu_ms] : nil, # (each pane's draws, the last 200)
           pace: screen.respond_to?(:pace) ? screen.pace : nil,
           # (the painter's own record of its write gaps: writes closer than
@@ -1035,7 +1039,7 @@ module MB::Sound
           presents: p.present&.split('+')&.flat_map { |m|
             pr = UI::TerminalProfile.parse(m)
             kp = UIBench::KEY_PANES[sc] || []
-            [UIBench.present_report(sink, rects, warm, pr, key_panes: kp), p.vsync && UIBench.present_report(sink, rects, warm, pr, vsync: p.vsync, key_panes: kp)].compact
+            [UIBench.present_report(sink, rects, warm, pr, key_panes: kp, seconds: p.seconds), p.vsync && UIBench.present_report(sink, rects, warm, pr, vsync: p.vsync, key_panes: kp, seconds: p.seconds)].compact
           },
         }
         results << row

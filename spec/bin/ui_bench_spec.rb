@@ -71,7 +71,12 @@ RSpec.describe('bin/ui_bench.rb, the dropout scenario') do
     # terminal's close_per_s stamps frames after parsing them, so a busy
     # machine made it 2.1-2.7 a second: reported, not checked)
     w = r['pacer_writes']
-    expect(w['writes']).to be > 10
+    # (every frame written passes the gap check, all but the screen's
+    # first: checked against the frames written while recording, not a
+    # fixed count, which load moves; a merge gate at heavy load got 4
+    # writes against a bound of 10, fixes-24)
+    written = (r['perf']['written_per_s'] * r['perf']['seconds']).round
+    expect(w['writes']).to be >= [written - 1, 1].max
     expect(w['under_gap']).to eq(0)
     expect(w['min_ms']).to be >= 12.0
     expect(k['close_per_s']).to be_a(Numeric)
