@@ -811,7 +811,9 @@ module MB
           return self if map.empty? && drum_map.equal?(@drum_map)
           if @layers
             # (a layer left without regions, every key of it moved away, is dropped)
-            kept = @layers.reject { |l| l.remapped_regions(map).empty? }.map { |l| l.remap_keys(map) }
+            # (each layer knows the kit's map too: the voices play layers, and
+            # a sidechain notice asks a voice's instrument whether it is a kit)
+            kept = @layers.reject { |l| l.remapped_regions(map).empty? }.map { |l| l.remap_keys(map, drum_map: drum_map) }
             return kept[0].remap_keys({}, lineage: lineage, drum_map: drum_map).with_lineage(lineage, ends: @ends) if kept.length == 1
             return Instrument.new(layers: kept, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
           end

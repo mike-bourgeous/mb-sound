@@ -512,8 +512,13 @@ RSpec.describe(MB::Sound::Session::Buses) do
     it 'says once per cause that a track has no node for only:, and what works for a SoundFont kit' do
       require_relative '../../../../support/sf2_writer'
       path = tmp_path('kit.sf2')
-      SF2Writer.drum_kit(path, keys: 35..61, name: 'Standard', bank: 128)
+      # (two overlapping instruments: layers, as general MIDI kits have; the
+      # voices play the layers)
+      SF2Writer.write(path, samples: [{ name: 's', data: SF2Writer.sine(441, 2400), rate: 48000, pitch: 60 }],
+                            instruments: [{ name: 'A', zones: [{ key_range: [35, 61], sample_id: 0 }] }, { name: 'B', zones: [{ key_range: [35, 61], sample_id: 0 }] }],
+                            presets: [{ name: 'Standard', bank: 128, program: 0, zones: [{ instrument: 0 }, { instrument: 1 }] }])
       kit = MB::Sound.sf2(path, [128, 0])
+      expect(kit.layers.length).to eq(2)
       session.add(session.bus_tap(:drums, only: :kick) * 0, name: :rd)
       play_kit = -> { session.add(kit.sampler(MB::Sound.grid(4, kick: 'x...').loop, voices: 2).mono, name: :drums, fade: 0) }
       expect { play_kit.() }.to output(/\A:drums has no node named :kick for a sidechain: it plays a SoundFont kit, .*duck\(:drums\) without only: follows the whole kit/).to_stderr
