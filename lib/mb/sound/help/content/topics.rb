@@ -2149,6 +2149,8 @@ module MB
       about <<~TEXT
         The take logs every line and where each change landed (`take.save`
         replays it exactly; `take.save :tmp, 'a note'` keeps a note in it;
+        `take.save_debug :tmp, 'a note'` also keeps what the console
+        printed, as comments, for debugging;
         a replay never writes to your library: its `save` lines keep the
         graph in memory for later `preset` lines).  `rec`/`capture` record MIDI into armed tracks
         (loops follow the timeline's phase; `align: :launch` starts from

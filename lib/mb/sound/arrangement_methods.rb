@@ -486,7 +486,9 @@ module MB
       end
 
       # The console's take (see Take): an always-on log of what was typed
-      # and when each change landed; `take.save` writes a replay script.
+      # and when each change landed; `take.save` writes a replay script,
+      # `take.save_debug` the same with what the console printed as
+      # comments (for debugging).
       def take
         Take.current
       end
