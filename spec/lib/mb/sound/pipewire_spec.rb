@@ -6,7 +6,8 @@
 # pw-metadata, missing tools, and a tool that hangs.
 RSpec.describe(MB::Sound::PipeWire, :aggregate_failures) do
   # A pw-dump of the desktop, cut down to the objects .forces reads (and a
-  # few it skips).
+  # few it skips).  As on PipeWire 1.4.2, a node's process id is on its
+  # client (pipewire-docker-1 found it there on the private daemon).
   def self.dump(own_pid: 999_999)
     JSON.pretty_generate([
       { 'id' => 0, 'type' => 'PipeWire:Interface:Core', 'info' => { 'props' => { 'core.name' => 'pipewire-0' } } },
@@ -26,9 +27,11 @@ RSpec.describe(MB::Sound::PipeWire, :aggregate_failures) do
         'id' => 32, 'type' => 'PipeWire:Interface:Metadata', 'props' => { 'metadata.name' => 'default' },
         'metadata' => [{ 'subject' => 0, 'key' => 'default.audio.sink', 'type' => 'Spa:String:JSON', 'value' => { 'name' => 'alsa_output.usb' } }]
       },
+      { 'id' => 50, 'type' => 'PipeWire:Interface:Client', 'info' => { 'props' => { 'application.process.id' => 4242, 'client.name' => 'jack-keyboard' } } },
+      { 'id' => 51, 'type' => 'PipeWire:Interface:Client', 'info' => { 'props' => { 'application.process.id' => own_pid, 'client.name' => 'sound' } } },
       {
         'id' => 58, 'type' => 'PipeWire:Interface:Node',
-        'info' => { 'state' => 'running', 'props' => { 'node.name' => 'jack-keyboard', 'application.process.id' => 4242, 'node.force-quantum' => 1024, 'node.force-rate' => 48000 } }
+        'info' => { 'state' => 'running', 'props' => { 'node.name' => 'jack-keyboard', 'client.id' => 50, 'node.force-quantum' => 1024, 'node.force-rate' => 48000 } }
       },
       {
         'id' => 59, 'type' => 'PipeWire:Interface:Node',
@@ -36,7 +39,7 @@ RSpec.describe(MB::Sound::PipeWire, :aggregate_failures) do
       },
       {
         'id' => 60, 'type' => 'PipeWire:Interface:Node',
-        'info' => { 'state' => 'running', 'props' => { 'node.name' => 'sound', 'application.process.id' => own_pid, 'node.force-quantum' => '256' } }
+        'info' => { 'state' => 'running', 'props' => { 'node.name' => 'sound', 'client.id' => 51, 'node.force-quantum' => '256' } }
       },
       {
         'id' => 61, 'type' => 'PipeWire:Interface:Node',

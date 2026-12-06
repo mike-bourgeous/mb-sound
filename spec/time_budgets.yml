@@ -32,6 +32,10 @@ files:
     file: 40
     example: 16
     reason: every shipped demo (3) loaded and started as the console does it (fixes-17's guard for warm-up errors and the go-while-playing deadlock) on a realtime Session paced to its scheduler, the warm-up with its rehearsal, 2 bars, then a go to each scene with 1.25 bars each (12 scenes for the N109 demo); the demo examples took 4.7-7.8 s at load 5-9 and up to 10.9 s, the file 28.3 s, under spec:quick at PARALLEL=2 and load about 30 (7950X container, 2026-11-22)
+  spec/lib/mb/sound/pipewire_period_spec.rb:
+    file: 40
+    example: 12
+    reason: every example runs mb-sound in child processes on PipeWire's libjack against a private PipeWire daemon (the period request, the report's forces, power-of-two rounding; a client reads PIPEWIRE_QUANTUM and PIPEWIRE_LATENCY only as it opens, so each case is its own process); each child loads Ruby with mb-sound (about 2.3 s in the Mac container) and plays 0.4 s; 15 examples took 54 s alone, the longest 19 s with four children, before one was dropped (Mac container, pipewire-docker-1, 2026-12-06)
   spec/lib/mb/sound/midi/destination_jack_slow_spec.rb:
     file: 90
     example: 90

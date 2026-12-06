@@ -56,7 +56,7 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
 
   it 'prints a JACK output through PipeWire once, with the pull, and warns once with what to type' do
     jack(1024)
-    o = card(backend: :jack, name: 'sound', period: 1024)
+    o = card(backend: :jack, name: 'sound', period: 1024, ask_period: false) # (opted out)
     session = session_of(o)
     expect {
       expect { described_class.poll(session) }.to output(
@@ -64,8 +64,7 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
       ).to_stdout
     }.to output(
       "Audio out: PipeWire pulls 1024 frames at a time, twice mb-sound's 512-frame buffer, so the screens get new audio half as often and sound comes later; " \
-      "only :low asks PipeWire for its buffer as the period; AUDIO_ASK_PERIOD=1 bin/sound.rb makes every latency profile ask (:default too); " \
-      "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=512/48000 bin/sound.rb\n"
+      "this output doesn't ask PipeWire for its buffer (AUDIO_ASK_PERIOD=0 or ask_period: false), so PipeWire runs its own quantum\n"
     ).to_stderr
     expect { described_class.poll(session) }.not_to output.to_stdout
 
@@ -214,11 +213,11 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
     it 'never suggests starting with PIPEWIRE_QUANTUM when one is set, also without the tools' do
       ENV['PIPEWIRE_QUANTUM'] = '1024/48000'
       jack(1024)
-      o = card(backend: :jack, name: 'sound') # (:default asks nothing)
+      o = card(backend: :jack, name: 'sound', ask_period: false) # (opted out)
       text = described_class.pull_advice(o, 1024)
       expect(text).to include('this process has PIPEWIRE_QUANTUM=1024/48000 (often exported')
-      expect(text).to include('it forces 1024 frames, and only :low asks PipeWire over it (AUDIO_ASK_PERIOD=1 bin/sound.rb makes every profile ask), ' \
-                              'or start with `env -u PIPEWIRE_QUANTUM bin/sound.rb`')
+      expect(text).to include("it forces 1024 frames, and this output doesn't ask PipeWire over it (AUDIO_ASK_PERIOD=0 or ask_period: false); " \
+                              'start without it: `env -u PIPEWIRE_QUANTUM bin/sound.rb`')
       expect(text).not_to include('start with PIPEWIRE_QUANTUM=')
       expect(text).not_to include('clock.force-quantum 512')
 
@@ -234,14 +233,43 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
       expect(text).not_to include('start with PIPEWIRE_QUANTUM=')
     end
 
-    it 'suggests a global force only for a :low-sized buffer, and says it lasts until PipeWire restarts' do
+    # (his Linux test, 2026-12-06: exporting PIPEWIRE_QUANTUM is the trap
+    # pw-quantum-1 documented, and a global force outranks every request)
+    it 'never suggests exporting PIPEWIRE_QUANTUM or forcing the quantum globally' do
       jack(1024)
-      o = card(backend: :jack, name: 'sound', buffer_size: 256)
-      expect(described_class.pull_advice(o, 1024)).to end_with(
-        'start with PIPEWIRE_QUANTUM=256/48000 bin/sound.rb, or set it for everything until PipeWire restarts with ' \
-        '`pw-metadata -n settings 0 clock.force-quantum 256` (0 undoes it)'
-      )
-      expect(described_class.pull_advice(card(backend: :jack, name: 'sound'), 1024)).not_to include('pw-metadata')
+      [256, 512, 800].each do |size|
+        text = described_class.pull_advice(card(backend: :jack, name: 'sound', buffer_size: size), 1024)
+        expect(text).not_to include('PIPEWIRE_QUANTUM')
+        expect(text).not_to include('pw-metadata')
+      end
+      o = card(backend: :jack, name: 'sound', buffer_size: 256, profile: :low)
+      allow(o).to receive(:asked_period).and_return(nil) # (a request that didn't reach PipeWire)
+      expect(described_class.pull_advice(o, 1024)).to end_with("mb-sound's request for 256 frames didn't reach PipeWire")
+    end
+
+    # (his AUDIO_ASK_PERIOD=1 session at :video while another mb-sound at
+    # :low held the graph at 256: "pulls 256 frames" with no reason)
+    it 'says what keeps the period smaller than asked, as fine, not a warning' do
+      jack(256)
+      o = card(backend: :jack, name: 'sound', buffer_size: 400, profile: :video)
+      forces(nodes: [MB::Sound::PipeWire::Node.new(name: 'sound-179', force: 256, pid: 179, state: 'running'),
+                     MB::Sound::PipeWire::Node.new(name: 'old', force: 128, pid: 5, state: 'suspended')])
+      line = 'Audio out: PipeWire pulls 256 frames: another program (sound-179, node.force-quantum 256) keeps it smaller ' \
+             "than latency :video's 400, which is fine"
+      expect {
+        expect { described_class.poll(session_of(o)) }.to output(/\A.*pulls 256 frames\n#{Regexp.escape(line)}\n\z/).to_stdout
+      }.not_to output.to_stderr
+      expect(described_class.report(o).lines.last.chomp).to eq("Pull: #{line.delete_prefix('Audio out: ')}")
+
+      forces(global: 128)
+      expect(described_class.smaller_line(o, 128)).to include('pulls 128 frames: PipeWire\'s settings (clock.force-quantum 128) keeps it smaller')
+      allow(MB::Sound::PipeWire).to receive(:forces).and_return(nil)
+      expect(described_class.smaller_line(o, 256)).to include("pulls 256 frames: another program's request or PipeWire's own quantum keeps it smaller")
+      allow(o).to receive(:asked_period).and_return(256)
+      expect(described_class.smaller_line(o, 128)).to end_with('smaller than the 256 mb-sound asked for, which is fine')
+      expect(described_class.smaller_line(o, 256)).to be_nil
+      jack(256, library: jackd_libjack)
+      expect(described_class.smaller_line(o, 128)).to be_nil
     end
 
     it 'falls back to the general hints when nothing forces more, or the tools are missing' do

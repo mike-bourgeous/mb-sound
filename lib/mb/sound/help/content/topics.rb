@@ -73,9 +73,10 @@ module MB
         d.para('`latency :low` keeps its 11 ms queue through occasional dropouts (xruns on the status row; ' \
                '`dropouts` explains them); three within 10 s raise it, at most to 21 ms, and it comes back ' \
                'after 10 s without dropouts.  The other profiles raise their queue after each dropout.')
-        d.para("Under PipeWire's JACK, :low asks for its buffer as the period (quantum) of mb-sound's own " \
-               'client while it plays, so `latency` says "pulls 256 frames"; the other profiles leave the ' \
-               'quantum alone unless you start with AUDIO_ASK_PERIOD=1 (every profile asks; =0: none asks).  ' \
+        d.para("Under PipeWire's JACK, every profile asks for its buffer as the period (quantum) of " \
+               'mb-sound\'s own client while it plays, so after `latency :low` `latency` says "pulls 256 ' \
+               'frames" (AUDIO_ASK_PERIOD=0 asks nothing).  When another program keeps the quantum smaller, ' \
+               '`latency` says which; that is fine.  ' \
                'A PIPEWIRE_QUANTUM or PIPEWIRE_LATENCY in the environment naming the same or fewer frames wins; ' \
                'one naming more is asked over, with a line saying so.  A real jackd is never asked ' \
                '(it would change every client): set its period yourself (jackd -p 256).')

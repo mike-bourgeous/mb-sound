@@ -113,13 +113,11 @@ module MB
       # DEFAULTS this Hash overrides); the other profiles' queues grow
       # after each dropout (QueueRule::Grow; see +:adaptive+).
       #
-      # +ask_period:+ true (:low) asks PipeWire's JACK for the write size
-      # as the period (see +:ask_period+ in #initialize); the other profiles
-      # ask only with AUDIO_ASK_PERIOD=1 or +ask_period: true+ (live-low-1:
-      # a forced 400- or 800-frame quantum on a real card is untested, and
-      # :default would force the whole desktop graph each time it plays).
+      # Every profile asks PipeWire's JACK for its write size as the period
+      # (see +:ask_period+ in #initialize; the maintainer, 2026-12-06: "So
+      # yes I would like every profile to ask"; until then only :low did).
       PROFILES = {
-        low: { buffer_size: 256, period: 128, latency: 0, hold: {}.freeze, ask_period: true }.freeze,
+        low: { buffer_size: 256, period: 128, latency: 0, hold: {}.freeze }.freeze,
         default: { buffer_size: 512, period: 128, latency: 0.05 }.freeze,
         video: { buffer_size: 400, period: 128, latency: 0.05 }.freeze,
         safe: { buffer_size: 800, period: nil, latency: 0.085 }.freeze,
@@ -253,10 +251,9 @@ module MB
       #
       # +:ask_period+: under PipeWire's JACK, an output whose writes are
       # smaller than the server's period asks for its write size as the
-      # period (see Jack.ask_period; never on a real jackd).  nil (the
-      # default) follows the profile's +ask_period:+ (:low only);
-      # AUDIO_ASK_PERIOD=1 makes every profile ask, AUDIO_ASK_PERIOD=0 none,
-      # and the environment wins over the argument.
+      # period (see Jack.ask_period; never on a real jackd), whatever the
+      # profile; false (or AUDIO_ASK_PERIOD=0, which wins over the
+      # argument) asks nothing.
       #
       # +:conceal+ chooses what plays when the queue runs dry anyway (see
       # Concealment.settings; AUDIO_CONCEAL wins): by default
@@ -301,9 +298,7 @@ module MB
         hold = settings[:hold] if hold.nil?
         hold = settings[:hold] || {} if hold == true
         @hold = hold ? hold.to_h : nil
-        ask_period = settings[:ask_period] || false if ask_period.nil?
-        ask_period = ENV['AUDIO_ASK_PERIOD'] != '0' if ENV.key?('AUDIO_ASK_PERIOD') && !ENV['AUDIO_ASK_PERIOD'].empty?
-        @ask_period = ask_period
+        @ask_period = ENV['AUDIO_ASK_PERIOD'] == '0' ? false : ask_period != false
 
         # A mono output still opens two channels, so mono plays on both
         # speakers (and on both JACK playback ports).
@@ -325,7 +320,7 @@ module MB
             # gets; Jack.ask_period waits briefly for PipeWire's answer)
             jack_rate = Jack.info&.dig(:sample_rate).to_i
             ask_frames = jack_rate > 0 ? (@buffer_size * jack_rate / requested_rate.to_f).round : @buffer_size
-            @asking = ask_period && Jack.asking?(ask_frames)
+            @asking = @ask_period && Jack.asking?(ask_frames)
             Jack.ask_period(self, ask_frames) if @asking
             @playback = FastAudio::Playback.new(
               backends, -1, self.class.client_name, channels, @device_channels, requested_rate, 0, 0,

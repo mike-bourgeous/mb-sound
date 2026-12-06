@@ -98,10 +98,8 @@ RSpec.describe('JACK periods', :aggregate_failures) do
       expect(low.queue_limit).to eq(512)
       expect(low.asked_period).to eq(256)
 
-      # latency :default after :low (with AUDIO_ASK_PERIOD=1: :default
-      # doesn't ask by default): the new output opens before the old one
-      # closes, so the server never goes back to 1024 in between
-      ENV['AUDIO_ASK_PERIOD'] = '1'
+      # latency :default after :low: the new output opens before the old
+      # one closes, so the server never goes back to 1024 in between
       default = output(profile: :default)
       expect(server_period).to eq(256)
       low.close
@@ -121,28 +119,29 @@ RSpec.describe('JACK periods', :aggregate_failures) do
       MB::Sound::Jack.open
       MB::Sound::FastAudio.jack_set_buffer_size(256)
       expect(MB::Sound::FastAudio).not_to receive(:jack_set_buffer_size)
-      o = output(profile: :default, ask_period: true)
+      o = output(profile: :default)
       expect(o.asked_period).to be_nil
     end
 
-    # (the main session's overnight choice, 2026-12-03: only :low asks by
-    # default; a forced 400- or 800-frame quantum on a real card is untested)
-    it 'asks for :low by default, for the other profiles only with AUDIO_ASK_PERIOD=1 or ask_period: true' do
-      default = output(profile: :default)
-      expect(default.ask_period?).to eq(false)
-      expect(default.asked_period).to be_nil
-      expect(server_period).to eq(1024)
-
-      ENV['AUDIO_ASK_PERIOD'] = '1'
-      video = output(profile: :video)
-      expect(video.ask_period?).to eq(true)
-      expect(server_period).to eq(400)
-      video.close
-      ENV.delete('AUDIO_ASK_PERIOD')
-
-      expect(output(profile: :safe).ask_period?).to eq(false)
+    # (the maintainer, 2026-12-06: "So yes I would like every profile to
+    # ask"; until then only :low asked)
+    it 'asks for every profile, and nothing with ask_period: false or AUDIO_ASK_PERIOD=0' do
+      expect(MB::Sound::DeviceOutput::PROFILES.keys).to eq(%i[low default video safe])
+      { default: 512, video: 400, safe: 800 }.each do |profile, frames|
+        o = output(profile: profile)
+        expect(o.ask_period?).to eq(true)
+        expect(o.asked_period).to eq(frames), profile.inspect
+        expect(server_period).to eq(frames)
+        o.close
+        MB::Sound::FastAudio.jack_set_buffer_size(1024) # (the release asked for 0, which jackd refuses)
+        expect(server_period).to eq(1024)
+      end
       expect(output(profile: :low).ask_period?).to eq(true)
-      expect(output(profile: :default, ask_period: true).ask_period?).to eq(true)
+      expect(output(profile: :safe, ask_period: false).ask_period?).to eq(false)
+      ENV['AUDIO_ASK_PERIOD'] = '0'
+      expect(output(profile: :low, ask_period: true).ask_period?).to eq(false)
+      ENV['AUDIO_ASK_PERIOD'] = '1' # (no longer means anything: every profile asks)
+      expect(output(profile: :video).ask_period?).to eq(true)
     end
 
     it "leaves an environment quantum of the same size or smaller alone, and turns off with ask_period: false or AUDIO_ASK_PERIOD=0" do
