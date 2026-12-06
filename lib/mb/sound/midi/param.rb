@@ -94,11 +94,29 @@ module MB
           case x
           when CC then [x.spec.range.begin.abs, x.spec.range.end.abs].max
           when Graph
-            n = ValueSource.knob_of(Graph.unwrap(x.node))
-            n ? [n.range.begin.abs, n.range.end.abs].max : fallback
+            node = Graph.unwrap(x.node)
+            n = ValueSource.knob_of(node)
+            if n
+              [n.range.begin.abs, n.range.end.abs].max
+            elsif node.is_a?(Tone) && node.range
+              # (a tempo LFO through #at: its range; whole notes for a
+              # Range of Durations, see .musical_length?)
+              [node.range.begin.abs, node.range.end.abs].max
+            else
+              fallback
+            end
           when Numeric then x
           else fallback
           end
+        end
+
+        # True if +x+ (a wrapped param) is a tempo LFO given a Range of
+        # Durations (`3.bars.lfo.at(1.n32..1.n8)`, Tone#musical_time?),
+        # whose values are lengths in whole notes rather than seconds.
+        def self.musical_length?(x)
+          return false unless x.is_a?(Graph)
+          node = Graph.unwrap(x.node)
+          node.respond_to?(:musical_time?) && node.musical_time?
         end
 
         # The Session whose MIDI input a #cc falls back to: the one

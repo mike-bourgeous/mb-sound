@@ -280,21 +280,35 @@ module MB
           # Strum directions (see Stream#strum).
           DIRECTIONS = [:down, :up, :alternate, :random, :played].freeze
 
+          # The longest spread assumed for a moving spread whose range
+          # isn't known (seconds; for #music_end, as Humanize's 0.05).
+          PARAM_SPREAD = 1
+
+          # +spread+ and +:velocity+ may be params (MIDI::Param: knobs,
+          # cc, tempo LFOs, clips; clip-baked-1, 2026-12-06), read once
+          # per chord at its first note.  A plain number from a param is
+          # seconds, except from a tempo LFO with a Range of Durations
+          # (`3.bars.lfo.at(1.n32..1.n8)`), whose values are whole notes.
           def initialize(parent, spread = 0.03, direction = :down, window: 0, velocity: 1, seed: nil, **options)
             super(parent, **options)
             raise ArgumentError, "Strum direction must be one of #{DIRECTIONS.map(&:inspect).join(', ')} (got #{direction.inspect})" unless DIRECTIONS.include?(direction)
-            raise ArgumentError, "Strum spread must not be negative (got #{spread.inspect})" if seconds_of(spread) < 0
+            @spread = Param.wrap(spread, 'Strum spread')
+            unless Param.param?(@spread)
+              raise ArgumentError, "Strum spread must not be negative (got #{spread.inspect})" if seconds_of(spread) < 0
+            end
             raise ArgumentError, "Strum window must not be negative (got #{window.inspect})" if seconds_of(window) < 0
 
-            @spread = spread
+            @spread_musical = Param.musical_length?(@spread)
             @direction = direction
             @window = window
-            @velocity = velocity.to_f
+            @velocity = Param.wrap(velocity, 'Strum velocity')
+            @velocity = @velocity.to_f unless Param.param?(@velocity)
             setup_seed(seed)
             @group = nil # [start time, [[event, off time or nil], ...]]
             @strokes = 0
             @chains = {} # [channel, note] => Array of [note, channel, id, delay]
-            @node_type_name = "strum(#{spread}, #{direction.inspect}#{", window: #{window}" if seconds_of(window) > 0})"
+            @node_type_name = "strum(#{Param.label(spread)}, #{direction.inspect}#{", window: #{window}" if seconds_of(window) > 0}" \
+              "#{", velocity: #{Param.label(velocity)}" if Param.param?(@velocity)})"
           end
 
           def ended?
@@ -304,7 +318,26 @@ module MB
           private
 
           def tail_seconds
-            seconds_of(@spread) + seconds_of(@window)
+            spread =
+              if Param.param?(@spread)
+                largest = Param.largest(@spread, nil)
+                if largest.nil? then PARAM_SPREAD
+                elsif @spread_musical then transport.seconds_of(largest.to_r)
+                else seconds_of(largest)
+                end
+              else
+                seconds_of(@spread)
+              end
+            spread + seconds_of(@window)
+          end
+
+          # The spread (seconds) of a chord whose first note came at stream
+          # time +time+.
+          def spread_at(time)
+            return seconds_of(@spread) unless Param.param?(@spread)
+            v = param_at(@spread, time)
+            v = transport.seconds_of(v.to_r) if @spread_musical && v.is_a?(Numeric)
+            MB::M.max(seconds_of(v), 0r)
           end
 
           def process(events, _from, to)
@@ -346,11 +379,12 @@ module MB
                       end
 
             base = start + seconds_of(@window)
-            step = ordered.length > 1 ? seconds_of(@spread) / (ordered.length - 1) : 0r
+            step = ordered.length > 1 ? spread_at(start) / (ordered.length - 1) : 0r
+            velocity = @velocity.is_a?(Float) ? @velocity : MB::M.max(param_at(@velocity, start).to_f, 0.0)
             ordered.each_with_index do |(e, off), i|
               on = base + step * i
               out = e.at(on)
-              out = out.with_velocity(MB::M.clamp(e.velocity * @velocity ** i, 1 / 127.0, 1.0)) if @velocity != 1
+              out = out.with_velocity(MB::M.clamp(e.velocity * velocity ** i, 1 / 127.0, 1.0)) if velocity != 1
               id = schedule_on(out)
               delay = on - e.time
               chain = [out.note, out.channel, id, delay]

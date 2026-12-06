@@ -112,5 +112,42 @@ RSpec.describe('MIDI feel transforms', :midi_transforms) do
     it 'gives readers of any size the same events' do
       expect(read_all(chord_stream.strum(0.04), seconds: 2, chunk: 128/48000r)).to eq(read_all(chord_stream.strum(0.04)))
     end
+
+    # clip-baked-1 (the maintainer, 2026-12-06: "the strum LFO sampled
+    # per-chord"): a moving spread and velocity, read once per chord at its
+    # first note's timeline position
+    it 'reads a moving spread and velocity once per chord, at the chord\'s first note (live, with a window)' do
+      times = [0r, 1/2r, 1r, 3/2r] # quarter notes at 120 BPM: timeline 0, 1/4, 1/2, 3/4
+      s = -> { list_stream(*times.flat_map { |t| [60, 64, 67].flat_map { |n| [ev.note_on(n, 0.8, time: t), ev.note_off(n, time: t + 1/4r)] } }) }
+      lfo = 1.bar.lfo.at(0.01..0.05)
+      out = ons(read_all(s.().strum(lfo, window: 0.01, transport: transport), seconds: 3))
+      expect(out.length).to eq(12)
+      out.each_slice(3).with_index do |chord, i|
+        expected = MB::Sound::ValueSource.value_at(MB::Sound::MIDI::Param.wrap(lfo, 'x'), transport.whole_notes_of(times[i]), transport: transport)
+        expect(chord.map { |e| e[1] }).to eq([60, 64, 67])
+        expect(chord[0][2]).to eq(times[i] + 1/100r) # (delayed by the window)
+        expect((chord[2][2] - chord[0][2]).to_f).to be_within(1e-6).of(expected)
+        expect((chord[1][2] - chord[0][2]).to_f).to be_within(1e-6).of(expected / 2)
+      end
+      expect(out.each_slice(3).map { |c| (c[2][2] - c[0][2]).round(4) }).to eq([0.03, 0.05, 0.03, 0.01])
+
+      # Velocity: one factor per chord, from the param there
+      v = ons(read_all(s.().strum(0.02, velocity: 1.bar.lfo.at(0.5..1).with_phase(0.25), transport: transport), seconds: 3))
+      expect(v.first(3).map(&:last)).to eq([0.8, 0.8, 0.8])
+      expect(v[3..5].map { |e| e.last.round(6) }).to eq([0.8, 0.6, 0.45])
+
+      # Durations through a tempo LFO's Range of Durations: whole notes
+      d = ons(read_all(s.().strum(1.bar.lfo.at(1.n32..1.n16), transport: transport), seconds: 3))
+      expect((d[5][2] - d[3][2]).to_f).to be_within(1e-6).of(transport.seconds_of(1/16r).to_f)
+
+      # An audio-rate node isn't a param
+      expect { s.().strum(220.hz.saw) }.to raise_error(ArgumentError, /Strum spread reads params at decision points/)
+    end
+
+    it 'gives readers of any size the same events with a moving spread' do
+      s = -> { list_stream(*[0r, 1/2r, 1r].flat_map { |t| [60, 64].flat_map { |n| [ev.note_on(n, time: t), ev.note_off(n, time: t + 1/4r)] } }) }
+      lfo = 1.bar.lfo.at(0.01..0.05)
+      expect(read_all(s.().strum(lfo, transport: transport), seconds: 2, chunk: 128/48000r)).to eq(read_all(s.().strum(lfo, transport: transport), seconds: 2))
+    end
   end
 end
