@@ -72,6 +72,24 @@ RSpec.describe(MB::Sound::ErrorFormat) do
                                                '(the launch point is a keyword: on: :now, :beat, :bar, or bars; in: 2.bars; at: a bar)?)')
     end
 
+    # (desktop-notes-5, his take: `loop :breakdown` during a demo's flow,
+    # and `master.chain` wanting a level change before the master chain)
+    it 'points loop with a section at practice and loop!, and edits of the master chain at master_gain' do
+      e = (MB::Sound.module_eval('loop :breakdown') rescue $!)
+      expect(described_class.summary(e)).to eq('ArgumentError: wrong number of arguments (given 1, expected 0) (did you mean practice :breakdown ' \
+                                               '(goes to that section of the playing flow next and repeats it until onward), or loop! (repeats the section playing now)?)')
+      e = (MB::Sound.module_eval('def self.two(a) = a; two(1, 2)') rescue $!)
+      expect(described_class.summary(e)).not_to include('practice')
+      s = MB::Sound::Session.new(realtime: false)
+      view = MB::Sound::Session.with_context(session: s) { MB::Sound.master }
+      expect(view).to be_a(MB::Sound::Session::MasterRack::View)
+      e = (view.chain rescue $!)
+      expect(described_class.summary(e)).to include('did you mean master_gain -16.db (the master gain comes before the master chain: it turns the mix down going in;')
+      expect(described_class.summary((view.append(1) rescue $!))).to include('master_gain -16.db')
+    ensure
+      s&.close
+    end
+
     it 'clears the screen with clear, saying once what empties the set, and points clear :form at the commands that clear parts' do
       MB::Sound::Internal.instance_variable_set(:@clear_told, nil)
       expect { MB::Sound::Internal.console_clear }.to output("\e[H\e[2J\e[2mclear clears the screen; clear_set empties the set (tracks, scenes, flow, knobs, buses, racks)\e[0m\n").to_stdout

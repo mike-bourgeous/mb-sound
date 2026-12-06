@@ -67,7 +67,7 @@ module MB
         elsif console && (hint = word_guess(e.name))
           # (bare words and calls alike: `devices`, `unarm :ride`)
           suggestions.replace([hint.call(*(e.is_a?(NoMethodError) ? e.args.first(1) : []))])
-        elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || value_guess(e))
+        elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || master_guess(e) || value_guess(e))
           suggestions.replace([hint])
         elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e))
           suggestions.replace([hint])
@@ -174,10 +174,18 @@ module MB
       LAUNCH_POINT = -> {
         'launch :bell, :bell_1, on: :now (the launch point is a keyword: on: :now, :beat, :bar, or bars; in: 2.bars; at: a bar)'
       }
-      # [name, path pattern, arguments given] => suggestion.
+      # (desktop-notes-5: the maintainer's `loop :breakdown` while a demo's
+      # flow played, which reached Ruby's Kernel#loop)
+      LOOP_SECTION = -> {
+        'practice :breakdown (goes to that section of the playing flow next and repeats it until onward), ' \
+          'or loop! (repeats the section playing now)'
+      }
+      # [name, path pattern (nil: Ruby's own Kernel method), arguments
+      # given (nil: any)] => suggestion.
       ARITY_GUESSES = {
         [:sampler, %r{/sampler/(?:sf2|instrument)\.rb\z}, 0] => SAMPLER_SOURCE,
         [:launch, %r{/(?:cue|arrangement)_methods\.rb\z}, 3] => LAUNCH_POINT,
+        [:loop, nil, nil] => LOOP_SECTION,
       }.freeze
 
       # The ARITY_GUESSES suggestion for Ruby's arity ArgumentError +e+
@@ -186,7 +194,11 @@ module MB
         given = e.message[/\Awrong number of arguments \(given (\d+), expected/, 1] or return nil
 
         loc = e.backtrace_locations&.first or return nil
-        ARITY_GUESSES.each { |(name, path, n), hint| return hint.call if n == given.to_i && loc.base_label == name.to_s && loc.path.to_s.match?(path) }
+        ARITY_GUESSES.each do |(name, path, n), hint|
+          next unless n.nil? || n == given.to_i
+          found = path ? loc.base_label == name.to_s && loc.path.to_s.match?(path) : loc.label == "Kernel##{name}"
+          return hint.call if found
+        end
         nil
       end
 
@@ -198,6 +210,24 @@ module MB
 
         hint = NODE_GUESSES[e.name]
         hint.respond_to?(:call) ? hint.call(node) : hint
+      rescue StandardError
+        nil
+      end
+
+      # Methods people call on what `master` shows to change the chain
+      # (desktop-notes-5: the maintainer's `master.chain`, wanting "to inject
+      # a volume level change before the master pipeline because
+      # everything is saturating").
+      # (String methods such as prepend, insert, and << are the View's own.)
+      MASTER_EDITS = %i[chain append unshift push before after pre post gain volume level trim fx effects].freeze
+
+      # What turns the mix down before the master chain, and how a chain
+      # changes, for NoMethodError +e+ on a MasterRack::View, or nil.
+      def master_guess(e)
+        return nil unless e.receiver.is_a?(Session::MasterRack::View) && MASTER_EDITS.include?(e.name)
+
+        'master_gain -16.db (the master gain comes before the master chain: it turns the mix down going in; -10 dB by default, ' \
+          'post: true moves it after), or master { |mix| ... } (a new chain; master alone shows the one playing)'
       rescue StandardError
         nil
       end
