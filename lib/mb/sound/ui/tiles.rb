@@ -2079,6 +2079,7 @@ module MB
           shown = Tiles.shown_code(run.code)
           whole = shown == run.code ? '' : "# (shortened here: the whole line ran, and the take keeps it)\n"
           print_to_repl("# #{run.note || 'ui'}\n#{whole}#{shown}\n#{out.string}#{result}\n")
+          record_ran(run.code)
           err ? flash(Tiles.one_line(result), :bad) : flash(Tiles.one_line("#{run.note || shown}  (#{shown})"), :ok)
           r
         end
@@ -2175,9 +2176,19 @@ module MB
             text = out.string
             text += err ? "#{err.class}: #{err.message}\n" : "=> #{r.inspect}\n"
             print_to_repl(":#{code}\n#{text}")
+            record_ran(code)
             err ? flash("#{err.class}: #{err.message}", :bad) : flash("=> #{r.inspect}", :ok)
             r
           end
+        end
+
+        # Adds +code+, a line this screen ran and printed above the prompt,
+        # to the console's history, so Up finds it where it shows
+        # (UI::ReplHistory; the history file only from the console's own
+        # REPL; a :command REPL is another program with its own history).
+        def record_ran(code)
+          return unless @host && @host.mode != :command
+          ReplHistory.ran(code, save: @host.mode == :adopt)
         end
 
         # Runs the block with $stdout and $stderr going to +io+.

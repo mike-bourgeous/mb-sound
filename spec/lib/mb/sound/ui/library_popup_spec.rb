@@ -144,9 +144,11 @@ RSpec.describe(MB::Sound::UI::LibraryPopup, :aggregate_failures) do
       @term.write("\r")
       # (run as typed: the value of L.gen.be, or its error; nothing put on the line)
       expect(wait_until { prompt_line == 't>' }).to eq(true), "#{prompt_line.inspect}\n#{@term.text}"
-      expect(@term.text).to match(/NoMethodError|NameError|undefined method|L\.gen\.be/)
-      prompts = @term.text.lines.grep(/\At> /).map { |l| l[/\At> \S*/] }
-      expect(prompts).to include('t> L.gen.be')
+      # (the painted screen comes a frame or more after the REPL's VT, which
+      # prompt_line reads: under load it once still showed the line being typed)
+      prompts = -> { @term.text.lines.grep(/\At> /).map { |l| l[/\At> \S*/] } }
+      expect(wait_until { @term.text.match?(/NoMethodError|NameError|undefined method|L\.gen\.be/) && prompts.call.include?('t> L.gen.be') }).to eq(true), @term.text
+      prompts = prompts.call
       expect(prompts & typed.map { |c| "t> #{c}" }).to be_empty
     end
 

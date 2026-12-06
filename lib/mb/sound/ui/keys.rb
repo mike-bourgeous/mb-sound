@@ -89,7 +89,8 @@ module MB
           doc 'F2', 'KEYS (the keyboard pane)'
           doc 'Ctrl-BkSp Ctrl-Del', 'delete the word before, after the cursor'
           doc 'Ctrl-S-Del', 'delete to the end of the line'
-          doc 'PgUp PgDn', 'history search (Reline; your inputrc decides)'
+          doc 'Up Down', 'history in the order lines ran, as on the screen (repeats too); a recalled line edited but not run stays as it ran (UI::ReplHistory)'
+          doc 'PgUp PgDn', 'the previous, next line in that history starting with the text before the cursor (an empty line: as Up, Down); Up and Down go on from there (Reline\'s history-search; your inputrc decides)'
           doc 'Alt-Up Alt-Down', 'step the number at the cursor and run the line again (UI::NudgeKeys)'
           doc 'Alt-S-Up/Down Ctrl-Alt-Up/Down', 'a fine step (one more decimal), a coarse step (10)'
           doc 'Alt-S-Left/Right', 'the cursor to the previous, next number'
@@ -198,6 +199,7 @@ module MB
           ['F2', 'KEYS (the tiled :keys screen)', 'KEYS (the tiled :keys screen)'],
           ['Ctrl-W', 'Reline: delete a word (in the tiles: one NAV key)', 'Reline: delete a word'],
           ['Alt-PgUp Alt-PgDn', 'the terminal\'s own (scrollback: Shift-PgUp)', 'the terminal\'s own'],
+          ['Up Down PgUp PgDn', 'history in the order lines ran; PgUp PgDn: lines starting with the text before the cursor', 'history in the order lines ran; PgUp PgDn: lines starting with the text before the cursor'],
           ['Ctrl-BkSp Ctrl-Del', 'delete the word before, after', 'delete the word before, after'],
           ['Ctrl-S-Del', 'delete to the end of the line', 'delete to the end of the line'],
           ['Alt-Up Alt-Down', 'step the number at the cursor, run the line again (Esc then Up/Down within 0.5 s too)', 'step the number at the cursor, run the line again (Esc then Up/Down within 0.5 s too)'],
