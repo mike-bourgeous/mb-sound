@@ -100,6 +100,11 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
       expect(session.arrangement.tracks.keys).to eq([:piano])
       expect(session.output.profile).to eq(:default)
       expect(MB::Sound.live_midi_latency(quiet: true)).to eq(nil)
+      # (once per cause: one Enter on a MIDI source asked four times;
+      # desktop-notes-5)
+      expect { 3.times { expect(MB::Sound.live_midi_latency).to eq(nil) } }.not_to output.to_stderr
+      MB::Sound.track(:organ) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
+      expect { MB::Sound.live_midi_latency }.to output(/without the 2 tracks/).to_stderr
     end
 
     it 'keeps :default for a set when chosen with latency :default or AUDIO_PROFILE (the way back)' do
