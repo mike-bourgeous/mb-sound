@@ -15,7 +15,11 @@ module MB
     # (the global settings alone), through MB::Sound::Starter (never a fork
     # of the console), with a short timeout; nil when neither tool answers.
     # Only DeviceReport calls it, and only when the period is wrong.  The
-    # parsers are separate, so specs feed them captured outputs.
+    # parsers are separate, so specs feed them captured outputs.  In the
+    # console (live mode), a tool that doesn't answer in time says so as
+    # it happens, so the wait isn't silent (fixes-24, the maintainer,
+    # 2026-12-06: "Keep the fallback but if this happens in an
+    # interactive context let the user know what's going on somehow").
     module PipeWire
       # Seconds each tool may take.
       TIMEOUT = 2
@@ -41,13 +45,25 @@ module MB
         # tool answers (not installed, no PipeWire running, a timeout).
         # Nodes of +exclude_pid+ (this process: its own request) are left
         # out.  +env+ is passed to the tools (specs: a private daemon).
+        #
+        # In live mode, a tool that timed out prints one line as it happens
+        # (Internal.device_note): pw-dump's that pw-metadata is tried next,
+        # and when that fails too after a wait, that the reasons printed
+        # next may be incomplete.  Tools that fail at once (not installed,
+        # no PipeWire) print nothing.
         def forces(exclude_pid: Process.pid, env: {}, timeout: TIMEOUT)
-          if (out = run(env, timeout, 'pw-dump')) && (f = parse_dump(out, exclude_pid: exclude_pid))
+          out, dump_slow = try(env, timeout, 'pw-dump')
+          if out && (f = parse_dump(out, exclude_pid: exclude_pid))
             return f
           end
+          waiting("Audio out: reading PipeWire's state (pw-dump didn't answer in #{secs(timeout)} s; trying pw-metadata)…") if dump_slow
 
-          out = run(env, timeout, 'pw-metadata', '-n', 'settings')
+          out, meta_slow = try(env, timeout, 'pw-metadata', '-n', 'settings')
           s = out && parse_metadata(out)
+          if s.nil? && (dump_slow || meta_slow)
+            why = meta_slow ? "pw-metadata didn't answer in #{secs(timeout)} s#{' either' if dump_slow}" : 'pw-metadata failed too'
+            waiting("Audio out: couldn't read PipeWire's state (#{why}); the reasons that follow may be incomplete")
+          end
           s && { settings: s, nodes: [], source: 'pw-metadata' }
         end
 
@@ -137,11 +153,27 @@ module MB
         # Runs +cmd+ through the Starter; its stdout, or nil when it is
         # missing, fails, or times out.
         def run(env, timeout, *cmd)
-          out, _, status = Starter.capture(env, *cmd, err: :null, timeout: timeout)
-          status&.success? ? out : nil
-        rescue SystemCallError, Starter::Dead, IOError
-          nil
+          try(env, timeout, *cmd).first
         end
+
+        # #run's stdout (or nil), and true when +cmd+ ran out of +timeout+
+        # (the Starter killed it, or not even that answered).
+        def try(env, timeout, *cmd)
+          out, _, status = Starter.capture(env, *cmd, err: :null, timeout: timeout)
+          return [out, false] if status&.success?
+          [nil, status.nil? || (status.signaled? && status.termsig == Signal.list['KILL'])]
+        rescue SystemCallError, Starter::Dead, IOError
+          [nil, false]
+        end
+
+        # Says +text+ about a slow tool in live mode (the console), where a
+        # silent wait of seconds looks like a hang; scripts and specs stay
+        # quiet.
+        def waiting(text)
+          Internal.device_note(text) if MB::Sound.live?
+        end
+
+        def secs(s) = s == s.round ? s.round.to_s : s.to_s
 
         # An Integer from a number or a numeric String ("1024", 1024), else
         # nil.

@@ -149,5 +149,65 @@ RSpec.describe(MB::Sound::PipeWire, :aggregate_failures) do
         expect(described_class.forces(env: tools(dump: 'Error: failed to connect', metadata: 'failed to connect'))).to be_nil
       }.not_to output.to_stderr
     end
+
+    # (fixes-24, the maintainer, 2026-12-06: "Keep the fallback but if this
+    # happens in an interactive context let the user know what's going on
+    # somehow")
+    describe 'in the console (live mode)' do
+      around(:each) do |ex|
+        MB::Sound.live = true
+        ex.run
+      ensure
+        MB::Sound.live = false
+      end
+
+      it 'says pw-dump timed out and pw-metadata is next, as it happens, then nothing more when pw-metadata answers' do
+        env = tools(dump: :hang, metadata: METADATA)
+        lines = []
+        allow(MB::Sound::Internal).to receive(:device_note) { |text| lines << [text] }
+        allow(MB::Sound::Starter).to receive(:capture).and_wrap_original do |m, *args, **kw|
+          lines << [:run, args[1]]
+          m.call(*args, **kw)
+        end
+        expect(described_class.forces(env: env, timeout: 0.3)[:source]).to eq('pw-metadata')
+        expect(lines.map(&:first)).to eq([:run, "Audio out: reading PipeWire's state (pw-dump didn't answer in 0.3 s; trying pw-metadata)…", :run])
+      end
+
+      it 'says when both tools fail after a wait that the reasons may be incomplete, once each' do
+        notes = []
+        allow(MB::Sound::Internal).to receive(:device_note) { |text| notes << text }
+        expect(described_class.forces(env: tools(dump: :hang, metadata: :hang), timeout: 0.3)).to be_nil
+        expect(notes).to eq([
+          "Audio out: reading PipeWire's state (pw-dump didn't answer in 0.3 s; trying pw-metadata)…",
+          "Audio out: couldn't read PipeWire's state (pw-metadata didn't answer in 0.3 s either); the reasons that follow may be incomplete",
+        ])
+        notes.clear
+        expect(described_class.forces(env: tools(dump: :hang, metadata: :fail), timeout: 0.3)).to be_nil
+        expect(notes.last).to eq("Audio out: couldn't read PipeWire's state (pw-metadata failed too); the reasons that follow may be incomplete")
+        notes.clear
+        expect(described_class.forces(env: tools(dump: :fail, metadata: :hang), timeout: 0.3)).to be_nil
+        expect(notes).to eq(["Audio out: couldn't read PipeWire's state (pw-metadata didn't answer in 0.3 s); the reasons that follow may be incomplete"])
+      end
+
+      it 'stays quiet when the tools fail at once' do
+        expect(MB::Sound::Internal).not_to receive(:device_note)
+        expect(described_class.forces(env: tools)).to be_nil
+        expect(described_class.forces(env: tools(dump: :fail, metadata: :fail))).to be_nil
+        expect(described_class.forces(env: tools(dump: :fail, metadata: METADATA))[:source]).to eq('pw-metadata')
+      end
+
+      it 'prints the line on stderr without a screen' do
+        expect {
+          described_class.forces(env: tools(dump: :hang, metadata: METADATA), timeout: 0.3)
+        }.to output(/\AAudio out: reading PipeWire's state \(pw-dump didn't answer in 0\.3 s; trying pw-metadata\)…\n\z/).to_stderr
+      end
+    end
+
+    it 'stays quiet about a slow tool in scripts and specs' do
+      expect(MB::Sound.live?).to eq(false)
+      expect {
+        expect(described_class.forces(env: tools(dump: :hang, metadata: :hang), timeout: 0.3)).to be_nil
+      }.not_to output.to_stderr
+    end
   end
 end
