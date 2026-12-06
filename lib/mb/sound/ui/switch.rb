@@ -67,18 +67,29 @@ module MB
           # Types +code+ (e.g. "ui :mini") into the tiled screen's REPL for
           # the console to run, putting the line being edited aside and back
           # at the next prompt.  Returns the tiles.
+          #
+          # The line is put aside by the console's line editor itself, in
+          # order with the keys typed before (LineSave, SAVE_LINE): reading
+          # Reline's buffer from this thread lost what Reline hadn't read
+          # yet (ui-friction-8: `half = ` typed, then NAV q, came back as
+          # `half` with the pty still holding " = "; with nothing read yet
+          # the command was typed after the text and ran as `half = ui off`).
           def defer_to_console(code)
             t = UI.tiles
-            saved = (::Reline.line_buffer.to_s rescue '')
-            unless saved.empty?
-              ::Reline.pre_input_hook = -> {
-                ::Reline.pre_input_hook = nil
-                ::Reline.insert_text(saved)
-              }
-            end
-            t.host.write("\x05\x15") unless saved.empty? # (Ctrl-E Ctrl-U: Reline clears the line, then reads the command)
-            t.host.write("#{code}\r")
+            LineSave.install!
+            t.host.write("#{SAVE_LINE}#{code}\r")
             t
+          end
+
+          # The text LineSave put aside, inserted at the next prompt
+          # (Reline.pre_input_hook; nothing for an empty line).  Called on
+          # the console's thread.
+          def keep_line(text)
+            return if text.nil? || text.empty?
+            ::Reline.pre_input_hook = -> {
+              ::Reline.pre_input_hook = nil
+              ::Reline.insert_text(text)
+            }
           end
 
           # The console line for UI.show(+name+, **+opts+) or UI.off (+name+
@@ -161,6 +172,33 @@ module MB
           def redraw_prompt
             Process.kill(:WINCH, Process.pid)
           rescue SystemCallError, ArgumentError
+            nil
+          end
+        end
+
+        # The character .defer_to_console types before its command: a
+        # private-use code point no keyboard sends, which LineSave reads as
+        # "put the line aside".
+        SAVE_LINE = "\u{F8FE}"
+
+        # Puts the line being edited aside when Reline reads SAVE_LINE, on
+        # the console's thread and after every key typed before it (the
+        # text waiting to be inserted while keys arrive together included),
+        # then empties the editor for the command that follows; the text
+        # comes back at the next prompt (Switch.keep_line).  Prepended to
+        # Reline::LineEditor by bin/sound.rb (and by .defer_to_console if
+        # not yet).
+        module LineSave
+          def self.install!
+            return unless defined?(::Reline::LineEditor)
+            ::Reline::LineEditor.prepend(self) unless ::Reline::LineEditor.ancestors.include?(self)
+          end
+
+          def input_key(key)
+            return super unless key.char == SAVE_LINE
+            process_insert(force: true)
+            Switch.keep_line(whole_buffer)
+            reset_line
             nil
           end
         end
