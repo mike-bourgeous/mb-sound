@@ -118,6 +118,25 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       s&.close
     end
 
+    # desktop-notes-5: "There is still a harpsichord somewhere but I cannot
+    # find which track"; tracks listed clips and states, not instruments
+    it 'lists the instrument each track plays, and finds tracks by it: tracks("warm pad")' do
+      s = MB::Sound::Session.new(realtime: false)
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:rain, m.sf2(path, preset: 'Warm Pad'))
+        MB::Sound.track(:keys, m.sf2(path))
+        MB::Sound.track(:lead) { |c| c.synth { |v| v.hz.saw } }
+        expect(MB::Sound.tracks).to eq(rain: 'q:1 no clip (stopped) sf2 Warm Pad', keys: 'q:1 no clip (stopped) sf2 Grand Piano',
+                                       lead: 'q:1 no clip (stopped)')
+        expect(MB::Sound.tracks('warm pad').keys).to eq([:rain])
+        expect(MB::Sound.tracks(/piano|pad/i).keys).to eq(%i[rain keys])
+        expect(MB::Sound.tracks(:lead).keys).to eq([:lead])
+        expect { MB::Sound.tracks(3) }.to raise_error(ArgumentError, /words or a Regexp/)
+      }
+    ensure
+      s&.close
+    end
+
     # sf2-friction-1: the maintainer's take of 2026-12-06 ("Might be nice
     # to have a search function by name here", after "Pad" matched five).
     it 'searches preset names by words: font.presets("pad"), and names the close ones when none match' do
