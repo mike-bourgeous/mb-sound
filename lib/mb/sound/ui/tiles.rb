@@ -700,7 +700,7 @@ module MB
         # spectrum, or another UI::PlotLook pane): +name+ a Plot look
         # (:braille, :quad, :blocks, :mosaic, :spark, :ascii, or :auto;
         # :scope is :braille), or nil for the next one in PlotLook::CYCLE
-        # (NAV `L` on the focused plot pane).  Kept in the layout's pane
+        # (`l` on the focused plot pane).  Kept in the layout's pane
         # options, so `ui.save` saves it.  Returns the look.
         #
         #     ui.look            # the focused scope's next look
@@ -1475,7 +1475,7 @@ module MB
           when :event then event(a.args[0])
           when :nop then nil
           when :pane_key then pane_action(@tiler.focus, a.args[0].name, *a.args[0].args)
-          when :look # (a plot pane's L: its next look, flashed)
+          when :look # (a plot pane's l: its next look, flashed)
             begin
               look(nil, pane: a.args[0] || @tiler.focus)
             rescue ArgumentError => e

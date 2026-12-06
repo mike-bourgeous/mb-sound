@@ -42,7 +42,7 @@ module MB
                              how: kind == :script ? "--ui #{name}" : "ui #{name.inspect}")
           end
           Plot::Text::LOOKS.each_key do |l|
-            out << Entry.new(kind: :look, name: l.to_s, what: "a plot look for scope and spectrum panes#{l == :braille ? ' (Braille dots, the default at every size; also :scope; NAV L cycles a focused plot pane)' : ''}",
+            out << Entry.new(kind: :look, name: l.to_s, what: "a plot look for scope and spectrum panes#{l == :braille ? ' (Braille dots, the default at every size; also :scope; l on a focused plot pane cycles its look)' : ''}",
                              how: "ui.look #{l.inspect}")
           end
           Plot::Text::LOOK_ALIASES.each do |a, l|

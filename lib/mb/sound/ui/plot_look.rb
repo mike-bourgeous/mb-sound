@@ -4,7 +4,7 @@ module MB
       # What plot panes share (the scope, the spectrum, the plot pane, the
       # sound-design screen's preview and render; ui-looks-1): #plot? for
       # `ui.look` and the painter's `look:`, a NAV key cycling the look
-      # (`L` while the pane is focused: the screen's #look, kept in the
+      # (`l` while the pane is focused: the screen's #look, kept in the
       # layout's pane options, so `ui.save` keeps it), and the `look:`
       # placement option (`ui.show :scope, look: :braille`).
       #
@@ -15,10 +15,12 @@ module MB
         # The looks `ui.look` and the key cycle through, Braille first.
         CYCLE = %i[braille quad blocks mosaic spark ascii].freeze
 
-        # The key that cycles the look of a focused plot pane.  Not `l`:
-        # NAV `l` jumps to the library picker (Picker.jump), and a pane's
-        # key would shadow it while a plot pane is focused.
-        KEY = 'L'
+        # The key that cycles the look of a focused plot pane: a pane key,
+        # so it shadows NAV `l` (the library picker's jump) only while a
+        # plot pane is focused, as the mixer's and knobs' `l` do (the
+        # maintainer, 2026-12-06: "Could `l` be a key of the scope pane
+        # itself rather than the nav layer?").
+        KEY = 'l'
 
         def self.included(base)
           base.keys do
@@ -66,7 +68,7 @@ module MB
           key == :look ? PlotLook.canonical!(value) : super
         end
 
-        # NAV `L`: the screen's next look for this pane (Tiles#look, which
+        # `l` on the focused pane: the screen's next look for this pane (Tiles#look, which
         # flashes it).
         def key_cycle_look(_state) = MB::Term::Input::Action.of(:look)
       end

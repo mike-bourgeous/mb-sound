@@ -1,7 +1,7 @@
 require_relative '../../../../support/ui_helpers'
 
 # Plot pane looks (ux-1 r3 item 4; ui-looks-1): Braille by default at
-# every size, a look per pane cycled with ui.look or NAV L and kept in the
+# every size, a look per pane cycled with ui.look or its l key and kept in the
 # layout, :braille named so with :scope as its old alias.
 RSpec.describe('UI plot pane looks', :aggregate_failures) do
   let(:ui) { MB::Sound::UI }
@@ -83,35 +83,31 @@ RSpec.describe('UI plot pane looks', :aggregate_failures) do
     expect(plots.map(&:name)).to include(:scope, :spectrum)
     plots.each do |p|
       expect(p).to be_a(ui::PlotLook), "#{p.name}: plot panes include UI::PlotLook"
-      expect(p.class.keymap&.[](MB::Term::Input::Key.of('L'))&.name).to eq(:cycle_look), p.name.to_s
+      expect(p.class.keymap&.[](MB::Term::Input::Key.of('l'))&.name).to eq(:cycle_look), p.name.to_s
       expect(p.placement_options).to include(:look, :rate)
     end
   end
 
-  it 'cycles a focused plot pane\'s look with NAV L, flashing it, listed in its keys and help :ui' do
+  it 'cycles a focused plot pane\'s look with its l key, flashing it, listed in its keys and help :ui' do
     [ui::Panes::Scope, ui::Panes::Spectrum, ui::Panes::PlotView, ui::Panes::Preview, ui::Panes::Render].each do |k|
-      expect(k.keymap&.[](MB::Term::Input::Key.of('L'))&.name).to eq(:cycle_look), k.name
+      expect(k.keymap&.[](MB::Term::Input::Key.of('l'))&.name).to eq(:cycle_look), k.name
     end
-    expect(ui::Keys.table[:nav].flat_map(&:last).map(&:first)).to include('L') # (help :ui)
-    expect(ui::Tiles::KEY_HELP[:nav].flat_map(&:last).map(&:first)).to include('L')
+    expect(ui::Keys.table[:nav].flat_map(&:last).map(&:first)).to include('l') # (help :ui)
+    expect(ui::Tiles::KEY_HELP[:nav].flat_map(&:last).map(&:first)).to include('l')
     @tiles, @term = ui_tiles(:tiles, rows: 40, cols: 120)
     expect(@term.wait_for('t> ')).to eq(true)
     @tiles.router.mode = :nav
     @tiles.focus(:scope)
     expect(wait_settled(@tiles) { @tiles.tiler.focus == :scope }).to eq(true)
-    @term.type('L')
+    @term.type('l')
     expect(@term.wait_for('scope: look :quad')).to eq(true), @term.text
     expect(@tiles.tiler.layout.options_of(:scope)[:look]).to eq(:quad)
-    @term.type('L')
+    @term.type('l')
     expect(@term.wait_for('scope: look :blocks')).to eq(true), @term.text
     expect(@tiles.send(:overlay_groups).map(&:first)).to include('Plot (scope)')
-    # (l stays the library picker's jump: it doesn't change the look, so
-    # the next L goes on from :blocks)
-    @term.type('l')
-    @tiles.router.mode = :nav
-    @tiles.focus(:scope)
-    @term.type('L')
-    expect(@term.wait_for('scope: look :mosaic')).to eq(true), @term.text
+    # (elsewhere l is still the library picker's jump)
+    @tiles.focus(:tracks)
+    expect(@tiles.send(:pane_keymap)&.[](MB::Term::Input::Key.of('l'))&.name).not_to eq(:cycle_look)
   ensure
     @tiles&.stop
     @term&.close
