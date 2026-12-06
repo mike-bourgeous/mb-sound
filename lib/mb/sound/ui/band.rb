@@ -431,8 +431,11 @@ module MB
 
         def write(str)
           timed_write do
-            @io.write(str)
-            @io.flush if @io.respond_to?(:flush)
+            # (the band's frames are not console output: Take::Output)
+            Take::Output.quiet do
+              @io.write(str)
+              @io.flush if @io.respond_to?(:flush)
+            end
           end
         rescue IOError, SystemCallError => e
           warn "UI band: can't write to the terminal (#{e.class}: #{e.message}); stopping" unless @stopping
@@ -550,7 +553,7 @@ module MB
           match = nil
           buf = +''
           input.raw do |raw|
-            @io.write("\e[6n")
+            Take::Output.quiet { @io.write("\e[6n") }
             @io.flush
             deadline = MB::U.clock_now + CURSOR_TIMEOUT
             while (left = deadline - MB::U.clock_now) > 0 && raw.wait_readable(left)
