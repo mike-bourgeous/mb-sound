@@ -179,6 +179,20 @@ module MB
         Session.current.arrangement.scene_info
       end
 
+      # True when the running command was typed at the console: no
+      # scheduled block's or set action's time, or a take replaying a
+      # console line (Take::Replay runs each line with its issue time as
+      # the context's time; sf2-levels-1: a replayed `go :breakdown` typed
+      # while the flow played launched the scene instead of seeking the
+      # flow, so the replay never reached the seek's timeline pass and ran
+      # every later line nowhere).  A set action a replayed line starts
+      # (a flow pass) carries its own time, so it is no console line.
+      def self.console_line?
+        ctx = Session.context
+        return true if ctx.nil? || ctx.time.nil?
+        ctx.replaying? && ctx.source == :replay && ctx.time == ctx.now
+      end
+
       # Launches a scene at its launch point (+on:+, +in:+, or +at:+
       # overrides it; see LaunchPoint and Arrangement#go).  Returns the journal entry, which says where it
       # lands.  Also available as #launch_scene.  With no name, starts
@@ -200,7 +214,7 @@ module MB
 
         arr = Session.current.arrangement
         pb = arr.playback
-        console = pb && !pb.ended? && Session.context&.time.nil?
+        console = pb && !pb.ended? && ArrangementMethods.console_line?
         if section
           return MB::Sound.live_error(ArgumentError.new("go #{name.inspect}, section: #{section.inspect}: no flow is playing")) unless pb && !pb.ended?
           choices = pb.sections_for_scene(name)
