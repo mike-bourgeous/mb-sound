@@ -357,6 +357,9 @@ module MB
           @term.enter(mouse: @mouse, kitty: @kitty, mode: UI::ConsoleKeys.mode_to_restore(@input))
           features = @probe ? @term.probe : {}
           @features = features
+          # (the terminal's own name decides its pacing, not an inherited
+          # KONSOLE_VERSION: term-detect-1)
+          terminal_identified(features[:xtversion]) if @probe
           @ambiguous = features[:ambiguous] || (::Reline.core.instance_variable_get(:@ambiguous_width) rescue nil) || 1
           @glyphs = :ascii if @ambiguous == 2 && @glyphs == :unicode && ENV['MB_SOUND_UI_GLYPHS'].to_s.empty?
           @rows, @cols = terminal_size

@@ -162,18 +162,82 @@ module MB
         end
 
         # The terminal's TerminalProfile (when it shows what is written),
-        # detected from the environment (KONSOLE_VERSION) unless set; nil
-        # when unknown.
+        # unless set: from the terminal's XTVERSION answer (the console's
+        # at startup, MB::Sound::TerminalInfo, or the screen's own probe,
+        # #terminal_identified), else from the environment
+        # (KONSOLE_VERSION); nil when unknown or for terminals without a
+        # pacing rule.
         def terminal_profile
           return @terminal_profile if defined?(@terminal_profile)
-          @terminal_profile = TerminalProfile.detect
+          if TerminalInfo.asked?
+            @terminal_answer = TerminalInfo.version
+            @terminal_asked = true
+            @terminal_source = @terminal_answer ? :answer : :environment
+          end
+          @terminal_profile = TerminalProfile.detect(xtversion: @terminal_answer)
         end
 
         # Sets the profile (a TerminalProfile or nil; the bench's model
-        # terminal), and applies the pacing again.
+        # terminal), and applies the pacing again.  A profile set here
+        # wins over what the terminal answers later.
         def terminal_profile=(profile)
           @terminal_profile = profile
+          @terminal_source = :set
           apply_timing
+        end
+
+        # The terminal's XTVERSION answer ("XTerm(390)", "Konsole 23.08.5"),
+        # or nil (not asked, or no answer).
+        attr_reader :terminal_answer
+
+        # The screen asked the terminal its name at start (term-detect-1,
+        # the maintainer, 2026-12-06: "The console prints warnings about
+        # konsole even when run in xterm"; an xterm started from Konsole
+        # inherits KONSOLE_VERSION): +answer+ is its XTVERSION answer, or
+        # nil when none came (then the console's startup answer, or else
+        # the environment, decides).  A terminal answering another name
+        # (XTerm, kitty, WezTerm, foot) is not Konsole, whatever the
+        # environment says.  Applies the pacing again, unless a profile was
+        # set (#terminal_profile=).  Returns the profile.
+        def terminal_identified(answer)
+          answer ||= TerminalInfo.version if TerminalInfo.asked?
+          @terminal_answer = answer
+          @terminal_asked = true
+          return @terminal_profile if @terminal_source == :set
+          @terminal_source = answer ? :answer : :environment
+          @terminal_profile = TerminalProfile.detect(xtversion: answer)
+          apply_timing
+          @terminal_profile
+        end
+
+        # What was detected and how frames are paced for it (kept until
+        # #apply_timing runs again), as a Hash
+        # ({name:, from:, profile:, paced:, gap_ms:, short:} and +text+, a line ("terminal:
+        # XTerm(390), unpaced"; "terminal: Konsole 23.08 (KONSOLE_VERSION,
+        # no XTVERSION answer), paced 12 ms"), for ui.frame_rate; +short+
+        # ("Konsole 23.08.5 paced", nil when unpaced) ends NAV f's readout.
+        def terminal_info
+          @terminal_info ||= describe_terminal
+        end
+
+        private def describe_terminal
+          pr = terminal_profile
+          gap = pr&.min_gap
+          paced = !gap.nil? && FrameRate.pace == :terminal
+          tmux = ENV['TMUX'] ? 'tmux' : ENV['STY'] ? 'screen' : nil
+          from = @terminal_source || :environment
+          name =
+            if from == :set then pr ? "#{pr.name} (set)" : 'none (set)'
+            elsif tmux then "behind #{tmux}"
+            elsif @terminal_answer then @terminal_answer
+            elsif pr then "#{pr.name} (KONSOLE_VERSION#{from == :environment && @terminal_asked ? ', no XTVERSION answer' : ''})"
+            else @terminal_asked ? 'unknown (no XTVERSION answer)' : 'unknown'
+            end
+          how = paced ? "paced #{(gap * 1000).round} ms" : gap ? 'unpaced (ui.pace :exact)' : 'unpaced'
+          # (NAV f's row names the terminal only when it paces writes: the
+          # row is full already; ui.frame_rate[:terminal] has the rest)
+          short = paced ? "#{@terminal_answer || pr.name} paced" : nil
+          { name: name, from: from, profile: pr&.name, paced: paced, gap_ms: gap && (gap * 1000).round(1), text: "terminal: #{name}, #{how}", short: short }
         end
 
         # The pacing in use (FrameRate.pace).
@@ -236,7 +300,11 @@ module MB
             text = text.include?(' Hz') ? text.sub(' Hz', " Hz#{note}") : text.sub(' fps', " fps#{note}")
           end
           text += " · #{@rates.readout}" if @rates.level > 0
-          { fps: f, cpu_ms: cpu, kb_per_s: kbs.round(1), pacing: pace, rates: @rates.to_h, live_panes: slow && { name: slow[0], fps: slow[1] }, text: text }
+          # (what was detected, and whether writes are paced for it:
+          # term-detect-1)
+          term = terminal_info
+          text += " · #{term[:short]}" if term[:short]
+          { terminal: term[:text], fps: f, cpu_ms: cpu, kb_per_s: kbs.round(1), pacing: pace, rates: @rates.to_h, live_panes: slow && { name: slow[0], fps: slow[1] }, text: text }
         end
 
         # The UI::Perf recording this screen's frames (`ui.perf`), or nil.
@@ -293,6 +361,10 @@ module MB
           @pacer = Pacer.new(target, clock: @clock)
           @rates = PaneRates.new(target, clock: @clock)
           @render_load = nil
+          @terminal_answer = nil # (#terminal_identified)
+          @terminal_asked = false
+          @terminal_source = nil
+          @terminal_info = nil # (cached #terminal_info, cleared by #apply_timing)
           @pacer.on_frame = ->(f) { @rates.observe(f.paint + f.write, @render_load, f.at) }
           apply_timing
         end
@@ -302,6 +374,7 @@ module MB
         # Times frames to snapshots or not, as FrameRate.snapshot_timed says
         # now (at start, and from `ui.smooth` while the screen runs).
         def apply_timing
+          @terminal_info = nil
           @pacer.min_gap = FrameRate.pace == :terminal ? terminal_profile&.min_gap : nil
           if FrameRate.snapshot_timed
             @pacer.timing ||= SnapshotTiming.new(-> { @feed }, @pacer)

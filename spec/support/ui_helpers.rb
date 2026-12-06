@@ -268,8 +268,12 @@ module UIHelpers
       attr_reader :open
     end
 
-    def initialize(rows, cols)
+    # +xtversion+: the name the terminal answers to XTVERSION (CSI > q),
+    # e.g. 'XTerm(390)' or 'Konsole 23.08.5'; nil answers nothing (the
+    # VT doesn't), like terminals without it.
+    def initialize(rows, cols, xtversion: nil)
       require 'pty'
+      @xtversion = xtversion
       @master, @slave = PTY.open
       @slave.winsize = [rows, cols]
       @vt = MB::Term::VT.new(rows, cols, scrollback: 0)
@@ -285,6 +289,10 @@ module UIHelpers
             @bytes += d.bytesize
             @vt.feed(d)
             r = @vt.take_replies
+            # (the XTVERSION answer comes before the replies to later
+            # queries, as a terminal answers in order: the probe sends it
+            # before its DA1 fence)
+            r = "\eP>|#{@xtversion}\e\\" + r if @xtversion && (d.include?("\e[>0q") || d.include?("\e[>q"))
             unless r.empty?
               @replies << [MB::U.clock_now, r]
               @replies.shift while @replies.length > 8
