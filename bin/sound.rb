@@ -161,6 +161,11 @@ MB::Sound::UI::FirstLineSpaces.install!
 MB::Sound::UI::BackspaceJoins.install!
 MB::Sound::UI::NudgeKeys.install!
 
+# A switch out of the tiled screen from a key (NAV q, the palette) puts the
+# line being edited aside in order with the keys typed before it
+# (MB::Sound::UI::Switch::LineSave)
+MB::Sound::UI::Switch::LineSave.install!
+
 # Up and Down walk the lines in the order they ran, as the screen shows them:
 # repeats stay, and edits to a recalled line are dropped once a line runs
 # (MB::Sound::UI::ReplHistory)

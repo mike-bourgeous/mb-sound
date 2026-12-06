@@ -120,6 +120,22 @@ RSpec.describe('bin/sound.rb with ui :tiles', :aggregate_failures) do
     expect(alt_off.call).to eq(true), text.call
     type.("2 + 2\r")
     expect(wait.('=> 4')).to eq(true), text.call
+    # Text typed while the console is busy (Reline not reading yet) comes
+    # back whole too, not run with the command after it (ui-friction-8:
+    # the line was read from the screen's thread, before Reline had the
+    # keys; with none read the command ran as `kept = ui off`)
+    type.("ui :tiles\r")
+    expect(wait.(' REPL ')).to eq(true)
+    type.("sleep 1.5\r")
+    type.('kept = ')
+    w.write("\x1d")
+    expect(wait.(' NAV ')).to eq(true)
+    type.('q')
+    expect(alt_off.call).to eq(true), text.call
+    type.("33\r")
+    expect(wait.('=> 33')).to eq(true), text.call
+    type.("kept + 1\r")
+    expect(wait.('=> 34')).to eq(true), text.call
 
     # exit with the tiles on: at_exit gives the terminal back
     type.("ui :tiles\r")
