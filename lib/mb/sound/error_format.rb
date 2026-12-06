@@ -166,17 +166,23 @@ module MB
           "on a track, track :drums, kit already plays the kit's clips on #{Playable::VOICES} voices, " \
           'and track(:drums) { |c| kit.sampler(c, voices: 4) } picks the voices'
       }
+      # (sf2-friction-1: the maintainer's `launch :bell, :bell_1, :now`)
+      LAUNCH_POINT = -> {
+        'launch :bell, :bell_1, on: :now (the launch point is a keyword: on: :now, :beat, :bar, or bars; in: 2.bars; at: a bar)'
+      }
+      # [name, path pattern, arguments given] => suggestion.
       ARITY_GUESSES = {
-        [:sampler, %r{/sampler/(?:sf2|instrument)\.rb\z}] => SAMPLER_SOURCE,
+        [:sampler, %r{/sampler/(?:sf2|instrument)\.rb\z}, 0] => SAMPLER_SOURCE,
+        [:launch, %r{/(?:cue|arrangement)_methods\.rb\z}, 3] => LAUNCH_POINT,
       }.freeze
 
       # The ARITY_GUESSES suggestion for Ruby's arity ArgumentError +e+
       # (raised at the called method's def line), or nil.
       def arity_guess(e)
-        return nil unless e.message.match?(/\Awrong number of arguments \(given 0, expected/)
+        given = e.message[/\Awrong number of arguments \(given (\d+), expected/, 1] or return nil
 
         loc = e.backtrace_locations&.first or return nil
-        ARITY_GUESSES.each { |(name, path), hint| return hint.call if loc.base_label == name.to_s && loc.path.to_s.match?(path) }
+        ARITY_GUESSES.each { |(name, path, n), hint| return hint.call if n == given.to_i && loc.base_label == name.to_s && loc.path.to_s.match?(path) }
         nil
       end
 
