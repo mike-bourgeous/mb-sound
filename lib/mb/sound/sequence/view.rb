@@ -86,7 +86,8 @@ module MB
         # drawn as ?, so every event with a chance shows).
         def self.cycle_events(clip, cycle)
           list = clip.looping? ? clip.events_for(cycle) : clip.events
-          list.select { |e| e.start >= 0 && e.start < clip.length }
+          # (a note nudged early before the start shows on the first step)
+          list.select { |e| e.start < clip.length && (e.start >= 0 || e.end_time > 0) }
         end
 
         # [steps per whole note, exact?] for +events+ within +length+.
@@ -227,12 +228,7 @@ module MB
           end
 
           def hit_char(e)
-            return '?' if e.probability && e.probability < 1
-            accent = e.accented || e.velocity >= Clip::ACCENT_VELOCITY
-            return accent ? 'F' : 'f' if e.flam
-            return 'X' if accent
-            return 'x' if (e.velocity - Clip::DEFAULT_VELOCITY).abs < 1e-9
-            Grid::DIGIT_OF.(e.velocity).to_s
+            Grid.hit_char(e)
           end
 
           # +cells+ as a String with | at bar lines.

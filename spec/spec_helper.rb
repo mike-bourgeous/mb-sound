@@ -242,6 +242,9 @@ RSpec.configure do |config|
     # (no installed SoundFont plays in specs: synthetic fonts only, in the
     # folders a spec gives Sampler::FontPath.only; drum-gen-1)
     MB::Sound::Sampler::FontPath.only = []
+    # (nor the user's drum map files: specs give their own folders;
+    # drum-grid-1)
+    MB::Sound::Sequence::DrumMap.only = []
   end
 
   # rspec-expectations config goes here. You can use an alternate

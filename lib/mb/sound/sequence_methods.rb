@@ -511,16 +511,23 @@ module MB
       #
       # With a single String, returns a Seq.  With named rows, returns a
       # Sequence::Kit whose rows are Seqs; names are General MIDI drum names
-      # (Sequence::Grid::GM_DRUMS), Notes, or numbers, unless given in +:map+.
+      # (Sequence::Grid::GM_DRUMS), Notes, or numbers, unless given in +:map+:
+      # a Hash of row names to notes (looked up before the GM names), or a
+      # drum map (Sequence::DrumMap: a map file's name like :studio, or a
+      # DrumMap) whose drum names are the rows, playing that kit's notes.
       # A row may also be a Clip, kept as it is (graph documents print
       # kits without a recipe, like #midi_kit's, as grid(kick: events(...))).
+      # A hit may follow nudge marks, `<` early and `>` late, an eighth of
+      # a step each (Sequence::Grid::NUDGE; Clip#to_grid writes them).
       #
       # The division may be left out for sixteenths (ux-fix-1).
       #
       #     grid(16, 'x...x...')
       #     grid('x...x...')     # the same
       #     grid(16, kick: 'x...x...x...x.x.', snare: '....x.......x...', hat: 'x.x.x.x.x.x.x.xX')
+      #     grid(16, kick: 'x...x...', snare: '....<x...', map: :studio)   # a kit's own notes
       def grid(division = 16, pattern = nil, value: Sequence::Grid::GM_DRUMS[:kick], map: {}, seed: 0, **rows)
+        map = Sequence::DrumMap.of(map) unless map.is_a?(Hash)
         if division.is_a?(String)
           raise ArgumentError, "grid takes the step division first: grid(16, #{division.inspect}) or grid(#{division.inspect})" if pattern
           division, pattern = 16, division

@@ -63,7 +63,19 @@ module MB
           '.' => :rest,
           '|' => :ignore,
           ' ' => :ignore,
+          '<' => :early,
+          '>' => :late,
         }
+
+        # How far one nudge mark moves the hit after it, as a fraction of a
+        # step (drum-grid-1): `<x` plays an eighth of a step early, `>>x`
+        # a quarter of a step late.  Up to MAX_NUDGE marks go before a hit
+        # (Clip#to_grid writes them for played notes off the grid).
+        NUDGE = 1/8r
+
+        # The most nudge marks before one hit (3/8 of a step; half a step
+        # would be the neighboring step).
+        MAX_NUDGE = 3
         # Digits 1-9 are softer and louder hits: velocity sqrt(d / 9), so 5
         # is about an x (0.75) and 9 the full 1.0.  Kits answer velocity
         # steeply (SoundFont kits about as its square), and d / 9 put a
@@ -77,8 +89,22 @@ module MB
         DIGIT_OF = ->(v) { (v * v * 9).round.clamp(1, 9) }
         (1..9).each { |d| SYMBOLS[d.to_s] = { velocity: DIGIT_VELOCITY.(d) } }
 
+        # The grid character for a hit +event+ (Clip#show, Clip#to_grid):
+        # ? for a chance, f / F for a flam (F accented), X for an accent
+        # (or full velocity), x for the default velocity, else the digit
+        # nearest its velocity (DIGIT_OF).
+        def self.hit_char(e)
+          return '?' if e.probability && e.probability < 1
+          accent = e.accented || e.velocity >= Clip::ACCENT_VELOCITY
+          return accent ? 'F' : 'f' if e.flam
+          return 'X' if accent
+          return 'x' if (e.velocity - Clip::DEFAULT_VELOCITY).abs < 1e-9
+          DIGIT_OF.(e.velocity).to_s
+        end
+
         # Adds or replaces a grid character.  +attrs+ is a Hash of Seq::Step
-        # attributes (e.g. `{ velocity: 0.3 }`), :rest, :tie, or :ignore.
+        # attributes (e.g. `{ velocity: 0.3 }`), :rest, :tie, :ignore, or
+        # :early / :late (a nudge mark, see NUDGE).
         def self.register(char, attrs)
           raise ArgumentError, 'Grid symbols must be a single character' unless char.is_a?(String) && char.length == 1
           SYMBOLS[char] = attrs
@@ -90,10 +116,22 @@ module MB
         def self.parse(division, pattern, value: GM_DRUMS[:kick], seed: 0)
           length = Duration.whole_notes(division)
 
+          nudge = 0
           steps = pattern.each_char.filter_map { |c|
             attrs = SYMBOLS.fetch(c) {
               raise ArgumentError, "Unknown grid character #{c.inspect} in #{pattern.inspect} (known: #{SYMBOLS.keys.join})"
             }
+
+            if attrs == :early || attrs == :late
+              d = attrs == :early ? -1 : 1
+              raise ArgumentError, "A grid hit is nudged one way: #{pattern.inspect} mixes < and >" if nudge != 0 && (nudge <=> 0) != d
+              nudge += d
+              raise ArgumentError, "At most #{MAX_NUDGE} nudge marks go before a hit (#{pattern.inspect}); move the hit to another step instead" if nudge.abs > MAX_NUDGE
+              next
+            end
+            unless nudge == 0 || attrs.is_a?(Hash)
+              raise ArgumentError, "A nudge mark (< early, > late) goes right before a hit, not before #{c.inspect} (#{pattern.inspect})"
+            end
 
             case attrs
             when :ignore
@@ -103,16 +141,24 @@ module MB
             when :tie
               Seq::Step.new(length: length, tie: true)
             else
-              Seq::Step.new(value: value, length: length, velocity: Clip::DEFAULT_VELOCITY, **attrs)
+              step = Seq::Step.new(value: value, length: length, velocity: Clip::DEFAULT_VELOCITY, **attrs)
+              step.nudge = nudge * NUDGE unless nudge == 0
+              nudge = 0
+              step
             end
           }
+          raise ArgumentError, "A nudge mark (< early, > late) goes right before a hit, not at the end (#{pattern.inspect})" unless nudge == 0
 
           Seq.new(steps, seed: seed)
         end
 
         # Returns the note number for a grid row name: a GM_DRUMS or
-        # ROW_ALIASES Symbol, a Note, or a Numeric.
+        # ROW_ALIASES Symbol, a Note, or a Numeric.  +map+ is a Hash of
+        # row names to notes looked up first, or a DrumMap (drum-grid-1)
+        # whose names (and the GM names it knows) are the rows.
         def self.row_value(name, map = {})
+          return map.note!(name) if map.is_a?(DrumMap)
+
           v = map.fetch(name) { name.is_a?(Symbol) ? GM_DRUMS.fetch(name) { ROW_ALIASES[name] } : name }
           v = v.number if v.is_a?(MB::Sound::Note)
           unless v.is_a?(Numeric)

@@ -154,7 +154,9 @@ module MB
           @variations.each { |v| @lookback = MB::M.max(@lookback, v.block.reach_cycles + 1) if v.block.is_a?(Generative::Producer) }
           # And how many later cycles can start early (variations may move
           # events up to a cycle before their own, see Variation).
-          @lookahead = @variations.empty? ? 0 : 1
+          # (also notes written before the clip's start: a grid's nudged
+          # downbeat, `'<x...'`, plays at the end of the previous cycle)
+          @lookahead = @variations.empty? && (@events.empty? || @events.first.start >= 0) ? 0 : 1
           # Steered generators (Generative::Steer) decide each unit (a cycle,
           # or a piece of it: +decide:+) at a decision point +lead+ before
           # it, plus how early variations may move notes (#humanize): their
@@ -353,10 +355,15 @@ module MB
 
         # The events of cycle 0 (see #events_for) with early starts (see
         # Variation) at 0, as cycle 0 plays them.  Used where a clip's
-        # first cycle becomes a non-looping clip (#|, #&).
+        # first cycle becomes a non-looping clip (#|, #&).  A clip without
+        # variations keeps notes written before its start (a grid's nudged
+        # downbeat, `'<x...'`, drum-grid-1): after another clip (#|) they
+        # play at its end, in a stack (#&) they play at 0 once and at the
+        # end of the previous cycle when the stack loops.
         def first_cycle_events
           list = events_for(0)
           return list unless list.any? { |e| e.start < 0 }
+          return list if @variations.empty?
           list.map { |e| e.start < 0 ? e.with(start: 0r) : e }
         end
         protected :first_cycle_events

@@ -28,11 +28,14 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     ['permute', 'permute(%s)', true],
     ['vel', 'vel(0.7)', false],
     ['vel clamped', 'vel(1.5)', false],
+    ['remap', 'remap(:gm)', false],
     ['chop', 'chop(3, MB::Sound::Tie, 0, [1, 2], [2, 0, rev: true], MB::Sound::Rest, 9, [5, 3, vel: 0.5])', false],
     ['chop with toms', 'chop([1, 4], [2, 0, rev: true], 0, pitch: :toms, reverse: :skip)', false],
   ].freeze
 
-  def chars = %w[x X . . . ? 5]
+  # (drum-grid-1: nudged hits, `<x` early and `>5` late, so notes off the
+  # step, an early downbeat included, go through every transform)
+  def chars = @plain ? %w[x X . . . ? 5] : %w[x X . . . ? 5 <x >5]
 
   # A seeded random grid kit: 1-4 rows of GM drums, all +steps+ long
   # (polymetric: 4, 6, or 8 steps a row) at 16ths, maybe looping.
@@ -165,16 +168,35 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     expect(missing.sort).to eq([]), "Clip methods missing from Kit (add them to Kit and #transforms, or to #kit_exempt with a reason): #{missing.sort.join(' ')}"
     swept = transforms.map { |_, code, _| code[/\A\w+/].to_sym }.uniq
     mirrored = kit_class.public_instance_methods(false) & clip_methods
-    unswept = mirrored - swept - %i[each show loop stretch halftime half_time doubletime double_time legato fill nofill groove maybe shuffle retrograde]
+    unswept = mirrored - swept - %i[each show to_grid loop stretch halftime half_time doubletime double_time legato fill nofill groove maybe shuffle retrograde]
     expect(unswept.sort).to eq([]), "Kit transforms the parity sweep doesn't run: #{unswept.sort.join(' ')}"
   end
 
   it 'shows random kits as grid rows that parse back to the same rows' do
+    @plain = true # (show draws nudged hits on their nearest step; Clip#to_grid writes the marks)
     rng = Random.new(RSpec.configuration.seed + 3)
     12.times do
       kit = random_kit(rng, polymeter: rng.rand < 0.5)
       again = s.grid(16, **kit.show.rows)
       kit.each { |name, row| expect(rows(again[name])).to eq(rows(row)), "#{kit.show}" }
+    end
+  end
+
+  # (drum-grid-1: Clip#to_grid writes a kit back as grids; with the swing
+  # left out the nudge marks are exact, so the text builds the same notes)
+  it 'writes random kits as grids that build the same notes' do
+    rng = Random.new(RSpec.configuration.seed + 4)
+    12.times do
+      kit = random_kit(rng, polymeter: rng.rand < 0.5)
+      g = kit.to_grid(swing: nil)
+      clip = kit.rows.values.all?(&:looping?) ? kit.to_clip : kit.rows.values.reduce(:&)
+      again = MB::Sound.instance_eval(g.text)
+      want = (clip.looping? ? clip.events_for(0) : clip.events).map { |e| [e.start, e.value, e.velocity.round(9), e.probability, e.accented] }.sort_by(&:inspect)
+      got_clip = again.rows.values.all?(&:looping?) ? again.to_clip : again.rows.values.reduce(:&)
+      got = (got_clip.looping? ? got_clip.events_for(0) : got_clip.events).map { |e| [e.start, e.value, e.velocity.round(9), e.probability, e.accented] }.sort_by(&:inspect)
+      expect(got).to eq(want), "#{kit}\n#{g.text}"
+      expect(got_clip.looping?).to eq(clip.looping?), "#{kit}\n#{g.text}"
+      expect(got_clip.length).to eq(clip.length)
     end
   end
 

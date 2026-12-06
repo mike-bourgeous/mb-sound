@@ -1038,6 +1038,18 @@ module SessionFuzz
                end
       "swap :#{t}, #{chords}.#{fx}#{s.on}"
     },
+    ->(s) {
+      # (drum-grid-1) a grid with nudged hits, an early downbeat among
+      # them (played at the end of the cycle before), stacked by notes or
+      # row by row on a drum machine, or written back with to_grid and
+      # played from its kit
+      beat = s.pick(["grid(16, kick: '<x...x...', snare: '....>x...', hat: 'x.<x.x.>>x.')", "grid(16, kick: 'x..<<x..', hat: '<x.x.x.x.')"])
+      case s.rng.rand(3)
+      when 0 then "bg :#{s.bg_name}, tr808(#{beat}.loop) * 0.5#{s.on}"
+      when 1 then "bg :#{s.bg_name}, tr808(#{beat}.loop.to_clip) * 0.5#{s.on}"
+      else "bg :#{s.bg_name}, tr808(#{beat}.swing(0.6).loop.to_grid.kit) * 0.5#{s.on}"
+      end
+    },
     # (new commands go here, at the end)
   ].freeze
 

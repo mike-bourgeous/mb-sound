@@ -562,7 +562,22 @@ module MB
         Grid characters: `x` a hit, `X` an accent, `1` (softest) to `9`
         (as loud as `X`; `5` is about `x`): velocity is the square root of
         the digit / 9, and kits answer velocity steeply (on the acoustic
-        kits a `3` is about 5 dB under `x`, a `1` about 20 dB).
+        kits a `3` is about 5 dB under `x`, a `1` about 20 dB).  `<` before
+        a hit plays it an eighth of a step early, `>` late (`'x..<x'`; up
+        to three marks).
+
+        Played drums back as grids: `captures[:drums_1].to_grid` (any
+        clip, kit, or `midi_kit(...)`) prints one `grid` per bar to paste
+        and edit: velocities as digits, a swing it finds as `.swing(...)`,
+        what is still off the step as `<`/`>` marks, and a comment when a
+        finer step (`to_grid(32)`, `to_grid(24)` for triplets) fits
+        better.  Kits whose drums sit on other keys than GM's play through
+        drum maps: files named `name.rb` in `$MB_SOUND_DRUM_MAPS` (or the
+        user data folder's `drum_maps`), each a Ruby Hash like `{ drums: {
+        kick: [48, 36], snare: 50, closed_hat: 54 } }` (36 is `kick2`).
+        `grid(16, kick: 'x...', map: :studio)` plays that kit's notes,
+        `beat.remap(:studio)` moves a GM beat onto it, and
+        `take.to_grid(16, map: :studio)` names a take's rows by it.
 
         Kits by kind: `kit(:acoustic)` (also `:jazz`, `:hand_percussion`,
         `:gm`) is the first installed SoundFont kit of its list, else a
@@ -590,6 +605,9 @@ module MB
           voice(:snare) { |h| h.fm(240, ratio: 2.3, index: 1, decay: 0.12, index_decay: 0.03) * 0.5 + h.noise(decay: 0.15, highpass: 2000) * 0.4 }
           tr909 :closed_hat
         }.at(-14.db)
+      end
+      example 'a swung beat back as grids (print the to_grid alone to see them)' do
+        bg :try, tr808(grid(16, kick: 'x.....x...x.....', snare: '....x..x....x.x.', hat: 'x' * 16).swing(0.6).loop.to_grid.kit).at(-14.db)
       end
       example 'the 909 with the fitted kick' do
         bg :try, kit(grid(16, kick: 'X...X...X...X...', clap: '....X.......X...', hat: '..x...x...x...x.').loop) { borrow :fit909_kick; tr909 except: :kick }.at(-16.db)
@@ -1979,7 +1997,10 @@ module MB
         clip.control(7).keyframes(0.0..1.0)`).  `timing: :performed`
         keeps a rubato file's tempo map.
         `midi_kit 'beat.mid'` makes the drum tracks a grid-like Kit for
-        tr808/tr909.  Saved graph documents keep the notes and lanes as
+        tr808/tr909 (`map: :studio` names the rows by a drum map, for a
+        file made on a kit with its own layout; see help :drums), and
+        `midi_kit('beat.mid').to_grid` writes it as grids to edit, one per
+        bar.  Saved graph documents keep the notes and lanes as
         `events(...)`, not the file.  Channels count from 1, as the
         listing shows them: `midi_clip 'song.mid', channel: 10`.
       TEXT
