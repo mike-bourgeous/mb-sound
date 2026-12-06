@@ -513,6 +513,42 @@ RSpec.describe(MB::Sound::UI::Tiles, :aggregate_failures) do
       expect(wait_settled(@tiles) { @tiles.tiler.focus == :tracks && !@tiles.tiler.layout.panes.include?(:page) }).to eq(true), state.inspect
     end
 
+    # ui-friction-7, the maintainer: "I'd also like empty `/` to go to the
+    # next match, and empty `?` to go to the previous match or search
+    # upward"; the screen's keys stay a NAV key away
+    it 'searches up with ? in the page, / or ? and Enter alone stepping, and shows the keys from Ctrl-] ? or Ctrl-W ?' do
+      start(:studio, rows: 40, cols: 120)
+      MB::Sound::UI.instance_variable_set(:@tiles, @tiles)
+      @tiles.page((1..12).map { |i| i.even? ? "row #{i} needle" : "row #{i}" }.join("\n"), title: 'notes')
+      expect(wait_settled(@tiles) { state == %i[page pane] }).to eq(true), state.inspect
+      @term.type('?')
+      expect(@term.wait_for(/^\?/)).to eq(true), @term.text # (a prompt, not the key overlay)
+      expect(@tiles.key_help?).to eq(false)
+      @term.type("needle\r")
+      expect(wait_until { page_pane.match == 5 }).to eq(true), page_pane.match.inspect # (the last of six: upward)
+      expect(@term.wait_for('?needle  match 6 of 6')).to eq(true), @term.text
+      @term.type("?\r")
+      expect(wait_until { page_pane.match == 4 }).to eq(true), page_pane.match.inspect
+      @term.type("/\r")
+      @term.type("/\r")
+      expect(wait_until { page_pane.match == 0 }).to eq(true), page_pane.match.inspect # (wrapping)
+      @term.type('Z')
+      expect(@term.wait_for('Ctrl-] then ? lists')).to eq(true), @term.text
+      @term.write("\x1d")
+      expect(wait_mode(@tiles, :nav)).to eq(true)
+      @term.type('?')
+      expect(wait_until { @tiles.key_help? }).to eq(true)
+      expect(@term.wait_for("the screen's keys (? here searches up")).to eq(true), @term.text # (the page's keys listed first)
+      @term.write("\e")
+      expect(wait_until { !@tiles.key_help? }).to eq(true)
+      @term.write("\x1d")
+      expect(wait_settled(@tiles) { state == %i[page pane] }).to eq(true), state.inspect
+      @term.write("\x17?")
+      expect(wait_until { @tiles.key_help? }).to eq(true)
+      @term.write("\e")
+      expect(wait_settled(@tiles) { state == %i[page pane] }).to eq(true), state.inspect # (back in the page)
+    end
+
     # (ux-friction-3: from the drums topic's "Commands" rows he retyped
     # `help :tr808`)
     it 'picks a listed page with Up/Down, reads it with Enter, and comes back with Backspace' do

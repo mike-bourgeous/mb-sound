@@ -364,7 +364,7 @@ module MB
         # What the Router calls on its host (the optional ones through
         # respond_to?, which is false for a private method: a spec checks
         # that Tiles has each one public, ux-r4b).
-        HOST_METHODS = %i[repl_key repl_paste act line_done mode_changed grab_key play_key pane_mode_key pane_keymap once_target pane_escape].freeze
+        HOST_METHODS = %i[repl_key repl_paste act line_done mode_changed grab_key play_key pane_mode_key pane_keymap once_target pane_escape pane_refuse_hint].freeze
 
         # The states Ctrl-W starts :once from.
         ONCE_FROM = %i[repl play nav grab pane].freeze
@@ -570,7 +570,8 @@ module MB
         def grab_key(e, *) = @host.grab_key(e)
 
         # A key in a pane's own mode: Esc to NAV, else the pane (#pane_mode_key
-        # true when it took the key), else ? the overlay, else refused.
+        # true when it took the key), else ? the overlay, else refused (with
+        # the host's #pane_refuse_hint when it has one).
         def pane_key(e, now, event)
           if e.key == :escape && e.mods.empty?
             # (the host may send it elsewhere: the page pane back to what opened it)
@@ -579,7 +580,9 @@ module MB
           end
           return if @host.pane_mode_key(e)
           return go(:overlay) if e.key == '?'
-          @host.act(Action.of(:refused, e.to_s, 'not a key of this pane (Esc: NAV, ? lists its keys)'))
+          # (a pane that binds ? itself says how to reach the keys: the host's #pane_refuse_hint)
+          why = @host.respond_to?(:pane_refuse_hint) && @host.pane_refuse_hint
+          @host.act(Action.of(:refused, e.to_s, why || 'not a key of this pane (Esc: NAV, ? lists its keys)'))
         end
 
         def nav_key(e, *)

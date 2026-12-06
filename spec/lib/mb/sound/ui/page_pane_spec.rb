@@ -106,6 +106,30 @@ RSpec.describe(MB::Sound::UI::Panes::Page, :aggregate_failures) do
     MB::Term::Themes.all.delete(:match_roles_spec)
   end
 
+  # ui-friction-7, the maintainer: "I'd also like empty `/` to go to the
+  # next match, and empty `?` to go to the previous match or search upward"
+  it 'searches up with ?, and goes to the next or previous match with / or ? and Enter alone' do
+    pane.show(text)
+    expect(pane.key_find({})).to eq(MB::Sound::UI::PaneKeys::Ask['/', '', :found])
+    expect(pane.key_find_back({})).to eq(MB::Sound::UI::PaneKeys::Ask['?', '', :found_back])
+    expect(pane.key_found({}, '')).to eq('nothing to search for') # (no search yet)
+    expect(pane.key_found_back({}, '')).to eq('nothing to search for')
+    expect(pane.key_found_back({}, 'turn')).to be_nil
+    expect(pane.match).to eq(4) # (the last one on the page)
+    expect(draw[-1]).to include('?turn  match 5 of 5')
+    pane.key_found_back({}, '')
+    expect(pane.match).to eq(3) # (the one before, as N)
+    pane.key_found({}, '')
+    pane.key_found({}, '')
+    expect(pane.match).to eq(0) # (the next, as n, wrapping)
+    pane.key_found({}, 'knob')
+    expect([pane.match, pane.matches.length]).to eq([0, pane.matches.length])
+    expect(draw[-1]).to include('/knob  match 1 of')
+    expect(MB::Sound::UI::Panes::Page.mode_keymap.help_groups.flatten.join(' ')).to include('/ ? n N', 'Ctrl-] ?', "the screen's keys")
+    expect(draw(120)[-1]).to include('/ ? search', 'Ctrl-] ? keys')
+    expect(pane.refuse_hint).to include('Ctrl-] then ? lists')
+  end
+
   it 'matches case only when the search has a capital letter (smart case)' do
     pane.show(text)
     pane.key_found({}, 'Turn')
