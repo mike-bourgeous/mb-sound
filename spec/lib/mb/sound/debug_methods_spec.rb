@@ -40,6 +40,7 @@ RSpec.describe(MB::Sound::DebugMethods) do
     end
 
     after do
+      take.end_line # (the line `before` left running; take_line_guard.rb)
       session.close
       MB::Sound.rewind
     end

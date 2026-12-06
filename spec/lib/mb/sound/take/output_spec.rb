@@ -18,6 +18,7 @@ RSpec.describe(MB::Sound::Take::Output) do
   end
 
   after do
+    take.end_line # (an example may stop with its last line still running; take_line_guard.rb)
     described_class.uninstall!
     out.close
     err.close
