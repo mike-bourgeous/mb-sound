@@ -113,6 +113,20 @@ int mb_jack_remembered(struct mb_jack_connection *out, int max);
 // every one if +ours+ is NULL.
 void mb_jack_forget(const char *ours, const char *other);
 
+// How many changes of the server's graph the client was told about: ports
+// registered or unregistered (anyone's), connections of our ports made or
+// removed, the client lost (reconnect-3; counted on JACK's notification
+// threads).
+size_t mb_jack_graph_changes(void);
+
+// Waits up to +seconds+ until mb_jack_graph_changes differs from +since+ (or
+// mb_jack_wake_graph is called), returning the count.  Blocks: call without
+// Ruby's GVL.
+size_t mb_jack_wait_graph(size_t since, double seconds);
+
+// Wakes the threads in mb_jack_wait_graph (an unblocking function).
+void mb_jack_wake_graph(void);
+
 // True if the shared client is open in this process and the server hasn't
 // dropped it.
 int mb_jack_is_open(void);

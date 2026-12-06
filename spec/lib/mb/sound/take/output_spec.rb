@@ -74,7 +74,7 @@ RSpec.describe(MB::Sound::Take::Output) do
     text = take.to_ruby(printed: true)
     expect(text).to include("  # printed at #{MB::Sound::RubyValue.to_ruby(notice.pos)}: Audio out: a notice\n")
     expect(text.index('Audio out: a notice')).to be_between(text.index('1 + 1'), text.index('2 + 2'))
-    expect(text).to match(/    1 \+ 1\n  RUBY\n  # printed: => 2\n/)
+    expect(text).to match(/    1 \+ 1\n  RUBY\n  # took (<1|\d+) ms\n  # printed: => 2\n/)
   end
 
   it 'removes escapes, carriage-return redraws, and control characters, and joins lines written in pieces' do
@@ -148,15 +148,71 @@ RSpec.describe(MB::Sound::Take::Output) do
     expect(debug).to eq(take.to_ruby(note: 'a bug', printed: true))
     expect(plain).to eq(take.to_ruby(note: 'a bug'))
     expect(plain).not_to include('# printed')
-    expect(debug).to include("  # skipped (foreground): players\n  # printed: => ")
+    expect(debug).to match(/  # skipped \(foreground\): players\n  # took (<1|\d+) ms\n  # printed: => /)
+    expect(debug).to match(/    track :pad, 0.1.constant\n  RUBY\n  # took (<1|\d+) ms\n  # printed: => /)
+    expect(plain).not_to include('# took')
     expect(debug).to include('  # printed at ')
 
     # Comments only: removing them gives the plain script back, which
     # Prism reads as the same program
-    comments = /^  # (printed|Console output as comments|lines under the console line|lines other threads|\(the oldest)/
+    comments = /^  # (printed|took|still running|Console output as comments|lines under the console line|lines other threads|from its start|\(the oldest)/
     expect(debug.lines.grep_v(comments).join).to eq(plain)
     strip_locations = ->(src) { Prism.parse(src).value.inspect.gsub(/\(\d+,\d+\)-\(\d+,\d+\)/, '') }
     expect(strip_locations.(debug)).to eq(strip_locations.(plain))
+  end
+
+  # A console line's parts as bin/sound.rb's hooks call them, on a clock
+  # the example moves: the line, its result printed, then the prompt.
+  def timed_line(code, clock, eval_seconds, print_seconds)
+    MB::Sound::Session.with_context(session: session) { take.begin_line(code) }
+    clock[0] += eval_seconds
+    take.end_line
+    out.puts '=> nil'
+    clock[0] += print_seconds
+    described_class.idle
+  end
+
+  it "times each line from its start until the next prompt, and save_debug writes it (take-timing-1)" do
+    clock = [100.0]
+    allow(MB::U).to receive(:clock_now) { clock[0] }
+    timed_line('sleep 0.3', clock, 1.5, 0.34) # (1.84 s: the result's printing counts)
+    clock[0] += 30 # (typing the next line does not)
+    timed_line('players', clock, 0.010, 0.002) # (foreground: skipped, timed too)
+    MB::Sound::Session.with_context(session: session) { take.begin_line('take.save_debug :tmp') } # (still running)
+
+    expect(take.lines.map(&:took)[0..1]).to match([be_within(1e-9).of(1.84), be_within(1e-9).of(0.012)])
+    text = take.to_ruby(printed: true)
+    expect(text).to include("    sleep 0.3\n  RUBY\n  # took 1.84 s\n  # printed: => nil\n")
+    expect(text).to include("  # skipped (foreground): players\n  # took 12 ms\n  # printed: => nil\n")
+    expect(text).to end_with("  # skipped (foreground): take.save_debug :tmp\n  # still running when saved\nend.main(ARGV, __FILE__)\n")
+    expect(take.to_ruby).not_to include('took', 'still running')
+
+    # The line ends at its prompt: a later prompt changes nothing
+    clock[0] += 5
+    take.end_line
+    described_class.idle
+    expect(take.lines.last.took).to be_within(1e-9).of(5)
+    described_class.idle
+    expect(take.lines.last.took).to be_within(1e-9).of(5)
+  end
+
+  it 'times a line run without Pry (Take#line) until its code returns' do
+    clock = [0.0]
+    allow(MB::U).to receive(:clock_now) { clock[0] }
+    binding_.local_variable_set(:clock, clock)
+    MB::Sound::Session.with_context(session: session) { take.line('clock[0] += 0.25', binding_) }
+    clock[0] += 9 # (the prompt comes later: not counted)
+    described_class.idle
+    expect(take.lines.last.took).to eq(0.25)
+  end
+
+  it 'writes times in whole milliseconds under a second, seconds with two decimals above' do
+    expect(MB::Sound::Take.took_text(nil)).to eq('still running when saved')
+    expect(MB::Sound::Take.took_text(0.0004)).to eq('took <1 ms')
+    expect(MB::Sound::Take.took_text(0.012)).to eq('took 12 ms')
+    expect(MB::Sound::Take.took_text(0.9996)).to eq('took 1.00 s')
+    expect(MB::Sound::Take.took_text(1.844)).to eq('took 1.84 s')
+    expect(MB::Sound::Take.took_text(125.3)).to eq('took 125.30 s')
   end
 
   it 'leaves take.to_ruby as it was before take output (golden text)' do

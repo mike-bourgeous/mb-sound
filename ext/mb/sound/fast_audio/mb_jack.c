@@ -65,6 +65,7 @@ static struct {
 	int (*set_buffer_size)(jack_client_t *client, jack_nframes_t nframes); // optional
 	int (*set_buffer_size_callback)(jack_client_t *client, int (*callback)(jack_nframes_t, void *), void *arg); // optional
 	int (*set_port_connect_callback)(jack_client_t *client, void (*callback)(jack_port_id_t, jack_port_id_t, int, void *), void *arg); // optional
+	int (*set_port_registration_callback)(jack_client_t *client, void (*callback)(jack_port_id_t, int, void *), void *arg); // optional
 	jack_port_t *(*port_by_id)(jack_client_t *client, jack_port_id_t id); // optional
 	int (*port_flags)(const jack_port_t *port); // optional
 } jack;
@@ -152,6 +153,66 @@ static pthread_mutex_t memory_lock = PTHREAD_MUTEX_INITIALIZER;
 static char own_prefix[MB_JACK_NAME_MAX]; // "client:" of the client opening or open
 static size_t own_prefix_len;
 
+// Changes to the server's graph that the client was told about (reconnect-3):
+// any port registered or unregistered, a connection of one of our ports made
+// or removed, and the client lost.  Counted on JACK's notification threads
+// (never the process thread) and announced on graph_cond, so a thread
+// waiting in mb_jack_wait_graph (MB::Sound::Reconnector's, without the GVL)
+// looks at the ports only when something changed: a sound card whose ports
+// appear late, or one unplugged and plugged back in.
+static size_t graph_changes; // guarded by graph_lock
+static int graph_wakeups; // mb_jack_wake_graph calls not yet seen by a waiter
+static pthread_mutex_t graph_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t graph_cond = PTHREAD_COND_INITIALIZER;
+
+// Counts a graph change and wakes the waiters (a notification thread: a
+// short lock, no allocation).
+static void graph_changed(void)
+{
+	pthread_mutex_lock(&graph_lock);
+	graph_changes++;
+	pthread_cond_broadcast(&graph_cond);
+	pthread_mutex_unlock(&graph_lock);
+}
+
+size_t mb_jack_graph_changes(void)
+{
+	pthread_mutex_lock(&graph_lock);
+	size_t n = graph_changes;
+	pthread_mutex_unlock(&graph_lock);
+	return n;
+}
+
+size_t mb_jack_wait_graph(size_t since, double seconds)
+{
+	struct timespec deadline;
+	clock_gettime(CLOCK_REALTIME, &deadline);
+	if (seconds > 0) {
+		long long ns = deadline.tv_nsec + (long long)(seconds * 1e9);
+		deadline.tv_sec += (time_t)(ns / 1000000000LL);
+		deadline.tv_nsec = (long)(ns % 1000000000LL);
+	}
+
+	pthread_mutex_lock(&graph_lock);
+	while (graph_changes == since && graph_wakeups == 0 && seconds > 0) {
+		if (pthread_cond_timedwait(&graph_cond, &graph_lock, &deadline) != 0) {
+			break; // (timed out)
+		}
+	}
+	graph_wakeups = 0;
+	size_t n = graph_changes;
+	pthread_mutex_unlock(&graph_lock);
+	return n;
+}
+
+void mb_jack_wake_graph(void)
+{
+	pthread_mutex_lock(&graph_lock);
+	graph_wakeups++;
+	pthread_cond_broadcast(&graph_cond);
+	pthread_mutex_unlock(&graph_lock);
+}
+
 static void jack_silent(const char *msg)
 {
 	(void)msg;
@@ -237,6 +298,7 @@ int mb_jack_load(void)
 	*(void **)&jack.set_buffer_size = dlsym(jack.lib, "jack_set_buffer_size");
 	*(void **)&jack.set_buffer_size_callback = dlsym(jack.lib, "jack_set_buffer_size_callback");
 	*(void **)&jack.set_port_connect_callback = dlsym(jack.lib, "jack_set_port_connect_callback");
+	*(void **)&jack.set_port_registration_callback = dlsym(jack.lib, "jack_set_port_registration_callback");
 	*(void **)&jack.port_by_id = dlsym(jack.lib, "jack_port_by_id");
 	*(void **)&jack.port_flags = dlsym(jack.lib, "jack_port_flags");
 
@@ -490,6 +552,19 @@ static void on_port_connect(jack_port_id_t a, jack_port_id_t b, int connect, voi
 		}
 	}
 	pthread_mutex_unlock(&memory_lock);
+	graph_changed();
+}
+
+// The server announced that a port (anyone's) was registered or
+// unregistered (a notification thread): counts it for mb_jack_wait_graph.
+static void on_port_registration(jack_port_id_t port, int registered, void *arg)
+{
+	(void)port;
+	(void)registered;
+	(void)arg;
+	if (!atomic_load(&client_lost)) {
+		graph_changed();
+	}
 }
 
 int mb_jack_remembered(struct mb_jack_connection *out, int max)
@@ -525,6 +600,7 @@ static void on_shutdown(void *arg)
 	atomic_store(&server_dropped, 1);
 	atomic_store(&client_lost, 1);
 	notify_shutdown(atomic_load(&active));
+	graph_changed();
 }
 
 int mb_jack_is_open(void)
@@ -598,6 +674,9 @@ static jack_client_t *open_attempt(const char *name, const char **error)
 		own_prefix_len = cname != NULL && len > 1 && len < (int)sizeof(own_prefix) ? (size_t)len : 0;
 		pthread_mutex_unlock(&memory_lock);
 		jack.set_port_connect_callback(c, on_port_connect, c);
+	}
+	if (jack.set_port_registration_callback != NULL) {
+		jack.set_port_registration_callback(c, on_port_registration, NULL);
 	}
 	if (jack.activate(c) != 0) {
 		jack.client_close(c);

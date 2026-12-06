@@ -26,7 +26,8 @@ module MB
       #
       # On the console's thread only text printed while a line runs is
       # kept: from Take#begin_line until Pry asks for the next prompt
-      # (PryPrompt), so Reline's prompt and echo never count.  Text from
+      # (PryPrompt), so Reline's prompt and echo never count; the same
+      # window is the line's wall time (Take::Line#took).  Text from
       # other threads is kept any time, stamped with the timeline position
       # the render thread last published (Session#transport_record, no
       # lock).  The UI's own frames (the band's painter) run inside .quiet.
@@ -163,12 +164,14 @@ module MB
           end
 
           # The console waits for a line (Pry's prompt): its thread's
-          # writes are Reline's now, until the next line begins.
+          # writes are Reline's now, until the next line begins.  The line
+          # that ran gets its wall time (Take#finish_line).
           def idle
             return unless @installed && Thread.current.equal?(@console)
             hook_ios
             finish_partial(Thread.current)
-            @lock.synchronize { @target = nil }
+            target = @lock.synchronize { t = @target; @target = nil; t }
+            target[0].finish_line(target[1]) if target.is_a?(Array)
           end
 
           # Keeps +text+ as if this thread printed it (text that never

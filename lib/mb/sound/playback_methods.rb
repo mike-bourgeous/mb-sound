@@ -491,8 +491,15 @@ module MB
       # output asked for by name (OUTPUT_DEVICE) whose device is still gone
       # opens the default device instead (the background attempts wait for
       # the named one), and a later `reconnect` moves it back once the named
-      # device is there again.  Returns true if audio is back (or never
-      # went away), false if the server or device still doesn't answer.
+      # device is there again.  Under JACK (and PipeWire's JACK) an output
+      # whose ports are connected to nothing (the sound card's ports did
+      # not come back, came back under other names, or were never there) is
+      # connected by the rule it opened with (the physical playback ports,
+      # or those matching OUTPUT_DEVICE; for a named device that is gone,
+      # the physical ones, moved back by a later `reconnect`), saying so.
+      # Returns true if audio is back (or never went away), false if the
+      # server or device still doesn't answer or there are no ports to
+      # connect to yet.
       #
       # Example (bin/sound.rb):
       #     reconnect   # after "Audio: still gone after 60 s"

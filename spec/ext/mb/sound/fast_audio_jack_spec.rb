@@ -191,6 +191,41 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     other.close
   end
 
+  # (reconnect-3: the watch for sound card ports sleeps until the server
+  # announces a change)
+  it 'counts graph changes and wakes a thread waiting for one' do
+    jack_playback(['out_1'])
+    sinks = fa.jack_ports(nil, false, fa::JACK_PORT_IS_INPUT | fa::JACK_PORT_IS_PHYSICAL)
+    skip 'the dummy server has no playback ports' if sinks.empty?
+
+    settled = -> { wait_until!('the announcements done') { (n = fa.jack_graph_changes) == fa.jack_wait_graph(n, 0.2) && n } }
+    seen = settled.call
+    expect(fa.jack_wait_graph(seen, 0.05)).to eq(seen) # (nothing changed: the timeout)
+
+    waiter = Thread.new { fa.jack_wait_graph(seen, 10) }
+    wait_until!('the waiter waiting') { waiter.status == 'sleep' }
+    t = MB::U.clock_now
+    expect(fa.jack_connect("#{client}:out_1", sinks[0])).to eq(true) # (our port's connection)
+    expect(waiter.value).to be > seen
+    expect(MB::U.clock_now - t).to be < 5
+
+    # (a port registered by anyone: another playback's)
+    seen = settled.call
+    waiter = Thread.new { fa.jack_wait_graph(seen, 10) }
+    wait_until!('the waiter waiting') { waiter.status == 'sleep' }
+    jack_playback(['out_2'])
+    expect(waiter.value).to be > seen
+
+    # (and a wake, as Reconnector.close does)
+    seen = settled.call
+    waiter = Thread.new { fa.jack_wait_graph(seen, 10) }
+    wait_until!('the waiter waiting') { waiter.status == 'sleep' }
+    t = MB::U.clock_now
+    fa.jack_wake_graph
+    expect(waiter.value).to eq(seen)
+    expect(MB::U.clock_now - t).to be < 5
+  end
+
   def jack_capture(names, sample_rate: 48000, queue: 48000)
     fa::Capture.new(nil, -1, client, names.length, sample_rate, 0, 0, queue, 2, false, names).tap { |c| @opened << c }
   end

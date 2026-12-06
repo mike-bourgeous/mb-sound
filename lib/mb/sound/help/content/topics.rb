@@ -66,7 +66,12 @@ module MB
         with AUDIO_PROFILE=low.  When the audio server or sound card goes
         away (PipeWire restarted, an interface unplugged), mb-sound
         reconnects by itself for a minute and plays on with the set;
-        `reconnect` tries again by hand.
+        `reconnect` tries again by hand.  Under JACK or PipeWire the set
+        waits until the sound card's ports are back, and an output that
+        plays into nothing is connected to the playback ports when they
+        appear (the same ones if they come back, else others by the rule
+        it opened with); `latency` shows where its ports are connected, and
+        `reconnect` connects an unconnected output now.
       TEXT
       commands :read, :write, :list, :file_input, :file_output, :input, :output, :use_output, :latency, :reconnect, :loopback, :close_outputs
       note :audio_io
@@ -2189,7 +2194,8 @@ module MB
         The take logs every line and where each change landed (`take.save`
         replays it exactly; `take.save :tmp, 'a note'` keeps a note in it;
         `take.save_debug :tmp, 'a note'` also keeps what the console
-        printed, as comments, for debugging;
+        printed and how long each line took (`# took 1.84 s`), as
+        comments, for debugging;
         a replay never writes to your library: its `save` lines keep the
         graph in memory for later `preset` lines).  `rec`/`capture` record MIDI into armed tracks
         (loops follow the timeline's phase; `align: :launch` starts from
@@ -2492,8 +2498,8 @@ module MB
         `lesson` teaches the newer layers step by step; `ruby :bass` prints
         the chain a player or track plays.  When something
         goes wrong live, `debug_dump` writes the state (players, changes,
-        graphs as Ruby, the screen, the take, recent MIDI, threads) to a
-        folder to read or send along.  When the sound drops out,
+        graphs as Ruby, the screen, the take as `take.save_debug` writes it,
+        recent MIDI, threads) to a folder to read or send along.  When the sound drops out,
         `dropouts` starts a probe that names each dropout's likely cause
         (`dropouts :report`, `dropouts :stop`; saved to tmp/dropout_probe/),
         and `latency` shows what the sound card gets: how many frames it

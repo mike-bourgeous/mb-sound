@@ -268,9 +268,9 @@ An installed gem has no checkout: code that writes files uses `Internal.user_dat
 ### [Audio I/O](audio_io.md)
 
 Device I/O goes through bundled miniaudio (`fast_audio`) plus a small JACK backend (one client per process, ports added any time); `OUTPUT_TYPE`/`INPUT_TYPE` pick `device`, `ffmpeg`, or `null`.
-`DeviceOutput` writes a lock-free ring drained on the device thread, with latency profiles (`latency :low`; `:low`'s queue holds through occasional dropouts, the others' grow), resampling, a start that waits for a full queue, and underrun concealment.
+`DeviceOutput` writes a lock-free ring drained on the device thread, with latency profiles (`latency :low`; :low's queue holds, others grow), resampling, a start that waits for a full queue, and underrun concealment.
 Under PipeWire's JACK every profile asks for its write size as the period (`Jack.ask_period`, also over a larger inherited PIPEWIRE_QUANTUM); outputs follow period changes; `latency` names what forces another one.
-`Reconnector` brings a gone server or card back, set and links kept (`reconnect`).
+`Reconnector` brings a gone server or card back, set and links kept, JACK outputs waiting for ports (`reconnect`).
 Rules: never `jack_port_unregister` on an active JACK client; things closed at exit register with `ExitClose`; bin/ scripts set `RUBY_THREAD_TIMESLICE=10`.
 
 ### [Latency probe (`fast_latency`, `MB::Sound::LatencyProbe`, `bin/latency_probe.rb`)](latency_probe.md)
