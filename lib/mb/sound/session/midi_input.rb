@@ -227,6 +227,31 @@ module MB
           n
         end
 
+        # Where Stamped event +st+ of the span being read came from (see
+        # Session#midi_log_sources): :take while a take replays, else the
+        # label of the source it came from (#add_source's +label+, :wire for
+        # the wired stream), :input for the input itself.  Valid while the
+        # span is read (until its held notes are tracked).
+        def source_of(st)
+          return :take if @replay
+          @span_sources&.[](st) || (@wire_input ? :wire : :input)
+        end
+
+        # The names of the ports connected to this input's live source (on
+        # JACK its connections; with RtMidi the source it opened), or an
+        # empty Array when it reads no live input or nothing is connected.
+        # For the terminal UI's MIDI monitor (it calls this a few times a
+        # second, never the render thread).
+        def live_port_names
+          inp = @input&.source
+          inp = inp.input if inp.respond_to?(:input)
+          return [] unless inp.respond_to?(:connections) && inp.respond_to?(:port)
+          own = inp.port
+          inp.connections.reject { |n| n == own }
+        rescue StandardError
+          []
+        end
+
         # The streams added with #add_source (and the wired stream, see
         # #wire_to).
         def sources

@@ -75,6 +75,15 @@ module MB
           @midi_lock.synchronize { @midi_log[from..] || [] }
         end
 
+        # Where each #midi_log row came from, from row +from+ on (one per
+        # row, for the terminal UI's MIDI monitor; not saved in takes):
+        # :input (the input's live source), :keyboard (the terminal UI's
+        # keyboard), :wire (a stream wired into it), :take (a replay), or
+        # another label MidiInput#add_source was given.
+        def midi_log_sources(from = 0)
+          @midi_lock.synchronize { @midi_log_sources[from..] || [] }
+        end
+
         # The number of events in #midi_log so far.
         def midi_log_length
           @midi_lock.synchronize { @midi_log.length }
@@ -109,6 +118,7 @@ module MB
           @midi_inputs = {}
           @midi_pump = [].freeze # (#midi_inputs in the order #pump_midi reads them)
           @midi_log = []
+          @midi_log_sources = [] # (#midi_log_sources)
           @replay_mode = false
         end
 
@@ -195,8 +205,17 @@ module MB
 
         # Appends a MidiInput's stamped events to the MIDI log.
         def log_midi(input, events)
-          rows = events.filter_map { |s| [input.name, s.epoch, s.pos, s.event.bytes.bytes.freeze].freeze if s.event.bytes }
-          @midi_lock.synchronize { @midi_log.concat(rows) }
+          rows = []
+          sources = []
+          events.each do |s|
+            next unless s.event.bytes
+            rows << [input.name, s.epoch, s.pos, s.event.bytes.bytes.freeze].freeze
+            sources << input.source_of(s)
+          end
+          @midi_lock.synchronize {
+            @midi_log.concat(rows)
+            @midi_log_sources.concat(sources)
+          }
         end
       end
     end

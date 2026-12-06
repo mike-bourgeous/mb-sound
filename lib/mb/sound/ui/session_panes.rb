@@ -463,16 +463,21 @@ module MB
 
         # MIDI (ux-1 r3 item 32f): knobs mapped to controllers with the
         # controller's last value beside the knob's (the gap a pickup
-        # takeover waits to close), then the latest events, newest at the
-        # bottom.
+        # takeover waits to close), then the latest events coming in,
+        # newest at the bottom: where on the timeline, the note's name and
+        # number (C4 = 60), velocity, and channel, and where it came from
+        # (the connected port, "keys" for the terminal keyboard; Poll's
+        # MidiInfo; ux-friction-6, the maintainer: "keys UI doesn't show
+        # incoming MIDI events ... I want to see what events are coming in
+        # from jack-keyboard").  `ui.show :midi` puts it on any screen.
         class Midi < Pane
-          def initialize = super(:midi, rate: 8, height: 8, width: 36, title: 'midi', min_height: 2,
-                                        description: 'MIDI: controllers mapped to knobs (hardware vs knob) and the latest events')
+          def initialize = super(:midi, rate: 8, height: 8, width: 36, title: 'midi in (C4 = 60)', min_height: 2,
+                                        description: 'MIDI in: controllers mapped to knobs (hardware vs knob) and the latest events, note name and number (C4 = 60), velocity, channel, port')
 
           def draw_body(c, s, _state)
             m = s&.midi
             if m.nil? || (m.events.empty? && m.mapped.empty?)
-              c.puts ['no MIDI yet', :dim]
+              c.puts ['no MIDI in yet (arm a track or play the keys; C4 = 60)', :dim]
               return
             end
             values = s.knobs.to_h { |k| [k.name, k] }
