@@ -261,15 +261,7 @@ module MB
         # anything else the ports whose names contain it (ignoring case).
         # Port i goes to the i-th match; extra ports stay unconnected.
         def connect(ports, device, output:, midi: false)
-          return [] if device.to_s == 'none'
-
-          flags = output ? FastAudio::JACK_PORT_IS_INPUT : FastAudio::JACK_PORT_IS_OUTPUT
-          targets =
-            if device.nil? || device.to_s.empty? || device.to_s == 'default'
-              FastAudio.jack_ports(nil, midi, flags | FastAudio::JACK_PORT_IS_PHYSICAL)
-            else
-              FastAudio.jack_ports(nil, midi, flags).select { |n| n.downcase.include?(device.to_s.downcase) }
-            end
+          targets = targets(device, output: output, midi: midi)
 
           ports.zip(targets).filter_map { |port, target|
             next unless target
@@ -277,6 +269,28 @@ module MB
             warn "Could not connect JACK port #{port} to #{target}" unless ok
             target if ok
           }
+        end
+
+        # The ports .connect would connect new ports to, in order, by its
+        # rule for +device+ (full names; [] for 'none' or when none are
+        # there): the physical playback (+output+) or capture ports for nil
+        # or 'default', else the ports whose names contain +device+
+        # (ignoring case).  The same rule connects an output again when the
+        # ports it played into went away (DeviceOutput::JackRoutes).
+        def targets(device, output:, midi: false)
+          return [] if device.to_s == 'none'
+
+          flags = output ? FastAudio::JACK_PORT_IS_INPUT : FastAudio::JACK_PORT_IS_OUTPUT
+          if device.nil? || device.to_s.empty? || device.to_s == 'default'
+            FastAudio.jack_ports(nil, midi, flags | FastAudio::JACK_PORT_IS_PHYSICAL)
+          else
+            FastAudio.jack_ports(nil, midi, flags).select { |n| n.downcase.include?(device.to_s.downcase) }
+          end
+        end
+
+        # True if a port named +name+ (full name) is on the server.
+        def port?(name)
+          FastAudio.jack_ports(nil, nil, 0).include?(name)
         end
 
         # The full names of the ports connected to +port+.

@@ -39,6 +39,15 @@ module MB
         # back, are connected at once).
         ROUTE_GRACE = 3.0
 
+        # Seconds before its server goes away within which an output's
+        # ports losing their connections counts as part of the outage, not
+        # as someone removing them (a `systemctl restart` of PipeWire and
+        # WirePlumber stops the session manager first: the sound card's
+        # nodes go, and the server announces their connections removed
+        # while the client still runs, so its memory of them is empty when
+        # the server stops a moment later).
+        TEARDOWN_WINDOW = 5.0
+
         # [state, event] => the next state.  Events: :linked (connected by
         # the rule, or the rule's remembered ports came back), :gone (every
         # port it played into went away), :rewired (someone else changed
@@ -101,16 +110,38 @@ module MB
 
         # Called by Reconnector before the reopen with the connections the
         # old client's ports had ([[our port without the client prefix,
-        # other port, ours is the output], ...]).
+        # other port, ours is the output], ...]).  Returns the connections
+        # this output waits for, in the same form, for Reconnector to
+        # remake by name.
+        #
+        # When the server announced them removed just before it went away
+        # (within TEARDOWN_WINDOW: a session manager stopping first), they
+        # count as lost with the server: the ones its rule made (or, for a
+        # route made by hand, the last ones seen).  A server that goes away
+        # again before audio was back keeps the connections of the first
+        # loss (the new client had none yet).
         def links_lost(remembered)
-          return unless @jack
+          return [] unless @jack
 
           names = @jack_names || []
-          @links_at_loss = remembered.select { |port, _, out| out && names.include?(port) }.map { |port, other, _| [port, other] }
-          if @route_state == :rule
-            @route_state = :waiting
-            @waiting_since = clock
+          found = remembered.select { |port, _, out| out && names.include?(port) }.map { |port, other, _| [port, other] }
+          if !found.empty?
+            @links_at_loss = found
+          elsif @links_at_loss.empty?
+            if @route_state == :rule && !@rule_links.empty?
+              @links_at_loss = @rule_links.dup # (removed after the watch's last look)
+            elsif @unlinked_at && clock - @unlinked_at <= TEARDOWN_WINDOW
+              @links_at_loss = @seen_links.dup
+            end
           end
+          @route_state = :waiting if @route_state == :rule
+          @links_at_loss.map { |port, other| [port, other, true] }
+        end
+
+        # The client reopened (#reopen): a waiting output's grace counts
+        # from now.
+        def routes_reopened
+          @waiting_since = clock if @route_state == :waiting
         end
 
         # Looks at this output's connections (Reconnector's thread, after the
@@ -125,6 +156,13 @@ module MB
           return nil unless @jack && !closed? && !reconnect_needed? && @route_state && @route_state != :none
 
           links = jack_links.map { |ours, other| [short(ours), other] }
+          if !links.empty?
+            @seen_links = links
+            @unlinked_at = nil
+          elsif !@seen_links.empty? && @unlinked_at.nil?
+            @unlinked_at = now # (see #links_lost)
+          end
+
           case @route_state
           when :rule
             return nil if links.sort == @rule_links.sort
@@ -193,6 +231,24 @@ module MB
           made.map(&:last)
         end
 
+        # Moves an output on its fallback (the physical playback ports, by a
+        # typed `reconnect` while its named device's ports were gone) back to
+        # the ports matching its name: the console's `reconnect` once they are
+        # there again.  Returns the ports connected.
+        def switch_to_named
+          return [] unless @jack && @fallback && named_device
+
+          pairs = rule_pairs(named_device)
+          return [] if pairs.empty?
+          jack_links.each { |ours, other| FastAudio.jack_disconnect(ours, other) }
+          made = connect_links(pairs)
+          @fallback = false
+          @rule_links = made
+          @route_state = made.empty? ? :waiting : :rule
+          @waiting_since = clock
+          made.map(&:last)
+        end
+
         private
 
         def init_routes
@@ -200,6 +256,8 @@ module MB
           @rule_links = []
           @links_at_loss = []
           @waiting_since = nil
+          @seen_links = [] # (the last connections #check_routes saw)
+          @unlinked_at = nil # (when they were gone at a look)
         end
 
         # Connects a new output by its rule (#open_playback): :rule if
@@ -213,6 +271,7 @@ module MB
             return
           end
           @rule_links = connect_links(rule_pairs(device), say_failures: true)
+          @seen_links = @rule_links.dup
           @route_state = @rule_links.empty? ? :waiting : :rule
           @waiting_since = nil
         end
