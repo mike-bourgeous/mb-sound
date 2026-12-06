@@ -589,6 +589,7 @@ module MB::Sound
       scenarios: ['tiles', "Scenarios, comma-separated: #{UIBench::SCENARIOS.join(', ')}", '-S', String],
       seconds: [10.0, 'Seconds recorded per scenario (after --warm)', '-s', 0.5..600.0],
       warm: [2.0, 'Seconds the screen runs before recording', 0.0..60.0],
+      min_frames: [0, 'Record past --seconds until the screen has painted this many frames, for at most ten times --seconds (a loaded machine paints few: specs)', 0..100_000],
       size: ['40x140', 'Terminal size (ROWSxCOLS)', String],
       sink: [:unlimited, "Sink: #{UIBench::SINKS.keys.join(', ')}", Symbol],
       bps: [nil, 'Sink bytes per second (throttle)', Integer],
@@ -657,7 +658,7 @@ module MB::Sound
           part = File.join(tmp, "#{sc}.json")
           # (the options parsed, passed on: ARGV is consumed by now)
           args = ['-s', p.seconds.to_s, '--warm', p.warm.to_s, '--size', p.size, '--sink', kind.to_s, '--look', p.look.to_s, '--fps', p.fps.to_s]
-          { bps: '--bps', esc_us: '--esc-us', cell_us: '--cell-us', frame_us: '--frame-us', latency: '-L', sink_cpus: '--sink-cpus', buffer: '--buffer', out_latency: '--out-latency', design_line: '--design-line', key_rate: '--key-rate', alloc: '--alloc', queue_ms: '--queue-ms', device_period: '--device-period', demo: '--demo', demo_go: '--demo-go', line: '--line', during: '--during', present: '--present', vsync: '--vsync', pace: '--pace' }.each do |k, flag|
+          { min_frames: '--min-frames', bps: '--bps', esc_us: '--esc-us', cell_us: '--cell-us', frame_us: '--frame-us', latency: '-L', sink_cpus: '--sink-cpus', buffer: '--buffer', out_latency: '--out-latency', design_line: '--design-line', key_rate: '--key-rate', alloc: '--alloc', queue_ms: '--queue-ms', device_period: '--device-period', demo: '--demo', demo_go: '--demo-go', line: '--line', during: '--during', present: '--present', vsync: '--vsync', pace: '--pace' }.each do |k, flag|
             v = p.public_send(k)
             args.push(flag, v.to_s) unless v.nil?
           end
@@ -931,6 +932,14 @@ module MB::Sound
           sleep p.seconds - a
         else
           sleep p.seconds
+        end
+        if p.min_frames > 0 && screen
+          # (fixes-24: on a loaded machine the painter painted 0-5 frames
+          # in a spec's one-second recording; the frame counts and the
+          # acknowledgments then said nothing.  Recording on until enough
+          # frames are painted measures the same things over more time.)
+          cap = wall0 + 10 * p.seconds
+          sleep 0.02 while perf.count < p.min_frames && UIBench.now < cap
         end
         during&.join(5)
         blog&.stop
