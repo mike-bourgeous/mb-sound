@@ -1367,24 +1367,70 @@ module MB
         # index, and a MIDI::Allocator gives each note to a free voice at
         # runtime (stealing the oldest released voice when all +:voices+
         # are busy), so a note's release can ring on one voice while the
-        # next note starts on another.  +options+ go to Synth.new (+:spares+,
-        # +:steal+, +:mono+, +:seed+, ...); +:tail+ is 0, so a non-looping
-        # clip's synth ends when its last voice goes quiet.
+        # next note starts on another.  +:voices+ defaults to the clip's
+        # polyphony (the most notes it plays at once, a baked transform's
+        # echoes and chords counted, across a loop's wrap too), at least 2
+        # so a line's releases ring under its next note, and at most
+        # DEFAULT_VOICES (8; clip-baked-2, the maintainer, 2026-12-06); a
+        # clip whose notes change from cycle to cycle (a generator, a
+        # variation) gets DEFAULT_VOICES.  +options+ go to Synth.new
+        # (+:spares+, +:steal+, +:mono+, +:seed+, ...); +:tail+ is 0, so a
+        # non-looping clip's synth ends when its last voice goes quiet.
         #
         # Returns the Synth, or a Channels bundle of its outputs if voices
         # return several channels (e.g. stereo pairs).
         #
         # Example (bin/sound.rb):
         #     chords = seq(A2, F2, C3, G2).n1.legato(0.95).loop
-        #     bg :pad, chords.synth(voices: 3) { |v|
+        #     bg :pad, chords.synth { |v|
         #       (v.hz.saw.at(1) + v.hz.transpose(7).saw.at(0.7)) * v.env(0.6, 1.0, 0.8, 2.5) * 0.3
         #     }
-        def synth(voices: 2, **options, &block)
+        def synth(voices: nil, **options, &block)
           raise ArgumentError, 'Pass a block that builds a graph for one voice' unless block
 
+          voices ||= default_voices
           s = MB::Sound::Synth.new(self, voices: voices, **{ tail: 0 }.merge(options), &block)
           s.outputs.length > 1 ? GraphNode::Channels.new(s.outputs) : s
         end
+
+        # The most voices #synth gives a clip by default (as many as
+        # MIDI::Stream#synth gives a stream).
+        DEFAULT_VOICES = 8
+
+        # The fewest voices #synth gives a clip by default, so a line's
+        # releases ring under its next note (as before clip-baked-2, when
+        # every clip got 2: one voice cut them, -10.7 dB RMS of difference
+        # on a saw riff with a 0.3 s release).
+        MIN_DEFAULT_VOICES = 2
+
+        # The voices #synth gives this clip without +:voices+ (see #synth).
+        def default_voices
+          return DEFAULT_VOICES unless @variations.empty?
+          MB::M.clamp(polyphony, MIN_DEFAULT_VOICES, DEFAULT_VOICES)
+        end
+        private :default_voices
+
+        # The most notes this clip plays at once (a loop's notes that ring
+        # past its end overlapping the next cycle's), counting every note
+        # whatever its probability or condition; zero-length notes count
+        # at their start.
+        def polyphony
+          tiny = Rational(1, 2**40)
+          spans = @events.map { |e| [e.start, e.start + MB::M.max(e.length, tiny)] }
+          if @loop && @length > 0
+            spans = spans.flat_map { |s, e|
+              (((-e) / @length).floor..((@length - s) / @length).ceil).filter_map { |k|
+                a = s + k * @length
+                b = e + k * @length
+                [a, b] if b > 0 && a < @length
+              }
+            }
+          end
+          edges = spans.flat_map { |s, e| [[s, 1], [e, -1]] }.sort_by { |t, d| [t, d] }
+          count = 0
+          edges.map { |_, d| count += d }.max || 0
+        end
+        private :polyphony
 
         # Returns this clip, the clip it was made from (see #source), that
         # clip's source, and so on.
@@ -1464,10 +1510,14 @@ module MB
         # ghost chords): every clip transform works per cycle on generator
         # clips (maintainer decision 5, 2026-10-16).  +extra_cycles+: how
         # many cycles past a generator's reach the map may move events (see
-        # Generative::Producer#cycle_mapped).
-        def map_cycles(length: @length, values: @values, controls: @controls, extra_cycles: 0, &map)
+        # Generative::Producer#cycle_mapped).  +producer_map+, if given, is
+        # called with each producer and returns the map for its cycles
+        # (#bake_cycles counts per producer), +map+ then being the base
+        # events' map.
+        def map_cycles(length: @length, values: @values, controls: @controls, extra_cycles: 0, producer_map: nil, &map)
           variations = @variations.map { |v|
-            v.block.is_a?(Generative::Producer) ? Variation.new(name: v.name, block: v.block.cycle_mapped(map, extra_cycles: extra_cycles)) : v
+            next v unless v.block.is_a?(Generative::Producer)
+            Variation.new(name: v.name, block: v.block.cycle_mapped(producer_map ? producer_map.call(v.block) : map, extra_cycles: extra_cycles))
           }
           with_events(map.call(@events, 0), length: length, variations: variations, values: values, controls: controls)
         end

@@ -1098,7 +1098,8 @@ module MB
         one chord with its own length in a phrase: `seq(G4.n8,
         seq([C5, Eb5]).n2, A4.n4)`; a length after a phrase fills only
         steps without one), `grid('x...')` (sixteenths; `grid(8, 'x.x.')`); a clip is a MIDI source (`clip.tone`, `clip.env`,
-        `clip.synth`) and has transforms (transpose, swing, chance, ...).
+        `clip.synth`, voices for its most notes at once, 2 to 8, unless
+        `voices:` says) and has transforms (transpose, swing, chance, ...).
         `rotate(1.n8)` wraps notes around the clip, `shift(1.n8)` moves
         them without wrapping (notes that leave drop out; live streams only
         shift later).  Grid kits take the same transforms, row by row

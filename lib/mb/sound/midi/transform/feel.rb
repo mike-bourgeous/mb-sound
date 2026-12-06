@@ -10,6 +10,17 @@ module MB
           # The seed (see MB::Sound#next_seed).
           attr_reader :seed
 
+          # The seed and the decisions drawn so far (see Transform#counters),
+          # so a bake cut into cycles draws on where the cycle before
+          # stopped, from one seed, as the live stream does.
+          def counters
+            [@seed, @draws].freeze
+          end
+
+          def counters=(counters)
+            @seed, @draws = counters
+          end
+
           private
 
           def setup_seed(seed)
@@ -313,6 +324,18 @@ module MB
 
           def ended?
             super && @group.nil?
+          end
+
+          # The seed, draws, and strokes so far for an :alternate or
+          # :random strum (see Transform#counters), so a strum baked cycle
+          # by cycle alternates (and shuffles) chord after chord over the
+          # whole run; nil for the other directions.
+          def counters
+            [@seed, @draws, @strokes].freeze if @direction == :alternate || @direction == :random
+          end
+
+          def counters=(counters)
+            @seed, @draws, @strokes = counters
           end
 
           private

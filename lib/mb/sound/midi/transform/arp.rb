@@ -112,6 +112,14 @@ module MB
             super && @held.empty?
           end
 
+          # The seed and draws of a :random arp (see Transform#counters), so
+          # one baked cycle by cycle draws new steps over the whole run
+          # instead of the same steps every cycle; nil for the other modes
+          # (their step count starts over with each new chord anyway).
+          def counters
+            super if @mode == :random
+          end
+
           private
 
           def tail_seconds

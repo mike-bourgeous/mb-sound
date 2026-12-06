@@ -639,9 +639,11 @@ module MB
                 # (generators keep generating: each cycle goes through the
                 # transform as it's made; gen-ux-1)
                 bake_cycles(spec)
-              elsif looping? && Clip.param_arguments?(args, kwargs)
+              elsif looping? && (Clip.param_arguments?(args, kwargs) || Clip.counting?(spec))
                 # (moving params, `strum(3.bars.lfo.at(0.01..1))`, read
-                # anew every cycle; clip-baked-1)
+                # anew every cycle, clip-baked-1; counts over the run, an
+                # :alternate or :random strum, carried from cycle to cycle,
+                # clip-baked-2)
                 bake_varying(spec, spec.to_s)
               else
                 bake(spec)

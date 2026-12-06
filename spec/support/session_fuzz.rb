@@ -1020,6 +1020,24 @@ module SessionFuzz
                end
       "swap :#{t}, #{chords}.#{fx}#{s.on}"
     },
+    ->(s) {
+      # (clip-baked-2) a clip through a transform counting over the run (an
+      # :alternate or :random strum, a :random arp), baked cycle by cycle
+      # with its counts carried, so a part launched mid-song must strum
+      # each chord as one played from bar 1: a generator of one chord per
+      # cycle or a loop of three chords
+      next if s.swappable.empty?
+
+      t = s.pick(s.swappable)
+      fx = s.pick(['strum(30.ms, :alternate)', "strum(20.ms, :random, seed: #{s.rng.rand(1..9)})", "arp(:random, 16, seed: #{s.rng.rand(1..9)})"])
+      chords = if s.rng.rand < 0.5
+                 "generate(2.n4, values: (48..74).to_a, seed: #{s.rng.rand(1..9)}) { |cycle, dice| r = [48, 53, 55, 50][cycle % 4] + (dice.chance(0.5, :up) ? 12 : 0); [0, 4, 7].map { |i| [0r, 1/4r, r + i, 0.5] } }"
+               else
+                 c = s.pick(FREQ_CLIPS)
+                 "(#{c} & #{c}.transpose(4) & #{c}.transpose(7)).loop"
+               end
+      "swap :#{t}, #{chords}.#{fx}#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 
