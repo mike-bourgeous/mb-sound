@@ -15,10 +15,20 @@
 # Containers run in Mountain Time (TZ=America/Denver); switch an existing one
 # without recreating it: ln -sfn /usr/share/zoneinfo/America/Denver /etc/localtime && echo America/Denver > /etc/timezone
 # CPU weight: a new container is created with --cpu-shares $CPU_SHARES (default
-# 256, a quarter of the normal 1024; CPU_SHARES=0 leaves it out), so when the
-# machine's CPUs are contended its processes together yield to the desktop's
-# (live audio); it limits nothing while CPUs are idle.  An existing container
-# takes it without being recreated: podman update --cpu-shares 256 mb-sound
+# 256, a quarter of the normal 1024; CPU_SHARES=0 leaves it out): the weight
+# of the container's cgroup when CPUs are contended; it limits nothing while
+# CPUs are idle.  An existing container takes it without being recreated:
+#   podman update --cpu-shares 256 mb-sound
+# A cgroup's weight only counts against its SIBLINGS.  A rootless Podman
+# container usually sits in the user manager's user.slice, beside other
+# containers, while desktop programs (a console playing live audio) sit in
+# app.slice and the sound server in session.slice, so the container's own
+# weight ranks it among containers only; the slice's weight is what ranks
+# containers against the desktop.  See where things are with `systemd-cgls`
+# or `cat /proc/PID/cgroup`, and lower every rootless container at once with
+#   systemctl --user set-property user.slice CPUWeight=20
+# (kept across logins; `systemctl --user revert user.slice` undoes it).  This
+# script never changes the slice: that reaches beyond this container.
 
 APPNAME=mb-sound
 
@@ -165,8 +175,10 @@ else
 	# --cpu-shares: the container's CPU weight against everything else on the
 	# machine (the maintainer, 2026-12-06: test suites and agents in the
 	# container caused dropouts in his live audio on the same desktop).  It
-	# is the cgroup's cpu.weight: a share under contention, not a cap and
-	# not a latency guarantee (the test runner also leaves cores free).
+	# is the cgroup's cpu.weight: a share under contention among sibling
+	# cgroups (see the header: usually other containers, not the desktop's
+	# programs), not a cap and not a latency guarantee (the test runner
+	# also leaves cores free).
 	# Rootless Podman can only set it when systemd delegates the cpu
 	# controller to the user; without that `run` would fail, so it is left
 	# out with a note saying how to turn it on.
