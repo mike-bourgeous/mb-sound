@@ -34,6 +34,7 @@ RSpec.describe('UI blank layout', :aggregate_failures) do
     ui.messages.add('a blank warning')
     expect(wait_settled(@tiles) { @tiles.tiler.layout.panes.include?(:messages) }).to eq(true) # (a warning opens the messages pane)
   ensure
+    ui.messages.clear # (else the next screen's summary prints it)
     @tiles&.stop
     @term&.close
   end
