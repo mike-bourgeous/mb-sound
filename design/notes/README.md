@@ -236,7 +236,7 @@ A design, not yet built, for a full vimtutor-style tutorial in the live console:
 
 ### [Plotting](plotting.md)
 
-`MB::Sound::Plot` (`lib/mb/sound/plot/`) draws every plot in pure Ruby (no gnuplot; `spec/support/no_gnuplot.rb` fails specs that start it): Scales -> Coords -> Marks -> guides -> Chart/Figure -> renderers for terminal text (looks `Plot::Text::LOOKS`, Braille `:scope` by default), SVG, PNG, and inline images.  Build with `Plot.chart { x :time; line data }`, `Plot.figure { chart { ... } }`, the presets (`Plot.waveform`, `spectrum`, ...), or the console's `chart`/`figure`/`plot`; charts `show`, `to_svg`, and `save('x.svg' | .png | .txt | .ans | .html)`.  Live panes use `Plot::Live` over the C text kernels in `fast_ui` (exact mirrors of the Ruby; `MB_SOUND_KERNELS=fast_ui=ruby`, kernels.md), and UI panes never write their own bytes.
+`MB::Sound::Plot` (`lib/mb/sound/plot/`) draws every plot in pure Ruby (no gnuplot; `spec/support/no_gnuplot.rb` fails specs that start it): Scales -> Coords -> Marks -> guides -> Chart/Figure -> renderers for terminal text (looks `Plot::Text::LOOKS`, Braille `:braille` by default, `:scope` its old alias), SVG, PNG, and inline images.  Build with `Plot.chart { x :time; line data }`, `Plot.figure { chart { ... } }`, the presets (`Plot.waveform`, `spectrum`, ...), or the console's `chart`/`figure`/`plot`; charts `show`, `to_svg`, and `save('x.svg' | .png | .txt | .ans | .html)`.  Live panes use `Plot::Live` over the C text kernels in `fast_ui` (exact mirrors of the Ruby; `MB_SOUND_KERNELS=fast_ui=ruby`, kernels.md), and UI panes never write their own bytes.
 
 ### [Drawing: graphs, racks, and lanes on one path](drawing.md)
 
