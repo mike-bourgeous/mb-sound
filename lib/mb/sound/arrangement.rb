@@ -754,7 +754,11 @@ module MB
         sc = @mutex.synchronize { @scenes[name] }
         if sc.nil?
           known = scenes.keys
-          return MB::Sound.live_error(ArgumentError.new("No scene #{name.inspect}#{known.empty? ? '' : " (scenes: #{known.map(&:inspect).join(', ')})"}"))
+          # (desktop-notes-5: his `go :breackdown` listed the scenes; the
+          # did-you-mean comes first)
+          close = known.empty? ? [] : DidYouMean::SpellChecker.new(dictionary: known.map(&:to_s)).correct(name.to_s).first(2)
+          mean = close.empty? ? '' : " (did you mean #{close.map { |n| n.to_sym.inspect }.join(' or ')}?)"
+          return MB::Sound.live_error(ArgumentError.new("No scene #{name.inspect}#{mean}#{known.empty? ? '' : " (scenes: #{known.map(&:inspect).join(', ')})"}"))
         end
 
         knob_values = sc.values.select { |k, v| KEY_VALUES.include?(k) || tempo_value?(k) || @session.names.kind(k) == :knob || control_value?(k, v) || @session.track_strip_knob?(k) }
