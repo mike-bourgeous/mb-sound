@@ -435,6 +435,67 @@ static VALUE ruby_jack_generation(VALUE self)
 }
 
 /*
+ * call-seq: MB::Sound::FastAudio.jack_graph_changes -> Integer
+ *
+ * How many changes of the JACK server's graph the shared client was told
+ * about (reconnect-3): ports registered or unregistered (anyone's),
+ * connections of the client's ports made or removed, the client lost.
+ */
+static VALUE ruby_jack_graph_changes(VALUE self)
+{
+	(void)self;
+	return SIZET2NUM(mb_jack_graph_changes());
+}
+
+struct graph_wait {
+	size_t since;
+	double seconds;
+	size_t result;
+};
+
+static void *wait_graph_without_gvl(void *arg)
+{
+	struct graph_wait *w = arg;
+	w->result = mb_jack_wait_graph(w->since, w->seconds);
+	return NULL;
+}
+
+static void unblock_graph_wait(void *arg)
+{
+	(void)arg;
+	mb_jack_wake_graph();
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.jack_wait_graph(since, seconds) -> Integer
+ *
+ * Waits (without the GVL) up to +seconds+ until .jack_graph_changes is no
+ * longer +since+, returning the count (+since+ if nothing changed).  For
+ * MB::Sound::Reconnector, which looks at the ports only when the server
+ * says something changed (a sound card's ports appearing late).
+ */
+static VALUE ruby_jack_wait_graph(VALUE self, VALUE since, VALUE seconds)
+{
+	(void)self;
+	struct graph_wait w = { NUM2SIZET(since), NUM2DBL(seconds), 0 };
+	rb_thread_call_without_gvl(wait_graph_without_gvl, &w, unblock_graph_wait, NULL);
+	return SIZET2NUM(w.result);
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.jack_wake_graph -> nil
+ *
+ * Wakes a thread waiting in .jack_wait_graph (its next wait returns at once
+ * if none waits).
+ */
+static VALUE ruby_jack_wake_graph(VALUE self)
+{
+	(void)self;
+	mb_jack_wake_graph();
+	return Qnil;
+}
+
+/*
  * call-seq: MB::Sound::FastAudio.jack_remembered -> [[ours, other, ours_output], ...]
  *
  * The connections of the shared client's ports as the server announced
@@ -4490,6 +4551,9 @@ void Init_fast_audio(void)
 	rb_define_module_function(fast_audio, "jack_close", ruby_jack_close, 0);
 	rb_define_module_function(fast_audio, "jack_lost?", ruby_jack_lost, 0);
 	rb_define_module_function(fast_audio, "jack_generation", ruby_jack_generation, 0);
+	rb_define_module_function(fast_audio, "jack_graph_changes", ruby_jack_graph_changes, 0);
+	rb_define_module_function(fast_audio, "jack_wait_graph", ruby_jack_wait_graph, 2);
+	rb_define_module_function(fast_audio, "jack_wake_graph", ruby_jack_wake_graph, 0);
 	rb_define_module_function(fast_audio, "jack_remembered", ruby_jack_remembered, 0);
 	rb_define_module_function(fast_audio, "jack_forget", ruby_jack_forget, -1);
 	rb_define_module_function(fast_audio, "jack_stall", ruby_jack_stall, 2);

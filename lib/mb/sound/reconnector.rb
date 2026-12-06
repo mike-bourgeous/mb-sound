@@ -39,8 +39,23 @@ module MB
     # away and one when it is back; after GIVE_UP seconds one line says to
     # type `reconnect` (#reconnect, the same attempt run by hand).
     #
+    # Under JACK the server coming back is not yet the sound coming back
+    # (reconnect-3: after `systemctl --user restart pipewire wireplumber`
+    # the session manager sets the sound card up again seconds later,
+    # perhaps under other port names): an output that was connected when
+    # the server went away and is connected to nothing waits for ports
+    # (:waiting_ports, "the server is back; waiting for the sound card's
+    # ports"), its Session waiting with it, until its old ports come back
+    # or its rule connects it to others (DeviceOutput::JackRoutes), then
+    # "Audio is back".  The same thread watches JACK outputs for as long as
+    # they are open, woken by the server's announcements
+    # (FastAudio.jack_wait_graph): a card unplugged and plugged back in, or
+    # one that takes longer than GIVE_UP, is connected when its ports
+    # appear.
+    #
     # States (TRANSITIONS): :connected, :retrying (the background thread
-    # tries), :gave_up (waiting for `reconnect`).
+    # tries), :waiting_ports (the server is back, an output waits for its
+    # ports), :gave_up (waiting for `reconnect`).
     module Reconnector
       # Seconds the background thread keeps trying after audio goes away.
       GIVE_UP = 60.0
@@ -50,17 +65,32 @@ module MB
       FIRST_WAIT = 0.2
       MAX_WAIT = 2.0
 
+      # Seconds the watch waits for the server's announcements to settle
+      # (a card's ports register one at a time) before it looks.
+      SETTLE = 0.15
+
+      # Seconds the watch waits between looks when nothing changes and
+      # nothing waits (it wakes at every announcement).
+      WATCH_WAIT = 30.0
+
       # [state, event] => the next state.  Events: :lost (something went
-      # away), :back (an attempt reopened everything), :give_up (GIVE_UP
-      # seconds passed while retrying).
+      # away), :server_back (an attempt reopened the client, but an output
+      # waits for its ports), :back (everything is back), :give_up (GIVE_UP
+      # seconds passed while retrying or waiting).
       TRANSITIONS = {
         [:connected, :lost] => :retrying,
         [:retrying, :lost] => :retrying,
+        [:waiting_ports, :lost] => :retrying,
         [:gave_up, :lost] => :gave_up,
+        [:retrying, :server_back] => :waiting_ports,
+        [:waiting_ports, :server_back] => :waiting_ports,
+        [:gave_up, :server_back] => :waiting_ports,
         [:connected, :back] => :connected,
         [:retrying, :back] => :connected,
+        [:waiting_ports, :back] => :connected,
         [:gave_up, :back] => :connected,
         [:retrying, :give_up] => :gave_up,
+        [:waiting_ports, :give_up] => :waiting_ports,
       }.freeze
 
       @mutex = Mutex.new
@@ -78,6 +108,8 @@ module MB
       @restored = 0
       @last_error = nil
       @jack_reopen = false
+      @marked = false
+      @said_waiting = false
 
       class << self
         # :connected, :retrying, or :gave_up (see TRANSITIONS).
@@ -97,7 +129,10 @@ module MB
         # weakly.
         def track(device)
           return device unless device.respond_to?(:reopen) && device.respond_to?(:reconnect_needed?)
-          @mutex.synchronize { @devices[device] = true }
+          @mutex.synchronize {
+            @devices[device] = true
+            start_worker if routed?(device) # (the watch: see #work)
+          }
           device
         end
 
@@ -146,17 +181,22 @@ module MB
         # (+line+ instead of the usual one).  Cheap while one is under way
         # (the render path calls it).
         def stopped(device, error = nil, line: nil)
-          return nil unless @state == :connected
+          return nil unless @state == :connected || @state == :waiting_ports
 
           @mutex.synchronize {
-            return nil unless @state == :connected
+            return nil unless @state == :connected || @state == :waiting_ports
+            again = @state == :waiting_ports # (keeps what still waits)
             @state = TRANSITIONS.fetch([@state, :lost])
-            @lost_at = clock
+            @lost_at = clock unless again
             @what = describe(device, error)
-            @snapshot = nil
+            @snapshot = again ? @pending.dup : nil
             @pending = []
+            @restored = 0 unless again
+            @marked = false
+            @said_waiting = false
             @last_error = nil
             start_worker
+            wake
           }
           say line || "Audio: #{@what}; reconnecting in the background for up to a minute (`reconnect` tries now)"
           nil
@@ -165,15 +205,26 @@ module MB
         # The console's `reconnect`: one attempt now, the same as the
         # background thread's.  Returns true if audio is back (or was never
         # gone), false if the server or device still doesn't answer.
+        #
+        # Under JACK, outputs that play into nothing (the ports they were
+        # connected to did not come back, or nothing was there) are
+        # connected by their rule now (DeviceOutput::JackRoutes#connect_by_rule;
+        # an output asked for by name whose ports are gone, to the physical
+        # playback ports), saying so.
         def reconnect
           if @state == :connected && @sessions.empty? && !Jack.lost? && devices.none?(&:reconnect_needed?)
-            return switch_back
+            return connect_unconnected || switch_back
+          end
+
+          if @state == :waiting_ports
+            return @attempt_lock.synchronize { connect_waiting(typed: true) }
           end
 
           @mutex.synchronize { @lost_at = clock if @lost_at.nil? || @state == :connected }
           if attempt(fallback: true)
-            back
-            true
+            @attempt_lock.synchronize { server_back(typed: true) }
+            @mutex.synchronize { start_worker } if @state == :waiting_ports
+            @state == :connected
           else
             puts "Audio: still gone (#{@last_error&.message || 'no answer'}); `reconnect` tries again"
             false
@@ -185,7 +236,7 @@ module MB
         def close
           t = @mutex.synchronize {
             @stopping = true
-            @wake.broadcast
+            wake
             @thread
           }
           t&.join(2)
@@ -204,6 +255,8 @@ module MB
             @lost_at = nil
             @last_error = nil
             @jack_reopen = false
+            @marked = false
+            @said_waiting = false
             @stopping = false
           }
           nil
@@ -232,6 +285,25 @@ module MB
           end
         end
 
+        # Wakes the background thread, whether it pauses (#pause) or
+        # watches (FastAudio.jack_wait_graph).  Call with @mutex held.
+        def wake
+          @wake.broadcast
+          FastAudio.jack_wake_graph
+        end
+
+        # True if +device+ is a JACK output whose connections the watch
+        # follows (DeviceOutput::JackRoutes: by its rule, or waiting for
+        # ports).
+        def routed?(device)
+          device.is_a?(DeviceOutput) && (s = device.route_state) && (s == :rule || s == :waiting)
+        end
+
+        # The open JACK outputs (DeviceOutput::JackRoutes).
+        def jack_outputs
+          devices.select { |d| d.is_a?(DeviceOutput) && d.route_state && !d.closed? }
+        end
+
         # Starts the background thread (call with @mutex held).
         def start_worker
           return if @thread&.alive?
@@ -242,29 +314,174 @@ module MB
           @thread.name = 'MB::Sound::Reconnector'
         end
 
-        # The background thread: attempts with growing pauses until audio is
-        # back and every connection is restored, or GIVE_UP seconds passed.
+        # The background thread.  While something is gone (:retrying):
+        # attempts with growing pauses until the server or device answers,
+        # or GIVE_UP seconds passed.  Then (:waiting_ports, :connected) the
+        # watch: woken by the JACK server's announcements, it retries the
+        # remembered connections still waiting, follows the JACK outputs'
+        # connections (DeviceOutput::JackRoutes#check_routes), and says
+        # "Audio is back" once no output waits for ports; it ends when
+        # nothing is left to watch.
         def work
           wait = FIRST_WAIT
+          seen = FastAudio.jack_graph_changes
           loop do
-            break if pause(wait)
+            break if @stopping
 
-            if @state == :retrying
-              back if attempt
-            elsif @state == :connected
-              retry_pending
-            end
-            break if @state == :connected && @mutex.synchronize { @pending.empty? }
+            case @state
+            when :retrying
+              break if pause(wait)
 
-            lost = @lost_at
-            if lost && clock - lost >= GIVE_UP
-              give_up
+              if attempt
+                @attempt_lock.synchronize { server_back }
+                wait = FIRST_WAIT
+              else
+                wait = [wait * 2, MAX_WAIT].min
+              end
+              if @state == :retrying && @lost_at && clock - @lost_at >= GIVE_UP
+                give_up
+                break
+              end
+
+            when :gave_up
               break
+
+            else
+              break unless watching?
+
+              seen = FastAudio.jack_wait_graph(seen, watch_wait)
+              break if @stopping
+              seen = settle(seen)
+              watch_step unless @state == :retrying || Jack.lost?
             end
-            wait = [wait * 2, MAX_WAIT].min
           end
         ensure
           @mutex.synchronize { @thread = nil if @thread.equal?(Thread.current) }
+        end
+
+        # True while the watch has something to follow: an output waiting
+        # for ports, connections to retry, or a JACK output connected by its
+        # rule (or waiting for its rule's ports).
+        def watching?
+          @state == :waiting_ports || !@mutex.synchronize { @pending.empty? } || jack_outputs.any? { |d| routed?(d) }
+        end
+
+        # How long the watch waits for an announcement: MAX_WAIT while
+        # something waits (remembered connections are retried, and a
+        # waiting output's grace runs out), else WATCH_WAIT.
+        def watch_wait
+          busy = @state == :waiting_ports || !@mutex.synchronize { @pending.empty? }
+          grace = jack_outputs.filter_map(&:route_grace_left).min
+          [busy ? MAX_WAIT : WATCH_WAIT, grace].compact.min
+        end
+
+        # Waits until the announcements stop for SETTLE seconds (at most a
+        # second); returns the count.
+        def settle(seen)
+          deadline = clock + 1.0
+          while clock < deadline && !@stopping
+            n = FastAudio.jack_wait_graph(seen, SETTLE)
+            break if n == seen
+            seen = n
+          end
+          seen
+        end
+
+        # One look of the watch (see #work).
+        def watch_step
+          @attempt_lock.synchronize do
+            retry_pending
+            notes = check_outputs
+            if @state == :waiting_ports
+              if jack_outputs.none?(&:waiting_for_ports?)
+                back(notes)
+              elsif @lost_at && clock - @lost_at >= GIVE_UP && !@said_waiting
+                @said_waiting = true
+                say_still_waiting
+                give_up_pending(jack_outputs.select(&:waiting_for_ports?).flat_map { |d| d.jack_ports.map { |p| p.split(':', 2).last } })
+              end
+            else
+              notes.each { |out, n| say_route(out, n) }
+              give_up if !@mutex.synchronize { @pending.empty? } && @lost_at && clock - @lost_at >= GIVE_UP
+            end
+          end
+        end
+
+        # Each JACK output's DeviceOutput::JackRoutes#check_routes, as
+        # [[output, note], ...] for those with something to say.  An output
+        # connected by its rule to other ports forgets its old connections.
+        def check_outputs
+          jack_outputs.filter_map { |d|
+            n = d.check_routes(clock)
+            forget_output(d) if n&.dig(:moved)
+            [d, n] if n
+          }
+        end
+
+        # Drops the remembered connections of +out+'s ports (it was
+        # connected to other ports by its rule).
+        def forget_output(out)
+          names = out.jack_ports&.map { |p| p.split(':', 2).last } || []
+          @mutex.synchronize { @pending.reject! { |port, _, _| names.include?(port) } }
+          names.each { |p| FastAudio.jack_forget(p) }
+        end
+
+        # The line for a JACK output's connections changing while audio is
+        # connected (a sound card unplugged or plugged in; see #check_outputs).
+        def say_route(out, note)
+          if note[:gone]
+            say "Audio out: the ports it played into went away (#{note[:gone].join(', ')}); it plays into nothing until playback ports appear (`reconnect` tries now)"
+          elsif note[:moved]
+            say "Audio out: connected to #{note[:connected].join(', ')} (the ports it played into did not come back)"
+          else
+            say "Audio out: connected to #{note[:connected].join(', ')} again"
+          end
+        end
+
+        # Connects the outputs that wait for ports by their rule (the
+        # console's `reconnect` while the server is back but an output waits:
+        # with fallback for outputs asked for by name or rewired by hand),
+        # then says "Audio is back" if none waits any more, else that there
+        # is nothing to connect to.  Call with @attempt_lock held.  True if
+        # audio is back.
+        def connect_waiting(typed: false)
+          notes = []
+          jack_outputs.select(&:waiting_for_ports?).each do |d|
+            made = d.connect_by_rule(fallback: typed)
+            next if made.empty?
+            forget_output(d)
+            notes << [d, { connected: made, moved: true }]
+          end
+          retry_pending
+          if jack_outputs.none?(&:waiting_for_ports?)
+            back(notes)
+            return true
+          end
+          waiting = jack_outputs.select(&:waiting_for_ports?).flat_map(&:lost_targets).uniq
+          puts "Audio: #{server_name} is back, but there are no playback ports to connect to yet (waiting for #{waiting.join(', ')}); they are connected when they appear"
+          false
+        end
+
+        # The console's `reconnect` with nothing gone: JACK outputs that play
+        # into nothing are connected by their rule (see #connect_waiting),
+        # saying so.  nil if there were none.
+        def connect_unconnected
+          outs = jack_outputs.select { |d| d.route_state != :none && d.unconnected? }
+          return nil if outs.empty?
+
+          @attempt_lock.synchronize do
+            outs.each do |d|
+              made = d.connect_by_rule(fallback: true)
+              if made.empty?
+                puts 'Audio out: there are no playback ports to connect to; the output is connected when they appear'
+              else
+                forget_output(d)
+                puts "Audio out: connected to #{made.join(', ')}#{fallback_note([d])}"
+              end
+            end
+          end
+          @mutex.synchronize { start_worker } if outs.any? { |d| routed?(d) }
+          true
         end
 
         # Waits +seconds+ (or until #close); true if stopping.
@@ -284,7 +501,13 @@ module MB
             # leaves no lost client behind to tell the next attempt)
             @jack_reopen = true if Jack.lost?
             if @jack_reopen
-              @snapshot ||= Jack.remembered_connections
+              @snapshot = (Jack.remembered_connections + (@snapshot || [])).uniq unless @marked
+              unless @marked # (once per outage: the outputs keep what they had)
+                # (and what a graceful teardown announced removed just before:
+                # see DeviceOutput::JackRoutes#links_lost)
+                @snapshot = (@snapshot + jack_outputs.flat_map { |d| d.links_lost(@snapshot) }).uniq
+                @marked = true
+              end
               Jack.reopen
               @jack_reopen = false
             end
@@ -341,11 +564,39 @@ module MB
             output ? FastAudio.jack_connect(ours, other) : FastAudio.jack_connect(other, ours)
           }
           @mutex.synchronize { @pending -= done }
-          @restored += done.length if @state == :connected
+          @restored += done.length
         end
 
-        # Audio is back: starts the waiting Sessions and says so.
-        def back
+        # 'PipeWire' or 'the JACK server'.
+        def server_name
+          Jack.pipewire? ? 'PipeWire' : 'the JACK server'
+        end
+
+        # An attempt reopened what went away: audio is back (#back), or under
+        # JACK an output waits for the ports it played into (:waiting_ports,
+        # its Session waiting too; the watch says "Audio is back" once they
+        # are there).  +typed+ (the console's `reconnect`) connects waiting
+        # outputs by their rule at once.  Call with @attempt_lock held.
+        def server_back(typed: false)
+          notes = check_outputs
+          if jack_outputs.none?(&:waiting_for_ports?)
+            back(notes)
+            return
+          end
+
+          @mutex.synchronize { @state = TRANSITIONS.fetch([@state, :server_back]) }
+          return connect_waiting(typed: true) if typed
+
+          waiting = jack_outputs.select(&:waiting_for_ports?).flat_map(&:lost_targets).uniq
+          after = @lost_at ? " after #{(clock - @lost_at).round(1)} s" : ''
+          say "Audio: #{server_name} is back#{after}; waiting for the sound card's ports (#{waiting.join(', ')})"
+        end
+
+        # Audio is back: starts the waiting Sessions and says so (+notes+:
+        # outputs connected by their rule to other ports, see
+        # #check_outputs).
+        def back(notes = [])
+          jack_outputs.each(&:reconnected)
           sessions = @mutex.synchronize {
             @state = TRANSITIONS.fetch([@state, :back])
             s = @sessions.dup
@@ -363,15 +614,20 @@ module MB
             waiting = @mutex.synchronize { @pending.length }
             detail << "#{waiting} waiting for their ports" if waiting > 0
           end
-          say "Audio is back#{after}#{" (#{detail.join(', ')})" unless detail.empty?}#{fallback_note}"
+          moved = notes.select { |_, n| n[:moved] }.flat_map { |_, n| n[:connected] }
+          moved_note = moved.empty? ? '' : "; the ports it was connected to did not come back; connected to #{moved.join(', ')}"
+          say "Audio is back#{after}#{" (#{detail.join(', ')})" unless detail.empty?}#{moved_note}#{fallback_note}"
         end
 
         # "; the named device ... is still gone; using the default device"
-        # for outputs on their fallback (see DeviceOutput#reopen), or ''.
-        def fallback_note
-          names = devices.select { |d| d.is_a?(DeviceOutput) && d.fallback? }.map { |d| d.named_device.to_s.inspect }
-          return '' if names.empty?
-          "; the named device #{names.join(', ')} #{names.length == 1 ? 'is' : 'are'} still gone; using the default device"
+        # (JACK: "the physical playback ports") for outputs on their fallback
+        # (see DeviceOutput#reopen and JackRoutes#connect_by_rule), or ''.
+        def fallback_note(outputs = devices)
+          outs = outputs.select { |d| d.is_a?(DeviceOutput) && d.fallback? }
+          return '' if outs.empty?
+          names = outs.map { |d| d.named_device.to_s.inspect }
+          using = outs.all?(&:route_state) ? 'the physical playback ports' : 'the default device'
+          "; the named device #{names.join(', ')} #{names.length == 1 ? 'is' : 'are'} still gone; using #{using}"
         end
 
         # The console's `reconnect` with nothing gone: outputs that fell back
@@ -389,13 +645,36 @@ module MB
           ready, gone = outputs.partition(&:named_device_present?)
           unless gone.empty?
             names = gone.map { |d| d.named_device.to_s.inspect }.join(', ')
-            puts "Audio is connected (the named device #{names} #{gone.length == 1 ? 'is' : 'are'} still gone; using the default device)"
+            using = gone.all?(&:route_state) ? 'the physical playback ports' : 'the default device'
+            puts "Audio is connected (the named device #{names} #{gone.length == 1 ? 'is' : 'are'} still gone; using #{using})"
           end
           ready.each do |d|
+            if d.route_state # (JACK: the ports matching its name)
+              made = @attempt_lock.synchronize { d.switch_to_named }
+              puts "Audio out: switched back to the named device #{d.named_device.to_s.inspect} (connected to #{made.join(', ')})"
+              next
+            end
             d.stop_device
             stopped(d, line: "Audio: switching back to the named device #{d.named_device.to_s.inspect}")
           end
           true
+        end
+
+        # GIVE_UP seconds passed while outputs wait for ports: says what is
+        # missing, once.  Outputs connected by their rule go on waiting for
+        # playback ports (no limit: the watch connects them when they
+        # appear); outputs someone rewired wait quietly for `reconnect`.
+        def say_still_waiting
+          waiting = jack_outputs.select(&:waiting_for_ports?)
+          user, rule = waiting.partition { |d| d.route_state == :user }
+          unless rule.empty?
+            say "Audio: still no sound card ports after #{GIVE_UP.round} s (waiting for #{rule.flat_map(&:lost_targets).uniq.join(', ')}); " \
+              'the output is connected when playback ports appear (`reconnect` tries now)'
+          end
+          unless user.empty?
+            say "Audio: the ports the output was connected to did not come back after #{GIVE_UP.round} s (#{user.flat_map(&:lost_targets).uniq.join(', ')}); " \
+              'it waits connected to nothing: `reconnect` connects it to the playback ports'
+          end
         end
 
         # GIVE_UP seconds passed: says what is still missing.
@@ -408,14 +687,24 @@ module MB
           if gave
             say "Audio: still gone after #{GIVE_UP.round} s (#{@last_error&.message || 'no answer'}); `reconnect` tries again"
           else
-            list = @mutex.synchronize { p = @pending.dup; @pending.clear; p }
-            unless list.empty?
-              name = Jack.client_name
-              text = list.map { |port, other, output| output ? "#{name}:#{port} -> #{other}" : "#{name}:#{port} <- #{other}" }
-              say "Audio: #{list.length} connection#{'s' unless list.length == 1} not restored (the port did not come back): #{text.join(', ')}"
-              list.each { |port, other, _| FastAudio.jack_forget(port, other) }
-            end
+            give_up_pending
           end
+        end
+
+        # Names the remembered connections whose ports did not come back
+        # and forgets them, except those of +keep+ (our port names: outputs
+        # still waiting for their ports, retried for as long as they wait).
+        def give_up_pending(keep = [])
+          list = @mutex.synchronize {
+            p, @pending = @pending.partition { |port, _, _| !keep.include?(port) }
+            p
+          }
+          return if list.empty?
+
+          name = Jack.client_name
+          text = list.map { |port, other, output| output ? "#{name}:#{port} -> #{other}" : "#{name}:#{port} <- #{other}" }
+          say "Audio: #{list.length} connection#{'s' unless list.length == 1} not restored (the port did not come back): #{text.join(', ')}"
+          list.each { |port, other, _| FastAudio.jack_forget(port, other) }
         end
       end
     end

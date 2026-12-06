@@ -55,6 +55,7 @@ module MB
             p = pull(out)
             @state = State.new(out, p)
             Internal.console_puts(open_line(out, p))
+            (o = unconnected_line(out)) && Internal.console_puts(o)
             (o = override_line(out)) && Internal.console_puts(o)
             (o = smaller_line(out, p)) && Internal.console_puts(o)
             check(out, p)
@@ -108,6 +109,35 @@ module MB
           "Audio out: #{out.backend} #{name}#{pipewire_jack?(out) ? " (PipeWire's JACK)" : ''} at #{rate}, buffer #{out.buffer_size} frames (latency #{out.profile.inspect})#{period}#{tail}"
         end
 
+        # Where a JACK output's ports are connected, for `latency`
+        # (reconnect-3: an output connected to nothing plays into the void,
+        # and nothing said so): "Ports: out_1 -> Card:playback_FL, ...", or
+        # #unconnected_line's words; nil for other backends.
+        def ports_line(out)
+          return nil unless out.respond_to?(:route_state) && out.route_state
+
+          links = out.jack_links
+          return "Ports: #{unconnected_words(out)}" if links.empty?
+          "Ports: #{links.map { |ours, other| "#{ours.split(':', 2).last} -> #{other}" }.join(', ')}"
+        end
+
+        # "Audio out: not connected to any port ..." for a JACK output whose
+        # ports are connected to nothing (printed under the open line), or
+        # nil.
+        def unconnected_line(out)
+          return nil unless out.respond_to?(:route_state) && out.route_state && out.unconnected?
+          "Audio out: #{unconnected_words(out)}"
+        end
+
+        # Why a JACK output is connected to nothing, and what connects it.
+        def unconnected_words(out)
+          case out.route_state
+          when :none then 'not connected to any port (device none: connect it with qpwgraph or a patchbay)'
+          when :waiting then "not connected to any port (it is connected when #{out.named_device ? "ports matching #{out.named_device.to_s.inspect}" : 'playback ports'} appear; `reconnect` tries now)"
+          else 'not connected to any port (`reconnect` connects it to the playback ports)'
+          end
+        end
+
         # What `latency` prints before the output opens (it opens nothing):
         # when it will open and with which profile.
         def unopened
@@ -147,7 +177,7 @@ module MB
             xruns += "; JACK skipped #{j[:skipped_cycles]} cycle#{'s' unless j[:skipped_cycles] == 1}"
           end
           p = pull(out)
-          lines = [open_line(out, p), override_line(out), queue, xruns].compact
+          lines = [open_line(out, p), ports_line(out), override_line(out), queue, xruns].compact
           if p && p > buffer_frames(out)
             lines << "Pull: #{pull_advice(out, p)}"
           elsif (small = smaller_line(out, p))

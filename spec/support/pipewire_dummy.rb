@@ -73,6 +73,11 @@ module PipeWireDummy
       nil
     end
 
+    # True while the daemon runs (after .start or .restart, before .kill).
+    def running?
+      !@pid.nil?
+    end
+
     # Starts the daemon again in the same runtime directory after #kill.
     # Returns nil, or the reason it did not start.
     def restart
@@ -107,6 +112,93 @@ module PipeWireDummy
     # The environment that points PipeWire clients at the daemon.
     def env
       { 'XDG_RUNTIME_DIR' => @dir, 'PIPEWIRE_RUNTIME_DIR' => @dir, 'PIPEWIRE_REMOTE' => nil }
+    end
+
+    # Creates a playback sink as a sound card would be (reconnect-3): a
+    # node on ALSA's "null" PCM (alsa-lib's sink that takes everything, no
+    # hardware), whose ports PipeWire's JACK lists as physical playback
+    # ports ("+description+:playback_FL", ...; a JACK client is named by
+    # node.description), as a session manager would set it up (its port
+    # configuration with monitor ports, set here since no session manager
+    # runs).  With +physical+ false, a null sink instead (PipeWire's
+    # support.null-audio-sink: ports that aren't physical, as another
+    # program's would be).  Lingers after pw-cli ends.  With +delay+
+    # (seconds) it is created on a thread after that long (a card that a
+    # session manager sets up late), and the Thread is returned; else the
+    # node id.
+    def create_sink(name, description: name, positions: %w[FL FR], physical: true, delay: nil)
+      if delay
+        return Thread.new {
+          sleep delay
+          create_sink(name, description: description, positions: positions, physical: physical)
+        }
+      end
+
+      factory = physical ? 'api.alsa.pcm.sink api.alsa.path="null"' : 'support.null-audio-sink'
+      props = "{ factory.name=#{factory} node.name=#{name} node.description=\"#{description}\" " \
+        "media.class=Audio/Sink audio.rate=48000 audio.format=S16LE audio.channels=#{positions.length} " \
+        "audio.position=[#{positions.join(' ')}] object.linger=true }"
+      raise "pw-cli could not create the sink #{name}" unless system(env, 'pw-cli', 'create-node', 'adapter', props, out: File::NULL, err: File::NULL)
+
+      id = nil
+      deadline = MB::U.clock_now + START_TIMEOUT
+      sleep 0.02 until (id = node_id(name)) || MB::U.clock_now > deadline
+      raise "the sink #{name} did not appear" unless id
+
+      config = "{ direction: Input, mode: dsp, monitor: true, format: { mediaType: audio, mediaSubtype: raw, " \
+        "format: F32P, rate: 48000, channels: #{positions.length}, position: [ #{positions.join(', ')} ] } }"
+      system(env, 'pw-cli', 'set-param', id.to_s, 'PortConfig', config, out: File::NULL, err: File::NULL)
+      until ports(input: true).count { |p| p.start_with?("#{name}:playback_") } == positions.length
+        raise "the sink #{name} has no ports" if MB::U.clock_now > deadline
+        sleep 0.02
+      end
+      id
+    end
+
+    # Removes the node named +name+ (a sound card unplugged).  True if it
+    # was there.
+    def remove_sink(name)
+      id = node_id(name) or return false
+      system(env, 'pw-cli', 'destroy', id.to_s, out: File::NULL, err: File::NULL)
+    end
+
+    # The id of the node named +name+, or nil.
+    def node_id(name)
+      out = IO.popen(env, ['pw-cli', 'ls', 'Node'], err: File::NULL, &:read)
+      id = nil
+      out.each_line do |l|
+        id = l[/\A\s*id (\d+),/, 1]&.to_i || id
+        return id if l.include?("node.name = \"#{name}\"")
+      end
+      nil
+    rescue SystemCallError
+      nil
+    end
+
+    # The port names pw-link lists (node.name:port.name): playback inputs
+    # with +input+, else outputs (monitors and clients' outputs).
+    def ports(input: true)
+      IO.popen(env, ['pw-link', input ? '-i' : '-o'], err: File::NULL, &:read).lines(chomp: true)
+    rescue SystemCallError
+      []
+    end
+
+    # The links pw-link lists, as [[output, input], ...] (node.name:port
+    # names).
+    def links
+      out = IO.popen(env, ['pw-link', '-l'], err: File::NULL, &:read)
+      list = []
+      head = nil
+      out.each_line(chomp: true) do |l|
+        if (m = l.match(/\A\s+\|->\s+(.*)\z/))
+          list << [head, m[1]]
+        elsif !l.start_with?(' ')
+          head = l
+        end
+      end
+      list
+    rescue SystemCallError
+      []
     end
 
     # The daemon's metadata +name+ as { key => value }, or nil.

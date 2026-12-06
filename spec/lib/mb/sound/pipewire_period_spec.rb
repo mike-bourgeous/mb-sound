@@ -118,7 +118,12 @@ RSpec.describe('PipeWire period request', :aggregate_failures) do
     expect(status.success?).to eq(true), err
     parts = out.split("--\n", -1)
     expect(parts[0]).to match(/pulls 512 frames \(asked PipeWire for 512\)/)
-    expect(parts[1]).to match(/\AAudio out: jack client "mbspec_pw" \(PipeWire's JACK\) at 48000 Hz, buffer 800 frames \(latency :safe\), pulls 800 frames \(asked PipeWire for 800\)\nserver 800\n\z/)
+    # (the private daemon has no sound card: the output says it plays into
+    # nothing, reconnect-3)
+    expect(parts[1]).to eq(
+      "Audio out: jack client \"mbspec_pw\" (PipeWire's JACK) at 48000 Hz, buffer 800 frames (latency :safe), pulls 800 frames (asked PipeWire for 800)\n" \
+      "Audio out: not connected to any port (it is connected when playback ports appear; `reconnect` tries now)\nserver 800\n"
+    )
     expect(parts[2]).to eq('') # (no "now pulls 800" once sound starts)
   end
 end

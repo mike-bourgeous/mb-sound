@@ -314,7 +314,7 @@ module MB
         queue = [(latency * requested_rate).round, @buffer_size * 2, 64].max
 
         max_queue = @adaptive ? [max_adaptive_queue(requested_rate), queue].max : 0
-        @jack_connections = nil
+        init_routes
         @asking = false
         @period_warned = false
 
@@ -570,9 +570,11 @@ module MB
       end
 
       # True if #named_device is in the device list again (a miniaudio
-      # output on its fallback; see #reopen).
+      # output on its fallback; see #reopen), or for JACK if ports match
+      # its name (JackRoutes#connect_by_rule).
       def named_device_present?
-        return false unless named_device && !@jack
+        return false unless named_device
+        return !Jack.targets(named_device, output: true).empty? if @jack
 
         self.class.device_index(named_device, backends: @open_settings[:backends])
         true
@@ -620,7 +622,7 @@ module MB
         end
         begin
           open_playback(@jack ? @jack_names : nil, reopen: true)
-          @fallback = false
+          @jack ? routes_reopened : (@fallback = false)
         rescue NoSuchDevice, FastAudio::Error
           raise unless fallback && !@jack && named_device
           open_playback(nil, reopen: true, device: nil)
@@ -703,7 +705,6 @@ module MB
               backends, -1, self.class.client_name, @channels, @device_channels, s[:requested_rate], 0, 0,
               s[:queue], s[:capture], s[:quality], false, s[:max_queue], names, @concealment
             )
-            @jack_connections = jack_names ? [] : Jack.connect(playback.jack_ports, device, output: true)
           rescue FastAudio::Error => e
             Jack.release_period(self) if @asking
             @asking = false
@@ -745,6 +746,10 @@ module MB
         @period_changes = @jack ? FastAudio.jack_period_changes : nil
         @jack_names = @jack ? playback.jack_ports.map { |n| n.split(':', 2).last } : nil
         @jack_generation = @jack ? Jack.generation : nil
+        # (a new JACK output connects by its rule; a reopen connects nothing
+        # here: Reconnector remakes the old connections, and #check_routes
+        # the rule's)
+        open_routes(device) if @jack && jack_names.nil?
 
         # The queue the profile asked for, at the card's rate (the playback
         # keeps at least two periods; #follow_period recomputes from it)

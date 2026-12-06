@@ -329,11 +329,16 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
 
   it 'has a transition for every event in every state it can be in' do
     states = R::TRANSITIONS.keys.map(&:first).uniq
-    expect(states).to contain_exactly(:connected, :retrying, :gave_up)
+    expect(states).to contain_exactly(:connected, :retrying, :waiting_ports, :gave_up)
     states.each do |s|
       expect(R::TRANSITIONS).to include([s, :lost]), "#{s} + :lost"
       expect(R::TRANSITIONS).to include([s, :back]), "#{s} + :back"
     end
-    expect(R::TRANSITIONS.values.uniq).to contain_exactly(:connected, :retrying, :gave_up)
+    # (the server comes back to whatever was gone; an attempt never runs
+    # while connected)
+    (states - [:connected]).each { |s| expect(R::TRANSITIONS).to include([s, :server_back]), "#{s} + :server_back" }
+    expect(R::TRANSITIONS.values.uniq).to contain_exactly(:connected, :retrying, :waiting_ports, :gave_up)
+    # (waiting for ports has no limit: giving up only says so)
+    expect(R::TRANSITIONS[[:waiting_ports, :give_up]]).to eq(:waiting_ports)
   end
 end

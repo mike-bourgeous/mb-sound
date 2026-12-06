@@ -1,0 +1,321 @@
+require 'json'
+require_relative '../../../support/pipewire_dummy'
+
+# Sound card ports that come back late, under other names, or never
+# (reconnect-3; the maintainer's Linux desktop, 2026-12-06: after
+# restarting PipeWire and WirePlumber the sound did not come back).  A
+# child process plays a Session through PipeWire's JACK into a sink that
+# stands for a sound card (PipeWireDummy.create_sink: ALSA's null PCM, so
+# PipeWire lists its ports as physical playback ports, as a card's are);
+# the spec restarts the daemon and makes the sink again late, under another
+# name, or not at all, as a session manager would.  Sound flows when the
+# output's ports are linked (the daemon's own link list), the server pulls
+# the output, and the Session renders again.
+RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back late, renamed, or never', :aggregate_failures) do
+  CARD_CHILD = <<~'RUBY'.freeze
+    require 'bundler/setup'
+    require 'mb-sound'
+    require 'json'
+    FA = MB::Sound::FastAudio
+    R = MB::Sound::Reconnector
+    # (shorter waits for the spec)
+    [
+      ['MB::Sound::DeviceOutput::JackRoutes', :ROUTE_GRACE, ENV['SPEC_ROUTE_GRACE']],
+      ['MB::Sound::Reconnector', :GIVE_UP, ENV['SPEC_GIVE_UP']],
+    ].each do |path, name, value|
+      next unless value && Object.const_defined?(path)
+      mod = Object.const_get(path)
+      mod.send(:remove_const, name)
+      mod.const_set(name, Float(value))
+    end
+
+    out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:jack], profile: :default, adaptive: false)
+    session = MB::Sound::Session.new(output: out, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+    session.add(220.hz.sine.at(-20.db), name: :tone)
+    while (line = STDIN.gets)
+      cmd, *args = line.split("\t").map(&:strip)
+      case cmd
+      when 'state'
+        puts JSON.generate(
+          conns: (out.jack_ports || []).map { |p| FA.jack_connections(p) rescue [] }, state: R.state, waiting: session.reconnecting?,
+          frame: session.frame, played: out.frames_played, remembered: FA.jack_remembered.length, routes: (out.route_state if out.respond_to?(:route_state))
+        )
+      when 'reconnect' then puts "reconnect #{R.reconnect.inspect}"
+      when 'connect' then FA.jack_connect(*args)
+      when 'disconnect' then FA.jack_disconnect(*args)
+      when 'quit' then break
+      end
+      STDOUT.flush
+    end
+    session.close
+    out.close
+    R.close
+    MB::Sound::Jack.close
+  RUBY
+
+  # A CARD_CHILD process: #state asks for its state; #said is what it
+  # printed (stderr lines and stdout lines that aren't states).
+  class CardChild
+    def initialize(extra = {})
+      env = PipeWireDummy.child_env({ 'OUTPUT_TYPE' => nil, 'AUDIO_BACKEND' => nil, 'PIPEWIRE_QUANTUM' => nil, 'PIPEWIRE_LATENCY' => nil,
+                                      'JACK_CLIENT_NAME' => 'sound', 'AUDIO_ADAPTIVE' => '0', 'OUTPUT_DEVICE' => nil }.merge(extra))
+      in_r, @in = IO.pipe
+      @out, out_w = IO.pipe
+      err_r, err_w = IO.pipe
+      @pid = spawn(env, RbConfig.ruby, '-I', File.expand_path('../../../../lib', __dir__), '-e', CARD_CHILD, in: in_r, out: out_w, err: err_w)
+      [in_r, out_w, err_w].each(&:close)
+      @said = []
+      @lock = Mutex.new
+      @err = Thread.new { err_r.each_line { |l| @lock.synchronize { @said << l.chomp } } }
+    end
+
+    def said
+      @lock.synchronize { @said.dup }
+    end
+
+    # The lines about audio (Reconnector's and the output's), in order.
+    def audio_lines
+      said.grep(/\AAudio/)
+    end
+
+    def send_command(*words)
+      @in.puts(words.join("\t"))
+      @in.flush
+    end
+
+    # The child's state (a Hash), reading what it printed before it.
+    def state
+      send_command('state')
+      loop do
+        ready = IO.select([@out], nil, nil, 30) or raise 'the child did not answer'
+        line = @out.gets or raise "the child exited: #{said.last(5).join("\n")}"
+        return JSON.parse(line) if line.start_with?('{')
+        @lock.synchronize { @said << line.chomp }
+        _ = ready
+      end
+    end
+
+    # Waits up to +timeout+ seconds until the block is true for the state;
+    # returns the state.
+    def wait(what, timeout = 20)
+      deadline = MB::U.clock_now + timeout
+      loop do
+        s = state
+        return s if yield(s)
+        raise "timeout: #{what} (#{s.inspect})\n#{said.join("\n")}" if MB::U.clock_now > deadline
+        sleep 0.05
+      end
+    end
+
+    # Waits until the child said a line matching +pattern+.
+    def wait_said(pattern, timeout = 20)
+      wait("a line matching #{pattern.inspect}", timeout) { |_| said.any? { |l| l.match?(pattern) } }
+    end
+
+    # Waits until sound flows: the output linked, pulled, and the Session
+    # rendering (two states apart).
+    def wait_flowing(what)
+      a = wait(what) { |s| s['state'] == 'connected' && !s['waiting'] && s['conns'].all? { |c| !c.empty? } }
+      wait("#{what}: rendering") { |s| s['frame'] > a['frame'] && s['played'] > a['played'] && s['conns'] == a['conns'] }
+    end
+
+    def finish
+      send_command('quit') rescue nil
+      @in.close unless @in.closed?
+      deadline = MB::U.clock_now + 10
+      sleep 0.02 until Process.wait(@pid, Process::WNOHANG) || MB::U.clock_now > deadline
+      if MB::U.clock_now > deadline
+        Process.kill('KILL', @pid) rescue nil
+        Process.wait(@pid) rescue nil
+      end
+      @err.join(5)
+      @out.close unless @out.closed?
+    rescue Errno::ECHILD
+      nil
+    end
+  end
+
+  CARD_A = ['Card A:playback_FL', 'Card A:playback_FR'].freeze
+
+  # (the daemon starts before the examples, so its start isn't counted in
+  # an example's time budget)
+  before(:context) { @pw_error = PipeWireDummy.start }
+  after(:context) { PipeWireDummy.stop }
+
+  before(:each) do
+    skip @pw_error if @pw_error
+    # (each example starts on a daemon without sinks)
+    PipeWireDummy.kill if PipeWireDummy.running?
+    expect(PipeWireDummy.restart).to eq(nil)
+    expect_script_warnings(/\AAudio/)
+  end
+
+  after(:each) { @child&.finish }
+
+  # Starts a child playing into Card A, then restarts the daemon, waiting
+  # until the child waits for the card's ports.
+  def play_then_restart(extra = {})
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    @child = CardChild.new(extra)
+    @child.wait('playing into Card A') { |st| st['conns'] == CARD_A.map { |p| [p] } }
+    PipeWireDummy.kill
+    @child.wait('the session waiting') { |st| st['waiting'] }
+    expect(PipeWireDummy.restart).to eq(nil)
+    s = @child.wait('the server back') { |st| st['state'] == 'waiting_ports' }
+    expect(s['waiting']).to eq(true) # (the Session plays on only once its ports are linked)
+    expect(s['conns']).to eq([[], []])
+    expect(@child.audio_lines).to match([
+      /\AAudio: PipeWire went away; reconnecting in the background/,
+      /\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/,
+    ])
+  end
+
+  it 'waits for a card whose ports come back late, then plays on' do
+    play_then_restart
+    PipeWireDummy.create_sink('card_a', description: 'Card A', delay: 1.0).join
+    s = @child.wait_flowing('audio back')
+    expect(s['conns']).to eq(CARD_A.map { |p| [p] })
+    expect(PipeWireDummy.links).to include(['sound:out_1', 'card_a:playback_FL'], ['sound:out_2', 'card_a:playback_FR'])
+    expect(@child.audio_lines.last).to match(/\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/)
+    expect(@child.audio_lines.length).to eq(3)
+
+    @child.send_command('reconnect')
+    @child.wait('reconnect answered') { |_| @child.said.include?('reconnect true') }
+    expect(@child.said).to include('Audio is connected; nothing to reconnect')
+  end
+
+  # (the maintainer's case: `systemctl --user restart pipewire wireplumber`
+  # stops the session manager first, so the card's node and its links go
+  # while the client still runs, and the server announces them removed: the
+  # client's memory is empty when the server stops; before reconnect-3,
+  # "Audio is back after 1.2 s (JACK client sound, 2 ports, 0 connections
+  # restored)" with the output connected to nothing, and `reconnect` found
+  # nothing to do)
+  it 'counts links removed just before the server stops as part of the outage' do
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    @child = CardChild.new
+    @child.wait('playing into Card A') { |st| st['conns'] == CARD_A.map { |p| [p] } && st['remembered'] == 2 }
+    PipeWireDummy.remove_sink('card_a')
+    @child.wait('the removal announced') { |st| st['remembered'] == 0 }
+    PipeWireDummy.kill
+    @child.wait('the session waiting') { |st| st['waiting'] }
+    expect(PipeWireDummy.restart).to eq(nil)
+    s = @child.wait('the server back') { |st| st['state'] == 'waiting_ports' }
+    expect(s).to include('waiting' => true, 'conns' => [[], []])
+    expect(@child.audio_lines.last).to match(/\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/)
+
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    s = @child.wait_flowing('audio back')
+    expect(s['conns']).to eq(CARD_A.map { |p| [p] })
+    expect(@child.audio_lines.last).to match(/\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/)
+  end
+
+  it 'connects by its rule to a card that comes back under other names, saying so' do
+    play_then_restart('SPEC_ROUTE_GRACE' => '0.3')
+    PipeWireDummy.create_sink('card_b', description: 'Card B')
+    s = @child.wait_flowing('audio back on Card B')
+    expect(s['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']])
+    expect(PipeWireDummy.links).to include(['sound:out_1', 'card_b:playback_FL'], ['sound:out_2', 'card_b:playback_FR'])
+    expect(@child.audio_lines.last).to match(
+      /\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 0 connections restored\); the ports it was connected to did not come back; connected to Card B:playback_FL, Card B:playback_FR\z/
+    )
+
+    # (and when Card A comes back later, it stays where it is: no double
+    # connections from the old ones)
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    s = @child.state
+    expect(s['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']])
+  end
+
+  it 'leaves a route made by hand waiting quietly, until `reconnect` connects by the rule' do
+    PipeWireDummy.create_sink('rec', description: 'Recorder', physical: false)
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    @child = CardChild.new('SPEC_ROUTE_GRACE' => '0.3')
+    @child.wait('playing into Card A') { |st| st['conns'] == CARD_A.map { |p| [p] } }
+    # (routed by hand into another program, as qpwgraph would)
+    @child.send_command('disconnect', 'sound:out_1', 'Card A:playback_FL')
+    @child.send_command('disconnect', 'sound:out_2', 'Card A:playback_FR')
+    @child.send_command('connect', 'sound:out_1', 'Recorder:playback_FL')
+    @child.send_command('connect', 'sound:out_2', 'Recorder:playback_FR')
+    s = @child.wait('rewired') { |st| st['conns'] == [['Recorder:playback_FL'], ['Recorder:playback_FR']] && st['routes'] != 'rule' }
+    expect(s['routes']).to eq('user')
+
+    PipeWireDummy.kill
+    @child.wait('the session waiting') { |st| st['waiting'] }
+    expect(PipeWireDummy.restart).to eq(nil)
+    @child.wait('the server back') { |st| st['state'] == 'waiting_ports' }
+    PipeWireDummy.create_sink('card_a', description: 'Card A') # (the speakers, but not the recorder)
+    # (past the grace and a few looks of the watch: still waiting, connected to nothing)
+    t = MB::U.clock_now
+    s = @child.wait('the grace over') { |_| MB::U.clock_now - t > 1.0 }
+    expect(s).to include('state' => 'waiting_ports', 'waiting' => true, 'conns' => [[], []], 'routes' => 'user')
+    expect(@child.audio_lines.last).to match(/waiting for the sound card's ports \(Recorder:playback_FL, Recorder:playback_FR\)\z/)
+
+    @child.send_command('reconnect')
+    s = @child.wait_flowing('audio back by the rule')
+    expect(s['conns']).to eq(CARD_A.map { |p| [p] })
+    expect(@child.audio_lines.last).to match(
+      /\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 0 connections restored\); the ports it was connected to did not come back; connected to Card A:playback_FL, Card A:playback_FR\z/
+    )
+  end
+
+  it 'says truthfully that no card came back, `reconnect` finds nothing, and a card appearing later is picked up' do
+    play_then_restart('SPEC_ROUTE_GRACE' => '0.3', 'SPEC_GIVE_UP' => '1.5')
+    @child.wait_said(/still no sound card ports/)
+    expect(@child.audio_lines.last).to eq(
+      "Audio: still no sound card ports after 2 s (waiting for Card A:playback_FL, Card A:playback_FR); the output is connected when playback ports appear (`reconnect` tries now)"
+    )
+    @child.send_command('reconnect')
+    @child.wait('reconnect answered') { |_| @child.said.include?('reconnect false') }
+    expect(@child.said).to include(
+      'Audio: PipeWire is back, but there are no playback ports to connect to yet (waiting for Card A:playback_FL, Card A:playback_FR); they are connected when they appear'
+    )
+    expect(@child.state).to include('state' => 'waiting_ports', 'waiting' => true)
+
+    PipeWireDummy.create_sink('card_b', description: 'Card B')
+    s = @child.wait_flowing('audio back on Card B')
+    expect(s['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']])
+    expect(@child.audio_lines.last).to match(/\AAudio is back after [\d.]+ s .*; connected to Card B:playback_FL, Card B:playback_FR\z/)
+  end
+
+  it 'follows a card unplugged and plugged back in while playing' do
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    @child = CardChild.new('SPEC_ROUTE_GRACE' => '0.3')
+    @child.wait('playing into Card A') { |st| st['conns'] == CARD_A.map { |p| [p] } }
+
+    PipeWireDummy.remove_sink('card_a')
+    @child.wait_said(/went away/)
+    expect(@child.audio_lines).to eq([
+      'Audio out: the ports it played into went away (Card A:playback_FL, Card A:playback_FR); it plays into nothing until playback ports appear (`reconnect` tries now)',
+    ])
+    @child.send_command('reconnect')
+    @child.wait('reconnect answered') { |_| @child.said.include?('reconnect true') }
+    expect(@child.said).to include('Audio out: there are no playback ports to connect to; the output is connected when they appear')
+
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    s = @child.wait_flowing('audio back on Card A')
+    expect(s['conns']).to eq(CARD_A.map { |p| [p] })
+    expect(@child.audio_lines.last).to eq('Audio out: connected to Card A:playback_FL, Card A:playback_FR again')
+  end
+
+  it 'waits for a named card, and `reconnect` falls back to the physical ports and later moves back' do
+    play_then_restart('SPEC_ROUTE_GRACE' => '0.3', 'OUTPUT_DEVICE' => 'Card A')
+    PipeWireDummy.create_sink('card_b', description: 'Card B')
+    t = MB::U.clock_now
+    s = @child.wait('the grace over') { |_| MB::U.clock_now - t > 1.0 }
+    expect(s).to include('state' => 'waiting_ports', 'conns' => [[], []]) # (its rule is its name)
+
+    @child.send_command('reconnect')
+    s = @child.wait_flowing('audio back on Card B')
+    expect(s['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']])
+    expect(@child.audio_lines.last).to match(
+      /; connected to Card B:playback_FL, Card B:playback_FR; the named device "Card A" is still gone; using the physical playback ports\z/
+    )
+
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    expect(@child.state['conns']).to eq([['Card B:playback_FL'], ['Card B:playback_FR']]) # (nothing moves by itself)
+    @child.send_command('reconnect')
+    @child.wait('moved back') { |st| st['conns'] == CARD_A.map { |p| [p] } }
+    expect(@child.said).to include('Audio out: switched back to the named device "Card A" (connected to Card A:playback_FL, Card A:playback_FR)')
+  end
+end
