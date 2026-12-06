@@ -536,7 +536,7 @@ module MB
             line = Thread.current[:mb_sound_pry_command]
             screen = UI.screen
             return super unless line && screen.is_a?(Tiles) && PryPages.to_page?(line, text, screen)
-            screen.page(MB::U.remove_ansi(text.to_s), title: line)
+            screen.page(text.to_s, title: line) # (in its colors: StyledText)
             nil
           end
         end

@@ -490,9 +490,14 @@ RSpec.describe(MB::Sound::UI::Tiles, :aggregate_failures) do
       @term.type("MB::Sound::Help.show(MB::Sound::Help.page_for(:knobs))\r")
       expect(wait_settled(@tiles) { state == %i[page pane] }).to eq(true), state.inspect
       expect(@term.wait_for('HELP · KNOBS')).to eq(true), @term.text
+      # (in its colors, though the console's output isn't a terminal;
+      # help-page-color-1)
+      expect(page_pane.styled.runs(0)&.first&.last&.color).to eq(:title)
+      expect(page_pane.full_text).not_to include("\e")
       @term.type('/turn')
       @term.write("\r")
       expect(wait_until { page_pane.offset > 0 }).to eq(true) # (searched down the page)
+      expect(@term.wait_for(/turn  match 1 of \d+/)).to eq(true), @term.text
       @term.write("\e")
       expect(wait_settled(@tiles) { state == %i[repl repl] }).to eq(true), state.inspect
       expect(@tiles.tiler.layout.panes).to include(:page) # (Esc keeps it; q closes it)
