@@ -14,6 +14,21 @@
 # Arguments after `--` go to `docker run` as they are (only when creating).
 # Containers run in Mountain Time (TZ=America/Denver); switch an existing one
 # without recreating it: ln -sfn /usr/share/zoneinfo/America/Denver /etc/localtime && echo America/Denver > /etc/timezone
+# CPU weight: a new container is created with --cpu-shares $CPU_SHARES (default
+# 256, a quarter of the normal 1024; CPU_SHARES=0 leaves it out): the weight
+# of the container's cgroup when CPUs are contended; it limits nothing while
+# CPUs are idle.  An existing container takes it without being recreated:
+#   podman update --cpu-shares 256 mb-sound
+# A cgroup's weight only counts against its SIBLINGS.  A rootless Podman
+# container usually sits in the user manager's user.slice, beside other
+# containers, while desktop programs (a console playing live audio) sit in
+# app.slice and the sound server in session.slice, so the container's own
+# weight ranks it among containers only; the slice's weight is what ranks
+# containers against the desktop.  See where things are with `systemd-cgls`
+# or `cat /proc/PID/cgroup`, and lower every rootless container at once with
+#   systemctl --user set-property user.slice CPUWeight=20
+# (kept across logins; `systemctl --user revert user.slice` undoes it).  This
+# script never changes the slice: that reaches beyond this container.
 
 APPNAME=mb-sound
 
@@ -157,12 +172,38 @@ else
 	# --cap-add SYS_NICE: lets the render and latency probe threads get
 	# SCHED_FIFO/nice priority (maintainer's OK, 2026-10-25); also only for
 	# new containers.
+	# --cpu-shares: the container's CPU weight against everything else on the
+	# machine (the maintainer, 2026-12-06: test suites and agents in the
+	# container caused dropouts in his live audio on the same desktop).  It
+	# is the cgroup's cpu.weight: a share under contention among sibling
+	# cgroups (see the header: usually other containers, not the desktop's
+	# programs), not a cap and not a latency guarantee (the test runner
+	# also leaves cores free).
+	# Rootless Podman can only set it when systemd delegates the cpu
+	# controller to the user; without that `run` would fail, so it is left
+	# out with a note saying how to turn it on.
+	cpu_args=()
+	cpu_shares="${CPU_SHARES:-256}"
+	if [[ "$cpu_shares" != 0 ]]; then
+		delegated="/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers"
+		if [[ "$(uname)" != Linux || "$(id -u)" = 0 ]] || { [[ -r "$delegated" ]] && grep -qw cpu "$delegated"; }; then
+			cpu_args=(--cpu-shares "$cpu_shares")
+		else
+			echo "Note: the cpu cgroup controller isn't delegated to this user, so the container"
+			echo "keeps the normal CPU weight.  To delegate it (once, as root), then log in again:"
+			echo "  mkdir -p /etc/systemd/system/user@.service.d"
+			echo "  printf '[Service]\nDelegate=cpu cpuset io memory pids\n' > /etc/systemd/system/user@.service.d/delegate.conf"
+			echo "  systemctl daemon-reload"
+		fi
+	fi
+
 	# -p 127.0.0.1:3000:3000: a port for a future web interface, reachable
 	# from this machine only (the maintainer, 2026-11-04); never mount the
 	# Docker or Podman socket into the container.
 	docker run --name $APPNAME -it -p 127.0.0.1:3000:3000 \
 		--shm-size=512m \
 		--cap-add SYS_NICE \
+		${cpu_args[@]+"${cpu_args[@]}"} \
 		"${mounts[@]}" \
 		-e CLAUDE_CONFIG_DIR=/claude \
 		-e GH_CONFIG_DIR=/gh \
