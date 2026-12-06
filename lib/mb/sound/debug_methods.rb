@@ -9,14 +9,19 @@ module MB
       # (or +dir+): now.txt (`now`), players.txt, changes.txt (the
       # journal), graphs/<player>.rb (each player's graph as Ruby, or why
       # not), ui.txt (`ui.list`: mode, layout, terminal size, panes; the
-      # screen's stats, messages, and text), take.rb (the
-      # take's replay script) and midi.txt (the last 500 MIDI events),
+      # screen's stats, messages, and text), take.rb (the take as
+      # `take.save_debug` writes it: the replay script with what the console
+      # printed and each line's wall time as comments; the plain script if
+      # that fails) and midi.txt (the last 500 MIDI events),
       # threads.txt (every thread's backtrace), terminal.txt (the
       # terminal's name from XTVERSION, its size, and the variables that
       # describe it; see TerminalInfo), and with +exception+ (the console's
       # crash dump, written by bin/sound.rb on an exception that ends it)
       # exception.txt.  Each part that fails says why in its file and the
       # rest still write.  Returns the folder.
+      #
+      # A superset of `take.save_debug`: its take.rb is what save_debug
+      # writes (without a note), and the other files are the state around it.
       #
       # An installed gem writes to the user data directory's tmp/debug/
       # instead (Internal.scratch_dir).
@@ -57,7 +62,7 @@ module MB
           [UI.list.to_s, '', s.inspect, '', 'stats:', s.stats.pretty_inspect, 'messages:', UI.messages.recent(50).map { |e| "#{e.severity} ×#{e.count} #{e.text}" },
            '', 'screen:', (s.respond_to?(:to_text) ? s.to_text : '')].flatten.join("\n")
         end
-        part.('take.rb') { Take.active ? Take.active.to_ruby : 'no take (bin/sound.rb keeps one)' }
+        part.('take.rb') { DebugMethods.take_ruby(Take.active) }
         part.('midi.txt') do
           next 'no session' unless session
           n = session.midi_log_length
@@ -72,6 +77,18 @@ module MB
     end
 
     module DebugMethods
+      # debug_dump's take.rb: +take+ as Take#save_debug writes it, or, if
+      # that raises (the output capture in a bad state), the plain script
+      # under a comment saying why.
+      def self.take_ruby(take)
+        return 'no take (bin/sound.rb keeps one)' unless take
+        begin
+          take.to_ruby(printed: true)
+        rescue StandardError, ScriptError => e
+          "# (the debug form failed: #{e.class}: #{e.message}; the plain take follows)\n#{take.to_ruby}"
+        end
+      end
+
       # The Ruby of the graph a player plays (the Session wraps the user's
       # graph in nodes of its own, whose recipes read `input`: the first
       # node inside with a recipe of its own), or its inspect.
