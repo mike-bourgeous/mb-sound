@@ -168,6 +168,23 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect { f.preset('Pad') }.to raise_error(ArgumentError, /matches 2 presets: .*; name one\z/)
     end
 
+    # desktop-notes-5: his guesses after sf2-friction-1, on a general MIDI
+    # font: "Ah" matched two pianos by containing it; "Ooh", "Oohs", and
+    # "Ah Voices" found nothing close
+    it 'ranks whole words and word starts over inner letters when a name is guessed' do
+      inst = [{ name: 'I', zones: [{ sample_id: 0 }] }]
+      names = ['Yamaha Grand Piano', 'Bright Yamaha Grand', 'Ahh Choir', 'Ohh Voices', 'Space Voice']
+      gm = font(file: 'voices.sf2', samples: [{ name: 's', data: SF2Writer.sine(441, 100) }], instruments: inst,
+                presets: names.each_with_index.map { |n, i| { name: n, program: [0, 1, 52, 53, 91][i], zones: [{ instrument: 0 }] } })
+      f = m.sf2(gm)
+      expect(f.preset_header('Ah').name).to eq('Ahh Choir')
+      expect { f.preset_header('Yamaha') }.to raise_error(ArgumentError, /matches 2 presets: 000:000 Yamaha Grand Piano, 000:001 Bright Yamaha Grand; name one/)
+      expect { f.preset_header('Ooh') }.to raise_error(ArgumentError, /close by word: 000:053 Ohh Voices/)
+      expect { f.preset_header('Oohs') }.to raise_error(ArgumentError, /close by word: 000:053 Ohh Voices/)
+      expect { f.preset_header('Ah Voices') }.to raise_error(ArgumentError, /close by word: 000:053 Ohh Voices, 000:091 Space Voice, 000:052 Ahh Choir\)/)
+      expect(f.presets('ah voices').to_s).to include("close by word:\n000:053 Ohh Voices\n000:091 Space Voice\n000:052 Ahh Choir")
+    end
+
     it 'warns once when a name chose a preset by containing a drum\'s name ("Cymbal" chose "Reverse Cymbal")' do
       inst = [{ name: 'I', zones: [{ sample_id: 0 }] }]
       p2 = font(file: 'cymbal.sf2', samples: [{ name: 's', data: SF2Writer.sine(441, 100) }], instruments: inst,
