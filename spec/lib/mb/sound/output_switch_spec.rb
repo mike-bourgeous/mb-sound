@@ -82,10 +82,11 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
 
   describe 'console commands opening live MIDI' do
     around(:each) do |ex|
-      names = %w[AUDIO_BACKEND OUTPUT_TYPE OUTPUT_DEVICE DEVICE MIDI_API MIDI_DEVICE MIDI_TIMING JACK_CLIENT_NAME AUDIO_PROFILE AUDIO_LATENCY AUDIO_BUFFER]
+      names = %w[AUDIO_BACKEND OUTPUT_TYPE OUTPUT_DEVICE DEVICE MIDI_API MIDI_DEVICE MIDI_TIMING JACK_CLIENT_NAME AUDIO_PROFILE AUDIO_LATENCY AUDIO_BUFFER AUDIO_ADAPTIVE]
       saved = names.to_h { |k| [k, ENV.delete(k)] }
       ENV['OUTPUT_TYPE'] = 'device'
       ENV['AUDIO_BACKEND'] = 'null' # (miniaudio's null sound card: live_midi_latency's switch runs)
+      ENV['AUDIO_ADAPTIVE'] = '0' # (its wall-clock pulls drop out under load: no queue notices)
       ENV['MIDI_TIMING'] = 'asap'
       ex.run
     ensure

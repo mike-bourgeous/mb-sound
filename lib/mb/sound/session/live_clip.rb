@@ -71,8 +71,11 @@ module MB
           alias filt_env filter_env
           alias filter_envelope filter_env
 
-          # A polyphonic Synth playing the input (see Sequence::Clip#synth).
-          def synth(voices: 2, **options, &block)
+          # A polyphonic Synth playing the input (see Sequence::Clip#synth),
+          # with 8 voices by default, as MIDI::Stream#synth (fixes-24, the
+          # maintainer, 2026-12-06: "8, like streams"; it was 2, so a chord
+          # played on an armed track stole its own notes).
+          def synth(voices: 8, **options, &block)
             raise ArgumentError, 'Pass a block that builds a graph for one voice' unless block
             s = MB::Sound::Synth.new(stream, voices: voices, **options, &block)
             s.outputs.length > 1 ? GraphNode::Channels.new(s.outputs) : s

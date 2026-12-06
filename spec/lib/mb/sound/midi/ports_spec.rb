@@ -11,6 +11,105 @@ RSpec.describe(MB::Sound::MIDI::Ports, :aggregate_failures) do
     expect { MB::Sound::MIDI::Ports.find('', :out) }.to raise_error(ArgumentError, /part of a MIDI port name/)
   end
 
+  # (fixes-24, the maintainer's console, 2026-12-06: "Want it to be a
+  # little easier to wire things to MIDI"; his KRONOS on its own USB port
+  # and on a DIN port of a USB MIDI interface named for it)
+  describe 'matching names in synthetic port lists' do
+    ports = MB::Sound::MIDI::Ports
+
+    def bridge(card, path, n, port)
+      name = "Midi-Bridge:#{card} at #{path}:(playback_#{n}) #{port}"
+      MB::Sound::MIDI::Ports::Port.new(api: :jack, name: name, client: 'Midi-Bridge', port: name.split(':', 2)[1], direction: :out,
+                                        connections: [], physical: true, own: false, index: nil)
+    end
+
+    def alsa(name, i)
+      client, port = name.split(':', 2)
+      MB::Sound::MIDI::Ports::Port.new(api: :alsa, name: name, client: client, port: port, direction: :out, connections: [], physical: false, own: false, index: i)
+    end
+
+    let(:kronos) { bridge('KORG INC- KRONOS', 'usb-0000:15:00-0-12- high speed', 0, 'KRONOS _ SOUND') }
+    let(:mio_kronos) { bridge('iConnectivity mioXL', 'usb-0000:15:00-0-10-1- full speed', 1, 'mioXL Korg KRONOS') }
+    let(:jack_list) { [kronos, mio_kronos, *(2..8).map { |i| bridge('iConnectivity mioXL', 'usb-0000:15:00-0-10-1- full speed', i, "mioXL DIN #{i}") }] }
+    let(:alsa_list) { [alsa('KRONOS:KRONOS _ SOUND 36:0', 0), alsa('mioXL:mioXL Korg KRONOS 40:1', 1), *(2..8).map { |i| alsa("mioXL:mioXL DIN #{i} 40:#{i}", i) }] }
+
+    it 'gives each port a short readable name' do
+      expect([kronos.short_client, kronos.short_port, kronos.short_name]).to eq(['KORG INC- KRONOS', 'KRONOS _ SOUND', 'KORG INC- KRONOS: KRONOS _ SOUND'])
+      expect(mio_kronos.short_name).to eq('iConnectivity mioXL: mioXL Korg KRONOS')
+      expect([alsa_list[3].short_port, alsa_list[3].short_name]).to eq(['mioXL DIN 3', 'mioXL:mioXL DIN 3'])
+    end
+
+    it 'says which name finds each port alone when several match, and refuses to guess' do
+      expect { ports.choose(jack_list, 'KRONOS', :out) }.to raise_error(ports::Ambiguous) { |e|
+        expect(e.candidates).to eq([kronos, mio_kronos])
+        expect(e.message).to eq(<<~TEXT.chomp)
+          2 MIDI destinations match "KRONOS"; say more of the name, e.g.:
+            "KRONOS _ SOUND"  (KORG INC- KRONOS: KRONOS _ SOUND)
+            "mioXL Korg KRONOS"  (iConnectivity mioXL: mioXL Korg KRONOS)
+        TEXT
+      }
+      # each suggestion finds its port alone
+      expect(ports.choose(jack_list, 'KRONOS _ SOUND', :out)).to eq(kronos)
+      expect(ports.choose(jack_list, 'mioXL Korg KRONOS', :out)).to eq(mio_kronos)
+    end
+
+    it 'matches a Regexp against the full names, as a Regexp' do
+      expect(ports.choose(jack_list, /KORG.*KRONOS/, :out)).to eq(kronos) # (the mioXL's "Korg" differs in case)
+      expect { ports.choose(jack_list, /korg.*kronos/i, :out) }.to raise_error(ports::Ambiguous)
+      expect(ports.choose(jack_list, /DIN 4\z/, :out).short_port).to eq('mioXL DIN 4')
+      expect(ports.choose(jack_list, /nothing/, :out)).to be_nil
+    end
+
+    it 'matches the text first, then every word in any order, ignoring case' do
+      expect(ports.choose(jack_list, 'KORG KRONOS', :out)).to eq(mio_kronos) # (the text itself, as before: his working line)
+      expect(ports.choose(jack_list, 'kronos sound', :out)).to eq(kronos)     # (every word, in any order)
+      expect(ports.choose(jack_list, 'sound korg', :out)).to eq(kronos)
+      expect(ports.choose(jack_list, 'din 5 mioxl', :out).short_port).to eq('mioXL DIN 5')
+      expect(ports.choose(jack_list, 'kronos piano', :out)).to be_nil
+    end
+
+    it 'keeps a missing name\'s error short: the closest few devices, each once, by short name' do
+      e = ports.send(:not_found, 'KRONOS DIN', :out, jack_list + alsa_list)
+      expect(e).to be_a(ports::NotFound)
+      lines = e.message.lines.map(&:chomp)
+      expect(lines[0]).to start_with('No MIDI destination matches "KRONOS DIN"')
+      expect(lines[0]).to end_with('Closest:')
+      expect(lines.length).to eq(1 + ports::CLOSEST + 1)
+      expect(lines[1..2]).to eq(['  KORG INC- KRONOS: KRONOS _ SOUND', '  iConnectivity mioXL: mioXL Korg KRONOS'])
+      expect(lines.last).to eq('  (4 more: midi_ports :out lists them all)')
+      expect(e.message).not_to include('40:', 'usb-') # (no ALSA numbers or bridge paths; ALSA's names of the same ports left out)
+      expect(e.names.length).to eq(18) # (every port, for midi_ports and callers)
+
+      short = ports.send(:not_found, /nope/, :out, jack_list.first(2))
+      expect(short.message).to eq("No MIDI destination matches /nope/.  Destinations:\n  KORG INC- KRONOS: KRONOS _ SOUND\n  iConnectivity mioXL: mioXL Korg KRONOS")
+    end
+
+    it 'finds inputs by the same tiers, taking the first of several' do
+      names = jack_list.map(&:name)
+      expect(ports.index_in(names, /KORG.*KRONOS/, api: :jack, direction: :out)).to eq(0)
+      expect(ports.index_in(names, 'kronos sound', api: :jack, direction: :out)).to eq(0)
+      expect(ports.index_in(names, 'KRONOS', api: :jack, direction: :out)).to eq(0)
+      expect(ports.index_in(names, 'mioXL DIN 3', api: :jack, direction: :out)).to eq(3)
+      expect(ports.index_in(names, 'nothing', api: :jack, direction: :out)).to be_nil
+    end
+
+    # (midi(/.../), arm input: /.../, and wire /.../ resolve through it, so
+    # what they print and save stays a String)
+    it 'turns a Regexp given to a console command into a name that finds its port alone' do
+      allow(ports).to receive(:list).and_return(jack_list)
+      allow(ports).to receive(:find) { |name, _dir, **| ports.choose(jack_list, name, :out) or raise ports::NotFound.new('No MIDI source', []) }
+      expect(MB::Sound::Internal.midi_port_text(/DIN 4\z/, :in)).to eq('mioXL DIN 4')
+      expect(MB::Sound::Internal.midi_port_text('anything', :in)).to eq('anything')
+      expect { MB::Sound::Internal.midi_port_text(/kronos/i, :in) }.to raise_error(ports::Ambiguous)
+      MB::Sound.live = true
+      expect {
+        expect(MB::Sound::Internal.midi_port_text(/nothing/, :in)).to be_nil
+      }.to output(/NotFound: No MIDI source.*\(live mode: ignored\)/).to_stderr
+    ensure
+      MB::Sound.live = false
+    end
+  end
+
   context 'with a JACK server' do
     before(:context) { @jack_error = JackDummy.start }
     after(:context) { JackDummy.stop }

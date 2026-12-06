@@ -1158,8 +1158,9 @@ module MB
         one chord with its own length in a phrase: `seq(G4.n8,
         seq([C5, Eb5]).n2, A4.n4)`; a length after a phrase fills only
         steps without one), `grid('x...')` (sixteenths; `grid(8, 'x.x.')`); a clip is a MIDI source (`clip.tone`, `clip.env`,
-        `clip.synth`, voices for its most notes at once, 2 to 8, unless
-        `voices:` says) and has transforms (transpose, swing, chance, ...).
+        `clip.synth`, voices for its most notes at once, 2 to 8, and 8
+        for an armed track's live input, unless `voices:` says) and has
+        transforms (transpose, swing, chance, ...).
         `rotate(1.n8)` wraps notes around the clip, `shift(1.n8)` moves
         them without wrapping (notes that leave drop out; live streams only
         shift later).  Grid kits take the same transforms, row by row
@@ -1964,6 +1965,11 @@ module MB
         midi_out('KRONOS', channel: 1, program: 12)` makes a track whose
         sound is the synth: `bg :kronos, riff`, scenes, flows, generators,
         swaps, stops, mutes, `pause` and `panic` all play or end its notes.
+        A port is named by part of its name, its words in any order
+        (`midi_out('kronos sound')`), or a Regexp on the full name
+        (`midi_out(/KORG.*KRONOS/)`, kept as a name that finds it); when
+        several match, the error shows a name for each, and the track is
+        left as it was.
         Notes leave so the synth sounds with mb-sound's own audio at the
         speakers (on JACK to the sample: the output queue's latency is
         added); `offset: 4.ms` moves one synth later for its own response

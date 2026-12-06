@@ -33,6 +33,7 @@ module MB
       # see #wire).  Returns the :arm journal entries.  Also available as
       # #arm_track.
       def arm(*names, monitor: true, input: nil)
+        input = Internal.midi_port_text(input, :in) or return nil if input.is_a?(Regexp)
         attach_session_midi(Session.current, input) unless Arrangement::Wire.stream?(input)
         # (the session current after opening live MIDI, which may have
         # switched outputs; arm-low-1)
@@ -260,6 +261,10 @@ module MB
       def keyboard_wire_target(obj, command)
         return nil if obj.nil? || obj.is_a?(Symbol) || obj.is_a?(Integer) || obj.is_a?(Sequence::Clip) || obj.is_a?(Sequence::Kit)
         session = Session.current
+        if obj.is_a?(Regexp)
+          text = Internal.midi_port_text(obj, :in) or return :refused
+          return [:source, text]
+        end
         if obj.is_a?(String)
           # (a String that names a track keeps meaning the track)
           return nil if session.arrangement.tracks.key?(obj.to_sym)

@@ -5,7 +5,9 @@ require 'json'
 RSpec.describe('bin/ui_bench.rb') do
   it 'runs the tiles with the song against a model terminal and reports frames, panes, the sink, and the audio' do
     json = tmp_path('bench.json')
-    text = `OUTPUT_TYPE=null timeout 120 bin/ui_bench.rb -S tiles -s 1.0 --warm 0.3 --sink konsole --holders -j #{json} 2>&1`
+    # (--min-frames: a loaded machine painted 0-5 frames in the second;
+    # recording on until 25 keeps the counts below meaningful, fixes-24)
+    text = `OUTPUT_TYPE=null timeout 120 bin/ui_bench.rb -S tiles -s 1.0 --warm 0.3 --min-frames 25 --sink konsole --holders -j #{json} 2>&1`
     expect($?).to be_success, text
     expect(text).to include('harness numbers', '== tiles (konsole sink', 'worst stall:', 'stalest pane:', 'feed:', 'sink:', 'GVL holders', 'render buffers:') # (with --holders the probe reports holders, not the wake delay)
     rows = JSON.parse(File.read(json))
@@ -50,7 +52,7 @@ RSpec.describe('bin/ui_bench.rb, the dropout scenario') do
   # frames, --pace terminal spaces the writes for it)
   it 'opens ui :wall at the asked frame rate, types --during lines into its REPL, and models when Konsole shows frames paced for it' do
     json = tmp_path('bench.json')
-    text = `OUTPUT_TYPE=null timeout 180 bin/ui_bench.rb -S wall --size 63x236 --fps 122 -s 1.0 --warm 0.3 --during 'level :drums, -1.db' --present konsole+konsole26 --vsync 120 --pace terminal -j #{json} 2>&1`
+    text = `OUTPUT_TYPE=null timeout 180 bin/ui_bench.rb -S wall --size 63x236 --fps 122 -s 1.0 --warm 0.3 --min-frames 12 --during 'level :drums, -1.db' --present konsole+konsole26 --vsync 120 --pace terminal -j #{json} 2>&1`
     expect($?).to be_success, text
     expect(text).to include('== wall', 'ui_bench --during at', 'terminal model Konsole:', 'terminal model Konsole on a 120 Hz display:')
     r = JSON.parse(File.read(json))[0]
@@ -71,13 +73,19 @@ RSpec.describe('bin/ui_bench.rb, the dropout scenario') do
     # terminal's close_per_s stamps frames after parsing them, so a busy
     # machine made it 2.1-2.7 a second: reported, not checked)
     w = r['pacer_writes']
-    expect(w['writes']).to be > 10
+    # (every frame written passes the gap check, all but the screen's
+    # first: checked against the frames written while recording, not a
+    # fixed count, which load moves; a merge gate at heavy load got 4
+    # writes against a bound of 10, fixes-24)
+    written = (r['perf']['written_per_s'] * r['perf']['seconds']).round
+    expect(w['writes']).to be >= [written - 1, 1].max
     expect(w['under_gap']).to eq(0)
     expect(w['min_ms']).to be >= 12.0
     expect(k['close_per_s']).to be_a(Numeric)
     # (the model terminal's delay stamps frames after parsing them too, so a
-    # loaded machine moves it: 7.6 ms on the Mac i9 in a merge gate, 2026-11-22;
-    # only its range is checked)
-    expect(k['delay_ms']['p50']).to be_between(0.0, 20.0)
+    # loaded machine moves it: 7.6 ms on the Mac i9 in a merge gate, 2026-11-22,
+    # 22.2 ms beside 16 busy loops, fixes-24; only its range is checked: up
+    # to the model's long timer, the latest Konsole shows a frame)
+    expect(k['delay_ms']['p50']).to be_between(0.0, MB::Sound::UI::TerminalProfile.konsole_bulk.long * 1000)
   end
 end

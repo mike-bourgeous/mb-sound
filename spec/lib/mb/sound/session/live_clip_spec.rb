@@ -87,6 +87,30 @@ RSpec.describe(MB::Sound::Session::MidiInput::LiveClip, :aggregate_failures) do
     expect(found).to eq([])
   end
 
+  # (fixes-24, the maintainer, 2026-12-06: "8, like streams"; it was 2, so
+  # a chord played on an armed track stole its own notes)
+  it 'gives synth as many voices by default as a stream\'s synth, so a five-note chord keeps every note' do
+    s = new_session
+    input = s.midi_in(:chord)
+    live = described_class.new(input)
+    voice = proc { |v| v.hz.sine * v.gate }
+    expect(live.synth(&voice).voices).to eq(input.stream.synth(&voice).voices)
+    expect(live.synth(&voice).voices).to eq(8)
+    expect(live.synth(voices: 3, &voice).voices).to eq(3)
+
+    # Five keys held together all sound: each note's sine is in the mix
+    chord = [48, 52, 55, 59, 62]
+    input.input = keyboard(*chord.map { |n| [n, 0.01, 0.5] })
+    s.add(live.synth(&voice), name: :chord_player, on: :now, fade: 0)
+    out = SpecBuffers.join(Array.new(12) { s.process_buffer(800)[0].dup })[4800..].dup
+    spectrum = MB::Sound.real_fft(out).abs
+    levels = chord.map { |n|
+      bin = (440.0 * 2**((n - 69) / 12.0) * out.length / 48000.0).round
+      spectrum[(bin - 2)..(bin + 2)].max
+    }
+    expect(levels.min).to be > spectrum.max * 0.3
+  end
+
   it 'refuses a look-ahead clip method on live input' do
     live = described_class.new(new_session.midi_in(nil))
     expect { live.humanize(0.01) }.to raise_error(NoMethodError, /isn't available on live MIDI input/)

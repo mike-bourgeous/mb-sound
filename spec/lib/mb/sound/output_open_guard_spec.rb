@@ -186,13 +186,20 @@ RSpec.describe('commands that only look never open the output', :aggregate_failu
     end
   end
 
-  # (a sound card: miniaudio's null backend, so live MIDI's :low applies)
+  # (a sound card: miniaudio's null backend, so live MIDI's :low applies.
+  # It pulls on the wall clock, so on a loaded machine the render thread's
+  # first buffers come late and :low's 11 ms queue drops out at startup
+  # (fixes-24: "Audio dropout on :low: the output queue stays at 11 ms ..."
+  # failed a merge gate as a stray warning, reproduced with 16 busy loops;
+  # no JACK or PipeWire is involved, traced).  The queue's rule isn't what
+  # these examples test, so AUDIO_ADAPTIVE=0 keeps it, and its notices, out.)
   describe 'live MIDI after a command that only looks' do
     around(:each) do |ex|
-      names = %w[AUDIO_BACKEND OUTPUT_TYPE OUTPUT_DEVICE DEVICE MIDI_API MIDI_DEVICE MIDI_TIMING JACK_CLIENT_NAME AUDIO_PROFILE AUDIO_LATENCY AUDIO_BUFFER]
+      names = %w[AUDIO_BACKEND OUTPUT_TYPE OUTPUT_DEVICE DEVICE MIDI_API MIDI_DEVICE MIDI_TIMING JACK_CLIENT_NAME AUDIO_PROFILE AUDIO_LATENCY AUDIO_BUFFER AUDIO_ADAPTIVE]
       saved = names.to_h { |k| [k, ENV.delete(k)] }
       ENV['OUTPUT_TYPE'] = 'device'
       ENV['AUDIO_BACKEND'] = 'null'
+      ENV['AUDIO_ADAPTIVE'] = '0'
       ENV['MIDI_TIMING'] = 'asap'
       ex.run
     ensure

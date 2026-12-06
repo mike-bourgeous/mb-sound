@@ -373,6 +373,15 @@ module MB
           raise ArgumentError, Fx.midi_track_message("track #{name.inspect}, fx:", name) if fx && values[3].is_a?(MIDI::Destination)
         end
         graph, clip, entry, voice = values
+        # (a MIDI out whose name matched several ports changes nothing: the
+        # maintainer's `track :drums, midi_out('KRONOS')` made a silent
+        # track after the Ambiguous warning, as if it half worked; one whose
+        # port is missing still makes the track, as set documents loading
+        # on another machine need, and says so; fixes-24)
+        if voice.is_a?(MIDI::Destination) && voice.lookup
+          return MB::Sound.live_error(ArgumentError.new("track #{name.inspect} wasn't changed: #{voice.to_ruby} matches several ports (listed above); give one of the names shown")) if voice.lookup == :ambiguous
+          warn "track #{name.inspect} plays nothing: #{voice.to_ruby} #{voice.lookup == :not_found ? 'found no port (above)' : "didn't open its port (above)"}; give the track line again once the port is there (midi_ports :out lists them)"
+        end
         patch = InstrumentPatch.patch(entry) if entry
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice

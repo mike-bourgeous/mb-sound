@@ -67,7 +67,9 @@ module MB
           was = st.pull
           st.pull = p
           Internal.console_puts(was ? "Audio out: #{server(st.output)} now pulls #{p} frames at a time (was #{was})" : "Audio out: #{server(st.output)} pulls #{p} frames at a time")
-          (o = smaller_line(st.output, p)) && Internal.console_puts(o)
+          # (the smaller-is-fine line only at open and in `latency`, not on
+          # a change while playing: the maintainer, 2026-12-06, "Open and
+          # latency only"; a change says only its plain line)
           check(st.output, p)
           nil
         end

@@ -128,7 +128,10 @@ module MB
           @ccs = Destination.check_ccs(cc)
           raise ArgumentError, "clock: is true or false (got #{clock.inspect})" unless clock == true || clock == false
           @clock = clock
-          @target = target&.to_s
+          # (a Regexp is kept until #connect finds its port, then replaced
+          # by a name that finds that port alone: printed and saved Ruby
+          # stays a String, which documents load; fixes-24)
+          @target = target.is_a?(Regexp) ? target : target&.to_s
           @port_name = port&.to_s
           @log = log ? [] : nil
           @offset = nil
@@ -141,6 +144,7 @@ module MB
           @output = nil
           @port = nil
           @error = nil
+          @lookup = nil
           @failed = false
           connect unless log
           Destination.note(self)
@@ -222,6 +226,11 @@ module MB
 
         # Why the destination isn't connected (a String), or nil.
         attr_reader :error
+
+        # How finding its port failed: :ambiguous (several ports match:
+        # Arrangement#track then refuses the change), :not_found, :error
+        # (the port didn't open), or nil.
+        attr_reader :lookup
 
         # The shared MIDI::Output, or nil (see #connected?).
         def output
@@ -381,6 +390,7 @@ module MB
             # own MIDI input, e.g. a library synth playing `midi`)
             Ports.find(@target, :out, own: true)
           end
+          @target = Ports.unique_text(@port, Ports.list(:out, api: @port.api)) || @port.name if @target.is_a?(Regexp)
           @output = Destination.output_for([@port.api, @port.name]) {
             if @port.api == :jack
               Output.new(api: :jack).tap { |o| FastAudio.jack_connect(o.port, @port.name) }
@@ -390,6 +400,11 @@ module MB
           }
         rescue Ports::NotFound, Ports::Ambiguous, FastAudio::Error, FastMIDI::Error => e
           @error = e.message
+          @lookup = case e
+                    when Ports::Ambiguous then :ambiguous
+                    when Ports::NotFound then :not_found
+                    else :error
+                    end
           MB::Sound.live_error(e)
         end
 

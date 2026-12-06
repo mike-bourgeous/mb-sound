@@ -68,8 +68,9 @@ module MB
             end
           end
 
-          # Finds the first MIDI port whose name contains +connect+ (or, in
-          # the first API searched, has that index): sources for +kind+
+          # Finds the first MIDI port +connect+ names (part of its name, a
+          # Regexp, or every word of it, as MIDI::Ports.matching; or, in
+          # the first API searched, its index): sources for +kind+
           # :input, destinations for :output.  Without an explicit +api+ or
           # MIDI_API, ports of the other compiled APIs are searched after the
           # default one: ALSA sequencer ports (hardware that plain jackd
@@ -92,7 +93,9 @@ module MB
 
               index = nil
               index = Integer(connect) if i == 0 && (connect.is_a?(Integer) || connect.to_s =~ /\A\d+\z/)
-              index ||= names.index { |n| n.downcase.include?(connect.to_s.downcase) }
+              # (Ports' tiers: a Regexp, the text, every word; a whole-name
+              # match first; fixes-24)
+              index ||= Ports.index_in(names, connect.is_a?(Regexp) ? connect : connect.to_s, api: a, direction: kind == :input ? :in : :out)
               return [a, index, names[index], lists] if index && index < names.length
             end
 

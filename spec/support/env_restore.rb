@@ -8,8 +8,10 @@
 # of leak is closed here rather than in each spec.
 module EnvRestore
   # (PipeWire's quantum variables since pw-quantum-1: the device report and
-  # the period request read them)
-  NAMES = %w[OUTPUT_TYPE INPUT_TYPE MB_SOUND_CHECKOUT_TMP MB_SOUND_GOLDEN_DIR PIPEWIRE_QUANTUM PIPEWIRE_LATENCY PIPEWIRE_PROPS MB_SOUND_DRUM_MAPS].freeze
+  # the period request read them; AUDIO_ADAPTIVE since fixes-24: device
+  # specs set it to keep the queue's notices out; MB_SOUND_DRUM_MAPS since
+  # drum-grid-1)
+  NAMES = %w[OUTPUT_TYPE INPUT_TYPE MB_SOUND_CHECKOUT_TMP MB_SOUND_GOLDEN_DIR PIPEWIRE_QUANTUM PIPEWIRE_LATENCY PIPEWIRE_PROPS AUDIO_ADAPTIVE MB_SOUND_DRUM_MAPS].freeze
 
   def self.snapshot = NAMES.to_h { |n| [n, ENV[n]] }
 

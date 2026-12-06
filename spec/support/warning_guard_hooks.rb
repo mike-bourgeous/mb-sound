@@ -79,6 +79,22 @@ module WarningGuard
     def expect_script_warnings(*patterns)
       (@expected_script_warnings ||= []).concat(patterns)
     end
+
+    # What an output's queue rule says about dropouts
+    # (DeviceOutput::QueueRule: raising, holding, lowering, cannot hold).
+    QUEUE_NOTICES = /Audio dropouts?\b.*output queue|No audio dropouts for .*output queue|Cannot hold :\w+:/
+
+    # Lets this example's Ruby subprocesses print the queue rule's notices
+    # (QUEUE_NOTICES): a child playing in real time on a sound card or a
+    # JACK/PipeWire server drops out whenever a loaded machine delays it,
+    # and its queue rule then says so (fixes-24: two notices failed a merge
+    # gate from pipewire_period_spec's children).  For examples that test
+    # something else; in-process outputs take `adaptive: false` (or
+    # AUDIO_ADAPTIVE=0) instead, and spec_hygiene_spec checks that each
+    # device spec file does one or the other.
+    def allow_queue_notices
+      expect_script_warnings(QUEUE_NOTICES)
+    end
   end
 end
 

@@ -122,6 +122,24 @@ RSpec.describe(MB::Sound::UI::Perf) do
       expect(s[:from_write_start_ms][:p50]).to eq(7.0)
     end
 
+    # (fixes-24: on a busy machine the answer can come before the painter,
+    # waiting for the GVL after its write, stamps the write; it went to the
+    # input as keys and left the query unanswered for ACK_TIMEOUT, so a
+    # one-second bench recording beside 11 other spec processes answered 0)
+    it 'takes an answer that comes before the frame\'s write is stamped, and the late stamp leaves nothing pending' do
+      p = perf_class.new(clock: clock, ack: :da1, ack_every: 0.25)
+      reply = MB::Term::Input::Reply.new(kind: :device, data: [62, 22])
+      expect(p.ack_query(100.0)).to eq("\e[c")
+      expect(p.reply(reply, 100.004)).to eq(true)  # (before #wrote)
+      p.wrote(100.001, 100.003)                     # (the stamp, late)
+      expect(p.ack_query(100.3)).to eq("\e[c")     # (due, and none pending: no phantom wait for ACK_TIMEOUT)
+      p.wrote(100.3, 100.302)
+      expect(p.reply(reply, 100.31)).to eq(true)
+      s = p.summary[:acks]
+      expect(s).to include(queries: 2, answered: 2, lost: 0)
+      expect(s[:from_write_start_ms][:n]).to eq(2)
+    end
+
     it 'records XTVERSION and DA2 answers as the identity, asked with the next written frame' do
       p = perf_class.new(clock: clock, ack: :da1)
       term = Object.new

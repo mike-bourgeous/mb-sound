@@ -508,6 +508,19 @@ module MB
         nil
       end
 
+      # A MIDI port name given to a console command as the text saved and
+      # printed for it: a Regexp becomes a name that finds its one port
+      # alone (MIDI::Ports.resolve_text; documents don't load Regexps), a
+      # String or anything else stays.  +direction+ is :in or :out.  nil
+      # after MB::Sound.live_error when the Regexp matches no port or
+      # several (fixes-24).
+      def midi_port_text(name, direction)
+        return name unless name.is_a?(Regexp)
+        MIDI::Ports.resolve_text(name, direction)
+      rescue MIDI::Ports::NotFound, MIDI::Ports::Ambiguous, FastMIDI::Error, FastAudio::Error => e
+        MB::Sound.live_error(e)
+      end
+
       # Says +text+ from the audio I/O layer as a dim note (live-low-1: a
       # held :low queue's dropout lines): while a screen is up, a :note in
       # UI.messages (shown dim, counted when it repeats, and never opening

@@ -6,18 +6,26 @@ require_relative '../../../support/pipewire_dummy'
 # Skips where PipeWire or pipewire-jack isn't installed.  What it can't
 # show: a real device's limits, WirePlumber's rules, other applications.
 RSpec.describe('PipeWire period request', :aggregate_failures) do
-  before(:context) { @pw_error = PipeWireDummy.start }
-  after(:context) { PipeWireDummy.stop }
-  before(:each) { skip @pw_error if @pw_error }
+  # (a daemon of its own per example: a shared one kept the latency
+  # switch example's 800 frames after its child exited, and the next
+  # child opened at 800 instead of 1024 (seed 49035, fixes-24); a start
+  # takes about 0.1 s)
+  before(:each) do
+    @pw_error = PipeWireDummy.start
+    skip @pw_error if @pw_error
+    allow_queue_notices # (children playing in real time drop out on a loaded machine)
+  end
+  after(:each) { PipeWireDummy.stop }
 
   # Prints one JSON line per step: the server's period, the outputs', the
-  # request.
+  # output's queue for its period (#base_queue: the queue limit itself
+  # grows after a dropout, which a loaded machine causes), the request.
   CHILD = <<~'RUBY'
     require 'json'
     J = MB::Sound::Jack
     def step(name, o = nil)
       i = J.info
-      puts JSON.generate(step: name, pipewire: J.pipewire?, server: i && i[:buffer_size], period: o&.period, queue: o&.queue_limit, asked: J.asked_period)
+      puts JSON.generate(step: name, pipewire: J.pipewire?, server: i && i[:buffer_size], period: o&.period, queue: o&.base_queue, asked: J.asked_period)
       $stdout.flush
     end
     def play(o, s)
@@ -121,9 +129,16 @@ end
 # PIPEWIRE_QUANTUM.  Each example runs mb-sound in children on
 # PipeWire's libjack.
 RSpec.describe('PipeWire forces and the device report', :aggregate_failures) do
-  before(:context) { @pw_error = PipeWireDummy.start }
-  after(:context) { PipeWireDummy.stop }
-  before(:each) { skip @pw_error if @pw_error }
+  # (a daemon of its own per example: a shared one kept the latency
+  # switch example's 800 frames after its child exited, and the next
+  # child opened at 800 instead of 1024 (seed 49035, fixes-24); a start
+  # takes about 0.1 s)
+  before(:each) do
+    @pw_error = PipeWireDummy.start
+    skip @pw_error if @pw_error
+    allow_queue_notices # (children playing in real time drop out on a loaded machine)
+  end
+  after(:each) { PipeWireDummy.stop }
 
   # One output of MBSPEC_PROFILE plays 0.4 s, then prints what the report
   # sees as JSON.  With MBSPEC_HOLD it then prints "ready" and plays on
@@ -222,9 +237,16 @@ end
 # The same with clock.power-of-two-quantum = false: requests are no longer
 # rounded (PipeWire 1.4.2).
 RSpec.describe('PipeWire without power-of-two quanta', :aggregate_failures) do
-  before(:context) { @pw_error = PipeWireDummy.start(context: { 'clock.power-of-two-quantum' => false }) }
-  after(:context) { PipeWireDummy.stop }
-  before(:each) { skip @pw_error if @pw_error }
+  # (a daemon of its own per example: a shared one kept the latency
+  # switch example's 800 frames after its child exited, and the next
+  # child opened at 800 instead of 1024 (seed 49035, fixes-24); a start
+  # takes about 0.1 s)
+  before(:each) do
+    @pw_error = PipeWireDummy.start(context: { 'clock.power-of-two-quantum' => false })
+    skip @pw_error if @pw_error
+    allow_queue_notices # (children playing in real time drop out on a loaded machine)
+  end
+  after(:each) { PipeWireDummy.stop }
 
   it 'gives a requested 400' do
     out, err, status = PipeWireDummy.run_ruby(<<~'RUBY', { 'JACK_CLIENT_NAME' => 'mbspec_probe', 'AUDIO_ASK_PERIOD' => '0', 'PIPEWIRE_LATENCY' => '400/48000' })

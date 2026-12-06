@@ -230,8 +230,9 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
 
     describe '#latency' do
       around(:each) do |ex|
-        saved = %w[AUDIO_BACKEND AUDIO_PROFILE].to_h { |k| [k, ENV.delete(k)] }
+        saved = %w[AUDIO_BACKEND AUDIO_PROFILE AUDIO_ADAPTIVE].to_h { |k| [k, ENV.delete(k)] }
         ENV['AUDIO_BACKEND'] = 'null' # miniaudio's null sound card
+        ENV['AUDIO_ADAPTIVE'] = '0' # (its wall-clock pulls drop out under load: no queue notices)
         ex.run
       ensure
         saved.each { |k, v| v ? ENV[k] = v : ENV.delete(k) }
