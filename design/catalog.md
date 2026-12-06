@@ -214,7 +214,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 ### Arrange a set
 
 - `:sets` Tracks, scenes, and undo: track tracks untrack clear_set fx scene scenes go launch tweak quant undo redo! changes ...
-- `:flow` Song forms: flow start pause play_form section sections loop! onward goto skip finish practice seek marker ...
+- `:flow` Song forms: flow start pause unpause play_form section sections loop! onward unloop! goto skip finish practice ...
 - `:long_form` Long forms: markov, lsystem, generate: markov lsystem
 - `:demo` A demo set to explore: demo demos
 - `:genres` Genre templates: genre genres
@@ -232,12 +232,12 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:midi_files` MIDI files as clips and kits: midi_tracks midi_clip midi_kit midi_file
 - `:wire` Wiring streams into tracks: wire unwire wires
 - `:templates` Rhythm and feel templates: rhythm_template groove_template midi_clip .rhythm .groove
-- `:lock` Keyboard locks: play in key: lock key .degrees .snap
+- `:lock` Keyboard locks: play in key: lock unlock key .degrees .snap
 - `:params` Parameters that move: cc knob modes .swing .humanize .chance .transpose .arp .ratchet .every
 
 ### Record and keep
 
-- `:record` Recording and takes: take arm disarm armed hold unhold rec capture captures rec_audio stop_rec_audio recordings render write
+- `:record` Recording and takes: take arm disarm unarm armed hold unhold rec capture captures rec_audio stop_rec_audio recordings render ...
 - `:presets` Saving graphs and sets: ruby save preset presets set named_proc
 - `:meta` Metadata: where things came from: meta metas
 - `:library` The library: find, heads, shelves: find audition shelves save save! collect promote promote! struck
