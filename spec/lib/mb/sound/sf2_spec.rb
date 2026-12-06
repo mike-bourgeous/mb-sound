@@ -563,6 +563,31 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect(inst.transpose(0)).to equal(inst)
     end
 
+    it 'keeps a track\'s transposed SoundFont instrument through a set document, and swaps it on a playing track' do
+      dir = File.dirname(tmp_path('fonts/x'))
+      FileUtils.mkdir_p(dir)
+      FileUtils.cp(sine_font({ sample_modes: 1 }), File.join(dir, 'Spec_Sine.sf2'))
+      MB::Sound::Sampler::FontPath.only = [dir]
+      sessions = Array.new(2) { MB::Sound::Session.new(realtime: false, channels: 2, master_gain: 1) }
+      a, b = sessions
+      MB::Sound::Session.with_context(session: a) do
+        MB::Sound.track(:lead, MB::Sound.sf2('Spec_Sine', 0))
+        MB::Sound.bg(:lead, MB::Sound.seq(MB::Sound::A4.n1).loop)
+        4.times { a.process_buffer(800) }
+        MB::Sound.track(:lead, MB::Sound.sf2('Spec_Sine', 0, transpose: -12)) # (a playing track: rebuilds at its launch point)
+        a.process_buffer(800)
+        out = SpecBuffers.join(Array.new(150) { a.process_buffer(800)[0].dup })
+        expect(freq(out[-24000..])).to be_within(0.5).of(441 / 2.0)
+      end
+      text = io.dump(a.arrangement, name: 'tr')
+      expect(text).to include('track :lead, lead, sf2("Spec_Sine", preset: 0, transpose: -12)')
+      io.load(text, session: b, base_dir: dir)
+      expect(io.dump(b.arrangement, name: 'tr')).to include('track :lead, lead, sf2("Spec_Sine", preset: 0, transpose: -12)')
+    ensure
+      sessions&.each(&:close)
+      MB::Sound.rewind
+    end
+
     it 'refuses a number past a level spacing for mips:, naming transpose: for pitch' do
       path = sine_font
       expect { m.sf2(path, 0, mips: 200) }.to raise_error(ArgumentError, /sf2: mips: 200 isn't a level spacing.*up to 4\); pitch is transpose:/)
