@@ -1462,9 +1462,10 @@ module MB
 
           private
 
-          # Mark roles: every match, and the current one.
-          MATCH_ROLE = :key
-          CURRENT_ROLE = :warn
+          # Mark roles: every match, and the current one (theme roles,
+          # reversed; :match_current is bold in the built-in themes).
+          MATCH_ROLE = :match
+          CURRENT_ROLE = :match_current
 
           # No search: no matches or highlights.
           def clear_find
@@ -1519,8 +1520,8 @@ module MB
               current = k == @match
               seg = @lines[i][col, n]
               next if seg.nil? || seg.empty?
-              attr = MB::Term::Cells::REVERSE | (current ? MB::Term::Cells::BOLD : 0)
-              (marks[i] ||= []) << [col, seg.freeze, current ? CURRENT_ROLE : MATCH_ROLE, attr].freeze
+              # (bold from the role: Canvas#styled adds it)
+              (marks[i] ||= []) << [col, seg.freeze, current ? CURRENT_ROLE : MATCH_ROLE, MB::Term::Cells::REVERSE].freeze
             end
             marks.map! { |m| m&.freeze }
             @marks = marks.freeze

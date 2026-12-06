@@ -82,6 +82,30 @@ RSpec.describe(MB::Sound::UI::Panes::Page, :aggregate_failures) do
     expect(draw[-1]).to include('match 5 of 5')
   end
 
+  # ui-friction-7, the maintainer's answer to the highlight question: "New
+  # theme roles"
+  it 'draws matches in the :match and :match_current theme roles, which keep the key and warn look in every built-in theme' do
+    %i[default paper phosphor mono].each do |theme|
+      MB::Term::Themes.use(theme)
+      expect(MB::Term::Themes.rgb(:match)).to eq(MB::Term::Themes.rgb(:key)), theme.to_s
+      expect(MB::Term::Themes.rgb(:match_current)).to eq(MB::Term::Themes.rgb(:warn)), theme.to_s
+      expect([MB::Term::Themes.bold?(:match), MB::Term::Themes.bold?(:match_current)]).to eq([false, true]), theme.to_s
+    end
+    MB::Term::Themes.define(:match_roles_spec) do
+      role :match, [10, 20, 30]
+      role :match_current, [40, 50, 60]
+    end
+    MB::Term::Themes.use(:match_roles_spec)
+    pane.show(text)
+    pane.key_found({}, 'turn')
+    draw
+    expect(cell(0, 0)).to eq([cells.pack([40, 50, 60]), cells::REVERSE]) # (not bold: this theme's role isn't)
+    expect(cell(2, 3)).to eq([cells.pack([10, 20, 30]), cells::REVERSE])
+  ensure
+    MB::Term::Themes.use(:default)
+    MB::Term::Themes.all.delete(:match_roles_spec)
+  end
+
   it 'matches case only when the search has a capital letter (smart case)' do
     pane.show(text)
     pane.key_found({}, 'Turn')
@@ -116,7 +140,7 @@ RSpec.describe(MB::Sound::UI::Panes::Page, :aggregate_failures) do
     pane.key_pick({}, 1)
     rows = draw
     expect(rows[3]).to start_with('  turn  turns a knob')
-    expect(cell(16, 3)).to eq([packed(:warn), cells::REVERSE]) # (a match on the picked row, in the current match's color)
+    expect(cell(16, 3)).to eq([packed(:match_current), cells::REVERSE | cells::BOLD]) # (a match on the picked row, as the current match is drawn; bold since the :match_current role, ui-friction-7)
     pane.show('another page with knob')
     expect(pane.matches).to be_empty
     expect(draw[-1]).not_to include('/knob')

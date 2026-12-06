@@ -12,7 +12,11 @@ module MB
       # headers"; ux-notes-2's background bands kept their names), each
       # kept apart from the ordinary roles (a heading in the title's or
       # the ok color doesn't read as one) and readable on the theme's
-      # background.
+      # background; :match and :match_current, search matches and the
+      # current one (drawn reversed: the color is the highlight, the text
+      # takes the terminal's background; ui-friction-7, the maintainer's
+      # "New theme roles"), in each theme its key and warn colors, the
+      # current one bold.
       module Theme
         ROLES = {
           text: [208, 208, 208],
@@ -35,6 +39,8 @@ module MB
           band_mod: [175, 135, 215],
           band_fx: [195, 175, 135],
           band_knobs: [160, 160, 160],
+          match: [95, 215, 255],
+          match_current: [255, 215, 95],
         }.freeze
 
         module_function
@@ -489,6 +495,7 @@ module MB
       MB::Term::Themes.define(:default, based_on: :default) do
         Theme::ROLES.each { |name, rgb| role name, rgb.dup }
         role :title, Theme::ROLES[:title].dup, bold: true
+        role :match_current, Theme::ROLES[:match_current].dup, bold: true
         GLYPHS[:unicode].each { |k, v| glyphs(:unicode) { public_send(k, v) } if MB::Term::Themes::GLYPH_NAMES.include?(k) }
         GLYPHS[:ascii].each { |k, v| glyphs(:ascii) { public_send(k, v) } if MB::Term::Themes::GLYPH_NAMES.include?(k) }
         glyphs(:unicode) { rule '│'; hrule '─' }
@@ -515,6 +522,8 @@ module MB
         role :band_mod, [115, 50, 175]
         role :band_fx, [125, 100, 75]
         role :band_knobs, [80, 90, 110]
+        role :match, [0, 95, 175]
+        role :match_current, [160, 100, 0], bold: true
       end
 
       MB::Term::Themes.define(:phosphor) do
@@ -531,6 +540,8 @@ module MB
         role :band_mod, [0, 180, 165]
         role :band_fx, [180, 180, 60]
         role :band_knobs, [120, 150, 120]
+        role :match, [157, 255, 180]
+        role :match_current, [230, 255, 120], bold: true
       end
 
       MB::Term::Themes.define(:mono) do
@@ -556,6 +567,8 @@ module MB
         role :band_mod, 13
         role :band_fx, 15
         role :band_knobs, 15
+        role :match, 6
+        role :match_current, 3, bold: true
       end
     end
   end
