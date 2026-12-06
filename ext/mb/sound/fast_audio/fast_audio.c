@@ -249,14 +249,20 @@ static VALUE jack_list_to_array(const char **list)
 }
 
 /*
- * call-seq: MB::Sound::FastAudio.jack_open(client_name) -> nil
+ * call-seq: MB::Sound::FastAudio.jack_open(client_name, retry = true) -> nil
  *
  * Opens the process's shared JACK client (see Playback.new's +jack_ports+)
  * if it isn't open, raising FastAudio::Error if no JACK server answers.
+ * A server that answered before in this process gets a few seconds to
+ * answer again, unless +retry+ is false (one attempt: a reconnect's
+ * background thread, which retries on its own).
  */
-static VALUE ruby_jack_open(VALUE self, VALUE name)
+static VALUE ruby_jack_open(int argc, VALUE *argv, VALUE self)
 {
-	const char *error = mb_jack_open(StringValueCStr(name));
+	VALUE name, retry;
+	rb_scan_args(argc, argv, "11", &name, &retry);
+	const char *cname = StringValueCStr(name);
+	const char *error = (argc < 2 || RTEST(retry)) ? mb_jack_open(cname) : mb_jack_open_once(cname);
 	RB_GC_GUARD(name);
 	if (error != NULL) {
 		rb_raise(cError, "%s", error);
@@ -394,6 +400,78 @@ static VALUE ruby_jack_frame_log(VALUE self, VALUE on)
 static VALUE ruby_jack_close(VALUE self)
 {
 	mb_jack_close();
+	return Qnil;
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.jack_lost? -> true or false
+ *
+ * True if the shared JACK client was open and its server shut down or
+ * dropped it (until .jack_close or a reopen).  Its ports are gone: outputs
+ * and inputs report #stopped?, and JACK MIDI ports raise.
+ */
+static VALUE ruby_jack_lost(VALUE self)
+{
+	(void)self;
+	return mb_jack_lost() ? Qtrue : Qfalse;
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.jack_generation -> Integer
+ *
+ * How many times the shared JACK client has opened in this process: ports
+ * opened under an earlier count are gone with the client they were on
+ * (MB::Sound::Reconnector reopens them).
+ */
+static VALUE ruby_jack_generation(VALUE self)
+{
+	(void)self;
+	return SIZET2NUM(mb_jack_generation());
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.jack_remembered -> [[ours, other, ours_output], ...]
+ *
+ * The connections of the shared client's ports as the server announced
+ * them, made by this process or anyone else (qpwgraph, other clients):
+ * our port's name without the client prefix, the other port's full name,
+ * and true if ours is the output.  Frozen once the client is lost, so a
+ * reconnect can make them again (MB::Sound::Reconnector); cleared when
+ * the client closes on purpose.
+ */
+static VALUE ruby_jack_remembered(VALUE self)
+{
+	(void)self;
+	struct mb_jack_connection *list = ALLOC_N(struct mb_jack_connection, MB_JACK_MAX_MEMORY);
+	int n = mb_jack_remembered(list, MB_JACK_MAX_MEMORY);
+	if (n > MB_JACK_MAX_MEMORY) {
+		n = MB_JACK_MAX_MEMORY;
+	}
+	VALUE result = rb_ary_new_capa(n);
+	for (int i = 0; i < n; i++) {
+		rb_ary_push(result, rb_ary_new_from_args(3,
+				rb_utf8_str_new_cstr(list[i].ours),
+				rb_utf8_str_new_cstr(list[i].other),
+				list[i].ours_output ? Qtrue : Qfalse));
+	}
+	xfree(list);
+	return result;
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.jack_forget(ours = nil, other = nil) -> nil
+ *
+ * Forgets remembered connections (see .jack_remembered): our port +ours+'s
+ * (its name without the client prefix) to +other+ (a full name), all of
+ * +ours+'s without +other+, or every one without arguments.
+ */
+static VALUE ruby_jack_forget(int argc, VALUE *argv, VALUE self)
+{
+	VALUE ours, other;
+	rb_scan_args(argc, argv, "02", &ours, &other);
+	mb_jack_forget(NIL_P(ours) ? NULL : StringValueCStr(ours), NIL_P(other) ? NULL : StringValueCStr(other));
+	RB_GC_GUARD(ours);
+	RB_GC_GUARD(other);
 	return Qnil;
 }
 
@@ -1914,6 +1992,41 @@ static VALUE playback_closed(VALUE self)
 	return atomic_load(&get_playback(self)->open) ? Qfalse : Qtrue;
 }
 
+/*
+ * call-seq:
+ *   playback.stopped? -> true or false
+ *
+ * True if the device stopped by itself (unplugged, its server gone, or the
+ * JACK server dropped the shared client): #write raises FastAudio::Error,
+ * and only a new playback plays again (MB::Sound::Reconnector).
+ */
+static VALUE playback_stopped(VALUE self)
+{
+	return atomic_load(&get_playback(self)->stopped) ? Qtrue : Qfalse;
+}
+
+/*
+ * call-seq:
+ *   playback.stop_device -> nil
+ *
+ * For specs: stops the device as if it was unplugged (miniaudio stops it,
+ * and its notification marks the playback stopped; a JACK playback is
+ * marked as by a server that went away).
+ */
+static VALUE playback_stop_device(VALUE self)
+{
+	struct playback *p = get_playback(self);
+	if (p->pid == getpid() && atomic_load(&p->open)) {
+		if (p->jack) {
+			playback_stop(p);
+		} else if (p->device_ready) {
+			ma_device_stop(&p->device);
+			playback_stop(p); // (backends that don't send the notification for a stop asked for)
+		}
+	}
+	return Qnil;
+}
+
 // The open device's properties, raising if it's closed.
 static struct dev_info *open_device(VALUE self)
 {
@@ -3303,6 +3416,18 @@ static VALUE capture_closed(VALUE self)
 	return atomic_load(&get_capture(self)->open) ? Qfalse : Qtrue;
 }
 
+/*
+ * call-seq:
+ *   capture.stopped? -> true or false
+ *
+ * True if the device stopped by itself (see Playback#stopped?): #read
+ * raises FastAudio::Error.
+ */
+static VALUE capture_stopped(VALUE self)
+{
+	return atomic_load(&get_capture(self)->stopped) ? Qtrue : Qfalse;
+}
+
 static struct dev_info *open_capture_device(VALUE self)
 {
 	struct capture *c = get_capture(self);
@@ -4257,12 +4382,16 @@ void Init_fast_audio(void)
 	rb_define_module_function(fast_audio, "devices", ruby_devices, 2);
 	rb_define_module_function(fast_audio, "jack_server?", ruby_jack_server, 0);
 	rb_define_module_function(fast_audio, "boost_thread_priority", ruby_boost_thread_priority, 0);
-	rb_define_module_function(fast_audio, "jack_open", ruby_jack_open, 1);
+	rb_define_module_function(fast_audio, "jack_open", ruby_jack_open, -1);
 	rb_define_module_function(fast_audio, "jack_info", ruby_jack_info, 0);
 	rb_define_module_function(fast_audio, "jack_frame_time", ruby_jack_frame_time, 0);
 	rb_define_module_function(fast_audio, "jack_set_buffer_size", ruby_jack_set_buffer_size, 1);
 	rb_define_module_function(fast_audio, "jack_period_changes", ruby_jack_period_changes, 0);
 	rb_define_module_function(fast_audio, "jack_close", ruby_jack_close, 0);
+	rb_define_module_function(fast_audio, "jack_lost?", ruby_jack_lost, 0);
+	rb_define_module_function(fast_audio, "jack_generation", ruby_jack_generation, 0);
+	rb_define_module_function(fast_audio, "jack_remembered", ruby_jack_remembered, 0);
+	rb_define_module_function(fast_audio, "jack_forget", ruby_jack_forget, -1);
 	rb_define_module_function(fast_audio, "jack_stall", ruby_jack_stall, 2);
 	rb_define_module_function(fast_audio, "jack_frame_log", ruby_jack_frame_log, 1);
 	rb_define_module_function(fast_audio, "jack_ports", ruby_jack_ports, 3);
@@ -4290,6 +4419,8 @@ void Init_fast_audio(void)
 	rb_define_method(playback, "trace_stats", playback_trace_stats, 0);
 	rb_define_method(playback, "close", playback_close, 0);
 	rb_define_method(playback, "closed?", playback_closed, 0);
+	rb_define_method(playback, "stopped?", playback_stopped, 0);
+	rb_define_method(playback, "stop_device", playback_stop_device, 0);
 	rb_define_method(playback, "sample_rate", playback_sample_rate, 0);
 	rb_define_method(playback, "device_rate", playback_device_rate, 0);
 	rb_define_method(playback, "resampling?", playback_resampling, 0);
@@ -4312,6 +4443,7 @@ void Init_fast_audio(void)
 	rb_define_method(capture, "read", capture_read, 1);
 	rb_define_method(capture, "close", capture_close, 0);
 	rb_define_method(capture, "closed?", capture_closed, 0);
+	rb_define_method(capture, "stopped?", capture_stopped, 0);
 	rb_define_method(capture, "sample_rate", capture_sample_rate, 0);
 	rb_define_method(capture, "device_rate", capture_device_rate, 0);
 	rb_define_method(capture, "resampling?", capture_resampling, 0);

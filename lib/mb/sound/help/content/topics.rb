@@ -63,9 +63,12 @@ module MB
         Choose them first: `latency :low` and `use_output` start a new
         session without the set's tracks, knobs, and scenes (a line says
         what they dropped), so run them before building a set, or start
-        with AUDIO_PROFILE=low.
+        with AUDIO_PROFILE=low.  When the audio server or sound card goes
+        away (PipeWire restarted, an interface unplugged), mb-sound
+        reconnects by itself for a minute and plays on with the set;
+        `reconnect` tries again by hand.
       TEXT
-      commands :read, :write, :list, :file_input, :file_output, :input, :output, :use_output, :latency, :loopback, :close_outputs
+      commands :read, :write, :list, :file_input, :file_output, :input, :output, :use_output, :latency, :reconnect, :loopback, :close_outputs
       note :audio_io
       see :record
       section do |d|

@@ -59,6 +59,39 @@ module PipeWireDummy
       nil
     end
 
+    # Ends the daemon as a restart or a crash would for its clients,
+    # keeping its runtime directory for #restart (reconnect-1).
+    def kill(signal = 'TERM')
+      raise 'PipeWireDummy has no daemon running' unless @pid
+
+      Process.kill(signal, @pid)
+      Process.wait(@pid)
+      @pid = nil
+      File.delete(File.join(@dir, 'pipewire-0')) if File.socket?(File.join(@dir, 'pipewire-0'))
+      nil
+    end
+
+    # Starts the daemon again in the same runtime directory after #kill.
+    # Returns nil, or the reason it did not start.
+    def restart
+      raise 'PipeWireDummy has no runtime directory (call #start first)' unless @dir
+      raise 'PipeWireDummy is already running a daemon' if @pid
+
+      @pid = spawn(env, 'pipewire', out: File::NULL, err: [@log, 'a'])
+      deadline = MB::U.clock_now + START_TIMEOUT
+      until File.socket?(File.join(@dir, 'pipewire-0')) && metadata('settings')
+        return "pipewire did not restart within #{START_TIMEOUT} s" if MB::U.clock_now > deadline
+        sleep 0.05
+      end
+      nil
+    end
+
+    # The environment for a JACK client of the daemon: #env plus PipeWire's
+    # libjack (pw-jack's LD_LIBRARY_PATH).
+    def jack_env
+      env.merge('LD_LIBRARY_PATH' => [@jack_dir, ENV['LD_LIBRARY_PATH']].compact.join(':'))
+    end
+
     def stop
       if @pid
         Process.kill('TERM', @pid) rescue nil
