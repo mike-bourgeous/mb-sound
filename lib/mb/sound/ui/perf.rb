@@ -363,14 +363,19 @@ module MB
           @identity[:size] = size
           @identity[:env] = Perf.terminal_env
           @identity[:da1] = features[:device] if features[:device]
+          # (the screen's start probe asked XTVERSION already: term-detect-1)
+          @identity[:xtversion] = features[:xtversion] if features[:xtversion]
           return unless term && @ack_kind
           # (sent with the next written frame, by the painter: the one writer)
           @probe = { sent: @clock.call, done: nil }
-          @pending_query = IDENTITY_QUERY
+          @pending_query = @identity.key?(:xtversion) ? DA2_QUERY : IDENTITY_QUERY
         end
 
         # XTVERSION and secondary device attributes.
         IDENTITY_QUERY = "\e[>0q\e[>c".freeze
+
+        # Secondary device attributes alone (XTVERSION known).
+        DA2_QUERY = "\e[>c".freeze
 
         # Environment variables that name the terminal (TERM, TERM_PROGRAM,
         # KONSOLE_VERSION, VTE_VERSION, ...; ssh and tmux too).
