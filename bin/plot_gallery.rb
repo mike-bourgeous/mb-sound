@@ -8,7 +8,7 @@
 # Usage: $0 [-o DIR] [--show LOOK] [--width COLS] [--height ROWS]
 #
 # Try:
-#     bin/plot_gallery.rb --show scope     # Braille lines in your terminal
+#     bin/plot_gallery.rb --show braille   # Braille lines in your terminal (also --show scope)
 #     bin/plot_gallery.rb --show blocks    # half-block fills and heatmaps
 #     bin/plot_gallery.rb -o tmp/plot-gallery && open tmp/plot-gallery/index.html
 
@@ -84,7 +84,7 @@ def gallery_charts(compact: false)
 end
 
 LOOK_NOTES = {
-  scope: 'Braille lines (2x4 dots per cell) with box axes and a dotted grid.  Densest lines; one color per cell.',
+  braille: 'Braille lines (2x4 dots per cell) with box axes and a dotted grid.  Densest lines; one color per cell.',
   blocks: 'Half blocks: two true-color pixels per cell, lines filled to zero.  Best for heatmaps and fills.',
   mosaic: 'Sextants (2x3 per cell, two colors per cell), labels without axis lines.  Needs a font with Unicode 13 "Symbols for Legacy Computing".',
   quad: 'Quadrants (2x2 per cell, two colors) with box axes: blockier than sextants, supported by every font.',
@@ -196,7 +196,7 @@ MB::Sound.script(
   heatmap = p.compact ? [96, 48] : [600, 300]
 
   if p.show
-    look = p.show.to_sym
+    look = MB::Sound::Plot::Text.look_name(p.show)
     abort "Unknown look #{p.show} (#{LOOK_NOTES.keys.join(', ')})" unless LOOK_NOTES.key?(look)
 
     charts.each_value { |chart, _| puts chart.to_s(width: width, height: height, look: look), '' }
