@@ -53,11 +53,19 @@ RSpec.describe('the shared JACK client across a server restart', :aggregate_fail
       say.("open while lost: #{e.message}")
     end
     FA.jack_close
+    # (besides the wall time, the CPU time this process used and how long
+    # its main thread waited for a CPU, so a slow attempt says whether it
+    # was blocked inside libjack, starved, or busy: 3.01 s once in a full
+    # suite, 10-11 ms in 25 runs of this file alone, 2026-12-06)
+    waited = -> { File.read('/proc/self/schedstat').split[1].to_i / 1e9 rescue 0.0 }
     t = MB::U.clock_now
+    cpu = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+    w = waited.call
     begin
       FA.jack_open('mbspec_rc', false)
     rescue FA::Error => e
-      say.("open without a server: #{e.message} in #{(MB::U.clock_now - t).round(2)} s")
+      say.("open without a server: #{e.message} in #{(MB::U.clock_now - t).round(2)} s " \
+           "(cpu #{(Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - cpu).round(3)} s, waiting for a CPU #{(waited.call - w).round(3)} s)")
     end
     say.("kept #{FA.jack_remembered.length}")
     gets
@@ -100,7 +108,7 @@ RSpec.describe('the shared JACK client across a server restart', :aggregate_fail
       expect(stdout.gets).to eq("open while lost: The JACK server closed the connection\n")
       gone = stdout.gets
       expect(gone).to start_with('open without a server: Could not connect to a JACK server')
-      expect(gone[/in ([\d.]+) s/, 1].to_f).to be < 1 # (one attempt, not 3 s of retries)
+      expect(gone[/in ([\d.]+) s/, 1].to_f).to be < 1, "one attempt, not 3 s of retries: #{gone}"
       expect(stdout.gets).to eq("kept 3\n")
 
       expect(JackDummy.restart_server).to eq(nil)
