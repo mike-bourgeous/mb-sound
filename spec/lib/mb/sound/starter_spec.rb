@@ -56,6 +56,17 @@ RSpec.describe(MB::Sound::Starter, :aggregate_failures) do
       ENV.delete('MB_STARTER_SPEC')
     end
 
+    it 'kills a child that runs past its timeout, and returns what it wrote' do
+      t = MB::U.clock_now
+      out, err, st = described_class.capture('sh', '-c', 'echo early; exec sleep 30', timeout: 0.3)
+      expect(MB::U.clock_now - t).to be < 2.5
+      expect(st.signaled?).to eq(true)
+      expect(st.success?).to eq(false)
+      expect([out, err]).to eq(["early\n", ''])
+      expect(described_class.capture('sh', '-c', 'echo quick', timeout: 5)[0]).to eq("quick\n")
+      expect(described_class.capture('sh', '-c', 'echo quick', timeout: 5)[2].success?).to eq(true)
+    end
+
     it 'raises what Process.spawn raises for a missing program' do
       expect { described_class.capture('mb-sound-no-such-program') }.to raise_error(Errno::ENOENT, /mb-sound-no-such-program/)
       expect(starter.ping).to eq(true)

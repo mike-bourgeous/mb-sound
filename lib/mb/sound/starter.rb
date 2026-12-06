@@ -296,8 +296,11 @@ module MB
         # :capture (stderr returned), :out (merged into stdout; stderr nil),
         # :null, or nil (the console's stderr; stderr nil).  +stdin_data+ is
         # written to its stdin (else stdin is /dev/null).  +binmode+ reads
-        # binary Strings.
-        def capture(*args, stdin_data: nil, err: :capture, binmode: false, **opts)
+        # binary Strings.  +timeout+ (seconds, nil: none) kills a child that
+        # runs longer (SIGKILL) and returns its killed Status (nil if even
+        # that didn't come within a second) with what it wrote, or '' when
+        # its pipes stay open (a grandchild still holds them).
+        def capture(*args, stdin_data: nil, err: :capture, binmode: false, timeout: nil, **opts)
           out_r, out_w = IO.pipe
           err_r, err_w = IO.pipe if err == :capture
           in_r, in_w = IO.pipe if stdin_data
@@ -314,6 +317,8 @@ module MB
             in_w.close
           end
           err_reader = err_r && Thread.new { err_r.read }
+          return capture_until(child, out_r, err_reader, feeder, timeout) if timeout
+
           out = out_r.read
           err_text = err_reader&.value
           feeder&.join
@@ -331,6 +336,21 @@ module MB
         end
 
         private
+
+        # .capture with a +timeout+: reads while waiting, kills a child that
+        # runs over.  Readers left blocked (a grandchild holding the pipe)
+        # end when .capture closes the pipes.
+        def capture_until(child, out_r, err_reader, feeder, timeout)
+          out_reader = Thread.new { out_r.read }
+          [out_reader, err_reader, feeder].compact.each { |t| t.report_on_exception = false }
+          status = child.wait(timeout)
+          unless status
+            child.kill(:KILL)
+            status = child.wait(1)
+          end
+          read = ->(t) { t&.join(status ? 1 : 0.1) ? t.value : nil }
+          [read.(out_reader) || '', read.(err_reader), status]
+        end
 
         def usable?(s) = s && !s.dead? && @owner == Process.pid
 
