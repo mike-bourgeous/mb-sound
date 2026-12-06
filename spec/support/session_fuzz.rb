@@ -1072,7 +1072,11 @@ module SessionFuzz
       # swapped for one without left idle lanes at segment 3 of 3; the
       # next note such a lane got, bars later, stopped the player)
       # (twice, a beat apart, each landing on the next beat: the second
-      # carries the first one's layout into its own)
+      # carries the first one's layout into its own; half the time the
+      # first comes back a beat later, A -> B -> A, as a pad track given
+      # one SoundFont preset, another, then the first again stopped with
+      # the same error, a releasing chord voice of the second at segment 3
+      # of the first's 3)
       next if s.swappable.empty?
 
       t = s.pick(s.swappable)
@@ -1084,7 +1088,10 @@ module SessionFuzz
           "track(:#{t}, q: 1/4r) { |clip| sampler(clip, Sample[(220.hz.triangle * 0.5).multi_sample(800, 6)], voices: #{s.rng.rand(1..3)}) { |v, x| x * #{env} } * 0.3 }"
         end
       }
-      "#{patch.call}; after(in: 1.beat) { #{patch.call} }"
+      a = patch.call
+      b = patch.call
+      back = s.rng.rand < 0.5 ? "; after(in: 2.beats) { #{a} }" : ''
+      "#{a}; after(in: 1.beat) { #{b} }#{back}"
     },
     # (new commands go here, at the end)
   ].freeze
