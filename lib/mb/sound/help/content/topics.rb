@@ -66,7 +66,12 @@ module MB
         with AUDIO_PROFILE=low.  When the audio server or sound card goes
         away (PipeWire restarted, an interface unplugged), mb-sound
         reconnects by itself for a minute and plays on with the set;
-        `reconnect` tries again by hand.
+        `reconnect` tries again by hand.  Under JACK or PipeWire the set
+        waits until the sound card's ports are back, and an output that
+        plays into nothing is connected to the playback ports when they
+        appear (the same ones if they come back, else others by the rule
+        it opened with); `latency` shows where its ports are connected, and
+        `reconnect` connects an unconnected output now.
       TEXT
       commands :read, :write, :list, :file_input, :file_output, :input, :output, :use_output, :latency, :reconnect, :loopback, :close_outputs
       note :audio_io

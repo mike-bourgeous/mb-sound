@@ -131,6 +131,37 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
     expect(described_class.report(null)).to start_with('Audio out: NullOutput at 48000 Hz, buffer 800 frames (no sound card')
   end
 
+  # (reconnect-3: an output connected to nothing played into the void and
+  # nothing said so)
+  it 'says where a JACK output is connected, and when it is connected to nothing' do
+    jack(512)
+    o = card(backend: :jack, name: 'sound', period: 512, ask_period: false)
+    links = [['sound:out_1', 'Card A:playback_FL'], ['sound:out_2', 'Card A:playback_FR']]
+    state = :rule
+    allow(o).to receive(:route_state) { state }
+    allow(o).to receive(:jack_links) { links }
+    allow(o).to receive(:unconnected?) { links.empty? }
+    expect(described_class.report(o).lines.map(&:chomp)).to include('Ports: out_1 -> Card A:playback_FL, out_2 -> Card A:playback_FR')
+    expect(described_class.unconnected_line(o)).to eq(nil)
+
+    links = []
+    state = :waiting
+    expect(described_class.report(o).lines.map(&:chomp)).to include(
+      'Ports: not connected to any port (it is connected when playback ports appear; `reconnect` tries now)'
+    )
+    expect { described_class.poll(session_of(o)) }.to output(
+      /\AAudio out: jack client "sound".*\nAudio out: not connected to any port \(it is connected when playback ports appear; `reconnect` tries now\)\n/
+    ).to_stdout
+    state = :user
+    expect(described_class.unconnected_line(o)).to eq('Audio out: not connected to any port (`reconnect` connects it to the playback ports)')
+    state = :none
+    expect(described_class.unconnected_line(o)).to eq('Audio out: not connected to any port (device none: connect it with qpwgraph or a patchbay)')
+
+    # (other backends have no ports line)
+    null = card
+    expect(described_class.ports_line(null)).to eq(nil)
+  end
+
   it 'says which profile an output that has not opened will take (fixes-23)' do
     profile = ENV.delete('AUDIO_PROFILE')
     ENV['OUTPUT_TYPE'] = 'device'
