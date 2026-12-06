@@ -80,6 +80,39 @@ RSpec.describe('PipeWire period request', :aggregate_failures) do
     expect(s[:default]).to include(server: 512, period: 512, asked: nil)
     expect(s[:closed]).to include(server: 512, asked: nil)
   end
+
+  # (pipewire-docker-1, the maintainer: "The message that gets printed
+  # after `latency :safe` seems to lag reality": the release that hands
+  # the request from the closing :default to the new :safe output didn't
+  # wait, so the open line showed 512 and a "now pulls 800" line came
+  # after the next sound)
+  it 'prints the new period right after a latency switch while silent, and no later line for it' do
+    out, err, status = PipeWireDummy.run_ruby(<<~'RUBY', { 'JACK_CLIENT_NAME' => 'mbspec_pw' })
+      R = MB::Sound::DeviceReport
+      def play(o, s) = (b = [Numo::SFloat.zeros(o.buffer_size)] * 2; t = MB::U.clock_now; o.write(b) while MB::U.clock_now - t < s)
+      session = Struct.new(:output, :output_open?)
+      d = MB::Sound::DeviceOutput.new(backends: [:jack], profile: :default)
+      play(d, 0.3)
+      R.poll(session.new(d, true))
+      puts '--'
+      # (as `latency :safe` switches: the new output opens, the old closes,
+      # nothing plays, then the console polls)
+      s = MB::Sound::DeviceOutput.new(backends: [:jack], profile: :safe)
+      d.close
+      R.poll(session.new(s, true))
+      puts "server #{MB::Sound::Jack.info[:buffer_size]}"
+      puts '--'
+      play(s, 0.3)
+      R.poll(session.new(s, true))
+      puts '--'
+      s.close
+    RUBY
+    expect(status.success?).to eq(true), err
+    parts = out.split("--\n", -1)
+    expect(parts[0]).to match(/pulls 512 frames \(asked PipeWire for 512\)/)
+    expect(parts[1]).to match(/\AAudio out: jack client "mbspec_pw" \(PipeWire's JACK\) at 48000 Hz, buffer 800 frames \(latency :safe\), pulls 800 frames \(asked PipeWire for 800\)\nserver 800\n\z/)
+    expect(parts[2]).to eq('') # (no "now pulls 800" once sound starts)
+  end
 end
 
 # What the device report says against a real PipeWire daemon (pipewire-

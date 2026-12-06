@@ -155,10 +155,15 @@ module MB
 
         # Forgets +owner+'s request (see .ask_period); takes the request
         # back when no owner is left.  Returns the frames still asked for,
-        # or nil.
+        # or nil.  When the request changes to another owner's (`latency
+        # :safe` after :default: the new output opens before the old one
+        # closes, so 800 is asked here), it waits for the server as
+        # .ask_period does, so what the console prints next is the new
+        # period (pipewire-docker-1: the line after `latency :safe` showed
+        # the old one until the next sound).
         def release_period(owner)
           return nil unless @asks&.delete(owner.object_id)
-          apply_period(wait: false)
+          apply_period
         end
 
         # The frames the client asked the server for (see .ask_period), or
