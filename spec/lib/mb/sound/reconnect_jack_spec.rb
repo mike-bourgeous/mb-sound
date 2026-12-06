@@ -210,29 +210,36 @@ RSpec.describe(MB::Sound::Reconnector, 'across a JACK server restart', :aggregat
     expect(notices[1]).to match(/\AAudio is back after [\d.]+ s \(JACK client \S+, 5 ports, \d connections? restored, 2 waiting for their ports\)/)
   end
 
-  it 'reconnects to a restarted jackd and plays on with the set and its connections' do
-    error = JackDummy.start
-    skip error if error
+  # (each server starts before its example, so the wait for another spec
+  # process's JACK dummy server, which holds JackDummy's lock, isn't
+  # counted in the example's time budget)
+  context 'with jackd' do
+    before(:context) { @jack_error = JackDummy.start }
+    after(:context) { JackDummy.stop }
 
-    lines, err, status, heard = run_set({ 'OUTPUT_TYPE' => nil, 'AUDIO_BACKEND' => nil }, kill: -> { JackDummy.kill_server }, restart: -> { JackDummy.restart_server })
-    expect_reconnected(lines, err, status, heard, period: nil)
-    expect(lines[0]).to start_with('ready ["system:playback_1"] ["mbspec_kbd:out"] ["mbspec_synth:in"]')
-    expect(lines[2]).to include('input 64')
-    expect(lines[2]).to include('["system:playback_1"] ["system:capture_1"]') # (restored at once: the server's own ports)
-    expect(err).not_to match(/Cannot read socket|CheckRes error|JackSocketClientChannel/) # (libjack's lines when its server goes)
-  ensure
-    JackDummy.stop
+    it 'reconnects to a restarted jackd and plays on with the set and its connections' do
+      skip @jack_error if @jack_error
+
+      lines, err, status, heard = run_set({ 'OUTPUT_TYPE' => nil, 'AUDIO_BACKEND' => nil }, kill: -> { JackDummy.kill_server }, restart: -> { JackDummy.restart_server })
+      expect_reconnected(lines, err, status, heard, period: nil)
+      expect(lines[0]).to start_with('ready ["system:playback_1"] ["mbspec_kbd:out"] ["mbspec_synth:in"]')
+      expect(lines[2]).to include('input 64')
+      expect(lines[2]).to include('["system:playback_1"] ["system:capture_1"]') # (restored at once: the server's own ports)
+      expect(err).not_to match(/Cannot read socket|CheckRes error|JackSocketClientChannel/) # (libjack's lines when its server goes)
+    end
   end
 
-  it 'reconnects to a restarted PipeWire and asks for its period again' do
-    error = PipeWireDummy.start
-    skip error if error
+  context 'with PipeWire' do
+    before(:context) { @pw_error = PipeWireDummy.start }
+    after(:context) { PipeWireDummy.stop }
 
-    env = PipeWireDummy.jack_env.merge('OUTPUT_TYPE' => nil, 'AUDIO_BACKEND' => nil, 'PIPEWIRE_QUANTUM' => nil, 'PIPEWIRE_LATENCY' => nil)
-    lines, err, status, heard = run_set(env, kill: -> { PipeWireDummy.kill }, restart: -> { PipeWireDummy.restart })
-    expect(lines[0]).to start_with('ready [] ["mbspec_kbd:out"] ["mbspec_synth:in"] period 256')
-    expect_reconnected(lines, err, status, heard, period: 256)
-  ensure
-    PipeWireDummy.stop
+    it 'reconnects to a restarted PipeWire and asks for its period again' do
+      skip @pw_error if @pw_error
+
+      env = PipeWireDummy.jack_env.merge('OUTPUT_TYPE' => nil, 'AUDIO_BACKEND' => nil, 'PIPEWIRE_QUANTUM' => nil, 'PIPEWIRE_LATENCY' => nil)
+      lines, err, status, heard = run_set(env, kill: -> { PipeWireDummy.kill }, restart: -> { PipeWireDummy.restart })
+      expect(lines[0]).to start_with('ready [] ["mbspec_kbd:out"] ["mbspec_synth:in"] period 256')
+      expect_reconnected(lines, err, status, heard, period: 256)
+    end
   end
 end

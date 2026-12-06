@@ -7,12 +7,12 @@ require 'open3'
 # ended and started again under a child process (a crash fails the example
 # instead of ending the suite), which prints what it sees.
 RSpec.describe('the shared JACK client across a server restart', :aggregate_failures) do
-  before(:each) do
-    @jack_error = JackDummy.start
-    skip @jack_error if @jack_error
-  end
-
-  after(:each) { JackDummy.stop }
+  # (the server starts before the example, so the wait for another spec
+  # process's JACK dummy server, which holds JackDummy's lock, isn't counted
+  # in the example's time budget)
+  before(:context) { @jack_error = JackDummy.start }
+  after(:context) { JackDummy.stop }
+  before(:each) { skip @jack_error if @jack_error }
 
   RECONNECT_CHILD = <<~'RUBY'.freeze
     require 'bundler/setup'
