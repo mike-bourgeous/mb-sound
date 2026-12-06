@@ -64,6 +64,9 @@ module MB
           # (Ruby's spelling suggestions for these, write and collect, lead
           # nowhere)
           suggestions.replace([hint.call(*e.args.first(1))])
+        elsif console && (hint = WORD_GUESSES[e.name])
+          # (bare words and calls alike: `devices`, `unarm :ride`)
+          suggestions.replace([hint.call(*(e.is_a?(NoMethodError) ? e.args.first(1) : []))])
         elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || value_guess(e))
           suggestions.replace([hint])
         elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e))
@@ -91,6 +94,21 @@ module MB
           "or ui.note '...' (a note about what you hear, with the screen)"
       }
       GUESSES = { attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK }.freeze
+
+      # Console words (bare or called) with no command, and what they meant
+      # (sf2-friction-1, the maintainer's take of 2026-12-06: `devices`,
+      # then `unarm :ride` twice before `disarm`): name => Proc of the
+      # first argument giving the suggestion.  No console command lists
+      # audio devices; the hint says where they are listed.
+      DEVICES = ->(*) {
+        'midi_ports (MIDI devices; ui.show :midi_ports keeps them on screen), latency (the audio output in use), ' \
+          'or from a shell bin/audio_check.rb --list (the audio devices)'
+      }
+      UNARM = ->(name = :lead, *) {
+        n = name.is_a?(Symbol) ? name.inspect : ':lead'
+        "disarm #{n} (stops #{n}'s live monitor; arm #{n} again plays the keys through it)"
+      }
+      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, unarm: UNARM }.freeze
 
       # Console words for emptying the set, and what does it (ux-friction-3:
       # the maintainer tried `clear`, `reset`, `session.clear`, `clear
@@ -148,17 +166,23 @@ module MB
           "on a track, track :drums, kit already plays the kit's clips on #{Playable::VOICES} voices, " \
           'and track(:drums) { |c| kit.sampler(c, voices: 4) } picks the voices'
       }
+      # (sf2-friction-1: the maintainer's `launch :bell, :bell_1, :now`)
+      LAUNCH_POINT = -> {
+        'launch :bell, :bell_1, on: :now (the launch point is a keyword: on: :now, :beat, :bar, or bars; in: 2.bars; at: a bar)'
+      }
+      # [name, path pattern, arguments given] => suggestion.
       ARITY_GUESSES = {
-        [:sampler, %r{/sampler/(?:sf2|instrument)\.rb\z}] => SAMPLER_SOURCE,
+        [:sampler, %r{/sampler/(?:sf2|instrument)\.rb\z}, 0] => SAMPLER_SOURCE,
+        [:launch, %r{/(?:cue|arrangement)_methods\.rb\z}, 3] => LAUNCH_POINT,
       }.freeze
 
       # The ARITY_GUESSES suggestion for Ruby's arity ArgumentError +e+
       # (raised at the called method's def line), or nil.
       def arity_guess(e)
-        return nil unless e.message.match?(/\Awrong number of arguments \(given 0, expected/)
+        given = e.message[/\Awrong number of arguments \(given (\d+), expected/, 1] or return nil
 
         loc = e.backtrace_locations&.first or return nil
-        ARITY_GUESSES.each { |(name, path), hint| return hint.call if loc.base_label == name.to_s && loc.path.to_s.match?(path) }
+        ARITY_GUESSES.each { |(name, path, n), hint| return hint.call if n == given.to_i && loc.base_label == name.to_s && loc.path.to_s.match?(path) }
         nil
       end
 

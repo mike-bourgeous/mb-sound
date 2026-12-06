@@ -842,8 +842,12 @@ RSpec.describe MB::Sound::Help do
     it 'suggests a start when nothing plays' do
       session = new_session
       MB::Sound::Session.with_context(session: session) do
-        t = text(MB::Sound.now)
+        t = nil
+        # (sf2-friction-1: the first `now` printed the flow command's "no
+        # flow yet" line above the page)
+        expect { t = text(MB::Sound.now.to_s) }.not_to output.to_stdout
         expect(t).to include('now').and include('start something').and include('lesson')
+        expect(t).not_to include('flow')
       end
     ensure
       session&.close

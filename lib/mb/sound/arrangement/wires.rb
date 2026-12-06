@@ -161,7 +161,7 @@ module MB
           return [] if names.empty?
           unless (missing = names.reject { |n| wired.key?(n) }).empty?
             list = wired.empty? ? 'nothing is wired' : "wired: #{wired.keys.map(&:inspect).join(', ')}"
-            return MB::Sound.live_error(ArgumentError.new("No stream is wired into #{missing.map(&:inspect).join(', ')} (#{list})#{Form.suggest(missing.first, wired.keys)}"))
+            return MB::Sound.live_error(ArgumentError.new("No stream is wired into #{missing.map(&:inspect).join(', ')} (#{list})#{unwire_hint(missing, wired)}"))
           end
 
           entries = nil
@@ -176,6 +176,20 @@ module MB
           }
           entries = entries.map { |c| @session.journal[c.seq] }
           entries.length == 1 ? entries.first : entries
+        end
+
+        # What #unwire adds for names +missing+ that nothing is wired into
+        # (sf2-friction-1: the maintainer's `unwire :ride`, `unwire
+        # :sub_Swell`, `unwire :sub_swell` on armed tracks, then his note
+        # "how does one disarm?"): an armed track points at disarm, a name
+        # that is no track gets a did-you-mean among the tracks, else one
+        # among the wired tracks.
+        def unwire_hint(missing, wired)
+          first = missing.first
+          armed = missing.select { |n| arms.key?(n) }
+          return "; #{armed.map(&:inspect).join(', ')} #{armed.length == 1 ? 'is' : 'are'} armed from the keyboard: disarm #{armed.map(&:inspect).join(', ')} stops the live monitor" unless armed.empty?
+          return Form.suggest(first, tracks.keys) unless tracks.key?(first) || first.to_s.empty?
+          Form.suggest(first, wired.keys)
         end
 
         # The wired tracks: a Hash from track name to its stream's text
