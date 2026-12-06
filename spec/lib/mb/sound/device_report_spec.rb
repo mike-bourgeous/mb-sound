@@ -11,6 +11,10 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
   before do
     described_class.reset!
     @outputs = []
+    %w[PIPEWIRE_QUANTUM PIPEWIRE_LATENCY PIPEWIRE_PROPS].each { |k| ENV.delete(k) } # (put back by spec/support/env_restore.rb)
+    # (PipeWire's tools are never run here: pipewire_spec.rb runs fakes)
+    allow(MB::Sound::PipeWire).to receive(:forces).and_return(nil)
+    allow(MB::Sound::PipeWire).to receive(:force_service).and_return(nil)
   end
 
   after do
@@ -60,9 +64,8 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
       ).to_stdout
     }.to output(
       "Audio out: PipeWire pulls 1024 frames at a time, twice mb-sound's 512-frame buffer, so the screens get new audio half as often and sound comes later; " \
-      "only :low asks PipeWire for its buffer as the period; AUDIO_ASK_PERIOD=1 bin/sound.rb makes every latency profile ask (:default too), " \
-      "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=512/48000 bin/sound.rb, " \
-      "or set it for everything with `pw-metadata -n settings 0 clock.force-quantum 512` (0 undoes it)\n"
+      "only :low asks PipeWire for its buffer as the period; AUDIO_ASK_PERIOD=1 bin/sound.rb makes every latency profile ask (:default too); " \
+      "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=512/48000 bin/sound.rb\n"
     ).to_stderr
     expect { described_class.poll(session) }.not_to output.to_stdout
 
@@ -140,6 +143,150 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
     expect(described_class.report(nil)).to eq('Audio out: not open yet (it opens when something plays: no sound card (OUTPUT_TYPE=null))')
   ensure
     profile ? ENV['AUDIO_PROFILE'] = profile : ENV.delete('AUDIO_PROFILE')
+  end
+
+  # pw-quantum-1 (2026-12-06): the maintainer's desktop pulled 1024 frames
+  # after `latency :low`, and the advice said "start with
+  # PIPEWIRE_QUANTUM=256/48000 bin/sound.rb" although he had: a global
+  # clock.force-quantum and other programs' node.force-quantum (from a
+  # PIPEWIRE_QUANTUM that Ubuntu Studio exports in /etc/profile.d) won.
+  describe 'why PipeWire pulls more' do
+    let(:settings) { { 'clock.quantum' => 400, 'clock.min-quantum' => 128, 'clock.max-quantum' => 400, 'clock.force-quantum' => 0 } }
+    let(:keyboard) { MB::Sound::PipeWire::Node.new(name: 'jack-keyboard', force: 1024, pid: 4242, state: 'running') }
+
+    def forces(global: 0, nodes: [], source: 'pw-dump')
+      allow(MB::Sound::PipeWire).to receive(:forces).and_return(settings: settings.merge('clock.force-quantum' => global), nodes: nodes, source: source)
+      allow(MB::Sound::PipeWire).to receive(:environ).and_return(nil)
+    end
+
+    # A :low output (256 frames) that asked PipeWire for +asked+ (nil:
+    # nothing asked).
+    def low(asked: 256)
+      jack(1024)
+      card(backend: :jack, name: 'sound', buffer_size: 256, profile: :low).tap { |o|
+        allow(o).to receive(:asked_period).and_return(asked)
+      }
+    end
+
+    it 'names a global clock.force-quantum and how to clear it' do
+      forces(global: 1024)
+      text = described_class.pull_advice(low, 1024)
+      expect(text).to eq(
+        "PipeWire pulls 1024 frames at a time, 4 times mb-sound's 256-frame buffer, so the screens get new audio less often and sound comes later; " \
+        "PipeWire's settings force 1024 frames for every client (the global clock.force-quantum, which outranks each client's own force, " \
+        "mb-sound's request too): `pw-metadata -n settings 0 clock.force-quantum 0` clears it"
+      )
+
+      # (Ubuntu Studio's unit sets it again at every PipeWire start)
+      allow(MB::Sound::PipeWire).to receive(:force_service).and_return(['ubuntustudio-pwconfig-start.service', 'Ubuntu Studio'])
+      expect(described_class.pull_advice(low, 1024)).to end_with(
+        "`pw-metadata -n settings 0 clock.force-quantum 0` clears it until ubuntustudio-pwconfig-start.service sets it again " \
+        "(Ubuntu Studio: at every PipeWire start, from its audio configuration's buffer size; set the size there, " \
+        "or `systemctl --user mask ubuntustudio-pwconfig-start.service` to keep it off)"
+      )
+    end
+
+    it "names other programs' node.force-quantum, with their pids, inherited variables, and states" do
+      forces(nodes: [keyboard, MB::Sound::PipeWire::Node.new(name: 'another synth', force: 2048, pid: nil, state: 'idle'),
+                     MB::Sound::PipeWire::Node.new(name: 'small', force: 128, pid: 7, state: 'running')])
+      allow(MB::Sound::PipeWire).to receive(:environ).with(4242, 'PIPEWIRE_QUANTUM').and_return('1024/48000')
+      text = described_class.pull_advice(low, 1024)
+      expect(text).to end_with(
+        "comes later; other programs force a quantum (node.force-quantum; the last one started wins while it runs): " \
+        "jack-keyboard 1024 (pid 4242, its PIPEWIRE_QUANTUM=1024/48000), another synth 2048 (idle); " \
+        "start them with `env -u PIPEWIRE_QUANTUM <program>`, or `pw-jack -p 256 <program>` (`help :files`)"
+      )
+      expect(text).not_to include('small')
+    end
+
+    it 'gives the reasons in order: this process, the global force, other programs' do
+      ENV['PIPEWIRE_QUANTUM'] = '256/48000'
+      forces(global: 1024, nodes: [keyboard])
+      text = described_class.pull_advice(low(asked: nil), 1024)
+      parts = text.split('; ')
+      expect(parts[1]).to start_with('this process has PIPEWIRE_QUANTUM=256/48000 (often exported for every program from /etc/profile.d, e.g. by Ubuntu Studio')
+      expect(text).to include('it asks for 256 frames, so mb-sound leaves it alone, and something else forces more')
+      expect(text.index('this process')).to be < text.index('the global clock.force-quantum')
+      expect(text.index('the global clock.force-quantum')).to be < text.index('jack-keyboard 1024')
+      expect(text).not_to include('start with PIPEWIRE_QUANTUM=') # (it already is)
+    end
+
+    it 'never suggests starting with PIPEWIRE_QUANTUM when one is set, also without the tools' do
+      ENV['PIPEWIRE_QUANTUM'] = '1024/48000'
+      jack(1024)
+      o = card(backend: :jack, name: 'sound') # (:default asks nothing)
+      text = described_class.pull_advice(o, 1024)
+      expect(text).to include('this process has PIPEWIRE_QUANTUM=1024/48000 (often exported')
+      expect(text).to include('it forces 1024 frames, and only :low asks PipeWire over it (AUDIO_ASK_PERIOD=1 bin/sound.rb makes every profile ask), ' \
+                              'or start with `env -u PIPEWIRE_QUANTUM bin/sound.rb`')
+      expect(text).not_to include('start with PIPEWIRE_QUANTUM=')
+      expect(text).not_to include('clock.force-quantum 512')
+
+      ENV.delete('PIPEWIRE_QUANTUM')
+      ENV['PIPEWIRE_LATENCY'] = '256/48000'
+      expect(described_class.pull_advice(o, 1024)).to include('it only asks for 256 frames (node.latency), which PipeWire ignores while another JACK program locks the quantum')
+      ENV['PIPEWIRE_LATENCY'] = 'soon'
+      expect(described_class.pull_advice(o, 1024)).to include('this process has PIPEWIRE_LATENCY=soon (often').and include(', so mb-sound asks PipeWire nothing')
+      ENV.delete('PIPEWIRE_LATENCY')
+      ENV['PIPEWIRE_PROPS'] = '{ node.force-quantum = 1024 }'
+      text = described_class.pull_advice(o, 1024)
+      expect(text).to include("this process's PIPEWIRE_PROPS sets node.force-quantum = 1024, so mb-sound asks PipeWire nothing")
+      expect(text).not_to include('start with PIPEWIRE_QUANTUM=')
+    end
+
+    it 'suggests a global force only for a :low-sized buffer, and says it lasts until PipeWire restarts' do
+      jack(1024)
+      o = card(backend: :jack, name: 'sound', buffer_size: 256)
+      expect(described_class.pull_advice(o, 1024)).to end_with(
+        'start with PIPEWIRE_QUANTUM=256/48000 bin/sound.rb, or set it for everything until PipeWire restarts with ' \
+        '`pw-metadata -n settings 0 clock.force-quantum 256` (0 undoes it)'
+      )
+      expect(described_class.pull_advice(card(backend: :jack, name: 'sound'), 1024)).not_to include('pw-metadata')
+    end
+
+    it 'falls back to the general hints when nothing forces more, or the tools are missing' do
+      forces
+      text = described_class.pull_advice(low, 1024)
+      expect(text).to end_with("PipeWire still pulls 1024 frames after mb-sound asked for 256: a forced quantum outranks the request " \
+                               "(`pw-metadata -n settings` shows a global clock.force-quantum; `pw-top` shows each client's QUANT), " \
+                               "or the device's own limits (clock.min-quantum, clock.quantum-floor)")
+      allow(MB::Sound::PipeWire).to receive(:forces).and_return(nil)
+    allow(MB::Sound::PipeWire).to receive(:force_service).and_return(nil)
+      expect(described_class.pull_advice(low, 1024)).to end_with("or the device's own limits (clock.min-quantum, clock.quantum-floor)")
+
+      settings['clock.min-quantum'] = 1024
+      forces
+      expect(described_class.pull_advice(low, 1024)).to end_with("comes later; PipeWire's clock.min-quantum is 1024")
+    end
+
+    it "reads PipeWire only when the period is wrong, never for jackd or other backends" do
+      expect(MB::Sound::PipeWire).not_to receive(:forces)
+      expect(MB::Sound::PipeWire).not_to receive(:force_service)
+      jack(256)
+      o = card(backend: :jack, name: 'sound', buffer_size: 256, profile: :low)
+      expect { described_class.poll(session_of(o)) }.not_to output.to_stderr
+      expect(described_class.report(o).lines.length).to eq(3)
+      jack(1024, library: jackd_libjack)
+      described_class.pull_advice(card(backend: :jack, name: 'sound'), 1024)
+      described_class.pull_advice(card(backend: :pulseaudio, name: 'x'), 1024)
+    end
+
+    it "says when latency asked over an inherited variable naming more frames, and nothing when it names fewer" do
+      ENV['PIPEWIRE_QUANTUM'] = '1024/48000'
+      jack(256)
+      o = card(backend: :jack, name: 'sound', buffer_size: 256, profile: :low)
+      allow(o).to receive(:asked_period).and_return(256)
+      line = 'Audio out: this process has PIPEWIRE_QUANTUM=1024/48000 (1024 frames; often exported for every program from /etc/profile.d, ' \
+             "e.g. by Ubuntu Studio's audio configuration; `help :files`); latency :low overrode it, asking PipeWire for 256"
+      expect { described_class.poll(session_of(o)) }.to output(/\A.*\(asked PipeWire for 256\)\n#{Regexp.escape(line)}\n\z/).to_stdout
+      expect(described_class.report(o).lines[1].chomp).to eq(line)
+
+      ENV['PIPEWIRE_QUANTUM'] = '256/48000'
+      expect(described_class.override_line(o)).to be_nil
+      ENV['PIPEWIRE_QUANTUM'] = '1024/48000'
+      allow(o).to receive(:asked_period).and_return(nil)
+      expect(described_class.override_line(o)).to be_nil
+    end
   end
 
   it 'finds the JACK library the process loaded, from /proc/self/maps where there is one' do

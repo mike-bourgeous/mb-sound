@@ -34,6 +34,9 @@ module MB
       # reported (nil until known).
       State = Struct.new(:output, :pull)
 
+      # Where an inherited PIPEWIRE_QUANTUM usually comes from.
+      ENV_SOURCE = "often exported for every program from /etc/profile.d, e.g. by Ubuntu Studio's audio configuration; `help :files`"
+
       @state = nil
       @warned = false
 
@@ -52,6 +55,7 @@ module MB
             p = pull(out)
             @state = State.new(out, p)
             Internal.console_puts(open_line(out, p))
+            (o = override_line(out)) && Internal.console_puts(o)
             check(out, p)
             return nil
           end
@@ -139,7 +143,7 @@ module MB
             xruns += "; JACK skipped #{j[:skipped_cycles]} cycle#{'s' unless j[:skipped_cycles] == 1}"
           end
           p = pull(out)
-          lines = [open_line(out, p), queue, xruns]
+          lines = [open_line(out, p), override_line(out), queue, xruns].compact
           lines << "Pull: #{pull_advice(out, p)}" if p && p > buffer_frames(out)
           lines.join("\n")
         end
@@ -163,22 +167,19 @@ module MB
         end
 
         # What to do when +out+ is pulled in blocks of +pull+ frames,
-        # larger than its buffer.
+        # larger than its buffer.  Under PipeWire's JACK this reads what
+        # forces the quantum (the environment, then PipeWire.forces: a
+        # global clock.force-quantum, other clients' node.force-quantum).
         def pull_advice(out, pull)
           b = buffer_frames(out)
-          rate = out.device_rate.round
           times = pull % b == 0 ? (pull / b == 2 ? 'twice' : "#{pull / b} times") : format('%.1f times', pull.fdiv(b))
           often = pull == 2 * b ? 'half as often' : 'less often'
           what = "#{server(out)} pulls #{pull} frames at a time, #{times} mb-sound's #{b}-frame buffer, " \
                  "so the screens get new audio #{often} and sound comes later"
-          limited = limit_advice(out, pull)
-          return limited if limited
 
           fix =
             if pipewire_jack?(out)
-              "#{out.respond_to?(:ask_period?) && !out.ask_period? ? "only :low asks PipeWire for its buffer as the period; AUDIO_ASK_PERIOD=1 bin/sound.rb makes every latency profile ask (#{out.profile.inspect} too), " : ''}" \
-                "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=#{b}/#{rate} bin/sound.rb, " \
-                "or set it for everything with `pw-metadata -n settings 0 clock.force-quantum #{b}` (0 undoes it)"
+              pipewire_advice(out, pull)
             elsif out.backend == :jack
               "set the JACK server's period (buffer size) to #{b} frames (jackd -p #{b}, or your JACK control app)"
             else
@@ -187,6 +188,17 @@ module MB
           "#{what}; #{fix}"
         end
 
+        # The line printed when mb-sound asked PipeWire over an inherited
+        # PIPEWIRE_QUANTUM or PIPEWIRE_LATENCY that names more frames (see
+        # Jack::USER_PERIOD_POLICY), or nil.
+        def override_line(out)
+          asked = out.respond_to?(:asked_period) ? out.asked_period : nil
+          name, value, q = Jack.user_period
+          return nil unless asked && name && q && q > asked
+
+          "Audio out: this process has #{name}=#{value} (#{q} frames; #{ENV_SOURCE}); " \
+            "latency #{out.profile.inspect} overrode it, asking PipeWire for #{asked}"
+        end
         # Warns once per process when +pull+ is larger than +out+'s buffer.
         def check(out, pull)
           return if @warned || pull.nil? || pull <= buffer_frames(out)
@@ -195,15 +207,106 @@ module MB
           warn "Audio out: #{pull_advice(out, pull)}"
         end
 
-        # What limits the period when the server pulls more than mb-sound
-        # asked for (see Jack.ask_period), or nil.
-        def limit_advice(out, pull)
+        # Why PipeWire pulls +pull+ frames from +out+, more than it wants
+        # (what it asked for, else its buffer), and what to do, in order:
+        # this process's environment, PipeWire's global force, other
+        # clients' forces (read with PipeWire.forces only now), else the
+        # general hints.
+        def pipewire_advice(out, pull)
+          b = buffer_frames(out)
           asked = out.respond_to?(:asked_period) ? out.asked_period : nil
-          return nil unless asked && pull && pull > asked
+          want = asked || b
+          rate = out.device_rate.round
+          reasons = []
 
-          "#{server(out)} still pulls #{pull} frames after mb-sound asked for #{asked}: a forced quantum outranks the request " \
-            "(`pw-metadata -n settings` shows a global clock.force-quantum; `pw-top` shows each client's QUANT), " \
-            "or the device's own limits (clock.min-quantum, clock.quantum-floor)"
+          env_set = false
+          if (props = ENV['PIPEWIRE_PROPS'].to_s[/node\.(?:latency|force-quantum)\s*=\s*[^\s,}]+/])
+            env_set = true
+            reasons << "this process's PIPEWIRE_PROPS sets #{props}, so mb-sound asks PipeWire nothing"
+          end
+          name, value, q = Jack.user_period
+          if name && !(asked && q && q > asked)
+            env_set = true
+            reasons << env_reason(out, name, value, q, want)
+          end
+
+          pw = PipeWire.forces
+          if pw
+            set = pw[:settings]
+            g = set['clock.force-quantum'].to_i
+            if g > want
+              global = "PipeWire's settings force #{g} frames for every client (the global clock.force-quantum, which outranks " \
+                       "each client's own force, mb-sound's request too): `pw-metadata -n settings 0 clock.force-quantum 0` clears it"
+              if (svc = PipeWire.force_service)
+                unit, who = svc
+                global += " until #{unit} sets it again (#{who}: at every PipeWire start, from its audio configuration's buffer size; " \
+                          "set the size there, or `systemctl --user mask #{unit}` to keep it off)"
+              end
+              reasons << global
+            end
+            nodes = pw[:nodes].select { |n| n.force > want }
+            unless nodes.empty?
+              list = nodes.map { |n| node_words(n) }.join(', ')
+              reasons << "other programs force a quantum (node.force-quantum; the last one started wins while it runs): #{list}; " \
+                         'start them with `env -u PIPEWIRE_QUANTUM <program>`, or `pw-jack -p 256 <program>` (`help :files`)'
+            end
+            min = set['clock.min-quantum'].to_i
+            reasons << "PipeWire's clock.min-quantum is #{min}" if min > want
+          end
+
+          return reasons.join('; ') unless reasons.empty? || (!env_set && pw.nil? && asked)
+
+          hints = []
+          if asked
+            hints << "#{server(out)} still pulls #{pull} frames after mb-sound asked for #{asked}: a forced quantum outranks the request " \
+                     "(`pw-metadata -n settings` shows a global clock.force-quantum; `pw-top` shows each client's QUANT), " \
+                     'or the device\'s own limits (clock.min-quantum, clock.quantum-floor)'
+          else
+            if out.respond_to?(:ask_period?) && !out.ask_period?
+              hints << "only :low asks PipeWire for its buffer as the period; AUDIO_ASK_PERIOD=1 bin/sound.rb makes every latency profile ask (#{out.profile.inspect} too)"
+            end
+            unless env_set
+              start = "PipeWire keeps the period (quantum) it had when mb-sound joined: start with PIPEWIRE_QUANTUM=#{b}/#{rate} bin/sound.rb"
+              start += ", or set it for everything until PipeWire restarts with `pw-metadata -n settings 0 clock.force-quantum #{b}` (0 undoes it)" if b <= low_frames
+              hints << start
+            end
+            hints << "PipeWire's settings and other programs force nothing larger (`pw-top` shows each client's QUANT)" if pw && reasons.empty?
+          end
+          (reasons + hints).join('; ')
+        end
+
+        # Why this process's +name+=+value+ (+q+ frames, nil if unreadable)
+        # leaves PipeWire's quantum where it is.
+        def env_reason(out, name, value, q, want)
+          setting = "this process has #{name}=#{value} (#{ENV_SOURCE})"
+          if q.nil?
+            "#{setting}, so mb-sound asks PipeWire nothing"
+          elsif q > want
+            fix = name == 'PIPEWIRE_QUANTUM' ? "it forces #{q} frames" : "it asks for #{q} frames"
+            "#{setting}: #{fix}, and only :low asks PipeWire over it (AUDIO_ASK_PERIOD=1 bin/sound.rb makes every profile ask), " \
+              "or start with `env -u #{name} bin/sound.rb`"
+          elsif name == 'PIPEWIRE_LATENCY'
+            "#{setting}: it only asks for #{q} frames (node.latency), which PipeWire ignores while another JACK program locks the quantum"
+          else
+            "#{setting}: it asks for #{q} frames, so mb-sound leaves it alone, and something else forces more"
+          end
+        end
+
+        # A forcing node in words: "jack-keyboard 1024 (pid 4242, its
+        # PIPEWIRE_QUANTUM=1024/48000)".
+        def node_words(n)
+          more = []
+          more << "pid #{n.pid}" if n.pid
+          if (v = PipeWire.environ(n.pid, 'PIPEWIRE_QUANTUM'))
+            more << "its PIPEWIRE_QUANTUM=#{v}"
+          end
+          more << n.state if n.state && n.state != 'running'
+          "#{n.name} #{n.force}#{more.empty? ? '' : " (#{more.join(', ')})"}"
+        end
+
+        # :low's buffer: the largest quantum worth forcing for everything.
+        def low_frames
+          DeviceOutput::PROFILES[:low][:buffer_size]
         end
 
         # Forgets what was reported (specs).

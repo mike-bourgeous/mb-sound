@@ -23,6 +23,13 @@ module MB
       # Settings keys .forces reports.
       SETTINGS = %w[clock.force-quantum clock.force-rate clock.quantum clock.min-quantum clock.max-quantum clock.rate].freeze
 
+      # systemd user units known to set the global clock.force-quantum at
+      # every PipeWire start, with who installs them (Ubuntu Studio's runs
+      # `ubuntustudio-audio-config startup`, which sources its profile.d
+      # file and runs `pw-metadata -n settings 0 clock.force-quantum <n>`;
+      # read from ubuntustudio-installer 1.18.5, Ubuntu 24.04).
+      FORCE_SERVICES = { 'ubuntustudio-pwconfig-start.service' => 'Ubuntu Studio' }.freeze
+
       # A node forcing a quantum: its name, the frames, its process id (nil
       # if PipeWire doesn't know), and its state ('running', 'idle',
       # 'suspended', ...; a node's force applies while it runs).
@@ -92,6 +99,16 @@ module MB
             n = number(v)
             h[k] = n if n && SETTINGS.include?(k)
           }
+        end
+
+        # The first of FORCE_SERVICES that systemd says is enabled for the
+        # user, as [unit, who], or nil (none, no systemctl, a timeout).
+        def force_service(env: {}, timeout: TIMEOUT)
+          FORCE_SERVICES.each do |unit, who|
+            out = run(env, timeout, 'systemctl', '--user', 'is-enabled', unit)
+            return [unit, who] if out&.strip == 'enabled'
+          end
+          nil
         end
 
         # The value of +name+ in process +pid+'s environment
