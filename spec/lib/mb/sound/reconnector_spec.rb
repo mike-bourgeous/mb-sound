@@ -175,6 +175,74 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
     end
   end
 
+  describe 'a named output device' do
+    # (miniaudio's null device, asked for by name; "unplugged" while gone
+    # is true: its name then matches no device)
+    before do
+      @gone = false
+      allow(MB::Sound::DeviceOutput).to receive(:device_index).and_wrap_original { |m, dev, **kw|
+        raise MB::Sound::DeviceOutput::NoSuchDevice, "No output device matches #{dev.inspect}" if @gone && dev == 'NULL'
+        m.call(dev, **kw)
+      }
+    end
+
+    def named_session
+      @out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:null], device: 'NULL', adaptive: false, conceal: false)
+      @session = MB::Sound::Session.new(output: @out, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      @taps = Queue.new
+      @session.add_tap { |mix| @taps << [@session.frame, mix[0][0], mix[0][-1]] }
+      @session.add(220.hz.sine.at(0.01), name: :tone)
+      wait_until!('the render thread writing') { @out.stats[:frames_written] > 4 * @session.buffer_size }
+    end
+
+    it 'waits for the same device, and `reconnect` falls back to the default device' do
+      named_session
+      expect(@out.named_device).to eq('NULL')
+      @gone = true
+      expect {
+        @out.stop_device
+        wait_until!('a failed attempt') { R.last_error }
+      }.to output(/stopped; reconnecting/).to_stderr
+      expect(R.last_error).to be_a(MB::Sound::DeviceOutput::NoSuchDevice)
+      expect(@session.reconnecting?).to eq(true)
+
+      expect { expect(R.reconnect).to eq(true) }.to output(/\AAudio is back after [\d.]+ s; the named device "NULL" is still gone; using the default device\n\z/).to_stderr
+      wait_until!('rendering') { render_thread_alive? && !@session.reconnecting? }
+      expect(@out.fallback?).to eq(true)
+      expect(@out.stopped?).to eq(false)
+
+      # (a reconnect typed while it is still gone says so)
+      expect { expect(R.reconnect).to eq(true) }.to output("Audio is connected (the named device \"NULL\" is still gone; using the default device)\n").to_stdout
+      expect(@out.fallback?).to eq(true)
+
+      # (back: only a typed reconnect moves it, through the usual reopen)
+      @gone = false
+      expect {
+        expect(R.reconnect).to eq(true)
+        wait_until!('back on the named device') { R.state == :connected && !@out.fallback? && render_thread_alive? }
+      }.to output(/\AAudio: switching back to the named device "NULL"\nAudio is back after [\d.]+ s\n\z/).to_stderr
+      expect(@session.players.keys).to eq([:tone])
+      expect(@session.render_error).to eq(nil)
+    end
+
+    it 'tries the named device first when the default device it fell back to stops' do
+      named_session
+      @gone = true
+      expect {
+        @out.stop_device
+        wait_until!('a failed attempt') { R.last_error }
+        R.reconnect
+        wait_until!('on the fallback') { @out.fallback? && R.state == :connected }
+      }.to output(/using the default device/).to_stderr
+
+      @gone = false
+      expect {
+        @out.stop_device
+        wait_until!('back on the named device') { R.state == :connected && !@out.fallback? && render_thread_alive? }
+      }.to output(/stopped; reconnecting.*\nAudio is back after [\d.]+ s\n\z/).to_stderr
+    end
+  end
+
   describe 'a device that stops pulling (a silent stall)' do
     it 'counts as stopped after its stall timeout while the writer waits, and reconnects' do
       ramp_session
