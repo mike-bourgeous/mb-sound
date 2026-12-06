@@ -123,14 +123,19 @@ module MB
         end
 
         # Reads every MidiInput for the span (called by #render_span).
+        # While the timeline stands (paused, or idle), every event gets the
+        # position where it stands (ux-friction-6: events in a paused span
+        # were placed up to a buffer past the pause, at the moving tempo's
+        # rate, so a take replayed them after the resume).
         def pump_midi(frame, count, from, per_sample)
           return if @midi_inputs.empty? # (no Array a span without inputs)
           inputs = @midi_pump
           return if inputs.empty?
           rate = output.sample_rate.round
+          per_event = @span.moving ? per_sample : 0r
           inputs.each { |m|
             cuts = m.wire_input? && !@changes.empty? ? wire_cuts(m.name, frame, count, from, per_sample) : nil
-            m.pump(frame, count, from, per_sample, epoch, rate, cuts)
+            m.pump(frame, count, from, per_event, epoch, rate, cuts)
           }
         end
 

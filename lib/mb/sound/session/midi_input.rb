@@ -590,15 +590,19 @@ module MB
 
         # Recorded events due in this span: the epoch's events before its
         # end (and any from earlier epochs left behind, at its start).
+        # On a standing timeline (+per_sample+ 0: paused or idle; see
+        # Session::MidiIn#pump_midi) the events at or before its position
+        # play on the span's first frame.
         def replay_events(frame, count, from, per_sample, epoch)
+          standing = per_sample.zero?
           to = Sequence::Transport.position_at(from, count, per_sample)
           out = []
           while @replay_index < @replay.length
             ep, pos, bytes = @replay[@replay_index]
-            break if ep > epoch || (ep == epoch && pos >= to)
+            break if ep > epoch || (ep == epoch && (standing ? pos > from : pos >= to))
             @replay_index += 1
 
-            off = ep == epoch ? Sequence::Transport.frame_at(pos, from, per_sample).clamp(0, count - 1) : 0
+            off = ep == epoch && !standing ? Sequence::Transport.frame_at(pos, from, per_sample).clamp(0, count - 1) : 0
             MIDI::Event.parse_all(bytes).each do |e|
               e = @bends.process(e)
               out << Stamped.new(frame: frame + off, pos: Sequence::Transport.position_at(from, off, per_sample), epoch: epoch, event: e.at(Rational(frame + off, @sample_rate)))
