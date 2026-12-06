@@ -1,3 +1,5 @@
+require 'open3'
+
 # Audio coming back after its device or server went away (reconnect-1; the
 # maintainer's pick of 2026-12-06, "Auto, keep playing").  These examples
 # stop miniaudio's null device under a realtime Session, as an unplugged
@@ -156,6 +158,173 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
     }.to output(/stopped; reconnecting/).to_stderr
     @session.close
     expect(@session.reconnecting?).to eq(false)
+  end
+
+  describe 'DeviceOutput#write' do
+    it 'goes on with the new device when a reopen closes the one it waits on' do
+      @out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:null], adaptive: false, conceal: false)
+      old = @out.instance_variable_get(:@playback)
+      old.stall_timeout = 0
+      old.hold_device = true
+      buf = [Numo::SFloat.zeros(512)] * 2
+      writer = Thread.new { n = 0; loop { n += @out.write(buf); break n if n > 48000 } }
+      wait_until!('the writer waiting') { writer.status == 'sleep' && @out.stats[:queued] > 0 }
+      @out.reopen
+      expect(writer.value).to be > 48000
+      expect(old.closed?).to eq(true)
+    end
+  end
+
+  describe 'a named output device' do
+    # (miniaudio's null device, asked for by name; "unplugged" while gone
+    # is true: its name then matches no device)
+    before do
+      @gone = false
+      allow(MB::Sound::DeviceOutput).to receive(:device_index).and_wrap_original { |m, dev, **kw|
+        raise MB::Sound::DeviceOutput::NoSuchDevice, "No output device matches #{dev.inspect}" if @gone && dev == 'NULL'
+        m.call(dev, **kw)
+      }
+    end
+
+    def named_session
+      @out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:null], device: 'NULL', adaptive: false, conceal: false)
+      @session = MB::Sound::Session.new(output: @out, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      @taps = Queue.new
+      @session.add_tap { |mix| @taps << [@session.frame, mix[0][0], mix[0][-1]] }
+      @session.add(220.hz.sine.at(0.01), name: :tone)
+      wait_until!('the render thread writing') { @out.stats[:frames_written] > 4 * @session.buffer_size }
+    end
+
+    it 'waits for the same device, and `reconnect` falls back to the default device' do
+      named_session
+      expect(@out.named_device).to eq('NULL')
+      @gone = true
+      expect {
+        @out.stop_device
+        wait_until!('a failed attempt') { R.last_error }
+      }.to output(/stopped; reconnecting/).to_stderr
+      expect(R.last_error).to be_a(MB::Sound::DeviceOutput::NoSuchDevice)
+      expect(@session.reconnecting?).to eq(true)
+
+      expect { expect(R.reconnect).to eq(true) }.to output(/\AAudio is back after [\d.]+ s; the named device "NULL" is still gone; using the default device\n\z/).to_stderr
+      wait_until!('rendering') { render_thread_alive? && !@session.reconnecting? }
+      expect(@out.fallback?).to eq(true)
+      expect(@out.stopped?).to eq(false)
+
+      # (a reconnect typed while it is still gone says so)
+      expect { expect(R.reconnect).to eq(true) }.to output("Audio is connected (the named device \"NULL\" is still gone; using the default device)\n").to_stdout
+      expect(@out.fallback?).to eq(true)
+
+      # (back: only a typed reconnect moves it, through the usual reopen)
+      @gone = false
+      expect {
+        expect(R.reconnect).to eq(true)
+        wait_until!('back on the named device') { R.state == :connected && !@out.fallback? && render_thread_alive? }
+      }.to output(/\AAudio: switching back to the named device "NULL"\nAudio is back after [\d.]+ s\n\z/).to_stderr
+      expect(@session.players.keys).to eq([:tone])
+      expect(@session.render_error).to eq(nil)
+    end
+
+    it 'tries the named device first when the default device it fell back to stops' do
+      named_session
+      @gone = true
+      expect {
+        @out.stop_device
+        wait_until!('a failed attempt') { R.last_error }
+        R.reconnect
+        wait_until!('on the fallback') { @out.fallback? && R.state == :connected }
+      }.to output(/using the default device/).to_stderr
+
+      @gone = false
+      expect {
+        @out.stop_device
+        wait_until!('back on the named device') { R.state == :connected && !@out.fallback? && render_thread_alive? }
+      }.to output(/stopped; reconnecting.*\nAudio is back after [\d.]+ s\n\z/).to_stderr
+    end
+  end
+
+  describe 'a device that stops pulling (a silent stall)' do
+    it 'counts as stopped after its stall timeout while the writer waits, and reconnects' do
+      ramp_session
+      pb = @out.instance_variable_get(:@playback)
+      expect(pb.stall_timeout).to eq(5.0)
+      pb.stall_timeout = 0.3
+      expect {
+        pb.hold_device = true
+        wait_until!('the session waiting') { @session.reconnecting? }
+        wait_until!('audio back') { R.state == :connected && render_thread_alive? }
+      }.to output(/\AAudio: the output "NULL Playback Device" stopped responding; reconnecting.*\nAudio is back after [\d.]+ s\n\z/).to_stderr
+      expect(pb.stalled?).to eq(true)
+      expect(pb.closed?).to eq(true)
+      expect(@out.stalled?).to eq(false) # (the new device)
+      wait_until!('buffers after the reconnect') { @taps.length > 4 }
+      all = taps
+      step = (all[0][2] - all[0][1]) / (@session.buffer_size - 1)
+      expect(all.each_cons(2).map { |a, b| ((b[1] - a[2]) / step).round(3) }.uniq).to eq([1.0])
+    end
+
+    it 'does not count a device that takes nothing while nothing waits to be written' do
+      @out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:null], adaptive: false, conceal: false)
+      pb = @out.instance_variable_get(:@playback)
+      pb.stall_timeout = 0.2
+      pb.hold_device = true
+      t = MB::U.clock_now
+      wait_until!('a while') { MB::U.clock_now - t > 0.5 } # (no write waits, so no stall)
+      expect(@out.stopped?).to eq(false)
+
+      # (a writer waiting for room on the held device: a stall)
+      expect {
+        loop { @out.write([Numo::SFloat.zeros(512)] * 2) }
+      }.to raise_error(MB::Sound::FastAudio::Error, 'The audio device stopped responding')
+      expect(@out.stalled?).to eq(true)
+      expect(R.state).to eq(:connected) # (no Session: nothing reported it)
+    end
+
+    it 'does not count a paused session on a working device' do
+      ramp_session
+      @out.instance_variable_get(:@playback).stall_timeout = 0.2
+      @session.paused = true
+      wait_until!('paused') { @session.pause_state == :paused }
+      w = @out.stats[:frames_written]
+      wait_until!('silence written for a while') { @out.stats[:frames_written] > w + 48000 * 0.6 }
+      expect(@out.stopped?).to eq(false)
+      expect(R.state).to eq(:connected)
+    end
+
+    # The whole process stopped (as in a VM pause or sleep) for longer than
+    # the stall timeout: the writer wakes once before the device thread has
+    # run again, so it doesn't count.
+    it 'does not count the whole process stopping for longer than the timeout' do
+      lib = File.expand_path('../../../../lib', __dir__)
+      child = <<~'RUBY'
+        require 'bundler/setup'
+        require 'mb-sound'
+        out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:null], adaptive: false, conceal: false)
+        out.instance_variable_get(:@playback).stall_timeout = 0.3
+        buf = [Numo::SFloat.zeros(512)] * 2
+        writer = Thread.new { loop { out.write(buf) } rescue $! }
+        sleep 0.2
+        puts 'go'
+        STDOUT.flush
+        STDIN.gets
+        t = MB::U.clock_now
+        sleep 0.01 while MB::U.clock_now - t < 0.5 && writer.alive?
+        puts "after #{writer.alive? ? 'writing' : writer.value.message} stalled #{out.stalled?}"
+        writer.kill.join
+        out.close
+      RUBY
+      Open3.popen2(RbConfig.ruby, '-I', lib, '-e', child) do |stdin, stdout, thread|
+        expect(IO.select([stdout], nil, nil, 60) && stdout.gets).to eq("go\n")
+        Process.kill('STOP', thread.pid)
+        t = MB::U.clock_now
+        wait_until!('a second') { MB::U.clock_now - t > 1.0 }
+        Process.kill('CONT', thread.pid)
+        stdin.puts 'go'
+        expect(IO.select([stdout], nil, nil, 60) && stdout.gets).to eq("after writing stalled false\n")
+        stdin.close
+        expect(thread.value.success?).to eq(true)
+      end
+    end
   end
 
   it 'has a transition for every event in every state it can be in' do

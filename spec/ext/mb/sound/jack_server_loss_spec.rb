@@ -11,12 +11,17 @@ require 'open3'
 # of ending the suite) with a server of its own, ended between the opens
 # and the closes.
 RSpec.describe('JACK clients after their server is gone', :aggregate_failures) do
+  # (the server starts before the examples, so the wait for another spec
+  # process's JACK dummy server, which holds JackDummy's lock, isn't counted
+  # in their time budgets; each example ends it, so the next one starts it
+  # again under the same lock and name)
+  before(:context) { @jack_error = JackDummy.start }
+  after(:context) { JackDummy.stop }
   before(:each) do
-    @jack_error = JackDummy.start
     skip @jack_error if @jack_error
+    reason = JackDummy.running? ? nil : JackDummy.restart_server
+    skip "the JACK dummy server did not restart: #{reason}" if reason
   end
-
-  after(:each) { JackDummy.stop }
 
   JACK_LOSS_CHILD = <<~'RUBY'.freeze
     require 'bundler/setup'

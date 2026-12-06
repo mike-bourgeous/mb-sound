@@ -325,6 +325,7 @@ module MB
         }
         @jack_names = nil
         @jack_generation = nil
+        @fallback = false
         @playback = nil
         @underruns_seen = 0
         @last_write = nil
@@ -349,7 +350,15 @@ module MB
       def write(data)
         raise "Expected #{@channels} channels, got #{data.length}" unless data.length == @channels
         entered = clock
-        frames = @playback.write(data)
+        pb = @playback
+        frames = begin
+          pb.write(data)
+        rescue IOError, FastAudio::Error
+          # (Reconnector reopened the output while this write waited on the
+          # old device: write to the new one)
+          raise if pb.equal?(@playback)
+          @playback.write(data)
+        end
         follow_period if @jack && FastAudio.jack_period_changes != @period_changes
         adapt(entered, frames) if @adaptive
         warn_repeats if !Jack.audio_repeats_reported && @playback.repeated != 0
@@ -540,6 +549,45 @@ module MB
         @playback.stopped?
       end
 
+      # True if the device stopped pulling for its stall timeout while
+      # #write waited for room (#stopped? too; miniaudio devices, which
+      # don't always say when they stop: see FastAudio::Playback#stalled?).
+      def stalled?
+        @playback.stalled?
+      end
+
+      # The device this output was asked for by name or index (+:device+ or
+      # OUTPUT_DEVICE), or nil for the default device.
+      def named_device
+        d = @open_settings[:device]
+        d.nil? || d.to_s.strip.empty? || d.to_s == 'default' ? nil : d
+      end
+
+      # True if a `reconnect` typed while #named_device was gone opened the
+      # default device instead (see #reopen).
+      def fallback?
+        @fallback
+      end
+
+      # True if #named_device is in the device list again (a miniaudio
+      # output on its fallback; see #reopen).
+      def named_device_present?
+        return false unless named_device && !@jack
+
+        self.class.device_index(named_device, backends: @open_settings[:backends])
+        true
+      rescue NoSuchDevice, FastAudio::Error
+        false
+      end
+
+      # Stops the device as if it went away, so Reconnector reopens it (the
+      # console's `reconnect` moving an output on its fallback back to its
+      # named device).
+      def stop_device
+        @playback.stop_device
+        nil
+      end
+
       # True if this output has to #reopen to play again: its device
       # stopped, or (JACK) its ports went with a shared client that the
       # server dropped (Reconnector).
@@ -556,13 +604,28 @@ module MB
       # profile's size.  Raises FastAudio::Error (or Unavailable) if it
       # can't open yet, leaving the stopped output as it was.  Returns
       # self.
-      def reopen
+      #
+      # An output asked for by name (#named_device) waits for that device:
+      # the reopen fails while it is gone, and an output that fell back to
+      # the default device tries its named device first.  With +:fallback+
+      # (the console's `reconnect`, the maintainer's choice of 2026-12-06:
+      # "wait, unless I type reconnect"), a named device that is still gone
+      # opens the default device instead (#fallback?), keeping the name for
+      # the next reopen.
+      def reopen(fallback: false)
         old = @playback
         if @asking
           @asking = false
           Jack.release_period(self)
         end
-        open_playback(@jack ? @jack_names : nil, reopen: true)
+        begin
+          open_playback(@jack ? @jack_names : nil, reopen: true)
+          @fallback = false
+        rescue NoSuchDevice, FastAudio::Error
+          raise unless fallback && !@jack && named_device
+          open_playback(nil, reopen: true, device: nil)
+          @fallback = true
+        end
         old.close
         self
       end
@@ -616,8 +679,9 @@ module MB
       # JACK and connects nothing (Reconnector makes the old connections
       # again); nil (a new output) names new ports, connects them once, and
       # falls back to the next backend if no JACK server answers.
-      # +:reopen+ leaves stderr alone (see .opening).
-      def open_playback(jack_names, reopen: false)
+      # +:reopen+ leaves stderr alone (see .opening); +:device+ is the device
+      # to open (the named one, or nil for the default: #reopen's fallback).
+      def open_playback(jack_names, reopen: false, device: @open_settings[:device])
         s = @open_settings
         backends = s[:backends]
         cue = s[:cue]
@@ -639,7 +703,7 @@ module MB
               backends, -1, self.class.client_name, @channels, @device_channels, s[:requested_rate], 0, 0,
               s[:queue], s[:capture], s[:quality], false, s[:max_queue], names, @concealment
             )
-            @jack_connections = jack_names ? [] : Jack.connect(playback.jack_ports, s[:device], output: true)
+            @jack_connections = jack_names ? [] : Jack.connect(playback.jack_ports, device, output: true)
           rescue FastAudio::Error => e
             Jack.release_period(self) if @asking
             @asking = false
@@ -654,7 +718,7 @@ module MB
         playback ||= begin
           open = -> {
             FastAudio::Playback.new(
-              backends, self.class.device_index(s[:device], backends: backends), self.class.client_name,
+              backends, self.class.device_index(device, backends: backends), self.class.client_name,
               @channels, @device_channels, s[:requested_rate], s[:device_rate], s[:period], s[:queue], s[:capture],
               s[:quality], s[:set_device_rate], s[:max_queue], nil, @concealment
             )

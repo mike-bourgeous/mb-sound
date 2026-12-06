@@ -50,6 +50,11 @@
 // the callback's try-lock wakeup was missed.
 #define WAIT_TIMEOUT_NS 5000000
 
+// How long a miniaudio playback's writer waits without the device pulling
+// before the device counts as stopped (see wait_for_space;
+// Playback#stall_timeout=).
+#define PB_STALL_NS 5000000000LL
+
 static VALUE cError;
 
 static const struct {
@@ -681,6 +686,9 @@ struct playback {
 
 	_Atomic int open;
 	_Atomic int stopped; // miniaudio stopped the device (e.g. unplugged)
+	_Atomic int stalled; // (with stopped) the device stopped pulling: see wait_for_space
+	_Atomic int64_t stall_ns; // how long without a pull counts as a stall (miniaudio devices)
+	_Atomic int hold_device; // (specs) the device callback plays silence without pulling
 	pid_t pid; // the process that opened the device (it doesn't survive fork)
 
 	// Only used for the writer to sleep while the ring is full.
@@ -1193,7 +1201,14 @@ static size_t playback_pull(struct playback *p, float *out, size_t frames, size_
 static void playback_callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
 {
 	(void)input;
-	playback_pull(device->pUserData, output, frames, NULL);
+	struct playback *p = device->pUserData;
+	if (atomic_load_explicit(&p->hold_device, memory_order_relaxed)) {
+		// (specs: a device that runs without taking anything, like one
+		// whose driver stalled; see #hold_device)
+		memset(output, 0, (size_t)frames * p->out_channels * sizeof(float));
+		return;
+	}
+	playback_pull(p, output, frames, NULL);
 }
 
 // JACK's thread: the ring's interleaved frames to one buffer per port
@@ -1332,6 +1347,7 @@ static VALUE playback_alloc(VALUE klass)
 	}
 
 	p->pid = getpid();
+	atomic_store(&p->stall_ns, PB_STALL_NS);
 	atomic_store(&p->quiet_pos, SIZE_MAX);
 	pthread_mutex_init(&p->lock, NULL);
 	pthread_cond_init(&p->space, NULL);
@@ -1714,7 +1730,7 @@ static void check_open(struct playback *p)
 		rb_raise(rb_eIOError, "This output is closed");
 	}
 	if (atomic_load(&p->stopped)) {
-		rb_raise(cError, "The audio device stopped");
+		rb_raise(cError, atomic_load(&p->stalled) ? "The audio device stopped responding" : "The audio device stopped");
 	}
 }
 
@@ -1739,6 +1755,19 @@ static void *wait_for_space(void *arg)
 	struct wait_args *a = arg;
 	struct playback *p = a->p;
 
+	// A miniaudio device that stops pulling without telling (reconnect-2:
+	// a CoreAudio reroute whose restart failed, a PulseAudio server that
+	// died) leaves this writer waiting for room that never comes.  So a
+	// wait that sees no pull for stall_ns marks the device stopped and
+	// stalled (MB::Sound::Reconnector then reopens it), but only after
+	// waking at least half as often as its timeout allows in that time: a
+	// machine frozen as a whole (a VM pause, sleep) wakes the writer once,
+	// before the device thread has run again, and doesn't count.  JACK
+	// devices have the server's shutdown callback instead.
+	size_t last_read = atomic_load_explicit(&p->read_pos, memory_order_acquire);
+	int64_t moved_ns = pb_trace_now();
+	int64_t polls = 0;
+
 	pthread_mutex_lock(&p->lock);
 	while (!p->interrupted && atomic_load(&p->open) && !atomic_load(&p->stopped)) {
 		size_t queued = queued_frames(p);
@@ -1748,6 +1777,21 @@ static void *wait_for_space(void *arg)
 				a->pull_ns = atomic_load_explicit(&a->trace->last_pull_ns, memory_order_acquire);
 			}
 			break;
+		}
+
+		int64_t stall_ns = p->jack ? 0 : atomic_load_explicit(&p->stall_ns, memory_order_relaxed);
+		if (stall_ns > 0) {
+			size_t read = atomic_load_explicit(&p->read_pos, memory_order_acquire);
+			int64_t now = pb_trace_now();
+			if (read != last_read) {
+				last_read = read;
+				moved_ns = now;
+				polls = 0;
+			} else if (++polls * WAIT_TIMEOUT_NS * 2 >= stall_ns && now - moved_ns >= stall_ns) {
+				atomic_store(&p->stalled, 1);
+				atomic_store(&p->stopped, 1);
+				break;
+			}
 		}
 
 		struct timespec ts;
@@ -2003,6 +2047,62 @@ static VALUE playback_closed(VALUE self)
 static VALUE playback_stopped(VALUE self)
 {
 	return atomic_load(&get_playback(self)->stopped) ? Qtrue : Qfalse;
+}
+
+/*
+ * call-seq:
+ *   playback.stalled? -> true or false
+ *
+ * True if the device stopped pulling while the writer waited for room, for
+ * #stall_timeout seconds (miniaudio devices; #stopped? is true too).
+ */
+static VALUE playback_stalled(VALUE self)
+{
+	return atomic_load(&get_playback(self)->stalled) ? Qtrue : Qfalse;
+}
+
+/*
+ * call-seq:
+ *   playback.stall_timeout -> Float
+ *
+ * Seconds a writer waits for room without the device pulling before the
+ * device counts as stopped (#stalled?; miniaudio devices only, 5 by
+ * default).
+ */
+static VALUE playback_stall_timeout(VALUE self)
+{
+	return DBL2NUM(atomic_load(&get_playback(self)->stall_ns) / 1e9);
+}
+
+/*
+ * call-seq:
+ *   playback.stall_timeout = seconds
+ *
+ * Sets #stall_timeout (0 turns the check off).
+ */
+static VALUE playback_set_stall_timeout(VALUE self, VALUE seconds)
+{
+	double s = NUM2DBL(seconds);
+	if (!(s >= 0)) {
+		rb_raise(rb_eArgError, "Stall timeout must be 0 or more seconds (got %f)", s);
+	}
+	atomic_store(&get_playback(self)->stall_ns, (int64_t)(s * 1e9));
+	return seconds;
+}
+
+/*
+ * call-seq:
+ *   playback.hold_device = true or false
+ *
+ * For specs: while true, a miniaudio device's callback plays silence
+ * without taking anything from the queue, like a device whose driver
+ * stopped pulling (see #stall_timeout).  One relaxed load per callback
+ * while false.
+ */
+static VALUE playback_set_hold_device(VALUE self, VALUE on)
+{
+	atomic_store(&get_playback(self)->hold_device, RTEST(on) ? 1 : 0);
+	return on;
 }
 
 /*
@@ -4421,6 +4521,10 @@ void Init_fast_audio(void)
 	rb_define_method(playback, "closed?", playback_closed, 0);
 	rb_define_method(playback, "stopped?", playback_stopped, 0);
 	rb_define_method(playback, "stop_device", playback_stop_device, 0);
+	rb_define_method(playback, "stalled?", playback_stalled, 0);
+	rb_define_method(playback, "stall_timeout", playback_stall_timeout, 0);
+	rb_define_method(playback, "stall_timeout=", playback_set_stall_timeout, 1);
+	rb_define_method(playback, "hold_device=", playback_set_hold_device, 1);
 	rb_define_method(playback, "sample_rate", playback_sample_rate, 0);
 	rb_define_method(playback, "device_rate", playback_device_rate, 0);
 	rb_define_method(playback, "resampling?", playback_resampling, 0);

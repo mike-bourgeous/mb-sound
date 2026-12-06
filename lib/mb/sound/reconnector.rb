@@ -25,7 +25,11 @@ module MB
     #   connections whose other port isn't back yet are retried until
     #   GIVE_UP);
     # - on miniaudio's backends (CoreAudio, PulseAudio, ALSA), the same
-    #   device again (by name or index, or the default device).
+    #   device again (by name or index, or the default device): a named
+    #   device is waited for, and only a typed `reconnect` falls back to the
+    #   default device (DeviceOutput#reopen), and moves back later.  A
+    #   device that stops pulling without saying so counts as stopped after
+    #   its stall timeout (FastAudio::Playback#stalled?).
     #
     # Then each waiting Session's render thread starts again, playing on
     # from the sample after the last one it rendered, faded in like a pause
@@ -138,9 +142,10 @@ module MB
 
         # Called when +device+ found itself gone (a read or write failed
         # because its device stopped or the JACK server went away): starts
-        # the background reconnect once per outage, saying so in one line.
-        # Cheap while one is under way (the render path calls it).
-        def stopped(device, error = nil)
+        # the background reconnect once per outage, saying so in one line
+        # (+line+ instead of the usual one).  Cheap while one is under way
+        # (the render path calls it).
+        def stopped(device, error = nil, line: nil)
           return nil unless @state == :connected
 
           @mutex.synchronize {
@@ -153,7 +158,7 @@ module MB
             @last_error = nil
             start_worker
           }
-          say "Audio: #{@what}; reconnecting in the background for up to a minute (`reconnect` tries now)"
+          say line || "Audio: #{@what}; reconnecting in the background for up to a minute (`reconnect` tries now)"
           nil
         end
 
@@ -162,12 +167,11 @@ module MB
         # gone), false if the server or device still doesn't answer.
         def reconnect
           if @state == :connected && @sessions.empty? && !Jack.lost? && devices.none?(&:reconnect_needed?)
-            puts 'Audio is connected; nothing to reconnect'
-            return true
+            return switch_back
           end
 
           @mutex.synchronize { @lost_at = clock if @lost_at.nil? || @state == :connected }
-          if attempt
+          if attempt(fallback: true)
             back
             true
           else
@@ -221,7 +225,8 @@ module MB
           if Jack.lost?
             Jack.pipewire? ? 'PipeWire went away' : 'the JACK server went away'
           elsif device.respond_to?(:device_name)
-            "#{device.is_a?(DeviceInput) ? 'the input' : 'the output'} #{device.device_name.inspect} stopped"
+            how = device.respond_to?(:stalled?) && device.stalled? ? 'stopped responding' : 'stopped'
+            "#{device.is_a?(DeviceInput) ? 'the input' : 'the output'} #{device.device_name.inspect} #{how}"
           else
             "the audio device stopped#{" (#{error.message})" if error}"
           end
@@ -273,7 +278,7 @@ module MB
         # Reopens what went away, restores connections, and starts the
         # waiting Sessions.  True on success; false (with #last_error) if
         # something couldn't open yet (what did open stays open).
-        def attempt
+        def attempt(fallback: false)
           @attempt_lock.synchronize do
             # (Jack.reopen closes the lost client first, so a failed open
             # leaves no lost client behind to tell the next attempt)
@@ -283,7 +288,9 @@ module MB
               Jack.reopen
               @jack_reopen = false
             end
-            devices.select(&:reconnect_needed?).sort_by { |d| order_of(d) }.each(&:reopen)
+            devices.select(&:reconnect_needed?).sort_by { |d| order_of(d) }.each do |d|
+              d.is_a?(DeviceOutput) ? d.reopen(fallback: fallback) : d.reopen
+            end
             restore_connections
             true
           end
@@ -356,7 +363,39 @@ module MB
             waiting = @mutex.synchronize { @pending.length }
             detail << "#{waiting} waiting for their ports" if waiting > 0
           end
-          say "Audio is back#{after}#{" (#{detail.join(', ')})" unless detail.empty?}"
+          say "Audio is back#{after}#{" (#{detail.join(', ')})" unless detail.empty?}#{fallback_note}"
+        end
+
+        # "; the named device ... is still gone; using the default device"
+        # for outputs on their fallback (see DeviceOutput#reopen), or ''.
+        def fallback_note
+          names = devices.select { |d| d.is_a?(DeviceOutput) && d.fallback? }.map { |d| d.named_device.to_s.inspect }
+          return '' if names.empty?
+          "; the named device #{names.join(', ')} #{names.length == 1 ? 'is' : 'are'} still gone; using the default device"
+        end
+
+        # The console's `reconnect` with nothing gone: outputs that fell back
+        # to the default device go back to their named device if it is
+        # there again (stopped and reopened like a device that went away,
+        # with the usual lines), else it says so.  Never by itself while
+        # playing: only when typed.
+        def switch_back
+          outputs = devices.select { |d| d.is_a?(DeviceOutput) && d.fallback? }
+          if outputs.empty?
+            puts 'Audio is connected; nothing to reconnect'
+            return true
+          end
+
+          ready, gone = outputs.partition(&:named_device_present?)
+          unless gone.empty?
+            names = gone.map { |d| d.named_device.to_s.inspect }.join(', ')
+            puts "Audio is connected (the named device #{names} #{gone.length == 1 ? 'is' : 'are'} still gone; using the default device)"
+          end
+          ready.each do |d|
+            d.stop_device
+            stopped(d, line: "Audio: switching back to the named device #{d.named_device.to_s.inspect}")
+          end
+          true
         end
 
         # GIVE_UP seconds passed: says what is still missing.

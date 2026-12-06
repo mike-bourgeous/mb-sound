@@ -487,9 +487,12 @@ module MB
       # reopens the shared JACK client with the same name, the same output,
       # input, and MIDI ports, and their connections (to the speakers, MIDI
       # keyboards, synths, wires, armed inputs), or the same sound card,
-      # then plays on where sound stopped, with the set as it was.  Returns
-      # true if audio is back (or never went away), false if the server or
-      # device still doesn't answer.
+      # then plays on where sound stopped, with the set as it was.  An
+      # output asked for by name (OUTPUT_DEVICE) whose device is still gone
+      # opens the default device instead (the background attempts wait for
+      # the named one), and a later `reconnect` moves it back once the named
+      # device is there again.  Returns true if audio is back (or never
+      # went away), false if the server or device still doesn't answer.
       #
       # Example (bin/sound.rb):
       #     reconnect   # after "Audio: still gone after 60 s"
