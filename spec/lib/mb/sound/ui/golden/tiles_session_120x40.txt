@@ -7,7 +7,7 @@ knob cut
 ─ RACKS ───────────────── 4 ─┬──────────────────────────────────────────────────────── 5 ─┬─ MASTER ──────────────── 6 ─
 bass/dub  effect  lat 72 smp │                                                            │L ██████████████████▏    -8.1
   in sig:audio side:audio?  …│                                                            │R ██████████████████▏    -8.4
-  space    █████▍    0.6 0..1│                                                            │S -14.2 LUFS  TP -0.6
+  space    ███▋      0.6 0..1│                                                            │S -14.2 LUFS  TP -0.6
   tone     █▎  1800 Hz 600..…│                                                            │RMS -18.0 -18.2
                              │                                                            │
                              │                                                            │
@@ -28,8 +28,8 @@ slots none (slots come with …│                                              
                   │  ┌ duck ─│                                                            │
 ┌ side ┐          └──▸input  ├─ CLIP MATRIX ───────────────── 9 ─┬─ CLIP DETAIL ───── 10 ─┤
 │      ├─────────────▸sidecha│        intro ▶drop   break  slots │beat_a  1 bar  loop  on…│
-└──────┘           ┌┄▸up    …│▶drums  ■     ▶beat…  fill         │kick  !██·███··███·███··├─ MIDI ───────────────── 11 ─
-─ LANDED ─────────────── 12 ─┤▶bass  ▷bass… ▶bass… ◆… 2.0  bass… │snare ··███······███····│no MIDI yet
+└──────┘           ┌┄▸up    …│▶drums  ■     ▶beat…  fill         │kick  !██·███··███·███··├─ MIDI IN ────────────── 11 ─
+─ LANDED ─────────────── 12 ─┤▶bass  ▷bass… ▶bass… ◆… 2.0  bass… │snare ··███······███····│no MIDI in yet (notes: C4 = …
 nothing landed yet           │ lead   ■      hook   ·            │hat   ······███······███│
                              │ pad   ▷chor… ▶chor… ◆■            │                        │
                              │                                   │                        │

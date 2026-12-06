@@ -50,6 +50,7 @@ module MB
           @midi_seen = nil
           @midi_events = []
           @ccs = {}
+          @live_names = {} # (input name => [checked at, source text]: #source_text)
           # The clip matrix: journal entries per subject that change what
           # it plays ({ subject => { seq => Entry } }; the newest landed
           # one and the queued ones are kept), and queued scene launches
@@ -376,27 +377,37 @@ module MB
 
         # Recent MIDI from the Session's log (its own lock), read from where
         # the last poll stopped: events as text, the last value of each
-        # controller, and the knobs mapped to controllers.
+        # controller, and the knobs mapped to controllers.  Each event is
+        # [stamp, source, kind, text]: the timeline position, where it came
+        # from (#source_text), :on, :off, :cc, :bend, :pressure, or :other,
+        # and the event with its note name and number (C4 = 60), velocity,
+        # and channel (counted from 1), "D2 38 v64 ch1" (ux-friction-6: the
+        # maintainer wanted to see which note numbers his synth and
+        # jack-keyboard send).
         def midi_info(s, knobs)
           n = s.midi_log_length
           @midi_seen = [n - MIDI_EVENTS, 0].max if @midi_seen.nil? || @midi_seen > n
           if n > @midi_seen
-            s.midi_log(@midi_seen).each do |name, _epoch, pos, bytes|
+            sources = s.midi_log_sources(@midi_seen)
+            s.midi_log(@midi_seen).each_with_index do |(name, _epoch, pos, bytes), i|
               st, d1, d2 = bytes
               next unless st
+              ch = " ch#{(st & 15) + 1}"
               kind, text =
                 case st & 0xF0
-                when 0x90 then d2.to_i > 0 ? [:on, "#{NOTE_NAMES[d1 % 12]}#{d1 / 12 - 1} v#{d2}"] : [:off, "#{NOTE_NAMES[d1 % 12]}#{d1 / 12 - 1} off"]
-                when 0x80 then [:off, "#{NOTE_NAMES[d1.to_i % 12]}#{d1.to_i / 12 - 1} off"]
+                when 0x90 then d2.to_i > 0 ? [:on, "#{Poll.note_text(d1)} v#{d2}#{ch}"] : [:off, "#{Poll.note_text(d1)} off#{ch}"]
+                when 0x80 then [:off, "#{Poll.note_text(d1)} off#{ch}"]
                 when 0xB0
                   @ccs[d1] = d2
-                  [:cc, "cc #{d1} = #{d2}"]
-                when 0xE0 then [:bend, "bend #{((d2.to_i << 7 | d1.to_i) - 8192)}"]
-                when 0xD0 then [:pressure, "pressure #{d1}"]
+                  [:cc, "cc #{d1} = #{d2}#{ch}"]
+                when 0xE0 then [:bend, "bend #{((d2.to_i << 7 | d1.to_i) - 8192)}#{ch}"]
+                when 0xD0 then [:pressure, "pressure #{d1}#{ch}"]
+                when 0xA0 then [:pressure, "#{Poll.note_text(d1)} pressure #{d2}#{ch}"]
+                when 0xC0 then [:other, "program #{d1.to_i + 1}#{ch}"]
                 else [:other, bytes.map { |b| format('%02X', b) }.join(' ')]
                 end
               stamp = (Session::Stamp.at(pos, s.transport).to_s rescue '')
-              @midi_events << [stamp.freeze, name, kind, text.freeze].freeze
+              @midi_events << [stamp.freeze, source_text(s, name, sources[i]), kind, text.freeze].freeze
             end
             @midi_events.shift while @midi_events.length > MIDI_EVENTS
             @midi_seen = n
@@ -405,6 +416,45 @@ module MB
           MidiInfo.new(events: @midi_events.dup.freeze, ccs: @ccs.dup.freeze, mapped: mapped)
         rescue StandardError
           nil
+        end
+
+        # A note number as the MIDI pane shows it: its name and the number,
+        # "D2 38" (C4 = 60).
+        def self.note_text(note)
+          n = note.to_i
+          "#{NOTE_NAMES[n % 12]}#{n / 12 - 1} #{n}"
+        end
+
+        # Where a MIDI log row came from, as text (frozen): its input's name
+        # (named inputs), then "keys" for the terminal keyboard, "wire",
+        # "take" (a replay), or for live input the ports connected to it
+        # (their client names when they differ, e.g. "jack-keyboard",
+        # looked up once a second per input), "live" when none is known.
+        def source_text(s, name, label)
+          base =
+            case label
+            when :keyboard then 'keys'
+            when :wire then 'wire'
+            when :take then 'take'
+            when :input, nil then live_text(s, name)
+            else label.to_s
+            end
+          (name.nil? ? base : "#{name} #{base}").freeze
+        end
+
+        # The ports connected to input +name+'s live source (see
+        # #source_text), kept for a second.
+        def live_text(s, name)
+          now = MB::U.clock_now
+          hit = @live_names[name]
+          return hit[1] if hit && now - hit[0] < 1
+
+          ports = (s.midi_inputs[name]&.live_port_names || [])
+          clients = ports.map { |p| p.split(':', 2).first }
+          names = clients.uniq.length == clients.length ? clients : ports
+          text = (names.empty? ? 'live' : names.join('+')).freeze
+          @live_names[name] = [now, text]
+          text
         end
 
         # Keeps queued changes and recordings that may still be running,

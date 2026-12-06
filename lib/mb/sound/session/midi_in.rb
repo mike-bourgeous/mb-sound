@@ -75,6 +75,15 @@ module MB
           @midi_lock.synchronize { @midi_log[from..] || [] }
         end
 
+        # Where each #midi_log row came from, from row +from+ on (one per
+        # row, for the terminal UI's MIDI monitor; not saved in takes):
+        # :input (the input's live source), :keyboard (the terminal UI's
+        # keyboard), :wire (a stream wired into it), :take (a replay), or
+        # another label MidiInput#add_source was given.
+        def midi_log_sources(from = 0)
+          @midi_lock.synchronize { @midi_log_sources[from..] || [] }
+        end
+
         # The number of events in #midi_log so far.
         def midi_log_length
           @midi_lock.synchronize { @midi_log.length }
@@ -109,18 +118,24 @@ module MB
           @midi_inputs = {}
           @midi_pump = [].freeze # (#midi_inputs in the order #pump_midi reads them)
           @midi_log = []
+          @midi_log_sources = [] # (#midi_log_sources)
           @replay_mode = false
         end
 
         # Reads every MidiInput for the span (called by #render_span).
+        # While the timeline stands (paused, or idle), every event gets the
+        # position where it stands (ux-friction-6: events in a paused span
+        # were placed up to a buffer past the pause, at the moving tempo's
+        # rate, so a take replayed them after the resume).
         def pump_midi(frame, count, from, per_sample)
           return if @midi_inputs.empty? # (no Array a span without inputs)
           inputs = @midi_pump
           return if inputs.empty?
           rate = output.sample_rate.round
+          per_event = @span.moving ? per_sample : 0r
           inputs.each { |m|
             cuts = m.wire_input? && !@changes.empty? ? wire_cuts(m.name, frame, count, from, per_sample) : nil
-            m.pump(frame, count, from, per_sample, epoch, rate, cuts)
+            m.pump(frame, count, from, per_event, epoch, rate, cuts)
           }
         end
 
@@ -195,8 +210,17 @@ module MB
 
         # Appends a MidiInput's stamped events to the MIDI log.
         def log_midi(input, events)
-          rows = events.filter_map { |s| [input.name, s.epoch, s.pos, s.event.bytes.bytes.freeze].freeze if s.event.bytes }
-          @midi_lock.synchronize { @midi_log.concat(rows) }
+          rows = []
+          sources = []
+          events.each do |s|
+            next unless s.event.bytes
+            rows << [input.name, s.epoch, s.pos, s.event.bytes.bytes.freeze].freeze
+            sources << input.source_of(s)
+          end
+          @midi_lock.synchronize {
+            @midi_log.concat(rows)
+            @midi_log_sources.concat(sources)
+          }
         end
       end
     end

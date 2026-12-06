@@ -22,7 +22,8 @@ module MB
       #
       # Live input (a stream whose source is real-time input: an armed
       # track's keyboard or MIDI) is sent at once, not timed, so the player
-      # hears the key now.
+      # hears the key now.  A warm-up's copy of the graph (playing in a
+      # sandbox Session; Session::Warming) sends nothing.
       class OutNode
         include GraphNode
         include GraphNode::SampleRateHelper
@@ -147,16 +148,17 @@ module MB
         # Sends note-offs for every key this node holds, for session frame
         # +frame+.
         def release_held(session, frame)
+          quiet = session&.sandbox? # (see #transmit)
           if @clock_running
             @clock_running = false
-            @destination.send_at(session, frame, 0xfc, 0, 0)
+            @destination.send_at(session, frame, 0xfc, 0, 0) unless quiet
           end
           return if @held_count == 0
           k = 0
           while k < 128
             if @held[k]
               @held[k] = false
-              @destination.send_at(session, frame, 0x80, k, 0)
+              @destination.send_at(session, frame, 0x80, k, 0) unless quiet
             end
             k += 1
           end
@@ -345,7 +347,16 @@ module MB
           end
         end
 
+        # Sends one message, live input at once, everything else on its
+        # frame.  Nothing reaches the device from a warm-up's copy playing
+        # in a sandbox Session (Session::Warming): ux-friction-6, the
+        # maintainer's "first time I armed the beat a bunch of simultaneous
+        # hits went out to the KRONOS" was the armed MIDI out track's
+        # monitor warming up, its copy playing the warm-up chord (60, 64,
+        # 67 every 20 ms, 92 messages) to the synth at once.
         def transmit(session, frame, kind, data1, data2)
+          return if session&.sandbox?
+
           if @live
             @destination.send_now(kind, data1, data2)
           else

@@ -48,6 +48,77 @@ module MB
           end
         end
 
+        # The width of the number column a knob with Knob::Spec +spec+ needs
+        # (see .fit): the wider of its range's ends as .fmt prints them and
+        # three significant figures of the smallest value that keeps them
+        # (the range's low end on an exponential curve, else a hundredth of
+        # its largest end), plus a minus sign when the range goes below 0.
+        # Knob rows reserve it, so a meter keeps its width while the value
+        # turns (ux-friction-6: the maintainer's "the knob bar bounce[s]
+        # back and forth whenever there's an omitted trailing zero").
+        def knob_width(spec)
+          KNOB_WIDTHS[spec] ||= begin
+            KNOB_WIDTHS.clear if KNOB_WIDTHS.length >= MEMO_MAX
+            lo = spec.range.begin.to_f
+            hi = spec.range.end.to_f
+            small = spec.curve == :exp ? lo.abs : MB::M.max(lo.abs, hi.abs) / 100.0
+            frac = small > 0 && small < 100 ? format('%.3g', small * 1.11).length : 0
+            w = MB::M.max(MB::M.max(fmt(lo).length, fmt(hi).length), frac + (lo < 0 ? 1 : 0))
+            MB::M.max(w, 1)
+          end
+        end
+
+        # Number column widths by Knob::Spec (see .knob_width), by identity.
+        KNOB_WIDTHS = {}.compare_by_identity
+
+        # +v+ as .fmt prints it if that fits in +width+ characters, else
+        # with as many decimals as fit ("0.0012" for 0.00123 in 6; a number
+        # too large for any keeps all of its digits).  Frozen strings, kept
+        # per width and value.
+        def fit(v, width)
+          return '-' if v.nil?
+          memo = (FIT_MEMO[width] ||= {})
+          memo[v] ||= begin
+            memo.clear if memo.length >= MEMO_MAX
+            s = fmt(v)
+            f = v.to_f
+            if s.length > width && f.finite?
+              whole = f.abs.floor.to_s.length + (f < 0 ? 1 : 0)
+              d = width - whole - 1
+              s = d >= 1 ? format("%.#{d}f", f) : f.round.to_s
+              s = '0' if s.match?(/\A-?0\.0+\z/) # (a tiny value rounded away)
+            end
+            s.freeze
+          end
+        end
+
+        # Fitted values kept (.fit), per width.
+        FIT_MEMO = {}
+
+        # Draws one knob row's value at +x+, row +y+ of canvas +c+: the
+        # number fitted to and right-aligned in +width+ (see .knob_width),
+        # then the unit after a space, if any, in +role+.  Returns the
+        # column after the unit.
+        def knob_value(c, x, y, value, unit, width, role)
+          t = fit(value, width)
+          pad = width - t.length
+          x = c.text(x + (pad > 0 ? pad : 0), y, t, role)
+          unit ? c.text(x + 1, y, unit, role) : x
+        end
+
+        # The number column width a knob row uses: +width+ (see
+        # .knob_width) when it, the unit (+unit_w+: a space and the unit,
+        # or 0), and the shortest meter fit in +room+ columns; else what is
+        # left after the meter's 3 cells and the unit, but never less than
+        # +value+'s own text, so a cramped row shows its number (and its
+        # meter moves with it, as before ux-friction-6).
+        def knob_column(width, value, unit_w, room)
+          return width if width + unit_w + 3 <= room
+          left = room - unit_w - 3
+          own = fit(value, width).length
+          left > own ? left : own
+        end
+
         # .db right-justified to 5 columns, kept per value.
         def db5(v)
           return -'    -' if v.nil?
@@ -849,15 +920,39 @@ module MB
             end
             name_w = [[knobs.map { |k| k.name.to_s.length }.max, 4].max, 8].min
             return draw_mode(c, knobs, state, name_w) if state[:mode]
+            numw = value_columns(knobs, state)
+            col = numw + state[:unit_w]
             knobs.first(c.h).each_with_index do |k, y|
               spec = k.spec
-              value = "#{Panes.fmt(k.value)}#{spec.unit ? " #{spec.unit}" : ''}"
               x = c.line(y, [c.pad(k.name, name_w), :name], ' ')
-              mw = [c.w - x - value.length - 1, 3].max
+              w = Panes.knob_column(numw, k.value, col - numw, c.w - x - 1)
+              mw = [c.w - x - w - (col - numw) - 1, 3].max
               x = c.meter(spec.position(k.value).to_f, width: mw, x: x, y: y, role: :key)
-              c.text(x + 1, y, value, :text)
+              Panes.knob_value(c, x + 1, y, k.value, spec.unit, w, :text)
             end
           end
+
+          # The width of the number column of +knobs+' rows (the widest
+          # Panes.knob_width), with the unit column's (a space and the
+          # longest unit) in state[:unit_w]: every row's meter has the same
+          # constant width, ending in one column (ux-friction-6).
+          def value_columns(knobs, state)
+            numw = 1
+            unitw = 0
+            i = 0
+            n = knobs.length
+            while i < n
+              spec = knobs[i].spec
+              w = Panes.knob_width(spec)
+              numw = w if w > numw
+              u = spec.unit
+              unitw = u.length + 1 if u && u.length + 1 > unitw
+              i += 1
+            end
+            state[:unit_w] = unitw
+            numw
+          end
+          private :value_columns
 
           # Up/Down: the previous or next knob (a held gesture's line goes
           # out first).
@@ -976,16 +1071,18 @@ module MB
             top = pick if pick < top
             top = pick - c.h + 1 if c.h > 0 && pick >= top + c.h
             state[:top] = top = top.clamp(0, [n - c.h, 0].max)
+            numw = value_columns(knobs, state)
+            col = numw + state[:unit_w]
             knobs[top, c.h].each_with_index do |k, y|
               spec = k.spec
               v, turning = shown_value(state, k.name, k)
-              value = "#{Panes.fmt(v)}#{spec.unit ? " #{spec.unit}" : ''}"
               sel = top + y == pick
               x = c.run(0, y, c.pad(k.name, name_w), sel ? :key : :name, reverse: sel)
               x = c.text(x, y, ' ')
-              mw = [c.w - x - value.length - 1, 3].max
+              w = Panes.knob_column(numw, v, col - numw, c.w - x - 1)
+              mw = [c.w - x - w - (col - numw) - 1, 3].max
               x = c.meter(spec.position(v).to_f, width: mw, x: x, y: y, role: :key)
-              c.text(x + 1, y, value, turning ? :queued : :text)
+              Panes.knob_value(c, x + 1, y, v, spec.unit, w, turning ? :queued : :text)
             end
           end
 

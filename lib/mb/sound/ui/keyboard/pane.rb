@@ -24,6 +24,7 @@ module MB
             @fill = 0
             @fill_rgb = nil
             @arm_shown = true
+            @incoming = nil # ([event, its text]: #incoming)
             @sections = {}
             @parts = nil
             @parts_key = [nil, 0, 0, 0, 0, nil]
@@ -139,7 +140,7 @@ module MB
             end
             step(parts[:step], v, 0) if parts[:step]
             chord(parts[:chord], v, kb, s) if parts[:chord]
-            played(parts[:played], v, kb, 0) if parts[:played]
+            played(parts[:played], v, kb, 0, s) if parts[:played]
             roll(parts[:roll], state, kb) if parts[:roll]
             armed(parts[:armed], s) if parts[:armed]
           end
@@ -345,15 +346,33 @@ module MB
             end
           end
 
-          def played(c, v, kb, y = 5)
+          def played(c, v, kb, y = 5, s = nil)
             notes = v.played.last(12).map { |p| note_name(kb, p.note) }
-            c.line(y, ['played ', :dim], [notes.join(' '), :name]) unless notes.empty?
-            c.line(y, [v.message.to_s, :dim]) if notes.empty? && v.message
+            x = 0
+            x = c.line(y, ['played ', :dim], [notes.join(' '), :name]) unless notes.empty?
+            x = c.line(y, [v.message.to_s, :dim]) if notes.empty? && v.message
+            incoming(c, x, y, s)
             return unless c.h > y + 1
 
             # (no room for the arm hint in the header: it leads the keys' hint)
             x = @arm_shown ? 0 : c.line(c.h - 1, [ARM, :key], [ARM_AFTER, :dim])
             c.text_fit(x, c.h - 1, v.active ? ACTIVE_HINT : NAV_HINT, c.w - x, :dim)
+          end
+
+          # The last note that came in from MIDI other than these keys (an
+          # external keyboard, a synth's pads, jack-keyboard), after the
+          # played notes at +x+ on row +y+: "in D2 38 v64 ch1
+          # jack-keyboard", its note number counted with C4 = 60, so a note
+          # outside the drawn keys shows too (ux-friction-6, the
+          # maintainer: "keys UI doesn't show incoming MIDI events").  The
+          # midi pane lists more.
+          def incoming(c, x, y, s)
+            m = s.respond_to?(:midi) ? s.midi : nil
+            return unless m
+            e = m.events.reverse_each.find { |ev| ev[2] == :on && ev[1] != 'keys' } or return
+            text = (@incoming && @incoming[0].equal?(e)) ? @incoming[1] : (@incoming = [e, "in #{e[3]} #{e[1]}".freeze])[1]
+            x += 2 if x > 0
+            c.text_fit(x, y, text, [c.w - x, 0].max, :key)
           end
 
           # The keys' hint under the piano, playing and not.

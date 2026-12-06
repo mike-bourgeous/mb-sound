@@ -227,6 +227,31 @@ module MB
           n
         end
 
+        # Where Stamped event +st+ of the span being read came from (see
+        # Session#midi_log_sources): :take while a take replays, else the
+        # label of the source it came from (#add_source's +label+, :wire for
+        # the wired stream), :input for the input itself.  Valid while the
+        # span is read (until its held notes are tracked).
+        def source_of(st)
+          return :take if @replay
+          @span_sources&.[](st) || (@wire_input ? :wire : :input)
+        end
+
+        # The names of the ports connected to this input's live source (on
+        # JACK its connections; with RtMidi the source it opened), or an
+        # empty Array when it reads no live input or nothing is connected.
+        # For the terminal UI's MIDI monitor (it calls this a few times a
+        # second, never the render thread).
+        def live_port_names
+          inp = @input&.source
+          inp = inp.input if inp.respond_to?(:input)
+          return [] unless inp.respond_to?(:connections) && inp.respond_to?(:port)
+          own = inp.port
+          inp.connections.reject { |n| n == own }
+        rescue StandardError
+          []
+        end
+
         # The streams added with #add_source (and the wired stream, see
         # #wire_to).
         def sources
@@ -565,15 +590,19 @@ module MB
 
         # Recorded events due in this span: the epoch's events before its
         # end (and any from earlier epochs left behind, at its start).
+        # On a standing timeline (+per_sample+ 0: paused or idle; see
+        # Session::MidiIn#pump_midi) the events at or before its position
+        # play on the span's first frame.
         def replay_events(frame, count, from, per_sample, epoch)
+          standing = per_sample.zero?
           to = Sequence::Transport.position_at(from, count, per_sample)
           out = []
           while @replay_index < @replay.length
             ep, pos, bytes = @replay[@replay_index]
-            break if ep > epoch || (ep == epoch && pos >= to)
+            break if ep > epoch || (ep == epoch && (standing ? pos > from : pos >= to))
             @replay_index += 1
 
-            off = ep == epoch ? Sequence::Transport.frame_at(pos, from, per_sample).clamp(0, count - 1) : 0
+            off = ep == epoch && !standing ? Sequence::Transport.frame_at(pos, from, per_sample).clamp(0, count - 1) : 0
             MIDI::Event.parse_all(bytes).each do |e|
               e = @bends.process(e)
               out << Stamped.new(frame: frame + off, pos: Sequence::Transport.position_at(from, off, per_sample), epoch: epoch, event: e.at(Rational(frame + off, @sample_rate)))

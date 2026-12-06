@@ -523,6 +523,42 @@ RSpec.describe('UI session panes', :aggregate_failures) do
     expect(lines.join("\n")).to include('C4 v100', 'cc 21 = 64')
   end
 
+  # ux-friction-6, the maintainer: "keys UI doesn't show incoming MIDI
+  # events; how do I do this?  I want to see what events are coming in
+  # from jack-keyboard".
+  it 'shows incoming MIDI with note names and numbers, velocity, channel, and the port it came from' do
+    require_relative '../../../../support/midi_list_source'
+    ev = MB::Sound::MIDI::Event
+    session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, realtime: false)
+    hub = session.midi_in
+    hub.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 38, 64], time: 1/100r), ev.parse([0x80, 38, 64], time: 2/100r), ev.parse([0x99, 40, 100], time: 3/100r)))
+    hub.add_source(MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 60, 96], time: 4/100r))), label: :keyboard)
+    allow(hub).to receive(:live_port_names).and_return(['jack-keyboard:midi_out'])
+    6.times { session.process_buffer(800) }
+    expect(session.midi_log_sources).to eq(%i[input input input keyboard])
+    poll = ui::Poll.new(session)
+    midi = poll.call[0].midi
+    expect(midi.events.map { |e| e[1..] }).to eq([
+      ['jack-keyboard', :on, 'D2 38 v64 ch1'],
+      ['jack-keyboard', :off, 'D2 38 off ch1'],
+      ['jack-keyboard', :on, 'E2 40 v100 ch10'],
+      ['keys', :on, 'C4 60 v96 ch1'],
+    ])
+    poll.close
+    lines = draw(:midi, snap_with(midi: midi), 50, 6)
+    expect(ui.panes.fetch(:midi).title).to eq('midi in')
+    expect(lines[0]).to match(/\A1:1\S* +D2 38 v64 ch1 jack-keyboard\z/) # (the stamp: where on the timeline)
+    expect(lines[3]).to match(/C4 60 v96 ch1 keys\z/)
+
+    # The keys pane: the last note in from outside it, even below its keys
+    kb = ui.panes.fetch(:keyboard)
+    grid = MB::Term::Cells.new(80, 8)
+    kb.draw(ui::Canvas.new(grid, 0, 0, 80, 8), snap_with(midi: midi), { title_in_rule: true, keyboard: ui::Keyboard.new(out: UIHelpers::NullKeyboardOut.new) })
+    expect(grid.to_text(:none)).to include('in E2 40 v100 ch10 jack-keyboard')
+  ensure
+    session&.close
+  end
+
   it 'gathers buses, routes, landed changes, clips, and MIDI from a Session (Poll)' do
     session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
     MB::Sound::Session.with_context(session: session) do

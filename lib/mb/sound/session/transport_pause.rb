@@ -95,6 +95,25 @@ module MB
           p.ring&.active || p.fading_out || !p.stop_at.nil? || Name[p.name].monitor?
         end
 
+        # True if player +p+ plays on a paused transport standing at +from+
+        # although its start isn't before the (empty) span: a track's
+        # monitor (live input; `arm` while paused, or the keyboard's default
+        # patch) started at the paused position plays at once and on, as
+        # monitors started before the pause do, instead of waiting for the
+        # resume like a launch (ux-friction-6: the maintainer armed a track
+        # while paused, and the keys did nothing until he resumed).
+        def live_while_paused?(p, from)
+          @tp_paused && p.start <= from && Name[p.name].monitor?
+        end
+
+        # True if queued change +c+ lands on a paused transport standing at
+        # +from+ although its time doesn't lie inside the (empty) span: a
+        # monitor's start (see #live_while_paused?) whose warm-up held it
+        # past its time, which would have landed at once without one.
+        def lands_while_paused?(c, from)
+          @tp_paused && c.kind == :bg && c.time <= from && Name[c.subject].monitor?
+        end
+
         # The :pause change's action (render lock held).
         def apply_pause
           return if @tp_paused

@@ -69,4 +69,27 @@ RSpec.describe('an armed track\'s monitor warm-up', :aggregate_failures) do
     expect(hot.map(&:max).max).to be > 0.05 # (the key sounded)
     hot.zip(cold).each { |h, c| expect(h).to eq(c) }
   end
+
+  # ux-friction-6: the maintainer's "first time I armed the beat a bunch of
+  # simultaneous hits went out to the KRONOS": the warm-up's copy of a MIDI
+  # out track's monitor sent the warm-up chord straight to the synth (live
+  # input is sent at once), 92 messages in one burst.
+  it 'sends nothing to a MIDI out track\'s destination from the warm-ups, then the keys as played' do
+    s = new_session(true)
+    d = MB::Sound.midi_out(log: true)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:hw, d)
+      MB::Sound.bg(:hw, MB::Sound.seq(MB::Sound::C3, nil).n4.loop)
+      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.note_on(38, 0.5, time: 1/2r), ev.note_off(38, time: 1r), ev.cc(99, 0, time: 1000r), realtime: true))
+      MB::Sound.arm(:hw)
+      expect(s.warmed.map(&:name)).to include(:hw, :'hw/live')
+      expect(d.log).to eq([]) # (nothing from either warm-up)
+      300.times { s.process_buffer }
+      expect(d.log.select { |f, _| f.nil? }).to eq([[nil, [0x90, 38, 64]], [nil, [0x80, 38, 64]]]) # (the key, at once)
+      expect(d.log.reject { |f, _| f.nil? }.map { |_, b| b[1] }.uniq).to eq([48]) # (the clip, timed)
+    ensure
+      MB::Sound.disarm(:hw)
+      s.close
+    end
+  end
 end
