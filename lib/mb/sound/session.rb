@@ -2083,7 +2083,7 @@ module MB
       # +stem+ (stems with routing; see Buses#render_routed) gets the
       # player's main out wherever it goes.
       def render_player(p, mix, from, to, per_sample, count, stem: nil)
-        if p.start >= to
+        if p.start >= to && !live_while_paused?(p, from)
           # (a started graph waiting for its start again after a backward
           # seek: clocks keep running meanwhile; see Clocks)
           p.waited = true if p.started

@@ -370,7 +370,17 @@ module MB
           # Timeline changes wait for the start of a span (see
           # #process_buffer and Seeks); later changes wait behind them
           i = 0
-          while (c = @changes[i]) && c.time < to && !timeline_change?(c)
+          while (c = @changes[i]) && !timeline_change?(c)
+            unless c.time < to
+              # (a paused transport's span is empty: a monitor whose warm-up
+              # held it lands anyway, later changes at the paused position
+              # stay queued; TransportPause#lands_while_paused?)
+              break unless @tp_paused && c.time <= from
+              unless lands_while_paused?(c, from)
+                i += 1
+                next
+              end
+            end
             if held?(c) # (warming: see Warming)
               i += 1
               next

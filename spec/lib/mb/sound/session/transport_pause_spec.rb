@@ -224,6 +224,39 @@ RSpec.describe(MB::Sound::Session::TransportPause, :aggregate_failures) do
     expect(got).to eq([[4800, :note_on, 60], [24000, :note_off, 60], [96000, :note_off, 60]])
   end
 
+  # ux-friction-6: the maintainer paused, armed a track, and played; the
+  # keys did nothing until he resumed (the monitor's start waited for the
+  # resume like a launch, held there also by its warm-up).
+  [false, true, :background].each do |warm|
+    it "plays the keys through a track armed while paused, at once (warm-up #{warm ? warm == true ? 'on' : 'in the background' : 'off'})" do
+      MB::Sound::Session::Warming.forget!
+      ev = MB::Sound::MIDI::Event
+      env_track(:keys)
+      set.scene(:one, keys: c3)
+      set.go(:one, on: :now)
+      run(24000)
+      session.warm_changes = !!warm
+      session.warm_background = true if warm == :background
+      session.pause_transport
+      run(9600)
+      # a key 0.25 s after the arm (stream time counts from the arm's span)
+      session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.parse([0x90, 72, 100], time: 1/4r), ev.parse([0x80, 72, 64], time: 1/2r)))
+      MB::Sound::Session.with_context(session: session) { MB::Sound.arm(:keys) }
+      if warm == :background
+        # (the monitor's start waits in the queue for its warm-up, which
+        # finishes while the transport stands)
+        wait_until! { session.warmed.any? { |w| w.name == :'keys/live' } && session.instance_variable_get(:@changes).none? { |c| session.send(:held?, c) } }
+      end
+      data = run(48000)
+      expect(session.transport_paused?).to eq(true)
+      expect(transport.position).to eq(1/4r)
+      expect(rms(data[4800...9600])).to be < 1e-6 # (the released clip note is gone; no key yet)
+      expect(rms(data[12000...24000])).to be > 0.1 # (the key, while paused)
+    ensure
+      MB::Sound::Session.with_context(session: session) { MB::Sound.disarm(:keys) } if set.armed?(:keys)
+    end
+  end
+
   describe 'the console commands on a realtime Session' do
     let(:rt) { MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: :virtual, buffer_size: 256), channels: 1, master_gain: 1, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120)) }
 
