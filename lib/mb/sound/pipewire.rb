@@ -61,6 +61,14 @@ module MB
 
           settings = {}
           nodes = []
+          # (a node's process id is on its client: node props name the
+          # client.id, the Client's props its application.process.id;
+          # PipeWire 1.4.2)
+          pids = objs.each_with_object({}) { |o, h|
+            next unless o.is_a?(Hash) && o['type'].to_s.end_with?(':Client')
+            pid = number(o.dig('info', 'props', 'application.process.id'))
+            h[o['id']] = pid if pid
+          }
           objs.each do |o|
             next unless o.is_a?(Hash)
 
@@ -78,7 +86,7 @@ module MB
               next unless props.is_a?(Hash)
               force = number(props['node.force-quantum'])
               next unless force&.positive?
-              pid = number(props['application.process.id'])
+              pid = number(props['application.process.id']) || pids[number(props['client.id'])]
               next if exclude_pid && pid == exclude_pid
               name = props['node.name'] || props['application.name'] || props['client.name'] || "node #{o['id']}"
               nodes << Node.new(name: name.to_s, force: force, pid: pid, state: o.dig('info', 'state')&.to_s)
