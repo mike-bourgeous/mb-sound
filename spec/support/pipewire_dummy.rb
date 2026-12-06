@@ -22,7 +22,10 @@ module PipeWireDummy
     attr_reader :dir
 
     # Starts the daemon; nil on success, else a reason to skip.
-    def start
+    # +context+ adds daemon settings (context.properties, e.g.
+    # 'clock.power-of-two-quantum' => false) through a pipewire.conf.d
+    # drop-in in the daemon's own XDG_CONFIG_HOME.
+    def start(context: {})
       return 'pipewire is not installed' unless system('which pipewire > /dev/null 2>&1')
       @jack_dir = JACK_DIRS.find { |d| File.exist?(File.join(d, 'libjack.so.0')) }
       return "PipeWire's libjack (pipewire-jack) is not installed" unless @jack_dir
@@ -31,7 +34,15 @@ module PipeWireDummy
       @dir = Dir.mktmpdir('mbpw', '/tmp')
       File.chmod(0o700, @dir)
       @log = File.join(@dir, 'pipewire.log')
-      @pid = spawn(env, 'pipewire', out: File::NULL, err: [@log, 'w'])
+      daemon_env = env
+      unless context.empty?
+        conf = File.join(@dir, 'config', 'pipewire', 'pipewire.conf.d')
+        FileUtils.mkdir_p(conf)
+        props = context.map { |k, v| "  #{k} = #{v}" }.join("\n")
+        File.write(File.join(conf, 'spec.conf'), "context.properties = {\n#{props}\n}\n")
+        daemon_env = env.merge('XDG_CONFIG_HOME' => File.join(@dir, 'config'))
+      end
+      @pid = spawn(daemon_env, 'pipewire', out: File::NULL, err: [@log, 'w'])
       deadline = MB::U.clock_now + START_TIMEOUT
       until File.socket?(File.join(@dir, 'pipewire-0')) && metadata('settings')
         _, status = Process.wait2(@pid, Process::WNOHANG)
@@ -72,12 +83,51 @@ module PipeWireDummy
       nil
     end
 
+    # Sets the daemon's settings metadata +key+ to +value+ (pw-metadata;
+    # clock.force-quantum 0 undoes a force).  True on success.
+    def setting(key, value)
+      system(env, 'pw-metadata', '-n', 'settings', '0', key.to_s, value.to_s, out: File::NULL, err: File::NULL)
+    end
+
+    # Starts Ruby +code+ like .run_ruby but in the background, for another
+    # client that stays while an example runs: returns [pid, stdin, stdout]
+    # (the code may wait for stdin's end; .finish closes it and waits).
+    def start_ruby(code, extra = {})
+      in_r, in_w = IO.pipe
+      out_r, out_w = IO.pipe
+      pid = spawn(child_env(extra), RbConfig.ruby, '-I', LIB, '-e', "require 'mb/sound'\n#{code}", in: in_r, out: out_w, err: File::NULL)
+      [in_r, out_w].each(&:close)
+      [pid, in_w, out_r]
+    end
+
+    # Ends a .start_ruby child: closes its stdin, waits up to +timeout+
+    # seconds, then kills it.
+    def finish(pid, stdin, stdout, timeout: 10)
+      stdin.close unless stdin.closed?
+      deadline = MB::U.clock_now + timeout
+      sleep 0.02 until Process.wait(pid, Process::WNOHANG) || MB::U.clock_now > deadline
+      if MB::U.clock_now > deadline
+        Process.kill('KILL', pid) rescue nil
+        Process.wait(pid) rescue nil
+      end
+    rescue Errno::ECHILD
+      nil
+    ensure
+      stdout.close unless stdout.closed?
+    end
+
+    LIB = File.expand_path('../../lib', __dir__)
+
+    def child_env(extra)
+      env.merge('LD_LIBRARY_PATH' => [@jack_dir, ENV['LD_LIBRARY_PATH']].compact.join(':'), 'OUTPUT_TYPE' => nil, 'AUDIO_BACKEND' => nil).merge(extra)
+    end
+
     # Runs Ruby +code+ in a child with mb-sound loaded and PipeWire's
     # libjack (pw-jack's LD_LIBRARY_PATH), plus +extra+ environment.
     # Returns [stdout, stderr, Process::Status].
     def run_ruby(code, extra = {}, timeout: 60)
-      lib = File.expand_path('../../lib', __dir__)
-      e = env.merge('LD_LIBRARY_PATH' => [@jack_dir, ENV['LD_LIBRARY_PATH']].compact.join(':'), 'OUTPUT_TYPE' => nil, 'AUDIO_BACKEND' => nil).merge(extra)
+      lib = LIB
+      e = child_env(extra)
       out_r, out_w = IO.pipe
       err_r, err_w = IO.pipe
       pid = spawn(e, RbConfig.ruby, '-I', lib, '-e', "require 'mb/sound'\n#{code}", out: out_w, err: err_w)
