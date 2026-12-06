@@ -286,7 +286,8 @@ RSpec.describe('MB::Sound::Generative probability scales', :aggregate_failures) 
       ].each do |call|
         expect(call.()).to be_a(MB::Sound::MIDI::Transform::Spec)
       end
-      expect(MB::Sound.seq(MB::Sound::C4).chord(:maj)).to be_a(MB::Sound::MIDI::Stream)
+      expect(MB::Sound.seq(MB::Sound::C4).chord(:maj)).to be_a(MB::Sound::Sequence::Clip) # (baked: Stream::CLIP_BAKED)
+      expect(MB::Sound.seq(MB::Sound::C4).stream.chord(:maj)).to be_a(MB::Sound::MIDI::Stream)
     end
   end
 end

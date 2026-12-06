@@ -293,4 +293,109 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
       expect { riff.bake }.to raise_error(ArgumentError, /transform/)
     end
   end
+
+  # clip-baked-1 (the maintainer, 2026-12-06: `bg :keys,
+  # L.gen.chord_pad.call.doubletime.strum` refused a Stream; "I'd like the
+  # generator to be able to run and vary itself forever still with strum")
+  describe 'baked clip transforms (Stream::CLIP_BAKED: echo, arp, strum, chord)' do
+    let(:chords) { MB::Sound.seq([MB::Sound::C4, MB::Sound::E4, MB::Sound::G4], [MB::Sound::A3, MB::Sound::C4, MB::Sound::E4]).n2.loop }
+    let(:transport) { MB::Sound::Sequence::Transport.new(bpm: MB::Sound::Sequence.current_transport.bpm) }
+    let(:lfo) { 3.bars.lfo.at(0.01..1) }
+
+    # [note, whole notes] of every note-on of +stream+ (a clip's live
+    # stream) read from timeline 0 for +bars+ bars.
+    def live_ons(stream, bars)
+      [stream, *stream.graph].grep(MB::Sound::Sequence::TimelineNode).uniq.each { |n| n.start_at(0r, transport: transport) }
+      reader = stream.reader
+      out = []
+      (transport.seconds_of(bars * transport.bar_length) * 4).ceil.times do
+        out.concat(reader.next(1/4r).select(&:note_on?).map { |e| [e.note, transport.whole_notes_of(e.time)] })
+      end
+      out.sort_by { |n, t| [t, n] }
+    end
+
+    def expect_same_ons(a, b)
+      expect(a.map(&:first)).to eq(b.map(&:first))
+      a.zip(b).each { |(_, x), (_, y)| expect(x.to_f).to be_within(1e-9).of(y.to_f) }
+    end
+
+    it 'returns Clips equal to the bakes, wrapping a loop\'s notes to its start' do
+      { strum: [30.ms, :up], arp: [:up, 16], chord: [:power] }.each do |name, args|
+        c = chords.public_send(name, *args)
+        expect(c).to be_a(MB::Sound::Sequence::Clip), name.to_s
+        expect(c).to be_looping
+        expect(c.length).to eq(chords.length)
+        expect(c.events).to eq(chords.bake(MB::Sound.public_send(name, *args)).events), name.to_s
+      end
+      # A strum of the loop's last chord wraps to its start
+      late = MB::Sound.seq(nil, [MB::Sound::C4, MB::Sound::E4, MB::Sound::G4]).n4.loop.strum(1.n4)
+      expect(late.events.map { |e| [e.value, e.start] }.sort).to eq([[60, 1/4r], [64, 3/8r], [67, 0r]])
+      # Tempo lengths: 30 ms at the tempo when the clip is made
+      st = chords.strum(30.ms)
+      expect(transport.seconds_of(st.events[2].start - st.events[0].start)).to be_within(1e-9).of(0.03)
+      expect(chords.arp(:up, 16).events.map(&:start).each_cons(2).map { |a, b| b - a }.uniq).to eq([1/16r])
+      expect(chords.chord(:power).events.length).to eq(12)
+      # The live stream is still there
+      expect(chords.stream.strum(30.ms)).to be_a(MB::Sound::MIDI::Stream)
+    end
+
+    it 'strums, arpeggiates, and chords each generated cycle, generating forever' do
+      gen = MB::Sound::Sequence::Clip.generate(1.bar, seed: 3) { |cycle, dice|
+        root = [48, 53, 55, 50][cycle % 4] + (dice.chance(0.5, :up) ? 12 : 0)
+        [[0r, 1/2r, root, 0.5], [0r, 1/2r, root + 4, 0.5], [0r, 1/2r, root + 7, 0.5]]
+      }
+      { strum: [20.ms], arp: [:up, 8], chord: [12.st] }.each do |name, args|
+        c = gen.public_send(name, *args)
+        expect(c.send(:generated?)).to eq(true), name.to_s
+        expect(c.events_for(16).map(&:value)).not_to eq(c.events_for(12).map(&:value)) if name != :arp
+        expect_same_ons(played(c, 20).map { |v, t| [v, t] }.sort_by { |v, t| [t, v] }, live_ons(gen.stream.public_send(name, *args), 20))
+      end
+    end
+
+    it 'plays the maintainer\'s chain: a generator strummed, every cycle different, every chord strummed' do
+      c = MB::Sound::L.gen.chord_pad.call.doubletime.strum
+      expect(c).to be_a(MB::Sound::Sequence::Clip)
+      expect(c.send(:generated?)).to eq(true)
+      cycles = (0...16).map { |k| c.events_for(k) }
+      expect(cycles.map { |ev| ev.map(&:value) }.uniq.length).to be > 4
+      cycles.each do |ev|
+        starts = ev.sort_by(&:value).map(&:start)
+        expect(starts).to eq(starts.sort)
+        expect(transport.seconds_of(starts.last - starts.first)).to be_within(1e-9).of(0.03)
+      end
+    end
+
+    it 'reads a moving strum spread once per chord at its clip position, per cycle, as the live stream does' do
+      # A loop: each cycle reads the LFO anew (a bake would keep one cycle's reads)
+      s = chords.strum(lfo)
+      expect(s).to be_a(MB::Sound::Sequence::Clip)
+      expect_same_ons(played(s, 6).sort_by { |v, t| [t, v] }, live_ons(chords.stream.strum(lfo), 6))
+      wrapped = MB::Sound::MIDI::Param.wrap(lfo, 'x')
+      spreads = (0...6).flat_map { |k|
+        [0r, 1/2r].map { |at|
+          notes = s.events_for(k).select { |e| e.start >= at && e.start < at + 1/2r }
+          expected = MB::Sound::ValueSource.value_at(wrapped, k * chords.length + at, transport: transport)
+          got = transport.seconds_of(notes.map(&:start).max - notes.map(&:start).min).to_f
+          expect(got).to be_within(1e-6).of(expected) # (seconds as Rationals: Duration.rational)
+          got
+        }
+      }
+      expect(spreads.uniq.length).to be >= 3
+
+      # The maintainer's line without the bake: a generator, 16+ cycles
+      gen = MB::Sound::L.gen.chord_pad.call.doubletime
+      g = gen.strum(lfo)
+      expect(g.send(:generated?)).to eq(true)
+      (0...18).each do |k|
+        ev = g.events_for(k)
+        expected = MB::Sound::ValueSource.value_at(wrapped, k * gen.length, transport: transport)
+        expect(transport.seconds_of(ev.map(&:start).max - ev.map(&:start).min).to_f).to be_within(1e-6).of(expected)
+      end
+      expect_same_ons(played(g, 18).sort_by { |v, t| [t, v] }, live_ons(gen.stream.strum(lfo), 18))
+
+      # And with the bake he wrote, cycles: 12 (now accepted)
+      b = gen.bake(MB::Sound.strum(lfo), cycles: 12)
+      expect_same_ons(played(b, 1).sort_by { |v, t| [t, v] }, played(g, 12).sort_by { |v, t| [t, v] })
+    end
+  end
 end

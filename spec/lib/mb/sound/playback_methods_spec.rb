@@ -640,7 +640,7 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
     end
 
     let(:riff) { MB::Sound.seq(MB::Sound::C2, MB::Sound::A2).n8.loop }
-    let(:stream) { riff.arp(:up) }
+    let(:stream) { riff.stream.arp(:up) }
 
     def in_session(&block) = MB::Sound::Session.with_context(session: @session, &block)
 
@@ -658,15 +658,59 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
       expect(@session.players.values).to all(satisfy { |d| !d.include?('MIDI') })
     end
 
-    it 'refuses a clip\'s live stream (arp) on bg, cue, and swap, saying to bake it, and leaves the instrument playing' do
+    it 'refuses a clip\'s live stream (arp) on bg, cue, and swap, naming the clip form, and leaves the instrument playing' do
       %i[bg cue swap].each do |cmd|
-        expect { in_session { MB::Sound.public_send(cmd, :bowl, stream) } }.to raise_error(ArgumentError, /#{cmd} :bowl: arp\(.*live MIDI stream of a clip.*riff\.bake\(arp\(\.\.\.\)\)/)
+        expect { in_session { MB::Sound.public_send(cmd, :bowl, stream) } }.to raise_error(ArgumentError,
+          /#{cmd} :bowl: arp\(.*live MIDI stream of a clip \(clip\.stream\.arp\(\.\.\.\) makes one\).*`riff\.arp\(\.\.\.\)` gives a clip/)
       end
+      # (clip-baked-1: the key-following transforms stay streams; the bake fixes the key)
+      expect { in_session { MB::Sound.bg(:bowl, riff.snap(:minor)) } }.to raise_error(ArgumentError,
+        /snap\(.*\(clip\.snap\(\.\.\.\) returns one: it follows the session key as it plays\).*`riff\.bake\(snap\(\.\.\.\)\)` \(the key is then fixed as it is now\)/)
+      expect { in_session { MB::Sound.bg(:bowl, riff.stream) } }.to raise_error(ArgumentError, /pass the clip itself: `riff` instead of `riff\.stream`/)
       expect { in_session { MB::Sound.bg(:bowl, MB::Sound::Notes.new(MB::Sound::MIDI::Stream.new(MB::Sound::MIDI::LiveSource.new(MB::Sound::MIDI::VirtualInput.new)))) } }.to raise_error(ArgumentError, /live MIDI, not a clip.*arm :bowl \(or wire :bowl, stream\).*capture :bowl \(or rec 4\)/) if defined?(MB::Sound::MIDI::VirtualInput)
       40.times { @session.process_buffer }
       expect(@session.players.keys).to eq([:bowl])
       expect(@session.players[:bowl]).not_to include('MIDI')
       expect(@session.arrangement.tracks[:bowl].patch?).to eq(true)
+    end
+
+    # clip-baked-1: the maintainer's `bg :keys, L.gen.chord_pad.call.doubletime.strum`
+    # (2026-12-06) refused the Stream; "I'd like the generator to be able to
+    # run and vary itself forever still with strum"
+    it 'plays a generator clip\'s strum on the track\'s instrument with bg, a new strummed chord every cycle' do
+      old_bpm = @session.transport.bpm
+      @session.transport.bpm = 300 # (18 one-bar cycles in 15 s; the strum's 30 ms is read at this tempo)
+      expect(MB::Sound::Sequence.current_transport.bpm).to eq(300) if MB::Sound::Sequence.current_transport.equal?(@session.transport)
+      clip = in_session { MB::Sound::L.gen.chord_pad.call.doubletime.strum }
+      expect(clip).to be_a(MB::Sound::Sequence::Clip)
+      in_session { MB::Sound.bg(:bowl, clip) }
+      src = nil
+      until src
+        @session.process_buffer
+        src = @session.timeline_nodes_of(:bowl).grep(MB::Sound::MIDI::ClipSource).find { |n| n.clip.equal?(clip) }
+        raise 'the clip never started' if @session.frame > 48_000 * 10
+      end
+      expect(@session.players[:bowl]).not_to include('MIDI')
+      expect(@session.arrangement.tracks[:bowl].patch?).to eq(true)
+
+      log = []
+      allow(src).to receive(:read_events).and_wrap_original { |m, from, to|
+        m.call(from, to).tap { |events| log.concat(events.select(&:note_on?).map { |e| [e.note, e.time] }) }
+      }
+      bar_seconds = @session.transport.seconds_of(@session.transport.bar_length).to_f
+      first_bar = @session.transport.bar
+      @session.process_buffer until @session.transport.bar >= first_bar + 17
+      chords = log.group_by { |_, t| (t.to_f / bar_seconds + 1e-6).floor }.values.select { |c| c.length >= 3 }
+      expect(chords.length).to be >= 16
+      chords.each do |c|
+        times = c.sort_by(&:first).map(&:last)
+        expect(times).to eq(times.sort)
+        expect((times.last - times.first).to_f).to be_within(1e-6).of(0.03)
+      end
+      expect(chords.map { |c| c.map(&:first).sort }.uniq.length).to be > 4
+      expect(@session.players[:bowl]).not_to include('MIDI')
+    ensure
+      @session.transport.bpm = old_bpm if old_bpm
     end
 
     it 'says swap takes the name first for swap({bowl: clip}) and play takes one sound' do

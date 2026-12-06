@@ -44,6 +44,16 @@ module MB::Sound
       # (gen-ux-1: uneven echo gaps, cycled)
       'MIDI echo with an Array of gaps' => [-> { seq(C4, E4).n8.loop.notes.echo([3.n32, 5.n32], 3, pitch: [7.st, 5.st]).tone }, 'echo([3.n32, 5.n32], 3, pitch: [7.st, 5.st])'],
       'echo on a generator, per cycle' => [-> { motifs(scale(:minor, :a), 4, seed: 3).echo([3.n32, 1.n16], 2).tone }, 'motifs(scale(:minor, A4), 4, seed: 3).echo([3.n32, 1.n16], 2)'],
+      # (clip-baked-1: strum, arp, and chord return Clips; a moving strum
+      # reads per chord per cycle, on loops and generators)
+      'strum, arp, and chord on clips' => [
+        -> { c = (seq(C4, E4).n4 & seq(G4, B4).n4).loop; c.strum(20.ms, :up, seed: 2).tone.saw + c.arp(:up, 16, seed: 2).tone.triangle + c.chord(7.st).synth(voices: 4) { |v| v.tone } },
+        '.strum(20.ms, :up, seed: 2)',
+      ],
+      'a moving strum on a loop and a generator' => [
+        -> { (seq(C4, E4).n4 & seq(G4, B4).n4).loop.strum(2.bars.lfo.at(0.01..0.05)).synth(voices: 2) { |v| v.tone } + motifs(scale(:minor, :a), 4, seed: 3).chord(7.st).strum(3.bars.lfo.at(0.005..0.03)).synth(voices: 2) { |v| v.tone } },
+        '.strum(2.bars.hz.lfo.at(0.01..0.05))',
+      ],
       'clip synth' => [-> { seq(C4, E4, G4).n8.loop.synth(voices: 2) { |v| v.tone.saw * v.env(0, 0.1, 0.5, 0.1) } }, 'seq(C4, E4, G4).n8.loop.synth(voices: 2)'],
       # (note-within-1: notes and frequencies moved into ranges by octaves)
       'within on clips, Seqs, and generators' => [

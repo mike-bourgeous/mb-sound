@@ -33,25 +33,33 @@ module MB
           :degrees, :lock, :groove, :within,
         ].freeze
 
-        # Transforms that Sequence::Clip mirrors, returning Streams of the
-        # clip (user decision 8, 2026-10-09: `clip.echo(...)` was a Stream
-        # whose echoes ring past loop points; `clip.bake(echo(...))` is a
-        # Clip).  Clip has its own #transpose and editing methods.  The
-        # ones in CLIP_BAKED return Clips instead.
+        # Transforms that Sequence::Clip mirrors (user decision 8,
+        # 2026-10-09: `clip.echo(...)` was a Stream whose echoes ring past
+        # loop points; `clip.bake(echo(...))` is a Clip).  Those in
+        # CLIP_BAKED return the clip baked through them; the others return
+        # Streams of the clip.  Clip has its own #transpose and editing
+        # methods.
         CLIP_TRANSFORMS = [
           :echo, :arp, :strum, :chord, :snap, :through, :degrees, :lock,
         ].freeze
 
         # Clip transforms that return the clip baked through them (a Clip:
-        # Clip#bake, so a loop's echoes wrap to its start), so they play on
-        # a track's instrument like any clip (ux-notes-1; the maintainer,
-        # 2026-10-31: "I want to be able to put echo on clips", after
-        # `swap :bowl, riff.loop.echo(...)` refused the Stream and `cue`
-        # played it on the default patch).  `clip.stream.echo(...)` is the
-        # live Stream, as before.  On generator clips they work per cycle
-        # instead (Clip#bake_cycles, gen-ux-1), so the generator keeps
-        # generating.
-        CLIP_BAKED = [:echo].freeze
+        # Clip#bake, so a loop's echoes, arpeggios, and strums wrap to its
+        # start), so they play on a track's instrument like any clip
+        # (ux-notes-1; the maintainer, 2026-10-31: "I want to be able to put
+        # echo on clips", after `swap :bowl, riff.loop.echo(...)` refused
+        # the Stream and `cue` played it on the default patch; clip-baked-1,
+        # 2026-12-06: arp, strum, and chord too, after `bg :keys,
+        # generator.strum` refused its Stream).  On generator clips they
+        # work per cycle instead (Clip#bake_cycles, gen-ux-1), so the
+        # generator keeps generating.  `clip.stream.strum(...)` is the live
+        # Stream, as before.
+        #
+        # snap, degrees, and lock stay Streams: they read the session key
+        # (and its modes) as it plays, so a bake would freeze the key of
+        # the moment it was made; through takes any chain, which may
+        # include them (`clip.bake(fx)` bakes a chain on purpose).
+        CLIP_BAKED = [:echo, :arp, :strum, :chord].freeze
 
         # Returns a stream that repeats each note +count+ times, +delay+
         # apart (seconds, a Length, or a Duration such as 3.n16; an eighth
@@ -627,9 +635,17 @@ module MB
           if MIDI::Stream::CLIP_BAKED.include?(name)
             define_method(name) do |*args, **kwargs, &block|
               spec = MIDI::Transform::Spec.new.public_send(name, *args, **kwargs, &block)
-              # (generators keep generating: each cycle goes through the
-              # transform as it's made; gen-ux-1)
-              generated? ? bake_cycles(spec) : bake(spec)
+              if generated?
+                # (generators keep generating: each cycle goes through the
+                # transform as it's made; gen-ux-1)
+                bake_cycles(spec)
+              elsif looping? && Clip.param_arguments?(args, kwargs)
+                # (moving params, `strum(3.bars.lfo.at(0.01..1))`, read
+                # anew every cycle; clip-baked-1)
+                bake_varying(spec, spec.to_s)
+              else
+                bake(spec)
+              end
             end
           else
             define_method(name) do |*args, **kwargs, &block|
