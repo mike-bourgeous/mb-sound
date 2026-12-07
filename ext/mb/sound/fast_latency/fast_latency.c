@@ -63,7 +63,7 @@
 #include <sys/sysctl.h>
 #else
 #include <sched.h>
-#include <sys/syscall.h>
+#include "mb_thread_sched.h"
 #endif
 
 #define MB_LAT_SUB_BITS 4
@@ -382,27 +382,9 @@ static void mb_lat_set_priority(mb_lat_probe *p)
 	}
 	snprintf(p->priority, sizeof(p->priority), "normal (time constraint failed: %d)", (int)kr);
 #else
-	char why[96] = "";
-	if (p->rt_priority > 0) {
-		struct sched_param sp = { .sched_priority = p->rt_priority };
-		int r = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp);
-		if (r == 0) {
-			snprintf(p->priority, sizeof(p->priority), "SCHED_FIFO %d", p->rt_priority);
-			return;
-		}
-		snprintf(why, sizeof(why), "SCHED_FIFO %d: %s", p->rt_priority, strerror(r));
-	}
-	if (p->nice != 0) {
-		pid_t tid = (pid_t)syscall(SYS_gettid);
-		if (setpriority(PRIO_PROCESS, (id_t)tid, p->nice) == 0) {
-			snprintf(p->priority, sizeof(p->priority), "nice %d (%s)", p->nice, why[0] ? why : "realtime not tried");
-			return;
-		}
-		int e = errno;
-		snprintf(p->priority, sizeof(p->priority), "normal (%s%snice %d: %s)", why, why[0] ? "; " : "", p->nice, strerror(e));
-		return;
-	}
-	snprintf(p->priority, sizeof(p->priority), "normal (%s)", why[0] ? why : "nothing tried");
+	// (the same call as the Session's render thread: mb_thread_sched.h;
+	// with SCHED_RESET_ON_FORK since 2026-12-06)
+	mb_sched_boost_self(p->rt_priority, p->nice, p->priority, sizeof(p->priority));
 #endif
 }
 
