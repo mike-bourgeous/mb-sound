@@ -268,20 +268,65 @@ module MB
           end
         end
 
+        # Raises an ArgumentError unless +value+ is a level #level takes: a
+        # linear gain from 0 (-6.db), a knob name, or a node to follow.
+        def check_level_value(value)
+          case value
+          when Numeric
+            unless value.real? && value.finite? && value >= 0
+              raise ArgumentError, "Levels are linear gains from 0 to #{MAX_LEVEL.round} (write -6.db for -6 dB; got #{value.inspect})"
+            end
+          when Symbol
+            knob!(value)
+          else
+            raise ArgumentError, "A level is a gain (e.g. -6.db), a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
+          end
+        end
+
+        # Raises an ArgumentError unless +value+ is a pan #pan takes: a
+        # position from -1 to 1, a knob name, or a node to follow.
+        def check_pan_value(value)
+          case value
+          when Numeric
+            unless value.real? && value.finite? && PAN_RANGE.cover?(value)
+              raise ArgumentError, "A pan is a position from -1 (left) through 0 (the center) to 1 (right) (got #{value.inspect})"
+            end
+          when Symbol
+            knob!(value)
+          else
+            raise ArgumentError, "A pan is a position from -1 to 1, a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
+          end
+        end
+
+        # Level gain +g+ as a set document writes it (track ..., level:):
+        # a Decibels of at most six decimals when it reads back as exactly
+        # +g+ (-11.6.db), else the gain itself (0.5).
+        def self.level_value(g)
+          g = g.to_f
+          return g unless g.positive? && g.finite?
+          db = 20 * Math.log10(g)
+          [1, 2, 3, 4, 6].each do |n|
+            d = MB::Sound::Decibels.new(db.round(n))
+            return d if d.to_f == g
+          end
+          g
+        end
+
         private
 
-        # True if +k+ is a level or automation level knob (not a key level) whose players have
-        # played no frame yet: none is playing, or each one starts on the
-        # landing frame or later (a launch on the same sample, before or
+        # True if +k+ is a level, automation level, or pan knob (not a key
+        # level) whose players have played no frame yet: none is playing,
+        # or each one starts on the landing frame or later (a launch on the same sample, before or
         # after the level in the queue).  A plain turn of such a level
         # lands without the knob's declick glide (lesson-fixes-1: `level
         # :kick, -18.db` landing with the kick's launch on a bar line glided
         # over 5 ms from unity, so the first hit played up to 18 dB loud);
-        # there is no click to soften on a level nobody heard.  Called on
+        # there is no click to soften on a level nobody heard (nor on a pan:
+        # `track :pad, ..., pan: -0.3` plays its first note panned).  Called on
         # the landing (under the render lock).
         def unheard_level?(k)
           nm = Name[k.name]
-          return false unless nm.level? || nm.auto?
+          return false unless nm.level? || nm.auto? || nm.pan?
 
           owner = nm.owner
           @mutex.synchronize { @players.each_value.none? { |p| p.heard? && Name[p.name].strip_owner == owner } }
@@ -297,19 +342,6 @@ module MB
           @key_fader_names = {} # player name => its key level knob's name
           @pan_fader_names = {} # player name => its pan knob's name
           @auto_fader_names = {} # player name => its automation level knob's name
-        end
-
-        def check_pan_value(value)
-          case value
-          when Numeric
-            unless value.real? && value.finite? && PAN_RANGE.cover?(value)
-              raise ArgumentError, "A pan is a position from -1 (left) through 0 (the center) to 1 (right) (got #{value.inspect})"
-            end
-          when Symbol
-            knob!(value)
-          else
-            raise ArgumentError, "A pan is a position from -1 to 1, a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
-          end
         end
 
         # Player +p+'s pan gains over the frames [+frame+, +frame+ +
@@ -373,19 +405,6 @@ module MB
             g.is_a?(Float) ? Numo::SFloat.new(frames).fill(g) : g
           else
             ramp * g
-          end
-        end
-
-        def check_level_value(value)
-          case value
-          when Numeric
-            unless value.real? && value.finite? && value >= 0
-              raise ArgumentError, "Levels are linear gains from 0 to #{MAX_LEVEL.round} (write -6.db for -6 dB; got #{value.inspect})"
-            end
-          when Symbol
-            knob!(value)
-          else
-            raise ArgumentError, "A level is a gain (e.g. -6.db), a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
           end
         end
 

@@ -359,8 +359,20 @@ module MB
       # +trigger: true+ makes it a trigger track (SidechainMethods#sidechain): heard
       # only by readers such as `duck(:name)`, never mixed (see
       # Session::Buses#route); +to:+ and +send:+ don't apply.
-      def track(name, *values, q: nil, fade: nil, lead: nil, nudge: nil, lead_max: nil, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: nil, trigger: false, fx: KEEP_FX, &patch)
+      #
+      # +level:+ and +pan:+ set the track's fader (its base level) and pan
+      # as Session::Faders#level and #pan do (track-strip-2; the
+      # maintainer, 2026-12-06: "Options on track make sense for saved
+      # formats; also want the standalone commands for my own use"): at
+      # the definition (now; without a glide while nothing of the track was
+      # heard), journaled and undoable like the commands; left as they are
+      # when not given.  Set documents save a track's level and pan here.
+      #
+      #     track :pad, :tape_pad, level: -11.6.db, pan: -0.3
+      def track(name, *values, q: nil, fade: nil, lead: nil, nudge: nil, lead_max: nil, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: nil, trigger: false, fx: KEEP_FX, level: nil, pan: nil, &patch)
         raise ArgumentError, "Track names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
+        @session.check_level_value(level) unless level.nil?
+        @session.check_pan_value(pan) unless pan.nil?
         values = track_values(name, values, patch) or return nil
         unless fx.equal?(KEEP_FX)
           begin
@@ -442,6 +454,9 @@ module MB
         }
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
         refresh_monitor(tr)
+        # (the strip's level and pan: Session::Faders, as the commands set them)
+        @session.level(name, level) unless level.nil?
+        @session.pan(name, pan) unless pan.nil?
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, landings, carry: !reset) }
         elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)

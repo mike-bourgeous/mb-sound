@@ -153,4 +153,98 @@ RSpec.describe('a track as a channel strip', :aggregate_failures) do
       expect(s.auto_level(:pad)).to eq(MB::Sound::Decibels.new(-6.02))
     end
   end
+
+  # track-strip-2 (the maintainer, 2026-12-06: "Options on track make
+  # sense for saved formats; also want the standalone commands for my own
+  # use"): `track ..., level:, pan:` set the strip at the definition, set
+  # documents save them there (format 21), and `level`/`pan` still work
+  describe 'level: and pan: on track' do
+    let(:defined) {
+      ->(_s) {
+        MB::Sound.track(:pad, 0.5.constant, level: -11.6.db, pan: -0.3)
+        MB::Sound.track(:keys, 0.25.constant, level: 0.5)
+        MB::Sound.scene(:a, pad: :on, keys: :on)
+        MB::Sound.go(:a, on: :now)
+      }
+    }
+
+    it 'sets the level and pan from the first sample, as the level and pan commands do' do
+      s, l, r = run(defined, buffers: 4)
+      cmd, cl, cr = run(->(ss) {
+        MB::Sound.track(:pad, 0.5.constant)
+        MB::Sound.track(:keys, 0.25.constant)
+        ss.level(:pad, -11.6.db)
+        ss.pan(:pad, -0.3)
+        ss.level(:keys, 0.5)
+        MB::Sound.scene(:a, pad: :on, keys: :on)
+        MB::Sound.go(:a, on: :now)
+      }, buffers: 4)
+      expect(s.level(:pad)).to eq(-11.6.db)
+      expect(s.pan(:pad)).to eq(-0.3)
+      g = MB::Sound::GraphNode::ChannelMixer::PanLaws.balance(-0.3)
+      expect(l[0]).to be_within(1e-6).of(0.5 * -11.6.db * g[0] + 0.125)
+      expect(r[0]).to be_within(1e-6).of(0.5 * -11.6.db * g[1] + 0.125)
+      expect(l).to eq(cl)
+      expect(r).to eq(cr)
+      expect(s.arrangement.track_info[:pad]).to include('level -11.6.db, pan -0.3')
+      expect(cmd.level(:pad)).to eq(-11.6.db)
+    end
+
+    it 'saves them on the track line (format 21), without level and pan knob lines, and loads them back to play the same' do
+      s, l, r = run(defined, buffers: 4)
+      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'strip')
+      expect(MB::Sound::GraphIO::FORMATS.key(:track_strip_options)).to eq(21)
+      expect(text).to include('graph 21, name: "strip", kind: :set')
+      expect(text).to include("track :pad, 0.5.constant, level: -11.6.db, pan: -0.3\n")
+      expect(text).to include("track :keys, 0.25.constant, level: 0.5\n") # (0.5 is no round number of dB: the gain itself)
+      expect(text).not_to include('knob :"pad/level"')
+      expect(text).not_to include('knob :"pad/pan"')
+      expect(text).not_to include('knob :"keys/level"')
+      loaded, ll, lr = run(->(ss) { MB::Sound::GraphIO.load(text, session: ss); MB::Sound.go(:a, on: :now) }, buffers: 4)
+      expect(ll).to eq(l)
+      expect(lr).to eq(r)
+      expect(MB::Sound::GraphIO.dump(loaded.arrangement, name: 'strip').sub(/saved: "[^"]*"/, '')).to eq(text.sub(/saved: "[^"]*"/, ''))
+    end
+
+    it 'loads documents before format 21, whose levels and pans are knob lines, as before' do
+      text = <<~RUBY
+        graph 20, name: "old", kind: :set
+        knob :"pad/level", (0.0..4.0).at(0.5)
+        knob :"pad/pan", (-1.0..1.0).at(0.25)
+
+        bpm 120
+        track :pad, 0.5.constant
+        scene :a, pad: :on
+      RUBY
+      s, l, r = run(->(ss) { MB::Sound::GraphIO.load(text, session: ss); MB::Sound.go(:a, on: :now) }, buffers: 4)
+      g = MB::Sound::GraphNode::ChannelMixer::PanLaws.balance(0.25)
+      expect(l[100]).to be_within(1e-6).of(0.25 * g[0])
+      expect(r[100]).to be_within(1e-6).of(0.25 * g[1])
+      expect(MB::Sound::GraphIO.dump(s.arrangement, name: 'old')).to include("track :pad, 0.5.constant, level: 0.5, pan: 0.25\n")
+    end
+
+    it 'keeps a knob line for a level that follows a knob, or that a controller moves' do
+      s, = run(->(ss) {
+        MB::Sound.knob(:ride, 0.5, range: 0.0..1.0)
+        MB::Sound.track(:pad, 0.5.constant)
+        MB::Sound.track(:keys, 0.5.constant, level: -6.db)
+        ss.level(:pad, :ride)
+        ss.fader(:keys).cc = 7
+      }, buffers: 2)
+      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'k')
+      expect(text).to include('# :"pad/level" was following')
+      expect(text).to include("track :pad, 0.5.constant\n")
+      expect(text).to match(/^knob :"keys\/level", \(0\.0\.\.4\.0\)\.at\(0\.501\d*\), cc: 7$/)
+      expect(text).to include("track :keys, 0.5.constant\n")
+    end
+
+    it 'refuses a level or pan the commands would refuse, defining nothing' do
+      s, = run(->(_s) {}, buffers: 1)
+      within(s) {
+        expect { MB::Sound.track(:pad, 0.5.constant, level: -1) }.to raise_error(ArgumentError, /linear gains/)
+        expect { MB::Sound.track(:pad, 0.5.constant, pan: 2) }.to raise_error(ArgumentError, /-1 \(left\)/)
+      }
+      expect(s.arrangement.tracks).not_to have_key(:pad)
+    end
+  end
 end
