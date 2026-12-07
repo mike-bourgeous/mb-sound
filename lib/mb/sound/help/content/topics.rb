@@ -137,6 +137,21 @@ module MB
           pw-dump | grep -n force-quantum               # which nodes force one
           tr '\\0' '\\n' < /proc/PID/environ | grep PIPEWIRE   # what a program inherited
         SH
+        d.heading('A realtime render thread (Linux)')
+        d.para('On Linux the thread that renders the set runs realtime (SCHED_FIFO) when the sound ' \
+               'server\'s own thread does (JACK, PipeWire\'s JACK), at a priority below that thread\'s and at ' \
+               'most 40 (under the interrupt threads), so it keeps up while the machine is busy and never ' \
+               'delays the sound server.  `latency` says what it got ("Render thread: SCHED_FIFO 40, below ' \
+               'the audio thread\'s SCHED_FIFO 83").  AUDIO_RENDER_PRIORITY=0 turns it off, as does ' \
+               '`use_output DeviceOutput.new(render_priority: false)`.')
+        d.para('It needs a realtime limit: your user in the audio group, and a line like the first one below ' \
+               'in a file under /etc/security/limits.d/ (audio distributions and JACK\'s packages usually add ' \
+               'it; log out and in after a change).  `ulimit -r` shows your limit; without one the thread asks ' \
+               'for nice -10 instead, else stays at normal priority, and `latency` says so.')
+        d.code_block(<<~CONF)
+          @audio   -  rtprio   95
+          @audio   -  memlock  unlimited
+        CONF
       end
       example 'render a beat to a file, then play the file' do
         path = File.join(Dir.tmpdir, 'try_beat.flac')

@@ -518,8 +518,9 @@ module MB
       # variable still takes precedence.  Without a profile, prints what the
       # output gets (DeviceReport.report: backend, device, rate, buffer,
       # period, how many frames the sound server pulls at a time, the queue,
-      # and the underruns (xruns) so far; console-offers-1) and returns the
-      # current output's profile (nil if it has none).  Before the output
+      # the underruns (xruns) so far, and how the render thread is scheduled:
+      # realtime below the sound server's thread on Linux, RenderPriority;
+      # console-offers-1) and returns the current output's profile (nil if it has none).  Before the output
       # has opened it says so and returns nil, opening nothing: asking would
       # otherwise open it at the default profile, and live MIDI could no
       # longer give the session :low (fixes-23).  Also available as #lag.
