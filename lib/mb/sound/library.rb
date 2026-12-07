@@ -41,7 +41,11 @@ module MB
       # `sf2(...)` (with a preset), `sfz(...)`, `Sampler::Instrument.new`
       # and `.layered` calls without `ends:` load with `ends: :sample`, and
       # statements copied out of them gain it (FileLoader.upgrade).
-      FORMAT = 3
+      # Format 4 (sf2-dc-1, 2026-12-07): SoundFont instruments remove DC
+      # by default (GraphIO::FORMATS :sf2_dc); older files' `sf2(...)`
+      # calls with a preset and without `dc:` load with `dc: :keep`, and
+      # statements copied out of them gain it (FileLoader.upgrade).
+      FORMAT = 4
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

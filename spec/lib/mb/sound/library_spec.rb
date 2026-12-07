@@ -338,7 +338,7 @@ RSpec.describe MB::Sound::Library do
       clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::Rest, MB::Sound::E4, MB::Sound::Rest).n2.loop
       old = render(MB::Sound.preset(:old_keys, midi: MB::Sound::Notes.new(clip)).mixdown, 200)
       now = render(MB::Sound.preset(:new_keys, midi: MB::Sound::Notes.new(clip)).mixdown, 200)
-      kept = render(MB::Sound.sf2(font, 0, ends: :sample).sampler(clip, voices: 1).mixdown, 200)
+      kept = render(MB::Sound.sf2(font, 0, ends: :sample, dc: :keep).sampler(clip, voices: 1).mixdown, 200) # (dc: :keep: library format 4)
       ends = render(MB::Sound.sf2(font, 0).sampler(clip, voices: 1).mixdown, 200)
       expect(old).to eq(kept)
       expect(now).to eq(ends)

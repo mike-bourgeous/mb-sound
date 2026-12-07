@@ -180,8 +180,9 @@ RSpec.describe('SoundFont piano render cost', :aggregate_failures) do
       doc = doc.gsub("#{base}/", '') # (documents name files relative to themselves)
       old = doc.sub(/^graph \d+\b/, 'graph 18')
       loaded = m::GraphIO.load(old, inputs: { midi: clip }, base_dir: base)
-      expect(m::GraphIO.dump(loaded, inputs: { midi: clip })).to include('ends: :sample)')
-      kept = samples(m.sf2(path, 0, ends: :sample).sampler(clip, voices: 1))
+      # (and dc: :keep, since format :sf2_dc: sampler_dc_spec.rb)
+      expect(m::GraphIO.dump(loaded, inputs: { midi: clip })).to include('ends: :sample, dc: :keep)')
+      kept = samples(m.sf2(path, 0, ends: :sample, dc: :keep).sampler(clip, voices: 1))
       now = samples(m.sf2(path, 0).sampler(clip, voices: 1))
       expect(samples(loaded)).to eq(kept)
       expect((now - kept).abs.max).to be > 1e-3 # (the two differ in this clip: reused lanes)
@@ -224,8 +225,9 @@ RSpec.describe('SoundFont piano render cost', :aggregate_failures) do
       RUBY
       up = fl.upgrade(text, 2)
       expect(up).to start_with("library #{m::Library::FORMAT}\n")
-      expect(up).to include('sf2("GM", preset: 0, ends: :sample)', 'sf2 "GM", preset: 1, ends: :sample', 'Sampler::Instrument.new(ends: :sample) { |i|',
-                            'layered(sf2("GM", 2, ends: :envelope), sfz("p.sfz", ends: :sample), ends: :sample)', 'font = sf2("GM")')
+      # (SoundFont instruments gain dc: :keep too, library format 4: sampler_dc_spec.rb)
+      expect(up).to include('sf2("GM", preset: 0, ends: :sample, dc: :keep)', 'sf2 "GM", preset: 1, ends: :sample, dc: :keep', 'Sampler::Instrument.new(ends: :sample) { |i|',
+                            'layered(sf2("GM", 2, ends: :envelope, dc: :keep), sfz("p.sfz", ends: :sample), ends: :sample)', 'font = sf2("GM")')
       expect(fl.upgrade(up, m::Library::FORMAT)).to equal(up)
       # (format 1 text gains both changes)
       expect(fl.upgrade("library 1\nclip :x, tween([0, 1])\ninstrument :y do |midi|\n  sfz('p.sfz').sampler(midi)\nend\n", 1)).to include(

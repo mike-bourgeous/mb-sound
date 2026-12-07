@@ -431,6 +431,17 @@ module GraphSweep
           looped.play(v) * 0.3 + MB::Sound::Sampler::Instrument.layered(looped, hit).play(v).mixdown * 0.3 + looped.play(v, ends: :sample) * 0.3
         }
       }],
+      # The DC filter of SoundFont instruments (sf2-dc-1, Instrument dc:
+      # :remove, Synth highpass:): looped samples with an offset, the
+      # sampler synth's mix highpassed in place, mono and per stereo channel
+      ['sampler DC filter after the voices (dc: :remove)', ->(c) {
+        d = Numo::SFloat.cast(Array.new(2400) { |i| Math.sin(i * 0.07) * 0.5 + 0.2 })
+        smp = MB::Sound::Sample[d].looped(400...2400)
+        wide = MB::Sound::Sample[[d, d * 0.5]].looped(400...2400)
+        mono = MB::Sound::Sampler::Instrument.new(dc: :remove, envelope: [0.002, 0.02, 0.6, 0.03]) { |i| i.region(smp) }
+        stereo = MB::Sound::Sampler::Instrument.new(dc: :remove) { |i| i.region(wide) }
+        c.clip.sampler(mono, voices: 2) * 0.3 + c.clip.sampler(stereo, voices: 2).mixdown * 0.3
+      }],
       # A drum kit playing roles (drum-gen-1): a kit with the acoustic
       # SoundFont layout (one-key regions 35..61, ZoneMap envelopes, two
       # layers) moved by its Drums::Roles map, played by a beats clip of

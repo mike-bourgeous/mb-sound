@@ -84,8 +84,8 @@ RSpec.describe 'Loading SoundFont kits', :aggregate_failures do
     end
 
     # A fresh copy of the kit's font (its own samples and tables).
-    def fresh_kit(name)
-      MB::Sound.sf2(SF2Writer.drum_kit(tmp_path("#{name}.sf2"), keys: [36, 38, 42, 46, 49, 51], name: 'Spec GM Kit', bank: 128, velocity_layers: 2), preset: [128, 0])
+    def fresh_kit(name, dc: :remove)
+      MB::Sound.sf2(SF2Writer.drum_kit(tmp_path("#{name}.sf2"), keys: [36, 38, 42, 46, 49, 51], name: 'Spec GM Kit', bank: 128, velocity_layers: 2), preset: [128, 0], dc: dc)
     end
 
     # 4 s of +inst+ playing the beat, +change+ (a Proc run in the Session's
@@ -146,11 +146,15 @@ RSpec.describe 'Loading SoundFont kits', :aggregate_failures do
       # (a generator that plays 38 though its values: say only 36)
       liar = -> { MB::Sound.swap(:drums, MB::Sound.generate(1.bar, values: [36]) { |_c, _d| [[0r, 1/16r, 36, 1.0], [1/4r, 1/16r, 38, 1.0]] }.loop) }
       reached = nil
-      expect { reached, = render_path(kit, liar, frames: 192_000) }.to output(/Spec GM Kit: key 38 had no playback table yet; building the rest of the kit's tables/).to_stdout
+      # (dc: :keep: the missing first buffer would otherwise linger in the
+      # DC filter's state, a decaying difference in every later buffer;
+      # the same samples, so built(kit) sees this kit's tables)
+      keep = MB::Sound.sf2(kit_path, preset: [128, 0], dc: :keep)
+      expect { reached, = render_path(keep, liar, frames: 192_000) }.to output(/Spec GM Kit: key 38 had no playback table yet; building the rest of the kit's tables/).to_stdout
       expect(built(kit).length).to eq(12) # (every key: the rest of the kit)
       MB::Sound.live = false
       allow(MB::Sound::Sampler::Reach).to receive(:for).and_return(nil)
-      full, = render_path(fresh_kit('full_net'), liar, frames: 192_000)
+      full, = render_path(fresh_kit('full_net', dc: :keep), liar, frames: 192_000)
       differ = reached.each_index.reject { |i| reached[i] == full[i] }
       expect(differ.length).to be_between(1, 2) # (the first hit's first buffer only)
     ensure
