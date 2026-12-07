@@ -20,8 +20,7 @@ RSpec.describe('bin/ui_check.rb', :aggregate_failures) do
     rescue EOFError, Errno::EIO
       break
     end
-    Process.wait(pid)
-    expect($?).to be_success
+    expect(wait_for_exit(pid, 'bin/ui_check.rb')).to be_success
     text = MB::U.remove_ansi(out)
     expect(text).to include('Ambiguous width:   1 column')
     expect(text).to match(/Mode 2004: +yes/)

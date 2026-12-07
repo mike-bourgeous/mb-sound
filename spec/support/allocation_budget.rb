@@ -84,6 +84,31 @@ module AllocationBudget
     RSpec.current_example.example_group_instance.skip(reason)
   end
 
+  # How many objects per call above a baseline still count as allocating
+  # nothing per call (see .objects_per_call): under one, so a path that
+  # allocates even one object a call fails, with room for a few strays.
+  PER_CALL_MARGIN = 0.5
+
+  # The objects allocated per call of the block, over +calls+ calls after
+  # +warm+ unmeasured ones, with GC off (a Float).  GC.stat counts every
+  # thread's allocations, so a few objects another thread allocates (a
+  # waiter reaping a child process an earlier example started, a reader
+  # thread an example left) can land in any window: compare per-call counts
+  # over many calls within PER_CALL_MARGIN, never one window's exact count.
+  # (fixes-25: faders_spec's pan check counted 869 objects against 868 over
+  # 50 buffers in a parallel merge-gate run, and never alone: no stray in
+  # 400 windows quiet, beside 20 busy loops, or after the session specs in
+  # one process.)
+  def self.objects_per_call(calls:, warm: 1)
+    warm.times { yield }
+    GC.disable
+    before = GC.stat(:total_allocated_objects)
+    calls.times { yield }
+    (GC.stat(:total_allocated_objects) - before).to_f / calls
+  ensure
+    GC.enable
+  end
+
   # Runs the block +buffers+ times in the measured window (after the
   # caller's warm-up).  Returns a Result.  Skips the current example when
   # kernels aren't all C (see .unmeasurable), and raises WindowTooBig once

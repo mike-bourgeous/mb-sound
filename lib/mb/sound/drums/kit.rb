@@ -29,7 +29,10 @@ module MB
         # (Drums.pitched?, .reversed?; chop-gen-2).
         # +:silent+ names voices that play but aren't mixed (trigger voices that
         # sidechains read; see Machine::Builder#voice).
-        def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, pitched: false, reversed: false, silent: [], sample_rate: 48000)
+        # +:design_voices+ names every voice the kit's design has, also those
+        # this kit wasn't built with because its source doesn't play them
+        # (see #design_voice?).
+        def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, pitched: false, reversed: false, silent: [], design_voices: nil, sample_rate: 48000)
           raise ArgumentError, 'A drum kit needs at least one voice' if voices.empty?
 
           @clip_notes = clip_notes&.uniq&.freeze
@@ -44,6 +47,7 @@ module MB
           unknown = @silent - @voices.keys
           raise ArgumentError, "No voice #{unknown.first.inspect} to make silent" unless unknown.empty?
           @machine = machine
+          @design_voices = (design_voices || @voices.keys).map(&:to_sym).freeze
           @sample_rate = sample_rate.to_f
           @buf = nil
           @copier = nil
@@ -75,6 +79,15 @@ module MB
 
         # The silent voices' names (played, never mixed).
         attr_reader :silent
+
+        # True if the kit's design has a voice named +name+, whether or not
+        # this kit plays it: a kit built for a clip has only the voices that
+        # clip plays (a breakdown scene's grid without the kick), so a
+        # sidechain reading `only: :kick` from it reads silence as it should
+        # (Session::Buses#attach_bus_spies says nothing then; fixes-25).
+        def design_voice?(name)
+          @design_voices.include?(name)
+        end
 
         def sample(count)
           @buf = Numo::SFloat.zeros(count) if @buf.nil? || @buf.length != count

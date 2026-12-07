@@ -58,7 +58,7 @@ RSpec.describe('bin/sound.rb with the band', :aggregate_failures) do
     expect(lines[row]).to start_with('sound.rb [3]'), text.call
     expect(col).to eq(lines[row].rstrip.length + 1)
     type.("exit\r")
-    Process.wait(pid)
+    wait_for_exit(pid, 'bin/sound.rb')
   ensure
     begin
       Process.kill(:KILL, pid) if pid

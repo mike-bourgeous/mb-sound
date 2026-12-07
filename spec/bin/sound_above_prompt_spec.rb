@@ -73,9 +73,9 @@ RSpec.describe('bin/sound.rb notices above the prompt', :aggregate_failures) do
     debug = File.read(debug_path)
     %w[warned stderr stdout].each { |k| expect(debug.scan(/# printed at [^:]+: a #{k} notice$/).length).to eq(1), debug }
     type.("exit\r")
-    Process.wait(pid)
+    status = wait_for_exit(pid, 'bin/sound.rb')
     pid = nil
-    expect($?.success?).to eq(true)
+    expect(status.success?).to eq(true)
     # (the deliberate warning passes every Warning hook once, the warning
     # guard's included, before its write waits for Reline: the deferral
     # sits below them; it used to hide the warning from the hooks below it)

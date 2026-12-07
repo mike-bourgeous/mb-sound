@@ -719,6 +719,13 @@ module MB
           all = (found || nodes.flat_map { |n| [n, *n.graph] }).uniq
           onlys.each do |only|
             node = all.find { |n| bus_named?(n, only) }
+            # A drum kit whose design has the voice, built for a clip that
+            # doesn't play it (a scene's grid without the kick), reads
+            # silence as it should: no notice, and the cause's state stays
+            # (fixes-25: a scene's cymbal-only grid and a kick grid taking
+            # turns on one tr808 track said so at every cymbal launch)
+            next if node.nil? && all.any? { |n| n.is_a?(Drums::Kit) && n.design_voice?(only) }
+
             if node.nil?
               # (once per cause: a scene launch or rebuild of the same graph
               # kind warned again each time, four times in one take; it warns

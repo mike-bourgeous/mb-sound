@@ -119,6 +119,31 @@ RSpec.describe(MB::Sound::FastResample, :aggregate_failures) do
       expect(r.read(100)).to equal(short)
     end
 
+    # fixes-25: libsamplerate keeps the callback data pointer it was given at
+    # creation, which was the resampler's own VALUE; after GC.compact moved
+    # the resampler, its next read raised "Callback is NilClass, not a Proc"
+    # (the old slot's ivars).  It now gets a malloc'd struct that GC updates.
+    # (In a child process: a stale pointer may also crash.)
+    it 'reads on after GC.compact moves the resampler' do
+      so = File.expand_path('../../../../lib/mb/sound/fast_resample.so', __dir__)
+      code = <<~'RUBY'
+        require "bundler/setup"; require "numo/narray"; require "objspace"; require "json"; require ARGV[0]
+        make = -> { pos = 0; MB::Sound::FastResample.new(0.75, :libsamplerate_fastest) { |n| x = Numo::SFloat.new(n).seq(pos) * 1e-3; pos += n; x } }
+        ref = make.()
+        want = Array.new(12) { ref.read(100).dup }
+        r = make.()
+        got = Array.new(6) { r.read(100).dup }
+        before = JSON.parse(ObjectSpace.dump(r))["address"]
+        GC.verify_compaction_references(expand_heap: true, toward: :empty)
+        moved = JSON.parse(ObjectSpace.dump(r))["address"] != before
+        6.times { got << r.read(100).dup }
+        puts "moved=#{moved} same=#{got == want}"
+      RUBY
+      out = `ruby -e #{code.shellescape} #{so.shellescape} 2>&1`
+      expect($?).to be_success, out
+      expect(out.lines.last).to eq("moved=true same=true\n"), out
+    end
+
     # (batch 22's memcheck, fix-batch22: libsamplerate's linear converter
     # read the frame before a one-frame block, an invalid read from
     # Resample.lookahead's one-frame feeding, and kept a pointer into the

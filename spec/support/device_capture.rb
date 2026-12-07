@@ -22,9 +22,15 @@ module DeviceCapture
   def self.size(frames) = frames + LEAD
 
   # The capture as one SFloat of interleaved frames, and the frame index of
-  # its first nonzero sample (nil if every sample so far is zero).
+  # its first nonzero sample (nil if every sample so far is zero).  The
+  # capture is empty until the device thread copies its first period, and
+  # from_binary raises "string is empty or too short" for an empty String
+  # (fast_audio_spec failed so once under load, fixes-25).
   def capture_and_start(pb)
-    x = Numo::SFloat.from_binary(pb.captured)
+    bytes = pb.captured
+    return [Numo::SFloat[], nil] if bytes.nil? || bytes.bytesize < 4
+
+    x = Numo::SFloat.from_binary(bytes)
     nz = x.ne(0).where
     [x, nz.empty? ? nil : nz[0] / pb.device_channels]
   end

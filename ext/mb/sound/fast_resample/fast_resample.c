@@ -38,20 +38,56 @@ static ID sym_zeros;
 	} \
 }
 
-static void deinit_samplerate_state(void *state)
+// The libsamplerate handle and the FastResample object it reads for (the
+// callback data libsamplerate hands read_callback).  libsamplerate keeps the
+// callback data pointer from src_callback_new for good, so it points at this
+// struct (malloc'd, never moved), not at the Ruby object: GC.compact moves
+// Ruby objects, and a moved resampler's old slot gave the callback a nil
+// @callback ("Callback is NilClass, not a Proc", fixes-25).  The owner is
+// marked movable and updated after compaction (state_compact).
+struct mbfr_state {
+	SRC_STATE *src;
+	VALUE owner;
+};
+
+static void state_mark(void *ptr)
 {
-	if (state) {
-		mbfr_debug("Closing libsamplerate at %p\n", state);
-		SRC_STATE *src_state = state;
-		src_delete(src_state);
+	struct mbfr_state *s = ptr;
+	rb_gc_mark_movable(s->owner);
+}
+
+static void state_compact(void *ptr)
+{
+	struct mbfr_state *s = ptr;
+	s->owner = rb_gc_location(s->owner);
+}
+
+static void deinit_samplerate_state(void *ptr)
+{
+	struct mbfr_state *s = ptr;
+	if (s->src) {
+		mbfr_debug("Closing libsamplerate at %p\n", (void *)s->src);
+		src_delete(s->src);
+		s->src = NULL;
 	}
+	xfree(s);
+}
+
+static size_t state_memsize(const void *ptr)
+{
+	(void)ptr;
+	return sizeof(struct mbfr_state); // (libsamplerate's own state isn't counted)
 }
 
 static const rb_data_type_t state_type_info = {
 	.wrap_struct_name = "mb-sound-resample-SRC_STATE",
 	.function = {
+		.dmark = state_mark,
 		.dfree = deinit_samplerate_state,
+		.dsize = state_memsize,
+		.dcompact = state_compact,
 	},
+	.flags = RUBY_TYPED_FREE_IMMEDIATELY,
 };
 
 /**
@@ -97,7 +133,12 @@ static VALUE ruby_read(VALUE self, VALUE count)
 	VALUE buf = rb_ivar_get(self, sym_atbuf);
 
 	VALUE state = rb_ivar_get(self, sym_atstate);
-	SRC_STATE *src_state = TypedData_Get_Struct(state, SRC_STATE, &state_type_info, src_state);
+	struct mbfr_state *s;
+	TypedData_Get_Struct(state, struct mbfr_state, &state_type_info, s);
+	SRC_STATE *src_state = s->src;
+	if (src_state == NULL) {
+		rb_raise(rb_eRuntimeError, "The resampler has no libsamplerate state");
+	}
 
 	double ratio = NUM2DBL(rb_ivar_get(self, sym_atratio));
 	float *ptr = (float *)(nary_get_pointer_for_write(buf) + nary_get_offset(buf));
@@ -157,7 +198,7 @@ static VALUE ruby_read(VALUE self, VALUE count)
  */
 static long read_callback(void *data, float **audio)
 {
-	VALUE self = (VALUE)data;
+	VALUE self = ((struct mbfr_state *)data)->owner;
 	VALUE block = rb_ivar_get(self, sym_atcallback);
 	VALUE block_class = rb_class_of(block);
 	if (block_class != rb_cProc) {
@@ -336,15 +377,17 @@ static VALUE ruby_fast_resample_initialize(int argc, VALUE *argv, VALUE self)
 	rb_funcall(self, rb_intern("setup_converter_type"), 1, mode);
 
 	mbfr_debug("Creating libsamplerate handle");
+	struct mbfr_state *s;
+	VALUE state = TypedData_Make_Struct(class_const(self, "SrcState"), struct mbfr_state, &state_type_info, s);
+	s->src = NULL;
+	s->owner = self;
+	rb_ivar_set(self, sym_atstate, state);
+
 	int error = 0;
-	SRC_STATE *src_state = src_callback_new(read_callback, FIX2INT(rb_iv_get(self, "@mode_id")), 1, &error, (void *)self);
-	if (src_state == NULL) {
+	s->src = src_callback_new(read_callback, FIX2INT(rb_iv_get(self, "@mode_id")), 1, &error, s);
+	if (s->src == NULL) {
 		rb_raise(rb_eRuntimeError, "Error %d initializing libsamplerate: %s", error, src_strerror(error));
 	}
-
-	// TODO: Add size tracking for Ruby's GC
-	VALUE state = TypedData_Wrap_Struct(class_const(self, "SrcState"), &state_type_info, src_state);
-	rb_ivar_set(self, sym_atstate, state);
 
 	mbfr_debug("Initialization complete");
 

@@ -540,6 +540,31 @@ RSpec.describe(MB::Sound::Session::Buses) do
       expect { session.add(0.1.constant, name: :drums, fade: 0) }.to output(/:drums has no node named :kick for a sidechain \(a drum voice, or a node given .named\(:kick\)\); it reads silence/).to_stderr
     end
 
+    # fixes-25 (session fuzz seed 559004): a tr808 track taking turns
+    # between a scene's cymbal-only grid and a kick grid said the line at
+    # every cymbal launch (a kit built for a clip has only the voices the
+    # clip plays).  The design has a kick, so the reader reads silence as
+    # it should and nothing is said; a design without one still says so.
+    it 'says nothing for a drum kit whose design has the voice its clip does not play' do
+      session.add(session.bus_tap(:drums, only: :kick) * 0, name: :rd)
+      expect {
+        2.times do
+          session.add(MB::Sound.tr808(MB::Sound.grid(4, cymbal: 'x...').loop), name: :drums, fade: 0)
+          run(800)
+          session.add(MB::Sound.tr808(MB::Sound.grid(4, kick: 'x...').loop), name: :drums, fade: 0)
+          run(800)
+        end
+        session.add(MB::Sound.tr909(MB::Sound.grid(4, ride: 'x...').loop), name: :drums, fade: 0)
+        run(800)
+      }.not_to output.to_stderr
+
+      m = MB::Sound.kit { voice(:thud) { |h| h.body(60, decay: 0.05) } }
+      thud = m.kit(m.grid(4, thud: 'x...').loop)
+      expect(thud.design_voice?(:kick)).to eq(false)
+      expect(thud.design_voice?(:thud)).to eq(true)
+      expect { session.add(thud, name: :drums, fade: 0) }.to output(/:drums has no node named :kick for a sidechain/).to_stderr
+    end
+
     # Kez's K10 (panel 2): a bus chain running its input through a Synth
     # failed ("A master effects chain asked for 799 samples, but the mix
     # buffer has 800"): a lane waking inside a buffer (the send turned up

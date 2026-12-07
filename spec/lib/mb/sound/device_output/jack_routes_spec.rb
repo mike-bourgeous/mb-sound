@@ -86,6 +86,7 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
     allow(MB::Sound::FastAudio).to receive(:jack_connect) { |a, b| g.connect(a, b) }
     allow(MB::Sound::FastAudio).to receive(:jack_disconnect) { |a, b| g.disconnect(a, b) }
     allow(MB::Sound::FastAudio).to receive(:jack_connections) { |p| g.connections(p) }
+    MB::Sound::Jack.instance_variable_get(:@own_unlinks).clear # (Jack.disconnect's memory is the process's)
   end
 
   GRACE = MB::Sound::DeviceOutput::JackRoutes::ROUTE_GRACE
@@ -240,6 +241,42 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
     expect(quick.links_lost([])).to eq([['out_1', 'Card B:playback_FL', true], ['out_2', 'Card B:playback_FR', true]])
   end
 
+  # fixes-25: a connection this process removed (Jack.disconnect) counted
+  # as lost with the server when the server went away within
+  # TEARDOWN_WINDOW after it, and was connected again.
+  it 'never connects again what this process disconnected, even when the server goes right after' do
+    # (the server goes before the watch looked)
+    @graph.add_card('Card A')
+    out = FakeRoutedOutput.new(nil)
+    out.now = 1.0
+    MB::Sound::Jack.disconnect('sound:out_1', 'Card A:playback_FL')
+    MB::Sound::Jack.disconnect('sound:out_2', 'Card A:playback_FR')
+    expect(out.links_lost([])).to eq([])
+    expect(out.route_state).to eq(:user)
+    expect(out.waiting_for_ports?).to eq(false)
+    expect(out.check_routes(1.0 + GRACE * 2)).to eq(nil)
+    expect(targets_of(out)).to eq([])
+
+    # (the watch looked first: seen links within the window)
+    @graph.ports.clear
+    @graph.add_card('Card B')
+    other = FakeRoutedOutput.new('Card B')
+    MB::Sound::Jack.disconnect('sound:out_1', 'Card B:playback_FL')
+    MB::Sound::Jack.disconnect('sound:out_2', 'Card B:playback_FR')
+    expect(other.check_routes(0.1)).to eq(nil)
+    expect(other.route_state).to eq(:user)
+    @graph.remove_card('Card B')
+    other.now = 0.2
+    expect(other.links_lost([])).to eq([])
+    expect(other.waiting_for_ports?).to eq(false)
+
+    # (connected again by hand, it counts again)
+    @graph.add_card('Card B')
+    @graph.connect('sound:out_1', 'Card B:playback_FL')
+    other.check_routes(0.3)
+    expect(other.links_lost([['out_1', 'Card B:playback_FL', true]])).to eq([['out_1', 'Card B:playback_FL', true]])
+  end
+
   it 'waits for a named device, and falls back to the physical ports only when asked' do
     @graph.add_card('Card A')
     @graph.add_card('Card B')
@@ -267,7 +304,7 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
   # and its grace over is connected after a look; a note names exactly the
   # ports connected.
   it 'keeps its invariants over random outage shapes' do
-    events = %i[remove_a add_a add_a_renamed remove_renamed rewire user_link restart time]
+    events = %i[remove_a add_a add_a_renamed remove_renamed rewire user_link own_unlink restart time]
     seen = Hash.new(0)
     40.times do |seed|
       rng = Random.new(seed)
@@ -276,6 +313,7 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
       @graph.add_card('Card A') if rng.rand < 0.8
       out = FakeRoutedOutput.new(nil)
       log = []
+      unlinked = [] # (removed by this process: never connected again, fixes-25)
       30.times do
         e = events[rng.rand(events.length)]
         log << e
@@ -292,6 +330,11 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
         when :user_link
           @graph.add_card('Rec', physical: false)
           @graph.connect('sound:out_2', 'Rec:playback_FR')
+        when :own_unlink
+          if (pair = @graph.links.sample(random: rng))
+            MB::Sound::Jack.disconnect(*pair)
+            unlinked << pair
+          end
         when :restart
           remembered = @graph.links.map { |o, other| [o.delete_prefix('sound:'), other, true] }
           out.lost = true
@@ -302,6 +345,7 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
         when :time then out.now += rng.rand * 2 * GRACE
         end
         links_mid = @graph.links.dup
+        unlinked -= links_mid # (connected again by hand: it counts again)
         note = out.check_routes(out.now)
         where = "seed #{seed}: #{log.inspect}"
         seen[out.route_state] += 1
@@ -311,6 +355,7 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
         if note&.key?(:connected)
           expect(note[:connected].sort).to eq((@graph.links - links_mid).map(&:last).sort), where
         end
+        expect(@graph.links & unlinked).to eq([]), "#{where} (connected again after this process disconnected it)"
         if user_before && e != :restart
           expect(@graph.links - links_mid).to eq([]), "#{where} (connected while rewired by hand)"
         end

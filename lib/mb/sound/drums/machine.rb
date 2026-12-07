@@ -269,7 +269,7 @@ module MB
           if outputs == :mix
             clip_notes = source.is_a?(Sequence::Clip) && !source.performed? ? voices.keys.flat_map { |v| gm_notes(v, map) } : nil
             k = Kit.new(voices, machine: @name, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: flams,
-                                pitched: pitched, reversed: reversed, silent: silent)
+                                pitched: pitched, reversed: reversed, silent: silent, design_voices: names)
             # (a copy for the RENDER pane: the same design, knobs, and seeds
             # from another source; hand-tune-1)
             k.copier = ->(src, names) {

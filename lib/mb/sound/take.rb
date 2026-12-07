@@ -31,7 +31,7 @@ module MB
       # verse idea')`; Meta::Carrier), saved as the replay's `meta:`.
       include Meta::Carrier
 
-      # A console line: its +id+, the Ruby +code+, the Stamp where it was
+      # A console line: its +id+ (unique in the process: .next_line_id), the Ruby +code+, the Stamp where it was
       # +issued+, and the timeline positions (+lands+) where each change it
       # made landed, in the order they were made, and the +epoch+ (how many
       # seeks had landed since the take started; see Session#epoch).
@@ -64,7 +64,21 @@ module MB
       # plays.
       TRANSPORT_PLAY = /\A\s*play\s*(\(\s*\)|\(?\s*(at|on|in):[^\n]*)?\s*\z/
 
+      # Line ids come from one counter for the process, so they are unique
+      # across takes: the change journal is the session's, and its entries,
+      # undo steps, and hand-tune history rows name the line that made them
+      # by id (fixes-25: ids counted from 1 in every take, so a second take
+      # on one session, after Take.restart, claimed the first one's changes
+      # in #entries).
+      @line_ids = 0
+      @line_id_lock = Mutex.new
+
       class << self
+        # A new console line id (see above).
+        def next_line_id
+          @line_id_lock.synchronize { @line_ids += 1 }
+        end
+
         # The console's take, created when first needed.
         def current
           @current ||= new
@@ -191,7 +205,6 @@ module MB
       def initialize(session: nil)
         @session = session
         @lines = []
-        @next_id = 0
         @mutex = Mutex.new
         @start = start_state
         @start_epoch = (@session || Session.default).epoch
@@ -274,8 +287,7 @@ module MB
           return nil
         end
         line = @mutex.synchronize {
-          @next_id += 1
-          Line.new(id: @next_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
+          Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
                    held: session.pause_held_frames, started: MB::U.clock_now)
         }
         @mutex.synchronize { @lines << line }

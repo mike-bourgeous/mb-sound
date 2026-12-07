@@ -1,3 +1,5 @@
+require_relative '../../../../support/allocation_budget'
+
 RSpec.describe(MB::Sound::Session::Faders) do
   # 120 BPM at 48kHz: one bar (a whole note) is 96000 frames, a beat 24000
   def new_session(channels: 1)
@@ -383,6 +385,8 @@ RSpec.describe(MB::Sound::Session::Faders) do
       expect(r[4800]).to be_within(1e-6).of(0.25 + 0.125)
     end
 
+    # (per buffer within a margin: one window's exact count failed once in
+    # a parallel run, 869 objects against 868; AllocationBudget.objects_per_call)
     it 'allocates nothing per buffer while it and the level hold still' do
       count = ->(pan) {
         s = stereo_session
@@ -390,17 +394,11 @@ RSpec.describe(MB::Sound::Session::Faders) do
           s.add(0.5.constant, name: :a, on: :now)
           s.level(:a, -6.db)
           s.pan(:a, 0.3) if pan
-          20.times { s.process_buffer(128) }
-          GC.disable
-          before = GC.stat(:total_allocated_objects)
-          50.times { s.process_buffer(128) }
-          GC.stat(:total_allocated_objects) - before
-        ensure
-          GC.enable
+          AllocationBudget.objects_per_call(calls: 50, warm: 20) { s.process_buffer(128) }
         end
       }
       base = count.(false)
-      expect(count.(true)).to be <= base
+      expect(count.(true)).to be < base + AllocationBudget::PER_CALL_MARGIN
     end
 
     it 'goes into set documents and takes, which bring it back' do

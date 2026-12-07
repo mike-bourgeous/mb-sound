@@ -88,7 +88,7 @@ RSpec.describe('bin/sound.rb console keys', :aggregate_failures) do
     d = MB::U.clock_now + 10
     sleep 0.05 while lock.synchronize { vt.alt? } && MB::U.clock_now < d
     type.("exit\r")
-    Timeout.timeout(20) { Process.wait(pid) }
+    wait_for_exit(pid, 'bin/sound.rb', timeout: 20)
     pid = nil
   ensure
     if pid

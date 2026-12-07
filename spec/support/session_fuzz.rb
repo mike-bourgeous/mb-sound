@@ -1180,16 +1180,26 @@ module SessionFuzz
   # the soaks' (FUZZ=N FUZZ_BASE=n).  Generation steps are drawn last, so
   # these seeds keep their songs and only gain lines as COMMANDS grows;
   # measure again if the example creeps over its budget.
+  # Measured again (fixes-25, Mac container, master-ai 1ef43ef0f plus
+  # fixes-25; SessionFuzz.run_seed alone, CPU seconds): the songs had grown,
+  # median 4.9 s, p90 8.6 s, and ten seeds cost 10.3-53 s (827255 at 53:
+  # a spectral-stretch follow, 5 s of CPU a render); the file once took
+  # 198.9 s under load after console-answers-1 added a command (105.5 s
+  # in another loaded run).  Those ten are left out:
+  # the 92 kept cost 1.2-8.6 s (median 4.6) and keep every command but
+  # the dropped songs' halftime/house beat morph and bd/ch/cp grid rows;
+  # five kept songs still play spectral stretches.  Seeds 1 and 2 cost
+  # 8.1 and 7.4 s.
   EVERYDAY_SEEDS = [
     103495, 105519, 121052, 156356, 161133, 169386, 194854, 195840, 215611, 224210,
     242173, 281250, 282850, 295180, 295204, 318521, 331786, 340015, 345139, 345535,
-    350753, 354448, 362524, 370295, 371922, 387032, 393013, 393581, 395173, 396886,
-    413948, 414667, 419332, 423291, 430570, 432939, 436883, 441999, 443310, 468211,
-    469182, 474769, 488310, 499881, 507764, 510169, 518908, 523688, 524498, 527384,
+    350753, 354448, 362524, 370295, 371922, 393013, 393581, 395173, 396886,
+    413948, 414667, 436883, 441999, 468211,
+    474769, 499881, 507764, 510169, 518908, 523688, 524498, 527384,
     532608, 534638, 538638, 557012, 559004, 560308, 564179, 598498, 642094, 644507,
     655780, 659380, 665945, 680343, 696342, 697083, 698722, 702441, 719842, 727767,
     730500, 745345, 750702, 751387, 778817, 794890, 798544, 807664, 808442, 808905,
-    816662, 816923, 827255, 842611, 866456, 866902, 870180, 875845, 883005, 888440,
+    816662, 816923, 842611, 866456, 870180, 875845, 883005, 888440,
     900366, 929176, 939644, 946684, 948406, 949185, 971206, 977174, 980429, 985309,
     990681, 996681,
   ].freeze

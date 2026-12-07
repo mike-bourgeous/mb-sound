@@ -10,6 +10,14 @@ RSpec.describe(MB::Sound::Jack, :aggregate_failures) do
     saved.each { |k, v| v ? ENV[k] = v : ENV.delete(k) }
   end
 
+  # (fixes-25: JackRoutes never connects again what this process removed,
+  # which it knows only from Jack.disconnect)
+  it 'is the only place in lib that disconnects JACK ports' do
+    root = File.expand_path('../../../../lib', __dir__)
+    hits = Dir[File.join(root, '**/*.rb')].reject { |f| f.end_with?('/mb/sound/jack.rb') }.select { |f| File.read(f).include?('FastAudio.jack_disconnect') }
+    expect(hits.map { |f| f.delete_prefix("#{root}/") }).to eq([]), 'disconnect through MB::Sound::Jack.disconnect (DeviceOutput::JackRoutes reads what it removed)'
+  end
+
   context 'with a JACK server' do
     before(:context) { @jack_error = JackDummy.start }
     after(:context) { JackDummy.stop }
