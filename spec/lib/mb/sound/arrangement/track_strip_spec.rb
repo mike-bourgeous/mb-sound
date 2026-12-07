@@ -195,7 +195,7 @@ RSpec.describe('a track as a channel strip', :aggregate_failures) do
       s, l, r = run(defined, buffers: 4)
       text = MB::Sound::GraphIO.dump(s.arrangement, name: 'strip')
       expect(MB::Sound::GraphIO::FORMATS.key(:track_strip_options)).to eq(21)
-      expect(text).to include('graph 21, name: "strip", kind: :set')
+      expect(text).to include(%{graph #{MB::Sound::GraphIO::FORMAT}, name: "strip", kind: :set}) # (the current format: 21 or later)
       expect(text).to include("track :pad, 0.5.constant, level: -11.6.db, pan: -0.3\n")
       expect(text).to include("track :keys, 0.25.constant, level: 0.5\n") # (0.5 is no round number of dB: the gain itself)
       expect(text).not_to include('knob :"pad/level"')
