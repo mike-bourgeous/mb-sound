@@ -1,6 +1,6 @@
-# The un- words' table loads with ErrorFormat: help itself loads only on
-# first use (HelpAutoload), and word guesses read the table before that.
-require_relative 'help/opposites'
+# The un- words' table (MB::Sound::Opposites) loads with ErrorFormat: help
+# itself loads only on first use (HelpAutoload), and must not load here.
+require_relative 'opposites'
 
 module MB
   module Sound
@@ -122,7 +122,7 @@ module MB
       # The word guess for console word +name+ (WORD_GUESSES, then
       # Help::Opposites' un- words), or nil.
       def word_guess(name)
-        WORD_GUESSES[name] || Help::Opposites.word_guesses[name]
+        WORD_GUESSES[name] || Opposites.word_guesses[name]
       end
 
       # Console words for emptying the set, and what does it (ux-friction-3:
