@@ -26,12 +26,27 @@ module MB
       # linear gain, 0..MAX_LEVEL, default 1, made when first set:
       # #key_level), applied to every reader of the name, `only:` readers
       # included.
+      #
+      # Beside the level sits the player's pan (track-strip-1, the
+      # maintainer, 2026-12-06: "instrument -> fx -> gain+pan (with
+      # pre/post-fader sends branching appropriately)"): the knob
+      # :"name/pan" (-1..1, default 0, made when first set: #pan), on the
+      # balance law for mono and stereo players alike, so the center is
+      # unity and an unpanned player renders as before.  It multiplies each
+      # side's post-fader product (#pan_ramps): the main out, stems, and
+      # post-fader sends hear it; readers and pre-fader sends don't.
       module Faders
         # The highest level: +12 dB.
         MAX_LEVEL = 4.0
 
         # The range of every level knob.
         LEVEL_RANGE = (0.0..MAX_LEVEL).freeze
+
+        # The range of every pan knob: -1 left, 0 the center, 1 right.
+        PAN_RANGE = (-1.0..1.0).freeze
+
+        # Pan gains below this are silence (a hard pan's far side).
+        PAN_FLOOR = 1e-9
 
         # The name of player name +name+'s level knob (:"bass/level").
         def level_name(name)
@@ -128,14 +143,66 @@ module MB
           }
         end
 
-        # The strip knob that +name+ (:"bass/level" or :"kick/key") names,
-        # made at unity if it wasn't yet, or nil if +name+ is neither.
+        # The name of player name +name+'s pan knob (:"pad/pan").
+        def pan_name(name)
+          Name.pan(name)
+        end
+
+        # The pan knob of player name +name+ (of the track whose monitor or
+        # cue player it is), or nil if none was made.
+        def pan_fader(name)
+          owner = Name[name].strip_owner
+          pan = @pan_fader_names[owner] ||= Name.pan(owner)
+          @knob_lock.synchronize { @knobs[pan] }
+        end
+
+        # The pan knob of player name +name+, made at the center if there
+        # is none.  Returns nil if the name is taken by something else
+        # (after MB::Sound.live_error).
+        def pan_fader!(name)
+          raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.is_a?(Symbol) || name.is_a?(Integer)
+          pan_fader(name) || knob(pan_name(Name[name].strip_owner), 0.0, range: PAN_RANGE)
+        end
+
+        # Sets player name +name+'s pan (see the module comment): where its
+        # strip places it, from -1 (left) through 0 (the center, where it
+        # plays as if there were no pan) to 1 (right), on the balance law
+        # (PanLaws.balance: the favored side stays at full level, the other
+        # fades out), after its level, before its post-fader sends and main
+        # out.  The same values, launch points, and ramps as #level (a
+        # number, a knob name, or a node to follow).  Without a value,
+        # returns the pan (0.0 when none was set).
+        def pan(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil, start_time: nil)
+          if value.nil?
+            k = pan_fader(name)
+            return k ? k.value.to_f : 0.0
+          end
+          point = LaunchPoint.of(binding) or return nil
+          check_pan_value(value)
+          k = pan_fader!(name) or return nil
+          turn(k.name, value, at: point, over: over, curve: curve, from: from, smooth: smooth, start_time: start_time)
+        end
+
+        # The pans that were set: player name => position (-1..1; a held
+        # value, or where a ramp or follow is now).
+        def pans
+          @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
+            nm = Name[n]
+            h[nm.owner] = k.value.to_f if nm.pan?
+          }
+        end
+
+        # The strip knob that +name+ (:"bass/level", :"kick/key", or
+        # :"pad/pan") names, made at unity (the center) if it wasn't yet,
+        # or nil if +name+ is none of these.
         def strip_knob!(name)
           nm = Name[name]
           if nm.level?
             fader!(nm.owner)
           elsif nm.key?
             key_fader!(nm.owner)
+          elsif nm.pan?
+            pan_fader!(nm.owner)
           end
         end
 
@@ -166,6 +233,79 @@ module MB
         def init_faders
           @fader_names = {} # player name => its level knob's name (built once)
           @key_fader_names = {} # player name => its key level knob's name
+          @pan_fader_names = {} # player name => its pan knob's name
+        end
+
+        def check_pan_value(value)
+          case value
+          when Numeric
+            unless value.real? && value.finite? && PAN_RANGE.cover?(value)
+              raise ArgumentError, "A pan is a position from -1 (left) through 0 (the center) to 1 (right) (got #{value.inspect})"
+            end
+          when Symbol
+            knob!(value)
+          else
+            raise ArgumentError, "A pan is a position from -1 to 1, a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
+          end
+        end
+
+        # Player +p+'s pan gains over the frames [+frame+, +frame+ +
+        # +frames+) for a stereo mix: nil at the center (or with no pan
+        # knob), else [left, right], each nil at unity (the favored side of
+        # the balance law), a Float while the pan holds still (cached per
+        # player: nothing allocated per buffer), or an SFloat while it moves.
+        def pan_gains(p, frame, frames)
+          k = pan_fader(p.name) or return nil
+          v = k.read(frame, frames)
+          if v.is_a?(Numeric)
+            return nil if v == 0
+            cached = p.pan_gains
+            return cached[1] if cached && cached[0] == v
+            l, r = GraphNode::ChannelMixer::PanLaws.balance(v.to_f)
+            # (a hard pan's far side is silent: cos(pi / 2) leaves 9e-17)
+            gains = [l >= 1 ? nil : (l < PAN_FLOOR ? 0.0 : l.to_f), r >= 1 ? nil : (r < PAN_FLOOR ? 0.0 : r.to_f)].freeze
+            p.pan_gains = [v, gains]
+            return gains
+          end
+          # (in double precision, as a held pan is: the center is exactly 1
+          # on both sides, so a glide through it plays it as unity)
+          GraphNode::ChannelMixer::PanLaws.balance(Numo::DFloat.cast(v)).map { |g|
+            g[g.lt(PAN_FLOOR)] = 0.0
+            Numo::SFloat.cast(g)
+          }
+        end
+
+        # The post-fader gain products of player +p+ for each side of a
+        # stereo mix: its strip's +ramp+ (Session#render_player's post-fader
+        # product, nil for unity) times its pan +gains+ (#pan_gains), in a
+        # reused two-element Array.  A side at unity keeps +ramp+ itself; a
+        # steady pan times a steady (frozen, cached) ramp is cached per
+        # player, so a panned player at a steady level allocates nothing
+        # per buffer.
+        def pan_ramps(p, ramp, gains, frames)
+          out = (p.pan_ramps ||= [nil, nil, nil, nil])
+          out[0] = pan_ramp(p, ramp, gains[0], frames, 2)
+          out[1] = pan_ramp(p, ramp, gains[1], frames, 3)
+          out
+        end
+
+        # One side of #pan_ramps (+slot+ is where its cache lives).
+        def pan_ramp(p, ramp, g, frames, slot)
+          return ramp if g.nil?
+          cache = p.pan_ramps
+          steady = g.is_a?(Float) && (ramp.nil? || ramp.frozen?)
+          if steady
+            c = cache[slot]
+            return c[2] if c && c[0].equal?(ramp) && c[1] == g && c[2].length == frames
+            buf = ramp ? (ramp[0...frames] * g).freeze : Numo::SFloat.new(frames).fill(g).freeze
+            cache[slot] = [ramp, g, buf]
+            return buf
+          end
+          if ramp.nil?
+            g.is_a?(Float) ? Numo::SFloat.new(frames).fill(g) : g
+          else
+            ramp * g
+          end
         end
 
         def check_level_value(value)

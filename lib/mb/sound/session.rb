@@ -144,6 +144,8 @@ module MB
         :started, :slow_warned, :loads, :gain, :ramp, :fade_in, :fade_out, :fading_out, :keep,
         :strip_level, :strip_ramp, :asleep, :ring, :asleep_reads, :read_to, :cpu, :cue, :waited,
         :level_buf, # ([value, frozen SFloat] of a steady level; Faders#fader_levels)
+        :pan_gains, # ([value, [left, right]] of a steady pan; Faders#pan_gains)
+        :pan_ramps, # (the reused per-side post-fader products and their caches; Faders#pan_ramps)
         :carried, # ([start, launch] of the player a carrying rebuild replaced, and the transport's seek generation where it landed; see #render_player)
         :handed, # (true for a player whose state a carrying rebuild took: it stops on the swap frame; see #remove_now)
         :clip, # (the clip a track's patch was built for, or nil; see #built_clip)
@@ -2379,7 +2381,7 @@ module MB
             end
           end
 
-          # The strip (contract K7): fade, then level (Faders), then
+          # The strip (contract K7): fade, then level and pan (Faders), then
           # mute/solo; readers hear it pre-fader, before the mute (+reader+
           # below: its fade and key level; Faders#reader_levels)
           fade = fade_ramp(p, base + offset, frames)
@@ -2404,10 +2406,17 @@ module MB
             pre = pre_fader_levels(fade, strip, main)
             pre_mute = pre_fader_levels(fade, nil, main)
           end
+          # The pan, with the level (Faders#pan_gains): each side of a
+          # stereo mix gets its own post-fader product; readers and
+          # pre-fader sends hear the player before it (pre-pan)
+          pans = nil
+          if mix.length == 2 && (pg = pan_gains(p, base + offset, frames))
+            pans = pan_ramps(p, ramp, pg, frames)
+          end
 
           if routed
             reader = bus_tapped?(p.name) ? reader_levels(p, fade, level, base + offset, frames, route_of(p.name)&.trigger) : nil
-            deliver_player(p, data, ramp, mix, stem, offset, frames, reader: reader, pre: pre, pre_mute: pre_mute)
+            deliver_player(p, data, ramp, mix, stem, offset, frames, reader: reader, pre: pre, pre_mute: pre_mute, pans: pans)
           else
             c = -1
             while (c += 1) < mix.length # (no each_with_index: an imemo per player per buffer)
@@ -2416,10 +2425,11 @@ module MB
               next if d.nil? || d.empty?
               d = d.real if d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex)
               len = MB::M.min(d.length, frames)
+              r = pans ? pans[c] : ramp
               # (Kernels.add_at: the same float steps without views)
-              next if Kernels.add_at(m, offset, d, len, ramp)
+              next if Kernels.add_at(m, offset, d, len, r)
               d = d[0...len]
-              d = d * ramp[0...len] if ramp
+              d = d * r[0...len] if r
               m[offset...(offset + len)] = m[offset...(offset + len)] + d
             end
           end

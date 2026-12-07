@@ -392,6 +392,45 @@ module MB
         }
       end
 
+      # Pans track or player +name+ to +value+, from -1 (left) through 0
+      # (the center: as if there were no pan) to 1 (right): the strip's
+      # pan, beside its #level, after the track's instrument and effect
+      # insert (#fx).  A stereo track is balanced (its far side fades out)
+      # and a mono one placed, on one law (the favored side stays at full
+      # level; PanLaws.balance), in a stereo session.  Post-fader sends
+      # follow the pan; pre-fader sends and readers (`duck(:x)`) hear the
+      # track before it.  The same launch points and ramps as #level; the
+      # knob is :"name/pan" (made at the center the first time), so scenes
+      # take `pad: { pan: 0.3 }`.  It stays through a new instrument
+      # (`track :pad, other`), like the level and sends.  Journaled,
+      # undoable, replayed by takes, saved by set documents.  Returns the
+      # journal entry.  With only a name, returns the pan; with nothing,
+      # every pan set so far.
+      #
+      #     pan :hats, 0.3
+      #     pan :pad, -0.5, over: 8       # drifts left over eight bars
+      def pan(name = nil, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil)
+        session = Session.current
+        return session.pans if name.nil?
+        if name.is_a?(Numeric) && !name.is_a?(Integer)
+          return MB::Sound.live_error(ArgumentError.new(
+            "pan takes a name first: pan :hats, #{name.inspect} (a player's number: pan 2, #{name.inspect}); inside a graph, node.pan(#{name.inspect})"
+          ))
+        end
+        name = player_name(name)
+        return session.pan(name) if value.nil?
+        point = LaunchPoint.of(binding) or return nil
+        return nil unless strip_names_known?(:pan, [name])
+        if name.is_a?(Symbol) && session.names.kind(name) == :bus
+          return MB::Sound.live_error(ArgumentError.new(
+            "pan #{name.inspect}: a bus has no pan of its own (its chain places it: bus(#{name.inspect}) { |sig| sig.balance(0.3) }); pan the tracks that feed it"
+          ))
+        end
+        session_command(name, label: "pan #{name.inspect}", kind: :turn) { |s, time|
+          s.pan(name, value, at: point, over: over, curve: curve, from: from, smooth: smooth, start_time: point.given? ? nil : time)
+        }
+      end
+
       # Sets the key level of track or player +name+ to +value+: how hard
       # it drives the sidechain readers that read it (`duck(:kick)`,
       # `bus(:kick)`, `duck(:drums, only: :kick)`).  Readers hear tracks

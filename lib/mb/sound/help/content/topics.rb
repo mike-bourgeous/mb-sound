@@ -1717,12 +1717,18 @@ module MB
 
     Help.topic :mixing, 'Levels, mute, solo, master', group: :perform do
       about <<~TEXT
-        Each track's level is its fader: `level :bass, -6.db` (now, at a
-        launch point, or `over: 4`), unity until set, after its fades and
-        before its mute; scenes take `bass: -6.db` and `turn :bass, 0.5`
-        works too (the level is the knob :"bass/level").  Sidechain
-        readers hear tracks pre-fader; `key_level :kick, -6.db` sets how
-        hard a track drives them (the knob :"kick/key").  Mute and solo
+        A track is a channel strip: its instrument, its effect insert
+        (`fx`), then its fader and pan, then out and its sends.  The level
+        is its fader: `level :bass, -6.db` (now, at a launch point, or
+        `over: 4`), unity until set, after its fades and before its mute;
+        scenes take `bass: -6.db` and `turn :bass, 0.5` works too (the
+        level is the knob :"bass/level").  `pan :hats, 0.3` places it
+        (-1 left, 0 the center, 1 right; the knob :"hats/pan", scenes take
+        `hats: { pan: 0.3 }`); post-fader sends follow it.  Level, pan,
+        `fx`, and sends stay through a new instrument (`track :pad,
+        other`).  Sidechain readers and pre-fader sends hear tracks before
+        the fader and pan; `key_level :kick, -6.db` sets how hard a track
+        drives readers (the knob :"kick/key").  Mute and solo
         with a 5 ms declick or synced fades (muted players sleep); master
         effects run on the whole mix and swap at launch points.  The
         master gain comes before the master chain (a limiter keeps its
@@ -1731,12 +1737,17 @@ module MB
         limiter, no -10 dB master gain); the monitor trim (`help.level`,
         `monitor_gain`) only turns down.
       TEXT
-      commands :level, :key_level, :mute, :unmute, :solo, :unsolo, :mutes, :master, :master_gain, :monitor_gain
+      commands :level, :pan, :key_level, :mute, :unmute, :solo, :unsolo, :mutes, :master, :master_gain, :monitor_gain
       note :arrangement, :master_effects
       see :buses, :dynamics, :mastering
       example 'a level down over a bar' do
         bg :try, 110.hz.saw.at(-20.db).until(2.bars)
         level :try, -12.db, over: 1
+      end
+      example 'a pan across over two bars' do
+        bg :try, 220.hz.triangle.at(-20.db).until(3.bars)
+        pan :try, -1
+        pan :try, 1, over: 2
       end
       example 'a quick master chain' do
         bg :try, 110.hz.saw.at(-20.db).until(2.bars)

@@ -78,6 +78,7 @@ module MB
       # |                     | input name, not a player)                   |
       # | :"bass/level"       | player :bass's level knob (#level?)         |
       # | :"kick/key"         | player :kick's key level knob (#key?)       |
+      # | :"pad/pan"          | player :pad's pan knob (#pan?)              |
       # | :"bass/cutoff"      | a track knob (a patch param, a live literal)|
       # | :"dub/space"        | rack :dub's knob :space                     |
       # | :"bass/dub/space"   | that knob's instance in player :bass        |
@@ -105,6 +106,10 @@ module MB
         # The leaf of a player's key level knob (Session::Faders): how hard
         # it drives the sidechain readers that read it.
         KEY = 'key'
+
+        # The leaf of a player's pan knob (Session::Faders): where the
+        # strip places it between left and right, with its level.
+        PAN = 'pan'
 
         # (parsed names; cleared when it grows past CACHE_LIMIT)
         @cache = {}
@@ -171,9 +176,14 @@ module MB
             join(name, KEY)
           end
 
+          # Player +name+'s pan knob name (:"pad/pan").
+          def pan(name)
+            join(name, PAN)
+          end
+
           # Leaves that mean something of their own (#monitor?, #cue?,
-          # #level?, #key?), which a track param's knob can't take.
-          RESERVED_LEAVES = [MONITOR, CUE, LEVEL, KEY].freeze
+          # #level?, #key?, #pan?), which a track param's knob can't take.
+          RESERVED_LEAVES = [MONITOR, CUE, LEVEL, KEY, PAN].freeze
 
           # Track +track+'s knob for patch param +param+ (:"bass/cutoff"):
           # the one knob name rule for preset params, bound literals, and
@@ -271,6 +281,11 @@ module MB
         # True for a player's key level knob name (:"kick/key").
         def key?
           @parts.length == 2 && @parts.last == KEY
+        end
+
+        # True for a player's pan knob name (:"pad/pan").
+        def pan?
+          @parts.length == 2 && @parts.last == PAN
         end
 
         # The track whose monitor player this is (:lead for :"lead/live"),
