@@ -84,7 +84,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :record, :stop_record, :pause, :play_on].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :record, :stop_record, :pause, :play_on].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal

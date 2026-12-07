@@ -747,6 +747,16 @@ module MB
           k
         end
 
+        # Forgets knob +name+'s MIDI controller (learned, bound, or
+        # declared) and stops a learn still waiting (the opposite of
+        # #learn).  Through the change queue like #learn, so a take replays
+        # it on the same frame.  Returns the knob.
+        def unlearn(name)
+          k = knob!(name)
+          change(:unlearn, k.name, now, data: {}) { |_t| k.cc = nil }
+          k
+        end
+
         # Makes knob +name+ follow MIDI controller +cc+ on #knob_midi (or
         # +stream+).  Returns the knob.
         def bind_cc(name, cc, stream: nil)

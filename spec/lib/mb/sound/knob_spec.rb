@@ -713,10 +713,29 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
       expect(d[480]).to be_within(1e-6).of(0.1)
       expect(d[-1]).to be_within(1e-6).of(0.2)
     end
+
+    # (console-answers-1, the maintainer's 2026-12-06 "add unlearn")
+    it 'forgets a bound or declared controller, and a learn still waiting, with unlearn' do
+      ev = MB::Sound::MIDI::Event
+      session.knob_midi = cc_stream(ev.cc(20, 0.1, time: 0.01r), ev.cc(21, 0.2, time: 0.02r))
+      k = session.knob(:x, 0.5, smooth: 0, takeover: :jump, cc: 20)
+      w = session.knob(:w, 0.5, smooth: 0, takeover: :jump)
+      session.learn(:w)
+      expect(session.unlearn(:x)).to equal(k)
+      session.unlearn(:w)
+      session.add(k + w, name: :x, on: :now)
+      d = render(session, 4800)
+      expect(k.cc).to be_nil
+      expect(w.cc).to be_nil
+      expect(w.learning?).to eq(false)
+      expect(d.to_a.uniq).to eq([1.0])
+      expect(session.journal.changes.map(&:kind).count(:unlearn)).to eq(2)
+      expect(session.knob_info[:x]).not_to include('cc')
+    end
   end
 
   describe 'console names' do
-    names = %i[knob knobs turn move snap snaps recall xfade crossfade learn]
+    names = %i[knob knobs turn move snap snaps recall xfade crossfade learn unlearn]
 
     it 'are KnobMethods, not Kernel or Object methods, and not Pry commands' do
       require 'pry'

@@ -1662,7 +1662,9 @@ module MB
     Help.topic :knobs, 'Knobs and snapshots', group: :perform do
       about <<~TEXT
         Named values that graphs read (`knob(:cut)`) and you turn, with
-        ramps, launch points, MIDI learn, snapshots, and crossfades.  Turns
+        ramps, launch points, MIDI learn (`learn :cut` takes the next
+        controller moved, `unlearn :cut` forgets it), snapshots, and
+        crossfades.  Turns
         are journaled and undoable.  Read a knob before defining it and it
         starts at 0.5 of 0..1 (with a note); `knob :cut,
         (100.hz..8000.hz).at(800.hz)` later sets it up, and whatever reads
@@ -1700,7 +1702,7 @@ module MB
         energy: [0.8, over: 4] }`.  A name the track doesn't have suggests
         its knobs.
       TEXT
-      commands :knob, :knobs, :turn, :snap, :snaps, :recall, :xfade, :learn, :smooth_gesture
+      commands :knob, :knobs, :turn, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :smooth_gesture
       note :arrangement
       see :sets, :now
       example 'a filter knob' do
