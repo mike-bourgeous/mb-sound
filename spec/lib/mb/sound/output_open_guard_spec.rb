@@ -34,6 +34,7 @@ module OutputOpenSites
 
   # "file#method" => why it may open the output, or how it checks first.
   OPENERS = {
+    'lib/mb/sound/debug_methods.rb#debug_dump' => "reads the output for audio.txt only when Session#output_open?",
     'lib/mb/sound/device_report.rb#poll' => 'reads the output only when Session#output_open?',
     'lib/mb/sound/dropout_probe.rb#attach_output' => 'returns while the session has no output (output_open?), each poll looks again',
     'lib/mb/sound/dropout_probe.rb#meta' => 'reads the buffer size only once an output is attached',

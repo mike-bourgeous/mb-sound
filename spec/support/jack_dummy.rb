@@ -56,6 +56,13 @@ require 'fileutils'
 # twice in a full parallel run).  A synchronous server waits for its
 # clients (up to its client timeout), so a late client only delays the
 # cycle.
+#
+# Servers run without realtime scheduling (--no-realtime) unless #start is
+# given +realtime:+ a SCHED_FIFO priority (render-rt-1: the render thread's
+# priority stays below the client thread's, which jackd2 runs 5 below the
+# server's); a server without the privilege runs non-realtime anyway, so
+# check the client thread's scheduling (FastAudio::Playback#
+# audio_thread_scheduling) before relying on it.
 module JackDummy
   SHM_DIR = '/dev/shm'
 
@@ -87,7 +94,7 @@ module JackDummy
 
     # Starts the server and waits until a client can connect.  Returns nil
     # on success, or a reason to skip the specs.
-    def start(sync: true, period: nil)
+    def start(sync: true, period: nil, realtime: nil)
       return 'jackd is not installed (apt install jackd2)' unless system('which jackd > /dev/null 2>&1')
       raise 'JackDummy is already running a server' if @pid
 
@@ -95,6 +102,7 @@ module JackDummy
 
       @period = Integer(period || ENV['MB_SPEC_JACK_PERIOD'] || 256)
       @sync = sync
+      @realtime = realtime
       @name = "mbspec#{Process.pid}_#{rand(1 << 30)}"
       @old_server = ENV['JACK_DEFAULT_SERVER']
       ENV['JACK_DEFAULT_SERVER'] = @name
@@ -276,7 +284,8 @@ module JackDummy
     # server gets SIGTERM when this process dies (PR_SET_PDEATHSIG; that
     # follows the spawning thread, which is RSpec's main thread here).
     def spawn_server(name, log, sync)
-      cmd = ['jackd', '--no-realtime', *('--sync' if sync), '--port-max', '64', '-n', name, '-d', 'dummy', '-r', '48000', '-p', @period.to_s]
+      rt = @realtime ? ['--realtime', '-P', @realtime.to_s] : ['--no-realtime']
+      cmd = ['jackd', *rt, *('--sync' if sync), '--port-max', '64', '-n', name, '-d', 'dummy', '-r', '48000', '-p', @period.to_s]
       cmd = ['setpriv', '--pdeathsig', 'TERM', *cmd] if setpriv?
       spawn(*cmd, out: File::NULL, err: [log, 'w'])
     end

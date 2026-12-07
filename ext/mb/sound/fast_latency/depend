@@ -1,1 +1,1 @@
-# fast_latency.c includes only Ruby and system headers
+fast_latency.o: $(srcdir)/../include/mb_thread_sched.h
