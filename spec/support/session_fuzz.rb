@@ -1097,6 +1097,22 @@ module SessionFuzz
     # chain (made by its first turn): at once or over a ramp, now or at a
     # launch point
     ->(s) { "turn :\"master/trim\", #{s.pick(['-6.db', '0.5', '1.5', '1'])}#{[', over: 1/2r', ''][s.rng.rand(2)]}#{s.on}" },
+    ->(s) {
+      # (track-strip-1) the strip's pan, beside the level: now, at a
+      # launch point, or over a ramp, sometimes from a scene's track hash
+      # (with a level), sometimes a library instrument track given another
+      # instrument after it (the pan, like the level, stays)
+      t = s.t
+      line = "pan :#{t}, #{s.pick(['-1', '-0.4', '0.3', '1', '0'])}#{s.pick(['', ', over: 1/2r', ', over: 3.beats'])}#{s.on}"
+      case s.rng.rand(3)
+      when 0
+        "#{line}; scene :pn, #{t}: { pan: #{s.pick(['0.6', '[-0.6, over: 1/2r]'])}, level: #{s.pick(['0.5', '1'])} }, others: :keep; go :pn#{s.on}"
+      when 1
+        s.instruments ? "#{line}; track :#{s.pick(s.instruments)}, #{s.pick(INSTRUMENTS)}" : line
+      else
+        line
+      end
+    },
     # (new commands go here, at the end)
   ].freeze
 

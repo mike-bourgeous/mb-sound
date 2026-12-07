@@ -1114,7 +1114,7 @@ module MB
         # master; what it sends or plays into buses goes through its own
         # copies of those buses into its stem (see #stem_shadow), so each
         # stem is the track as heard before the master chain.
-        def deliver_player(p, data, ramp, mix, stem, offset, frames, reader: nil, pre: nil, pre_mute: nil)
+        def deliver_player(p, data, ramp, mix, stem, offset, frames, reader: nil, pre: nil, pre_mute: nil, pans: nil)
           route = route_of(p.name)
           return deliver_trigger(p, route, data, offset, frames, reader) if route&.trigger
           main_bus = route&.to && bus_input(route.to)
@@ -1135,17 +1135,20 @@ module MB
             d = d.real if d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex)
             d = Numo::SFloat.cast(d) unless d.is_a?(Numo::SFloat) # (a DFloat added `inplace` to an SFloat view was lost; fix-bus-resample-1)
             len = MB::M.min(d.length, frames)
-            next if meter.nil? && deliver_fast(d, len, ramp, reader, m, stem&.[](c), tap&.[](c), sends, c, offset)
+            # (+post+: this side's post-fader product, +ramp+ times its pan
+            # gain when panned; Faders#pan_ramps)
+            post = pans && c < 2 ? pans[c] : ramp
+            next if meter.nil? && deliver_fast(d, len, post, reader, m, stem&.[](c), tap&.[](c), sends, c, offset)
             raw = d[0...len]
-            d = ramp ? raw * ramp[0...len] : raw
+            d = post ? raw * post[0...len] : raw
             r = offset...(offset + len)
             m[r].inplace + d
             stem[c][r].inplace + d if stem
-            tap[c][r].inplace + (reader.equal?(ramp) ? d : (reader.is_a?(Numeric) ? raw * reader : (reader ? raw * reader[0...len] : raw))) if tap
-            sends.each do |input, v, shadow, bus, f|
-              # (+f+: what the send hears the player through, +ramp+ for a
-              # post-fader send)
-              base = f.equal?(ramp) ? d : (f.nil? ? raw : (f.is_a?(Numeric) ? raw * f : raw * f[0...len]))
+            tap[c][r].inplace + (reader.equal?(post) ? d : (reader.is_a?(Numeric) ? raw * reader : (reader ? raw * reader[0...len] : raw))) if tap
+            sends.each do |input, v, shadow, bus, f, at_post|
+              # (+f+: what the send hears the player through; +at_post+ for
+              # a post-fader send, which hears +post+)
+              base = at_post ? d : (f.nil? ? raw : (f.is_a?(Numeric) ? raw * f : raw * f[0...len]))
               x = v.is_a?(Numeric) ? (v == 1 ? base : base * v) : base * v[r]
               input[c][r].inplace + x
               shadow[c][r].inplace + x if shadow
@@ -1158,11 +1161,14 @@ module MB
 
         # #deliver_player's sends of player +p+ (routed by +route+): rows of
         # [bus input, level, stem shadow input, bus name, what the send
-        # hears the player through] for the sends that are on, in Arrays
-        # reused per route (dropouts-2: the filter_map's rows were ~1500
-        # objects a second).  The last is +ramp+ for post-fader sends, +pre+
-        # for pre-fader ones, +pre_mute+ for pre-mute ones, and a blend
-        # (frames from 0, like +ramp+) while a send's mode knob glides.
+        # hears the player through, post-fader?] for the sends that are on,
+        # in Arrays reused per route (dropouts-2: the filter_map's rows were
+        # ~1500 objects a second).  The fifth is +ramp+ for post-fader
+        # sends, +pre+ for pre-fader ones, +pre_mute+ for pre-mute ones, and
+        # a blend (frames from 0, like +ramp+) while a send's mode knob
+        # glides; the last is true for a post-fader send, which hears each
+        # side's post-fader product (panned with the main out; see
+        # Faders#pan_ramps) in place of +ramp+.
         def send_rows(p, route, track, meter, ramp, pre, pre_mute, offset, frames)
           return NO_SENDS if route.sends.empty?
 
@@ -1176,12 +1182,16 @@ module MB
               meter&.send_seen(p.name, bus, 0)
               next
             end
-            row = (rows[n] ||= Array.new(5))
+            row = (rows[n] ||= Array.new(6))
             row[0] = input
             row[1] = v
             row[2] = track && stem_shadow_input(track, bus)
             row[3] = bus
-            row[4] = modes.nil? || (m = modes[bus]).nil? ? ramp : send_factor(m.read(@frame, @bus_span_count), ramp, pre, pre_mute, offset, frames)
+            mode = modes.nil? || (m = modes[bus]).nil? ? nil : m.read(@frame, @bus_span_count)
+            row[4] = mode.nil? ? ramp : send_factor(mode, ramp, pre, pre_mute, offset, frames)
+            # (a post-fader send hears each side's post-fader product, panned
+            # with the main out: Faders#pan_ramps)
+            row[5] = mode.nil? || (mode.is_a?(Numeric) && mode <= 0)
             n += 1
           end
           rows.pop while rows.length > n
@@ -1225,8 +1235,9 @@ module MB
           acc_add(m, offset, d, len, ramp, nil, 0)
           acc_add(stem, offset, d, len, ramp, nil, 0) if stem
           acc_add(tap, offset, d, len, reader, nil, 0) if tap
-          sends.each do |input, v, shadow, _, f|
+          sends.each do |input, v, shadow, _, f, at_post|
             g = v.is_a?(Numeric) && v == 1 ? nil : v
+            f = ramp if at_post # (this side's post-fader product; see #deliver_player)
             acc_add(input[c], offset, d, len, f, g, offset)
             acc_add(shadow[c], offset, d, len, f, g, offset) if shadow
           end

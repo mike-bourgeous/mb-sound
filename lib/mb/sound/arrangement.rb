@@ -921,6 +921,8 @@ module MB
           state = "trigger, #{state}" if tr.trigger
           k = @session.fader(tr.name)
           state += ", level #{@session.level(tr.name).inspect}" if k && k.value.to_f != 1
+          pk = @session.pan_fader(tr.name)
+          state += ", pan #{GraphNode::Knob.number(pk.value.to_f)}" if pk && pk.value.to_f != 0
           what = tr.patch? ? (tr.clip ? name_of(tr.clip) : 'no clip') : 'graph'
           lead = tr.ahead && !tr.ahead.zero? ? " #{tr.ahead > 0 ? 'ahead' : 'behind'} #{MB::M.sigfigs((@session.transport.seconds_of(tr.ahead.abs) * 1000).to_f, 3)} ms" : ''
           lead += ' (attack capped)' if tr.capped

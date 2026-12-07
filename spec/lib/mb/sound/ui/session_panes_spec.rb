@@ -164,6 +164,17 @@ RSpec.describe('UI session panes', :aggregate_failures) do
     expect(text).to match(/pad\s+stopping chords/) # (no level shown at unity)
   end
 
+  it 'shows track pans set away from the center in the tracks pane, after the level (track-strip-1)' do
+    tracks = [ui::TrackInfo.new(name: :bass, q: '1', clip: 'bass_a', armed: false, level: -6.0, pan: -0.3),
+              ui::TrackInfo.new(name: :hats, q: '1', clip: 'hats', armed: false, pan: 1.0),
+              ui::TrackInfo.new(name: :pad, q: '1', clip: 'chords', armed: false)].freeze
+    text = draw(:tracks, snap_with(tracks: tracks), 40, 5).join("\n")
+    expect(text).to match(/bass\s+-6 dB L30 bass_a/)
+    expect(text).to match(/hats\s+R100 /)
+    expect(text).to match(/pad\s+stopping chords/)
+    expect(ui::Panes::Tracks.pan_label(0.004)).to eq('C')
+  end
+
   # (tuner-fixes-1, the maintainer: "The tracks UI says it has nothing to
   # scroll but at the bottom it says +5 more"; "let me use arrows to
   # highlight tracks and then delete them, or change their volume")

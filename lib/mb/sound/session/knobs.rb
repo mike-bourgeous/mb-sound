@@ -168,24 +168,26 @@ module MB
           full_knob_name(name) || primary_control(name) || name
         end
 
-        # True if +name+ names a track's level or key level knob
-        # (:"bass/level", :"kick/key"), made yet or not (see Faders).
+        # True if +name+ names a track's level, key level, or pan knob
+        # (:"bass/level", :"kick/key", :"pad/pan"), made yet or not (see
+        # Faders).
         def track_strip_knob?(name)
           return false unless name.is_a?(Symbol)
           nm = Name[name]
-          (nm.level? || nm.key?) && @names.kind(nm.owner) == :track
+          (nm.level? || nm.key? || nm.pan?) && @names.kind(nm.owner) == :track
         end
 
         # The knob name a track's knob +param+ has in a track hash (scene
         # and section values `drums: { energy: 0.8 }`) and in `turn :drums,
-        # energy: 0.8` (form-knobs-1, 2026-11-22): :level and :key are the
-        # track's strip knobs (:"drums/level", as `drums: -6.db` and `turn
+        # energy: 0.8` (form-knobs-1, 2026-11-22): :level, :key, and :pan
+        # are the track's strip knobs (:"drums/level", as `drums: -6.db` and `turn
         # :drums, -6.db` are), anything else its param knob by the one rule
         # (Name.param: :"drums/energy"; a patch param named level is
         # :"drums/patch_level", written patch_level:).
         def track_knob_name(track, param)
           return Name.level(track) if param == :level
           return Name.key(track) if param == :key
+          return Name.pan(track) if param == :pan
           Name.param(track, param)
         end
 

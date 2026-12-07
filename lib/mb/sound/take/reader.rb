@@ -642,7 +642,9 @@ module MB
           return @start[knob] if @start.key?(knob)
           return @known[knob] if @known.key?(knob)
           return @defaults[knob] if @defaults.key?(knob)
-          Session::Name[knob].level? ? 1.0 : nil # (a track's level is unity until set: Session::Faders)
+          nm = Session::Name[knob]
+          return 1.0 if nm.level? # (a track's level is unity until set: Session::Faders)
+          nm.pan? ? 0.0 : nil # (and its pan the center)
         end
 
         # The landing position of the change being read: the line's next

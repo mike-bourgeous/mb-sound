@@ -496,19 +496,26 @@ module MB
             muted: :dim, asleep: :dim, stopped: :dim,
           }.freeze
 
-          # [[name, clip, state, armed, trigger, level, muted, soloed], ...]
-          # from snapshot +s+ (stopped ones left out when +hide+); +muted+
-          # and +soloed+ are the player's own flags.
+          # [[name, clip, state, armed, trigger, level, muted, soloed, pan],
+          # ...] from snapshot +s+ (stopped ones left out when +hide+);
+          # +muted+ and +soloed+ are the player's own flags.
+          # A pan position as a mixer shows it: "L30" (-0.3), "R100" (1),
+          # "C" for a pan that rounds to the center.
+          def self.pan_label(pan)
+            pct = (pan * 100).round
+            pct == 0 ? 'C' : "#{pct < 0 ? 'L' : 'R'}#{pct.abs}"
+          end
+
           def self.rows(s, hide: false)
             parts = s.players.to_h { |p| [p.name, p] }
             rows = s.tracks.map { |t|
               p = parts[t.name]
-              [t.name, t.clip, p&.state || :stopped, t.armed, t.trigger, t.level, p&.muted || false, p&.soloed || false]
+              [t.name, t.clip, p&.state || :stopped, t.armed, t.trigger, t.level, p&.muted || false, p&.soloed || false, t.pan]
             }
             names = s.tracks.map(&:name)
             parts.each_value do |p|
               next if names.include?(p.name) || Session::Name.monitored(p.name)
-              rows << [p.name, 'bg', p.state, false, nil, nil, p.muted, p.soloed]
+              rows << [p.name, 'bg', p.state, false, nil, nil, p.muted, p.soloed, nil]
             end
             hide ? rows.reject { |r| r[2] == :stopped } : rows
           end
@@ -537,7 +544,7 @@ module MB
             top = cur - fit + 1 if cur && cur >= top + fit
             state[:top] = top = top.clamp(0, [rows.length - fit, 0].max)
             show = rows[top, fit]
-            show.each_with_index do |(name, clip, st, armed, trigger, level, muted, soloed), y|
+            show.each_with_index do |(name, clip, st, armed, trigger, level, muted, soloed, pan), y|
               r = rec[name]
               st = :muted if muted && st == :playing # (its own mute; :muted is also a solo elsewhere's silence)
               level = carried(state, name) || level if state[:pending] # (a level a key just set, until the poll has it)
@@ -552,6 +559,7 @@ module MB
               what = r ? "rec #{c.glyph(:arrow)}#{r.ends}#{r.queued ? ' (queued)' : ''}" : st == :playing ? clip.to_s : "#{st} #{clip}"
               what = "trigger #{what}" if trigger # (a trigger track: heard only by sidechains)
               what = "solo #{what}" if soloed
+              what = "#{Tracks.pan_label(pan)} #{what}" if pan # (its pan, when set away from the center)
               what = "#{level.finite? ? Panes.fmt(level) : '-inf'} dB #{what}" if level # (its level, when set away from unity)
               c.text_fit(x, y, what, c.w - x, r ? :rec : st == :playing ? :text : :dim)
             end
