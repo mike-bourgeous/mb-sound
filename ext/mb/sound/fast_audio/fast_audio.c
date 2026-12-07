@@ -273,23 +273,10 @@ static VALUE ruby_boost_thread_priority(int argc, VALUE *argv, VALUE self)
 // the nice value for the others), or nil if unknown.
 static VALUE sched_to_ruby(int packed)
 {
-	if (!(packed & MB_SCHED_KNOWN)) {
-		return Qnil;
-	}
-	int policy = (packed >> 16) & 0xff;
-	int value = packed & 0xffff;
-	const char *name;
-	switch (policy) {
-	case SCHED_FIFO: name = "fifo"; break;
-	case SCHED_RR: name = "rr"; break;
-#ifdef SCHED_BATCH
-	case SCHED_BATCH: name = "batch"; value -= 256; break;
-#endif
-#ifdef SCHED_IDLE
-	case SCHED_IDLE: name = "idle"; value -= 256; break;
-#endif
-	case SCHED_OTHER: name = "other"; value -= 256; break;
-	default: return rb_ary_new_from_args(2, INT2NUM(policy), INT2NUM(value));
+	int policy, value;
+	const char *name = mb_sched_unpack(packed, &policy, &value);
+	if (name == NULL) {
+		return policy < 0 ? Qnil : rb_ary_new_from_args(2, INT2NUM(policy), INT2NUM(value));
 	}
 	return rb_ary_new_from_args(2, ID2SYM(rb_intern(name)), INT2NUM(value));
 }

@@ -616,6 +616,15 @@ RSpec.describe('session fuzzing') do
     expect(SessionFuzz.check(:form_start, song)).to be_nil
   end
 
+  # (fixes-26: with the scheduler thread starting each block 0.2 s late,
+  # the live side's virtual clock ran past the form's start and its
+  # sections; Internal.wait_audio now waits for blocks handed to that
+  # thread; SchedulerDelay, spec/support/scheduler_delay.rb)
+  it 'holds form_start with a scheduler thread that starts each block 0.2 s late (seed 788010)', :slow, render_budget: { seconds: 30, reason: 'one random song, one relation' } do
+    song = SessionFuzz.generate(Random.new(788010), commands: 35)
+    expect(SchedulerDelay.with(0.2) { SessionFuzz.check(:form_start, song) }).to be_nil
+  end
+
   # (fix-master-rack-fuzz: the Linux long fuzz's seeds 788991, 789083, and
   # 789085 drew master-rack-1's kept-chain step, which saved the master
   # chain as a rack in the scheduled block that set it, before that chain

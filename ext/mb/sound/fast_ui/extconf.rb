@@ -24,6 +24,8 @@ term_include = [term && File.join(term.full_gem_path, 'ext/mb/term/include'), Fi
   .compact.find { |d| File.file?(File.join(d, 'mb_term_grid.h')) }
 raise 'Could not find mb_term_grid.h (the mb-term gem)' unless term_include
 $INCFLAGS << " -I#{term_include}"
+# mb-sound's shared headers (mb_thread_sched.h for GVLYield's kicker)
+$INCFLAGS << " -I#{File.expand_path('../include', __dir__)}"
 
 # -ffp-contract=off: specs compare the kernels with their Ruby mirrors in
 # MB::Sound::Plot (Geometry.decimate_ruby, Raster#polyline_ruby,

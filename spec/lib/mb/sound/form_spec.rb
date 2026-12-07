@@ -27,23 +27,13 @@ RSpec.describe(MB::Sound::Form) do
   end
 
   # Lets realtime session +s+ (on a virtual-clock NullOutput) render
-  # +seconds+ more audio, in 5 ms steps, waiting before each step (by the
-  # wall clock) for any scheduled block it handed to its scheduler thread
-  # that hasn't started yet.  The virtual clock moves only as this thread
-  # consumes, while the blocks run on the scheduler thread a lookahead
-  # before their time: under load that thread began a form's start block
-  # after 50 ms steps had carried the timeline past its bar ("LateChange:
-  # scene :a for 2:1 would land 24 ms late", fixes-25), which wall time
-  # would not have done.  Returns nil.
+  # +seconds+ more audio.  Internal.wait_audio waits for blocks handed to
+  # the scheduler thread before it lets audio through (fixes-26): under
+  # load that thread began a form's start block after 50 ms of audio had
+  # carried the timeline past its bar ("LateChange: scene :a for 2:1 would
+  # land 24 ms late", fixes-25), which wall time would not have done.
   def step_audio(s, seconds)
-    left = seconds
-    while left > 0
-      wait_until!('a scheduled block handed to the scheduler thread starting', timeout: 30) { s.scheduled.none? { |h| h.status == :due } }
-      step = [left, 0.005].min
-      MB::Sound::Internal.wait_audio(s, step)
-      left -= step
-    end
-    nil
+    MB::Sound::Internal.wait_audio(s, seconds)
   end
 
   # [sample index, value] where +data+ changes.
@@ -740,6 +730,17 @@ RSpec.describe(MB::Sound::Form) do
       }.new(channels: 1, sleep: :virtual, buffer_size: buffer_size)
     end
 
+    # (fixes-26; see SchedulerDelay)
+    it 'keeps time through a silent section live with a scheduler thread that starts each block 0.2 s late', :slow do
+      out = capture_output(512)
+      live = MB::Sound::Session.new(master_gain: 1, output: out, transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 1, realtime: true)
+      data = SchedulerDelay.with(0.2) { silent_flow(live, out: out, buffer_size: 512) }
+      first = data[(bar + bar / 4)..].to_a.index { |v| v.abs > 0 }
+      expect(first && first + bar + bar / 4).to eq(2 * bar)
+    ensure
+      live&.close
+    end
+
     [512, 800, 367].each do |n|
       it "keeps time through a silent section and launches the next on its bar at #{n}-frame buffers (live and offline)" do
         offline = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false),
@@ -842,6 +843,22 @@ RSpec.describe(MB::Sound::Form) do
         offline&.close
         live&.close
       end
+    end
+
+    # (fixes-26: Internal.wait_audio waits for blocks handed to the
+    # scheduler thread, so a late one can't let the virtual timeline run
+    # past the form's start; SchedulerDelay, spec/support/scheduler_delay.rb)
+    it 'lands the first section\'s tracks together with a scheduler thread that starts each block 0.2 s late', :slow do
+      offline, live, out = start_sessions(512)
+      expected, = start_flow(offline, buffer_size: 512)
+      data, starts = SchedulerDelay.with(0.2) { start_flow(live, buffer_size: 512, out: out, build_seconds: 0.3) }
+      expect(starts[:fast].lands.frame).to eq(starts[:slow].lands.frame)
+      expect(starts[:slow].lands.to_s).to eq('1:1')
+      land = starts[:slow].lands.frame
+      expect(data[land...(land + 2 * bar)].to_a).to eq(expected[0...(2 * bar)].to_a)
+    ensure
+      offline&.close
+      live&.close
     end
 
     it 'lands the group on its launch point when the form starts on a later bar' do

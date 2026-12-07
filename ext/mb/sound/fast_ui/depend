@@ -1,4 +1,6 @@
-# gvl_probe.c and gvl_yield.c include only Ruby (and system) headers
+# gvl_probe.c includes only Ruby (and system) headers; gvl_yield.c the
+# shared thread scheduling helpers
+gvl_yield.o: $(srcdir)/../include/mb_thread_sched.h
 # mb-term's header: in this repository's gems/mb-term, or absent in an
 # installed gem, whose extconf.rb finds the mb-term gem's copy ($(wildcard):
 # no rule needed for a missing file; design/notes/release.md)

@@ -536,6 +536,56 @@ RSpec.describe(MB::Sound::ScheduleMethods) do
     expect(session.players).to be_empty
   end
 
+  # (fixes-26) A realtime Session on a virtual clock renders as fast as
+  # its waiter consumes, while blocks run on the scheduler thread a
+  # lookahead ahead: a scheduler thread that started a block late (a
+  # loaded machine) saw the timeline carried past the block's time, which
+  # wall time would not have done (fixes-25's form start race).
+  # Internal.wait_audio now waits for blocks handed to the scheduler thread
+  # before it lets more audio through.  SchedulerDelay
+  # (spec/support/scheduler_delay.rb) makes the thread start each block
+  # late by the wall clock.
+  describe 'on a virtual clock (Internal.wait_audio)' do
+    let(:out) {
+      Class.new(MB::Sound::NullOutput) {
+        def written = @written ||= []
+        def write(data)
+          written << data[0].dup
+          super
+        end
+      }.new(channels: 1, sleep: :virtual, buffer_size: 256)
+    }
+    let(:rt) { MB::Sound::Session.new(master_gain: 1, output: out, transport: transport, channels: 1, realtime: true, safety_limiter: false, monitor: false) }
+
+    after do
+      rt.close
+      MB::Sound.rewind
+    end
+
+    it 'waits for a block the scheduler thread starts late, so its commands land on their bar' do
+      MB::Sound::Session.with_context(session: rt) do
+        MB::Sound.bg(:a, 1.constant)
+        MB::Sound.at_bar(2) { MB::Sound.bg(:b, 2.constant) }
+      end
+      SchedulerDelay.with(0.2) do
+        # (RSpec's output matcher: this file's +output+ is a let)
+        expect { MB::Sound::Internal.wait_audio(rt, 2.2) }.not_to RSpec::Matchers.instance_method(:output).bind_call(self).to_stderr
+      end
+      data = SpecBuffers.join(out.written)
+      expect(changes(data[0...(96000 * 1.1).round])).to eq([[0, 1], [96000, 3]])
+      expect(rt.instance_variable_get(:@scheduler).handed?).to eq(false)
+    end
+
+    it 'lets the same frames through in steps as in one consume, and waits for nothing on a session with no blocks' do
+      MB::Sound::Session.with_context(session: rt) { MB::Sound.bg(:a, 1.constant) }
+      MB::Sound::Internal.wait_audio(rt, 0.0123)
+      expect(out.frames_consumed).to eq((0.0123 * 48000).round)
+      MB::Sound::Internal.wait_audio(rt, 0)
+      expect(out.frames_consumed).to eq((0.0123 * 48000).round)
+      expect(out.frames_written).to be >= out.frames_consumed + out.ahead
+    end
+  end
+
   describe 'with the default realtime session' do
     before do
       @output_type_was = ENV['OUTPUT_TYPE']

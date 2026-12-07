@@ -207,6 +207,8 @@ module MB
           @mutex = Mutex.new
           @queue = nil
           @thread = nil
+          @handed = [] # (queued [entry, time, deadline] items not yet started; see #wait_handed)
+          @handed_cv = ConditionVariable.new
 
           @lookahead = :auto
           @lookahead_cache = nil # (see #lookahead_whole_notes)
@@ -402,6 +404,9 @@ module MB
           @mutex.synchronize {
             @running = nil
             entry.status = :cancelled
+            # (stopped before #run took it off the handed list)
+            @handed.reject! { |item| item[0].equal?(entry) }
+            @handed_cv.broadcast
           }
           @thread = nil
           start_thread
@@ -487,7 +492,9 @@ module MB
             deadline = time > from ? time : nil
             if @realtime
               start_thread
-              @queue << [e, time, deadline]
+              item = [e, time, deadline]
+              @mutex.synchronize { @handed << item }
+              @queue << item
             else
               run(e, time, deadline)
             end
@@ -553,6 +560,53 @@ module MB
           false
         end
 
+        # True while blocks handed to the scheduler thread (realtime) wait
+        # in its queue, not yet started.
+        def handed?
+          @mutex.synchronize { !@handed.empty? }
+        end
+
+        # True while any block is scheduled (waiting for its time, handed
+        # over, or running) or handed over: what #dispatch could still hand
+        # to the scheduler thread (Internal.wait_audio steps its virtual
+        # clock only then).
+        def blocks?
+          @mutex.synchronize { !@entries.empty? || !@handed.empty? }
+        end
+
+        # Waits (by the wall clock, at most +timeout+ seconds) until the
+        # scheduler thread has started every block handed to it (see
+        # #dispatch), for a waiter that moves a virtual clock
+        # (Internal.wait_audio on a NullOutput with sleep: :virtual): the
+        # virtual timeline moves only as the waiter consumes, while blocks
+        # run on the scheduler thread a lookahead before their time, so a
+        # scheduler thread that starts late (a loaded machine) would see
+        # the timeline carried past their time, which wall time would not
+        # have done (fixes-25, fixes-26).  Returns true at once for a
+        # rendering session, from the scheduler thread itself, or once the
+        # thread or its queue is gone (nothing would start them); false
+        # after the timeout.
+        def wait_handed(timeout)
+          return true unless @realtime
+          return true if Thread.current.equal?(@thread)
+
+          deadline = MB::U.clock_now + timeout
+          @mutex.synchronize do
+            until @handed.empty?
+              thread = @thread
+              return true if @queue.nil? || @queue.closed? || thread.nil? || !thread.alive?
+
+              left = deadline - MB::U.clock_now
+              return false if left <= 0
+
+              # (rechecks the thread now and then: one that died says
+              # nothing)
+              @handed_cv.wait(@mutex, left < 0.05 ? left : 0.05)
+            end
+          end
+          true
+        end
+
         # Stops the scheduler thread.
         def close
           Generative::Ahead.detach(self)
@@ -573,6 +627,11 @@ module MB
         # cancelled after they were handed over (see #dispatch).
         def run(entry, time, deadline)
           return if @mutex.synchronize {
+            unless @handed.empty?
+              # (started: see #wait_handed)
+              @handed.reject! { |item| item[0].equal?(entry) && item[1] == time }
+              @handed_cv.broadcast
+            end
             next true if entry.status == :cancelled
             entry.status = :running unless entry.period
             false
