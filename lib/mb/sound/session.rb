@@ -2607,9 +2607,12 @@ module MB
         return if Reconnector.waiting?(self) # (it starts the thread once the output is back)
 
         @thread = Thread.new do
-          # Scheduled like interactive audio on macOS (QoS), so a busy
-          # machine (e.g. waking the screen) doesn't starve the renderer
-          FastAudio.boost_thread_priority
+          # Scheduled like audio work, so a busy machine (e.g. waking the
+          # screen, other processes on Linux) doesn't starve the renderer:
+          # realtime below the sound card thread on Linux, QoS on macOS
+          # (RenderPriority; again for each new thread: `latency`,
+          # `use_output`, reconnects)
+          RenderPriority.apply(output)
 
           render_loop # (until closed, or until the output goes away: Reconnect)
         rescue => e

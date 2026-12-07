@@ -177,13 +177,21 @@ module MB
             xruns += "; JACK skipped #{j[:skipped_cycles]} cycle#{'s' unless j[:skipped_cycles] == 1}"
           end
           p = pull(out)
-          lines = [open_line(out, p), ports_line(out), override_line(out), queue, xruns].compact
+          lines = [open_line(out, p), ports_line(out), override_line(out), queue, xruns, render_line(out)].compact
           if p && p > buffer_frames(out)
             lines << "Pull: #{pull_advice(out, p)}"
           elsif (small = smaller_line(out, p))
             lines << "Pull: #{small.delete_prefix('Audio out: ')}"
           end
           lines.join("\n")
+        end
+
+        # How the render thread writing to +out+ is scheduled
+        # (RenderPriority): "Render thread: SCHED_FIFO 40, below the audio
+        # thread's SCHED_FIFO 88", or nil before one has started.
+        def render_line(out)
+          got = out.respond_to?(:render_scheduling) && out.render_scheduling
+          got ? "Render thread: #{got}" : nil
         end
 
         # True if +out+ is a JACK output through PipeWire's libjack (see
