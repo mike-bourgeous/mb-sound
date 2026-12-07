@@ -72,6 +72,17 @@ RSpec.describe(MB::Sound::ErrorFormat) do
                                                '(the launch point is a keyword: on: :now, :beat, :bar, or bars; in: 2.bars; at: a bar)?)')
     end
 
+    # (Help loads lazily: the un- words came from Help::Opposites only once
+    # something had loaded help, so the hint above depended on spec order)
+    it 'names the working form of an un- word before help has loaded' do
+      lib = File.expand_path('../../../../lib', __FILE__)
+      code = "require 'mb/sound'; abort 'help was loaded' if defined?(MB::Sound::Help::Doc); " \
+             "print MB::Sound::ErrorFormat.word_guess(:unfeed).call(:keys)"
+      out, status = Open3.capture2e({ 'OUTPUT_TYPE' => 'null' }, RbConfig.ruby, '-I', lib, '-e', code)
+      expect(status.success?).to eq(true), out
+      expect(out).to eq('feed :keys, :bus, 0 (a send of 0 turns it off)')
+    end
+
     # (desktop-notes-5, his take: `loop :breakdown` during a demo's flow,
     # and `master.chain` wanting a level change before the master chain)
     it 'points loop with a section at practice and loop!, and edits of the master chain at master_gain' do
