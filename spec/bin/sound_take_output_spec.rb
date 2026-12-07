@@ -68,8 +68,7 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     type.("take.save '#{plain_path}'\r")
     expect(wait.(/Saved the take to/)).to eq(true), text.call
     type.("exit\r")
-    Process.wait(pid)
-    expect($?.success?).to eq(true)
+    expect(wait_for_exit(pid, 'bin/sound.rb').success?).to eq(true)
 
     debug = File.read(debug_path)
     lines = debug.lines.map(&:rstrip)

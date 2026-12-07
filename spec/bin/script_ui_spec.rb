@@ -33,7 +33,7 @@ RSpec.describe('bin/ scripts with --ui', :aggregate_failures) do
       false
     }
     yield text, w, wait
-    _, status = Process.wait2(pid)
+    status = wait_for_exit(pid, args.join(' '))
     reader.join(1)
     status
   ensure
