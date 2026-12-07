@@ -350,6 +350,14 @@ RSpec.describe('MB::Sound::FastUI', :aggregate_failures) do
       # (Valgrind serializes threads: the busy thread's own timeslice may
       # come first, so no handover is counted there)
       expect(gy.stats[:yields]).to be > before unless SPEC_MEMCHECK
+      # (each handover's post-to-kick and kick-to-handover times, fixes-26)
+      t = gy.timings
+      expect(t.keys).to eq(%i[wake handover])
+      expect(t[:handover].length).to eq(t[:wake].length)
+      expect(t[:handover]).to all(be_a(Float).and(be >= 0))
+      expect(t[:wake].compact).to all(be_a(Float).and(be >= 0))
+      expect(gy.timings[:handover]).to eq([]) # (cleared)
+      expect(gy.scheduling.keys).to eq(RUBY_PLATFORM.include?('linux') ? %i[kicker priority] : [])
       # (20 wakes: about 0.05 s when each gets the GVL at once, 0.2-2 s when
       # each waits out a timeslice; Valgrind serializes threads)
       expect(elapsed).to be < 0.5 unless SPEC_MEMCHECK

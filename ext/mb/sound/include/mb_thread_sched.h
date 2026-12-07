@@ -1,8 +1,9 @@
 /*
  * Thread scheduling on Linux, shared by the Session's render thread
  * (fast_audio: FastAudio.boost_thread_priority, and the audio thread's
- * scheduling read in the device callbacks) and the latency probe's thread
- * (fast_latency).  macOS has its own calls (QoS classes, the time
+ * scheduling read in the device callbacks), the latency probe's thread
+ * (fast_latency), and GVLYield's kicker thread (fast_ui: one below a
+ * realtime render thread).  macOS has its own calls (QoS classes, the time
  * constraint policy) in each extension; nothing here is used there.
  *
  * Realtime is asked with SCHED_RESET_ON_FORK, so threads and processes the
@@ -106,6 +107,66 @@ static inline int mb_sched_read_self(void)
 	}
 
 	return MB_SCHED_KNOWN | (policy & 0xff) << 16 | (value & 0xffff);
+}
+
+/*
+ * Puts the calling thread back to SCHED_OTHER at nice 0 (lowering a
+ * thread's priority never needs privileges).  Returns 0, or -1 if either
+ * call failed.
+ */
+static inline int mb_sched_normal_self(void)
+{
+	struct sched_param sp = { .sched_priority = 0 };
+	int r = sched_setscheduler(0, SCHED_OTHER, &sp);
+	if (setpriority(PRIO_PROCESS, 0, 0) != 0) {
+		r = -1;
+	}
+	return r;
+}
+
+/*
+ * Unpacks a packed scheduling value (mb_sched_read_self): returns the
+ * policy's name ("fifo", "rr", "other", "batch", "idle"), or NULL for an
+ * unknown value or an unnamed policy (then *policy_out is the number), and
+ * writes the realtime priority, or the nice value for the other policies,
+ * to *value_out.
+ */
+static inline const char *mb_sched_unpack(int packed, int *policy_out, int *value_out)
+{
+	*policy_out = -1;
+	*value_out = 0;
+	if (!(packed & MB_SCHED_KNOWN)) {
+		return NULL;
+	}
+	int policy = (packed >> 16) & 0xff;
+	int value = packed & 0xffff;
+	*policy_out = policy;
+	*value_out = value;
+	switch (policy) {
+	case SCHED_FIFO: return "fifo";
+	case SCHED_RR: return "rr";
+#ifdef SCHED_BATCH
+	case SCHED_BATCH: *value_out = value - 256; return "batch";
+#endif
+#ifdef SCHED_IDLE
+	case SCHED_IDLE: *value_out = value - 256; return "idle";
+#endif
+	case SCHED_OTHER: *value_out = value - 256; return "other";
+	default: return NULL;
+	}
+}
+
+/*
+ * The realtime priority in a packed scheduling value (SCHED_FIFO or
+ * SCHED_RR), or 0 for any other policy or an unknown value.
+ */
+static inline int mb_sched_realtime_priority(int packed)
+{
+	if (!(packed & MB_SCHED_KNOWN)) {
+		return 0;
+	}
+	int policy = (packed >> 16) & 0xff;
+	return (policy == SCHED_FIFO || policy == SCHED_RR) ? (packed & 0xffff) : 0;
 }
 
 #endif // !__APPLE__

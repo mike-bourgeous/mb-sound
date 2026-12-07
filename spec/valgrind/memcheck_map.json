@@ -161,6 +161,7 @@
         "FastAudio::Playback#captured",
         "FastAudio::Playback#close",
         "FastAudio::Playback#closed?",
+        "FastAudio::Playback#device_channels",
         "FastAudio::Playback#device_name",
         "FastAudio::Playback#device_rate",
         "FastAudio::Playback#end_stream",
@@ -496,7 +497,9 @@
         "FastUI::GVLYield.priority",
         "FastUI::GVLYield.priority=",
         "FastUI::GVLYield.remove",
+        "FastUI::GVLYield.scheduling",
         "FastUI::GVLYield.stats",
+        "FastUI::GVLYield.timings",
         "FastUI::GVLYield.yielders",
         "FastUI::Grid#compose"
       ]
@@ -2180,7 +2183,6 @@
       ],
       "fast_wavetable": [
         "FastWavetable.half_means",
-        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -2358,8 +2360,6 @@
         "FastSampler.play"
       ],
       "fast_sound": [
-        "FastSound.biquad_narray",
-        "FastSound.cookbook",
         "FastSound.fast_math=",
         "FastSound.oscillate"
       ],
@@ -2463,6 +2463,8 @@
         "FastUI::GVLYield.priority"
       ],
       "fast_wavetable": [
+        "FastWavetable.half_means",
+        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -3348,11 +3350,15 @@
         "FastUI"
       ],
       "includes": [
+        "ext/mb/sound/include/mb_thread_sched.h",
         "gems/mb-term/ext/mb/term/include/mb_term_grid.h"
       ],
       "depend": {
         "fast_ui.o": [
           "gems/mb-term/ext/mb/term/include/mb_term_grid.h"
+        ],
+        "gvl_yield.o": [
+          "ext/mb/sound/include/mb_thread_sched.h"
         ]
       }
     },

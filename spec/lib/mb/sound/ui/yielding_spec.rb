@@ -6,6 +6,64 @@ RSpec.describe(MB::Sound::UI::Yielding) do
 
   after { described_class.close }
 
+  # The SCHED_FIFO priority a stand-in render thread asks for (a live one
+  # gets RenderPriority's, below the audio thread), so the kicker follows
+  # it as it follows a live one (fixes-26).
+  def stand_in_rt = 10
+
+  # Makes the calling thread (a stand-in render thread) realtime where
+  # that is permitted (Linux with an rtprio limit or CAP_SYS_NICE), as a
+  # live render thread is; returns what it got, or nil elsewhere.
+  def realtime_stand_in
+    return nil unless RUBY_PLATFORM.include?('linux') && !SPEC_MEMCHECK
+
+    MB::Sound::FastAudio.boost_thread_priority(stand_in_rt, 0)
+  end
+
+  # (fixes-26: the GVL kicker waited for a CPU under load like any normal
+  # thread, 5-12 ms before it could hand the GVL over)
+  it 'schedules the kicker thread one below a realtime render thread, and normal for a normal one or with AUDIO_RENDER_PRIORITY=0' do
+    skip 'Linux only (macOS keeps a normal kicker)' unless RUBY_PLATFORM.include?('linux')
+    stop = false
+    start = lambda { |rt|
+      got = Queue.new
+      t = Thread.new {
+        got << (rt ? MB::Sound::FastAudio.boost_thread_priority(rt, 0) : 'normal')
+        sleep 0.001 until stop # (READY events: the hook reads its scheduling)
+      }
+      [t, got.pop]
+    }
+    busy = Thread.new { sleep 0.001 until stop }
+
+    render, got = start.(stand_in_rt)
+    skip "realtime isn't permitted here (#{got})" unless got.start_with?('SCHED_FIFO')
+    expect(described_class.join(busy, render: render)).to eq(true)
+    wait_until!('the kicker following the render thread', timeout: 5) { gy.scheduling[:kicker] == [:fifo, stand_in_rt - 1] }
+    expect(gy.scheduling[:priority]).to eq([:fifo, stand_in_rt])
+
+    # (a render thread at 1: the kicker at 1 too)
+    low, = start.(1)
+    described_class.follow(low)
+    wait_until!('the kicker at 1', timeout: 5) { gy.scheduling[:kicker] == [:fifo, 1] }
+
+    normal, = start.(nil)
+    described_class.follow(normal)
+    wait_until!('the kicker back to normal', timeout: 5) { gy.scheduling[:kicker] == [:other, 0] }
+
+    # (RenderPriority's switch, read when the render thread is followed)
+    was = ENV['AUDIO_RENDER_PRIORITY']
+    ENV['AUDIO_RENDER_PRIORITY'] = '0'
+    w = gy.stats[:wakeups]
+    described_class.follow(render)
+    wait_until!('the render thread read', timeout: 5) { gy.scheduling[:priority] == [:fifo, stand_in_rt] }
+    wait_until!('the kicker woken by the change', timeout: 5) { gy.stats[:wakeups] > w }
+    expect(wait_until(timeout: 0.2) { gy.scheduling[:kicker] != [:other, 0] }).to be_falsey
+  ensure
+    ENV['AUDIO_RENDER_PRIORITY'] = was
+    stop = true
+    [busy, render, low, normal].each { |t| t&.join }
+  end
+
   it 'registers a thread with one idempotent call, names the render thread, and drops threads that end' do
     render = Thread.new { sleep }
     worker = Thread.new { sleep }
@@ -204,13 +262,19 @@ RSpec.describe(MB::Sound::UI::Yielding) do
     # extension's own late stats (kick to handover) reached 5-12 ms under
     # load, the kicker thread waiting for a CPU too, and one wake in about
     # ten runs waited out a whole timeslice (~100 ms).  It still fails
-    # under heavy load by design: the bound is the property.
+    # under heavy load by design: the bound is the property.  fixes-26:
+    # the kicker now follows a realtime render thread's priority, and the
+    # stand-in asks for SCHED_FIFO where permitted, as a live one does; on
+    # the Mac container that changed nothing under 14 busy loops (11 of 20
+    # failed before, 8 of 20 after): there even a C SCHED_FIFO thread
+    # wakes 3 ms late at p95 (the VM; terminal_ui.md).
     period = 128 / 48000.0
     late = []
     stop = false
     from = nil
     rd = nil
     render = Thread.new do
+      realtime_stand_in
       m = []
       until stop
         r = rd
@@ -263,6 +327,7 @@ RSpec.describe(MB::Sound::UI::Yielding) do
     go = Queue.new
     rd = nil
     render = Thread.new do
+      realtime_stand_in
       go.pop
       m = []
       until stop
