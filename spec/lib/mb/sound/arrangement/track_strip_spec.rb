@@ -247,4 +247,47 @@ RSpec.describe('a track as a channel strip', :aggregate_failures) do
       expect(s.arrangement.tracks).not_to have_key(:pad)
     end
   end
+
+  # track-strip-2 (the maintainer, 2026-12-06: "Keep whatever isn't
+  # instrument-specific"): a new instrument keeps the track's launch
+  # quantization, fade, nudge, and clock unless given; an attack lead is
+  # derived again from the new instrument, a fixed lead kept (and said)
+  describe "the track's own settings through a new instrument" do
+    def own(s, name)
+      tr = s.arrangement.tracks[name]
+      { q: tr.q, fade: tr.fade, nudge: tr.nudge, clock: tr.clock, lead: tr.lead }
+    end
+
+    it 'keeps q:, fade:, nudge:, and clock: unless given again (nil gives the default back)' do
+      s, = run(->(_s) { MB::Sound.track(:keys, :funk_keys, q: 1/4r, fade: 1/8r, nudge: 5.ms, clock: 3/2r) }, buffers: 1)
+      kept = own(s, :keys)
+      expect(kept[:clock]).not_to be_nil
+      within(s) { MB::Sound.track(:keys, :tine_piano) }
+      expect(own(s, :keys)).to eq(kept)
+      within(s) { MB::Sound.track(:keys) { |c| c.synth { |v| v.hz.triangle * v.amp_env } * 0.3 } }
+      expect(own(s, :keys)).to eq(kept)
+      within(s) { MB::Sound.track(:keys, :tine_piano, q: nil, nudge: -3.ms) }
+      expect(own(s, :keys)).to eq(kept.merge(q: nil, nudge: -3.ms))
+      expect(s.arrangement.track_info[:keys]).to start_with('q:1 ') # (the set's quantization again)
+    end
+
+    it 'derives an attack lead again from the new instrument while it plays' do
+      slow = ->(c) { c.synth { |v| v.hz.saw * v.amp_env(0.5, 0.1, 0.8, 0.2) } * 0.1 }
+      quick = ->(c) { c.synth { |v| v.hz.saw * v.amp_env(0.125, 0.1, 0.8, 0.2) } * 0.1 }
+      s, = run(->(_s) { MB::Sound.track(:pad, lead: :attack, &slow); MB::Sound.bg(:pad, STRIP_RIFF) }, buffers: 30, acts: {
+        10 => ->(ss) { @before = ss.arrangement.ahead(:pad); MB::Sound.track(:pad, &quick) },
+      })
+      expect(s.arrangement.tracks[:pad].lead).to eq(1.attack)
+      expect(@before).to eq(s.transport.whole_notes_of(0.5))
+      expect(s.arrangement.ahead(:pad)).to eq(s.transport.whole_notes_of(0.125))
+    end
+
+    it 'keeps a fixed lead, saying so at the console' do
+      s, = run(->(_s) { MB::Sound.track(:keys, :funk_keys, lead: 1/64r) }, buffers: 1)
+      allow(MB::Sound).to receive(:live?).and_return(true)
+      expect { within(s) { MB::Sound.track(:keys, :tine_piano) } }.to output(/track :keys keeps lead: 1\/64r .*lead: :attack.*lead: nil/).to_stdout
+      expect(own(s, :keys)[:lead]).to eq(1/64r)
+      expect { within(s) { MB::Sound.track(:keys, :tine_piano) } }.not_to output(/keeps lead/).to_stdout # (the same instrument)
+    end
+  end
 end

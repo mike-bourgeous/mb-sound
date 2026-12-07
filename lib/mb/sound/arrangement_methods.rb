@@ -56,9 +56,11 @@ module MB
       # L.inst.tine_piano, fx: L.fx.reverb.hall`, a chain `fx: [:juno1,
       # :hall]`; it stays through new instruments until given again (#fx
       # swaps it on a playing track).
-      def track(name, *values, q: nil, fade: nil, lead: nil, nudge: nil, lead_max: nil, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: nil, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, &patch)
+      def track(name, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
+                clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, &patch)
         session = Session.current
-        bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, to, send, pre_send, pre_mute_send, clock, level, pan].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
+        keep = Arrangement::KEEP
+        bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, clock].all? { |v| v.equal?(keep) } && [to, send, pre_send, pre_mute_send, level, pan].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
         if bare && name.is_a?(Symbol) && session.arrangement.tracks.key?(name)
           # (ux-friction-5: the maintainer's bare `track :piano` on a track
           # wanted to see it; it prints as `ruby :piano` does, defining

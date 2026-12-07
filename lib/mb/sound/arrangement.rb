@@ -73,6 +73,11 @@ module MB
       # #track's +fx:+ when not given: the track keeps its effect insert.
       KEEP_FX = Object.new.freeze
 
+      # #track's +q:+, +fade:+, +lead:+, +lead_max:+, +nudge:+, and
+      # +clock:+ when not given: a track defined again keeps its own
+      # (track-strip-2; nil gives the default back).
+      KEEP = Object.new.freeze
+
       # Values a scene can give a track besides clips.
       TRACK_STATES = [:on, :off, :cut, :keep, true, false, nil].freeze
 
@@ -369,8 +374,21 @@ module MB
       # when not given.  Set documents save a track's level and pan here.
       #
       #     track :pad, :tape_pad, level: -11.6.db, pan: -0.3
-      def track(name, *values, q: nil, fade: nil, lead: nil, nudge: nil, lead_max: nil, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: nil, trigger: false, fx: KEEP_FX, level: nil, pan: nil, &patch)
+      def track(name, *values, q: KEEP, fade: KEEP, lead: KEEP, nudge: KEEP, lead_max: KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: KEEP, trigger: false, fx: KEEP_FX, level: nil, pan: nil, &patch)
         raise ArgumentError, "Track names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
+        # (a track defined again keeps its own settings unless given: what
+        # isn't the instrument stays, the maintainer, 2026-12-06: "Keep
+        # whatever isn't instrument-specific"; an attack lead is derived
+        # again from the new instrument when it builds, a fixed one kept
+        # and said: #kept_lead_notice)
+        was = @mutex.synchronize { @tracks[name] }
+        lead_kept = lead.equal?(KEEP) && !was&.lead.nil?
+        q = was&.q if q.equal?(KEEP)
+        fade = was&.fade if fade.equal?(KEEP)
+        lead_max = (lead.equal?(KEEP) ? was&.lead_max : nil) if lead_max.equal?(KEEP)
+        lead = was&.lead if lead.equal?(KEEP)
+        nudge = was&.nudge if nudge.equal?(KEEP)
+        clock = was&.clock if clock.equal?(KEEP)
         @session.check_level_value(level) unless level.nil?
         @session.check_pan_value(pan) unless pan.nil?
         values = track_values(name, values, patch) or return nil
@@ -398,6 +416,7 @@ module MB
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
         font_notice(name, voice) if voice.is_a?(Sampler::SF2::Font)
+        kept_lead_notice(name, lead, was, entry || voice) if lead_kept
         check_quant(q) if q
         lead = 1.attack if lead == :attack
         check_offset(:lead, lead) unless lead.is_a?(Length::Attack)
@@ -1184,6 +1203,19 @@ module MB
       # plays a font), and how to choose another (desktop-notes-5: the
       # maintainer's "What does it mean to load a soundfont without a
       # preset: then?").  A one-preset font (a drum kit file) says nothing.
+      # Says at the console that track +name+ keeps its fixed +lead+ (a
+      # time, not an attack lead) through a new instrument (+given+, a
+      # library entry or sampler instrument, replacing +was+'s): a lead
+      # timed for one instrument may not fit the next (track-strip-2).
+      def kept_lead_notice(name, lead, was, given)
+        return if given.nil? || lead.nil? || lead.is_a?(Length::Attack)
+        return unless MB::Sound.live? && !Session.context&.replaying?
+        prior = InstrumentPatch.entry_of(was&.patch)
+        return if given.is_a?(Library::Entry) && prior && InstrumentPatch.same_instrument?(prior, given)
+        $stdout.puts "\e[2mtrack #{name.inspect} keeps lead: #{RubyValue.to_ruby(lead)} (a fixed lead, timed for the instrument before: " \
+                     "lead: :attack derives one from the new instrument's attack, lead: nil drops it)\e[0m"
+      end
+
       def font_notice(name, font)
         return unless MB::Sound.live? && !Session.context&.replaying?
         list = font.presets
