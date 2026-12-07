@@ -147,11 +147,17 @@ module MB
         d.para('It needs a realtime limit: your user in the audio group, and a line like the first one below ' \
                'in a file under /etc/security/limits.d/ (audio distributions and JACK\'s packages usually add ' \
                'it; log out and in after a change).  `ulimit -r` shows your limit; without one the thread asks ' \
-               'for nice -10 instead, else stays at normal priority, and `latency` says so.')
+               'for nice -10 instead, else stays at normal priority: the console says so once, dimmed, when ' \
+               'the sound card first opens, and `latency` says so too.')
         d.code_block(<<~CONF)
           @audio   -  rtprio   95
           @audio   -  memlock  unlimited
         CONF
+        d.code_block(<<~SH)
+          ulimit -r                      # your realtime limit: 0 means none
+          groups                         # is audio one of them?
+          sudo usermod -aG audio $USER   # if not; then log out and in
+        SH
       end
       example 'render a beat to a file, then play the file' do
         path = File.join(Dir.tmpdir, 'try_beat.flac')
