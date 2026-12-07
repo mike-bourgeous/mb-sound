@@ -19,6 +19,14 @@ module MB
           g > 0 ? (20 * Math.log10(g)).round(1) : -Float::INFINITY
         end
 
+        # Track +name+'s strip pan (-1..1), or nil at the center or when
+        # none was set (Session::Faders#pan).
+        def self.pan_of(s, name)
+          k = s.pan_fader(name) or return nil
+          v = k.value.to_f
+          v == 0 ? nil : v
+        end
+
         # Queued changes kept.
         QUEUED = 8
 
@@ -79,7 +87,7 @@ module MB
           armed = arr.armed.keys.freeze
           tracks = arr.tracks.map { |name, tr|
             TrackInfo.new(name: name, q: (tr.q || arr.quant).inspect.freeze, clip: (tr.patch? ? (tr.clip ? arr.name_of(tr.clip) : 'no clip') : 'graph').freeze, armed: armed.include?(name), trigger: tr.trigger || false, level: Poll.level_db(s, name),
-                          instrument: tr.patch? ? Arrangement::InstrumentPatch.entry_of(tr.patch) : nil)
+                          instrument: tr.patch? ? Arrangement::InstrumentPatch.entry_of(tr.patch) : nil, pan: Poll.pan_of(s, name))
           }.freeze
 
           s.journal.fold # new entries reach #note

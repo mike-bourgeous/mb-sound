@@ -106,6 +106,16 @@ RSpec.describe(MB::Sound::ErrorFormat) do
                                                "about: '...' when you save a graph, or ui.note '...' (a note about what you hear, with the screen)?)")
     end
 
+    # (track-strip-1: the fader is `level`; the mixer words point there)
+    it 'points gain, trim, volume, vol, and fader on a track at level and pan (GUESSES)' do
+      %i[gain trim volume vol fader].each do |word|
+        e = (MB::Sound.public_send(word, :pad, -6.db) rescue $!)
+        expect(e).to be_a(NoMethodError)
+        expect(described_class.summary(e)).to eq("NoMethodError: undefined method '#{word}' (did you mean level :pad, -6.db (the track's fader: it stays through a new instrument; " \
+                                                 'pan :pad, 0.3 places it; master_gain -6.db is the whole mix)?)')
+      end
+    end
+
     it 'suggests what people meant by common method guesses on nodes (NODE_GUESSES)' do
       e = (220.hz.sine.delta rescue $!)
       expect(described_class.summary(e)).to include('did you mean derivative (the slope of a signal')
