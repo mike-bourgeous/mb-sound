@@ -134,6 +134,7 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       'per-note pitch and reverse (drummer chops)' => 'a Sample made from audio in memory', # (per_note_marks_spec.rb round trips reverse marks on a 909)
       'sampler choke groups (SamplerVoice choke)' => 'a Sample made from audio in memory',
       'sampler voices ending with their sound (ends: :envelope)' => 'a Sample made from audio in memory',
+      'sampler DC filter after the voices (dc: :remove)' => 'a Sample made from audio in memory', # (sampler_dc_spec.rb round trips sf2's dc:)
       'sampler pitch reach (partial levels growing)' => 'a Sample made from audio in memory', # (sampler_reach_levels_spec.rb plays SoundFonts)
       'sampler reads (:optimal6, :optimal, raw stretched sinc)' => 'a Sample made from audio in memory', # (sampler_reader_spec.rb round trips a raw read)
       'loop players (LoopPlayer)' => 'a Sample made from audio in memory',
