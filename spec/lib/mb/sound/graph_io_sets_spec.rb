@@ -251,6 +251,35 @@ RSpec.describe('set documents', :aggregate_failures) do
     end
   end
 
+  # track-strip-2: a turn made before anything renders (a song script's
+  # `level :vox, -14.db` saved by bin/save_presets.rb) saved the value the
+  # knob had before it, with an "about to move" comment; it lands on the
+  # knob's next frame, so it is the knob's value.  Moves landing later are
+  # still moves (graph_io_spec's sweep round trips keep their comments).
+  it 'saves a turn landing before anything rendered as the value, and later turns as moves' do
+    s = session
+    within(s) {
+      MB::Sound.knob(:cut, 900, range: 100..8000)
+      MB::Sound.knob(:res, 0.2, range: 0.0..1.0)
+      MB::Sound.knob(:amt, 0.5, range: 0.0..1.0)
+      MB::Sound.turn(:cut, 1200)
+      MB::Sound.turn(:res, 0.4, over: 2)
+      MB::Sound.turn(:amt, 0.7)
+      MB::Sound.turn(:amt, 0.9, start_time: 4r)
+      MB::Sound.track(:vox, 1.constant)
+      MB::Sound.level(:vox, -14.db)
+    }
+    text = io.dump(s.arrangement, name: 'k')
+    expect(text).to include("knob :cut, (100..8000).at(1200)\n")
+    expect(text).to include("knob :res, (0.0..1.0).at(0.4)\n") # (a ramp starting now: its target)
+    expect(text).to include("knob :amt, (0.0..1.0).at(0.7)\n") # (the turn at bar 3 waits in the Session's queue: a move, for takes)
+    expect(text).not_to include(' was ')
+    loaded = session
+    io.load(text, session: loaded)
+    loaded.process_buffer
+    expect(loaded.level(:vox)).to eq(-14.db)
+  end
+
   # fix-knob-reload (batch 42's soak seed 789008): scheduled blocks run a
   # lookahead early, and a set document loaded in one set its knob values
   # (and ran its commands) then, landing on the first frame of the buffer
