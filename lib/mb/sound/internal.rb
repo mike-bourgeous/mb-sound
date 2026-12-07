@@ -950,16 +950,59 @@ module MB
         end
       end
 
+      # The most audio (seconds) .wait_audio lets through a virtual clock
+      # at a time before it looks for scheduled blocks not yet started.
+      VIRTUAL_STEP = 0.005
+
+      # Wall-clock seconds .wait_audio waits for the scheduler thread to
+      # start a block handed to it before it lets the virtual clock run on
+      # (with a warning).
+      VIRTUAL_HANDOVER_TIMEOUT = 30
+
       # Waits +seconds+ of audio for code that waits on a Session (foreground
       # #play, #wait, take replays): wall-clock sleep, or on an output that
       # keeps a virtual clock (NullOutput sleep: :virtual) lets that much
       # audio through and waits until it was written (see
       # NullOutput#consume), so specs of these waits run as fast as the
       # render and see the same frames every time.
+      #
+      # On a virtual clock it lets the audio through in VIRTUAL_STEP steps,
+      # and before each step waits (by the wall clock) until the Session's
+      # scheduler thread has started every block handed to it
+      # (Scheduler#wait_handed; fixes-26): blocks run on that thread a
+      # lookahead before their time, and the virtual clock moves only as
+      # this consumes, so a scheduler thread that started late on a loaded
+      # machine saw the timeline carried past a block's time (a form's
+      # start: "LateChange: scene :a for 2:1 would land 24 ms late",
+      # fixes-25), which wall time would not have done.  The frames let
+      # through in all are the same as in one step.  With no block
+      # scheduled it lets the audio through in one step, as before.
       def wait_audio(session, seconds)
         out = session&.instance_variable_get(:@output)
         if out.respond_to?(:virtual?) && out.virtual? && !out.closed?
-          out.consume(seconds)
+          scheduler = session.instance_variable_get(:@scheduler)
+          # (one consume, as before, when no block is scheduled: nothing
+          # could be handed over meanwhile, and a second thread waiting on
+          # the same clock (bin/play.rb's player) gets no more turns than
+          # it did)
+          unless scheduler&.blocks?
+            out.consume(seconds)
+            return nil
+          end
+
+          rate = out.sample_rate.to_f
+          left = (seconds.to_f * rate).round
+          step = (VIRTUAL_STEP * rate).round
+          loop do
+            unless scheduler.wait_handed(VIRTUAL_HANDOVER_TIMEOUT)
+              warn "MB::Sound::Internal.wait_audio: the scheduler thread didn't start a block handed to it within #{VIRTUAL_HANDOVER_TIMEOUT} s; letting the virtual clock run on"
+            end
+            # (zero or less: one consume, which still waits for the writer)
+            n = left < step ? left : step
+            out.consume(n / rate)
+            left -= n
+            break if left <= 0 || out.closed?
+          end
         else
           sleep seconds
         end
