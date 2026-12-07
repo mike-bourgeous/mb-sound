@@ -180,6 +180,10 @@ module MB
           # voices until their samples end (documents before format 19,
           # when ends: :sample was the default; see #old_ends_arguments)
           @old_ends = false
+          # Whether SoundFont instruments made without dc: keep their DC
+          # (documents before format 22, when no DC filter existed; see
+          # #old_dc_arguments)
+          @old_dc = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -585,6 +589,7 @@ module MB
               @old_midi = !GraphIO.since?(version, :midi_one_based)
               @old_tween = !GraphIO.since?(version, :tween_one_shot)
               @old_ends = !GraphIO.since?(version, :voice_ends)
+              @old_dc = !GraphIO.since?(version, :sf2_dc)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -1259,6 +1264,7 @@ module MB
             kwargs = old_hot_arguments(args, kwargs) if %i[master mastering].include?(name) && !receiver.equal?(MB::Sound)
           end
           kwargs = old_ends_arguments(receiver, name, args, kwargs) if @old_ends
+          kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1324,6 +1330,17 @@ module MB
           made ? kwargs.merge(ends: :sample) : kwargs
         end
         OLD_ENDS_FONTS = %i[sf2 soundfont].freeze
+
+        # Keywords for a call making a SoundFont instrument in a document
+        # older than format 22, when its summed voices kept the samples' DC:
+        # `dc: :keep` where it gave no `dc:` (so it plays as it did, and
+        # saves again with it).  sf2 with only a path is the font, not an
+        # instrument (as for #old_ends_arguments).
+        def old_dc_arguments(receiver, name, args, kwargs)
+          return kwargs if kwargs.key?(:dc)
+          made = receiver.equal?(MB::Sound) && OLD_ENDS_FONTS.include?(name) && (args.length > 1 || !kwargs.empty?)
+          made ? kwargs.merge(dc: :keep) : kwargs
+        end
         OLD_ENDS_CLASS_METHODS = %i[new layered].freeze
 
         # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)

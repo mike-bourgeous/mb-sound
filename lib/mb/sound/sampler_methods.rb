@@ -199,6 +199,18 @@ module MB
       #     sf2('Black_Pearl')                         # an acoustic kit by name
       #     sf2('FluidR3_GM', preset: [128, 8])        # GM's Room kit
       #
+      # +dc+ :remove (the default since sf2-dc-1) puts a one-pole highpass
+      # at 10 Hz (Sampler::Instrument::DC_CUTOFF) on the instrument's
+      # output, after its voices sum (one per channel, ~2 µs a buffer), so
+      # samples carrying an offset (many FluidR3 pads, leads, and synth
+      # strings) play centered on zero and leave a driven master its
+      # headroom; :keep plays the voices as they are, as before.  The
+      # highpass is in the synths #sampler and tracks build; a voice block
+      # calling `inst.play(v)` itself gets no filter (add `.hp1(10)` after
+      # the synth).
+      #
+      #     sf2('FluidR3_GM', preset: 'Warm Pad', dc: :keep)   # the offset as the font has it
+      #
       # +transpose+ (semitones, or an Interval: -12.st) pitches every note
       # (Sampler::Instrument#transpose; `sf2(...).transpose(-12)` is the
       # same); +tune+ is another name for it, the word the library kits'
@@ -207,13 +219,14 @@ module MB
       #     sf2('FluidR3_GM', preset: 'Choir', transpose: -12)   # an octave down
       #     sf2('FluidR3_GM').presets('pad')                    # the presets named with "pad"
       def sf2(path, selector = nil, preset: selector, name: nil, mips: :octave, taps: nil, attenuation: Sampler::SF2::EMU_ATTENUATION, wheel: true, roles: true,
-              pairs: :all, ends: Sampler::Instrument::DEFAULT_ENDS, transpose: 0, tune: nil)
+              pairs: :all, ends: Sampler::Instrument::DEFAULT_ENDS, dc: :remove, transpose: 0, tune: nil)
         transpose = Sampler::Instrument.tune_alias('sf2', transpose, tune)
+        dc = Sampler::Instrument.dc_option(dc, 'sf2')
         font = Sampler::SF2.open(path)
         return font if preset.nil? && name.nil? && mips == :octave && taps.nil? && attenuation == Sampler::SF2::EMU_ATTENUATION && wheel && roles && pairs == :all &&
-                       ends == Sampler::Instrument::DEFAULT_ENDS && transpose == 0
-        font.instrument(preset, name: name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, roles: roles, pairs: pairs, ends: ends, transpose: transpose,
-                                path: path)
+                       ends == Sampler::Instrument::DEFAULT_ENDS && dc == :remove && transpose == 0
+        font.instrument(preset, name: name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, roles: roles, pairs: pairs, ends: ends, dc: dc,
+                                transpose: transpose, path: path)
       end
       alias soundfont sf2
 

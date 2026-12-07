@@ -90,7 +90,7 @@ module MB
           @reversed ||= {}
           @reversed[samples] ||= if @layers
                                    Instrument.new(layers: @layers.map { |l| l.reversed(samples) }, mips: @mips, taps: @taps, name: @name && "#{@name} reversed", drum_map: @drum_map,
-                                                  ends: @ends)
+                                                  ends: @ends, dc: @dc)
                                  else
                                    regions = @regions.map { |r|
                                      s = r.sample
@@ -98,7 +98,7 @@ module MB
                                      r.dup.tap { |c| c.sample = s.rev; c.offset = 0 }.freeze
                                    }
                                    Instrument.new(regions, split: @split, mips: @mips, taps: @taps, envelope: @envelope, filter: @filter, modulation: @modulation,
-                                                           name: @name && "#{@name} reversed", drum_map: @drum_map, ends: @ends)
+                                                           name: @name && "#{@name} reversed", drum_map: @drum_map, ends: @ends, dc: @dc)
                                  end
         end
 
@@ -118,15 +118,23 @@ module MB
         # never does).  See #play's +ends+.
         attr_reader :ends
 
+        # Whether #sampler removes DC from the summed voices: :remove (a
+        # one-pole highpass at DC_CUTOFF per output channel, after the
+        # voices sum; SoundFont instruments by default) or :keep (no filter;
+        # every other instrument by default).  See DC.
+        attr_reader :dc
+
         # Creates an instrument from +regions+ (Regions), then calls the
         # block (if any) with the instrument to add regions (#region) before
         # it is frozen.  +split+: a key (Note or number) for a split
-        # keyboard, or nil; +mips+: the voices' default table level spacing.
+        # keyboard, or nil; +mips+: the voices' default table level spacing;
+        # +dc+: :keep or :remove (see #dc).
         def initialize(regions = [], split: nil, mips: :default, taps: nil, envelope: nil, filter: nil, modulation: nil, name: nil, lineage: nil, layers: nil, drum_map: nil,
-                       ends: DEFAULT_ENDS)
+                       ends: DEFAULT_ENDS, dc: :keep)
           raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless ENDS.include?(ends)
 
           @ends = ends
+          @dc = Instrument.dc_option(dc, 'Sampler::Instrument')
           @drum_map = drum_map
           @reversed = nil # (#reversed)
           @layers = layers&.dup&.freeze
@@ -529,6 +537,36 @@ module MB
         # .layered, sf2, sfz) and the printing of instruments read this.
         DEFAULT_ENDS = :envelope
 
+        # The values of the +dc:+ option (sf2-dc-1, the maintainer's
+        # decision of 2026-12-06): :remove puts a one-pole highpass
+        # (Filter::SVF :highpass1p, the filter of GraphNode#hp1) at
+        # DC_CUTOFF on each output channel of #sampler's synth, after the
+        # voices sum (one filter per channel, not per voice); :keep plays
+        # the summed voices as they are.  SoundFont instruments remove DC by
+        # default (many FluidR3 pads, leads, and synth strings carry an
+        # offset in their samples); `sf2(..., dc: :keep)` plays them as
+        # before.  +true+ and +false+ read as :remove and :keep.
+        DC = [:remove, :keep].freeze
+
+        # The corner (Hz) of the DC filter (see DC).  The maintainer's
+        # criterion: summed with an unfiltered copy, the filter's phase may
+        # cancel at most 1 dB at 25 Hz, aiming at 10 Hz.  At 10 Hz the sum
+        # is 0.47 dB under two unfiltered copies at 25 Hz (the filter alone
+        # -0.64 dB, leading by 21.8 degrees); the 1 dB limit is at about
+        # 15.4 Hz (design/notes/sampler.md, "DC removal";
+        # sampler_dc_spec.rb checks it).
+        DC_CUTOFF = 10
+
+        # +value+ as a DC value (:remove or :keep; true and false read as
+        # those), raising for others with +what+ named.
+        def self.dc_option(value, what)
+          case value
+          when :remove, true then :remove
+          when :keep, false then :keep
+          else raise ArgumentError, "#{what} dc: is :remove (a #{DC_CUTOFF} Hz highpass after the voices) or :keep (no filter), got #{value.inspect}"
+          end
+        end
+
         # True if #play resumes notes by default (+resume: :auto+): every
         # sample is a one-shot and no envelope would hold the voice back.
         def resumes?
@@ -617,7 +655,8 @@ module MB
         # Notes and sampler output and returns the voice (add an envelope,
         # a filter, ...).  Like Clip#synth, a synth playing a clip ends when
         # its last voice goes quiet (other sources keep Synth::TAIL_SECONDS
-        # of silence).
+        # of silence).  With #dc :remove (SoundFont instruments by default)
+        # the synth highpasses its mix at DC_CUTOFF (Synth's +highpass:+).
         #
         #     amen.sampler(brk) { |v, s| s * v.env(0.0005, 0.01, 1, 0.006) }
         #
@@ -633,8 +672,9 @@ module MB
           inst = self
           tail = source.is_a?(Sequence::Clip) ? { tail: 0 } : {}
           reach = options.key?(:reach) ? options.delete(:reach) : Reach.for(self, source)
+          dc = @dc == :remove ? { highpass: DC_CUTOFF } : {}
           build = -> {
-            MB::Sound.synth(source, voices: voices, **tail) { |v|
+            MB::Sound.synth(source, voices: voices, **tail, **dc) { |v|
               s = inst.play(v, **options, reach: reach)
               block ? block.call(v, s) : s
             }
@@ -710,10 +750,10 @@ module MB
 
         # This instrument with lineage +lineage+ (how it prints; see
         # GraphNode::Recipe::RubyWriter).
-        def with_lineage(lineage, ends: @ends)
-          return Instrument.new(layers: @layers, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: @drum_map, ends: ends) if @layers
+        def with_lineage(lineage, ends: @ends, dc: @dc)
+          return Instrument.new(layers: @layers, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: @drum_map, ends: ends, dc: dc) if @layers
           Instrument.new(@regions, split: @split, mips: @mips, taps: @taps, envelope: @envelope, filter: @filter, modulation: @modulation, name: @name, lineage: lineage,
-                                   drum_map: @drum_map, ends: ends)
+                                   drum_map: @drum_map, ends: ends, dc: dc)
         end
 
         # This instrument +semitones+ higher (an Interval such as -12.st, or
@@ -734,11 +774,11 @@ module MB
 
           lineage = transposed_lineage(st)
           out = if @layers
-                  Instrument.new(layers: @layers.map { |l| l.transpose(st) }, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: @drum_map, ends: @ends)
+                  Instrument.new(layers: @layers.map { |l| l.transpose(st) }, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: @drum_map, ends: @ends, dc: @dc)
                 else
                   regions = @regions.map { |r| r.dup.tap { |c| c.tune = r.tune + st }.freeze }
                   Instrument.new(regions, split: @split, mips: @mips, taps: @taps, envelope: @envelope, filter: @filter, modulation: @modulation, name: @name,
-                                          lineage: lineage, drum_map: @drum_map, ends: @ends)
+                                          lineage: lineage, drum_map: @drum_map, ends: @ends, dc: @dc)
                 end
           (font = SF2.owner_of(self)) ? SF2.keep(out, font) : out
         end
@@ -814,13 +854,13 @@ module MB
             # (each layer knows the kit's map too: the voices play layers, and
             # a sidechain notice asks a voice's instrument whether it is a kit)
             kept = @layers.reject { |l| l.remapped_regions(map).empty? }.map { |l| l.remap_keys(map, drum_map: drum_map) }
-            return kept[0].remap_keys({}, lineage: lineage, drum_map: drum_map).with_lineage(lineage, ends: @ends) if kept.length == 1
-            return Instrument.new(layers: kept, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
+            return kept[0].remap_keys({}, lineage: lineage, drum_map: drum_map).with_lineage(lineage, ends: @ends, dc: @dc) if kept.length == 1
+            return Instrument.new(layers: kept, mips: @mips, taps: @taps, name: @name, lineage: lineage, drum_map: drum_map, ends: @ends, dc: @dc)
           end
           moved = map.reject { |_, to| to.nil? }
           remap = ->(v) { Instrument.remap_value(v, moved) }
           Instrument.new(remapped_regions(map), split: @split, mips: @mips, taps: @taps, envelope: remap.(@envelope), filter: remap.(@filter),
-                                                modulation: remap.(@modulation), name: @name, lineage: lineage, drum_map: drum_map, ends: @ends)
+                                                modulation: remap.(@modulation), name: @name, lineage: lineage, drum_map: drum_map, ends: @ends, dc: @dc)
         end
 
         # The regions #remap_keys gives for +map+ (one layer's): copies for
@@ -856,10 +896,10 @@ module MB
         # matching region of every layer (SF2 zones that overlap; a layer's
         # own envelope and filter apply to its voice).  Each layer costs a
         # sampler voice per note.
-        def self.layered(*instruments, name: nil, mips: :default, taps: nil, lineage: nil, ends: DEFAULT_ENDS)
+        def self.layered(*instruments, name: nil, mips: :default, taps: nil, lineage: nil, ends: DEFAULT_ENDS, dc: :keep)
           instruments = instruments.flatten
-          return instruments[0].with_lineage(lineage, ends: ends) if instruments.length == 1 && lineage
-          new(layers: instruments, mips: mips, taps: taps, name: name, lineage: lineage, ends: ends)
+          return instruments[0].with_lineage(lineage, ends: ends, dc: dc) if instruments.length == 1 && lineage
+          new(layers: instruments, mips: mips, taps: taps, name: name, lineage: lineage, ends: ends, dc: dc)
         end
 
         # The lanes #play follows by default with +lanes: true+ (CC

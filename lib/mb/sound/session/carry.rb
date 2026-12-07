@@ -385,7 +385,21 @@ module MB
           SYNTH_STREAM_TIMES.each do |iv|
             n.instance_variable_set(iv, n.instance_variable_get(iv).map { |t| time.(t) })
           end
+          # The mix highpass (Synth +:highpass+, the DC filter of SoundFont
+          # instruments): its integrator states, so a rebuild doesn't step
+          # the offset it was removing
+          carry_highpass(o, n)
           shift
+        end
+
+        # Copies the states of Synth +o+'s highpass filters (Synth
+        # +:highpass+) into +n+'s, when both have them on the same channels.
+        def carry_highpass(o, n)
+          a = o.instance_variable_get(:@highpass)
+          b = n.instance_variable_get(:@highpass)
+          return unless a && b && a.length == b.length
+
+          a.each_with_index { |f, i| b[i].instance_variable_set(:@state, f.state) }
         end
 
         # A Synth's idle-skipping and lane measuring state, carried as it

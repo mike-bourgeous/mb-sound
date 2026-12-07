@@ -95,6 +95,14 @@ module MB
     # 127)²; :pan (CC 10, center 64) pans a mono synth to stereo (or
     # balances a stereo one; ChannelMixer::Pan, equal power).
     #
+    # Highpass (+:highpass+, a cutoff in Hz, or nil for none, the default):
+    # a one-pole highpass (Filter::SVF :highpass1p, GraphNode#hp1's filter)
+    # on each output channel of the mix, after the output gain and before
+    # the pan control, filtering in place: what Sampler::Instrument#sampler
+    # uses to remove DC from SoundFont voices (Sampler::Instrument::DC).
+    # The same samples as `synth.hp1(cutoff)` on a mono synth (or on each
+    # output).
+    #
     # Ending: #ended? is true once a finite source (a MIDI file or a
     # non-looping clip) has ended, every lane has read its last event, and
     # every lane is idle (including quiet; see #quiet_lanes, so voices
@@ -241,7 +249,7 @@ module MB
       def initialize(
         source, voices: 8, spares: 2, steal: nil, protect: nil, mono: nil,
         priority: :last, glide_mode: :last, retrigger: :reuse, same_key: nil, controls: [], bend_range: nil, sustain: true,
-        seed: nil, tail: TAIL_SECONDS, skip_idle: true, exact_lanes: false, sample_rate: 48000, &block
+        seed: nil, tail: TAIL_SECONDS, skip_idle: true, exact_lanes: false, highpass: nil, sample_rate: 48000, &block
       )
         raise ArgumentError, 'Pass a block that builds the graph of one voice from |v, index|' unless block
 
@@ -251,6 +259,7 @@ module MB
         # Set below in some configurations, or later (here first so every
         # Synth has one instance variable layout; see GraphNode::IvarPreset)
         @control_notes = nil
+        @highpass = nil
         @skip_idle = nil
         @output_tap = nil
         @zeros_entry = [nil]
@@ -399,6 +408,7 @@ module MB
 
         @control_notes = Notes.new(@allocator.stream, sustain: false, sample_rate: @sample_rate) unless @output_controls.empty?
         @gain = make_gain
+        @highpass = make_highpass(highpass)
         @core_outputs = @channels > 1 || @output_controls.include?(:pan) ? Array.new(@channels) { |c| Output.new(self, c) } : nil
         @final = make_pan
 
@@ -446,6 +456,15 @@ module MB
       # True in mono mode (see MIDI::Allocator).
       def mono?
         @allocator.mono?
+      end
+
+      # Changes the sample rate of the synth and its sources (see
+      # GraphNode::SampleRateHelper), and of its highpass filters
+      # (+:highpass+).
+      def sample_rate=(rate)
+        super
+        @highpass&.each { |f| f.sample_rate = @sample_rate }
+        self
       end
 
       # The output nodes: the synth itself when it has one channel and no
@@ -1112,6 +1131,27 @@ module MB
         node.get_sampler
       end
 
+      # One Filter::SVF :highpass1p per output channel at +cutoff+ Hz (see
+      # +:highpass+ in the class description), or nil without a cutoff.
+      def make_highpass(cutoff)
+        return nil if cutoff.nil?
+
+        hz = GraphNode.build_value(cutoff)
+        raise ArgumentError, "highpass: is a cutoff in Hz above 0 (got #{cutoff.inspect})" unless hz.is_a?(Numeric) && hz.to_f.finite? && hz > 0
+
+        Array.new(@channels) { Filter::SVF.new(:highpass1p, @sample_rate, hz.to_f) }.freeze
+      end
+
+      # Filters the whole channel buffer +buf+ in place through channel
+      # +c+'s highpass (see +:highpass+), returning it.  Real SFloat
+      # buffers only (a promoted complex mix passes unfiltered).
+      def apply_highpass(buf, c)
+        return buf unless @highpass && buf.is_a?(Numo::SFloat)
+
+        @highpass[c].process(buf.inplace!)
+        buf.not_inplace!
+      end
+
       # The pan stage (a mono synth panned, or a stereo synth balanced), or
       # nil.
       def make_pan
@@ -1478,9 +1518,10 @@ module MB
         @buf = Numo::SFloat.zeros(count) if @buf.nil? || @buf.length != count
         fallback_end(start) if data.nil?
         n = @end_frame ? MB::M.min(@end_frame - start, count) : count
-        return n == 0 ? nil : @buf.fill(0)[0...n] if data.nil?
+        return n == 0 ? nil : apply_highpass(@buf.fill(0), 0)[0...n] if data.nil?
 
         out = apply_gain(sum_into(@buf, data), count)
+        out = apply_highpass(out, 0) if out
         n < count && out ? out[0...n] : out
       end
 
@@ -1507,7 +1548,7 @@ module MB
         n = @end_frame ? MB::M.min(@end_frame - start, count) : count
         if data.nil?
           return :ended if n == 0
-          return bufs.map { |b| b.fill(0)[0...n] }
+          return bufs.each_with_index.map { |b, c| apply_highpass(b.fill(0), c)[0...n] }
         end
 
         gain = gain_data(count)
@@ -1517,6 +1558,7 @@ module MB
           out = sum_into(bufs[c], data, c)
           bufs[c] = out if out.length == count && !out.equal?(bufs[c]) # a promoted (e.g. complex) buffer
           out = gain ? scale(out, gain) : out
+          out = apply_highpass(out, c)
           n < count ? out[0...n] : out
         }
       end

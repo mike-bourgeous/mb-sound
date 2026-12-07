@@ -981,6 +981,16 @@ module MB
         `mips: :default` reads smoother tables (more memory) than the
         `:octave` default.
 
+        DC: many fonts' pads, leads, and synth strings carry an offset in
+        their samples (FluidR3's Warm Pad sits about +0.1 off center),
+        which takes headroom from a driven master.  A SoundFont
+        instrument removes it with a 10 Hz one-pole highpass after its
+        voices sum (one per channel, in `beat.sampler(...)` and tracks);
+        `dc: :keep` plays the offset as the font has it:
+        `track :pad, sf2('FluidR3_GM', preset: 'Warm Pad', dc: :keep)`.
+        A voice block of your own (`synth(midi) { |v| pad.play(v) }`) has
+        no filter: add `.hp1(10)` after the synth.
+
         Reads: samples play from band-limited tables built on first use,
         stored at twice their band and read by a 6-point interpolator
         (`interpolation: :optimal6`, the default; `interpolation:

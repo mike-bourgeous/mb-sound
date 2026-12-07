@@ -1464,6 +1464,7 @@ module MB
               args << "taps: #{value(inst.taps, indent)}" if inst.taps
               args << "name: #{value(inst.name, indent)}" if inst.name
               args << "ends: #{value(inst.ends, indent)}" unless inst.ends == MB::Sound::Sampler::Instrument::DEFAULT_ENDS
+              args << "dc: #{value(inst.dc, indent)}" unless inst.dc == :keep
               return "Sampler::Instrument.layered(#{args.join(', ')})"
             end
 
@@ -1476,6 +1477,7 @@ module MB
             kw[:modulation] = inst.modulation if inst.modulation
             kw[:name] = inst.name if inst.name
             kw[:ends] = inst.ends unless inst.ends == MB::Sound::Sampler::Instrument::DEFAULT_ENDS
+            kw[:dc] = inst.dc unless inst.dc == :keep
             args = kw.map { |k, v| "#{key_text(k)} #{value(v, indent)}" }
             inner = "#{indent}  "
             lines = inst.regions.map { |r|

@@ -260,8 +260,9 @@ module MB
           end
 
           # An Instrument for +preset+ of the font at +path+ (see Font#[]).
-          def load(path, preset: nil, name: nil, mips: :octave, taps: nil, attenuation: EMU_ATTENUATION, wheel: true, pairs: :all, ends: Instrument::DEFAULT_ENDS)
-            open(path).instrument(preset, name: name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, pairs: pairs, ends: ends, path: path)
+          def load(path, preset: nil, name: nil, mips: :octave, taps: nil, attenuation: EMU_ATTENUATION, wheel: true, pairs: :all, ends: Instrument::DEFAULT_ENDS,
+                   dc: :remove)
+            open(path).instrument(preset, name: name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, pairs: pairs, ends: ends, dc: dc, path: path)
           end
 
           # Seconds for +timecents+.
@@ -557,12 +558,16 @@ module MB
           # pairs, as before piano-cost-1 (two hard-panned mono layers).
           # +ends+: the instrument's Instrument#ends (:envelope, the default,
           # ends voices whose sound has finished, so idle lanes sleep;
-          # :sample keeps them playing as before voice-ends-1).
+          # :sample keeps them playing as before voice-ends-1).  +dc+: the
+          # instrument's Instrument#dc (:remove, the default since sf2-dc-1,
+          # highpasses the summed voices at Instrument::DC_CUTOFF; :keep
+          # plays them as before).
           def instrument(selector = nil, name: nil, mips: :octave, taps: nil, attenuation: EMU_ATTENUATION, wheel: true, roles: true, pairs: :all, ends: Instrument::DEFAULT_ENDS,
-                         transpose: 0, path: @path)
+                         dc: :remove, transpose: 0, path: @path)
             raise ArgumentError, "pairs: is :all or :linked (got #{pairs.inspect})" unless PAIRS.include?(pairs)
             Instrument.check_mips(mips, 'sf2')
             raise ArgumentError, "ends: is :sample or :envelope (got #{ends.inspect})" unless Instrument::ENDS.include?(ends)
+            dc = Instrument.dc_option(dc, 'sf2')
 
             p = preset_header(selector)
             sel = selector.nil? || selector.is_a?(Preset) ? [p.bank, p.program] : selector
@@ -575,6 +580,7 @@ module MB
             kw[:roles] = false unless roles
             kw[:pairs] = pairs unless pairs == :all
             kw[:ends] = ends unless ends == Instrument::DEFAULT_ENDS
+            kw[:dc] = dc unless dc == :remove
             lineage = [:sf2, :sf2, [path], kw].freeze
             key = [p.index, name, mips, taps, attenuation, !!wheel, !!roles, pairs]
             inst = @mutex.synchronize { @instrument_cache[key] } || build(p, name: name || p.name, mips: mips, taps: taps, attenuation: attenuation, wheel: wheel, pairs: pairs).then { |i|
@@ -584,7 +590,7 @@ module MB
             }
             # (the copy handed out keeps this Font cached while it lives; the
             # cached one doesn't, or the Font would keep itself)
-            SF2.keep(inst.with_lineage(lineage, ends: ends), self).transpose(transpose)
+            SF2.keep(inst.with_lineage(lineage, ends: ends, dc: dc), self).transpose(transpose)
           end
 
           # +inst+ (preset +p+'s instrument) with its keys moved by its kit's

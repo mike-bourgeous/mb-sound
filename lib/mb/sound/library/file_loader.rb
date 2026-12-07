@@ -57,8 +57,10 @@ module MB
         # the current format: tweens without `loop:` gain `loop: true`
         # before format 2 (tweens looped by default then), calls making
         # sampler instruments without `ends:` gain `ends: :sample` before
-        # format 3 (see GraphIO::Loader#old_ends_arguments), and a `library
-        # N` line names the current format.  Text without changes to make
+        # format 3 (see GraphIO::Loader#old_ends_arguments), SoundFont
+        # instruments without `dc:` gain `dc: :keep` before format 4 (see
+        # GraphIO::Loader#old_dc_arguments), and a `library N` line names
+        # the current format.  Text without changes to make
         # comes back as it was.
         def self.upgrade(text, version)
           return text if version >= Library::FORMAT
@@ -82,11 +84,16 @@ module MB
                              [n.arguments.location.end_offset, ', ends: :sample']
                            end
               end
+              if version < 4 && old_dc_call?(n, args, kw) && !keyword?(kw, 'dc')
+                inserts << (n.closing_loc ? [n.closing_loc.start_offset, ', dc: :keep'] : [n.arguments.location.end_offset, ', dc: :keep'])
+              end
             end
             stack.concat(n.compact_child_nodes)
           end
           out = text.dup
-          inserts.sort_by { |at, _| -at }.each { |at, s| out.insert(at, s) }
+          # (inserts at one place keep the order they were found in: ends:
+          # before dc:, as instruments print them)
+          inserts.each_with_index.sort_by { |(at, _), i| [-at, -i] }.each { |(at, s), _| out.insert(at, s) }
           out.sub(/^(\s*library\s+)\d+/) { "#{$1}#{Library::FORMAT}" }
         end
 
@@ -106,7 +113,14 @@ module MB
             %i[new layered].include?(n.name) && n.receiver.slice.delete_prefix('::').sub(/\AMB::Sound::/, '') == 'Sampler::Instrument'
           end
         end
-        private_class_method :keyword?, :old_ends_call?
+
+        # Whether Prism call +n+ makes a SoundFont instrument whose dc:
+        # format 4 changed (GraphIO::Loader#old_dc_arguments): sf2 with more
+        # than a path.
+        def self.old_dc_call?(n, args, kw)
+          n.receiver.nil? && %i[sf2 soundfont].include?(n.name) && (args.length > 1 || !kw.nil?)
+        end
+        private_class_method :keyword?, :old_ends_call?, :old_dc_call?
 
         # The entries of the library file at +path+ on +shelf+ (an Array);
         # its `pin` lines (Library::Pins) are added to +pins+ if given.
@@ -142,6 +156,8 @@ module MB
               @old_tween = version < 2
               # (format 2 instruments kept voices until their samples ended)
               @old_ends = version < 3
+              # (format 3 SoundFont instruments kept their samples' DC)
+              @old_dc = version < 4
               next
             end
             if st.is_a?(Prism::LocalVariableWriteNode)
