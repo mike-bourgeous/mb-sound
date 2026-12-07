@@ -56,9 +56,14 @@ module MB
       # L.inst.tine_piano, fx: L.fx.reverb.hall`, a chain `fx: [:juno1,
       # :hall]`; it stays through new instruments until given again (#fx
       # swaps it on a playing track).
-      def track(name, *values, q: nil, fade: nil, lead: nil, nudge: nil, lead_max: nil, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: nil, trigger: false, fx: Arrangement::KEEP_FX, &patch)
+      def track(name, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
+                clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, **others, &patch)
         session = Session.current
-        bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, to, send, pre_send, pre_mute_send, clock].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
+        # (track-strip-2: `track :pad, ..., gain: -6.db` and other guesses
+        # say which keyword works)
+        return MB::Sound.live_error(ArgumentError.new(Arrangement.track_keyword_message(name, others.keys))) unless others.empty?
+        keep = Arrangement::KEEP
+        bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, clock].all? { |v| v.equal?(keep) } && [to, send, pre_send, pre_mute_send, level, pan].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
         if bare && name.is_a?(Symbol) && session.arrangement.tracks.key?(name)
           # (ux-friction-5: the maintainer's bare `track :piano` on a track
           # wanted to see it; it prints as `ruby :piano` does, defining
@@ -66,7 +71,7 @@ module MB
           text = RecipeMethods::Named.text(name, session)
           return puts(text) if text
         end
-        result = session.arrangement.track(name, *values, q: q, fade: fade, lead: lead, nudge: nudge, lead_max: lead_max, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send, clock: clock, trigger: trigger, fx: fx, &patch)
+        result = session.arrangement.track(name, *values, q: q, fade: fade, lead: lead, nudge: nudge, lead_max: lead_max, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send, clock: clock, trigger: trigger, fx: fx, level: level, pan: pan, &patch)
         if result.is_a?(Symbol) && (patch || !values.empty?) && !Session.context&.time && MB::Sound.live? &&
            Internal.user_call?(caller_locations(1, 1).first) && !session.playing_after_queue?(name)
           # (ux-friction-1 round 2: his third take redefined a stopped

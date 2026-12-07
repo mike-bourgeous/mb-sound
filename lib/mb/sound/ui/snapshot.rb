@@ -121,9 +121,11 @@ module MB
       # +instrument+ (the Library::Entry the track's patch plays: track
       # :bass, L.inst.x; nil for patch blocks and graphs; ui-scaffold-1,
       # the library picker marks it), +pan+ (its strip pan, -1..1, a
-      # Float, when set away from the center; Session::Faders#pan).
-      TrackInfo = Data.define(:name, :q, :clip, :armed, :trigger, :level, :instrument, :pan) do
-        def initialize(name:, q:, clip:, armed:, trigger: false, level: nil, instrument: nil, pan: nil)
+      # Float, when set away from the center; Session::Faders#pan), +auto+
+      # (its automation level in dB, a Float, when a scene or section set
+      # it away from unity; it multiplies +level+: Session::Faders).
+      TrackInfo = Data.define(:name, :q, :clip, :armed, :trigger, :level, :instrument, :pan, :auto) do
+        def initialize(name:, q:, clip:, armed:, trigger: false, level: nil, instrument: nil, pan: nil, auto: nil)
           super
         end
       end

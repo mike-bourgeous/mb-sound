@@ -682,6 +682,32 @@ module MB
           @segment.is_a?(Follow) ? @segment.source : nil
         end
 
+        # The value the knob holds once the changes landing on its next
+        # frame have landed (a hold's value, a ramp's target), when it holds
+        # still now and nothing rendered them yet; nil when none lands
+        # there, it ramps or follows now, or what lands is a follow.
+        # Documents save it (GraphIO::Document#knob_lines): a turn made just
+        # before saving, like a song script's `level :vox, -14.db` landing
+        # on the first frame, is the knob's value, not a move
+        # (track-strip-2).  With +ramps+ false only a hold counts (readers
+        # showing a value: a ramp starting now is still moving).
+        def settled_value(ramps: true)
+          @lock.synchronize {
+            return nil unless @segment.is_a?(Hold)
+            seg = @pending.select { |x| x.start <= @next_frame && !x.is_a?(Move) }.last
+            case seg
+            when Hold then seg.value
+            when Ramp then ramps ? seg.to : nil
+            end
+          }
+        end
+
+        # True if changes land after the knob's next frame (moves a
+        # document can't save; see #settled_value).
+        def moves_after_next_frame?
+          @lock.synchronize { @pending.any? { |x| x.start > @next_frame } }
+        end
+
         # True while the knob ramps, follows a node, or has changes queued
         # (graph-io can't save moves yet, only values).
         def moving?

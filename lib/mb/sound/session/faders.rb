@@ -35,6 +35,19 @@ module MB
       # unity and an unpanned player renders as before.  It multiplies each
       # side's post-fader product (#pan_ramps): the main out, stems, and
       # post-fader sends hear it; readers and pre-fader sends don't.
+      #
+      # Two gains make the fader (track-strip-2, the maintainer,
+      # 2026-12-06: "a main gain from which other gains are referenced, so
+      # the scene can set an 'automation' level while `level` in the REPL
+      # sets the track's base level"): the level (:"name/level", #level,
+      # the console's `level`, `turn :name`, the tracks pane's keys, a
+      # track's `level:`) is the base, and scenes and sections set the
+      # automation level (:"name/auto", #auto_fader!; a scene's `level:`
+      # and `name: -6.db` turn it, Arrangement#turn_knob), which multiplies
+      # it.  A scene's `level: 1` is "at the base", so a launch never
+      # undoes a level set by hand.  Both are Session knobs on the same
+      # range and taper, made when first set; with neither made, or both
+      # at unity, nothing is multiplied.
       module Faders
         # The highest level: +12 dB.
         MAX_LEVEL = 4.0
@@ -81,7 +94,7 @@ module MB
         def level(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil, start_time: nil)
           if value.nil?
             k = fader(name)
-            return level_db(k ? k.value.to_f : 1.0)
+            return level_db(k ? strip_value(k) : 1.0)
           end
           point = LaunchPoint.of(binding) or return nil
           check_level_value(value)
@@ -94,8 +107,55 @@ module MB
         def levels
           @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
             nm = Name[n]
-            h[nm.owner] = level_db(k.value.to_f) if nm.level?
+            h[nm.owner] = level_db(strip_value(k)) if nm.level?
           }
+        end
+
+        # The name of player name +name+'s automation level knob
+        # (:"pad/auto").
+        def auto_level_name(name)
+          Name.auto(name)
+        end
+
+        # The automation level knob of player name +name+ (of the track
+        # whose monitor or cue player it is), or nil if none was made.
+        def auto_fader(name)
+          owner = Name[name].strip_owner
+          auto = @auto_fader_names[owner] ||= Name.auto(owner)
+          @knob_lock.synchronize { @knobs[auto] }
+        end
+
+        # The automation level knob of player name +name+, made at unity if
+        # there is none.  Returns nil if the name is taken by something
+        # else (after MB::Sound.live_error).
+        def auto_fader!(name)
+          raise ArgumentError, "Player names must be Symbols or Integers (got #{name.inspect})" unless name.is_a?(Symbol) || name.is_a?(Integer)
+          auto_fader(name) || knob(auto_level_name(Name[name].strip_owner), 1.0, range: LEVEL_RANGE)
+        end
+
+        # Player name +name+'s automation level (see the module comment) as
+        # a Decibels (0.db when no scene or section set one).
+        def auto_level(name)
+          k = auto_fader(name)
+          level_db(k ? strip_value(k) : 1.0)
+        end
+
+        # The automation levels that were set: player name => Decibels.
+        def auto_levels
+          @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
+            nm = Name[n]
+            h[nm.owner] = level_db(strip_value(k)) if nm.auto?
+          }
+        end
+
+        # The knob a scene's or section's value for +name+ turns: a track's
+        # level (its name, :"pad/level", or a track hash's level:) turns
+        # its automation level (:"pad/auto"), which multiplies the level a
+        # hand set (see the module comment); any other name is itself.
+        def scene_control_name(name)
+          return name unless name.is_a?(Symbol)
+          nm = Name[control_name(name)]
+          nm.level? ? Name.auto(nm.owner) : name
         end
 
         # The name of player name +name+'s key level knob (:"kick/key").
@@ -127,7 +187,7 @@ module MB
         def key_level(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil, start_time: nil)
           if value.nil?
             k = key_fader(name)
-            return level_db(k ? k.value.to_f : 1.0)
+            return level_db(k ? strip_value(k) : 1.0)
           end
           point = LaunchPoint.of(binding) or return nil
           check_level_value(value)
@@ -139,7 +199,7 @@ module MB
         def key_levels
           @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
             nm = Name[n]
-            h[nm.owner] = level_db(k.value.to_f) if nm.key?
+            h[nm.owner] = level_db(strip_value(k)) if nm.key?
           }
         end
 
@@ -175,7 +235,7 @@ module MB
         def pan(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil, start_time: nil)
           if value.nil?
             k = pan_fader(name)
-            return k ? k.value.to_f : 0.0
+            return k ? strip_value(k) : 0.0
           end
           point = LaunchPoint.of(binding) or return nil
           check_pan_value(value)
@@ -188,17 +248,19 @@ module MB
         def pans
           @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
             nm = Name[n]
-            h[nm.owner] = k.value.to_f if nm.pan?
+            h[nm.owner] = strip_value(k) if nm.pan?
           }
         end
 
-        # The strip knob that +name+ (:"bass/level", :"kick/key", or
-        # :"pad/pan") names, made at unity (the center) if it wasn't yet,
+        # The strip knob that +name+ (:"bass/level", :"bass/auto",
+        # :"kick/key", or :"pad/pan") names, made at unity (the center) if it wasn't yet,
         # or nil if +name+ is none of these.
         def strip_knob!(name)
           nm = Name[name]
           if nm.level?
             fader!(nm.owner)
+          elsif nm.auto?
+            auto_fader!(nm.owner)
           elsif nm.key?
             key_fader!(nm.owner)
           elsif nm.pan?
@@ -206,20 +268,73 @@ module MB
           end
         end
 
+        # Raises an ArgumentError unless +value+ is a level #level takes: a
+        # linear gain from 0 (-6.db), a knob name, or a node to follow.
+        def check_level_value(value)
+          case value
+          when Numeric
+            unless value.real? && value.finite? && value >= 0
+              raise ArgumentError, "Levels are linear gains from 0 to #{MAX_LEVEL.round} (write -6.db for -6 dB; got #{value.inspect})"
+            end
+          when Symbol
+            knob!(value)
+          else
+            raise ArgumentError, "A level is a gain (e.g. -6.db), a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
+          end
+        end
+
+        # Raises an ArgumentError unless +value+ is a pan #pan takes: a
+        # position from -1 to 1, a knob name, or a node to follow.
+        def check_pan_value(value)
+          case value
+          when Numeric
+            unless value.real? && value.finite? && PAN_RANGE.cover?(value)
+              raise ArgumentError, "A pan is a position from -1 (left) through 0 (the center) to 1 (right) (got #{value.inspect})"
+            end
+          when Symbol
+            knob!(value)
+          else
+            raise ArgumentError, "A pan is a position from -1 to 1, a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
+          end
+        end
+
+        # Strip knob +k+'s value as listings show it: where a change landing
+        # on its next frame puts it (a level set by `track ..., level:` or
+        # `level` before anything rendered reads back at once;
+        # Knob#settled_value), else where it is.
+        def strip_value(k)
+          (k.settled_value(ramps: false) || k.value).to_f
+        end
+
+        # Level gain +g+ as a set document writes it (track ..., level:):
+        # a Decibels of at most six decimals when it reads back as exactly
+        # +g+ (-11.6.db), else the gain itself (0.5).
+        def self.level_value(g)
+          g = g.to_f
+          return g unless g.positive? && g.finite?
+          db = 20 * Math.log10(g)
+          [1, 2, 3, 4, 6].each do |n|
+            d = MB::Sound::Decibels.new(db.round(n))
+            return d if d.to_f == g
+          end
+          g
+        end
+
         private
 
-        # True if +k+ is a level knob (not a key level) whose players have
-        # played no frame yet: none is playing, or each one starts on the
-        # landing frame or later (a launch on the same sample, before or
+        # True if +k+ is a level, automation level, or pan knob (not a key
+        # level) whose players have played no frame yet: none is playing,
+        # or each one starts on the landing frame or later (a launch on the same sample, before or
         # after the level in the queue).  A plain turn of such a level
         # lands without the knob's declick glide (lesson-fixes-1: `level
         # :kick, -18.db` landing with the kick's launch on a bar line glided
         # over 5 ms from unity, so the first hit played up to 18 dB loud);
-        # there is no click to soften on a level nobody heard.  Called on
+        # there is no click to soften on a level nobody heard (nor on a pan:
+        # `track :pad, ..., pan: -0.3` plays its first note panned).  Called on
         # the landing (under the render lock).
         def unheard_level?(k)
           nm = Name[k.name]
-          return false unless nm.level?
+          return false unless nm.level? || nm.auto? || nm.pan?
 
           owner = nm.owner
           @mutex.synchronize { @players.each_value.none? { |p| p.heard? && Name[p.name].strip_owner == owner } }
@@ -234,19 +349,7 @@ module MB
           @fader_names = {} # player name => its level knob's name (built once)
           @key_fader_names = {} # player name => its key level knob's name
           @pan_fader_names = {} # player name => its pan knob's name
-        end
-
-        def check_pan_value(value)
-          case value
-          when Numeric
-            unless value.real? && value.finite? && PAN_RANGE.cover?(value)
-              raise ArgumentError, "A pan is a position from -1 (left) through 0 (the center) to 1 (right) (got #{value.inspect})"
-            end
-          when Symbol
-            knob!(value)
-          else
-            raise ArgumentError, "A pan is a position from -1 to 1, a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
-          end
+          @auto_fader_names = {} # player name => its automation level knob's name
         end
 
         # Player +p+'s pan gains over the frames [+frame+, +frame+ +
@@ -313,24 +416,22 @@ module MB
           end
         end
 
-        def check_level_value(value)
-          case value
-          when Numeric
-            unless value.real? && value.finite? && value >= 0
-              raise ArgumentError, "Levels are linear gains from 0 to #{MAX_LEVEL.round} (write -6.db for -6 dB; got #{value.inspect})"
-            end
-          when Symbol
-            knob!(value)
-          else
-            raise ArgumentError, "A level is a gain (e.g. -6.db), a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
-          end
-        end
-
         # Player +p+'s level over the frames [+frame+, +frame+ + +frames+):
-        # nil at unity (or with no level knob), else a frozen SFloat.
+        # its level times its automation level (see the module comment),
+        # nil at unity (or with neither knob), else a frozen SFloat (a
+        # moving one when either moves).  Either at unity leaves the other
+        # as it is, so a level alone plays bit for bit as before.
         def fader_levels(p, frame, frames)
-          k = fader(p.name) or return nil
-          v = k.read(frame, frames)
+          k = fader(p.name)
+          a = auto_fader(p.name)
+          return nil unless k || a
+          v = k ? k.read(frame, frames) : 1
+          if a
+            w = a.read(frame, frames)
+            if !w.is_a?(Numeric) || w != 1
+              v = v.is_a?(Numeric) && v == 1 ? w : v * w
+            end
+          end
           if v.is_a?(Numeric)
             return nil if v == 1
             # (a steady level: one frozen buffer per player while the level

@@ -114,7 +114,7 @@ RSpec.describe(MB::Sound::Session::Faders) do
     end
   end
 
-  it 'turns by the track name, takes scene values in gains and level knob names, and lists them' do
+  it 'turns by the track name, takes scene values in gains and level knob names (as the automation level), and lists them' do
     data = run(3 * 96000) { |s|
       MB::Sound.track(:pad, 1.constant)
       MB::Sound.scene(:a, pad: :on)
@@ -128,9 +128,16 @@ RSpec.describe(MB::Sound::Session::Faders) do
     expect(data[96000 + 960]).to be_within(1e-6).of(-12.db)
     expect(data[192000 + 24000 + 10]).to be_within(1e-6).of(0.5)
     expect(session.control_name(:pad)).to eq(:"pad/level")
-    expect(session.levels).to eq({ pad: MB::Sound::Decibels.new(-6.02) })
-    expect(session.arrangement.track_info[:pad]).to include('level -6.02.db')
-    expect(MB::Sound::UI::Poll.level_db(session, :pad)).to eq(-6.0) # (the tracks pane's TrackInfo#level)
+    # (scenes set the automation level, track-strip-2: the level stays the
+    # hand's)
+    expect(session.scene_control_name(:pad)).to eq(:"pad/auto")
+    expect(session.scene_control_name(:"pad/level")).to eq(:"pad/auto")
+    expect(session.levels).to eq({})
+    expect(session.auto_levels).to eq({ pad: MB::Sound::Decibels.new(-6.02) })
+    expect(session.arrangement.track_info[:pad]).to include('auto -6.02.db')
+    expect(session.arrangement.track_info[:pad]).not_to include('level')
+    expect(MB::Sound::UI::Poll.level_db(session, :pad)).to be_nil # (the tracks pane's TrackInfo#level)
+    expect(MB::Sound::UI::Poll.auto_db(session, :pad)).to eq(-6.0) # (TrackInfo#auto)
     expect(MB::Sound::UI::Poll.level_db(session, :other)).to be_nil
   end
 
@@ -245,7 +252,9 @@ RSpec.describe(MB::Sound::Session::Faders) do
       MB::Sound.level(:pad, -6.db)
     }
     MB::Sound::Session.with_context(session: session) { text = MB::Sound::GraphIO::SetWriter.new(session.arrangement).to_s }
-    expect(text.lines.map(&:strip)).to include('knob :"pad/level", (0.0..4.0).at(0.5011872336272722)') # (the taper is implied by the name)
+    # (on the track's line since format 21, track-strip-2; the taper is
+    # implied by the name)
+    expect(text.lines.map(&:strip)).to include('track :pad, 1.constant, level: -6.0.db')
     s2 = new_session.tap { |x| @sessions << x }
     data = run(9600, s: s2) { |s| MB::Sound::GraphIO.load(text, session: s); MB::Sound.go(:a, on: :now) }
     expect(data[4800]).to be_within(1e-6).of(-6.db)
@@ -404,7 +413,7 @@ RSpec.describe(MB::Sound::Session::Faders) do
         MB::Sound.pan(:pad, -0.3)
       }
       MB::Sound::Session.with_context(session: s) { text = MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s }
-      expect(text.lines.map(&:strip)).to include('knob :"pad/pan", (-1.0..1.0).at(-0.3)')
+      expect(text.lines.map(&:strip)).to include('track :pad, 1.constant, pan: -0.3') # (format 21)
       s2 = stereo_session
       l, r = run2(9600, s: s2) { |ss| MB::Sound::GraphIO.load(text, session: ss); MB::Sound.go(:a, on: :now) }
       expect([l[4800], r[4800]]).to eq([1, MB::Sound::GraphNode::ChannelMixer::PanLaws.balance(-0.3)[1].to_f.then { Numo::SFloat[_1][0] }])

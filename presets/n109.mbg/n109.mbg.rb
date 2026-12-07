@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 21,
   name: "n109",
   kind: :set,
-  saved: "2026-12-02T07:19:06Z",
-  mb_sound: "0.12.0.usegit (0254da3)",
+  saved: "2026-12-07T02:43:07Z",
+  mb_sound: "0.12.0.usegit (2d94478)",
   from: "bin/songs/n109.rb",
   description: "Set :n109 (\"N109\", half-time drum & bass at 174 BPM in F Phrygian, its second version): rain, vinyl, the bounced ghost voice and its answer, five clack kit tracks, the talking sub, tape pads, the smear, the grain cloud, the downpour, the stop bell, the notch Reese; hall, plate, and dub buses; scenes weather..last_word; the knob :variant (0 the first version, 1 the second) and the tracks' preset knobs; its flow (play_form doc.form).  `demo :n109` loads it.",
   meta: { origin: "From bin/songs/n109.rb (n109-1, 2026-11-22), Kez Volta's half-time B-side in the persona panel's third round." }
@@ -98,27 +98,27 @@ bus(:pour_hall, to: :hall) { |sig|
 bus(:rain_dub, to: :dub) { |sig|
   sig * variant ** 0.5
 }
-track(:rain, send: { rain_hall: -18.db, rain_dub: -12.db }) { |_c|
+track(:rain, send: { rain_hall: -18.db, rain_dub: -12.db }, level: 1.0.db) { |_c|
   sig = dust(160, range: 0.05..1, seed: 1)
   osc = noise(seed: drawn_seed(460313859063595327))
   osc2 = noise(seed: drawn_seed(3834957101560846777))
   sig2 = drift(1, seed: drawn_seed(2122851512282834192))
-  ((sig.ping(osc.sample_hold(sig).at(2500..7000), decay: 0.02) * 0.12 + osc2.lp4(3000).at(-30.db)).pan(sig2) * (-3.db ** variant * 1.0)).at(1.db)
+  (sig.ping(osc.sample_hold(sig).at(2500..7000), decay: 0.02) * 0.12 + osc2.lp4(3000).at(-30.db)).pan(sig2) * (-3.db ** variant * 1.0)
 }
-track(:vinyl) { |c|
+track(:vinyl, level: -9.8.db) { |c|
   sig = dust(knob(:"vinyl/density"), bipolar: true, seed: drawn_seed(4096974857638661106))
   sig2 = dust(100, min_gap: 1800.ms, range: 0.6..1, seed: drawn_seed(1714963833883032382))
-  (sig.filter(:bandpass, cutoff: 1400, quality: 0.7) * 0.6 + sig2.filter(:highpass, cutoff: 300) * 0.5).at(12.8.db).pan(-0.3).at(-9.8.db)
+  (sig.filter(:bandpass, cutoff: 1400, quality: 0.7) * 0.6 + sig2.filter(:highpass, cutoff: 300) * 0.5).at(12.8.db).pan(-0.3)
 }
-track(:vox, send: { plate: -7.db, dub: -8.db }) { |c|
+track(:vox, send: { plate: -7.db, dub: -8.db }, level: -14.0.db) { |c|
   voice = c.sampler(Sample["assets/bounce.flac"], seed: drawn_seed(3021027926230016238))
   voice2 = c.sampler(Sample["assets/bounce_2.flac"], seed: drawn_seed(1126427487768812950))
-  (voice * (variant * -1 + 1) ** 0.5 + voice2 * variant ** 0.5).filter(:highpass, cutoff: 350).filter(:lowpass, cutoff: 4200).at(-14.db)
+  (voice * (variant * -1 + 1) ** 0.5 + voice2 * variant ** 0.5).filter(:highpass, cutoff: 350).filter(:lowpass, cutoff: 4200)
 }
-track(:answer, send: { plate: -5.db, dub: -10.db }) { |c|
+track(:answer, send: { plate: -5.db, dub: -10.db }, level: -17.0.db) { |c|
   voice = c.sampler(Sample["assets/bounce_3.flac"], seed: drawn_seed(908964342104020660))
   voice2 = c.sampler(Sample["assets/bounce_4.flac"], seed: drawn_seed(4538682254840165685))
-  (voice * (variant * -1 + 1) ** 0.5 + voice2 * variant ** 0.5).filter(:highpass, cutoff: 350).filter(:lowpass, cutoff: 4200).pan(0.3).at(-17.db)
+  (voice * (variant * -1 + 1) ** 0.5 + voice2 * variant ** 0.5).filter(:highpass, cutoff: 350).filter(:lowpass, cutoff: 4200).pan(0.3)
 }
 track(:drums, send: { plate: -15.db }) { |c|
   kit(c, clap: { weight: 1.3333333333333333 ** variant * 0.45 }, seed: drawn_seed(3160828087365777864)) {
@@ -141,7 +141,7 @@ track(:drums, send: { plate: -15.db }) { |c|
     voice(:ride, decay: 0.2) { |h| h.metal.filter(:bandpass, cutoff: 6200, quality: 1.2) * h.env(h.decay) * 5 }
   }.at(4.8.db).at(-4.8.db)
 }
-track(:clicks, send: { plate: -14.db }) { |c|
+track(:clicks, send: { plate: -14.db }, level: 3.2.db) { |c|
   kit(c, clap: { weight: 1.3333333333333333 ** variant * 0.45 }, seed: drawn_seed(3736794927442007034)) {
     voice(:kick, tune: 78) { |h|
       (h.body(h.tune, decay: 0.3, sweep: 2.6) * 1.3 + h.click(0.25)).filter(:highpass, cutoff: 70, quality: 0.7).softclip(0.6, 1.0)
@@ -160,9 +160,9 @@ track(:clicks, send: { plate: -14.db }) { |c|
     voice(:hat, decay: 0.03) { |h| h.metal.filter(:highpass, cutoff: 9000).filter(:lowpass, cutoff: 13000) * h.env(h.decay) * 9 }
     voice(:open_hat, decay: 0.09) { |h| h.noise(decay: 0.09, highpass: 6000).filter(:lowpass, cutoff: 11000) * 0.5 }
     voice(:ride, decay: 0.2) { |h| h.metal.filter(:bandpass, cutoff: 6200, quality: 1.2) * h.env(h.decay) * 5 }
-  }.at(4.8.db).pan(0.25).at(3.2.db)
+  }.at(4.8.db).pan(0.25)
 }
-track(:hats) { |c|
+track(:hats, level: -4.8.db) { |c|
   kit(c, clap: { weight: 1.3333333333333333 ** variant * 0.45 }, seed: drawn_seed(3122569074078764429)) {
     voice(:kick, tune: 78) { |h|
       (h.body(h.tune, decay: 0.3, sweep: 2.6) * 1.3 + h.click(0.25)).filter(:highpass, cutoff: 70, quality: 0.7).softclip(0.6, 1.0)
@@ -181,9 +181,9 @@ track(:hats) { |c|
     voice(:hat, decay: 0.03) { |h| h.metal.filter(:highpass, cutoff: 9000).filter(:lowpass, cutoff: 13000) * h.env(h.decay) * 9 }
     voice(:open_hat, decay: 0.09) { |h| h.noise(decay: 0.09, highpass: 6000).filter(:lowpass, cutoff: 11000) * 0.5 }
     voice(:ride, decay: 0.2) { |h| h.metal.filter(:bandpass, cutoff: 6200, quality: 1.2) * h.env(h.decay) * 5 }
-  }.at(4.8.db).at(-4.8.db)
+  }.at(4.8.db)
 }
-track(:shakers) { |c|
+track(:shakers, level: 2.2.db) { |c|
   kit(c, clap: { weight: 1.3333333333333333 ** variant * 0.45 }, seed: drawn_seed(763495637846601995)) {
     voice(:kick, tune: 78) { |h|
       (h.body(h.tune, decay: 0.3, sweep: 2.6) * 1.3 + h.click(0.25)).filter(:highpass, cutoff: 70, quality: 0.7).softclip(0.6, 1.0)
@@ -202,9 +202,9 @@ track(:shakers) { |c|
     voice(:hat, decay: 0.03) { |h| h.metal.filter(:highpass, cutoff: 9000).filter(:lowpass, cutoff: 13000) * h.env(h.decay) * 9 }
     voice(:open_hat, decay: 0.09) { |h| h.noise(decay: 0.09, highpass: 6000).filter(:lowpass, cutoff: 11000) * 0.5 }
     voice(:ride, decay: 0.2) { |h| h.metal.filter(:bandpass, cutoff: 6200, quality: 1.2) * h.env(h.decay) * 5 }
-  }.at(4.8.db).delay(0.021).pan(-0.2).at(2.2.db)
+  }.at(4.8.db).delay(0.021).pan(-0.2)
 }
-track(:ride) { |c|
+track(:ride, level: -7.8.db) { |c|
   kit(c, clap: { weight: 1.3333333333333333 ** variant * 0.45 }, seed: drawn_seed(1114563448603701044)) {
     voice(:kick, tune: 78) { |h|
       (h.body(h.tune, decay: 0.3, sweep: 2.6) * 1.3 + h.click(0.25)).filter(:highpass, cutoff: 70, quality: 0.7).softclip(0.6, 1.0)
@@ -223,64 +223,64 @@ track(:ride) { |c|
     voice(:hat, decay: 0.03) { |h| h.metal.filter(:highpass, cutoff: 9000).filter(:lowpass, cutoff: 13000) * h.env(h.decay) * 9 }
     voice(:open_hat, decay: 0.09) { |h| h.noise(decay: 0.09, highpass: 6000).filter(:lowpass, cutoff: 11000) * 0.5 }
     voice(:ride, decay: 0.2) { |h| h.metal.filter(:bandpass, cutoff: 6200, quality: 1.2) * h.env(h.decay) * 5 }
-  }.at(4.8.db).duck(:drums, amount: -7.db, release: 1.n16).pan(0.15).at(-7.8.db)
+  }.at(4.8.db).duck(:drums, amount: -7.db, release: 1.n16).pan(0.15)
 }
-track(:sub) { |c|
+track(:sub, level: 1.1.db) { |c|
   lfo = 4.bars.hz.lfo.at(0.1..1.0)
   synth(c, voices: 1) { |v|
     f = v.hz.glide(60.ms)
     grunt = v.env(0.004, 0.22, 0.3, 0.05)
     f.fm(f.transpose(19.019550008653873).at(90) * grunt + f.transpose(24).at(150) * lfo * grunt) * v.amp_env(knob(:"sub/attack"), 0.1, 1.0, 0.1)
-  }.filter(:lowpass, cutoff: knob(:"sub/cutoff")).at(-3.1.db).duck(:drums, only: :kick, amount: -9.db, release: 1.n32).at(1.1.db)
+  }.filter(:lowpass, cutoff: knob(:"sub/cutoff")).at(-3.1.db).duck(:drums, only: :kick, amount: -9.db, release: 1.n32)
 }
-track(:sub_swell) { |c|
+track(:sub_swell, level: -5.9.db) { |c|
   lfo = 4.bars.hz.lfo.at(0.1..1.0)
   synth(c, voices: 1) { |v|
     f = v.hz.glide(60.ms)
     grunt = v.env(0.004, 0.22, 0.3, 0.05)
     f.fm(f.transpose(19.019550008653873).at(90) * grunt + f.transpose(24).at(150) * lfo * grunt) * v.amp_env(1.2.constant.named("attack"), 0.1, 1.0, 0.1)
-  }.filter(:lowpass, cutoff: knob(:"sub_swell/cutoff")).at(-3.1.db).at(-5.9.db)
+  }.filter(:lowpass, cutoff: knob(:"sub_swell/cutoff")).at(-3.1.db)
 }
-track(:pad, send: { hall: -8.db }) { |c|
+track(:pad, send: { hall: -8.db }, level: -11.6.db) { |c|
   voice = synth(c, voices: 8) { |v|
     sig = v.hz
     (sig.saw + sig.transpose(-0.12).saw + sig.transpose(12.05).triangle * 0.4).lp4(knob(:"pad/cutoff"), resonance: 0.1) * v.amp_env(knob(:"pad/attack"), 0.5, 0.85, knob(:"pad/release"))
   }
   sig = drift(0.8, smooth: :cosine, seed: drawn_seed(1121518053200921046))
-  voice.delay(sig.at(0.004..0.008) + 6.hz.lfo.at(0.0001)).filter(:highpass, cutoff: 180).chorus.at(-10.4.db).at(-11.6.db)
+  voice.delay(sig.at(0.004..0.008) + 6.hz.lfo.at(0.0001)).filter(:highpass, cutoff: 180).chorus.at(-10.4.db)
 }
-track(:vox_cloud, send: { hall: -6.db }) { |_c|
+track(:vox_cloud, send: { hall: -6.db }, level: -21.0.db) { |_c|
   sig = Sample["assets/bounce.flac"].grains(size: 140.ms, density: 14, pitch: [0, 7, 12], pan_spread: 0.9, seed: drawn_seed(1689715129981764354))
   sig2 = Sample["assets/bounce_2.flac"].grains(size: 140.ms, density: 14, pitch: [0, 7, 12], pan_spread: 0.9, seed: drawn_seed(413158123587211532))
-  (sig * (variant * -1 + 1) ** 0.5 + sig2 * variant ** 0.5).filter(:highpass, cutoff: 500).at(-21.db)
+  (sig * (variant * -1 + 1) ** 0.5 + sig2 * variant ** 0.5).filter(:highpass, cutoff: 500)
 }
-track(:smear, send: { hall: -6.db }) { |c|
+track(:smear, send: { hall: -6.db }, level: -20.0.db) { |c|
   voice = c.sampler(Sample["assets/bounce_5.flac"], seed: drawn_seed(1494514125730346901))
   voice2 = c.sampler(Sample["assets/bounce_6.flac"], seed: drawn_seed(1921507198441152297))
-  (voice * (variant * -1 + 1) ** 0.5 + voice2 * variant ** 0.5).filter(:highpass, cutoff: 300).filter(:lowpass, cutoff: 5000).chorus.at(-20.db)
+  (voice * (variant * -1 + 1) ** 0.5 + voice2 * variant ** 0.5).filter(:highpass, cutoff: 300).filter(:lowpass, cutoff: 5000).chorus
 }
-track(:pad_hi, send: { hall: -6.db }) { |c|
+track(:pad_hi, send: { hall: -6.db }, level: -18.5.db) { |c|
   voice = synth(c, voices: 8) { |v|
     sig = v.hz
     (sig.triangle + sig.transpose(0.1).saw * 0.3).lp4(knob(:"pad_hi/cutoff"), resonance: 0.1) * v.amp_env(knob(:"pad_hi/attack"), 0.5, 0.8, knob(:"pad_hi/release"))
   }
   sig = drift(0.8, smooth: :cosine, seed: drawn_seed(1196539196237746438))
-  voice.delay(sig.at(0.004..0.008) + 6.hz.lfo.at(0.0001)).chorus.at(-8.5.db).at(-18.5.db)
+  voice.delay(sig.at(0.004..0.008) + 6.hz.lfo.at(0.0001)).chorus.at(-8.5.db)
 }
-track(:downpour, send: { pour_hall: -14.db, rain_dub: -12.db }) { |_c|
+track(:downpour, send: { pour_hall: -14.db, rain_dub: -12.db }, level: -2.0.db) { |_c|
   sig = dust(260, range: 0.05..1, seed: 7)
   osc = noise(seed: drawn_seed(3573808634927103112))
   sig2 = drift(0.7, seed: drawn_seed(4444286953195003224))
-  ((sig.ping(osc.sample_hold(sig).at(2000..8000), decay: 0.02) * 0.12).pan(sig2) * (-3.db ** variant * 1.0)).at(-2.db)
+  (sig.ping(osc.sample_hold(sig).at(2000..8000), decay: 0.02) * 0.12).pan(sig2) * (-3.db ** variant * 1.0)
 }
-track(:bell, send: { hall: -5.db, dub: -7.db }) { |c|
-  struck(c, :rin, voices: 4, level: 1).filter(:highpass, cutoff: 400).pan(-0.25).at(-15.db)
+track(:bell, send: { hall: -5.db, dub: -7.db }, level: -15.0.db) { |c|
+  struck(c, :rin, voices: 4, level: 1).filter(:highpass, cutoff: 400).pan(-0.25)
 }
-track(:reese, send: { hall: -14.db }) { |c|
+track(:reese, send: { hall: -14.db }, level: -7.8.db) { |c|
   (synth(c, voices: 1) { |v|
     f = v.hz.glide(60.ms)
     (f.transpose(-0.09).saw + f.transpose(0.09).saw + f.transpose(12.04).saw * 0.3) * v.amp_env(0.06, 0.2, 0.9, 0.2)
-  } * knob(:"reese/drive")).softclip(0.25, 0.8).lp4(knob(:"reese/cutoff"), resonance: 0.18).filter(:highpass, cutoff: 120).filter(:highpass, cutoff: 120).filter(:notch, cutoff: 3.bars.hz.lfo.at(500..1400), quality: 1.6).at(0.8.db).duck(:drums, amount: -4.db, release: 1.n16).at(-7.8.db)
+  } * knob(:"reese/drive")).softclip(0.25, 0.8).lp4(knob(:"reese/cutoff"), resonance: 0.18).filter(:highpass, cutoff: 120).filter(:highpass, cutoff: 120).filter(:notch, cutoff: 3.bars.hz.lfo.at(500..1400), quality: 1.6).at(0.8.db).duck(:drums, amount: -4.db, release: 1.n16)
 }
 scene :weather, rain: bar, vinyl: { clip: bar, level: 1 }, clicks: clicks
 scene :hats, rain: bar, vinyl: { clip: bar, level: 1 }, vox: vox_hats, clicks: clicks, hats: hats_hats, pad: { clip: chords, level: 1 }, vox_cloud: { clip: bar, level: 1 }

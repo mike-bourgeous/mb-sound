@@ -193,7 +193,11 @@ RSpec.describe(MB::Sound::SidechainMethods) do
           MB::Sound.sidechain(:pump, line, on: :now)
           ss.add(MB::Sound.bus(:pump), name: :probe, on: :now)
           MB::Sound.scene(:quiet, pump: line, "pump/level": 0.5)
-          MB::Sound.at_bar(2) { MB::Sound.turn(:"pump/level", 0) }
+          # (a scene's level is the automation level, times the level set
+          # by hand, track-strip-2: a scene turns the pump off and on
+          # again; a hand's 0 would hold it off)
+          MB::Sound.scene(:off, "pump/level": 0, others: :keep)
+          MB::Sound.at_bar(2) { MB::Sound.go(:off, on: :now) }
           MB::Sound.at_bar(3) { MB::Sound.go(:quiet) }
         }
         s.close
@@ -215,12 +219,14 @@ RSpec.describe(MB::Sound::SidechainMethods) do
         ss.add(MB::Sound.bus(:pump), name: :probe, on: :now)
         expect(ss.control_name(:pump)).to eq(:"pump/level")
         MB::Sound.scene(:half, pump: 0.5)
-        MB::Sound.at_bar(2) { MB::Sound.turn(:pump, 0) }
+        MB::Sound.at_bar(2) { MB::Sound.turn(:pump, 0.5) }
         MB::Sound.at_bar(3) { MB::Sound.go(:half) }
       }.then { |data|
         expect(data[0]).to eq(0.75)
-        expect(data[96000 + 960...192000].abs.max).to eq(0)
-        expect(data[192000 + 2400]).to eq(0.375) # (the line played on: the scene turned only its level)
+        expect(data[96000 + 2400]).to eq(0.375)
+        # (the line played on: the scene turned only its automation level,
+        # times the hand's 0.5; track-strip-2)
+        expect(data[192000 + 2400]).to eq(0.1875)
       }
       MB::Sound::Session.with_context(session: session) do
         MB::Sound.snap(:off, knobs: [:pump])

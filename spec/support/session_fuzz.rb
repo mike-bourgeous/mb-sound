@@ -1113,6 +1113,21 @@ module SessionFuzz
         line
       end
     },
+    ->(s) {
+      # (track-strip-2) the fader's two gains: a level set by hand (the
+      # base) and a scene's level (its automation level, which multiplies
+      # the base): the hand's level before or after a scene naming the
+      # track's level (1 is "at the base"; sometimes a ramp), or the
+      # automation knob turned by its name
+      t = s.t
+      base = "level :#{t}, #{s.pick(['-6.db', '0.5', '-12.db', '1.5'])}#{s.pick(['', ', over: 1/2r'])}"
+      sc = "scene :lv, #{t}: { level: #{s.pick(['1', '0.5', '[0, over: 1/2r]', '[0.25, over: 3.beats]'])} }, others: :keep; go :lv#{s.on}"
+      case s.rng.rand(3)
+      when 0 then "#{base}; #{sc}"
+      when 1 then "#{sc}; after(in: 1.beat) { #{base} }"
+      else "#{base}; turn :\"#{t}/auto\", #{s.pick(['0.5', '2', '0'])}#{s.on}"
+      end
+    },
     # (new commands go here, at the end)
   ].freeze
 

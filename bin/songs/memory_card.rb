@@ -257,13 +257,15 @@ module MB::Sound
 
     breaks_gain = drums[:breaks].to_f
     perc_gain = drums[:perc].to_f
-    track(:breaks) { |clip| jungle_breaks_voice(clip, map: map, cutoff: knob(:brk), level: 1.6 * breaks_gain) }
+    # (each voice's level is on its track's fader, track(..., level:), so
+    # scenes and `level` commands work from the mix as written; track-strip-2)
+    track(:breaks, level: 1.6 * breaks_gain) { |clip| jungle_breaks_voice(clip, map: map, cutoff: knob(:brk), level: nil) }
     track(:perc) { |kit| perc_gain == 1 ? jungle_perc(kit) : jungle_perc(kit) * perc_gain }
-    track(:sub) { |clip| jungle_sub_voice(clip) }
-    track(:reese) { |clip| jungle_reese_voice(clip) }
-    track(:keys) { |clip| jungle_keys_voice(clip) }
-    track(:pad) { |clip| jungle_pad_voice(clip) }
-    track(:lead) { |clip| jungle_flute_voice(clip, send: knob(:space)) }
+    track(:sub, level: 0.3) { |clip| jungle_sub_voice(clip, level: nil) }
+    track(:reese, level: 0.32) { |clip| jungle_reese_voice(clip, level: nil) }
+    track(:keys, level: 0.15 * JUNGLE_KEYS_TINE_TRIM) { |clip| jungle_keys_voice(clip, level: nil) }
+    track(:pad, level: 0.085) { |clip| jungle_pad_voice(clip, level: nil) }
+    track(:lead, level: 0.17) { |clip| jungle_flute_voice(clip, send: knob(:space), level: nil) }
     track(:riser, fade: 1/8r) { |_clip| memory_card_riser }
 
     # The breaks stay loaded on a silent chop from the start (scenes swap

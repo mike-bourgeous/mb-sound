@@ -643,7 +643,7 @@ module MB
           return @known[knob] if @known.key?(knob)
           return @defaults[knob] if @defaults.key?(knob)
           nm = Session::Name[knob]
-          return 1.0 if nm.level? # (a track's level is unity until set: Session::Faders)
+          return 1.0 if nm.level? || nm.auto? # (a track's level and automation level are unity until set: Session::Faders)
           nm.pan? ? 0.0 : nil # (and its pan the center)
         end
 

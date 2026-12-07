@@ -140,6 +140,7 @@ module MB
         18 => :reverse_marks,
         19 => :voice_ends,
         20 => :sf2_transpose,
+        21 => :track_strip_options,
       }.freeze
       FORMAT = FORMATS.keys.max
 

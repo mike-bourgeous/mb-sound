@@ -63,14 +63,15 @@ RSpec.describe(MB::Sound::DemoMethods) do
     expect(session.players).to be_empty
     expect(session.transport.position).to eq(0)
     expect(session.arrangement.tracks.keys).to eq(%i[pad pluck drums reese sub neuro boom riser])
-    expect(session.knobs.keys).to eq(%i[cut grit space air lift])
+    expect(session.set_knob_names).to eq(%i[cut grit space air lift])
+    expect(session.level(:pad)).to eq(MB::Sound::Decibels.new(-8.18)) # (its fader, from the track line's level: 0.39)
     expect(session.bus_names).to eq(%i[hall echo])
     expect(session.knobs[:cut].spec.range).to eq(150.0..8000.0)
 
     within { MB::Sound.undo(on: :now) }
     4.times { session.process_buffer(800) }
     expect(session.arrangement).to equal(night)
-    expect(session.knobs.keys).to eq(%i[cut space echo air morph])
+    expect(session.set_knob_names).to eq(%i[cut space echo air morph])
     expect(session.bus_names).to eq([])
     expect(session.players.keys).to include(:drums, :hook) # (its players back, on: :now)
     expect(within { MB::Sound.demo }.path).to end_with('night_bus.mbg.rb')

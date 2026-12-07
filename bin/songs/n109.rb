@@ -288,60 +288,60 @@ module MB::Sound
     long = vox.map { |x| x.stretch(8, mode: :paul) }
 
     # ---- weather: on before bar 1, still on after the last note ---------------
-    track(:rain, send: { rain_hall: -18.db, rain_dub: -12.db }) { |_c| window_rain(variant: knob(:variant)).at(1.db) }
+    track(:rain, send: { rain_hall: -18.db, rain_dub: -12.db }, level: 1.db) { |_c| window_rain(variant: knob(:variant)) }
     # (the vinyl specks stay bone dry on purpose: that's the record, not the weather)
-    track(:vinyl) { |c| preset(:vinyl_specks, midi: c).pan(-0.3).at(-9.8.db) }
+    track(:vinyl, level: -9.8.db) { |c| preset(:vinyl_specks, midi: c).pan(-0.3) }
 
     ghost = ->(c, pair) { n109_blend(c.sampler(pair[0]), c.sampler(pair[1])).filter(:highpass, cutoff: 350).filter(:lowpass, cutoff: 4200) }
-    track(:vox, send: { plate: -7.db, dub: -8.db }) { |c| ghost.(c, vox).at(-14.db) }
-    track(:answer, send: { plate: -5.db, dub: -10.db }) { |c| ghost.(c, vox_b).pan(0.3).at(-17.db) }
+    track(:vox, send: { plate: -7.db, dub: -8.db }, level: -14.db) { |c| ghost.(c, vox) }
+    track(:answer, send: { plate: -5.db, dub: -10.db }, level: -17.db) { |c| ghost.(c, vox_b).pan(0.3) }
 
     # ---- drums ----------------------------------------------------------------
     track(:drums, send: { plate: -15.db }) { |c| preset(:clack_kit, midi: c, variant: :variant).at(-4.8.db) }
-    track(:clicks, send: { plate: -14.db }) { |c| preset(:clack_kit, midi: c, variant: :variant).pan(0.25).at(3.2.db) }
-    track(:hats) { |c| preset(:clack_kit, midi: c, variant: :variant).at(-4.8.db) }
+    track(:clicks, send: { plate: -14.db }, level: 3.2.db) { |c| preset(:clack_kit, midi: c, variant: :variant).pan(0.25) }
+    track(:hats, level: -4.8.db) { |c| preset(:clack_kit, midi: c, variant: :variant) }
     # 21 ms LATE, every one of them.  Written, not rolled: that's the drag.
-    track(:shakers) { |c| preset(:clack_kit, midi: c, variant: :variant).delay(0.021).pan(-0.2).at(2.2.db) }
-    track(:ride) { |c| preset(:clack_kit, midi: c, variant: :variant).duck(:drums, amount: -7.db, release: 1.n16).pan(0.15).at(-7.8.db) }
+    track(:shakers, level: 2.2.db) { |c| preset(:clack_kit, midi: c, variant: :variant).delay(0.021).pan(-0.2) }
+    track(:ride, level: -7.8.db) { |c| preset(:clack_kit, midi: c, variant: :variant).duck(:drums, amount: -7.db, release: 1.n16).pan(0.15) }
 
     # ---- sub: one, mono, clean ------------------------------------------------
     # A sine with whole-number FM on top so it locks to the note: x3 as each
     # note speaks, x4 breathing over four bars.  That's what you hear on a
     # phone; the 43 Hz is what you feel on a rig.
-    track(:sub) { |c| preset(:talking_sub, midi: c).duck(:drums, only: :kick, amount: -9.db, release: 1.n32).at(1.1.db) }
+    track(:sub, level: 1.1.db) { |c| preset(:talking_sub, midi: c).duck(:drums, only: :kick, amount: -9.db, release: 1.n32) }
     # Breakdown, 73-80: the sub comes back as a long quiet swell on its own fader,
     # so it promises the drop without spending it.
-    track(:sub_swell) { |c| preset(:talking_sub, midi: c, attack: 1.2).at(-5.9.db) }
+    track(:sub_swell, level: -5.9.db) { |c| preset(:talking_sub, midi: c, attack: 1.2) }
 
     # ---- the pad: two chords, tape dragging; in from bar 9 --------------------
-    track(:pad, send: { hall: -8.db }) { |c| preset(:tape_pad, midi: c).at(-11.6.db) }
+    track(:pad, send: { hall: -8.db }, level: -11.6.db) { |c| preset(:tape_pad, midi: c) }
     # the same breath as a cloud of grains, way back: the bit you're not sure you heard
-    track(:vox_cloud, send: { hall: -6.db }) { |_c|
+    track(:vox_cloud, send: { hall: -6.db }, level: -21.db) { |_c|
       cloud = vox.map { |x| x.grains(size: 140.ms, density: 14, pitch: [0, 7, 12], pan_spread: 0.9) }
-      n109_blend(*cloud).filter(:highpass, cutoff: 500).at(-21.db)
+      n109_blend(*cloud).filter(:highpass, cutoff: 500)
     }
 
     # ---- breakdown: 65-80 -----------------------------------------------------
-    track(:smear, send: { hall: -6.db }) { |c|
-      n109_blend(c.sampler(long[0]), c.sampler(long[1])).filter(:highpass, cutoff: 300).filter(:lowpass, cutoff: 5000).chorus.at(-20.db)
+    track(:smear, send: { hall: -6.db }, level: -20.db) { |c|
+      n109_blend(c.sampler(long[0]), c.sampler(long[1])).filter(:highpass, cutoff: 300).filter(:lowpass, cutoff: 5000).chorus
     }
     # the pad's octave, so the roof lifts while the floor's gone
-    track(:pad_hi, send: { hall: -6.db }) { |c| preset(:tape_pad_high, midi: c).at(-18.5.db) }
+    track(:pad_hi, send: { hall: -6.db }, level: -18.5.db) { |c| preset(:tape_pad_high, midi: c) }
     # and it rains harder
-    track(:downpour, send: { pour_hall: -14.db, rain_dub: -12.db }) { |_c|
-      window_rain(density: 260, low: 2000, high: 8000, bed: nil, pan_rate: 0.7, seed: 7, variant: knob(:variant)).at(-2.db)
+    track(:downpour, send: { pour_hall: -14.db, rain_dub: -12.db }, level: -2.db) { |_c|
+      window_rain(density: 260, low: 2000, high: 8000, bed: nil, pan_rate: 0.7, seed: 7, variant: knob(:variant))
     }
     # The one new thing in v2: the stop bell.  Somebody's pressed it.  A struck
     # bowl, four notes that belong to the two chords, a long way down the bus.
     if version == 2
-      track(:bell, send: { hall: -5.db, dub: -7.db }) { |c| with_seed(1090) { struck(c, :rin, voices: 4, level: 1) }.filter(:highpass, cutoff: 400).pan(-0.25).at(-15.db) }
+      track(:bell, send: { hall: -5.db, dub: -7.db }, level: -15.db) { |c| with_seed(1090) { struck(c, :rin, voices: 4, level: 1) }.filter(:highpass, cutoff: 400).pan(-0.25) }
     end
 
     # ---- drop 2b: 97-112, the ache --------------------------------------------
     # two saws beating about once a second, driven BEFORE a dark lowpass that
     # opens over the sixteen (drop2b's :"reese/cutoff" ramp), sub cut out from
     # under it.  It aches; it doesn't snarl.
-    track(:reese, send: { hall: -14.db }) { |c| preset(:notch_reese, midi: c).duck(:drums, amount: -4.db, release: 1.n16).at(-7.8.db) }
+    track(:reese, send: { hall: -14.db }, level: -7.8.db) { |c| preset(:notch_reese, midi: c).duck(:drums, amount: -4.db, release: 1.n16) }
 
     # ---- the clips --------------------------------------------------------------
     looped = ->(clip, name) { clip.loop(align: :launch).named(name) }

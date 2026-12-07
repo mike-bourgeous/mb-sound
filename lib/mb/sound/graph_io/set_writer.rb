@@ -138,6 +138,7 @@ module MB
           # as knob(:"bass/resonance"))
           @knob_nodes = @knobs.each_with_object({}.compare_by_identity) { |(n, k), h| h[k] = n.to_s.match?(/\A[a-z_][A-Za-z0-9_]*\z/) ? n.to_s : "knob(#{n.inspect})" }
           @used = Set.new(@knobs.keys.map(&:to_s))
+          @strip_knobs = Set.new # (level and pan knobs saved on their track's line: #strip_options)
         end
 
         def text
@@ -165,7 +166,7 @@ module MB
           header << '# mb-sound set document: a Ruby subset that MB::Sound.preset and'
           header << '# MB::Sound::GraphIO.load read without running it (no eval).'
           header << graph_line(@lit, {})
-          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) }
+          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) }
           header.concat(clocks)
           (@assets&.entries || []).each do |e|
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
@@ -300,6 +301,26 @@ module MB
           opts
         end
 
+        # Track +name+'s level and pan as its line's options (format 21,
+        # track-strip-2): { level: -11.6.db, pan: -0.3 } for the knobs held
+        # away from unity and the center (a turn landing on the next frame
+        # counts: Knob#settled_value), their knob lines left out of the
+        # header (one at unity or the center needs neither).  A level or
+        # pan that moves (a ramp, a follow) or has its own controller or
+        # range keeps its knob line, as before.
+        def strip_options(name)
+          out = {}
+          { level: [@session.fader(name), Session::Faders::LEVEL_RANGE, 1.0], pan: [@session.pan_fader(name), Session::Faders::PAN_RANGE, 0.0] }.each do |key, (k, range, center)|
+            next if k.nil? || k.cc || k.spec.range != range || k.spec.param.description
+            v = k.settled_value || (k.moving? ? nil : k.target)
+            next if v.nil?
+            @strip_knobs << k.name
+            next if v == center
+            out[key] = key == :level ? Session::Faders.level_value(v) : v.to_f
+          end
+          out
+        end
+
         def tracks(only: nil)
           routes = @session.route_definitions
           @arrangement.tracks.flat_map { |name, tr|
@@ -317,6 +338,7 @@ module MB
               fxv.nil? ? @problems << "track #{name.inspect}: its fx: has a block (set documents save library effects: fx: :hall)" : opts[:fx] = fxv
             end
             opts.merge!(route_options(name, routes))
+            opts.merge!(strip_options(name))
             # (the track's own clip, by its name in the clips above:
             # `track :drums, drums, :tr909`; sidechain(:pump, clip) would
             # play it, so a trigger track with a clip is a track(..., trigger: true))

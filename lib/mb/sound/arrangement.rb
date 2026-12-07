@@ -73,6 +73,11 @@ module MB
       # #track's +fx:+ when not given: the track keeps its effect insert.
       KEEP_FX = Object.new.freeze
 
+      # #track's +q:+, +fade:+, +lead:+, +lead_max:+, +nudge:+, and
+      # +clock:+ when not given: a track defined again keeps its own
+      # (track-strip-2; nil gives the default back).
+      KEEP = Object.new.freeze
+
       # Values a scene can give a track besides clips.
       TRACK_STATES = [:on, :off, :cut, :keep, true, false, nil].freeze
 
@@ -359,8 +364,33 @@ module MB
       # +trigger: true+ makes it a trigger track (SidechainMethods#sidechain): heard
       # only by readers such as `duck(:name)`, never mixed (see
       # Session::Buses#route); +to:+ and +send:+ don't apply.
-      def track(name, *values, q: nil, fade: nil, lead: nil, nudge: nil, lead_max: nil, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: nil, trigger: false, fx: KEEP_FX, &patch)
+      #
+      # +level:+ and +pan:+ set the track's fader (its base level) and pan
+      # as Session::Faders#level and #pan do (track-strip-2; the
+      # maintainer, 2026-12-06: "Options on track make sense for saved
+      # formats; also want the standalone commands for my own use"): at
+      # the definition (now; without a glide while nothing of the track was
+      # heard), journaled and undoable like the commands; left as they are
+      # when not given.  Set documents save a track's level and pan here.
+      #
+      #     track :pad, :tape_pad, level: -11.6.db, pan: -0.3
+      def track(name, *values, q: KEEP, fade: KEEP, lead: KEEP, nudge: KEEP, lead_max: KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: KEEP, trigger: false, fx: KEEP_FX, level: nil, pan: nil, &patch)
         raise ArgumentError, "Track names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
+        # (a track defined again keeps its own settings unless given: what
+        # isn't the instrument stays, the maintainer, 2026-12-06: "Keep
+        # whatever isn't instrument-specific"; an attack lead is derived
+        # again from the new instrument when it builds, a fixed one kept
+        # and said: #kept_lead_notice)
+        was = @mutex.synchronize { @tracks[name] }
+        lead_kept = lead.equal?(KEEP) && !was&.lead.nil?
+        q = was&.q if q.equal?(KEEP)
+        fade = was&.fade if fade.equal?(KEEP)
+        lead_max = (lead.equal?(KEEP) ? was&.lead_max : nil) if lead_max.equal?(KEEP)
+        lead = was&.lead if lead.equal?(KEEP)
+        nudge = was&.nudge if nudge.equal?(KEEP)
+        clock = was&.clock if clock.equal?(KEEP)
+        @session.check_level_value(level) unless level.nil?
+        @session.check_pan_value(pan) unless pan.nil?
         values = track_values(name, values, patch) or return nil
         unless fx.equal?(KEEP_FX)
           begin
@@ -386,6 +416,7 @@ module MB
         # (a sampler instrument plays the track's clips: InstrumentPatch.voice?)
         patch = InstrumentPatch.voice_patch(voice) if voice
         font_notice(name, voice) if voice.is_a?(Sampler::SF2::Font)
+        kept_lead_notice(name, lead, was, entry || voice) if lead_kept
         check_quant(q) if q
         lead = 1.attack if lead == :attack
         check_offset(:lead, lead) unless lead.is_a?(Length::Attack)
@@ -442,6 +473,9 @@ module MB
         }
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
         refresh_monitor(tr)
+        # (the strip's level and pan: Session::Faders, as the commands set them)
+        @session.level(name, level) unless level.nil?
+        @session.pan(name, pan) unless pan.nil?
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, landings, carry: !reset) }
         elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
@@ -463,6 +497,20 @@ module MB
         name
       ensure
         drop_checked_build unless ahead
+      end
+
+      # The error for keywords #track doesn't take (+unknown+, for track
+      # +name+): each with what was meant (a mixer word for the fader or
+      # pan, Session::Knobs::FADER_WORDS, else did_you_mean over #track's
+      # keywords), then the keywords it takes (track-strip-2).
+      def self.track_keyword_message(name, unknown)
+        keys = instance_method(:track).parameters.filter_map { |kind, n| n if kind == :key }.map(&:to_s)
+        hints = unknown.map { |u|
+          meant = Session::Knobs::FADER_WORDS[u.to_sym] || DidYouMean::SpellChecker.new(dictionary: keys).correct(u.to_s).first
+          meant ? "#{u}: (did you mean #{meant}:?)" : "#{u}:"
+        }
+        "track #{name.inspect}: unknown keyword#{'s' if unknown.length > 1} #{hints.join(', ')}; track takes #{keys.map { |k| "#{k}:" }.join(', ')} " \
+          "(its fader and pan: track #{name.inspect}, ..., level: -6.db, pan: 0.3)"
       end
 
       # A new track +tr+ named like a playing player that isn't a track (a
@@ -920,9 +968,11 @@ module MB
           end
           state = "trigger, #{state}" if tr.trigger
           k = @session.fader(tr.name)
-          state += ", level #{@session.level(tr.name).inspect}" if k && k.value.to_f != 1
+          state += ", level #{@session.level(tr.name).inspect}" if k && @session.strip_value(k) != 1
+          ak = @session.auto_fader(tr.name) # (a scene's automation level, times the level)
+          state += ", auto #{@session.auto_level(tr.name).inspect}" if ak && @session.strip_value(ak) != 1
           pk = @session.pan_fader(tr.name)
-          state += ", pan #{GraphNode::Knob.number(pk.value.to_f)}" if pk && pk.value.to_f != 0
+          state += ", pan #{GraphNode::Knob.number(@session.strip_value(pk))}" if pk && @session.strip_value(pk) != 0
           what = tr.patch? ? (tr.clip ? name_of(tr.clip) : 'no clip') : 'graph'
           lead = tr.ahead && !tr.ahead.zero? ? " #{tr.ahead > 0 ? 'ahead' : 'behind'} #{MB::M.sigfigs((@session.transport.seconds_of(tr.ahead.abs) * 1000).to_f, 3)} ms" : ''
           lead += ' (attack capped)' if tr.capped
@@ -1167,6 +1217,19 @@ module MB
       # plays a font), and how to choose another (desktop-notes-5: the
       # maintainer's "What does it mean to load a soundfont without a
       # preset: then?").  A one-preset font (a drum kit file) says nothing.
+      # Says at the console that track +name+ keeps its fixed +lead+ (a
+      # time, not an attack lead) through a new instrument (+given+, a
+      # library entry or sampler instrument, replacing +was+'s): a lead
+      # timed for one instrument may not fit the next (track-strip-2).
+      def kept_lead_notice(name, lead, was, given)
+        return if given.nil? || lead.nil? || lead.is_a?(Length::Attack)
+        return unless MB::Sound.live? && !Session.context&.replaying?
+        prior = InstrumentPatch.entry_of(was&.patch)
+        return if given.is_a?(Library::Entry) && prior && InstrumentPatch.same_instrument?(prior, given)
+        $stdout.puts "\e[2mtrack #{name.inspect} keeps lead: #{RubyValue.to_ruby(lead)} (a fixed lead, timed for the instrument before: " \
+                     "lead: :attack derives one from the new instrument's attack, lead: nil drops it)\e[0m"
+      end
+
       def font_notice(name, font)
         return unless MB::Sound.live? && !Session.context&.replaying?
         list = font.presets
@@ -1405,12 +1468,15 @@ module MB
 
       # Turns knob +name+ to a scene's or section's +value+ at +time+: a
       # number, a node or knob name to follow, or an Array of a value and
-      # turn options (`[8000, over: 2.bars, curve: :smooth]`).
+      # turn options (`[8000, over: 2.bars, curve: :smooth]`).  A track's
+      # level (`pad: -6.db`, `pad: { level: 0.5 }`, :"pad/level") turns its
+      # automation level, which multiplies the level set by hand
+      # (track-strip-2; Session::Faders#scene_control_name).
       def turn_knob(name, value, time)
         return change_key_value(name, value, time) if KEY_VALUES.include?(name)
         return change_tempo_value(value, time) if tempo_value?(name)
         v, options = knob_value(value)
-        @session.turn(name, v, start_time: time, **options)
+        @session.turn(@session.scene_control_name(name), v, start_time: time, **options)
       end
 
       # True if scene or section value +value+ for +name+ turns the

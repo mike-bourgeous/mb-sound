@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 21,
   name: "night_bus",
   kind: :set,
-  saved: "2026-12-02T07:18:56Z",
-  mb_sound: "0.12.0.usegit (0254da3)",
+  saved: "2026-12-07T02:43:09Z",
+  mb_sound: "0.12.0.usegit (2d94478)",
   from: "bin/songs/night_bus_flow.rb",
   description: "Set :night_bus (\"Night Bus: Last Stop\", tech house at 126 BPM in A minor): drums, sub, bass, hooks, plucks, pad, riser; scenes intro..outro; knobs :cut, :space, :echo, :air, :morph; its flow (play_form doc.form).  `demo` loads it.",
   meta: { origin: "From bin/songs/night_bus_flow.rb (arrangement phase 2)." }
@@ -41,15 +41,15 @@ kit_outro = Sequence::Kit.new({ kick: kit[:kick], clap: kit[:clap], hat: kit[:ha
 master(:streaming, lufs: :apple_music) { |mix|
   mix.filter(:highpass, cutoff: air, quality: 0.8).softclip(0.5, 0.97)
 }
-track(:drums, kit_intro) { |kit|
-  tr808(kit, kick: { tune: 50, decay: 0.5, tone: 0.4 }, clap: { decay: 0.25, tone: 0.6 }, closed_hat: { decay: 0.04 }, open_hat: { decay: 0.25 }, cymbal: { decay: 0.9, tone: 0.65 }, maracas: { level: 0.22 }, low_tom: { decay: 0.6 }, accent: 6.db, seed: drawn_seed(3969543146641149120)) * 0.85
+track(:drums, kit_intro, level: 0.85) { |kit|
+  tr808(kit, kick: { tune: 50, decay: 0.5, tone: 0.4 }, clap: { decay: 0.25, tone: 0.6 }, closed_hat: { decay: 0.04 }, open_hat: { decay: 0.25 }, cymbal: { decay: 0.9, tone: 0.65 }, maracas: { level: 0.22 }, low_tom: { decay: 0.6 }, accent: 6.db, seed: drawn_seed(3969543146641149120))
 }
-track(:sub) { |clip|
+track(:sub, level: 0.32) { |clip|
   synth(clip, voices: 1) { |n|
     n.freq.tone * n.env(0.004, 0.09, 0.8, 0.05, gm: false)
-  } * 0.32
+  }
 }
-track(:bass) { |clip|
+track(:bass, level: 1.4) { |clip|
   synth(clip, voices: 1) { |n|
     bump = n.env(0.0005, 0.03, 0, 0.02, curve: :linear, gm: false)
     freq = n.freq * (bump * 0.45 + 1)
@@ -57,9 +57,9 @@ track(:bass) { |clip|
     amp = n.env(0.001, 0.2, 0, 0.05, gm: false) * (n.velocity * 0.4 + 0.6)
     saw = freq.tone.saw.lp4(2 ** (fenv * 2.5) * 240, resonance: 0.35)
     ((saw + freq.tone * 0.6) * amp).softclip(0.7, 0.97)
-  } * 1.4
+  }
 }
-track(:hook) { |clip|
+track(:hook, level: 0.8) { |clip|
   (synth(clip, voices: 1) { |n|
     pitch = n.hz.glide(0.025, legato: true)
     src = pitch.pwm(0.16) * 0.6
@@ -72,9 +72,9 @@ track(:hook) { |clip|
     crushed = voice.sample_hold(rate.tone.asquare)
     amp = n.env(0.004, 0.22, 0.45, 0.09, gm: false)
     (crushed * amp * 4).peq(3500.hz => [3.db, 0.8]).filter(:highpass, cutoff: 220, quality: 0.7)
-  } * 0.25).delay(1.n8.dotted, feedback: echo, wet: space, dry: 1).softclip(0.5, 0.95) * 0.8
+  } * 0.25).delay(1.n8.dotted, feedback: echo, wet: space, dry: 1).softclip(0.5, 0.95)
 }
-track(:hook_far) { |clip|
+track(:hook_far, level: 0.8) { |clip|
   (synth(clip, voices: 1) { |n|
     pitch = n.hz.glide(0.025, legato: true)
     src = pitch.pwm(0.16) * 0.6
@@ -87,9 +87,9 @@ track(:hook_far) { |clip|
     crushed = voice.sample_hold(rate.tone.asquare)
     amp = n.env(0.004, 0.22, 0.45, 0.09, gm: false)
     (crushed * amp * 4).peq(3500.hz => [3.db, 0.8]).filter(:highpass, cutoff: 220, quality: 0.7)
-  } * 0.15).delay(1.n8.dotted, feedback: 0.35, wet: 0.35, dry: 1).softclip(0.5, 0.95) * 0.8
+  } * 0.15).delay(1.n8.dotted, feedback: 0.35, wet: 0.35, dry: 1).softclip(0.5, 0.95)
 }
-track(:hook_rise) { |clip|
+track(:hook_rise, level: 0.8) { |clip|
   (synth(clip, voices: 1) { |n|
     pitch = n.hz.glide(0.025, legato: true)
     src = pitch.pwm(0.16) * 0.6
@@ -102,9 +102,9 @@ track(:hook_rise) { |clip|
     crushed = voice.sample_hold(rate.tone.asquare)
     amp = n.env(0.004, 0.22, 0.45, 0.09, gm: false)
     (crushed * amp * 4).peq(3500.hz => [3.db, 0.8]).filter(:highpass, cutoff: 220, quality: 0.7)
-  } * 0.2).delay(1.n8.dotted, feedback: 0.35, wet: 0.35, dry: 1).softclip(0.5, 0.95) * 0.8
+  } * 0.2).delay(1.n8.dotted, feedback: 0.35, wet: 0.35, dry: 1).softclip(0.5, 0.95)
 }
-track(:hook_wash) { |clip|
+track(:hook_wash, level: 0.45) { |clip|
   (synth(clip, voices: 1) { |n|
     pitch = n.hz.glide(0.025, legato: true)
     src = pitch.pwm(0.16) * 0.6
@@ -117,9 +117,9 @@ track(:hook_wash) { |clip|
     crushed = voice.sample_hold(rate.tone.asquare)
     amp = n.env(0.004, 0.22, 0.45, 0.09, gm: false)
     (crushed * amp * 4).peq(3500.hz => [3.db, 0.8]).filter(:highpass, cutoff: 220, quality: 0.7)
-  } * 0.4).delay(1.n8.dotted, feedback: 0.55, wet: 0.55, dry: 1).softclip(0.5, 0.95) * 0.45
+  } * 0.4).delay(1.n8.dotted, feedback: 0.55, wet: 0.55, dry: 1).softclip(0.5, 0.95)
 }
-track(:answer) { |clip|
+track(:answer, level: 0.26) { |clip|
   clip.synth(voices: 3, seed: drawn_seed(3941382327821454732)) { |v|
     fx = v.velocity.aease(:quad_out, out: 0.0..1.0)
     sig = v.freq
@@ -138,9 +138,9 @@ track(:answer) { |clip|
       s = ((d + d.delay(1.samples)) * (sig6 * 0.5)).filter(:lowpass, cutoff: sig7, quality: 0.7071067811865476)
       s + sig5
     } * v.amp_env([[0, sig2 * sig4, 0, :exp], [1, sig2 * (sig4 + 1), 0, :exp], [0, 0.08]]) * 4
-  }.delay(1.n8.dotted, feedback: 0.3, wet: 0.35, dry: 1) * 0.26
+  }.delay(1.n8.dotted, feedback: 0.3, wet: 0.35, dry: 1)
 }
-track(:arp) { |clip|
+track(:arp, level: 0.136) { |clip|
   clip.synth(voices: 3, seed: drawn_seed(2461561594657129153)) { |v|
     fx = v.velocity.aease(:quad_out, out: 0.0..1.0)
     sig = v.freq
@@ -159,14 +159,14 @@ track(:arp) { |clip|
       s = ((d + d.delay(1.samples)) * (sig6 * 0.5)).filter(:lowpass, cutoff: sig7, quality: 0.7071067811865476)
       s + sig5
     } * v.amp_env([[0, sig2 * sig4, 0, :exp], [1, sig2 * (sig4 + 1), 0, :exp], [0, 0.08]]) * 4
-  }.delay(1.n8.dotted, feedback: 0.3, wet: 0.35, dry: 1) * 0.136
+  }.delay(1.n8.dotted, feedback: 0.3, wet: 0.35, dry: 1)
 }
-track(:tension) { |clip|
+track(:tension, level: 0.09) { |clip|
   synth(clip, voices: 1) { |n|
     (n.freq * (5.hz.lfo.sine * 0.004 + 1)).tone.triangle.filter(:lowpass, cutoff: 2500) * n.env(1.5, 0.1, 1.0, 1.2, gm: false)
-  } * 0.09
+  }
 }
-track(:pad, lead: 0.5.attack) { |clip|
+track(:pad, lead: 0.5.attack, level: 0.25) { |clip|
   fx = clip.synth(voices: 2) { |v|
     swell = v.amp_env(0.6, 1.0, 0.8, 2, sensitivity: -6.db..0.db, curve: :smooth)
     bloom = v.filter_env(0.8999999999999999, 2.0, 0.43, 2, depth: 1.584962500721156, curve: [6, 0, -6], shape: :s)
@@ -174,7 +174,7 @@ track(:pad, lead: 0.5.attack) { |clip|
     sig2 = sig.transpose(7)
     ((sig.saw.at(0.5) + sig.transpose(0.07).saw.at(0.5) + (sig2.saw.at(0.5) + sig2.transpose(0.07).saw.at(0.5)) * 0.7) * swell * 0.35).filter(:lowpass, cutoff: v.cutoff(450.0, env: bloom, keytrack: 0), quality: 0.9)
   }.softclip(0.4, 0.9)
-  stereo(fx, fx.delay(0.012)) * 0.25
+  stereo(fx, fx.delay(0.012))
 }
 track(:riser, fade: 1/8r) { |_clip|
   noise(seed: drawn_seed(1255200654889945937)).filter(:highpass, cutoff: tween([250, 8000], 4.bars, log: true, loop: false), quality: 3) * tween([0.06, 0.12], 4.bars, loop: false)
