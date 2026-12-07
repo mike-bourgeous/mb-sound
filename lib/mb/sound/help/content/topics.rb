@@ -1440,6 +1440,10 @@ module MB
         :hall]`).  `fx :keys, L.fx.dub` swaps it at the launch point, the
         notes playing on and the old effect's tail ringing out (one undo
         step); `fx :keys, :off` takes it out, `fx :keys` says what it is.
+        `track :pad, :tape_pad, level: -11.6.db, pan: -0.3` sets its fader
+        and pan as it is defined (saved sets write them there).  Defined
+        again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
+        nudge:, clock:, and lead: (give one, or nil for the default).
         `untrack :clap` removes a track from the set (it stops now; undo
         brings it back; d twice in the tracks pane).  `clear_set` stops
         everything and takes out the whole set (tracks, scenes, flow,
@@ -1456,7 +1460,9 @@ module MB
         :section], fill: 0.7 }`, `scene :drop, drums: { energy:
         2.bars.lfo.square.at(0.2..1) }`.  Values are what `turn` takes (a
         number, `[value, over:, curve:, from:]`, an LFO or knob name);
-        `level:` is the track's fader.  Without `clip:` the track plays on
+        `level:` is the track's automation level, which multiplies the
+        level set by hand (`level :drums, -6.db`), so `level: 1` is "at
+        the level" and a scene never undoes your fader.  Without `clip:` the track plays on
         what it plays, even in a full scene (`clip: :off` stops it).  It is
         the same as the quoted keys (`drums: beat, "drums/energy": 0.2`),
         which still work; saved sets print the hash.  `over: :section`
@@ -1720,9 +1726,13 @@ module MB
         A track is a channel strip: its instrument, its effect insert
         (`fx`), then its fader and pan, then out and its sends.  The level
         is its fader: `level :bass, -6.db` (now, at a launch point, or
-        `over: 4`), unity until set, after its fades and before its mute;
-        scenes take `bass: -6.db` and `turn :bass, 0.5` works too (the
-        level is the knob :"bass/level").  `pan :hats, 0.3` places it
+        `over: 4`; `track :bass, ..., level: -6.db` as it is defined),
+        unity until set, after its fades and before its mute; `turn :bass,
+        0.5` works too (the knob :"bass/level").  Scenes and sections set
+        an automation level on top (`bass: -6.db`, `bass: { level: 0.5 }`;
+        the knob :"bass/auto", shown as "auto" in `tracks`), which
+        multiplies it, so a scene's `level: 1` is your level and a launch
+        never undoes it.  `pan :hats, 0.3` places it
         (-1 left, 0 the center, 1 right; the knob :"hats/pan", scenes take
         `hats: { pan: 0.3 }`); post-fader sends follow it.  Level, pan,
         `fx`, and sends stay through a new instrument (`track :pad,
@@ -1833,7 +1843,8 @@ module MB
         like any track, and it never reaches the mix, stems, or CUE
         (`shape: env(0, 0.08)`, or a block: closed hats as the key; also
         `pump`).  `level :pump, 0` turns the pump off (a trigger track's
-        level is its only fader; scenes and sections take `pump: 0`, `pump: 1`), or `stop
+        level is its only fader; scenes and sections take `pump: 0`,
+        `pump: 1`, an automation level times yours), or `stop
         :pump`.  In a kit,
         `voice :trigger, silent: true` plays a row only for
         `duck(:drums, only: :trigger)`.

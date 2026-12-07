@@ -1,3 +1,4 @@
+require 'mb/sound/help'
 require_relative '../../../../support/sf2_writer'
 
 # A track is a channel strip (track-strip-1; the maintainer, 2026-12-06:
@@ -245,6 +246,31 @@ RSpec.describe('a track as a channel strip', :aggregate_failures) do
         expect { MB::Sound.track(:pad, 0.5.constant, pan: 2) }.to raise_error(ArgumentError, /-1 \(left\)/)
       }
       expect(s.arrangement.tracks).not_to have_key(:pad)
+    end
+
+    it 'reads them back at once, before anything rendered, and leaves them out of the set\'s knob listings' do
+      s, = run(->(_s) { MB::Sound.knob(:cut, 800, range: 100..8000); MB::Sound.track(:pad, 0.5.constant, level: -11.6.db, pan: -0.3) }, buffers: 0)
+      expect(s.level(:pad)).to eq(-11.6.db)
+      expect(s.pan(:pad)).to eq(-0.3)
+      expect(s.levels).to eq({ pad: -11.6.db })
+      expect(s.arrangement.track_info[:pad]).to include('level -11.6.db, pan -0.3')
+      expect(s.set_knob_names).to eq([:cut])
+      expect(s.set_summary).to eq('1 track and 1 knob')
+      now = MB::Sound::Help::Now.new(s).to_s
+      expect(now).to include(':cut')
+      expect(MB::U.remove_ansi(now)[/^knobs\n(?:  .*\n)*/]).not_to include('pad/') # (the journal's landed turns still name them)
+    end
+
+    it 'points mixer words at level: and pan:, on track and in a track hash' do
+      s, = run(->(_s) { MB::Sound.track(:pad, 0.5.constant) }, buffers: 1)
+      within(s) {
+        expect { MB::Sound.track(:pad, 0.5.constant, gain: -6.db) }.to raise_error(ArgumentError, /track :pad: unknown keyword gain: \(did you mean level:\?\).*level: -6.db, pan: 0.3/)
+        expect { MB::Sound.track(:pad, 0.5.constant, balance: 0.3, nudj: 5.ms) }.to raise_error(ArgumentError, /balance: \(did you mean pan:\?\), nudj: \(did you mean nudge:\?\)/)
+        MB::Sound.scene(:loud, pad: { volume: 0.5 })
+        expect { MB::Sound.go(:loud) }.to raise_error(ArgumentError, /:pad has no knob volume \(did you mean level:\?\)/)
+        MB::Sound.scene(:lvl, pad: { levle: 0.5 })
+        expect { MB::Sound.go(:lvl) }.to raise_error(ArgumentError, /has no knob levle \(did you mean level:\?\)/)
+      }
     end
   end
 

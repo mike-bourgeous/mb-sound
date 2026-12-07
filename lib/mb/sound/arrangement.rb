@@ -499,6 +499,20 @@ module MB
         drop_checked_build unless ahead
       end
 
+      # The error for keywords #track doesn't take (+unknown+, for track
+      # +name+): each with what was meant (a mixer word for the fader or
+      # pan, Session::Knobs::FADER_WORDS, else did_you_mean over #track's
+      # keywords), then the keywords it takes (track-strip-2).
+      def self.track_keyword_message(name, unknown)
+        keys = instance_method(:track).parameters.filter_map { |kind, n| n if kind == :key }.map(&:to_s)
+        hints = unknown.map { |u|
+          meant = Session::Knobs::FADER_WORDS[u.to_sym] || DidYouMean::SpellChecker.new(dictionary: keys).correct(u.to_s).first
+          meant ? "#{u}: (did you mean #{meant}:?)" : "#{u}:"
+        }
+        "track #{name.inspect}: unknown keyword#{'s' if unknown.length > 1} #{hints.join(', ')}; track takes #{keys.map { |k| "#{k}:" }.join(', ')} " \
+          "(its fader and pan: track #{name.inspect}, ..., level: -6.db, pan: 0.3)"
+      end
+
       # A new track +tr+ named like a playing player that isn't a track (a
       # `bg :x, graph`) takes the name over (gen-ux-1 round 2; the
       # maintainer's take, 2026-11-21: `track(:x) { }` over a playing bg
@@ -954,11 +968,11 @@ module MB
           end
           state = "trigger, #{state}" if tr.trigger
           k = @session.fader(tr.name)
-          state += ", level #{@session.level(tr.name).inspect}" if k && k.value.to_f != 1
+          state += ", level #{@session.level(tr.name).inspect}" if k && @session.strip_value(k) != 1
           ak = @session.auto_fader(tr.name) # (a scene's automation level, times the level)
-          state += ", auto #{@session.auto_level(tr.name).inspect}" if ak && ak.value.to_f != 1
+          state += ", auto #{@session.auto_level(tr.name).inspect}" if ak && @session.strip_value(ak) != 1
           pk = @session.pan_fader(tr.name)
-          state += ", pan #{GraphNode::Knob.number(pk.value.to_f)}" if pk && pk.value.to_f != 0
+          state += ", pan #{GraphNode::Knob.number(@session.strip_value(pk))}" if pk && @session.strip_value(pk) != 0
           what = tr.patch? ? (tr.clip ? name_of(tr.clip) : 'no clip') : 'graph'
           lead = tr.ahead && !tr.ahead.zero? ? " #{tr.ahead > 0 ? 'ahead' : 'behind'} #{MB::M.sigfigs((@session.transport.seconds_of(tr.ahead.abs) * 1000).to_f, 3)} ms" : ''
           lead += ' (attack capped)' if tr.capped

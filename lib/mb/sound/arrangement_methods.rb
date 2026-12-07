@@ -57,8 +57,11 @@ module MB
       # :hall]`; it stays through new instruments until given again (#fx
       # swaps it on a playing track).
       def track(name, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
-                clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, &patch)
+                clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, **others, &patch)
         session = Session.current
+        # (track-strip-2: `track :pad, ..., gain: -6.db` and other guesses
+        # say which keyword works)
+        return MB::Sound.live_error(ArgumentError.new(Arrangement.track_keyword_message(name, others.keys))) unless others.empty?
         keep = Arrangement::KEEP
         bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, clock].all? { |v| v.equal?(keep) } && [to, send, pre_send, pre_mute_send, level, pan].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
         if bare && name.is_a?(Symbol) && session.arrangement.tracks.key?(name)

@@ -94,7 +94,7 @@ module MB
         def level(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil, start_time: nil)
           if value.nil?
             k = fader(name)
-            return level_db(k ? k.value.to_f : 1.0)
+            return level_db(k ? strip_value(k) : 1.0)
           end
           point = LaunchPoint.of(binding) or return nil
           check_level_value(value)
@@ -107,7 +107,7 @@ module MB
         def levels
           @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
             nm = Name[n]
-            h[nm.owner] = level_db(k.value.to_f) if nm.level?
+            h[nm.owner] = level_db(strip_value(k)) if nm.level?
           }
         end
 
@@ -137,14 +137,14 @@ module MB
         # a Decibels (0.db when no scene or section set one).
         def auto_level(name)
           k = auto_fader(name)
-          level_db(k ? k.value.to_f : 1.0)
+          level_db(k ? strip_value(k) : 1.0)
         end
 
         # The automation levels that were set: player name => Decibels.
         def auto_levels
           @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
             nm = Name[n]
-            h[nm.owner] = level_db(k.value.to_f) if nm.auto?
+            h[nm.owner] = level_db(strip_value(k)) if nm.auto?
           }
         end
 
@@ -187,7 +187,7 @@ module MB
         def key_level(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil, start_time: nil)
           if value.nil?
             k = key_fader(name)
-            return level_db(k ? k.value.to_f : 1.0)
+            return level_db(k ? strip_value(k) : 1.0)
           end
           point = LaunchPoint.of(binding) or return nil
           check_level_value(value)
@@ -199,7 +199,7 @@ module MB
         def key_levels
           @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
             nm = Name[n]
-            h[nm.owner] = level_db(k.value.to_f) if nm.key?
+            h[nm.owner] = level_db(strip_value(k)) if nm.key?
           }
         end
 
@@ -235,7 +235,7 @@ module MB
         def pan(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil, start_time: nil)
           if value.nil?
             k = pan_fader(name)
-            return k ? k.value.to_f : 0.0
+            return k ? strip_value(k) : 0.0
           end
           point = LaunchPoint.of(binding) or return nil
           check_pan_value(value)
@@ -248,7 +248,7 @@ module MB
         def pans
           @knob_lock.synchronize { @knobs.dup }.each_with_object({}) { |(n, k), h|
             nm = Name[n]
-            h[nm.owner] = k.value.to_f if nm.pan?
+            h[nm.owner] = strip_value(k) if nm.pan?
           }
         end
 
@@ -296,6 +296,14 @@ module MB
           else
             raise ArgumentError, "A pan is a position from -1 to 1, a knob name, or a node (got #{value.inspect})" unless value.respond_to?(:sample) && value.respond_to?(:get_sampler)
           end
+        end
+
+        # Strip knob +k+'s value as listings show it: where a change landing
+        # on its next frame puts it (a level set by `track ..., level:` or
+        # `level` before anything rendered reads back at once;
+        # Knob#settled_value), else where it is.
+        def strip_value(k)
+          (k.settled_value(ramps: false) || k.value).to_f
         end
 
         # Level gain +g+ as a set document writes it (track ..., level:):

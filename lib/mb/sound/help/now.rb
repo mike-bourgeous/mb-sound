@@ -52,7 +52,8 @@ module MB
             end
           end
 
-          knobs = @s.knobs
+          # (a track's fader and pan show with the track: `tracks`)
+          knobs = @s.knobs.slice(*@s.set_knob_names)
           unless knobs.empty?
             out << c(:head, 'knobs')
             info = @s.knob_info

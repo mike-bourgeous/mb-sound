@@ -689,14 +689,15 @@ module MB
         # Documents save it (GraphIO::Document#knob_lines): a turn made just
         # before saving, like a song script's `level :vox, -14.db` landing
         # on the first frame, is the knob's value, not a move
-        # (track-strip-2).
-        def settled_value
+        # (track-strip-2).  With +ramps+ false only a hold counts (readers
+        # showing a value: a ramp starting now is still moving).
+        def settled_value(ramps: true)
           @lock.synchronize {
             return nil unless @segment.is_a?(Hold)
             seg = @pending.select { |x| x.start <= @next_frame && !x.is_a?(Move) }.last
             case seg
             when Hold then seg.value
-            when Ramp then seg.to
+            when Ramp then ramps ? seg.to : nil
             end
           }
         end

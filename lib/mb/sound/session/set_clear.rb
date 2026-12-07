@@ -167,7 +167,7 @@ module MB
         def set_parts(names: false)
           arr = arrangement
           tracks = arr.tracks.keys
-          knobs = @knob_lock.synchronize { @knobs.keys }
+          knobs = set_knob_names # (a track's fader and pan count with the track)
           buses = @mutex.synchronize { @buses.length }
           [
             (SetClear.count_part(tracks.length, 'track', names && tracks) unless tracks.empty?),

@@ -168,6 +168,15 @@ module MB
           full_knob_name(name) || primary_control(name) || name
         end
 
+        # The Session's knob names less its tracks' strip knobs (see
+        # #track_strip_knob?), which belong to their tracks: listings of a
+        # set's knobs (`demo`, set summaries, `now`) leave them to the
+        # tracks' lines (track-strip-2: the demos' faders moved onto
+        # track level:).
+        def set_knob_names
+          @knob_lock.synchronize { @knobs.keys }.reject { |n| track_strip_knob?(n) }
+        end
+
         # True if +name+ names a track's level, automation level, key
         # level, or pan knob (:"bass/level", :"bass/auto", :"kick/key",
         # :"pad/pan"), made yet or not (see Faders).
@@ -176,6 +185,15 @@ module MB
           nm = Name[name]
           (nm.level? || nm.auto? || nm.key? || nm.pan?) && @names.kind(nm.owner) == :track
         end
+
+        # A track hash's strip knobs (see #track_knob_name), suggested for
+        # misspelled ones.
+        STRIP_PARAMS = %w[level pan key auto].freeze
+
+        # Mixer words for a track's fader and pan that aren't its knobs'
+        # names, and the knob meant (track-strip-2; the console's `gain
+        # :pad` and friends: ErrorFormat::FADER_ON_TRACK).
+        FADER_WORDS = { gain: 'level', volume: 'level', vol: 'level', trim: 'level', fader: 'level', balance: 'pan', position: 'pan' }.freeze
 
         # The knob name a track's knob +param+ has in a track hash (scene
         # and section values `drums: { energy: 0.8 }`) and in `turn :drums,
@@ -207,7 +225,9 @@ module MB
         # +what+ (the command or scene that named it).
         def track_knob_message(what, track, param)
           params = track_knob_params(track).map(&:to_s)
-          hint = DidYouMean::SpellChecker.new(dictionary: params).correct(param.to_s).first
+          # (the strip's words too, and the mixer words people reach for:
+          # `pad: { gain: 0.5 }` meant level:; track-strip-2)
+          hint = FADER_WORDS[param.to_sym] || DidYouMean::SpellChecker.new(dictionary: (params + STRIP_PARAMS).uniq).correct(param.to_s).first
           "#{what}: #{track.inspect} has no knob #{param}#{hint ? " (did you mean #{hint}:?)" : ''}" \
             "#{params.empty? ? ' (it has no knobs yet: a generator or preset makes them when the track plays it)' : " (its knobs: #{params.join(', ')})"}"
         end
