@@ -914,9 +914,10 @@ module MB
         bass')`; none matching, it lists names close by word).  Choose one with
         `sf2('GM.sf2', 0)` (a GM program in bank 0: 0 is the piano),
         `sf2(path, preset: 'Strings')` (a name, or the one name containing
-        it), `sf2(path, preset: [128, 0])` (bank 128: GM drum kits), or
-        `font.preset('Pad')`, `font[48]`, `font['Pad']`, `font[128, 0]`
-        (`track :x, font` plays its first preset).  Preset numbers are
+        it, saying once which it chose), `sf2(path, preset: [128, 0])`
+        (bank 128: GM drum kits), or `font.preset('Pad')`, `font[48]`,
+        `font['Pad']`, `font[128, 0]` (`track :x, font` plays its first
+        preset).  Preset numbers are
         the file's own, counted from 0 as SoundFont editors show them (GM
         program 1, the piano, is preset 0), unlike MIDI channels and
         programs elsewhere, which count from 1.  Each is a sampler
