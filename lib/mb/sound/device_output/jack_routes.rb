@@ -131,6 +131,7 @@ module MB
 
           names = @jack_names || []
           found = remembered.select { |port, _, out| out && names.include?(port) }.map { |port, other, _| [port, other] }
+          forget_own_unlinks(found)
           if !found.empty?
             @links_at_loss = found
           elsif @links_at_loss.empty?
@@ -162,6 +163,7 @@ module MB
           return nil unless @jack && !closed? && !reconnect_needed? && @route_state && @route_state != :none
 
           links = jack_links.map { |ours, other| [short(ours), other] }
+          forget_own_unlinks(links)
           if !links.empty?
             @seen_links = links
             @unlinked_at = nil
@@ -263,7 +265,7 @@ module MB
 
           pairs = rule_pairs(named_device)
           return [] if pairs.empty?
-          jack_links.each { |ours, other| FastAudio.jack_disconnect(ours, other) }
+          jack_links.each { |ours, other| Jack.disconnect(ours, other) }
           made = connect_links(pairs)
           @fallback = false
           @rule_links = made
@@ -311,6 +313,7 @@ module MB
           name = Jack.client_name or return []
           pairs.select { |port, other|
             ok = FastAudio.jack_connect("#{name}:#{port}", other)
+            Jack.connected("#{name}:#{port}", other) if ok
             warn "Could not connect JACK port #{name}:#{port} to #{other}" if say_failures && !ok
             ok
           }
@@ -329,6 +332,28 @@ module MB
 
         def route(event)
           @route_state = ROUTE_TRANSITIONS.fetch([@route_state, event])
+        end
+
+        # Drops the connections this process removed (Jack.disconnect: a
+        # typed disconnection, #switch_to_named) from what the rule made and
+        # what was last seen, so they never count as lost with the server
+        # nor connect again by the rule; an output connected by its rule
+        # that lost some this way was rewired (:user).  Before (fixes-25), a
+        # removal made here followed by the server going away within
+        # TEARDOWN_WINDOW counted as part of the outage and was relinked.
+        # +current+ ([[our port, other port], ...]) are connected now: if one
+        # was removed here, someone connected it again, so it counts again.
+        def forget_own_unlinks(current)
+          name = Jack.client_name or return
+          current.each { |port, other| Jack.connected("#{name}:#{port}", other) }
+          own = ->((port, other)) { Jack.unlinked_by_us?("#{name}:#{port}", other) }
+          mine = @rule_links.select(&own)
+          @seen_links = @seen_links.reject(&own)
+          @links_at_loss = @links_at_loss.reject(&own)
+          return if mine.empty?
+
+          @rule_links -= mine
+          route(:rewired) if @route_state == :rule
         end
 
         # +port+'s name without the client prefix.
