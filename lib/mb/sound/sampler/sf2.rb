@@ -451,7 +451,7 @@ module MB
                     else raise ArgumentError, "Choose a preset by program, [bank, program], or name (got #{selector.inspect})"
                     end
             raise ArgumentError, "#{@path}: no preset #{selector.inspect}#{missing_hint(list, selector)}" unless found
-            warn_drum_name(found, selector) if selector.is_a?(String) || selector.is_a?(Symbol)
+            notice_name_guess(found, selector) if selector.is_a?(String) || selector.is_a?(Symbol)
             found
           end
 
@@ -514,14 +514,18 @@ module MB
             "#{text.to_s.inspect} is a drum, not a preset: #{where} plays #{role.inspect} on key #{note}"
           end
 
-          # Warns once per preset when a name chose +found+ by containing it
-          # and also names a drum ("Cymbal" chose "Reverse Cymbal", where a
-          # drum kit's cymbal may have been meant).
-          def warn_drum_name(found, selector)
-            return if found.name.casecmp?(selector.to_s) || found.bank == 128
-            hint = drum_hint(preset_headers, selector) or return
-            return unless Font.first_notice?(@file, [:drum, found.index])
-            warn "SF2 #{File.basename(@path.to_s)}: #{selector.to_s.inspect} chose #{found}; #{hint}"
+          # Says once per font and preset which preset a name guess chose:
+          # a name that isn't the preset's (ignoring case), so it chose
+          # +found+ by containing it ("Ah" chose "Ahh Choir"; the
+          # maintainer's 2026-12-06 "print chosen preset").  When the name
+          # also names a drum ("Cymbal" chose "Reverse Cymbal", where a drum
+          # kit's cymbal may have been meant), the notice says how to play
+          # that drum.
+          def notice_name_guess(found, selector)
+            return if found.name.casecmp?(selector.to_s)
+            hint = found.bank == 128 ? nil : drum_hint(preset_headers, selector)
+            return unless Font.first_notice?(@file, [:guess, found.index])
+            warn "SF2 #{File.basename(@path.to_s)}: #{selector.to_s.inspect} chose #{found}#{"; #{hint}" if hint}"
           end
 
           # An Instrument playing +selector+ (see #preset), +bank+ given

@@ -1512,6 +1512,7 @@ module MB
             i += 1
           end
         end
+        apply_master_trim(mix, count) # the pre-effects trim knob, if made (see Master#master_trim_knob)
         begin_bus_read(0) if routed # master chains reading buses or players
         mix = process_master(mix, from, to, per_sample, count, playing: playing, seeked: seeked)
         # (without a master chain the mix itself leaves the span: callers

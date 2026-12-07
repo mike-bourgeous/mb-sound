@@ -260,6 +260,7 @@ module MB
           # (a track's level and key level knobs are made at unity when
           # first used; Faders)
           k ||= strip_knob!(name) if track_strip_knob?(name)
+          k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
         end
 
@@ -744,6 +745,16 @@ module MB
           stream ||= knob_midi
           k.listen(stream) if k.listening.nil? || (explicit && !stream.equal?(k.listening))
           change(:learn, k.name, now, data: {}) { |_t| k.learn(from_frame: @landing_frame || @frame) }
+          k
+        end
+
+        # Forgets knob +name+'s MIDI controller (learned, bound, or
+        # declared) and stops a learn still waiting (the opposite of
+        # #learn).  Through the change queue like #learn, so a take replays
+        # it on the same frame.  Returns the knob.
+        def unlearn(name)
+          k = knob!(name)
+          change(:unlearn, k.name, now, data: {}) { |_t| k.cc = nil }
           k
         end
 

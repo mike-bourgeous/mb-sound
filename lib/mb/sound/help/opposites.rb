@@ -25,14 +25,13 @@ module MB
           loop!: :unloop!, # (alias of onward)
           lock: :unlock, # (lock :off)
           pause: :unpause, # (plays on, as start does after a pause)
+          learn: :unlearn, # (forgets the knob's controller)
         }.freeze
 
         # Commands whose un- form is not a command, with why, and what an
         # `un<command>` typed anyway suggests (ErrorFormat): name => [reason,
         # suggestion Proc of the first argument].
         LEFT_OUT = {
-          learn: ['no console command clears a learned controller yet (a question for the maintainer)',
-                  ->(name = :cut, *) { "learn #{name.is_a?(Symbol) ? name.inspect : ':cut'} again moves it to the next controller; no command clears a learned one yet" }],
           bind: ['bind is one undo step, so undo takes it back',
                  ->(*) { 'undo (bind is one undo step; ui.unbind is for keys in the tiles)' }],
           feed: ['"unfeed" reads oddly; a send of 0 turns it off',
