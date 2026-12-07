@@ -279,18 +279,20 @@ module MB::Sound
       bus(:echo) { |sig| sig.delay(1.n8.dotted, feedback: 0.4) }
       duck = ->(node, amount) { node.duck(:drums, only: :kick, amount: amount, release: 1.n16) }
       # (dry levels as the original's reverb mixes left them: 0.65 and 0.75)
-      track(:pad, send: { hall: 0.35 }) { |clip| dnb_pad_voice(clip, hall: nil) * (0.6 * 0.65) }
-      track(:pluck, send: { echo: :space, hall: 0.25 }) { |clip| dnb_pluck_voice(clip, send: nil, plate: nil) * (0.45 * 0.75) }
+      track(:pad, send: { hall: 0.35 }, level: 0.6 * 0.65) { |clip| dnb_pad_voice(clip, hall: nil) }
+      track(:pluck, send: { echo: :space, hall: 0.25 }, level: 0.45 * 0.75) { |clip| dnb_pluck_voice(clip, send: nil, plate: nil) }
     else
       duck = ->(node, amount) { node.duck(tv_ghost_kick, amount: amount, release: 1.n16) }
-      track(:pad) { |clip| dnb_pad_voice(clip) * 0.6 } # (no lead: 0.3.attack: a lead at the form start broke exact take replay on the research branch)
-      track(:pluck) { |clip| dnb_pluck_voice(clip, send: knob(:space)) * 0.45 }
+      track(:pad, level: 0.6) { |clip| dnb_pad_voice(clip) } # (no lead: 0.3.attack: a lead at the form start broke exact take replay on the research branch)
+      track(:pluck, level: 0.45) { |clip| dnb_pluck_voice(clip, send: knob(:space)) }
     end
+    # (each track's level is on its fader, track(..., level:), so scenes
+    # and `level` commands work from the mix as written; track-strip-2)
     track(:drums, send: halls.(-24.db)) { |kit| dnb_drums(kit, kick: TV_KICK) }
-    track(:reese, send: halls.(-20.db)) { |clip| duck.(dnb_reese_voice(clip, cutoff: knob(:cut)) * 1.0, -8.db) }
-    track(:sub) { |clip| duck.(dnb_sub_voice(clip) * 0.5, -12.db) }
-    track(:neuro, send: halls.(-20.db)) { |clip| duck.(dnb_neuro_voice(clip, grit: knob(:grit)) * 0.85, -8.db) }
-    track(:boom, send: halls.(-20.db)) { |clip| dnb_boom_voice(clip) }
+    track(:reese, send: halls.(-20.db)) { |clip| duck.(dnb_reese_voice(clip, cutoff: knob(:cut)), -8.db) }
+    track(:sub, level: 0.5) { |clip| duck.(dnb_sub_voice(clip), -12.db) }
+    track(:neuro, send: halls.(-20.db), level: 0.85) { |clip| duck.(dnb_neuro_voice(clip, grit: knob(:grit)), -8.db) }
+    track(:boom, send: halls.(-20.db), level: 0.4) { |clip| dnb_boom_voice(clip, level: nil) }
     track(:riser, fade: 1/8r, send: halls.(-18.db)) { |_clip| tv_riser(8) }
 
     scene :intro, drums: k[:intro], pad: c[:pad], reese: c[:bar], neuro: c[:bar], cut: 250, air: 20

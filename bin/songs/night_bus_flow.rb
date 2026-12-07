@@ -186,6 +186,10 @@ module MB::Sound
   # hook itself; maintainer, 2026-10-11: "Need dry on the grid" and, for
   # the throw, "Raising the send level or the feedback gain momentarily is
   # the way to go".
+  #
+  # +level+ is the final gain (nil leaves it out, as the flow's tracks do,
+  # whose faders carry it: track(..., level:); so do the bass, sub, and
+  # tension helpers below).
   def self.last_stop_hook(clip, cutoff: 2600, dry: 0.25, send: 0.35, feedback: 0.35, level: 0.8)
     hook = synth(clip, voices: 1) { |n|
       pitch = n.hz.glide(0.025, legato: true)
@@ -204,43 +208,50 @@ module MB::Sound
       (crushed * amp * 4).peq(3500.hz => [3.db, 0.8]).filter(:highpass, cutoff: 220, quality: 0.7)
     }
 
-    (hook * dry).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).softclip(0.5, 0.95) * level
+    out = (hook * dry).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).softclip(0.5, 0.95)
+    level ? out * level : out
   end
 
   # The punchy saw bass: a short pitch bump (tom-like), a steep lowpass
   # opened only by a short filter envelope (a little top on the attack, not
   # acid), sustain 0 with a decay that suits sixteenths, and a sine under
   # it for weight.
-  def self.last_stop_bass(clip, cutoff: 240, decay: 0.2)
-    synth(clip, voices: 1) { |n|
+  def self.last_stop_bass(clip, cutoff: 240, decay: 0.2, level: 1.4)
+    bass = synth(clip, voices: 1) { |n|
       bump = n.env(0.0005, 0.03, 0, 0.02, curve: :linear, gm: false)
       freq = n.freq * (bump * 0.45 + 1)
       fenv = n.env(0.001, 0.06, 0, 0.04, gm: false)
       amp = n.env(0.001, decay, 0, 0.05, gm: false) * (n.velocity * 0.4 + 0.6)
       saw = freq.tone.ramp.lp4((2 ** (fenv * 2.5)) * cutoff, resonance: 0.35)
       ((saw + freq.tone * 0.6) * amp).softclip(0.7, 0.97)
-    } * 1.4
+    }
+    level ? bass * level : bass
   end
 
   # A sine sub with a gate envelope (offbeat sub in the groove).
-  def self.last_stop_sub(clip)
-    synth(clip, voices: 1) { |n|
+  def self.last_stop_sub(clip, level: 0.32)
+    sub = synth(clip, voices: 1) { |n|
       n.freq.tone * n.env(0.004, 0.09, 0.8, 0.05, gm: false)
-    } * 0.32
+    }
+    level ? sub * level : sub
   end
 
   # The held tension note: a soft triangle with a slow vibrato.
-  def self.last_stop_tension(clip)
-    synth(clip, voices: 1) { |n|
+  def self.last_stop_tension(clip, level: 0.09)
+    tension = synth(clip, voices: 1) { |n|
       (n.freq * (5.hz.lfo.sine * 0.004 + 1)).tone.triangle.filter(:lowpass, cutoff: 2500) *
         n.env(1.5, 0.1, 1.0, 1.2, gm: false)
-    } * 0.09
+    }
+    level ? tension * level : tension
   end
 
-  # A pluck voice for the octave answer and the arp.
+  # A pluck voice for the octave answer and the arp.  +level+ nil leaves
+  # out the final gain (0.2 times +level+): the flow's tracks put it on
+  # their faders (track(..., level:)).
   def self.last_stop_pluck(clip, brightness: 9, level: 0.3)
-    clip.synth(voices: 3) { |v| pluck_voice(v, sustain: 0.9, brightness: brightness) }
-      .delay(1.n8.dotted, feedback: 0.3, wet: 0.35, dry: 1) * (0.2 * level) # on the grid, echoes sent (omnibus5)
+    pluck = clip.synth(voices: 3) { |v| pluck_voice(v, sustain: 0.9, brightness: brightness) }
+      .delay(1.n8.dotted, feedback: 0.3, wet: 0.35, dry: 1) # on the grid, echoes sent (omnibus5)
+    level ? pluck * (0.2 * level) : pluck
   end
 
   # A white-noise riser: a 4-bar resonant highpass sweep (the riser's
@@ -277,26 +288,28 @@ module MB::Sound
     # (mastering-2: streaming at Apple Music's -16 LUFS, the maintainer's Bench pick)
     master(:streaming, lufs: :apple_music) { |mix| mix.filter(:highpass, cutoff: knob(:air), quality: 0.8).softclip(0.5, 0.97) }
 
-    track(:drums, nudge: drum_nudge) { |kit|
+    # (each track's level is on its fader, track(..., level:), so scenes and
+    # `level` commands work from the mix as written; track-strip-2)
+    track(:drums, nudge: drum_nudge, level: 0.85) { |kit|
       tr808(
         kit,
         kick: { tune: 50, decay: 0.5, tone: 0.4 }, clap: { decay: 0.25, tone: 0.6 },
         closed_hat: { decay: 0.04 }, open_hat: { decay: 0.25 }, cymbal: { decay: 0.9, tone: 0.65 },
         maracas: { level: 0.22 }, low_tom: { decay: 0.6 }, accent: 6.db
-      ) * 0.85
+      )
     }
-    track(:sub) { |clip| last_stop_sub(clip) }
-    track(:bass) { |clip| last_stop_bass(clip) }
-    track(:hook) { |clip| last_stop_hook(clip, cutoff: knob(:cut), send: knob(:space), feedback: knob(:echo)) }
-    track(:hook_far) { |clip| last_stop_hook(clip, cutoff: knob(:cut), dry: 0.15) }
-    track(:hook_rise) { |clip| last_stop_hook(clip, cutoff: knob(:cut), dry: 0.2) }
-    track(:hook_wash) { |clip| last_stop_hook(clip, cutoff: knob(:cut), dry: 0.4, send: 0.55, feedback: 0.55, level: 0.45) }
-    track(:answer) { |clip| last_stop_pluck(clip, level: 1.3) }
-    track(:arp) { |clip| last_stop_pluck(clip, brightness: 12, level: 0.68) }
-    track(:tension) { |clip| last_stop_tension(clip) }
+    track(:sub, level: 0.32) { |clip| last_stop_sub(clip, level: nil) }
+    track(:bass, level: 1.4) { |clip| last_stop_bass(clip, level: nil) }
+    track(:hook, level: 0.8) { |clip| last_stop_hook(clip, cutoff: knob(:cut), send: knob(:space), feedback: knob(:echo), level: nil) }
+    track(:hook_far, level: 0.8) { |clip| last_stop_hook(clip, cutoff: knob(:cut), dry: 0.15, level: nil) }
+    track(:hook_rise, level: 0.8) { |clip| last_stop_hook(clip, cutoff: knob(:cut), dry: 0.2, level: nil) }
+    track(:hook_wash, level: 0.45) { |clip| last_stop_hook(clip, cutoff: knob(:cut), dry: 0.4, send: 0.55, feedback: 0.55, level: nil) }
+    track(:answer, level: 0.2 * 1.3) { |clip| last_stop_pluck(clip, level: nil) }
+    track(:arp, level: 0.2 * 0.68) { |clip| last_stop_pluck(clip, brightness: 12, level: nil) }
+    track(:tension, level: 0.09) { |clip| last_stop_tension(clip, level: nil) }
     # The pad leads the beat by half its 0.6 s attack (lead: 0.5.attack),
     # so each swell is half built at the bar line (maintainer, 2026-10-11)
-    track(:pad, lead: pad_lead) { |clip| stereo(*fifth_pad(clip, voices: 2, cutoff: 900, release: 2)) * 0.25 }
+    track(:pad, lead: pad_lead, level: 0.25) { |clip| stereo(*fifth_pad(clip, voices: 2, cutoff: 900, release: 2)) }
     track(:riser, fade: 1/8r) { |_clip| last_stop_riser } # a tween, not notes: fades instead of ringing
 
     # Scenes: one focus per section (whole states; tracks left out ring out)

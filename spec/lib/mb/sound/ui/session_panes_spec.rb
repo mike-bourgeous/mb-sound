@@ -386,7 +386,7 @@ RSpec.describe('UI session panes', :aggregate_failures) do
         expect(playing.()).to eq(true)
         @term.type('x')
         expect(wait_until { !playing.() }).to eq(true)
-        expect(@term.wait_for(/▸drums\s+stopped/)).to eq(true), @term.lines.grep(/drums/).first.inspect
+        expect(@term.wait_for(/▸drums\s+-1\.4 dB stopped/)).to eq(true), @term.lines.grep(/drums/).first.inspect
         @term.write(' ') # (Space: these keys just stopped it, so it comes back even before the poll lists it)
         expect(wait_until { playing.() }).to eq(true), @term.lines.last
 
@@ -408,18 +408,21 @@ RSpec.describe('UI session panes', :aggregate_failures) do
         expect(wait_until { @session.players.key?(:drums) && @session.stopped.empty? && row_state.() == :playing }).to eq(true), row_state.().inspect
         expect(@term.text).not_to include('No background player')
 
+        # (the demo's drums sit at level: 0.85, -1.4 dB, on their track line
+        # since track-strip-2: Left steps from there)
         before = @session.level(:drums).to_f
-        turns = -> { @session.journal.changes.select { |e| e.kind == :turn && e.subject == :"drums/level" } }
+        loaded = @session.journal.changes.select { |e| e.kind == :turn && e.subject == :"drums/level" } # (the track line's level:)
+        turns = -> { @session.journal.changes.select { |e| e.kind == :turn && e.subject == :"drums/level" } - loaded }
         @term.write("\e[D")
-        expect(@term.wait_for(/▸drums\s+-1 dB/)).to eq(true), @term.lines.grep(/drums/).first.inspect
+        expect(@term.wait_for(/▸drums\s+-2\.4 dB/)).to eq(true), @term.lines.grep(/drums/).first.inspect
         # (live at once, unjournaled; one level line when the keys stop, on
         # the pane's last row, not in the REPL pane: round 2)
-        expect(wait_until { (@session.level(:drums).to_f - -1.db.to_f).abs < 1e-3 }).to eq(true)
+        expect(wait_until { (@session.level(:drums).to_f - -2.4.db.to_f).abs < 1e-3 }).to eq(true)
         expect(wait_until { turns.().length == 1 }).to eq(true)
         expect(turns.()[0].data).to include(gesture: true)
-        expect(wait_until { st[:turn_line] == 'level :drums, -1.0.db' }).to eq(true), st[:turn_line].inspect
+        expect(wait_until { st[:turn_line] == 'level :drums, -2.4.db' }).to eq(true), st[:turn_line].inspect
         rows_of = ->(pane) { r = @tiles.tiler.placed.find { |p| p.name == pane }.rect; @term.lines[r.y, r.h].map { |l| l[r.x, r.w].to_s } }
-        expect(wait_until { rows_of.(:tracks).any? { |l| l.include?('level :drums, -1.0.db') } }).to eq(true), rows_of.(:tracks).join("\n")
+        expect(wait_until { rows_of.(:tracks).any? { |l| l.include?('level :drums, -2.4.db') } }).to eq(true), rows_of.(:tracks).join("\n")
         expect(rows_of.(:repl).join("\n")).not_to include('level :drums')
         MB::Sound::Session.with_context(session: @session) { @session.undo(on: :now) }
         expect(wait_until { (@session.level(:drums).to_f - before).abs < 1e-9 }).to eq(true) # (one undo: the level from before the gesture)

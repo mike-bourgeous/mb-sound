@@ -41,7 +41,9 @@
 # jungle_sub_voice, jungle_reese_voice, jungle_keys_voice, jungle_pad_voice,
 # jungle_flute_voice(midi, send:), jungle_perc.  Each is also a preset
 # (presets/jungle_*.mbg.rb; the breaks are a bundle holding the slices):
-# `preset :jungle_keys, midi: midi`.
+# `preset :jungle_keys, midi: midi`.  The voices' +level:+ nil leaves out
+# their final gain, for a track whose fader carries it (track(..., level:),
+# as bin/songs/memory_card.rb does).
 #
 # Usage:
 #     bin/synths/jungle.rb                          # live MIDI, the keys
@@ -155,11 +157,12 @@ module MB::Sound
   def self.jungle_breaks_voice(midi, map: nil, cutoff: 16000, grit: 0.25, level: 1.6)
     map ||= jungle_sampler
     voice = map.sampler(midi) { |v, s| s * v.env(0.0005, 0.01, 1, 0.006, gm: false) * (v.velocity * (1 / 0.75)) }
-    voice
+    out = voice
       .filter(:lowpass, cutoff: 13000, quality: 0.6)
       .decimate(30000, mix: grit)
       .filter(:lowpass, cutoff: cutoff, quality: 0.9)
-      .softclip(0.6, 0.98) * level
+      .softclip(0.6, 0.98)
+    level ? out * level : out
   end
 
   # Ride, shaker, crash (+source+: a grid Kit with :ride, :maracas, :crash
@@ -178,22 +181,24 @@ module MB::Sound
   # at a note-on while the last note's release still rang clicked
   # (patches-2, 2026-10-13); the same for the Reese and the flute.
   def self.jungle_sub_voice(midi, level: 0.3, glide: 0.05, release: 0.12)
-    synth(midi, voices: 1) { |v|
+    sub = synth(midi, voices: 1) { |v|
       p = v.hz.glide(glide, legato: true)
       (p.sine.free + p.transpose(12).sine.free * 0.15) * v.env(0.006, 0.2, 0.85, release, gm: false).legato
-    } * level
+    }
+    level ? sub * level : sub
   end
 
   # The Reese: two saws +detune+ apart, an octave sine under them, a
   # lowpass breathing between +low+ and +high+ Hz on a 2-bar LFO.
   def self.jungle_reese_voice(midi, level: 0.32, detune: 16.cents, low: 260, high: 700, glide: 0.06, release: 0.15)
-    synth(midi, voices: 1) { |v|
+    reese = synth(midi, voices: 1) { |v|
       p = v.hz.glide(glide, legato: true)
       saws = p.unison(2, detune: detune, phase: 0.0) { |c, _i| c.saw.free }
       breath = 1.bar.hz.transpose(-12).lfo.at(low..high)
       body = saws.lp4(breath, resonance: 0.2)
       (body * 0.9 + p.sine.free * 0.6) * v.env(0.02, 0.3, 0.9, release, gm: false).legato
-    }.softclip(0.5, 0.95) * level
+    }.softclip(0.5, 0.95)
+    level ? reese * level : reese
   end
 
   # The keys (an electric piano), in a hall (+hall+ wet) with a stereo
@@ -209,7 +214,7 @@ module MB::Sound
   def self.jungle_keys_voice(midi, level: 0.15, bark: 0.22, tremolo: 4.6, hall: 0.22, piano: :tine, decay: 4.5)
     if piano == :tine
       tine = tine_piano_voice(midi, bark: bark / 0.22, tremolo: 0.22, rate: tremolo, decay: decay)
-      return tine.reverb(:hall, mix: hall) * (level * JUNGLE_KEYS_TINE_TRIM)
+      return level ? tine.reverb(:hall, mix: hall) * (level * JUNGLE_KEYS_TINE_TRIM) : tine.reverb(:hall, mix: hall)
     end
     raise ArgumentError, "Unknown jungle keys piano #{piano.inspect} (:tine or :fm)" unless piano == :fm
 
@@ -220,7 +225,8 @@ module MB::Sound
       (p.sine.pm(p.sine, index * bark) + tine) * v.env(0.002, 1.6, 0.35, 0.35, gm: false)
     }
     trem = tremolo.hz.lfo
-    stereo(keys * (trem * 0.22 + 0.78), keys * (trem * -0.22 + 0.78)).reverb(:hall, mix: hall) * level
+    out = stereo(keys * (trem * 0.22 + 0.78), keys * (trem * -0.22 + 0.78)).reverb(:hall, mix: hall)
+    level ? out * level : out
   end
 
   # The string pad: five saws per note +detune+ apart, slow attack, a
@@ -230,7 +236,8 @@ module MB::Sound
       saws = v.hz.unison(5, detune: detune) { |c, _i| c.saw }
       saws.filter(:lowpass, cutoff: cutoff, quality: 0.6) * v.env(attack, 1.0, 0.8, release, gm: false)
     }
-    pad.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: hall) * level
+    out = pad.filter(:highpass, cutoff: 180, quality: 0.7).chorus(:juno12).reverb(:hall, mix: hall)
+    level ? out * level : out
   end
 
   # The flute-ish lead: triangle and sine with a little bandpassed breath,
@@ -242,7 +249,7 @@ module MB::Sound
       air = noise.filter(:bandpass, cutoff: 2600, quality: 1.2) * breath
       (p.triangle.free * 0.6 + p.sine.free * 0.5 + air) * v.env(attack, 0.3, 0.8, 0.25, gm: false)
     }
-    (lead * level).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).reverb(:hall, mix: 0.25)
+    (level ? lead * level : lead).delay(1.n8.dotted, feedback: feedback, wet: send, dry: 1).reverb(:hall, mix: 0.25)
   end
 
   # The tine piano's trim in .jungle_keys_voice: +15.1 dB since patches-5
