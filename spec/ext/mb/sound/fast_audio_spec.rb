@@ -9,9 +9,37 @@ RSpec.describe('MB::Sound::FastAudio', :aggregate_failures) do
   let(:rate) { 48000 }
 
   describe '.boost_thread_priority' do
-    it 'raises a thread to user-interactive QoS on macOS, and does nothing elsewhere' do
+    it 'raises a thread to user-interactive QoS on macOS, and does nothing elsewhere without arguments' do
       result = Thread.new { MB::Sound::FastAudio.boost_thread_priority }.value
-      expect(result).to eq(RUBY_PLATFORM.include?('darwin'))
+      expect(result).to eq(RUBY_PLATFORM.include?('darwin') ? 'QoS user-interactive' : 'normal (nothing tried)')
+    end
+
+    it 'checks its arguments' do
+      expect { MB::Sound::FastAudio.boost_thread_priority(100) }.to raise_error(ArgumentError, /rt_priority/)
+      expect { MB::Sound::FastAudio.boost_thread_priority(0, -21) }.to raise_error(ArgumentError, /nice/)
+    end
+
+    it 'gives a Linux thread SCHED_FIFO with SCHED_RESET_ON_FORK where permitted, else says why' do
+      skip 'Linux only' unless RUBY_PLATFORM.include?('linux')
+
+      got, sched, child = Thread.new {
+        g = MB::Sound::FastAudio.boost_thread_priority(1, 0)
+        [g, MB::Sound::FastAudio.thread_scheduling, Thread.new { MB::Sound::FastAudio.thread_scheduling }.value]
+      }.value
+      if got == 'SCHED_FIFO 1'
+        expect(sched).to eq([:fifo, 1])
+        expect(child[0]).to eq(:other) # (threads it starts don't inherit realtime)
+      else
+        expect(got).to match(/\Anormal \(SCHED_FIFO 1: .+\)\z/)
+        expect(sched[0]).to eq(:other)
+      end
+    end
+  end
+
+  describe '.thread_scheduling' do
+    it "reads the calling thread's policy and nice value on Linux, nil on macOS" do
+      expected = RUBY_PLATFORM.include?('linux') ? [:other, Process.getpriority(Process::PRIO_PROCESS, 0)] : nil
+      expect(MB::Sound::FastAudio.thread_scheduling).to eq(expected)
     end
   end
 
@@ -84,6 +112,19 @@ RSpec.describe('MB::Sound::FastAudio', :aggregate_failures) do
       expect(pb.period).to be > 0
       expect(pb.periods).to be > 0
       expect(pb.closed?).to eq(false)
+    end
+
+    describe '#audio_thread_scheduling' do
+      it "reads the device thread's scheduling from its callback (miniaudio's null device: not realtime)" do
+        pb = playback
+        if RUBY_PLATFORM.include?('linux')
+          sched = wait_until! { pb.audio_thread_scheduling }
+          expect(sched[0]).to eq(:other)
+          expect(sched[1]).to be_between(-20, 19)
+        else
+          expect(pb.audio_thread_scheduling).to be_nil
+        end
+      end
     end
 
     describe '#queue_limit=' do

@@ -60,7 +60,8 @@ module MB
         puts "  replaced #{replaced} (undo puts it back)" unless replaced.empty?
         puts "  tracks  #{arr.tracks.keys.join(' ')}"
         puts "  scenes  #{arr.scenes.keys.join(' ')}"
-        puts "  knobs   #{s.knobs.keys.join(' ')}" unless s.knobs.empty?
+        knobs = s.set_knob_names # (the tracks' faders aren't listed: track-strip-2)
+        puts "  knobs   #{knobs.join(' ')}" unless knobs.empty?
         puts "\e[2mTry:\e[0m go :#{arr.scenes.keys[1] || arr.scenes.keys[0]}    #{TURNS.fetch(name, 'turn :cut, 3000, over: 2')}    go :drop    stop :all"
         puts "\e[2m     \e[0mplay_form demo.form   (the whole song; loop!, onward, finish steer it)    ui :tiles    help :demo"
         doc

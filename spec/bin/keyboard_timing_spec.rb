@@ -31,7 +31,7 @@ RSpec.describe('bin/keyboard_timing.rb', :aggregate_failures) do
     expect(wait.(/run 1\/1/)).to eq(true), out
     w.write('q')
     expect(wait.(/Suggested chord window|Can't separate/)).to eq(true), out
-    Process.wait(pid)
+    wait_for_exit(pid, 'bin/keyboard_timing.rb')
     expect(out).to include('Keys sharing a read: 3')
   ensure
     reader&.kill

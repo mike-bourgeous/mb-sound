@@ -45,6 +45,9 @@ module MB
         # (each thread's command context: Session.context)
         part.('contexts.txt') { Thread.list.map { |t| "#{t.name || t.inspect}: #{t[:mb_sound_context]&.inspect || 'none'}" }.join("\n") }
         part.('changes.txt') { session ? session.journal.changes.map(&:to_s).join("\n") : 'no session' }
+        # (`latency`'s report: the output, queue, underruns, and how the
+        # render thread is scheduled)
+        part.('audio.txt') { session&.output_open? ? DeviceReport.report(session.output) : DeviceReport.unopened }
         if session
           session.debug_graphs.each do |name, graph|
             part.("graphs/#{name.to_s.gsub(/[^\w.-]/, '_')}.rb") do

@@ -74,10 +74,10 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect(f.preset(89).name).to eq('Warm Pad')
       expect(f.preset([128, 0]).name).to eq('Standard')
       expect(f.preset('warm pad').name).to eq('Warm Pad')
-      expect(f.preset(:metal).name).to eq('Metal Pad')
+      expect { expect(f.preset(:metal).name).to eq('Metal Pad') }.to output(/"metal" chose 000:093 Metal Pad/).to_stderr
       expect(f[128, 0].name).to eq('Standard')
       expect(m.sf2(path, 89).name).to eq('Warm Pad')
-      expect(m.sf2(path, preset: 'Grand').name).to eq('Grand Piano')
+      expect { expect(m.sf2(path, preset: 'Grand').name).to eq('Grand Piano') }.to output(/"Grand" chose 000:000 Grand Piano/).to_stderr
       expect { f.preset('Pad') }.to raise_error(ArgumentError, /matches 2 presets: 000:089 Warm Pad, 000:093 Metal Pad/)
       expect { f.preset('Grand Pino') }.to raise_error(ArgumentError, /did you mean "Grand Piano"/)
       expect { f.preset(5) }.to raise_error(ArgumentError, /no preset 5.*counted from 0 as SoundFont editors show them/)
@@ -177,7 +177,12 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       gm = font(file: 'voices.sf2', samples: [{ name: 's', data: SF2Writer.sine(441, 100) }], instruments: inst,
                 presets: names.each_with_index.map { |n, i| { name: n, program: [0, 1, 52, 53, 91][i], zones: [{ instrument: 0 }] } })
       f = m.sf2(gm)
-      expect(f.preset_header('Ah').name).to eq('Ahh Choir')
+      # (console-answers-1, the maintainer's 2026-12-06 "print chosen
+      # preset": a guess says which preset it chose, once)
+      expect { expect(f.preset_header('Ah').name).to eq('Ahh Choir') }.to output("SF2 voices.sf2: \"Ah\" chose 000:052 Ahh Choir\n").to_stderr
+      expect { f.preset_header(:ah) }.not_to output.to_stderr
+      expect { f.preset_header('ahh choir') }.not_to output.to_stderr
+      expect { expect(f.preset_header('Space').name).to eq('Space Voice') }.to output(/"Space" chose 000:091 Space Voice\n\z/).to_stderr
       expect { f.preset_header('Yamaha') }.to raise_error(ArgumentError, /matches 2 presets: 000:000 Yamaha Grand Piano, 000:001 Bright Yamaha Grand; name one/)
       expect { f.preset_header('Ooh') }.to raise_error(ArgumentError, /close by word: 000:053 Ohh Voices/)
       expect { f.preset_header('Oohs') }.to raise_error(ArgumentError, /close by word: 000:053 Ohh Voices/)

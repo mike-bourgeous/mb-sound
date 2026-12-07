@@ -116,14 +116,12 @@ module MB
       # `sf2(...)` (with a preset), `sfz(...)`, `Sampler::Instrument.new`
       # and `.layered` calls without `ends:` load with `ends: :sample`, as
       # they played then (Loader#old_ends_arguments).
-      # Format 21 (sf2-dc-1, 2026-12-07; the maintainer's decision of
+      # Format 22 (sf2-dc-1, 2026-12-07; the maintainer's decision of
       # 2026-12-06): SoundFont instruments remove DC by default (a 10 Hz
       # one-pole highpass after their voices sum; Sampler::Instrument::DC),
       # so they print `dc: :keep` when they keep it and nothing by default;
       # older documents' `sf2(...)` calls with a preset and without `dc:`
       # load with `dc: :keep`, as they played then (Loader#old_dc_arguments).
-      # (Numbered 21 on the branch; the merge renumbers it to the next free
-      # format, with this paragraph and the spec naming :sf2_dc.)
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -148,7 +146,8 @@ module MB
         18 => :reverse_marks,
         19 => :voice_ends,
         20 => :sf2_transpose,
-        21 => :sf2_dc,
+        21 => :track_strip_options,
+        22 => :sf2_dc,
       }.freeze
       FORMAT = FORMATS.keys.max
 

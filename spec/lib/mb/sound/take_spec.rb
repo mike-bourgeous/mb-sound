@@ -825,11 +825,33 @@ RSpec.describe(MB::Sound::Take) do
     expect(t.recent_lines.map(&:last)).to eq(['x = 1', 'y = 2'])
   end
 
+  # fixes-25: line ids counted from 1 in every take while the journal is
+  # the session's, so a second take on one session (Take.restart in the
+  # console) claimed the first take's changes in #entries, and undo steps
+  # and hand-tune history rows (which carry Take.current_line_id) could
+  # point at either take's line.
+  it 'keeps line ids unique across takes on one session, so #entries holds only its own changes' do
+    b = MB::Sound::Take.console_binding
+    MB::Sound::Session.with_context(session: session) do
+      first = MB::Sound::Take.new(session: session)
+      first.line('bg :a, 0.1.constant', b)
+      first.line('mute :a', b)
+      second = MB::Sound::Take.new(session: session)
+      second.line('unmute :a', b)
+      session.process_buffer(800)
+
+      expect(first.entries.map(&:kind)).to eq([:bg, :mute])
+      expect(second.entries.map(&:kind)).to eq([:unmute])
+      expect((first.lines + second.lines).map(&:id).uniq.length).to eq(3)
+    end
+  end
+
   it "keeps a line open past with_context until end_line, which the spec guard does for an example that forgot (take_line_guard.rb)" do
     t = MB::Sound::Take.new(session: session)
     MB::Sound::Session.with_context(session: session) { t.begin_line("tempo 100\nbpm 90") }
-    expect(MB::Sound::Take.current_line_id).to eq(1) # (changes on this thread would be journaled as line 1)
-    expect(TakeLineGuard.close_open_line).to eq('line 1 ("tempo 100")')
+    id = t.lines.first.id
+    expect(MB::Sound::Take.current_line_id).to eq(id) # (changes on this thread would be journaled as this line's)
+    expect(TakeLineGuard.close_open_line).to eq("line #{id} (\"tempo 100\")")
     expect(MB::Sound::Take.current_line_id).to be_nil
     expect(TakeLineGuard.close_open_line).to be_nil
   end

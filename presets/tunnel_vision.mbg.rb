@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 21,
   name: "tunnel_vision",
   kind: :set,
-  saved: "2026-12-03T06:15:06Z",
-  mb_sound: "0.12.0.usegit (b7d7e20)",
+  saved: "2026-12-07T02:43:10Z",
+  mb_sound: "0.12.0.usegit (2d94478)",
   from: "bin/songs/tunnel_vision.rb",
   description: "Set :tunnel_vision (\"Tunnel Vision\", drum & bass at 174 BPM in F minor, the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, the basses ducked by the drums' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; its flow (play_form doc.form).  `demo :tunnel_vision` loads it.",
   meta: { origin: "From bin/songs/tunnel_vision.rb, Kez Volta's song in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." }
@@ -47,26 +47,26 @@ bus(:hall) { |sig|
 bus(:echo) { |sig|
   sig.delay(1.n8.dotted, feedback: 0.4)
 }
-track(:pad, send: { hall: 0.35 }) { |clip|
+track(:pad, send: { hall: 0.35 }, level: 0.39) { |clip|
   synth(clip, voices: 10, seed: drawn_seed(900450186894289455)) { |v|
     saws = v.hz.unison(3, detune: 0.12) { |p, _i|
       p.saw
     }
     saws.lp4(2600, resonance: 0.1) * v.env(0.6, 0.5, 0.8, 1.2, gm: false) * 0.25
-  }.filter(:highpass, cutoff: 200, quality: 0.7) * 0.39
+  }.filter(:highpass, cutoff: 200, quality: 0.7)
 }
-track(:pluck, send: { echo: :space, hall: 0.25 }) { |clip|
+track(:pluck, send: { echo: :space, hall: 0.25 }, level: 0.3375) { |clip|
   synth(clip, voices: 2) { |v|
     fenv = v.env(0.001, 0.18, 0.0, 0.1, gm: false)
     tone = v.hz.square.lp4(500 * 2 ** (fenv * 3), resonance: 0.3)
     tone * v.env(0.002, 0.35, 0.0, 0.15, gm: false) * 0.5
-  } * 0.3375
+  }
 }
 track(:drums, send: { hall: -24.db }) { |kit|
   tr808(kit, kick: { tune: 54, decay: 0.38, tone: 0.62, sigh: 0.9 }, snare: { tune: 205, decay: 0.2, snappy: 0.8, tone: 0.8, level: 0.95 }, clap: { decay: 0.16, tone: 0.8, level: 0.5 }, rimshot: { level: 0.35 }, closed_hat: { decay: 0.035, tone: 0.85, level: 0.55 }, open_hat: { decay: 0.16, tone: 0.7, level: 0.25 }, cymbal: { decay: 1.4, tone: 0.7, level: 0.3 }, maracas: { level: 0.25 }, low_tom: { tune: 120, decay: 0.35 }, accent: 6.db, seed: drawn_seed(1895649597198586619)).compress(threshold: -24.db, ratio: 4, attack: 0.002, release: 0.06, makeup: 9.db, mix: 0.35)
 }
 track(:reese, send: { hall: 0.1 }) { |clip|
-  (synth(clip, voices: 1, seed: drawn_seed(827948490035658087)) { |v|
+  synth(clip, voices: 1, seed: drawn_seed(827948490035658087)) { |v|
     pitch = v.hz.glide(0.035, legato: true)
     saws = pitch.unison(6, detune: 0.32, spread: 0.5) { |p, _i|
       p.saw
@@ -75,18 +75,18 @@ track(:reese, send: { hall: 0.1 }) { |clip|
     amp = v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
     reese = (saws.filter(:lowpass, cutoff: cut * lfo, resonance: 0.25, slope: 24) * 2.2).softclip(0.35, 0.95) * amp
     reese.filter(:highpass, cutoff: 150, quality: 0.7).filter(:highpass, cutoff: 150, quality: 0.7)
-  } * 1.0).duck(:drums, only: :kick, amount: -8.db, release: 1.n16)
+  }.duck(:drums, only: :kick, amount: -8.db, release: 1.n16)
 }
-track(:sub) { |clip|
-  (synth(clip, voices: 1) { |v|
+track(:sub, level: 0.5) { |clip|
+  synth(clip, voices: 1) { |v|
     pitch = v.hz.glide(0.035, legato: true)
     env = v.env(0.003, 0.3, 0.9, 0.05, gm: false).legato
     upper = pitch.transpose(12).sine * 0.2 + pitch.transpose(19.019550008653873).sine * 0.1
     ((pitch.sine * env).filter(:lowpass, cutoff: 110, quality: 0.7) + upper * env) * 0.9759000729485331
-  } * 0.5).duck(:drums, only: :kick, amount: -12.db, release: 1.n16)
+  }.duck(:drums, only: :kick, amount: -12.db, release: 1.n16)
 }
-track(:neuro, send: { hall: 0.1 }) { |clip|
-  (synth(clip, voices: 1, seed: drawn_seed(2691271404617651954)) { |v|
+track(:neuro, send: { hall: 0.1 }, level: 0.85) { |clip|
+  synth(clip, voices: 1, seed: drawn_seed(2691271404617651954)) { |v|
     pitch = v.hz.glide(0.02, legato: true)
     sig = pitch.unison(3, detune: 0.18) { |p, _i|
       p.saw
@@ -102,13 +102,13 @@ track(:neuro, send: { hall: 0.1 }) { |clip|
     crushed = (talk * 3).softclip(0.3, 0.95).decimate(v.freq * 24, mix: grit)
     env = v.env(0.002, 0.12, 0.6, 0.04, gm: false).legato
     crushed * env
-  }.squeeze(:default, depth: 0.7, split: [250, 2500]).filter(:highpass, cutoff: 140, quality: 0.7) * 0.85).duck(:drums, only: :kick, amount: -8.db, release: 1.n16)
+  }.squeeze(:default, depth: 0.7, split: [250, 2500]).filter(:highpass, cutoff: 140, quality: 0.7).duck(:drums, only: :kick, amount: -8.db, release: 1.n16)
 }
-track(:boom, send: { hall: 0.1 }) { |clip|
+track(:boom, send: { hall: 0.1 }, level: 0.4) { |clip|
   synth(clip, voices: 1) { |n|
     dive = n.env(0, 0.25, 0, 0.1, curve: :linear, gm: false)
     ((n.freq * 2 ** (dive * 2)).tone * n.env(0.001, 1.2, 0, 0.3, gm: false) * 1.4).softclip(0.5, 0.95)
-  }.reverb(:hall, mix: 0.2, highpass: 200, output_channels: 2) * 0.4
+  }.reverb(:hall, mix: 0.2, highpass: 200, output_channels: 2)
 }
 track(:riser, fade: 1/8r, send: { hall: -18.db }) { |_clip|
   noise(seed: drawn_seed(2615250280207662552)).filter(:bandpass, cutoff: tween([250, 10000], 8.bars, log: true, loop: false), quality: 3) * tween([0.03, 0.25], 8.bars, loop: false)

@@ -37,8 +37,15 @@ module MB
       # Where an inherited PIPEWIRE_QUANTUM usually comes from.
       ENV_SOURCE = "often exported for every program from /etc/profile.d, e.g. by Ubuntu Studio's audio configuration; `help :files`"
 
+      # Seconds the console's thread waits, after a line opened the
+      # output, for the new render thread to say how it is scheduled
+      # (RenderPriority.apply: usually under a millisecond, at most
+      # RenderPriority::WAIT), so the line below comes with the open line.
+      RENDER_WAIT = 0.25
+
       @state = nil
       @warned = false
+      @render_noted = false
 
       class << self
         # Prints what changed since the last call (the console's thread,
@@ -59,9 +66,11 @@ module MB
             (o = override_line(out)) && Internal.console_puts(o)
             (o = smaller_line(out, p)) && Internal.console_puts(o)
             check(out, p)
+            render_note(out, session, wait: true)
             return nil
           end
 
+          render_note(out, session)
           p = pull(st.output)
           return nil if p.nil? || p == st.pull
 
@@ -73,6 +82,41 @@ module MB
           # latency only"; a change says only its plain line)
           check(st.output, p)
           nil
+        end
+
+        # Prints, once per process and only live, one dim line when the
+        # render thread writing to +out+ asked for realtime and was refused
+        # (DeviceOutput#render_refused; the maintainer, 2026-12-06: "dim
+        # warning on startup if unavailable"): what it got and where help
+        # says how to allow it.  The priority is known only once a render
+        # thread has started on an open output, so the console says it with
+        # the first open line where it happens (+wait+: for up to
+        # RENDER_WAIT while +session+'s render thread runs), or after a
+        # later line.  Nothing when realtime is off on purpose, the audio
+        # thread isn't realtime, or on macOS (RenderPriority records no
+        # refusal then).  Returns the line, or nil.
+        def render_note(out, session = nil, wait: false)
+          return nil if @render_noted || !MB::Sound.live?
+
+          if wait && out.render_scheduling.nil? && session.respond_to?(:running?) && session.running?
+            deadline = MB::U.clock_now + RENDER_WAIT
+            sleep 0.002 until out.render_scheduling || MB::U.clock_now >= deadline
+          end
+          how = out.render_scheduling && out.render_refused
+          return nil unless how
+
+          @render_noted = true
+          line = refused_line(how)
+          Internal.console_puts("\e[2m#{line}\e[0m")
+          line
+        end
+
+        # The words of #render_note's line for a render thread that got
+        # +how+ ("nice -10", "normal priority") instead of realtime.
+        def refused_line(how, limit = RenderPriority.rtprio_limit)
+          why = limit ? "not permitted: ulimit -r is #{limit}" : 'not permitted'
+          "Render thread: #{how} instead of realtime (#{why}); help :files, \"A realtime render thread\", " \
+            'says how to allow it (the audio group and an rtprio limit)'
         end
 
         # Frames the sound server or card takes at a time from +out+: a
@@ -177,13 +221,21 @@ module MB
             xruns += "; JACK skipped #{j[:skipped_cycles]} cycle#{'s' unless j[:skipped_cycles] == 1}"
           end
           p = pull(out)
-          lines = [open_line(out, p), ports_line(out), override_line(out), queue, xruns].compact
+          lines = [open_line(out, p), ports_line(out), override_line(out), queue, xruns, render_line(out)].compact
           if p && p > buffer_frames(out)
             lines << "Pull: #{pull_advice(out, p)}"
           elsif (small = smaller_line(out, p))
             lines << "Pull: #{small.delete_prefix('Audio out: ')}"
           end
           lines.join("\n")
+        end
+
+        # How the render thread writing to +out+ is scheduled
+        # (RenderPriority): "Render thread: SCHED_FIFO 40, below the audio
+        # thread's SCHED_FIFO 88", or nil before one has started.
+        def render_line(out)
+          got = out.respond_to?(:render_scheduling) && out.render_scheduling
+          got ? "Render thread: #{got}" : nil
         end
 
         # True if +out+ is a JACK output through PipeWire's libjack (see
@@ -378,6 +430,7 @@ module MB
         def reset!
           @state = nil
           @warned = false
+          @render_noted = false
         end
       end
     end

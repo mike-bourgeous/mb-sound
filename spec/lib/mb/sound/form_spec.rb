@@ -26,6 +26,26 @@ RSpec.describe(MB::Sound::Form) do
     session.process_buffer while transport.position < pos
   end
 
+  # Lets realtime session +s+ (on a virtual-clock NullOutput) render
+  # +seconds+ more audio, in 5 ms steps, waiting before each step (by the
+  # wall clock) for any scheduled block it handed to its scheduler thread
+  # that hasn't started yet.  The virtual clock moves only as this thread
+  # consumes, while the blocks run on the scheduler thread a lookahead
+  # before their time: under load that thread began a form's start block
+  # after 50 ms steps had carried the timeline past its bar ("LateChange:
+  # scene :a for 2:1 would land 24 ms late", fixes-25), which wall time
+  # would not have done.  Returns nil.
+  def step_audio(s, seconds)
+    left = seconds
+    while left > 0
+      wait_until!('a scheduled block handed to the scheduler thread starting', timeout: 30) { s.scheduled.none? { |h| h.status == :due } }
+      step = [left, 0.005].min
+      MB::Sound::Internal.wait_audio(s, step)
+      left -= step
+    end
+    nil
+  end
+
   # [sample index, value] where +data+ changes.
   def changes(data)
     data.to_a.each_with_index.select { |v, i| i == 0 || v != data[i - 1] }.map { |v, i| [i, v.round(3)] }
@@ -699,7 +719,7 @@ RSpec.describe(MB::Sound::Form) do
         f = s.arrangement.build_form { one 1.bars; gap 1.bars; two 1.bars }
         MB::Sound.play_form(f, warm_up: false)
         if out
-          MB::Sound::Internal.wait_audio(s, 0.05) until out.written_frames > 3.5 * bar
+          step_audio(s, 0.05) until out.written_frames > 3.5 * bar
           out.mono
         else
           SpecBuffers.join(Array.new((3.5 * bar / buffer_size).ceil) { s.process_buffer(buffer_size)[0].dup })
@@ -773,7 +793,7 @@ RSpec.describe(MB::Sound::Form) do
         f = s.arrangement.build_form { a 2.bars }
         if out
           s.ensure_running # (a render thread already running, as after `demo`)
-          MB::Sound::Internal.wait_audio(s, 0.05)
+          step_audio(s, 0.05)
           MB::Sound.play_form(f, warm_up: false, **launch)
           audio_until(s) { s.journal.changes.count { |e| e.kind == :bg && e.status == :landed } == 2 }
           land = s.journal.changes.select { |e| e.kind == :bg }.map { |e| e.lands.frame }.max
@@ -792,7 +812,7 @@ RSpec.describe(MB::Sound::Form) do
     def audio_until(s)
       200.times do
         return if yield
-        MB::Sound::Internal.wait_audio(s, 0.05)
+        step_audio(s, 0.05)
       end
       raise 'the session never got there'
     end

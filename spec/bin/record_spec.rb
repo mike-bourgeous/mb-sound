@@ -22,7 +22,7 @@ RSpec.describe('bin/record.rb') do
     sleep 0.05 until %w[MASTER SCOPE LUFS].all? { |word| text.call.include?(word) } || MB::U.clock_now > d
     expect(text.call).to include('MASTER', 'SCOPE', 'LUFS')
     w.write("\x03")
-    _, status = Process.wait2(pid)
+    status = wait_for_exit(pid, 'bin/record.rb')
     reader.join(1)
     expect(status).to be_success
     expect(MB::Sound.read(path)[0].length).to be > 0

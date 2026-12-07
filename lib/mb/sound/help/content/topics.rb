@@ -137,6 +137,27 @@ module MB
           pw-dump | grep -n force-quantum               # which nodes force one
           tr '\\0' '\\n' < /proc/PID/environ | grep PIPEWIRE   # what a program inherited
         SH
+        d.heading('A realtime render thread (Linux)')
+        d.para('On Linux the thread that renders the set runs realtime (SCHED_FIFO) when the sound ' \
+               'server\'s own thread does (JACK, PipeWire\'s JACK), at a priority below that thread\'s and at ' \
+               'most 40 (under the interrupt threads), so it keeps up while the machine is busy and never ' \
+               'delays the sound server.  `latency` says what it got ("Render thread: SCHED_FIFO 40, below ' \
+               'the audio thread\'s SCHED_FIFO 83").  AUDIO_RENDER_PRIORITY=0 turns it off, as does ' \
+               '`use_output DeviceOutput.new(render_priority: false)`.')
+        d.para('It needs a realtime limit: your user in the audio group, and a line like the first one below ' \
+               'in a file under /etc/security/limits.d/ (audio distributions and JACK\'s packages usually add ' \
+               'it; log out and in after a change).  `ulimit -r` shows your limit; without one the thread asks ' \
+               'for nice -10 instead, else stays at normal priority: the console says so once, dimmed, when ' \
+               'the sound card first opens, and `latency` says so too.')
+        d.code_block(<<~CONF)
+          @audio   -  rtprio   95
+          @audio   -  memlock  unlimited
+        CONF
+        d.code_block(<<~SH)
+          ulimit -r                      # your realtime limit: 0 means none
+          groups                         # is audio one of them?
+          sudo usermod -aG audio $USER   # if not; then log out and in
+        SH
       end
       example 'render a beat to a file, then play the file' do
         path = File.join(Dir.tmpdir, 'try_beat.flac')
@@ -914,9 +935,10 @@ module MB
         bass')`; none matching, it lists names close by word).  Choose one with
         `sf2('GM.sf2', 0)` (a GM program in bank 0: 0 is the piano),
         `sf2(path, preset: 'Strings')` (a name, or the one name containing
-        it), `sf2(path, preset: [128, 0])` (bank 128: GM drum kits), or
-        `font.preset('Pad')`, `font[48]`, `font['Pad']`, `font[128, 0]`
-        (`track :x, font` plays its first preset).  Preset numbers are
+        it, saying once which it chose), `sf2(path, preset: [128, 0])`
+        (bank 128: GM drum kits), or `font.preset('Pad')`, `font[48]`,
+        `font['Pad']`, `font[128, 0]` (`track :x, font` plays its first
+        preset).  Preset numbers are
         the file's own, counted from 0 as SoundFont editors show them (GM
         program 1, the piano, is preset 0), unlike MIDI channels and
         programs elsewhere, which count from 1.  Each is a sampler
@@ -1450,6 +1472,10 @@ module MB
         :hall]`).  `fx :keys, L.fx.dub` swaps it at the launch point, the
         notes playing on and the old effect's tail ringing out (one undo
         step); `fx :keys, :off` takes it out, `fx :keys` says what it is.
+        `track :pad, :tape_pad, level: -11.6.db, pan: -0.3` sets its fader
+        and pan as it is defined (saved sets write them there).  Defined
+        again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
+        nudge:, clock:, and lead: (give one, or nil for the default).
         `untrack :clap` removes a track from the set (it stops now; undo
         brings it back; d twice in the tracks pane).  `clear_set` stops
         everything and takes out the whole set (tracks, scenes, flow,
@@ -1466,7 +1492,9 @@ module MB
         :section], fill: 0.7 }`, `scene :drop, drums: { energy:
         2.bars.lfo.square.at(0.2..1) }`.  Values are what `turn` takes (a
         number, `[value, over:, curve:, from:]`, an LFO or knob name);
-        `level:` is the track's fader.  Without `clip:` the track plays on
+        `level:` is the track's automation level, which multiplies the
+        level set by hand (`level :drums, -6.db`), so `level: 1` is "at
+        the level" and a scene never undoes your fader.  Without `clip:` the track plays on
         what it plays, even in a full scene (`clip: :off` stops it).  It is
         the same as the quoted keys (`drums: beat, "drums/energy": 0.2`),
         which still work; saved sets print the hash.  `over: :section`
@@ -1672,7 +1700,9 @@ module MB
     Help.topic :knobs, 'Knobs and snapshots', group: :perform do
       about <<~TEXT
         Named values that graphs read (`knob(:cut)`) and you turn, with
-        ramps, launch points, MIDI learn, snapshots, and crossfades.  Turns
+        ramps, launch points, MIDI learn (`learn :cut` takes the next
+        controller moved, `unlearn :cut` forgets it), snapshots, and
+        crossfades.  Turns
         are journaled and undoable.  Read a knob before defining it and it
         starts at 0.5 of 0..1 (with a note); `knob :cut,
         (100.hz..8000.hz).at(800.hz)` later sets it up, and whatever reads
@@ -1710,7 +1740,7 @@ module MB
         energy: [0.8, over: 4] }`.  A name the track doesn't have suggests
         its knobs.
       TEXT
-      commands :knob, :knobs, :turn, :snap, :snaps, :recall, :xfade, :learn, :smooth_gesture
+      commands :knob, :knobs, :turn, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :smooth_gesture
       note :arrangement
       see :sets, :now
       example 'a filter knob' do
@@ -1727,26 +1757,46 @@ module MB
 
     Help.topic :mixing, 'Levels, mute, solo, master', group: :perform do
       about <<~TEXT
-        Each track's level is its fader: `level :bass, -6.db` (now, at a
-        launch point, or `over: 4`), unity until set, after its fades and
-        before its mute; scenes take `bass: -6.db` and `turn :bass, 0.5`
-        works too (the level is the knob :"bass/level").  Sidechain
-        readers hear tracks pre-fader; `key_level :kick, -6.db` sets how
-        hard a track drives them (the knob :"kick/key").  Mute and solo
+        A track is a channel strip: its instrument, its effect insert
+        (`fx`), then its fader and pan, then out and its sends.  The level
+        is its fader: `level :bass, -6.db` (now, at a launch point, or
+        `over: 4`; `track :bass, ..., level: -6.db` as it is defined),
+        unity until set, after its fades and before its mute; `turn :bass,
+        0.5` works too (the knob :"bass/level").  Scenes and sections set
+        an automation level on top (`bass: -6.db`, `bass: { level: 0.5 }`;
+        the knob :"bass/auto", shown as "auto" in `tracks`), which
+        multiplies it, so a scene's `level: 1` is your level and a launch
+        never undoes it.  `pan :hats, 0.3` places it
+        (-1 left, 0 the center, 1 right; the knob :"hats/pan", scenes take
+        `hats: { pan: 0.3 }`); post-fader sends follow it.  Level, pan,
+        `fx`, and sends stay through a new instrument (`track :pad,
+        other`).  Sidechain readers and pre-fader sends hear tracks before
+        the fader and pan; `key_level :kick, -6.db` sets how hard a track
+        drives readers (the knob :"kick/key").  Mute and solo
         with a 5 ms declick or synced fades (muted players sleep); master
         effects run on the whole mix and swap at launch points.  The
         master gain comes before the master chain (a limiter keeps its
-        ceiling); `master_gain 2.db, post: true` moves it after.  `master
+        ceiling); `master_gain 2.db, post: true` moves it after.  The
+        master trim is a knob always right before the chain, at 0 dB until
+        turned: `turn :"master/trim", -6.db` (also `over: 4`, launch
+        points, `learn :"master/trim"`, scenes) rides how hard the mix
+        drives a chain that saturates, while the master gain stays the
+        bus level (-10 dB of headroom, before or after the chain).  `master
         { it }` and `master_gain 0.db` play the mix as it is (no safety
         limiter, no -10 dB master gain); the monitor trim (`help.level`,
         `monitor_gain`) only turns down.
       TEXT
-      commands :level, :key_level, :mute, :unmute, :solo, :unsolo, :mutes, :master, :master_gain, :monitor_gain
+      commands :level, :pan, :key_level, :mute, :unmute, :solo, :unsolo, :mutes, :master, :master_gain, :monitor_gain
       note :arrangement, :master_effects
       see :buses, :dynamics, :mastering
       example 'a level down over a bar' do
         bg :try, 110.hz.saw.at(-20.db).until(2.bars)
         level :try, -12.db, over: 1
+      end
+      example 'a pan across over two bars' do
+        bg :try, 220.hz.triangle.at(-20.db).until(3.bars)
+        pan :try, -1
+        pan :try, 1, over: 2
       end
       example 'a quick master chain' do
         bg :try, 110.hz.saw.at(-20.db).until(2.bars)
@@ -1832,7 +1882,8 @@ module MB
         like any track, and it never reaches the mix, stems, or CUE
         (`shape: env(0, 0.08)`, or a block: closed hats as the key; also
         `pump`).  `level :pump, 0` turns the pump off (a trigger track's
-        level is its only fader; scenes and sections take `pump: 0`, `pump: 1`), or `stop
+        level is its only fader; scenes and sections take `pump: 0`,
+        `pump: 1`, an automation level times yours), or `stop
         :pump`.  In a kit,
         `voice :trigger, silent: true` plays a row only for
         `duck(:drums, only: :trigger)`.

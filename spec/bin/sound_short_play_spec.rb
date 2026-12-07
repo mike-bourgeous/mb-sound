@@ -51,7 +51,7 @@ RSpec.describe('bin/sound.rb playing a very short sound', :aggregate_failures) d
     expect(wait.(/^42\s*$/, 10)).to eq(true), text.call
     expect(wait.(/sound\.rb \[3\]/, 10)).to eq(true), text.call
     type.("exit\r")
-    Process.wait(pid)
+    wait_for_exit(pid, 'bin/sound.rb')
     pid = nil
   ensure
     begin

@@ -35,6 +35,13 @@ module MB
       # user's choice.
       USER_PERIOD_POLICY = :smaller
 
+      # How many connections this process removed .disconnect remembers
+      # (see .unlinked_by_us?; the oldest are forgotten first).
+      OWN_UNLINKS = 256
+
+      @own_unlinks = {} # ([port, other port] => true, in removal order)
+      @own_unlinks_lock = Mutex.new
+
       class << self
         # Opens the shared client (named DeviceOutput.client_name) if needed,
         # raising FastAudio::Error if no JACK server answers.  The client
@@ -266,9 +273,41 @@ module MB
           ports.zip(targets).filter_map { |port, target|
             next unless target
             ok = output ? FastAudio.jack_connect(port, target) : FastAudio.jack_connect(target, port)
+            output ? connected(port, target) : connected(target, port) if ok
             warn "Could not connect JACK port #{port} to #{target}" unless ok
             target if ok
           }
+        end
+
+        # Disconnects +port+ (full name; ours, or the source of a connection
+        # into ours) from +other+ and remembers that this process did, so
+        # DeviceOutput::JackRoutes never connects it again by its rule:
+        # a removal made here is meant, even when the server goes away
+        # within its TEARDOWN_WINDOW after it, which otherwise counts
+        # removals as part of the outage (fixes-25).  Returns true if it
+        # was connected.  Every disconnection in lib/ goes through here.
+        def disconnect(port, other)
+          ok = FastAudio.jack_disconnect(port, other)
+          @own_unlinks_lock.synchronize do
+            @own_unlinks.delete([port, other])
+            @own_unlinks[[port, other]] = true
+            @own_unlinks.shift while @own_unlinks.length > OWN_UNLINKS
+          end
+          ok
+        end
+
+        # True if this process removed the connection from +port+ to
+        # +other+ (full names) through .disconnect and hasn't connected it
+        # again since (.connected).
+        def unlinked_by_us?(port, other)
+          @own_unlinks_lock.synchronize { @own_unlinks.key?([port, other]) }
+        end
+
+        # Notes that this process connected +port+ to +other+ (full names):
+        # it is no longer one .disconnect removed.
+        def connected(port, other)
+          @own_unlinks_lock.synchronize { @own_unlinks.delete([port, other]) }
+          nil
         end
 
         # The ports .connect would connect new ports to, in order, by its

@@ -185,6 +185,20 @@ module MB
         session.learn(k.name)
       end
 
+      # Forgets knob +name+'s MIDI controller (one #learn found, #bind_cc
+      # gave, or the knob's +cc:+ declared) and stops a learn still
+      # waiting, so no controller moves it until #learn or #bind_cc gives
+      # it one again (the opposite of #learn; Help::Opposites).  Saved
+      # documents then write the knob without its controller.  Returns the
+      # knob.
+      #
+      # Example (bin/sound.rb):
+      #     learn :cut      # turn a controller: it moves :cut
+      #     unlearn :cut    # it doesn't any more
+      def unlearn(name)
+        Session.current.unlearn(knob_name(name))
+      end
+
       private
 
       # A knob name given to a command: a Symbol (a short alias of a knob's

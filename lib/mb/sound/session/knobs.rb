@@ -59,7 +59,7 @@ module MB
           raise ArgumentError, "Knob names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
           # (level and key level knobs move along the fader taper, whoever
           # makes them: Faders, a set document's knob line, a scene)
-          spec = spec.merge(curve: :fader) if !spec.key?(:curve) && (!spec.empty? || !default.nil?) && Name[name].then { |nm| nm.level? || nm.key? }
+          spec = spec.merge(curve: :fader) if !spec.key?(:curve) && (!spec.empty? || !default.nil?) && Name[name].then { |nm| nm.level? || nm.auto? || nm.key? }
 
           existing = @knob_lock.synchronize { @knobs[name] }
           if existing
@@ -168,24 +168,46 @@ module MB
           full_knob_name(name) || primary_control(name) || name
         end
 
-        # True if +name+ names a track's level or key level knob
-        # (:"bass/level", :"kick/key"), made yet or not (see Faders).
+        # The Session's knob names less its tracks' strip knobs (see
+        # #track_strip_knob?), which belong to their tracks: listings of a
+        # set's knobs (`demo`, set summaries, `now`) leave them to the
+        # tracks' lines (track-strip-2: the demos' faders moved onto
+        # track level:).
+        def set_knob_names
+          @knob_lock.synchronize { @knobs.keys }.reject { |n| track_strip_knob?(n) }
+        end
+
+        # True if +name+ names a track's level, automation level, key
+        # level, or pan knob (:"bass/level", :"bass/auto", :"kick/key",
+        # :"pad/pan"), made yet or not (see Faders).
         def track_strip_knob?(name)
           return false unless name.is_a?(Symbol)
           nm = Name[name]
-          (nm.level? || nm.key?) && @names.kind(nm.owner) == :track
+          (nm.level? || nm.auto? || nm.key? || nm.pan?) && @names.kind(nm.owner) == :track
         end
+
+        # A track hash's strip knobs (see #track_knob_name), suggested for
+        # misspelled ones.
+        STRIP_PARAMS = %w[level pan key auto].freeze
+
+        # Mixer words for a track's fader and pan that aren't its knobs'
+        # names, and the knob meant (track-strip-2; the console's `gain
+        # :pad` and friends: ErrorFormat::FADER_ON_TRACK).
+        FADER_WORDS = { gain: 'level', volume: 'level', vol: 'level', trim: 'level', fader: 'level', balance: 'pan', position: 'pan' }.freeze
 
         # The knob name a track's knob +param+ has in a track hash (scene
         # and section values `drums: { energy: 0.8 }`) and in `turn :drums,
-        # energy: 0.8` (form-knobs-1, 2026-11-22): :level and :key are the
-        # track's strip knobs (:"drums/level", as `drums: -6.db` and `turn
-        # :drums, -6.db` are), anything else its param knob by the one rule
+        # energy: 0.8` (form-knobs-1, 2026-11-22): :level, :auto, :key, and
+        # :pan are the track's strip knobs (:"drums/level", as `drums:
+        # -6.db` and `turn :drums, -6.db` are; a scene's or section's level
+        # turns :"drums/auto", Faders#scene_control_name), anything else its param knob by the one rule
         # (Name.param: :"drums/energy"; a patch param named level is
         # :"drums/patch_level", written patch_level:).
         def track_knob_name(track, param)
           return Name.level(track) if param == :level
           return Name.key(track) if param == :key
+          return Name.pan(track) if param == :pan
+          return Name.auto(track) if param == :auto
           Name.param(track, param)
         end
 
@@ -203,7 +225,9 @@ module MB
         # +what+ (the command or scene that named it).
         def track_knob_message(what, track, param)
           params = track_knob_params(track).map(&:to_s)
-          hint = DidYouMean::SpellChecker.new(dictionary: params).correct(param.to_s).first
+          # (the strip's words too, and the mixer words people reach for:
+          # `pad: { gain: 0.5 }` meant level:; track-strip-2)
+          hint = FADER_WORDS[param.to_sym] || DidYouMean::SpellChecker.new(dictionary: (params + STRIP_PARAMS).uniq).correct(param.to_s).first
           "#{what}: #{track.inspect} has no knob #{param}#{hint ? " (did you mean #{hint}:?)" : ''}" \
             "#{params.empty? ? ' (it has no knobs yet: a generator or preset makes them when the track plays it)' : " (its knobs: #{params.join(', ')})"}"
         end
@@ -260,6 +284,7 @@ module MB
           # (a track's level and key level knobs are made at unity when
           # first used; Faders)
           k ||= strip_knob!(name) if track_strip_knob?(name)
+          k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
         end
 
@@ -744,6 +769,16 @@ module MB
           stream ||= knob_midi
           k.listen(stream) if k.listening.nil? || (explicit && !stream.equal?(k.listening))
           change(:learn, k.name, now, data: {}) { |_t| k.learn(from_frame: @landing_frame || @frame) }
+          k
+        end
+
+        # Forgets knob +name+'s MIDI controller (learned, bound, or
+        # declared) and stops a learn still waiting (the opposite of
+        # #learn).  Through the change queue like #learn, so a take replays
+        # it on the same frame.  Returns the knob.
+        def unlearn(name)
+          k = knob!(name)
+          change(:unlearn, k.name, now, data: {}) { |_t| k.cc = nil }
           k
         end
 

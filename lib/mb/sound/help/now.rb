@@ -43,12 +43,17 @@ module MB
               flags << c(:ok, 'solo') if strip[:soloed].include?(name)
               k = tracks[name] ? nil : @s.fader(name) # (tracks list theirs in track_info)
               flags << c(:key, "level #{@s.level(name).inspect}") if k && k.value.to_f != 1
+              ak = tracks[name] ? nil : @s.auto_fader(name)
+              flags << c(:key, "auto #{@s.auto_level(name).inspect}") if ak && ak.value.to_f != 1
+              pk = tracks[name] ? nil : @s.pan_fader(name)
+              flags << c(:key, "pan #{GraphNode::Knob.number(pk.value.to_f)}") if pk && pk.value.to_f != 0
               kind = tracks[name] ? "track #{tracks[name]}" : short(desc)
               out << "  #{pad(c(:name, name.inspect), 14)} #{kind[0, w - 30]} #{flags.join(' ')}"
             end
           end
 
-          knobs = @s.knobs
+          # (a track's fader and pan show with the track: `tracks`)
+          knobs = @s.knobs.slice(*@s.set_knob_names)
           unless knobs.empty?
             out << c(:head, 'knobs')
             info = @s.knob_info

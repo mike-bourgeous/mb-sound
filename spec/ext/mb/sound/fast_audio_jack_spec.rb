@@ -1,6 +1,10 @@
+require_relative '../../../support/device_capture'
+
 # The shared JACK client (ext/mb/sound/fast_audio/mb_jack.c): every output,
 # input, and MIDI port of a process on one JACK client, added at any time.
 RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
+  include DeviceCapture
+
   before(:context) { @jack_error = JackDummy.start }
   after(:context) { JackDummy.stop }
   before(:each) { skip @jack_error if @jack_error }
@@ -19,7 +23,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
   def jack_playback(names, sample_rate: 48000, queue: 2048, capture: 0, in_channels: names.length)
     fa::Playback.new(
       nil, -1, client, in_channels, names.length, sample_rate, 0, 0, queue, capture, 2, false, 0, names
-    ).tap { |p| @opened << p }
+    ).tap { |p| @opened << p; remember_capture(p, capture) }
   end
 
   it 'reports a JACK server' do
@@ -88,6 +92,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     right = -left
     p.write([left, right])
     wait_until! { p.stats[:frames_played] >= 4096 }
+    wait_for_capture(p) # (frames are counted played before they are captured)
 
     played = Numo::SFloat.from_binary(p.captured).reshape(nil, 2)
     start = (0...played.shape[0]).find { |i| played[i, 0] != 0 } || 0
@@ -142,6 +147,7 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
     expect(clock[:read_pos]).to be < 4096
 
     wait_until! { p.stats[:frames_played] >= clock[:frames_played] + 4096 }
+    wait_for_capture(p)
     played = Numo::SFloat.from_binary(p.captured)
     start = (0...played.length).find { |i| played[i] != 0 }
     expect(start).to eq(1 - clock[:read_pos] + clock[:frames_played])

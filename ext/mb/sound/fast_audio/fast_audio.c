@@ -20,6 +20,8 @@
 #include <pthread.h>
 #ifdef __APPLE__
 #include <pthread/qos.h>
+#else
+#include "mb_thread_sched.h"
 #endif
 #include <string.h>
 #include <stdlib.h>
@@ -45,6 +47,10 @@
 
 #define MAX_CHANNELS 64
 #define MAX_BACKENDS 16
+
+// Device callbacks between reads of the device thread's scheduling (see
+// note_audio_sched; about 2.7 s at 128 frames)
+#define AUDIO_SCHED_EVERY 1024
 
 // How long the writer sleeps at most before checking the ring again, in case
 // the callback's try-lock wakeup was missed.
@@ -221,22 +227,87 @@ static VALUE ruby_jack_server(VALUE self)
 }
 
 /*
- * call-seq: MB::Sound::FastAudio.boost_thread_priority -> true or false
+ * call-seq:
+ *   MB::Sound::FastAudio.boost_thread_priority(rt_priority = 0, nice = 0) -> String
  *
- * Asks the OS to schedule the calling thread like interactive audio work,
- * so the Session's render thread keeps up when the machine is busy.  On
- * macOS this sets the thread's QoS class to user-interactive
- * (pthread_set_qos_class_self_np; no privileges needed, not realtime).
- * Returns true if the priority changed, false where unsupported (other
- * systems) or refused.  Each Ruby thread is its own OS thread, so call it
- * from the thread to boost.
+ * Asks the OS to schedule the calling thread like audio work, so the
+ * Session's render thread keeps up when the machine is busy, and returns
+ * what the thread got.  On macOS this sets the thread's QoS class to
+ * user-interactive (pthread_set_qos_class_self_np; no privileges needed,
+ * not realtime; the arguments are ignored): "QoS user-interactive".  On
+ * Linux, a positive +rt_priority+ asks for SCHED_FIFO at that priority
+ * (with SCHED_RESET_ON_FORK, so threads and processes the thread starts
+ * don't inherit it), and if that is refused (RLIMIT_RTPRIO without
+ * CAP_SYS_NICE) a nonzero +nice+ asks for that nice value: "SCHED_FIFO
+ * 40", "nice -10 (SCHED_FIFO 40: Operation not permitted)", or "normal
+ * (...)" with the reasons (mb_thread_sched.h, shared with the latency
+ * probe).  Each Ruby thread is its own OS thread, so call it from the
+ * thread to boost (see MB::Sound::RenderPriority).
  */
-static VALUE ruby_boost_thread_priority(VALUE self)
+static VALUE ruby_boost_thread_priority(int argc, VALUE *argv, VALUE self)
+{
+	VALUE rt, nice;
+	rb_scan_args(argc, argv, "02", &rt, &nice);
+	int rt_priority = NIL_P(rt) ? 0 : NUM2INT(rt);
+	int nice_value = NIL_P(nice) ? 0 : NUM2INT(nice);
+	if (rt_priority < 0 || rt_priority > 99) {
+		rb_raise(rb_eArgError, "rt_priority must be 0 to 99 (got %d)", rt_priority);
+	}
+	if (nice_value < -20 || nice_value > 19) {
+		rb_raise(rb_eArgError, "nice must be -20 to 19 (got %d)", nice_value);
+	}
+
+#ifdef __APPLE__
+	int r = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+	return r == 0 ? rb_str_new_cstr("QoS user-interactive") : rb_sprintf("normal (QoS refused: %d)", r);
+#else
+	char got[192];
+	mb_sched_boost_self(rt_priority, nice_value, got, sizeof(got));
+	return rb_str_new_cstr(got);
+#endif
+}
+
+#ifndef __APPLE__
+// A packed scheduling value (mb_sched_read_self) as [policy, value]
+// (Symbols :fifo, :rr, :other, :batch, :idle; the realtime priority, or
+// the nice value for the others), or nil if unknown.
+static VALUE sched_to_ruby(int packed)
+{
+	if (!(packed & MB_SCHED_KNOWN)) {
+		return Qnil;
+	}
+	int policy = (packed >> 16) & 0xff;
+	int value = packed & 0xffff;
+	const char *name;
+	switch (policy) {
+	case SCHED_FIFO: name = "fifo"; break;
+	case SCHED_RR: name = "rr"; break;
+#ifdef SCHED_BATCH
+	case SCHED_BATCH: name = "batch"; value -= 256; break;
+#endif
+#ifdef SCHED_IDLE
+	case SCHED_IDLE: name = "idle"; value -= 256; break;
+#endif
+	case SCHED_OTHER: name = "other"; value -= 256; break;
+	default: return rb_ary_new_from_args(2, INT2NUM(policy), INT2NUM(value));
+	}
+	return rb_ary_new_from_args(2, ID2SYM(rb_intern(name)), INT2NUM(value));
+}
+#endif
+
+/*
+ * call-seq: MB::Sound::FastAudio.thread_scheduling -> [policy, value] or nil
+ *
+ * The calling thread's scheduling on Linux: [:fifo, 40], [:rr, 10], or
+ * [:other, nice] (also :batch, :idle); nil on macOS.  For specs and
+ * reports of what FastAudio.boost_thread_priority did.
+ */
+static VALUE ruby_thread_scheduling(VALUE self)
 {
 #ifdef __APPLE__
-	return pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0 ? Qtrue : Qfalse;
+	return Qnil;
 #else
-	return Qfalse;
+	return sched_to_ruby(mb_sched_read_self());
 #endif
 }
 
@@ -752,6 +823,13 @@ struct playback {
 	_Atomic int hold_device; // (specs) the device callback plays silence without pulling
 	pid_t pid; // the process that opened the device (it doesn't survive fork)
 
+	// The device thread's scheduling (Linux: mb_sched_read_self, packed),
+	// read on its first callback and every AUDIO_SCHED_EVERY after, so the
+	// render thread can stay below it (MB::Sound::RenderPriority); 0 until
+	// the first callback.  sched_calls is the device thread's own counter.
+	_Atomic int audio_sched;
+	unsigned sched_calls;
+
 	// Only used for the writer to sleep while the ring is full.
 	pthread_mutex_t lock;
 	pthread_cond_t space;
@@ -1259,10 +1337,26 @@ static size_t playback_pull(struct playback *p, float *out, size_t frames, size_
 }
 
 // miniaudio's device thread
+// Device thread (miniaudio's or JACK's): reads the thread's scheduling on
+// the first call and every AUDIO_SCHED_EVERY calls after (two system calls
+// that never block), since the sound server may raise the thread after it
+// starts.
+static void note_audio_sched(struct playback *p)
+{
+#ifndef __APPLE__
+	if (p->sched_calls++ % AUDIO_SCHED_EVERY == 0) {
+		atomic_store_explicit(&p->audio_sched, mb_sched_read_self(), memory_order_relaxed);
+	}
+#else
+	(void)p;
+#endif
+}
+
 static void playback_callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
 {
 	(void)input;
 	struct playback *p = device->pUserData;
+	note_audio_sched(p);
 	if (atomic_load_explicit(&p->hold_device, memory_order_relaxed)) {
 		// (specs: a device that runs without taking anything, like one
 		// whose driver stalled; see #hold_device)
@@ -1297,6 +1391,8 @@ static void playback_jack_process(struct mb_jack_unit *unit, uint32_t nframes)
 	struct playback *p = unit->user;
 	size_t ch = p->out_channels;
 	float *buffers[MB_JACK_MAX_PORTS];
+
+	note_audio_sched(p);
 
 	for (size_t c = 0; c < ch; c++) {
 		buffers[c] = mb_jack_port_buffer(unit->ports[c], nframes);
@@ -2269,6 +2365,26 @@ static VALUE playback_set_period(VALUE self, VALUE frames)
 static VALUE playback_underruns(VALUE self)
 {
 	return SIZET2NUM(atomic_load(&get_playback(self)->underruns));
+}
+
+/*
+ * call-seq: playback.audio_thread_scheduling -> [policy, value] or nil
+ *
+ * The scheduling of the thread that pulls this playback's audio (JACK's
+ * process thread, from libjack under jackd or PipeWire, or miniaudio's
+ * device thread), read from inside its callback: [:fifo, 88], [:rr, 20],
+ * or [:other, nice] (also :batch, :idle).  nil before the first callback,
+ * and on macOS.  Read again every 1024 callbacks, since a sound server may
+ * raise the thread after it starts.
+ */
+static VALUE playback_audio_thread_scheduling(VALUE self)
+{
+#ifdef __APPLE__
+	(void)get_playback(self);
+	return Qnil;
+#else
+	return sched_to_ruby(atomic_load_explicit(&get_playback(self)->audio_sched, memory_order_relaxed));
+#endif
 }
 
 /* The number of periods in the device's own buffer. */
@@ -4542,7 +4658,8 @@ void Init_fast_audio(void)
 	rb_define_module_function(fast_audio, "enabled_backends", ruby_enabled_backends, 0);
 	rb_define_module_function(fast_audio, "devices", ruby_devices, 2);
 	rb_define_module_function(fast_audio, "jack_server?", ruby_jack_server, 0);
-	rb_define_module_function(fast_audio, "boost_thread_priority", ruby_boost_thread_priority, 0);
+	rb_define_module_function(fast_audio, "boost_thread_priority", ruby_boost_thread_priority, -1);
+	rb_define_module_function(fast_audio, "thread_scheduling", ruby_thread_scheduling, 0);
 	rb_define_module_function(fast_audio, "jack_open", ruby_jack_open, -1);
 	rb_define_module_function(fast_audio, "jack_info", ruby_jack_info, 0);
 	rb_define_module_function(fast_audio, "jack_frame_time", ruby_jack_frame_time, 0);
@@ -4595,6 +4712,7 @@ void Init_fast_audio(void)
 	rb_define_method(playback, "period", playback_period, 0);
 	rb_define_method(playback, "period=", playback_set_period, 1);
 	rb_define_method(playback, "underruns", playback_underruns, 0);
+	rb_define_method(playback, "audio_thread_scheduling", playback_audio_thread_scheduling, 0);
 	rb_define_method(playback, "periods", playback_periods, 0);
 	rb_define_method(playback, "device_name", playback_device_name, 0);
 	rb_define_method(playback, "backend", playback_backend, 0);

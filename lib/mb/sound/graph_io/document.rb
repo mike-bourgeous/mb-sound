@@ -428,11 +428,15 @@ module MB
         # command takes it, with the knob's held value), after a comment
         # if the knob was moving: documents keep a knob's value, not its
         # moves (takes replay those), so a moving knob saves the value on
-        # the last frame it rendered.
+        # the last frame it rendered.  A change landing on the knob's next
+        # frame, before anything rendered it, is the knob's value (Knob#settled_value:
+        # a song script's `level :vox, -14.db`, which saved as unity when
+        # its document was written before a buffer rendered; track-strip-2).
         def knob_lines(writer, knob)
           lines = []
-          value = knob.moving? ? knob.value : knob.target
-          if knob.moving?
+          settled = knob.settled_value
+          value = settled || (knob.moving? ? knob.value : knob.target)
+          if settled ? knob.moves_after_next_frame? : knob.moving?
             what = case knob.mode
                    when :ramp then "ramping to #{GraphNode::Knob.number(knob.target)}"
                    when :follow then "following #{GraphNode::Knob.label_of(knob.following)}"
@@ -445,7 +449,7 @@ module MB
           # (level and key level knobs take the fader taper from their
           # names, Session::Knobs#knob, so their lines stay as they were)
           nm = Session::Name[knob.name]
-          parts.delete('curve: :fader') if nm.level? || nm.key?
+          parts.delete('curve: :fader') if nm.level? || nm.auto? || nm.key?
           desc = @params.dig(knob.name, :description) || spec.param.description
           parts << "description: #{writer.literal(desc)}" if desc
           lines << "knob #{parts.join(', ')}"

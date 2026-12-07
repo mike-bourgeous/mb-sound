@@ -56,9 +56,14 @@ module MB
       # L.inst.tine_piano, fx: L.fx.reverb.hall`, a chain `fx: [:juno1,
       # :hall]`; it stays through new instruments until given again (#fx
       # swaps it on a playing track).
-      def track(name, *values, q: nil, fade: nil, lead: nil, nudge: nil, lead_max: nil, to: nil, send: nil, pre_send: nil, pre_mute_send: nil, clock: nil, trigger: false, fx: Arrangement::KEEP_FX, &patch)
+      def track(name, *values, q: Arrangement::KEEP, fade: Arrangement::KEEP, lead: Arrangement::KEEP, nudge: Arrangement::KEEP, lead_max: Arrangement::KEEP, to: nil, send: nil, pre_send: nil, pre_mute_send: nil,
+                clock: Arrangement::KEEP, trigger: false, fx: Arrangement::KEEP_FX, level: nil, pan: nil, **others, &patch)
         session = Session.current
-        bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, to, send, pre_send, pre_mute_send, clock].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
+        # (track-strip-2: `track :pad, ..., gain: -6.db` and other guesses
+        # say which keyword works)
+        return MB::Sound.live_error(ArgumentError.new(Arrangement.track_keyword_message(name, others.keys))) unless others.empty?
+        keep = Arrangement::KEEP
+        bare = values.empty? && patch.nil? && [q, fade, lead, nudge, lead_max, clock].all? { |v| v.equal?(keep) } && [to, send, pre_send, pre_mute_send, level, pan].all?(&:nil?) && !trigger && fx.equal?(Arrangement::KEEP_FX)
         if bare && name.is_a?(Symbol) && session.arrangement.tracks.key?(name)
           # (ux-friction-5: the maintainer's bare `track :piano` on a track
           # wanted to see it; it prints as `ruby :piano` does, defining
@@ -66,7 +71,7 @@ module MB
           text = RecipeMethods::Named.text(name, session)
           return puts(text) if text
         end
-        result = session.arrangement.track(name, *values, q: q, fade: fade, lead: lead, nudge: nudge, lead_max: lead_max, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send, clock: clock, trigger: trigger, fx: fx, &patch)
+        result = session.arrangement.track(name, *values, q: q, fade: fade, lead: lead, nudge: nudge, lead_max: lead_max, to: to, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send, clock: clock, trigger: trigger, fx: fx, level: level, pan: pan, &patch)
         if result.is_a?(Symbol) && (patch || !values.empty?) && !Session.context&.time && MB::Sound.live? &&
            Internal.user_call?(caller_locations(1, 1).first) && !session.playing_after_queue?(name)
           # (ux-friction-1 round 2: his third take redefined a stopped
@@ -389,6 +394,45 @@ module MB
         end
         session_command(name, label: "level #{name.inspect}", kind: :turn) { |s, time|
           s.level(name, value, at: point, over: over, curve: curve, from: from, smooth: smooth, start_time: point.given? ? nil : time)
+        }
+      end
+
+      # Pans track or player +name+ to +value+, from -1 (left) through 0
+      # (the center: as if there were no pan) to 1 (right): the strip's
+      # pan, beside its #level, after the track's instrument and effect
+      # insert (#fx).  A stereo track is balanced (its far side fades out)
+      # and a mono one placed, on one law (the favored side stays at full
+      # level; PanLaws.balance), in a stereo session.  Post-fader sends
+      # follow the pan; pre-fader sends and readers (`duck(:x)`) hear the
+      # track before it.  The same launch points and ramps as #level; the
+      # knob is :"name/pan" (made at the center the first time), so scenes
+      # take `pad: { pan: 0.3 }`.  It stays through a new instrument
+      # (`track :pad, other`), like the level and sends.  Journaled,
+      # undoable, replayed by takes, saved by set documents.  Returns the
+      # journal entry.  With only a name, returns the pan; with nothing,
+      # every pan set so far.
+      #
+      #     pan :hats, 0.3
+      #     pan :pad, -0.5, over: 8       # drifts left over eight bars
+      def pan(name = nil, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, smooth: nil)
+        session = Session.current
+        return session.pans if name.nil?
+        if name.is_a?(Numeric) && !name.is_a?(Integer)
+          return MB::Sound.live_error(ArgumentError.new(
+            "pan takes a name first: pan :hats, #{name.inspect} (a player's number: pan 2, #{name.inspect}); inside a graph, node.pan(#{name.inspect})"
+          ))
+        end
+        name = player_name(name)
+        return session.pan(name) if value.nil?
+        point = LaunchPoint.of(binding) or return nil
+        return nil unless strip_names_known?(:pan, [name])
+        if name.is_a?(Symbol) && session.names.kind(name) == :bus
+          return MB::Sound.live_error(ArgumentError.new(
+            "pan #{name.inspect}: a bus has no pan of its own (its chain places it: bus(#{name.inspect}) { |sig| sig.balance(0.3) }); pan the tracks that feed it"
+          ))
+        end
+        session_command(name, label: "pan #{name.inspect}", kind: :turn) { |s, time|
+          s.pan(name, value, at: point, over: over, curve: curve, from: from, smooth: smooth, start_time: point.given? ? nil : time)
         }
       end
 

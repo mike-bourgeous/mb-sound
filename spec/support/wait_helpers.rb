@@ -42,4 +42,34 @@ module WaitHelpers
     where = block.source_location&.then { |f, l| "#{File.basename(f)}:#{l}" }
     raise WaitTimeout, "timed out after #{timeout * WAIT_MEMCHECK_SCALE} s waiting for #{what || "the block at #{where}"}"
   end
+
+  # How long #wait_for_exit waits by default (seconds): a console child
+  # that was told to exit takes a few seconds at most, more under load.
+  EXIT_TIMEOUT = 60
+
+  # Waits for child +pid+ to exit (after typing `exit`, Ctrl-C, or `q`
+  # into it) and returns its Process::Status.  After +timeout+ seconds it
+  # kills the child (TERM, then KILL) and raises WaitTimeout naming
+  # +what+: a bare Process.wait on a child that never exits hung its
+  # example until the outer timeout, which read as "0 failures"
+  # (fixes-25; spec_hygiene_spec fails bare waits in pty spec files).
+  def wait_for_exit(pid, what = 'the child process', timeout: EXIT_TIMEOUT)
+    deadline = MB::U.clock_now + timeout * WAIT_MEMCHECK_SCALE
+    until MB::U.clock_now > deadline
+      _, status = Process.wait2(pid, Process::WNOHANG)
+      return status if status
+
+      sleep 0.02
+    end
+    begin
+      Process.kill(:TERM, pid)
+      d = MB::U.clock_now + 2
+      sleep 0.02 until Process.wait2(pid, Process::WNOHANG) || MB::U.clock_now > d
+      Process.kill(:KILL, pid)
+      Process.wait(pid)
+    rescue Errno::ESRCH, Errno::ECHILD
+      # (it ended meanwhile)
+    end
+    raise WaitTimeout, "#{what} (pid #{pid}) did not exit within #{timeout * WAIT_MEMCHECK_SCALE} s; killed it"
+  end
 end

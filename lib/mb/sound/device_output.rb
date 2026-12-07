@@ -263,6 +263,11 @@ module MB
       # profile; false (or AUDIO_ASK_PERIOD=0, which wins over the
       # argument) asks nothing.
       #
+      # +:render_priority+: on Linux, a Session rendering to this output
+      # gives its render thread realtime scheduling below the sound card
+      # thread's (RenderPriority); false (or AUDIO_RENDER_PRIORITY=0, which
+      # wins over the argument) leaves it at normal priority.
+      #
       # +:conceal+ chooses what plays when the queue runs dry anyway (see
       # Concealment.settings; AUDIO_CONCEAL wins): by default
       # (Concealment::DEFAULT) :repeat grains of the last audio played,
@@ -271,7 +276,7 @@ module MB
       def initialize(
         channels: 2, sample_rate: 48000, device: nil, profile: nil, buffer_size: nil, latency: nil, period: nil,
         backends: nil, device_rate: nil, resample: :fastest, set_device_rate: false, adaptive: true, capture: 0, cue: 0,
-        conceal: nil, hold: nil, ask_period: nil
+        conceal: nil, hold: nil, ask_period: nil, render_priority: true
       )
         raise ArgumentError, 'Channels must be positive' if channels < 1
         raise ArgumentError, "cue: must be 0 to #{channels - 1} (got #{cue.inspect})" unless cue.is_a?(Integer) && cue >= 0 && (cue == 0 || cue < channels)
@@ -307,6 +312,9 @@ module MB
         hold = settings[:hold] || {} if hold == true
         @hold = hold ? hold.to_h : nil
         @ask_period = ENV['AUDIO_ASK_PERIOD'] == '0' ? false : ask_period != false
+        @render_priority = render_priority != false
+        @render_scheduling = nil
+        @render_refused = nil
 
         # A mono output still opens two channels, so mono plays on both
         # speakers (and on both JACK playback ports).
@@ -536,6 +544,31 @@ module MB
       # server's period is larger than its writes (see +:ask_period+).
       def ask_period?
         @ask_period
+      end
+
+      # True unless opened with +render_priority: false+ (see
+      # RenderPriority, which also reads AUDIO_RENDER_PRIORITY).
+      def render_priority?
+        @render_priority
+      end
+
+      # How the render thread writing to this output is scheduled, in
+      # words (RenderPriority.apply sets it; `latency` prints it), or nil
+      # before a render thread has started.
+      attr_accessor :render_scheduling
+
+      # What the render thread got instead where realtime was asked for and
+      # refused ("nice -10", "normal priority"; RenderPriority.apply sets
+      # it before #render_scheduling), else nil: DeviceReport's one dim
+      # line in the console says so and how to allow it.
+      attr_accessor :render_refused
+
+      # The sound card thread's scheduling, read inside its callback
+      # ([:fifo, 88], [:other, 0]; nil before the first callback, on macOS,
+      # or while closed; FastAudio::Playback#audio_thread_scheduling).
+      def audio_thread_scheduling
+        pb = @playback
+        pb && !pb.closed? ? pb.audio_thread_scheduling : nil
       end
 
       def closed?

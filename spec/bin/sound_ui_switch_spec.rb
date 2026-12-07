@@ -96,7 +96,7 @@ RSpec.describe('bin/sound.rb switching between ui :tiles and the band', :aggrega
     expect(cursor_line.call).to match(prompt)
 
     type.("exit\r")
-    _, status = Process.wait2(pid)
+    status = wait_for_exit(pid, 'bin/sound.rb')
     expect(status).to be_success
   ensure
     Process.kill(:KILL, pid) rescue nil if pid && status.nil?

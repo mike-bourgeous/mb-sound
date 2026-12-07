@@ -192,7 +192,7 @@ Rules: changes go through `Session#change`; scene graphs build ahead on the sche
 
 ### [Master effects](master_effects.md)
 
-`master { |mix| mix.softclip }` (`Session#master`) runs the mix through a chain on `GraphNode::MixSource` channels, starting at launch points while the old one spills over (`fade:` crossfades); `master nil` bypasses; the master gain applies before it (`post: true` after).
+`master { |mix| mix.softclip }` (`Session#master`) runs the mix through a chain on `GraphNode::MixSource` channels, starting at launch points while the old one spills over (`fade:` crossfades); `master nil` bypasses; the master gain applies before it (`post: true` after), the knob `:"master/trim"` always.
 Without a chain, live output ends in a transparent -1 dBFS `Session::SafetyLimiter` (not in renders, stems, takes).
 Mastering presets (`master :club`, `:streaming`, `:quiet`, `:vinyl`, `:hot`, `:match, reference:`; `mix.master(:club)`; `masters`) are frozen `Mastering::Preset`s: renders hit their loudness target exactly in two passes (`Mastering::Targeting`), live uses the drive or `ride: true`; `:match` takes a reference's loudness, true peak, and tilt.
 Effect racks play as the chain (`master :glue`); `master.save_rack :glue` keeps the chain as a rack document (`Session::MasterRack`).
@@ -267,11 +267,12 @@ An installed gem has no checkout: code that writes files uses `Internal.user_dat
 
 ### [Audio I/O](audio_io.md)
 
-Device I/O goes through bundled miniaudio (`fast_audio`) plus a small JACK backend (one client per process, ports added any time); `OUTPUT_TYPE`/`INPUT_TYPE` pick `device`, `ffmpeg`, or `null`.
+Device I/O: miniaudio (`fast_audio`) plus a small JACK backend (one client per process, ports added any time); `OUTPUT_TYPE`/`INPUT_TYPE` pick `device`, `ffmpeg`, or `null`.
 `DeviceOutput` writes a lock-free ring drained on the device thread, with latency profiles (`latency :low`; :low's queue holds, others grow), resampling, a start that waits for a full queue, and underrun concealment.
-Under PipeWire's JACK every profile asks for its write size as the period (`Jack.ask_period`, also over a larger inherited PIPEWIRE_QUANTUM); outputs follow period changes; `latency` names what forces another one.
-`Reconnector` brings a gone server or card back, set and links kept, JACK outputs waiting for ports (`reconnect`).
-Rules: never `jack_port_unregister` on an active JACK client; things closed at exit register with `ExitClose`; bin/ scripts set `RUBY_THREAD_TIMESLICE=10`.
+Under PipeWire's JACK every profile asks for its write size as the period (`Jack.ask_period`, also over an inherited PIPEWIRE_QUANTUM); `latency` names what forces another.
+`Reconnector` brings a gone server or card back, set and links kept, JACK outputs waiting for ports.
+Linux render threads run SCHED_FIFO below the server's thread (`RenderPriority`).
+Rules: no `jack_port_unregister` on an active JACK client; things closed at exit register with `ExitClose`; bin/ scripts set `RUBY_THREAD_TIMESLICE=10`.
 
 ### [Latency probe (`fast_latency`, `MB::Sound::LatencyProbe`, `bin/latency_probe.rb`)](latency_probe.md)
 

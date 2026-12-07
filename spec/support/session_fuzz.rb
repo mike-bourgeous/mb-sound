@@ -1093,6 +1093,41 @@ module SessionFuzz
       back = s.rng.rand < 0.5 ? "; after(in: 2.beats) { #{a} }" : ''
       "#{a}; after(in: 1.beat) { #{b} }#{back}"
     },
+    # (console-answers-1) the master trim, a knob right before the master
+    # chain (made by its first turn): at once or over a ramp, now or at a
+    # launch point
+    ->(s) { "turn :\"master/trim\", #{s.pick(['-6.db', '0.5', '1.5', '1'])}#{[', over: 1/2r', ''][s.rng.rand(2)]}#{s.on}" },
+    ->(s) {
+      # (track-strip-1) the strip's pan, beside the level: now, at a
+      # launch point, or over a ramp, sometimes from a scene's track hash
+      # (with a level), sometimes a library instrument track given another
+      # instrument after it (the pan, like the level, stays)
+      t = s.t
+      line = "pan :#{t}, #{s.pick(['-1', '-0.4', '0.3', '1', '0'])}#{s.pick(['', ', over: 1/2r', ', over: 3.beats'])}#{s.on}"
+      case s.rng.rand(3)
+      when 0
+        "#{line}; scene :pn, #{t}: { pan: #{s.pick(['0.6', '[-0.6, over: 1/2r]'])}, level: #{s.pick(['0.5', '1'])} }, others: :keep; go :pn#{s.on}"
+      when 1
+        s.instruments ? "#{line}; track :#{s.pick(s.instruments)}, #{s.pick(INSTRUMENTS)}" : line
+      else
+        line
+      end
+    },
+    ->(s) {
+      # (track-strip-2) the fader's two gains: a level set by hand (the
+      # base) and a scene's level (its automation level, which multiplies
+      # the base): the hand's level before or after a scene naming the
+      # track's level (1 is "at the base"; sometimes a ramp), or the
+      # automation knob turned by its name
+      t = s.t
+      base = "level :#{t}, #{s.pick(['-6.db', '0.5', '-12.db', '1.5'])}#{s.pick(['', ', over: 1/2r'])}"
+      sc = "scene :lv, #{t}: { level: #{s.pick(['1', '0.5', '[0, over: 1/2r]', '[0.25, over: 3.beats]'])} }, others: :keep; go :lv#{s.on}"
+      case s.rng.rand(3)
+      when 0 then "#{base}; #{sc}"
+      when 1 then "#{sc}; after(in: 1.beat) { #{base} }"
+      else "#{base}; turn :\"#{t}/auto\", #{s.pick(['0.5', '2', '0'])}#{s.on}"
+      end
+    },
     # (new commands go here, at the end)
   ].freeze
 
@@ -1145,16 +1180,26 @@ module SessionFuzz
   # the soaks' (FUZZ=N FUZZ_BASE=n).  Generation steps are drawn last, so
   # these seeds keep their songs and only gain lines as COMMANDS grows;
   # measure again if the example creeps over its budget.
+  # Measured again (fixes-25, Mac container, master-ai 1ef43ef0f plus
+  # fixes-25; SessionFuzz.run_seed alone, CPU seconds): the songs had grown,
+  # median 4.9 s, p90 8.6 s, and ten seeds cost 10.3-53 s (827255 at 53:
+  # a spectral-stretch follow, 5 s of CPU a render); the file once took
+  # 198.9 s under load after console-answers-1 added a command (105.5 s
+  # in another loaded run).  Those ten are left out:
+  # the 92 kept cost 1.2-8.6 s (median 4.6) and keep every command but
+  # the dropped songs' halftime/house beat morph and bd/ch/cp grid rows;
+  # five kept songs still play spectral stretches.  Seeds 1 and 2 cost
+  # 8.1 and 7.4 s.
   EVERYDAY_SEEDS = [
     103495, 105519, 121052, 156356, 161133, 169386, 194854, 195840, 215611, 224210,
     242173, 281250, 282850, 295180, 295204, 318521, 331786, 340015, 345139, 345535,
-    350753, 354448, 362524, 370295, 371922, 387032, 393013, 393581, 395173, 396886,
-    413948, 414667, 419332, 423291, 430570, 432939, 436883, 441999, 443310, 468211,
-    469182, 474769, 488310, 499881, 507764, 510169, 518908, 523688, 524498, 527384,
+    350753, 354448, 362524, 370295, 371922, 393013, 393581, 395173, 396886,
+    413948, 414667, 436883, 441999, 468211,
+    474769, 499881, 507764, 510169, 518908, 523688, 524498, 527384,
     532608, 534638, 538638, 557012, 559004, 560308, 564179, 598498, 642094, 644507,
     655780, 659380, 665945, 680343, 696342, 697083, 698722, 702441, 719842, 727767,
     730500, 745345, 750702, 751387, 778817, 794890, 798544, 807664, 808442, 808905,
-    816662, 816923, 827255, 842611, 866456, 866902, 870180, 875845, 883005, 888440,
+    816662, 816923, 842611, 866456, 870180, 875845, 883005, 888440,
     900366, 929176, 939644, 946684, 948406, 949185, 971206, 977174, 980429, 985309,
     990681, 996681,
   ].freeze

@@ -181,7 +181,7 @@ module MB
           # when ends: :sample was the default; see #old_ends_arguments)
           @old_ends = false
           # Whether SoundFont instruments made without dc: keep their DC
-          # (documents before format 21, when no DC filter existed; see
+          # (documents before format 22, when no DC filter existed; see
           # #old_dc_arguments)
           @old_dc = false
           @path = path
@@ -1332,7 +1332,7 @@ module MB
         OLD_ENDS_FONTS = %i[sf2 soundfont].freeze
 
         # Keywords for a call making a SoundFont instrument in a document
-        # older than format 21, when its summed voices kept the samples' DC:
+        # older than format 22, when its summed voices kept the samples' DC:
         # `dc: :keep` where it gave no `dc:` (so it plays as it did, and
         # saves again with it).  sf2 with only a path is the font, not an
         # instrument (as for #old_ends_arguments).

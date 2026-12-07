@@ -20,6 +20,10 @@ have_library('dl')
 # Resampling to the device's rate (also used by fast_resample)
 raise 'libsamplerate not found; please install libsamplerate0-dev' unless have_library('samplerate', 'src_new')
 
+# The render thread's realtime call, shared with fast_latency
+# (mb_thread_sched.h)
+$INCFLAGS << " -I#{File.expand_path('../include', __dir__)}"
+
 # gnu11 for C11 atomics in the ring buffer
 with_cflags("#{$CFLAGS} -O3 -ggdb3 -Wall -Wextra -Werror -Wno-unused-parameter #{ENV['EXTRACFLAGS']} -std=gnu11") do
   create_makefile('mb/sound/fast_audio')

@@ -249,7 +249,7 @@ module MB
           case entry.how
           when :jack
             midi = default_midi_input
-            FastAudio.jack_disconnect(entry.port, midi.port) if midi
+            Jack.disconnect(entry.port, midi.port) if midi
           when :rtmidi
             @session.midi_in(nil).remove_source(entry.stream)
             entry.stream.source.close

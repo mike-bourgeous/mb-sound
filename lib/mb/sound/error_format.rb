@@ -1,3 +1,7 @@
+# The un- words' table (MB::Sound::Opposites) loads with ErrorFormat: help
+# itself loads only on first use (HelpAutoload), and must not load here.
+require_relative 'opposites'
+
 module MB
   module Sound
     # One way to print errors for people (ux-fix-1, 2026-10-18), used by the
@@ -93,7 +97,14 @@ module MB
         "meta #{n}, notes: '...' (kept with #{n}, saved with the set), about: '...' when you save a graph, " \
           "or ui.note '...' (a note about what you hear, with the screen)"
       }
-      GUESSES = { attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK }.freeze
+      # (track-strip-1: a track's fader is `level`, one word for it; the
+      # mixer words people reach for point there)
+      FADER_ON_TRACK = ->(name = :pad, *) {
+        n = name.is_a?(Symbol) ? name.inspect : ':pad'
+        "level #{n}, -6.db (the track's fader: it stays through a new instrument; pan #{n}, 0.3 places it; " \
+          'master_gain -6.db is the whole mix)'
+      }
+      GUESSES = { attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK, gain: FADER_ON_TRACK, trim: FADER_ON_TRACK, volume: FADER_ON_TRACK, vol: FADER_ON_TRACK, fader: FADER_ON_TRACK }.freeze
 
       # Console words (bare or called) with no command, and what they meant
       # (sf2-friction-1, the maintainer's take of 2026-12-06: `devices`,
@@ -109,9 +120,9 @@ module MB
       WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES }.freeze
 
       # The word guess for console word +name+ (WORD_GUESSES, then
-      # Help::Opposites' un- words, once help is loaded), or nil.
+      # Help::Opposites' un- words), or nil.
       def word_guess(name)
-        WORD_GUESSES[name] || (defined?(Help::Opposites) ? Help::Opposites.word_guesses[name] : nil)
+        WORD_GUESSES[name] || Opposites.word_guesses[name]
       end
 
       # Console words for emptying the set, and what does it (ux-friction-3:
@@ -227,7 +238,8 @@ module MB
         return nil unless e.receiver.is_a?(Session::MasterRack::View) && MASTER_EDITS.include?(e.name)
 
         'master_gain -16.db (the master gain comes before the master chain: it turns the mix down going in; -10 dB by default, ' \
-          'post: true moves it after), or master { |mix| ... } (a new chain; master alone shows the one playing)'
+          'post: true moves it after), turn :"master/trim", -6.db (a knob always right before the chain: ramps, launch points, learn), ' \
+          'or master { |mix| ... } (a new chain; master alone shows the one playing)'
       rescue StandardError
         nil
       end

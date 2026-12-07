@@ -78,6 +78,8 @@ module MB
       # |                     | input name, not a player)                   |
       # | :"bass/level"       | player :bass's level knob (#level?)         |
       # | :"kick/key"         | player :kick's key level knob (#key?)       |
+      # | :"pad/pan"          | player :pad's pan knob (#pan?)              |
+      # | :"pad/auto"         | player :pad's automation level (#auto?)     |
       # | :"bass/cutoff"      | a track knob (a patch param, a live literal)|
       # | :"dub/space"        | rack :dub's knob :space                     |
       # | :"bass/dub/space"   | that knob's instance in player :bass        |
@@ -105,6 +107,15 @@ module MB
         # The leaf of a player's key level knob (Session::Faders): how hard
         # it drives the sidechain readers that read it.
         KEY = 'key'
+
+        # The leaf of a player's pan knob (Session::Faders): where the
+        # strip places it between left and right, with its level.
+        PAN = 'pan'
+
+        # The leaf of a player's automation level knob (Session::Faders):
+        # the gain scenes and sections set, referenced to (multiplying) its
+        # level, which the console's `level` sets.
+        AUTO = 'auto'
 
         # (parsed names; cleared when it grows past CACHE_LIMIT)
         @cache = {}
@@ -171,9 +182,20 @@ module MB
             join(name, KEY)
           end
 
+          # Player +name+'s pan knob name (:"pad/pan").
+          def pan(name)
+            join(name, PAN)
+          end
+
+          # Player +name+'s automation level knob name (:"pad/auto").
+          def auto(name)
+            join(name, AUTO)
+          end
+
           # Leaves that mean something of their own (#monitor?, #cue?,
-          # #level?, #key?), which a track param's knob can't take.
-          RESERVED_LEAVES = [MONITOR, CUE, LEVEL, KEY].freeze
+          # #level?, #key?, #pan?, #auto?), which a track param's knob
+          # can't take.
+          RESERVED_LEAVES = [MONITOR, CUE, LEVEL, KEY, PAN, AUTO].freeze
 
           # Track +track+'s knob for patch param +param+ (:"bass/cutoff"):
           # the one knob name rule for preset params, bound literals, and
@@ -271,6 +293,16 @@ module MB
         # True for a player's key level knob name (:"kick/key").
         def key?
           @parts.length == 2 && @parts.last == KEY
+        end
+
+        # True for a player's pan knob name (:"pad/pan").
+        def pan?
+          @parts.length == 2 && @parts.last == PAN
+        end
+
+        # True for a player's automation level knob name (:"pad/auto").
+        def auto?
+          @parts.length == 2 && @parts.last == AUTO
         end
 
         # The track whose monitor player this is (:lead for :"lead/live"),

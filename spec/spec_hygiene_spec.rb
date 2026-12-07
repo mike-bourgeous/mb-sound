@@ -53,6 +53,28 @@ RSpec.describe('spec hygiene') do
     expect(hits).to eq([]), "#{hits.join("\n")}\na copy of wait_until goes around the rule for bare waits; use WaitHelpers' wait_until!(what, timeout:, poll:) { }"
   end
 
+  # (fixes-25: a pty spec's Process.wait after typing `exit` into a child
+  # that never exits hangs its example until the run's outer timeout,
+  # which reads as "0 failures".)
+  it 'has no wait for a pty child without a timeout' do
+    hits = files.flat_map { |f|
+      text = File.read(File.join(root, f))
+      next [] unless f.start_with?('spec/') && text.include?('PTY.')
+
+      lines = text.lines
+      lines.each_with_index.filter_map { |line, i|
+        next if line.lstrip.start_with?('#') || line.include?('WNOHANG')
+        next unless line.match?(/\bProcess\.wait2?\b/)
+        # (after a KILL, in an ensure: it returns at once)
+        next if line.match?(/\brescue nil\b/) || (i > 0 && lines[i - 1].include?('Process.kill(:KILL'))
+
+        "#{f}:#{i + 1}"
+      }
+    }
+    expect(hits).to eq([]), "#{hits.join("\n")}\na child that never exits hangs the example with no failure; " \
+                            "write wait_for_exit(pid, 'what') (WaitHelpers: kills it and raises after a timeout)"
+  end
+
   # A constant assigned in a spec file's describe block is a top-level
   # constant: two files using one name warn "already initialized
   # constant" whenever both load (wire-1's SIZES, editability-1's ENTRIES,

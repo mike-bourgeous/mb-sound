@@ -1,68 +1,12 @@
+require_relative '../opposites'
+
 module MB
   module Sound
     module Help
-      # Console commands and their opposite actions (desktop-notes-5, the
-      # maintainer's note after `unarm :piano` failed: "Alias unarm to
-      # disarm; generally want un- to be the opposite action unless it
-      # makes extreme grammatical nonsense").  One table: the guard spec
-      # (spec/lib/mb/sound/help/opposites_spec.rb) checks that every pair
-      # exists as console commands listed in help, that every un- or dis-
-      # command is in it, and that each verb left out has its reason and a
-      # did-you-mean naming the working form (ErrorFormat's word guesses).
-      module Opposites
-        # Command => its un- opposite (a console command or alias).  Where
-        # the opposite was spelled otherwise first (disarm), the un- form is
-        # an alias and the original stays the canonical name printed and
-        # saved.
-        PAIRS = {
-          arm: :unarm, # (alias of disarm)
-          mute: :unmute,
-          solo: :unsolo,
-          hold: :unhold,
-          cue: :uncue,
-          track: :untrack,
-          wire: :unwire,
-          loop!: :unloop!, # (alias of onward)
-          lock: :unlock, # (lock :off)
-          pause: :unpause, # (plays on, as start does after a pause)
-        }.freeze
-
-        # Commands whose un- form is not a command, with why, and what an
-        # `un<command>` typed anyway suggests (ErrorFormat): name => [reason,
-        # suggestion Proc of the first argument].
-        LEFT_OUT = {
-          learn: ['no console command clears a learned controller yet (a question for the maintainer)',
-                  ->(name = :cut, *) { "learn #{name.is_a?(Symbol) ? name.inspect : ':cut'} again moves it to the next controller; no command clears a learned one yet" }],
-          bind: ['bind is one undo step, so undo takes it back',
-                 ->(*) { 'undo (bind is one undo step; ui.unbind is for keys in the tiles)' }],
-          feed: ['"unfeed" reads oddly; a send of 0 turns it off',
-                 ->(name = :keys, *) { "feed #{name.is_a?(Symbol) ? name.inspect : ':keys'}, :bus, 0 (a send of 0 turns it off)" }],
-          connect: ['connect is wire under another name, so its opposite is unwire ("unconnect" is not a word)',
-                    ->(name = nil, *) { "unwire#{" #{name.inspect}" if name.is_a?(Symbol)} (connect is wire)" }],
-          suspend: ['a toggle: suspend again plays on (unpause too)',
-                    ->(*) { 'suspend again, or unpause (suspend toggles)' }],
-        }.freeze
-
-        # Words that start with un- or dis- and are no opposite of a
-        # command (Ruby's own methods are left out by the guard).
-        NOT_OPPOSITES = %i[undo undo_change unwrap_phase].freeze
-
-        # Opposite words people try that aren't un- forms, and what they
-        # meant (ErrorFormat's word guesses): name => Proc of the first
-        # argument.
-        OTHER_WORDS = {
-          disconnect: LEFT_OUT[:connect][1],
-          unconnect: LEFT_OUT[:connect][1],
-        }.freeze
-
-        module_function
-
-        # The word guesses for ErrorFormat: `un<command>` for each LEFT_OUT
-        # command, and OTHER_WORDS.
-        def word_guesses
-          LEFT_OUT.to_h { |name, (_, hint)| [:"un#{name}", hint] }.merge(OTHER_WORDS)
-        end
-      end
+      # The un- words' table lives in MB::Sound::Opposites, loaded with
+      # ErrorFormat (help itself loads only on first use); this name keeps
+      # it under help for the guard spec and the notes that name it.
+      Opposites = MB::Sound::Opposites
     end
   end
 end

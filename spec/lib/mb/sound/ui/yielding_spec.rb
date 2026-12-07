@@ -1,4 +1,5 @@
 require_relative '../../../../support/ui_helpers'
+require_relative '../../../../support/run_delay'
 
 RSpec.describe(MB::Sound::UI::Yielding) do
   let(:gy) { MB::Sound::FastUI::GVLYield }
@@ -195,19 +196,34 @@ RSpec.describe(MB::Sound::UI::Yielding) do
     # longer allocates, so GC stays off for a longer run.  The 5 ms bound
     # is the property and stays load-sensitive: under those 16 burners the
     # render thread itself woke up to 17 ms late with no busy thread.)
+    # fixes-25: lateness is counted without the time the render and busy
+    # threads waited for a CPU (RunDelay: Linux's per-thread run delay),
+    # the machine's share.  Mac container, 12 busy loops beside (load
+    # 13-17), 10 runs of this example and the next: 18 of 20 failed
+    # before, 13 of 20 with it.  What is left is the handover itself: the
+    # extension's own late stats (kick to handover) reached 5-12 ms under
+    # load, the kicker thread waiting for a CPU too, and one wake in about
+    # ten runs waited out a whole timeslice (~100 ms).  It still fails
+    # under heavy load by design: the bound is the property.
     period = 128 / 48000.0
     late = []
     stop = false
     from = nil
+    rd = nil
     render = Thread.new do
+      m = []
       until stop
+        r = rd
+        r&.mark(m)
         t = MB::U.clock_now
         sleep period
-        late << MB::U.clock_now - t - period
+        late << MB::U.clock_now - t - period - (r ? r.since(m) : 0)
       end
     end
     wait_until!('the stand-in render thread waking', timeout: 5) { late.length >= 3 }
+    go = Queue.new
     busy = Thread.new do
+      go.pop
       described_class.join(Thread.current, render: render)
       from = late.length
       t = MB::U.clock_now
@@ -216,6 +232,9 @@ RSpec.describe(MB::Sound::UI::Yielding) do
     ensure
       described_class.leave
     end
+    wait_until!('the busy thread starting', timeout: 5) { busy.native_thread_id }
+    rd = RunDelay.new(render, busy)
+    go << true
     busy.join
     stop = true
     render.join
@@ -225,8 +244,10 @@ RSpec.describe(MB::Sound::UI::Yielding) do
   ensure
     GC.enable
     stop = true
+    go&.<< true
     busy&.join
     render&.join
+    rd&.close
   end
 
   # A stand-in render thread waking every 128 frames at 48 kHz (375 times a
@@ -234,16 +255,21 @@ RSpec.describe(MB::Sound::UI::Yielding) do
   # render thread gets the GVL within the bound, and the busy thread keeps
   # making progress
   it 'hands the GVL from a busy registered thread to a render thread waking on a timer, and the busy thread still runs' do
+    # (lateness without the threads' waits for a CPU, the machine's share;
+    # see RunDelay and the example above)
     period = 128 / 48000.0
     late = []
     stop = false
     go = Queue.new
+    rd = nil
     render = Thread.new do
       go.pop
+      m = []
       until stop
+        rd.mark(m)
         t = MB::U.clock_now
         sleep period
-        late << MB::U.clock_now - t - period
+        late << MB::U.clock_now - t - period - rd.since(m)
         x = 0
         2000.times { x += 1 } # (a buffer's work while holding the GVL)
       end
@@ -260,10 +286,13 @@ RSpec.describe(MB::Sound::UI::Yielding) do
       described_class.leave
     end
     described_class.join(busy, render: render)
+    wait_until!('both threads starting', timeout: 5) { render.native_thread_id && busy.native_thread_id }
+    rd = RunDelay.new(render, busy)
     2.times { go << true }
     sleep 0.4
     stop = true
     [render, busy].each(&:join)
+    rd.close
     late = late.sort
     p95 = late[(late.length * 0.95).floor]
     expect(described_class.stats[:yields]).to be > 0 unless SPEC_MEMCHECK # (Valgrind serializes threads)

@@ -365,4 +365,87 @@ RSpec.describe(MB::Sound::DeviceReport, :aggregate_failures) do
       expect(lib).to be_nil
     end
   end
+  describe 'the render thread refused realtime (render-rt-3)' do
+    rp = MB::Sound::RenderPriority
+    refusal = 'nice -10 (SCHED_FIFO 40: Operation not permitted)'
+    dim_line = "\e[2mRender thread: nice -10 instead of realtime (not permitted: ulimit -r is 0); help :files, " \
+               "\"A realtime render thread\", says how to allow it (the audio group and an rtprio limit)\e[0m\n"
+
+    before do
+      skip 'Linux only (macOS keeps its QoS class and never asks for realtime)' unless RUBY_PLATFORM.include?('linux')
+
+      @saved_env = ENV.delete(rp::ENV_NAME)
+      allow(MB::Sound).to receive(:live?).and_return(true)
+      allow(Process).to receive(:getrlimit).and_call_original
+      allow(Process).to receive(:getrlimit).with(Process::RLIMIT_RTPRIO).and_return([0, 0])
+      # (refused as an unprivileged user would be; nothing is scheduled)
+      allow(MB::Sound::FastAudio).to receive(:boost_thread_priority) { |rt, _nice| rt > 0 ? refusal : 'normal' }
+    end
+
+    after do
+      @saved_env ? ENV[rp::ENV_NAME] = @saved_env : ENV.delete(rp::ENV_NAME)
+    end
+
+    # A card whose sound card thread is scheduled +audio+, with a render
+    # thread's RenderPriority.apply already run on it.
+    def scheduled_card(audio, **opts)
+      o = card(**opts)
+      allow(o).to receive(:audio_thread_scheduling).and_return(audio)
+      MB::Sound::RenderPriority.apply(o)
+      o
+    end
+
+    def open_line_of(o) = "#{described_class.open_line(o)}\n"
+
+    it 'prints one dim line with the first open where it happens, and never again in the process' do
+      o = scheduled_card([:fifo, 83])
+      expect(o.render_refused).to eq('nice -10')
+      expect {
+        expect { described_class.poll(session_of(o)) }.to output(open_line_of(o) + dim_line).to_stdout
+      }.not_to output.to_stderr # (a notice, not a Ruby warning)
+      expect { described_class.poll(session_of(o)) }.not_to output.to_stdout
+
+      again = scheduled_card([:fifo, 83])
+      expect { described_class.poll(session_of(again)) }.to output(open_line_of(again)).to_stdout
+    end
+
+    it 'waits a moment for a render thread that has not said yet, and else says it after a later line' do
+      o = card
+      allow(o).to receive(:audio_thread_scheduling).and_return([:fifo, 83])
+      session = Struct.new(:output, :output_open?, :running?).new(o, true, true)
+      # (the render thread says while the console's thread waits)
+      expect(described_class).to receive(:sleep).once { rp.apply(o) }
+      expect { described_class.poll(session) }.to output(open_line_of(o) + dim_line).to_stdout
+
+      described_class.reset!
+      late = card
+      allow(late).to receive(:audio_thread_scheduling).and_return([:fifo, 83])
+      expect { described_class.poll(session_of(late)) }.to output(open_line_of(late)).to_stdout # (no render thread yet)
+      rp.apply(late)
+      expect { described_class.poll(session_of(late)) }.to output(dim_line).to_stdout
+    end
+
+    it 'says nothing when realtime is off on purpose or the audio thread is not realtime' do
+      off = scheduled_card([:fifo, 83], render_priority: false)
+      expect(off.render_refused).to eq(nil)
+      expect { described_class.poll(session_of(off)) }.to output(open_line_of(off)).to_stdout
+
+      ENV[rp::ENV_NAME] = '0'
+      env_off = scheduled_card([:fifo, 83])
+      expect { described_class.poll(session_of(env_off)) }.to output(open_line_of(env_off)).to_stdout
+      ENV.delete(rp::ENV_NAME)
+
+      plain = scheduled_card([:other, 0])
+      expect(plain.render_scheduling).to start_with("normal priority: the audio thread isn't realtime")
+      expect { described_class.poll(session_of(plain)) }.to output(open_line_of(plain)).to_stdout
+    end
+
+    it 'says nothing outside live mode (scripts, specs)' do
+      allow(MB::Sound).to receive(:live?).and_return(false)
+      o = scheduled_card([:fifo, 83])
+      expect(o.render_refused).to eq('nice -10')
+      expect { described_class.poll(session_of(o)) }.to output(open_line_of(o)).to_stdout
+      expect(described_class.render_note(o)).to eq(nil)
+    end
+  end
 end
