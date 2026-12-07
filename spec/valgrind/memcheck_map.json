@@ -1,6 +1,6 @@
 {
   "about": "Extensions (and their methods) each memcheck spec file calls, and the ext/ structure they were recorded against; `rake memcheck:map` regenerates it.  See spec/valgrind/memcheck_selection.rb.",
-  "generated": "2026-11-22",
+  "generated": "2026-12-07",
   "specs": {
     "gems/mb-term/spec/native_spec.rb": {
       "fast_term": [
@@ -131,10 +131,15 @@
         "FastAudio.jack_connect",
         "FastAudio.jack_connections",
         "FastAudio.jack_disconnect",
+        "FastAudio.jack_graph_changes",
         "FastAudio.jack_info",
         "FastAudio.jack_open",
+        "FastAudio.jack_period_changes",
         "FastAudio.jack_ports",
         "FastAudio.jack_server?",
+        "FastAudio.jack_set_buffer_size",
+        "FastAudio.jack_wait_graph",
+        "FastAudio.jack_wake_graph",
         "FastAudio::Capture#backend",
         "FastAudio::Capture#close",
         "FastAudio::Capture#initialize",
@@ -163,9 +168,13 @@
         "FastAudio::Playback#jack_clock",
         "FastAudio::Playback#jack_ports",
         "FastAudio::Playback#period",
+        "FastAudio::Playback#period=",
+        "FastAudio::Playback#queue_limit",
+        "FastAudio::Playback#queue_limit=",
         "FastAudio::Playback#resampling?",
         "FastAudio::Playback#sample_rate",
         "FastAudio::Playback#stats",
+        "FastAudio::Playback#underruns",
         "FastAudio::Playback#write"
       ],
       "fast_midi": [
@@ -182,6 +191,8 @@
         "FastAudio.boost_thread_priority",
         "FastAudio.devices",
         "FastAudio.enabled_backends",
+        "FastAudio.thread_scheduling",
+        "FastAudio::Playback#audio_thread_scheduling",
         "FastAudio::Playback#backend",
         "FastAudio::Playback#captured",
         "FastAudio::Playback#close",
@@ -222,6 +233,7 @@
     },
     "spec/ext/mb/sound/fast_control_spec.rb": {
       "fast_control": [
+        "FastControl.octave_fold",
         "FastControl.smooth"
       ],
       "fast_ui": [
@@ -333,7 +345,9 @@
         "FastMIDI::Input#api",
         "FastMIDI::Input#close",
         "FastMIDI::Input#closed?",
+        "FastMIDI::Input#dropped",
         "FastMIDI::Input#initialize",
+        "FastMIDI::Input#max_message",
         "FastMIDI::Input#ports",
         "FastMIDI::Input#read",
         "FastMIDI::Output#close",
@@ -526,8 +540,10 @@
         "FastAudio.jack_close",
         "FastAudio.jack_connect",
         "FastAudio.jack_frame_log",
+        "FastAudio.jack_generation",
         "FastAudio.jack_info",
         "FastAudio.jack_open",
+        "FastAudio.jack_period_changes",
         "FastAudio.jack_ports",
         "FastAudio.jack_stall",
         "FastAudio::Capture#backend",
@@ -556,6 +572,7 @@
         "FastAudio::Playback#device_rate",
         "FastAudio::Playback#initialize",
         "FastAudio::Playback#jack_ports",
+        "FastAudio::Playback#max_queue",
         "FastAudio::Playback#period",
         "FastAudio::Playback#periods",
         "FastAudio::Playback#queue_limit",
@@ -579,20 +596,25 @@
         "FastAudio.jack_close",
         "FastAudio.jack_connect",
         "FastAudio.jack_frame_time",
+        "FastAudio.jack_stall",
         "FastAudio::JackMIDIInput#close",
         "FastAudio::JackMIDIInput#initialize",
         "FastAudio::JackMIDIInput#read",
+        "FastAudio::JackMIDIOutput#cap_message",
         "FastAudio::JackMIDIOutput#close",
         "FastAudio::JackMIDIOutput#discard_timed",
         "FastAudio::JackMIDIOutput#initialize",
         "FastAudio::JackMIDIOutput#max_message",
         "FastAudio::JackMIDIOutput#stats",
         "FastAudio::JackMIDIOutput#write",
+        "FastAudio::JackMIDIOutput#write_after",
         "FastAudio::JackMIDIOutput#write_at",
+        "FastAudio::Playback#captured",
         "FastAudio::Playback#close",
         "FastAudio::Playback#initialize",
         "FastAudio::Playback#jack_clock",
-        "FastAudio::Playback#jack_frame_of"
+        "FastAudio::Playback#jack_frame_of",
+        "FastAudio::Playback#write"
       ],
       "fast_midi": [
         "FastMIDI::Output#close",
@@ -618,6 +640,18 @@
         "FastAudio::JackMIDIOutput#initialize",
         "FastAudio::JackMIDIOutput#port_name",
         "FastAudio::JackMIDIOutput#write"
+      ],
+      "fast_midi": [
+        "FastMIDI::Output#close",
+        "FastMIDI::Output.new"
+      ],
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
+    "spec/ext/mb/sound/jack_reconnect_spec.rb": {
+      "fast_audio": [
+        "FastAudio.jack_close"
       ],
       "fast_midi": [
         "FastMIDI::Output#close",
@@ -737,7 +771,9 @@
         "FastArithmetic.fill_range"
       ],
       "fast_audio": [
+        "FastAudio.boost_thread_priority",
         "FastAudio.devices",
+        "FastAudio::Playback#audio_thread_scheduling",
         "FastAudio::Playback#backend",
         "FastAudio::Playback#captured",
         "FastAudio::Playback#close",
@@ -755,13 +791,15 @@
         "FastAudio::Playback#resampling?",
         "FastAudio::Playback#sample_rate",
         "FastAudio::Playback#stats",
+        "FastAudio::Playback#underruns",
         "FastAudio::Playback#write"
       ],
       "fast_synth": [
         "FastSynth.oscillate_bl"
       ],
       "fast_ui": [
-        "FastUI::GVLYield.priority"
+        "FastUI::GVLYield.priority",
+        "FastUI::GVLYield.priority="
       ]
     },
     "spec/lib/mb/sound/envelope_segments_spec.rb": {
@@ -775,14 +813,21 @@
       "fast_envelope": [
         "FastEnvelope.process"
       ],
+      "fast_sound": [
+        "FastSound.smoothstep_buf"
+      ],
       "fast_ui": [
         "FastUI::GVLYield.priority"
       ]
     },
     "spec/lib/mb/sound/envelope_spec.rb": {
       "fast_arithmetic": [
+        "FastArithmetic.copy",
         "FastArithmetic.fill_range",
         "FastArithmetic.product"
+      ],
+      "fast_clip": [
+        "FastClip.shape_curve"
       ],
       "fast_envelope": [
         "FastEnvelope.process"
@@ -1337,6 +1382,7 @@
         "FastArithmetic.circular_read",
         "FastArithmetic.circular_write",
         "FastArithmetic.copy",
+        "FastArithmetic.divide",
         "FastArithmetic.fill_range",
         "FastArithmetic.mix",
         "FastArithmetic.product"
@@ -1521,6 +1567,7 @@
         "FastControl.derivative",
         "FastControl.inertia",
         "FastControl.integral",
+        "FastControl.octave_fold",
         "FastControl.reset_run",
         "FastControl.slew",
         "FastControl.smooth"
@@ -1644,10 +1691,14 @@
         "FastAudio.jack_close",
         "FastAudio.jack_connect",
         "FastAudio.jack_connections",
+        "FastAudio.jack_generation",
+        "FastAudio.jack_graph_changes",
         "FastAudio.jack_info",
         "FastAudio.jack_open",
+        "FastAudio.jack_period_changes",
         "FastAudio.jack_ports",
         "FastAudio.jack_server?",
+        "FastAudio.jack_wake_graph",
         "FastAudio::Capture#backend",
         "FastAudio::Capture#close",
         "FastAudio::Capture#device_name",
@@ -1670,13 +1721,14 @@
         "FastAudio::Playback#device_rate",
         "FastAudio::Playback#initialize",
         "FastAudio::Playback#jack_ports",
+        "FastAudio::Playback#max_queue",
         "FastAudio::Playback#period",
         "FastAudio::Playback#periods",
         "FastAudio::Playback#queue_limit",
         "FastAudio::Playback#repeated",
         "FastAudio::Playback#resampling?",
         "FastAudio::Playback#sample_rate",
-        "FastAudio::Playback#stats",
+        "FastAudio::Playback#underruns",
         "FastAudio::Playback#write"
       ],
       "fast_midi": [
@@ -1704,6 +1756,7 @@
         "FastAudio.jack_close",
         "FastAudio.jack_connect",
         "FastAudio.jack_connections",
+        "FastAudio.jack_generation",
         "FastAudio.jack_info",
         "FastAudio.jack_open",
         "FastAudio.jack_ports",
@@ -1729,8 +1782,10 @@
       "fast_audio": [
         "FastAudio.jack_close",
         "FastAudio.jack_connect",
+        "FastAudio.jack_generation",
         "FastAudio.jack_info",
         "FastAudio.jack_open",
+        "FastAudio.jack_period_changes",
         "FastAudio.jack_ports",
         "FastAudio.jack_server?",
         "FastAudio::JackMIDIInput#close",
@@ -1746,6 +1801,7 @@
         "FastAudio::Playback#initialize",
         "FastAudio::Playback#jack_clock",
         "FastAudio::Playback#jack_ports",
+        "FastAudio::Playback#max_queue",
         "FastAudio::Playback#period",
         "FastAudio::Playback#periods",
         "FastAudio::Playback#queue_limit",
@@ -2124,6 +2180,7 @@
       ],
       "fast_wavetable": [
         "FastWavetable.half_means",
+        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -2301,6 +2358,8 @@
         "FastSampler.play"
       ],
       "fast_sound": [
+        "FastSound.biquad_narray",
+        "FastSound.cookbook",
         "FastSound.fast_math=",
         "FastSound.oscillate"
       ],
@@ -2404,8 +2463,6 @@
         "FastUI::GVLYield.priority"
       ],
       "fast_wavetable": [
-        "FastWavetable.half_means",
-        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -2451,21 +2508,28 @@
     "spec/lib/mb/sound/sampler_spec.rb": {
       "fast_arithmetic": [
         "FastArithmetic.add_at",
+        "FastArithmetic.circular_write",
         "FastArithmetic.copy",
         "FastArithmetic.fill_range",
         "FastArithmetic.last_at_least",
         "FastArithmetic.min_max",
         "FastArithmetic.mix",
-        "FastArithmetic.scale"
+        "FastArithmetic.product",
+        "FastArithmetic.scale",
+        "FastArithmetic.wet_dry"
       ],
-      "fast_control": [
-        "FastControl.smooth"
+      "fast_delay": [
+        "FastDelay.read"
       ],
       "fast_plan": [
         "FastPlan.run"
       ],
       "fast_recipe": [
         "FastRecipe.frame_binding"
+      ],
+      "fast_reverb": [
+        "FastReverb::Network#initialize",
+        "FastReverb::Network#process"
       ],
       "fast_sampler": [
         "FastSampler.play"
@@ -2672,7 +2736,8 @@
         "ext/mb/sound/fast_audio/mb_jack.h",
         "ext/mb/sound/fast_audio/mb_midi_timed.h",
         "ext/mb/sound/fast_audio/mb_miniaudio.h",
-        "ext/mb/sound/fast_audio/miniaudio.h"
+        "ext/mb/sound/fast_audio/miniaudio.h",
+        "ext/mb/sound/include/mb_thread_sched.h"
       ],
       "depend": {
         "fast_audio.o": [
@@ -2681,7 +2746,8 @@
           "ext/mb/sound/fast_audio/mb_jack.h",
           "ext/mb/sound/fast_audio/mb_midi_timed.h",
           "ext/mb/sound/fast_audio/mb_miniaudio.h",
-          "ext/mb/sound/fast_audio/miniaudio.h"
+          "ext/mb/sound/fast_audio/miniaudio.h",
+          "ext/mb/sound/include/mb_thread_sched.h"
         ],
         "mb_jack.o": [
           "ext/mb/sound/fast_audio/mb_jack.c",
@@ -2856,8 +2922,14 @@
       "modules": [
         "FastLatency"
       ],
-      "includes": [],
-      "depend": {}
+      "includes": [
+        "ext/mb/sound/include/mb_thread_sched.h"
+      ],
+      "depend": {
+        "fast_latency.o": [
+          "ext/mb/sound/include/mb_thread_sched.h"
+        ]
+      }
     },
     "fast_lofi": {
       "dir": "ext/mb/sound/fast_lofi",
