@@ -1,3 +1,7 @@
+# The un- words' table loads with ErrorFormat: help itself loads only on
+# first use (HelpAutoload), and word guesses read the table before that.
+require_relative 'help/opposites'
+
 module MB
   module Sound
     # One way to print errors for people (ux-fix-1, 2026-10-18), used by the
@@ -116,9 +120,9 @@ module MB
       WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES }.freeze
 
       # The word guess for console word +name+ (WORD_GUESSES, then
-      # Help::Opposites' un- words, once help is loaded), or nil.
+      # Help::Opposites' un- words), or nil.
       def word_guess(name)
-        WORD_GUESSES[name] || (defined?(Help::Opposites) ? Help::Opposites.word_guesses[name] : nil)
+        WORD_GUESSES[name] || Help::Opposites.word_guesses[name]
       end
 
       # Console words for emptying the set, and what does it (ux-friction-3:
