@@ -18,7 +18,7 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
   # An output that reports a sound card thread's scheduling, as
   # DeviceOutput does.
   let(:fake_output_class) do
-    Struct.new(:audio_thread_scheduling, :render_priority, :render_scheduling) do
+    Struct.new(:audio_thread_scheduling, :render_priority, :render_scheduling, :render_refused) do
       def render_priority? = render_priority != false
     end
   end
@@ -78,6 +78,7 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
       expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(40, rp::NICE).and_return('SCHED_FIFO 40')
       expect(rp.apply(out)).to eq("SCHED_FIFO 40, below the audio thread's SCHED_FIFO 88")
       expect(out.render_scheduling).to eq("SCHED_FIFO 40, below the audio thread's SCHED_FIFO 88")
+      expect(out.render_refused).to eq(nil)
     end
 
     it 'says so quietly where realtime is not permitted' do
@@ -89,6 +90,7 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
       expect(out.render_scheduling).to eq(
         'nice -10: realtime not permitted (SCHED_FIFO 40: Operation not permitted; the audio thread is SCHED_FIFO 83)'
       )
+      expect(out.render_refused).to eq('nice -10') # (DeviceReport's one dim line in the console)
 
       allow(MB::Sound::FastAudio).to receive(:boost_thread_priority)
         .and_return('normal (SCHED_FIFO 40: Operation not permitted; nice -10: Permission denied)')
@@ -97,6 +99,7 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
         'normal priority: realtime not permitted (SCHED_FIFO 40: Operation not permitted; nice -10: Permission denied; ' \
         'the audio thread is SCHED_FIFO 83)'
       )
+      expect(out.render_refused).to eq('normal priority')
     end
 
     it 'leaves the thread at normal priority when turned off, by the output or AUDIO_RENDER_PRIORITY=0' do
