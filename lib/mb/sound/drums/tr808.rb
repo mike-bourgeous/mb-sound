@@ -278,7 +278,7 @@ module MB
             # play it as if built for it (see Kit#plays_clip?)
             clip_notes = source.is_a?(Sequence::Clip) && !source.performed? ? voices.keys.flat_map { |v| gm_notes(v, map) } : nil
             Kit.new(voices, machine: :tr808, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: Drums.flams?(source),
-                            pitched: pitched, reversed: reversed)
+                            pitched: pitched, reversed: reversed, design_voices: machine.names)
           else
             GraphNode::Channels.new(voices.values, names: voices.keys).named('tr808 outputs')
           end
