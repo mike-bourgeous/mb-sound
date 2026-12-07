@@ -16,10 +16,14 @@ module MB
     # (FastAudio::Playback#audio_thread_scheduling), not guessed.  Where
     # realtime is refused (RLIMIT_RTPRIO is 0 and no CAP_SYS_NICE), the
     # thread asks for nice NICE instead, and stays normal if that is refused
-    # too, quietly: `latency` and `debug_dump` say what it got
-    # (DeviceOutput#render_scheduling).  An audio thread that isn't realtime
-    # (jackd --no-realtime, miniaudio's PulseAudio and ALSA threads) leaves
-    # the render thread at normal priority.  Realtime is asked with
+    # too: `latency` and `debug_dump` say what it got
+    # (DeviceOutput#render_scheduling), and the live console says once,
+    # dimmed, when it first happens (DeviceOutput#render_refused, read by
+    # DeviceReport on the console's thread; the maintainer, 2026-12-06:
+    # "dim warning on startup if unavailable").  An audio thread that isn't
+    # realtime (jackd --no-realtime, miniaudio's PulseAudio and ALSA
+    # threads) leaves the render thread at normal priority, which isn't a
+    # refusal and says nothing.  Realtime is asked with
     # SCHED_RESET_ON_FORK, so threads and processes the render thread starts
     # begin at normal priority.
     #
@@ -74,6 +78,8 @@ module MB
 
           got = FastAudio.boost_thread_priority(rt || 0, rt ? NICE : 0)
           summary = summarize(got, rt, why, audio)
+          # (refusal first: DeviceReport reads it once the summary is there)
+          output.render_refused = refused(got, rt) if output.respond_to?(:render_refused=)
           output.render_scheduling = summary if output.respond_to?(:render_scheduling=)
           summary
         rescue StandardError => e
@@ -120,7 +126,28 @@ module MB
           realtime?(sched) ? "#{name} #{value}" : "#{name}, nice #{value}"
         end
 
+        # RLIMIT_RTPRIO's soft limit (the highest realtime priority this
+        # process may ask for without CAP_SYS_NICE; `ulimit -r`), or nil
+        # where Ruby doesn't know it.
+        def rtprio_limit
+          return nil unless defined?(Process::RLIMIT_RTPRIO)
+
+          Process.getrlimit(Process::RLIMIT_RTPRIO)[0]
+        rescue SystemCallError
+          nil
+        end
+
         private
+
+        # What the thread got instead ("nice -10", "normal priority") when
+        # realtime priority +rt+ was asked for and refused (+got+ from
+        # FastAudio.boost_thread_priority), else nil.
+        def refused(got, rt)
+          return nil if rt.nil? || got.start_with?('SCHED_FIFO')
+
+          how = got.split(' (', 2).first
+          how == 'normal' ? 'normal priority' : how
+        end
 
         def linux?
           RUBY_PLATFORM.include?('linux')
@@ -128,15 +155,6 @@ module MB
 
         def realtime?(sched)
           sched && (sched[0] == :fifo || sched[0] == :rr)
-        end
-
-        # RLIMIT_RTPRIO's soft limit, or nil where Ruby doesn't know it.
-        def rtprio_limit
-          return nil unless defined?(Process::RLIMIT_RTPRIO)
-
-          Process.getrlimit(Process::RLIMIT_RTPRIO)[0]
-        rescue SystemCallError
-          nil
         end
 
         # The audio thread's scheduling, waiting up to WAIT for the device's

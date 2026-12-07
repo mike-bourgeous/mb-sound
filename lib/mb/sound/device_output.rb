@@ -314,6 +314,7 @@ module MB
         @ask_period = ENV['AUDIO_ASK_PERIOD'] == '0' ? false : ask_period != false
         @render_priority = render_priority != false
         @render_scheduling = nil
+        @render_refused = nil
 
         # A mono output still opens two channels, so mono plays on both
         # speakers (and on both JACK playback ports).
@@ -555,6 +556,12 @@ module MB
       # words (RenderPriority.apply sets it; `latency` prints it), or nil
       # before a render thread has started.
       attr_accessor :render_scheduling
+
+      # What the render thread got instead where realtime was asked for and
+      # refused ("nice -10", "normal priority"; RenderPriority.apply sets
+      # it before #render_scheduling), else nil: DeviceReport's one dim
+      # line in the console says so and how to allow it.
+      attr_accessor :render_refused
 
       # The sound card thread's scheduling, read inside its callback
       # ([:fifo, 88], [:other, 0]; nil before the first callback, on macOS,
