@@ -445,7 +445,7 @@ module MB
           # (level and key level knobs take the fader taper from their
           # names, Session::Knobs#knob, so their lines stay as they were)
           nm = Session::Name[knob.name]
-          parts.delete('curve: :fader') if nm.level? || nm.key?
+          parts.delete('curve: :fader') if nm.level? || nm.auto? || nm.key?
           desc = @params.dig(knob.name, :description) || spec.param.description
           parts << "description: #{writer.literal(desc)}" if desc
           lines << "knob #{parts.join(', ')}"

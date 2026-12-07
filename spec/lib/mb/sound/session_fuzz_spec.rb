@@ -39,7 +39,7 @@ RSpec.describe('session fuzzing') do
     # came up in 3 of the first 400 once the pan command joined)
     songs = (1..200).map { |s| SessionFuzz.generate(Random.new(s)).code }
     all = songs.join("\n")
-    %w[track( scene go swap stop mute unmute solo turn tween .freq tr808( tr909( launch tweak meter L.inst. :dnb_sub bus( feed master flow( markov( seek glide(:length) key_level kept_t undo pan\ :].each do |word|
+    %w[track( scene go swap stop mute unmute solo turn tween .freq tr808( tr909( launch tweak meter L.inst. :dnb_sub bus( feed master flow( markov( seek glide(:length) key_level kept_t undo pan\ : /auto"].each do |word|
       expect(all).to include(word)
     end
     expect(all).to match(/\{ swap :t\d, grid\(.*\)\.loop\.\w+/) # (parity-1: a kit swapped to a Kit transform)

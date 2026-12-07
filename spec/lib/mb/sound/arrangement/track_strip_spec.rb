@@ -122,16 +122,35 @@ RSpec.describe('a track as a channel strip', :aggregate_failures) do
       end
     end
 
-    # The rule today (kept by track-strip-1 until the maintainer decides):
-    # a scene that names a track's level sets it as written at every
-    # launch, as N109's scenes do for its fading tracks
-    it 'sets the level a scene names, as written, at every launch' do
-      s, l, = run(scenes, buffers: 2 * 120 + 30, acts: {
+    # A scene's level is an automation level referenced to the level set
+    # by hand (track-strip-2; the maintainer, 2026-12-06: "a main gain from
+    # which other gains are referenced, so the scene can set an
+    # 'automation' level while `level` in the REPL sets the track's base
+    # level"): `level: 1` in a scene is "at the base"
+    it 'multiplies the level set by hand by the level a scene names' do
+      s, l, = run(scenes, buffers: 3 * 120 + 30, acts: {
         30 => ->(ss) { ss.level(:pad, -16.db) },
         100 => ->(_s) { MB::Sound.go(:named) },
+        220 => ->(_s) { MB::Sound.scene(:half, pad: { level: 0.5 }, others: :keep); MB::Sound.go(:half) },
       })
-      expect(s.level(:pad)).to eq(0.db)
-      expect(l[(2 * 120 + 29) * 800]).to be_within(1e-6).of(0.5)
+      expect(s.level(:pad)).to eq(-16.db)
+      expect(l[230 * 800]).to be_within(1e-6).of(0.5 * -16.db) # (after :named, before :half)
+      expect(s.auto_level(:pad)).to eq(MB::Sound::Decibels.new(-6.02))
+      expect(l[(3 * 120 + 29) * 800]).to be_within(1e-6).of(0.5 * -16.db * 0.5)
+      expect(s.arrangement.track_info[:pad]).to include('level -16.0.db, auto -6.02.db')
+    end
+
+    it 'turns the automation level from a section too, and a hand-set level after it keeps it' do
+      s, l, = run(->(_s) {
+        MB::Sound.track(:pad, 0.5.constant)
+        MB::Sound.scene(:a, pad: :on)
+        MB::Sound.section(:quiet, 1, scene: :a, pad: { level: 0.5 })
+        MB::Sound.play_form(MB::Sound.flow(play: false) { a 1; quiet; quiet }, on: :now)
+      }, buffers: 3 * 120, acts: { 180 => ->(ss) { ss.level(:pad, 2.0) } })
+      expect(l[60 * 800]).to be_within(1e-6).of(0.5)
+      expect(l[170 * 800]).to be_within(1e-6).of(0.25)
+      expect(l[300 * 800]).to be_within(1e-6).of(0.5) # (0.5 * 2.0 * 0.5, the section again)
+      expect(s.auto_level(:pad)).to eq(MB::Sound::Decibels.new(-6.02))
     end
   end
 end

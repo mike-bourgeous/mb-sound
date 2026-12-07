@@ -921,6 +921,8 @@ module MB
           state = "trigger, #{state}" if tr.trigger
           k = @session.fader(tr.name)
           state += ", level #{@session.level(tr.name).inspect}" if k && k.value.to_f != 1
+          ak = @session.auto_fader(tr.name) # (a scene's automation level, times the level)
+          state += ", auto #{@session.auto_level(tr.name).inspect}" if ak && ak.value.to_f != 1
           pk = @session.pan_fader(tr.name)
           state += ", pan #{GraphNode::Knob.number(pk.value.to_f)}" if pk && pk.value.to_f != 0
           what = tr.patch? ? (tr.clip ? name_of(tr.clip) : 'no clip') : 'graph'
@@ -1405,12 +1407,15 @@ module MB
 
       # Turns knob +name+ to a scene's or section's +value+ at +time+: a
       # number, a node or knob name to follow, or an Array of a value and
-      # turn options (`[8000, over: 2.bars, curve: :smooth]`).
+      # turn options (`[8000, over: 2.bars, curve: :smooth]`).  A track's
+      # level (`pad: -6.db`, `pad: { level: 0.5 }`, :"pad/level") turns its
+      # automation level, which multiplies the level set by hand
+      # (track-strip-2; Session::Faders#scene_control_name).
       def turn_knob(name, value, time)
         return change_key_value(name, value, time) if KEY_VALUES.include?(name)
         return change_tempo_value(value, time) if tempo_value?(name)
         v, options = knob_value(value)
-        @session.turn(name, v, start_time: time, **options)
+        @session.turn(@session.scene_control_name(name), v, start_time: time, **options)
       end
 
       # True if scene or section value +value+ for +name+ turns the

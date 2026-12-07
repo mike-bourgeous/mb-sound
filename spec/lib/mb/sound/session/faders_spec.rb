@@ -114,7 +114,7 @@ RSpec.describe(MB::Sound::Session::Faders) do
     end
   end
 
-  it 'turns by the track name, takes scene values in gains and level knob names, and lists them' do
+  it 'turns by the track name, takes scene values in gains and level knob names (as the automation level), and lists them' do
     data = run(3 * 96000) { |s|
       MB::Sound.track(:pad, 1.constant)
       MB::Sound.scene(:a, pad: :on)
@@ -128,9 +128,16 @@ RSpec.describe(MB::Sound::Session::Faders) do
     expect(data[96000 + 960]).to be_within(1e-6).of(-12.db)
     expect(data[192000 + 24000 + 10]).to be_within(1e-6).of(0.5)
     expect(session.control_name(:pad)).to eq(:"pad/level")
-    expect(session.levels).to eq({ pad: MB::Sound::Decibels.new(-6.02) })
-    expect(session.arrangement.track_info[:pad]).to include('level -6.02.db')
-    expect(MB::Sound::UI::Poll.level_db(session, :pad)).to eq(-6.0) # (the tracks pane's TrackInfo#level)
+    # (scenes set the automation level, track-strip-2: the level stays the
+    # hand's)
+    expect(session.scene_control_name(:pad)).to eq(:"pad/auto")
+    expect(session.scene_control_name(:"pad/level")).to eq(:"pad/auto")
+    expect(session.levels).to eq({})
+    expect(session.auto_levels).to eq({ pad: MB::Sound::Decibels.new(-6.02) })
+    expect(session.arrangement.track_info[:pad]).to include('auto -6.02.db')
+    expect(session.arrangement.track_info[:pad]).not_to include('level')
+    expect(MB::Sound::UI::Poll.level_db(session, :pad)).to be_nil # (the tracks pane's TrackInfo#level)
+    expect(MB::Sound::UI::Poll.auto_db(session, :pad)).to eq(-6.0) # (TrackInfo#auto)
     expect(MB::Sound::UI::Poll.level_db(session, :other)).to be_nil
   end
 

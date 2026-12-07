@@ -59,7 +59,7 @@ module MB
           raise ArgumentError, "Knob names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
           # (level and key level knobs move along the fader taper, whoever
           # makes them: Faders, a set document's knob line, a scene)
-          spec = spec.merge(curve: :fader) if !spec.key?(:curve) && (!spec.empty? || !default.nil?) && Name[name].then { |nm| nm.level? || nm.key? }
+          spec = spec.merge(curve: :fader) if !spec.key?(:curve) && (!spec.empty? || !default.nil?) && Name[name].then { |nm| nm.level? || nm.auto? || nm.key? }
 
           existing = @knob_lock.synchronize { @knobs[name] }
           if existing
@@ -168,26 +168,28 @@ module MB
           full_knob_name(name) || primary_control(name) || name
         end
 
-        # True if +name+ names a track's level, key level, or pan knob
-        # (:"bass/level", :"kick/key", :"pad/pan"), made yet or not (see
-        # Faders).
+        # True if +name+ names a track's level, automation level, key
+        # level, or pan knob (:"bass/level", :"bass/auto", :"kick/key",
+        # :"pad/pan"), made yet or not (see Faders).
         def track_strip_knob?(name)
           return false unless name.is_a?(Symbol)
           nm = Name[name]
-          (nm.level? || nm.key? || nm.pan?) && @names.kind(nm.owner) == :track
+          (nm.level? || nm.auto? || nm.key? || nm.pan?) && @names.kind(nm.owner) == :track
         end
 
         # The knob name a track's knob +param+ has in a track hash (scene
         # and section values `drums: { energy: 0.8 }`) and in `turn :drums,
-        # energy: 0.8` (form-knobs-1, 2026-11-22): :level, :key, and :pan
-        # are the track's strip knobs (:"drums/level", as `drums: -6.db` and `turn
-        # :drums, -6.db` are), anything else its param knob by the one rule
+        # energy: 0.8` (form-knobs-1, 2026-11-22): :level, :auto, :key, and
+        # :pan are the track's strip knobs (:"drums/level", as `drums:
+        # -6.db` and `turn :drums, -6.db` are; a scene's or section's level
+        # turns :"drums/auto", Faders#scene_control_name), anything else its param knob by the one rule
         # (Name.param: :"drums/energy"; a patch param named level is
         # :"drums/patch_level", written patch_level:).
         def track_knob_name(track, param)
           return Name.level(track) if param == :level
           return Name.key(track) if param == :key
           return Name.pan(track) if param == :pan
+          return Name.auto(track) if param == :auto
           Name.param(track, param)
         end
 
