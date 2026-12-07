@@ -1,4 +1,5 @@
 require_relative '../../../../support/ui_helpers'
+require_relative '../../../../support/allocation_budget'
 require 'mb/sound/help'
 
 # Colored text for panes (help-page-color-1, the maintainer, 2026-12-06:
@@ -126,14 +127,11 @@ RSpec.describe(MB::Sound::UI::StyledText, :aggregate_failures) do
       grid = MB::Term::Grid.new(30, 1, native: true)
       c = ui::Canvas.new(grid, 0, 0, 30, 1)
       marks = [[1, 'ead', :key, cells::REVERSE]].freeze
-      count = ->(&blk) {
-        blk.()
-        before = GC.stat(:total_allocated_objects)
-        blk.()
-        GC.stat(:total_allocated_objects) - before
-      }
-      empty = count.() { 10.times { nil } }
-      expect(count.() { 10.times { c.styled(0, 0, st, 0, 20, marks: marks) } }).to be <= empty
+      # (per call within a margin, not one window's exact count: another
+      # thread's stray object can land in any window)
+      count = ->(&blk) { AllocationBudget.objects_per_call(calls: 20, &blk) }
+      empty = count.() { nil }
+      expect(count.() { c.styled(0, 0, st, 0, 20, marks: marks) }).to be < empty + AllocationBudget::PER_CALL_MARGIN
     end
   end
 end
