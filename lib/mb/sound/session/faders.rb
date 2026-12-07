@@ -289,16 +289,21 @@ module MB
           out
         end
 
-        # One side of #pan_ramps (+slot+ is where its cache lives).
+        # One side of #pan_ramps (+slot+ is where its cache lives).  The
+        # cache is keyed on values, never on a buffer's identity: +ramp+ is
+        # steady when it is nil (unity) or the player's own steady level
+        # buffer (#fader_levels' +level_buf+, built once per level value and
+        # never written), and then the key is that level's value.
         def pan_ramp(p, ramp, g, frames, slot)
           return ramp if g.nil?
           cache = p.pan_ramps
-          steady = g.is_a?(Float) && (ramp.nil? || ramp.frozen?)
-          if steady
+          lb = p.level_buf
+          key = ramp.nil? ? :unity : (lb && ramp.equal?(lb[1]) ? lb[0] : nil)
+          if g.is_a?(Float) && !key.nil?
             c = cache[slot]
-            return c[2] if c && c[0].equal?(ramp) && c[1] == g && c[2].length == frames
+            return c[2] if c && c[0] == key && c[1] == g && c[2].length == frames
             buf = ramp ? (ramp[0...frames] * g).freeze : Numo::SFloat.new(frames).fill(g).freeze
-            cache[slot] = [ramp, g, buf]
+            cache[slot] = [key, g, buf]
             return buf
           end
           if ramp.nil?
