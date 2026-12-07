@@ -260,6 +260,7 @@ module MB
           # (a track's level and key level knobs are made at unity when
           # first used; Faders)
           k ||= strip_knob!(name) if track_strip_knob?(name)
+          k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
         end
 

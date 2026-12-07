@@ -26,6 +26,9 @@ module MB
         # are switched with a cut instead of running two chains at once.
         OVERLOAD = 0.6
 
+        # The name of the master trim knob (see #master_trim_knob!).
+        TRIM = :"master/trim"
+
         # Undo subject of the master chain's changes (subject :master): its
         # Undo::MasterState.
         MasterSubject = Data.define
@@ -224,6 +227,40 @@ module MB
           rider ? format(' (ride %+.1f dB)', rider.gain) : ''
         end
         private :rider_info
+
+        # The master trim knob (:"master/trim"), or nil if none was made.
+        #
+        # The trim is a pre-effects gain stage (console-answers-1, the
+        # maintainer's 2026-12-06 "add pre-fx trim now", for a demo whose
+        # master chain saturated): a Session knob, a linear gain (0 to
+        # Faders::MAX_LEVEL, +12 dB, with the level knobs' fader taper; 1
+        # until turned), that the whole mix
+        # goes through right before the master chain, whichever side of
+        # the chain #master_gain_post? puts the master gain.  Being a knob,
+        # it turns at launch points and over ramps, follows nodes, learns a
+        # MIDI controller, is journaled, undoable, replayed by takes, kept
+        # in snapshots and scenes, and saved by set documents as a knob
+        # line.  It is made the first time something turns or defines it,
+        # so a Session that never does renders and saves as before.  Like
+        # the chain, it reaches the output, renders, and taps but not
+        # stems (each part times the master gain) or the CUE mix.
+        #
+        # How it differs from #master_gain: the master gain is the bus
+        # level (-10 dB of headroom by default, a plain number, before or
+        # after the chain); the trim is a knob that always feeds the chain,
+        # for riding how hard the mix drives it.  Without a chain both are
+        # plain gains on the mix.
+        def master_trim_knob
+          @knob_lock.synchronize { @knobs[TRIM] }
+        end
+
+        # The master trim knob (see #master_trim_knob), made at unity if
+        # there is none (Knobs#knob! makes it when :"master/trim" is
+        # turned).  Returns nil if the name is taken by something else
+        # (after MB::Sound.live_error).
+        def master_trim_knob!
+          master_trim_knob || knob(TRIM, 1.0, range: Faders::LEVEL_RANGE, curve: :fader)
+        end
 
         # The block given to the latest #master call (whether its chain
         # started or still waits), or nil for bypass (graph documents save it; see
@@ -446,6 +483,26 @@ module MB
           chain.start = time
           chain.launch = launch
           chain.started = true
+        end
+
+        # Scales +mix+ (the span's own buffers) by the master trim over the
+        # span's +count+ frames (see #master_trim_knob), in place where the
+        # kernel takes them; nothing at unity or without a trim knob.
+        def apply_master_trim(mix, count)
+          k = master_trim_knob or return
+          v = k.read(@frame, count)
+          if v.is_a?(Numeric)
+            return if v == 1
+            v = v.to_f
+          elsif !v.is_a?(Numo::SFloat)
+            v = Numo::SFloat.cast(v)
+          end
+          i = 0
+          while i < mix.length
+            c = mix[i]
+            mix[i] = c * v unless Kernels.scale(c, v)
+            i += 1
+          end
         end
 
         # Runs +mix+ through the master chains and returns the result (the mix

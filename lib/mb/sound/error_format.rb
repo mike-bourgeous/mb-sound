@@ -227,7 +227,8 @@ module MB
         return nil unless e.receiver.is_a?(Session::MasterRack::View) && MASTER_EDITS.include?(e.name)
 
         'master_gain -16.db (the master gain comes before the master chain: it turns the mix down going in; -10 dB by default, ' \
-          'post: true moves it after), or master { |mix| ... } (a new chain; master alone shows the one playing)'
+          'post: true moves it after), turn :"master/trim", -6.db (a knob always right before the chain: ramps, launch points, learn), ' \
+          'or master { |mix| ... } (a new chain; master alone shows the one playing)'
       rescue StandardError
         nil
       end

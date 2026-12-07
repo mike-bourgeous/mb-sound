@@ -1729,7 +1729,12 @@ module MB
         with a 5 ms declick or synced fades (muted players sleep); master
         effects run on the whole mix and swap at launch points.  The
         master gain comes before the master chain (a limiter keeps its
-        ceiling); `master_gain 2.db, post: true` moves it after.  `master
+        ceiling); `master_gain 2.db, post: true` moves it after.  The
+        master trim is a knob always right before the chain, at 0 dB until
+        turned: `turn :"master/trim", -6.db` (also `over: 4`, launch
+        points, `learn :"master/trim"`, scenes) rides how hard the mix
+        drives a chain that saturates, while the master gain stays the
+        bus level (-10 dB of headroom, before or after the chain).  `master
         { it }` and `master_gain 0.db` play the mix as it is (no safety
         limiter, no -10 dB master gain); the monitor trim (`help.level`,
         `monitor_gain`) only turns down.

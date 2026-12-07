@@ -1093,6 +1093,10 @@ module SessionFuzz
       back = s.rng.rand < 0.5 ? "; after(in: 2.beats) { #{a} }" : ''
       "#{a}; after(in: 1.beat) { #{b} }#{back}"
     },
+    # (console-answers-1) the master trim, a knob right before the master
+    # chain (made by its first turn): at once or over a ramp, now or at a
+    # launch point
+    ->(s) { "turn :\"master/trim\", #{s.pick(['-6.db', '0.5', '1.5', '1'])}#{[', over: 1/2r', ''][s.rng.rand(2)]}#{s.on}" },
     # (new commands go here, at the end)
   ].freeze
 

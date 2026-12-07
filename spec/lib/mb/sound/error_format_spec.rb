@@ -86,6 +86,7 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       e = (view.chain rescue $!)
       expect(described_class.summary(e)).to include('did you mean master_gain -16.db (the master gain comes before the master chain: it turns the mix down going in;')
       expect(described_class.summary((view.append(1) rescue $!))).to include('master_gain -16.db')
+      expect(described_class.summary((view.trim rescue $!))).to include('turn :"master/trim", -6.db (a knob always right before the chain')
     ensure
       s&.close
     end
