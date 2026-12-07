@@ -61,6 +61,10 @@ module MB
               reason: 'readers (channel access is recorded as element access, see ELEMENT_ACCESS)',
               names: %i[channel_index length size names to_h],
             },
+            'MB::Sound::GraphNode::SignalDetector' => {
+              reason: 'readers of the settings and the frame protocol the outputs call while sampling (outputs by name are recorded); notes returns a stream, which is not recorded (as Clip#stream)',
+              names: %i[inputs detects latency lookahead_samples hysteresis holdoff lookahead impulse heights late_events detection_channels outputs sample_for event notes],
+            },
             'MB::Sound::Sequence::Clip' => {
               reason: 'event readers, lineage, and text views (clips print through their recipes; #show is a Sequence::View, #to_grid a Sequence::DrumGrid)',
               names: %i[show to_grid each edges edge_horizon pregenerate event_at event_before event_index events events_for length lineage rederive source stream value variations seed values value_at
@@ -189,6 +193,7 @@ module MB
               MB::Sound::Envelope, MB::Sound::Notes::NoteEnvelope,
               MB::Sound::Sequence::Kit, MB::Sound::Sequence::Rhythm, MB::Sound::Sequence::Groove, MB::Sound::Sample, MB::Sound::Sample::Slices, MB::Sound::Sampler::Instrument,
               MB::Sound::Unison::Pending, MB::Sound::Unison::PendingChannels,
+              MB::Sound::GraphNode::SignalDetector,
             ]
           end
         end

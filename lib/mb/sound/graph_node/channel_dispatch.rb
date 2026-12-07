@@ -106,6 +106,7 @@ module MB
           *MasteringMethods.public_instance_methods(false), # (one chain for every channel)
           *DynamicsMethods.public_instance_methods(false),
           *TremoloMethods.public_instance_methods(false), # (one LFO per channel phase: stereo_phase:)
+          *SignalEventMethods.public_instance_methods(false), # (one detector, a detection channel per input channel)
         ].freeze
 
         # Modules included in GraphNode that aren't per-channel DSL methods.

@@ -36,7 +36,12 @@ module Catalog
   # 18 300 since room-smash-1 added room_smash (18 200 bytes on its own) and
   # melodic-808-1's :bass808 topic adds 55 more (a question for the
   # maintainer, as before)
-  BUDGET = 18_300
+  # 19 000 on signal-events-1: the Signal events group (detect, on, and
+  # five thin shortcuts) takes about 650 bytes (a question for the
+  # maintainer, as before)
+  # 19 300 on torn-woofer-1: torn_woofer and wavesets, about 250 bytes (a
+  # question for the maintainer, as before)
+  BUDGET = 19_300
 
   # Characters for a description, and bytes for a whole line
   DESCRIPTION_MAX = 80
@@ -55,13 +60,14 @@ module Catalog
     'Synthesis and oscillators' => %i[tone freq within phase_table wavetable waveshape ping resonate adsr],
     'Arithmetic and math' => %i[+ - * / ** coerce at abs aabs real imag arg floor ceil round log log2 log10 ring],
     'Filters and EQ' => %i[filter lp1 hp1 lp4 diode formant filter_bank peq peq_series bandpass_series hilbert_iir clip_rate inertia smooth derivative integral],
-    'Distortion and shaping' => %i[softclip asoftclip clip aclip quantize aquantize decimate ease aease shape_db ashape_db chebyshev sample_hold],
+    'Distortion and shaping' => %i[softclip asoftclip clip aclip quantize aquantize decimate ease aease shape_db ashape_db chebyshev sample_hold torn_woofer wavesets],
     'Delays, reverb, chorus, tremolo, feedback' => %i[delay feedback_delay multitap haas ping_pong dual_delay tape_echo reverb convolve chorus phaser flanger rotary tremolo feedback],
     'Dynamics, loudness, mastering' => %i[compress compand expand noise_gate limit duck swell transients squeeze room_smash bands mono_below ride master loudness_meter],
     'Channels, panning, blending' => %i[pan balance place stereo mono left right swap mid_side from_mid_side width matrix blend],
     'Time, length, and units' => %i[until and_then ringdown sounding seconds samples bars cycles radians],
     'Rates, rendering, and debugging' => %i[oversample resample bounce spy clear_spies debug],
     'Plumbing' => %i[tee get_sampler proc with_buffer as_input multi_sample slot],
+    'Signal events' => %i[detect on zero_crossings peaks troughs midpoints level_crossings],
   }.freeze
 
   # Methods defined by metaprogramming (so with no doc comment of their

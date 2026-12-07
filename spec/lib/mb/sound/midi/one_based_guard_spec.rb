@@ -159,6 +159,7 @@ RSpec.describe('MIDI channels and programs count from 1 (guard)', :aggregate_fai
       'MB::Sound::MIDI::Transform::Rechannel#initialize(channel)' => ->(n) { clip.stream.rechannel(n) },
       'MB::Sound::MIDI::Stream#rechannel(channel)' => ->(n) { clip.stream.rechannel(n) },
       'MB::Sound::MIDI::Stream#to_channel(channel)' => ->(n) { clip.stream.to_channel(n) },
+      'MB::Sound::SignalEvents::NoteSource#initialize(channel)' => ->(n) { 100.hz.sine.detect.notes(:up, channel: n) },
       'MB::Sound::MidiOutMethods#midi_out(channel)' => ->(n) { MB::Sound.midi_out(channel: n, log: true) },
       'MB::Sound::MidiOutMethods#midi_out(program)' => ->(n) { MB::Sound.midi_out(program: n, log: true) },
       'MB::Sound::MIDI::Destination#initialize(channel)' => ->(n) { MB::Sound::MIDI::Destination.new(channel: n, log: true) },

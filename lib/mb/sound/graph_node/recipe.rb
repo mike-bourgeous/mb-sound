@@ -100,6 +100,7 @@ module MB
           :blend, # sig.blend(0.3) { |s| fx }
           :slot, # sig.slot(:color) { |s| fx } (racks R3)
           :sampler, # clip.sampler(brk) { |v, s| ... }, Instrument#sampler, MB::Sound.sampler
+          :on, :on_event, # sig.on(:peak) { |e| voice } (signal events: a synth lane block)
           # Rack constructors (MB::Sound::RackMethods): their blocks build
           # each application's graph.  The constructors aren't recorded
           # (a Rack is a value that prints itself, Rack#to_ruby); an

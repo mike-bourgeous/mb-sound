@@ -31,6 +31,7 @@ module MB
           :note_length, :len, :shift, :rotate, :through,
           :swing, :chance, :maybe, :every, :legato, :ratchet, :ghost_chords,
           :degrees, :lock, :groove, :within,
+          :divide, :euclid, :step,
         ].freeze
 
         # Transforms that Sequence::Clip mirrors (user decision 8,
@@ -218,6 +219,36 @@ module MB
           Stream.new(Transform::Chance.new(self, p, seed: seed, **options))
         end
         alias maybe chance
+
+        # Keeps every +n+th note-on, counting played notes from 0 (a clock
+        # divider: notes +phase+, +phase+ + +n+, ...), whatever their times.
+        # Counting runs on through jumps.  With signal events a counter on
+        # the detections:
+        #
+        #     lfo.detect(lookahead: 0).notes(:up).divide(4)        # every fourth rising crossing
+        def divide(n, phase: 0, **options)
+          Stream.new(Transform::Divide.new(self, n, phase: phase, **options))
+        end
+
+        # Keeps the note-ons that land on the hits of a Euclidean pattern of
+        # +hits+ in +steps+, counted over played notes (not over time):
+        # note k plays if step k mod +steps+ is a hit.  For a rhythm in time
+        # use MB::Sound#euclid (a clip).
+        #
+        #     kit(:acoustic).(bass.detect.notes(:peak).euclid(3, 8))
+        def euclid(hits, steps, rotate: 0, **options)
+          Stream.new(Transform::EuclidCount.new(self, hits, steps, rotate: rotate, **options))
+        end
+
+        # Plays the next note of +notes+ (note numbers, Notes, Ranges, nil
+        # for a silent step) at each note-on, keeping its timing and
+        # velocity (+velocity:+ a fixed one): a step sequencer clocked by
+        # the stream.
+        #
+        #     lfo.detect(lookahead: 0).notes(:up).divide(2).step(A2, C3, E3, G3).synth { |v| v.hz.saw * v.amp_env }
+        def step(*notes, velocity: nil, **options)
+          Stream.new(Transform::StepNotes.new(self, notes, velocity: velocity, **options))
+        end
 
         # Plays notes only every +n+th bar of the session timeline, from
         # bar +from+ (counting from 1; bars follow the meter map), like
@@ -501,6 +532,7 @@ module MB
           ratchet: 'ratchet(4, rate: 1.n32)', ghost_chords: 'ghost_chords(1, 4, 7, 6, scale: scale(:minor, :a))',
           degrees: 'degrees(:minor_pentatonic, layout: :fit)', lock: 'lock(:play)', groove: 'groove(feel, amount: 0.6)',
           within: 'within(E1..E2)',
+          divide: 'divide(4)', euclid: 'euclid(3, 8)', step: 'step(C3, E3, G3)',
         }.freeze
 
         # Other guesses at a transform's keywords, answered with the

@@ -133,6 +133,7 @@ RSpec.describe('render path code guards') do
     ['lib/mb/sound/plot/envelope_view.rb', 'n = (total * rate).ceil', "the envelope preview copy's length (Float seconds at a display rate)"],
     ['lib/mb/sound/bar_stats/timing.rb', 'def frame_floor(seconds, rate) = (seconds * rate).floor', 'Float seconds of an analysis window (bar statistics), not a render frame count'],
     ['lib/mb/sound/bar_stats/timing.rb', 'def frame_ceil(seconds, rate) = (seconds * rate).ceil', 'Float seconds of an analysis window (bar statistics), not a render frame count'],
+    ['lib/mb/sound/signal_events/note_source.rb', 'stop = (to * @sample_rate).ceil', '@sample_rate is node.sample_rate.to_i (an Integer) and to a Rational: exact'],
   ].freeze
 
   it 'floors and ceils frame counts from exact products' do

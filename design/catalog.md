@@ -76,6 +76,8 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `ashape_db(points, ...)` The plain (exact, aliasing) version of #shape_db, for control signals
 - `chebyshev(*amounts, ...)` Waveshaping by harmonic amounts (Chebyshev polynomials)
 - `sample_hold/sah(trigger, range:, seed:)` Samples and holds this node at each rising edge of trigger (SampleHold)
+- `torn_woofer/blown_speaker(preset, seed:, only:, ...)` A damaged speaker whose cone motion drives flaps, rub, pops (TornWoofer)
+- `wavesets(...)` Waveset distortion: cycles between zero crossings reshaped or moved
 
 ### Delays, reverb, chorus, tremolo, feedback
 
@@ -160,6 +162,16 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `multi_sample(count, times)` Concatenates times calls of #sample(count) into one array
 - `slot(name, &block)` A named hole whose content swaps live (rack slots)
 
+### Signal events
+
+- `detect(detect:, hysteresis:, ...)` Moments in this signal's shape as outputs on one clock
+- `on/on_event(*kinds, voices:, dry:, ..., &block)` Plays a voice at each moment of this signal's shape, plus the delayed input
+- `zero_crossings(direction, ...)` Impulses at zero crossings (direction :up, :down, or :both)
+- `peaks(local:, ...)` Impulses at peaks, one per positive half-cycle (local: every local maximum)
+- `troughs(local:, ...)` Impulses at troughs (see #peaks)
+- `midpoints(...)` Impulses at the fastest point of every swing (mid-travel)
+- `level_crossings(level, direction, ...)` Impulses where this signal crosses level going direction
+
 ### Also on every node
 
 - Naming, printing, saving: graph_node_name inspect inspect_full meta name_or_id named note to_ruby/to_rb with_meta
@@ -196,6 +208,8 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:soundfonts` SoundFonts (.sf2): sf2 soundfont
 - `:loops` Loop files and tempo-following loops: loops .follow
 - `:granular` Grains and spectral stretch: .grains .stretch
+- `:signal_events` Signal events: moments of a waveform
+- `:torn_woofer` Torn woofers and wavesets
 - `:random` Randomness and seeds: seed with_seed next_seed random_seed .rnd .noise .humanize .chance
 - `:textures` Textures: dust, drift, resonators: dust drift noise
 - `:recipes` Recipes: rain, wind, bells, pumps: dust drift tween

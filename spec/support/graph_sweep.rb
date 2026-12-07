@@ -264,6 +264,33 @@ module GraphSweep
       ['ringdown', ->(c) { c.sig.until(0.003).ringdown }],
       ['sounding (Sounding)', ->(c) { c.s.noise * c.sig.until(0.003).sounding(hold: 0.001, fade: 0.0005) }],
       ['sample_hold', ->(c) { c.sig.sample_hold(c.trigger) + c.mod(0, 1).sah(range: -1..1) }],
+      ['signal events (SignalDetector: impulse, sync, step, phase, delayed outputs)', ->(c) {
+        ev = c.sig.detect(hysteresis: 0.01, lookahead: 0.001, impulse: :bandlimited)
+        sp = c.sig(330).detect(holdoff: 0.0005, lookahead: 0, heights: :accel)
+        ev.up + ev.peak + ev.mid + ev.level(0.3, :both) + ev.limit(0.4) + ev.onset(0.2, hold: 0.002) + ev.sync +
+          (ev.flip + ev.phase + ev.above(0.3) + ev.past(0.4) + ev.hz * 0.001 + ev.pitch * 0.001) * 0.1 +
+          ev.delayed + sp.turns + sp.trough + sp.count(3) * 0.1 + sp.period + sp.amplitude + sp.detected
+      }],
+      ['signal events stereo and linked (SignalDetector per channel, detect:)', ->(c) {
+        st = c.stereo_sig.detect(lookahead: 0.0005)
+        ln = c.stereo_sig.detect(detect: c.sig(55), lookahead: 0.0005)
+        st.peak + st.dry + ln.flip * 0.1 + ln.dry
+      }],
+      ['signal events as notes (on: NoteSource, EventStream, a voice per event)', ->(c) {
+        c.sig(220).on(:extremes, :onset, level: 0.3, lookahead: 0.002, voices: 3, seed: 2) { |e| e.trigger.ping(2400, decay: 0.002) }
+      }],
+      # (torn-woofer-1: the cone, its detectors, slips, Doppler, a live
+      # drive and a live level)
+      ['torn woofer (SpeakerCone: every part, live drive and level)', ->(c) {
+        c.sig(55).torn_woofer(:wrecked, port: 0.5, cap: 0.5, drive: c.mod(1.5, 2.5), rub: c.mod(0, 1), latency: 0.001, seed: 3) +
+          c.sig(330).torn_woofer(:healthy, impulses: :sample, intermod: 2, seed: 4)
+      }],
+      ['wavesets (Wavesets: windows, reshaping, keep-time and stretch)', ->(c) {
+        c.sig(220).wavesets(replace: 2, shuffle: 3, omit_every: [1, 4], harmonics: [1, 0.5], quirk: 2, envelope: :rise,
+          interpolate: true, repeat: 2, max: 0.005, seed: 2) +
+          c.sig(330).wavesets(substitute: :square, group: 2, reverse_chance: 0.5, divide: 2, stretch: true, max: 0.005, seed: 3) +
+          c.sig(110).wavesets(average: 3, band: 50..1000, detect: c.sig(110).lp1(400), max: 0.005)
+      }],
       ['knob (held)', ->(c) { c.sig.filter(:lowpass, cutoff: MB::Sound::GraphNode::Knob.new(:held, 800, range: 50..4000, curve: :exp), quality: 2) }],
       ['knob moves (Knob, Knob::Reader: a ramp, a jump, a followed node)', ->(c) {
         k = MB::Sound::GraphNode::Knob.new(:sweep, 300, range: 50..4000, curve: :exp)
