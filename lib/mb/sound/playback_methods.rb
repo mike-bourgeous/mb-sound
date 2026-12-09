@@ -183,6 +183,15 @@ module MB
           end
           return s.arrangement.play(name, :on, at: point.given? ? point : nil, fade: fade)
         end
+        if sound.nil? && name_or_sound.is_a?(Symbol) && Session.left_behind.include?(name_or_sound) && !Session.current.arrangement.tracks[name_or_sound]
+          # (ux-friction-9: the maintainer's `bg :drums` after `latency :low`
+          # had dropped the set said "No preset or genre :drums to play")
+          n = name_or_sound.inspect
+          return MB::Sound.live_error(ArgumentError.new(
+            "bg #{n}: there is no track #{n} now: it went with the old session when latency or use_output changed the output; " \
+            "define it again (track #{n}, ...), then bg #{n}, clip"
+          ))
+        end
         name, sound = sound.nil? ? [nil, name_or_sound] : [name_or_sound, sound]
         # (a sampler instrument given to a track: `track` changes the
         # track's instrument; ux-friction-4)
@@ -1793,7 +1802,7 @@ module MB
       # "latency :low"), prints one line naming what the closed session
       # held (Session.dropped), if anything, then +hint+.
       def switch_output(output, chosen: true, label: nil, hint: nil)
-        Session.use_output(output, chosen: chosen)
+        Session.use_output(output, chosen: chosen, hint: hint)
         retarget_live_midi if respond_to?(:retarget_live_midi, true)
         dropped = Session.dropped
         return if label.nil? || dropped.empty?
