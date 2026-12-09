@@ -414,6 +414,7 @@ module MB
       # records, then files them with the ticker's and session's, samples
       # GC/YJIT/System once a wall second, and flushes files.
       def consume
+        yielding = join_yielders
         until @stopping
           @probe.wait(0.25)
           ingest
@@ -423,6 +424,21 @@ module MB
         end
       rescue => e
         warn "Latency probe consumer stopped: #{e.class}: #{e.message} (at #{e.backtrace&.first})"
+      ensure
+        MB::Sound::UI::Yielding.leave(Thread.current) if yielding
+      end
+
+      # Makes the consumer hand the GVL to a live Session's render thread
+      # whenever that waits for it (UI::Yielding; a render thread started
+      # later is followed by Session#start_thread), so filing a second's
+      # records never runs a whole timeslice against it: up to 6.6 ms
+      # "held by latency" in a console dropout probe on :low (perf-mac-1).
+      # Returns true if it yields.
+      def join_yielders
+        return false unless defined?(MB::Sound::UI::Yielding)
+
+        r = Session.existing&.render_thread
+        MB::Sound::UI::Yielding.join(Thread.current, render: r&.alive? ? r : nil)
       end
 
       def ingest
