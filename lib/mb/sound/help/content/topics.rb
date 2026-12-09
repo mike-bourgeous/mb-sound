@@ -816,7 +816,9 @@ module MB
         two bars at 138.75 BPM).  `play rec` plays one, `play
         rec.reverse` backward; `track :keys, rec.instrument` (or
         `sampler(rec)`, or `sampler('take.flac')`) puts it on a track's
-        keys from its root, to `arm :keys` or play clips on.  Cut them
+        keys from its root, to `arm :keys` or play clips on: a note ends
+        at its key's release, fading over 50 ms (`release: 0.3` for
+        longer; `one_shot: true` plays each note to the end).  Cut them
         with `rec.slices(16)` (or `slices(:onsets)`), name runs of slices
         (`brk.name(k: 0..1, s: 4..5)`), and edit them as values: `.rev`,
         `.at(7.n16)` (a tracker's 9xx offset), `.looped`, `.bits(12)`,

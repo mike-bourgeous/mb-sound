@@ -129,6 +129,14 @@ module MB
       # `master L.fx.room_smash.limit(ceiling: -1.db)`; documents walk
       # L.fx and L.master to those (Registry::EFFECT_HEADS), which older
       # mb-sound refuses as an unknown call; nothing older changes.
+      # Format 24 (ux-friction-11, 2026-12-09; the maintainer: "Release on
+      # note off by default, option for one-shot"): a Sample on the keys
+      # (`Sample[...].instrument`) ends each note at its note-off with a
+      # short release, prints as written (`.instrument(one_shot: true)` for
+      # the earlier behavior; before, it printed as an Instrument.new
+      # block), and older documents' `Sample#instrument` calls without
+      # `one_shot:` load with `one_shot: true`, as they played then
+      # (Loader#old_release_arguments).
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -156,6 +164,7 @@ module MB
         21 => :track_strip_options,
         22 => :sf2_dc,
         23 => :effect_chains,
+        24 => :sample_release,
       }.freeze
       FORMAT = FORMATS.keys.max
 

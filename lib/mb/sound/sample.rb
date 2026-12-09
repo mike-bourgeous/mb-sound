@@ -800,31 +800,69 @@ module MB
       end
 
       # A Sampler::Instrument playing this sample on every key (keytrack 1),
-      # or as given by +region+ options (see Sampler::Instrument#region).
+      # or as given by +region+ options (see Sampler::Instrument#region),
+      # each note to the end of the sample whatever the key does (a
+      # one-shot; #instrument ends notes at their note-offs).
       def to_instrument(**region)
         s = self
         Sampler::Instrument.new { |i| i.region(s, **region) }
       end
 
+      # How long the sample fades out after a note-off on #instrument
+      # (seconds): 50 ms, a sampler's usual short release (ux-friction-11;
+      # the maintainer, 2026-12-09: "Release on note off by default, option
+      # for one-shot").
+      KEY_RELEASE = 0.05
+
       # The sample on the keys: a Sampler::Instrument playing it on every
       # key, at its own pitch on its #root (C4 unless given) and moved by
-      # the key from there (see #to_instrument; +region+ options as for
+      # the key from there (+region+ options as for
       # Sampler::Instrument#region).  A track given it plays clips on it
       # and can be armed (ux-friction-10: the maintainer's `z.sampler`,
       # `sampler(z)`, `track :q, z` then `arm :q`, wanting a recording on
-      # the keys):
+      # the keys).
+      #
+      # A note plays the sample until its note-off, then fades out over
+      # +release+ (KEY_RELEASE unless given: seconds, or a Length) and
+      # ends; while the key is held the sample plays exactly as recorded.
+      # With +one_shot+ true each note plays the sample to its end whatever
+      # the key does (#to_instrument; what #sampler with a clip and
+      # `sampler(clip, sample)` play).  Prints as written
+      # (`Sample[...].instrument(one_shot: true)`).
       #
       #     rec = Sample['take.flac']
       #     track :keys, rec.instrument      # then arm :keys, or bg :keys, seq(C4, G4, C5).n4.loop
-      #     track :back, rec.reverse.instrument
-      def instrument(**region)
-        to_instrument(**region)
+      #     track :back, rec.reverse.instrument(release: 0.3)
+      #     track :hits, rec.instrument(one_shot: true)
+      def instrument(one_shot: false, release: nil, **region)
+        raise ArgumentError, "one_shot: is true or false (got #{one_shot.inspect})" unless [true, false].include?(one_shot)
+        if one_shot && !release.nil?
+          raise ArgumentError, 'release: is for notes that end at their note-off; one_shot: true plays each note to the end of the sample'
+        end
+
+        kw = {}
+        kw[:one_shot] = true if one_shot
+        kw[:release] = release unless release.nil?
+        kw.merge!(region)
+        lineage = [self, :instrument, [], kw.freeze].freeze
+        s = self
+        return Sampler::Instrument.new(lineage: lineage) { |i| i.region(s, **region) } if one_shot
+
+        seconds = release.nil? ? KEY_RELEASE : Length.seconds(release).to_f
+        raise ArgumentError, "release: is a length of 0 or more (got #{release.inspect})" unless seconds.finite? && seconds >= 0
+
+        # (the level is exactly 1 until the note-off, so a held note plays
+        # the samples #to_instrument plays, bit for bit; no velocity scaling)
+        envelope = { segments: [[1, 0], [0, seconds]], release_at: 1, sensitivity: nil }
+        Sampler::Instrument.new(envelope: envelope, lineage: lineage) { |i| i.region(s, **region) }
       end
 
       # A synth playing MIDI +source+ (a clip, stream, file, live MIDI) on
-      # the sample's #instrument (see Sampler::Instrument#sampler), as
-      # Slices#sampler does; without a source, the #instrument itself
-      # (what `track :x, sample.sampler` plays on the keys).
+      # the sample, each note playing it to its end (#to_instrument, as
+      # `sampler(clip, sample)` and Slices#sampler do: the classic chop);
+      # `sample.instrument.sampler(clip)` ends notes at their note-offs.
+      # Without a source, the #instrument itself (what `track :x,
+      # sample.sampler` plays on the keys).
       #
       #     bg :rec, rec.sampler(seq(C4, E4, G4).n4.loop, voices: 4)
       def sampler(source = nil, **options, &block)

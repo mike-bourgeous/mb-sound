@@ -184,6 +184,10 @@ module MB
           # (documents before format 22, when no DC filter existed; see
           # #old_dc_arguments)
           @old_dc = false
+          # Whether a Sample's #instrument without one_shot: plays each
+          # note to its end (documents before format 24, when it had no
+          # release; see #old_release_arguments)
+          @old_release = false
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -590,6 +594,7 @@ module MB
               @old_tween = !GraphIO.since?(version, :tween_one_shot)
               @old_ends = !GraphIO.since?(version, :voice_ends)
               @old_dc = !GraphIO.since?(version, :sf2_dc)
+              @old_release = !GraphIO.since?(version, :sample_release)
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -1267,6 +1272,7 @@ module MB
           end
           kwargs = old_ends_arguments(receiver, name, args, kwargs) if @old_ends
           kwargs = old_dc_arguments(receiver, name, args, kwargs) if @old_dc
+          kwargs = old_release_arguments(receiver, name, kwargs) if @old_release
           # (before format 6, clip shift was rotate's alias)
           name = :rotate if @old_shift && name == :shift && receiver.is_a?(Sequence::Clip)
 
@@ -1344,6 +1350,15 @@ module MB
           made ? kwargs.merge(dc: :keep) : kwargs
         end
         OLD_ENDS_CLASS_METHODS = %i[new layered].freeze
+
+        # Keywords for a Sample's #instrument in a document older than
+        # format 24, when each note played the sample to its end:
+        # `one_shot: true` where it gave no `one_shot:` (so it plays as it
+        # did, and saves again with it).
+        def old_release_arguments(receiver, name, kwargs)
+          return kwargs unless name == :instrument && receiver.is_a?(Sample) && !kwargs.key?(:one_shot) && !kwargs.key?(:release)
+          kwargs.merge(one_shot: true)
+        end
 
         # Keywords for a :hot mastering call (`master :hot`, `mix.master(:hot)`)
         # in a document older than format 17, when :hot's softclipper sat at

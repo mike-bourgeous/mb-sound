@@ -279,28 +279,35 @@ module MB
         end
 
         SamplerMethods.check_sampler_source(source)
-        inst = SamplerMethods.instrument_of(instrument) {
+        inst = SamplerMethods.instrument_of(instrument, keys: false) {
           "Give sampler an Instrument, Sample, Slices, or sound file second (got #{SamplerMethods.brief(instrument)})"
         }
         inst.sampler(source, voices: voices, **options, &block)
       end
 
       # The Sampler::Instrument for +sound+ (#sampler's instrument): an
-      # Instrument, Slices (their keymap), a Sample (Sample#instrument), a
-      # SoundFont (its first preset), a sound file's path, or audio data
-      # as #read gives it (an Array of channels, or a Numo array).  Raises
-      # ArgumentError with the block's message for anything else.
-      def self.instrument_of(sound)
+      # Instrument, Slices (their keymap), a Sample, a SoundFont (its first
+      # preset), a sound file's path, or audio data as #read gives it (an
+      # Array of channels, or a Numo array).  A sound becomes
+      # Sample#instrument (notes end at their note-offs) with +keys+ (the
+      # instrument alone, for a track's keys), else Sample#to_instrument
+      # (each note plays to the end, as `sampler(clip, sample)` always has).
+      # Raises ArgumentError with the block's message for anything else.
+      def self.instrument_of(sound, keys: true)
         case sound
         when Sampler::Instrument then sound
         when Sample::Slices then sound.instrument
-        when Sample then sound.instrument
         when Sampler::SF2::Font then sound.instrument
-        when String, Pathname then Sample[sound].instrument
         else
-          raise ArgumentError, yield unless audio_channels?(sound)
+          sample = case sound
+                   when Sample then sound
+                   when String, Pathname then Sample[sound]
+                   else
+                     raise ArgumentError, yield unless audio_channels?(sound)
 
-          Sample[sound].instrument
+                     Sample[sound]
+                   end
+          keys ? sample.instrument : sample.to_instrument
         end
       end
 
