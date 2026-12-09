@@ -72,6 +72,19 @@ RSpec.describe(MB::Sound::UI::Layout, :aggregate_failures) do
     expect { ui.layout_named(:dek) }.to raise_error(ArgumentError, /No layout :dek \(did you mean :deck\?\)/)
   end
 
+  # (ux-friction-10: the maintainer's `ui :mine`, saved in another user
+  # data folder, and `ui :tables`)
+  it 'says where saved layouts load from, and names a pane called like the layout' do
+    dir = File.dirname(tmp_path('ui/x'))
+    old = ENV['MB_SOUND_UI_DIR']
+    ENV['MB_SOUND_UI_DIR'] = dir
+    expect { ui.layout_named(:mine) }.to raise_error(ArgumentError,
+      /No layout :mine \(did you mean :mini\?\) \(layouts: .*\); saved layouts load from #{Regexp.escape(dir)} \(ui\.save writes there; .*MB_SOUND_UI_DIR points both at one\)\z/)
+    expect { ui.layout_named(:track) }.to raise_error(ArgumentError, /\); :tracks is a pane: ui\.show :tracks puts it on the screen; saved layouts load from/)
+  ensure
+    ENV['MB_SOUND_UI_DIR'] = old
+  end
+
   it 'saves the band layout and shows it by name later' do
     dir = File.dirname(tmp_path('ui/x'))
     old = ENV['MB_SOUND_UI_DIR']

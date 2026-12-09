@@ -154,6 +154,18 @@ RSpec.describe(MB::Sound::Sampler::SF2, :aggregate_failures) do
       expect(f.presets.to_s).to start_with('spec.sf2: 4 presets') # unchanged without words
     end
 
+    # (ux-friction-10: the maintainer paged a 189-line list three times)
+    it 'says how to search, first and last, in a list longer than a page' do
+      presets = Array.new(30) { |i| MB::Sound::Sampler::SF2::Preset.new(bank: 0, program: i, name: "P#{i}", index: i) }
+      text = MB::Sound::Sampler::SF2::PresetList.new(presets, 'big.sf2').to_s.lines.map(&:chomp)
+      expect(text.first).to eq("big.sf2: 30 presets (.presets('pad') lists the presets named with a word)")
+      expect(text.last).to eq("(30 presets; .presets('pad') lists the presets named with a word)")
+      expect(text.length).to eq(32)
+      short = MB::Sound::Sampler::SF2::PresetList.new(presets.first(24), 'big.sf2').to_s
+      expect(short.lines.length).to eq(25)
+      expect(short).not_to include('.presets(')
+    end
+
     it 'says close names by word, the drum a name is, and the bank a number is when a preset is missing' do
       f = m.sf2(path)
       expect { f.preset('Grand Pianos') }.to raise_error(ArgumentError, /no preset "Grand Pianos" \(did you mean "Grand Piano"\?\)/)
