@@ -66,6 +66,7 @@ module MB
         when MB::Sound::Param::Ranged then "(#{nested.call(v.range)}).at(#{nested.call(v.default)})"
         when MB::Sound::Generative::Value then v.to_ruby { |x| nested.call(x) }
         when MB::Sound::Library::Generators::Path then v.text
+        when MB::Sound::Library::Composed then v.to_ruby # (L.fx.room_smash.limit: a library effect and its methods)
         when Module then class_name(v)
         when Data
           name = class_name(v.class)

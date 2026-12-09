@@ -162,21 +162,27 @@ RSpec.describe(MB::Sound::ErrorFormat) do
     # `it.reverb(:space).then(L.fx.barberpole)`, and a clip's `.delay(1.n4)`)
     it "points the maintainer's crush, smash, effect-entry, then, and clip-delay guesses at what exists (ux-friction-9)", :aggregate_failures do
       sig = 220.hz.saw
-      %i[crush crusher bitcrush bitcrusher].each do |word|
+      %i[crusher bitcrusher].each do |word|
         text = described_class.summary(sig.public_send(word)) rescue described_class.summary($!)
-        expect(text).to include('did you mean aquantize(8.bits) (fewer bits: the classic bitcrusher), decimate(8000)'), word.inspect
+        expect(text).to include('did you mean crush (a bitcrusher: crush(bits: 8, rate: 8000), alias bitcrush), aquantize(8.bits)'), word.inspect
         expect(text).not_to include('chorus')
       end
+      # (crush and bitcrush are node methods since fx-entries-1; settings by name)
+      expect([sig.crush, sig.bitcrush]).to all(be_a(MB::Sound::GraphNode::Crusher))
+      expect(described_class.summary((sig.crush(4) rescue $!))).to include('did you mean crush(bits: 4, rate: 6000) (the bit depth and the hold rate in Hz, by name')
+      expect(described_class.summary((sig.bitcrush(4, 6000) rescue $!))).to include('crush(bits: 4, rate: 6000)')
       expect(described_class.summary((sig.smash rescue $!))).to include('did you mean room_smash (drum smash')
       # (the spellings they give work)
       expect([sig.aquantize(8.bits), sig.decimate(8000), sig.room_smash(:slow_smash)]).to all(be_a(MB::Sound::GraphNode))
 
+      # (his DSL methods on a library effect compose since fx-entries-1:
+      # library/composed_spec.rb; what can't compose keeps a hint)
       smash = MB::Sound::L.fx.room_smash
-      expect(described_class.summary((smash.limit rescue $!))).to include(
-        'did you mean fx :track, [L.fx.room_smash, ->{ it.limit }] (a list chains effects in order), or in a graph: sig.then(&L.fx.room_smash).limit?'
+      expect([smash.limit, smash.compress(ratio: 4), smash.limiter, smash.limit.limit]).to all(be_a(MB::Sound::Library::Composed))
+      expect(described_class.summary((smash.feedback rescue $!))).to include(
+        'did you mean fx :track, [L.fx.room_smash, ->{ it.feedback }] (a list chains effects in order), or in a graph: sig.then(&L.fx.room_smash).feedback?'
       )
-      expect(described_class.summary((smash.compress(ratio: 4) rescue $!))).to include('->{ it.compress(ratio: 4) }', 'sig.then(&L.fx.room_smash).compress(ratio: 4)')
-      expect(described_class.summary((smash.limiter rescue $!))).to include('->{ it.limiter }')
+      expect(described_class.summary((smash * 0.5 rescue $!))).to include('did you mean L.fx.room_smash.at(0.5) (scales the effect', 'sig.then(&L.fx.room_smash) * 0.5')
       expect(sig.then(&smash).limit).to be_a(MB::Sound::GraphNode)
       expect(MB::Sound::Arrangement::Fx.chain([smash, -> { it.limit }]).length).to eq(2)
 
@@ -205,13 +211,19 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       expect(%i[shift rotate].all? { |m| MB::Sound::Sequence::Clip.method_defined?(m) && MB::Sound::Sequence::Kit.method_defined?(m) }).to eq(true)
     end
 
-    it "names the list and the graph spelling for a DSL method on any library effect (ux-friction-9's sweep)" do
-      entries = MB::Sound::Library.index.entries(kind: :effect) + MB::Sound::Library.index.entries(kind: :master)
-      expect(entries.length).to be > 20
-      entries.each do |entry|
+    it "says a library entry that isn't an effect takes node methods on its track (fx-entries-1; ux-friction-9's sweep turned around)" do
+      kinds = MB::Sound::Library.index.entries.reject { |e| %i[effect master].include?(e.kind) }.group_by(&:kind)
+      expect(kinds.keys).to include(:instrument, :kit, :generator)
+      kinds.each_value do |list|
+        entry = list.first
         text = described_class.summary((entry.limit rescue $!))
-        expect(text).to include("fx :track, [#{entry.head_path}, ->{ it.limit }]", "sig.then(&#{entry.head_path}).limit"), entry.head_path
+        expect(text).to include("#{entry.head_path} is a", 'not an effect: node methods chain on library effects', 'fx :track, ->{ it.limit }'), entry.head_path
       end
+      # (a clip verb a generator doesn't forward keeps its own hint; its transforms work: ux-friction-10)
+      expect(described_class.summary((MB::Sound::L.gen.beat.rock.synth rescue $!))).to include('L.gen.beat.rock.call.synth')
+      expect(MB::Sound::L.gen.beat.rock.transpose(2)).to be_a(MB::Sound::Sequence::Clip)
+      # (a misspelled method on an effect gets a did-you-mean)
+      expect(described_class.summary((MB::Sound::L.fx.hall.limt rescue $!))).to include("undefined method 'limt' for L.fx.hall (did you mean limit")
     end
 
     it "points the maintainer's echo and effect-chaining guesses at what exists (ux-friction-1)" do

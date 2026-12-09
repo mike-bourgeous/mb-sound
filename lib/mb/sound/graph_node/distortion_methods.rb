@@ -202,6 +202,24 @@ module MB
         end
         alias crush_rate decimate
         alias srr decimate
+
+        # A bitcrusher: fewer bits and a lower sample rate (GraphNode::Crusher).
+        # The classic 8 bits at 8000 Hz by default.
+        # +bits+ is a bit depth (a number, fractional ones in between, or a
+        # node; nil keeps every bit), +rate+ the hold rate in Hz (a number,
+        # a Pitch, or a node; nil keeps the sample rate), +mix+ the crushed
+        # share (0..1, a number or a node); +jitter+, +seed+, and
+        # +interpolation+ are #decimate's.  Plain like #decimate and
+        # #aquantize: it aliases on purpose.  Alias #bitcrush.
+        #
+        #     play 110.hz.saw.at(-12.db).crush
+        #     play drums.crush(bits: 4, rate: 6000, mix: 0.5)
+        #     play 220.hz.square.at(-12.db).crush(bits: 0.5.hz.lfo.at(3..10), rate: 11025)
+        #     fx :drums, L.fx.room_smash.crush(bits: 6)
+        def crush(bits: 8, rate: 8000, jitter: 0, seed: nil, mix: 1, interpolation: :hold)
+          Crusher.new(self, bits: bits, rate: rate, jitter: jitter, seed: seed, mix: mix, interpolation: interpolation, sample_rate: sample_rate)
+        end
+        alias bitcrush crush
       end
     end
   end

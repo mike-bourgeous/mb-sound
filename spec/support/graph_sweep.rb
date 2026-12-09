@@ -367,6 +367,7 @@ module GraphSweep
           c.sig.trem(5, shape: [[0, 1], [0.5, -1], [1, 0]], seam: 4.ms) + c.sig.tremolo(c.mod(3, 20), shape: :random, seed: 6, smooth: 0)
       }],
       ['decimate (Decimator)', ->(c) { c.sig.decimate(c.mod(500, 9000)) + c.sig.lp4(900, resonance: 0.6).decimate(3000.5, jitter: 0.3) + c.sig.srr(c.notes.freq * 3.5) + c.sig.decimate(2500, mix: 0.4) + c.sig.decimate(c.mod(800, 6000), mix: c.mod(0.1, 0.9)) + c.sig.decimate(c.mod(700, 7000), interpolation: :linear, jitter: 0.2) }],
+      ['crush (Crusher)', ->(c) { c.sig.crush + c.sig.crush(bits: c.mod(2, 12), rate: c.mod(500, 9000), mix: c.mod(0.1, 0.9)) + c.sig.lp4(900).bitcrush(bits: 3.5, rate: 4100.5, jitter: 0.3, mix: 0.6) + c.sig.crush(bits: 5, rate: nil) + c.sig.crush(bits: nil, rate: c.notes.freq * 3.5, interpolation: :linear) }],
 
       # Sampler (SamplerVoice: keys, velocity layers, loops, reverse, chops,
       # stereo samples; CaptureTap)

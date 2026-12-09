@@ -173,10 +173,11 @@ module MB
                            'a Hz LFO like 0.2.hz.lfo already runs free, and free only stops synth voices key-syncing a tone)',
         free_run: FREERUN, freerunning: FREERUN, free_running: FREERUN,
         # (ux-friction-9: the maintainer's `fx :drums, ->{it.crush}`, where
-        # Ruby suggested chorus, then `it.crusher` and `it.smash`)
-        crush: CRUSH = 'aquantize(8.bits) (fewer bits: the classic bitcrusher), decimate(8000) (a lower sample rate, aliasing; ' \
-                       'alias crush_rate), or the library\'s L.fx.lofi (a crushed lo-fi preset)',
-        crusher: CRUSH, bitcrush: CRUSH, bitcrusher: CRUSH, bitcrushing: CRUSH,
+        # Ruby suggested chorus, then `it.crusher` and `it.smash`; crush and
+        # bitcrush are node methods since fx-entries-1)
+        crusher: CRUSH = 'crush (a bitcrusher: crush(bits: 8, rate: 8000), alias bitcrush), aquantize(8.bits) (fewer bits only), ' \
+                         'decimate(8000) (a lower sample rate only), or the library\'s L.fx.lofi (a crushed lo-fi preset)',
+        bitcrusher: CRUSH, bitcrushing: CRUSH, crushing: CRUSH,
         smash: SMASH = 'room_smash (drum smash: a wet room, a deep compressor, a softclip; room_smash(:slow_smash) lets more punch through; ' \
                        'also L.fx.room_smash and L.fx.slow_smash)',
         smasher: SMASH,
@@ -217,6 +218,11 @@ module MB
         'sig.then(&L.fx.hall) (then takes a block: the & makes a library effect one), as in master { it.reverb(:space).then(&L.fx.hall) }; ' \
           'on a track: fx :track, [:space, L.fx.hall] (a list chains effects in order); and_then plays another sound after this one ends'
       }
+      # (fx-entries-1: crush takes its settings by name, so `crush(4)` and
+      # `crush(4, 6000)` say which is which)
+      CRUSH_KEYWORDS = -> {
+        'crush(bits: 4, rate: 6000) (the bit depth and the hold rate in Hz, by name; crush alone is 8 bits at 8000 Hz)'
+      }
       # [name, path pattern (nil: Ruby's own Kernel method), arguments
       # given (nil: any)] => suggestion.
       ARITY_GUESSES = {
@@ -224,6 +230,7 @@ module MB
         [:launch, %r{/(?:cue|arrangement)_methods\.rb\z}, 3] => LAUNCH_POINT,
         [:loop, nil, nil] => LOOP_SECTION,
         [:then, nil, nil] => THEN_BLOCK,
+        [:crush, %r{/distortion_methods\.rb\z}, nil] => CRUSH_KEYWORDS,
       }.freeze
 
       # (ux-friction-9: the maintainer's `fadeout :bass, over: 4.bars, curve:
@@ -255,7 +262,7 @@ module MB
       # The ARITY_GUESSES suggestion for Ruby's arity ArgumentError +e+
       # (raised at the called method's def line), or nil.
       def arity_guess(e)
-        given = e.message[/\Awrong number of arguments \(given (\d+), expected/, 1] or return nil
+        given = e.message[/\A(?:\w+[!?]?: )?wrong number of arguments \(given (\d+), expected/, 1] or return nil # (a recorded DSL method's error starts with its name)
 
         loc = e.backtrace_locations&.first or return nil
         ARITY_GUESSES.each do |(name, path, n), hint|
@@ -328,27 +335,54 @@ module MB
       # Entry, or nil.
       def entry_guess(e)
         entry = e.receiver
-        return nil unless entry.is_a?(Library::Entry)
+        return nil unless entry.is_a?(Library::Entry) || entry.is_a?(Library::Composed)
         return kit_tune_guess(entry, e) if entry.kind == :kit && KIT_TUNE.include?(e.name)
-        return effect_entry_guess(entry, e) if %i[effect master].include?(entry.kind) && GraphNode.method_defined?(e.name) && !ENTRY_CHAIN.include?(e.name)
+        if GraphNode.method_defined?(e.name) && !ENTRY_CHAIN.include?(e.name)
+          # (DSL methods compose on effects since fx-entries-1; what is
+          # left is what can't: Library::Composing::EXCLUDED, and entries
+          # that aren't effects)
+          return effect_entry_guess(entry, e) if %i[effect master].include?(entry.kind)
+          return non_effect_guess(entry, e) unless %i[generator clip].include?(entry.kind) && Sequence::Clip.method_defined?(e.name)
+        end
         return clip_entry_guess(entry, e) unless ENTRY_CHAIN.include?(e.name)
 
         other = e.args.first
-        b = other.is_a?(Library::Entry) ? other.head_path : 'L.fx.hall'
+        b = other.is_a?(Library::Entry) || other.is_a?(Library::Composed) ? other.head_path : 'L.fx.hall'
         Library::Entry.chain_hint(entry.head_path, b)
       rescue StandardError
         nil
       end
 
-      # How to follow effect entry +entry+ with the DSL method NoMethodError
-      # +e+ named (ux-friction-9: the maintainer's `fx :drums,
-      # L.fx.room_smash.limit.limit`, `.limiter`, and `.compress`, before
-      # `->{ L.fx.room_smash.call(it).limit }` worked): the track's list,
-      # or the graph spelling, with the arguments given.
+      # How to follow effect +entry+ (an Entry or a Library::Composed) with
+      # a DSL method that doesn't compose on it (Library::Composing::
+      # EXCLUDED: operators, plumbing, methods taking blocks), named by
+      # NoMethodError +e+: an operator's level spelling, else the track's
+      # list or the graph spelling, with the arguments given.  (Until
+      # fx-entries-1 every DSL method gave this: ux-friction-9, the
+      # maintainer's `L.fx.room_smash.limit.limit`, which composes now.)
       def effect_entry_guess(entry, e)
         call = "#{e.name}#{call_args(e.args)}"
         path = entry.head_path
+        if ARITHMETIC_OPERATORS.include?(e.name)
+          operand = e.args.empty? ? 'x' : call_args(e.args)[1...-1]
+          return "#{path}.at(0.5) (scales the effect's output; operators on library effects don't chain them), " \
+                 "or in a graph: sig.then(&#{path}) #{e.name} #{operand}"
+        end
         "fx :track, [#{path}, ->{ it.#{call} }] (a list chains effects in order), or in a graph: sig.then(&#{path}).#{call}"
+      end
+
+      # Signal arithmetic people try on a library effect (#effect_entry_guess).
+      ARITHMETIC_OPERATORS = %i[* / - **].freeze
+
+      # What a DSL node method on a library entry that isn't an effect (an
+      # instrument, a kit, a generator) means instead (fx-entries-1: node
+      # methods compose on effects only): the track's insert, with the
+      # arguments given.
+      def non_effect_guess(entry, e)
+        call = "#{e.name}#{call_args(e.args)}"
+        k = entry.kind.to_s.tr('_', ' ')
+        "#{entry.head_path} is #{k.match?(/\A[aeiou]/) ? 'an' : 'a'} #{k}, not an effect: node methods chain on library effects " \
+          "(L.fx.room_smash.limit); on a track playing it, fx :track, ->{ it.#{call} }"
       end
 
       # +args+ (a NoMethodError's arguments) as Ruby for a call: "" or

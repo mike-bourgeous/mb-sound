@@ -306,6 +306,8 @@ RSpec.describe MB::Sound::Library::Generators, 'morph', :aggregate_failures do
     expect(text.(:generative)).to include('L.gen.beat.dnb.morph(L.gen.beat.house)')
     expect(text.(:library)).to include('L.gen.beat.dnb.morph(L.gen.beat.house)')
     expect(MB::Sound::Library::Heads.completions('L.gen.beat.rock.mo')).to eq(['L.gen.beat.rock.morph'])
-    expect(MB::Sound::Library::Heads.completions("#{l.fx.entries.first.head_path}.mo")).to eq([])
+    # (an effect completes its node methods since fx-entries-1: mono, mono_below; never morph)
+    fx = l.fx.entries.first.head_path
+    expect(MB::Sound::Library::Heads.completions("#{fx}.mo")).not_to include("#{fx}.morph")
   end
 end

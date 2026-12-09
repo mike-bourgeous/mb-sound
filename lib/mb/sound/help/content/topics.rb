@@ -446,8 +446,11 @@ module MB
         drawn shape's wrap over about 3 ms (or `seam: 5.ms`).
         `chebyshev` draws a waveshaper by the harmonics a full-scale sine
         should get (`chebyshev(h2: 0.5, h3: 0.2)`, `L.fx.chebyshev`).
+        `crush` is a bitcrusher, 8 bits at 8000 Hz by default
+        (`crush(bits: 4, rate: 6000, mix: 0.5)`, alias `bitcrush`; its
+        halves are `aquantize(4.bits)` and `decimate(6000)`).
       TEXT
-      dsl :delay, :multitap, :ping_pong, :dual_delay, :haas, :tape_echo, :feedback, :reverb, :convolve, :chorus, :phaser, :flanger, :rotary, :tremolo, :softclip, :clip, :shape_db, :chebyshev, :inertia, :decimate, :quantize, :ease, :oversample, :ring
+      dsl :delay, :multitap, :ping_pong, :dual_delay, :haas, :tape_echo, :feedback, :reverb, :convolve, :chorus, :phaser, :flanger, :rotary, :tremolo, :softclip, :clip, :shape_db, :chebyshev, :inertia, :decimate, :crush, :quantize, :ease, :oversample, :ring
       note :delays, :feedback_loops, :reverbs, :chorus, :phaser, :modulation
       see :dynamics, :mixing
       example 'a dotted-eighth echo' do
@@ -461,6 +464,10 @@ module MB
       example 'a dub tape echo' do
         blip = seq(E5, rest, rest, rest, B4, rest, rest, rest).n8.loop
         bg :try, (blip.tone.triangle.at(-14.db) * blip.amp_env).tape_echo(:dub)
+      end
+      example 'a crushed arpeggio: 5 bits at 6000 Hz, half mixed in' do
+        blip = seq(E4, B4, E5, G5).n16.loop
+        bg :try, (blip.tone.saw.at(-14.db) * blip.amp_env).crush(bits: 5, rate: 6000, mix: 0.5)
       end
       example 'a jet flanger on a pad' do
         bg :try, 110.hz.saw.at(-26.db).lp4(2000).flanger(:jet)
@@ -2560,7 +2567,9 @@ module MB
         Instruments play on tracks (`track :bass, L.inst.dnb.dnb_reese`;
         `help :sets`) and from `play L.inst.x` (a demo phrase).  Effects
         go after a sound: `sig.then(&L.fx.hall)`, or on a bus; `play
-        L.fx.hall` plays a demo phrase through one.  `audition L.inst.x`
+        L.fx.hall` plays a demo phrase through one.  Node methods on an
+        effect make a new effect, saved as written: `fx :drums,
+        L.fx.room_smash.limit`, `master L.fx.hall.lp4(3000)`.  `audition L.inst.x`
         plays an entry as the player :audition from the next beat: on CUE
         when the output has it, else on MAIN 6 dB down; another replaces
         it, `audition off` stops it.  In `ui :sound` the library picker (NAV l) does the same

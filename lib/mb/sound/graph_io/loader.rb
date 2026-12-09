@@ -876,8 +876,10 @@ module MB
               @session.transport.bar_length = Rational(beats, unit)
             when :master
               preset = args.length == 1 && Mastering.preset?(args[0])
-              unless (b && args.empty? && kwargs.empty?) || preset
-                raise error(node, "master takes a block (master { |mix| ... }) or a mastering preset (master :club, lufs: -8; #{Mastering.names.map(&:inspect).join(', ')})")
+              composed = args.length == 1 && args[0].is_a?(MB::Sound::Library::Composed) && kwargs.empty? && !b # (format 23)
+              unless (b && args.empty? && kwargs.empty?) || preset || composed
+                raise error(node, "master takes a block (master { |mix| ... }), a mastering preset (master :club, lufs: -8; " \
+                                  "#{Mastering.names.map(&:inspect).join(', ')}), or a library effect with its methods (master L.fx.room_smash.limit)")
               end
               kwargs = old_hot_arguments(args, kwargs) if @old_tween
               MB::Sound.master(*args, **kwargs, &(b && build_proc(b, scope)))

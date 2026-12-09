@@ -16,7 +16,7 @@ Every graph remembers the DSL calls that built it (`GraphNode::Recipe`, `lib/mb/
 
 ### [The library: entries, index, shelves, heads](library.md)
 
-Every named thing (presets at every scale: effects, instruments, kits, clips, generators, masters, sets) is a frozen `Library::Entry` in one `Library.index` (`lib/mb/sound/library.rb` + `library/`), found by name, by `find 'dark bass'`, or through heads (`L.fx`, `L.inst`, `L.kit`; `L.gen` clip generators and `L.flow` section chains, recorded as their call, seed written out: `L.gen.beat.techno(seed: 5)`; on tracks their params are knobs).  Presettable classes have one `preset` line each; shelves are searched session racks, project, user (a git repository), gems, then built-ins, the first match winning.  `save` never replaces (`save!`, `bump: true`); library files load through `Library::FileLoader`, never eval.  `Library::Bench` (`L.fx.reverb.bench`, `bin/preset_bench.rb`) renders presets as loudness-matched Listening Bench sets.  `audition x` plays one (CUE, else MAIN).
+Every named thing (presets at every scale: effects, instruments, kits, clips, generators, masters, sets) is a frozen `Library::Entry` in one `Library.index` (`lib/mb/sound/library.rb` + `library/`), found by name, by `find 'dark bass'`, or through heads (`L.fx`, `L.inst`, `L.kit`; `L.fx.hall.limit` composes; `L.gen` clip generators and `L.flow` section chains, recorded as their call, seed written out: `L.gen.beat.techno(seed: 5)`; on tracks their params are knobs).  Presettable classes have one `preset` line each; shelves (session racks, project, user, gems, built-ins) are searched in order, the first match winning.  `save` never replaces (`save!`, `bump: true`); library files load through `Library::FileLoader`, never eval.  `Library::Bench` (`L.fx.reverb.bench`, `bin/preset_bench.rb`) renders presets as loudness-matched Listening Bench sets.  `audition x` plays one (CUE, else MAIN).
 
 ### [Importers: finding foreign files (`MB::Sound::MediaIndex`)](importers.md)
 
@@ -78,7 +78,7 @@ Every node has `outputs`/`channel_count`; `GraphNode::Channels` is the bundle (`
 
 ### [Oscillators and antialiasing](oscillators.md)
 
-`Tone` waveforms are antialiased by default (`lib/mb/sound/band_limit.rb`, `fast_synth`: PolyBLEP/PolyBLAMP saws, squares, triangles, minBLEP sync, closed-form `complex_*` trains), each with a naive `a*` twin (`asaw`, ...) for lo-fi and control signals; plain sines are naive, `.lfo` fades band-limiting in.  Wavetables (`lib/mb/sound/wavetable.rb`, `fast_wavetable`), unison and swarms (`lib/mb/sound/unison.rb`), FM feedback, PWM/skew, and deliberate aliasing (`decimate`) live here too.  Phases are in cycles; randomness comes from `MB::Sound.seed`; tones give the same samples at any block size; measure with `bin/aliasing.rb`.
+`Tone` waveforms are antialiased by default (`lib/mb/sound/band_limit.rb`, `fast_synth`: PolyBLEP/PolyBLAMP saws, squares, triangles, minBLEP sync, closed-form `complex_*` trains), each with a naive `a*` twin (`asaw`, ...) for lo-fi and control signals; plain sines are naive, `.lfo` fades band-limiting in.  Wavetables (`lib/mb/sound/wavetable.rb`, `fast_wavetable`), unison and swarms (`lib/mb/sound/unison.rb`), FM feedback, PWM/skew, and deliberate aliasing (`decimate`, the `crush` bitcrusher) live here too.  Phases are in cycles; randomness comes from `MB::Sound.seed`; tones give the same samples at any block size; measure with `bin/aliasing.rb`.
 
 ### [Envelopes](envelopes.md)
 

@@ -11,7 +11,8 @@ module MB
       #     fx :keys, :off                                         # takes it out
       #
       # Values: a library effect Entry (`L.fx.hall`, a graph document or
-      # library-file chain), a Symbol naming one effect (`:hall`; a name two
+      # library-file chain), a library effect followed by DSL methods
+      # (`L.fx.room_smash.limit`, a Library::Composed; fx-entries-1), a Symbol naming one effect (`:hall`; a name two
       # families share raises with their head paths), `{ reverb: :plate }`
       # (a family and a name: what set documents print for those), an
       # effect rack (`rack(:glue)`, `arack { |sig| ... }`; a named one's
@@ -35,7 +36,7 @@ module MB
         module_function
 
         # +value+ as an insert chain: a frozen Array of library Entries,
-        # effect Racks, and Procs (empty for OFF values).  Raises Error for anything else,
+        # composed effects, effect Racks, and Procs (empty for OFF values).  Raises Error for anything else,
         # +track+ naming the track in messages.
         def chain(value, track: :x)
           return [].freeze if OFF.include?(value)
@@ -48,7 +49,7 @@ module MB
           when Library::Entry
             return [value] if value.kind == :effect
             raise Error, "fx #{track.inspect}: #{value.head_path} is #{a_kind(value)}, not an effect (L.fx lists effects)"
-          when Proc, Method
+          when Proc, Method, Library::Composed
             [value]
           when Rack
             return [value] if value.kind == :effect
@@ -64,7 +65,7 @@ module MB
               one(e, track).first
             }
           else
-            raise Error, "fx #{track.inspect}: an effect is a library effect (L.fx.hall, :hall), a { family: :name } pair, an effect rack " \
+            raise Error, "fx #{track.inspect}: an effect is a library effect (L.fx.hall, :hall, L.fx.hall.lp4(3000)), a { family: :name } pair, an effect rack " \
                          "(rack(:glue), arack { |sig| ... }), a Proc taking the signal, or a list of those (got #{value.class})"
           end
         end
@@ -82,7 +83,9 @@ module MB
                        "e.g. fx #{track.inspect}, #{hits.first.head_path}"
         end
 
-        # +graph+ through +chain+ (see #chain), in order.
+        # +graph+ through +chain+ (see #chain), in order: each link is
+        # called with the graph so far (Entries, Racks, Procs, and a
+        # Library::Composed's own Steps, whose #call is this too).
         def apply(chain, graph)
           return graph if chain.nil? || chain.empty?
           chain.reduce(graph) { |g, f| f.call(g) }
@@ -94,7 +97,7 @@ module MB
           return 'off' if chain.nil? || chain.empty?
           chain.map { |f|
             case f
-            when Library::Entry then f.head_path
+            when Library::Entry, Library::Composed then f.head_path
             when Rack then f.name ? "rack(#{f.name.inspect})" : "an #{f.constructor}"
             else 'a block'
             end
@@ -103,11 +106,13 @@ module MB
 
         # +chain+ as the value a set document's track line prints (Symbols,
         # or { family: :name } where a Symbol names another effect too; a
-        # named rack by its name), or nil if a Proc or an anonymous rack is
-        # in it (set documents can't save code there).
+        # named rack by its name; a composed effect as itself, which prints
+        # as written: L.fx.room_smash.limit), or nil if a Proc or an
+        # anonymous rack is in it (set documents can't save code there).
         def set_value(chain)
-          return nil if chain.nil? || chain.empty? || chain.any? { |f| !(f.is_a?(Library::Entry) || f.is_a?(Rack) && f.name) }
+          return nil if chain.nil? || chain.empty? || chain.any? { |f| !(f.is_a?(Library::Entry) || f.is_a?(Library::Composed) || f.is_a?(Rack) && f.name) }
           vals = chain.map { |e|
+            next e if e.is_a?(Library::Composed)
             family = e.is_a?(Rack) ? :preset : e.family
             hits = Library.index.entries(kind: :effect).select { |x| x.name == e.name }
             hits.length <= 1 ? e.name : { family => e.name }

@@ -188,6 +188,15 @@ module MB
         # (lib-gen-1; recipes print their builds as these calls).
         LIBRARY_HEADS = Set[:gen, :flow].freeze
 
+        # Library heads documents may walk to an effect followed by DSL
+        # methods (format 23, fx-entries-1: `fx: L.fx.room_smash.limit`,
+        # `master L.fx.hall.lp4(3000)`): their words lead to an entry, and
+        # an effect or master entry (or a Library::Composed) takes the DSL
+        # methods that compose (Library::Composing), never #call (a
+        # document's effect entries are applied by the track or master
+        # that holds them).
+        EFFECT_HEADS = Set[:fx, :master].freeze
+
         class << self
           # Recorded names by target (GraphNode::Recipe.wrapped).
           def wrapped
@@ -213,16 +222,27 @@ module MB
           # The callable names for +obj+ (for errors and did_you_mean).
           def names_for(obj)
             case obj
-            when MB::Sound::Library::Heads::Root then LIBRARY_HEADS
+            when MB::Sound::Library::Heads::Root then LIBRARY_HEADS | EFFECT_HEADS
             when MB::Sound::Library::Heads::Query
-              LIBRARY_HEADS.include?(MB::Sound::Library::HEADS.key(obj.kind)) ? obj.words.to_set : Set.new
+              head = MB::Sound::Library::HEADS.key(obj.kind)
+              LIBRARY_HEADS.include?(head) || EFFECT_HEADS.include?(head) ? obj.words.to_set : Set.new
             when MB::Sound::Library::Entry
-              LIBRARY_HEADS.include?(MB::Sound::Library::HEADS.key(obj.kind)) ? Set[:call] : Set.new
+              head = MB::Sound::Library::HEADS.key(obj.kind)
+              if LIBRARY_HEADS.include?(head) then Set[:call]
+              elsif EFFECT_HEADS.include?(head) then composing_names
+              else Set.new
+              end
+            when MB::Sound::Library::Composed then composing_names
             when Numeric then numeric
             when Array then wrapped.fetch(:array, Set.new).to_set | ARRAY_VALUES
             when Module then class_methods(obj)
             else instance_names(obj)
             end
+          end
+
+          # The DSL methods a library effect composes (Library::Composing).
+          def composing_names
+            MB::Sound::Library::Composing.names - MB::Sound::Library::Composing::EXCLUDED
           end
 
           # Class methods allowed on +klass+.
