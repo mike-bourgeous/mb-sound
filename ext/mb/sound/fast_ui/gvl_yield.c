@@ -51,7 +51,11 @@
 #include <time.h>
 #include <errno.h>
 #include <pthread.h>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#else
 #include <semaphore.h>
+#endif
 
 #include <ruby.h>
 #include <ruby/thread.h>
@@ -127,7 +131,20 @@ static int late_depth[LATE_SLOTS];
 static int late_lines[LATE_SLOTS][LATE_DEPTH];
 static VALUE late_store = Qnil; // [thread, frame * LATE_DEPTH] * LATE_SLOTS, preallocated
 
+// The kicker's wake-up.  macOS has no unnamed POSIX semaphores (sem_init is
+// deprecated there and fails with ENOSYS, and clang's -Werror rejects the
+// call), so it uses a dispatch semaphore; Linux keeps sem_t.
+#ifdef __APPLE__
+static dispatch_semaphore_t kick_sem;
+static inline int kick_sem_init(void) { kick_sem = dispatch_semaphore_create(0); return kick_sem ? 0 : -1; }
+static inline void kick_sem_wait(void) { dispatch_semaphore_wait(kick_sem, DISPATCH_TIME_FOREVER); }
+static inline void kick_sem_post(void) { dispatch_semaphore_signal(kick_sem); }
+#else
 static sem_t kick_sem;
+static inline int kick_sem_init(void) { return sem_init(&kick_sem, 0, 0); }
+static inline void kick_sem_wait(void) { while (sem_wait(&kick_sem) != 0 && errno == EINTR) { } }
+static inline void kick_sem_post(void) { sem_post(&kick_sem); }
+#endif
 static pthread_t kick_thread;
 static rb_postponed_job_handle_t yield_job_handle = POSTPONED_JOB_HANDLE_INVALID;
 static rb_internal_thread_event_hook_t *yield_hook;
@@ -243,8 +260,7 @@ static void *yield_kicker(void *arg)
 	kicker_follow(&applied);
 #endif
 	while (1) {
-		while (sem_wait(&kick_sem) != 0 && errno == EINTR) {
-		}
+		kick_sem_wait();
 		ADD(stat_wakeups, 1);
 		if (!LOAD(kicker_running)) {
 			break;
@@ -274,7 +290,7 @@ static void kick_post(void)
 {
 	int64_t zero = 0;
 	__atomic_compare_exchange_n(&post_ns, &zero, mono_ns(), 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-	sem_post(&kick_sem);
+	kick_sem_post();
 }
 
 // The event hook (on the thread with the event, without the GVL).
@@ -300,7 +316,7 @@ static void yield_event(rb_event_flag_t event, const rb_internal_thread_event_da
 				int packed = mb_sched_read_self();
 				if (packed != LOAD(priority_sched)) {
 					STORE(priority_sched, packed);
-					sem_post(&kick_sem); // (the kicker follows it)
+					kick_sem_post(); // (the kicker follows it)
 				}
 			}
 #endif
@@ -399,7 +415,7 @@ static int yield_update(void)
 		rb_internal_thread_remove_event_hook(yield_hook);
 		yield_hook = NULL;
 		STORE(kicker_running, 0);
-		sem_post(&kick_sem);
+		kick_sem_post();
 		pthread_join(kick_thread, NULL);
 		STORE(priority_waiting, 0);
 		STORE(yielder_holds, 0);
@@ -646,8 +662,8 @@ void mb_fast_ui_init_gvl_yield(VALUE mFastUI)
 	for (int i = 0; i < YIELD_SLOTS; i++) {
 		rb_gc_register_address(&yield_threads[i]);
 	}
-	if (sem_init(&kick_sem, 0, 0) != 0) {
-		rb_raise(rb_eRuntimeError, "GVLYield: sem_init failed");
+	if (kick_sem_init() != 0) {
+		rb_raise(rb_eRuntimeError, "GVLYield: could not create the kicker's semaphore");
 	}
 	yield_job_handle = rb_postponed_job_preregister(0, yield_job, NULL);
 	if (yield_job_handle == POSTPONED_JOB_HANDLE_INVALID) {
