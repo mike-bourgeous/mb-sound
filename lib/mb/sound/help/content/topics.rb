@@ -2135,12 +2135,10 @@ module MB
       about <<~TEXT
         `midi` is a Notes on live input; opening it (`midi`, `arm`, the
         midi_ports pane's Enter) switches to the :low latency profile
-        (about 18 ms from key to sound) while nothing has played yet,
-        keeping the set; once
-        something has played it stays on :default (about 63 ms), since a
-        new output starts a new session: run `latency :low` before
-        building the set, or start with AUDIO_PROFILE=low (`latency
-        :default` first keeps :default).  `synth` allocates voices from any
+        (about 18 ms from key to sound, instead of about 63 ms), keeping
+        the set and the players (the sound fades out and in for a few
+        milliseconds); `latency :default` first, or AUDIO_PROFILE, keeps
+        another profile.  `synth` allocates voices from any
         MIDI source; transforms (echo, arp, chord, strum, ...) work on
         Streams, Notes, and Clips; mod_sum and friends route modulation.
         Stuck note on live input (a keyboard dropped a note-off)?  Press
@@ -2400,8 +2398,8 @@ module MB
         `captures[:lead_1_cc]`); an armed track's live monitor is its own
         player, :"name/live", which `stop :name` leaves playing and
         `disarm` (or `unarm`) stops (after a capture you stay armed over the loop:
-        the console says so; for the :low latency while playing armed
-        tracks, `latency :low` goes before the tracks; see `help :midi`).
+        the console says so; arming switches to the :low latency, keeping
+        the set; see `help :midi`).
         A wired device (`wire midi('x')`, no track) records like the
         keyboard.  `rec_audio` records the master bus to a file until
         `stop_rec_audio` (`stop` stops players, not recordings), or for a

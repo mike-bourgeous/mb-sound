@@ -63,15 +63,27 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
       expect(MB::Sound.live_midi_latency(quiet: true)).to eq(:low)
     end
 
-    it 'gives a hint instead of restarting a session with players or master effects' do
+    # (ux-friction-11, the maintainer: "Yes, now": the switch changes the
+    # output in place, so players and master effects stay)
+    it 'switches a session with players or master effects in place, keeping them' do
       MB::Sound.bg(220.hz.sine)
-      expect { expect(MB::Sound.live_midi_latency).to eq(nil) }.to output(/`latency :low`/).to_stderr
+      session = MB::Sound::Session.default
+      players = session.players.keys
+      expect(players.length).to eq(1)
+      expect { expect(MB::Sound.live_midi_latency).to eq(:low) }.to output(/\ALive MIDI: using the :low latency profile, keeping the set/).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.players.keys).to eq(players)
+      expect(session.output.profile).to eq(:low)
       expect { MB::Sound.panic }.to output(/\Apanic: stopped 1 player/).to_stderr
-      MB::Sound::Session.default.close
+      session.close
 
       MB::Sound.master { |mix| mix.softclip }
-      expect { expect(MB::Sound.live_midi_latency).to eq(nil) }.to output(/`latency :low`/).to_stderr
-      expect(MB::Sound::Session.default.output.profile).to eq(:default)
+      session = MB::Sound::Session.default
+      session.output
+      expect { expect(MB::Sound.live_midi_latency).to eq(:low) }.to output(/:low latency profile, keeping the set/).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.master_bypassed?).to eq(false)
+      expect(session.output.profile).to eq(:low)
     end
 
     # arm-low-1: `track :piano, piano` then `arm :piano` switched outputs
@@ -89,17 +101,33 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
       expect { expect(MB::Sound.live_midi_latency).to eq(:low) }.not_to output.to_stderr
     end
 
-    it 'leaves the output of a session holding a set whose output is open, saying how to get :low' do
+    it 'switches a session holding a set whose output is open to :low in place, keeping the set' do
       MB::Sound.track(:piano) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
+      MB::Sound.knob(:cut, 0.5)
+      MB::Sound.scene(:a)
       session = MB::Sound::Session.default
       session.output # (opened, as a first sound opens it)
-      expect { expect(MB::Sound.live_midi_latency).to eq(nil) }.to output(
-        /\ALive MIDI: staying on the :default latency \(about 63 ms from key to sound\) while the session holds the 1 track \(:piano\); for about 18 ms, run `latency :low` \(it keeps the set\), or start with AUDIO_PROFILE=low\n\z/
+      expect { expect(MB::Sound.live_midi_latency).to eq(:low) }.to output(
+        /\ALive MIDI: using the :low latency profile, keeping the set \(/
       ).to_stderr
       expect(MB::Sound::Session.default).to equal(session)
       expect(session.arrangement.tracks.keys).to eq([:piano])
+      expect(session.held_parts(names: true).join(' ')).to match(/knob.*scene|scene.*knob/)
+      expect(session.output.profile).to eq(:low)
+      expect(MB::Sound::Session.output_chosen?).to eq(false)
+      expect { expect(MB::Sound.live_midi_latency).to eq(:low) }.not_to output.to_stderr
+    end
+
+    it 'leaves the output of a set it cannot swap in place, saying why and how to get :low' do
+      MB::Sound.track(:piano) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
+      session = MB::Sound::Session.default
+      session.output
+      allow(session).to receive(:replace_output).and_return('a test refusal')
+      expect { expect(MB::Sound.live_midi_latency).to eq(nil) }.to output(
+        /\ALive MIDI: staying on the :default latency \(about 63 ms from key to sound\) while the session holds the 1 track \(:piano\), since the output can't change in place \(a test refusal\); for about 18 ms, start with AUDIO_PROFILE=low \(`latency :low` would start a new session without the set\)\n\z/
+      ).to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
       expect(session.output.profile).to eq(:default)
-      expect(MB::Sound.live_midi_latency(quiet: true)).to eq(nil)
       # (once per cause: one Enter on a MIDI source asked four times;
       # desktop-notes-5)
       expect { 3.times { expect(MB::Sound.live_midi_latency).to eq(nil) } }.not_to output.to_stderr
@@ -128,7 +156,7 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
       expect(session.output_open?).to eq(false)
     end
 
-    it 'keeps sessions holding any kind of set state' do
+    it 'keeps every kind of set state through the switch' do
       {
         knob: -> { MB::Sound.knob(:cut, 0.5) },
         bus: -> { MB::Sound.bus(:wet) { |sig| sig } },
@@ -139,8 +167,11 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
         build.call
         session = MB::Sound::Session.default
         session.output # (opened: an unopened one takes :low, see above)
-        expect { expect(MB::Sound.live_midi_latency).to eq(nil) }.to output(/staying on the :default latency/).to_stderr, what.to_s
-        expect(session).not_to be_closed, what.to_s
+        held = session.held_parts(names: true)
+        expect { expect(MB::Sound.live_midi_latency).to eq(:low) }.to output(/keeping the set/).to_stderr, what.to_s
+        expect(MB::Sound::Session.default).to equal(session), what.to_s
+        expect(session.held_parts(names: true)).to eq(held), what.to_s
+        expect(session.output.profile).to eq(:low), what.to_s
         expect { MB::Sound.reset_scheduler }.to output(/cancelled 1 scheduled block/).to_stderr if what == :scheduled
         session.close
       end

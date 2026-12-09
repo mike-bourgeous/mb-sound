@@ -665,14 +665,17 @@ module MB
       # :piano, piano` then `arm :piano`), and a line pinned to the default
       # session (Session.with_context: the MIDI ports pane's Enter runs
       # `wire midi("name")` that way), since no new session starts.  Once
-      # the output is open, switches only an unpinned session holding
-      # nothing a new session would lose (Session#held_parts: no players,
-      # tracks, knobs, scenes, buses, racks, flow, master chain, or
-      # scheduled blocks), since that restarts the session; otherwise
-      # prints one line saying how to get the :low profile (arm-low-1:
-      # `track :piano, piano` then `arm :piano` closed the session holding
-      # the track, and arm went on with the closed one).  Lines pinned to
-      # another session, and take replays, change nothing.  Returns :low
+      # the output is open, an unpinned line changes it in place
+      # (Session#replace_output; ux-friction-11, the maintainer: "Yes,
+      # now"), keeping the tracks, knobs, scenes, players, and everything
+      # else the session holds.  An output that can't change in place (CUE
+      # on ports) stays, with one line saying why and how to get :low: the
+      # switch never starts a new session for a set (arm-low-1: `track
+      # :piano, piano` then `arm :piano` closed the session holding the
+      # track).  A line pinned to the session leaves an open output alone
+      # (the swap waits for the render thread, which a scheduled block runs
+      # on); lines pinned to another session, and take replays, change
+      # nothing.  Returns :low
       # when the session plays (or will play) through the :low profile.
       #
       # Example (bin/sound.rb; #midi calls it):
@@ -696,17 +699,38 @@ module MB
         held << 'master effects' if held.empty? && !session.master_bypassed?
         return :low if out.nil? && session.idle? && give_low_output(session, quiet, kept: !held.empty?)
 
-        if pinned || !(held.empty? && session.idle?)
-          # (once per cause: one Enter on a MIDI source opened several
+        if pinned
+          # (a pane key's line or a scheduled block may run on a thread the
+          # swap waits for, so a pinned line leaves an open output alone;
+          # once per cause: one Enter on a MIDI source opened several
           # inputs, each asking; desktop-notes-5)
-          note = kept_latency_note(out, held)
+          note = kept_latency_note(out, [])
           warn note unless quiet || !Internal.first_for_cause?(:kept_latency, [session.object_id, note])
           return nil
         end
 
-        switch_output(MB::Sound.output(output_type: :device, channels: 2, shared: false, profile: :low), chosen: false)
-        warn 'Live MIDI: using the :low latency profile (-L, AUDIO_PROFILE, or `latency` choose another)' unless quiet
-        :low
+        # (the maintainer, 2026-12-09, to "should the automatic switch swap
+        # in place too?": "Yes, now"; the output changes inside the session
+        # (Session::OutputSwap), so tracks, scenes, knobs, and players stay)
+        low = MB::Sound.output(output_type: :device, channels: 2, shared: false, profile: :low)
+        reason = session.replace_output(low)
+        if reason.nil?
+          retarget_live_midi if respond_to?(:retarget_live_midi, true)
+          warn "Live MIDI: using the :low latency profile#{', keeping the set' unless held.empty?} (-L, AUDIO_PROFILE, or `latency` choose another)" unless quiet
+          return :low
+        end
+
+        if held.empty? && session.idle?
+          # (nothing a new session would lose)
+          switch_output(low, chosen: false)
+          warn 'Live MIDI: using the :low latency profile (-L, AUDIO_PROFILE, or `latency` choose another)' unless quiet
+          return :low
+        end
+
+        low.close
+        note = kept_latency_note(out, held.empty? ? ['players'] : held, reason: reason)
+        warn note unless quiet || !Internal.first_for_cause?(:kept_latency, [session.object_id, note])
+        nil
       end
 
       # Sets master effects that the whole background mix (see #bg) runs
@@ -1864,11 +1888,12 @@ module MB
       end
 
       # The one line #live_midi_latency prints when it leaves the output
-      # +out+ (nil if not opened yet) alone because the session holds
-      # +held+ (Session#held_parts), or (+held+ empty) because the line
-      # runs pinned to the session (a pane key's line can't start a new
-      # one): the latency now and the order that gets :low.
-      def kept_latency_note(out, held)
+      # +out+ (nil if not opened yet) alone because it can't change in
+      # place (+reason+, Session#output_swap_refusal) while the session
+      # holds +held+ (Session#held_parts), or (+held+ empty) because the
+      # line runs pinned to the session (a pane key's line or a scheduled
+      # block): the latency now and the order that gets :low.
+      def kept_latency_note(out, held, reason: nil)
         profile = out.respond_to?(:profile) ? out.profile : :default # (a new DeviceOutput's without AUDIO_PROFILE, which skips the switch)
         typical = MIDI::LiveSource::TYPICAL_LATENCY
         now = typical[profile] ? " (about #{(typical[profile] * 1000).round} ms from key to sound)" : ''
@@ -1878,12 +1903,12 @@ module MB
             "scheduled block keeps its session; #{low}run `latency :low` at the console, or start with AUDIO_PROFILE=low"
         end
 
-        # (ux-friction-10: `latency :low` keeps the set since the output
-        # changes in place; opening live MIDI still leaves a session with a
-        # set as it is)
+        # (ux-friction-11: the automatic switch changes the output in place
+        # like `latency :low`, so this line comes only when it can't, e.g.
+        # CUE on ports, whose output takes twice the channels)
         "Live MIDI: staying on the #{profile.inspect} latency#{now} while the session holds " \
-          "the #{Session::SetClear.join_parts(held)}; #{low}run `latency :low` (it keeps the set), " \
-          'or start with AUDIO_PROFILE=low'
+          "the #{Session::SetClear.join_parts(held)}, since the output can't change in place (#{reason}); " \
+          "#{low}start with AUDIO_PROFILE=low (`latency :low` would start a new session without the set)"
       end
 
       # Ends a render whose sounds ended at session frame +ended+ (see
