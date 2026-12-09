@@ -690,7 +690,19 @@ module MB
 
         known = (layouts.keys + tile_layouts.keys + saved_layouts).uniq
         hint = DidYouMean::SpellChecker.new(dictionary: known.map(&:to_s)).correct(name.to_s).first
-        raise ArgumentError, "No layout #{name.inspect}#{hint ? " (did you mean :#{hint}?)" : ''} (layouts: #{known.map(&:inspect).join(', ')})"
+        raise ArgumentError, "No layout #{name.inspect}#{hint ? " (did you mean :#{hint}?)" : ''} (layouts: #{known.map(&:inspect).join(', ')})#{missing_layout_note(name)}"
+      end
+
+      # The end of .layout_named's refusal of +name+ (ux-friction-10: the
+      # maintainer's `ui :mine`, a layout he saved before, on the Mac where
+      # the user data folder is another than in a container): a pane by
+      # that name and how to show it, then the folder saved layouts load
+      # from and how to share one between machines.
+      def self.missing_layout_note(name)
+        pane = [name, name.to_s.delete_suffix('s').to_sym, :"#{name}s"].find { |n| panes.key?(n) }
+        note = pane ? "; #{pane.inspect} is a pane: ui.show #{pane.inspect} puts it on the screen" : ''
+        "#{note}; saved layouts load from #{layouts_dir} (ui.save writes there; a layout saved on another machine or in a container " \
+          'is in that one\'s folder: MB_SOUND_UI_DIR points both at one)'
       end
 
       # Names of layouts saved in .layouts_dir.

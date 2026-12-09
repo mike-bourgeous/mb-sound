@@ -45,7 +45,9 @@ module MB
         # The render thread, before each buffer: the state that buffer
         # plays in (:playing, :fading_out, :paused, :fading_in).
         def next_pause_state
-          @pause_state = TRANSITIONS.fetch([@pause_state, @paused ? :pause : :play])
+          # (an output swap asks for a pause until the old output has faded
+          # out: OutputSwap)
+          @pause_state = TRANSITIONS.fetch([@pause_state, @paused || @swapping ? :pause : :play])
         end
 
         # +bufs+ faded for the buffer's pause state: out over the last

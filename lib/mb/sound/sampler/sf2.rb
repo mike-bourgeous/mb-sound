@@ -175,8 +175,18 @@ module MB
               return "#{file}: no preset matches #{@query.inspect}#{close}"
             end
             matching = @query ? " matching #{@query.inspect}" : ''
-            (["#{file}: #{@presets.length} preset#{'s' if @presets.length != 1}#{matching}"] + @presets.map(&:to_s)).join("\n")
+            head = "#{file}: #{@presets.length} preset#{'s' if @presets.length != 1}#{matching}"
+            return ([head] + @presets.map(&:to_s)).join("\n") if @query || @presets.length <= LONG
+
+            # (ux-friction-10: the maintainer paged a 189-line list three
+            # times, `pp` and `; nil` included, to choose an EP)
+            search = ".presets('pad') lists the presets named with a word"
+            (["#{head} (#{search})"] + @presets.map(&:to_s) + ["(#{@presets.length} presets; #{search})"]).join("\n")
           end
+
+          # Lists longer than this many presets (a terminal page) say how to
+          # search, first and last.
+          LONG = 24
 
           def inspect = to_s
 

@@ -100,25 +100,36 @@ module MB
         end
 
         # Records the master bus to +path+ from the launch point (+at+;
-        # right away by default) until #stop_recording.  +output+ replaces
+        # right away by default) until #stop_recording, or for +frames+
+        # frames when given (stopping by itself, sooner by #stop_recording;
+        # PlaybackMethods' `rec_audio 8.bars`).  +output+ replaces
         # the file output (an object with #write and #close, e.g. for
         # specs).  While a take replays, nothing is written (render the
         # replay with -o instead), but the change is still made, so later
         # changes keep their recorded landing times.  Returns the Change;
         # #recordings lists the Recorders.
-        def record_audio(path, at: nil, start_time: nil, overwrite: false, output: nil)
+        def record_audio(path, at: nil, start_time: nil, overwrite: false, output: nil, frames: nil)
           point = at || LaunchPoint::NONE
           time = start_time && !point.given? ? start_time.to_r : launch_time(point, [], default: nil)
+          data = { path: path.to_s }
+          data[:frames] = frames if frames
 
           if Session.context&.replaying?
-            return change(:record, :audio, time, data: { path: path.to_s, replay: true }) { |_t| }
+            return change(:record, :audio, time, data: data.merge(replay: true)) { |_t| }
           end
 
           rec = Recorder.new(path.to_s, channels: @channels, sample_rate: output_open? ? sample_rate : 48000, output: output, overwrite: overwrite)
-          change(:record, :audio, time, data: { path: path.to_s }) { |_t|
-            rec.start(@landing_frame || @frame)
+          change(:record, :audio, time, data: data) { |_t|
+            start = @landing_frame || @frame
+            rec.start(start)
+            rec.stop(start + frames) if frames
             @recording_lock.synchronize { @recordings << rec }
           }
+        end
+
+        # The recordings of the master bus still running (Recorders).
+        def recording_audio
+          @recording_lock.synchronize { @recordings.reject(&:finished?) }
         end
 
         # Records +frames+ frames of the master bus into +output+ (an object

@@ -27,6 +27,16 @@ module MB
         # with nothing held.  +steps:+ adds a pitch offset per step (an
         # Array cycled, in degrees of +scale:+ or Intervals), e.g. [0, 0, 12, 7].
         #
+        # Rhythm: +rate+ is one step length, or an Array of them cycled per
+        # step (ux-friction-10, the maintainer's comment on
+        # `.arp(:updown, [1.n4, 1.n8])`: "Would be nice to have duration
+        # sequences for the arpeggiator"), as an echo's Array of gaps.  The
+        # list repeats on the grid from bar 1 (or from the first key with
+        # +start: :key+): `[1.n4, 1.n8]` plays steps on 0, 1/4, 3/8, 5/8,
+        # 3/4, ... of a whole note, each lasting its own duration (its
+        # +gate+ a fraction of it).  A list sets its own rhythm, so it
+        # takes no +swing:+.
+        #
         # Notes last +gate+ of a step (1 is legato, more overlaps).
         # Velocity is the key's (+velocity: nil+), a number, or an Array of
         # factors cycled per step (accents).  +swing:+ (0.5 straight, 0.66
@@ -52,8 +62,13 @@ module MB
           # Clock starts (see the class description).
           STARTS = [:grid, :key, :hybrid].freeze
 
-          # The step length in whole notes.
+          # The step length in whole notes (the longest of a list of them;
+          # see #rates).
           attr_reader :rate
+
+          # The step lengths in whole notes cycled per step (a frozen Array),
+          # or nil for one rate.
+          attr_reader :rates
 
           # The mode (see MODES).
           attr_reader :mode
@@ -69,9 +84,22 @@ module MB
             raise ArgumentError, "Arp swing must be from 0 to 1 (exclusive; got #{swing.inspect})" unless swing.is_a?(Numeric) && swing > 0 && swing < 1
 
             @mode = mode
-            @rate_param = Param.param?(rate) ? Param.wrap(rate, 'Arp rate') : nil
-            @rate = @rate_param ? 1/16r : Sequence::Duration.whole_notes(rate) # (a param: read at each step)
-            @rate_label = rate.is_a?(Integer) ? "n#{rate}" : Param.label(rate)
+            @rates = rate.is_a?(Array) ? Arp.rate_list(rate) : nil
+            raise ArgumentError, "Arp swing goes with one rate; a list of durations (#{Arp.list_label(rate)}) sets its own rhythm" if @rates && swing != 0.5
+            @rate_param = !@rates && Param.param?(rate) ? Param.wrap(rate, 'Arp rate') : nil
+            @rate = if @rates then @rates.max
+                    elsif @rate_param then 1/16r # (a param: read at each step)
+                    else Sequence::Duration.whole_notes(rate)
+                    end
+            if @rates
+              # (where each step of the list starts within one cycle of it)
+              @cycle = @rates.sum
+              @starts = @rates.each_with_object([0r]) { |r, list| list << list.last + r }[0...-1].freeze
+            end
+            @rate_label = if @rates then Arp.list_label(rate)
+                          elsif rate.is_a?(Integer) then "n#{rate}"
+                          else Param.label(rate)
+                          end
             @scale = Scale[scale, root]
             @octave_step = Steps.new(step, scale: @scale)
             @octaves = octaves
@@ -134,6 +162,27 @@ module MB
             @rate = Arp.rate_of(ValueSource.value_at(@rate_param, wn, transport: transport, stream: @reading))
           end
 
+          # A list of step lengths (Arp's +rate+ as an Array) as frozen
+          # whole notes: Integer note divisions, Durations, or Rationals.
+          def self.rate_list(list)
+            raise ArgumentError, 'An arp rate list needs at least one duration' if list.empty?
+            list.map { |r|
+              if r.is_a?(Array) || Param.param?(r)
+                raise ArgumentError, "An arp rate list holds durations (1.n8, 16, 1/8r), not #{r.is_a?(Array) ? 'lists' : 'moving values'} (got #{list_label(list)})"
+              end
+              w = Sequence::Duration.whole_notes(r)
+              raise ArgumentError, "Arp durations must be positive (got #{list_label(list)})" unless w > 0
+              w
+            }.freeze
+          end
+
+          # +list+ as written, for labels and messages: `[n4, n8]`.
+          def self.list_label(list)
+            "[#{list.map { |r| r.is_a?(Integer) ? "n#{r}" : Param.label(r) }.join(', ')}]"
+          rescue StandardError
+            list.inspect
+          end
+
           # A rate param's value as whole notes: Integers and Floats of 1 or
           # more are note divisions (16 = a 16th; Floats rounded), Durations
           # and smaller numbers whole notes.
@@ -161,7 +210,7 @@ module MB
                 # They may have stopped or restarted the clock
                 if next_step(from) == step
                   play_step(*step)
-                  @next_step = step[0] == @immediate ? hybrid_next(step[0]) : step[0] + rate_at(step[0])
+                  @next_step = step[0] == @immediate ? hybrid_next(step[0]) : (@rates ? list_step_after(step[0]) : step[0] + rate_at(step[0]))
                   @immediate = nil if step[0] == @immediate
                 end
               else
@@ -192,12 +241,44 @@ module MB
             return @next_step if @next_step
 
             now = timeline_at(from)
+            return @next_step = list_step_from(now) if @rates
+
             rate = rate_at(now)
             @next_step = if @start == :key && @origin
                            @origin + ((now - @origin) / rate).ceil * rate
                          else
                            (now / rate).ceil * rate
                          end
+          end
+
+          # The first step of a rate list (see #rates) at or after timeline
+          # position +wn+: the list repeats from the clock's origin (bar 1,
+          # or the first key with start: :key).
+          def list_step_from(wn)
+            origin = @start == :key && @origin ? @origin : 0r
+            base = origin + ((wn - origin) / @cycle).floor * @cycle
+            @starts.each do |s|
+              return base + s if base + s >= wn
+            end
+            base + @cycle
+          end
+
+          # The step of a rate list after the step at +wn+ (on the list's
+          # grid).
+          def list_step_after(wn)
+            origin = @start == :key && @origin ? @origin : 0r
+            base = origin + ((wn - origin) / @cycle).floor * @cycle
+            i = @starts.rindex { |s| base + s <= wn } || 0
+            base + (i + 1 < @starts.length ? @starts[i + 1] : @cycle)
+          end
+
+          # The step after the step at +step_wn+: the next grid step (a rate
+          # list's next step, or one rate later), or for an off-grid first
+          # step (start: :hybrid) the grid step at least half a step later.
+          def following_step(step_wn)
+            return hybrid_next(step_wn) if step_wn == @immediate
+            return list_step_after(step_wn) if @rates
+            step_wn + (@rate_param ? rate_at(step_wn) : @rate)
           end
 
           # Every other step is late by the swing (0.5 = straight).
@@ -221,9 +302,10 @@ module MB
                   @next_step = now
                 elsif @start == :hybrid
                   @next_step = now
-                  @immediate = (now % @rate == 0) ? nil : now
+                  on_grid = @rates ? list_step_from(now) == now : now % @rate == 0
+                  @immediate = on_grid ? nil : now
                 else
-                  @next_step = (now / @rate).ceil * @rate
+                  @next_step = @rates ? list_step_from(now) : (now / @rate).ceil * @rate
                 end
               end
               @held.reject! { |h| h.channel == e.channel && h.note == e.note }
@@ -299,7 +381,7 @@ module MB
                      end
 
             offset = @offsets && @offsets[@index % @offsets.length]
-            following = step_wn == @immediate ? hybrid_next(step_wn) : step_wn + (@rate_param ? rate_at(step_wn) : @rate)
+            following = following_step(step_wn)
             length = (stream_time_at(swung(following)) - step_time)
             length = transport.seconds_of(@rate) if length <= 0
             off_time = step_time + length * @gate
@@ -317,9 +399,18 @@ module MB
           end
 
           # The first grid step at least half a step after an immediate
-          # first step at +wn+ (start: :hybrid).
+          # first step at +wn+ (start: :hybrid; for a rate list, half the
+          # step the key fell in).
           def hybrid_next(wn)
+            return list_step_from(wn + (list_step_after(wn) - list_step_before(wn)) / 2) if @rates
             ((wn + @rate / 2) / @rate).ceil * @rate
+          end
+
+          # The step of a rate list at or before +wn+.
+          def list_step_before(wn)
+            origin = @start == :key && @origin ? @origin : 0r
+            base = origin + ((wn - origin) / @cycle).floor * @cycle
+            base + @starts[@starts.rindex { |s| base + s <= wn } || 0]
           end
 
           def step_velocity(played)

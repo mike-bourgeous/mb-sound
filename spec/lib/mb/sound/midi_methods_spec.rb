@@ -94,7 +94,7 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
       session = MB::Sound::Session.default
       session.output # (opened, as a first sound opens it)
       expect { expect(MB::Sound.live_midi_latency).to eq(nil) }.to output(
-        /\ALive MIDI: staying on the :default latency \(about 63 ms from key to sound\), since a new output would start a new session without the 1 track \(:piano\); for about 18 ms, run `latency :low` before building the set, or start with AUDIO_PROFILE=low\n\z/
+        /\ALive MIDI: staying on the :default latency \(about 63 ms from key to sound\) while the session holds the 1 track \(:piano\); for about 18 ms, run `latency :low` \(it keeps the set\), or start with AUDIO_PROFILE=low\n\z/
       ).to_stderr
       expect(MB::Sound::Session.default).to equal(session)
       expect(session.arrangement.tracks.keys).to eq([:piano])
@@ -104,7 +104,7 @@ RSpec.describe(MB::Sound::MidiMethods, :aggregate_failures) do
       # desktop-notes-5)
       expect { 3.times { expect(MB::Sound.live_midi_latency).to eq(nil) } }.not_to output.to_stderr
       MB::Sound.track(:organ) { |c| MB::Sound.synth(c) { |v| v.hz.sine * v.amp_env } }
-      expect { MB::Sound.live_midi_latency }.to output(/without the 2 tracks/).to_stderr
+      expect { MB::Sound.live_midi_latency }.to output(/while the session holds the 2 tracks/).to_stderr
     end
 
     it 'keeps :default for a set when chosen with latency :default or AUDIO_PROFILE (the way back)' do

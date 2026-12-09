@@ -244,24 +244,99 @@ module MB
         when Sequence::Clip, Sequence::Kit
           slices.chop(*steps, per: per, reverse: reverse || :mark, pitch: pitch.nil? ? :mark : pitch)
         else
-          raise ArgumentError, "chop takes slices (rec.slices(16)) or a drummer (a grid or drum clip) first, got #{slices.inspect}"
+          # (ux-friction-10: the maintainer's `chop d` with d from #read; the
+          # message printed both whole channels)
+          hint = if slices.is_a?(Sample) then ' (a Sample: slice it first, chop(rec.slices(16), ...))'
+                 elsif SamplerMethods.audio_channels?(slices) || slices.is_a?(String) then ' (a sound: slice it first, chop(Sample[it].slices(16), ...))'
+                 end
+          raise ArgumentError, "chop takes slices (rec.slices(16)) or a drummer (a grid or drum clip) first, got #{SamplerMethods.brief(slices)}#{hint}"
         end
       end
 
       # A synth playing MIDI +source+ (a clip, stream, file, live MIDI) on
-      # +instrument+ (a Sampler::Instrument, Sample, or Slices) with
-      # +voices+ (1 by default; see Sampler::Instrument#sampler).
+      # +instrument+ (a Sampler::Instrument, Sample, Slices, SoundFont, a
+      # sound file's path, or audio as #read gives it: an Array of
+      # channels) with +voices+ (1 by default; see
+      # Sampler::Instrument#sampler).
+      #
+      # With one argument, the instrument a track plays from the keys
+      # (ux-friction-10: the maintainer's `sampler 'take.flac'`,
+      # `sampler(rec)`, and `sampler(:q, rec)`): a Sample (or a path, or
+      # #read's channels) on every key from its root (Sample#instrument),
+      # Slices on their keymap.
       #
       #     bg :breaks, sampler(amen, brk)
-      def sampler(source, instrument, voices: 1, **options, &block)
-        inst = case instrument
-               when Sampler::Instrument then instrument
-               when Sample::Slices then instrument.instrument
-               when Sample then instrument.to_instrument
-               when Sampler::SF2::Font then instrument.instrument
-               else raise ArgumentError, "Give sampler an Instrument, Sample, or Slices (got #{instrument.inspect})"
-               end
+      #     track :keys, sampler('take.flac')    # then arm :keys (or bg :keys, clip)
+      def sampler(source, instrument = (one = true; nil), voices: 1, **options, &block)
+        if one
+          unless options.empty? && block.nil? && voices == 1
+            raise ArgumentError, 'sampler(sound) is the instrument alone and takes no options; sampler(clip, sound, voices: 4) plays a clip on it'
+          end
+          return SamplerMethods.instrument_of(source) {
+            'sampler takes a source and an instrument (sampler(clip, sample)), or one sound for its instrument on the keys ' \
+              "(sampler(Sample['take.flac']), sampler('take.flac')); got #{SamplerMethods.brief(source)}"
+          }
+        end
+
+        SamplerMethods.check_sampler_source(source)
+        inst = SamplerMethods.instrument_of(instrument) {
+          "Give sampler an Instrument, Sample, Slices, or sound file second (got #{SamplerMethods.brief(instrument)})"
+        }
         inst.sampler(source, voices: voices, **options, &block)
+      end
+
+      # The Sampler::Instrument for +sound+ (#sampler's instrument): an
+      # Instrument, Slices (their keymap), a Sample (Sample#instrument), a
+      # SoundFont (its first preset), a sound file's path, or audio data
+      # as #read gives it (an Array of channels, or a Numo array).  Raises
+      # ArgumentError with the block's message for anything else.
+      def self.instrument_of(sound)
+        case sound
+        when Sampler::Instrument then sound
+        when Sample::Slices then sound.instrument
+        when Sample then sound.instrument
+        when Sampler::SF2::Font then sound.instrument
+        when String, Pathname then Sample[sound].instrument
+        else
+          raise ArgumentError, yield unless audio_channels?(sound)
+
+          Sample[sound].instrument
+        end
+      end
+
+      # True for audio as #read gives it: a Numo array, or a nonempty Array
+      # of them (one per channel).
+      def self.audio_channels?(v)
+        v.is_a?(Numo::NArray) || (v.is_a?(Array) && !v.empty? && v.all?(Numo::NArray))
+      end
+
+      # +v+ for a message: audio data by its size (the console printed whole
+      # arrays before), anything else inspected and cut to a line.
+      def self.brief(v)
+        if audio_channels?(v)
+          chans = v.is_a?(Array) ? v : [v]
+          return "#{chans.length} channel#{'s' if chans.length != 1} of #{chans.first.size} samples (audio; Sample[it] makes a Sample)"
+        end
+        text = v.inspect
+        text.length > 100 ? "#{text[0, 97]}..." : text
+      end
+
+      # Raises with the working form when #sampler's +source+ (what plays
+      # the keys) is a sound or a name instead (ux-friction-10: the
+      # maintainer's `sampler(z, z)`, `sampler(:q, z)`, and
+      # `sampler(keys, z)` said "Cannot make a MIDI stream from ...").
+      def self.check_sampler_source(source)
+        sound = source.is_a?(Sample) || source.is_a?(Sample::Slices) || source.is_a?(Sampler::Instrument) || audio_channels?(source)
+        keys = source.class.name.to_s.start_with?('MB::Sound::UI::')
+        return unless sound || keys || source.is_a?(Symbol)
+
+        name = source.is_a?(Symbol) ? source.inspect : ':keys'
+        first = if sound then 'the first is what plays the sound (a clip, midi, a MIDI file), the second the sound'
+                elsif keys then 'the screen\'s keyboard plays a track'
+                else "the first is what plays the sound (a clip, midi, a MIDI file), not a name"
+                end
+        raise ArgumentError, "sampler(source, instrument): #{first}; for a sound on #{name}'s keys: " \
+                             "track #{name}, sampler(sound) (or sound.instrument), then arm #{name} or bg #{name}, clip"
       end
 
       # A lane of audio regions on the timeline (regions-1;

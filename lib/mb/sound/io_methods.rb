@@ -14,6 +14,11 @@ module MB
       # If +:metadata_out+ is an unfrozen Hash, then metadata from the file
       # will be written into the Hash.
       #
+      # For sampling, `Sample['file']` reads a file as a Sample instead (it
+      # plays with `play`, and `.reverse`, `.slices(16)`, and `.instrument`
+      # make it play backward, cut it, or put it on a track's keys);
+      # `Sample[channels]` makes one from what this returns.
+      #
       # See MB::Sound::FFMPEGInput for more flexible sound input.
       def read(filename, max_frames: nil, sample_rate: 48000, metadata_out: nil, channels: nil)
         input = file_input(filename, resample: sample_rate, channels: channels)

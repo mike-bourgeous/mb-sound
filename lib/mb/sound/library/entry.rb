@@ -210,6 +210,34 @@ module MB
           raise NoMethodError, "#{head_path}.loop: #{hint}"
         end
 
+        # Clip transforms a generator or clip entry takes as its clip does,
+        # called with its defaults first (ux-friction-10: the maintainer's
+        # `L.gen.pentatonic_bass.echo`, after `L.gen.beat.techno.transpose(4)`
+        # in ux-friction-4; both needed `.call` first): methods that return
+        # a clip.  Clips print the call (`L.gen.pentatonic_bass(seed:
+        # 7).echo(...)`), so saved and printed Ruby keeps one form.  Verbs
+        # that play or show (synth, sampler, show) and operators stay on the
+        # clip, since other code asks entries whether they answer to them.
+        CLIP_FORWARDS = %i[
+          transpose echo arp strum chord legato staccato humanize swing quantize chance maybe every ratchet roll
+          ghost_chords shift rotate groove vel velocity note_length reverse retrograde stretch permute shuffle truncate
+          dotted double_dotted triplet doubletime double_time halftime half_time within degrees lock snap fill nofill
+          repeat rhythm tween
+        ].freeze
+
+        # Generator and clip entries take CLIP_FORWARDS as their clip does
+        # (see there); anything else is Ruby's NoMethodError, whose console
+        # guesses (ErrorFormat#entry_guess) name the working form.
+        # respond_to? stays false for them on purpose: code that asks an
+        # object whether it is a clip must not take an entry for one.
+        def method_missing(name, *args, **kwargs, &block)
+          return super unless %i[generator clip].include?(kind) && CLIP_FORWARDS.include?(name) && Sequence::Clip.method_defined?(name)
+
+          call.public_send(name, *args, **kwargs, &block)
+        end
+
+        def respond_to_missing?(name, include_private = false) = super
+
         # A Proc calling the entry (`sig.then(&L.fx.hall)`).
         def to_proc
           method(:call).to_proc

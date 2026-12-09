@@ -96,7 +96,8 @@ module MB
 
         # Returns an arpeggiator stream: the held keys played one at a time,
         # one every +rate+ (an Integer note division like 16, a Duration
-        # like 1.n16.t, or Rational whole notes), locked to the session
+        # like 1.n16.t, or Rational whole notes; an Array of them is a
+        # rhythm cycled per step, `[1.n4, 1.n8]`), locked to the session
         # timeline's grid (see Transform::Arp).  +mode+ is one of
         # Transform::Arp::MODES (:up, :down, :updown, :downup, :up_down,
         # :down_up, :played, :random, :converge, :diverge, :pinky, :thumb,
@@ -119,6 +120,7 @@ module MB
         #     midi.arp(:up, 16, octaves: 2)
         #     midi.arp(:updown, 1.n16.t, gate: 0.9, latch: true)
         #     riff.arp(:converge, 32, steps: [0, 7, 12], swing: 0.6)
+        #     riff.arp(:updown, [1.n4, 1.n8])            # a long step, a short one, cycled
         def arp(mode = :up, rate = 16, **options)
           Stream.new(Transform::Arp.new(self, mode, rate, **options))
         end
@@ -557,10 +559,11 @@ module MB
 
         # #arp's mode (a Symbol) and rate (an Integer division, a Duration,
         # a Rational) in either order: `arp(16, :up)` is `arp(:up, 16)`.
-        ARP_SIGNATURE = ArgTypes.register([:notes, :arp], ArgTypes::Signature.new(:arp, receiver: 'notes', params: [
+        ARP_SIGNATURE = ArgTypes.register([:notes, :arp], ArgTypes::Signature.new(:arp, receiver: 'notes', lists: true, params: [
           ArgTypes::Param.new(name: :mode, primary: true, types: { name: 'the order (Transform::Arp::MODES: :up, :down, ...)' }),
           ArgTypes::Param.new(name: :rate, default: 16, types: {
-            number: 'a note division (16 is sixteenths)', duration: 'one step (1.n16.t)', ratio: 'one step in whole notes (1/16r)',
+            number: 'a note division (16 is sixteenths)', duration: 'one step (1.n16.t; an Array of steps is cycled: [1.n4, 1.n8])',
+            ratio: 'one step in whole notes (1/16r)',
           }),
         ]))
 
