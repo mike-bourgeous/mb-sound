@@ -1,11 +1,12 @@
 # DSL node methods on library effects (fx-entries-1; the maintainer's pick
 # of 2026-12-09, "Chain on entries", after a console take tried
-# `fx :drums, L.fx.room_smash.limit.limit`): an effect or master entry
+# `fx :drums, l.fx.room_smash.limit.limit`): an effect or master entry
 # given a DSL method is a new effect, the entry's effect followed by the
 # method, wherever an effect goes, printed and saved as written.
 RSpec.describe(MB::Sound::Library::Composed, :aggregate_failures) do
-  L = MB::Sound::L unless defined?(L)
-  KEYS = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4, MB::Sound::E4, MB::Sound::G4).n8.loop
+  # The library's heads, and a riff for tracks
+  def l = MB::Sound::L
+  def keys = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4, MB::Sound::E4, MB::Sound::G4).n8.loop
 
   before { @sessions = [] }
   after {
@@ -35,7 +36,7 @@ RSpec.describe(MB::Sound::Library::Composed, :aggregate_failures) do
   end
 
   it 'makes a new frozen effect from an effect or master entry, leaving the entry as it was' do
-    smash = L.fx.room_smash
+    smash = l.fx.room_smash
     c = smash.limit
     expect(c).to be_a(described_class)
     expect(c).to be_frozen
@@ -56,12 +57,12 @@ RSpec.describe(MB::Sound::Library::Composed, :aggregate_failures) do
     expect(smash.limit(ceiling: -2.db)).not_to eq(c)
 
     # A mastering entry composes too, into an effect
-    m = L.master.club.limit
+    m = l.master.club.limit
     expect([m.kind, m.to_ruby]).to eq([:effect, 'L.master.club.limit'])
   end
 
   it 'plays exactly like the effect followed by the method, through call, then, and to_proc' do
-    smash = L.fx.room_smash
+    smash = l.fx.room_smash
     ref = render(->(sig) { smash.(sig).limit(ceiling: -3.db) })
     expect(ref.abs.max).to be > 0.01
     expect(render(->(sig) { smash.limit(ceiling: -3.db).(sig) })).to eq(ref)
@@ -70,14 +71,14 @@ RSpec.describe(MB::Sound::Library::Composed, :aggregate_failures) do
     expect(render(->(sig) { smash.(sig).limit.limit })).to eq(render(->(sig) { smash.limit.limit.(sig) }))
 
     # (a graph built with it prints the calls it made, and rebuilds the same)
-    g = MB::Sound::Tone.new(frequency: 220).saw.then(&L.fx.hall.lp4(3000))
+    g = MB::Sound::Tone.new(frequency: 220).saw.then(&l.fx.hall.lp4(3000))
     expect(g.to_ruby).to include('reverb(:hall).lp4(3000)')
   end
 
   it 'plays on a track as the list form does, saves as written, and loads back' do
-    composed = L.fx.room_smash.limit(ceiling: -2.db)
-    _, ref = run(->(_s) { MB::Sound.track(:keys, :funk_keys, fx: [L.fx.room_smash, -> { it.limit(ceiling: -2.db) }]); MB::Sound.bg(:keys, KEYS) })
-    s, got = run(->(_s) { MB::Sound.track(:keys, :funk_keys, fx: composed); MB::Sound.bg(:keys, KEYS) })
+    composed = l.fx.room_smash.limit(ceiling: -2.db)
+    _, ref = run(->(_s) { MB::Sound.track(:keys, :funk_keys, fx: [l.fx.room_smash, -> { it.limit(ceiling: -2.db) }]); MB::Sound.bg(:keys, keys) })
+    s, got = run(->(_s) { MB::Sound.track(:keys, :funk_keys, fx: composed); MB::Sound.bg(:keys, keys) })
     expect(got).to eq(ref)
     expect(ref.abs.max).to be > 0.01
     expect(s.arrangement.tracks[:keys].fx).to eq([composed])
@@ -85,8 +86,8 @@ RSpec.describe(MB::Sound::Library::Composed, :aggregate_failures) do
 
     # `fx` swaps it in, in a list too, and the set document prints it as written
     MB::Sound::Session.with_context(session: s) {
-      MB::Sound.track(:pad, :funk_keys, fx: [:juno1, L.fx.hall.lp4(2000)])
-      s.master(L.fx.room_smash.compress(ratio: 4).limit)
+      MB::Sound.track(:pad, :funk_keys, fx: [:juno1, l.fx.hall.lp4(2000)])
+      s.master(l.fx.room_smash.compress(ratio: 4).limit)
     }
     s.process_buffer
     text = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s }
@@ -100,30 +101,30 @@ RSpec.describe(MB::Sound::Library::Composed, :aggregate_failures) do
     @sessions << s2
     MB::Sound::Session.with_context(session: s2) { MB::Sound::GraphIO.load(text, session: s2) }
     expect(s2.arrangement.tracks[:keys].fx).to eq([composed])
-    expect(s2.arrangement.tracks[:pad].fx).to eq([L.fx.chorus.juno1, L.fx.hall.lp4(2000)])
-    expect(s2.master_block.effect).to eq(L.fx.room_smash.compress(ratio: 4).limit)
+    expect(s2.arrangement.tracks[:pad].fx).to eq([l.fx.chorus.juno1, l.fx.hall.lp4(2000)])
+    expect(s2.master_block.effect).to eq(l.fx.room_smash.compress(ratio: 4).limit)
     s2.process_buffer
     text2 = MB::Sound::Session.with_context(session: s2) { MB::Sound::GraphIO::SetWriter.new(s2.arrangement).to_s }
     expect(text2.sub(/saved: "[^"]*"/, '')).to eq(text.sub(/saved: "[^"]*"/, ''))
   end
 
   it 'plays on the master as the block form does' do
-    _, ref = run(->(s) { MB::Sound.track(:keys, :funk_keys); MB::Sound.bg(:keys, KEYS); s.master { |mix| L.fx.room_smash.(mix).limit(ceiling: -6.db) } })
-    s, got = run(->(s) { MB::Sound.track(:keys, :funk_keys); MB::Sound.bg(:keys, KEYS); s.master(L.fx.room_smash.limit(ceiling: -6.db)) })
+    _, ref = run(->(s) { MB::Sound.track(:keys, :funk_keys); MB::Sound.bg(:keys, keys); s.master { |mix| l.fx.room_smash.(mix).limit(ceiling: -6.db) } })
+    s, got = run(->(s) { MB::Sound.track(:keys, :funk_keys); MB::Sound.bg(:keys, keys); s.master(l.fx.room_smash.limit(ceiling: -6.db)) })
     expect(got).to eq(ref)
     expect(ref.abs.max).to be > 0.01
     expect(s.master_info).to eq('master: L.fx.room_smash.limit(ceiling: -6.db)')
   end
 
   it 'refuses blocks and nodes, naming the list and graph forms' do
-    expect { L.fx.hall.delay(0.1) { _1 } }.to raise_error(ArgumentError, /L.fx.hall.delay takes no block on a library effect: fx :track, \[L.fx.hall, ->\{ it.delay\(0.1\) \{ ... \} \}\]/)
-    expect { L.fx.hall.lp4(0.5.hz.lfo.at(300..3000)) }.to raise_error(
+    expect { l.fx.hall.delay(0.1) { _1 } }.to raise_error(ArgumentError, /L.fx.hall.delay takes no block on a library effect: fx :track, \[L.fx.hall, ->\{ it.delay\(0.1\) \{ ... \} \}\]/)
+    expect { l.fx.hall.lp4(0.5.hz.lfo.at(300..3000)) }.to raise_error(
       ArgumentError, /L.fx.hall.lp4: a library effect's settings are plain values.*fx :track, \[L.fx.hall, ->\{ it.lp4\(...\) \}\], or in a graph: sig.then\(&L.fx.hall\).lp4\(...\)/
     )
-    expect { L.fx.hall.limit.call }.to raise_error(ArgumentError, /L.fx.hall.limit takes the signal first/)
-    expect(L.inst.dnb_reese.respond_to?(:limit)).to eq(false)
-    expect(L.fx.hall.respond_to?(:limit)).to eq(true)
-    expect(L.fx.hall.respond_to?(:feedback)).to eq(false)
+    expect { l.fx.hall.limit.call }.to raise_error(ArgumentError, /L.fx.hall.limit takes the signal first/)
+    expect(l.inst.dnb_reese.respond_to?(:limit)).to eq(false)
+    expect(l.fx.hall.respond_to?(:limit)).to eq(true)
+    expect(l.fx.hall.respond_to?(:feedback)).to eq(false)
     expect(MB::Sound::Library::Heads.completions('L.fx.hall.limit.lp')).to eq(['L.fx.hall.limit.lp1', 'L.fx.hall.limit.lp4'])
   end
 
