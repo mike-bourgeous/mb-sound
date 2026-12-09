@@ -2394,7 +2394,10 @@ module MB
         the console says so; for the :low latency while playing armed
         tracks, `latency :low` goes before the tracks; see `help :midi`).
         A wired device (`wire midi('x')`, no track) records like the
-        keyboard.  `rec_audio` records the master bus to a file;
+        keyboard.  `rec_audio` records the master bus to a file until
+        `stop_rec_audio` (`stop` stops players, not recordings), or for a
+        length (`rec_audio 'take.flac', 8.bars`); `capture_audio(8.bars)`
+        records into a Sample to play, reverse, or put on the keys;
         `render` bounces graphs offline (`render 'drop.flac', from: :drop,
         bars: 8 { song }` renders one section, exactly as in the whole
         song; scripts take `--from drop --to breakdown`, and `--take

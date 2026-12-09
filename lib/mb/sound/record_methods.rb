@@ -159,15 +159,50 @@ module MB
       # `sets/` with +repo: true+, else the user data directory, as
       # Take#save chooses; during a lesson, the lesson's folder in the help
       # directory, see Help::LessonRunner#files_dir).  An existing file needs +overwrite: true+.
+      #
+      # A +length+ (a Duration or Length, after the path or alone; a plain
+      # number points at MIDI's #rec) records that long and stops by itself (ux-friction-10: the
+      # maintainer's `rec_audio :clip, 8.bars`); #stop_rec_audio still
+      # stops it sooner.  For a Sample in memory to play, reverse, or put
+      # on the keys, #capture_audio records the same way.
+      #
+      #     rec_audio 'take.flac'          # until stop_rec_audio
+      #     rec_audio 'take.flac', 8.bars  # eight bars
+      #     rec_audio 8.bars, on: :bar     # eight bars from the next bar, to a timestamped file
+      #
       # Returns the journal entry.  Also available as #record_audio.
-      def rec_audio(path = nil, at: nil, on: nil, in: nil, repo: false, overwrite: false)
+      def rec_audio(*args, at: nil, on: nil, in: nil, repo: false, overwrite: false)
         point = LaunchPoint.of(binding) or return nil
-        unless path.nil? || path.is_a?(String)
-          return MB::Sound.live_error(ArgumentError.new("rec_audio takes a file path (got #{path.inspect}); MIDI recording is rec #{path.inspect}"))
-        end
-        record_audio_file(Session.current, path, point, repo: repo, overwrite: overwrite)
+        # (either order; a typed length only: a plain number stays the
+        # pointer to MIDI's rec, omnibus6's "audio has its own command")
+        path = args.find { |a| a.is_a?(String) || a.is_a?(Pathname) }
+        length = args.find { |a| a.is_a?(Sequence::Duration) || a.is_a?(Length) }
+        rest = args.dup
+        rest.delete_at(rest.index { |a| a.equal?(path) }) if path
+        rest.delete_at(rest.index { |a| a.equal?(length) }) if length
+        return MB::Sound.live_error(ArgumentError.new(RecordMethods.rec_audio_usage(args))) unless rest.empty?
+        path = path&.to_s
+        record_audio_file(Session.current, path, point, repo: repo, overwrite: overwrite, length: length)
       end
       alias record_audio rec_audio
+
+      # #rec_audio's refusal of arguments +bad+ (ux-friction-10: the
+      # maintainer's `rec_audio :clip, 8.bars` said "wrong number of
+      # arguments (given 2, expected 0..1)"): what it takes, and the
+      # commands for a playable Sample and for MIDI.
+      def self.rec_audio_usage(bad)
+        text = ->(v) { RubyValue.text(v) rescue v.inspect }
+        sym = bad.find { |a| a.is_a?(Symbol) }
+        num = bad.find { |a| a.is_a?(Numeric) }
+        midi = if sym && num then "; MIDI into a clip on a track is rec #{sym.inspect}, #{text.(num)}"
+               elsif sym then "; MIDI into a clip on a track is rec #{sym.inspect}, 8"
+               elsif num then "; MIDI recording is rec #{text.(num)}"
+               end
+        bars = num ? "#{text.(num)}.bars" : '8.bars'
+        "rec_audio records the master bus to a file: rec_audio 'take.flac', rec_audio 'take.flac', #{bars} (stops by itself), " \
+          "or rec_audio #{bars} (a timestamped file); got #{bad.map(&text).join(', ')}.  " \
+          "For a Sample to play, reverse, or put on the keys: cap = capture_audio(#{bars}), then cap.sample once it is done#{midi}"
+      end
 
       # Stops recording the master bus (see #rec_audio) at the launch point
       # (now by default).  Returns the journal entry.  Also available as
@@ -431,7 +466,7 @@ module MB
         Session.context&.time_for(session)
       end
 
-      def record_audio_file(session, path, point, repo:, overwrite:)
+      def record_audio_file(session, path, point, repo:, overwrite:, length: nil)
         # (Help loads with bin/sound.rb)
         dir = Help::LessonRunner.active&.files_dir if !repo && defined?(Help::LessonRunner)
         dir ||= Take.current.home || (repo && Internal.checkout_dir ? File.join(Internal.checkout_dir, 'sets') : Take.data_dir)
@@ -445,10 +480,19 @@ module MB
           end
         end
 
-        c = session.record_audio(path, at: point, start_time: point.given? ? nil : schedule_time(session), overwrite: true)
+        frames = nil
+        if length
+          length = length.bars if length.is_a?(Numeric)
+          frames = Length.samples(length, sample_rate: session.output_open? ? session.sample_rate : 48000, transport: session.transport).round
+          return MB::Sound.live_error(ArgumentError.new("rec_audio needs a positive length (got #{length.inspect})")) unless frames > 0
+        end
+        c = session.record_audio(path, at: point, start_time: point.given? ? nil : schedule_time(session), overwrite: true, frames: frames)
         session.ensure_running
         entry = session.journal[c.seq]
-        puts "Recording the master bus to \e[1m#{path}\e[0m (#{entry})" unless replay
+        unless replay
+          how_long = length ? " for #{RubyValue.text(length) rescue length} (stop_rec_audio stops it sooner)" : ' (stop_rec_audio stops it)'
+          puts "Recording the master bus to \e[1m#{path}\e[0m#{how_long} (#{entry})"
+        end
         entry
       end
     end

@@ -13,6 +13,9 @@ module MB
       # the opposite was spelled otherwise first (disarm), the un- form is
       # an alias and the original stays the canonical name printed and
       # saved.
+      # What stops a recording of the master bus (rec_audio's opposite).
+      STOP_REC_AUDIO = 'stop_rec_audio (stops recording the master bus; rec_audio started it, and stop stops players)'
+
       PAIRS = {
         arm: :unarm, # (alias of disarm)
         mute: :unmute,
@@ -39,6 +42,13 @@ module MB
                   ->(name = nil, *) { "unwire#{" #{name.inspect}" if name.is_a?(Symbol)} (connect is wire)" }],
         suspend: ['a toggle: suspend again plays on (unpause too)',
                   ->(*) { 'suspend again, or unpause (suspend toggles)' }],
+        # (ux-friction-10: the maintainer's `stop` while recording, then
+        # `stop the aduio`, before stop_rec_audio; audio commands all say
+        # audio, omnibus6)
+        rec_audio: ['its opposite is stop_rec_audio (audio commands all say audio)',
+                    ->(*) { STOP_REC_AUDIO }],
+        rec: ['a MIDI rec ends by itself after its length, and undo takes one back before it lands',
+              ->(*) { 'undo (a MIDI rec that has not landed; one that has ends by itself after its length), or stop_rec_audio (a recording of the master bus)' }],
       }.freeze
 
       # Words that start with un- or dis- and are no opposite of a
@@ -51,6 +61,7 @@ module MB
       OTHER_WORDS = {
         disconnect: LEFT_OUT[:connect][1],
         unconnect: LEFT_OUT[:connect][1],
+        **%i[stop_rec stop_recording stop_audio stop_record end_rec end_recording rec_stop rec_off].to_h { |w| [w, LEFT_OUT[:rec_audio][1]] },
       }.freeze
 
       module_function

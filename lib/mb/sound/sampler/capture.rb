@@ -93,7 +93,8 @@ module MB
         end
 
         def to_s
-          "AudioCapture (#{@got}/#{@frames} frames#{@done ? ', done' : ''})"
+          # (ux-friction-10: say where the Sample is)
+          "AudioCapture (#{@got}/#{@frames} frames#{@done ? ', done: .sample is the Sample' : '; .sample is the Sample once done'})"
         end
 
         def inspect

@@ -311,10 +311,10 @@ module MB
         session_command(names, label: "stop #{names.map(&:inspect).join(', ')}".strip, kind: :stop, all: true) { |session, time|
           time = session.send(:launch_time, point, [], default: nil) if point.given?
           if names.empty?
-            [session.remove_last(fade: fade, time: time, ring: ring)].compact
+            [session.remove_last(fade: fade, time: time, ring: ring)].compact.tap { PlaybackMethods.still_recording(session) }
           elsif names == [:all]
             end_flow(session, time, 'stop :all')
-            session.remove(fade: fade, time: time, ring: ring)
+            session.remove(fade: fade, time: time, ring: ring).tap { PlaybackMethods.still_recording(session) }
           else
             session.remove(*names, fade: fade, time: time, ring: ring).tap { |stopped|
               names.each do |name|
@@ -328,12 +328,36 @@ module MB
                 elsif !stopped.include?(name)
                   playing = session.players.keys
                   list = playing.empty? ? 'nothing is playing' : "playing: #{playing.map(&:inspect).join(', ')}"
-                  warn "No background player #{name.inspect} is playing (#{list})#{Form.suggest(name, playing.grep(Symbol)) if name.is_a?(Symbol)}"
+                  rec = RECORDING_WORDS.include?(name) ? PlaybackMethods.recording_note(session) : nil
+                  warn "No background player #{name.inspect} is playing (#{list})#{rec ? "; #{rec}" : (Form.suggest(name, playing.grep(Symbol)) if name.is_a?(Symbol))}"
                 end
               end
             }
           end
         }
+      end
+
+      # Names people give #stop for a recording (ux-friction-10: the
+      # maintainer's `stop` while recording, then `no` and `stop the
+      # aduio`, before stop_rec_audio).
+      RECORDING_WORDS = %i[rec recording record audio rec_audio record_audio take].freeze
+
+      # What stops the master bus recordings +session+ is making (or that
+      # none is running), for #stop's notes.
+      def self.recording_note(session)
+        recs = session.respond_to?(:recording_audio) ? session.recording_audio : []
+        return 'stop_rec_audio stops a recording of the master bus (none is running)' if recs.empty?
+
+        "stop_rec_audio stops the recording of the master bus to #{recs.map { |r| File.basename(r.path) }.join(', ')}"
+      end
+
+      # Says, after a #stop of players, that a recording of the master bus
+      # goes on and what stops it (nothing when none is running).
+      def self.still_recording(session)
+        recs = session.respond_to?(:recording_audio) ? session.recording_audio : []
+        return if recs.empty?
+
+        warn "Still recording the master bus to #{recs.map { |r| File.basename(r.path) }.join(', ')}: stop stops players; stop_rec_audio stops the recording"
       end
 
       # Ends everything playing in the background, fading out over four bars
