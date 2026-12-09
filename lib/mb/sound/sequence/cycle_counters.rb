@@ -325,18 +325,18 @@ module MB
 
             # The clip source's reads (Clip::BAKE_READ seconds each) end
             # with the one that passes the clip's end, where the input ends
-            read = Clip::BAKE_READ * @wnps
+            read = TempoMap.whole_notes_for(Clip::BAKE_READ, @wnps)
             ends_at = ((clip_length / read).floor + 1) * read
             edges = []
             events.each do |e|
               # (fill marks are decided where they're read: played instead)
               return nil if e.fill_mark
               on = e.start + shift
-              edges << [on / @wnps, :on, e.value, 0]
-              edges << [(on + e.length) / @wnps, :off, e.value, 0]
+              edges << [TempoMap.seconds_for(on, @wnps), :on, e.value, 0]
+              edges << [TempoMap.seconds_for(on + e.length, @wnps), :off, e.value, 0]
             end
             edges = edges.each_with_index.sort_by { |(time, type), i| [time, type == :off ? 0 : 1, i] }.map(&:first)
-            out = @transform.count_cycle(counters[0], edges, ends: ends_at / @wnps, read: Clip::BAKE_READ, start: start - shift, wnps: @wnps)
+            out = @transform.count_cycle(counters[0], edges, ends: TempoMap.seconds_for(ends_at, @wnps), read: Clip::BAKE_READ, start: start - shift, wnps: @wnps)
             out && [out].freeze
           end
 

@@ -217,7 +217,7 @@ module MB
             loop do
               time = idx < n && edges[idx][0] < bound ? edges[idx][0] : nil
               if step
-                at = (swung(step) - start) / wnps
+                at = Sequence::TempoMap.seconds_for(swung(step) - start, wnps)
                 # Input events up to (and at) the step come first
                 if time.nil? || time > at
                   if at < bound
@@ -226,8 +226,8 @@ module MB
                     # note ends a gate of the way to the next step)
                     if held.any? { |note, _| shifts.any? { |s| pattern_note?(Transpose.whole(s.apply(note))) } }
                       draws += 1
-                      length = (swung(following) - start) / wnps - at
-                      length = @rate / wnps if length <= 0
+                      length = Sequence::TempoMap.seconds_for(swung(following) - start, wnps) - at
+                      length = Sequence::TempoMap.seconds_for(@rate, wnps) if length <= 0
                       off = at + length * @gate
                       last_off = off if last_off.nil? || off > last_off
                     end
@@ -251,7 +251,7 @@ module MB
             time, type, note, channel = edge
             if type == :on
               if held.empty?
-                now = start + time * wnps
+                now = start + Sequence::TempoMap.whole_notes_for(time, wnps)
                 step = @rates ? list_step_from(now) : (now / @rate).ceil * @rate
               end
               held.reject! { |k, c| c == channel && k == note }
