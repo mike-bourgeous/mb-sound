@@ -1128,6 +1128,15 @@ module SessionFuzz
       else "#{base}; turn :\"#{t}/auto\", #{s.pick(['0.5', '2', '0'])}#{s.on}"
       end
     },
+    ->(s) {
+      # (ux-friction-9) a track faded out, then brought back by fadein:
+      # during the fade (it turns around from where it is), after it (from
+      # the stopped list), or a track that wasn't playing (its clip again,
+      # or a warning)
+      t = s.t
+      back = s.pick(['2.beats', '1/2r', '5.beats'])
+      "fadeout :#{t}, over: #{s.pick(['1.bar', '3.beats'])}; after(in: #{back}) { fadein :#{t}#{s.pick([', on: :now', '', ', over: 2.beats, on: :now'])} }"
+    },
     # (new commands go here, at the end)
   ].freeze
 
@@ -1437,6 +1446,8 @@ module SessionFuzz
   # during a render fails :runs.
   EXPECTED_WARNINGS = [
     /\ANo background player :\w+ is playing/,
+    # (fadein of a track that had nothing playing to fade, nor a clip)
+    /\ANo background player to resume :\w+ \(not stopped, or already playing\)/,
     # (a scene giving a kick-ducked drums track a kit without a kick)
     /has no node named :kick for a sidechain/,
     # (a stop of a wired track: the hint that its wire plays on; wire-1)

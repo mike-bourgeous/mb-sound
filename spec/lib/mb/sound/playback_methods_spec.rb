@@ -290,6 +290,31 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         expect { MB::Sound.use_output(:null) }.to raise_error(ArgumentError, /Stop the background players/)
       end
 
+      # (ux-friction-9, the maintainer's take of 2026-12-08: `latency :low`
+      # said only to stop the players; after `panic`, `latency :low` dropped
+      # his set, and `bg :drums` said "No preset or genre :drums to play")
+      it 'names the set a refused switch would drop too, and a dropped track given to a bare bg' do
+        MB::Sound.live = true
+        MB::Sound.use_output(MB::Sound::NullOutput.new(channels: 2, sleep: :virtual))
+        expect {
+          MB::Sound.track(:drums, :tr909)
+          MB::Sound.bg(:hum, 220.hz.sine.at(0.01), at: :now)
+        }.to output(//).to_stdout
+        set = 'the new session starts without the set too (1 track (:drums))'
+        expect { MB::Sound.use_output(:null) }.to raise_error(ArgumentError, "Stop the background players first (e.g. panic); #{set}; choose the output before building a set")
+        expect { MB::Sound.latency(:low) }.to raise_error(ArgumentError,
+          "Stop the background players first (e.g. panic); #{set}; set the latency before building a set, or start with AUDIO_PROFILE=low")
+        expect { MB::Sound.stop(:hum, fade: 0) }.to output(//).to_stdout
+        expect { MB::Sound.latency(:low) }.to output(/latency :low started a new session without the set: 1 track \(:drums\)/).to_stderr
+        expect { expect(MB::Sound.bg(:drums)).to be_nil }.to output(
+          /bg :drums: there is no track :drums now: it went with the old session when latency or use_output changed the output; define it again \(track :drums, \.\.\.\), then bg :drums, clip/
+        ).to_stderr
+      ensure
+        MB::Sound.live = false
+        MB::Sound::Session.default.close
+        MB::Sound.use_output(nil)
+      end
+
       it 'goes back to the automatic output with nil, closing the old one' do
         out = MB::Sound::NullOutput.new(channels: 2)
         MB::Sound.use_output(out)
@@ -455,6 +480,58 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         page = MB::U.remove_ansi(MB::Sound.help(:fadeout).to_s)
         expect(page).to include('fadeout(*names, fade:, over:, at:, on:, in:)').and include('over: 8.bars').and include('fading over 8')
         expect(page).to match(/in:\s.*is not the\s+fade's length/m)
+      ensure
+        s&.close
+        MB::Sound.rewind
+      end
+
+      # (ux-friction-9, the maintainer's take of 2026-12-08: `fadeout :bass`,
+      # then `fadein :bass` (no such command), `start :bass`, `bg :bass`;
+      # later `fadeout :bass, over: 4.bars, curve: :cubic` and the same on
+      # stop, unknown keywords)
+      it 'brings faded players back with #fadein, the opposite of #fadeout, and says where a fade curve goes' do
+        s = MB::Sound::Session.new(realtime: false, fade_out: MB::Sound::Session::DEFAULT_FADE_OUT)
+        MB::Sound::Session.with_context(session: s) do
+          %i[fa fb].each { |n| MB::Sound.bg(n, 220.hz.sine) }
+          MB::Sound.track(:ft, MB::Sound.seq(MB::Sound::C3).n4.loop) { |c| c.number * c.gate * 0.01 }
+          MB::Sound.track(:fq, MB::Sound.seq(MB::Sound::E3).n4.loop) { |c| c.number * c.gate * 0.01 }
+          MB::Sound.bg(:fq, on: :now)
+          4.times { s.process_buffer }
+          MB::Sound.fadeout(:fa, fade: 0)
+          MB::Sound.fadeout(:fb)
+          MB::Sound.fadeout(:fq)
+          4.times { s.process_buffer }
+          expect(s.players[:fb]).to end_with('(fading out)')
+
+          entry = MB::Sound.fadein(:fa)
+          expect(entry).to have_attributes(kind: :resume, subject: :fa)
+          expect(entry.to_s).to match(/\Aresume :fa lands 2:1 \(queued\)/)
+          back = MB::Sound.fadein(:fb, over: 2.bars, on: :now) # (from where its fade is)
+          expect(back).to have_attributes(kind: :resume, subject: :fb)
+          # (a track still fading turns around too, rather than starting its clip again)
+          expect(MB::Sound.fadein(:fq)).to have_attributes(kind: :resume, subject: :fq)
+          expect(MB::Sound.fadein(:ft).to_s).to start_with('bg :ft lands') # (a track never played: its clip, as bg :ft)
+          expect { expect(MB::Sound.fadein(:nope)).to be_nil }.to output(/No background player to resume :nope/).to_stderr
+          150.times { s.process_buffer } # (past bar 2, where they land)
+          expect(s.players.keys).to include(:fa, :fb, :ft, :fq)
+          expect(s.players.values).to all(satisfy { |v| !v.end_with?('(fading out)') && !v.include?('starts at') })
+
+          # (a fade's curve goes on the fader; the spelling it gives works)
+          %i[fadeout stop fadein outro].each do |cmd|
+            e = (MB::Sound.public_send(cmd, *(cmd == :outro ? [] : [:fa]), over: 4.bars, curve: :cubic) rescue $!)
+            expect(MB::Sound::ErrorFormat.summary(e)).to eq(
+              "ArgumentError: unknown keyword: :curve (did you mean level :bass, 0, over: 4.bars, curve: :cubic (a shaped fade moves the track's fader; " \
+              'fadeout and stop fade in straight gain ramps), then stop :bass, in: 4.bars (and level :bass, 0.db before it plays again)?)'
+            ), cmd.inspect
+          end
+          expect(MB::Sound.level(:fa, 0, over: 4.bars, curve: :cubic)).to be_a(MB::Sound::Session::Journal::Entry)
+          expect(MB::Sound.stop(:fa, in: 4.bars)).to have_attributes(kind: :stop)
+          expect(MB::Sound.level(:fa, 0.db)).to be_a(MB::Sound::Session::Journal::Entry)
+        end
+        page = MB::U.remove_ansi(MB::Sound.help(:fadein).to_s)
+        expect(page).to include('fadein(*names, fade:, over:, at:, on:, in:)').and include('fadein :bass')
+        # (help 'fade in' found bg and Sample#stretch, not this)
+        expect(MB::U.remove_ansi(MB::Sound.help('fade in').to_s)).to include('fadein')
       ensure
         s&.close
         MB::Sound.rewind
