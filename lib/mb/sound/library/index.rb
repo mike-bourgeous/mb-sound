@@ -420,6 +420,8 @@ module MB
           end
           e = Library.document_entry(path, shelf)
           @lock.synchronize { @documents[path] = [st.mtime, st.size, e] }
+          # (the entry's Ruby may make other things now: Library.generation)
+          Library.changed!
           e
         rescue StandardError, ScriptError => e
           @lock.synchronize { @documents[path] = [st&.mtime, st&.size, nil] }

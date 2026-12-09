@@ -338,6 +338,39 @@ module MB
             @seed, @draws, @strokes = counters
           end
 
+          # What a cycle's count (#count_cycle) depends on besides its notes,
+          # for sharing counts between clips (Sequence::Clip::CycleCounters;
+          # not the seed: how many chords a cycle strums doesn't depend on
+          # how they're shuffled), or nil for directions that count nothing.
+          def count_key
+            [:strum, @direction, seconds_of(@window)].freeze if counters
+          end
+
+          # The counters at the end of one cycle of a bake cut into cycles
+          # (Sequence::Clip::CycleCounters), counted without playing it: a
+          # stroke per chord (note-ons within the window of the chord's
+          # first, as #process groups them), and for :random a draw per
+          # chord.  +edges+ are the cycle's note edges in time order (see
+          # Arp#count_cycle; only the note-ons count here).  Note-ons from
+          # the input's end on (+ends+) are played instead: whether the
+          # bake reads them depends on when the strummed notes end.
+          def count_cycle(counters, edges, ends:, read:, start:, wnps:)
+            return nil unless self.counters
+            return nil if edges.any? { |time, type| type == :on && time >= ends }
+
+            seed, draws, strokes = counters
+            window = seconds_of(@window)
+            first = nil
+            chords = 0
+            edges.each do |time, type, _note, _channel|
+              next unless type == :on
+              next if first && time <= first + window
+              first = time
+              chords += 1
+            end
+            [seed, @direction == :random ? draws + chords : draws, strokes + chords].freeze
+          end
+
           private
 
           def tail_seconds

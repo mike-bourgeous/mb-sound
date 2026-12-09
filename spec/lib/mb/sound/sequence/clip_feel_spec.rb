@@ -458,6 +458,30 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
             expect(seeked.events_for(k - 1)).to eq(from_start.events_for(k - 1))
           end
         end
+        # Late cycles (cycle-counters-1: counted from checkpoints and the
+        # count-only pass, shared between clips) as every cycle baked from
+        # the start (CycleCounters :bake, the reference: nothing shared)
+        cc = MB::Sound::Sequence::Clip::CycleCounters
+        cases = [[gen, :strum, [30.ms, :alternate]], [gen, :strum, [30.ms, :random], { seed: 4 }], [odd, :strum, [20.ms, :alternate]],
+                 [gen, :arp, [:random, 16], { seed: 5 }]]
+        # (cycle 1000 only for the alternate strum and the arp: the bakes
+        # take ~0.5 s per thousand cycles)
+        late = ->(i) { i == 0 || i == 3 ? slow_tier([400, 1000]) : [400] }
+        begin
+          cc.mode = :bake
+          expected = cases.each_with_index.map { |(clip, op, args, kw), i| late.(i).map { |k| clip.public_send(op, *args, **(kw || {})).events_for(k) } }
+          cc.mode = :count
+          cases.each_with_index do |(clip, op, args, kw), i|
+            want = expected[i]
+            expect(late.(i).map { |k| clip.public_send(op, *args, **(kw || {})).events_for(k) }).to eq(want), "#{op} #{args} late"
+            # (a second clip of the same Ruby: shared checkpoints)
+            expect(late.(i).map { |k| clip.public_send(op, *args, **(kw || {})).events_for(k) }).to eq(want), "#{op} #{args} shared"
+          end
+        ensure
+          cc.mode = :count
+          cc::Shared.forget
+        end
+
         # A seeded random strum draws from its one seed whatever the order
         a = gen.strum(30.ms, :random, seed: 4)
         b = gen.strum(30.ms, :random, seed: 4)

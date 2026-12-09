@@ -299,6 +299,20 @@ module MB
           @shelves = nil
           GraphIO.forget_project_dirs
           index.reload!
+          changed!
+        end
+
+        # A number that changes whenever the same entry may make something
+        # else than before (#reload!, a library document read again), so
+        # what is kept under an entry's Ruby text (clips sharing their
+        # counts: Sequence::Clip::CycleCounters.share_key) is kept apart.
+        def generation
+          @generation || 0
+        end
+
+        # Moves #generation on (see there).
+        def changed!
+          @generation = generation + 1
         end
 
       end

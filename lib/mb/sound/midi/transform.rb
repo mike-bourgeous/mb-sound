@@ -123,6 +123,30 @@ module MB
         def counters=(counters)
         end
 
+        # The count-only pass of a bake cut into cycles
+        # (Sequence::Clip::CycleCounters, cycle-counters-1): the counters
+        # (#counters) at the end of a cycle whose note edges are +edges+,
+        # starting from +counters+, worked out without playing the cycle,
+        # or nil (the default) when this transform can't count without
+        # playing (the cycle is then baked).  See Arp#count_cycle for the
+        # arguments.  Transforms that count implement it with the same
+        # decisions their playing makes; `CycleCounters.mode = :check`
+        # compares the two.
+        def count_cycle(counters, edges, ends:, read:, start:, wnps:)
+          nil
+        end
+
+        # What #count_cycle's result depends on besides the notes and the
+        # counters, without the seed (a frozen Array that compares with
+        # ==), so clips playing the same notes through transforms with
+        # the same key share their counts whatever their seeds; nil (the
+        # default) shares nothing.  A transform giving a key promises its
+        # counts don't depend on what its draws drew, and keeps its seed
+        # first in #counters.
+        def count_key
+          nil
+        end
+
         private
 
         def balance_notes?
