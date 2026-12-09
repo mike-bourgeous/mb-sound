@@ -128,6 +128,20 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       end
     end
 
+    # (ux-friction-10: the maintainer's `sample 'take.flac'`, `z.sample`
+    # on a bounce, and `d.slices(16)` on read's channels)
+    it 'points sample at Sample[...], a Sample\'s play guesses at instrument and node, and Sample methods on read\'s channels at Sample[d]' do
+      e = (MB::Sound.sample('take.flac') rescue $!)
+      expect(e).to be_a(NoMethodError)
+      expect(described_class.summary(e)).to eq("NoMethodError: undefined method 'sample' (did you mean Sample[\"take.flac\"] (the file as a Sample: play it; " \
+                                               '.reverse plays it backward, .slices(16) cuts it, track :keys, Sample["take.flac"].instrument puts it on a track\'s keys)?)')
+      rec = MB::Sound::Sample[Numo::SFloat.zeros(100)]
+      expect(described_class.summary((rec.sample rescue $!))).to include('did you mean sample.instrument (the sample on the keys from its root: track :keys, sample.instrument')
+      d = [Numo::SFloat.zeros(100), Numo::SFloat.zeros(100)]
+      expect(described_class.summary((d.slices(16) rescue $!))).to include("did you mean Sample[d].slices(16) (read gives an Array of channels; Sample[d] makes it a Sample")
+      expect(described_class.summary((d.lofi(:s950) rescue $!))).to include('Sample[d].lofi(:s950)')
+    end
+
     it 'suggests what people meant by common method guesses on nodes (NODE_GUESSES)' do
       e = (220.hz.sine.delta rescue $!)
       expect(described_class.summary(e)).to include('did you mean derivative (the slope of a signal')

@@ -339,7 +339,16 @@ module MB
             known = tracks.keys
             return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect} to #{wire ? 'wire' : 'record into'}#{known.empty? ? '' : " (tracks: #{known.map(&:inspect).join(', ')})#{Form.suggest(name, known)}"}"))
           end
-          return MB::Sound.live_error(ArgumentError.new("Track #{name.inspect} plays a graph; #{wire ? 'a wire' : 'recording'} needs a track with a patch (track #{name.inspect} do |clip| ... end)")) unless tr.patch?
+          unless tr.patch?
+            # (ux-friction-10: the maintainer's `track :q, rec` then `arm :q`
+            # for a recording on the keys)
+            sound = tr.graph.is_a?(Sample) || tr.graph.is_a?(Sample::Slices)
+            hint = sound ? "; for the #{tr.graph.is_a?(Sample) ? 'sample' : 'slices'} on the keys: track #{name.inspect}, sound.instrument (or sampler(sound))" : ''
+            return MB::Sound.live_error(ArgumentError.new(
+              "Track #{name.inspect} plays #{sound ? "a #{tr.graph.is_a?(Sample) ? 'Sample' : 'Slices'} as a graph" : 'a graph'}; " \
+              "#{wire ? 'a wire' : 'recording'} needs a track with a patch (track #{name.inspect} do |clip| ... end)#{hint}"
+            ))
+          end
           tr
         end
 

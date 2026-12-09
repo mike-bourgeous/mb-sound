@@ -60,7 +60,9 @@ module MB
       about <<~TEXT
         Read and write sound files (anything ffmpeg knows), play files and
         live input through graphs, and choose the output and its latency.
-        Choose them first: `latency :low` and `use_output` start a new
+        `read` gives Numo arrays, one per channel; to sample a file (play it
+        backward, slice it, put it on a track's keys) read it as a Sample:
+        `Sample['take.flac']` (`help :sampler`).  Choose the output first: `latency :low` and `use_output` start a new
         session without the set's tracks, knobs, and scenes (a line says
         what they dropped), so run them before building a set, or start
         with AUDIO_PROFILE=low.  When the audio server or sound card goes
@@ -802,7 +804,10 @@ module MB
         2.bars, bpm:)` (any graph, offline, at its own tempo),
         `capture_audio(4.bars)` (the master bus or a node, live), or
         `breakbeat(:jungle)` (a synthesized break that ships with mb-sound,
-        two bars at 138.75 BPM).  Cut them
+        two bars at 138.75 BPM).  `play rec` plays one, `play
+        rec.reverse` backward; `track :keys, rec.instrument` (or
+        `sampler(rec)`, or `sampler('take.flac')`) puts it on a track's
+        keys from its root, to `arm :keys` or play clips on.  Cut them
         with `rec.slices(16)` (or `slices(:onsets)`), name runs of slices
         (`brk.name(k: 0..1, s: 4..5)`), and edit them as values: `.rev`,
         `.at(7.n16)` (a tracker's 9xx offset), `.looped`, `.bits(12)`,

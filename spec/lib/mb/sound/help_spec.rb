@@ -1037,7 +1037,7 @@ RSpec.describe MB::Sound::Help do
         lines = text(page).lines.map(&:rstrip)
         expect(lines[0]).to eq('sampler is also')
         expect(lines[1]).to match(/\A  help SamplerMethods#sampler +the command: /)
-        expect(lines[2]).to match(/\A  help \.sampler +the method on Sample::Slices, Sampler::Instrument\z/)
+        expect(lines[2]).to match(/\A  help \.sampler +the method on Sample, Sample::Slices, Sampler:/) # (cut to the page's width)
         expect(lines[3]).to start_with('Sampler: bounce, slice, chop')
         expect(page.title).to eq('sampler')
         expect(text(MB::Sound::Help.page_for_text('SamplerMethods#sampler', MB::Sound.module_eval('binding'))).lines.first).to start_with('sampler(source, instrument')
@@ -1057,7 +1057,7 @@ RSpec.describe MB::Sound::Help do
         called = false
         b.local_variable_set(:spy, Object.new.tap { |o| o.define_singleton_method(:boom) { called = true } })
         expr = text(MB::Sound::Help.page_for_text("sf2('nope.sf2').sampler", b))
-        expect(expr.lines.first(2).join.tr("\n", ' ')).to start_with("help doesn't run sf2('nope.sf2'); every documented .sampler (Sample::Slices, Sampler::Instrument):")
+        expect(expr.lines.first(2).join.tr("\n", ' ')).to start_with("help doesn't run sf2('nope.sf2'); every documented .sampler (Sample, Sample::Slices, Sampler::Instrument):")
         expect(text(MB::Sound::Help.page_for_text('spy.boom.sampler', b))).to include("help doesn't run spy.boom")
         expect(called).to eq(false)
         expect(text(MB::Sound::Help.page_for_text('kit.no_such_thing', b))).to include('Sampler::SF2::Font has no method no_such_thing')

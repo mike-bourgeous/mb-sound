@@ -437,4 +437,82 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
       expect(mix.map { |m| m.abs.max }.max).to eq(0)
     end
   end
+
+  # ux-friction-10: the maintainer recorded a take, then tried `sample
+  # 'take.flac'`, `sampler 'take.flac'`, `sampler d` with d from read,
+  # `sampler(z, z)`, `track :q, z` then `arm :q`, `z.sampler`, and
+  # `sampler(:q, z)` before `play d.map(&:reverse)` played it backward.
+  describe 'a recording on the keys and backward' do
+    let(:ramp) { MB::Sound::Sample[[Numo::SFloat.linspace(0, 1, 4800), Numo::SFloat.linspace(0, -1, 4800)]] }
+
+    it 'gives the instrument for one sound: a Sample, a file, or read\'s channels' do
+      path = tmp_path('take.flac')
+      MB::Sound.write(path, [Numo::SFloat.linspace(0, 0.5, 4800)])
+      [ramp, path, MB::Sound.read(path), ramp.slices(4)].each do |sound|
+        inst = MB::Sound.sampler(sound)
+        expect(inst).to be_a(MB::Sound::Sampler::Instrument), sound.class.name
+      end
+      expect(ramp.instrument).to be_a(MB::Sound::Sampler::Instrument)
+      expect(ramp.sampler).to be_a(MB::Sound::Sampler::Instrument)
+      expect { MB::Sound.sampler(ramp, voices: 4) }.to raise_error(ArgumentError, /instrument alone and takes no options; sampler\(clip, sound, voices: 4\)/)
+      expect { MB::Sound.sampler(MB::Sound.seq(MB::Sound::C4).n4) }.to raise_error(ArgumentError, /sampler takes a source and an instrument/)
+    end
+
+    it 'plays a clip on read\'s channels as on their Sample, and on sample.sampler(clip)' do
+      clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::G4).n8
+      mono = MB::Sound::Sample[ramp.data(0)]
+      a = take(MB::Sound.sampler(clip.stream, [ramp.data(0).dup]), 4000)
+      b = take(MB::Sound.sampler(clip.stream, mono), 4000)
+      c = take(mono.sampler(clip.stream), 4000)
+      expect(a.abs.max).to be > 0.1
+      expect(a).to eq(b)
+      expect(c).to eq(b)
+    end
+
+    it 'explains the argument order when a sound or a name comes first' do
+      expect { MB::Sound.sampler(ramp, ramp) }.to raise_error(ArgumentError,
+        /sampler\(source, instrument\): the first is what plays the sound \(a clip, midi, a MIDI file\), the second the sound; for a sound on :keys's keys: track :keys, sampler\(sound\)/)
+      expect { MB::Sound.sampler(:q, ramp) }.to raise_error(ArgumentError, /not a name; for a sound on :q's keys: track :q, sampler\(sound\) \(or sound.instrument\), then arm :q/)
+      e = (MB::Sound.sampler(MB::Sound.seq(MB::Sound::C4).n4, ramp.to_a, ramp) rescue $!)
+      expect(e).to be_a(ArgumentError)
+      bad = (MB::Sound.sampler(MB::Sound.seq(MB::Sound::C4).n4, :sampler) rescue $!)
+      expect(bad.message).to eq('Give sampler an Instrument, Sample, Slices, or sound file second (got :sampler)')
+    end
+
+    it 'says what chop needs for a Sample or read\'s channels, without printing the audio' do
+      expect { MB::Sound.chop(ramp.to_a) }.to raise_error(ArgumentError, /got 2 channels of 4800 samples \(audio; Sample\[it\] makes a Sample\) \(a sound: slice it first, chop\(Sample\[it\].slices\(16\), ...\)\)\z/)
+      expect { MB::Sound.chop(ramp) }.to raise_error(ArgumentError, /\(a Sample: slice it first, chop\(rec.slices\(16\), ...\)\)\z/)
+    end
+
+    it 'plays a reversed Sample backward with play (Playable)' do
+      node = MB::Sound::Playable.graph(ramp.reverse, sample_rate: 48000).nodes[0]
+      out = take(node, 4800)
+      expect(out[0]).to be_within(0.01).of(1.0)
+      expect(out[-1]).to be_within(0.01).of(0.0)
+    end
+
+    it 'puts a Sample on a track that arms and plays clips, and points a Sample graph track at its instrument' do
+      require_relative '../../../support/midi_list_source'
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, channels: 2,
+                                 transport: MB::Sound::Sequence::Transport.new(bpm: 120)).tap { |x| sessions << x }
+      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new) # (no live MIDI device here)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:keys, ramp.instrument)
+        MB::Sound.track(:graph, ramp)
+        MB::Sound.bg(:keys, MB::Sound.seq(MB::Sound::C4, MB::Sound::G4).n8.loop, on: :now)
+      end
+      peak = Array.new(6) { s.process_buffer(800)[0].abs.max }.max
+      expect(peak).to be > 0.01
+      MB::Sound::Session.with_context(session: s) { MB::Sound.arm(:keys, monitor: false) }
+      s.process_buffer(800)
+      expect(s.arrangement.armed.keys).to include(:keys)
+      e = (MB::Sound::Session.with_context(session: s) { MB::Sound.arm(:graph, monitor: false) } rescue $!)
+      expect(e.message).to eq('Track :graph plays a Sample as a graph; recording needs a track with a patch (track :graph do |clip| ... end); ' \
+                              'for the sample on the keys: track :graph, sound.instrument (or sampler(sound))')
+      MB::Sound::Session.with_context(session: s) { MB::Sound.disarm(:keys) }
+      s.process_buffer(800)
+    ensure
+      MB::Sound.rewind
+    end
+  end
 end

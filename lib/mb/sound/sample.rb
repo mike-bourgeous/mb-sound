@@ -806,6 +806,35 @@ module MB
         Sampler::Instrument.new { |i| i.region(s, **region) }
       end
 
+      # The sample on the keys: a Sampler::Instrument playing it on every
+      # key, at its own pitch on its #root (C4 unless given) and moved by
+      # the key from there (see #to_instrument; +region+ options as for
+      # Sampler::Instrument#region).  A track given it plays clips on it
+      # and can be armed (ux-friction-10: the maintainer's `z.sampler`,
+      # `sampler(z)`, `track :q, z` then `arm :q`, wanting a recording on
+      # the keys):
+      #
+      #     rec = Sample['take.flac']
+      #     track :keys, rec.instrument      # then arm :keys, or bg :keys, seq(C4, G4, C5).n4.loop
+      #     track :back, rec.reverse.instrument
+      def instrument(**region)
+        to_instrument(**region)
+      end
+
+      # A synth playing MIDI +source+ (a clip, stream, file, live MIDI) on
+      # the sample's #instrument (see Sampler::Instrument#sampler), as
+      # Slices#sampler does; without a source, the #instrument itself
+      # (what `track :x, sample.sampler` plays on the keys).
+      #
+      #     bg :rec, rec.sampler(seq(C4, E4, G4).n4.loop, voices: 4)
+      def sampler(source = nil, **options, &block)
+        if source.nil?
+          raise ArgumentError, 'sample.sampler without a source takes no options (sample.sampler(clip, voices: 4) plays a clip)' unless options.empty? && block.nil?
+          return instrument
+        end
+        to_instrument.sampler(source, **options, &block)
+      end
+
       # A graph node playing the sample once from its start (then ending),
       # e.g. `play kick.node` or `kick.node.reverb(:room)`.  Alias #to_node.
       # With +follow+ (true, :stretch, or :resample) a loop following the
