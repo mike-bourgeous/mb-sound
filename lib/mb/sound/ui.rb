@@ -652,6 +652,54 @@ module MB
         Internal.user_data_dir('ui')
       end
 
+      # The names among +choices+ (Symbols or Strings) nearest +given+, as
+      # Strings, best first (at most +max+), for the UI's did-you-means
+      # (layouts, panes, ui actions): DidYouMean's spell checker; else the
+      # choices one or two edits away keeping all but one of its letters in
+      # order (it found nothing near :omn for :on); else, for a name of four
+      # or more letters, the one choice starting with the same letter within
+      # half its length in edits and keeping over half its letters in order
+      # (ux-friction-11: the maintainer's `ui :table` for :tiles, three
+      # edits, past the spell checker's two for five letters; :knobs finds
+      # no :keys, :tiles no :tuner).  Empty if nothing is near.
+      def self.near_names(given, choices, max: 1)
+        word = given.to_s
+        names = choices.map(&:to_s)
+        return [] if word.empty? || names.empty?
+
+        near = DidYouMean::SpellChecker.new(dictionary: names).correct(word)
+        return near.first(max) unless near.empty?
+
+        d = names.to_h { |c| [c, [DidYouMean::Levenshtein.distance(c, word), common_letters(c, word)]] }
+        close = d.select { |_, (edits, common)| edits <= 2 && common >= word.length - 1 }
+        unless close.empty?
+          best = close.values.map(&:first).min
+          return close.select { |_, (edits, _)| edits == best }.keys.first(max)
+        end
+        return [] if word.length < 4
+
+        loose = d.select { |c, (edits, common)|
+          c[0].casecmp?(word[0]) && edits <= (word.length + 1) / 2 && common * 2 > word.length
+        }
+        return [] if loose.empty?
+        best = loose.values.map(&:first).min
+        top = loose.select { |_, (edits, _)| edits == best }.keys
+        top.length == 1 ? top : []
+      end
+
+      # The length of the longest run of letters +a+ and +b+ share in order
+      # (not necessarily together; "table" and "tiles" share "tle").
+      def self.common_letters(a, b)
+        prev = Array.new(b.length + 1, 0)
+        a.each_char do |ca|
+          row = [0]
+          b.each_char.with_index { |cb, j| row << (ca == cb ? prev[j] + 1 : MB::M.max(prev[j + 1], row[j])) }
+          prev = row
+        end
+        prev.last
+      end
+      private_class_method :common_letters
+
       # The layout named +name+: defined, built in, or saved in
       # .layouts_dir (loaded with LayoutLoader).  Raises with suggestions.
       def self.layout_named(name)
@@ -689,7 +737,7 @@ module MB
         end
 
         known = (layouts.keys + tile_layouts.keys + saved_layouts).uniq
-        hint = DidYouMean::SpellChecker.new(dictionary: known.map(&:to_s)).correct(name.to_s).first
+        hint = near_names(name, known).first
         raise ArgumentError, "No layout #{name.inspect}#{hint ? " (did you mean :#{hint}?)" : ''} (layouts: #{known.map(&:inspect).join(', ')})#{missing_layout_note(name)}"
       end
 

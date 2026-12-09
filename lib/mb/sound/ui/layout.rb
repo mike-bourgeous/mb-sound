@@ -141,7 +141,7 @@ module MB
         def place(width, panes = UI.panes, height: nil, row_gap: 0, x: 0, y: 0)
           walk(@root).each do |n|
             next if panes.key?(n.name)
-            hint = DidYouMean::SpellChecker.new(dictionary: panes.keys.map(&:to_s)).correct(n.name.to_s).first
+            hint = UI.near_names(n.name, panes.keys).first
             raise ArgumentError, "No pane #{n.name.inspect} in layout #{@name.inspect}#{hint ? " (did you mean :#{hint}?)" : ''} (panes: #{panes.keys.map(&:inspect).join(', ')})"
           end
           out = []

@@ -204,18 +204,11 @@ module MB
           end
         end
 
-        # " (did you mean :on?)" for +given+ among +choices+ (Symbols), or
-        # "": DidYouMean's spell checker, else the choices one or two edits
-        # away (it found nothing near :omn for :on).
+        # "; did you mean :on?" for +given+ among +choices+ (Symbols), or
+        # "" (UI.near_names).
         def self.did_you_mean(given, choices)
-          word = given.to_s
-          near = DidYouMean::SpellChecker.new(dictionary: choices.map(&:to_s)).correct(word)
-          if near.empty? && !word.empty?
-            d = choices.to_h { |c| [c, DidYouMean::Levenshtein.distance(c.to_s, word)] }
-            best = d.values.min
-            near = d.select { |_, v| v == best && v <= 2 }.keys.map(&:to_s) if best
-          end
-          near.empty? ? '' : "; did you mean #{near.first(2).map { |n| n.to_sym.inspect }.join(' or ')}?"
+          near = UI.near_names(given, choices, max: 2)
+          near.empty? ? '' : "; did you mean #{near.map { |n| n.to_sym.inspect }.join(' or ')}?"
         end
 
         private def perf_status(p)
