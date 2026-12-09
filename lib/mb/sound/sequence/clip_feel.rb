@@ -252,6 +252,7 @@ module MB
           tail = out.music_end ? TempoMap.whole_notes_for(out.music_end, probe.whole_notes_per_second) - @length : @length
           extra = MB::M.max((tail.to_r / @length).ceil, 0)
           first = Clip.counters_of(out)
+          count = first && CycleCount.for(out, probe)
 
           src = self
           length = @length
@@ -259,8 +260,13 @@ module MB
             played = events.each_with_index.select { |e, i| src.plays?(e, cycle, i) }.map(&:first)
             Clip.bake_cycle(played, length, apply, bpm, bar_length, start: cycle * length, counters: counters)
           }
+          advance = Clip.cycle_advance(src, count, length, apply, bpm, bar_length)
+          # (clips of the same Ruby share their counts; a clip with more
+          # than one generator would need a table per generator)
+          single = @variations.count { |v| v.block.is_a?(Generative::Producer) } == 1
+          share = count && single ? CycleCounters.share_key(src, :cycles, count.key, bar_length, length) : nil
           producer_map = ->(producer) {
-            counts = first && !producer.steered? && CycleCounters.new(first) { |j, c| bake.(producer.events(j, length, 0r), j, c)[1] }
+            counts = first && !producer.steered? && CycleCounters.new(first, share: share) { |j, c| advance.(producer.events(j, length, 0r), j, c) }
             ->(events, cycle) {
               baked, after = bake.(events, cycle, counts ? counts.at(cycle) : first)
               counts&.record(cycle + 1, after)
@@ -294,17 +300,22 @@ module MB
           bpm = current.bpm
           bar_length = current.bar_length
           length = @length
-          first = Clip.counters_of(Clip.bake_probe(apply, length, Transport.new(bpm: bpm, bar_length: bar_length)))
+          probe = Transport.new(bpm: bpm, bar_length: bar_length)
+          out = Clip.bake_probe(apply, length, probe)
+          first = Clip.counters_of(out)
+          count = first && CycleCount.for(out, probe)
 
           src = self
           bake = ->(events, cycle, counters) {
             played = events.each_with_index.select { |e, i| src.plays?(e, cycle, i) }.map(&:first)
             Clip.bake_cycle(played, length, apply, bpm, bar_length, start: cycle * length, counters: counters)
           }
+          advance = Clip.cycle_advance(src, count, length, apply, bpm, bar_length)
+          share = count ? CycleCounters.share_key(src, :varying, count.key, bar_length, length) : nil
           # (the events this variation gets in a cycle: the earlier
           # variations' result, unsorted, as #events_for passes it on)
-          counts = first && CycleCounters.new(first) { |j, c|
-            bake.(@variations.reduce(@events) { |evs, v| v.block.call(evs, j, src) }, j, c)[1]
+          counts = first && CycleCounters.new(first, share: share) { |j, c|
+            advance.(@variations.reduce(@events) { |evs, v| v.block.call(evs, j, src) }, j, c)
           }
           with_events(@events, variations: @variations + [Variation.new(name: name, block: ->(events, cycle, _clip) {
             baked, after = bake.(events, cycle, counts ? counts.at(cycle) : first)
@@ -318,40 +329,20 @@ module MB
         end
         private :bake_varying
 
-        # Where each cycle of a bake cut into cycles (Clip#bake_cycles,
-        # #bake_varying) starts counting: the counters of its transforms
-        # (Transform#counters) at the end of the cycle before, as they
-        # stand after playing every cycle from the first.  A cycle's
-        # counters are recorded as the cycle before is baked, or computed
-        # forward from the latest earlier cycle known (by baking the cycles
-        # in between; a launch, seek, or swap landing late in a song), so
-        # any cycle bakes the same way in any order, at any buffer size.
-        # The values never change once known, so threads making cycles at
-        # once (a pregenerate and the render thread) write the same ones.
-        class CycleCounters
-          # +first+: the counters of the first cycle (0); +run+ is called
-          # with a cycle and its counters and returns the counters at its
-          # end.
-          def initialize(first, &run)
-            @starts = { 0 => first }
-            @run = run
-          end
-
-          # The counters cycle +cycle+ starts with (the first cycle's for
-          # cycles before it, where nothing played).
-          def at(cycle)
-            return @starts[0] if cycle <= 0
-            known = cycle
-            known -= 1 until @starts.key?(known)
-            known.upto(cycle - 1) { |j| @starts[j + 1] ||= @run.call(j, @starts[j]) }
-            @starts[cycle]
-          end
-
-          # Records +counters+ as where +cycle+ starts (the cycle before it
-          # was just baked from its #at counters).
-          def record(cycle, counters)
-            @starts[cycle] = counters if cycle > 0
-          end
+        # How a cycle cut from +src+ (#bake_cycles, #bake_varying) moves
+        # its transforms' counters on (for CycleCounters): a Proc taking a
+        # cycle's events (before +src+'s probabilities and conditions are
+        # decided), the cycle, and its counters, and returning the counters
+        # at its end, counted by +count+ (a CycleCount, or nil) where it
+        # can, else baked (see CycleCounters.advance).
+        def self.cycle_advance(src, count, length, apply, bpm, bar_length)
+          ->(events, cycle, counters) {
+            played = events.each_with_index.select { |e, i| src.plays?(e, cycle, i) }.map(&:first)
+            start = cycle * length
+            CycleCounters.advance(count, played, length, start, counters) {
+              bake_cycle(played, length, apply, bpm, bar_length, start: start, counters: counters)[1]
+            }
+          }
         end
 
         # The transforms of +fx+ (as for #bake) applied to an empty clip
@@ -419,6 +410,10 @@ module MB
         end
         protected :unrolled
 
+        # Seconds per read of .bake_notes (CycleCount reads its cycles'
+        # ends the same way).
+        BAKE_READ = 1/4r
+
         # Plays +clip+ (not looping) through +apply+ at +transport+'s tempo
         # and returns [notes, tail]: notes as [start, length, value,
         # velocity] in whole notes, and how far (whole notes) the output
@@ -441,7 +436,7 @@ module MB
           transforms.zip(counters) { |t, c| t.counters = c if c } if counters
           reader = out.reader
 
-          step = 1/4r # seconds per read
+          step = BAKE_READ
           limit = TempoMap.seconds_for(clip.length, wnps) + 600
           t = 0r
           open = Hash.new { |h, k| h[k] = [] }
