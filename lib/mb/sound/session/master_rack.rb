@@ -86,7 +86,8 @@ module MB
 
         # The effect +value+ stands for on the master: a Rack (named
         # racks and anonymous ones; kind :effect), a library effect Entry
-        # (a rack entry gives its Rack), nil for a mastering preset (a
+        # (a rack entry gives its Rack), a composed library effect
+        # (`L.fx.room_smash.limit`, as itself), nil for a mastering preset (a
         # Mastering::Preset, a preset name; the caller builds it), or the
         # rack or effect a Symbol names in +session+ (see #by_name; raising
         # with suggestions for an unknown name).  Other values give nil
@@ -96,6 +97,7 @@ module MB
           when Symbol then Mastering.names.include?(value) ? nil : by_name(value, session)
           when Rack then check_rack(value)
           when Library::Entry then entry_effect(value, session)
+          when Library::Composed then value # (applied to the mix: its entry, then its methods)
           end
         end
 
@@ -160,7 +162,7 @@ module MB
         def label(effect)
           case effect
           when Rack then effect.name ? "rack(#{effect.name.inspect})" : "an #{effect.constructor}"
-          when Library::Entry then effect.head_path
+          when Library::Entry, Library::Composed then effect.head_path
           else effect.inspect
           end
         end

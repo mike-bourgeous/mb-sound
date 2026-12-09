@@ -153,7 +153,7 @@ rack(:dub).snap :wide; recall :"dub/wide", over: 1.bar, only: [:space]   # or re
 
 ## Effect racks on the master and as inserts (master-rack-1, 2026-11-22)
 
-`master` takes an effect rack (`master :dub`, `master rack(:dub)`, `master arack { |sig| ... }`, a library effect entry; a mastering preset's name plays the preset) and plays it as the chain (`Session::MasterRack::Block`); the chain's rack knobs join the Session (`:"dub/space"`).  Track inserts take effect Racks (`fx :keys, rack(:dub)`, `fx :keys, :dub`, which found session racks already through the :session shelf's entries); set documents save a named one by its name.  Details in master_effects.md, "The chain as an effect rack".
+`master` takes an effect rack (`master :dub`, `master rack(:dub)`, `master arack { |sig| ... }`, a library effect entry, a library effect with DSL methods (`master L.fx.room_smash.limit`, fx-entries-1: applied as itself, printed as written); a mastering preset's name plays the preset) and plays it as the chain (`Session::MasterRack::Block`); the chain's rack knobs join the Session (`:"dub/space"`).  Track inserts take effect Racks (`fx :keys, rack(:dub)`, `fx :keys, :dub`, which found session racks already through the :session shelf's entries); set documents save a named one by its name.  Details in master_effects.md, "The chain as an effect rack".
 
 ## Inspection data (R2)
 

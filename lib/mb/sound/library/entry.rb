@@ -128,7 +128,7 @@ module MB
         # entries without a builder.
         def call(*args, **kwargs, &block)
           raise ArgumentError, "#{label} holds data only (nothing to build)" unless builder
-          if args.first.is_a?(Entry) && kind == :effect
+          if (args.first.is_a?(Entry) || args.first.is_a?(Composed)) && kind == :effect
             # (ux-friction-1: the maintainer's L.fx.cabinet.call(L.fx.asymmetric))
             raise ArgumentError, "#{head_path}.call takes a signal, not #{args.first.head_path}: #{Entry.chain_hint(head_path, args.first.head_path)}"
           end
@@ -190,7 +190,7 @@ module MB
         def then(*args, &block)
           return super(&block) if args.empty?
 
-          b = args.first.is_a?(Entry) ? args.first.head_path : 'L.fx.hall'
+          b = args.first.is_a?(Entry) || args.first.is_a?(Composed) ? args.first.head_path : 'L.fx.hall'
           raise ArgumentError, "#{head_path}.then takes a block, not an argument: #{Entry.chain_hint(head_path, b)}"
         end
 

@@ -116,8 +116,9 @@ module MB
       end
 
       # Gives track +name+ the effect insert +effects+ (Arrangement::Fx): a
-      # library effect (`L.fx.reverb.hall`, `:hall`, `{ reverb: :plate }`),
-      # an effect rack (`rack(:glue)`, `arack { |sig| ... }`, or a named
+      # library effect (`L.fx.reverb.hall`, `:hall`, `{ reverb: :plate }`;
+      # followed by DSL methods, `L.fx.room_smash.limit`, it is a new
+      # effect, saved as written), an effect rack (`rack(:glue)`, `arack { |sig| ... }`, or a named
       # rack's name: `:glue`, also one `master.save_rack :glue` saved), a
       # Proc taking the signal, or a list of those, processing what its
       # instrument or patch plays; `:off` takes it out.  On a playing track
@@ -129,6 +130,7 @@ module MB
       #
       #     fx :keys, L.fx.reverb.hall
       #     fx :keys, [:juno1, :hall], on: :bar
+      #     fx :drums, L.fx.room_smash.limit(ceiling: -1.db)
       #     fx :keys, :glue                # a rack (master.save_rack :glue)
       #     fx :keys, :off
       #

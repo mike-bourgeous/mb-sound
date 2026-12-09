@@ -2557,7 +2557,9 @@ module MB
         Instruments play on tracks (`track :bass, L.inst.dnb.dnb_reese`;
         `help :sets`) and from `play L.inst.x` (a demo phrase).  Effects
         go after a sound: `sig.then(&L.fx.hall)`, or on a bus; `play
-        L.fx.hall` plays a demo phrase through one.  `audition L.inst.x`
+        L.fx.hall` plays a demo phrase through one.  Node methods on an
+        effect make a new effect, saved as written: `fx :drums,
+        L.fx.room_smash.limit`, `master L.fx.hall.lp4(3000)`.  `audition L.inst.x`
         plays an entry as the player :audition from the next beat: on CUE
         when the output has it, else on MAIN 6 dB down; another replaces
         it, `audition off` stops it.  In `ui :sound` the library picker (NAV l) does the same

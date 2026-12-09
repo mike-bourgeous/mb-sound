@@ -241,12 +241,17 @@ module MB
         # The master chain, built again from its block with a fresh mix
         # input named after the block's parameters.
         # A mastering preset prints as `master :club, lufs: -8` (with the
-        # block, if any, before it in the chain).
+        # block, if any, before it in the chain), a composed library effect
+        # as written (`master L.fx.room_smash.limit`).
         def master
           block = @session.master_block
           preset = @session.master_preset
           return ["master #{preset.call_ruby}"] if preset && block.nil?
           return [] unless block
+          # (a composed library effect as written: master L.fx.room_smash.limit; format 23)
+          if block.is_a?(MB::Sound::Session::MasterRack::Block) && block.effect.is_a?(MB::Sound::Library::Composed)
+            return ["master #{block.effect.to_ruby}"]
+          end
 
           source = GraphNode::MixSource.new(channels: @session.channels, sample_rate: 48000)
           chans = source.outputs

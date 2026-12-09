@@ -227,6 +227,9 @@ module MB
                      node.public_send(w)
                    elsif node.is_a?(Query)
                      node.word(w)
+                   elsif Composing.composable?(node, w)
+                     # (a library effect's DSL methods: L.fx.hall.limit.li<Tab>)
+                     Composing.compose(node, w, [], {}, nil)
                    else
                      return nil
                    end
@@ -235,9 +238,12 @@ module MB
           words = case node
                   when Root then [*HEADS.keys, :all, :find]
                   when Query then node.words.reject { |w| Query::OWN.include?(w) } + %i[entries names find bench]
+                  when Composed then %i[call to_ruby] + Composing.completions
                   else
-                    # (generators chain into a morph: L.gen.beat.dnb.morph(:house))
-                    %i[call to_ruby about tags params head_path audition auditions bench] + (node.kind == :generator ? %i[morph] : [])
+                    # (generators chain into a morph: L.gen.beat.dnb.morph(:house);
+                    # effects into DSL methods: L.fx.hall.limit)
+                    %i[call to_ruby about tags params head_path audition auditions bench] + (node.kind == :generator ? %i[morph] : []) +
+                      (Composing.effect?(node) ? Composing.completions : [])
                   end
           # (a sub-namespace's names complete with their family:
           # "L.gen.ro" offers L.gen.beat.rock; a name that is also a tag

@@ -122,6 +122,13 @@ module MB
       # so they print `dc: :keep` when they keep it and nothing by default;
       # older documents' `sf2(...)` calls with a preset and without `dc:`
       # load with `dc: :keep`, as they played then (Loader#old_dc_arguments).
+      # Format 23 (fx-entries-1, 2026-12-09; the maintainer's "Chain on
+      # entries"): a library effect followed by DSL methods (a
+      # Library::Composed) prints as written in set documents, as a
+      # track's `fx: L.fx.room_smash.limit` (alone or in a list) and as
+      # `master L.fx.room_smash.limit(ceiling: -1.db)`; documents walk
+      # L.fx and L.master to those (Registry::EFFECT_HEADS), which older
+      # mb-sound refuses as an unknown call; nothing older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -148,6 +155,7 @@ module MB
         20 => :sf2_transpose,
         21 => :track_strip_options,
         22 => :sf2_dc,
+        23 => :effect_chains,
       }.freeze
       FORMAT = FORMATS.keys.max
 

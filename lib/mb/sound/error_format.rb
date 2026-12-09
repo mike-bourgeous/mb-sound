@@ -302,27 +302,54 @@ module MB
       # Entry, or nil.
       def entry_guess(e)
         entry = e.receiver
-        return nil unless entry.is_a?(Library::Entry)
+        return nil unless entry.is_a?(Library::Entry) || entry.is_a?(Library::Composed)
         return kit_tune_guess(entry, e) if entry.kind == :kit && KIT_TUNE.include?(e.name)
-        return effect_entry_guess(entry, e) if %i[effect master].include?(entry.kind) && GraphNode.method_defined?(e.name) && !ENTRY_CHAIN.include?(e.name)
+        if GraphNode.method_defined?(e.name) && !ENTRY_CHAIN.include?(e.name)
+          # (DSL methods compose on effects since fx-entries-1; what is
+          # left is what can't: Library::Composing::EXCLUDED, and entries
+          # that aren't effects)
+          return effect_entry_guess(entry, e) if %i[effect master].include?(entry.kind)
+          return non_effect_guess(entry, e) unless %i[generator clip].include?(entry.kind) && Sequence::Clip.method_defined?(e.name)
+        end
         return clip_entry_guess(entry, e) unless ENTRY_CHAIN.include?(e.name)
 
         other = e.args.first
-        b = other.is_a?(Library::Entry) ? other.head_path : 'L.fx.hall'
+        b = other.is_a?(Library::Entry) || other.is_a?(Library::Composed) ? other.head_path : 'L.fx.hall'
         Library::Entry.chain_hint(entry.head_path, b)
       rescue StandardError
         nil
       end
 
-      # How to follow effect entry +entry+ with the DSL method NoMethodError
-      # +e+ named (ux-friction-9: the maintainer's `fx :drums,
-      # L.fx.room_smash.limit.limit`, `.limiter`, and `.compress`, before
-      # `->{ L.fx.room_smash.call(it).limit }` worked): the track's list,
-      # or the graph spelling, with the arguments given.
+      # How to follow effect +entry+ (an Entry or a Library::Composed) with
+      # a DSL method that doesn't compose on it (Library::Composing::
+      # EXCLUDED: operators, plumbing, methods taking blocks), named by
+      # NoMethodError +e+: an operator's level spelling, else the track's
+      # list or the graph spelling, with the arguments given.  (Until
+      # fx-entries-1 every DSL method gave this: ux-friction-9, the
+      # maintainer's `L.fx.room_smash.limit.limit`, which composes now.)
       def effect_entry_guess(entry, e)
         call = "#{e.name}#{call_args(e.args)}"
         path = entry.head_path
+        if ARITHMETIC_OPERATORS.include?(e.name)
+          operand = e.args.empty? ? 'x' : call_args(e.args)[1...-1]
+          return "#{path}.at(0.5) (scales the effect's output; operators on library effects don't chain them), " \
+                 "or in a graph: sig.then(&#{path}) #{e.name} #{operand}"
+        end
         "fx :track, [#{path}, ->{ it.#{call} }] (a list chains effects in order), or in a graph: sig.then(&#{path}).#{call}"
+      end
+
+      # Signal arithmetic people try on a library effect (#effect_entry_guess).
+      ARITHMETIC_OPERATORS = %i[* / - **].freeze
+
+      # What a DSL node method on a library entry that isn't an effect (an
+      # instrument, a kit, a generator) means instead (fx-entries-1: node
+      # methods compose on effects only): the track's insert, with the
+      # arguments given.
+      def non_effect_guess(entry, e)
+        call = "#{e.name}#{call_args(e.args)}"
+        k = entry.kind.to_s.tr('_', ' ')
+        "#{entry.head_path} is #{k.match?(/\A[aeiou]/) ? 'an' : 'a'} #{k}, not an effect: node methods chain on library effects " \
+          "(L.fx.room_smash.limit); on a track playing it, fx :track, ->{ it.#{call} }"
       end
 
       # +args+ (a NoMethodError's arguments) as Ruby for a call: "" or

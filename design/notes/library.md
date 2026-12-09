@@ -1,14 +1,14 @@
 # The library: entries, index, shelves, heads
 
 <!-- summary -->
-Every named thing (presets at every scale: effects, instruments, kits, clips, generators, masters, sets) is a frozen `Library::Entry` in one `Library.index` (`lib/mb/sound/library.rb` + `library/`), found by name, by `find 'dark bass'`, or through heads (`L.fx`, `L.inst`, `L.kit`; `L.gen` clip generators and `L.flow` section chains, recorded as their call, seed written out: `L.gen.beat.techno(seed: 5)`; on tracks their params are knobs).  Presettable classes have one `preset` line each; shelves are searched session racks, project, user (a git repository), gems, then built-ins, the first match winning.  `save` never replaces (`save!`, `bump: true`); library files load through `Library::FileLoader`, never eval.  `Library::Bench` (`L.fx.reverb.bench`, `bin/preset_bench.rb`) renders presets as loudness-matched Listening Bench sets.  `audition x` plays one (CUE, else MAIN).
+Every named thing (presets at every scale: effects, instruments, kits, clips, generators, masters, sets) is a frozen `Library::Entry` in one `Library.index` (`lib/mb/sound/library.rb` + `library/`), found by name, by `find 'dark bass'`, or through heads (`L.fx`, `L.inst`, `L.kit`; `L.fx.hall.limit` composes; `L.gen` clip generators and `L.flow` section chains, recorded as their call, seed written out: `L.gen.beat.techno(seed: 5)`; on tracks their params are knobs).  Presettable classes have one `preset` line each; shelves (session racks, project, user, gems, built-ins) are searched in order, the first match winning.  `save` never replaces (`save!`, `bump: true`); library files load through `Library::FileLoader`, never eval.  `Library::Bench` (`L.fx.reverb.bench`, `bin/preset_bench.rb`) renders presets as loudness-matched Listening Bench sets.  `audition x` plays one (CUE, else MAIN).
 <!-- /summary -->
 
 ## Quick reference
 
-- Presettable classes: `extend Presettable`, `preset_family :reverb, kind:, keys:, apply:`, `param`, one `preset :hall, ..., tags:, about:, aliases:` line each; `X.presets`, `.preset_settings(:hall)`, `.preset_entry`.  Migrated: Reverb, Chorus, ModalResonator (`.from_preset`), Envelope (`Envelope.from_preset`, `Envelope::Curves`), Lofi, `DynamicsMethods::Squeeze`, Mastering (`Mastering.from_preset`, `.built_presets`), SQ80; Genre::Patches, tr808/tr909, and the fitted kit designs (`L.kit.fit909_kick`, `Drums::Fits`) register entries in code.
+- Presettable classes: `extend Presettable`, `preset_family :reverb, kind:, keys:, apply:`, `param`, one `preset :hall, ..., tags:, about:, aliases:` line each; `X.presets`, `.preset_settings(:hall)`, `.preset_entry`.  Migrated classes: the table below (`.from_preset` builds); Genre::Patches, tr808/tr909, and fitted kits (`Drums::Fits`) register entries in code.
 - Library files: `library 3`, family lines (`reverb :big_plate, decay: 3.5, tags: %i[bright]`), `instrument :x do |midi| ... end` (irack), `chain :x do |sig| ... end` (arack), `clip :x, seq(...)`.
-- Console help: `help :library`.  Curated knobs: the synth scripts' `*_KNOBS` (bin/save_presets.rb).  Instruments never humanize or swing their input.
+- Console help: `help :library`.  DSL methods on effects: `fx :drums, L.fx.room_smash.limit` (`Library::Composed`; below).  Curated knobs: the synth scripts' `*_KNOBS` (bin/save_presets.rb).  Instruments never humanize or swing their input.
 - Struck instruments: `struck(clip, :bar)`, `L.inst.bar` (each resonator preset), `L.fx.bar.ping(C5)`; booms `boom(G1, :trailer)`; 808 bass `bass808(clip)`; auditions: `play L.fx.bar` / `play L.inst.x` / `play L.fx.hall` (`Library::Audition`; effects on the 4-bar audition mix).
 - Params over time: give a node (`preset :dnb_reese, midi: clip, lfo_depth: 0, cutoff: tween([300.hz, 3000.hz], 4.bars)`, `knob(:cut)`); on a track `turn :"bass/cutoff", 0 => 400, 2.bars => 3000`; choice params are given, not knobs (`slope: 12`; below, The Reese's LFO params, slope and low cut).
 - Bench sets: `bin/preset_bench.rb reverb -d /app/tmp/listening` (or `L.fx.reverb.bench`), `--vs master-ai`, `--notes export.json SET_ID`; `L.fx.hall.audition(:break)`, `.auditions` (below).  A playing track given another instrument rebuilds at its launch point, one undo step (arrangement.md, Library instruments).
@@ -52,6 +52,27 @@ promote :dark_hall, to: :user
 - `source` is a library-file statement's text (after the top-level locals it reads): what collect and promote copy.
 - `meta` (metadata-2; metadata.md) is the entry's description, a `Meta::Value`: a library line's `meta: { ... }`, a graph document's descriptive metadata (`Document#meta`); `Entry#with_meta`/`#note` return copies.  Never searched or resolved: `tags` and `about` are the index (a document's `tags:` and `description:` stay structural header keys for that reason).
 - Frozen, deep-frozen settings, no setters (the JavaBeans lesson: values, not bags).
+
+## Effects with DSL methods (fx-entries-1, 2026-12-09)
+
+The maintainer's pick (ux-friction-9's question 1, "Chain on entries", after a console take tried `fx :drums, L.fx.room_smash.limit.limit`): a GraphNode DSL method called on an effect or master entry returns a new effect, the entry's effect followed by the method (`Library::Composed`, `lib/mb/sound/library/composed.rb`; `Library::Composing` is included in Entry and Composed).
+
+```ruby
+fx :drums, L.fx.room_smash.limit                     # a track insert, like [L.fx.room_smash, ->{ it.limit }]
+fx :keys, [:juno1, L.fx.hall.lp4(3000)]              # in a list
+master L.fx.room_smash.compress(ratio: 4).limit      # the master
+sig.then(&L.fx.hall.lp4(3000)).limit                 # a graph
+L.fx.room_smash.limit.limit.(sig)                    # chains of chains
+L.master.club.limit                                  # a mastering entry composes into an effect
+```
+
+- Entries stay frozen values: a call returns a new frozen `Composed` (`entry`, `steps`: `Library::Step`s of a name and frozen arguments); equal compositions are `==`, so `fx` rebuilds only on a change.
+- `Composed#call(sig)` is `Arrangement::Fx.apply([entry, *steps], sig)`, the track list's mechanism (each Step is a link calling its method); keyword settings go to the entry (`x.(sig, wet: -6.db)`).  It works wherever an effect goes: `Fx.one`, `MasterRack.effect` (applied as itself), `to_proc`, `play x` (the audition mix), `help x` (the entry's page).
+- What composes (`Composing.composable?`): the recorded GraphNode DSL names (`Recipe.wrapped[GraphNode]`) minus `Composing::EXCLUDED` (operators: `L.fx.a + L.fx.b` keeps ErrorFormat's chain hint and `* 0.5` names `.at(0.5)`; Entry's own methods (`then`, `note`, `ping` strikes a resonator); plumbing (`tee`, `spy`, `bounce`); unit markers; methods that need a block).  Aliases are kept under their official names (`limiter` saves as `limit`).  `respond_to?` answers for those names on effects only; misspellings get a did-you-mean (`limt` names `limit`); `Heads.completions` walks them (`L.fx.hall.limit.lp<Tab>`).
+- Arguments must print as Ruby (`RubyValue`: numbers, dB, Hz, Lengths, Symbols, Ranges, Arrays and Hashes of them) and no block is taken, so every composed effect saves as written; a node (an LFO, a knob) or a block raises naming the list form and the graph form.  Arguments are checked for printing, not applied, at composition: a wrong setting (`lp4(:x)`) raises when the effect is built, as a list's lambda would.
+- Printing and saving: `to_ruby`/`inspect` give the written form (`L.fx.room_smash.limit(ceiling: -1.db)`); set documents (format 23, graph_io.md) save a track's `fx:` and a `master` line that way and load them back by walking `L.fx`/`L.master` (`Registry::EFFECT_HEADS`).  A graph that applied one records the calls it made (`sig.reverb(:hall).lp4(3000)`), as plain entries always did.  Takes replay the typed line.
+- Errors on entries that can't compose: an instrument, kit, or generator given a node method says it isn't an effect and names the track's insert (`fx :track, ->{ it.limit }`); clip methods on generators keep their `.call.transpose(2)` hint (help.md).
+- Specs: `spec/lib/mb/sound/library/composed_spec.rb` (composition, frozen entries, output equal to the lambda and block forms on tracks and the master, set round trips, errors, and the sweep: every effect and master entry composed with `.lp1(5000)` plays as the entry followed by the method and loads back from a set document); session fuzz's fx and master commands draw composed effects.
 
 ## Presettable (`library/presettable.rb`)
 

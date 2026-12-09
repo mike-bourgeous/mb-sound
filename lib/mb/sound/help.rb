@@ -179,6 +179,7 @@ module MB
         when GraphNode, GraphNode::Channels then GraphPage.new(subject, index)
         when Rack then RackPage.new(subject, index)
         when Library::Entry then EntryPage.new(subject, index)
+        when Library::Composed then EntryPage.new(subject.entry, index) # (help L.fx.hall.limit: the effect's own page)
         else
           if subject.respond_to?(:to_ruby)
             GraphPage.new(subject, index)
