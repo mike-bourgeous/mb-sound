@@ -27,8 +27,22 @@ module MB
     # SCHED_RESET_ON_FORK, so threads and processes the render thread starts
     # begin at normal priority.
     #
-    # On macOS the render thread gets the user-interactive QoS class as
-    # before (FastAudio.boost_thread_priority), not realtime.
+    # On macOS (mac-render-rt-1, 2026-12-09; the maintainer picked "Make it
+    # the default" over an opt-in A/B or keeping QoS) a sound card output
+    # gets its render thread the time-constraint policy, macOS's realtime
+    # band (no privileges needed), for work arriving every
+    # .time_constraint_period: half of each period as computation, the
+    # period as constraint, preemptible (mb_thread_sched.h says why those
+    # values).  macOS orders its realtime threads by deadline (a wake plus
+    # its constraint), not by priority, so there is no "below the audio
+    # thread" to choose; the render thread's period is never shorter than
+    # the sound card's, and CoreAudio's I/O thread is expected to ask for
+    # about one device period, so its deadline comes first when both wake
+    # together (not yet seen natively: `latency` prints the audio thread's
+    # constraint).  If the kernel refuses, the thread gets the
+    # user-interactive QoS class as before, and the console says so once,
+    # dimmed.  Outputs without a sound card thread, and the off switch,
+    # keep the QoS class (the behavior before).
     #
     # Off with AUDIO_RENDER_PRIORITY=0 (which wins) or DeviceOutput's
     # +render_priority: false+.
@@ -53,33 +67,45 @@ module MB
       # device is running; the first buffers wait for the queue anyway).
       WAIT = 0.1
 
+      # The longest time-constraint period asked for on macOS, in seconds
+      # (FastAudio.boost_thread_priority's limit; the computation is capped
+      # at 50 ms anyway, XNU's longest).
+      MAX_PERIOD = 1.0
+
       # The environment variable that turns it off ('0').
       ENV_NAME = 'AUDIO_RENDER_PRIORITY'
 
       class << self
         # Schedules the calling thread (a Session's render thread writing
-        # to +output+) as described above, records the summary on the
-        # output (DeviceOutput#render_scheduling), and returns it, e.g.
-        # "SCHED_FIFO 40, below the audio thread's SCHED_FIFO 88".
-        def apply(output)
+        # +frames+ at a time to +output+; default the output's buffer size)
+        # as described above, records the summary on the output
+        # (DeviceOutput#render_scheduling), and returns it, e.g.
+        # "SCHED_FIFO 40, below the audio thread's SCHED_FIFO 88" or
+        # "time-constraint (period 5.33 ms, computation 2.67 ms, constraint
+        # 5.33 ms); the audio thread is time-constraint (constraint 2.67 ms)".
+        def apply(output, frames: nil)
           rt = nil
           why = nil
           audio = nil
-          if !linux?
-            # (macOS: the QoS class, whatever the arguments)
+          period = nil
+          if !linux? && !macos?
+            # (another OS: whatever boost_thread_priority does there)
           elsif !output.respond_to?(:audio_thread_scheduling)
             why = 'no sound card output'
           elsif !enabled?(output)
             why = "turned off (#{ENV_NAME}=0 or render_priority: false)"
+          elsif macos?
+            period = time_constraint_period(output, frames: frames)
+            audio = wait_for_audio(output)
           else
             audio = wait_for_audio(output)
             rt, why = choose(audio)
           end
 
-          got = FastAudio.boost_thread_priority(rt || 0, rt ? NICE : 0)
-          summary = summarize(got, rt, why, audio)
+          got = FastAudio.boost_thread_priority(rt || 0, rt ? NICE : 0, period)
+          summary = summarize(got, rt || period, why, audio)
           # (refusal first: DeviceReport reads it once the summary is there)
-          output.render_refused = refused(got, rt) if output.respond_to?(:render_refused=)
+          output.render_refused = refused(got, rt || period) if output.respond_to?(:render_refused=)
           output.render_scheduling = summary if output.respond_to?(:render_scheduling=)
           summary
         rescue StandardError => e
@@ -108,6 +134,19 @@ module MB
           [priority, nil]
         end
 
+        # Seconds between the render thread's wake-ups for +output+, the
+        # time-constraint policy's period on macOS: one write of +frames+
+        # (default the output's buffer size) at the output's rate, or the
+        # sound card's period if that is longer (writes smaller than a
+        # period come in bursts, one burst a period); at most MAX_PERIOD.
+        def time_constraint_period(output, frames: nil)
+          frames ||= output.buffer_size
+          write = frames.to_f / output.sample_rate
+          device = output.respond_to?(:period) && output.period && output.respond_to?(:device_rate) ?
+            output.period.to_f / output.device_rate : 0.0
+          [write, device].max.clamp(0.0, MAX_PERIOD)
+        end
+
         # False if AUDIO_RENDER_PRIORITY=0, or +output+ was opened with
         # +render_priority: false+.
         def enabled?(output = nil)
@@ -117,13 +156,21 @@ module MB
         end
 
         # Plain words for a [policy, value] scheduling: "SCHED_FIFO 88",
-        # "SCHED_OTHER, nice 0".
+        # "SCHED_OTHER, nice 0"; on macOS "time-constraint (constraint 2.67
+        # ms)", "QoS user-interactive".
         def describe(sched)
           return 'unknown' if sched.nil?
 
           policy, value = sched
-          name = policy.is_a?(Symbol) ? "SCHED_#{policy.to_s.upcase}" : "policy #{policy}"
-          realtime?(sched) ? "#{name} #{value}" : "#{name}, nice #{value}"
+          case policy
+          when :time_constraint
+            format('time-constraint (constraint %.2f ms)', value / 1000.0)
+          when :qos
+            "QoS #{value.to_s.tr('_', '-')}"
+          else
+            name = policy.is_a?(Symbol) ? "SCHED_#{policy.to_s.upcase}" : "policy #{policy}"
+            realtime?(sched) ? "#{name} #{value}" : "#{name}, nice #{value}"
+          end
         end
 
         # RLIMIT_RTPRIO's soft limit (the highest realtime priority this
@@ -139,18 +186,28 @@ module MB
 
         private
 
-        # What the thread got instead ("nice -10", "normal priority") when
-        # realtime priority +rt+ was asked for and refused (+got+ from
+        # What the thread got instead ("nice -10", "QoS user-interactive",
+        # "normal priority") when realtime (+asked+: a SCHED_FIFO priority,
+        # or a time-constraint period) was asked for and refused (+got+ from
         # FastAudio.boost_thread_priority), else nil.
-        def refused(got, rt)
-          return nil if rt.nil? || got.start_with?('SCHED_FIFO')
+        def refused(got, asked)
+          return nil if asked.nil? || realtime_got?(got)
 
           how = got.split(' (', 2).first
           how == 'normal' ? 'normal priority' : how
         end
 
+        # True if +got+ (from FastAudio.boost_thread_priority) is realtime.
+        def realtime_got?(got)
+          got.start_with?('SCHED_FIFO', 'time-constraint')
+        end
+
         def linux?
           RUBY_PLATFORM.include?('linux')
+        end
+
+        def macos?
+          RUBY_PLATFORM.include?('darwin')
         end
 
         def realtime?(sched)
@@ -170,19 +227,27 @@ module MB
         end
 
         # The line for `latency`: what the thread got (+got+, from
-        # FastAudio.boost_thread_priority) and why.
-        def summarize(got, rt, why, audio)
-          if rt && got.start_with?('SCHED_FIFO')
+        # FastAudio.boost_thread_priority) and why (+asked+: the SCHED_FIFO
+        # priority or time-constraint period asked for, or nil).
+        def summarize(got, asked, why, audio)
+          if asked && got.start_with?('SCHED_FIFO')
             "#{got}, below the audio thread's #{describe(audio)}"
-          elsif rt
-            # (refused: "nice -10 (SCHED_FIFO 40: Operation not permitted)"
-            # or "normal (...)")
+          elsif asked && got.start_with?('time-constraint')
+            audio ? "#{got}; the audio thread is #{describe(audio)}" : got
+          elsif asked
+            # (refused: "nice -10 (SCHED_FIFO 40: Operation not permitted)",
+            # "QoS user-interactive (time-constraint refused: ...)", or
+            # "normal (...)")
             how, reasons = got.split(' (', 2)
             how = 'normal priority' if how == 'normal'
             reasons = reasons.to_s.delete_suffix(')')
-            "#{how}: realtime not permitted (#{reasons}; the audio thread is #{describe(audio)})"
+            not_ok = got.include?('time-constraint') ? 'realtime refused' : 'realtime not permitted'
+            "#{how}: #{not_ok} (#{reasons}; the audio thread is #{describe(audio)})"
           elsif why
-            "normal priority: #{why}"
+            # ("normal priority: turned off (...)" on Linux; macOS keeps the
+            # QoS class: "QoS user-interactive: turned off (...)")
+            how = got.split(' (', 2).first
+            "#{how == 'normal' ? 'normal priority' : how}: #{why}"
           else
             got
           end

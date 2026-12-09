@@ -17,6 +17,28 @@ RSpec.describe('MB::Sound::FastAudio', :aggregate_failures) do
     it 'checks its arguments' do
       expect { MB::Sound::FastAudio.boost_thread_priority(100) }.to raise_error(ArgumentError, /rt_priority/)
       expect { MB::Sound::FastAudio.boost_thread_priority(0, -21) }.to raise_error(ArgumentError, /nice/)
+      expect { MB::Sound::FastAudio.boost_thread_priority(0, 0, -0.001) }.to raise_error(ArgumentError, /period/)
+      expect { MB::Sound::FastAudio.boost_thread_priority(0, 0, 1.5) }.to raise_error(ArgumentError, /period/)
+      expect { MB::Sound::FastAudio.boost_thread_priority(0, 0, Float::NAN) }.to raise_error(ArgumentError, /period/)
+    end
+
+    it 'ignores the time-constraint period on Linux' do
+      skip 'Linux only' unless RUBY_PLATFORM.include?('linux')
+
+      expect(Thread.new { MB::Sound::FastAudio.boost_thread_priority(0, 0, 0.005) }.value).to eq('normal (nothing tried)')
+    end
+
+    it "puts a macOS thread in the time-constraint policy for a period, and threads it starts don't inherit it" do
+      skip 'macOS only' unless RUBY_PLATFORM.include?('darwin')
+
+      got, sched, child = Thread.new {
+        g = MB::Sound::FastAudio.boost_thread_priority(0, 0, 256 / 48000.0)
+        [g, MB::Sound::FastAudio.thread_scheduling, Thread.new { MB::Sound::FastAudio.thread_scheduling }.value]
+      }.value
+      expect(got).to eq('time-constraint (period 5.33 ms, computation 2.67 ms, constraint 5.33 ms)')
+      expect(sched[0]).to eq(:time_constraint)
+      expect(sched[1]).to be_within(2).of(5333)
+      expect(child[0]).to eq(:qos)
     end
 
     it 'gives a Linux thread SCHED_FIFO with SCHED_RESET_ON_FORK where permitted, else says why' do
@@ -37,9 +59,12 @@ RSpec.describe('MB::Sound::FastAudio', :aggregate_failures) do
   end
 
   describe '.thread_scheduling' do
-    it "reads the calling thread's policy and nice value on Linux, nil on macOS" do
-      expected = RUBY_PLATFORM.include?('linux') ? [:other, Process.getpriority(Process::PRIO_PROCESS, 0)] : nil
-      expect(MB::Sound::FastAudio.thread_scheduling).to eq(expected)
+    it "reads the calling thread's policy and nice value on Linux, its QoS class on macOS" do
+      if RUBY_PLATFORM.include?('darwin')
+        expect(MB::Sound::FastAudio.thread_scheduling[0]).to eq(:qos)
+      else
+        expect(MB::Sound::FastAudio.thread_scheduling).to eq([:other, Process.getpriority(Process::PRIO_PROCESS, 0)])
+      end
     end
   end
 
@@ -117,12 +142,12 @@ RSpec.describe('MB::Sound::FastAudio', :aggregate_failures) do
     describe '#audio_thread_scheduling' do
       it "reads the device thread's scheduling from its callback (miniaudio's null device: not realtime)" do
         pb = playback
-        if RUBY_PLATFORM.include?('linux')
-          sched = wait_until! { pb.audio_thread_scheduling }
+        sched = wait_until! { pb.audio_thread_scheduling }
+        if RUBY_PLATFORM.include?('darwin')
+          expect(sched[0]).to eq(:qos)
+        else
           expect(sched[0]).to eq(:other)
           expect(sched[1]).to be_between(-20, 19)
-        else
-          expect(pb.audio_thread_scheduling).to be_nil
         end
       end
     end

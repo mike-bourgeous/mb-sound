@@ -75,7 +75,7 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
       out = fake_output_class.new([:fifo, 88], nil, nil)
       allow(Process).to receive(:getrlimit).and_call_original
       allow(Process).to receive(:getrlimit).with(Process::RLIMIT_RTPRIO).and_return([95, 95])
-      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(40, rp::NICE).and_return('SCHED_FIFO 40')
+      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(40, rp::NICE, nil).and_return('SCHED_FIFO 40')
       expect(rp.apply(out)).to eq("SCHED_FIFO 40, below the audio thread's SCHED_FIFO 88")
       expect(out.render_scheduling).to eq("SCHED_FIFO 40, below the audio thread's SCHED_FIFO 88")
       expect(out.render_refused).to eq(nil)
@@ -106,7 +106,7 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
       skip 'Linux only (macOS keeps its QoS class)' unless linux
 
       off = fake_output_class.new([:fifo, 88], false, nil)
-      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(0, 0).twice.and_call_original
+      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(0, 0, nil).twice.and_call_original
       expect(Thread.new { rp.apply(off) }.value).to eq('normal priority: turned off (AUDIO_RENDER_PRIORITY=0 or render_priority: false)')
 
       ENV[rp::ENV_NAME] = '0'
@@ -120,7 +120,7 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
       skip 'Linux only (macOS keeps its QoS class)' unless linux
 
       null = MB::Sound::NullOutput.new(channels: 2, sleep: :virtual)
-      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(0, 0).and_call_original
+      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(0, 0, nil).and_call_original
       expect(Thread.new { rp.apply(null) }.value).to eq('normal priority: no sound card output')
     end
 
@@ -145,6 +145,89 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
     end
   end
 
+  # (mac-render-rt-1) The macOS choices, with the platform stubbed: the C
+  # side is checked natively by fast_audio_spec's macOS example.
+  describe 'on macOS' do
+    # A sound card output as DeviceOutput reports itself.
+    let(:mac_output_class) do
+      Struct.new(:audio_thread_scheduling, :render_priority, :render_scheduling, :render_refused,
+                 :buffer_size, :sample_rate, :period, :device_rate) do
+        def render_priority? = render_priority != false
+      end
+    end
+
+    let(:low) { mac_output_class.new([:time_constraint, 2667], nil, nil, nil, 256, 48000, 128, 48000.0) }
+
+    before(:each) do
+      allow(rp).to receive(:linux?).and_return(false)
+      allow(rp).to receive(:macos?).and_return(true)
+    end
+
+    it 'asks for the time-constraint policy for one write, and says what the audio thread has' do
+      got = 'time-constraint (period 5.33 ms, computation 2.67 ms, constraint 5.33 ms)'
+      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(0, 0, 256 / 48000.0).and_return(got)
+      expect(rp.apply(low)).to eq("#{got}; the audio thread is time-constraint (constraint 2.67 ms)")
+      expect(low.render_scheduling).to eq("#{got}; the audio thread is time-constraint (constraint 2.67 ms)")
+      expect(low.render_refused).to eq(nil)
+    end
+
+    it "uses the Session's write size when given, and the sound card's period when that is longer" do
+      expect(rp.time_constraint_period(low)).to eq(256 / 48000.0)
+      expect(rp.time_constraint_period(low, frames: 1024)).to eq(1024 / 48000.0)
+      expect(rp.time_constraint_period(low, frames: 64)).to eq(128 / 48000.0) # (bursts, one a period)
+      card44 = mac_output_class.new(nil, nil, nil, nil, 256, 48000, 512, 44100.0)
+      expect(rp.time_constraint_period(card44)).to eq(512 / 44100.0)
+      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(0, 0, 1024 / 48000.0).and_return('time-constraint (...)')
+      rp.apply(low, frames: 1024)
+    end
+
+    it 'gives every profile and buffer size a period boost_thread_priority accepts, never shorter than the sound card period' do
+      MB::Sound::DeviceOutput::PROFILES.each_value do |settings|
+        [1, 64, 256, settings[:buffer_size], 4096, 1 << 20].each do |frames|
+          [nil, 64, 128, 1024].each do |card|
+            [44100, 48000, 96000].each do |r|
+              out = mac_output_class.new(nil, nil, nil, nil, settings[:buffer_size], r, card, r.to_f)
+              t = rp.time_constraint_period(out, frames: frames)
+              expect(t).to be > 0
+              expect(t).to be <= 1.0
+              expect(t).to be >= [card.to_f / r, 1.0].min if card
+            end
+          end
+        end
+      end
+    end
+
+    it 'keeps the QoS class where the kernel refuses, and the console says so once' do
+      allow(MB::Sound::FastAudio).to receive(:boost_thread_priority)
+        .and_return('QoS user-interactive (time-constraint refused: kern_return_t 4)')
+      expect { rp.apply(low) }.not_to output.to_stderr
+      expect(low.render_scheduling).to eq(
+        'QoS user-interactive: realtime refused (time-constraint refused: kern_return_t 4; ' \
+        'the audio thread is time-constraint (constraint 2.67 ms))'
+      )
+      expect(low.render_refused).to eq('QoS user-interactive')
+      expect(MB::Sound::DeviceReport.refused_line(low.render_refused)).to eq(
+        'Render thread: QoS user-interactive instead of realtime (the time-constraint policy was refused); `latency` says why'
+      )
+    end
+
+    it 'keeps the QoS class when turned off, and for outputs without a sound card thread' do
+      off = mac_output_class.new([:time_constraint, 2667], false, nil, nil, 256, 48000, 128, 48000.0)
+      expect(MB::Sound::FastAudio).to receive(:boost_thread_priority).with(0, 0, nil).twice.and_return('QoS user-interactive')
+      expect(rp.apply(off)).to eq('QoS user-interactive: turned off (AUDIO_RENDER_PRIORITY=0 or render_priority: false)')
+      expect(off.render_refused).to eq(nil)
+
+      null = MB::Sound::NullOutput.new(channels: 2, sleep: :virtual)
+      expect(rp.apply(null)).to eq('QoS user-interactive: no sound card output')
+    end
+
+    it "describes macOS schedulings in plain words" do
+      expect(rp.describe([:time_constraint, 2667])).to eq('time-constraint (constraint 2.67 ms)')
+      expect(rp.describe([:qos, :user_interactive])).to eq('QoS user-interactive')
+      expect(rp.describe([:qos, 7])).to eq('QoS 7')
+    end
+  end
+
   it 'is the one place lib/ schedules threads for audio (one mechanism)' do
     lib = File.expand_path('../../../../lib', __dir__)
     callers = Dir.glob('**/*.rb', base: lib).select { |f| File.read(File.join(lib, f)).match?(/boost_thread_priority\(|\.boost_thread_priority\b/) }
@@ -161,13 +244,14 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
       out = MB::Sound::NullOutput.new(channels: 1, sleep: :virtual)
       @session = MB::Sound::Session.new(output: out, channels: 1, realtime: true)
       threads = Queue.new
-      allow(rp).to receive(:apply).and_wrap_original { |m, o| threads << [Thread.current, o]; m.call(o) }
+      allow(rp).to receive(:apply).and_wrap_original { |m, o, **kw| threads << [Thread.current, o, kw]; m.call(o, **kw) }
 
       @session.add(0.constant, name: :x)
       @session.ensure_running
-      first, given = threads.pop(timeout: 10)
+      first, given, kw = threads.pop(timeout: 10)
       expect(first).to equal(@session.instance_variable_get(:@thread))
       expect(given).to equal(out)
+      expect(kw).to eq(frames: @session.buffer_size) # (the write size: macOS's time-constraint period)
 
       # (as Reconnect does: the old thread ended with its output, and
       # Reconnector restarts the Session on the reopened output)

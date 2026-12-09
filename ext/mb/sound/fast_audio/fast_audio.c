@@ -16,13 +16,13 @@
  *
  * (C)2026 Mike Bourgeous
  */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+// (pthread/qos.h for mb_thread_sched.h)
+#define _DARWIN_C_SOURCE 1
+#endif
+
 #include <stdatomic.h>
 #include <pthread.h>
-#ifdef __APPLE__
-#include <pthread/qos.h>
-#else
-#include "mb_thread_sched.h"
-#endif
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -37,6 +37,9 @@
 #include <ruby.h>
 #include <ruby/thread.h>
 #include <ruby/encoding.h>
+
+// (after ruby.h, for mb_sched_to_ruby)
+#include "mb_thread_sched.h"
 
 #include "numo/narray.h"
 
@@ -228,74 +231,74 @@ static VALUE ruby_jack_server(VALUE self)
 
 /*
  * call-seq:
- *   MB::Sound::FastAudio.boost_thread_priority(rt_priority = 0, nice = 0) -> String
+ *   MB::Sound::FastAudio.boost_thread_priority(rt_priority = 0, nice = 0, period = nil) -> String
  *
  * Asks the OS to schedule the calling thread like audio work, so the
  * Session's render thread keeps up when the machine is busy, and returns
- * what the thread got.  On macOS this sets the thread's QoS class to
- * user-interactive (pthread_set_qos_class_self_np; no privileges needed,
- * not realtime; the arguments are ignored): "QoS user-interactive".  On
- * Linux, a positive +rt_priority+ asks for SCHED_FIFO at that priority
+ * what the thread got (mb_thread_sched.h, shared with the latency probe
+ * and GVLYield's kicker).
+ *
+ * On macOS a positive +period+ (seconds: how often the thread's work
+ * arrives) asks for the time-constraint policy, the realtime band (no
+ * privileges needed): computation half the period (at most 50 ms),
+ * constraint the period, preemptible.  Without a period, or if the kernel
+ * refuses, the thread gets the user-interactive QoS class (not realtime):
+ * "time-constraint (period 5.33 ms, computation 2.67 ms, constraint 5.33
+ * ms)", "QoS user-interactive", or "QoS user-interactive (time-constraint
+ * refused: kern_return_t 4)".  +rt_priority+ and +nice+ are ignored.
+ *
+ * On Linux, a positive +rt_priority+ asks for SCHED_FIFO at that priority
  * (with SCHED_RESET_ON_FORK, so threads and processes the thread starts
  * don't inherit it), and if that is refused (RLIMIT_RTPRIO without
  * CAP_SYS_NICE) a nonzero +nice+ asks for that nice value: "SCHED_FIFO
  * 40", "nice -10 (SCHED_FIFO 40: Operation not permitted)", or "normal
- * (...)" with the reasons (mb_thread_sched.h, shared with the latency
- * probe).  Each Ruby thread is its own OS thread, so call it from the
- * thread to boost (see MB::Sound::RenderPriority).
+ * (...)" with the reasons.  +period+ is ignored.
+ *
+ * Each Ruby thread is its own OS thread, so call it from the thread to
+ * boost (see MB::Sound::RenderPriority).
  */
 static VALUE ruby_boost_thread_priority(int argc, VALUE *argv, VALUE self)
 {
-	VALUE rt, nice;
-	rb_scan_args(argc, argv, "02", &rt, &nice);
+	VALUE rt, nice, period;
+	rb_scan_args(argc, argv, "03", &rt, &nice, &period);
 	int rt_priority = NIL_P(rt) ? 0 : NUM2INT(rt);
 	int nice_value = NIL_P(nice) ? 0 : NUM2INT(nice);
+	double period_s = NIL_P(period) ? 0.0 : NUM2DBL(period);
 	if (rt_priority < 0 || rt_priority > 99) {
 		rb_raise(rb_eArgError, "rt_priority must be 0 to 99 (got %d)", rt_priority);
 	}
 	if (nice_value < -20 || nice_value > 19) {
 		rb_raise(rb_eArgError, "nice must be -20 to 19 (got %d)", nice_value);
 	}
-
-#ifdef __APPLE__
-	int r = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-	return r == 0 ? rb_str_new_cstr("QoS user-interactive") : rb_sprintf("normal (QoS refused: %d)", r);
-#else
-	char got[192];
-	mb_sched_boost_self(rt_priority, nice_value, got, sizeof(got));
-	return rb_str_new_cstr(got);
-#endif
-}
-
-#ifndef __APPLE__
-// A packed scheduling value (mb_sched_read_self) as [policy, value]
-// (Symbols :fifo, :rr, :other, :batch, :idle; the realtime priority, or
-// the nice value for the others), or nil if unknown.
-static VALUE sched_to_ruby(int packed)
-{
-	int policy, value;
-	const char *name = mb_sched_unpack(packed, &policy, &value);
-	if (name == NULL) {
-		return policy < 0 ? Qnil : rb_ary_new_from_args(2, INT2NUM(policy), INT2NUM(value));
+	if (!(period_s >= 0.0 && period_s <= 1.0)) {
+		rb_raise(rb_eArgError, "period must be 0 to 1 second (got %f)", period_s);
 	}
-	return rb_ary_new_from_args(2, ID2SYM(rb_intern(name)), INT2NUM(value));
-}
+
+	char got[192];
+#ifdef __APPLE__
+	if (period_s > 0.0) {
+		mb_sched_time_constraint_self((int64_t)(period_s * 1e9 + 0.5), got, sizeof(got));
+	} else {
+		mb_sched_qos_self(NULL, got, sizeof(got));
+	}
+#else
+	mb_sched_boost_self(rt_priority, nice_value, got, sizeof(got));
 #endif
+	return rb_str_new_cstr(got);
+}
 
 /*
  * call-seq: MB::Sound::FastAudio.thread_scheduling -> [policy, value] or nil
  *
- * The calling thread's scheduling on Linux: [:fifo, 40], [:rr, 10], or
- * [:other, nice] (also :batch, :idle); nil on macOS.  For specs and
- * reports of what FastAudio.boost_thread_priority did.
+ * The calling thread's scheduling: on Linux [:fifo, 40], [:rr, 10], or
+ * [:other, nice] (also :batch, :idle); on macOS [:time_constraint,
+ * constraint_us] in the time-constraint policy, else [:qos, class]
+ * (:user_interactive, :default, ...).  nil if it can't be read.  For
+ * specs and reports of what FastAudio.boost_thread_priority did.
  */
 static VALUE ruby_thread_scheduling(VALUE self)
 {
-#ifdef __APPLE__
-	return Qnil;
-#else
-	return sched_to_ruby(mb_sched_read_self());
-#endif
+	return mb_sched_to_ruby(mb_sched_read_self());
 }
 
 // Converts a NULL-terminated JACK name list to an Array and frees it.
@@ -810,10 +813,10 @@ struct playback {
 	_Atomic int hold_device; // (specs) the device callback plays silence without pulling
 	pid_t pid; // the process that opened the device (it doesn't survive fork)
 
-	// The device thread's scheduling (Linux: mb_sched_read_self, packed),
-	// read on its first callback and every AUDIO_SCHED_EVERY after, so the
-	// render thread can stay below it (MB::Sound::RenderPriority); 0 until
-	// the first callback.  sched_calls is the device thread's own counter.
+	// The device thread's scheduling (mb_sched_read_self, packed), read on
+	// its first callback and every AUDIO_SCHED_EVERY after, so the render
+	// thread can stay below it on Linux and `latency` can say what it is
+	// (MB::Sound::RenderPriority); 0 until the first callback.  sched_calls is the device thread's own counter.
 	_Atomic int audio_sched;
 	unsigned sched_calls;
 
@@ -1324,19 +1327,16 @@ static size_t playback_pull(struct playback *p, float *out, size_t frames, size_
 }
 
 // miniaudio's device thread
-// Device thread (miniaudio's or JACK's): reads the thread's scheduling on
-// the first call and every AUDIO_SCHED_EVERY calls after (two system calls
-// that never block), since the sound server may raise the thread after it
-// starts.
+// Device thread (miniaudio's or JACK's; CoreAudio's I/O thread on macOS):
+// reads the thread's scheduling on the first call and every
+// AUDIO_SCHED_EVERY calls after (two system calls on Linux, a few Mach
+// calls on macOS, none of them blocking), since the sound server may
+// raise the thread after it starts.
 static void note_audio_sched(struct playback *p)
 {
-#ifndef __APPLE__
 	if (p->sched_calls++ % AUDIO_SCHED_EVERY == 0) {
 		atomic_store_explicit(&p->audio_sched, mb_sched_read_self(), memory_order_relaxed);
 	}
-#else
-	(void)p;
-#endif
 }
 
 static void playback_callback(ma_device *device, void *output, const void *input, ma_uint32 frames)
@@ -2359,19 +2359,16 @@ static VALUE playback_underruns(VALUE self)
  *
  * The scheduling of the thread that pulls this playback's audio (JACK's
  * process thread, from libjack under jackd or PipeWire, or miniaudio's
- * device thread), read from inside its callback: [:fifo, 88], [:rr, 20],
- * or [:other, nice] (also :batch, :idle).  nil before the first callback,
- * and on macOS.  Read again every 1024 callbacks, since a sound server may
+ * device thread; CoreAudio's I/O thread on macOS), read from inside its
+ * callback, in FastAudio.thread_scheduling's form: [:fifo, 88], [:rr, 20],
+ * or [:other, nice] (also :batch, :idle) on Linux; [:time_constraint,
+ * constraint_us] or [:qos, class] on macOS.  nil before the first
+ * callback.  Read again every 1024 callbacks, since a sound server may
  * raise the thread after it starts.
  */
 static VALUE playback_audio_thread_scheduling(VALUE self)
 {
-#ifdef __APPLE__
-	(void)get_playback(self);
-	return Qnil;
-#else
-	return sched_to_ruby(atomic_load_explicit(&get_playback(self)->audio_sched, memory_order_relaxed));
-#endif
+	return mb_sched_to_ruby(atomic_load_explicit(&get_playback(self)->audio_sched, memory_order_relaxed));
 }
 
 /* The number of periods in the device's own buffer. */
