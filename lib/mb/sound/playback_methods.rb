@@ -421,7 +421,7 @@ module MB
         one = ->(name) {
           s = Session.current
           tr = name.is_a?(Symbol) && s.arrangement.tracks[name]
-          if tr && tr.clip && !s.resumable?(name) && !s.playing_after_queue?(name)
+          if tr && tr.clip && !s.resumable?(name) && !s.fading_out?(name) && !s.playing_after_queue?(name)
             bg(name, at: point, fade: fade)
           else
             resume(name, at: point, fade: fade)
