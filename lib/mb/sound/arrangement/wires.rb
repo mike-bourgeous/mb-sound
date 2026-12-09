@@ -125,6 +125,9 @@ module MB
           if stream.nil?
             return MB::Sound.live_error(ArgumentError.new("wire #{name.inspect}, stream: give the stream (midi.arp(:up), riff.stream.echo(1.n8, 3)); unwire #{name.inspect} stops one"))
           end
+          if stream.is_a?(Symbol) && tracks.key?(stream)
+            return MB::Sound.live_error(ArgumentError.new(track_to_track_message(name, stream)))
+          end
           if stream.is_a?(Symbol) || stream.is_a?(String)
             return MB::Sound.live_error(ArgumentError.new("wire #{name.inspect} takes a stream; a named MIDI input is arm #{name.inspect}, input: #{stream.inspect}"))
           end
@@ -190,6 +193,22 @@ module MB
           return "; #{armed.map(&:inspect).join(', ')} #{armed.length == 1 ? 'is' : 'are'} armed from the keyboard: disarm #{armed.map(&:inspect).join(', ')} stops the live monitor" unless armed.empty?
           return Form.suggest(first, tracks.keys) unless tracks.key?(first) || first.to_s.empty?
           Form.suggest(first, wired.keys)
+        end
+
+        # What #wire says when given two track names (ux-friction-9: the
+        # maintainer's `wire :bass, :bass2`, then `bg :bass2` with the
+        # generator :bass played, layering the two basses): a track plays
+        # no stream others can read, so the same notes come from the same
+        # clip, named from whichever track has one.
+        def track_to_track_message(name, other)
+          from, to = [[name, other], [other, name]].find { |a, _| tracks[a]&.clip } || [name, other]
+          clip = tracks[from]&.clip
+          text = clip && (clip.to_ruby rescue nil)
+          text = nil if text && text.length > 80
+          given = text ? "bg #{to.inspect}, #{text}" : "bg #{to.inspect}, clip (the clip #{from.inspect} plays; ruby #{from.inspect} prints it)"
+          "wire #{name.inspect}, #{other.inspect}: wire plays a MIDI stream into a track, and #{other.inspect} is a track; " \
+            "to layer #{to.inspect} on #{from.inspect}'s notes, give it the same clip: #{given} " \
+            "(wire #{to.inspect}, clip.stream plays a clip as a stream; a MIDI input by name is arm #{name.inspect}, input: \"name\")"
         end
 
         # The wired tracks: a Hash from track name to its stream's text
