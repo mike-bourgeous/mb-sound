@@ -73,7 +73,7 @@ module MB
           suggestions.replace([hint.call(*(e.is_a?(NoMethodError) ? e.args.first(1) : []))])
         elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || master_guess(e) || sample_guess(e) || value_guess(e))
           suggestions.replace([hint])
-        elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e))
+        elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e) || command_keyword_guess(e))
           suggestions.replace([hint])
         end
         message = message.sub(/ for module MB::Sound\z/, '').sub(/ for module MB::Sound(?=\n)/, '')
@@ -172,6 +172,14 @@ module MB
         freerun: FREERUN = 'freewheel (a bar-synced LFO running free of the timeline: 2.bars.lfo.freewheel; ' \
                            'a Hz LFO like 0.2.hz.lfo already runs free, and free only stops synth voices key-syncing a tone)',
         free_run: FREERUN, freerunning: FREERUN, free_running: FREERUN,
+        # (ux-friction-9: the maintainer's `fx :drums, ->{it.crush}`, where
+        # Ruby suggested chorus, then `it.crusher` and `it.smash`)
+        crush: CRUSH = 'aquantize(8.bits) (fewer bits: the classic bitcrusher), decimate(8000) (a lower sample rate, aliasing; ' \
+                       'alias crush_rate), or the library\'s L.fx.lofi (a crushed lo-fi preset)',
+        crusher: CRUSH, bitcrush: CRUSH, bitcrusher: CRUSH, bitcrushing: CRUSH,
+        smash: SMASH = 'room_smash (drum smash: a wet room, a deep compressor, a softclip; room_smash(:slow_smash) lets more punch through; ' \
+                       'also L.fx.room_smash and L.fx.slow_smash)',
+        smasher: SMASH,
         transpose: ->(node) {
           next nil unless node.is_a?(Tone)
 
@@ -202,13 +210,47 @@ module MB
         'practice :breakdown (goes to that section of the playing flow next and repeats it until onward), ' \
           'or loop! (repeats the section playing now)'
       }
+      # (ux-friction-9: the maintainer's `master { it.reverb(:space).then(L.fx.barberpole) }`;
+      # Ruby's Object#then takes a block, and a library Entry's own #then
+      # names the chain the same way)
+      THEN_BLOCK = -> {
+        'sig.then(&L.fx.hall) (then takes a block: the & makes a library effect one), as in master { it.reverb(:space).then(&L.fx.hall) }; ' \
+          'on a track: fx :track, [:space, L.fx.hall] (a list chains effects in order); and_then plays another sound after this one ends'
+      }
       # [name, path pattern (nil: Ruby's own Kernel method), arguments
       # given (nil: any)] => suggestion.
       ARITY_GUESSES = {
         [:sampler, %r{/sampler/(?:sf2|instrument)\.rb\z}, 0] => SAMPLER_SOURCE,
         [:launch, %r{/(?:cue|arrangement)_methods\.rb\z}, 3] => LAUNCH_POINT,
         [:loop, nil, nil] => LOOP_SECTION,
+        [:then, nil, nil] => THEN_BLOCK,
       }.freeze
+
+      # (ux-friction-9: the maintainer's `fadeout :bass, over: 4.bars, curve:
+      # :cubic`, then the same on stop; session fades are straight gain
+      # ramps, and the fader's ramps take a curve)
+      FADE_CURVE = -> {
+        'level :bass, 0, over: 4.bars, curve: :cubic (a shaped fade moves the track\'s fader; fadeout and stop fade in straight gain ramps), ' \
+          'then stop :bass, in: 4.bars (and level :bass, 0.db before it plays again)'
+      }
+      # Keywords console commands don't take, by the keyword, the command's
+      # file, and the commands, and what was meant (Ruby's "unknown
+      # keyword: :curve" names neither the command nor what works):
+      # [keyword, path pattern, command names] => suggestion.
+      COMMAND_KEYWORDS = {
+        [:curve, %r{/playback_methods\.rb\z}, %i[fadeout fadein stop outro]] => FADE_CURVE,
+      }.freeze
+
+      # The COMMAND_KEYWORDS suggestion for Ruby's unknown keyword
+      # ArgumentError +e+ (raised at the command's def line), or nil.
+      def command_keyword_guess(e)
+        word = e.message[/\Aunknown keyword: :(\w+)\z/, 1] or return nil
+        loc = e.backtrace_locations&.first or return nil
+        COMMAND_KEYWORDS.each do |(key, path, names), hint|
+          return hint.call if key == word.to_sym && loc.path.to_s.match?(path) && names.include?(loc.base_label.to_s.to_sym)
+        end
+        nil
+      end
 
       # The ARITY_GUESSES suggestion for Ruby's arity ArgumentError +e+
       # (raised at the called method's def line), or nil.
@@ -288,6 +330,7 @@ module MB
         entry = e.receiver
         return nil unless entry.is_a?(Library::Entry)
         return kit_tune_guess(entry, e) if entry.kind == :kit && KIT_TUNE.include?(e.name)
+        return effect_entry_guess(entry, e) if %i[effect master].include?(entry.kind) && GraphNode.method_defined?(e.name) && !ENTRY_CHAIN.include?(e.name)
         return clip_entry_guess(entry, e) unless ENTRY_CHAIN.include?(e.name)
 
         other = e.args.first
@@ -295,6 +338,27 @@ module MB
         Library::Entry.chain_hint(entry.head_path, b)
       rescue StandardError
         nil
+      end
+
+      # How to follow effect entry +entry+ with the DSL method NoMethodError
+      # +e+ named (ux-friction-9: the maintainer's `fx :drums,
+      # L.fx.room_smash.limit.limit`, `.limiter`, and `.compress`, before
+      # `->{ L.fx.room_smash.call(it).limit }` worked): the track's list,
+      # or the graph spelling, with the arguments given.
+      def effect_entry_guess(entry, e)
+        call = "#{e.name}#{call_args(e.args)}"
+        path = entry.head_path
+        "fx :track, [#{path}, ->{ it.#{call} }] (a list chains effects in order), or in a graph: sig.then(&#{path}).#{call}"
+      end
+
+      # +args+ (a NoMethodError's arguments) as Ruby for a call: "" or
+      # "(800, quality: 2)".
+      def call_args(args)
+        list = args.dup
+        kw = list.last.is_a?(Hash) && list.last.keys.all?(Symbol) ? list.pop : {}
+        text = ->(v) { RubyValue.text(v) rescue v.inspect }
+        parts = list.map(&text) + kw.map { |k, v| "#{k}: #{text.(v)}" }
+        parts.empty? ? '' : "(#{parts.join(', ')})"
       end
 
       # Methods people call on a kit entry to pitch it (ux-friction-4, the
@@ -333,11 +397,7 @@ module MB
       def clip_entry_guess(entry, e)
         return nil unless %i[generator clip].include?(entry.kind) && Sequence::Clip.method_defined?(e.name)
 
-        list = e.args.dup
-        kw = list.last.is_a?(Hash) && list.last.keys.all?(Symbol) ? list.pop : {}
-        text = ->(v) { RubyValue.text(v) rescue v.inspect }
-        args = (list.map(&text) + kw.map { |k, v| "#{k}: #{text.(v)}" }).join(', ')
-        "#{entry.head_path}.call.#{e.name}#{"(#{args})" unless args.empty?} (a library #{entry.kind} gives its clip when called; " \
+        "#{entry.head_path}.call.#{e.name}#{call_args(e.args)} (a library #{entry.kind} gives its clip when called; " \
           "#{entry.head_path}(...) takes its params)"
       end
 
@@ -383,10 +443,18 @@ module MB
           # (his `ui.warn`, looking for where warnings show with a screen up)
           'ui.messages (the messages pane, NAV m: warnings from players and threads; the console\'s own commands warn in the REPL) ' \
             'or ui.message 1 (the newest in full)'
+        elsif (r.is_a?(Sequence::Clip) || r.is_a?(Sequence::Kit)) && CLIP_LATER.include?(name)
+          # (ux-friction-9: the maintainer's `clip.echo(...).delay(1.n4)`)
+          amount = e.args.first.nil? ? '1.n4' : (RubyValue.text(e.args.first) rescue '1.n4')
+          "shift(#{amount}) (moves the notes later; notes pushed past the clip's end drop out), rotate(#{amount}) (wraps them around: " \
+            'the loop starts later), or on a track: track :bass, nudge: 10.ms (every note a fixed time late); delay on a signal is an echo'
         end
       rescue StandardError
         nil
       end
+
+      # Names people try on a clip to move its notes later (#value_guess).
+      CLIP_LATER = %i[delay offset late later displace push].freeze
 
       # For a bare word the console doesn't know that names something in
       # the current Session (a track, scene, or knob), the Symbol to write

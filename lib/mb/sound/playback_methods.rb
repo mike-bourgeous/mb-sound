@@ -183,6 +183,15 @@ module MB
           end
           return s.arrangement.play(name, :on, at: point.given? ? point : nil, fade: fade)
         end
+        if sound.nil? && name_or_sound.is_a?(Symbol) && Session.left_behind.include?(name_or_sound) && !Session.current.arrangement.tracks[name_or_sound]
+          # (ux-friction-9: the maintainer's `bg :drums` after `latency :low`
+          # had dropped the set said "No preset or genre :drums to play")
+          n = name_or_sound.inspect
+          return MB::Sound.live_error(ArgumentError.new(
+            "bg #{n}: there is no track #{n} now: it went with the old session when latency or use_output changed the output; " \
+            "define it again (track #{n}, ...), then bg #{n}, clip"
+          ))
+        end
         name, sound = sound.nil? ? [nil, name_or_sound] : [name_or_sound, sound]
         # (a sampler instrument given to a track: `track` changes the
         # track's instrument; ux-friction-4)
@@ -402,6 +411,49 @@ module MB
         fade = PlaybackMethods.fade_over(:fadeout, fade, over)
         return outro(fade: fade, at: point) if names.empty?
         stop(*names, fade: fade, at: point)
+      end
+
+      # A fade in, the opposite of #fadeout: brings back the named tracks or
+      # players that a stop or #fadeout ended or is still fading out,
+      # fading them in over four bars by default (the session's fade-out
+      # length, as #fadeout) (ux-friction-9: the maintainer's `fadeout :bass`, then
+      # `fadein :bass`, `start :bass`, and `bg :bass`).  A stopped player
+      # comes back as #resume brings it (its clips in phase with the
+      # timeline; one still fading out turns around from where its fade
+      # is); a track that is not kept for resume (forgotten, or never
+      # played since it was defined) plays its clip again, as `bg :name`.
+      # With no names, resumes the player stopped last (as #resume).
+      #
+      # - +fade:+ the fade's length in bars, or +over:+ the same as a
+      #   length (`over: 8.bars`).
+      # - +on:+, +in:+, +at:+ when it starts (a launch point); the next bar
+      #   by default, as #resume and #bg.
+      #
+      # Returns the resume's journal entry (an Array for several names), or
+      # nil when there was nothing to bring back (it says why).
+      #
+      #     fadeout :bass                # fades out over 4 bars
+      #     fadein :bass                 # back on the next bar, over 4 bars
+      #     fadein :pad, over: 8.bars, on: 4
+      def fadein(*names, fade: nil, over: nil, at: nil, on: nil, in: nil)
+        point = LaunchPoint.of(binding) or return nil
+        fade = PlaybackMethods.fade_over(:fadein, fade, over)
+        fade = Session.current.fade_out if fade.nil?
+        names = names.map { |n| player_name(n) }
+        return resume(at: point, fade: fade) if names.empty?
+
+        one = ->(name) {
+          s = Session.current
+          tr = name.is_a?(Symbol) && s.arrangement.tracks[name]
+          if tr && tr.clip && !s.resumable?(name) && !s.fading_out?(name) && !s.playing_after_queue?(name)
+            bg(name, at: point, fade: fade)
+          else
+            resume(name, at: point, fade: fade)
+          end
+        }
+        return one.(names.first) if names.length == 1
+
+        session_command(names, label: "fadein #{names.map(&:inspect).join(', ')}", kind: :resume, all: true) { names.each(&one) }
       end
 
       # Stops every background player immediately, with no fade, including
@@ -1776,7 +1828,7 @@ module MB
       # "latency :low"), prints one line naming what the closed session
       # held (Session.dropped), if anything, then +hint+.
       def switch_output(output, chosen: true, label: nil, hint: nil)
-        Session.use_output(output, chosen: chosen)
+        Session.use_output(output, chosen: chosen, hint: hint)
         retarget_live_midi if respond_to?(:retarget_live_midi, true)
         dropped = Session.dropped
         return if label.nil? || dropped.empty?

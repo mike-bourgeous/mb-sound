@@ -77,6 +77,10 @@ RSpec.describe('MIDI transform argument errors', :aggregate_failures) do
     msg = summary_of { clip.echo(3, transpose: 5) }
     expect(msg).to eq('ArgumentError: echo: unknown keyword: :transpose; e.g. riff.echo(3.n16, 3, pitch: 7.st, velocity: 0.7) (did you mean pitch:?)')
     expect(summary_of { clip.echo(1.n8, 3, velocty: 0.5) }).to end_with('(did you mean velocity:?)')
+    # (ux-friction-9: his `echo(2, 1.n32, pitch: 7, level: 0.5)`)
+    %i[level gain volume].each do |word|
+      expect(summary_of { clip.echo(1.n32, 2, pitch: 7, word => 0.5) }).to end_with('(did you mean velocity:?)'), word.inspect
+    end
     expect(summary_of { clip.echo(1.n8, 3, zzz: 1) }).to match(/echo: unknown keyword: :zzz \(echo takes pitch:, velocity:, gate:, dry:, scale:, root:.*\); e\.g\. /)
     expect(summary_of { clip.echo(1, 2, 3) }).to start_with('ArgumentError: echo: wrong number of arguments (given 3, expected 0..2); echo(delay = 1.n8, count = 3, **options, &block); e.g. riff.echo(')
     # (keywords passed on to the transform's base classes: Arp to Scheduled)

@@ -98,8 +98,23 @@ module MB
         # Plays +sources+ (other graph nodes) after this node runs out of data.
         # This node (or its inputs) must have a finite length of audio data
         # available (e.g. a sound file).
+        #
+        # A library effect given here is an error naming #then (ux-friction-9:
+        # the maintainer's `master { it.reverb(:space).and_then(L.fx.barberpole) }`
+        # printed a backtrace from deep in NodeSequence).
         def and_then(*sources)
-          raise 'No sources were given' if sources.empty?
+          if sources.empty?
+            raise ArgumentError, 'and_then plays sources after this node ends: sig.and_then(other_sound) ' \
+                                 '(sig.and_then(MB::Sound.silence(2)) adds two seconds for tails); an effect goes on with then: sig.then(&L.fx.hall)'
+          end
+          sources.each do |s|
+            if s.is_a?(Library::Entry)
+              how = %i[effect master].include?(s.kind) ? "to run this signal through #{s.head_path}: sig.then(&#{s.head_path})" : "#{s.head_path} is a library #{s.kind}"
+              raise ArgumentError, "and_then plays graph nodes after this node ends, not library entries; #{how}"
+            end
+            next if s.is_a?(Numo::NArray) || s.is_a?(Array) || s.respond_to?(:get_sampler)
+            raise ArgumentError, "and_then plays graph nodes (or sound arrays) after this node ends (got #{s.class})"
+          end
           MB::Sound::GraphNode::NodeSequence.new([self, *sources])
         end
 

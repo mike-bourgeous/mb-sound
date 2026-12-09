@@ -542,7 +542,9 @@ module MB
         # echo's pitch: steps every repeat, so a transpose: alias would
         # read as one shift).
         KEYWORD_HINTS = {
-          echo: { transpose: :pitch, step: :pitch, steps: :pitch, interval: :pitch, feedback: :velocity, decay: :velocity },
+          # (ux-friction-9: the maintainer's `echo(..., level: 0.5)`)
+          echo: { transpose: :pitch, step: :pitch, steps: :pitch, interval: :pitch, feedback: :velocity, decay: :velocity,
+                  level: :velocity, gain: :velocity, volume: :velocity, amp: :velocity, amplitude: :velocity },
         }.freeze
 
         # Transforms whose positional arguments may come in either order,

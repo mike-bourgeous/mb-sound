@@ -247,11 +247,22 @@ module MB
       # four-bar fade, refused until `panic`).  See
       # PlaybackMethods#use_output.  Pass +chosen: false+ when the output
       # wasn't the user's choice (see .output_chosen?).
-      def self.use_output(output, chosen: true)
+      #
+      # The refusal names what else the new session would not keep, so
+      # stopping the players isn't taken for the whole answer (ux-friction-9:
+      # the maintainer's `latency :low`, `panic`, `latency :low` dropped his
+      # set after a refusal that named only the players); +hint+ (the
+      # command's way to keep it, from PlaybackMethods#switch_output) ends it.
+      def self.use_output(output, chosen: true, hint: nil)
         @dropped = [].freeze
         if @default && !@default.closed?
           busy = @default.sounding_names
-          raise ArgumentError, busy_output_message(busy) unless busy.empty?
+          unless busy.empty?
+            held = @default.held_parts(names: true)
+            held.reject! { |p| p.match?(/\A\d+ players? /) || p == 'a queued start' }
+            set = held.empty? ? '' : "; the new session starts without the set too (#{SetClear.join_parts(held)})"
+            raise ArgumentError, "#{busy_output_message(busy)}#{set}#{"; #{hint}" if hint}"
+          end
           @left_behind = @default.arrangement.tracks.keys.freeze
           @dropped = @default.held_parts(names: true).freeze
           DeviceWires.hand_over(@default)
@@ -790,6 +801,16 @@ module MB
           @mutex.synchronize { @order -= removed }
           removed
         }
+      end
+
+      # True if a stop is fading out player +name+ (or will: its stop time
+      # not reached yet), not replaced by a newer graph and not ringing out:
+      # #resume turns it around from where its fade is.  With
+      # Tails#resumable? (stopped or ringing out), what #resume can bring
+      # back; PlaybackMethods#fadein asks both before playing a track's
+      # clip again.
+      def fading_out?(name)
+        @mutex.synchronize { !fading_player(name).nil? }
       end
 
       # Plays a stopped graph again (see #remove), with the same launch and
