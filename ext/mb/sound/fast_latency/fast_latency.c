@@ -206,6 +206,7 @@ typedef struct {
 	// Thread
 	pthread_t thread;
 	int started;
+	int starting; // #start is touching the memory buffer without the GVL
 	pid_t pid;
 	atomic_int stop;
 	atomic_int running;
@@ -906,9 +907,29 @@ static VALUE probe_initialize(VALUE self, VALUE h)
 }
 
 /*
+ * Allocates, touches, and (if asked) locks the memory probe's buffer.  Runs
+ * without the GVL: touching 64 MiB takes ~30 ms, which held the GVL against
+ * a live render thread when the console's `dropouts` started a probe (one
+ * dropout at every start on the :low profile's 11 ms queue; perf-mac-1).
+ * Leaves p->mem NULL if the allocation failed.
+ */
+static void *probe_alloc_nogvl(void *arg)
+{
+	mb_lat_probe *p = arg;
+	p->mem = malloc(p->mem_bytes);
+	if (p->mem != NULL) {
+		memset(p->mem, 1, p->mem_bytes);
+		if (p->want_mlock) {
+			p->mlocked = mlock(p->mem, p->mem_bytes) == 0 && mlock(p->ring, p->ring_cap * sizeof(mb_lat_record)) == 0;
+		}
+	}
+	return NULL;
+}
+
+/*
  * #start -> self: allocates and touches the memory probe's buffer (here, on
- * the calling thread), then starts the probe thread and waits until it has
- * set itself up.  Raises if already started.
+ * the calling thread, without the GVL), then starts the probe thread and
+ * waits until it has set itself up.  Raises if already started.
  */
 static VALUE probe_start(VALUE self)
 {
@@ -916,19 +937,17 @@ static VALUE probe_start(VALUE self)
 	if (p->ring == NULL) {
 		rb_raise(rb_eRuntimeError, "Probe not initialized");
 	}
-	if (p->started) {
+	if (p->started || p->starting) {
 		rb_raise(rb_eRuntimeError, "Probe already started");
 	}
 
 	if (p->mem_bytes > 0 && p->mem == NULL) {
 		p->mem_bytes = (p->mem_bytes + 63) & ~(size_t)63;
-		p->mem = malloc(p->mem_bytes);
+		p->starting = 1;
+		rb_thread_call_without_gvl(probe_alloc_nogvl, p, NULL, NULL);
+		p->starting = 0;
 		if (p->mem == NULL) {
 			rb_raise(rb_eNoMemError, "Couldn't allocate %zu bytes for the memory probe", p->mem_bytes);
-		}
-		memset(p->mem, 1, p->mem_bytes);
-		if (p->want_mlock) {
-			p->mlocked = mlock(p->mem, p->mem_bytes) == 0 && mlock(p->ring, p->ring_cap * sizeof(mb_lat_record)) == 0;
 		}
 	}
 

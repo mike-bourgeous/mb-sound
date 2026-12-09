@@ -164,6 +164,37 @@ RSpec.describe('MB::Sound::FastLatency', :aggregate_failures) do
       expect(p.stats[:max_late_ns]).to be < 100_000_000
     end
 
+    # (perf-mac-1: the 64 MiB touch at #start held the GVL ~30 ms, a
+    # dropout on :low at every console `dropouts`)
+    it 'touches its memory buffer at #start without holding the GVL', memcheck_skip: 'Valgrind serializes threads; the start example still runs the touch' do
+      p = probe(memory_bytes: 256 << 20, memory_touch: 16_384)
+      stop = false
+      gaps = Thread.new {
+        longest = 0
+        last = fast.mono_ns
+        until stop
+          now = fast.mono_ns
+          longest = now - last if now - last > longest
+          last = now
+          Thread.pass
+        end
+        longest
+      }
+      sleep 0.02
+      t0 = fast.mono_ns
+      p.start
+      took = fast.mono_ns - t0
+      sleep 0.02 # (the other thread's next pass measures the gap it waited through)
+      stop = true
+      longest = gaps.value
+
+      # Touching 256 MiB takes tens of milliseconds; another thread ran on
+      # meanwhile (while #start held the GVL, its longest gap was the whole
+      # start)
+      expect(took).to be > 20_000_000
+      expect(longest).to be < took / 2, "another thread waited #{longest / 1e6} ms during a #{took / 1e6} ms start"
+    end
+
     it 'wakes a waiting consumer for new records, and wait times out' do
       p = probe
       p.start
