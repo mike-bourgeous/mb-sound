@@ -142,6 +142,64 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       expect(described_class.summary(e)).not_to include('pitch first')
     end
 
+    # (ux-friction-9, the maintainer's take of 2026-12-08: `->{it.crush}`,
+    # where Ruby suggested chorus, `it.crusher`, `it.smash`,
+    # `L.fx.room_smash.limit.limit`, `.limiter`, `.compress`,
+    # `it.reverb(:space).then(L.fx.barberpole)`, and a clip's `.delay(1.n4)`)
+    it "points the maintainer's crush, smash, effect-entry, then, and clip-delay guesses at what exists (ux-friction-9)", :aggregate_failures do
+      sig = 220.hz.saw
+      %i[crush crusher bitcrush bitcrusher].each do |word|
+        text = described_class.summary(sig.public_send(word)) rescue described_class.summary($!)
+        expect(text).to include('did you mean aquantize(8.bits) (fewer bits: the classic bitcrusher), decimate(8000)'), word.inspect
+        expect(text).not_to include('chorus')
+      end
+      expect(described_class.summary((sig.smash rescue $!))).to include('did you mean room_smash (drum smash')
+      # (the spellings they give work)
+      expect([sig.aquantize(8.bits), sig.decimate(8000), sig.room_smash(:slow_smash)]).to all(be_a(MB::Sound::GraphNode))
+
+      smash = MB::Sound::L.fx.room_smash
+      expect(described_class.summary((smash.limit rescue $!))).to include(
+        'did you mean fx :track, [L.fx.room_smash, ->{ it.limit }] (a list chains effects in order), or in a graph: sig.then(&L.fx.room_smash).limit?'
+      )
+      expect(described_class.summary((smash.compress(ratio: 4) rescue $!))).to include('->{ it.compress(ratio: 4) }', 'sig.then(&L.fx.room_smash).compress(ratio: 4)')
+      expect(described_class.summary((smash.limiter rescue $!))).to include('->{ it.limiter }')
+      expect(sig.then(&smash).limit).to be_a(MB::Sound::GraphNode)
+      expect(MB::Sound::Arrangement::Fx.chain([smash, -> { it.limit }]).length).to eq(2)
+
+      # (Object#then takes a block)
+      text = described_class.summary((sig.reverb(:space).then(MB::Sound::L.fx.barberpole) rescue $!))
+      expect(text).to include('did you mean sig.then(&L.fx.hall) (then takes a block: the & makes a library effect one)', 'fx :track, [:space, L.fx.hall]')
+      expect(MB::Sound::Arrangement::Fx.chain([:space, MB::Sound::L.fx.hall]).length).to eq(2)
+      expect(sig.reverb(:space).then(&MB::Sound::L.fx.barberpole)).to be_a(MB::Sound::GraphNode)
+
+      clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3).n4
+      text = described_class.summary((clip.delay(1.n4) rescue $!))
+      expect(text).to include("did you mean shift(1.n4) (moves the notes later; notes pushed past the clip's end drop out), rotate(1.n4)")
+      expect(clip.shift(1.n4).events.first.start).to eq(1/4r)
+    end
+
+    it 'keeps every node guess an unknown name whose hint starts with a method that exists, and every clip guess too' do
+      described_class::NODE_GUESSES.each do |word, hint|
+        expect(MB::Sound::GraphNode.method_defined?(word)).to eq(false), "#{word} is a node method now: drop its guess"
+        next unless hint.is_a?(String)
+        method = hint[/\A[a-z_0-9]+[!?]?/].to_sym
+        expect(MB::Sound::GraphNode.method_defined?(method) || MB::Sound::Tone.method_defined?(method)).to eq(true), "#{word}'s hint names #{method}, no node method"
+      end
+      described_class::CLIP_LATER.each do |word|
+        expect(MB::Sound::Sequence::Clip.method_defined?(word)).to eq(false), "Clip##{word} exists now: drop its guess"
+      end
+      expect(%i[shift rotate].all? { |m| MB::Sound::Sequence::Clip.method_defined?(m) && MB::Sound::Sequence::Kit.method_defined?(m) }).to eq(true)
+    end
+
+    it "names the list and the graph spelling for a DSL method on any library effect (ux-friction-9's sweep)" do
+      entries = MB::Sound::Library.index.entries(kind: :effect) + MB::Sound::Library.index.entries(kind: :master)
+      expect(entries.length).to be > 20
+      entries.each do |entry|
+        text = described_class.summary((entry.limit rescue $!))
+        expect(text).to include("fx :track, [#{entry.head_path}, ->{ it.limit }]", "sig.then(&#{entry.head_path}).limit"), entry.head_path
+      end
+    end
+
     it "points the maintainer's echo and effect-chaining guesses at what exists (ux-friction-1)" do
       e = (1.constant.echo rescue $!)
       expect(described_class.summary(e)).to include('did you mean delay(0.375, feedback: 0.4) (an echo; also tape_echo, ping_pong')
