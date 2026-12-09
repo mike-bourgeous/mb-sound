@@ -37,6 +37,8 @@ module MB
       WORD_PAIRS = {
         fadeout: :fadein,
         stop: :resume,
+        # (ux-friction-10: `stop` while recording stopped a player)
+        rec_audio: :stop_rec_audio,
       }.freeze
 
       # Commands whose un- form is not a command, with why, and what an
