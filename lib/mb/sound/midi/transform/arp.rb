@@ -148,7 +148,121 @@ module MB
             super if @mode == :random
           end
 
+          # What a cycle's count (#count_cycle) depends on besides its notes,
+          # for sharing counts between clips (Sequence::Clip::CycleCounters;
+          # the seed isn't part of it: how many steps draw doesn't depend on
+          # what they draw), or nil when this arp's counts aren't shared.
+          def count_key
+            return nil unless @mode == :random && countable?
+            octave = @octaves > 1 ? [@octave_step.degrees, @octave_step.semitones, @scale.to_s] : nil
+            [:arp, @rate, @rates, @swing, @octaves, octave].freeze
+          end
+
+          # The counters at the end of one cycle of a bake cut into cycles
+          # (Sequence::Clip::CycleCounters), counted without playing the
+          # cycle: one draw per step of a :random arp that has notes to
+          # play, as #process and #play_step draw them.  +edges+ are the
+          # cycle's note edges in time order, [stream time, :on or :off,
+          # note, channel], an :off before an :on at the same time, as the
+          # clip source reads them; the input ends at the end of the read
+          # (+read+ seconds each) at stream time +ends+, where held keys
+          # are let go, and later edges come only in reads made while notes
+          # played before are still to end (a bake reads until its output
+          # is over); +start+ is the timeline position at stream time 0, at
+          # +wnps+ whole notes per second.  Returns nil for the settings
+          # this doesn't count (a latch, a key or hybrid start, a moving
+          # rate, steps: offsets with notes after the input's end): the
+          # cycle is played instead.
+          def count_cycle(counters, edges, ends:, read:, start:, wnps:)
+            return nil unless @mode == :random && countable?
+            late = edges.any? { |time, type| type == :on && time >= ends }
+            # (whether a late step keeps the reads going depends on the note
+            # it draws when an offset can move that note out of range)
+            return nil if late && @offsets
+
+            seed, draws = counters
+            shifts = Array.new(@octaves) { |o| @octave_step * o }
+            idx, draws, last_off = count_span(edges, 0, ends, draws, nil, shifts, start, wnps)
+            # After the input's end: one read at a time while a note played
+            # still has its note-off queued at or after the read's start
+            from = ends
+            while late && last_off && last_off >= from && idx < edges.length
+              to = from + read
+              idx += 1 while idx < edges.length && edges[idx][0] < from
+              idx, draws, last_off = count_span(edges, idx, to, draws, last_off, shifts, start, wnps)
+              from = to
+            end
+
+            [seed, draws].freeze
+          end
+
           private
+
+          # True if #count_cycle can count this arp's cycles (a grid start,
+          # no latch, a fixed rate or rate list).
+          def countable?
+            @start == :grid && !@latch && !@rate_param
+          end
+
+          # The edges of +edges+ from +idx+ before stream time +bound+ (one
+          # span of reads: the input until its end, or a read after it),
+          # taken with the steps before +bound+ as #process takes them, held
+          # keys starting empty: returns [the next edge's index, +draws+
+          # plus the steps' draws, the latest note-off queued (+last_off+
+          # or later)] (see #count_cycle).
+          def count_span(edges, idx, bound, draws, last_off, shifts, start, wnps)
+            held = [] # [note, channel]
+            step = nil # the next step's timeline position, nil while nothing is held
+            n = edges.length
+            loop do
+              time = idx < n && edges[idx][0] < bound ? edges[idx][0] : nil
+              if step
+                at = (swung(step) - start) / wnps
+                # Input events up to (and at) the step come first
+                if time.nil? || time > at
+                  if at < bound
+                    following = @rates ? list_step_after(step) : step + @rate
+                    # (#play_step draws only when its pattern has notes; its
+                    # note ends a gate of the way to the next step)
+                    if held.any? { |note, _| shifts.any? { |s| pattern_note?(Transpose.whole(s.apply(note))) } }
+                      draws += 1
+                      length = (swung(following) - start) / wnps - at
+                      length = @rate / wnps if length <= 0
+                      off = at + length * @gate
+                      last_off = off if last_off.nil? || off > last_off
+                    end
+                    step = following
+                    next
+                  end
+                  break if time.nil?
+                end
+              elsif time.nil?
+                break
+              end
+              step = count_input(edges[idx], held, step, start, wnps)
+              idx += 1
+            end
+            [idx, draws, last_off]
+          end
+
+          # One input edge for #count_cycle, taken as #input takes a note:
+          # returns the next step's position.
+          def count_input(edge, held, step, start, wnps)
+            time, type, note, channel = edge
+            if type == :on
+              if held.empty?
+                now = start + time * wnps
+                step = @rates ? list_step_from(now) : (now / @rate).ceil * @rate
+              end
+              held.reject! { |k, c| c == channel && k == note }
+              held << [note, channel]
+            else
+              i = held.index { |k, c| c == channel && k == note }
+              held.delete_at(i) if i
+              step = nil if held.empty?
+            end
+            step
+          end
 
           def tail_seconds
             transport.seconds_of(@rate * (@gate + 1))
@@ -348,10 +462,16 @@ module MB
               shift = @octave_step * o
               keys.each do |k|
                 n = Transpose.whole(shift.apply(k.note))
-                list << [n, k.velocity, k.channel] unless n.is_a?(Numeric) && !n.between?(0, 127)
+                list << [n, k.velocity, k.channel] if pattern_note?(n)
               end
             end
             list
+          end
+
+          # True if +n+ (a note of the pattern, moved by its octave) stays
+          # in the pattern: numbers out of the MIDI range drop out.
+          def pattern_note?(n)
+            !(n.is_a?(Numeric) && !n.between?(0, 127))
           end
 
           def order(list)
