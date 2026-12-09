@@ -78,7 +78,7 @@ Every node has `outputs`/`channel_count`; `GraphNode::Channels` is the bundle (`
 
 ### [Oscillators and antialiasing](oscillators.md)
 
-`Tone` waveforms are antialiased by default (`lib/mb/sound/band_limit.rb`, `fast_synth`: PolyBLEP/PolyBLAMP saws, squares, triangles, minBLEP sync, closed-form `complex_*` trains), each with a naive `a*` twin (`asaw`, ...) for lo-fi and control signals; plain sines are naive, `.lfo` fades band-limiting in.  Wavetables (`lib/mb/sound/wavetable.rb`, `fast_wavetable`), unison and swarms (`lib/mb/sound/unison.rb`), FM feedback, PWM/skew, and deliberate aliasing (`decimate`) live here too.  Phases are in cycles; randomness comes from `MB::Sound.seed`; tones give the same samples at any block size; measure with `bin/aliasing.rb`.
+`Tone` waveforms are antialiased by default (`lib/mb/sound/band_limit.rb`, `fast_synth`: PolyBLEP/PolyBLAMP saws, squares, triangles, minBLEP sync, closed-form `complex_*` trains), each with a naive `a*` twin (`asaw`, ...) for lo-fi and control signals; plain sines are naive, `.lfo` fades band-limiting in.  Wavetables (`lib/mb/sound/wavetable.rb`, `fast_wavetable`), unison and swarms (`lib/mb/sound/unison.rb`), FM feedback, PWM/skew, and deliberate aliasing (`decimate`, the `crush` bitcrusher) live here too.  Phases are in cycles; randomness comes from `MB::Sound.seed`; tones give the same samples at any block size; measure with `bin/aliasing.rb`.
 
 ### [Envelopes](envelopes.md)
 

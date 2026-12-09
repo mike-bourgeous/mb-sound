@@ -162,10 +162,11 @@ module MB
                            'a Hz LFO like 0.2.hz.lfo already runs free, and free only stops synth voices key-syncing a tone)',
         free_run: FREERUN, freerunning: FREERUN, free_running: FREERUN,
         # (ux-friction-9: the maintainer's `fx :drums, ->{it.crush}`, where
-        # Ruby suggested chorus, then `it.crusher` and `it.smash`)
-        crush: CRUSH = 'aquantize(8.bits) (fewer bits: the classic bitcrusher), decimate(8000) (a lower sample rate, aliasing; ' \
-                       'alias crush_rate), or the library\'s L.fx.lofi (a crushed lo-fi preset)',
-        crusher: CRUSH, bitcrush: CRUSH, bitcrusher: CRUSH, bitcrushing: CRUSH,
+        # Ruby suggested chorus, then `it.crusher` and `it.smash`; crush and
+        # bitcrush are node methods since fx-entries-1)
+        crusher: CRUSH = 'crush (a bitcrusher: crush(bits: 8, rate: 8000), alias bitcrush), aquantize(8.bits) (fewer bits only), ' \
+                         'decimate(8000) (a lower sample rate only), or the library\'s L.fx.lofi (a crushed lo-fi preset)',
+        bitcrusher: CRUSH, bitcrushing: CRUSH, crushing: CRUSH,
         smash: SMASH = 'room_smash (drum smash: a wet room, a deep compressor, a softclip; room_smash(:slow_smash) lets more punch through; ' \
                        'also L.fx.room_smash and L.fx.slow_smash)',
         smasher: SMASH,
@@ -206,6 +207,11 @@ module MB
         'sig.then(&L.fx.hall) (then takes a block: the & makes a library effect one), as in master { it.reverb(:space).then(&L.fx.hall) }; ' \
           'on a track: fx :track, [:space, L.fx.hall] (a list chains effects in order); and_then plays another sound after this one ends'
       }
+      # (fx-entries-1: crush takes its settings by name, so `crush(4)` and
+      # `crush(4, 6000)` say which is which)
+      CRUSH_KEYWORDS = -> {
+        'crush(bits: 4, rate: 6000) (the bit depth and the hold rate in Hz, by name; crush alone is 8 bits at 8000 Hz)'
+      }
       # [name, path pattern (nil: Ruby's own Kernel method), arguments
       # given (nil: any)] => suggestion.
       ARITY_GUESSES = {
@@ -213,6 +219,7 @@ module MB
         [:launch, %r{/(?:cue|arrangement)_methods\.rb\z}, 3] => LAUNCH_POINT,
         [:loop, nil, nil] => LOOP_SECTION,
         [:then, nil, nil] => THEN_BLOCK,
+        [:crush, %r{/distortion_methods\.rb\z}, nil] => CRUSH_KEYWORDS,
       }.freeze
 
       # (ux-friction-9: the maintainer's `fadeout :bass, over: 4.bars, curve:
@@ -244,7 +251,7 @@ module MB
       # The ARITY_GUESSES suggestion for Ruby's arity ArgumentError +e+
       # (raised at the called method's def line), or nil.
       def arity_guess(e)
-        given = e.message[/\Awrong number of arguments \(given (\d+), expected/, 1] or return nil
+        given = e.message[/\A(?:\w+[!?]?: )?wrong number of arguments \(given (\d+), expected/, 1] or return nil # (a recorded DSL method's error starts with its name)
 
         loc = e.backtrace_locations&.first or return nil
         ARITY_GUESSES.each do |(name, path, n), hint|

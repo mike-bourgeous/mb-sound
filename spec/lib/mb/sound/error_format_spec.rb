@@ -148,11 +148,15 @@ RSpec.describe(MB::Sound::ErrorFormat) do
     # `it.reverb(:space).then(L.fx.barberpole)`, and a clip's `.delay(1.n4)`)
     it "points the maintainer's crush, smash, effect-entry, then, and clip-delay guesses at what exists (ux-friction-9)", :aggregate_failures do
       sig = 220.hz.saw
-      %i[crush crusher bitcrush bitcrusher].each do |word|
+      %i[crusher bitcrusher].each do |word|
         text = described_class.summary(sig.public_send(word)) rescue described_class.summary($!)
-        expect(text).to include('did you mean aquantize(8.bits) (fewer bits: the classic bitcrusher), decimate(8000)'), word.inspect
+        expect(text).to include('did you mean crush (a bitcrusher: crush(bits: 8, rate: 8000), alias bitcrush), aquantize(8.bits)'), word.inspect
         expect(text).not_to include('chorus')
       end
+      # (crush and bitcrush are node methods since fx-entries-1; settings by name)
+      expect([sig.crush, sig.bitcrush]).to all(be_a(MB::Sound::GraphNode::Crusher))
+      expect(described_class.summary((sig.crush(4) rescue $!))).to include('did you mean crush(bits: 4, rate: 6000) (the bit depth and the hold rate in Hz, by name')
+      expect(described_class.summary((sig.bitcrush(4, 6000) rescue $!))).to include('crush(bits: 4, rate: 6000)')
       expect(described_class.summary((sig.smash rescue $!))).to include('did you mean room_smash (drum smash')
       # (the spellings they give work)
       expect([sig.aquantize(8.bits), sig.decimate(8000), sig.room_smash(:slow_smash)]).to all(be_a(MB::Sound::GraphNode))

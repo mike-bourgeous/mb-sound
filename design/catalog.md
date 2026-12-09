@@ -70,6 +70,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `quantize(increment)` Adds a quantizer to the node graph
 - `aquantize(increment)` The plain (aliased) version of #quantize, the classic bitcrusher
 - `decimate/crush_rate/srr(rate, jitter:, seed:, ...)` Sample-rate reduction to rate Hz, aliasing on purpose (GraphNode::Decimator)
+- `crush/bitcrush(bits:, rate:, ...)` A bitcrusher: fewer bits and a lower sample rate (GraphNode::Crusher)
 - `ease/shape_curve(curve, range:, edges:, ...)` Shapes this signal through a tweening curve
 - `aease/ashape_curve(curve, ...)` The plain (exact, aliasing) version of #ease, for control signals
 - `shape_db(points, negative:, interpolation:, ...)` Shapes every sample through a transfer curve drawn in dB (DbShaper)
