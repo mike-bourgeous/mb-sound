@@ -25,8 +25,8 @@
  * every KICK_RETRY_NS (a long C call has no interrupt check until it
  * returns; a job run before the waiter queued switches nothing).
  *
- * The kicker's own scheduling (Linux; fixes-26): it follows the priority
- * thread's.  Under load a normal-priority kicker waited 5-12 ms for a CPU
+ * The kicker's own scheduling (fixes-26 on Linux, mac-render-rt-1 on
+ * macOS): it follows the priority thread's.  Under load a normal-priority kicker waited 5-12 ms for a CPU
  * before it could trigger the job, and again after each retry's sleep, so
  * a realtime render thread (RenderPriority: SCHED_FIFO below the audio
  * thread) still got the GVL late.  The hook reads the priority thread's
@@ -35,10 +35,15 @@
  * read in its callback), and the kicker takes SCHED_FIFO one below a
  * realtime priority thread (at least 1; nice -10 if refused, else normal)
  * and normal otherwise, or with AUDIO_RENDER_PRIORITY=0 (RenderPriority's
- * switch, read when the priority thread is set).  It changes only after a
+ * switch, read when the priority thread is set).  On macOS it takes the
+ * same time constraint as a time-constraint priority thread (QoS
+ * user-interactive if refused), else the standard policy: realtime
+ * threads there run earliest deadline first, with no priorities to stay
+ * below, and the kicker runs only while the priority thread waits for the
+ * GVL (mb_sched_follow_want, mb_thread_sched.h).  It changes only after a
  * kick episode, off the handover's path.  Never spinning: every wait is
  * the semaphore or a KICK_RETRY_NS sleep, at most KICK_RETRIES kicks per
- * wake.  macOS keeps a normal kicker.
+ * wake, a few microseconds of work each.
  *
  * Scheduling, not computation: no Ruby mirror (Kernels::UNMIRRORED).  The
  * hook and kicker run only while a priority thread is set and at least
@@ -46,6 +51,11 @@
  * held and read by the hook and kicker with atomic loads.  A forked child
  * turns everything off (its kicker thread doesn't exist there).
  */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+// (pthread/qos.h for mb_thread_sched.h, hidden by -D_XOPEN_SOURCE alone)
+#define _DARWIN_C_SOURCE 1
+#endif
+
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
@@ -107,14 +117,11 @@ static int64_t timing_handover_ns[TIMING_SLOTS];
 // read), when the hook last read it, whether it must read it at the next
 // READY, whether AUDIO_RENDER_PRIORITY=0 keeps the kicker normal, and
 // the kicker's own scheduling (packed, read by the kicker after a change).
-// Linux only: unused statics fail clang's -Werror on macOS.
-#ifndef __APPLE__
 static int priority_sched;
 static int64_t priority_sched_ns;
 static int priority_sched_stale;
 static int kicker_rt_off;
 static int kicker_sched;
-#endif
 
 // The late log (GVLYield.late_log; a diagnostic, off until asked): for each
 // handover more than 1 ms after its first kick, when it happened, how late,
@@ -216,49 +223,27 @@ static void yield_job(void *data)
 	rb_thread_schedule();
 }
 
-#ifndef __APPLE__
-// The kicker's scheduling for a priority thread scheduled +packed+: the
-// SCHED_FIFO priority one below a realtime one (at least 1), or 0 for
-// normal.
-static int kicker_priority_for(int packed)
-{
-	if (LOAD(kicker_rt_off)) {
-		return 0;
-	}
-	int p = mb_sched_realtime_priority(packed);
-	if (p <= 0) {
-		return 0;
-	}
-	return p > 1 ? p - 1 : 1;
-}
-
 // Called by the kicker after a wake: follows the priority thread's
-// scheduling (*applied: the priority the kicker last asked for; -1 at its
-// start, so the first call always sets it).
+// scheduling (mb_sched_follow_want: SCHED_FIFO one below a realtime one on
+// Linux, the same time constraint on macOS, or 0 for normal; *applied:
+// what the kicker last asked for, -1 at its start, so the first call
+// always sets it).
 static void kicker_follow(int *applied)
 {
-	int want = kicker_priority_for(LOAD(priority_sched));
+	int want = LOAD(kicker_rt_off) ? 0 : mb_sched_follow_want(LOAD(priority_sched));
 	if (want == *applied) {
 		return;
 	}
-	if (want > 0) {
-		char got[160];
-		mb_sched_boost_self(want, KICKER_NICE, got, sizeof(got));
-	} else {
-		mb_sched_normal_self();
-	}
+	mb_sched_follow_apply(want, KICKER_NICE);
 	*applied = want;
 	STORE(kicker_sched, mb_sched_read_self());
 }
-#endif
 
 static void *yield_kicker(void *arg)
 {
 	struct timespec retry = { 0, KICK_RETRY_NS };
-#ifndef __APPLE__
 	int applied = -1;
 	kicker_follow(&applied);
-#endif
 	while (1) {
 		kick_sem_wait();
 		ADD(stat_wakeups, 1);
@@ -277,10 +262,8 @@ static void *yield_kicker(void *arg)
 			rb_postponed_job_trigger(yield_job_handle);
 			nanosleep(&retry, NULL);
 		}
-#ifndef __APPLE__
 		// (after the kicks: a change of scheduling costs this wake nothing)
 		kicker_follow(&applied);
-#endif
 	}
 	return NULL;
 }
@@ -306,7 +289,6 @@ static void yield_event(rb_event_flag_t event, const rb_internal_thread_event_da
 			if (LOAD(yielder_holds)) {
 				kick_post();
 			}
-#ifndef __APPLE__
 			// (the hook runs on the priority thread: its own scheduling,
 			// read at most every SCHED_CHECK_NS)
 			int64_t now = mono_ns();
@@ -319,7 +301,6 @@ static void yield_event(rb_event_flag_t event, const rb_internal_thread_event_da
 					kick_sem_post(); // (the kicker follows it)
 				}
 			}
-#endif
 		} else if (event & RUBY_INTERNAL_THREAD_EVENT_RESUMED) {
 			STORE(priority_waiting, 0);
 		}
@@ -399,9 +380,7 @@ static int yield_update(void)
 	if (want && !kicker_running) {
 		STORE(priority_waiting, 0);
 		STORE(yielder_holds, 0);
-#ifndef __APPLE__
 		STORE(kicker_sched, 0);
-#endif
 		STORE(kicker_running, 1);
 		if (pthread_create(&kick_thread, NULL, yield_kicker, NULL) != 0) {
 			STORE(kicker_running, 0);
@@ -440,7 +419,6 @@ static VALUE yield_set_priority(VALUE self, VALUE thread)
 		yield_check_thread(thread);
 	}
 	int changed = LOAD(yield_priority) != thread;
-#ifndef __APPLE__
 	if (changed) {
 		// (the new thread's scheduling is read at its next READY; until
 		// then the kicker is normal)
@@ -449,7 +427,6 @@ static VALUE yield_set_priority(VALUE self, VALUE thread)
 		STORE(priority_sched, 0);
 		STORE(priority_sched_stale, 1);
 	}
-#endif
 	STORE(yield_priority, thread);
 	int started = yield_update();
 	yield_sync_flags(changed || started);
@@ -591,31 +568,16 @@ static VALUE yield_late_log(int argc, VALUE *argv, VALUE self)
 	return out;
 }
 
-#ifndef __APPLE__
-// A packed scheduling value as [policy, value] (FastAudio.thread_scheduling's
-// form), or nil if unknown.
-static VALUE yield_sched_to_ruby(int packed)
-{
-	int policy, value;
-	const char *name = mb_sched_unpack(packed, &policy, &value);
-	if (name == NULL) {
-		return policy < 0 ? Qnil : rb_ary_new_from_args(2, INT2NUM(policy), INT2NUM(value));
-	}
-	return rb_ary_new_from_args(2, ID2SYM(rb_intern(name)), INT2NUM(value));
-}
-#endif
-
 // GVLYield.scheduling -> { kicker: [policy, value], priority: [policy,
-// value] } on Linux: the kicker thread's scheduling (nil while it isn't
-// running or hasn't set it yet) and the priority thread's as the hook last
-// read it (nil until its first READY after it was set); {} on macOS.
+// value] } in FastAudio.thread_scheduling's form ([:fifo, 39] on Linux,
+// [:time_constraint, 5333] on macOS): the kicker thread's scheduling (nil
+// while it isn't running or hasn't set it yet) and the priority thread's
+// as the hook last read it (nil until its first READY after it was set).
 static VALUE yield_scheduling(VALUE self)
 {
 	VALUE h = rb_hash_new();
-#ifndef __APPLE__
-	rb_hash_aset(h, ID2SYM(rb_intern("kicker")), LOAD(kicker_running) ? yield_sched_to_ruby(LOAD(kicker_sched)) : Qnil);
-	rb_hash_aset(h, ID2SYM(rb_intern("priority")), yield_sched_to_ruby(LOAD(priority_sched)));
-#endif
+	rb_hash_aset(h, ID2SYM(rb_intern("kicker")), LOAD(kicker_running) ? mb_sched_to_ruby(LOAD(kicker_sched)) : Qnil);
+	rb_hash_aset(h, ID2SYM(rb_intern("priority")), mb_sched_to_ruby(LOAD(priority_sched)));
 	return h;
 }
 

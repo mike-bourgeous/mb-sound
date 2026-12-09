@@ -11,11 +11,18 @@ RSpec.describe(MB::Sound::UI::Yielding) do
   # it as it follows a live one (fixes-26).
   def stand_in_rt = 10
 
+  # The time-constraint period a stand-in render thread asks for on macOS
+  # (a 256-frame write at 48 kHz, as `latency :low`'s).
+  def stand_in_period = 256 / 48000.0
+
   # Makes the calling thread (a stand-in render thread) realtime where
-  # that is permitted (Linux with an rtprio limit or CAP_SYS_NICE), as a
-  # live render thread is; returns what it got, or nil elsewhere.
+  # that is permitted (Linux with an rtprio limit or CAP_SYS_NICE; macOS's
+  # time-constraint policy), as a live render thread is; returns what it
+  # got, or nil elsewhere.
   def realtime_stand_in
-    return nil unless RUBY_PLATFORM.include?('linux') && !SPEC_MEMCHECK
+    return nil if SPEC_MEMCHECK
+    return MB::Sound::FastAudio.boost_thread_priority(0, 0, stand_in_period) if RUBY_PLATFORM.include?('darwin')
+    return nil unless RUBY_PLATFORM.include?('linux')
 
     MB::Sound::FastAudio.boost_thread_priority(stand_in_rt, 0)
   end
@@ -23,7 +30,7 @@ RSpec.describe(MB::Sound::UI::Yielding) do
   # (fixes-26: the GVL kicker waited for a CPU under load like any normal
   # thread, 5-12 ms before it could hand the GVL over)
   it 'schedules the kicker thread one below a realtime render thread, and normal for a normal one or with AUDIO_RENDER_PRIORITY=0' do
-    skip 'Linux only (macOS keeps a normal kicker)' unless RUBY_PLATFORM.include?('linux')
+    skip 'Linux only (the macOS kicker has its own example below)' unless RUBY_PLATFORM.include?('linux')
     stop = false
     start = lambda { |rt|
       got = Queue.new
@@ -62,6 +69,47 @@ RSpec.describe(MB::Sound::UI::Yielding) do
     ENV['AUDIO_RENDER_PRIORITY'] = was
     stop = true
     [busy, render, low, normal].each { |t| t&.join }
+  end
+
+  # (mac-render-rt-1: the macOS counterpart of fixes-26)
+  it 'gives the kicker thread the time constraint of a time-constraint render thread on macOS, and not otherwise' do
+    skip 'macOS only (the Linux kicker has its own example above)' unless RUBY_PLATFORM.include?('darwin')
+    stop = false
+    start = lambda { |period|
+      got = Queue.new
+      t = Thread.new {
+        got << MB::Sound::FastAudio.boost_thread_priority(0, 0, period)
+        sleep 0.001 until stop # (READY events: the hook reads its scheduling)
+      }
+      [t, got.pop]
+    }
+    busy = Thread.new { sleep 0.001 until stop }
+
+    render, got = start.(stand_in_period)
+    skip "the time-constraint policy was refused (#{got})" unless got.start_with?('time-constraint')
+    expect(described_class.join(busy, render: render)).to eq(true)
+    wait_until!('the render thread read', timeout: 5) { gy.scheduling[:priority]&.first == :time_constraint }
+    constraint = gy.scheduling[:priority][1]
+    expect(constraint).to be_within(2).of((stand_in_period * 1e6).round)
+    wait_until!('the kicker following the render thread', timeout: 5) { gy.scheduling[:kicker] == [:time_constraint, constraint] }
+
+    # (a QoS render thread, as with AUDIO_RENDER_PRIORITY=0: a standard kicker)
+    qos, = start.(nil)
+    described_class.follow(qos)
+    wait_until!('the kicker back to the standard policy', timeout: 5) { gy.scheduling[:kicker] && gy.scheduling[:kicker][0] != :time_constraint }
+
+    # (RenderPriority's switch, read when the render thread is followed)
+    was = ENV['AUDIO_RENDER_PRIORITY']
+    ENV['AUDIO_RENDER_PRIORITY'] = '0'
+    w = gy.stats[:wakeups]
+    described_class.follow(render)
+    wait_until!('the render thread read', timeout: 5) { gy.scheduling[:priority] == [:time_constraint, constraint] }
+    wait_until!('the kicker woken by the change', timeout: 5) { gy.stats[:wakeups] > w }
+    expect(wait_until(timeout: 0.2) { gy.scheduling[:kicker][0] == :time_constraint }).to be_falsey
+  ensure
+    ENV['AUDIO_RENDER_PRIORITY'] = was
+    stop = true
+    [busy, render, qos].each { |t| t&.join }
   end
 
   it 'registers a thread with one idempotent call, names the render thread, and drops threads that end' do
