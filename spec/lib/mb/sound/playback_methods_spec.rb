@@ -494,9 +494,12 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         MB::Sound::Session.with_context(session: s) do
           %i[fa fb].each { |n| MB::Sound.bg(n, 220.hz.sine) }
           MB::Sound.track(:ft, MB::Sound.seq(MB::Sound::C3).n4.loop) { |c| c.number * c.gate * 0.01 }
+          MB::Sound.track(:fq, MB::Sound.seq(MB::Sound::E3).n4.loop) { |c| c.number * c.gate * 0.01 }
+          MB::Sound.bg(:fq, on: :now)
           4.times { s.process_buffer }
           MB::Sound.fadeout(:fa, fade: 0)
           MB::Sound.fadeout(:fb)
+          MB::Sound.fadeout(:fq)
           4.times { s.process_buffer }
           expect(s.players[:fb]).to end_with('(fading out)')
 
@@ -505,11 +508,13 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
           expect(entry.to_s).to match(/\Aresume :fa lands 2:1 \(queued\)/)
           back = MB::Sound.fadein(:fb, over: 2.bars, on: :now) # (from where its fade is)
           expect(back).to have_attributes(kind: :resume, subject: :fb)
+          # (a track still fading turns around too, rather than starting its clip again)
+          expect(MB::Sound.fadein(:fq)).to have_attributes(kind: :resume, subject: :fq)
           expect(MB::Sound.fadein(:ft).to_s).to start_with('bg :ft lands') # (a track never played: its clip, as bg :ft)
           expect { expect(MB::Sound.fadein(:nope)).to be_nil }.to output(/No background player to resume :nope/).to_stderr
-          100.times { s.process_buffer }
-          expect(s.players.keys).to include(:fa, :fb, :ft)
-          expect(s.players.values).to all(satisfy { |v| !v.end_with?('(fading out)') })
+          150.times { s.process_buffer } # (past bar 2, where they land)
+          expect(s.players.keys).to include(:fa, :fb, :ft, :fq)
+          expect(s.players.values).to all(satisfy { |v| !v.end_with?('(fading out)') && !v.include?('starts at') })
 
           # (a fade's curve goes on the fader; the spelling it gives works)
           %i[fadeout stop fadein outro].each do |cmd|

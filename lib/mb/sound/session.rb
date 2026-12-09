@@ -785,6 +785,16 @@ module MB
         }
       end
 
+      # True if #resume would bring player +name+ back now: it is kept as
+      # stopped, rings out after its stop, or a stop is fading it out (and
+      # nothing newer of that name plays).  PlaybackMethods#fadein asks it
+      # to choose between resuming and playing a track's clip again.
+      def resumable?(name)
+        @render_lock.synchronize {
+          @mutex.synchronize { !!(@stopped[name] || ringing_player(name) || fading_player(name)) }
+        }
+      end
+
       # Plays a stopped graph again (see #remove), with the same launch and
       # fade options as #add (a graph still fading out or ringing out after
       # its stop comes back from where it is: #revive_fading, Tails).  With
