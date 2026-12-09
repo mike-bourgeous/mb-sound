@@ -380,6 +380,49 @@ module MB
         stop(*names, fade: fade, at: point)
       end
 
+      # Brings back the named tracks or players that a stop or #fadeout
+      # ended or is still fading out, fading them in over four bars by
+      # default (the session's fade-out length, as #fadeout): the opposite
+      # of #fadeout (ux-friction-9: the maintainer's `fadeout :bass`, then
+      # `fadein :bass`, `start :bass`, and `bg :bass`).  A stopped player
+      # comes back as #resume brings it (its clips in phase with the
+      # timeline; one still fading out turns around from where its fade
+      # is); a track that is not kept for resume (forgotten, or never
+      # played since it was defined) plays its clip again, as `bg :name`.
+      # With no names, resumes the player stopped last (as #resume).
+      #
+      # - +fade:+ the fade's length in bars, or +over:+ the same as a
+      #   length (`over: 8.bars`).
+      # - +on:+, +in:+, +at:+ when it starts (a launch point); the next bar
+      #   by default, as #resume and #bg.
+      #
+      # Returns the resume's journal entry (an Array for several names), or
+      # nil when there was nothing to bring back (it says why).
+      #
+      #     fadeout :bass                # fades out over 4 bars
+      #     fadein :bass                 # back on the next bar, over 4 bars
+      #     fadein :pad, over: 8.bars, on: 4
+      def fadein(*names, fade: nil, over: nil, at: nil, on: nil, in: nil)
+        point = LaunchPoint.of(binding) or return nil
+        fade = PlaybackMethods.fade_over(:fadein, fade, over)
+        fade = Session.current.fade_out if fade.nil?
+        names = names.map { |n| player_name(n) }
+        return resume(at: point, fade: fade) if names.empty?
+
+        one = ->(name) {
+          s = Session.current
+          tr = name.is_a?(Symbol) && s.arrangement.tracks[name]
+          if tr && tr.clip && !s.stopped.key?(name) && !s.playing_after_queue?(name)
+            bg(name, at: point, fade: fade)
+          else
+            resume(name, at: point, fade: fade)
+          end
+        }
+        return one.(names.first) if names.length == 1
+
+        session_command(names, label: "fadein #{names.map(&:inspect).join(', ')}", kind: :resume, all: true) { names.each(&one) }
+      end
+
       # Stops every background player immediately, with no fade, including
       # players that are fading out or waiting to start.  The master effects
       # (see #master) stay, but their reverb and delay tails are cleared.

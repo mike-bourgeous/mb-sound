@@ -460,6 +460,51 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         MB::Sound.rewind
       end
 
+      # (ux-friction-9, the maintainer's take of 2026-12-08: `fadeout :bass`,
+      # then `fadein :bass` (no such command), `start :bass`, `bg :bass`;
+      # later `fadeout :bass, over: 4.bars, curve: :cubic` and the same on
+      # stop, unknown keywords)
+      it 'brings faded players back with #fadein, the opposite of #fadeout, and says where a fade curve goes' do
+        s = MB::Sound::Session.new(realtime: false, fade_out: MB::Sound::Session::DEFAULT_FADE_OUT)
+        MB::Sound::Session.with_context(session: s) do
+          %i[fa fb].each { |n| MB::Sound.bg(n, 220.hz.sine) }
+          MB::Sound.track(:ft, MB::Sound.seq(MB::Sound::C3).n4.loop) { |c| c.number * c.gate * 0.01 }
+          4.times { s.process_buffer }
+          MB::Sound.fadeout(:fa, fade: 0)
+          MB::Sound.fadeout(:fb)
+          4.times { s.process_buffer }
+          expect(s.players[:fb]).to end_with('(fading out)')
+
+          entry = MB::Sound.fadein(:fa)
+          expect(entry).to have_attributes(kind: :resume, subject: :fa)
+          expect(entry.to_s).to match(/\Aresume :fa lands 2:1 \(queued\)/)
+          back = MB::Sound.fadein(:fb, over: 2.bars, on: :now) # (from where its fade is)
+          expect(back).to have_attributes(kind: :resume, subject: :fb)
+          expect(MB::Sound.fadein(:ft).to_s).to start_with('bg :ft lands') # (a track never played: its clip, as bg :ft)
+          expect { expect(MB::Sound.fadein(:nope)).to be_nil }.to output(/No background player to resume :nope/).to_stderr
+          100.times { s.process_buffer }
+          expect(s.players.keys).to include(:fa, :fb, :ft)
+          expect(s.players.values).to all(satisfy { |v| !v.end_with?('(fading out)') })
+
+          # (a fade's curve goes on the fader; the spelling it gives works)
+          %i[fadeout stop fadein outro].each do |cmd|
+            e = (MB::Sound.public_send(cmd, *(cmd == :outro ? [] : [:fa]), over: 4.bars, curve: :cubic) rescue $!)
+            expect(MB::Sound::ErrorFormat.summary(e)).to eq(
+              "ArgumentError: unknown keyword: :curve (did you mean level :bass, 0, over: 4.bars, curve: :cubic (a shaped fade moves the track's fader; " \
+              'fadeout and stop fade in straight gain ramps), then stop :bass, in: 4.bars (and level :bass, 0.db before it plays again)?)'
+            ), cmd.inspect
+          end
+          expect(MB::Sound.level(:fa, 0, over: 4.bars, curve: :cubic)).to be_a(MB::Sound::Session::Journal::Entry)
+          expect(MB::Sound.stop(:fa, in: 4.bars)).to have_attributes(kind: :stop)
+          expect(MB::Sound.level(:fa, 0.db)).to be_a(MB::Sound::Session::Journal::Entry)
+        end
+        page = MB::U.remove_ansi(MB::Sound.help(:fadein).to_s)
+        expect(page).to include('fadein(*names, fade:, over:, at:, on:, in:)').and include('fadein :bass')
+      ensure
+        s&.close
+        MB::Sound.rewind
+      end
+
       it 'no longer has #hush' do
         expect(MB::Sound).not_to respond_to(:hush)
       end

@@ -27,6 +27,15 @@ module MB
         learn: :unlearn, # (forgets the knob's controller)
       }.freeze
 
+      # Opposite commands that aren't un- forms (ux-friction-9: the
+      # maintainer's `fadeout :bass`, then `fadein :bass`, which wasn't a
+      # command): command => its opposite, both console commands listed in
+      # help (the guard spec checks them as it checks PAIRS).
+      WORD_PAIRS = {
+        fadeout: :fadein,
+        stop: :resume,
+      }.freeze
+
       # Commands whose un- form is not a command, with why, and what an
       # `un<command>` typed anyway suggests (ErrorFormat): name => [reason,
       # suggestion Proc of the first argument].

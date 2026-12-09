@@ -16,6 +16,17 @@ RSpec.describe(MB::Sound::Help::Opposites, :aggregate_failures) do
     end
   end
 
+  # (ux-friction-9: `fadein` after `fadeout` wasn't a command)
+  it 'has both sides of every word pair as console commands listed in a help topic' do
+    expect(described_class::WORD_PAIRS).to include(fadeout: :fadein)
+    described_class::WORD_PAIRS.each do |verb, opposite|
+      [verb, opposite].each do |m|
+        expect(console).to include(m), "#{m} is no console command"
+        expect(listed).to include(m), "#{m} isn't listed in a help topic's commands"
+      end
+    end
+  end
+
   it 'lists every un- and dis- console command as an opposite' do
     opposites = described_class::PAIRS.values
     words = console.select { |m| m.to_s.match?(/\A(un|dis)[a-z]/) } - described_class::NOT_OPPOSITES
