@@ -60,10 +60,14 @@ module MB
       about <<~TEXT
         Read and write sound files (anything ffmpeg knows), play files and
         live input through graphs, and choose the output and its latency.
-        Choose them first: `latency :low` and `use_output` start a new
-        session without the set's tracks, knobs, and scenes (a line says
-        what they dropped), so run them before building a set, or start
-        with AUDIO_PROFILE=low.  When the audio server or sound card goes
+        `read` gives Numo arrays, one per channel; to sample a file (play it
+        backward, slice it, put it on a track's keys) read it as a Sample:
+        `Sample['take.flac']` (`help :sampler`).  `latency :low` and
+        `use_output` change the output while the set plays, keeping its
+        tracks, knobs, scenes, and players (the sound fades out and in for
+        a few milliseconds); only an output with another channel count or
+        sample rate starts a new session, and says why and what it
+        dropped.  When the audio server or sound card goes
         away (PipeWire restarted, an interface unplugged), mb-sound
         reconnects by itself for a minute and plays on with the set;
         `reconnect` tries again by hand.  Under JACK or PipeWire the set
@@ -802,7 +806,10 @@ module MB
         2.bars, bpm:)` (any graph, offline, at its own tempo),
         `capture_audio(4.bars)` (the master bus or a node, live), or
         `breakbeat(:jungle)` (a synthesized break that ships with mb-sound,
-        two bars at 138.75 BPM).  Cut them
+        two bars at 138.75 BPM).  `play rec` plays one, `play
+        rec.reverse` backward; `track :keys, rec.instrument` (or
+        `sampler(rec)`, or `sampler('take.flac')`) puts it on a track's
+        keys from its root, to `arm :keys` or play clips on.  Cut them
         with `rec.slices(16)` (or `slices(:onsets)`), name runs of slices
         (`brk.name(k: 0..1, s: 4..5)`), and edit them as values: `.rev`,
         `.at(7.n16)` (a tracker's 9xx offset), `.looped`, `.bits(12)`,
@@ -2389,7 +2396,10 @@ module MB
         the console says so; for the :low latency while playing armed
         tracks, `latency :low` goes before the tracks; see `help :midi`).
         A wired device (`wire midi('x')`, no track) records like the
-        keyboard.  `rec_audio` records the master bus to a file;
+        keyboard.  `rec_audio` records the master bus to a file until
+        `stop_rec_audio` (`stop` stops players, not recordings), or for a
+        length (`rec_audio 'take.flac', 8.bars`); `capture_audio(8.bars)`
+        records into a Sample to play, reverse, or put on the keys;
         `render` bounces graphs offline (`render 'drop.flac', from: :drop,
         bars: 8 { song }` renders one section, exactly as in the whole
         song; scripts take `--from drop --to breakdown`, and `--take

@@ -125,7 +125,13 @@ RSpec.describe(MB::Sound::RecordMethods, :aggregate_failures) do
     MB::Sound.wire(MB::Sound.midi('x').transpose(12))
     expect(MB::Sound.wires.keys).to eq(['x'])
     input_stream = old.midi_in(nil).input
-    MB::Sound::Session.use_output(nil, chosen: false) # (as live MIDI's switch to :low does)
+    # (since ux-friction-10 a switch changes the output in place, keeping
+    # the session and its wires; an output that can't change in place
+    # still replaces the session, handing the wires over)
+    MB::Sound::Session.use_output(nil, chosen: false)
+    expect(MB::Sound::Session.default).to equal(old)
+    expect(MB::Sound.wires.keys).to eq(['x'])
+    MB::Sound::Session.use_output(MB::Sound::NullOutput.new(channels: 4, sleep: false), chosen: false)
     fresh = MB::Sound::Session.default
     expect(fresh).not_to equal(old)
     expect(MB::Sound.wires.keys).to eq(['x'])

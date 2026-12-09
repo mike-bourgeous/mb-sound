@@ -121,7 +121,7 @@ module MB
           kinds.each { |kind, n| parts << SetClear.count_part(n, KIND_LABELS.fetch(kind) { kind.to_s.tr('_', ' ') }) }
           parts << 'markers' unless @markers.nil? || @markers.to_h.empty?
           parts << 'set metadata' unless @metadata.empty?
-          playing = @mutex.synchronize { @players.keys }
+          playing = @mutex.synchronize { @players.each_value.map(&:name).uniq } # (keyed by serial)
           parts << SetClear.count_part(playing.length, 'player', names && playing) unless playing.empty?
           parts << 'a queued start' if playing.empty? && queued_start?
           stopped = @mutex.synchronize { @stopped.keys }

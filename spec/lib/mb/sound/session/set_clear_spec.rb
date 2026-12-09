@@ -173,6 +173,12 @@ RSpec.describe('MB::Sound::Session#clear_set', :aggregate_failures) do
           held = s.held_parts
           expect(guard.nil? || !held.empty?).to eq(true), "#{what}: the guard sees #{guard.inspect}, held_parts is empty"
           expect(held).not_to be_empty, "#{what}: held_parts is empty"
+          # (ux-friction-10: players are kept by serial, and "1 player (1)"
+          # named the serial; every listed name is a name)
+          s.held_parts(names: true).each do |part|
+            listed = part[/\((.*)\)\z/, 1] or next
+            expect(listed.split(', ')).to all(match(/\A(:\S+|\.\.\.)\z/)), "#{what}: #{part.inspect} lists something other than names"
+          end
         ensure
           s.close
         end

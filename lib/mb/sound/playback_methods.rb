@@ -320,10 +320,10 @@ module MB
         session_command(names, label: "stop #{names.map(&:inspect).join(', ')}".strip, kind: :stop, all: true) { |session, time|
           time = session.send(:launch_time, point, [], default: nil) if point.given?
           if names.empty?
-            [session.remove_last(fade: fade, time: time, ring: ring)].compact
+            [session.remove_last(fade: fade, time: time, ring: ring)].compact.tap { PlaybackMethods.still_recording(session) }
           elsif names == [:all]
             end_flow(session, time, 'stop :all')
-            session.remove(fade: fade, time: time, ring: ring)
+            session.remove(fade: fade, time: time, ring: ring).tap { PlaybackMethods.still_recording(session) }
           else
             session.remove(*names, fade: fade, time: time, ring: ring).tap { |stopped|
               names.each do |name|
@@ -337,12 +337,36 @@ module MB
                 elsif !stopped.include?(name)
                   playing = session.players.keys
                   list = playing.empty? ? 'nothing is playing' : "playing: #{playing.map(&:inspect).join(', ')}"
-                  warn "No background player #{name.inspect} is playing (#{list})#{Form.suggest(name, playing.grep(Symbol)) if name.is_a?(Symbol)}"
+                  rec = RECORDING_WORDS.include?(name) ? PlaybackMethods.recording_note(session) : nil
+                  warn "No background player #{name.inspect} is playing (#{list})#{rec ? "; #{rec}" : (Form.suggest(name, playing.grep(Symbol)) if name.is_a?(Symbol))}"
                 end
               end
             }
           end
         }
+      end
+
+      # Names people give #stop for a recording (ux-friction-10: the
+      # maintainer's `stop` while recording, then `no` and `stop the
+      # aduio`, before stop_rec_audio).
+      RECORDING_WORDS = %i[rec recording record audio rec_audio record_audio take].freeze
+
+      # What stops the master bus recordings +session+ is making (or that
+      # none is running), for #stop's notes.
+      def self.recording_note(session)
+        recs = session.respond_to?(:recording_audio) ? session.recording_audio : []
+        return 'stop_rec_audio stops a recording of the master bus (none is running)' if recs.empty?
+
+        "stop_rec_audio stops the recording of the master bus to #{recs.map { |r| File.basename(r.path) }.join(', ')}"
+      end
+
+      # Says, after a #stop of players, that a recording of the master bus
+      # goes on and what stops it (nothing when none is running).
+      def self.still_recording(session)
+        recs = session.respond_to?(:recording_audio) ? session.recording_audio : []
+        return if recs.empty?
+
+        warn "Still recording the master bus to #{recs.map { |r| File.basename(r.path) }.join(', ')}: stop stops players; stop_rec_audio stops the recording"
       end
 
       # Ends everything playing in the background, fading out over four bars
@@ -513,11 +537,13 @@ module MB
       # an output object (anything with #write, #sample_rate, #buffer_size,
       # and #close, e.g. an FFMPEGOutput streaming to a URL), an output type
       # Symbol for MB::Sound.output (e.g. :device, :ffmpeg, :null), or nil
-      # to go back to the automatic output.  The background session restarts
-      # with the new output (master effects too), so stop all players first,
-      # and choose the output before building a set: the new session starts
-      # without the old one's tracks, knobs, scenes, and buses, and a line
-      # says what was dropped.
+      # to go back to the automatic output.  The output changes inside the
+      # background session (Session#replace_output; ux-friction-10): the
+      # set, players, master effects, and scheduled blocks stay, and the
+      # sound fades out and in over a few milliseconds.  An output with
+      # another channel count or sample rate than the session's can't
+      # change in place: then the session restarts with it (stop the
+      # players first; a line says why, and what was dropped).
       # Returns the new output (nil for the automatic one).
       #
       # Example (bin/sound.rb):
@@ -525,10 +551,10 @@ module MB
       #     use_output FFMPEGOutput.new('udp://127.0.0.1:1234', format: 'mpegts', codec: 'aac', sample_rate: 48000, channels: 2, realtime: true)
       #     use_output nil
       def use_output(output = nil)
-        if output.is_a?(Symbol)
-          output = MB::Sound.output(output_type: output, channels: 2, shared: false)
-        end
+        # (a take replays the set, not the sound card it played through)
+        return output if Session.context&.replaying?
 
+        output = Session.default.open_output(output_type: output) if output.is_a?(Symbol)
         switch_output(output, label: 'use_output', hint: 'choose the output before building a set')
         output
       end
@@ -561,10 +587,11 @@ module MB
 
       # With a +profile+ (:low, :default, :video, or :safe; see
       # DeviceOutput::PROFILES), plays background sounds through the sound
-      # card with that latency from now on: the background session restarts
-      # with a new output (see #use_output), so stop all players first, and
-      # choose the latency before building a set (a set's tracks, knobs, and
-      # scenes stay in the old session; a line says what was dropped).
+      # card with that latency from now on: the background session gets a
+      # new output in place (see #use_output; ux-friction-10, the
+      # maintainer's pick "Swap output in place"), so the set, the players,
+      # and scheduled blocks stay, and the sound fades out and in over a
+      # few milliseconds.  In a take replay it changes nothing.
       # Light patches (e.g. a few band-limited oscillators) can use :low;
       # heavy graphs need :default or :safe.  An AUDIO_PROFILE environment
       # variable still takes precedence.  Without a profile, prints what the
@@ -610,8 +637,11 @@ module MB
           hint = close ? " (did you mean #{close.inspect}?)" : GraphIO.suggest(name, names)
           return MB::Sound.live_error(ArgumentError.new("latency #{profile.inspect}: no such profile#{hint}; the profiles are #{names.map(&:inspect).join(', ')}"))
         end
+        # (a take replays the set, not the sound card it played through)
+        return name if Session.context&.replaying?
+
         type = Internal.detect_output == :null ? :null : :device
-        switch_output(MB::Sound.output(output_type: type, channels: 2, shared: false, profile: name),
+        switch_output(Session.default.open_output(output_type: type, profile: name),
                       label: "latency #{name.inspect}", hint: "set the latency before building a set, or start with AUDIO_PROFILE=#{name}")
         name
       end
@@ -1802,15 +1832,21 @@ module MB
       # "latency :low"), prints one line naming what the closed session
       # held (Session.dropped), if anything, then +hint+.
       def switch_output(output, chosen: true, label: nil, hint: nil)
-        Session.use_output(output, chosen: chosen, hint: hint)
+        begin
+          Session.use_output(output, chosen: chosen, hint: hint)
+        rescue StandardError
+          output.close if output.respond_to?(:close) && !(output.respond_to?(:closed?) && output.closed?) # (refused: nothing took it)
+          raise
+        end
         retarget_live_midi if respond_to?(:retarget_live_midi, true)
         dropped = Session.dropped
         return if label.nil? || dropped.empty?
 
-        # (arm-low-1: the dropped set went silently before; carrying it
-        # over is an open question, so this says what went and the order
-        # that keeps it)
-        warn "#{label} started a new session without the set: #{Session::SetClear.join_parts(dropped)} dropped#{"; #{hint}" if hint}"
+        # (arm-low-1: the dropped set went silently before; since
+        # ux-friction-10 the output changes in place, and this line comes
+        # only when it couldn't, saying why)
+        why = Session.swap_refusal ? " (the output couldn't change in place: #{Session.swap_refusal})" : ''
+        warn "#{label} started a new session#{why} without the set: #{Session::SetClear.join_parts(dropped)} dropped#{"; #{hint}" if hint}"
       end
 
       # Gives +session+ (whose output hasn't opened) a :low device output,
@@ -1842,8 +1878,11 @@ module MB
             "scheduled block keeps its session; #{low}run `latency :low` at the console, or start with AUDIO_PROFILE=low"
         end
 
-        "Live MIDI: staying on the #{profile.inspect} latency#{now}, since a new output would start a new session " \
-          "without the #{Session::SetClear.join_parts(held)}; #{low}run `latency :low` before building the set, " \
+        # (ux-friction-10: `latency :low` keeps the set since the output
+        # changes in place; opening live MIDI still leaves a session with a
+        # set as it is)
+        "Live MIDI: staying on the #{profile.inspect} latency#{now} while the session holds " \
+          "the #{Session::SetClear.join_parts(held)}; #{low}run `latency :low` (it keeps the set), " \
           'or start with AUDIO_PROFILE=low'
       end
 

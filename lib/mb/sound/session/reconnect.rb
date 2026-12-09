@@ -41,12 +41,15 @@ module MB
           @output_lost = e
         end
 
-        # The render thread's loop: buffers until the Session closes, or
-        # until the output goes away (then Reconnector takes over, and the
-        # thread ends quietly).
+        # The render thread's loop: buffers until the Session closes, until
+        # the output goes away (then Reconnector takes over, and the thread
+        # ends quietly), or until an output swap has faded the old output
+        # out (OutputSwap#replace_output starts the thread again).
         def render_loop
           Thread.current[:mb_sound_render_session] = self # (before @thread is set: see #write_output)
-          render_or_pause until @closed || @output_lost # (pauses fade out and in; see PauseFade)
+          # (pauses fade out and in, see PauseFade; an output swap fades
+          # out like a pause, then ends the thread, see OutputSwap)
+          render_or_pause until @closed || @output_lost || (@swapping && @pause_state == :paused)
           return unless (e = @output_lost)
 
           @output_lost = nil

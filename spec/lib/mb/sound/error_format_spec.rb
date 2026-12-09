@@ -128,6 +128,20 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       end
     end
 
+    # (ux-friction-10: the maintainer's `sample 'take.flac'`, `z.sample`
+    # on a bounce, and `d.slices(16)` on read's channels)
+    it 'points sample at Sample[...], a Sample\'s play guesses at instrument and node, and Sample methods on read\'s channels at Sample[d]' do
+      e = (MB::Sound.sample('take.flac') rescue $!)
+      expect(e).to be_a(NoMethodError)
+      expect(described_class.summary(e)).to eq("NoMethodError: undefined method 'sample' (did you mean Sample[\"take.flac\"] (the file as a Sample: play it; " \
+                                               '.reverse plays it backward, .slices(16) cuts it, track :keys, Sample["take.flac"].instrument puts it on a track\'s keys)?)')
+      rec = MB::Sound::Sample[Numo::SFloat.zeros(100)]
+      expect(described_class.summary((rec.sample rescue $!))).to include('did you mean sample.instrument (the sample on the keys from its root: track :keys, sample.instrument')
+      d = [Numo::SFloat.zeros(100), Numo::SFloat.zeros(100)]
+      expect(described_class.summary((d.slices(16) rescue $!))).to include("did you mean Sample[d].slices(16) (read gives an Array of channels; Sample[d] makes it a Sample")
+      expect(described_class.summary((d.lofi(:s950) rescue $!))).to include('Sample[d].lofi(:s950)')
+    end
+
     it 'suggests what people meant by common method guesses on nodes (NODE_GUESSES)' do
       e = (220.hz.sine.delta rescue $!)
       expect(described_class.summary(e)).to include('did you mean derivative (the slope of a signal')
@@ -229,12 +243,14 @@ RSpec.describe(MB::Sound::ErrorFormat) do
     end
 
     # (the maintainer's take, 2026-11-21: `bg :drums, L.gen.beat.techno.transpose(4)`)
+    # (ux-friction-10: clip transforms on a generator entry work, called
+    # with its defaults; the other clip methods keep the guess)
     it 'names .call for a clip method on a generator entry that was not called (ux-friction-2)' do
       gen = MB::Sound::L.gen.beat.techno
-      e = (gen.transpose(4) rescue $!)
-      expect(described_class.summary(e)).to include('did you mean L.gen.beat.techno.call.transpose(4) (a library generator gives its clip when called; L.gen.beat.techno(...) takes its params)?')
-      e = (gen.echo(3, 1.n32, pitch: 10) rescue $!)
-      expect(described_class.summary(e)).to include('L.gen.beat.techno.call.echo(3, 1.n32, pitch: 10)')
+      e = (gen.synth(voices: 2) rescue $!)
+      expect(described_class.summary(e)).to include('did you mean L.gen.beat.techno.call.synth(voices: 2) (a library generator gives its clip when called; L.gen.beat.techno(...) takes its params)?')
+      e = (gen.stream rescue $!)
+      expect(described_class.summary(e)).to include('L.gen.beat.techno.call.stream (a library generator')
       e = (gen.frobnicate rescue $!)
       expect(described_class.summary(e)).not_to include('.call.')
       e = (MB::Sound::L.fx.reverb.hall.transpose(4) rescue $!)

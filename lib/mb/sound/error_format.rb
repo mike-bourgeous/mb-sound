@@ -71,7 +71,7 @@ module MB
         elsif console && (hint = word_guess(e.name))
           # (bare words and calls alike: `devices`, `unarm :ride`)
           suggestions.replace([hint.call(*(e.is_a?(NoMethodError) ? e.args.first(1) : []))])
-        elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || master_guess(e) || value_guess(e))
+        elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || master_guess(e) || sample_guess(e) || value_guess(e))
           suggestions.replace([hint])
         elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e) || command_keyword_guess(e))
           suggestions.replace([hint])
@@ -104,7 +104,18 @@ module MB
         "level #{n}, -6.db (the track's fader: it stays through a new instrument; pan #{n}, 0.3 places it; " \
           'master_gain -6.db is the whole mix)'
       }
-      GUESSES = { attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK, gain: FADER_ON_TRACK, trim: FADER_ON_TRACK, volume: FADER_ON_TRACK, vol: FADER_ON_TRACK, fader: FADER_ON_TRACK }.freeze
+      # (ux-friction-10: the maintainer's `sample 'take.flac'`, wanting to
+      # load a recording and play it backward; no console command is named
+      # sample, since #sample is every graph node's own method)
+      SAMPLE_FILE = ->(path = 'take.flac', *) {
+        p = path.is_a?(String) ? path.inspect : "'take.flac'"
+        "Sample[#{p}] (the file as a Sample: play it; .reverse plays it backward, .slices(16) cuts it, " \
+          "track :keys, Sample[#{p}].instrument puts it on a track's keys)"
+      }
+      GUESSES = {
+        attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK, gain: FADER_ON_TRACK, trim: FADER_ON_TRACK, volume: FADER_ON_TRACK, vol: FADER_ON_TRACK, fader: FADER_ON_TRACK,
+        sample: SAMPLE_FILE, load_sample: SAMPLE_FILE, read_sample: SAMPLE_FILE,
+      }.freeze
 
       # Console words (bare or called) with no command, and what they meant
       # (sf2-friction-1, the maintainer's take of 2026-12-06: `devices`,
@@ -263,6 +274,28 @@ module MB
 
         hint = NODE_GUESSES[e.name]
         hint.respond_to?(:call) ? hint.call(node) : hint
+      rescue StandardError
+        nil
+      end
+
+      # Names tried on a Sample to play it or put it on the keys
+      # (ux-friction-10: the maintainer's `z.sample`; a Sample has no
+      # #sample, which would make it look like a graph node to everything
+      # that asks).
+      SAMPLE_PLAYS = %i[sample samples to_sample keys keymap to_synth synth patch].freeze
+
+      # For NoMethodError +e+ on a Sample (SAMPLE_PLAYS), or on audio data
+      # as #read gives it (a Sample method on an Array of channels or a
+      # Numo array: `d.slices(16)`), the working form; else nil.
+      def sample_guess(e)
+        r = e.receiver
+        if r.is_a?(Sample) && SAMPLE_PLAYS.include?(e.name)
+          'sample.instrument (the sample on the keys from its root: track :keys, sample.instrument, then arm :keys), ' \
+            'sample.node (a graph playing it once), or play sample'
+        elsif SamplerMethods.audio_channels?(r) && Sample.method_defined?(e.name) && !%i[[] length size].include?(e.name)
+          "Sample[d].#{e.name}#{"(#{e.args.map { |a| RubyValue.text(a) rescue a.inspect }.join(', ')})" unless e.args.empty?} " \
+            '(read gives an Array of channels; Sample[d] makes it a Sample, and Sample["file"] reads the file as one)'
+        end
       rescue StandardError
         nil
       end
