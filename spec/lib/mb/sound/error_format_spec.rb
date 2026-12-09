@@ -185,12 +185,14 @@ RSpec.describe(MB::Sound::ErrorFormat) do
     end
 
     # (the maintainer's take, 2026-11-21: `bg :drums, L.gen.beat.techno.transpose(4)`)
+    # (ux-friction-10: clip transforms on a generator entry work, called
+    # with its defaults; the other clip methods keep the guess)
     it 'names .call for a clip method on a generator entry that was not called (ux-friction-2)' do
       gen = MB::Sound::L.gen.beat.techno
-      e = (gen.transpose(4) rescue $!)
-      expect(described_class.summary(e)).to include('did you mean L.gen.beat.techno.call.transpose(4) (a library generator gives its clip when called; L.gen.beat.techno(...) takes its params)?')
-      e = (gen.echo(3, 1.n32, pitch: 10) rescue $!)
-      expect(described_class.summary(e)).to include('L.gen.beat.techno.call.echo(3, 1.n32, pitch: 10)')
+      e = (gen.synth(voices: 2) rescue $!)
+      expect(described_class.summary(e)).to include('did you mean L.gen.beat.techno.call.synth(voices: 2) (a library generator gives its clip when called; L.gen.beat.techno(...) takes its params)?')
+      e = (gen.stream rescue $!)
+      expect(described_class.summary(e)).to include('L.gen.beat.techno.call.stream (a library generator')
       e = (gen.frobnicate rescue $!)
       expect(described_class.summary(e)).not_to include('.call.')
       e = (MB::Sound::L.fx.reverb.hall.transpose(4) rescue $!)

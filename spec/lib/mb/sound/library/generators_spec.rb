@@ -331,6 +331,21 @@ RSpec.describe MB::Sound::Library::Generators do
       expect(MB::Sound::L.gen.beat.techno.words).not_to include(:generator)
     end
 
+    # (ux-friction-10: the maintainer's `L.gen.pentatonic_bass.echo`, which
+    # needed `.call` first)
+    it 'take clip transforms as their clip does, printing the call, without answering respond_to? for them' do
+      gen = MB::Sound::L.gen.beat.techno
+      direct = gen.transpose(2).humanize(1.n64, seed: 4)
+      called = gen.call.transpose(2).humanize(1.n64, seed: 4)
+      expect(direct.to_ruby).to eq(called.to_ruby)
+      expect(direct.to_ruby).to start_with('L.gen.beat.techno(seed: 5).transpose(2)')
+      expect(direct.events.first(8).map { |e| [e.start, e.value] }).to eq(called.events.first(8).map { |e| [e.start, e.value] })
+      expect(MB::Sound::L.gen.pentatonic_bass.legato(2)).to be_a(MB::Sound::Sequence::Clip)
+      expect(gen.respond_to?(:transpose)).to eq(false)
+      expect { MB::Sound::L.fx.reverb.hall.transpose(2) }.to raise_error(NoMethodError)
+      expect { gen.synth }.to raise_error(NoMethodError) # (plays: the clip's, after .call)
+    end
+
     it 'complete under L.gen and L.flow without running anything' do
       expect(lib::Heads.completions('L.gen.tec')).to eq(['L.gen.techno', 'L.gen.beat.techno']) # (a tag, then the entry)
       expect(lib::Heads.completions('L.flow.techno_')).to eq(['L.flow.techno_chain'])
