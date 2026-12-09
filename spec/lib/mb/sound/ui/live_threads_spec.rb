@@ -104,4 +104,25 @@ RSpec.describe('live threads with a screen up', :aggregate_failures) do
     expect(tiles).to eq({}), "threads on the tiles that neither yield nor have a reason in ALLOWED_LIVE_THREADS: #{tiles.inspect}"
     expect(sound).to eq({}), "threads on the sound screen that neither yield nor have a reason in ALLOWED_LIVE_THREADS: #{sound.inspect}"
   end
+
+  # (perf-mac-1: the console's `dropouts` probe and its system probe's
+  # consumer ran whole timeslices against the render thread, 10.5 ms
+  # waits on :low's 11 ms queue, so the probe caused dropouts it reported)
+  it 'starts no thread that holds the GVL without yielding when the console probes dropouts' do
+    skip 'needs FastUI::GVLYield' unless MB::Sound::UI::Yielding.available?
+
+    out = MB::Sound::NullOutput.new(channels: 2, sleep: :virtual, buffer_size: 256)
+    @session = MB::Sound::Session.new(output: out, realtime: true)
+    @session.add(0.1.constant, name: :quiet)
+    @pump = Thread.new { loop { out.consume(0.02); sleep 0.01 } }
+    expect(wait_until { @session.running? }).to eq(true)
+
+    base = Thread.list
+    probe = MB::Sound::DropoutProbe.start(@session, system: true, quiet: true, announce: false)
+    expect(Thread.list.map { |t| t.name.to_s }).to include('dropout-probe', 'latency-consumer')
+    found = stragglers(base, 0.6)
+    expect(found).to eq({}), "probe threads that neither yield nor have a reason in ALLOWED_LIVE_THREADS: #{found.inspect}"
+  ensure
+    probe&.stop
+  end
 end

@@ -502,6 +502,7 @@ module MB
 
       def monitor
         cpu0 = thread_cpu_ns
+        yielding = join_yielders
         until @stopping
           sleep @options[:poll]
           t = self.class.mono_ns
@@ -518,6 +519,23 @@ module MB
         @cpu_ns += thread_cpu_ns - cpu0
       rescue => e
         warn "Dropout probe stopped: #{e.class}: #{e.message} (at #{e.backtrace&.first})"
+      ensure
+        MB::Sound::UI::Yielding.leave(Thread.current) if yielding
+      end
+
+      # Makes the probe's thread hand the GVL to the render thread whenever
+      # that waits for it (UI::Yielding, as the painter and the scheduler
+      # do; a new render thread is followed by Session#start_thread).  Its
+      # polls ran whole timeslices against the render thread: waits of
+      # 10.5 ms "held by probe" in a :low run in the Mac container, five
+      # of nine dropouts there (its queue is 11 ms), so the probe made some
+      # of the dropouts it reported (perf-mac-1).  Returns true if it
+      # yields.
+      def join_yielders
+        return false unless defined?(MB::Sound::UI::Yielding)
+
+        r = @session.respond_to?(:render_thread) ? @session.render_thread : nil
+        MB::Sound::UI::Yielding.join(Thread.current, render: r&.alive? ? r : nil)
       end
 
       def thread_cpu_ns
