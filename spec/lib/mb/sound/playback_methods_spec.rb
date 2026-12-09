@@ -264,6 +264,23 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         MB::Sound.bg(220.hz.sine)
         expect { MB::Sound.latency(:low) }.to raise_error(ArgumentError, /Stop the background players/)
       end
+
+      # (ux-friction-10: the maintainer's `stop`, then `latency :low` twice
+      # during the stop's four-bar fade, refused with no names until panic)
+      it 'names the players in the way and switches once the only ones left are fading out after a stop' do
+        MB::Sound.latency(:default)
+        MB::Sound.bg(:ep, 220.hz.sine)
+        expect { MB::Sound.latency(:low) }.to raise_error(ArgumentError, /first: :ep is playing \(stop :ep, fade: 0 stops it at once; panic/)
+
+        session = MB::Sound::Session.default
+        wait_until!('the player to start') { session.players[:ep].to_s !~ /starts at/ && session.frames_rendered > 0 }
+        MB::Sound.stop(:ep)
+        wait_until!('the stop to fade') { session.players[:ep].to_s.include?('(fading out)') }
+        expect {
+          expect(MB::Sound.latency(:low)).to eq(:low)
+        }.to output(/latency :low started a new session without the set: 1 player \(:ep\) dropped/).to_stderr
+        expect(MB::Sound::Session.default.output.profile).to eq(:low)
+      end
     end
 
     describe '#use_output' do

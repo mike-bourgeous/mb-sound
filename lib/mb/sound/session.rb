@@ -239,14 +239,19 @@ module MB
       # plays through +output+ (any object with the output interface, e.g.
       # an FFMPEGOutput streaming to a URL; closed with the session), or with
       # nil to open the usual output from MB::Sound.output when next needed.
-      # Raises if the current default session still has players, since its
-      # graphs and master effects aren't moved to the new session.  See
+      # Raises if the current default session still has players playing or
+      # waiting to start (#sounding_names), since its graphs and master
+      # effects aren't moved to the new session; players a stop is fading
+      # or ringing out end with the old session (ux-friction-10: the
+      # maintainer's `stop`, then `latency :low` twice during the stop's
+      # four-bar fade, refused until `panic`).  See
       # PlaybackMethods#use_output.  Pass +chosen: false+ when the output
       # wasn't the user's choice (see .output_chosen?).
       def self.use_output(output, chosen: true)
         @dropped = [].freeze
         if @default && !@default.closed?
-          raise ArgumentError, 'Stop the background players first (e.g. panic)' unless @default.idle?
+          busy = @default.sounding_names
+          raise ArgumentError, busy_output_message(busy) unless busy.empty?
           @left_behind = @default.arrangement.tracks.keys.freeze
           @dropped = @default.held_parts(names: true).freeze
           DeviceWires.hand_over(@default)
@@ -255,6 +260,19 @@ module MB
 
         @output_chosen = !output.nil? && chosen
         @default = output && new(output: output, fade_in: DEFAULT_FADE_IN, fade_out: DEFAULT_FADE_OUT)
+      end
+
+      # The refusal of .use_output while players named +busy+ (see
+      # #sounding_names) play or wait to start: who, and the commands that
+      # stop them at once.
+      def self.busy_output_message(busy)
+        shown = busy.first(SetClear::NAMES_SHOWN)
+        list = shown.map(&:inspect).join(', ')
+        list += ", and #{busy.length - shown.length} more" if busy.length > shown.length
+        them = busy.length == 1 ? 'it' : 'them'
+        stop = busy.length == shown.length && busy.all?(Symbol) ? "stop #{list}, fade: 0" : 'stop :all, fade: 0'
+        "Stop the background players first: #{list} #{busy.length == 1 ? 'is' : 'are'} playing (#{stop} stops #{them} at once; " \
+          'panic stops everything; players still fading out after a stop end with the old session)'
       end
 
       # The session that commands like PlaybackMethods#bg use in the current
@@ -1204,6 +1222,17 @@ module MB
       # #add).
       def running?
         !!@thread&.alive?
+      end
+
+      # Names of players playing and not stopping (a stop's fade or ring-out
+      # leaves a player that no longer counts), then of graphs waiting in
+      # the change queue to start (see .use_output).
+      def sounding_names
+        @render_lock.synchronize {
+          names = @mutex.synchronize { @players.each_value.select(&:current?).map(&:name) }
+          queued = @changes.select { |c| START_KINDS.include?(c.kind) && !c.split && !knob_change?(c) }.map(&:subject)
+          (names + queued).uniq
+        }
       end
 
       # Returns true if no players are playing or waiting to start

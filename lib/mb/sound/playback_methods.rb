@@ -510,9 +510,11 @@ module MB
       # With a +profile+ (:low, :default, :video, or :safe; see
       # DeviceOutput::PROFILES), plays background sounds through the sound
       # card with that latency from now on: the background session restarts
-      # with a new output (see #use_output), so stop all players first, and
-      # choose the latency before building a set (a set's tracks, knobs, and
-      # scenes stay in the old session; a line says what was dropped).
+      # with a new output (see #use_output), so stop all players first (the
+      # refusal names them; players still fading out after a stop end with
+      # the old session), and choose the latency before building a set (a
+      # set's tracks, knobs, and scenes stay in the old session; a line says
+      # what was dropped).
       # Light patches (e.g. a few band-limited oscillators) can use :low;
       # heavy graphs need :default or :safe.  An AUDIO_PROFILE environment
       # variable still takes precedence.  Without a profile, prints what the
