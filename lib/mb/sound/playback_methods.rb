@@ -389,10 +389,10 @@ module MB
         stop(*names, fade: fade, at: point)
       end
 
-      # Brings back the named tracks or players that a stop or #fadeout
-      # ended or is still fading out, fading them in over four bars by
-      # default (the session's fade-out length, as #fadeout): the opposite
-      # of #fadeout (ux-friction-9: the maintainer's `fadeout :bass`, then
+      # A fade in, the opposite of #fadeout: brings back the named tracks or
+      # players that a stop or #fadeout ended or is still fading out,
+      # fading them in over four bars by default (the session's fade-out
+      # length, as #fadeout) (ux-friction-9: the maintainer's `fadeout :bass`, then
       # `fadein :bass`, `start :bass`, and `bg :bass`).  A stopped player
       # comes back as #resume brings it (its clips in phase with the
       # timeline; one still fading out turns around from where its fade

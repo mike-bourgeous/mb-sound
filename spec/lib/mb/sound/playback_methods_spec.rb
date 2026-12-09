@@ -525,6 +525,8 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         end
         page = MB::U.remove_ansi(MB::Sound.help(:fadein).to_s)
         expect(page).to include('fadein(*names, fade:, over:, at:, on:, in:)').and include('fadein :bass')
+        # (help 'fade in' found bg and Sample#stretch, not this)
+        expect(MB::U.remove_ansi(MB::Sound.help('fade in').to_s)).to include('fadein')
       ensure
         s&.close
         MB::Sound.rewind
