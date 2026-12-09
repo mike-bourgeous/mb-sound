@@ -1152,6 +1152,20 @@ module SessionFuzz
       opts = s.pick(['', '(release: 0.2)', '(one_shot: true)', '(release: 1.n16)'])
       "track :ski, breakbeat(:jungle).instrument#{opts}; level :ski, 0.4; bg :ski, seq(C4.n16, G4.n8, C5.n4).loop#{s.on}"
     },
+    ->(s) {
+      # (cycle-counters-1) a clip through a counting transform whose cycles
+      # are a 32nd note long, so a swap lands up to a hundred cycles into
+      # its count (walked from checkpoints with the count-only pass,
+      # Clip::CycleCounters): chords of zero to three notes per cycle,
+      # strummed alternately or shuffled, or arpeggiated at random
+      next if s.swappable.empty?
+
+      t = s.pick(s.swappable)
+      fx = s.pick(['strum(5.ms, :alternate)', "strum(5.ms, :random, seed: #{s.rng.rand(1..9)})", "arp(:random, 64, seed: #{s.rng.rand(1..9)})"])
+      gen = "generate(1.n32, values: (48..79).to_a, seed: #{s.rng.rand(1..9)}) { |cycle, dice| r = 48 + dice.int(0..12, :r); " \
+            "[0, 4, 7].first(dice.int(0..3, :n)).map { |i| [0r, 1/64r, r + i, 0.5] } }"
+      "swap :#{t}, #{gen}.#{fx}#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 
