@@ -72,6 +72,43 @@ RSpec.describe(MB::Sound::UI::Layout, :aggregate_failures) do
     expect { ui.layout_named(:dek) }.to raise_error(ArgumentError, /No layout :dek \(did you mean :deck\?\)/)
   end
 
+  # (ux-friction-11: the maintainer typed `ui :tables` and `ui :table`,
+  # wanting :tiles; :tables got the hint, :table, three edits away, none)
+  it 'suggests :tiles for :table and other short layout typos, and nothing for unrelated names' do
+    expect { ui.layout_named(:table) }.to raise_error(ArgumentError, /No layout :table \(did you mean :tiles\?\)/)
+    expect { ui.layout_named(:tables) }.to raise_error(ArgumentError, /No layout :tables \(did you mean :tiles\?\)/)
+    layouts = (ui.layouts.keys + ui.tile_layouts.keys).uniq
+    {
+      tile: 'tiles', tils: 'tiles', titles: 'tiles', bnd: 'band', mixr: 'mixer', sesion: 'session',
+      studo: 'studio', tunr: 'tuner', kyes: 'keys', mni: 'mini', blnk: 'blank', sounds: 'sound',
+      knobs: nil, list: nil, tabs: nil, help: nil, piano: nil, drums: nil,
+    }.each do |typo, want|
+      expect(ui.near_names(typo, layouts).first).to eq(want), typo.inspect
+    end
+    # (panes: no :tuner for :tiles, no :lane for :band)
+    expect(ui.near_names(:tiles, ui.panes.keys)).to eq([])
+    expect(ui.near_names(:band, ui.panes.keys)).to eq([])
+    expect(ui.near_names(:omn, %i[on off])).to eq(['on'])
+  end
+
+  # A sweep over every built-in layout and pane name: a dropped letter or
+  # two letters swapped finds a name one or two edits away (the name
+  # itself, or a neighbor as near).
+  it 'finds a near name for every one-letter typo of a built-in layout or pane name' do
+    [(ui.layouts.keys + ui.tile_layouts.keys).uniq, ui.panes.keys].each do |names|
+      known = names.map(&:to_s)
+      known.select { |n| n.length >= 4 }.each do |name|
+        typos = (0...name.length).map { |i| name.dup.tap { |t| t.slice!(i) } }
+        typos += (0...(name.length - 1)).map { |i| name.dup.tap { |t| t[i], t[i + 1] = t[i + 1], t[i] } }
+        typos.uniq.reject { |t| known.include?(t) }.each do |typo|
+          hint = ui.near_names(typo, names).first
+          expect(hint).not_to be_nil, "#{typo.inspect} (from #{name.inspect})"
+          expect(DidYouMean::Levenshtein.distance(hint.to_s, typo)).to be <= 2, "#{typo.inspect} -> #{hint.inspect}" if hint
+        end
+      end
+    end
+  end
+
   # (ux-friction-10: the maintainer's `ui :mine`, saved in another user
   # data folder, and `ui :tables`)
   it 'says where saved layouts load from, and names a pane called like the layout' do

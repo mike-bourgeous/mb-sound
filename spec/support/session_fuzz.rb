@@ -1145,6 +1145,13 @@ module SessionFuzz
       back = s.pick(['2.beats', '1/2r', '5.beats'])
       "fadeout :#{t}, over: #{s.pick(['1.bar', '3.beats'])}; after(in: #{back}) { fadein :#{t}#{s.pick([', on: :now', '', ', over: 2.beats, on: :now'])} }"
     },
+    ->(s) {
+      # (ux-friction-11) a Sample on a track's keys (Sample#instrument):
+      # notes released at their note-offs (the default, or a longer
+      # release), or one-shots, playing a clip of short and long notes
+      opts = s.pick(['', '(release: 0.2)', '(one_shot: true)', '(release: 1.n16)'])
+      "track :ski, breakbeat(:jungle).instrument#{opts}; level :ski, 0.4; bg :ski, seq(C4.n16, G4.n8, C5.n4).loop#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 

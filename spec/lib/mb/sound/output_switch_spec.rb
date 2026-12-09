@@ -153,15 +153,18 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
     }.freeze
 
     commands.each do |name, command|
-      it "#{name} keeps a session holding a set whose output is open (no switch), saying how to get :low" do
+      # (ux-friction-11, the maintainer: "Yes, now"; before, a session
+      # holding a set kept :default with a line naming `latency :low`)
+      it "#{name} switches a session holding a set whose output is open to :low in place, keeping the set" do
         define_track
         session = MB::Sound::Session.default
         session.output # (opened, as a first sound opens it)
-        expect { instance_exec(&command) }.to output(/staying on the :default latency .*1 track \(:piano\).*`latency :low` \(it keeps the set\)/).to_stderr
+        expect { instance_exec(&command) }.to output(/using the :low latency profile, keeping the set/).to_stderr
         expect(MB::Sound::Session.current).to equal(session)
         expect(session).not_to be_closed
         expect(session.arrangement.tracks.keys).to eq([:piano])
-        expect(session.output.profile).to eq(:default)
+        expect(session.output.profile).to eq(:low)
+        expect(MB::Sound::Session.output_chosen?).to eq(false)
       end
 
       it "#{name} gives a session holding a set whose output has not opened the :low output, keeping the set" do
@@ -180,9 +183,6 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
         define_track
         old = MB::Sound::Session.default
         old.output # (open: a session whose output hasn't opened takes :low itself)
-        # (forces the switch the set would prevent, as a command fetching
-        # its session before a switch would meet it)
-        allow_any_instance_of(MB::Sound::Session).to receive(:held_parts).and_return([])
         error = nil
         begin
           expect { instance_exec(&command) }.to output(/:low latency profile/).to_stderr

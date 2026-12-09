@@ -515,4 +515,79 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
       MB::Sound.rewind
     end
   end
+
+  # ux-friction-11 (the maintainer, 2026-12-09: "Release on note off by
+  # default, option for one-shot"): before, a note on sample.instrument
+  # played the whole sample whatever the key did.
+  describe 'Sample#instrument releases at note-off' do
+    let(:noise) { MB::Sound::Sample[Numo::SFloat.new(48000).rand(-0.5, 0.5)] }
+    # (a quarter note at 120 BPM: the note-off at 24000)
+    let(:clip) { MB::Sound.seq(MB::Sound::C4).n4 }
+    let(:off) { 24000 }
+
+    # +syn+'s first second, zero padded after it ends.
+    def second_of(syn)
+      out = Numo::SFloat.zeros(48000)
+      got = take(syn, 48000)
+      out[0...got.length] = got
+      out
+    end
+
+    it 'plays a held note as recorded, then fades over KEY_RELEASE and ends; one_shot: true plays to the end' do
+      expect(MB::Sound::Sample::KEY_RELEASE).to eq(0.05)
+      one = second_of(noise.to_instrument.sampler(clip))
+      keys = second_of(noise.instrument.sampler(clip))
+      shot = second_of(noise.instrument(one_shot: true).sampler(clip))
+      expect(keys[0...off]).to eq(one[0...off])
+      expect(keys[off + 2400..].abs.max).to eq(0)
+      expect(keys[off + 120...off + 480].abs.max).to be > 0.01 # (fading, not cut)
+      expect(one[off + 2400...36000].abs.max).to be > 0.4
+      expect(shot).to eq(one)
+
+      longer = second_of(noise.instrument(release: 0.3).sampler(clip))
+      expect(longer[0...off]).to eq(one[0...off])
+      expect(longer[off + 4800...off + 9600].abs.max).to be > 0.001
+      expect(longer[off + 14_400 + 480..].abs.max).to eq(0)
+      expect(second_of(noise.instrument(release: 0).sampler(clip))[off + 1..].abs.max).to eq(0)
+
+      expect { noise.instrument(one_shot: true, release: 0.1) }.to raise_error(ArgumentError, /release: is for notes that end at their note-off/)
+      expect { noise.instrument(one_shot: :yes) }.to raise_error(ArgumentError, /one_shot: is true or false/)
+      expect { noise.instrument(release: -1) }.to raise_error(ArgumentError, /release: is a length of 0 or more/)
+    end
+
+    it 'releases in the forms for the keys, and plays to the end in the forms playing a clip, as before' do
+      keys = second_of(noise.instrument.sampler(clip))
+      one = second_of(noise.to_instrument.sampler(clip))
+      expect(second_of(MB::Sound.sampler(noise).sampler(clip))).to eq(keys)
+      expect(second_of(noise.sampler.sampler(clip))).to eq(keys)
+      expect(second_of(MB::Sound.sampler(clip, noise))).to eq(one)
+      expect(second_of(clip.sampler(noise))).to eq(one)
+      expect(second_of(noise.sampler(clip))).to eq(one)
+    end
+
+    it 'prints as written, and loads documents older than format :sample_release as one-shots' do
+      dir = File.dirname(tmp_path('x'))
+      MB::Sound.write(File.join(dir, 'take.flac'), [Numo::SFloat.new(48000).rand(-0.5, 0.5)])
+      rec = MB::Sound::Sample[File.join(dir, 'take.flac')]
+      io = MB::Sound::GraphIO
+      text = ->(g) { g.to_ruby.gsub("#{dir}/", '') }
+      expect(text.(rec.instrument.sampler(clip))).to start_with('Sample["take.flac"].instrument.sampler(')
+      expect(text.(rec.instrument(one_shot: true).sampler(clip))).to start_with('Sample["take.flac"].instrument(one_shot: true).sampler(')
+      expect(text.(rec.reverse.instrument(release: 0.3, gain: 0.5).sampler(clip))).to start_with('Sample["take.flac"].reverse.instrument(release: 0.3, gain: 0.5).sampler(')
+
+      first = io::FORMATS.key(:sample_release)
+      doc = "graph %d, name: \"s\"\nSample[\"take.flac\"].instrument.sampler(seq(C4).n4)\n"
+      load = ->(version) {
+        path = File.join(dir, "v#{version}.mbg.rb")
+        File.write(path, format(doc, version))
+        io.load(path)
+      }
+      old = load.(first - 1)
+      now = load.(first)
+      expect(second_of(old)[off + 2400...36000].abs.max).to be > 0.4
+      expect(second_of(now)[off + 2400..].abs.max).to eq(0)
+      expect(io.dump(old).gsub("#{dir}/", '')).to include('Sample["take.flac"].instrument(one_shot: true).sampler(')
+      expect(io.dump(now)).to match(/^graph #{io::FORMAT},/)
+    end
+  end
 end
