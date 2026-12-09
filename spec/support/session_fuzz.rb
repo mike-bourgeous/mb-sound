@@ -650,7 +650,8 @@ module SessionFuzz
       # stream transforms converting between stream seconds and the
       # timeline, a glide over each note's length hint, and a musical time
       # limit, under the song's tempo (ramps and LFOs from the tempo command)
-      fx = s.pick(['echo(1.n16, 2)', 'arp(:up, 16)', 'quantize(16)', 'swing(0.6)', 'humanize(4.ms, seed: 3)'])
+      # (ux-friction-10: an arp's rate list, cycled steps on the timeline)
+      fx = s.pick(['echo(1.n16, 2)', 'arp(:up, 16)', 'arp(:updown, [1.n8, 1.n16])', 'quantize(16)', 'swing(0.6)', 'humanize(4.ms, seed: 3)'])
       "bg :#{s.bg_name}, #{s.pick(MELODIC)}.notes.#{fx}.synth(voices: 2) { |v| v.hz.glide(:length).triangle * v.amp_env(0.002, 0.05, 0.6, 0.02) * 0.2 }" \
         ".until(#{s.pick(['1.bars', '3.beats'])})#{s.on}"
     },
@@ -1024,7 +1025,8 @@ module SessionFuzz
       next if s.swappable.empty?
 
       t = s.pick(s.swappable)
-      fx = s.pick(['strum(20.ms)', 'strum(:up, 1.n32)', 'arp(:up, 16)', 'chord(7.st)', 'strum(2.bars.lfo.at(0.005..0.04))', 'strum(30.ms, :alternate)'])
+      fx = s.pick(['strum(20.ms)', 'strum(:up, 1.n32)', 'arp(:up, 16)', 'arp(:up, [1.n16, 3.n16])', 'chord(7.st)', 'strum(2.bars.lfo.at(0.005..0.04))',
+                   'strum(30.ms, :alternate)'])
       chords = if s.rng.rand < 0.3
                  "melody(scale(:minor, :a), 4, seed: #{s.rng.rand(1..9)}, vary: true).loop.chord(7.st)"
                else

@@ -138,6 +138,58 @@ RSpec.describe(MB::Sound::MIDI::Transform::Arp, :midi_transforms) do
     end
   end
 
+  # (ux-friction-10: the maintainer's `.arp(:updown, [1.n4, 1.n8])`, "Would
+  # be nice to have duration sequences for the arpeggiator")
+  describe 'rate lists' do
+    # 120 BPM: a quarter note is 1/2 s, an eighth 1/4 s
+    it 'cycles step lengths on the grid from bar 1, each note gated by its own step' do
+      out = read_all(held(60, 64, 67, off: 2r).arp(:up, [1.n4, 1.n8], transport: transport), seconds: 2)
+      expect(ons(out).map { |e| [e[1], e[2]] }).to eq([[60, 0r], [64, 1/2r], [67, 3/4r], [60, 5/4r], [64, 3/2r]])
+      offs = out.select { |e| e[0] == :note_off }.map { |e| e[2] }
+      expect(offs.first(3)).to eq([1/4r, 1/2r + 1/8r, 3/4r + 1/4r])
+      expect_balanced(out)
+    end
+
+    it 'takes note divisions and Rationals, in either argument order' do
+      a = arp_notes(held(60, 64, off: 2r).arp(:up, [4, 1/8r], transport: transport))
+      b = arp_notes(held(60, 64, off: 2r).arp([1.n4, 1.n8], :up, transport: transport))
+      expect(a).to eq(b)
+      expect(a.map(&:last).first(3)).to eq([0r, 1/2r, 3/4r])
+    end
+
+    it 'waits for the next step of the list when a key comes between steps' do
+      out = arp_notes(held(60, on: 1/10r, off: 2r).arp(:up, [1.n4, 1.n8], transport: transport))
+      expect(out.map(&:last).first(3)).to eq([1/2r, 3/4r, 5/4r])
+    end
+
+    it 'starts the list at the key with start: :key' do
+      out = arp_notes(held(60, on: 1/10r, off: 2r).arp(:up, [1.n4, 1.n8], start: :key, transport: transport))
+      expect(out.map(&:last).first(3)).to eq([1/10r, 1/10r + 1/2r, 1/10r + 3/4r])
+    end
+
+    it 'plays a hybrid first step at the key, then the list on the grid' do
+      out = arp_notes(held(60, on: 1/10r, off: 2r).arp(:up, [1.n4, 1.n8], start: :hybrid, transport: transport))
+      expect(out.map(&:last).first(3)).to eq([1/10r, 1/2r, 3/4r])
+    end
+
+    it 'gives readers of any buffer size the same events' do
+      make = -> { held(60, 64, 67, on: 1/30r, off: 2r).arp(:updown, [1.n8, 1.n16, 1.n16.t], gate: 0.8, transport: transport) }
+      expect(read_all(make.(), seconds: 3, chunk: 128/48000r)).to eq(read_all(make.(), seconds: 3))
+    end
+
+    it 'refuses swing, empty lists, and lists of lists' do
+      expect { held(60).arp(:up, [1.n4, 1.n8], swing: 0.6) }.to raise_error(ArgumentError, /swing goes with one rate; a list of durations \(\[n4, n8\]\) sets its own rhythm/)
+      expect { held(60).arp(:up, []) }.to raise_error(ArgumentError, /at least one duration/)
+      expect { held(60).arp(:up, [[1.n4]]) }.to raise_error(ArgumentError, /holds durations/)
+    end
+
+    it 'prints and saves as written on a clip' do
+      clip = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3]).n1.loop.arp(:updown, [1.n4, 1.n8])
+      expect(clip.to_ruby).to eq('seq([C3, E3, G3]).n1.loop.arp(:updown, [1.n4, 1.n8])')
+      expect(clip.events.map(&:start).first(4)).to eq([0r, 1/4r, 3/8r, 5/8r])
+    end
+  end
+
   describe 'pattern changes' do
     it 'keeps counting when keys are added and starts over after silence' do
       s = list_stream(
