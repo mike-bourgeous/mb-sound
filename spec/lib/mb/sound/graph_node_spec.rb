@@ -799,6 +799,22 @@ RSpec.describe(MB::Sound::GraphNode, aggregate_failures: true) do
   describe '#and_then' do
     pending 'with full-sized buffers followed by nil'
     pending 'with a short read'
+
+    # (ux-friction-9: the maintainer's `master { it.reverb(:space).and_then }`
+    # said "No sources were given", and `.and_then(L.fx.barberpole)` printed
+    # a NoMethodError backtrace from inside NodeSequence)
+    it 'says what goes in for nothing, a library effect, or something else, and plays what it takes' do
+      sig = 220.hz.sine.until(10.0 / 48000)
+      expect { sig.and_then }.to raise_error(ArgumentError, /\Aand_then plays sources after this node ends: sig\.and_then\(other_sound\).*sig\.then\(&L\.fx\.hall\)/)
+      expect { sig.and_then(MB::Sound::L.fx.barberpole) }.to raise_error(ArgumentError,
+        'and_then plays graph nodes after this node ends, not library entries; to run this signal through L.fx.barberpole: sig.then(&L.fx.barberpole)')
+      expect { sig.and_then(MB::Sound::L.gen.beat.techno) }.to raise_error(ArgumentError, /not library entries; L\.gen\.beat\.techno is a library generator\z/)
+      expect { sig.and_then(:pad) }.to raise_error(ArgumentError, /and_then plays graph nodes \(or sound arrays\) after this node ends \(got Symbol\)/)
+      seq = sig.and_then(MB::Sound.silence(10.0 / 48000), Numo::SFloat.ones(5))
+      out = seq.multi_sample(5, 6)
+      expect(out.length).to eq(25)
+      expect(out[-5..].to_a).to eq([1] * 5)
+    end
   end
 
   describe '#multi_sample' do
