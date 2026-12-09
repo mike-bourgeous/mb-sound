@@ -225,18 +225,30 @@ module MB
           repeat rhythm tween
         ].freeze
 
-        # Generator and clip entries take CLIP_FORWARDS as their clip does
-        # (see there); anything else is Ruby's NoMethodError, whose console
-        # guesses (ErrorFormat#entry_guess) name the working form.
-        # respond_to? stays false for them on purpose: code that asks an
-        # object whether it is a clip must not take an entry for one.
+        # Methods an entry takes beyond its own, by kind (one path):
+        # - generator and clip entries take CLIP_FORWARDS as their clip does
+        #   (see there), respond_to? staying false for them on purpose: code
+        #   that asks an object whether it is a clip must not take an entry
+        #   for one;
+        # - effect and master entries take GraphNode DSL methods, each giving
+        #   a new effect, the entry followed by the method (fx-entries-1:
+        #   L.fx.room_smash.limit, a Library::Composed; see Composing), and
+        #   respond_to? answers for those.
+        # Anything else is Ruby's NoMethodError (a misspelled node method on
+        # an effect with a did-you-mean), whose console guesses
+        # (ErrorFormat#entry_guess) name the working form.
         def method_missing(name, *args, **kwargs, &block)
-          return super unless %i[generator clip].include?(kind) && CLIP_FORWARDS.include?(name) && Sequence::Clip.method_defined?(name)
-
-          call.public_send(name, *args, **kwargs, &block)
+          if %i[generator clip].include?(kind)
+            return call.public_send(name, *args, **kwargs, &block) if CLIP_FORWARDS.include?(name) && Sequence::Clip.method_defined?(name)
+          elsif Composing.effect?(self)
+            return Composing.missing(self, name, args, kwargs, block) { super }
+          end
+          super
         end
 
-        def respond_to_missing?(name, include_private = false) = super
+        def respond_to_missing?(name, include_private = false)
+          Composing.composable?(self, name) || super
+        end
 
         # A Proc calling the entry (`sig.then(&L.fx.hall)`).
         def to_proc

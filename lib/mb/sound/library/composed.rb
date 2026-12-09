@@ -68,20 +68,20 @@ module MB
           base.is_a?(Composed) ? base.with(steps: [*base.steps, step].freeze) : Composed.new(entry: base, steps: [step].freeze)
         end
 
-        def method_missing(name, *args, **kwargs, &block)
-          return Composing.compose(self, name, args, kwargs, block) if Composing.composable?(self, name)
+        # The method_missing of an effect +obj+ (Entry#method_missing for
+        # effect and master entries; Composed's own): the Composed of +obj+
+        # followed by +name+ when it composes; a NoMethodError with a
+        # did-you-mean for a misspelled DSL method; else the block (the
+        # caller's super: Ruby's NoMethodError).
+        def self.missing(obj, name, args, kwargs, block)
+          return compose(obj, name, args, kwargs, block) if composable?(obj, name)
 
-          if Composing.effect?(self) && !Composing.names.include?(name) && (s = Composing.suggest(name))
-            # (a misspelled DSL method on a library effect; Ruby's own
-            # did-you-mean doesn't see method_missing's names)
-            args << kwargs unless kwargs.empty?
-            raise NoMethodError.new("undefined method '#{name}' for #{head_path} (did you mean #{s}?)", name, args, receiver: self)
+          if !names.include?(name) && (s = suggest(name))
+            # (Ruby's own did-you-mean doesn't see method_missing's names)
+            args += [kwargs] unless kwargs.empty?
+            raise NoMethodError.new("undefined method '#{name}' for #{obj.head_path} (did you mean #{s}?)", name, args, receiver: obj)
           end
-          super
-        end
-
-        def respond_to_missing?(name, include_private = false)
-          Composing.composable?(self, name) || super
+          yield
         end
       end
 
@@ -138,7 +138,14 @@ module MB
       # `sig.then(&x)`, lists.  Prints and saves as written
       # (`L.fx.room_smash.limit`; set documents since format 23).
       Composed = Data.define(:entry, :steps) do
-        include Composing
+        # DSL methods compose on it too (chains of chains; see Composing).
+        def method_missing(name, *args, **kwargs, &block)
+          Composing.missing(self, name, args, kwargs, block) { super }
+        end
+
+        def respond_to_missing?(name, include_private = false)
+          Composing.composable?(self, name) || super
+        end
 
         # Always :effect (a mastering entry followed by methods is an
         # effect too).
@@ -195,7 +202,6 @@ module MB
         end
       end
 
-      Entry.include(Composing)
     end
   end
 end

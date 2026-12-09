@@ -55,7 +55,7 @@ promote :dark_hall, to: :user
 
 ## Effects with DSL methods (fx-entries-1, 2026-12-09)
 
-The maintainer's pick (ux-friction-9's question 1, "Chain on entries", after a console take tried `fx :drums, L.fx.room_smash.limit.limit`): a GraphNode DSL method called on an effect or master entry returns a new effect, the entry's effect followed by the method (`Library::Composed`, `lib/mb/sound/library/composed.rb`; `Library::Composing` is included in Entry and Composed).
+The maintainer's pick (ux-friction-9's question 1, "Chain on entries", after a console take tried `fx :drums, L.fx.room_smash.limit.limit`): a GraphNode DSL method called on an effect or master entry returns a new effect, the entry's effect followed by the method (`Library::Composed`, `lib/mb/sound/library/composed.rb`; `Entry#method_missing` dispatches by kind: generator and clip entries forward clip transforms (ux-friction-10, below), effect and master entries compose through `Library::Composing.missing`, as Composed does).
 
 ```ruby
 fx :drums, L.fx.room_smash.limit                     # a track insert, like [L.fx.room_smash, ->{ it.limit }]

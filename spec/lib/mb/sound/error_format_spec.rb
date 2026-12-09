@@ -219,8 +219,9 @@ RSpec.describe(MB::Sound::ErrorFormat) do
         text = described_class.summary((entry.limit rescue $!))
         expect(text).to include("#{entry.head_path} is a", 'not an effect: node methods chain on library effects', 'fx :track, ->{ it.limit }'), entry.head_path
       end
-      # (a clip method on a generator keeps its own hint)
-      expect(described_class.summary((MB::Sound::L.gen.beat.rock.transpose(2) rescue $!))).to include('L.gen.beat.rock.call.transpose(2)')
+      # (a clip verb a generator doesn't forward keeps its own hint; its transforms work: ux-friction-10)
+      expect(described_class.summary((MB::Sound::L.gen.beat.rock.synth rescue $!))).to include('L.gen.beat.rock.call.synth')
+      expect(MB::Sound::L.gen.beat.rock.transpose(2)).to be_a(MB::Sound::Sequence::Clip)
       # (a misspelled method on an effect gets a did-you-mean)
       expect(described_class.summary((MB::Sound::L.fx.hall.limt rescue $!))).to include("undefined method 'limt' for L.fx.hall (did you mean limit")
     end
