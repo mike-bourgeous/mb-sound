@@ -51,7 +51,6 @@ module OutputOpenSites
     'lib/mb/sound/playback_methods.rb#latency' => 'with a profile, the explicit switch; without one it reads only when output_open?',
     'lib/mb/sound/playback_methods.rb#live_midi_latency' => 'reads only when output_open?; opens :low for its switch',
     'lib/mb/sound/playback_methods.rb#render_end' => 'renders: the session plays',
-    'lib/mb/sound/playback_methods.rb#use_output' => 'the explicit switch',
     'lib/mb/sound/playback_methods.rb#visualize_images' => 'plays the background mix through a plot output',
     'lib/mb/sound/playback_methods.rb#wait' => 'returns before reading unless the session runs (its output is open)',
     'lib/mb/sound/sampler_methods.rb#capture_audio' => 'records the mix: the session plays',

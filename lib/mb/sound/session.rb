@@ -36,6 +36,7 @@ require_relative 'session/cue'
 require_relative 'session/monitor_trim'
 require_relative 'session/pause_fade'
 require_relative 'session/reconnect'
+require_relative 'session/output_swap'
 require_relative 'session/transport_pause'
 require_relative 'session/safety_limiter'
 require_relative 'session/buses'
@@ -107,6 +108,7 @@ module MB
       include MonitorTrim
       include PauseFade
       include Reconnect
+      include OutputSwap
       include TransportPause
       include SafetyLimiter
       include UIFeed
@@ -209,7 +211,7 @@ module MB
       end
 
       # The track names of the default session the last .use_output closed
-      # (a new output, as `latency :low` opens, starts a new session
+      # (an output that couldn't change in place started a new session
       # without the old one's tracks, knobs, and scenes), so a command
       # naming one of them can say where it went (PlaybackMethods#bg;
       # beat-halftime-1).  Empty if none.
@@ -235,33 +237,43 @@ module MB
         !!@output_chosen && !@default.nil? && !@default.closed?
       end
 
-      # Replaces the default session (see .default) with a new one that
-      # plays through +output+ (any object with the output interface, e.g.
-      # an FFMPEGOutput streaming to a URL; closed with the session), or with
-      # nil to open the usual output from MB::Sound.output when next needed.
-      # Raises if the current default session still has players playing or
-      # waiting to start (#sounding_names), since its graphs and master
-      # effects aren't moved to the new session; players a stop is fading
-      # or ringing out end with the old session (ux-friction-10: the
-      # maintainer's `stop`, then `latency :low` twice during the stop's
-      # four-bar fade, refused until `panic`).  See
-      # PlaybackMethods#use_output.  Pass +chosen: false+ when the output
-      # wasn't the user's choice (see .output_chosen?).
+      # Gives the default session (see .default) +output+ (any object with
+      # the output interface, e.g. an FFMPEGOutput streaming to a URL;
+      # closed with the session), or nil to open the usual output from
+      # MB::Sound.output when next needed.  The output changes in place
+      # (Session#replace_output; ux-friction-10, the maintainer's pick
+      # "Swap output in place"): the set, the players, and scheduled blocks
+      # stay, and the sound card's audio fades out and in over a few
+      # milliseconds.  See PlaybackMethods#use_output.  Pass +chosen:
+      # false+ when the output wasn't the user's choice (see
+      # .output_chosen?).
       #
-      # The refusal names what else the new session would not keep, so
-      # stopping the players isn't taken for the whole answer (ux-friction-9:
-      # the maintainer's `latency :low`, `panic`, `latency :low` dropped his
-      # set after a refusal that named only the players); +hint+ (the
-      # command's way to keep it, from PlaybackMethods#switch_output) ends it.
+      # When the output can't change in place (Session#output_swap_refusal:
+      # another channel count or sample rate; .swap_refusal keeps the
+      # reason), the default session is replaced by a new one, as before:
+      # refused while players play or wait to start (#sounding_names), naming
+      # them, what else the new session would not keep, and +hint+ (the
+      # command's way to keep it, from PlaybackMethods#switch_output;
+      # ux-friction-9); players a stop is fading or ringing out end with the
+      # old session.
       def self.use_output(output, chosen: true, hint: nil)
         @dropped = [].freeze
+        @swap_refusal = nil
         if @default && !@default.closed?
+          reason = @default.replace_output(output)
+          if reason.nil?
+            @output_chosen = !output.nil? && chosen
+            return
+          end
+          @swap_refusal = reason
+
           busy = @default.sounding_names
           unless busy.empty?
             held = @default.held_parts(names: true)
             held.reject! { |p| p.match?(/\A\d+ players? /) || p == 'a queued start' }
             set = held.empty? ? '' : "; the new session starts without the set too (#{SetClear.join_parts(held)})"
-            raise ArgumentError, "#{busy_output_message(busy)}#{set}#{"; #{hint}" if hint}"
+            raise ArgumentError, "The output can't change in place (#{reason}), so a new session would start: " \
+                                 "#{busy_output_message(busy)}#{set}#{"; #{hint}" if hint}"
           end
           @left_behind = @default.arrangement.tracks.keys.freeze
           @dropped = @default.held_parts(names: true).freeze
@@ -271,6 +283,12 @@ module MB
 
         @output_chosen = !output.nil? && chosen
         @default = output && new(output: output, fade_in: DEFAULT_FADE_IN, fade_out: DEFAULT_FADE_OUT)
+      end
+
+      # Why the last .use_output couldn't change the output in place and
+      # started a new session (Session#output_swap_refusal), or nil.
+      def self.swap_refusal
+        @swap_refusal
       end
 
       # The refusal of .use_output while players named +busy+ (see
@@ -399,6 +417,7 @@ module MB
         @render_error = nil # (see #render_error)
         init_pause_fade
         init_reconnect
+        init_output_swap
         init_transport_pause
 
         @players = {}
@@ -1270,10 +1289,16 @@ module MB
 
       # The output being written, opening it if needed.
       def output
-        @output ||= begin
-          channels, cue = output_channels # (twice the channels for CUE ports; see Cue)
-          cue > 0 ? MB::Sound.output(channels: channels, cue: cue, shared: false) : MB::Sound.output(channels: channels, shared: false)
-        end
+        @output ||= open_output
+      end
+
+      # A new unshared output for this Session's channels (twice them for
+      # CUE ports; see Cue) from MB::Sound.output with +options+ (e.g.
+      # +profile:+, +output_type:+): what #output opens, and what `latency`
+      # gives #replace_output.
+      def open_output(**options)
+        channels, cue = output_channels
+        cue > 0 ? MB::Sound.output(channels: channels, cue: cue, shared: false, **options) : MB::Sound.output(channels: channels, shared: false, **options)
       end
 
       # Gives this Session +output+ (an output object, as for .new) before

@@ -2,7 +2,10 @@ require 'prism'
 
 # Commands that may switch the background session's output (arm-low-1):
 # live MIDI's switch to the :low latency profile, #latency, and
-# #use_output start a new default Session and close the old one.  The
+# #use_output.  They started a new default Session and closed the old one
+# until ux-friction-10, which changes the output in place (Session::
+# OutputSwap; a new Session only when the output can't change in place,
+# another channel count or rate).  The
 # maintainer's `track :piano, piano` then `arm :piano` closed the session
 # holding the track (the switch ignored set state), and arm went on with
 # the closed one: "IOError: Session is closed".
@@ -36,8 +39,9 @@ module OutputSwitchSites
     'lib/mb/sound/knob_methods.rb#attach_knob_input' => 'returns the session current after attaching live MIDI',
     'lib/mb/sound/midi_methods.rb#midi' => 'attach_live_midi returns the input of the session current after the switch',
     'lib/mb/sound/midi_methods.rb#attach_live_midi' => 'fetches Session.current again after live_midi_latency',
-    'lib/mb/sound/playback_methods.rb#use_output' => 'an explicit switch: returns the output; names what it dropped',
-    'lib/mb/sound/playback_methods.rb#latency' => 'an explicit switch: returns the profile; names what it dropped',
+    'lib/mb/sound/playback_methods.rb#use_output' => 'an explicit switch, in place (the session stays); returns the output; ' \
+                                                     'a new session only when the output cannot change in place, naming why and what it dropped',
+    'lib/mb/sound/playback_methods.rb#latency' => 'an explicit switch, in place (the session stays); returns the profile',
     'lib/mb/sound/playback_methods.rb#live_midi_latency' => 'gives a default session whose output has not opened the :low ' \
                                                             'output (no new session, also pinned); switches only an empty, unpinned one',
     'lib/mb/sound/playback_methods.rb#switch_output' => 'the switch itself (Session.use_output)',
@@ -153,7 +157,7 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
         define_track
         session = MB::Sound::Session.default
         session.output # (opened, as a first sound opens it)
-        expect { instance_exec(&command) }.to output(/staying on the :default latency .*1 track \(:piano\).*`latency :low` before building the set/).to_stderr
+        expect { instance_exec(&command) }.to output(/staying on the :default latency .*1 track \(:piano\).*`latency :low` \(it keeps the set\)/).to_stderr
         expect(MB::Sound::Session.current).to equal(session)
         expect(session).not_to be_closed
         expect(session.arrangement.tracks.keys).to eq([:piano])
@@ -170,7 +174,9 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
         expect(session.output.profile).to eq(:low)
       end
 
-      it "#{name} never goes on with the closed session when a switch happens" do
+      # (ux-friction-10: the switch changes the output in place, so the
+      # session the command fetched stays the one playing)
+      it "#{name} keeps its session when a switch happens (the output changes in place)" do
         define_track
         old = MB::Sound::Session.default
         old.output # (open: a session whose output hasn't opened takes :low itself)
@@ -183,9 +189,10 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
         rescue StandardError => e
           error = e
         end
-        expect(old).to be_closed
+        expect(old).not_to be_closed
         expect(error&.message.to_s).not_to match(/Session is closed/)
-        expect(MB::Sound::Session.current).not_to be_closed
+        expect(MB::Sound::Session.current).to equal(old)
+        expect(old.arrangement.tracks.keys).to eq([:piano])
         expect(MB::Sound::Session.current.output.profile).to eq(:low)
       end
 
@@ -258,25 +265,31 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
       expect(session.midi_in.held_notes.map(&:note)).to eq([60])
     end
 
-    # The explicit switches still start a new session (whether they should
-    # carry the set over is the maintainer's open question), but say what
-    # went instead of dropping it silently.
-    it 'latency and use_output name what the new session dropped (nothing for an empty one)' do
+    # (ux-friction-10, the maintainer's pick "Swap output in place": the
+    # explicit switches keep the set; a new session starts only for an
+    # output that can't change in place, saying why and what went)
+    it 'latency and use_output keep the set, and name why and what went when the output cannot change in place' do
       expect { MB::Sound.latency(:low) }.not_to output.to_stderr
       define_track
       MB::Sound.knob(:cut, 0.5)
-      expect { MB::Sound.latency(:safe) }.to output(
-        /\Alatency :safe started a new session without the set: 1 track \(:piano\) and 1 knob \(:cut\) dropped; set the latency before building a set, or start with AUDIO_PROFILE=safe\n\z/
-      ).to_stderr
-      expect(MB::Sound::Session.default.arrangement.tracks).to be_empty
-      expect(MB::Sound::Session.dropped).to eq(['1 track (:piano)', '1 knob (:cut)'])
-
-      define_track
-      expect { MB::Sound.use_output(:device) }.to output(
-        /\Ause_output started a new session without the set: 1 track \(:piano\) dropped; choose the output before building a set\n\z/
-      ).to_stderr
-      expect { MB::Sound.lag(:default) }.not_to output.to_stderr
+      session = MB::Sound::Session.default
+      expect { MB::Sound.latency(:safe) }.not_to output.to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+      expect(session.output.profile).to eq(:safe)
+      expect(session.arrangement.tracks.keys).to eq([:piano])
+      expect(session.knobs.keys).to include(:cut)
       expect(MB::Sound::Session.dropped).to eq([])
+      expect { MB::Sound.use_output(:device) }.not_to output.to_stderr
+      expect(MB::Sound::Session.default).to equal(session)
+
+      four = MB::Sound::NullOutput.new(channels: 4, sleep: false)
+      expect { MB::Sound.use_output(four) }.to output(
+        /\Ause_output started a new session \(the output couldn't change in place: the new output has 4 channels and this session plays 2\) without the set: 1 track \(:piano\) and 1 knob \(:cut\) dropped; choose the output before building a set\n\z/
+      ).to_stderr
+      expect(MB::Sound::Session.default).not_to equal(session)
+      expect(session).to be_closed
+      expect(MB::Sound::Session.dropped).to eq(['1 track (:piano)', '1 knob (:cut)'])
+      expect { MB::Sound.use_output(nil) }.not_to output.to_stderr
     end
 
     it 'a knob with a controller in a fresh console switches to :low and keeps the knob' do

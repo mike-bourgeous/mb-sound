@@ -62,10 +62,12 @@ module MB
         live input through graphs, and choose the output and its latency.
         `read` gives Numo arrays, one per channel; to sample a file (play it
         backward, slice it, put it on a track's keys) read it as a Sample:
-        `Sample['take.flac']` (`help :sampler`).  Choose the output first: `latency :low` and `use_output` start a new
-        session without the set's tracks, knobs, and scenes (a line says
-        what they dropped), so run them before building a set, or start
-        with AUDIO_PROFILE=low.  When the audio server or sound card goes
+        `Sample['take.flac']` (`help :sampler`).  `latency :low` and
+        `use_output` change the output while the set plays, keeping its
+        tracks, knobs, scenes, and players (the sound fades out and in for
+        a few milliseconds); only an output with another channel count or
+        sample rate starts a new session, and says why and what it
+        dropped.  When the audio server or sound card goes
         away (PipeWire restarted, an interface unplugged), mb-sound
         reconnects by itself for a minute and plays on with the set;
         `reconnect` tries again by hand.  Under JACK or PipeWire the set

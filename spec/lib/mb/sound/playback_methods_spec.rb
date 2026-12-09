@@ -259,27 +259,17 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         expect { expect(MB::Sound.lag).to eq(:safe) }.to output(/buffer 800 frames \(latency :safe\)/).to_stdout
       end
 
-      it 'refuses to switch while players are running' do
+      # (ux-friction-10: the output changes in place; the refusal and its
+      # fallback are in session/output_swap_spec.rb)
+      it 'switches in place while players run, keeping the session and its players' do
         MB::Sound.latency(:default)
-        MB::Sound.bg(220.hz.sine)
-        expect { MB::Sound.latency(:low) }.to raise_error(ArgumentError, /Stop the background players/)
-      end
-
-      # (ux-friction-10: the maintainer's `stop`, then `latency :low` twice
-      # during the stop's four-bar fade, refused with no names until panic)
-      it 'names the players in the way and switches once the only ones left are fading out after a stop' do
-        MB::Sound.latency(:default)
-        MB::Sound.bg(:ep, 220.hz.sine)
-        expect { MB::Sound.latency(:low) }.to raise_error(ArgumentError, /first: :ep is playing \(stop :ep, fade: 0 stops it at once; panic/)
-
         session = MB::Sound::Session.default
-        wait_until!('the player to start') { session.players[:ep].to_s !~ /starts at/ && session.frames_rendered > 0 }
-        MB::Sound.stop(:ep)
-        wait_until!('the stop to fade') { session.players[:ep].to_s.include?('(fading out)') }
-        expect {
-          expect(MB::Sound.latency(:low)).to eq(:low)
-        }.to output(/latency :low started a new session without the set: 1 player \(:ep\) dropped/).to_stderr
-        expect(MB::Sound::Session.default.output.profile).to eq(:low)
+        MB::Sound.bg(:hum, 220.hz.sine.at(0.01))
+        wait_started(:hum)
+        expect(MB::Sound.latency(:low)).to eq(:low)
+        expect(MB::Sound::Session.default).to equal(session)
+        expect(session.output.profile).to eq(:low)
+        expect(MB::Sound.players.keys).to eq([:hum])
       end
     end
 
@@ -302,36 +292,14 @@ RSpec.describe(MB::Sound::PlaybackMethods) do
         expect(MB::Sound::Session.default.output).to equal(out)
       end
 
-      it 'refuses to switch while players are running' do
-        MB::Sound.bg(220.hz.sine)
-        expect { MB::Sound.use_output(:null) }.to raise_error(ArgumentError, /Stop the background players/)
-      end
-
-      # (ux-friction-9, the maintainer's take of 2026-12-08: `latency :low`
-      # said only to stop the players; after `panic`, `latency :low` dropped
-      # his set, and `bg :drums` said "No preset or genre :drums to play")
-      it 'names the set a refused switch would drop too, and a dropped track given to a bare bg' do
-        MB::Sound.live = true
-        MB::Sound.use_output(MB::Sound::NullOutput.new(channels: 2, sleep: :virtual))
-        expect {
-          MB::Sound.track(:drums, :tr909)
-          MB::Sound.bg(:hum, 220.hz.sine.at(0.01), at: :now)
-        }.to output(//).to_stdout
-        set = 'the new session starts without the set too (1 track (:drums))'
-        first = 'Stop the background players first: :hum is playing (stop :hum, fade: 0 stops it at once; panic stops everything; ' \
-                'players still fading out after a stop end with the old session)'
-        expect { MB::Sound.use_output(:null) }.to raise_error(ArgumentError, "#{first}; #{set}; choose the output before building a set")
-        expect { MB::Sound.latency(:low) }.to raise_error(ArgumentError,
-          "#{first}; #{set}; set the latency before building a set, or start with AUDIO_PROFILE=low")
-        expect { MB::Sound.stop(:hum, fade: 0) }.to output(//).to_stdout
-        expect { MB::Sound.latency(:low) }.to output(/latency :low started a new session without the set: 1 track \(:drums\)/).to_stderr
-        expect { expect(MB::Sound.bg(:drums)).to be_nil }.to output(
-          /bg :drums: there is no track :drums now: it went with the old session when latency or use_output changed the output; define it again \(track :drums, \.\.\.\), then bg :drums, clip/
-        ).to_stderr
-      ensure
-        MB::Sound.live = false
-        MB::Sound::Session.default.close
-        MB::Sound.use_output(nil)
+      it 'changes the output in place while players run' do
+        MB::Sound.bg(:hum, 220.hz.sine.at(0.01))
+        session = MB::Sound::Session.default
+        wait_started(:hum)
+        out = MB::Sound.use_output(:null)
+        expect(MB::Sound::Session.default).to equal(session)
+        expect(session.output).to equal(out)
+        expect(MB::Sound.players.keys).to eq([:hum])
       end
 
       it 'goes back to the automatic output with nil, closing the old one' do
