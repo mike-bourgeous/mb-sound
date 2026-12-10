@@ -193,6 +193,8 @@ module JackDummy
     # Pids of running jackd processes by server name (nil for servers
     # started without -n).
     def running_servers
+      return [] unless MB::Sound::ProcessStats.linux? # (scans /proc)
+
       Dir.glob('/proc/[0-9]*/cmdline').filter_map { |path|
         args = File.binread(path).split("\0") rescue next
         next unless args[0] && File.basename(args[0]) == 'jackd'

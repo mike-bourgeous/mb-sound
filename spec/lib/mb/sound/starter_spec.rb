@@ -17,7 +17,7 @@ RSpec.describe(MB::Sound::Starter, :aggregate_failures) do
   it 'runs in the spec process as in bin/sound.rb, small and without mb-sound' do
     expect(starter).not_to be_nil
     expect(starter.ping).to eq(true)
-    if File.exist?("/proc/#{starter.pid}/status")
+    if MB::Sound::ProcessStats.linux? # (reads the starter's /proc entries)
       rss = File.read("/proc/#{starter.pid}/status")[/VmRSS:\s*(\d+)/, 1].to_i
       expect(rss).to be < 30_000 # kB (about 13 MB: plain Ruby, --disable-gems)
       cmd = File.read("/proc/#{starter.pid}/cmdline").split("\0")

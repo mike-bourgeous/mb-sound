@@ -1,7 +1,6 @@
-require 'etc'
-
 # A per-process cap on resident memory for spec runs (fixes-22): a watcher
-# thread reads /proc/self/statm every INTERVAL seconds and, once the process
+# thread reads the process's resident memory (MB::Sound::ProcessStats.rss:
+# Linux /proc/self/statm, macOS task_info) every INTERVAL seconds and, once the process
 # passes the cap, raises RssCap::Exceeded in the main thread, naming the
 # running example, so it fails and the run goes on; past HARD_FACTOR times
 # the cap (the main thread never got to the raise: GC off, a C loop) it
@@ -13,8 +12,8 @@ require 'etc'
 #   MB_SOUND_SPEC_RSS_CAP=8192   # the cap in MB (default DEFAULT_MB)
 #   MB_SOUND_SPEC_RSS_CAP=off    # no watcher (memcheck runs never start it)
 #
-# The watcher allocates nothing while it watches (a reused read buffer,
-# digits parsed by hand), so allocation counts of examples that sample
+# The watcher allocates nothing while it watches (ProcessStats.rss returns
+# a Fixnum from C), so allocation counts of examples that sample
 # GC.stat across threads stay exact (meta_invariance_spec,
 # render_allocations_spec).
 module RssCap
@@ -47,35 +46,32 @@ module RssCap
       Integer(v, 10)
     end
 
-    # Starts the watcher thread for +cap_mb+ (once).  +exit+ is what the
-    # hard limit calls (a spec replaces it).
+    # Starts the watcher thread for +cap_mb+ (once), or returns nil where
+    # resident memory can't be read.  +exit+ is what the hard limit calls
+    # (a spec replaces it).
     def start(cap_mb, interval: INTERVAL, exit: ->(code) { Kernel.exit!(code) })
       return @thread if @thread&.alive?
+      return nil unless MB::Sound::ProcessStats.rss
 
-      page = Etc.sysconf(Etc::SC_PAGESIZE)
-      cap_pages = cap_mb * 1024 * 1024 / page
-      hard_pages = (cap_pages * HARD_FACTOR).to_i
-      io = File.open('/proc/self/statm')
-      buf = String.new(capacity: 256)
+      cap_bytes = cap_mb * 1024 * 1024
+      hard_bytes = (cap_bytes * HARD_FACTOR).to_i
       @stop = false
       @thread = Thread.new do
         raised = false
         until @stop
-          pages = resident_pages(io, buf)
+          bytes = MB::Sound::ProcessStats.rss || 0
           @ticks += 1
-          if pages > hard_pages
-            $stderr.write("#{message(pages * page, cap_mb)}; past #{HARD_FACTOR} times the cap, the process exits\n")
+          if bytes > hard_bytes
+            $stderr.write("#{message(bytes, cap_mb)}; past #{HARD_FACTOR} times the cap, the process exits\n")
             exit.call(3)
-          elsif pages > cap_pages && !raised
+          elsif bytes > cap_bytes && !raised
             raised = true
-            msg = message(pages * page, cap_mb)
+            msg = message(bytes, cap_mb)
             $stderr.write("#{msg}\n")
             Thread.main.raise(Exceeded, msg)
           end
           sleep interval
         end
-      ensure
-        io.close
       end
       @thread.name = 'spec rss cap'
       @thread.report_on_exception = true
@@ -90,25 +86,6 @@ module RssCap
       @thread = nil
     rescue ThreadError
       @thread = nil
-    end
-
-    # Resident pages from /proc/self/statm's second field, read into +buf+
-    # without allocating.
-    def resident_pages(io, buf)
-      io.pread(255, 0, buf)
-      i = 0
-      len = buf.bytesize
-      i += 1 while i < len && buf.getbyte(i) != 32
-      i += 1
-      n = 0
-      while i < len
-        c = buf.getbyte(i)
-        break if c < 48 || c > 57
-
-        n = n * 10 + c - 48
-        i += 1
-      end
-      n
     end
 
     def message(bytes, cap_mb)
