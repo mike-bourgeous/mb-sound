@@ -67,6 +67,11 @@ RSpec.describe(MB::Sound::PipeWire, :aggregate_failures) do
   # +metadata+: their stdout, nil for missing, :fail for exit 1, :hang to
   # sleep), and the environment whose PATH is that folder alone (so a real
   # PipeWire's tools stay out; the scripts name their commands in full).
+  #
+  # Each script runs once here, before the examples time it: macOS checks
+  # an executable file the first time it runs (about 0.3 s each in his
+  # native run, 2026-12-09), longer than the 0.3 s timeouts below, so a
+  # fresh :fail script read as one that didn't answer.
   def tools(dump: nil, metadata: nil, systemctl: nil)
     @tool_sets = (@tool_sets || 0) + 1
     dir = tmp_path("bin#{@tool_sets}")
@@ -79,8 +84,9 @@ RSpec.describe(MB::Sound::PipeWire, :aggregate_failures) do
              else "exec #{which('cat')} '#{File.join(dir, "#{name}.out")}'"
              end
       File.write(File.join(dir, "#{name}.out"), out) if out.is_a?(String)
-      File.write(File.join(dir, name), "#!/bin/sh\n#{body}\n")
+      File.write(File.join(dir, name), "#!/bin/sh\n[ -n \"$MB_SPEC_WARM\" ] && exit 0\n#{body}\n")
       File.chmod(0o755, File.join(dir, name))
+      system({ 'MB_SPEC_WARM' => '1' }, File.join(dir, name), exception: true)
     end
     { 'PATH' => dir }
   end
