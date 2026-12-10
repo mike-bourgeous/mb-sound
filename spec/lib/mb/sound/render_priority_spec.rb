@@ -20,6 +20,10 @@ RSpec.describe(MB::Sound::RenderPriority, :aggregate_failures) do
   let(:fake_output_class) do
     Struct.new(:audio_thread_scheduling, :render_priority, :render_scheduling, :render_refused) do
       def render_priority? = render_priority != false
+      # (natively on macOS, apply reads one write's length for the
+      # time constraint's period)
+      def buffer_size = 256
+      def sample_rate = 48000
     end
   end
 
