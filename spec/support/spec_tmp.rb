@@ -24,7 +24,21 @@ module SpecTmp
     end
   end
 
-  ROOT = mkdir_digits(Dir.tmpdir, 'mb-sound-spec-')
+  # The real directory, and ROOT: a symbolic link to it that every path
+  # from #tmp_path goes through.  macOS's temporary folder is behind one
+  # (/var/folders/... is /private/var/folders/...), so paths a library
+  # builds from the working directory (Dir.pwd, git's) are spelled
+  # differently than the ones a spec built; the link gives Linux runs the
+  # same two spellings (native-spec-fixes-1: seven examples failed only
+  # natively on macOS).
+  REAL_ROOT = mkdir_digits(Dir.tmpdir, 'mb-sound-spec-')
+  ROOT = loop do
+    path = File.join(Dir.tmpdir, "mb-sound-spec-#{Process.pid}-#{rand(10**12)}")
+    File.symlink(REAL_ROOT, path)
+    break path
+  rescue Errno::EEXIST
+    next
+  end
 
   owner = Process.pid
   at_exit do
@@ -32,9 +46,10 @@ module SpecTmp
     next unless Process.pid == owner
 
     if ENV['KEEP_SPEC_TMP'] == '1'
-      warn "Spec temporary files kept in #{ROOT}"
+      warn "Spec temporary files kept in #{ROOT} (#{REAL_ROOT})"
     else
-      FileUtils.remove_entry(ROOT, true)
+      File.unlink(ROOT) rescue nil
+      FileUtils.remove_entry(REAL_ROOT, true)
     end
   end
 
