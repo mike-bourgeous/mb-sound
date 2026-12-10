@@ -64,8 +64,9 @@
 #else
 #include <fcntl.h>
 #include <sched.h>
-#include "mb_thread_sched.h"
 #endif
+// (after ruby.h: mb_thread_sched.h's Ruby helper is defined, unused here)
+#include "mb_thread_sched.h"
 
 #define MB_LAT_SUB_BITS 4
 #define MB_LAT_SUB (1 << MB_LAT_SUB_BITS)
@@ -271,29 +272,15 @@ typedef struct {
 /* Clocks */
 
 #ifdef __APPLE__
-static mach_timebase_info_data_t mb_lat_timebase;
-
-static inline int64_t mb_lat_abs_to_ns(uint64_t abs)
-{
-	return (int64_t)((abs / mb_lat_timebase.denom) * mb_lat_timebase.numer +
-			(abs % mb_lat_timebase.denom) * mb_lat_timebase.numer / mb_lat_timebase.denom);
-}
-
-static inline uint64_t mb_lat_ns_to_abs(int64_t ns)
-{
-	uint64_t n = (uint64_t)ns;
-	return (n / mb_lat_timebase.numer) * mb_lat_timebase.denom +
-		(n % mb_lat_timebase.numer) * mb_lat_timebase.denom / mb_lat_timebase.numer;
-}
-
+// (Mach absolute time conversions: mb_thread_sched.h)
 static inline int64_t mb_lat_mono_ns(void)
 {
-	return mb_lat_abs_to_ns(mach_absolute_time());
+	return mb_sched_abs_to_ns(mach_absolute_time());
 }
 
 static inline void mb_lat_sleep_until(int64_t ns)
 {
-	mach_wait_until(mb_lat_ns_to_abs(ns));
+	mach_wait_until(mb_sched_ns_to_abs(ns));
 }
 #else
 static inline int64_t mb_lat_mono_ns(void)
@@ -361,31 +348,11 @@ static void mb_lat_set_priority(mb_lat_probe *p)
 		return;
 	}
 
+	// (the same calls as the Session's render thread: mb_thread_sched.h;
+	// with SCHED_RESET_ON_FORK on Linux since 2026-12-06)
 #ifdef __APPLE__
-	thread_time_constraint_policy_data_t pol;
-	int64_t computation = p->period_ns / 2;
-	if (computation > 50000000LL) {
-		computation = 50000000LL;
-	}
-	pol.period = (uint32_t)mb_lat_ns_to_abs(p->period_ns);
-	pol.computation = (uint32_t)mb_lat_ns_to_abs(computation);
-	pol.constraint = (uint32_t)mb_lat_ns_to_abs(p->period_ns);
-	pol.preemptible = 1;
-	kern_return_t kr = thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
-			(thread_policy_t)&pol, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
-	if (kr == KERN_SUCCESS) {
-		snprintf(p->priority, sizeof(p->priority), "time constraint (period %lld us, computation %lld us)",
-				(long long)(p->period_ns / 1000), (long long)(computation / 1000));
-		return;
-	}
-	if (pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0) {
-		snprintf(p->priority, sizeof(p->priority), "QoS user-interactive (time constraint failed: %d)", (int)kr);
-		return;
-	}
-	snprintf(p->priority, sizeof(p->priority), "normal (time constraint failed: %d)", (int)kr);
+	mb_sched_time_constraint_self(p->period_ns, p->priority, sizeof(p->priority));
 #else
-	// (the same call as the Session's render thread: mb_thread_sched.h;
-	// with SCHED_RESET_ON_FORK since 2026-12-06)
 	mb_sched_boost_self(p->rt_priority, p->nice, p->priority, sizeof(p->priority));
 #endif
 }
@@ -1394,10 +1361,6 @@ static VALUE fl_system_sample(VALUE self)
 
 void Init_fast_latency(void)
 {
-#ifdef __APPLE__
-	mach_timebase_info(&mb_lat_timebase);
-#endif
-
 	VALUE mb = rb_define_module("MB");
 	VALUE sound = rb_define_module_under(mb, "Sound");
 	VALUE fl = rb_define_module_under(sound, "FastLatency");

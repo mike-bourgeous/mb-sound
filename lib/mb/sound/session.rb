@@ -2694,11 +2694,11 @@ module MB
 
         @thread = Thread.new do
           # Scheduled like audio work, so a busy machine (e.g. waking the
-          # screen, other processes on Linux) doesn't starve the renderer:
-          # realtime below the sound card thread on Linux, QoS on macOS
-          # (RenderPriority; again for each new thread: `latency`,
-          # `use_output`, reconnects)
-          RenderPriority.apply(output)
+          # screen, other processes) doesn't starve the renderer: realtime
+          # below the sound card thread on Linux, the time-constraint
+          # policy on macOS (RenderPriority; again for each new thread:
+          # `latency`, `use_output`, reconnects)
+          RenderPriority.apply(output, frames: buffer_size)
 
           render_loop # (until closed, or until the output goes away: Reconnect)
         rescue => e

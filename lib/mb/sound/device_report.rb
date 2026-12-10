@@ -92,9 +92,9 @@ module MB
         # thread has started on an open output, so the console says it with
         # the first open line where it happens (+wait+: for up to
         # RENDER_WAIT while +session+'s render thread runs), or after a
-        # later line.  Nothing when realtime is off on purpose, the audio
-        # thread isn't realtime, or on macOS (RenderPriority records no
-        # refusal then).  Returns the line, or nil.
+        # later line.  Nothing when realtime is off on purpose or the audio
+        # thread isn't realtime (RenderPriority records no refusal then).
+        # Returns the line, or nil.
         def render_note(out, session = nil, wait: false)
           return nil if @render_noted || !MB::Sound.live?
 
@@ -112,8 +112,16 @@ module MB
         end
 
         # The words of #render_note's line for a render thread that got
-        # +how+ ("nice -10", "normal priority") instead of realtime.
+        # +how+ ("nice -10", "normal priority"; "QoS user-interactive" on
+        # macOS, where the kernel refused the time-constraint policy)
+        # instead of realtime.
         def refused_line(how, limit = RenderPriority.rtprio_limit)
+          if how.start_with?('QoS')
+            # (macOS: no limit to raise; the reason is in `latency`)
+            return "Render thread: #{how} instead of realtime (the time-constraint policy was refused); " \
+              '`latency` says why'
+          end
+
           why = limit ? "not permitted: ulimit -r is #{limit}" : 'not permitted'
           "Render thread: #{how} instead of realtime (#{why}); help :files, \"A realtime render thread\", " \
             'says how to allow it (the audio group and an rtprio limit)'
