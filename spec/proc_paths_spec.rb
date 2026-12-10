@@ -11,7 +11,7 @@ RSpec.describe('/proc paths') do
   allowed = {
     'lib/mb/sound/process_stats.rb' => 'the Linux implementation',
     'lib/mb/sound/latency_probe/system.rb' => "the latency probe's own Linux and macOS samplers (PSI, vmstat, CPU MHz), switched by LINUX (ProcessStats.linux?)",
-    'lib/mb/sound/jack.rb' => 'which libjack is mapped (/proc/self/maps), Linux-only behind ProcessStats.linux?: PipeWire is Linux-only',
+    'lib/mb/sound/jack.rb' => 'which libjack is mapped (/proc/self/maps), Linux-only behind a RUBY_PLATFORM check (ProcessStats is outside the audio I/O boundary): PipeWire is Linux-only',
     'lib/mb/sound/pipewire.rb' => "another process's environment (/proc/<pid>/environ), Linux-only behind ProcessStats.linux?: PipeWire is Linux-only",
     'lib/mb/sound/help/content/topics.rb' => 'a shell command shown in the PipeWire help text',
     'spec/proc_paths_spec.rb' => 'this guard',

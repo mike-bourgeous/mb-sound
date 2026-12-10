@@ -155,7 +155,7 @@ module MB
 
         # The path of the libjack the process loaded, or nil.
         def library
-          return nil unless ProcessStats.linux? && File.readable?('/proc/self/maps')
+          return nil unless RUBY_PLATFORM.include?('linux') && File.readable?('/proc/self/maps') # (Linux; not ProcessStats: the audio I/O boundary)
 
           File.foreach('/proc/self/maps') do |l|
             path = l.split(' ', 6)[5]&.strip

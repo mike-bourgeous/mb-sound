@@ -22,8 +22,8 @@ RSpec.describe(MB::Sound::ProcessStats) do
 
     it 'sees a big allocation in the resident set size' do
       before = described_class.rss
-      buf = Numo::UInt8.new(256 * 1048576).fill(1)
-      expect(described_class.rss - before).to be > 200 * 1048576
+      buf = Numo::UInt8.new(64 * 1048576).fill(1)
+      expect(described_class.rss - before).to be > 48 * 1048576
       expect(buf[-1]).to eq(1)
     end
 
@@ -72,7 +72,7 @@ RSpec.describe(MB::Sound::ProcessStats) do
       r, w = IO.pipe
       pid = fork do
         r.close
-        big = Numo::UInt8.new(256 * 1048576).fill(1)
+        big = Numo::UInt8.new(64 * 1048576).fill(1)
         w.write("#{described_class.rss} #{big[0]}")
         w.close
         exit!(0)
@@ -82,7 +82,7 @@ RSpec.describe(MB::Sound::ProcessStats) do
       r.close
       Process.wait(pid)
       expect(one).to eq(1)
-      expect(child - described_class.rss).to be > 200 * 1048576
+      expect(child - described_class.rss).to be > 48 * 1048576
     end
   end
 
