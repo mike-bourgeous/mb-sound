@@ -956,8 +956,8 @@ module MB
       # The script's path relative to the working directory when inside it.
       def script_label
         full = File.expand_path(@script)
-        pwd = "#{Dir.pwd}/"
-        full.start_with?(pwd) ? full.delete_prefix(pwd) : File.basename(full)
+        shown = Internal.relative_to_pwd(full)
+        shown == full ? File.basename(full) : shown
       end
 
       # Returns +result+ from a script block as a graph node or bundle: an

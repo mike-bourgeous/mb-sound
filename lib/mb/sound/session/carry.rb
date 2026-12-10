@@ -119,7 +119,7 @@ module MB
             by_class = ->(list) { list.select { |x| stateful?(x) || x.is_a?(Synth) }.group_by(&:class) }
             olds = by_class.(old_all)
             news = by_class.(all)
-            news.keys.sort_by { |k| k <= Synth ? 0 : 1 }.each do |klass|
+            news.keys.sort_by.with_index { |k, i| [k <= Synth ? 0 : 1, i] }.each do |klass|
               list = news[klass]
               old_list = olds[klass] || []
               next unless old_list.length == list.length

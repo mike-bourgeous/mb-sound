@@ -587,9 +587,12 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
 
           dir = File.dirname(tmp_path('docs/x'))
           FileUtils.mkdir_p(dir)
-          File.symlink('/etc/hostname', File.join(dir, 'link.flac'))
+          # (a file outside the document's folder that exists everywhere:
+          # macOS has no /etc/hostname, so a link to it led nowhere)
+          File.write(tmp_path('outside.flac'), 'secret')
+          File.symlink(tmp_path('outside.flac'), File.join(dir, 'link.flac'))
           expect_load_error(pattern % 'link.flac', 1, /link to outside the document's directory/, base_dir: dir)
-          expect(opened.map(&:to_s).grep(%r{/etc/|\.\./})).to eq([])
+          expect(opened.map(&:to_s).grep(%r{/etc/|\.\./|outside\.flac})).to eq([])
         end
       end
 
@@ -667,7 +670,9 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       FileUtils.mkdir_p(File.join(project, 'verse'))
       File.write(File.join(project, 'Gemfile'), "source 'https://rubygems.org'\ngem 'mb-sound', github: 'mike-bourgeous/mb-sound'\n")
       expect(io.project_dir(File.join(project, 'verse'))).to eq(project)
-      Dir.chdir(File.join(project, 'verse')) { expect(io.presets_dir).to eq(File.join(project, 'presets')) }
+      # (found from the working directory, which Dir.pwd names resolved: the
+      # spec's temporary folder is behind a link, as macOS's is)
+      Dir.chdir(File.join(project, 'verse')) { expect(io.presets_dir).to eq(File.join(File.realpath(project), 'presets')) }
 
       expect(io.project_dir(File.expand_path('../../..', __dir__))).to be_nil # the mb-sound checkout itself
       user = ENV.delete('MB_SOUND_USER_PRESETS') # (spec_helper's empty user shelf)

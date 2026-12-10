@@ -115,6 +115,7 @@ require_relative 'support/session_guard'
 require_relative 'support/take_line_guard'
 require_relative 'support/pry_config_guard' # (examples leaving Pry.config's printer, commands, or hooks changed)
 require_relative 'support/spawn_guard' # (process starts while a Session plays)
+require_relative 'support/tie_shuffle' if ENV['MB_SOUND_SHUFFLE_TIES'] # (a diagnostic: sort ties shuffled; tie_shuffle.rb)
 # The process starter, as bin/sound.rb launches it: library code starts its
 # processes (ffmpeg, ffprobe, git, refine's worker) through it, so specs that
 # load files while a Session plays pass the spawn guard the way the console

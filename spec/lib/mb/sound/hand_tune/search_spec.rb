@@ -11,10 +11,13 @@ RSpec.describe(MB::Sound::HandTune::Search, :aggregate_failures) do
   it "finds the research code's best at the same evaluation, with its history" do
     s = described_class.new(4, &RASTRIGIN)
     best = s.run(START, evals: 600, seed: 3)
-    expect(best.f).to eq(0.9765532773048871)
+    # (the same path everywhere, but the last digits come from the C
+    # library's cos: natively on macOS f was 0.9765532773048817 and u off by
+    # about 1e-14; the evaluation numbers and history below are exact)
+    expect(best.f).to be_within(1e-12).of(0.9765532773048871)
     expect(best.at).to eq(469)
     expect(s.evals).to eq(602)
-    expect(best.u).to eq([0.3695989879906304, 0.4200426614008706, 0.47008266670823057, 0.6833900758415633])
+    expect(best.u).to match([0.3695989879906304, 0.4200426614008706, 0.47008266670823057, 0.6833900758415633].map { |v| be_within(1e-12).of(v) })
     expect(s.history).to eq([[1, 7.98903], [36, 6.28734], [97, 3.18227], [260, 2.90228], [271, 2.38208], [282, 2.32728], [327, 1.80721], [347, 1.61514],
                              [352, 1.14461], [376, 1.13892], [387, 1.08653], [394, 1.00192], [461, 0.99003], [463, 0.98947], [469, 0.97655]])
     expect(s.stopped?).to eq(false)

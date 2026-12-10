@@ -716,6 +716,9 @@ RSpec.describe MB::Sound::Help do
     end
 
     it 'leaves no wall of text on any topic, section, method, list, or search page' do
+      # (at 80 columns, the terminal width without one; a wider terminal
+      # lays the sheet out in two columns, checked below)
+      allow(MB::U).to receive(:width).and_return(80)
       pages = MB::Sound::Help::TOPICS.keys.map { |t| [t, MB::Sound.help(t)] }
       pages += MB::Sound::Help::GROUPS.keys.map { |g| [g, MB::Sound.help(g)] }
       names = MB::Sound::Help::TOPICS.values.flat_map(&:names).uniq
@@ -723,6 +726,18 @@ RSpec.describe MB::Sound::Help do
       pages += [[:sheet, MB::Sound.help], [:topics, MB::Sound.help.topics], [:search, MB::Sound.help(/reverb/)], [:lessons, MB::Sound::Help::LessonList.new]]
       bad = pages.filter_map { |name, page| w = walls(page); "#{name}: #{w.first.first(2).join(' / ')} (#{w.first.length} lines)" unless w.empty? }
       expect(bad).to eq([])
+    end
+
+    # (natively in a wide terminal the sheet's two columns made one 28-line
+    # run without a blank row, though each column's sections have theirs)
+    it 'leaves no wall of text in either column of the sheet in a wide terminal' do
+      allow(MB::U).to receive(:width).and_return(120)
+      lines = text(MB::Sound.help).lines.map(&:chomp)
+      col = lines.filter_map { |l| l.index('Perform help :perform') }.first
+      expect(col).to be > 40 # (two columns at 120)
+      left = lines.map { |l| l[0...col].to_s.rstrip }.join("\n")
+      right = lines.map { |l| l[col..].to_s }.join("\n")
+      expect(walls(left) + walls(right)).to eq([])
     end
 
     it 'wraps at most 100 columns and prints plain under NO_COLOR or to a pipe' do

@@ -180,7 +180,7 @@ module MB
         # The warning for +pin+ when the built-in it pins changed or is
         # gone (+entry+ the built-in now, or nil), else nil.
         def change_warning(pin, entry)
-          where = "#{pin.location.to_s.delete_prefix("#{Dir.pwd}/")}"
+          where = Internal.relative_to_pwd(pin.location)
           unless entry
             return "this song pinned the built-in #{pin.label} (mb-sound #{pin.mb_sound}; #{where}), which mb-sound #{GraphIO.library_version} no longer ships"
           end

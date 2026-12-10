@@ -377,7 +377,7 @@ RSpec.describe MB::Sound::Library do
         done = nil
         expect { done = MB::Sound.collect }.to output(/Collected reverb :big_plate from the user shelf to presets\/fx\/mine\.rb/).to_stdout
         expect(done.map { |e, _| e.name }).to eq(%i[big_plate hall]) # (built-ins stay with the gem, pinned)
-        expect(done.last[1]).to eq(File.join(project, 'presets/pins.rb'))
+        expect(done.last[1]).to eq(File.join(File.realpath(project), 'presets/pins.rb')) # (from Dir.pwd: resolved)
         expect(File.read(File.join(project, 'presets/fx/mine.rb'))).to eq("library #{MB::Sound::Library::FORMAT}\n\nreverb :big_plate, room_size: 0.6, decay: 3.5, tags: %i[glassy]\n")
         expect { expect(index.lookup(:reverb, :big_plate).shelf.name).to eq(:project) }.not_to output.to_stderr
         expect { MB::Sound.collect }.to output(/Nothing to collect|already in/).to_stdout
@@ -445,7 +445,7 @@ RSpec.describe MB::Sound::Library do
         MB::Sound.preset(:half, input: 2.constant)
         expect { MB::Sound.collect }.to output(/Collected preset :half from the user shelf to presets\/half\.mbg\.rb/).to_stdout
         expect(File.read(File.join(project, 'presets/half.mbg.rb'))).to eq(File.read(File.join(user, 'half.mbg.rb')))
-        expect(MB::Sound::GraphIO.find_preset(:half)).to eq(File.join(project, 'presets/half.mbg.rb'))
+        expect(MB::Sound::GraphIO.find_preset(:half)).to eq(File.join(File.realpath(project), 'presets/half.mbg.rb')) # (from Dir.pwd: resolved)
       end
     end
 

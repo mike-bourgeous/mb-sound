@@ -58,7 +58,13 @@ RSpec.describe('bin/ui_bench.rb, the dropout scenario') do
     r = JSON.parse(File.read(json))[0]
     expect(r['fps']).to eq(122)
     expect(r['sink_report']['panes'].keys).to include('keyboard', 'spectrum', 'messages')
-    expect(r['cpu_share_pct']['painter']).to be > 0
+    # (a thread's CPU time comes from /proc/self/task: Linux only; natively
+    # on macOS the share is nil, and the bench prints '-')
+    if MB::Sound::ProcessStats.linux?
+      expect(r['cpu_share_pct']['painter']).to be > 0
+    else
+      expect(r['cpu_share_pct']['painter']).to be_nil
+    end
     expect(r['pace']).to eq('terminal')
     k, kv, k26, = r['presents']
     expect([k['model'], kv['vsync'], k26['model']]).to eq(['Konsole', 120.0, 'Konsole 26.04'])

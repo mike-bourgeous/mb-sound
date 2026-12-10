@@ -16,6 +16,9 @@ $INCFLAGS << " -I#{File.expand_path('../include', __dir__)}"
 # -ffp-contract=off: the engine is compared with its Ruby mirror
 # (MB::Sound::Convolution::RubyEngine) within a tolerance, and an
 # unfused build keeps the C results the same on clang (macOS) and GCC.
-with_cflags("#{$CFLAGS} -O3 -ggdb3 -Wall -Wextra -Werror -Wno-unused-parameter #{ENV['EXTRACFLAGS']} -ffp-contract=off -std=c99 -D_XOPEN_SOURCE -D_ISOC99_SOURCE -D_GNU_SOURCE") do
+# -fno-builtin-pow: clang (macOS) turns pow(2.0, x) into exp2(x) and pow(10.0,
+# x) into exp10(x), which round some results differently from the pow
+# that Ruby's ** and the kernels' Ruby mirrors call (c_extensions.md).
+with_cflags("#{$CFLAGS} -O3 -ggdb3 -Wall -Wextra -Werror -Wno-unused-parameter -fno-builtin-pow #{ENV['EXTRACFLAGS']} -ffp-contract=off -std=c99 -D_XOPEN_SOURCE -D_ISOC99_SOURCE -D_GNU_SOURCE") do
   create_makefile('mb/sound/fast_convolve')
 end

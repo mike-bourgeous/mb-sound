@@ -8,6 +8,7 @@
 
 - Clips: `seq(C4, E4, G4.n4).n8`, `grid('x...x...')`, `clip.stream`, `clip.notes`, `clip.synth(voices:) { |v, i| }`, `clip.show`; transforms (`legato`, `transpose`, `within(E1..E2)`, `ratchet`, `swing`, `humanize`, `chance`, `groove`, ...); baked MIDI transforms `clip.echo/arp/strum/chord(...)` (an arp's rate may be a list cycled per step, `arp(:updown, [1.n4, 1.n8])`; `Stream::CLIP_BAKED`; generators per cycle, an `:alternate`/`:random` strum's counts carried across cycles, `Transform#counters`, late cycles counted without baking from checkpoints shared by clips of the same Ruby, `Clip::CycleCounters`, `CycleCounters.mode = :check`; `clip.stream.strum(...)` live); `clip.synth` defaults to the clip's polyphony, 2 to 8 voices; `swap` on the next bar.
 - Test values that may be notes with `nil?`, never `!x` (`!` is overridden on Note and Step).
+- Events sort stably by start (`sort_by.with_index { |e, i| [e.start, i] }`): notes starting together keep the order they were written or made in, the same on every platform (Ruby's sort orders ties differently on macOS; native-spec-fixes-1).  Session fuzz's `:ties` relation and `MB_SOUND_SHUFFLE_TIES=seed` (spec/support/tie_shuffle.rb) catch sorts that depend on tie order.
 - Code `lib/mb/sound/sequence/`; spec `spec/lib/mb/sound/sequence/clip_spec.rb` and its neighbors; demo `bin/songs/sequence_demo.rb`; help `help :sequences`.
 
 Detailed notes moved from CLAUDE.md (2026-10-10); the summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.

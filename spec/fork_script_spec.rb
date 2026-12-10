@@ -15,7 +15,11 @@ RSpec.describe(ForkScript) do
     t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     expect { fork_script(script, timeout: 0.5) }.to raise_error(ForkScript::TimedOut) { |e|
       expect(e.message).to include('ran over 0.5 s and was killed', 'before the hang', 'Threads in the spec process at fork')
-      expect(e.message).to match(/thread \d+ \S+: /)
+      if MB::Sound::ProcessStats.linux?
+        expect(e.message).to match(/thread \d+ \S+: /) # (each thread's wait channel, from /proc)
+      else
+        expect(e.message).to include('no /proc here', 'hang.rb').and match(%r{Thread 1/\d+: }) # (natively on macOS: the Ruby backtraces)
+      end
     }
     expect(Process.clock_gettime(Process::CLOCK_MONOTONIC) - t).to be < 5
   end

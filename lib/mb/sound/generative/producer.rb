@@ -51,7 +51,7 @@ module MB
         def events(cycle, clip_length = nil, offset = 0r)
           list = @inner.events(cycle, clip_length, offset)
           list = @cycle ? @cycle.call(list, cycle) : list.map(&@map)
-          list.sort_by(&:start).freeze
+          list.sort_by.with_index { |e, i| [e.start, i] }.freeze
         end
 
         # The mapped events of +cycle+ computed with +values+ (see
@@ -59,7 +59,7 @@ module MB
         def events_with(cycle, values = nil)
           list = @inner.events_with(cycle, values)
           list = @cycle ? @cycle.call(list, cycle) : list.map(&@map)
-          list.sort_by(&:start).freeze
+          list.sort_by.with_index { |e, i| [e.start, i] }.freeze
         end
 
         # How a morph cuts the events into slots (the generator's Slots).
@@ -91,7 +91,7 @@ module MB
         def preview(cycle)
           list = @inner.preview(cycle)
           list = @cycle ? @cycle.call(list, cycle) : list.map(&@map)
-          list.sort_by(&:start).freeze
+          list.sort_by.with_index { |e, i| [e.start, i] }.freeze
         end
 
         # The Generator at the bottom of the chain.

@@ -139,8 +139,10 @@ module MB
             xfade_samples: xfade_samples,
           })
 
-          # FIXME: only print this in bin/sound.rb or something; not in rspec
-          $stderr.puts MB::U.highlight(metadata_out) if metadata_out
+          # (what the slicing found, in the console only: scripts and specs
+          # stayed loud with it, a document's wavetable("x.flac") too;
+          # bin/make_wavetable.rb prints it in its own table)
+          $stderr.puts MB::U.highlight(metadata_out) if metadata_out && MB::Sound.live?
 
           for start_samples in (0...(data.length - (period_samples + xfade_samples))).step(jump) do
             start_samples = start_samples.floor

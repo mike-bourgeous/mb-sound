@@ -45,6 +45,15 @@ RSpec.describe('bin/sound.rb terminal mode at exit', :aggregate_failures) do
     reader&.join(2)
   end
 
+  # The failure text: the fields of `stty -g` that changed (Linux prints
+  # hex fields, macOS name=value pairs), then the screen.
+  def mode_diff(before, after, screen)
+    b = before.split(':')
+    a = after.split(':')
+    changed = (0...[a.length, b.length].max).reject { |i| a[i] == b[i] }.map { |i| "#{b[i].inspect} -> #{a[i].inspect}" }
+    "stty -g fields changed: #{changed.join(', ')}\nbefore: #{before}\nafter:  #{after}\n\n#{screen}"
+  end
+
   {
     'ui :tiles, then exit' => [["ui :tiles\r", ' REPL ']],
     'Ctrl-] from the console, then exit in the REPL pane' => [["\x1d", ' NAV '], ['i', ' REPL ']],
@@ -53,12 +62,12 @@ RSpec.describe('bin/sound.rb terminal mode at exit', :aggregate_failures) do
   }.each do |name, keys|
     it "puts the terminal's mode back: #{name}" do
       before, after, screen = console_modes(keys)
-      expect(after).to eq(before), screen
+      expect(after).to eq(before), mode_diff(before, after, screen)
     end
   end
 
   it "puts the terminal's mode back after Ctrl-D in the tiles", :slow do
     before, after, screen = console_modes([["ui :wall\r", ' REPL ']], exit_with: "\x04")
-    expect(after).to eq(before), screen
+    expect(after).to eq(before), mode_diff(before, after, screen)
   end
 end
