@@ -159,6 +159,7 @@ RSpec.describe('commands that only look never open the output', :aggregate_failu
 
     it 'the probe attaches once the output opens, and says so' do
       ENV['MB_SOUND_CHECKOUT_TMP'] = File.dirname(tmp_path('x'))
+      ENV['OUTPUT_TYPE'] = 'null' # (natively the default opens the speakers; env_restore puts it back)
       session = MB::Sound::Session.default
       line = MB::Sound.dropouts(system: false).line
       expect(line).to include('the output once it opens (none yet; the probe opens nothing)')
