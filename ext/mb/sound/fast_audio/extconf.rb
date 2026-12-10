@@ -25,6 +25,9 @@ raise 'libsamplerate not found; please install libsamplerate0-dev' unless have_l
 $INCFLAGS << " -I#{File.expand_path('../include', __dir__)}"
 
 # gnu11 for C11 atomics in the ring buffer
-with_cflags("#{$CFLAGS} -O3 -ggdb3 -Wall -Wextra -Werror -Wno-unused-parameter #{ENV['EXTRACFLAGS']} -std=gnu11") do
+# -fno-builtin-pow: clang (macOS) turns pow(2.0, x) into exp2(x) and pow(10.0,
+# x) into exp10(x), which round some results differently from the pow
+# that Ruby's ** and the kernels' Ruby mirrors call (c_extensions.md).
+with_cflags("#{$CFLAGS} -O3 -ggdb3 -Wall -Wextra -Werror -Wno-unused-parameter -fno-builtin-pow #{ENV['EXTRACFLAGS']} -std=gnu11") do
   create_makefile('mb/sound/fast_audio')
 end

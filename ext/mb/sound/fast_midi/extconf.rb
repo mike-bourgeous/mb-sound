@@ -56,6 +56,9 @@ $CXXFLAGS << " #{vla_flag}" if try_compile('int main(void) { return 0; }', "-Wer
 $srcs = %w[fast_midi.c rtmidi_c.cpp rtmidi_build.cpp]
 $objs = $srcs.map { |f| f.sub(/\.(c|cpp)\z/, '.o') }
 
-with_cflags("#{$CFLAGS} -O2 -ggdb3 -Wall -Wextra -Werror -Wno-unused-parameter #{ENV['EXTRACFLAGS']} -std=gnu11") do
+# -fno-builtin-pow: clang (macOS) turns pow(2.0, x) into exp2(x) and pow(10.0,
+# x) into exp10(x), which round some results differently from the pow
+# that Ruby's ** and the kernels' Ruby mirrors call (c_extensions.md).
+with_cflags("#{$CFLAGS} -O2 -ggdb3 -Wall -Wextra -Werror -Wno-unused-parameter -fno-builtin-pow #{ENV['EXTRACFLAGS']} -std=gnu11") do
   create_makefile('mb/sound/fast_midi')
 end

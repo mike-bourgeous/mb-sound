@@ -10,6 +10,7 @@
 - Check: `rake depend:check`; `rake memcheck:changed` before merging ext/ work; `rake memcheck:map` (and commit the map) when the ext/ structure changes.
 - New code in purpose-specific extensions; shared helpers `static inline` in `ext/mb/sound/include/mb_ext_helpers.h`; every kernel registered with its Ruby mirror in `MB::Sound::Kernels` (kernels.md).
 - Clang on the Mac fails on unused static functions in `.c` files: check every one is still called.
+- Every `extconf.rb` passes `-fno-builtin-pow` (`spec/ext/extconf_flags_spec.rb`): clang otherwise turns `pow(2.0, x)` into `exp2(x)` and `pow(10.0, x)` into `exp10(x)`, which round some results differently from the `pow` Ruby's `**` calls (natively on macOS the envelope kernel's state once differed from its mirror's; native-spec-fixes-1, 2026-12-10).
 
 Detailed notes moved from CLAUDE.md (2026-10-10); the summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
 
