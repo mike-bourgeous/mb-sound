@@ -33,9 +33,11 @@ RSpec.describe(UIThreadGuard, :aggregate_failures) do
   end
 
   it 'stops a screen left running and kills what is left' do
-    require 'pty'
-    master, slave = PTY.open
-    slave.winsize = [30, 100]
+    # (a terminal that reads what the screen writes: a bare PTY nobody
+    # reads fills up after a frame or two on macOS, whose PTY buffer is
+    # much smaller than Linux's, and the screen's writes then block forever)
+    term = UIHelpers::FakeTerminal.new(30, 100)
+    slave = term.slave
     before = Thread.list
     t = ui::Tiles.new(layout: ui.tiles_layout_named(:tiles), input: slave, output: slave, repl: :none, probe: false,
                       keyboard: ui::Keyboard.new(out: UIHelpers::NullKeyboardOut.new))
@@ -49,7 +51,7 @@ RSpec.describe(UIThreadGuard, :aggregate_failures) do
     expect(left.none?(&:alive?)).to eq(true)
   ensure
     t&.stop
-    [master, slave].each { |io| io&.close rescue nil }
+    term&.close
   end
 
   it 'has the tiled screen close its panes\' preview workers when it stops' do
