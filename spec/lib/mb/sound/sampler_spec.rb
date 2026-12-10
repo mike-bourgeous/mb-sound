@@ -286,6 +286,13 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
         <region> sample=..\\shared\\LOW\\c2.wav key=36
       SFZ
       inst = MB::Sound.sfz(File.join(dir, 'inst/kit.sfz'))
+      if File.exist?(File.join(dir, 'INST/SAMPLES/C4.WAV'))
+        # A case-insensitive filesystem (macOS's APFS by default) opens the
+        # names as written, so the lookup never runs; media_index_spec
+        # covers MediaIndex itself
+        expect(inst.regions.map { |r| r.sample.name.downcase }).to eq(['c4.wav', 'c2.wav'])
+        skip 'the filesystem ignores letter case: names that differ only in case name the same file'
+      end
       expect(inst.regions.map { |r| r.sample.name }).to eq(['c4.wav', 'C2.Wav'])
 
       # A file of that name in another folder is not taken
