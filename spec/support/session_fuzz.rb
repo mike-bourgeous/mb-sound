@@ -49,6 +49,11 @@
 #   print nothing, rehearse a section, and play the same, bit for bit, as
 #   without the warm-up (fixes-17: scenes fading a left-out track's level
 #   failed every rehearsed section)
+# - :ties: the song plays the same, bit for bit, with every sort's ties in
+#   another order (TieShuffle, spec/support/tie_shuffle.rb): Ruby's sort
+#   leaves ties in an order that differs between platforms, so natively on
+#   macOS a chord's notes started in another order than on Linux
+#   (native-spec-fixes-1)
 #
 # Renders use exact_lanes: true (synth lanes freed on the 800-frame grid,
 # so voice allocation is the same at any buffer size; see Synth).
@@ -61,9 +66,10 @@ require 'stringio'
 require 'zlib'
 require_relative 'recipe_helpers'
 require_relative 'carry_check'
+require_relative 'tie_shuffle'
 
 module SessionFuzz
-  RELATIONS = %i[runs buffer_size plan timeline warm carry meta form_start rehearse].freeze
+  RELATIONS = %i[runs buffer_size plan timeline warm carry meta form_start rehearse ties].freeze
 
   # Relations known to fail for a reason recorded elsewhere, as
   # { relation => [[Regexp on the script, 'reason'], ...] }: skipped, counted.
@@ -1652,6 +1658,9 @@ module SessionFuzz
     when :warm
       compare(render(code, song.bars), render(code, song.bars, warm: true), tolerance: 0, label: 'warmed changes vs not') ||
         warm_failures.first&.then { |w| "Warm-up of #{w.kind} #{w.name.inspect} failed: #{w.reason}" }
+    when :ties
+      shuffled = TieShuffle.with(seed: Zlib.crc32(code)) { render(code, song.bars) }
+      compare(render(code, song.bars), shuffled, tolerance: 0, label: 'sort ties shuffled vs not', same_length: true)
     when :meta
       plain = without_meta(code)
       return :skip if plain == code
