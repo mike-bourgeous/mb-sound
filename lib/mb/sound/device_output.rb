@@ -263,10 +263,12 @@ module MB
       # profile; false (or AUDIO_ASK_PERIOD=0, which wins over the
       # argument) asks nothing.
       #
-      # +:render_priority+: on Linux, a Session rendering to this output
-      # gives its render thread realtime scheduling below the sound card
-      # thread's (RenderPriority); false (or AUDIO_RENDER_PRIORITY=0, which
-      # wins over the argument) leaves it at normal priority.
+      # +:render_priority+: a Session rendering to this output gives its
+      # render thread realtime scheduling (RenderPriority): on Linux below
+      # the sound card thread's, on macOS the time-constraint policy; false
+      # (or AUDIO_RENDER_PRIORITY=0, which wins over the argument) leaves it
+      # at normal priority on Linux and at the user-interactive QoS class on
+      # macOS.
       #
       # +:conceal+ chooses what plays when the queue runs dry anyway (see
       # Concealment.settings; AUDIO_CONCEAL wins): by default
@@ -564,8 +566,9 @@ module MB
       attr_accessor :render_refused
 
       # The sound card thread's scheduling, read inside its callback
-      # ([:fifo, 88], [:other, 0]; nil before the first callback, on macOS,
-      # or while closed; FastAudio::Playback#audio_thread_scheduling).
+      # ([:fifo, 88], [:other, 0]; on macOS [:time_constraint, 2667] or
+      # [:qos, :user_interactive]; nil before the first callback or while
+      # closed; FastAudio::Playback#audio_thread_scheduling).
       def audio_thread_scheduling
         pb = @playback
         pb && !pb.closed? ? pb.audio_thread_scheduling : nil

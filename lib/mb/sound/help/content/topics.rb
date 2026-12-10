@@ -141,7 +141,13 @@ module MB
           pw-dump | grep -n force-quantum               # which nodes force one
           tr '\\0' '\\n' < /proc/PID/environ | grep PIPEWIRE   # what a program inherited
         SH
-        d.heading('A realtime render thread (Linux)')
+        d.heading('A realtime render thread')
+        d.para('On macOS the thread that renders the set joins the time-constraint policy, macOS\'s realtime ' \
+               'band (no setup needed): it asks for half of each buffer\'s time and gets the CPU on time when ' \
+               'the machine is busy, and the system demotes it for a while if it ever runs far past that.  ' \
+               '`latency` says what it got ("Render thread: time-constraint (period 5.33 ms, computation ' \
+               '2.67 ms, constraint 5.33 ms)").  AUDIO_RENDER_PRIORITY=0 turns it off (the user-interactive ' \
+               'QoS class instead, as before), as does `use_output DeviceOutput.new(render_priority: false)`.')
         d.para('On Linux the thread that renders the set runs realtime (SCHED_FIFO) when the sound ' \
                'server\'s own thread does (JACK, PipeWire\'s JACK), at a priority below that thread\'s and at ' \
                'most 40 (under the interrupt threads), so it keeps up while the machine is busy and never ' \
