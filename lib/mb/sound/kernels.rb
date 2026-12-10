@@ -80,6 +80,8 @@ module MB
         'FastLatency.mono_ns' => 'clock reads (instrumentation)',
         'FastLatency.spin' => 'holds the GVL for specs (instrumentation)',
         'FastLatency.system_sample' => 'system load and memory reads (instrumentation)',
+        'FastLatency.rss_bytes' => "the process's resident memory (instrumentation; ProcessStats.rss)",
+        'FastLatency.cpu_model' => "macOS sysctl's CPU brand string (instrumentation; ProcessStats.cpu_model)",
         'FastLatency::Probe' => 'a pthread timing loop (instrumentation; its histograms are mirrored by LatencyProbe::Histogram)',
         'FastUI::GVLProbe' => 'a Ruby thread event hook (instrumentation)',
         'FastUI::GVLYield' => 'a Ruby thread event hook and a kicker pthread that hand the GVL to the render thread (scheduling, no computation)',
