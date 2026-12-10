@@ -373,6 +373,7 @@ module MB
           end
           kwargs = with_seed(entry, kwargs)
           values = params.transform_values(&:default).merge(kwargs)
+          values[:harmony] = harmony_value(path, values[:harmony]) if values.key?(:harmony)
           values.merge!(knobs) if knobs
           receiver, word = split_path(path)
           result = GraphNode::Recipe.call(receiver, word, [], kwargs, nil) {
@@ -408,6 +409,28 @@ module MB
         # the index).
         def head_path(entry)
           (@paths ||= ObjectSpace::WeakKeyMap.new)[entry] ||= entry.head_path.freeze
+        end
+
+        # A generator's +harmony:+ as its block reads it: a probability
+        # scale.  A mode name (`harmony: :pentatonic`) and a Scale
+        # (`harmony: scale`, `scale(:dorian, :d)`) become the scale's
+        # Weights, so a mode or a bare scale follows the session key as
+        # melody's scales do; anything else passes unchanged.  The call
+        # records the value as given (ux-friction-12: the maintainer's
+        # `L.gen.probability_melody(harmony: :pentatonic)` raised a TypeError
+        # inside melody; `.over` and motifs refused Scales and Symbols).
+        def harmony_value(path, value)
+          case value
+          when Symbol
+            unless Scale.names.include?(value)
+              guess = DidYouMean::SpellChecker.new(dictionary: Scale.names.map(&:to_s)).correct(value.to_s).first
+              raise ArgumentError, "#{path}: harmony: #{value.inspect} is not a mode#{" (did you mean :#{guess}?)" if guess}; " \
+                'harmony: takes a mode such as :dorian, a scale such as scale(:dorian, :d), or a harmony'
+            end
+            MB::Sound.scale(value).weights
+          when Scale then value.weights
+          else value
+          end
         end
 
         # "seed:, energy:" for +entry+'s params.

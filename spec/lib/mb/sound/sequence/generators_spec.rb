@@ -79,5 +79,27 @@ RSpec.describe(MB::Sound::Sequence::Generators, :midi_transforms) do
       expect(a).not_to eq(b)
       expect(MB::Sound.melody(am, 8, seed: 5, vary: true).loop.events_for(1).map(&:value)).to eq(b)
     end
+
+    # ux-friction-12: the maintainer's `L.gen.probability_melody(harmony:
+    # :pentatonic)` gave a Scale the probability path's note start (D4), and
+    # `L.gen.dorian_melody(scale: scale)` listed a key-following range of
+    # Note numbers (Floats)
+    it 'starts a Scale melody from a note as the nearest scale degree' do
+      m = MB::Sound.melody(am, 8, start: MB::Sound::E4, seed: 3)
+      expect(m.events.first.value).to eq(64)
+      d = MB::Sound.melody(am, 8, start: am.degree(64)[0], seed: 3)
+      expect(m.events).to eq(d.events)
+      # (F#4 is between F4 and G4 in A minor; ties go down: F4)
+      expect(MB::Sound.melody(am, 8, start: MB::Sound::Note.new(66), seed: 3).events.first.value).to eq(65)
+      expect { MB::Sound.melody(am, 8, start: 'D4') }.to raise_error(ArgumentError, /start: on a Scale is a degree .* or a note such as D4/)
+    end
+
+    it 'follows the key over a range of Notes' do
+      m = MB::Sound.melody(MB::Sound.scale(:minor), rhythm: MB::Sound.euclid(5, 8, MB::Sound::A3, step: 8), range: MB::Sound::A3..MB::Sound::A5, start: MB::Sound::D4,
+                                                    vary: true, seed: 2).loop
+      notes = (0..3).flat_map { |c| m.events_for(c).map(&:value) }
+      expect(notes).not_to be_empty
+      expect(notes).to all(be_between(57, 81))
+    end
   end
 end

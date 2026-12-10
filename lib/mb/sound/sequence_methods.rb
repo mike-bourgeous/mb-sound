@@ -167,7 +167,9 @@ module MB
       # (a note division, Duration, or Rational whole notes), or the
       # rhythm of +:rhythm+ (a Clip whose notes get new pitches, keeping
       # their timing and velocities).  The line walks the scale from degree
-      # +:start+, moving at most +:leap+ degrees per note within +:range+
+      # +:start+ (an Integer, the root by default, or a note such as D4: the
+      # scale degree nearest it), moving at most +:leap+ degrees per note
+      # within +:range+
       # (Notes or note numbers; an octave either side of the root by
       # default), preferring small steps and degrees with high +:weights+
       # (per degree; by default the root, third, and fifth); +:rest+ is
@@ -266,7 +268,8 @@ module MB
         end
 
         scale = Scale[scale]
-        start ||= 0
+        given_start = start
+        start = Sequence::Generators.melody_start(scale, given_start)
         range_given = !range.nil?
         range ||= (scale.root - 12)..(scale.root + 12)
         lo = Scale.root_number(range.begin)
@@ -285,12 +288,15 @@ module MB
           # Following the key: each cycle's scale is the key's then, the
           # range around its root unless given (gen-ux-1)
           given_range = range_given
-          values = ((lo - (given_range ? 0 : 11))..(hi + (given_range ? 0 : 11))).to_a
+          # (whole note numbers: a Note's number is a Float, which a Range
+          # can't list; ux-friction-12: `dorian_melody(scale: scale)`
+          # raised "can't iterate from Float")
+          values = (Sequence::Generators.whole_note(lo - (given_range ? 0 : 11), :ceil)..Sequence::Generators.whole_note(hi + (given_range ? 0 : 11), :floor)).to_a
           return Sequence::Clip.generate(length, values: values, seed: seed, name: "melody(seed: #{seed})", reach: reach, loop: false, events: clip.events,
                                          lead: lead, params: { key: Generative::KeyFollow::Param.new(given_scale) }) { |cycle, _dice, key:|
             sc = key
             r = given_range ? [lo, hi] : [Scale.root_number(sc.root - 12), Scale.root_number(sc.root + 12)]
-            notes = Sequence::Generators.melody_notes(sc, slots.length, rng: Random.new(Sequence::Clip.cycle_seed(seed, cycle)), range: r, weights: weights, leap: leap, rest: rest, start: start)
+            notes = Sequence::Generators.melody_notes(sc, slots.length, rng: Random.new(Sequence::Clip.cycle_seed(seed, cycle)), range: r, weights: weights, leap: leap, rest: rest, start: Sequence::Generators.melody_start(sc, given_start))
             slots.zip(notes).filter_map { |slot, n| n && slot.with(value: n) }
           }
         end

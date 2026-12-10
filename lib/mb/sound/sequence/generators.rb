@@ -46,6 +46,31 @@ module MB
           end
         end
 
+        # The degree of +scale+ a melody on it starts from, for
+        # MB::Sound#melody's +start:+: nil is the root (degree 0), an Integer
+        # is a degree, and a note (a Pitch such as D4) is the degree of the
+        # scale note nearest it (ux-friction-12: a probability-scale melody's
+        # start, D4, reached a Scale when a generator's harmony: was a mode
+        # name, and raised "can't convert MB::Sound::Note into Integer").
+        def self.melody_start(scale, start)
+          case start
+          when nil then 0
+          when Integer then start
+          when Pitch then scale.degree(scale.snap(start))[0]
+          else
+            raise ArgumentError, "A melody's start: on a Scale is a degree (an Integer, 0 for the root) or a note such as D4 (got #{start.inspect})"
+          end
+        end
+
+        # +number+ (a note number) as an Integer: rounded when it is within
+        # 1e-9 of a whole number, else rounded +direction+ (:ceil or :floor).
+        # Note numbers of Notes are Floats, which a Range can't list.
+        def self.whole_note(number, direction)
+          return number if number.is_a?(Integer)
+          r = number.round
+          (number - r).abs < 1e-9 ? r : number.public_send(direction)
+        end
+
         # Note numbers for a random melody (see MB::Sound#melody): a walk
         # over the degrees of +scale+ starting at degree +start+, each step
         # moving at most +leap+ degrees, choosing among the degrees within
