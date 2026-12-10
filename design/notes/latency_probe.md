@@ -117,4 +117,3 @@ proc-stats-1, 2026-12-10: the maintainer ran the suite natively on macOS and spe
 - **Nil on macOS**: per-thread run delay (no schedstat: `RunDelay#since` subtracts nothing, `Perf.run_delay` is unknown instead of 0), PSI (`psi?` false), /proc scans of other processes (fork_script's hung-child threads, jack_dummy's jackd scan, behind `ProcessStats.linux?`).
 - The latency probe's `System` sampler keeps its own Linux (/proc: PSI, vmstat, CPU MHz) and macOS (`system_sample`) halves, switched by `ProcessStats.linux?`.
 - Guard: `spec/proc_paths_spec.rb` (in `QuickSelection::ALWAYS`) fails on a `/proc/` path in a non-comment line of lib/, spec/, or bin/ outside its allow-list, and on an allow-list entry that no longer names /proc.  Allowed: Linux-only features (PipeWire's environ, which libjack is mapped, the JACK dummy server specs, Valgrind's memcheck runner), specs comparing with /proc, and bin/ benchmarks with their own fallbacks.
-
