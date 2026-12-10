@@ -55,6 +55,17 @@ RSpec.describe(MB::Sound::Wavetable::Tools, aggregate_failures: true) do
       expect(frames.shape).to eq([4, 400])
       expect(frames.abs.max).to be_within(1e-5).of(1)
     end
+
+    it 'fills metadata_out quietly, printing it only in the console' do
+      data = MB::Sound.read('sounds/piano_120hz_b2.flac')[0]
+      info = {}
+      expect { MB::Sound::Wavetable.slice_frames(data, slices: 4, metadata_out: info) }.not_to output.to_stderr
+      expect(info).to include(:frequency, :period_samples)
+      MB::Sound.live = true
+      expect { MB::Sound::Wavetable.slice_frames(data, slices: 4, metadata_out: {}) }.to output(/period_samples/).to_stderr
+    ensure
+      MB::Sound.live = false
+    end
   end
 
   describe '.generate' do
