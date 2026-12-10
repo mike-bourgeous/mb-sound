@@ -108,7 +108,8 @@ module ForkScript
     Process.kill(:KILL, pid) rescue nil
     Process.wait(pid) rescue nil
 
-    "Hung child #{pid} (Linux wchan per thread; futex_wait_queue = waiting on a lock or the GVL):\n#{(lines + kids).join("\n")}"
+    where = MB::Sound::ProcessStats.linux? ? 'Linux wchan per thread; futex_wait_queue = waiting on a lock or the GVL' : 'no /proc here: its Ruby threads below'
+    "Hung child #{pid} (#{where}):\n#{(lines + kids).join("\n")}"
   end
 
   # Runs +script+ with +args+ in a fork (see #fork_script), or as a real
