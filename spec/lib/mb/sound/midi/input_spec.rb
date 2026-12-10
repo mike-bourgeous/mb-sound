@@ -36,6 +36,7 @@ RSpec.describe(MB::Sound::MIDI::Input, :aggregate_failures) do
     end
 
     it 'uses JACK on Linux only when a JACK server is running' do
+      stub_const('RUBY_PLATFORM', 'x86_64-linux') # (natively on macOS, JACK is never a MIDI API)
       allow(MB::Sound::FastMIDI).to receive(:compiled_apis).and_return([:alsa, :jack])
 
       allow(MB::Sound::DeviceOutput).to receive(:jack_running?).and_return(true)
