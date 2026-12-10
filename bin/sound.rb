@@ -131,6 +131,11 @@ MB::Sound::Take.current.autosave!
 # only `take.save_debug` writes it, as comments (see MB::Sound::Take::Output)
 MB::Sound::Take::Output.install!
 Pry.config.hooks.add_hook(:before_eval, :mb_sound_take) { |code, _pry| MB::Sound::Take.current.begin_line(code) }
+
+# Typing a line hands the GVL to the render thread whenever it waits
+# (Reline's editing, Pry's highlighting, history recalls: ux-friction-12's
+# xruns while typing at :low; MB::Sound::UI::ConsoleYield)
+MB::Sound::UI::ConsoleYield.install!
 Pry.config.hooks.add_hook(:after_eval, :mb_sound_take) { |_result, _pry| MB::Sound::Take.current.end_line }
 
 # Pry commands named like console commands (help, play, finish, ...) move

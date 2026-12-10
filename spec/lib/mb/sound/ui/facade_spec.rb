@@ -49,6 +49,20 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
     expect(facade.inspect).to start_with('#<UI::Band')
   end
 
+  # ux-friction-12: `ui.show :tracks` and `ui :mixer` build panes on the
+  # console's thread (1-9 ms GVL holds per pane in the container), which
+  # did not hand the GVL to the render thread
+  it 'runs ui and the screen\'s commands handing the GVL to the render thread (Internal.yielding_to_render)' do
+    calls = []
+    allow(MB::Sound::Internal).to receive(:yielding_to_render).and_wrap_original { |m, *a, &b| calls << :yield; m.call(*a, &b) }
+    MB::Sound.ui(:band)
+    expect(calls).to eq([:yield])
+    expect(facade.layout.name).to eq(:band) # (a screen method: through the screen)
+    expect(calls).to eq([:yield, :yield])
+    facade.mode # (the facade's own)
+    expect(calls.length).to eq(2)
+  end
+
   it 'switches the live wave view with ui.waves, off by default' do
     expect(facade.waves).to eq(:off)
     expect(facade.waves(:live)).to eq(:live)
