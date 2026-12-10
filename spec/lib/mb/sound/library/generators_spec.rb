@@ -270,6 +270,9 @@ RSpec.describe MB::Sound::Library::Generators do
       expect(notes.map { |n| pent.include?(n) }.count(true)).to be >= notes.length * 0.8
       expect { MB::Sound::L.gen.koto_motif(harmony: :pentatonc) }.to raise_error(ArgumentError, /harmony: :pentatonc is not a mode \(did you mean :pentatonic\?\); harmony: takes a mode/)
       expect(MB::Sound::L.gen.koto_motif(harmony: :dorian).to_ruby).to eq('L.gen.koto_motif(seed: 7, harmony: :dorian)')
+      # (his other guesses: a mode given positionally, harmony: for scale:)
+      expect { MB::Sound::L.gen.probability_melody(:pentatonic) }.to raise_error(ArgumentError, /got 1 positional; e\.g\. L\.gen\.probability_melody\(harmony: :pentatonic\)\z/)
+      expect { MB::Sound::L.gen.dorian_melody(harmony: :pentatonic) }.to raise_error(ArgumentError, /unknown keyword harmony: \(it takes seed:, scale:\) \(did you mean scale:\?\)\z/)
     end
 
     it 'steer like the inline code with other values (a knob-steered beat renders the same through a document)' do

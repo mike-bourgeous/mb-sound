@@ -363,13 +363,23 @@ module MB
         # knobs again when it plays the call).
         def run(entry, block, args, kwargs, given_block = nil, knobs: nil)
           path = head_path(entry)
-          raise ArgumentError, "#{path} takes its params as keywords (#{keys_text(entry)}); got #{args.length} positional" unless args.empty?
-          raise ArgumentError, "#{path} takes no block" if given_block
           params = entry.params
+          unless args.empty?
+            # (ux-friction-12: `probability_melody(:pentatonic)`, a mode for
+            # its harmony:)
+            key = (SCALE_PARAMS & params.keys).first
+            example = key && args.length == 1 && (args[0].is_a?(Symbol) || args[0].is_a?(Scale)) ? "; e.g. #{path}(#{key}: #{args[0].inspect})" : ''
+            raise ArgumentError, "#{path} takes its params as keywords (#{keys_text(entry)}); got #{args.length} positional#{example}"
+          end
+          raise ArgumentError, "#{path} takes no block" if given_block
           unknown = kwargs.keys - params.keys
           unless unknown.empty?
+            # (ux-friction-12: `dorian_melody(harmony: ...)`, which takes
+            # scale:; spelling suggestions can't find a synonym)
+            synonym = SCALE_PARAMS.include?(unknown[0]) && (SCALE_PARAMS & params.keys).first
+            hint = synonym ? " (did you mean #{synonym}:?)" : Library.suggest(unknown[0], params.keys).gsub(/:(\w+)/, '\1:')
             raise ArgumentError, "#{path}: unknown keyword#{'s' if unknown.length > 1} #{unknown.map { |k| "#{k}:" }.join(', ')} " \
-              "(it takes #{keys_text(entry)})#{Library.suggest(unknown[0], params.keys).gsub(/:(\w+)/, '\1:')}"
+              "(it takes #{keys_text(entry)})#{hint}"
           end
           kwargs = with_seed(entry, kwargs)
           values = params.transform_values(&:default).merge(kwargs)
@@ -410,6 +420,10 @@ module MB
         def head_path(entry)
           (@paths ||= ObjectSpace::WeakKeyMap.new)[entry] ||= entry.head_path.freeze
         end
+
+        # The params that name a generator's notes, which people guess for
+        # one another.
+        SCALE_PARAMS = %i[harmony scale key mode].freeze
 
         # A generator's +harmony:+ as its block reads it: a probability
         # scale.  A mode name (`harmony: :pentatonic`) and a Scale
