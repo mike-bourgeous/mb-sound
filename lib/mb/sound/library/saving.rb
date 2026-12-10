@@ -301,7 +301,10 @@ module MB
           FileUtils.mkdir_p(dir)
           top, ok = run('rev-parse', '--show-toplevel', dir: dir)
           if ok
-            return false unless File.expand_path(top.strip) == dir # (inside another repository)
+            # (inside another repository?  git names the top resolved: on
+            # macOS a shelf under /var/folders/... is /private/var/... to
+            # git, and every save after the first went uncommitted)
+            return false unless File.realpath(top.strip) == File.realpath(dir)
           else
             _, ok = run('init', '-q', dir: dir)
             return failed('git init') unless ok
