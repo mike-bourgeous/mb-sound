@@ -18,7 +18,9 @@ module MB
           major_faults compact_stalls cpu_mhz swap_out
         ].freeze
 
-        LINUX = File.readable?('/proc/stat')
+        # (Linux reads /proc here: the probe's sampler is its own Linux and
+        # macOS implementation, beside ProcessStats)
+        LINUX = ProcessStats.linux? && File.readable?('/proc/stat')
 
         def initialize(frequency_every: 5)
           @last_cpu = nil
@@ -27,7 +29,7 @@ module MB
           @frequency_every = frequency_every
           @samples = 0
           @mhz = nil
-          @psi = LINUX && File.readable?('/proc/pressure/cpu')
+          @psi = LINUX && ProcessStats.psi?
         end
 
         # True if PSI (/proc/pressure) is readable.

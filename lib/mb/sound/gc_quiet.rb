@@ -91,12 +91,9 @@ module MB
           "gc quiet for #{seconds.round}s#{grew} (no majors; memory grows about 1-2 MB/s while playing until `gc :normal`)"
         end
 
-        # The process's resident memory in MB (Linux /proc), or nil.
+        # The process's resident memory in MB (ProcessStats), or nil.
         def rss_mb
-          line = File.foreach('/proc/self/status').find { |l| l.start_with?('VmRSS:') } or return nil
-          line.split[1].to_f / 1024
-        rescue SystemCallError
-          nil
+          ProcessStats.rss_mb
         end
 
         private

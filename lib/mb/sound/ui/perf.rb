@@ -411,7 +411,7 @@ module MB
 
         # The machine (CPU model, cores, OS, Ruby, YJIT, load average).
         def self.machine
-          cpu = File.foreach('/proc/cpuinfo').find { |l| l.start_with?('model name') }&.split(':', 2)&.last&.strip rescue nil
+          cpu = ProcessStats.cpu_model
           {
             host_cpu: cpu || RbConfig::CONFIG['host_cpu'],
             cores: Etc.nprocessors,
@@ -460,11 +460,9 @@ module MB
             "buffer #{st[:buffer] || '-'} frames#{rate}, #{st[:snapshots_per_s] || '-'} snapshots/s"
         end
 
-        # The 1, 5, and 15 minute load averages, or nil (no /proc).
+        # The 1, 5, and 15 minute load averages, or nil (ProcessStats).
         def self.loadavg
-          File.read('/proc/loadavg').split.first(3).map(&:to_f)
-        rescue SystemCallError
-          nil
+          ProcessStats.load_average
         end
 
         # Watches the render thread's GVL waits (wake delay) and the
@@ -745,21 +743,12 @@ module MB
 
       class Perf
         # Scheduler run delay in seconds (time runnable but waiting for a
-        # CPU: /proc/self/schedstat's second field, or a thread's under
-        # /proc/self/task), or nil without /proc.  A run whose delay is
-        # small against its wall time was clean whatever the load average.
+        # CPU) of +thread+, or of the whole process, or nil where the
+        # kernel doesn't count it (macOS; ProcessStats.run_delay).  A run
+        # whose delay is small against its wall time was clean whatever the
+        # load average.
         def self.run_delay(thread = nil)
-          if thread
-            return nil unless thread.native_thread_id
-            File.read("/proc/self/task/#{thread.native_thread_id}/schedstat").split[1].to_i / 1e9
-          else
-            # (the process: every thread's sum.  /proc/self/schedstat is
-            # the main thread's alone, which the Mac's Docker VM once
-            # counted as 8 s of delay in 8 s while it slept, at load 0.46)
-            Dir.glob('/proc/self/task/*/schedstat').sum { |f| (File.read(f).split[1].to_i rescue 0) } / 1e9
-          end
-        rescue SystemCallError, NoMethodError
-          nil
+          ProcessStats.run_delay(thread)
         end
 
         # Run delays of the process and the named threads ({name => s}).

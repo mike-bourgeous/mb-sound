@@ -155,7 +155,7 @@ module MB
 
         # The path of the libjack the process loaded, or nil.
         def library
-          return nil unless File.readable?('/proc/self/maps')
+          return nil unless ProcessStats.linux? && File.readable?('/proc/self/maps')
 
           File.foreach('/proc/self/maps') do |l|
             path = l.split(' ', 6)[5]&.strip
