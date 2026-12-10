@@ -38,7 +38,8 @@ module MB
         def initialize(tempos, ppqn:)
           raise ArgumentError, "ppqn is a positive Integer (got #{ppqn.inspect})" unless ppqn.is_a?(Integer) && ppqn > 0
           by_pulse = {}
-          tempos.sort_by(&:first).each do |p, mpq|
+          # (stable: of tempos on one pulse the last given wins, on every platform)
+          tempos.sort_by.with_index { |(p, _), i| [p, i] }.each do |p, mpq|
             raise ArgumentError, "Tempo events are [pulse, microseconds per quarter] (got #{[p, mpq].inspect})" unless p.is_a?(Integer) && p >= 0 && mpq.is_a?(Integer) && mpq > 0
             by_pulse[p] = mpq
           end

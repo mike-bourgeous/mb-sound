@@ -129,7 +129,10 @@ module MB
           @derivation = nil
           @graph_recipe = nil
           @graph_io_document = nil
-          @events = events.sort_by(&:start).freeze
+          # (stable: notes starting together keep their order, the same on
+          # every platform; Ruby's sort leaves ties in an order that differs
+          # between Linux and macOS)
+          @events = events.sort_by.with_index { |e, i| [e.start, i] }.freeze
           @values = values&.uniq&.freeze
           @performed = !!performed
           max_end = @events.map(&:end_time).max || 0
@@ -237,7 +240,7 @@ module MB
             return @cycle_cache[key] = made
           end
           list = @variations.reduce(@events) { |evs, v| v.block.call(evs, cycle, self) }
-          @cycle_cache[key] = list.sort_by(&:start).freeze
+          @cycle_cache[key] = list.sort_by.with_index { |e, i| [e.start, i] }.freeze
         end
 
         # The events of unit +k+ of loop +cycle+ for a clip whose steered
@@ -258,7 +261,7 @@ module MB
           end
           list = @variations.reduce(@events) { |evs, v|
             v.block.is_a?(Generative::Producer) ? v.block.call(evs, cycle, self, offset) : v.block.call(evs, cycle, self)
-          }.sort_by(&:start)
+          }.sort_by.with_index { |e, i| [e.start, i] }
           lo = k == 0 ? 0 : (list.bsearch_index { |e| e.start >= offset } || list.length)
           hi = k == @units - 1 ? list.length : (list.bsearch_index { |e| e.start >= @unit_starts[k + 1] } || list.length)
           @cycle_cache[key] = UnitEvents.new(events: list[lo...hi].freeze, base: lo)
@@ -893,7 +896,7 @@ module MB
 
           return NO_EDGES unless out
           return out if out.length == 1
-          out.sort_by { |time, type, _e, _c| [time, type == :off ? 0 : 1] }
+          out.sort_by.with_index { |(time, type, _e, _c), i| [time, type == :off ? 0 : 1, i] }
         end
 
         # What #edges returns when nothing lands in a span (frozen).

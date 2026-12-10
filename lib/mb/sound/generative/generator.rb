@@ -225,7 +225,7 @@ module MB
         # A cycle's events in playing order: sorted by start (a Morph keeps
         # its sides' orders, see Morph#order).
         def order(list)
-          list.sort_by(&:start)
+          list.sort_by.with_index { |e, i| [e.start, i] } # (stable: the same tie order on every platform)
         end
 
         def steered_events(cycle, clip_length, offset)

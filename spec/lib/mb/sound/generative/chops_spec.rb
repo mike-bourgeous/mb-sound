@@ -91,7 +91,7 @@ RSpec.describe('MB::Sound#chops (break-chop phrases)', :aggregate_failures) do
     n = (0...64).find { |k| c.bar(k, energy: 1.0).any? { |s| s.is_a?(Array) && s[2] } }
     clip = MB::Sound.chops(drummer, seed: 4, energy: 1.0)
     steps = c.bar(n, energy: 1.0)
-    expect(clip.events_for(n)).to eq(drummer.to_clip.chop(*steps).events.sort_by(&:start))
+    expect(clip.events_for(n)).to eq(drummer.to_clip.chop(*steps).events) # (a Clip keeps its events in order: stable, by start)
     expect(clip.events_for(n).count(&:reverse)).to be >= 1
     # (the marks later bars carry, for kits built for the clip)
     expect(MB::Sound::MIDI.marked?(MB::Sound.chops(drummer, seed: 4, energy: 0), :reverse)).to be(true)
@@ -127,8 +127,8 @@ RSpec.describe('MB::Sound#chops (break-chop phrases)', :aggregate_failures) do
       MB::Sound.turn :energy, 1.0, smooth: 0, at: MB::Sound.bar(9)
       Array.new(16 * 120) { s.process_buffer }
       ch = chopper(fill: false)
-      expect((0...8).map { |n| c.events_for(n) }).to eq((0...8).map { |n| drummer.to_clip.chop(*ch.bar(n, energy: 0.0)).events.sort_by(&:start) })
-      expect((8...16).map { |n| c.events_for(n) }).to eq((8...16).map { |n| drummer.to_clip.chop(*ch.bar(n, energy: 1.0)).events.sort_by(&:start) })
+      expect((0...8).map { |n| c.events_for(n) }).to eq((0...8).map { |n| drummer.to_clip.chop(*ch.bar(n, energy: 0.0)).events })
+      expect((8...16).map { |n| c.events_for(n) }).to eq((8...16).map { |n| drummer.to_clip.chop(*ch.bar(n, energy: 1.0)).events })
     }
   ensure
     s&.close
