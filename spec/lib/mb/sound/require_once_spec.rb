@@ -38,7 +38,7 @@ RSpec.describe(MB::Sound::RequireOnce) do
       MB::Sound::RequireOnce.install
       $LOAD_PATH.unshift(SHADOW)
       r = [require('mb_require_once_probe'), require('mb_require_once_probe'), $loads]
-      $LOADED_FEATURES.delete(File.join(SHADOW, 'mb_require_once_probe.rb'))
+      $LOADED_FEATURES.delete(File.realpath(File.join(SHADOW, 'mb_require_once_probe.rb'))) # (Ruby keeps features resolved)
       r += [require('mb_require_once_probe'), $loads]
       print r.inspect
     RUBY
