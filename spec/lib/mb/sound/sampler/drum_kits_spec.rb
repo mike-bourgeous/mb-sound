@@ -124,6 +124,16 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     expect(MB::Sound.sf2('Keys', preset: 0).drum_map).to be_nil
   end
 
+  it 'says how to install a missing kit: the apt package on Linux, the folder to copy fonts into on macOS' do
+    kits = MB::Sound::Drums::InstalledKits
+    stub_const('RUBY_PLATFORM', 'x86_64-linux')
+    expect(kits.message(:acoustic)).to eq('kit(:acoustic): no acoustic SoundFont installed (apt install avldrums.lv2-soundfont; ' \
+                                          'MB_SOUND_SOUNDFONTS adds folders); playing tr909')
+    stub_const('RUBY_PLATFORM', 'x86_64-darwin24')
+    expect(kits.message(:acoustic)).to eq('kit(:acoustic): no acoustic SoundFont installed (copy .sf2 files from avldrums.lv2-soundfont into ' \
+                                          '~/Library/Audio/Sounds/Banks (Homebrew has no SoundFont package); MB_SOUND_SOUNDFONTS adds folders); playing tr909')
+  end
+
   it 'plays kit(:acoustic) on the first installed kit of its list, else the TR-909 with one line in the console only' do
     kits = MB::Sound::Drums::InstalledKits
     e = MB::Sound.kit(:acoustic)
@@ -136,13 +146,15 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     expect(kits.instrument(:acoustic)).to eq(:tr909)
     clip = MB::Sound.seq(MB::Sound::Note.new(36)).n4
     expect { expect(kits.play(:acoustic, clip)).to be_a(MB::Sound::Drums::Kit) }.not_to output.to_stderr # (off in specs)
-    expect(kits.message(:acoustic)).to match(/\Akit\(:acoustic\): no acoustic SoundFont installed \(apt install avldrums\.lv2-soundfont.*playing tr909\z/)
+    # (the hint names this platform's way to install; both below)
+    get = RUBY_PLATFORM.include?('darwin') ? 'copy \.sf2 files from avldrums\.lv2-soundfont into' : 'apt install avldrums\.lv2-soundfont'
+    expect(kits.message(:acoustic)).to match(/\Akit\(:acoustic\): no acoustic SoundFont installed \(#{get}.*playing tr909\z/)
     begin
       # (scripts and renders say it too, not only the console; fixes-21)
       kits.enabled = true
       expect { kits.play(:jazz, clip) }.to output(/kit\(:jazz\): no jazz SoundFont installed/).to_stderr
       MB::Sound.live = true
-      expect { kits.play(:acoustic, clip) }.to output(/apt install avldrums\.lv2-soundfont/).to_stderr
+      expect { kits.play(:acoustic, clip) }.to output(/#{get}/).to_stderr
       expect { kits.play(:acoustic, clip) }.not_to output.to_stderr # (once)
       # (a tune on the fallback machine: it keeps its pitch, said once)
       expect { kits.play(:acoustic, clip, tune: -3) }.to output(/kit\(:acoustic\): tune pitches SoundFont kits; the tr909 playing instead keeps its pitch/).to_stderr
