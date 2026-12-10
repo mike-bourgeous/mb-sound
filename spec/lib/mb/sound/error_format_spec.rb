@@ -118,6 +118,30 @@ RSpec.describe(MB::Sound::ErrorFormat) do
                                                "about: '...' when you save a graph, or ui.note '...' (a note about what you hear, with the screen)?)")
     end
 
+    # (ux-friction-12: the maintainer's `bake :a`, `bounce :a`, and
+    # `bounce :a, 4.bars`, to turn what track :a plays into audio)
+    it 'points bake at capture_audio, bounce, and Clip#bake (GUESSES), and bounce of a track name at capture_audio' do
+      e = (MB::Sound.bake(:a) rescue $!)
+      expect(e).to be_a(NoMethodError)
+      expect(described_class.summary(e)).to start_with("NoMethodError: undefined method 'bake' (did you mean capture_audio(4.bars, on: :bar) (records what plays")
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:a) { |c| c.synth(voices: 1) { |v| v.hz.saw * v.amp_env } }
+        expect { MB::Sound.bounce(:a, 4.bars) }.to raise_error(ArgumentError, /\Abounce renders graphs offline, not tracks: :a is a track; capture_audio\(4\.bars, on: :bar\) records/)
+        expect { MB::Sound.bounce(:a) }.to raise_error(ArgumentError, /:a is a track/)
+        expect { MB::Sound.bounce(:not_a_track, 4.bars) }.to raise_error(MB::Sound::Playable::Unplayable, /No preset or genre :not_a_track/)
+      end
+    ensure
+      s&.close
+    end
+
+    it 'points YJIT typed at the prompt at RubyVM::YJIT (CONSTANT_GUESSES)' do
+      e = (MB::Sound.module_eval('YJIT.runtime_stats') rescue $!)
+      expect(e).to be_a(NameError)
+      expect(described_class.summary(e)).to eq("NameError: uninitialized constant MB::Sound::YJIT (did you mean RubyVM::YJIT (RubyVM::YJIT.runtime_stats; " \
+                                               "MB::Sound::JIT is mb-sound's switch that turns it on)?)")
+    end
+
     # (track-strip-1: the fader is `level`; the mixer words point there)
     it 'points gain, trim, volume, vol, and fader on a track at level and pan (GUESSES)' do
       %i[gain trim volume vol fader].each do |word|
