@@ -14,16 +14,15 @@
 #     ... the wait ...
 #     late -= rd.since(mark)
 #
-# Elsewhere (no /proc) #since is always 0.0, and the bounds are measured
-# raw as before.
+# Elsewhere (macOS has no per-thread run delay: ProcessStats.schedstat_path
+# is nil) #since is always 0.0, and the bounds are measured raw as before.
 class RunDelay
   # +threads+: the threads whose waits count (their native ids are read
   # now, so they must be running).
   def initialize(*threads)
     @files = threads.filter_map { |t|
-      id = t.native_thread_id
-      path = "/proc/self/task/#{id}/schedstat"
-      File.open(path) if id && File.readable?(path)
+      path = MB::Sound::ProcessStats.schedstat_path(t.native_thread_id)
+      File.open(path) if path
     }
     @buf = String.new(capacity: 128)
   end

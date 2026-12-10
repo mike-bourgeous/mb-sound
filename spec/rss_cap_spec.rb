@@ -1,6 +1,6 @@
 # The per-process resident memory cap of spec runs (spec/support/rss_cap.rb).
 RSpec.describe(RssCap) do
-  def rss_mb = File.read('/proc/self/status')[/^VmRSS:\s+(\d+)/, 1].to_i / 1024
+  def rss_mb = MB::Sound::ProcessStats.rss / 1048576
 
   # Each example runs its own watcher in place of the process's one
   around do |ex|
@@ -21,16 +21,14 @@ RSpec.describe(RssCap) do
 
   # (examples counting GC.stat(:total_allocated_objects) see every thread)
   it 'reads resident memory without allocating' do
-    io = File.open('/proc/self/statm')
-    buf = String.new(capacity: 256)
-    pages = RssCap.resident_pages(io, buf)
-    expect(pages * Etc.sysconf(Etc::SC_PAGESIZE) / 1024 / 1024).to be_within(20).of(rss_mb)
-    10.times { RssCap.resident_pages(io, buf) } # (the first calls fill method caches)
+    stats = MB::Sound::ProcessStats
+    expect(stats.rss).to be > 1048576
+    10.times { stats.rss } # (the first calls fill method caches)
     # (a window's first GC.stat may count one object of its own)
     counts = Array.new(3) do
       GC.disable
       a = GC.stat(:total_allocated_objects)
-      1000.times { RssCap.resident_pages(io, buf) }
+      1000.times { stats.rss }
       GC.stat(:total_allocated_objects) - a
     ensure
       GC.enable
@@ -38,7 +36,6 @@ RSpec.describe(RssCap) do
     expect(counts.min).to eq(0), counts.inspect
   ensure
     GC.enable
-    io&.close
   end
 
   it 'fails the running example once the process passes the cap' do

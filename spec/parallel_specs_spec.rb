@@ -195,7 +195,7 @@ RSpec.describe(ParallelSpecs) do
       x += 1 while Process.clock_gettime(Process::CLOCK_MONOTONIC) - t < 0.2 # (our own work doesn't count)
       load = ParallelSpecs::LoadWatch.between(a, ParallelSpecs::LoadWatch.snapshot)
       expect(load.wall).to be >= 0.2
-      skip 'no /proc/stat' if load.others.nil?
+      skip 'no machine CPU time' if load.others.nil?
       expect(load.others).to be >= 0
       expect(load.to_s).to match(/other work used \d+\.\d\d cores/)
     end

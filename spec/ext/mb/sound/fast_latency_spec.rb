@@ -232,4 +232,20 @@ RSpec.describe('MB::Sound::FastLatency', :aggregate_failures) do
       expect(s[:cpu_idle]).to be > 0
     end
   end
+
+  it '.rss_bytes reports the resident set size in bytes (MB::Sound::ProcessStats.rss)' do
+    expect(fast.rss_bytes).to be > 1048576
+    if File.readable?('/proc/self/statm')
+      pages = File.read('/proc/self/statm').split[1].to_i
+      expect(fast.rss_bytes).to be_within(16 * 1048576).of(pages * Etc.sysconf(Etc::SC_PAGESIZE))
+    end
+  end
+
+  it '.cpu_model reads the brand string on macOS, nil elsewhere' do
+    if RUBY_PLATFORM.include?('darwin')
+      expect(fast.cpu_model).to match(/\S/)
+    else
+      expect(fast.cpu_model).to be_nil
+    end
+  end
 end

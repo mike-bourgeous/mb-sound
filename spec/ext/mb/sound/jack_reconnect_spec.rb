@@ -57,7 +57,7 @@ RSpec.describe('the shared JACK client across a server restart', :aggregate_fail
     # its main thread waited for a CPU, so a slow attempt says whether it
     # was blocked inside libjack, starved, or busy: 3.01 s once in a full
     # suite, 10-11 ms in 25 runs of this file alone, 2026-12-06)
-    waited = -> { File.read('/proc/self/schedstat').split[1].to_i / 1e9 rescue 0.0 }
+    waited = -> { MB::Sound::ProcessStats.run_delay(Thread.main) || 0.0 }
     t = MB::U.clock_now
     cpu = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
     w = waited.call

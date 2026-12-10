@@ -5,6 +5,7 @@ require 'socket'
 require 'time'
 
 require_relative 'fast_latency'
+require_relative 'process_stats'
 require_relative 'latency_probe/histogram'
 require_relative 'latency_probe/periodicity'
 require_relative 'latency_probe/system'
@@ -372,9 +373,7 @@ module MB
 
       def host_info
         info = { platform: RUBY_PLATFORM }
-        if File.readable?('/proc/cpuinfo')
-          info[:cpu_model] = File.foreach('/proc/cpuinfo').find { |l| l.start_with?('model name') }&.split(':', 2)&.last&.strip
-        end
+        info[:cpu_model] = ProcessStats.cpu_model
         info[:cpus] = Etc.nprocessors if defined?(Etc)
         info[:hostname] = Socket.gethostname if defined?(Socket)
         info

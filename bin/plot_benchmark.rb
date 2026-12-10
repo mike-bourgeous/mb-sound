@@ -320,7 +320,7 @@ MB::Sound.script(
   end
 
   baseline = p.baseline && JSON.parse(File.read(p.baseline))
-  cpu = File.exist?('/proc/cpuinfo') ? File.foreach('/proc/cpuinfo').grep(/model name/).first.to_s.split(':', 2)[1].to_s.strip : RUBY_PLATFORM
+  cpu = MB::Sound::ProcessStats.cpu_model || RUBY_PLATFORM
   text = "Plot frames on #{cpu}, Ruby #{RUBY_VERSION}, #{p.frames} frames per case\n#{PlotBenchmark.format_table(rows, baseline)}"
   puts text
   File.open(p.report, 'a') { |f| f.puts(text, '') } if p.report

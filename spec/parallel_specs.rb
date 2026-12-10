@@ -91,10 +91,17 @@ module ParallelSpecs
     [count, "half of #{Etc.nprocessors} CPUs, #{ram}"]
   end
 
-  # Bytes of available memory (Linux MemAvailable), or nil
+  # MB::Sound::ProcessStats, loaded on first use: it needs the compiled
+  # fast_latency extension, and this file is loaded before rake compiles
+  # in some callers (merge_gate.rb's +compile:+).
+  def process_stats
+    require_relative '../lib/mb/sound/process_stats'
+    MB::Sound::ProcessStats
+  end
+
+  # Bytes of available memory (MB::Sound::ProcessStats), or nil
   def available_memory
-    kb = File.read('/proc/meminfo')[/^MemAvailable:\s+(\d+)/, 1] if File.readable?('/proc/meminfo')
-    kb && kb.to_i * 1024
+    process_stats.memory_available
   end
 
   # Runs #default_count's choice, printing it.
@@ -107,7 +114,7 @@ module ParallelSpecs
   # This machine, for the host speed table: CPU model, hardware threads,
   # and the number of spec processes.
   def host_key(count)
-    cpu = File.foreach('/proc/cpuinfo').find { |l| l.start_with?('model name') }&.split(':', 2)&.last&.strip if File.readable?('/proc/cpuinfo')
+    cpu = process_stats.cpu_model
     "#{cpu || RUBY_PLATFORM} x#{Etc.nprocessors}, PARALLEL=#{count}"
   end
 
@@ -348,7 +355,7 @@ module ParallelSpecs
 
   # How busy the machine was with other work while a run went on
   # (MB_SOUND_SPEC_BUDGET=idle): the CPU time every process on the machine
-  # used (/proc/stat), less what this process and its children (the spec
+  # used (ProcessStats.cpu_busy_seconds: Linux /proc/stat, macOS host CPU ticks), less what this process and its children (the spec
   # processes, and theirs, once reaped) used (Process.times), over the
   # run's wall time.  The machine stayed idle when the others averaged
   # under IDLE_CPUS cores.  (In the Mac container /proc/stat is the Docker
@@ -361,14 +368,14 @@ module ParallelSpecs
     Snapshot = Struct.new(:time, :busy, :own)
 
     # A run's measured load: +others+ is the other processes' average use
-    # in cores (nil where /proc/stat can't be read).
+    # in cores (nil where the machine's CPU time can't be read).
     Load = Struct.new(:others, :wall) do
       def idle?
         !others.nil? && others < IDLE_CPUS
       end
 
       def to_s
-        return 'the load is unknown (no /proc/stat)' if others.nil?
+        return 'the load is unknown (no machine CPU time)' if others.nil?
 
         format('other work used %.2f cores on average over %.0f s (idle below %.1f)', others, wall, IDLE_CPUS)
       end
@@ -376,15 +383,10 @@ module ParallelSpecs
 
     module_function
 
-    # Busy CPU seconds of the whole machine (nil without /proc/stat).
+    # Busy CPU seconds of the whole machine (MB::Sound::ProcessStats), or
+    # nil.
     def machine_busy
-      line = File.foreach('/proc/stat').first or return nil
-      f = line.split.drop(1).map(&:to_i) # user nice system idle iowait irq softirq steal ...
-      return nil if f.length < 8
-
-      (f[0] + f[1] + f[2] + f[5] + f[6] + f[7]) / Float(Etc.sysconf(Etc::SC_CLK_TCK))
-    rescue SystemCallError
-      nil
+      ParallelSpecs.process_stats.cpu_busy_seconds
     end
 
     # CPU seconds of this process and its reaped children.

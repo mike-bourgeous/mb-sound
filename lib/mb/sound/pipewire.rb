@@ -139,7 +139,7 @@ module MB
         # (/proc/<pid>/environ, readable for the user's own processes), or
         # nil.
         def environ(pid, name)
-          return nil unless pid
+          return nil unless pid && ProcessStats.linux?
           File.binread("/proc/#{Integer(pid)}/environ").split("\0").each do |kv|
             return kv.byteslice(name.bytesize + 1..).force_encoding(Encoding::UTF_8) if kv.start_with?("#{name}=")
           end

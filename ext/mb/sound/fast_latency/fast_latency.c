@@ -62,6 +62,7 @@
 #include <pthread/qos.h>
 #include <sys/sysctl.h>
 #else
+#include <fcntl.h>
 #include <sched.h>
 #endif
 // (after ruby.h: mb_thread_sched.h's Ruby helper is defined, unused here)
@@ -1228,6 +1229,79 @@ static VALUE fl_mono_ns(VALUE self)
 }
 
 /*
+ * The process's resident set size in bytes, or -1 if it can't be read.
+ * Allocation-free and safe to call often (MB::Sound::ProcessStats.rss, the
+ * spec suite's resident memory cap thread every 0.25 s).  Linux: the second
+ * field of /proc/self/statm (resident pages) times the page size, opened
+ * per call so a forked child reads its own; macOS: task_info's
+ * MACH_TASK_BASIC_INFO resident_size (what ps and top show as RSS).
+ */
+static inline int64_t mb_lat_rss_bytes(void)
+{
+#ifdef __APPLE__
+	mach_task_basic_info_data_t info;
+	mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+	if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) {
+		return -1;
+	}
+	return (int64_t)info.resident_size;
+#else
+	char buf[128];
+	int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		return -1;
+	}
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0) {
+		return -1;
+	}
+
+	ssize_t i = 0;
+	while (i < n && buf[i] != ' ') {
+		i++;
+	}
+	i++;
+	if (i >= n || buf[i] < '0' || buf[i] > '9') {
+		return -1;
+	}
+
+	int64_t pages = 0;
+	while (i < n && buf[i] >= '0' && buf[i] <= '9') {
+		pages = pages * 10 + (buf[i] - '0');
+		i++;
+	}
+
+	long page = sysconf(_SC_PAGESIZE);
+	return page > 0 ? pages * (int64_t)page : -1;
+#endif
+}
+
+// FastLatency.rss_bytes -> Integer or nil: the process's resident set size
+// in bytes (mb_lat_rss_bytes; allocates nothing: the result is a Fixnum).
+static VALUE fl_rss_bytes(VALUE self)
+{
+	int64_t rss = mb_lat_rss_bytes();
+	return rss < 0 ? Qnil : LL2NUM(rss);
+}
+
+// FastLatency.cpu_model -> String or nil: the CPU's brand string on macOS
+// (sysctl machdep.cpu.brand_string; "Apple M1" or an Intel model name).
+// nil elsewhere: Linux reads /proc/cpuinfo in Ruby (ProcessStats).
+static VALUE fl_cpu_model(VALUE self)
+{
+#ifdef __APPLE__
+	char buf[256];
+	size_t len = sizeof(buf);
+	if (sysctlbyname("machdep.cpu.brand_string", buf, &len, NULL, 0) == 0 && len > 1) {
+		buf[sizeof(buf) - 1] = 0;
+		return rb_str_new_cstr(buf);
+	}
+#endif
+	return Qnil;
+}
+
+/*
  * FastLatency.system_sample -> Hash: what the consumer samples once a second
  * besides the probe's own records, read cheaply on the calling thread (never
  * on the probe thread).  Everywhere :load1, :load5, :load15 (getloadavg).
@@ -1311,6 +1385,8 @@ void Init_fast_latency(void)
 	rb_define_module_function(fl, "spin", fl_spin, 1);
 	rb_define_module_function(fl, "mono_ns", fl_mono_ns, 0);
 	rb_define_module_function(fl, "system_sample", fl_system_sample, 0);
+	rb_define_module_function(fl, "rss_bytes", fl_rss_bytes, 0);
+	rb_define_module_function(fl, "cpu_model", fl_cpu_model, 0);
 
 	cProbe = rb_define_class_under(fl, "Probe", rb_cObject);
 	rb_define_alloc_func(cProbe, probe_alloc);
