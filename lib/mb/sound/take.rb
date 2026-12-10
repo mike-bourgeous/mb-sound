@@ -52,7 +52,11 @@ module MB
       # printing of its result, not the typing of the next line), for #line
       # until its code returns.  Only #save_debug writes it (`# took 1.84 s`;
       # take-timing-1).
-      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, keyword_init: true)
+      #
+      # +raised+ is the error the line raised to the prompt, as one line of
+      # text (.raised_text; set by #note_raised, nil if none).  Only
+      # #save_debug writes it (`# raised: TypeError: ...`; ux-friction-12).
+      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, keyword_init: true)
 
       # Commands that play in the foreground or show things (they would
       # block or draw during a replay), skipped by replays: lines that start
@@ -388,6 +392,34 @@ module MB
         format('took %.2f s', seconds)
       end
 
+      # +exception+ as a debug take's `# raised:` line: "Class: message"
+      # (the message's first line, at most Output::WIDTH characters) and
+      # where it was raised, the first backtrace frame outside Ruby itself
+      # with the checkout's path made relative and the home directory as ~
+      # ("lib/mb/sound/scale.rb:267:in 'Kernel#Integer'").
+      def self.raised_text(exception)
+        message = exception.message.to_s.lines.first.to_s.strip
+        text = message.empty? ? exception.class.name.to_s : "#{exception.class.name}: #{message}"
+        text = "#{text[0, Output::WIDTH]}…" if text.length > Output::WIDTH
+        frame = exception.backtrace&.find { |l| !l.start_with?('<internal:') }
+        return text unless frame
+        if (dir = Internal.checkout_dir) && frame.start_with?("#{dir}/")
+          frame = frame.delete_prefix("#{dir}/")
+        elsif (home = Dir.home rescue nil) && !home.to_s.empty? && frame.start_with?("#{home}/")
+          frame = "~/#{frame.delete_prefix("#{home}/")}"
+        end
+        "#{text} (at #{frame})"
+      end
+
+      # Keeps +exception+ as what console +line+ (a Line) raised to the
+      # prompt (Take::Output.raised, from bin/sound.rb's exception handler):
+      # the first error only.
+      def note_raised(line, exception)
+        return unless line
+        text = Take.raised_text(exception)
+        @mutex.synchronize { line.raised ||= text }
+      end
+
       # The journal entries for the changes this take's lines made.
       def entries
         ids = @mutex.synchronize { @lines.map(&:id) }
@@ -525,7 +557,7 @@ module MB
           out << "  # Console output as comments (take.save_debug; a replay ignores them): `# printed:`\n"
           out << "  # lines under the console line that printed them, `# printed at <bar position>:`\n"
           out << "  # lines other threads printed between lines; `# took 1.84 s` is a line's wall time\n"
-          out << "  # from its start until the console's next prompt.\n"
+          out << "  # from its start until the console's next prompt; `# raised:` the error it raised.\n"
           out << "  # (the oldest #{dropped} printed line#{dropped == 1 ? ' was' : 's were'} dropped: a take keeps #{Output::LIMIT})\n" if dropped > 0
         end
         lines.each do |l|
@@ -703,6 +735,7 @@ module MB
       # Writes line +l+'s wall time as a comment (see .took_text).
       def took_line(out, l)
         out << "  # #{Take.took_text(l.took)}\n"
+        out << "  # raised: #{l.raised}\n" if l.raised
       end
 
       # Writes the kept Output::Entry rows of a console line as comments.

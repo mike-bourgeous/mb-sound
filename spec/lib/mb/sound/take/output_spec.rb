@@ -156,7 +156,7 @@ RSpec.describe(MB::Sound::Take::Output) do
 
     # Comments only: removing them gives the plain script back, which
     # Prism reads as the same program
-    comments = /^  # (printed|took|still running|Console output as comments|lines under the console line|lines other threads|from its start|\(the oldest)/
+    comments = /^  # (printed|took|raised|still running|Console output as comments|lines under the console line|lines other threads|from its start|\(the oldest)/
     expect(debug.lines.grep_v(comments).join).to eq(plain)
     strip_locations = ->(src) { Prism.parse(src).value.inspect.gsub(/\(\d+,\d+\)-\(\d+,\d+\)/, '') }
     expect(strip_locations.(debug)).to eq(strip_locations.(plain))
@@ -195,6 +195,36 @@ RSpec.describe(MB::Sound::Take::Output) do
     expect(take.lines.last.took).to be_within(1e-9).of(5)
     described_class.idle
     expect(take.lines.last.took).to be_within(1e-9).of(5)
+  end
+
+  # ux-friction-12: the maintainer asked whether a debug take sees the
+  # error a line raised; its trace was there as printed lines, cut after
+  # LINE_LIMIT, and now a `# raised:` line names it and where it came from
+  it "writes the error a line raised to the prompt as a debug take's `# raised:` line" do
+    MB::Sound::Session.with_context(session: session) { take.begin_line('scale.note(D4)') }
+    error = begin
+      MB::Sound.scale(:minor, :a).note(MB::Sound::D4)
+    rescue TypeError => e
+      e
+    end
+    take.end_line
+    described_class.raised(error) # (bin/sound.rb's exception handler)
+    out.puts '#<TypeError: ...' # (its printed trace)
+    described_class.idle
+    console_line('1 + 1')
+
+    expect(take.lines.first.raised).to match(%r{\ATypeError: can't convert MB::Sound::Note into Integer \(at lib/mb/sound/scale\.rb:\d+:in 'Kernel#Integer'\)\z})
+    expect(take.lines.last.raised).to eq(nil)
+    text = take.to_ruby(printed: true)
+    expect(text).to match(/    scale.note\(D4\)\n  RUBY\n  # took (<1|\d+) ms\n  # raised: TypeError: can't convert MB::Sound::Note into Integer \(at lib\/mb\/sound\/scale.rb:\d+:in 'Kernel#Integer'\)\n  # printed: #<TypeError/)
+    expect(text.scan(/^  # raised: /).length).to eq(1)
+    expect(take.to_ruby).not_to include('raised')
+
+    # Only the console thread's running line keeps one; never raises
+    Thread.new { described_class.raised(error) }.join
+    expect { described_class.raised(Object.new) }.not_to raise_error
+    expect(MB::Sound::Take.raised_text(RuntimeError.new(''))).to eq('RuntimeError')
+    expect(MB::Sound::Take.raised_text(ArgumentError.new("two\nlines"))).to eq('ArgumentError: two')
   end
 
   it 'times a line run without Pry (Take#line) until its code returns' do
