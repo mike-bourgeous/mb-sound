@@ -560,7 +560,7 @@ module MB
       # MB_SOUND_SHORT_ERRORS=1 (see #short_script_errors?).
       def script_text(e, trace: ENV['MB_SOUND_TRACE'].to_s.match?(/\A(1|true|yes)\z/i))
         frames = user_frames(e)
-        where = frames.first&.sub(/:in .*\z/, '')&.sub(%r{\A#{Regexp.escape(Dir.pwd)}/}, '')
+        where = frames.first&.sub(/:in .*\z/, '')&.sub(/\A(.*?)(:\d+)?\z/) { "#{Internal.relative_to_pwd($1)}#{$2}" }
         line = "#{"#{where}: " if where}#{summary(e)}"
         return line if short?(e) && !trace
 

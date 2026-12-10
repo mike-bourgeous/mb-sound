@@ -261,7 +261,7 @@ module MB
         end
 
         def shown(path)
-          path.to_s.delete_prefix("#{Dir.pwd}/")
+          Internal.relative_to_pwd(path)
         end
 
         def check_tags(tags)

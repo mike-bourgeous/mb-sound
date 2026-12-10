@@ -28,7 +28,7 @@ module MB
           # (one short line: the maintainer, 2026-11-07, "The return value of
           # ui.note makes too much noise in the pry console"; #data has the
           # record's path)
-          def to_s = "note saved #{time.strftime('%H:%M:%S')} (#{where}#{about}) in #{path.delete_prefix("#{Dir.pwd}/")}"
+          def to_s = "note saved #{time.strftime('%H:%M:%S')} (#{where}#{about}) in #{MB::Sound::Internal.relative_to_pwd(path)}"
           def inspect = "#<ui.#{self}>"
           def pretty_print(q) = q.text(inspect)
 

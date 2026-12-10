@@ -196,7 +196,7 @@ module MB
       # printing each; returns [entry, pins file] pairs.
       def pin_entries(dir, list)
         path = File.join(dir, Library::Pins::FILE)
-        shown = path.delete_prefix("#{Dir.pwd}/")
+        shown = Internal.relative_to_pwd(path)
         Library::Pins.write(dir, list).map { |e, status, old|
           case status
           when :pinned then puts "Pinned built-in #{e.label} (mb-sound #{GraphIO.library_version}) in #{shown}"
@@ -209,7 +209,7 @@ module MB
 
       def copy_entry(e, dir, replace:, verb:)
         status, path = Library::Copy.entry(e, dir, replace: replace)
-        shown = path.delete_prefix("#{Dir.pwd}/")
+        shown = Internal.relative_to_pwd(path)
         case status
         when :exists
           warn "Not copied: #{e.label} differs from the one in #{shown}; #{verb == 'Promoted' ? 'promote!' : 'promote!/save!'} replaces it"

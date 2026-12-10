@@ -187,7 +187,7 @@ module MB
           file, line = patch.source_location
           return nil unless file
           hit = (error.backtrace_locations || []).find { |l| l.path == file || l.absolute_path == file }
-          short = file.start_with?("#{Dir.pwd}/") ? file.delete_prefix("#{Dir.pwd}/") : file
+          short = Internal.relative_to_pwd(file)
           "#{short}:#{hit ? hit.lineno : line}"
         rescue StandardError
           nil

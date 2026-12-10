@@ -156,8 +156,33 @@ module MB
           !path.start_with?(lib) && !path.include?('/gems/') && !path.start_with?('<internal')
         end
         return nil unless loc
-        path = (loc.absolute_path || loc.path).to_s.delete_prefix("#{Dir.pwd}/")
-        "#{path}:#{loc.lineno}"
+        "#{relative_to_pwd((loc.absolute_path || loc.path).to_s)}:#{loc.lineno}"
+      end
+
+      # +path+ relative to the working directory when it is inside it, else
+      # +path+ as given: how messages show files.  Dir.pwd is the physical
+      # path (symbolic links resolved), while a path given or built from
+      # another (a temporary folder, a project reached through a link) may
+      # go through a link: macOS's temporary folder /var/folders/... is
+      # /private/var/folders/..., so a script there printed its whole path
+      # instead of its name (native-spec-fixes-1).  Such a path is compared
+      # resolved too (its folder, when the file doesn't exist yet).  The
+      # one place that shortens paths by the working directory
+      # (spec/lib/mb/sound/internal_paths_spec.rb).
+      def relative_to_pwd(path)
+        path = path.to_s
+        pwd = "#{Dir.pwd}/"
+        return path.delete_prefix(pwd) if path.start_with?(pwd)
+        return path unless path.start_with?('/')
+
+        real = begin
+          File.realpath(path)
+        rescue SystemCallError
+          File.join(File.realpath(File.dirname(path)), File.basename(path)) rescue nil
+        end
+        real&.start_with?(pwd) ? real.delete_prefix(pwd) : path
+      rescue SystemCallError
+        path
       end
 
       # True if +location+ (a Thread::Backtrace::Location: the caller of a
