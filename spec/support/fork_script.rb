@@ -97,7 +97,7 @@ module ForkScript
   # SIGQUIT (MB::U.sigquit_backtrace prints every Ruby thread, if the child
   # can still run Ruby code) and SIGKILL.  Adds what it printed to +output+.
   def self.stop_hung_child(pid, reader, output)
-    lines = Dir["/proc/#{pid}/task/*"].map { |t|
+    lines = (MB::Sound::ProcessStats.linux? ? Dir["/proc/#{pid}/task/*"] : []).map { |t|
       "  thread #{File.basename(t)} #{File.read("#{t}/comm").strip rescue '?'}: #{File.read("#{t}/wchan") rescue '?'}"
     }
     kids = `ps --ppid #{pid} -o pid=,stat=,wchan:20=,args= 2>/dev/null`.lines.map { |l| "  child #{l.strip[0, 160]}" }

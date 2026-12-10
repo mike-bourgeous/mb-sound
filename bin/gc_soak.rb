@@ -81,9 +81,7 @@ module MB::Sound
       end
 
       def rss_mb
-        File.read('/proc/self/status')[/VmRSS:\s+(\d+)/, 1].to_i / 1024.0
-      rescue SystemCallError
-        Float::NAN
+        MB::Sound::ProcessStats.rss_mb || Float::NAN
       end
 
       # Every wait for audio (Internal.wait_audio): lets +seconds+ through

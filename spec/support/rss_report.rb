@@ -13,11 +13,9 @@ module RssReport
   class << self
     attr_reader :records
 
-    # Resident memory in MB (Linux; nil elsewhere).
+    # Resident memory in whole MB, or nil (MB::Sound::ProcessStats).
     def rss_mb
-      File.read('/proc/self/status')[/^VmRSS:\s+(\d+)/, 1]&.to_i&./(1024)
-    rescue SystemCallError
-      nil
+      (b = MB::Sound::ProcessStats.rss) && b / 1048576
     end
   end
 end

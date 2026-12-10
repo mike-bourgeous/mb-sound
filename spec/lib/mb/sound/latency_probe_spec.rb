@@ -145,7 +145,7 @@ RSpec.describe(MB::Sound::LatencyProbe, :aggregate_failures) do
     expect(rows.map { |r| r[:second] }).to eq(rows.map { |r| r[:second] }.sort.uniq)
     expect(rows.any? { |r| r[:gc_count] }).to eq(true)
     expect(rows.any? { |r| r[:load1] }).to eq(true)
-    expect(rows.any? { |r| r[:mem_available_mb] }).to eq(true) if File.readable?('/proc/meminfo') || RUBY_PLATFORM.include?('darwin')
+    expect(rows.any? { |r| r[:mem_available_mb] }).to eq(true) if MB::Sound::ProcessStats.memory_available
     expect(probe.histogram(:ruby).total).to be > 0
     expect(probe.histogram(:stall).total).to eq(probe.stats[:ticks])
   end
