@@ -110,6 +110,10 @@ require_relative 'support/clip_node_reference'
 require_relative 'support/plan_helpers'
 require_relative 'support/kernel_helpers'
 require_relative 'support/env_restore' # (OUTPUT_TYPE and friends put back after every example)
+# Specs never open a real sound card: OUTPUT_TYPE=null unless set, and a
+# stream on one raises (MB_SOUND_SPEC_DEVICES=1 allows them; ux-friction-12)
+require_relative 'support/device_guard'
+DeviceGuard.install!
 require_relative 'support/transport_guard'
 require_relative 'support/session_guard'
 require_relative 'support/take_line_guard'

@@ -13,7 +13,7 @@ RSpec.describe('live threads with a screen up', :aggregate_failures) do
   # Thread names allowed not to yield, with why.
   ALLOWED_LIVE_THREADS = {
     'MB::Term pty' => 'blocks in read; feeds the console pty\'s bytes to the C VT in short calls (mb-term)',
-    'MB::Term REPL' => 'the console\'s own Pry thread: the maintainer\'s lines run there (question 8: yielding it is his call)',
+    'MB::Term REPL' => 'the console\'s own Pry thread: yields while a line is typed (UI::ConsoleYield), not while the maintainer\'s lines run (his call)',
     'MB::Term command' => 'waits for a command child (ReplHost :command mode); never runs Ruby work',
     'mb-sound-warm-wait' => 'joins a warming worker (the worker itself yields); never runs Ruby work',
     'MB::Sound::UI keys' => 'one short take-over of the inspected keys at screen start, then ends',

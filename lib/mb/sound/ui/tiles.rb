@@ -371,7 +371,9 @@ module MB
             UI::Completion.install_pry if @repl_mode == :thread # (a Pry of our own completes as the console's does)
             @host = MB::Term::Input::ReplHost.new(rows: r.h, cols: r.w, mode: @repl_mode, scrollback: @scrollback, ambiguous_width: @ambiguous,
                                         target: @context || TOPLEVEL_BINDING, pry: @pry_opts)
+            UI::ConsoleYield.install! # (lines typed in the pane hand the GVL to the render thread; a Pry of our own loads Pry in #start)
             @host.start
+            UI::ConsoleYield.install!
             @host.on_output = method(:echo_output) # (does nothing unless Tiles.echo_wake armed it for a key)
             # A Pry of our own (:thread) reads through the global Reline,
             # whose Ctrl-]/F2 bindings (ConsoleKeys) act on the screen that

@@ -171,14 +171,19 @@ module MB::Sound
     end
 
     # Keys the sink types for +scenario+: [[seconds from the start, bytes]].
-    def keys_for(scenario, warm, seconds, key_rate: nil)
+    #
+    # +text+ (typing): the keys typed, cycled, instead of x (an escape
+    # sequence such as "\e[A", Up, is one key; ux-friction-12: Ruby code
+    # and history recalls, as people type).
+    def keys_for(scenario, warm, seconds, key_rate: nil, text: nil)
       case scenario
       when :typing
         t = warm + 0.3
         list = []
         k = 0
+        typed = text ? text.gsub('\\e', "\e").scan(/\e\[[A-D]|./m) : ['x'] # (a typed backslash-e is Escape)
         while t < warm + seconds
-          list << [t, (k % 20 == 19) ? "\x15" : 'x'] # (Ctrl-U clears the line now and then)
+          list << [t, (k % 20 == 19) ? "\x15" : typed[k % typed.length]] # (Ctrl-U clears the line now and then)
           # (0.15 s apart plus a step of the golden ratio's fraction of a
           # 60 Hz frame, so keys land at every phase of the frame grid:
           # at 0.15 s every key came at the same phase of a 60 or 120 fps
@@ -612,6 +617,7 @@ module MB::Sound
       during: [nil, 'Console lines typed during the recording, separated by " ;; ", spread evenly over it (into the REPL pane; with no screen, run on a thread as a console would)', String],
       design_line: [nil, 'design: the console line that opens the sound-design screen (default: the acid bass)', String],
       key_rate: [nil, 'design: knob turns per second by arrow keys (default 8.3; 0 for none, e.g. an LFO patch held)', Float],
+      type_text: [nil, 'typing: the keys typed, cycled, instead of x (e.g. "bg :b, L.gen.dorian_melody\\e[A"; \\e[A is Up)', String],
       out_latency: [nil, 'Output latency the null output reports, in buffers (a device\'s queue: meters and scopes show what is heard)', Float],
       smooth: [false, 'ui.smooth :on: every-buffer snapshots, snapshot-timed frames, and echo wake (the default since ui-looks-1; see --smooth-off)'],
       smooth_off: [false, 'ui.smooth :off: none of the three (as MB_SOUND_UI_SMOOTH=0); the parts\' own options turn single ones back on'],
@@ -660,7 +666,7 @@ module MB::Sound
           part = File.join(tmp, "#{sc}.json")
           # (the options parsed, passed on: ARGV is consumed by now)
           args = ['-s', p.seconds.to_s, '--warm', p.warm.to_s, '--size', p.size, '--sink', kind.to_s, '--look', p.look.to_s, '--fps', p.fps.to_s]
-          { min_frames: '--min-frames', bps: '--bps', esc_us: '--esc-us', cell_us: '--cell-us', frame_us: '--frame-us', latency: '-L', sink_cpus: '--sink-cpus', buffer: '--buffer', out_latency: '--out-latency', design_line: '--design-line', key_rate: '--key-rate', alloc: '--alloc', queue_ms: '--queue-ms', device_period: '--device-period', demo: '--demo', demo_go: '--demo-go', line: '--line', during: '--during', present: '--present', vsync: '--vsync', pace: '--pace' }.each do |k, flag|
+          { min_frames: '--min-frames', bps: '--bps', esc_us: '--esc-us', cell_us: '--cell-us', frame_us: '--frame-us', latency: '-L', sink_cpus: '--sink-cpus', buffer: '--buffer', out_latency: '--out-latency', design_line: '--design-line', key_rate: '--key-rate', type_text: '--type-text', alloc: '--alloc', queue_ms: '--queue-ms', device_period: '--device-period', demo: '--demo', demo_go: '--demo-go', line: '--line', during: '--during', present: '--present', vsync: '--vsync', pace: '--pace' }.each do |k, flag|
             v = p.public_send(k)
             args.push(flag, v.to_s) unless v.nil?
           end
@@ -713,7 +719,7 @@ module MB::Sound
         slave.winsize = [rows, cols]
         t0 = UIBench.now
         sink_out = File.join(tmp, "sink_#{sc}.json")
-        keys = UIBench.keys_for(sc, warm, p.seconds, key_rate: p.key_rate)
+        keys = UIBench.keys_for(sc, warm, p.seconds, key_rate: p.key_rate, text: p.type_text)
         pid = fork do
           slave.close
           UIBench.sink(master, rows, cols, cfg, keys, sink_out, t0)

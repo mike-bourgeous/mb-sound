@@ -61,6 +61,8 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     expect(wait.('=> :t2')).to eq(true), text.call
     type.("warn 'tiles warning'\r")
     expect(wait.('tiles warning')).to eq(true), text.call
+    type.("Integer(:not_a_number)\r") # (ux-friction-12: `# raised:`)
+    expect(wait.("can't convert Symbol into Integer")).to eq(true), text.call
     type.("sleep 0.3; :slept\r") # (take-timing-1: a line's wall time)
     expect(wait.('=> :slept')).to eq(true), text.call
     type.("take.save_debug '#{debug_path}'\r")
@@ -87,6 +89,9 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     expect(after.("puts 'in the tiles'; $stderr.puts \"tiles \\e[1merr\\e[0m\"; 7 * 8")).to include('  # printed: in the tiles', '  # printed: tiles err', '  # printed: => 56')
     expect(after.("warn 'tiles warning'")).to include('  # printed: tiles warning')
     expect(after.('sleep 0.3; :slept')).to eq(['  # printed: => :slept'])
+    i = lines.index('    Integer(:not_a_number)')
+    expect(lines[i + 3]).to start_with("  # raised: TypeError: can't convert Symbol into Integer (at "), debug
+    expect(lines.grep(/\A  # raised: /).length).to eq(1)
     expect(took).to all(satisfy { |_, l| l.match?(/\A  # took (<1 ms|\d+ ms|\d+\.\d\d s)\z/) })
     seconds = took['sleep 0.3; :slept'].then { |l| l.end_with?(' ms') ? l[/\d+/].to_f / 1000 : l[/[\d.]+/].to_f }
     expect(seconds).to be_between(0.3, 10) # (from the line's start to its next prompt)
@@ -103,7 +108,7 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     # The plain take: the same script without the comments
     plain = File.read(plain_path)
     expect(plain).not_to include('# printed')
-    strip = ->(s) { s.lines.reject { |l| l.start_with?('  # printed', '  # took', '  # still running', '  # from its start', '  # Console output as comments', '  # lines ') || l.include?('# skipped (foreground): take.save') }.join.sub(/\d+ console lines\./, 'N console lines.') }
+    strip = ->(s) { s.lines.reject { |l| l.start_with?('  # printed', '  # took', '  # raised', '  # still running', '  # from its start', '  # Console output as comments', '  # lines ') || l.include?('# skipped (foreground): take.save') }.join.sub(/\d+ console lines\./, 'N console lines.') }
     expect(strip.(debug)).to eq(strip.(plain))
   ensure
     begin

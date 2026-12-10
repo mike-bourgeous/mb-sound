@@ -174,6 +174,19 @@ module MB
             target[0].finish_line(target[1]) if target.is_a?(Array)
           end
 
+          # The console's line raised +exception+ to the prompt
+          # (bin/sound.rb's exception handler, on the console's thread):
+          # the running line keeps it for a debug take's `# raised:` line
+          # (Take#note_raised; ux-friction-12).  Never raises.
+          def raised(exception)
+            return unless @installed && Thread.current.equal?(@console)
+            target = @lock.synchronize { @target }
+            target[0].note_raised(target[1], exception) if target.is_a?(Array)
+            nil
+          rescue StandardError
+            nil
+          end
+
           # Keeps +text+ as if this thread printed it (text that never
           # reaches $stdout or $stderr: the UI's messages, lines printed
           # above the tiles' prompt).

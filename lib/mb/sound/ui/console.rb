@@ -34,7 +34,10 @@ module MB
           if layout.nil? && at.nil? && color.nil? && look.nil? && mouse.nil? && nav_esc.nil? && UI.screen.nil?
             return UI::Pending.new
           end
-          UI.show(layout, at: at, color: color, look: look, mouse: mouse, nav_esc: nav_esc) && UI.facade
+          # (building a screen and its first frames runs on the console's
+          # thread: it hands the GVL to the render thread whenever that
+          # waits; ux-friction-12)
+          Internal.yielding_to_render { UI.show(layout, at: at, color: color, look: look, mouse: mouse, nav_esc: nav_esc) } && UI.facade
         end
 
         # The virtual keyboard: KEYS mode in the tiled screen (the computer

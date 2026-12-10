@@ -3,6 +3,15 @@ require 'json'
 # bin/ui_bench.rb (ui-perf-1): a scenario on a pty read by a model
 # terminal, reporting the frame instruments and the sink's view.
 RSpec.describe('bin/ui_bench.rb') do
+  # ux-friction-12: Ruby code and history recalls instead of x
+  it 'types the keys of --type-text, cycled, an escape sequence as one key, Ctrl-U every twentieth' do
+    load File.expand_path('../../bin/ui_bench.rb', __dir__) unless defined?(MB::Sound::UIBench)
+    keys = MB::Sound::UIBench.keys_for(:typing, 0, 4, text: 'ab\e[Ac').map(&:last)
+    expect(keys.first(8)).to eq(['a', 'b', "\e[A", 'c', 'a', 'b', "\e[A", 'c'])
+    expect(keys[19]).to eq("\x15")
+    expect(MB::Sound::UIBench.keys_for(:typing, 0, 1).map(&:last).uniq).to eq(['x'])
+  end
+
   it 'runs the tiles with the song against a model terminal and reports frames, panes, the sink, and the audio' do
     json = tmp_path('bench.json')
     # (--min-frames: a loaded machine painted 0-5 frames in the second;

@@ -58,6 +58,8 @@ module MB
           # (`session.clear`, `session.reset`: the console has no
           # `session` variable)
           suggestions.replace(["Session.current (the console's session; clear_set empties its set: #{CLEAR_SET[/\((.*)\)/, 1]})"])
+        elsif console && !e.is_a?(NoMethodError) && (hint = CONSTANT_GUESSES[e.name])
+          suggestions.replace([hint])
         elsif console && !e.is_a?(NoMethodError) && (hint = session_name_hint(e.name))
           suggestions.unshift(hint)
         elsif e.is_a?(NoMethodError) && (e.receiver.is_a?(Symbol) rescue false) && MB::Sound.respond_to?(e.name) && !Symbol.method_defined?(e.name)
@@ -112,9 +114,24 @@ module MB
         "Sample[#{p}] (the file as a Sample: play it; .reverse plays it backward, .slices(16) cuts it, " \
           "track :keys, Sample[#{p}].instrument puts it on a track's keys)"
       }
+      # (ux-friction-12: the maintainer's `bake :a`, then `bounce :a`, to
+      # turn what track :a plays into audio; no console command is named
+      # bake, since Clip#bake writes MIDI transforms into a clip)
+      BAKE_TRACK = ->(*) {
+        'capture_audio(4.bars, on: :bar) (records what plays, the master bus, into a Sample), ' \
+          'bounce(graph, 4.bars) (renders a graph offline into a Sample), or clip.bake(echo(...)) (a transform\'s notes written into a clip)'
+      }
       GUESSES = {
+        bake: BAKE_TRACK, freeze_track: BAKE_TRACK,
         attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK, gain: FADER_ON_TRACK, trim: FADER_ON_TRACK, volume: FADER_ON_TRACK, vol: FADER_ON_TRACK, fader: FADER_ON_TRACK,
         sample: SAMPLE_FILE, load_sample: SAMPLE_FILE, read_sample: SAMPLE_FILE,
+      }.freeze
+
+      # Constants typed at the prompt that live elsewhere, and where
+      # (ux-friction-12: the maintainer's `YJIT.stat` suggested
+      # MB::Sound::JIT): name => suggestion.
+      CONSTANT_GUESSES = {
+        YJIT: 'RubyVM::YJIT (RubyVM::YJIT.runtime_stats; MB::Sound::JIT is mb-sound\'s switch that turns it on)',
       }.freeze
 
       # Console words (bare or called) with no command, and what they meant

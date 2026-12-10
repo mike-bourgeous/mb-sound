@@ -18,6 +18,12 @@ module MB
       #     rec = bounce(2.bars, bpm: 138.75) { tr808(grid(16, kick: 'X.....x...X.....', snare: '....X.......X...')) }
       #     bass = reese.bounce(1.bar, root: F1)
       def bounce(*graphs, bpm: nil, channels: 1, root: 60, gain: 1.0, name: nil, &block)
+        # (ux-friction-12: the maintainer's `bounce :a` and `bounce :a,
+        # 4.bars` for track :a, read as a preset name)
+        if (n = graphs.find { |g| g.is_a?(Symbol) }) && Session.existing&.arrangement&.tracks&.key?(n)
+          raise ArgumentError, "bounce renders graphs offline, not tracks: #{n.inspect} is a track; capture_audio(4.bars, on: :bar) records " \
+            "what plays (the master bus) into a Sample, and bounce(graph, 4.bars) renders the graph you give it"
+        end
         length = graphs.pop if graphs.last.is_a?(Numeric) || graphs.last.is_a?(Length)
         raise ArgumentError, 'Give bounce a length (bounce(graph, 2.bars) or bounce(2.bars) { graph })' if length.nil?
         raise ArgumentError, 'Give bounce graphs or a block, not both' if block && !graphs.empty?

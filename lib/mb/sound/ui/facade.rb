@@ -285,7 +285,11 @@ module MB
 
         def method_missing(name, *args, **opts, &block)
           s = screen
-          return s.public_send(name, *args, **opts, &block) if s.respond_to?(name)
+          # (`ui.show :tracks` and the like build panes on the console's
+          # thread, 1-9 ms GVL holds per pane in the container: it hands
+          # the GVL to the render thread whenever that waits;
+          # ux-friction-12)
+          return Internal.yielding_to_render { s.public_send(name, *args, **opts, &block) } if s.respond_to?(name)
           return super unless respond_to_missing?(name)
           hint =
             case mode
