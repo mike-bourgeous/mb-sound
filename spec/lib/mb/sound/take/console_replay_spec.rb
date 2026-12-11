@@ -220,7 +220,7 @@ RSpec.describe(MB::Sound::Take::ConsoleReplay) do
     expect(p.slice(:dropouts, :gvl_waits, :gvl_ms, :gvl_longest_ms, :gvl_longest_holder, :render_max_ms, :gc_collections, :gc_ms, :yjit_ms)).to eq(
       dropouts: 2, gvl_waits: 3, gvl_ms: 2.0, gvl_longest_ms: 1.25, gvl_longest_holder: 'main', render_max_ms: 3.5, gc_collections: 4, gc_ms: 20.0, yjit_ms: 12.5)
     text = result.to_s
-    expect(text).to include('dropouts', 'gc 1, gvl 1', 'GVL holders while the render thread waited', 'main 1.5, ui 0.5', 'Still varies')
+    expect(text).to include('dropouts', 'causes: gc 1, gvl 1', 'Dropout causes and GVL holders', 'GVL: main 1.5, ui 0.5', 'Still varies')
     expect(text.lines.grep(/\A1 /).length).to eq(1)
     json = JSON.parse(File.read(result.json))
     expect(json['summary'].map { |x| [x['arm'], x['dropouts']] }).to eq([['on', [2]]])

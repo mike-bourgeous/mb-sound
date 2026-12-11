@@ -552,16 +552,16 @@ module MB
 
           def to_s
             out = []
-            out << format('%-4s %-10s %8s %-26s %10s %9s %10s %11s %8s %8s %7s',
-              'run', 'arm', 'dropouts', 'causes', 'GVL waits', 'GVL ms', 'longest ms', 'render max', 'GC', 'GC ms', 'YJIT ms')
+            out << format('%-4s %-10s %8s %10s %9s %10s %11s %8s %8s %7s',
+              'run', 'arm', 'dropouts', 'GVL waits', 'GVL ms', 'longest ms', 'render max', 'GC', 'GC ms', 'YJIT ms')
             @runs.each_with_index do |r, i|
               p = r[:probe]
               if p.nil?
                 out << format('%-4d %-10s %s', i + 1, r[:arm], "failed: #{r[:error]}")
                 next
               end
-              out << format('%-4d %-10s %8d %-26s %10d %9.1f %10s %11.1f %8s %8.1f %7s',
-                i + 1, r[:arm], p[:dropouts], causes_text(p[:causes]), p[:gvl_waits], p[:gvl_ms],
+              out << format('%-4d %-10s %8d %10d %9.1f %10s %11.1f %8s %8.1f %7s',
+                i + 1, r[:arm], p[:dropouts], p[:gvl_waits], p[:gvl_ms],
                 p[:gvl_longest_ms] ? format('%.1f', p[:gvl_longest_ms]) : '-', p[:render_max_ms].to_f,
                 "#{p[:gc_collections]}/#{p[:gc_majors]}", p[:gc_ms].to_f, p[:yjit_ms] ? format('%.0f', p[:yjit_ms]) : '-')
             end
@@ -571,14 +571,17 @@ module MB
               out << format('%-10s dropouts %s; GVL waits %s (%s ms); longest wait %s ms; render max %s ms; GC %s (%s ms); YJIT %s ms',
                 s[:arm], s[:dropouts].join(' '), s[:gvl_waits].join(' '), s[:gvl_ms].map { |x| x.round(1) }.join(' '),
                 s[:gvl_longest_ms].map { |x| x ? x.round(1) : '-' }.join(' '), s[:render_max_ms].map { |x| x.to_f.round(1) }.join(' '),
-                s[:gc].join(' '), s[:gc_ms].map { |x| x.to_f.round } .join(' '), s[:yjit_ms].map { |x| x ? x.round : '-' }.join(' '))
+                s[:gc].join(' '), s[:gc_ms].map { |x| x.to_f.round }.join(' '), s[:yjit_ms].map { |x| x ? x.round : '-' }.join(' '))
+              out << format('%-10s   causes: %s', '', causes_text(s[:causes]))
             end
-            holders = @runs.filter_map { |r| r[:probe] && [r[:arm], r[:probe][:gvl_by]] }
-            unless holders.empty?
+            probed = @runs.each_with_index.select { |r, _| r[:probe] }
+            unless probed.empty?
               out << ''
-              out << 'GVL holders while the render thread waited (ms, per run):'
-              holders.each_with_index do |(arm, by), i|
-                out << format('  %-4d %-10s %s', i + 1, arm, by.empty? ? '-' : by.sort_by { -_2 }.first(5).map { |k, v| "#{k} #{v.round(1)}" }.join(', '))
+              out << 'Dropout causes and GVL holders while the render thread waited (ms), per run:'
+              probed.each do |r, i|
+                by = r[:probe][:gvl_by]
+                out << format('  %-4d %-10s %s', i + 1, r[:arm], causes_text(r[:probe][:causes]))
+                out << format('  %-4s %-10s %s', '', '', by.empty? ? 'GVL: -' : "GVL: #{by.sort_by { -_2 }.first(5).map { |k, v| "#{k} #{v.round(1)}" }.join(', ')}")
               end
             end
             out.concat(@notes.map { |n| n.to_s })
@@ -592,9 +595,10 @@ module MB
 
           private
 
+          # "queue_shrink 71, device 28, gc 11" (most first).
           def causes_text(causes)
-            return '-' if causes.nil? || causes.empty?
-            causes.map { |k, v| "#{k} #{v}" }.join(', ')[0, 26]
+            return 'no dropouts' if causes.nil? || causes.empty?
+            causes.sort_by { |k, v| [-v, k.to_s] }.map { |k, v| "#{k} #{v}" }.join(', ')
           end
         end
 
