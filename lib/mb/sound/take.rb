@@ -304,6 +304,18 @@ module MB
         line
       end
 
+      # A copy of the take's Lines, oldest first (see Line).
+      def lines
+        @mutex.synchronize { @lines.dup }
+      end
+
+      # The library writes line +l+ made live (save, collect, promote:
+      # recorded as its choices by Library::Saving and LibraryMethods),
+      # which its replay skips.
+      def library_writes(l)
+        l.choices.to_a.filter_map { |kind, key, _| kind == :save ? 'save' : (kind == :library ? key.to_s : nil) }.uniq
+      end
+
       # The code of the last +n+ console lines, oldest first ([[Stamp
       # issued, code], ...]; ui.note keeps them with each UI note).
       def recent_lines(n = 8)
@@ -584,7 +596,23 @@ module MB
       end
 
       # A Replay of this take (see Replay), as #save would write it.
-      def replay
+      #
+      # With +console: true+, types the take's lines into new consoles at
+      # the times they were typed instead, with the dropout probe on, and
+      # returns the table of what each run's probe saw (a
+      # ConsoleReplay::Result; take-replay-1, for latency A/B tests): this
+      # take, or the saved take at +path+.  Options go to ConsoleReplay
+      # (+arms:+, +rounds:+, +out:+, +output:+, ...).
+      #
+      #     take.replay(console: true)
+      #     take.replay('tmp/takes/take_x.rb', console: true, arms: [0, :on, :all], rounds: 2)
+      def replay(path = nil, console: false, **opts)
+        if console
+          return ConsoleReplay.new(path || self, **opts).run
+        end
+        raise ArgumentError, "take.replay(#{path.inspect}) replays a file in consoles (console: true); a saved take replays offline as a script: ruby #{path}" if path
+        raise ArgumentError, "take.replay takes options only with console: true (got #{opts.keys.map(&:inspect).join(', ')})" unless opts.empty?
+
         lines = @mutex.synchronize { @lines.reject(&:skipped) }
         Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta) do |r|
           midi.each { |name, rows| r.midi(rows, input: name) }
@@ -763,13 +791,6 @@ module MB
         end
       end
 
-      # The library writes line +l+ made live (save, collect, promote:
-      # recorded as its choices by Library::Saving and LibraryMethods),
-      # which its replay skips.
-      def library_writes(l)
-        l.choices.to_a.filter_map { |kind, key, _| kind == :save ? 'save' : (kind == :library ? key.to_s : nil) }.uniq
-      end
-
       def foreground?(code)
         return false if code.to_s.match?(TRANSPORT_PLAY) # (`play` alone starts the transport: replays need it)
         FOREGROUND.include?(code.to_s[/\A\s*([a-z_]+[!?]?)/, 1])
@@ -825,3 +846,4 @@ end
 require_relative 'take/replay'
 require_relative 'take/reader'
 require_relative 'take/output'
+require_relative 'take/console_replay'

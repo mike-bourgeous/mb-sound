@@ -2399,7 +2399,13 @@ module MB
         printed, how long each line took (`# took 1.84 s`), and the error
         a line raised (`# raised: ...`), as comments, for debugging;
         a replay never writes to your library: its `save` lines keep the
-        graph in memory for later `preset` lines).  `rec`/`capture` record MIDI into armed tracks
+        graph in memory for later `preset` lines).  `take.replay(console:
+        true)` types the take into a new console on a terminal of its own
+        instead, a key at a time, each line at the time it was typed, with
+        `dropouts` on, and prints a table of what the probe saw;
+        `take.replay('take.rb', console: true, arms: [0, :on, :all],
+        rounds: 2)` compares console settings in alternating runs
+        (`bin/ui_bench.rb --take take.rb --arms 0,on,all`).  `rec`/`capture` record MIDI into armed tracks
         (loops follow the timeline's phase; `align: :launch` starts from
         what you played first; `cc: true` keeps the mod wheel, other CCs,
         bend, and pressure in the clip, `cc: :split` in a clip of their own,
