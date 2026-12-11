@@ -14,6 +14,7 @@ RSpec.describe('script runner scripts', :smoke) do
   out_dir = File.join(SpecTmp::ROOT, 'smoke_out')
   infile = File.join(out_dir, 'smoke_effect_input.flac')
   play_mod = File.join(out_dir, 'smoke_play.mod') # (bin/play.rb's module, written below)
+  replay_take = File.join(out_dir, 'smoke_take.rb') # (bin/ui_bench.rb --take's synthetic take, written below)
   shared_env = { 'MB_SOUND_CHECK_SHARED' => '1' } # (as the around hook below sets for the forks)
 
   before(:context) do
@@ -24,6 +25,18 @@ RSpec.describe('script runner scripts', :smoke) do
     w = ModuleWriter
     w.mod(play_mod, samples: [{ name: 'saw', data: w.saw(2000), loop: [1000, 2000] }],
                     patterns: [w.pattern(4, { [0, 0] => { note: 60, sample: 1 }, [8, 1] => { note: 67, sample: 1 } })], orders: [0])
+    File.write(replay_take, <<~'TAKE')
+      require 'mb-sound'
+      MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, ends: 2r, seconds: 4.0) do |r|
+        r.line 0r, [0r], <<~'RUBY'
+          bg :a, 220.hz.triangle.at(-20.db).for(1.bar)
+        RUBY
+        # skipped (foreground): ui :tiles
+        r.line 1r, [], <<~'RUBY'
+          6 * 7
+        RUBY
+      end.main(ARGV, __FILE__)
+    TAKE
     # Longest first (the full drums_808 render, the granular song)
     keys = SmokeRuns.selected_keys
     first = keys.select { |k| k.include?('full') || k.include?('granular') }
@@ -315,6 +328,25 @@ RSpec.describe('script runner scripts', :smoke) do
       data = JSON.parse(File.read(spawn_json))
       expect(data['marks'].map { |m| m['label'] }.uniq).to eq(['spawn'])
       expect(data['marks'].length).to be >= 3
+    end
+  end
+
+  # A take typed into a real console (take-replay-1): bin/sound.rb on a pty,
+  # its lines at their times, the dropout probe's table; about 12 s
+  describe 'bin/ui_bench.rb --take' do
+    replay_out = File.join(out_dir, 'smoke_console_replay')
+    replay_json = File.join(out_dir, 'smoke_console_replay.json')
+    runs.add('ui_bench take', "bin/ui_bench.rb --take #{replay_take.shellescape} --arms on --output null --cps 40 --max-gap 0.5 --out #{replay_out.shellescape} -j #{replay_json.shellescape}",
+      env: shared_env)
+
+    it 'types a take into a console and tables what its dropout probe saw', smoke_run: 'ui_bench take' do
+      text, status = runs.take('ui_bench take')
+      expect(status).to be_success, text
+      expect(text).to include('Console replay: 3 of 3 lines typed', 'GVL waits', 'Still varies', "JSON: #{replay_json}")
+      run = JSON.parse(File.read(replay_json))['runs'][0]
+      expect(run['error']).to be_nil, text
+      expect(run['lines'].map { |l| l['code'] }).to eq(['bg :a, 220.hz.triangle.at(-20.db).for(1.bar)', 'ui :tiles', '6 * 7'])
+      expect(run['probe']).to include('dropouts', 'gvl_waits', 'render_max_ms')
     end
   end
 

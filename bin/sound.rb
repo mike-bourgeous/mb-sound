@@ -187,6 +187,13 @@ MB::Sound::UI::AbovePrompt.install!
 # piped input a line at a time, as Pry 0.14 did.
 Pry.config.multiline = false unless $stdin.tty?
 
+# A console started with $MB_SOUND_CHECKOUT_TMP (an agent's, or a console
+# replay's: MB::Sound::Take::ConsoleReplay) keeps its line history there, as
+# it keeps its takes (MB::Sound::Take.data_dir), not in the user's own
+if (console_scratch = MB::Sound::Internal.checkout_tmp_override)
+  Pry.config.history_file = File.join(console_scratch, 'pry_history')
+end
+
 # Work around issue introduced in pry-byebug 3.10.x that breaks Pry when
 # launched from a console script like this one.
 #

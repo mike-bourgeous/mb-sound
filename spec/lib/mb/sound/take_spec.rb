@@ -946,4 +946,17 @@ RSpec.describe(MB::Sound::Take) do
   it 'gives the user data directory per platform' do
     expect(described_class.data_dir).to end_with('mb-sound/takes')
   end
+
+  # take-replay-1: a console started with MB_SOUND_CHECKOUT_TMP (an
+  # agent's, a console replay's) autosaves and saves its takes there, so
+  # it never pushes the user's own autosaves out
+  it 'keeps takes under MB_SOUND_CHECKOUT_TMP when it is set' do
+    dir = tmp_path('scratch')
+    ENV['MB_SOUND_CHECKOUT_TMP'] = dir
+    expect(described_class.data_dir).to eq(File.join(dir, 'takes'))
+    expect(described_class.tmp_dir).to eq(File.join(dir, 'takes'))
+    ENV.delete('MB_SOUND_CHECKOUT_TMP')
+    expect(described_class.data_dir).to end_with('mb-sound/takes')
+    expect(described_class.tmp_dir).to end_with('/tmp/takes')
+  end
 end
