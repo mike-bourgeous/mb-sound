@@ -32,6 +32,7 @@
 #     bin/ui_bench.rb -S tiles --sink throttle --bps 200000
 #     bin/ui_bench.rb -S tiles,plot --size 40x140 -j /tmp/ui_bench.json
 #     bin/ui_bench.rb -S tiles -L low                   # 256-frame writes (the :low profile)
+#     bin/ui_bench.rb --take tmp/takes/take_x.rb --arms 0,on,all --rounds 2   # a take typed into real consoles, per arm
 #
 # Runs the same on the Mac container (it prints the machine it ran on).
 
@@ -635,7 +636,29 @@ module MB::Sound
       no_song: [false, 'Play nothing but --line (no song or demo; e.g. --line "bg 120.hz.ramp.filter(:lowpass, cutoff: 2.hz.ramp.at(3000..150))")'],
       pace: [nil, 'The painter\'s pacing (ui.pace): terminal (the default: frame writes spaced for the --present terminal\'s short timer) or exact', Symbol],
       quiet_header: [false, 'Skip the header line (one scenario of a multi-scenario run)'],
+      take: [nil, 'Replay a saved take in real consoles instead of a scenario: its lines typed into bin/sound.rb on a pty at their times, at a typing pace, with the dropout probe on (MB::Sound::Take::ConsoleReplay)', String],
+      arms: ['on', 'With --take: the arms, comma-separated: MB_SOUND_CONSOLE_YIELD values (0, on = unset, all) or NAME=VALUE settings, joined by + (e.g. 0,on,all or on,MB_SOUND_YJIT=0,all+RUBY_THREAD_TIMESLICE=4)', String],
+      rounds: [1, 'With --take: runs per arm, alternating (A B C A B C)', 1..100],
+      output: [:default, 'With --take: the console\'s output: default (the sound card natively), null, or null_device (the real DeviceOutput on miniaudio\'s null card: a container\'s sound card)', Symbol],
+      out: [nil, 'With --take: the folder for the runs\' files (default: tmp/console_replay/<time> of the main checkout, or under $MB_SOUND_CHECKOUT_TMP)', String],
+      seed: [1, 'With --take: the typing jitter\'s seed', Integer],
+      cps: [10.0, 'With --take: typing speed in keys per second', 1.0..100.0],
+      max_gap: [nil, 'With --take: at most this many seconds between two lines (shortens long pauses)', Float],
+      foreground: [false, 'With --take: also type the foreground lines a take keeps as comments (play, plot, ...; ui lines are always typed, ui notes never)'],
     ) { |_args, p|
+      if p.take
+        # A take replayed in real consoles (each arm's rounds alternating),
+        # one table for all of them
+        rows, cols = p.size.split('x').map(&:to_i)
+        result = Take::ConsoleReplay.new(p.take, arms: p.arms, rounds: p.rounds, output: p.output, out: p.out, seed: p.seed, cps: p.cps,
+                                         max_gap: p.max_gap, foreground: p.foreground, latency: p.latency, size: [rows, cols]).run
+        puts '', result
+        if p.json
+          FileUtils.cp(result.json, p.json)
+          puts "JSON: #{p.json}"
+        end
+        next
+      end
       ENV['AUDIO_PROFILE'] = p.latency.to_s if p.latency
       UI::Feed.every_buffer = UI::FrameRate.snapshot_timed = UI::Tiles.echo_wake = false if p.smooth_off
       UI::Feed.every_buffer = UI::FrameRate.snapshot_timed = UI::Tiles.echo_wake = true if p.smooth
