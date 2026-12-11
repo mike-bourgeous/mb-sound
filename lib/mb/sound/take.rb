@@ -687,16 +687,23 @@ module MB
       end
 
       # Where `take.save :tmp` writes: mb-sound's tmp/takes/ in a checkout,
-      # else the user data directory's tmp/takes (Internal.scratch_dir).
+      # else the user data directory's tmp/takes (Internal.scratch_dir);
+      # takes/ of $MB_SOUND_CHECKOUT_TMP when set (see .data_dir).
       def self.tmp_dir
-        Internal.scratch_dir('takes')
+        o = Internal.checkout_tmp_override
+        o ? File.join(o, 'takes') : Internal.scratch_dir('takes')
       end
 
       # The user data directory for takes: $XDG_DATA_HOME/mb-sound/takes
       # (~/.local/share/mb-sound/takes) on Linux, ~/Library/Application
-      # Support/mb-sound/takes on macOS.
+      # Support/mb-sound/takes on macOS.  Where the console autosaves its
+      # take and `take.save` writes with no path.  A console started with
+      # $MB_SOUND_CHECKOUT_TMP (an agent's, or a console replay's) keeps
+      # its takes in takes/ there instead (take-replay-1: their autosaves
+      # pushed the user's own out of the newest AUTOSAVE_KEEP).
       def self.data_dir
-        Internal.user_data_dir('takes')
+        o = Internal.checkout_tmp_override
+        o ? File.join(o, 'takes') : Internal.user_data_dir('takes')
       end
 
       # How long the take has run, in seconds of the session's output (a
