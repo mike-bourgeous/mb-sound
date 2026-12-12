@@ -49,6 +49,8 @@ module MB
       # times 128 plus LSB); it prints back as [MSB, LSB].  A plain
       # controller stays an Integer (`cc: 74`).
       class ParamNumber < Data.define(:kind, :number)
+        include MB::Sound::OneLinePrint
+
         KINDS = %i[rpn nrpn cc14].freeze
 
         # Returns +value+ as a ParamNumber (a ParamNumber; a Hash { nrpn:

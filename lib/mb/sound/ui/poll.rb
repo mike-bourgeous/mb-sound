@@ -530,7 +530,7 @@ module MB
                 kind, text = Poll.midi_text(e.bytes.bytes)
                 yield kind, text, e.channel && e.channel + 1, frame if kind
               end
-              decoded.each { |pe| yield(*Poll.param_text(pe), pe.channel + 1, (pe.time * rate.to_i).floor) }
+              decoded.each { |pe| yield(*Poll.param_text(pe), pe.channel + 1, frame_of(pe, rate)) }
             end
           end
 
@@ -544,8 +544,15 @@ module MB
 
           private
 
+          # The Session frame decoded Event +pe+ landed on (an Integer rate
+          # times its Rational time: exact).
+          def frame_of(pe, rate)
+            r = rate.to_i
+            (pe.time * r).floor
+          end
+
           def emit(rate)
-            @decoder.emitted.dup.each { |pe| yield(*Poll.param_text(pe), pe.channel + 1, (pe.time * rate.to_i).floor) }
+            @decoder.emitted.dup.each { |pe| yield(*Poll.param_text(pe), pe.channel + 1, frame_of(pe, rate)) }
           end
         end
 

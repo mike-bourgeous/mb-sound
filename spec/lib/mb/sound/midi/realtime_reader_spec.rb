@@ -74,7 +74,7 @@ RSpec.describe(MB::Sound::MIDI::RealtimeReader) do
 
       # (three messages in two periods: two together, one 37 frames later,
       # straddling a period boundary)
-      wait_until(timeout: 2) { out.connections.any? { |c| c != out.port } }
+      wait_until!('the output connected to the reader', timeout: 2) { out.connections.any? { |c| c != out.port } }
       start = MB::Sound::FastAudio.jack_frame_time + 4 * period - 20
       out.write_at(start, 0xb0, 99, 1)
       out.write_at(start, 0xb0, 98, 23)

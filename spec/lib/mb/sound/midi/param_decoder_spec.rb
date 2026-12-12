@@ -42,7 +42,7 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
       expect(out.last.param.to_h.slice(:kind, :msb, :lsb, :value, :msb_received, :lsb_received, :step)).to eq(
         kind: :rpn, msb: 0, lsb: 0, value: (12 << 7) | 50, msb_received: true, lsb_received: true, step: false
       )
-      expect(out.last.to_s).to include('rpn 0:0 Bend Range = 1586')
+      expect(out.last.to_s).to include('param/ch1 rpn 0:0 = 1586') # (names: UI::Poll.param_text)
     end
 
     it 'detects a controller pair whose MSB is re-sent unchanged: two controllers for the first change, one value from the second' do

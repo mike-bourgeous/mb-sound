@@ -500,7 +500,7 @@ module MB
                  when :bend then "#{MB::M.sigfigs(value, 4)}#{" (#{MB::M.sigfigs(bend_semitones, 4)} st)" if bend_range}"
                  when :sysex then "#{bytes.bytesize} bytes"
                  when :program then Program.show(value).to_s
-                 when :param then "#{ParamNames.label(param.kind, note)} = #{raw}#{param.step ? ' step' : (param.lsb_received ? (param.msb_received ? '' : ' (lsb only)') : ' (msb only)')}"
+                 when :param then "#{param.kind == :cc14 ? "cc #{note}+#{note + 32}" : "#{param.kind} #{note >> 7}:#{note & 127}"} = #{raw}#{param.step ? ' step' : (param.lsb_received ? (param.msb_received ? '' : ' (lsb only)') : ' (msb only)')}"
                  else value.inspect
                  end
           # (shown counted from 1, as synths show channels and programs;

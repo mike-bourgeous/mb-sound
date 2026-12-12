@@ -71,13 +71,13 @@ RSpec.describe('bin/midi/midi_cc_chart.rb', :aggregate_failures) do
     expect(status).to be_success, err
     expect(out).not_to include("\e[?1049h") # (no screen)
     expect(out).to include("Reading MIDI from #{path} (all channels)")
-    expect(out).to match(/^ +0\.\d\d  cc 74 Brightness = 100 ch1$/).and match(/^ +0\.\d\d  cc 1 Mod Wheel = 64 ch2$/)
+    expect(out).to match(/^ +0\.\d{3}  cc 74 Brightness = 100 ch1$/).and match(/^ +0\.\d{3}  cc 1 Mod Wheel = 64 ch2$/)
     expect(out).to match(/^ 70 +│ +│ +│ +│ +│ 100/)
 
     out, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, '--channel', '2', path)
     expect(status).to be_success, err
     expect(out).to include('(channel 2)')
-    expect(out).to match(/^ +0\.\d\d  cc 1 Mod Wheel = 64 ch2$/)
+    expect(out).to match(/^ +0\.\d{3}  cc 1 Mod Wheel = 64 ch2$/)
     expect(out).not_to match(/ch1$/) # (plain lines: channel 2's events only)
     expect(out).to match(/^ +0 │ +│ 64 │[ │]*$/) # (channel 2's CC 1 only, not channel 1's CC 7)
     expect(out).not_to match(/│ 100/)
