@@ -43,9 +43,10 @@ RSpec.describe(MB::Sound::MIDI::Ports, :aggregate_failures) do
       expect { ports.choose(jack_list, 'KRONOS', :out) }.to raise_error(ports::Ambiguous) { |e|
         expect(e.candidates).to eq([kronos, mio_kronos])
         expect(e.message).to eq(<<~TEXT.chomp)
-          2 MIDI destinations match "KRONOS"; say more of the name, e.g.:
-            "KRONOS _ SOUND"  (KORG INC- KRONOS: KRONOS _ SOUND)
-            "mioXL Korg KRONOS"  (iConnectivity mioXL: mioXL Korg KRONOS)
+          2 MIDI destinations match "KRONOS"; say more of the name:
+            KORG INC- KRONOS     KRONOS _ SOUND
+            iConnectivity mioXL  Korg KRONOS
+            e.g. "KRONOS _ SOUND" or "Korg KRONOS"
         TEXT
       }
       # each suggestion finds its port alone
@@ -68,20 +69,18 @@ RSpec.describe(MB::Sound::MIDI::Ports, :aggregate_failures) do
       expect(ports.choose(jack_list, 'kronos piano', :out)).to be_nil
     end
 
-    it 'keeps a missing name\'s error short: the closest few devices, each once, by short name' do
+    it 'lists every device once when nothing matches, grouped, without bridge paths or ALSA numbers' do
       e = ports.send(:not_found, 'KRONOS DIN', :out, jack_list + alsa_list)
       expect(e).to be_a(ports::NotFound)
-      lines = e.message.lines.map(&:chomp)
-      expect(lines[0]).to start_with('No MIDI destination matches "KRONOS DIN"')
-      expect(lines[0]).to end_with('Closest:')
-      expect(lines.length).to eq(1 + ports::CLOSEST + 1)
-      expect(lines[1..2]).to eq(['  KORG INC- KRONOS: KRONOS _ SOUND', '  iConnectivity mioXL: mioXL Korg KRONOS'])
-      expect(lines.last).to eq('  (4 more: midi_ports :out lists them all)')
-      expect(e.message).not_to include('40:', 'usb-') # (no ALSA numbers or bridge paths; ALSA's names of the same ports left out)
+      expect(e.message).to eq(<<~TEXT.chomp)
+        No MIDI destination matches "KRONOS DIN" (did you mean "KRONOS _ SOUND"?).  Destinations:
+          KORG INC- KRONOS     KRONOS _ SOUND
+          iConnectivity mioXL  Korg KRONOS · DIN 2 · DIN 3 · DIN 4 · DIN 5 · DIN 6 · DIN 7 · DIN 8
+      TEXT
       expect(e.names.length).to eq(18) # (every port, for midi_ports and callers)
 
-      short = ports.send(:not_found, /nope/, :out, jack_list.first(2))
-      expect(short.message).to eq("No MIDI destination matches /nope/.  Destinations:\n  KORG INC- KRONOS: KRONOS _ SOUND\n  iConnectivity mioXL: mioXL Korg KRONOS")
+      short = ports.send(:not_found, /nope/, :out, [])
+      expect(short.message).to eq("No MIDI destination matches /nope/.  Destinations:\n  (none)")
     end
 
     it 'finds inputs by the same tiers, taking the first of several' do
@@ -168,7 +167,7 @@ RSpec.describe(MB::Sound::MIDI::Ports, :aggregate_failures) do
     it 'says what is there, with a did-you-mean, when nothing matches' do
       expect { MB::Sound::MIDI::Ports.find('mbspec_kronoss', :out) }.to raise_error(MB::Sound::MIDI::Ports::NotFound) { |e|
         expect(e.message).to match(/No MIDI destination matches "mbspec_kronoss" \(did you mean "mbspec_kronos"\?\)/)
-        expect(e.message).to include('  mbspec_sq80:MIDI 1')
+        expect(e.message).to match(/^  mbspec_sq80 +MIDI 1$/)
         expect(e.names).to include('mbspec_kronos:MIDI 1')
       }
     end

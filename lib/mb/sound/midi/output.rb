@@ -95,7 +95,7 @@ module MB
             # Searches the other APIs too (see Input.find_port)
             @api, index, @connected_to, lists = Input.find_port(connect, kind: :output, api: api)
             unless index
-              raise ArgumentError, "No MIDI destination matches #{connect.inspect}.  Destinations:\n#{Input.port_list(lists)}"
+              raise ArgumentError, "No MIDI destination matches #{connect.inspect}.  Destinations:\n#{Input.port_list(lists, kind: :output)}"
             end
           end
 
