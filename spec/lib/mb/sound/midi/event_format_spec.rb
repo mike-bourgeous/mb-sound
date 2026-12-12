@@ -40,6 +40,21 @@ RSpec.describe(MB::Sound::MIDI::EventFormat, :aggregate_failures) do
     expect(full.row([0xB0, 1, 3], time: 2000).plain).to start_with(' 2000.000          ch1')
   end
 
+  it 'always shows a time since that is the difference of the two times shown (a sweep of random times)' do
+    rng = Random.new(1234)
+    # (odd sixteenths of a second are exact half milliseconds in binary)
+    times = Array.new(2000) { |i| i.even? ? rng.rand(4000) / 16.0 : rng.rand * 250 }.sort
+    prev = nil
+    times.each do |t|
+      text = full.row([0xB0, 1, 1], time: t).plain
+      shown = text[0, 9].to_r
+      if prev
+        expect(text[10, 8].strip.to_r).to eq(shown - prev), text
+      end
+      prev = shown
+    end
+  end
+
   it 'fits a terminal width: the bytes first, then names, then the time since' do
     sysex = [0xF0, *Array.new(30, 1), 0xF7]
     texts = ->(w) {
