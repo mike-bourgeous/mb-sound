@@ -334,6 +334,61 @@ RSpec.describe('UI round 4 feed') do
       end
     end
 
+    # clip-editor-2 (the maintainer's "Right away"): the clip editor's
+    # lines say on: :now, landing as a swap that keeps the loop's phase,
+    # so only the edited note sounds different, at once.
+    it 'lands a note edit given on: :now at once, in the loop\'s phase' do
+      render = ->(edit) {
+        ss = new_session(channels: 1)
+        out = []
+        MB::Sound::Session.with_context(session: ss) do
+          ss.arrangement.track(:bass) { |c| c.tone.saw.at(0.1) * c.amp_env(0.001, 0.05, 0.5, 0.01) }
+          ss.arrangement.play(:bass, riff_a)
+          240.times do |i|
+            if edit && i == 150 # (bar 2, a quarter in)
+              e = MB::Sound.tweak(:bass, transpose: 12, notes: 1, on: :now)
+              expect(e.lands.pos).to eq(5/4r)
+            end
+            out << ss.process_buffer(800)[0].dup
+          end
+        end
+        SpecBuffers.join(out)
+      }
+      a = render.(false)
+      b = render.(true)
+      bar = 96000
+      diff = ->(from, to) { (a[(bar * from).to_i...(bar * to).to_i] - b[(bar * from).to_i...(bar * to).to_i]).abs.max }
+      expect(diff.(0, 5/4r)).to eq(0)
+      expect(diff.(11/8r, 3/2r)).to be > 0.01 # (the next A2 an octave up: 1/8 after the edit)
+      expect(diff.(3/2r + 1/96r, 13/8r)).to eq(0) # (A1 on its step, in phase; after A2's release)
+    end
+
+    # clip-editor-2 (the maintainer's "Set + arm"): an edit of a stopped
+    # track sets the clip its next launch plays, without launching it.
+    it 'sets a stopped track\'s clip without launching it, one undo step' do
+      MB::Sound::Session.with_context(session: s) do
+        arr.go(:one)
+        bars(1)
+        MB::Sound.stop(:bass, on: :now)
+        bars(1)
+        expect(s.playing_after_queue?(:bass)).to eq(false)
+        v2 = MB::Sound.tweak(:bass, transpose: 12, notes: 0, on: :now)
+        expect(v2.name).to eq(:riff_a_v2)
+        v3 = MB::Sound.tweak(:bass, :reverse)
+        expect(arr.tracks[:bass].clip).to equal(v3)
+        bars(2)
+        expect(s.playing_after_queue?(:bass)).to eq(false)
+        expect(lane(:bass).slots.map(&:key)).to include('riff_a_v2', 'riff_a_v3')
+        expect(s.undo_steps.last(2).map(&:label)).to eq(['tweak :bass, transpose: 12, notes: 0 -> :riff_a_v2', 'tweak :bass, :reverse -> :riff_a_v3'])
+        MB::Sound.undo
+        expect(arr.tracks[:bass].clip).to equal(v2)
+        MB::Sound.bg(:bass)
+        bars(1)
+        expect(s.playing_after_queue?(:bass)).to eq(true)
+        expect(lane(:bass).playing).to eq(lane(:bass).slots.index { |c| c.key == 'riff_a_v2' })
+      end
+    end
+
     it 'explains wrong note edits' do
       MB::Sound::Session.with_context(session: s) do
         arr.go(:one)
