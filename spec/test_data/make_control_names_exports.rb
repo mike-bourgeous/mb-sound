@@ -2,10 +2,12 @@
 # printed form of the library's own controller specs (Notes::GM_CONTROLS,
 # Notes::RESONANCE_AMOUNT, the sustain pedals, unnamed ControlSpecs, a
 # voice's and transforms' unnamed controllers), as ACID XML
-# parameter maps, control lists, and the specs' names and params.  Made on
-# the commit before control-names-1 moved those names into
-# MIDI::ControlNames; spec/lib/mb/sound/midi/control_names_spec.rb checks
-# the same text byte for byte, so the move changes no export.
+# parameter maps, control lists, and the specs' names and params.  First
+# made on the commit before control-names-1 moved those names into
+# MIDI::ControlNames (the move changed no byte), rewritten once on purpose
+# for the names of unnamed controllers (derived from context, else the
+# shared table's); spec/lib/mb/sound/midi/control_names_spec.rb checks
+# the same text byte for byte, so any other change to an export shows.
 #
 # Run: bundle exec ruby spec/test_data/make_control_names_exports.rb
 require 'bundler/setup'
