@@ -250,11 +250,16 @@ RSpec.describe(MB::Sound::MIDI::Export) do
                                  realtime: false, raise_errors: true)
       begin
         MB::Sound::Session.with_context(session: s) do
-          looping_set
+          set = looping_set
+          # (a track reading a sound file: the set goes to the render as a
+          # bundle holding a copy, since documents read only their own files)
+          sample = MB::Sound::Sample[File.expand_path('spec/test_data/arp_a7.flac')]
+          set.track(:smp) { |c| c.sampler(sample) }
+          set.scene(:b, x: MB::Sound.seq(MB::Sound::E4, MB::Sound::G4).n4.loop, y: MB::Sound.seq(MB::Sound::C2).n2.loop, smp: MB::Sound.seq(MB::Sound::C4).n2.loop)
           MB::Sound.flow(play: false) { a 1; b 1 }
           r = MB::Sound.save_midi(tmp_path('set.mid'))
         end
-        expect(r.tracks.map(&:first)).to eq(%w[x y])
+        expect(r.tracks.map(&:first)).to eq(%w[x y smp])
         expect(r.length).to eq(2r)
         expect(s.players).to be_empty
       ensure

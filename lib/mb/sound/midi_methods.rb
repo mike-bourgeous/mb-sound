@@ -144,12 +144,14 @@ module MB
         MIDI::Export.check_path(path, overwrite)
         song = block
         unless song
-          text = MIDI::Export.set_text(Session.current.arrangement)
-          song = -> { MIDI::Export.play_set(text) }
+          doc, tmp = MIDI::Export.save_set(Session.current.arrangement)
+          song = -> { MIDI::Export.play_set(doc) }
         end
         job = MIDI::Export::SongJob.new(path.to_s, stop_at_jump: bars.nil? && to.nil?, one_section: section, channels: channels, name: name)
         render_session(MIDI::Export.sink(path), bars: bars, from: from, to: to, preroll: preroll, bpm: bpm, mastering: {}, midi_export: job, &song)
         job.result
+      ensure
+        FileUtils.rm_rf(tmp) if tmp
       end
 
       private def midi_import_path(filename)

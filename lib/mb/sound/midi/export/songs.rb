@@ -1,3 +1,6 @@
+require 'fileutils'
+require 'tmpdir'
+
 module MB
   module Sound
     module MIDI
@@ -64,22 +67,31 @@ module MB
           out
         end
 
-        # The Ruby that loads the current set (+arrangement+'s tracks,
-        # scenes, knobs, and flow) into a render (GraphIO.dump; its
-        # warnings print), or raises if it has no flow.
-        def self.set_text(arrangement)
+        # Saves the current set (+arrangement+'s tracks, scenes, knobs,
+        # and flow) as a set document in a new temporary directory, for a
+        # render to load (GraphIO.save: a bundle with copies of the files
+        # the set reads, since loaded documents read only files beside
+        # them; its warnings print).  Raises if it has no flow.  Returns
+        # [document path, directory]; the caller removes the directory.
+        def self.save_set(arrangement)
           unless TransportMethods.loaded_flow(arrangement)
             raise ArgumentError, 'save_midi: no flow to play (flow do ... end, or demo); ' \
                                  "give the song as a block (save_midi('song.mid', bars: 16) { ... }) or a clip (save_midi 'riff.mid', riff)"
           end
-          GraphIO.dump(arrangement)
+          dir = Dir.mktmpdir('mb-sound-midi-export')
+          begin
+            [GraphIO.save(File.join(dir, "set#{GraphIO::EXTENSION}"), arrangement), dir]
+          rescue StandardError
+            FileUtils.rm_rf(dir)
+            raise
+          end
         end
 
-        # Loads set document +text+ into the current Session (a render's)
-        # and plays its flow from the start.
-        def self.play_set(text)
+        # Loads set document +source+ (a path or document text) into the
+        # current Session (a render's) and plays its flow from the start.
+        def self.play_set(source)
           session = Session.current
-          doc = GraphIO.load(text, session: session)
+          doc = GraphIO.load(source, session: session)
           form = (doc.respond_to?(:form) && doc.form) || TransportMethods.loaded_flow(session.arrangement)
           raise ArgumentError, 'save_midi: the set has no flow to play' unless form
           MB::Sound.play_form(form)
