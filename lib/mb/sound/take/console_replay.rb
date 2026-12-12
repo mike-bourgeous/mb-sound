@@ -36,14 +36,16 @@ module MB
       # other foreground lines, or lines whose library writes a replay
       # skips (`foreground: true` and `notes: true` type those first two
       # kinds too).  When: a live take (Take.current) knows when each line
-      # was typed (Take::Line#started); a saved take knows the timeline
+      # was typed (Take::Line#started), and so does a take saved with
+      # take.save_debug (`# typed at 12.34 s`: seconds since the take
+      # began; take-typed-at-1).  Other saved takes know only the timeline
       # position each line was issued at, so those times are positions
       # turned into seconds at the take's tempo (its `bpm` lines
       # included), and a foreground line without a position goes between
       # the positions of what other threads printed around it (`# printed
-      # at`, in takes saved with take.save_debug).  Time the timeline
-      # stood still (nothing playing) isn't in a saved take: those lines
-      # follow each other as soon as the console is ready.
+      # at`, in debug takes from before `# typed at`).  Time the timeline
+      # stood still (nothing playing) isn't in those: their lines follow
+      # each other as soon as the console is ready.
       #
       # Files: everything a run writes goes under +out+ (a folder per run:
       # MB_SOUND_CHECKOUT_TMP points there, so the probe's files, the
@@ -198,6 +200,7 @@ module MB
         class FileRead
           SKIPPED = /\A#\s*skipped \(foreground\): (.*)\z/
           TOOK = /\A#\s*took (<1 ms|\d+ ms|[\d.]+ s)\z/
+          TYPED = /\A#\s*typed at (-?\d+(?:\.\d+)?) s\z/
           PRINTED_AT = /\A#\s*printed at ([^,:]+?)(?:, epoch (\d+))?: /
           LIBRARY = /skipped in replay \(a replay does not write to your library\)/
 
@@ -235,6 +238,8 @@ module MB
                 events << [line, :skipped, { code: m[1] }]
               elsif (m = t.match(TOOK))
                 events << [line, :took, { seconds: took_seconds(m[1]) }]
+              elsif (m = t.match(TYPED))
+                events << [line, :typed, { seconds: m[1].to_f }]
               elsif (m = t.match(PRINTED_AT))
                 pos = literal_text(m[1])
                 events << [line, :printed, { pos: pos, epoch: m[2].to_i }] if pos.is_a?(Numeric)
@@ -264,6 +269,9 @@ module MB
                 rows << { code: h[:code], pos: nil, epoch: nil, skipped: true }
               when :took
                 rows.last[:took] = h[:seconds] if rows.last
+              when :typed
+                # (after its line's heredoc or `# skipped` comment, as :took)
+                rows.last[:typed] = h[:seconds] if rows.last && !rows.last.key?(:printed_at)
               when :library
                 library = true
               when :printed
@@ -274,9 +282,35 @@ module MB
             place(rows)
           end
 
-          # Times for the rows (seconds from the first line).
+          # Times for the rows (seconds from the first line): when every
+          # line says when it was typed (`# typed at`), those; else from
+          # positions (#reconstruct).
           def place(rows)
             lines = rows.reject { |r| r.key?(:printed_at) }
+            raise ArgumentError, 'the take has no lines' if lines.empty?
+            return reconstruct(rows) unless lines.all? { |r| r[:typed] }
+
+            t0 = lines.first[:typed]
+            last_at = 0.0
+            lines.each_with_index.map do |r, i|
+              at = [r[:typed] - t0, last_at].max
+              last_at = at
+              entry(i, r, at)
+            end
+          end
+
+          # An Entry for row +r+ at +at+ seconds.
+          def entry(index, r, at)
+            code = r[:code].to_s
+            reason = r[:skipped] ? ConsoleReplay.left_out(code, foreground: @foreground, notes: @notes) : nil
+            reason ||= 'a library write' if r[:library]
+            Entry.new(index: index, code: code, at: at, typed: reason.nil?, reason: reason, took: r[:took])
+          end
+
+          # Times from the rows' timeline positions at the take's tempo,
+          # with foreground lines between the printed positions around
+          # them (takes without `# typed at`).
+          def reconstruct(rows)
             base = nil
             last_at = 0.0
             last_epoch = 0
@@ -302,12 +336,8 @@ module MB
               end
               at = [at.to_f, last_at].max
               last_at = at
-              code = r[:code].to_s
-              reason = r[:skipped] ? ConsoleReplay.left_out(code, foreground: @foreground, notes: @notes) : nil
-              reason ||= 'a library write' if r[:library]
-              entries << Entry.new(index: entries.length, code: code, at: at, typed: reason.nil?, reason: reason, took: r[:took])
+              entries << entry(entries.length, r, at)
             end
-            raise ArgumentError, 'the take has no lines' if lines.empty?
             entries
           end
 
