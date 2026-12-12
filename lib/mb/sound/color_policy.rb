@@ -64,6 +64,22 @@ module MB
         Thread.current[:mb_sound_color_text] = was
       end
 
+      # +text+ in the terminal UI theme's +role+ color (MB::Term::Themes:
+      # :text, :dim, :key, :name, :title, :warn, ...; 256 colors), bold
+      # when asked or when the theme draws the role bold, on a dim shade
+      # for +bg+: what a pane draws in that role, as SGR sequences for text
+      # printed outside a screen (Tables, bin/midi/midi_events.rb's lines;
+      # MIDI::EventFormat#ansi).  Check .color? first: this always colors.
+      def sgr(text, role, bold: false, bg: false)
+        fg = MB::Term::Themes.rgb(role)
+        codes = []
+        codes << 1 if bold || MB::Term::Themes.bold?(role)
+        codes << MB::Term::ANSI.color(fg, :ansi256, false) if fg
+        codes << '48;5;236' if bg
+        return text if codes.empty?
+        "\e[#{codes.join(';')}m#{text}\e[0m"
+      end
+
       # +text+ without SGR color codes.
       def strip(text)
         text.to_s.gsub(SGR, '')

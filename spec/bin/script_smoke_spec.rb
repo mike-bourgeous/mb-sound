@@ -309,6 +309,22 @@ RSpec.describe('script runner scripts', :smoke) do
     end
   end
 
+  # bin/midi/midi_events.rb prints a line per event through a pipe (every
+  # column, no colors) and ends with the file (midi-events-1; the terminal
+  # and forwarding: spec/bin/midi/midi_events_spec.rb), about 3 s
+  describe 'bin/midi/midi_events.rb (a pipe)' do
+    runs.add('midi_events plain', 'bin/midi/midi_events.rb spec/test_data/mod_wheel.mid', env: shared_env)
+
+    it 'prints a line per event with the time since the one before, then the end of the file', smoke_run: 'midi_events plain' do
+      text, status = runs.take('midi_events plain')
+      expect(status).to be_success, text
+      expect(text).not_to include("\e[")
+      expect(text).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'Mod Wheel', '-- end of mod_wheel.mid: ')
+      expect(text).to match(/ch1  cc {14}1 +\d+ Mod Wheel /)
+      expect(text).to match(/^ +\d+\.\d{3} +\+\d\.\d{3} ch1  cc /)
+    end
+  end
+
   # The dropout probe plays live (it refuses renders): a few seconds on
   # miniaudio's null device with stalls injected, about 10 s
   describe 'bin/dropout_probe.rb' do
