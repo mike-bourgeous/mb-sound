@@ -114,6 +114,7 @@ require_relative 'support/env_restore' # (OUTPUT_TYPE and friends put back after
 # stream on one raises (MB_SOUND_SPEC_DEVICES=1 allows them; ux-friction-12)
 require_relative 'support/device_guard'
 DeviceGuard.install!
+require_relative 'support/example_defaults' # (the shared settings reset before examples and files)
 require_relative 'support/transport_guard'
 require_relative 'support/session_guard'
 require_relative 'support/take_line_guard'
@@ -219,22 +220,8 @@ RSpec.configure do |config|
     # output opened, when an around hook's context comes first: fixes-16)
     raw = SessionGuard.default_session
     raw.close if raw && !raw.equal?(default) && (raw.running? || SessionGuard.leftovers(raw))
-    MB::Sound::Tuning.default.reset
-    # The default transport starts every example at 0, 120 BPM, 4/4: a
-    # Session made without its own transport moves it, and an example that
-    # forgot `MB::Sound.rewind` (or loaded a set's `bpm 126`) shifted every
-    # later example in its process (ux-r3-session, 2026-10-17: a drum
-    # machine a sample late, a spy's stamps 14 buffers late).
-    t = MB::Sound::Sequence.transport
-    t.seek(0) unless t.position.zero?
-    t.reset_tempo(120) unless t.bpm == 120 && t.tempo_map.static? # (a ramp left from bar 9 would have stayed)
-    t.meter(1, at: 0) unless t.meters.length == 1 && t.bar_length(0) == 1
-    t.reset_key unless t.keys.length == 1 && t.key == MB::Sound::MusicalKey.default
-    MB::Sound::Session.default.master_gain = MB::Sound::Session::DEFAULT_MASTER_GAIN
-    MB::Sound::Session.default.master_gain_post = false
-    MB::Sound.seed(MB::Sound::Internal.default_seed) # random phases etc. don't depend on example order
-    MB::Sound::Notes.control_smoothing = MB::Sound::Notes::CONTROL_SMOOTHING
-    MB::Sound::Notes.bend_smoothing = MB::Sound::Notes::BEND_SMOOTHING
+    # Tuning, transport, master gain, seed, smoothing (support/example_defaults.rb)
+    ExampleDefaults.reset
     # The plan layer's "folded 0 * x" notice prints once per kind of node
     # per process, so whichever example folds first would print it
     # (failing it; see support/warning_guard.rb).  Off here; the Plan::Fold
@@ -252,6 +239,15 @@ RSpec.configure do |config|
     # (nor the user's drum map files: specs give their own folders;
     # drum-grid-1)
     MB::Sound::Sequence::DrumMap.only = []
+  end
+
+  # The same shared settings before each file's before(:all) hooks, so a
+  # render made once for a whole file doesn't hear what the example run
+  # before it left (support/example_defaults.rb).  (RSpec runs a
+  # configuration's before(:context) for top-level groups only: a nested
+  # group's before(:all) still sees what its parent's set.)
+  config.before(:context) do
+    ExampleDefaults.reset
   end
 
   # rspec-expectations config goes here. You can use an alternate
