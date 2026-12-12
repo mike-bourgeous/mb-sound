@@ -104,26 +104,26 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
     it 'runs a tweak line for each edit, on the note under the cursor or the selection' do
       st[:pitch] = 52
       st[:t] = 1/8r
-      expect(codes(key(st, :shift_arrow, :right))).to eq(['tweak :bass, move: 1/16r, notes: 1'])
+      expect(codes(key(st, :shift_arrow, :right))).to eq(['tweak :bass, move: 1/16r, notes: 1, on: :now'])
       expect(st[:t]).to eq(3/16r) # (the cursor goes with the note)
-      expect(codes(key(st, :nudge, -1))).to eq(['tweak :bass, move: -1/128r, notes: 1'])
-      expect(codes(key(st, :transpose, 12))).to eq(['tweak :bass, transpose: 12, notes: 1'])
+      expect(codes(key(st, :nudge, -1))).to eq(['tweak :bass, move: -1/128r, notes: 1, on: :now'])
+      expect(codes(key(st, :transpose, 12))).to eq(['tweak :bass, transpose: 12, notes: 1, on: :now'])
       st[:pitch] = 64
-      expect(codes(key(st, :lengthen, 1))).to eq(['tweak :bass, lengthen: 1/16r, notes: 1'])
-      expect(codes(key(st, :velocity, 5))).to eq(['tweak :bass, velocity: 0.5, notes: 1'])
-      expect(codes(key(st, :mark, :accent))).to eq(['tweak :bass, accent: false, notes: 1'])
-      expect(codes(key(st, :mark, :slide))).to eq(['tweak :bass, slide: true, notes: 1'])
-      expect(codes(key(st, :quantize))).to eq(['tweak :bass, quantize: 1/16r, notes: 1'])
-      expect(codes(key(st, :duplicate))).to eq(['tweak :bass, duplicate: 3/16r, notes: 1']) # (3/16 long now: copied right after)
-      expect(codes(key(st, :delete))).to eq(['tweak :bass, :delete, notes: 1'])
+      expect(codes(key(st, :lengthen, 1))).to eq(['tweak :bass, lengthen: 1/16r, notes: 1, on: :now'])
+      expect(codes(key(st, :velocity, 5))).to eq(['tweak :bass, velocity: 0.5, notes: 1, on: :now'])
+      expect(codes(key(st, :mark, :accent))).to eq(['tweak :bass, accent: false, notes: 1, on: :now'])
+      expect(codes(key(st, :mark, :slide))).to eq(['tweak :bass, slide: true, notes: 1, on: :now'])
+      expect(codes(key(st, :quantize))).to eq(['tweak :bass, quantize: 1/16r, notes: 1, on: :now'])
+      expect(codes(key(st, :duplicate))).to eq(['tweak :bass, duplicate: 3/16r, notes: 1, on: :now']) # (3/16 long now: copied right after)
+      expect(codes(key(st, :delete))).to eq(['tweak :bass, :delete, notes: 1, on: :now'])
       st[:t] = 0r
       st[:pitch] = 60
       r = key(st, :toggle)
-      expect(codes(r)).to eq(['tweak :bass, add: [0r, 1/16r, C4]'])
+      expect(codes(r)).to eq(['tweak :bass, add: [0r, 1/16r, C4], on: :now'])
       expect(r.last).to be_a(ui::PaneKeys::Audition)
-      expect(codes(key(st, :step, 1))).to eq(['tweak :bass, shift: 1/16r, from: 0r'])
-      expect(codes(key(st, :step, -1))).to eq(['tweak :bass, shift: -1/16r, from: 0r'])
-      expect(codes(key(st, :undo))).to eq(['undo'])
+      expect(codes(key(st, :step, 1))).to eq(['tweak :bass, shift: 1/16r, from: 0r, on: :now'])
+      expect(codes(key(st, :step, -1))).to eq(['tweak :bass, shift: -1/16r, from: 0r, on: :now'])
+      expect(codes(key(st, :undo))).to eq(['undo on: :now'])
     end
 
     it 'enters notes from the lower row: a new note, or the cursor note moved to it' do
@@ -132,10 +132,10 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
       st[:t] = 1/16r
       st[:octave] = 3
       r = key(st, :note, 4)
-      expect(codes(r)).to eq(['tweak :bass, add: [1/16r, 1/16r, E3]'])
+      expect(codes(r)).to eq(['tweak :bass, add: [1/16r, 1/16r, E3], on: :now'])
       st[:lane] = 0
       st[:t] = 0r
-      expect(codes(key(st, :note, 2))).to eq(['tweak :bass, transpose: 2, notes: 0']) # (C3 -> D3)
+      expect(codes(key(st, :note, 2))).to eq(['tweak :bass, transpose: 2, notes: 0, on: :now']) # (C3 -> D3)
       expect(key(st, :octave, 1)).to eq('note entry from C4')
     end
 
@@ -146,7 +146,7 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
       st[:pitch] = 55
       st[:t] = 1/4r
       expect(key(st, :select)).to eq('2 selected (Esc clears)')
-      expect(codes(key(st, :velocity, 9))).to eq(['tweak :bass, velocity: 0.9, notes: [0, 2]'])
+      expect(codes(key(st, :velocity, 9))).to eq(['tweak :bass, velocity: 0.9, notes: [0, 2], on: :now'])
       expect(pane.key_escape(st)).to eq('selection cleared')
       expect(pane.key_escape(st)).to be_nil
     end
@@ -172,11 +172,11 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
       draw(ks, esnap(kit, track: :drums))
       ks[:lane] = 1
       ks[:t] = 1/16r
-      expect(codes(key(ks, :toggle))).to eq(['tweak :drums, add: [1/16r, 1/16r, 38], row: :sd'])
+      expect(codes(key(ks, :toggle))).to eq(['tweak :drums, add: [1/16r, 1/16r, 38], row: :sd, on: :now'])
       ks[:t] = 1/4r
-      expect(codes(key(ks, :delete))).to eq(['tweak :drums, :delete, notes: 1, row: :sd']) # (the new hit is note 0 now)
+      expect(codes(key(ks, :delete))).to eq(['tweak :drums, :delete, notes: 1, row: :sd, on: :now']) # (the new hit is note 0 now)
       expect(key(ks, :note, 0)).to include('plays a kit')
-      expect(codes(key(ks, :step, 1))).to eq(['tweak :drums, shift: 1/16r, from: 1/4r, row: :bd', 'tweak :drums, shift: 1/16r, from: 1/4r, row: :sd', 'tweak :drums, shift: 1/16r, from: 1/4r, row: :hh'])
+      expect(codes(key(ks, :step, 1))).to eq(['tweak :drums, shift: 1/16r, from: 1/4r, row: :bd, on: :now', 'tweak :drums, shift: 1/16r, from: 1/4r, row: :sd, on: :now', 'tweak :drums, shift: 1/16r, from: 1/4r, row: :hh, on: :now'])
     end
   end
 
@@ -280,7 +280,7 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
       expect(wait_until { tweak_lines.().length >= 2 }).to eq(true), term.text
       term.type('a')
       expect(wait_until { tweak_lines.().length >= 3 }).to eq(true), term.text
-      expect(tweak_lines.()).to eq(['tweak :bass, move: 1/16r, notes: 1', 'tweak :bass, transpose: 1, notes: 1', 'tweak :bass, accent: false, notes: 1'])
+      expect(tweak_lines.()).to eq(['tweak :bass, move: 1/16r, notes: 1, on: :now', 'tweak :bass, transpose: 1, notes: 1, on: :now', 'tweak :bass, accent: false, notes: 1, on: :now'])
       expect(@session.undo_steps.map(&:label).grep(/\Atweak :bass/).length).to eq(3)
       expect(arr.tracks[:bass].clip.events.find { |e| e.start == 3/16r }.to_h.slice(:value, :accented, :velocity)).to eq(value: 53, accented: nil, velocity: 0.75)
       expect(tiles.mode_problems).to eq([])

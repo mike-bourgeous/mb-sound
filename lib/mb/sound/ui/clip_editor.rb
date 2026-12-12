@@ -187,7 +187,7 @@ module MB
             on 'f', :mark, :flam, help: 'accent, slide, flam', label: 'a ` f'
             on 'D', :duplicate, help: 'duplicate right after it'
             on 'Q', :quantize, help: 'quantize to the grid'
-            on 'u', :undo, help: 'undo'
+            on 'u', :undo, help: 'undo (now)'
             group 'Editor: grid, view'
             on 'G', :grid, help: 'grid finer (1/64: back to 1/4)'
             on 'T', :triplet, help: 'triplet grid'
@@ -329,7 +329,8 @@ module MB
             audition(state, n)
           end
 
-          def key_undo(_state) = PaneKeys::Run['undo', 'undo']
+          # (now, like the edits: `undo on: :now`)
+          def key_undo(_state) = PaneKeys::Run['undo on: :now', 'undo']
 
           def key_close(_state) = :close
 
@@ -647,7 +648,12 @@ module MB
             secs.clamp(0.1, AUDITION)
           end
 
-          def line(state, text) = "tweak #{state[:track].inspect}, #{text}"
+          # An edit's console line.  It lands now, as a swap that keeps the
+          # loop's phase, so each edit is heard at once (the maintainer's
+          # pick, 2026-12-12: "Right away"); the line says `on: :now` so a
+          # take replays it the same way (typed tweak lines keep the
+          # track's launch point).
+          def line(state, text) = "tweak #{state[:track].inspect}, #{text}, on: :now"
 
           def run(state, lines, note)
             note = "#{note} (generated: baked to its first cycle as events(...))" if state[:baked]
