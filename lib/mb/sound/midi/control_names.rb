@@ -12,12 +12,28 @@ module MB
       # to 31.  Unnamed (undefined) controllers have no name.
       #
       #     MB::Sound::MIDI::ControlNames.short(74)   # => "Brightness"
-      #     MB::Sound::MIDI::ControlNames.full(74)    # => "Sound Controller 5 (brightness)"
+      #     MB::Sound::MIDI::ControlNames.full(74)    # => "Sound Controller 5 (brightness / cutoff)"
       #     MB::Sound::MIDI::ControlNames.label(74)   # => "cc 74 Brightness"
       #     MB::Sound::MIDI::ControlNames.label(3)    # => "cc 3"
       #
-      # Notes::GM_CONTROLS names the controllers its voice nodes read; a
-      # spec checks that every one of those numbers is named here.
+      # It is the one table of controller names (control-names-1; the
+      # maintainer: "use a single shared control name table, with specific
+      # users allowed to set a custom name that preserves export").  A user
+      # of the table whose names reach a file format declares its own names
+      # for the controllers where they differ, as data where it lives, and
+      # reads every name through that view; controllers it doesn't name
+      # read the shared short names:
+      #
+      #     NAMES = MB::Sound::MIDI::ControlNames.with(:notes, 1 => 'Modulation')
+      #     NAMES[1]    # => "Modulation" (ACID XML maps and control lists keep it)
+      #     NAMES[74]   # => "Brightness" (the shared name)
+      #     MB::Sound::MIDI::ControlNames.for(:notes)   # => the same view
+      #
+      # Notes::GM_CONTROLS, Notes::RESONANCE_AMOUNT, and the sustain pedals
+      # (MIDI::Transform::Sustain::CONTROL_SPECS) take their names this way;
+      # spec/lib/mb/sound/midi/control_names_spec.rb checks their exports
+      # byte for byte against spec/test_data/control_names_exports.txt and
+      # that no controller name is written into lib/ beside its number.
       module ControlNames
         # { number => [short name, full standard name] } for 0..31 and
         # 64..127 (32..63 come from 0..31 as their LSBs).
@@ -60,9 +76,9 @@ module MB
           83 => ['General 8', 'General Purpose Controller 8'],
           84 => ['Portamento Ctrl', 'Portamento Control'],
           88 => ['Hi-Res Velocity', 'High Resolution Velocity Prefix'],
-          91 => ['Reverb', 'Effects 1 Depth (reverb send)'],
+          91 => ['Reverb Send', 'Effects 1 Depth (reverb send)'],
           92 => ['Tremolo', 'Effects 2 Depth (tremolo)'],
-          93 => ['Chorus', 'Effects 3 Depth (chorus send)'],
+          93 => ['Chorus Send', 'Effects 3 Depth (chorus send)'],
           94 => ['Detune', 'Effects 4 Depth (detune / celeste)'],
           95 => ['Phaser', 'Effects 5 Depth (phaser)'],
           96 => ['Data +1', 'Data Increment'],
@@ -91,6 +107,66 @@ module MB
 
         # "cc N Name" (or "cc N" for unnamed ones), frozen.
         LABELS = Array.new(128) { |n| (NAMES[n] ? "cc #{n} #{NAMES[n][0]}" : CC_TEXT[n]).freeze }.freeze
+
+        # A table user's view of the names (see .with): +view[number]+ is
+        # its own name for the controller, else the shared short name, else
+        # nil.  Frozen.
+        class View
+          # The user's name (a Symbol: :notes).
+          attr_reader :user
+
+          # Its own names: { number => name } (frozen).
+          attr_reader :overrides
+
+          def initialize(user, overrides)
+            @user = user
+            @overrides = overrides
+            @names = Array.new(128) { |n| overrides[n] || NAMES[n]&.first }.freeze
+            freeze
+          end
+
+          # The name controller +number+ has for this user, or nil.
+          def [](number)
+            @names.fetch(number)
+          end
+
+          def inspect = "#<#{self.class.name} #{@user.inspect} #{@overrides.inspect}>"
+        end
+
+        @views = {}
+
+        # Declares table user +user+'s own names (+overrides+: { number =>
+        # name }, only where they differ from the shared short names) and
+        # returns its View.  Declaring the same user again with other names
+        # raises (one declaration, where the user lives).
+        def self.with(user, overrides = {})
+          raise ArgumentError, "Table users are Symbols (got #{user.inspect})" unless user.is_a?(Symbol)
+          overrides = overrides.to_h { |n, name|
+            raise ArgumentError, "Controller numbers are 0 to 127 (got #{n.inspect})" unless n.is_a?(Integer) && n.between?(0, 127)
+            raise ArgumentError, "Controller names are Strings (got #{name.inspect})" unless name.is_a?(String)
+            raise ArgumentError, "#{user.inspect} names cc #{n} #{name.inspect}, as the shared table does: leave it out" if name == NAMES[n]&.first
+            [n, name.dup.freeze]
+          }.freeze
+          old = @views[user]
+          return old if old && old.overrides == overrides
+          raise ArgumentError, "#{user.inspect} already declared its controller names (#{old.overrides.inspect})" if old
+          @views[user] = View.new(user, overrides)
+        end
+
+        # The View table user +user+ declared with .with (raises KeyError
+        # naming the users for one that declared none).
+        def self.for(user)
+          @views.fetch(user) { raise KeyError, "No controller names declared for #{user.inspect} (users: #{@views.keys.map(&:inspect).join(', ')}; ControlNames.with declares them)" }
+        end
+
+        # Every declared View, by user.
+        def self.views
+          @views.dup.freeze
+        end
+
+        # The shared names as a View with no overrides (what a user that
+        # declares nothing reads).
+        SHARED = View.new(:shared, {}.freeze)
 
         module_function
 

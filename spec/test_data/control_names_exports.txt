@@ -1,0 +1,569 @@
+== specs
+[1, "Modulation", :modulation, "Mod wheel (vibrato depth for NotePitch#vibrato)"]
+[2, "Breath", :breath, nil]
+[4, "Foot", :foot, nil]
+[5, "Portamento Time", :portamento_time, "Glide time in seconds (NotePitch#glide(:gm))"]
+[7, "Volume", :volume, nil]
+[8, "Balance", :balance, nil]
+[10, "Pan", :pan, nil]
+[11, "Expression", :expression, nil]
+[65, "Portamento", :portamento, "Glide on/off (NotePitch#glide(:gm))"]
+[71, "Resonance", :resonance, "Filter quality multiplier (Notes#quality)"]
+[72, "Release Time", :release_time, "Envelope release time multiplier (.gm)"]
+[73, "Attack Time", :attack_time, "Envelope attack time multiplier (.gm)"]
+[74, "Brightness", :brightness, "Filter cutoff multiplier, +-2 octaves (Notes#cutoff)"]
+[75, "Decay Time", :decay_time, "Envelope decay time multiplier (.gm)"]
+[76, "Vibrato Rate", :vibrato_rate, "Vibrato rate in Hz (NotePitch#vibrato)"]
+[77, "Vibrato Depth", :vibrato_depth, "Vibrato depth multiplier (NotePitch#vibrato)"]
+[78, "Vibrato Delay", :vibrato_delay, "Vibrato fade-in time in seconds (NotePitch#vibrato)"]
+[91, "Reverb Send", :reverb_send, nil]
+[93, "Chorus Send", :chorus_send, nil]
+[71, "Resonance", :resonance, "4-pole resonance: 0, the base at 64, 1 (Notes#reso)"]
+[64, "Sustain", :sustain, "Sustain pedal"]
+[66, "Sostenuto", :sostenuto, "Holds the notes down when pressed"]
+[67, "Soft Pedal", :soft_pedal, "Softer note-on velocities"]
+[74, "CC 74", :cc_74, nil]
+[3, "CC 3", :cc_3, nil]
+== GM_CONTROLS
+mod 1 Modulation
+breath 2 Breath
+foot 4 Foot
+portamento_time 5 Portamento Time
+volume 7 Volume
+balance 8 Balance
+pan 10 Pan
+expression 11 Expression
+portamento 65 Portamento
+resonance 71 Resonance
+release_time 72 Release Time
+attack_time 73 Attack Time
+brightness 74 Brightness
+decay_time 75 Decay Time
+vibrato_rate 76 Vibrato Rate
+vibrato_depth 77 Vibrato Depth
+vibrato_delay 78 Vibrato Delay
+reverb_send 91 Reverb Send
+chorus_send 93 Chorus Send
+== to_s
+MIDI controls:
+  CC   1 Modulation (0.0..1.0, default 0) - Mod wheel (vibrato depth for NotePitch#vibrato)
+  CC   2 Breath (0.0..1.0, default 0)
+  CC   3 CC 3 (0.0..1.0, default 0)
+  CC   4 Foot (0.0..1.0, default 0)
+  CC   5 Portamento Time (0.002..5.0, exp, default 0) - Glide time in seconds (NotePitch#glide(:gm))
+  CC   7 Volume (0.0..1.0, default 100)
+  CC   8 Balance (-1.0..1.0, default 64)
+  CC  10 Pan (-1.0..1.0, default 64)
+  CC  11 Expression (0.0..1.0, default 127)
+  CC  64 Sustain (0.0..1.0, switch, default 0) - Sustain pedal
+  CC  65 Portamento (0.0..1.0, switch, default 0) - Glide on/off (NotePitch#glide(:gm))
+  CC  66 Sostenuto (0.0..1.0, switch, default 0) - Holds the notes down when pressed
+  CC  67 Soft Pedal (0.0..1.0, switch, default 0) - Softer note-on velocities
+  CC  71 Resonance (0.5..4.0, exp, default 64) - Filter quality multiplier (Notes#quality)
+  CC  71 Resonance (-1.0..1.0, default 64) - 4-pole resonance: 0, the base at 64, 1 (Notes#reso)
+  CC  72 Release Time (0.125..8.0, exp, default 64) - Envelope release time multiplier (.gm)
+  CC  73 Attack Time (0.125..8.0, exp, default 64) - Envelope attack time multiplier (.gm)
+  CC  74 Brightness (0.25..4.0, exp, default 64) - Filter cutoff multiplier, +-2 octaves (Notes#cutoff)
+  CC  74 CC 74 (0.0..1.0, default 0)
+  CC  75 Decay Time (0.125..8.0, exp, default 64) - Envelope decay time multiplier (.gm)
+  CC  76 Vibrato Rate (1.375..22.0, exp, default 64) - Vibrato rate in Hz (NotePitch#vibrato)
+  CC  77 Vibrato Depth (0.0..2.0, default 64) - Vibrato depth multiplier (NotePitch#vibrato)
+  CC  78 Vibrato Delay (0.0..2.0, default 64) - Vibrato fade-in time in seconds (NotePitch#vibrato)
+  CC  91 Reverb Send (0.0..1.0, default 40)
+  CC  93 Chorus Send (0.0..1.0, default 0)
+== inspect
+#<MB::Sound::MIDI::ControlMap CC 1 Modulation, CC 2 Breath, CC 3 CC 3, CC 4 Foot, CC 5 Portamento Time, CC 7 Volume, CC 8 Balance, CC 10 Pan, CC 11 Expression, CC 64 Sustain, CC 65 Portamento, CC 66 Sostenuto, CC 67 Soft Pedal, CC 71 Resonance, CC 71 Resonance, CC 72 Release Time, CC 73 Attack Time, CC 74 Brightness, CC 74 CC 74, CC 75 Decay Time, CC 76 Vibrato Rate, CC 77 Vibrato Depth, CC 78 Vibrato Delay, CC 91 Reverb Send, CC 93 Chorus Send>
+== acid xml
+<?xml version="1.0" encoding="UTF-8"?>
+<parammap mapname="all_controls" ver="1" summary="" params="23">
+  <param name="Modulation">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>1</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Breath">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>2</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="CC 3">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>3</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Foot">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>4</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Portamento Time">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>5</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Volume">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>7</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>100</Neutral>
+  </param>
+  <param name="Balance">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>8</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Pan">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>10</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Expression">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>11</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>127</Neutral>
+  </param>
+  <param name="Sustain">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+      <flag>SWITCH</flag>
+    </flags>
+    <ChannelMask>65535</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>64</ccMsg>
+    <CurveType>HOLD</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Portamento">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+      <flag>SWITCH</flag>
+    </flags>
+    <ChannelMask>65535</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>65</ccMsg>
+    <CurveType>HOLD</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Sostenuto">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+      <flag>SWITCH</flag>
+    </flags>
+    <ChannelMask>65535</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>66</ccMsg>
+    <CurveType>HOLD</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Soft Pedal">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+      <flag>SWITCH</flag>
+    </flags>
+    <ChannelMask>65535</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>67</ccMsg>
+    <CurveType>HOLD</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Resonance">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>71</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Release Time">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>72</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Attack Time">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>73</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Brightness, CC 74">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>74</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Decay Time">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>75</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Vibrato Rate">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>76</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Vibrato Depth">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>77</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Vibrato Delay">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>78</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>64</Neutral>
+  </param>
+  <param name="Reverb Send">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>91</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>40</Neutral>
+  </param>
+  <param name="Chorus Send">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>93</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+</parammap>
