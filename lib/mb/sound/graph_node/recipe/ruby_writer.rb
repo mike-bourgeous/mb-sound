@@ -600,6 +600,17 @@ module MB
               # A clip without a recipe (captured, recorded, Clip.new):
               # its events
               return [clip_events_text(o, indent), ATOM]
+            when MB::Sound::Sequence::Kit
+              # A kit without a recipe whose rows are clips without one (a
+              # kit after a note edit, Kit#edit: clip-editor-1): grid(row:
+              # events(...), ...)
+              # (a row read from this kit, kit[:kick], has that call: still
+              # its own literal)
+              if o.rows.each_value.all? { |c| c.is_a?(MB::Sound::Sequence::Clip) && Recipe.call_of(c, @scope).then { |rc| rc.nil? || rc.receiver.equal?(o) } }
+                text = kit_rows_text(o, indent)
+                text += ".named(#{o.name.inspect})" if o.named?
+                return [text, ATOM]
+              end
             when MB::Sound::Sequence::Rhythm, MB::Sound::Sequence::Groove
               # (rhythm(...) / groove_template(...) values; midi-import-1)
               return [o.to_ruby, ATOM]
