@@ -65,23 +65,22 @@ module MB
         # on +transport+ (a constant tempo), plus note-offs up to one more
         # +cycle+ later (notes still sounding at the end keep their length).
         def stream_rows(stream, length, cycle, transport)
-          wnps = transport.whole_notes_per_second
           tail = MB::M.max(cycle.to_r, 1r)
           reader = stream.reader(at: 0r)
-          events = reader.events(0r, (length + tail) / wnps)
-          events.map { |e| Row.new(pos: e.time * wnps, event: e, flam: flam_of(e, nil, wnps), source: 0) }
+          events = reader.events(0r, transport.seconds_of(length + tail))
+          events.map { |e| Row.new(pos: transport.whole_notes_of(e.time), event: e, flam: flam_of(e, nil, transport), source: 0) }
         ensure
           reader&.close
         end
 
         # Whole notes between a flam-marked note-on's grace note and its
         # hit (its mark's own seconds, or +lead+, the kit's spacing, or
-        # Drums::Machine::DEFAULT_FLAM for a plain mark), at +wnps+ whole
-        # notes per second; nil for other events.
-        def flam_of(e, lead, wnps)
+        # Drums::Machine::DEFAULT_FLAM for a plain mark), at +transport+'s
+        # tempo; nil for other events.
+        def flam_of(e, lead, transport)
           return nil unless e.flam && e.note_on?
           seconds = e.flam == true ? (lead || Drums::Machine::DEFAULT_FLAM) : e.flam
-          seconds.to_r * wnps
+          transport.whole_notes_of(seconds.to_r)
         end
 
         # A Transport at +bpm+ (else the current transport's tempo) and the
@@ -91,8 +90,8 @@ module MB
           Sequence::Transport.new(bpm: bpm || current.bpm, bar_length: current.bar_length)
         end
 
-        # The 0-based channel for +channel+ (counted from 1), else 10 for
-        # drums and 1 otherwise.
+        # The wire's channel number (MIDI::Channel.of) for +channel+
+        # (counted from 1), else channel 10 for drums and 1 otherwise.
         def channel_of(channel, drums)
           return Channel.of(channel) if channel
           drums ? 9 : 0
