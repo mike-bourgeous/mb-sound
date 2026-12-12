@@ -87,6 +87,9 @@ module MB
           # Notes held now (see #held_notes): { [channel, note] => HeldNote }
           @held = {}
           @held_list = [].freeze
+          # The Session's MIDI::Chart (controller values and note
+          # velocities), written beside the held notes (see #track_held)
+          @chart = session.respond_to?(:midi_chart) ? session.midi_chart : nil
           # The wired stream (see #wire_to), where it was wired, its
           # timeline nodes, the epoch they follow, events owed when a wire
           # ends (note-offs, pedal up), and the frame a segmented read
@@ -551,11 +554,14 @@ module MB
           }
         end
 
-        # Updates the held notes (see #held_notes) from a span's events.
+        # Updates the held notes (see #held_notes) and the Session's
+        # MIDI::Chart from a span's events.
         def track_held(events)
           changed = false
+          chart = @chart
           events.each do |st|
             e = st.event
+            chart&.event(e, st.frame)
             case e.type
             when :note_on, :note_off
               key = [e.channel, e.note]

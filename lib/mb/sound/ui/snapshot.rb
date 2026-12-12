@@ -212,11 +212,13 @@ module MB
       # ({ bus => BusLevels }) and +send_levels+ ({ [player, bus] =>
       # SendLevel }) while a pane needs :buses (else nil); +notes+ (the
       # HeldNotes on the Session's MIDI inputs, always); +sounding+
-      # (reserved for notes after a scale transform; nil).
+      # (reserved for notes after a scale transform; nil); midi-charts-1:
+      # +midi_chart+ (the Session's MIDI::Chart, the same object every
+      # snapshot, read without a lock; nil without a Session).
       Snapshot = Data.define(
         :seq, :time, :frame, :pos, :bar, :beat, :bpm, :bar_length, :playing, :paused,
         :sample_rate, :buffer_size, :load, :load_max, :parts, :master, :scope,
-        :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding, :queue, :queue_base
+        :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding, :queue, :queue_base, :midi_chart
       ) do
         # Defaults for every field (a stopped transport at bar 1).
         def self.defaults
@@ -224,7 +226,7 @@ module MB
             seq: 0, time: 0.0, frame: 0, pos: 0r, bar: 1, beat: 1r, bpm: 120, bar_length: 1r, playing: false, paused: false,
             sample_rate: 48000, buffer_size: 800, load: nil, load_max: nil, parts: [].freeze, master: nil, scope: nil,
             underruns: nil, knobs: [].freeze, slow: Slow.empty, latency: 0.0,
-            bus_levels: nil, send_levels: nil, notes: [].freeze, sounding: nil, queue: nil, queue_base: nil,
+            bus_levels: nil, send_levels: nil, notes: [].freeze, sounding: nil, queue: nil, queue_base: nil, midi_chart: nil,
           }
         end
 
@@ -686,7 +688,8 @@ module MB
             bus_levels: bus_levels, send_levels: send_levels,
             notes: session.respond_to?(:held_notes) ? session.held_notes : [].freeze,
             sounding: nil,
-            queue: queue_base && out.queue_limit, queue_base: queue_base
+            queue: queue_base && out.queue_limit, queue_base: queue_base,
+            midi_chart: session.respond_to?(:midi_chart) ? session.midi_chart : nil
           )
         end
 
