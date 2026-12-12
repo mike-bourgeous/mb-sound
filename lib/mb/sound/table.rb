@@ -65,7 +65,7 @@ module MB
         cells = fit(cells, widths) if @width
 
         g = UI.glyphs == :ascii ? { v: '|', h: '-', x: '+' } : { v: '│', h: '─', x: '┼' }
-        paint = color ? ->(text, role, bold: false, bg: nil) { sgr(text, role, bold, bg) } : ->(text, *_, **_) { text }
+        paint = color ? ->(text, role, bold: false, bg: nil) { Table.sgr(text, role, bold: bold, bg: bg) } : ->(text, *_, **_) { text }
         sep = paint.(" #{g[:v]} ", :dim)
         out = []
         out << paint.(@title.to_s, :title, bold: true) if @title
@@ -142,9 +142,11 @@ module MB
         v + ' ' * (most - f)
       end
 
-      # +text+ in the UI theme's +role+ color (256 colors), bold, on a dim
-      # shade for +bg+.
-      def sgr(text, role, bold, bg)
+      # +text+ in the UI theme's +role+ color (256 colors; bold when +bold+
+      # or the theme makes the role bold), on a dim shade for +bg+: how text
+      # printed outside a screen takes theme colors (tables, and the MIDI
+      # port lists of MIDI::Ports::Listing).  Callers ask ColorPolicy first.
+      def self.sgr(text, role, bold: false, bg: false)
         fg = MB::Term::Themes.rgb(role)
         codes = []
         codes << 1 if bold || MB::Term::Themes.bold?(role)
