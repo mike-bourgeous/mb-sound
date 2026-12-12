@@ -2188,13 +2188,15 @@ module MB
 
     Help.topic :sysex, 'SysEx dumps', group: :perform do
       about <<~TEXT
-        `sysex.dump 'BCF'` waits for what a device sends when you start its
-        dump (its dump button or menu; Ctrl-C stops) and returns it, saved
-        to tmp/sysex/; `sysex.capture` listens in the background instead
-        (`sysex` shows its status, `sysex.stop` ends it).
-        `sysex.request :preset, to: 'BCF'` asks a device that answers
-        requests.  `sysex.device('BCF')` keeps the name: `bcf.dump`,
+        Start here: `sysex.ports` lists the MIDI sources (any part of a
+        name works, any case); `sysex.dump 'BCF'` waits for what a device
+        sends when you start its dump (its dump button or menu; Ctrl-C
+        stops) and returns it, saved to tmp/sysex/; `bcf =
+        sysex.device('BCF')` keeps the name: `bcf.dump`,
         `bcf.request(:preset)`, `bcf.transmit x`.
+        `sysex.capture` listens in the background instead (`sysex` shows
+        its status, `sysex.stop` ends it); `sysex.request :preset, to:
+        'BCF'` asks a device that answers requests.
         Looking: a dump prints one line per patch; `.hex` shows every
         byte with ASCII, `a.diff(b)` marks the bytes that differ,
         `.preset` (or `.programs`) decodes what a reader knows: SQ-80
