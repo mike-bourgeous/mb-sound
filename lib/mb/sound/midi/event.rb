@@ -51,7 +51,8 @@ module MB
       #   Notes#flam_mark and play a grace stroke, then the hit that much
       #   later (Drums::Flams).  MIDI 1.0 has no per-note flam: as bytes a
       #   flam-marked note-on is the plain note-on (outside gear hears one
-      #   hit), so flams live in clips and Streams, not in .mid files.
+      #   hit), so flams live in clips and Streams; MIDI files written by
+      #   save_midi spell them as a grace note before the hit (MIDI::Export).
       # - +reverse+: true on a note-on whose sample plays backwards (a
       #   clip event's reverse mark, a drummer chop's reversed step), else
       #   nil.  Sampler voices read it through Notes#reverse_mark.  As MIDI

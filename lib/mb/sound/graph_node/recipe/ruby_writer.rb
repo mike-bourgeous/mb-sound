@@ -1310,16 +1310,25 @@ module MB
             end
           end
 
-          # events(...) of a clip without a recipe (see
-          # SequenceMethods#events), or a FIXME for one with per-cycle
-          # variations (code, not data).
+          # A clip without a recipe as Ruby: seq(...) when its notes fit
+          # one (Sequence::SeqLiteral; clip-editor-2, the maintainer's "seq
+          # when possible"), else events(...) (see SequenceMethods#events)
+          # with note names for note numbers (C3, as Clip#to_s decides:
+          # names unless some Integer value isn't a note), or a FIXME for
+          # one with per-cycle variations (code, not data).
           def clip_events_text(clip, indent)
             unless clip.variations.empty?
               return fixme("a clip without a recipe that has per-cycle variations (#{clip.variations.map(&:name).join(', ')})")
             end
+            if (text = seq_literal_text(clip, indent))
+              text += ".named(#{clip.name.inspect})" if clip.named?
+              return text
+            end
+            names = clip.events.all? { |e| !e.value.is_a?(Integer) || MB::Sound::Sequence::Event.note_value?(e.value) }
             rows = clip.events.map { |e|
               marks = MB::Sound::SequenceMethods::EVENT_MARKS.to_h { |k| [k, e[k]] }.compact
-              [e.start, e.length, e.value, e.velocity, *(marks.empty? ? [] : [marks])]
+              v = names && e.value.is_a?(Integer) ? NoteName.new(MB::Sound::Sequence::Event.note_name(e.value)) : e.value
+              [e.start, e.length, v, e.velocity, *(marks.empty? ? [] : [marks])]
             }
             kwargs = { length: clip.length }
             kwargs[:loop] = true if clip.looping?
@@ -1329,6 +1338,33 @@ module MB
             kwargs[:controls] = clip.controls.to_h { |l| [l.name, l.to_spec] } if clip.controls?
             text = events_text(rows, kwargs, indent)
             text += ".named(#{clip.name.inspect})" if clip.named?
+            text
+          end
+
+          # A note number's name in an events row (C3), printed as is.
+          NoteName = Struct.new(:text)
+
+          # seq(...) of +clip+ (a clip without a recipe) when its notes fit
+          # one (Sequence::SeqLiteral.plan), else nil: each step a note's
+          # name and marks (#step_text), its length calls when it isn't the
+          # default (`.n4`, `.n8.d`, `.len(5/16r)`) and a velocity of its
+          # own (`.vel(0.9)`), then the default length and the loop.
+          def seq_literal_text(clip, indent)
+            plan = MB::Sound::Sequence::SeqLiteral.plan(clip) or return nil
+            items = plan.items.map { |it|
+              base = it.step.equal?(MB::Sound::Rest) ? 'Rest' : marked_step_text(it.step)
+              return nil unless base
+              next base if it.calls.empty?
+              base = "(#{base})" if base.start_with?('!', '~')
+              base + it.calls.map { |name, *args| ".#{name}#{args.empty? ? '' : "(#{args.map { |a| value(a, indent) }.join(', ')})"}" }.join
+            }
+            items << "seed: #{plan.seed}" unless plan.seed == 0
+            text = "seq(#{items.join(', ')})"
+            # (one line, as the recipe of a typed seq prints: a loaded
+            # literal prints the same text again)
+            text += ".#{plan.default[0]}" if plan.default
+            text += ".vel(#{value(plan.vel, indent)})" if plan.vel
+            text += plan.align ? ".loop(align: #{plan.align.inspect})" : '.loop' if plan.loop
             text
           end
 
@@ -1377,7 +1413,7 @@ module MB
             return value(row, indent) unless row.is_a?(Array)
 
             start, len, val, vel, marks = row
-            items = [event_number(start), event_number(len), val.is_a?(Numeric) ? event_number(val) : value(val, indent), event_number(vel)]
+            items = [event_number(start), event_number(len), val.is_a?(NoteName) ? val.text : val.is_a?(Numeric) ? event_number(val) : value(val, indent), event_number(vel)]
             items << value(marks, indent) if marks
             "[#{items.join(', ')}]"
           end

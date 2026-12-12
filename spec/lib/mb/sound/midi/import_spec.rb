@@ -255,6 +255,19 @@ RSpec.describe(MB::Sound::MIDI::Import) do
       expect(kit.rows.keys).to eq([:kick])
       expect { MB::Sound.midi_kit(reese) }.to raise_error(ArgumentError, /No drum tracks/)
     end
+
+    # midi-export-1: Track#channels count from 1 since midi-one-based-1,
+    # but the drum rule still compared them with the wire's 9, so a
+    # channel 10 track was drums only by its name, and a channel 9 track
+    # always was (a melody named "answer" in a demo's export)
+    it 'finds drums on channel 10 whatever their track is called, and not on channel 9' do
+      path = MidiWriter.write(tmp_path('ch10.mid'), tracks: [
+        { name: 'Groove', channel: 9, notes: [[0, 60, 36, 100], [q, q + 60, 38, 100]] },
+        { name: 'answer', channel: 8, notes: [[0, q, 72, 100]] },
+      ])
+      expect(MB::Sound.midi_tracks(path).to_a[1..].map(&:drums?)).to eq([true, false])
+      expect(MB::Sound.midi_kit(path).rows.keys).to eq([:kick, :snare])
+    end
   end
 
   describe 'recipes and graph documents' do

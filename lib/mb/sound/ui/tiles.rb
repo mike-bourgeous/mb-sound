@@ -204,6 +204,9 @@ module MB
           @asking = nil # ([pane name, PaneKeys::Ask] while a pane's value prompt is open)
           @overlay_from_play = false # (see #key_help)
           @keys_takeover = nil # (Keyboard::Takeover: KEYS on the sound-design screen arms and holds the inspected track)
+          @mode_takeover = nil # (Keyboard::Takeover without the hold: a pane in its mode arms its track, the clip editor; #sync_mode_arm)
+          @mode_arm = nil # (the track @mode_takeover was asked to arm)
+          @mode_arm_defer = false # (true while ui.edit or a Focus enters a pane before giving it its track)
           @takeover_lock = Mutex.new
           @temporary_jumps = {} # (pane name => the Proc that takes it away: panes put in by their jump letter)
           @plot_close = nil # (the plot pane's temporary slot: #plot)
@@ -406,6 +409,7 @@ module MB
           return self unless @active || @hidden
 
           exit_keys
+          sync_mode_arm(leave: true)
           @stopping = true
           @active = false
           @hidden = false
@@ -1296,6 +1300,7 @@ module MB
           end
           note = nil
           @input_lock.synchronize do
+            @mode_arm_defer = true
             if (target = jump_target(:editor))
               enter_unlocked(target)
             else
@@ -1306,6 +1311,9 @@ module MB
             note = @panes[target].key_open(@states[target], track || Panes::ClipEditor.target, view)
             flash(Tiles.one_line(note), :key)
             @full = true
+          ensure
+            @mode_arm_defer = false
+            sync_mode_arm
           end
           "ui.edit: #{note}"
         end
@@ -1429,6 +1437,7 @@ module MB
             # (Ctrl-] back from NAV after the focus moved, or the pane went)
             return @router.mode = :nav
           end
+          sync_mode_arm
           return enter_keys if m == :grab
 
           leave_keys
@@ -1718,6 +1727,31 @@ module MB
           @keys_takeover ||= Keyboard::Takeover.new(run: ->(code, note) { run_quiet_line(PaneKeys::Run[code, note]) })
         end
 
+        # Arms the track of the pane in its own mode while it is (a pane's
+        # #mode_arm(state): the clip editor's track, clip-editor-2, the
+        # maintainer's "Set + arm", so its auditions play the track's
+        # sound), and puts the arm back as it was when the mode ends, the
+        # track changes, or the screen stops (+leave+): a
+        # Keyboard::Takeover without the hold, its lines run quietly as
+        # KEYS's are.  Called after mode changes and pane keys.
+        def sync_mode_arm(leave: false)
+          return if @mode_arm_defer && !leave
+          pane = @mode_pane && @panes[@mode_pane]
+          want = !leave && @router.mode == :pane && pane.respond_to?(:mode_arm) ? pane.mode_arm(@states[@mode_pane]) : nil
+          @takeover_lock.synchronize do
+            return if want == @mode_arm
+            @mode_arm = want
+            t = (@mode_takeover ||= Keyboard::Takeover.new(run: ->(code, note) { run_quiet_line(PaneKeys::Run[code, note]) },
+                                                           hold: false, who: 'editor', why: 'auditions play its sound'))
+            t.leave(@keyboard.out)
+            session = @session || Session.existing
+            t.enter(session, want, @keyboard.out) if want && session && !session.closed?
+          end
+        rescue StandardError => e
+          flash("editor arm: #{e.class}: #{e.message}", :bad)
+        end
+        private :sync_mode_arm
+
         # Every way out of KEYS mode: all notes off, the terminal's keys as
         # before.
         def leave_keys
@@ -1879,6 +1913,7 @@ module MB
           # "AMP amp env" stayed 3.5 s and a build knob got turned as decay)
           @flash = nil if @flash && (r.nil? || (r.is_a?(Array) && r.none?(String))) && hint != (pane.respond_to?(:enter_hint) ? pane.enter_hint(@states[name]) : nil)
           pane_result(name, r)
+          sync_mode_arm
         end
 
         # What a pane key or tick returned (one or an Array, in order):
@@ -1976,6 +2011,7 @@ module MB
               target = jump_target(x.pane)
             end
             return flash("no #{x.pane} pane here (: show :#{x.pane})", :dim) unless target
+            @mode_arm_defer = true
             close_temporary_jump(from) if x.leave && from != target && @temporary_jumps[from]
             enter_unlocked(target)
             # (pane to pane: the Router stays :pane, so #mode_changed doesn't
@@ -1989,6 +2025,9 @@ module MB
             flash(Tiles.one_line(x.note), :key) if x.note
             pane_result(target, r) if r
             @relayout = true
+          ensure
+            @mode_arm_defer = false
+            sync_mode_arm
           end
         end
         private :focus_pane

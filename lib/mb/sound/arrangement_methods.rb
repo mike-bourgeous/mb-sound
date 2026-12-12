@@ -282,11 +282,14 @@ module MB
       # (an octave is 12), `legato: 0.8`, `swing: 0.6`, `quantize: 1/16r`
       # (or true), or one of :reverse, :halftime (twice as long),
       # :doubletime (half as long), :double (played twice), :half (its
-      # first half).  Returns the journal entry.
+      # first half).  Returns the journal entry.  A stopped track isn't
+      # started: the version becomes the clip its next launch plays (the
+      # version is returned).
       #
       # Note edits (the clip editor's lines; Sequence::NoteEdit) change
       # single notes, picked by index with `notes:` (a kit's row with
-      # `row:`), and write the version as a literal, `events(...)`, to edit
+      # `row:`), and write the version as a literal, `seq(...)` or
+      # `events(...)` (Sequence::SeqLiteral), to edit
       # by hand (a generator clip is baked to its first cycle first): move:,
       # lengthen:, transpose:/quantize: with notes:, velocity:, accent:,
       # slide:, flam:, add: [start, length, note], :delete, duplicate:,

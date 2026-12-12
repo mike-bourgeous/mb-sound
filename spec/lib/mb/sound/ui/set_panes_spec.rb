@@ -114,6 +114,37 @@ RSpec.describe('UI round 4 panes', :aggregate_failures) do
       ui::Panes::Clips.selected = nil
     end
 
+    # clip-editor-2 (the maintainer's "Newest of a chain"): a clip and its
+    # tweak versions are one cell among the other slots, showing what the
+    # track plays or has queued, else the newest; the slots stay.
+    it 'shows one cell per edit chain: the version playing or queued, else the newest' do
+      m = snap.matrix
+      bass = m.tracks.find { |t| t.name == :bass }
+      v = ->(name, root, i) { bass.slots[0].with(name: name, key: name, history: [root, "transpose: #{i}"].freeze) }
+      slots = [*bass.slots, v.('bass_a_v2', 'bass_a', 1), v.('bass_1_v2', 'bass_1', 1), v.('bass_a_v3', 'bass_a', 2), v.('bass_a_v4', 'bass_a', 3)].freeze
+      folded = ->(**lane) { snap.with(slow: snap.slow.with(matrix: m.with(tracks: m.tracks.map { |t| t.name == :bass ? t.with(slots: slots, **lane) : t }.freeze))) }
+
+      s1 = folded.()
+      t = s1.matrix.tracks.find { |l| l.name == :bass }
+      expect(ui::Panes::Clips.others(s1.matrix, t)).to eq([4, 6]) # (bass_1's chain, newest bass_1_v2, where bass_1 was; then bass_a's versions, newest v4)
+      line = draw(:clips, s1, w: 90)[2]
+      expect(line).to include('bass_1_v2', 'bass_a_v4')
+      expect(line).not_to include('bass_a_v2', 'bass_a_v3', ' bass_1 ')
+      st = { title_in_rule: true, mode: true }
+      draw(:clips, s1, st, w: 90)
+      key(:clips, st, :move, 4, 1)
+      expect(key(:clips, st, :launch).code).to eq('launch :bass, 6')
+
+      # A version playing (an undo back to v2) stands for the chain
+      s2 = folded.(playing: 3, queued: [].freeze)
+      t = s2.matrix.tracks.find { |l| l.name == :bass }
+      expect(ui::Panes::Clips.others(s2.matrix, t)).to eq([4, 3])
+      expect(draw(:clips, s2, w: 90)[2]).to include('▶bass_a_v2')
+      s3 = folded.(queued: [ui::LaunchInfo.new(seq: 11, kind: :launch, slot: 5, lands: '18:1', pos: 17r)].freeze)
+      t = s3.matrix.tracks.find { |l| l.name == :bass }
+      expect(ui::Panes::Clips.others(s3.matrix, t)).to eq([4, 5])
+    end
+
     it "shows a tweak version's lineage under its name (ux-r4b)" do
       ui::Panes::Clips.selected = nil
       lane = snap.matrix.tracks.find { |t| t.name == :bass }

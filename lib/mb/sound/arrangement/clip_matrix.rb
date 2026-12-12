@@ -86,12 +86,14 @@ module MB
         # `:bass_slot1_v2`), and becomes a new slot.  What made each
         # version stays in #tweak_history (the clip detail pane shows it)
         # and in the journal's command label (`tweak :bass, transpose: 2 ->
-        # :bass_a_v2`).  Returns the journal entry.
+        # :bass_a_v2`).  Returns the journal entry.  On a stopped track
+        # the version becomes the track's clip without launching it (the
+        # next launch plays it), and the version is returned.
         #
         # Note edits (clip-editor-1, the clip editor's keys; Sequence::
         # NoteEdit) change single notes: `notes:` picks them by index (in
         # order of their starts), a kit's `row:` names the row, and the
-        # result is written as a literal (events(...); a generator clip is
+        # result is written as a literal (seq(...) or events(...); a generator clip is
         # baked to its first cycle first, and the console says so):
         #
         #     tweak :bass, move: 1/16r, notes: 3       # (lengthen:, velocity:, accent:, slide:, flam:)
@@ -128,10 +130,23 @@ module MB
           text = note_edit ? Sequence::NoteEdit.text(kind, value, **where) : tweak_text(kind, value)
           baked = note_edit && bakes?(clip)
           if baked && MB::Sound.live?
-            $stdout.puts "tweak #{name.inspect}: #{clip_label(name, clip)} came from a generator; its first cycle is now a literal (events(...)) to edit"
+            $stdout.puts "tweak #{name.inspect}: #{clip_label(name, clip)} came from a generator; its first cycle is now a literal to edit"
+          end
+          label = "tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}"
+          unless @session.playing_after_queue?(name)
+            # A stopped track (clip-editor-2; the maintainer's pick,
+            # 2026-12-12: "Set + arm"): the version becomes the clip it
+            # plays when launched (bg :bass, a scene's :on), without
+            # launching it; one undo step all the same
+            @session.command(label) {
+              before = undo_state
+              @mutex.synchronize { tr.clip = new_clip }
+              @session.note_undo_extra(self, before, undo_state)
+            }
+            return new_clip
           end
           entry = nil
-          @session.command("tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}") {
+          @session.command(label) {
             entry = play(name, new_clip, at: point, fade: fade)
           }
           entry

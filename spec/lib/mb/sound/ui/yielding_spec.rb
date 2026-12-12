@@ -53,9 +53,14 @@ RSpec.describe(MB::Sound::UI::Yielding) do
     described_class.follow(low)
     wait_until!('the kicker at 1', timeout: 5) { gy.scheduling[:kicker] == [:fifo, 1] }
 
+    # (normal: SCHED_OTHER at the process's own nice value, 0 unless the
+    # spec run was started under `nice`, as the test runner's are; leaving
+    # realtime must work for a thread without CAP_SYS_NICE, which the kernel
+    # doesn't let clear SCHED_RESET_ON_FORK: mb_sched_normal_self)
+    plain = [:other, Process.getpriority(Process::PRIO_PROCESS, 0)]
     normal, = start.(nil)
     described_class.follow(normal)
-    wait_until!('the kicker back to normal', timeout: 5) { gy.scheduling[:kicker] == [:other, 0] }
+    wait_until!('the kicker back to normal', timeout: 5) { gy.scheduling[:kicker] == plain }
 
     # (RenderPriority's switch, read when the render thread is followed)
     was = ENV['AUDIO_RENDER_PRIORITY']
@@ -64,7 +69,7 @@ RSpec.describe(MB::Sound::UI::Yielding) do
     described_class.follow(render)
     wait_until!('the render thread read', timeout: 5) { gy.scheduling[:priority] == [:fifo, stand_in_rt] }
     wait_until!('the kicker woken by the change', timeout: 5) { gy.stats[:wakeups] > w }
-    expect(wait_until(timeout: 0.2) { gy.scheduling[:kicker] != [:other, 0] }).to be_falsey
+    expect(wait_until(timeout: 0.2) { gy.scheduling[:kicker] != plain }).to be_falsey
   ensure
     ENV['AUDIO_RENDER_PRIORITY'] = was
     stop = true

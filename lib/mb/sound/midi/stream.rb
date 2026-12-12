@@ -193,6 +193,7 @@ module MB
           # Set by #spy
           @spies = nil
           @spy_frame = nil
+          @spy_base = nil
           @spy_from = nil
           @spy_session = nil
           # How it was made (see #lineage, stream_lineage.rb)
@@ -238,6 +239,12 @@ module MB
         def reader(at: nil)
           at ||= min_cursor || @read_to
           Reader.new(self, at).tap { |r| @readers[r] = true }
+        end
+
+        # The Source this stream reads: a clip's or file's source, live
+        # input, or a Transform of another stream (Transform#parent).
+        def source
+          @source
         end
 
         # Counts content jumps (see Source#generation).
@@ -541,9 +548,12 @@ module MB
         end
 
         # Gives +events+ (read from stream time +from+) to the spies (see
-        # #spy), stamped on the Session frame they land on: the span's first
-        # frame plus their offset from the stream time read first in that
-        # span (readers read whole spans at a time).
+        # #spy), stamped on the Session frame they land on: the frame the
+        # player reading the stream starts the span on (the span's first
+        # frame, or a later one for a player starting or waking partway
+        # through it: Session#player_frame) plus their offset from the
+        # stream time read first in that span (readers read whole spans at
+        # a time).
         def call_spies(events, from)
           span = MB::Sound::Session.span
           if span
@@ -551,6 +561,9 @@ module MB
               @spy_frame = span.frame
               @spy_session = span.session
               @spy_from = from
+              # (midi-export-1: a player launched partway through a span
+              # read its first events from there, stamped that much early)
+              @spy_base = (span.session.player_frame || span.frame) - span.frame
             end
             # (exact: a Float rate times a Rational time floors to the
             # sample before an edge that lands on a whole sample)
@@ -558,7 +571,7 @@ module MB
           end
 
           events.each do |e|
-            stamp = span && span.stamp([((e.time - @spy_from) * rate).floor, 0].max)
+            stamp = span && span.stamp(@spy_base + [((e.time - @spy_from) * rate).floor, 0].max)
             @spies.each_value do |list|
               list.each do |s|
                 s.call(e, stamp)
