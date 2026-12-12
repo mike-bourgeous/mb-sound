@@ -487,13 +487,12 @@ module MB
         # the MIDI pane and bin/midi's plain lines show it: [:param, text],
         # "nrpn 1:23 = 8192 ch1", "rpn 0:0 Bend Range = 1536 (12.0) ch1",
         # "cc 1+33 Mod Wheel = 8197 ch1", with " (msb only)", " (lsb
-        # only)", or " step" for values that weren't a whole pair.  The
-        # one place their text is made.
+        # only)", or " step" for values that weren't a whole pair: the
+        # parameter's text from MIDI::EventFormat.param_text (the one place
+        # it is made; bin/midi/midi_events.rb's lines and the :midi_events
+        # pane show the same text in their rows), then the channel.
         def self.param_text(event)
-          p = event.param
-          how = p.step ? ' step' : (p.lsb_received ? (p.msb_received ? '' : ' (lsb only)') : ' (msb only)')
-          halves = p.kind == :rpn && event.note == 0 ? " (#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : ''
-          [:param, "#{MIDI::ParamNames.label(p.kind, event.note)} = #{event.raw}#{halves}#{how} ch#{event.channel + 1}"]
+          [:param, "#{MIDI::EventFormat.param_text(event)} ch#{event.channel + 1}"]
         end
 
         # Turns the Session's MIDI log rows into the MIDI pane's rows, with

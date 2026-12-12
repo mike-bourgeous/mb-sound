@@ -37,13 +37,16 @@ module MB
       # row goes (below 48 columns).  Below 37 columns rows are longer than
       # the width (a pane clips them).
       #
-      # Events this formatter doesn't know (no bytes, or a decoded
-      # meaning beyond one message, such as an RPN or NRPN parameter made
-      # of several controller messages): give +text:+ (the event's own
-      # text, e.g. MIDI::Event#to_s, or the decoder's description) and
-      # optionally +kind:+ (a short label such as "rpn") and +channel:+;
-      # the text then fills the subject and value columns.  Bytes that
-      # don't decode and come without text show their hex as the subject.
+      # #row also takes a MIDI::Event: its bytes, or for a decoded
+      # parameter (a :param Event from MIDI::ParamDecoder: an RPN, NRPN, or
+      # 14-bit controller pair made of several controller messages) a
+      # derived row, "↳ nrpn" in the kind column and .param_text ("nrpn
+      # 1:23 = 8192 (msb only)", the one place that text is made) in the
+      # subject's place.  Other events this formatter doesn't know: give
+      # +text:+ (the event's own text, e.g. MIDI::Event#to_s) and
+      # optionally +kind:+ and +channel:+; the text then fills the subject
+      # and value columns.  Bytes that don't decode and come without text
+      # show their hex as the subject.
       class EventFormat
         # Column widths (the full format).
         TIME = 9
@@ -152,6 +155,24 @@ module MB
         # (0.3125 * 1000).round is 313).
         def self.ms(t) = format('%.3f', t.to_f).delete('.').to_i
 
+        # A decoded parameter (a :param Event from MIDI::ParamDecoder: an
+        # RPN, an NRPN, or a 14-bit controller pair) as text, without its
+        # channel: "nrpn 1:23 = 8192", "rpn 0:0 Bend Range = 1536 (12.00)",
+        # "cc 1+33 Mod Wheel = 8197", with " (msb only)", " (lsb only)", or
+        # " step" for a value that wasn't a whole pair.  The one place this
+        # text is made: parameter rows here, UI::Poll.param_text (the :midi
+        # pane, MidiViewer's plain lines) and so every MIDI monitor.
+        def self.param_text(event)
+          p = event.param
+          how = p.step ? ' step' : (p.lsb_received ? (p.msb_received ? '' : ' (lsb only)') : ' (msb only)')
+          halves = p.kind == :rpn && event.note == 0 ? " (#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : ''
+          "#{ParamNames.label(p.kind, event.note)} = #{event.raw}#{halves}#{how}"
+        end
+
+        # The kind column of a decoded parameter's row: "↳ rpn", "↳ nrpn",
+        # "↳ cc14" (the arrow: made from the controllers listed above it).
+        PARAM_KINDS = { rpn: '↳ rpn', nrpn: '↳ nrpn', cc14: '↳ cc14' }.freeze
+
         # Forgets the previous row's time (the next row's time since it is
         # blank).
         def reset!
@@ -169,12 +190,27 @@ module MB
         end
 
         # Event +bytes+ (an Array of Integers or a binary String; nil for an
-        # event without bytes) at +time+ (seconds) as a Row.  +delta+:
+        # event without bytes; or a MIDI::Event: its bytes, a decoded
+        # :param Event's .param_text in a derived row "↳ nrpn", or the
+        # Event's own text) at +time+ (seconds) as a Row.  +delta+:
         # seconds since the previous row, nil for none (blank), or :auto
         # (the default: from the previous call's time).  +kind+, +text+,
         # and +channel+ (1..16) describe an event this formatter doesn't
         # decode (see the class description).
         def row(bytes, time:, delta: :auto, kind: nil, text: nil, channel: nil)
+          if bytes.is_a?(Event)
+            e = bytes
+            if e.type == :param && e.param
+              # (a decoded parameter: derived from the controllers above it)
+              kind ||= PARAM_KINDS.fetch(e.param.kind, "↳ #{e.param.kind}")
+              text ||= EventFormat.param_text(e)
+              channel ||= e.channel && e.channel + 1
+              bytes = nil
+            else
+              text ||= e.to_s if e.bytes.nil?
+              bytes = e.bytes
+            end
+          end
           bytes = bytes.bytes if bytes.is_a?(String)
           t = time.to_f
           if delta == :auto
@@ -185,7 +221,7 @@ module MB
           known = !dkind.nil? && text.nil?
           kind = (kind || dkind || 'event').to_s
           ch = channel.nil? ? dch : Chart.channel!(channel) # (counted from 1: 0 raises with the hint)
-          role = ROLES.fetch(kind, SYSTEM.value?(kind) ? :title : :text)
+          role = kind.start_with?('↳') ? :dim : ROLES.fetch(kind, SYSTEM.value?(kind) ? :title : :text)
 
           segs = [[time_text(t), :text], ' ']
           segs.push([delta_text(delta), :dim], ' ') if @delta
