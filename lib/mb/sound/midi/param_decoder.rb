@@ -175,12 +175,13 @@ module MB
       # - a new selection or a reset: anything waiting goes first;
       # - after LONE_LIMIT MSBs in a row with no LSB (a sender that never
       #   sends LSBs), MSBs go at once; any LSB re-arms the wait;
-      # - Data Increment / Decrement (CC 96/97; RP-018: the data byte is
-      #   ignored): RPN 0 steps its LSB (cents), wrapping at 100 into the
-      #   MSB; RPN 2, 3, and 4 step the MSB; other RPNs and NRPNs step
-      #   the 14-bit value by one (NRPNs are the manufacturer's to
-      #   define), clamped to 0..16383; nothing without a remembered
-      #   value.
+      # - Data Increment / Decrement (CC 96/97): registered parameters as
+      #   RP-018 says (the data byte ignored): RPN 0 steps its LSB (cents),
+      #   wrapping at 100 into the MSB; RPN 2, 3, and 4 step the MSB;
+      #   other RPNs the 14-bit value by one.  NRPNs (RP-018 leaves them
+      #   to each manufacturer) step the 14-bit value by the data byte, 0
+      #   counting as 1 (.nrpn_step = :one steps by one).  Clamped to
+      #   0..16383; nothing without a remembered value.
       #
       # Pair detection (the maintainer, 2026-12-12: "14-bit pairs can be
       # detected if the MSB/LSB are always seen immediately together,
@@ -328,9 +329,25 @@ module MB
         # Pair detection modes (see the class description).
         DETECTION = %i[merge hint off].freeze
 
+        # How NRPN increments and decrements step (see .nrpn_step).
+        NRPN_STEPS = %i[data one].freeze
+
         @pair_detection = :merge
+        @nrpn_step = :data
 
         class << self
+          # How every new decoder steps an NRPN on Data Increment and
+          # Decrement (CC 96/97): :data (default) by the message's data
+          # byte, 0 counting as 1; :one by 1, for senders whose byte isn't
+          # a step size (127 as "pressed").  RP-018 leaves NRPNs to each
+          # manufacturer; registered parameters ignore the byte as it says.
+          attr_reader :nrpn_step
+
+          def nrpn_step=(mode)
+            raise ArgumentError, "nrpn_step is #{NRPN_STEPS.map(&:inspect).join(' or ')} (got #{mode.inspect})" unless NRPN_STEPS.include?(mode)
+            @nrpn_step = mode
+          end
+
           # How every new decoder (Streams, Session inputs) treats detected
           # pairs: :merge (decoded as one 14-bit value), :hint (classified
           # only: the UI marks possible pairs), or :off.
@@ -384,8 +401,9 @@ module MB
         # for its LSB; +pairs+: controllers 0..31 always decoded as 14-bit
         # pairs with n + 32 (see #pair); +detect+: :merge, :hint, or :off
         # (true and false mean :merge and :off; ParamDecoder.pair_detection
+        # by default); +nrpn_step+: :data or :one (ParamDecoder.nrpn_step
         # by default); +lone_limit+: see LONE_LIMIT.
-        def initialize(window: WINDOW, pairs: nil, detect: nil, lone_limit: LONE_LIMIT)
+        def initialize(window: WINDOW, pairs: nil, detect: nil, nrpn_step: nil, lone_limit: LONE_LIMIT)
           self.window = window
           @lone_limit = Integer(lone_limit)
           @pairs = Array.new(32, false)
@@ -396,7 +414,16 @@ module MB
           @pair_sink = nil
           reset_state
           self.detect = detect.nil? ? ParamDecoder.pair_detection : detect
+          self.nrpn_step = nrpn_step || ParamDecoder.nrpn_step
           pair(*pairs) if pairs
+        end
+
+        # :data or :one (see ParamDecoder.nrpn_step).
+        attr_reader :nrpn_step
+
+        def nrpn_step=(mode)
+          raise ArgumentError, "nrpn_step: is #{NRPN_STEPS.map(&:inspect).join(' or ')} (got #{mode.inspect})" unless NRPN_STEPS.include?(mode)
+          @nrpn_step = mode
         end
 
         # :merge, :hint, or :off (see the class description).
@@ -571,7 +598,7 @@ module MB
 
           if (n == INCREMENT || n == DECREMENT) && @selections.selected?(ch)
             flush_slot(ch, t)
-            step(ch, n == INCREMENT ? 1 : -1, t)
+            step(ch, n == INCREMENT ? 1 : -1, v, t)
             return true
           end
 
@@ -800,7 +827,7 @@ module MB
 
         # Steps the selected parameter's remembered value (see the class
         # description).
-        def step(ch, dir, t)
+        def step(ch, dir, byte, t)
           kind, number = param_of(ch, ch)
           return unless kind
           old = @values[key(kind, ch, number)]
@@ -818,6 +845,9 @@ module MB
             new = (m << 7) | l
           elsif kind == :rpn && MSB_STEPS.include?(number)
             new = ((m + dir).clamp(0, 127) << 7) | l
+          elsif kind == :nrpn && @nrpn_step == :data
+            # (the data byte as the step, 0 as 1: the maintainer, 2026-12-12)
+            new = (old + dir * (byte > 0 ? byte : 1)).clamp(0, 16383)
           else
             new = (old + dir).clamp(0, 16383)
           end

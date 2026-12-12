@@ -140,10 +140,12 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
   end
 
   describe 'increment and decrement (RP-018)' do
-    def steps(sel, start, *dirs)
+    # Steps from +start+: each of +dirs+ :+ or :- (data byte 0), or
+    # [:+ or :-, data byte].
+    def steps(sel, start, *dirs, decoder: described_class.new)
       evs = [*sel, cc(6, start >> 7, 0), cc(38, start & 127, 0)]
-      dirs.each_with_index { |d, i| evs << cc(d == :+ ? 96 : 97, 0, 10 + i) }
-      decoded(evs).drop(1).map { |r| [r[2] >> 7, r[2] & 127, r[4]] }
+      dirs.each_with_index { |(d, b), i| evs << cc(d == :+ ? 96 : 97, b || 0, 10 + i) }
+      decoded(evs, decoder: decoder).drop(1).map { |r| [r[2] >> 7, r[2] & 127, r[4]] }
     end
 
     it 'steps pitch bend sensitivity in cents, wrapping at 100 into semitones' do
@@ -155,10 +157,31 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
       [2, 3, 4].each { |n| expect(steps(rpn(0, n, 0), (64 << 7) | 5, :+, :-, :-)).to eq([[65, 5, [:step]], [64, 5, [:step]], [63, 5, [:step]]]) }
     end
 
-    it 'steps fine tuning, other RPNs, and NRPNs by one, clamped' do
+    it 'steps fine tuning and other RPNs by one, clamped, ignoring the data byte' do
       expect(steps(rpn(0, 1, 0), (64 << 7) | 127, :+)).to eq([[65, 0, [:step]]])
-      expect(steps(nrpn(1, 23, 0), 16383, :+, :-)).to eq([[127, 127, [:step]], [127, 126, [:step]]])
+      expect(steps(rpn(0, 1, 0), (64 << 7) | 127, [:+, 5], [:-, 127])).to eq([[65, 0, [:step]], [64, 127, [:step]]])
       expect(steps(rpn(0, 5, 0), 0, :-)).to eq([[0, 0, [:step]]])
+      expect(steps(rpn(0, 0, 0), (2 << 7) | 99, [:+, 50])).to eq([[3, 0, [:step]]]) # (RP-018 rules whatever the byte)
+      expect(steps(rpn(0, 2, 0), 64 << 7, [:+, 9])).to eq([[65, 0, [:step]]])
+    end
+
+    # (the maintainer, 2026-12-12: "why not use the value sent for 96 and
+    # 97 as the increment value?"; RP-018 leaves NRPNs to each maker)
+    it 'steps NRPNs by the data byte (0 as 1), clamped, or by one with nrpn_step: :one' do
+      v = ->(x) { [x >> 7, x & 127, [:step]] }
+      expect(steps(nrpn(1, 23, 0), 8192, [:+, 1], [:+, 5], [:+, 0], [:-, 5], [:-, 127])).to eq([8193, 8198, 8199, 8194, 8067].map(&v))
+      expect(steps(nrpn(1, 23, 0), 16380, [:+, 127], [:-, 0])).to eq([16383, 16382].map(&v))
+      expect(steps(nrpn(1, 23, 0), 100, [:-, 127], [:+, 127])).to eq([0, 127].map(&v))
+      one = described_class.new(nrpn_step: :one)
+      expect(one.nrpn_step).to eq(:one)
+      expect(steps(nrpn(1, 23, 0), 8192, [:+, 127], [:-, 5], decoder: one)).to eq([8193, 8192].map(&v))
+      expect(steps(nrpn(1, 23, 0), 16383, :+, :-, decoder: one)).to eq([16383, 16382].map(&v))
+      old = described_class.nrpn_step
+      described_class.nrpn_step = :one
+      expect(described_class.new.nrpn_step).to eq(:one)
+      expect { described_class.nrpn_step = :byte }.to raise_error(ArgumentError, /:data or :one/)
+    ensure
+      described_class.nrpn_step = old if old
     end
 
     it 'steps nothing without a remembered value or a selection' do
