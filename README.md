@@ -489,76 +489,82 @@ spec/test_data/midi.mid -- 0.0..6.857136/6.86s
 
 #### `bin/midi/midi_cc_chart.rb`
 
-This displays a table with MIDI Control Change (CC) values, either from a MIDI
-input or a MIDI file, in real time.
+This displays the last value of each MIDI Control Change (CC), ten to a row,
+either from a MIDI input or a MIDI file, in real time, on a terminal screen,
+with the events coming in listed below the chart.  Controllers that just moved
+are highlighted.  `--channel 2` shows one channel, `--no-ui` prints a line per
+event, and the chart is printed when the file ends or `q` quits.  The console
+shows the same chart with `ui.show :midi_ccs`.
 
 ```bash
 bin/midi/midi_cc_chart.rb spec/test_data/midi.mid
 ```
 
 ```
- CCs |  0  |  1  |  2  |  3  |  4  |  5  |  6  |  7  |  8  |  9
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 0   | 16  |     |     |     |     |     | 12  |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 10  |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 20  |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 30  |     |     | 0   |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 40  |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 50  |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 60  |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 70  |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 80  |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 90  |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 100 |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 110 |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 120 |     |     |     |     |     |     |     |     |     |
+MIDI CCS                                                                      1
+cc       0     1     2     3     4     5     6     7     8     9
+  0     16     ·     ·     ·     ·     ·    12     ·     ·     ·
+ 10      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 20      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 30      ·     ·     0     ·     ·     ·     ·     ·     ·     ·
+ 40      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 50      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 60      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 70      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 80      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 90      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+100      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+110      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+120      ·     ·     ·     ·     ·     ·     ·     ·
+last cc 32 = 0 ch1
+─ MIDI IN ────────────────────────────────────────────────────────────────── 2 ─
+2.31   cc 6 = 12 ch1 file
+2.31   cc 0 = 16 ch1 file
+2.31   cc 32 = 0 ch1 file
+2.31   C5 72 v114 ch1 file
+2.31   G5 79 v31 ch1 file
+2.31   D#5 75 v31 ch1 file
+ PLAY  midi_ccs  midi.mid · all channels                                  ■ 1:1
 ```
 
 #### `bin/midi/midi_note_chart.rb`
 
 This displays the attack and release velocities of MIDI Note On and Note Off
-events in a grid, either from a MIDI input or a MIDI file, in real time.
+events in a grid, an octave to a row, either from a MIDI input or a MIDI file,
+in real time, on a terminal screen, with the events coming in listed below.
+Held notes show their attack velocity; released notes show their release
+velocity, dimmed and negative.  The console shows the same chart with
+`ui.show :midi_notes`.
 
 ```bash
-bin/midi/midi_note_chart.rb spec/test_data/midi.mid
+bin/midi/midi_note_chart.rb spec/test_data/poly_chord.mid
 ```
 
 ```
- ### |  C  | C#  |  D  | D#  |  E  |  F  | F#  |  G  | G#  |  A  | A#  |  B
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
--1   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 0   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 1   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 2   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 3   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 4   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 5   | 0   | 118 |     | 0   |     | 33  |     | 0   | 31  |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 6   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 7   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 8   |     |     |     |     |     |     |     |     |     |     |     |
------+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----+-----
- 9   |     |     |     |     |     |     |     |     |     |     |     |
+MIDI NOTES                                                                    1
+        C    C#     D    D#     E     F    F#     G    G#     A    A#     B
+-1      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 0      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 1      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 2      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 3      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 4     90     ·     ·     ·    90     ·     ·    90     ·     ·     ·     ·
+ 5      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 6      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 7      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 8      ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·     ·
+ 9      ·     ·     ·     ·     ·     ·     ·     ·
+last G4 67 v90 ch1  3 held
+─ MIDI IN ────────────────────────────────────────────────────────────────── 2 ─
+3.04   E4 64 pressure 64 ch1 file
+3.04   G4 67 pressure 42 ch1 file
+3.10   C4 60 pressure 127 ch1 file
+3.10   E4 64 pressure 71 ch1 file
+3.10   G4 67 pressure 37 ch1 file
+3.16   C4 60 pressure 127 ch1 file
+3.16   E4 64 pressure 78 ch1 file
+3.16   G4 67 pressure 30 ch1 file
+ PLAY  midi_notes  poly_chord.mid · all channels                          ■ 1:1
 ```
 
 #### `bin/synths/ep2_syn.rb`
