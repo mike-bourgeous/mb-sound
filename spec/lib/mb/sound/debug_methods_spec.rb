@@ -50,9 +50,9 @@ RSpec.describe(MB::Sound::DebugMethods) do
       expect { dir = MB::Sound.debug_dump(tmp_path('dump')) }.to output(/Wrote/).to_stdout
       text = File.read(File.join(dir, 'take.rb'))
       expect(text).to eq(take.to_ruby(printed: true))
-      expect(text).to include("    track :pad, 0.1.constant\n  RUBY\n  # took 1.84 s\n  # printed: => :pad\n")
+      expect(text).to match(/    track :pad, 0.1.constant\n  RUBY\n  # typed at -?\d+\.\d\d s\n  # took 1.84 s\n  # printed: => :pad\n/)
       expect(text).to include('  # printed at 0r: Audio out: a notice')
-      expect(text).to include("  # skipped (foreground): debug_dump\n  # still running when saved\n")
+      expect(text).to match(/  # skipped \(foreground\): debug_dump\n  # typed at -?\d+\.\d\d s\n  # still running when saved\n/)
     end
 
     it 'writes the plain take when the debug form raises, and every part when the take raises (crash path)' do

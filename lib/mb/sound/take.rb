@@ -51,7 +51,10 @@ module MB
       # the next prompt (Take::Output's window: the evaluation and the
       # printing of its result, not the typing of the next line), for #line
       # until its code returns.  Only #save_debug writes it (`# took 1.84 s`;
-      # take-timing-1).
+      # take-timing-1), and +started+ as seconds since the take began
+      # (`# typed at 12.34 s`; take-typed-at-1: a saved take's timeline
+      # positions can't say when lines were typed while the timeline stood
+      # still, so console replays read these).
       #
       # +raised+ is the error the line raised to the prompt, as one line of
       # text (.raised_text; set by #note_raised, nil if none).  Only
@@ -213,6 +216,7 @@ module MB
         @start = start_state
         @start_epoch = (@session || Session.default).epoch
         @start_frame = (@session || Session.default).frame
+        @started_at = MB::U.clock_now # (the clock of Line#started: #save_debug's `# typed at`)
         @midi_from = (@session || Session.default).midi_log_length
         @decisions_from = (@session || Session.default).decision_log_length
         @autosave = nil # (the #autosave! thread)
@@ -404,6 +408,12 @@ module MB
         format('took %.2f s', seconds)
       end
 
+      # When a line began (Line#started), +seconds+ after its take began,
+      # as save_debug writes it: "typed at 12.34 s" (two decimals).
+      def self.typed_text(seconds)
+        format('typed at %.2f s', seconds)
+      end
+
       # +exception+ as a debug take's `# raised:` line: "Class: message"
       # (the message's first line, at most Output::WIDTH characters) and
       # where it was raised, the first backtrace frame outside Ruby itself
@@ -568,7 +578,8 @@ module MB
           by_line = entries.select(&:line).group_by(&:line)
           out << "  # Console output as comments (take.save_debug; a replay ignores them): `# printed:`\n"
           out << "  # lines under the console line that printed them, `# printed at <bar position>:`\n"
-          out << "  # lines other threads printed between lines; `# took 1.84 s` is a line's wall time\n"
+          out << "  # lines other threads printed between lines; `# typed at 12.34 s` is when a line\n"
+          out << "  # began, in wall-clock seconds since the take began; `# took 1.84 s` its wall time\n"
           out << "  # from its start until the console's next prompt; `# raised:` the error it raised.\n"
           out << "  # (the oldest #{dropped} printed line#{dropped == 1 ? ' was' : 's were'} dropped: a take keeps #{Output::LIMIT})\n" if dropped > 0
         end
@@ -767,8 +778,10 @@ module MB
         "#{n} #{noun}#{n == 1 ? '' : 's'}"
       end
 
-      # Writes line +l+'s wall time as a comment (see .took_text).
+      # Writes when line +l+ began and its wall time as comments (see
+      # .typed_text and .took_text).
       def took_line(out, l)
+        out << "  # #{Take.typed_text(l.started - @started_at)}\n" if l.started
         out << "  # #{Take.took_text(l.took)}\n"
         out << "  # raised: #{l.raised}\n" if l.raised
       end

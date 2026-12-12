@@ -75,7 +75,7 @@ RSpec.describe(MB::Sound::Take::Output) do
     text = take.to_ruby(printed: true)
     expect(text).to include("  # printed at #{MB::Sound::RubyValue.to_ruby(notice.pos)}: Audio out: a notice\n")
     expect(text.index('Audio out: a notice')).to be_between(text.index('1 + 1'), text.index('2 + 2'))
-    expect(text).to match(/    1 \+ 1\n  RUBY\n  # took (<1|\d+) ms\n  # printed: => 2\n/)
+    expect(text).to match(/    1 \+ 1\n  RUBY\n  # typed at \d+\.\d\d s\n  # took (<1|\d+) ms\n  # printed: => 2\n/)
   end
 
   it 'removes escapes, carriage-return redraws, and control characters, and joins lines written in pieces' do
@@ -149,14 +149,14 @@ RSpec.describe(MB::Sound::Take::Output) do
     expect(debug).to eq(take.to_ruby(note: 'a bug', printed: true))
     expect(plain).to eq(take.to_ruby(note: 'a bug'))
     expect(plain).not_to include('# printed')
-    expect(debug).to match(/  # skipped \(foreground\): players\n  # took (<1|\d+) ms\n  # printed: => /)
-    expect(debug).to match(/    track :pad, 0.1.constant\n  RUBY\n  # took (<1|\d+) ms\n  # printed: => /)
+    expect(debug).to match(/  # skipped \(foreground\): players\n  # typed at \d+\.\d\d s\n  # took (<1|\d+) ms\n  # printed: => /)
+    expect(debug).to match(/    track :pad, 0.1.constant\n  RUBY\n  # typed at \d+\.\d\d s\n  # took (<1|\d+) ms\n  # printed: => /)
     expect(plain).not_to include('# took')
     expect(debug).to include('  # printed at ')
 
     # Comments only: removing them gives the plain script back, which
     # Prism reads as the same program
-    comments = /^  # (printed|took|raised|still running|Console output as comments|lines under the console line|lines other threads|from its start|\(the oldest)/
+    comments = /^  # (printed|typed at|took|raised|still running|Console output as comments|lines under the console line|lines other threads|began, in wall-clock|from its start|\(the oldest)/
     expect(debug.lines.grep_v(comments).join).to eq(plain)
     strip_locations = ->(src) { Prism.parse(src).value.inspect.gsub(/\(\d+,\d+\)-\(\d+,\d+\)/, '') }
     expect(strip_locations.(debug)).to eq(strip_locations.(plain))
@@ -183,10 +183,17 @@ RSpec.describe(MB::Sound::Take::Output) do
 
     expect(take.lines.map(&:took)[0..1]).to match([be_within(1e-9).of(1.84), be_within(1e-9).of(0.012)])
     text = take.to_ruby(printed: true)
-    expect(text).to include("    sleep 0.3\n  RUBY\n  # took 1.84 s\n  # printed: => nil\n")
-    expect(text).to include("  # skipped (foreground): players\n  # took 12 ms\n  # printed: => nil\n")
-    expect(text).to end_with("  # skipped (foreground): take.save_debug :tmp\n  # still running when saved\nend.main(ARGV, __FILE__)\n")
-    expect(take.to_ruby).not_to include('took', 'still running')
+    typed = '  # typed at -?\d+\.\d\d s\n'
+    expect(text).to match(/    sleep 0.3\n  RUBY\n#{typed}  # took 1.84 s\n  # printed: => nil\n/)
+    expect(text).to match(/  # skipped \(foreground\): players\n#{typed}  # took 12 ms\n  # printed: => nil\n/)
+    expect(text).to match(/  # skipped \(foreground\): take.save_debug :tmp\n#{typed}  # still running when saved\nend.main\(ARGV, __FILE__\)\n\z/)
+    # (when each line began, from the take's start: 1.84 s + 30 s of
+    # typing apart; the take began before the example's clock, so only
+    # the difference is known, to the two decimals written)
+    at = text.scan(/  # typed at (-?[\d.]+) s/).flatten.map(&:to_f)
+    expect(at[1] - at[0]).to be_within(0.011).of(31.84)
+    expect(at[2] - at[1]).to be_within(0.011).of(0.012)
+    expect(take.to_ruby).not_to include('took', 'still running', 'typed at')
 
     # The line ends at its prompt: a later prompt changes nothing
     clock[0] += 5
@@ -216,7 +223,7 @@ RSpec.describe(MB::Sound::Take::Output) do
     expect(take.lines.first.raised).to match(%r{\ATypeError: can't convert MB::Sound::Note into Integer \(at lib/mb/sound/scale\.rb:\d+:in 'Kernel#Integer'\)\z})
     expect(take.lines.last.raised).to eq(nil)
     text = take.to_ruby(printed: true)
-    expect(text).to match(/    scale.note\(D4\)\n  RUBY\n  # took (<1|\d+) ms\n  # raised: TypeError: can't convert MB::Sound::Note into Integer \(at lib\/mb\/sound\/scale.rb:\d+:in 'Kernel#Integer'\)\n  # printed: #<TypeError/)
+    expect(text).to match(/    scale.note\(D4\)\n  RUBY\n  # typed at \d+\.\d\d s\n  # took (<1|\d+) ms\n  # raised: TypeError: can't convert MB::Sound::Note into Integer \(at lib\/mb\/sound\/scale.rb:\d+:in 'Kernel#Integer'\)\n  # printed: #<TypeError/)
     expect(text.scan(/^  # raised: /).length).to eq(1)
     expect(take.to_ruby).not_to include('raised')
 
