@@ -66,11 +66,14 @@ RSpec.describe('MB::Sound::MIDI::ControlNames users', :aggregate_failures) do
     s::MIDI::Transform::Sustain::CONTROL_SPECS.each { |spec| expect(spec.name).to eq(names::SHORT[spec.number]) }
   end
 
-  # The proof that moving the names into the table changed no export: the
-  # ACID XML parameter map, the control list, and the specs' names and
-  # params of every built-in controller spec, as written on the commit
-  # before the move (spec/test_data/make_control_names_exports.rb).
-  it 'exports the built-in controller specs byte for byte as before the names moved into the table' do
+  # The exports of every built-in controller spec: the ACID XML parameter
+  # map, the control list, and the specs' names and params
+  # (spec/test_data/make_control_names_exports.rb), written on the commit
+  # before the names moved into the table and checked byte for byte then;
+  # rewritten once on purpose since (control-names-1's derived names, the
+  # maintainer's "If a name can be derived from context, use the derived
+  # name.  Otherwise use the shared name"; the report lists the lines).
+  it 'exports the built-in controller specs as the fixture has them' do
     require_relative '../../../../test_data/make_control_names_exports'
     expect(ControlNamesExports.text).to eq(File.read('spec/test_data/control_names_exports.txt'))
   end

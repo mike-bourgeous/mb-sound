@@ -22,8 +22,17 @@
 [64, "Sustain", :sustain, "Sustain pedal"]
 [66, "Sostenuto", :sostenuto, "Holds the notes down when pressed"]
 [67, "Soft Pedal", :soft_pedal, "Softer note-on velocities"]
-[74, "CC 74", :cc_74, nil]
+[74, "Brightness", :brightness, nil]
 [3, "CC 3", :cc_3, nil]
+[1, "Modulation", :modulation, nil]
+[20, "Cutoff", :cutoff, nil]
+[74, "Brightness", :brightness, nil]
+[25, "Groove", :groove, "Param read by MIDI transforms"]
+[26, "CC 26", :cc_26, "Param read by MIDI transforms"]
+[24, "Chance probability", :chance_probability, "Param read by MIDI transforms"]
+[23, "Swing amount", :swing_amount, "Param read by MIDI transforms"]
+[21, "Humanize time", :humanize_time, "Param read by MIDI transforms"]
+[22, "Humanize velocity", :humanize_velocity, "Param read by MIDI transforms"]
 == GM_CONTROLS
 mod 1 Modulation
 breath 2 Breath
@@ -47,6 +56,7 @@ chorus_send 93 Chorus Send
 == to_s
 MIDI controls:
   CC   1 Modulation (0.0..1.0, default 0) - Mod wheel (vibrato depth for NotePitch#vibrato)
+  CC   1 Modulation (0.0..1.0, default 0)
   CC   2 Breath (0.0..1.0, default 0)
   CC   3 CC 3 (0.0..1.0, default 0)
   CC   4 Foot (0.0..1.0, default 0)
@@ -55,6 +65,13 @@ MIDI controls:
   CC   8 Balance (-1.0..1.0, default 64)
   CC  10 Pan (-1.0..1.0, default 64)
   CC  11 Expression (0.0..1.0, default 127)
+  CC  20 Cutoff (0.0..1.0, default 0)
+  CC  21 Humanize time (0.0..0.03, default 0) - Param read by MIDI transforms
+  CC  22 Humanize velocity (0.0..0.4, default 0) - Param read by MIDI transforms
+  CC  23 Swing amount (0.5..0.7, default 0) - Param read by MIDI transforms
+  CC  24 Chance probability (0.3..1.0, default 0) - Param read by MIDI transforms
+  CC  25 Groove (0.5..0.7, default 0) - Param read by MIDI transforms
+  CC  26 CC 26 (0.0..1.0, default 0) - Param read by MIDI transforms
   CC  64 Sustain (0.0..1.0, switch, default 0) - Sustain pedal
   CC  65 Portamento (0.0..1.0, switch, default 0) - Glide on/off (NotePitch#glide(:gm))
   CC  66 Sostenuto (0.0..1.0, switch, default 0) - Holds the notes down when pressed
@@ -64,7 +81,7 @@ MIDI controls:
   CC  72 Release Time (0.125..8.0, exp, default 64) - Envelope release time multiplier (.gm)
   CC  73 Attack Time (0.125..8.0, exp, default 64) - Envelope attack time multiplier (.gm)
   CC  74 Brightness (0.25..4.0, exp, default 64) - Filter cutoff multiplier, +-2 octaves (Notes#cutoff)
-  CC  74 CC 74 (0.0..1.0, default 0)
+  CC  74 Brightness (0.0..1.0, default 0)
   CC  75 Decay Time (0.125..8.0, exp, default 64) - Envelope decay time multiplier (.gm)
   CC  76 Vibrato Rate (1.375..22.0, exp, default 64) - Vibrato rate in Hz (NotePitch#vibrato)
   CC  77 Vibrato Depth (0.0..2.0, default 64) - Vibrato depth multiplier (NotePitch#vibrato)
@@ -72,10 +89,10 @@ MIDI controls:
   CC  91 Reverb Send (0.0..1.0, default 40)
   CC  93 Chorus Send (0.0..1.0, default 0)
 == inspect
-#<MB::Sound::MIDI::ControlMap CC 1 Modulation, CC 2 Breath, CC 3 CC 3, CC 4 Foot, CC 5 Portamento Time, CC 7 Volume, CC 8 Balance, CC 10 Pan, CC 11 Expression, CC 64 Sustain, CC 65 Portamento, CC 66 Sostenuto, CC 67 Soft Pedal, CC 71 Resonance, CC 71 Resonance, CC 72 Release Time, CC 73 Attack Time, CC 74 Brightness, CC 74 CC 74, CC 75 Decay Time, CC 76 Vibrato Rate, CC 77 Vibrato Depth, CC 78 Vibrato Delay, CC 91 Reverb Send, CC 93 Chorus Send>
+#<MB::Sound::MIDI::ControlMap CC 1 Modulation, CC 1 Modulation, CC 2 Breath, CC 3 CC 3, CC 4 Foot, CC 5 Portamento Time, CC 7 Volume, CC 8 Balance, CC 10 Pan, CC 11 Expression, CC 20 Cutoff, CC 21 Humanize time, CC 22 Humanize velocity, CC 23 Swing amount, CC 24 Chance probability, CC 25 Groove, CC 26 CC 26, CC 64 Sustain, CC 65 Portamento, CC 66 Sostenuto, CC 67 Soft Pedal, CC 71 Resonance, CC 71 Resonance, CC 72 Release Time, CC 73 Attack Time, CC 74 Brightness, CC 74 Brightness, CC 75 Decay Time, CC 76 Vibrato Rate, CC 77 Vibrato Depth, CC 78 Vibrato Delay, CC 91 Reverb Send, CC 93 Chorus Send>
 == acid xml
 <?xml version="1.0" encoding="UTF-8"?>
-<parammap mapname="all_controls" ver="1" summary="" params="23">
+<parammap mapname="all_controls" ver="1" summary="" params="30">
   <param name="Modulation">
     <flags>
       <flag>DEFAULT</flag>
@@ -274,6 +291,160 @@ MIDI controls:
     <Max>127</Max>
     <Neutral>127</Neutral>
   </param>
+  <param name="Cutoff">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>20</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Humanize time">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>21</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Humanize velocity">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>22</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Swing amount">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>23</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Chance probability">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>24</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="Groove">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>25</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
+  <param name="CC 26">
+    <flags>
+      <flag>DEFAULT</flag>
+      <flag>ACTIVE</flag>
+      <flag>LOCAL</flag>
+    </flags>
+    <ChannelMask>1</ChannelMask>
+    <MIDIMsg>176</MIDIMsg>
+    <ccMsg>26</ccMsg>
+    <CurveType>LINEAR</CurveType>
+    <CurveMask>
+      <curve>HOLD</curve>
+      <curve>LINEAR</curve>
+      <curve>LOG FAST</curve>
+      <curve>LOG SLOW</curve>
+      <curve>CUBIC SHARP TANGENT</curve>
+      <curve>CUBIC SMOOTH</curve>
+    </CurveMask>
+    <Min>0</Min>
+    <Max>127</Max>
+    <Neutral>0</Neutral>
+  </param>
   <param name="Sustain">
     <flags>
       <flag>DEFAULT</flag>
@@ -412,7 +583,7 @@ MIDI controls:
     <Max>127</Max>
     <Neutral>64</Neutral>
   </param>
-  <param name="Brightness, CC 74">
+  <param name="Brightness">
     <flags>
       <flag>DEFAULT</flag>
       <flag>ACTIVE</flag>

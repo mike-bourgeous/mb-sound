@@ -1,6 +1,7 @@
 # Writes spec/test_data/control_names_exports.txt: every exported or
 # printed form of the library's own controller specs (Notes::GM_CONTROLS,
-# Notes::RESONANCE_AMOUNT, the sustain pedals, an unnamed v.cc), as ACID XML
+# Notes::RESONANCE_AMOUNT, the sustain pedals, unnamed ControlSpecs, a
+# voice's and transforms' unnamed controllers), as ACID XML
 # parameter maps, control lists, and the specs' names and params.  Made on
 # the commit before control-names-1 moved those names into
 # MIDI::ControlNames; spec/lib/mb/sound/midi/control_names_spec.rb checks
@@ -17,6 +18,16 @@ module ControlNamesExports
     s = MB::Sound
     specs = s::Notes::GM_CONTROLS.values + [s::Notes::RESONANCE_AMOUNT] + s::MIDI::Transform::Sustain::CONTROL_SPECS +
             [s::MIDI::ControlSpec.new(number: 74), s::MIDI::ControlSpec.new(number: 3)]
+    # (unnamed controllers in a voice and in transforms' moving params;
+    # added with control-names-1's derived names)
+    notes = s::Notes.new(s.seq(s::C4).n4.loop)
+    notes.cc(74)
+    notes.cc(1)
+    notes.cc(20, name: 'Cutoff')
+    specs += notes.control_specs
+    stream = s.seq(s::C4).n4.loop.stream.humanize(s.cc(21, 0..0.03), velocity: s.cc(22, 0..0.4)).swing(s.cc(23, 0.5..0.7))
+      .chance(s.cc(24, 0.3..1)).swing(s.cc(25, 0.5..0.7, name: 'Groove') + s.cc(26))
+    specs += stream.param_control_specs
     map = s::MIDI::ControlMap.new(specs)
     out = +''
     out << "== specs\n"
