@@ -87,6 +87,20 @@ module MB
         # version stays in #tweak_history (the clip detail pane shows it)
         # and in the journal's command label (`tweak :bass, transpose: 2 ->
         # :bass_a_v2`).  Returns the journal entry.
+        #
+        # Note edits (clip-editor-1, the clip editor's keys; Sequence::
+        # NoteEdit) change single notes: `notes:` picks them by index (in
+        # order of their starts), a kit's `row:` names the row, and the
+        # result is written as a literal (events(...); a generator clip is
+        # baked to its first cycle first, and the console says so):
+        #
+        #     tweak :bass, move: 1/16r, notes: 3       # (lengthen:, velocity:, accent:, slide:, flam:)
+        #     tweak :bass, transpose: 1, notes: [2, 5] # (quantize: too: with notes:, only those)
+        #     tweak :bass, add: [1/4r, 1/16r, E2]
+        #     tweak :bass, :delete, notes: 3
+        #     tweak :bass, duplicate: 1/4r, notes: 0..3
+        #     tweak :bass, shift: 1/16r, from: 1/2r    # a step inserted at 1/2 (negative: removed)
+        #     tweak :drums, add: [3/8r, 1/16r, 38], row: :sd
         def tweak(name, op = nil, at: nil, on: nil, in: nil, fade: nil, **opts)
           point = LaunchPoint.of(binding) or return nil
           tr = tracks[name]
@@ -94,17 +108,30 @@ module MB
           clip = tr.clip
           return MB::Sound.live_error(ArgumentError.new("Track #{name.inspect} has no clip to tweak")) unless tr.patch? && slot_clip?(clip)
 
-          ops = (op ? [[op, nil]] : []) + opts.to_a
+          where = opts.slice(*Sequence::NoteEdit::KEYWORDS)
+          ops = (op ? [[op, nil]] : []) + opts.except(*Sequence::NoteEdit::KEYWORDS).to_a
           if ops.length != 1
             return MB::Sound.live_error(ArgumentError.new(
-              "tweak takes one transform (#{TWEAK_VALUES.map { |k| "#{k}: x" }.join(', ')}, or #{TWEAK_FLAGS.map(&:inspect).join(', ')}; got #{ops.empty? ? 'none' : ops.map(&:first).map(&:inspect).join(', ')})"
+              "tweak takes one transform (#{TWEAK_VALUES.map { |k| "#{k}: x" }.join(', ')}, or #{TWEAK_FLAGS.map(&:inspect).join(', ')}; " \
+              "note edits #{Sequence::NoteEdit.names_text}; got #{ops.empty? ? 'none' : ops.map(&:first).map(&:inspect).join(', ')})"
             ))
           end
           kind, value = ops[0]
-          new_clip = tweaked(name, clip, kind, value) or return nil
+          note_edit = note_edit?(kind, where)
+          if !note_edit && !where.empty? && !Sequence::NoteEdit.op?(kind)
+            return MB::Sound.live_error(ArgumentError.new(
+              "tweak #{kind.inspect} works on the whole clip; #{where.keys.map { |k| "#{k}:" }.join(', ')} go#{where.length == 1 ? 'es' : ''} with note edits (#{Sequence::NoteEdit.names_text})"
+            ))
+          end
+          new_clip = (note_edit ? note_edited(name, clip, kind, value, where) : tweaked(name, clip, kind, value)) or return nil
           slot_of(name, new_clip)
+          text = note_edit ? Sequence::NoteEdit.text(kind, value, **where) : tweak_text(kind, value)
+          baked = note_edit && bakes?(clip)
+          if baked && MB::Sound.live?
+            $stdout.puts "tweak #{name.inspect}: #{clip_label(name, clip)} came from a generator; its first cycle is now a literal (events(...)) to edit"
+          end
           entry = nil
-          @session.command("tweak #{name.inspect}, #{tweak_text(kind, value)} -> #{new_clip.name.inspect}") {
+          @session.command("tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}") {
             entry = play(name, new_clip, at: point, fade: fade)
           }
           entry
@@ -182,6 +209,58 @@ module MB
           end
         end
 
+        # True if tweak +kind+ with keywords +where+ (notes:, row:, from:)
+        # is a note edit (Sequence::NoteEdit): an edit #tweak's transforms
+        # don't have, or transpose: and quantize: given notes or a row.
+        def note_edit?(kind, where)
+          return false unless Sequence::NoteEdit.op?(kind)
+          !(TWEAK_VALUES.include?(kind) || TWEAK_FLAGS.include?(kind)) || !where.empty?
+        end
+
+        # True if a note edit of +clip+ (a Clip or Kit) bakes a generator
+        # (Sequence::NoteEdit.bakes?).
+        def bakes?(clip)
+          clips = clip.is_a?(Sequence::Kit) ? clip.rows.values : [clip]
+          clips.any? { |c| c.is_a?(Sequence::Clip) && Sequence::NoteEdit.bakes?(c) }
+        end
+
+        # A clip's name for console notes (:bass_a, or "slot 2").
+        def clip_label(track, clip)
+          clip.respond_to?(:named?) && clip.named? ? clip.name.inspect : "slot #{slot_of(track, clip, add: false)}"
+        end
+
+        # +clip+ with one note edit (Clip#edit, Kit#edit; +where+: notes:,
+        # row:, from:), named like a #tweak version, or nil after a
+        # live_error.
+        def note_edited(track, clip, kind, value, where)
+          o = Sequence::NoteEdit.op(kind)
+          args = o.kind == :flag ? [kind] : []
+          kw = o.kind == :flag ? {} : { kind => value }
+          if clip.is_a?(Sequence::Kit)
+            result = clip.edit(*args, **kw, **where)
+          else
+            if where.key?(:row)
+              return MB::Sound.live_error(ArgumentError.new("row: names a kit's row; #{clip_label(track, clip)} on track #{track.inspect} is a clip (no rows)"))
+            end
+            result = clip.edit(*args, **kw, **where)
+          end
+          versioned(track, clip, result, Sequence::NoteEdit.text(kind, value, **where))
+        rescue ArgumentError => e
+          MB::Sound.live_error(ArgumentError.new("tweak #{track.inspect}: #{e.message}"))
+        end
+
+        # +result+ (made from +clip+ by +op_text+) named with the next
+        # version mark of +clip+'s root, its history kept (see #tweak).
+        def versioned(track, clip, result, op_text)
+          parent = tweak_history(clip)
+          root = parent ? @mutex.synchronize { @tweaks[clip][:mark] } : version_root(track, clip)
+          ops = [*parent&.last, op_text]
+          named = result.named(next_version(root))
+          first = parent ? parent[0] : (clip.named? ? clip.name : :"#{track}##{slot_of(track, clip)}")
+          @mutex.synchronize { @tweaks[named] = { root: first, mark: root, ops: ops.freeze } }
+          named
+        end
+
         # +clip+ with one #tweak transform, named with the next version
         # mark of its root (see #tweak), or nil after a live_error.
         def tweaked(track, clip, kind, value)
@@ -206,17 +285,14 @@ module MB
             when :double then resized(clip, 2)
             when :half then resized(clip, 1/2r)
             else
-              all = TWEAK_VALUES + TWEAK_FLAGS
+              all = TWEAK_VALUES + TWEAK_FLAGS + Sequence::NoteEdit::OPS.keys
               hint = DidYouMean::SpellChecker.new(dictionary: all.map(&:to_s)).correct(kind.to_s).first
-              return MB::Sound.live_error(ArgumentError.new("tweak can't #{kind.inspect}#{hint ? " (did you mean #{hint}?)" : ''}; it takes #{TWEAK_VALUES.map { |k| "#{k}:" }.join(', ')}, #{TWEAK_FLAGS.map(&:inspect).join(', ')}"))
+              return MB::Sound.live_error(ArgumentError.new(
+                "tweak can't #{kind.inspect}#{hint ? " (did you mean #{hint}?)" : ''}; it takes #{TWEAK_VALUES.map { |k| "#{k}:" }.join(', ')}, #{TWEAK_FLAGS.map(&:inspect).join(', ')}, " \
+                "and note edits #{Sequence::NoteEdit.names_text}"
+              ))
             end
-          parent = tweak_history(clip)
-          root = parent ? @mutex.synchronize { @tweaks[clip][:mark] } : version_root(track, clip)
-          ops = [*parent&.last, tweak_text(kind, value)]
-          named = result.named(next_version(root))
-          first = parent ? parent[0] : (clip.named? ? clip.name : :"#{track}##{slot_of(track, clip)}")
-          @mutex.synchronize { @tweaks[named] = { root: first, mark: root, ops: ops.freeze } }
-          named
+          versioned(track, clip, result, tweak_text(kind, value))
         rescue NoMethodError => e
           raise unless e.receiver.equal?(clip)
           MB::Sound.live_error(ArgumentError.new("A #{clip.class.name.split('::').last.downcase} can't #{kind} (track #{track.inspect})"))

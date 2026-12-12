@@ -1593,7 +1593,12 @@ module MB
         :reverse, :halftime, :doubletime, :double, :half) plays a changed
         copy as a new slot, named with a version mark (`:bass_b_v2`, then
         `_v3`; `launch :bass, :bass_b_v2` plays it again); the clip pane
-        shows what made it.
+        shows what made it.  Note edits change single notes, picked by
+        index (`tweak :bass, move: 1/16r, notes: 3`; lengthen:, velocity:,
+        accent:, slide:, flam:, `add: [1/4r, 1/16r, E2]`, `:delete`,
+        duplicate:, `shift: 1/16r, from: 1/2r`; a kit's `row: :sd`), and
+        write the version as `events(...)` to edit by hand: what the clip
+        editor (`ui.edit :bass`) runs for its keys.
 
         A library instrument is a patch too: `track :bass, L.inst.dnb.dnb_reese`
         (or `track :bass, :dnb_reese`, or with its clip: `track :bass, riff,

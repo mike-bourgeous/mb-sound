@@ -284,8 +284,19 @@ module MB
       # :doubletime (half as long), :double (played twice), :half (its
       # first half).  Returns the journal entry.
       #
+      # Note edits (the clip editor's lines; Sequence::NoteEdit) change
+      # single notes, picked by index with `notes:` (a kit's row with
+      # `row:`), and write the version as a literal, `events(...)`, to edit
+      # by hand (a generator clip is baked to its first cycle first): move:,
+      # lengthen:, transpose:/quantize: with notes:, velocity:, accent:,
+      # slide:, flam:, add: [start, length, note], :delete, duplicate:,
+      # shift: with from:.
+      #
       #     tweak :bass, transpose: -12
       #     tweak :bass, :reverse, on: :beat
+      #     tweak :bass, move: 1/16r, notes: 3
+      #     tweak :bass, add: [1/4r, 1/16r, E2]
+      #     tweak :drums, :delete, notes: 2, row: :sd
       def tweak(name, op = nil, at: nil, on: nil, in: nil, fade: nil, **opts)
         point = LaunchPoint.of(binding) or return nil
         Session.current.arrangement.tweak(name, op, at: point, fade: fade, **opts)

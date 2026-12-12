@@ -287,6 +287,66 @@ RSpec.describe('UI round 4 feed') do
       expect(arr.send(:tweaked, :drums, beat, :halftime, nil).rows[:kick].length).to eq(2)
     end
 
+    # (clip-editor-1: the clip editor's lines)
+    it 'edits single notes into literal versions, one undo step each, chained on the queued clip' do
+      MB::Sound::Session.with_context(session: s) do
+        arr.go(:one)
+        bars(1.25)
+        e = MB::Sound.tweak(:bass, move: 1/16r, notes: 1)
+        expect(e.queued?).to eq(true)
+        expect(s.undo_steps.map(&:label)).to include('tweak :bass, move: 1/16r, notes: 1 -> :riff_a_v2')
+        # (a second edit before the first lands edits the queued version)
+        MB::Sound.tweak(:bass, :delete, notes: 0)
+        MB::Sound.tweak(:bass, add: [0r, 1/16r, MB::Sound::E2])
+        MB::Sound.tweak(:bass, transpose: 12, notes: [1])
+        clip = arr.tracks[:bass].clip
+        expect(clip.name).to eq(:riff_a_v5)
+        expect(clip.events.map { |ev| [ev.start, ev.value] }).to eq([[0r, 40], [3/16r, 57]])
+        expect(clip.to_ruby).to start_with('events(').and end_with('.named(:riff_a_v5)')
+        expect(arr.tweak_history(clip)).to eq([:riff_a, ['move: 1/16r, notes: 1', ':delete, notes: 0', 'add: [0r, 1/16r, E2]', 'transpose: 12, notes: [1]']])
+        bars(1)
+        expect(lane(:bass).playing).to eq(lane(:bass).slots.index { |c| c.key == 'riff_a_v5' })
+        MB::Sound.undo
+        MB::Sound.undo
+        expect(arr.tracks[:bass].clip.name).to eq(:riff_a_v3)
+
+        k = MB::Sound.tweak(:drums, add: [1/8r, 1/16r, 36], row: :kick)
+        expect(k).not_to be_nil
+        expect(arr.tracks[:drums].clip.rows[:kick].events.map(&:start)).to eq([0r, 1/8r, 1/4r, 1/2r, 3/4r])
+        expect(arr.tracks[:drums].clip.to_ruby).to start_with('grid(').and include('kick: events(')
+      end
+    end
+
+    it 'bakes a generator clip on its first note edit, saying so' do
+      MB::Sound.seed(3)
+      gen = MB::Sound.motifs(MB::Sound.scale(:minor, :a), 4)
+      MB::Sound::Session.with_context(session: s) do
+        arr.go(:one)
+        bars(1.25)
+        arr.play(:bass, gen.loop)
+        bars(1)
+        MB::Sound.live = true
+        expect { MB::Sound.tweak(:bass, velocity: 0.5, notes: 0) }.to output(/came from a generator; its first cycle is now a literal/).to_stdout
+        expect(s.undo_steps.last.label).to end_with('(baked)')
+        expect(arr.tracks[:bass].clip.variations).to eq([])
+      ensure
+        MB::Sound.live = false
+      end
+    end
+
+    it 'explains wrong note edits' do
+      MB::Sound::Session.with_context(session: s) do
+        arr.go(:one)
+        bars(1)
+        expect { MB::Sound.tweak(:bass, move: 1/16r, notes: 5) }.to raise_error(ArgumentError, /tweak :bass: No note 5: the clip has 2 notes/)
+        expect { MB::Sound.tweak(:bass, :delete) }.to raise_error(ArgumentError, /needs notes:/)
+        expect { MB::Sound.tweak(:bass, legato: 0.5, notes: 1) }.to raise_error(ArgumentError, /works on the whole clip; notes: goes with note edits/)
+        expect { MB::Sound.tweak(:bass, mvoe: 1/16r) }.to raise_error(ArgumentError, /did you mean move/)
+        expect { MB::Sound.tweak(:bass, :delete, notes: 0, row: :kick) }.to raise_error(ArgumentError, /row: names a kit's row/)
+        expect { MB::Sound.tweak(:drums, :delete, notes: 0) }.to raise_error(ArgumentError, /row: :kick/)
+      end
+    end
+
     it 'explains wrong names, slots, and transforms' do
       MB::Sound::Session.with_context(session: s) do
         arr.go(:one)
