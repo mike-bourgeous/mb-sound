@@ -28,6 +28,15 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
       "$fader 2\n  .easypar CC 1 2 0 127 absolute\n",
     )
     expect(out).not_to include("\e[")
+
+    out, status = run('show', '--bcl', preset)
+    expect(status).to be_success, out
+    expect(out).to eq(MB::Sound::BControl::Chain.from_messages(MB::Sound::MIDI::SysEx.messages(File.binread(preset))).text)
+    korg = tmp_path('korg.syx')
+    File.binwrite(korg, [0xF0, 0x42, 0x30, 0x68, 0x01, 0xF7].pack('C*'))
+    out, status = run('show', '--bcl', korg)
+    expect(status.exitstatus).to eq(1)
+    expect(out).to include('korg.syx has no B-Control dump (BCL text)')
   end
 
   it 'compares two files, exiting 1 when they differ' do
@@ -93,7 +102,7 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
         expect(first).to eq("sysex: listening on mbspec_unit:midi_out\n")
         next unless first&.include?('listening')
 
-        wait_until { MB::Sound::Jack.connections('mbspec_unit:midi_out').any? }
+        wait_until!('the script connecting') { MB::Sound::Jack.connections('mbspec_unit:midi_out').any? }
         messages.each { |m| @out.write(m) }
         rest = o.read
         expect(t.value).to be_success, rest
@@ -122,13 +131,18 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
           sleep 0.001
         end
       end
-      out, status = run('send', '--api', 'jack', '--to', 'mbspec_unit', '--store', '5', preset)
+      # (a .bcl file edited as text: fader 2 becomes a 14-bit NRPN)
+      bcl = tmp_path('fader.bcl')
+      File.write(bcl, MB::Sound::MIDI::SysEx.load(preset).preset.to_bcl.sub('.easypar CC 1 2 0 127 absolute', '.easypar NRPN 1 151 0 16383 absolute/14'))
+      out, status = run('send', '--api', 'jack', '--to', 'mbspec_unit', '--store', '5', preset, bcl)
       expect(status).to be_success, out
-      expect(out).to include("sysex: sending #{preset}")
+      expect(out).to include("sysex: sending #{preset}", "sysex: sending #{bcl}")
       expect(out).to match(/^sysex: sent 47 messages \(1214 bytes\) to mbspec_unit:midi_in( in 0:0\d)?, every one acknowledged$/)
+      expect(out).to match(/^sysex: sent 47 messages \(1223 bytes\) to mbspec_unit:midi_in( in 0:0\d)?, every one acknowledged$/)
       texts = Array.new(got.size) { got.pop }
-      expect(texts.length).to eq(47)
-      expect(texts.last(2)).to eq(['$store 5', '$end'])
+      expect(texts.length).to eq(94)
+      expect(texts[45, 2]).to eq(['$store 5', '$end'])
+      expect(texts).to include('  .easypar NRPN 1 151 0 16383 absolute/14')
     end
 
     it 'stops a capture on Ctrl-C in a terminal, saying what it kept' do

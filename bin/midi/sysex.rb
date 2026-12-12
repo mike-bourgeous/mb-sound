@@ -9,9 +9,11 @@
 #   send      sends .syx files to --to, paced (--gap, --rate), waiting for
 #             the device's replies where it gives them (a Behringer
 #             BCF2000/BCR2000 answers each line; --no-replies skips that;
-#             --store N stores a B-Control preset in memory slot N)
+#             --store N stores a B-Control preset in memory slot N); a
+#             .bcl file is a B-Control preset's text, sent line by line
 #   show      prints one line per dump in each file (--hex: every byte;
-#             --text: what a reader decodes, e.g. a B-Control preset's text)
+#             --text: what a reader decodes, e.g. a B-Control preset's text;
+#             --bcl: only a B-Control preset's text, to edit and send back)
 #   diff      prints the bytes that differ between two files
 #   ports     lists the MIDI sources and destinations
 #
@@ -28,6 +30,8 @@
 #     $0 show --hex patch.syx
 #     $0 diff a.syx b.syx
 #     $0 send --to BCF preset.syx
+#     $0 show --bcl tmp/sysex/x.syx > fader.bcl        # edit fader.bcl, then:
+#     $0 send --to BCF --store 3 fader.bcl
 #     $0 send --to 'USB MIDI' --gap 0.1 --rate 3125 bank.syx
 
 require 'bundler/setup'
@@ -61,6 +65,7 @@ MB::Sound.script(
   store: [nil, Integer, 'send: store a B-Control preset in this memory slot', 1..32],
   hex: [false, '-x', 'show: every byte, 16 a row with ASCII'],
   text: [false, 'show: what a reader decodes (a B-Control preset\'s BCL text, SQ-80 programs)'],
+  bcl: [false, 'show: only the BCL text of B-Control dumps (to edit and send back as a .bcl file)'],
   api: [nil, String, 'MIDI API: alsa, jack, or core (default: as the console picks)'],
 ) { |args, p|
   command, *files = args
@@ -84,8 +89,16 @@ MB::Sound.script(
     when 'show'
       abort 'sysex.rb show: give one or more .syx files' if files.empty?
       files.each_with_index do |f, i|
-        puts if i > 0
         dump = MB::Sound::MIDI::SysEx.load(f)
+        if p.bcl
+          texts = dump.programs.select { |o| o.respond_to?(:to_bcl) }
+          raise ArgumentError, "#{f} has no B-Control dump (BCL text)" if texts.empty?
+
+          texts.each { |o| print o.to_bcl }
+          next
+        end
+
+        puts if i > 0
         puts dump
         if p.hex
           puts
@@ -119,7 +132,8 @@ MB::Sound.script(
     when 'send'
       abort 'sysex.rb send: give one or more .syx files and --to' if files.empty? || p.to.nil?
       files.each do |f|
-        source = MB::Sound::MIDI::SysEx.load(f)
+        # (a .bcl file: a B-Control preset's text, as show --bcl writes it)
+        source = File.extname(f).casecmp?('.bcl') ? MB::Sound::BControl::Preset.parse(File.read(f)) : MB::Sound::MIDI::SysEx.load(f)
         puts "sysex: sending #{f}"
         s = sysex.transmit(source, to: p.to, from: p.from, api: api, gap: p.gap, rate: p.rate, replies: p.replies, store: p.store)
         s.wait
