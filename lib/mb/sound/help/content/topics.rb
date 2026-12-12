@@ -1368,8 +1368,9 @@ module MB
         by index; also lengthen:, transpose:, velocity:, accent:, slide:,
         flam:, `add: [1/4r, 1/16r, E4]`, `:delete`, duplicate:,
         quantize:, `shift: 1/16r, from: 1/2r`; a kit's `row: :sd`), and
-        the result prints as `events(...)` to edit by hand (the clip
-        editor's lines, `ui.edit :bass`).
+        the result prints as `seq(...)` when its notes fit one (else
+        `events(...)` with note names) to edit by hand (the clip editor's
+        lines, `ui.edit :bass`).
       TEXT
       commands :seq, :grid, :events, :rest, :euclid, :melody, :acid, :chord, :arp, :strum, :echo, :scale
       dsl :loop, :n8, :n16, :transpose, :within, :swing, :humanize, :chance, :every, :reverse, :rotate, :shift, :halftime, :doubletime, :synth, :tone, :amp_env, :swap
@@ -1603,8 +1604,9 @@ module MB
         index (`tweak :bass, move: 1/16r, notes: 3`; lengthen:, velocity:,
         accent:, slide:, flam:, `add: [1/4r, 1/16r, E2]`, `:delete`,
         duplicate:, `shift: 1/16r, from: 1/2r`; a kit's `row: :sd`), and
-        write the version as `events(...)` to edit by hand: what the clip
-        editor (`ui.edit :bass`) runs for its keys.
+        write the version as `seq(...)` or `events(...)` to edit by hand:
+        what the clip editor (`ui.edit :bass`) runs for its keys.  A
+        stopped track's tweak sets the clip its next launch plays.
 
         A library instrument is a patch too: `track :bass, L.inst.dnb.dnb_reese`
         (or `track :bass, :dnb_reese`, or with its clip: `track :bass, riff,
@@ -2899,9 +2901,14 @@ module MB
         note a step, [ ] nudge, + - > < transpose, { } shorter, longer,
         0-9 velocity, a (accent), backquote (slide), f (flam), D duplicate, Q quantize, Space selects
         (Esc clears), G grid finer, T triplets, N snap off (1/8 steps), u
-        undo, q close.  Each edit is a `tweak :bass, move: 1/16r, notes: 3`
-        line, and the edited clip becomes a literal, `events(...)`, to
-        edit by hand (a generated clip is baked to its first cycle).
+        undo, q close.  Each edit is a `tweak :bass, move: 1/16r, notes:
+        3, on: :now` line, heard at once in the loop, and the edited clip
+        becomes a literal, `seq(...)` where its notes fit one, else
+        `events(...)`, to edit by hand (a generated clip is baked to its
+        first cycle).  While the editor is in its mode the track is armed,
+        so auditions play its sound; a stopped track stays stopped, its
+        edits setting the clip it plays next.  The clip matrix shows a
+        clip's edit versions as one cell.
       TEXT
       section do |d|
         rows = UI.layout_table.map do |name, kind, desc, size, panes, current|

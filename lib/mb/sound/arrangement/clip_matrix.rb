@@ -93,7 +93,7 @@ module MB
         # Note edits (clip-editor-1, the clip editor's keys; Sequence::
         # NoteEdit) change single notes: `notes:` picks them by index (in
         # order of their starts), a kit's `row:` names the row, and the
-        # result is written as a literal (events(...); a generator clip is
+        # result is written as a literal (seq(...) or events(...); a generator clip is
         # baked to its first cycle first, and the console says so):
         #
         #     tweak :bass, move: 1/16r, notes: 3       # (lengthen:, velocity:, accent:, slide:, flam:)
@@ -130,7 +130,7 @@ module MB
           text = note_edit ? Sequence::NoteEdit.text(kind, value, **where) : tweak_text(kind, value)
           baked = note_edit && bakes?(clip)
           if baked && MB::Sound.live?
-            $stdout.puts "tweak #{name.inspect}: #{clip_label(name, clip)} came from a generator; its first cycle is now a literal (events(...)) to edit"
+            $stdout.puts "tweak #{name.inspect}: #{clip_label(name, clip)} came from a generator; its first cycle is now a literal to edit"
           end
           label = "tweak #{name.inspect}, #{text} -> #{new_clip.name.inspect}#{baked ? ' (baked)' : ''}"
           unless @session.playing_after_queue?(name)

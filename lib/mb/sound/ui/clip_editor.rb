@@ -11,7 +11,8 @@ module MB
       # half-cell glyphs for positions inside a cell, and sideways and
       # vertical scrolling.  Every edit is a console line (`tweak :bass,
       # move: 1/16r, notes: 3`; Sequence::NoteEdit): journaled, undoable,
-      # in takes, the edited clip written as a literal, events(...).
+      # in takes, the edited clip written as a literal, seq(...) where it
+      # fits, else events(...) (Sequence::SeqLiteral).
       module ClipEdit
         # Grid steps (whole notes), coarse to fine; triplets are 2/3 of
         # these (TRIPLET).
@@ -663,7 +664,7 @@ module MB
           def line(state, text) = "tweak #{state[:track].inspect}, #{text}, on: :now"
 
           def run(state, lines, note)
-            note = "#{note} (generated: baked to its first cycle as events(...))" if state[:baked]
+            note = "#{note} (generated: baked to its first cycle as a literal)" if state[:baked]
             # (a stopped track's edits set the clip its next launch plays)
             lane = state[:snap]&.lane_state(state[:track]) rescue nil
             note = "#{note} (stopped: the clip it plays next)" if lane == :stopped
@@ -694,7 +695,7 @@ module MB
             x = c.text(x, 0, "grid #{ClipEdit.grid_text(grid(state), state[:triplet])}", :text)
             x = c.text(x, 0, state[:free] ? ' free' : ' snap', state[:free] ? :warn : :dim)
             x = c.text(x, 0, "  #{state[:view] == :tracker ? 'tracker' : "roll x#{state[:zoom] || state[:auto_zoom]}"}", :dim)
-            c.text(x, 0, '  generated: the first edit bakes it to events(...)', :warn) if state[:baked]
+            c.text(x, 0, '  generated: the first edit bakes it to a literal', :warn) if state[:baked]
           end
 
           def footer(c, state, m)

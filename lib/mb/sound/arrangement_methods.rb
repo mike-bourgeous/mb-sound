@@ -288,7 +288,8 @@ module MB
       #
       # Note edits (the clip editor's lines; Sequence::NoteEdit) change
       # single notes, picked by index with `notes:` (a kit's row with
-      # `row:`), and write the version as a literal, `events(...)`, to edit
+      # `row:`), and write the version as a literal, `seq(...)` or
+      # `events(...)` (Sequence::SeqLiteral), to edit
       # by hand (a generator clip is baked to its first cycle first): move:,
       # lengthen:, transpose:/quantize: with notes:, velocity:, accent:,
       # slide:, flam:, add: [start, length, note], :delete, duplicate:,
