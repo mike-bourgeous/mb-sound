@@ -223,6 +223,22 @@ module MB
           [@connected_to || port]
         end
 
+        # Waits up to +timeout+ seconds for messages written but not yet
+        # sent to go out (JACK sends them at the start of its next cycles;
+        # closing the port drops what is still queued, as the last events
+        # of a file bin/midi/midi_events.rb forwarded were dropped before
+        # midi-events-1).  RtMidi sends at once.  Returns true if nothing is
+        # left queued.
+        def drain(timeout: 0.5)
+          return true unless @api == :jack && !@output.closed?
+          deadline = MB::U.clock_now + timeout
+          until @output.stats[:queued].to_i == 0
+            return false if MB::U.clock_now > deadline
+            sleep 0.002
+          end
+          true
+        end
+
         # Closes the port.  Safe to call more than once.
         def close
           @output.close

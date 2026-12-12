@@ -68,6 +68,18 @@ RSpec.describe(MB::Sound::MIDI::Output, :aggregate_failures) do
       expect { out << MB::Sound::MIDI::Event.new(type: :choke, note: 60) }.to raise_error(ArgumentError, /bytes/)
     end
 
+    it 'sends what is still queued before closing when drained (midi-events-1: a forwarded file lost its last events)' do
+      ENV['JACK_CLIENT_NAME'] = 'mbspec_drain'
+      input = track(MB::Sound::MIDI::Input.new)
+      out = MB::Sound::MIDI::Output.new(connect: 'mbspec_drain:midi_in', same_key: :raw)
+      40.times { |i| out.write([0xB0, 7, i]) }
+      expect(out.drain).to eq(true)
+      expect(out.stats).to include(queued: 0, messages: 40)
+      expect(wait_for(input, 40).map(&:last)).to eq((0...40).to_a)
+      out.close
+      expect(out.drain).to eq(true) # (closed: nothing to wait for)
+    end
+
     it 'sends from a midi_out port on the script-named JACK client' do
       ENV['JACK_CLIENT_NAME'] = 'mbspec_seq'
       out = track(MB::Sound::MIDI::Output.new)
