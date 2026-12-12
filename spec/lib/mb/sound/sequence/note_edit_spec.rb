@@ -69,7 +69,8 @@ RSpec.describe(MB::Sound::Sequence::NoteEdit) do
       e = c.edit(move: 1/8r)
       expect([e.length, e.looping?, e.seed, e.align, e.controls.map(&:name)]).to eq([1r, true, 3, :launch, [:cc1]])
       expect(e.named?).to eq(false)
-      expect(riff.edit(velocity: 0.6).to_ruby).to start_with('events(')
+      expect(riff.edit(velocity: 0.6).to_ruby).to eq('seq(C4, !E4, G4.n4).n8.vel(0.6).loop') # (clip-editor-2: seq where it fits)
+      expect(e.to_ruby).to start_with('events(') # (controller lanes)
     end
 
     it 'explains wrong ops, indexes, and values' do
@@ -101,14 +102,14 @@ RSpec.describe(MB::Sound::Sequence::NoteEdit) do
       end
     end
 
-    it 'writes an edited kit as grid(row: events(...)), every row a literal' do
-      k = beat.edit(add: [3/8r, 1/16r, 38], row: :sd)
+    it 'writes an edited kit as grid(row: ...), every row a literal (seq(...) where it fits, clip-editor-2)' do
+      k = beat.edit(add: [3/8r, 1/16r, 38], row: :sd).edit(move: 1/512r, notes: 0, row: :bd)
       text = k.to_ruby
-      expect(text).to start_with('grid(').and include('bd: events(', 'sd: events(')
+      expect(text).to start_with('grid(').and include('bd: events(', 'sd: seq(')
       loaded(text).each do |back|
         expect(back.rows.transform_values(&:events)).to eq(k.rows.transform_values(&:events))
       end
-      expect(k.rows[:bd].events).to eq(beat.rows[:bd].events)
+      expect(k.rows[:bd].events.map(&:start)).to eq([1/512r, 1/4r]) # (off a 128th grid: events)
     end
 
     it 'bakes a generator clip to its first cycle' do
@@ -149,10 +150,14 @@ RSpec.describe(MB::Sound::Sequence::NoteEdit) do
       ops.sample(random: rng).() || ops[7].()
     end
 
+    # (clip-editor-2: the literal prints as seq(...) where it fits, else
+    # events(...) with note names; either loads back to the same clip and
+    # prints the same text again, and both forms come up in the walk)
     it 'keeps events sorted, inside the clip, at least MIN_LENGTH long, loading back the same' do
       rng = Random.new(Integer(ENV.fetch('FUZZ_SEED', 7)))
       steps = Integer(ENV.fetch('FUZZ', 120))
       clip = riff
+      forms = Hash.new(0)
       steps.times do |i|
         opts, notes = random_op(rng, clip)
         kw = opts.dup
@@ -167,9 +172,22 @@ RSpec.describe(MB::Sound::Sequence::NoteEdit) do
         expect(clip.events.map(&:start)).to all(be >= -edit::EARLY).and(all(be < 1/2r)), what
         expect(clip.events.map(&:length)).to all(be >= edit::MIN_LENGTH), what
         expect([clip.length, clip.looping?]).to eq([1/2r, true]), what
-        expect(MB::Sound::GraphIO.load(clip.to_ruby).events).to eq(clip.events), what
+        text = clip.to_ruby
+        back = MB::Sound::GraphIO.load(text)
+        expect(back.events).to eq(clip.events), "#{what}\n#{text}"
+        expect([back.length, back.looping?]).to eq([1/2r, true]), "#{what}\n#{text}"
+        expect(back.to_ruby).to eq(text), what
+        expect(text).not_to match(/\[[^\[\]]+, [^\[\]]+, \d+, /), "#{what}\n#{text}" # (note names, not numbers)
+        forms[text[/\A\w+/]] += 1
         expect(clip.events.map(&:velocity)).to all(be_between(0, 1)), what
+        # (every few steps a clip trimmed to one note at a time, so seq(...)
+        # comes up as often as edits allow)
+        if i % 5 == 4
+          mono = MB::Sound::Sequence::SeqLiteral.send(:steps_of, clip)
+          clip = clip.edit(:delete, notes: clip.events.each_cons(2).each_with_index.filter_map { |(a, b), j| j + 1 if b.start < a.start + a.length }) if mono.nil? && clip.events.length > 1
+        end
       end
+      expect(forms.keys.sort).to eq(%w[events seq]) if steps >= 60
     end
   end
 

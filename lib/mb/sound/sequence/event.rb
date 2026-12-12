@@ -48,7 +48,10 @@ module MB
         # An Event from an events row: [start, length, value, velocity],
         # plus a Hash of note marks (ROW_MARKS) when it has any.  Starts
         # and lengths are exact whole notes (Rationals or Integers); values
-        # are numbers or Pitches; velocities numbers from 0 to 1.  How
+        # are numbers or Pitches (a Note is its number, as in a seq: C3 is
+        # 48, a detuned one its fractional number; clip-editor-2, so rows
+        # printed with note names load as the numbers they were);
+        # velocities numbers from 0 to 1.  How
         # SequenceMethods#events and NoteEdit's +add:+ read their rows (one
         # reader, one set of messages).  +velocity:+, if given, is the
         # velocity of a row given as [start, length, value] (or with marks
@@ -59,6 +62,7 @@ module MB
             raise ArgumentError, "Event rows are Arrays [start, length, value, #{velocity.nil? ? 'velocity' : '(velocity)'}, { marks }] (got #{row.inspect})"
           end
           start, len, value, vel, marks = row
+          value = value.detune == 0 ? value.number : value.detuned_number if value.is_a?(MB::Sound::Note)
           if !velocity.nil? && (vel.nil? || vel.is_a?(Hash))
             marks = vel if vel.is_a?(Hash) && marks.nil?
             vel = velocity

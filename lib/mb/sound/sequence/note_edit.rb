@@ -7,7 +7,8 @@ module MB
       # on the notes +notes:+ picks (indexes into the clip's events, in
       # order of their starts; all of them when not given), returning a new
       # clip written as a literal: no recipe, so it prints (and saves) as
-      # `events(...)` that can be edited by hand (the maintainer's pick,
+      # `seq(...)` where its notes fit one, else `events(...)`
+      # (SeqLiteral; clip-editor-2), that can be edited by hand (the maintainer's pick,
       # 2026-12-12: "Rewrite as a literal").  A generator clip (or one with
       # per-cycle variations) is baked first: its first cycle becomes the
       # literal's events (#bakes?).
@@ -276,14 +277,13 @@ module MB
           end
 
           # The Event an add: row makes: [start, length, note, velocity, {
-          # marks }] with times as whole notes or lengths, a Note's number
-          # as its value, and the default velocity when left out.
+          # marks }] with times as whole notes or lengths, a Note as its
+          # number (Event.from_row), and the default velocity when left out.
           def added(row)
             raise ArgumentError, "add: is a row [start, length, note, velocity, { marks }] (got #{row.inspect})" unless row.is_a?(Array) && row.length.between?(3, 5)
             start, len, value, *rest = row
             start = Clip.offset_of(start) if start.is_a?(Duration) || start.is_a?(MB::Sound::Length)
             len = Duration.whole_notes(len) if len.is_a?(Duration) || len.is_a?(MB::Sound::Length)
-            value = value.number if value.is_a?(MB::Sound::Note) && value.number == value.number.round
             Event.from_row([start, len, value, *rest], velocity: Clip::DEFAULT_VELOCITY)
           end
         end
@@ -292,7 +292,7 @@ module MB
         module ClipMethods
           # Returns this clip with one note edit (NoteEdit::OPS) on the
           # notes +notes:+ picks (indexes into its events in order, all when
-          # not given), as a literal (no recipe: it prints as events(...);
+          # not given), as a literal (no recipe: it prints as seq(...) or events(...);
           # a generator clip is baked to its first cycle).  See NoteEdit.
           #
           #     riff.edit(move: 1/16r, notes: 3)
@@ -312,7 +312,7 @@ module MB
         module KitMethods
           # Returns this kit with one note edit (see Clip#edit) on row
           # +row+ (its name), every row written as a literal (no recipe:
-          # it prints as grid(row: events(...), ...)).
+          # it prints as grid(row: seq(...) or events(...), ...)).
           #
           #     beat.edit(add: [3/8r, 1/16r, 38], row: :sd)
           #     beat.edit(:delete, notes: 1, row: :hh)

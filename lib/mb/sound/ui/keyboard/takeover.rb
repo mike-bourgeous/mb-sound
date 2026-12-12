@@ -24,6 +24,13 @@ module MB
         #   off    leave   off   nothing
         #   on     enter   on    nothing (already taken over)
         #   on     leave   off   unhold (if it held), the arm put back (if it armed), the input back
+        #
+        # The clip editor takes its track over the same way without the
+        # hold (clip-editor-2, the maintainer's "Set + arm": the track is
+        # armed while the editor is in its mode, so auditions play its
+        # sound and the loop keeps playing; it is disarmed afterward only
+        # if the editor armed it): `Takeover.new(run:, hold: false, who:
+        # 'editor', why: 'auditions play its sound')`.
         class Takeover
           TABLE = {
             [:off, :enter] => :on, [:off, :leave] => :off, [:on, :enter] => :on, [:on, :leave] => :off,
@@ -38,9 +45,14 @@ module MB
           attr_reader :state, :taken
 
           # +run+ runs a console line: ->(code, note) (UI::Tiles prints it
-          # in the REPL pane through UI.run_line).
-          def initialize(run:)
+          # in the REPL pane through UI.run_line).  +hold+ false leaves the
+          # track's clip playing (the clip editor's takeover); +who+ and
+          # +why+ word the lines' notes.
+          def initialize(run:, hold: true, who: 'keys', why: 'its patch plays the keyboard')
             @run = run
+            @hold = hold
+            @who = who
+            @why = why
             @state = :off
             @taken = nil
           end
@@ -62,12 +74,12 @@ module MB
               # given again as a line)
               unless arm&.monitoring? || arm&.wired?
                 undo_arm = arm ? [:silent, arm.input] : [:disarm, nil]
-                lines << run("arm #{track.inspect}#{arm&.input ? ", input: #{arm.input.inspect}" : ''}", "keys: #{track} armed (its patch plays the keyboard)")
+                lines << run("arm #{track.inspect}#{arm&.input ? ", input: #{arm.input.inspect}" : ''}", "#{@who}: #{track} armed (#{@why})")
                 arm = session.arrangement.arms[track]
               end
               held = false
-              unless session.track_held?(track)
-                lines << run("hold #{track.inspect}", "keys: #{track}'s clip held until KEYS ends")
+              if @hold && !session.track_held?(track)
+                lines << run("hold #{track.inspect}", "#{@who}: #{track}'s clip held until KEYS ends")
                 held = true
               end
               input = nil
@@ -93,11 +105,11 @@ module MB
               lines = []
               s = t.session
               next lines if s.closed?
-              lines << run("unhold #{t.track.inspect}", "keys: #{t.track}'s clip back in time") if t.held && s.track_held?(t.track)
+              lines << run("unhold #{t.track.inspect}", "#{@who}: #{t.track}'s clip back in time") if t.held && s.track_held?(t.track)
               if t.arm && s.arrangement.armed?(t.track)
                 how, input = t.arm
                 code = how == :disarm ? "disarm #{t.track.inspect}" : "arm #{t.track.inspect}, monitor: false#{input ? ", input: #{input.inspect}" : ''}"
-                lines << run(code, "keys: #{t.track} #{how == :disarm ? 'disarmed' : 'armed without a monitor'} as before")
+                lines << run(code, "#{@who}: #{t.track} #{how == :disarm ? 'disarmed' : 'armed without a monitor'} as before")
               end
               lines
             }

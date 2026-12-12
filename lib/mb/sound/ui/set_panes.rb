@@ -94,10 +94,27 @@ module MB
             end
           end
 
-          # The slot indexes of track +t+ that no scene names, in order.
+          # The slot indexes of track +t+ that no scene names, in order,
+          # one per edit chain (clip-editor-2; the maintainer's pick,
+          # 2026-12-12: "Newest of a chain"): a clip and its tweak versions
+          # (bass_a, bass_a_v2, bass_a_v3, ...) are one cell, in the place
+          # of the chain's first slot here, showing the version the track
+          # plays or has queued, else the newest.  The slots themselves stay
+          # (indexes, `launch :bass, 3`, and takes as they were); only the
+          # display folds them.
           def self.others(m, t)
             named = m.scenes.filter_map { |sc| sc.cells[t.name] }.grep(Integer)
-            (0...t.slots.length).reject { |i| named.include?(i) }
+            chains = (0...t.slots.length).reject { |i| named.include?(i) }.group_by { |i| chain_of(t, i) }
+            live = [*t.queued.select { |q| q.kind == :launch }.map(&:slot).reverse, t.playing].compact
+            chains.each_value.map { |list| live.find { |i| list.include?(i) } || list.max }
+          end
+
+          # The edit chain slot +i+ of track +t+ belongs to: the clip its
+          # tweaks started from (ClipInfo#history's first entry), else its
+          # own name (an unnamed slot: "bass#2", as tweak names its root).
+          def self.chain_of(t, i)
+            c = t.slots[i] or return i
+            c.history.empty? ? (c.key || "#{t.name}##{i}") : c.history[0]
           end
 
           # Columns: the scenes, then the most other slots any track has.

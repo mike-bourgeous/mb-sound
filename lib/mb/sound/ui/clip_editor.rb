@@ -11,7 +11,8 @@ module MB
       # half-cell glyphs for positions inside a cell, and sideways and
       # vertical scrolling.  Every edit is a console line (`tweak :bass,
       # move: 1/16r, notes: 3`; Sequence::NoteEdit): journaled, undoable,
-      # in takes, the edited clip written as a literal, events(...).
+      # in takes, the edited clip written as a literal, seq(...) where it
+      # fits, else events(...) (Sequence::SeqLiteral).
       module ClipEdit
         # Grid steps (whole notes), coarse to fine; triplets are 2/3 of
         # these (TRIPLET).
@@ -187,7 +188,7 @@ module MB
             on 'f', :mark, :flam, help: 'accent, slide, flam', label: 'a ` f'
             on 'D', :duplicate, help: 'duplicate right after it'
             on 'Q', :quantize, help: 'quantize to the grid'
-            on 'u', :undo, help: 'undo'
+            on 'u', :undo, help: 'undo (now)'
             group 'Editor: grid, view'
             on 'G', :grid, help: 'grid finer (1/64: back to 1/4)'
             on 'T', :triplet, help: 'triplet grid'
@@ -232,6 +233,13 @@ module MB
             header(c, s, state, info, m)
             footer(c, state, m)
           end
+
+          # The track the screen arms while the editor is in its mode
+          # (Tiles#sync_mode_arm; clip-editor-2, the maintainer's "Set +
+          # arm"): the one it edits, so auditions play its sound, also
+          # while it is stopped.  Disarmed afterward only if the screen
+          # armed it.
+          def mode_arm(state) = ClipEditor.target || state[:track]
 
           # Escape in the mode: clears a selection first (nil: Esc leaves).
           def key_escape(state)
@@ -329,7 +337,8 @@ module MB
             audition(state, n)
           end
 
-          def key_undo(_state) = PaneKeys::Run['undo', 'undo']
+          # (now, like the edits: `undo on: :now`)
+          def key_undo(_state) = PaneKeys::Run['undo on: :now', 'undo']
 
           def key_close(_state) = :close
 
@@ -647,10 +656,18 @@ module MB
             secs.clamp(0.1, AUDITION)
           end
 
-          def line(state, text) = "tweak #{state[:track].inspect}, #{text}"
+          # An edit's console line.  It lands now, as a swap that keeps the
+          # loop's phase, so each edit is heard at once (the maintainer's
+          # pick, 2026-12-12: "Right away"); the line says `on: :now` so a
+          # take replays it the same way (typed tweak lines keep the
+          # track's launch point).
+          def line(state, text) = "tweak #{state[:track].inspect}, #{text}, on: :now"
 
           def run(state, lines, note)
-            note = "#{note} (generated: baked to its first cycle as events(...))" if state[:baked]
+            note = "#{note} (generated: baked to its first cycle as a literal)" if state[:baked]
+            # (a stopped track's edits set the clip its next launch plays)
+            lane = state[:snap]&.lane_state(state[:track]) rescue nil
+            note = "#{note} (stopped: the clip it plays next)" if lane == :stopped
             lines.map { |l| PaneKeys::Run[l, note] }
           end
 
@@ -678,7 +695,7 @@ module MB
             x = c.text(x, 0, "grid #{ClipEdit.grid_text(grid(state), state[:triplet])}", :text)
             x = c.text(x, 0, state[:free] ? ' free' : ' snap', state[:free] ? :warn : :dim)
             x = c.text(x, 0, "  #{state[:view] == :tracker ? 'tracker' : "roll x#{state[:zoom] || state[:auto_zoom]}"}", :dim)
-            c.text(x, 0, '  generated: the first edit bakes it to events(...)', :warn) if state[:baked]
+            c.text(x, 0, '  generated: the first edit bakes it to a literal', :warn) if state[:baked]
           end
 
           def footer(c, state, m)

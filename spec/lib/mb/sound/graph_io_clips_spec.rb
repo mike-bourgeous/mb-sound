@@ -35,11 +35,17 @@ module MB::Sound
         -> { kit = grid(16, kick: 'x...x...', hat: 'x.x.x.x.'); tr808(Sequence::Kit.new(kit.rows.to_h { |n, c| [n, n == :hat ? c.swing(0.56) : c.every(2)] }).loop) },
         %{kit = grid(16, kick: "x...x...", hat: "x.x.x.x.")\ntr808(Sequence::Kit.new({ kick: kit[:kick].every(2), hat: kit[:hat].swing(0.56) }).loop},
       ],
+      # (clip-editor-2: as seq(...) where the notes fit one, else events
+      # with note names)
       'Clip.new events' => [
         -> { Sequence::Clip.new([MB::Sound::Sequence::Event.new(start: 0r, length: 1/8r, value: 60, velocity: 0.787), MB::Sound::Sequence::Event.new(start: 1/4r, length: 1/8r, value: 64, velocity: 1.0, accented: true, probability: 0.5)], length: 1/2r).loop.tone },
-        "events(\n  [0r, 1/8r, 60, 0.787],\n  [1/4r, 1/8r, 64, 1.0, { probability: 0.5, accented: true }],\n  length: 1/2r\n).loop",
+        'seq(C4.n8.vel(0.787), Rest, !E4.chance(0.5), Rest).n8.loop',
       ],
-      'baked transforms (saved as events)' => [-> { seq(C4, E4).n8.loop.bake(echo(1.n16, 2, velocity: 0.5).strum(20.ms)).tone }, "events(\n  [0r, 1/16r, 60, 0.75],"],
+      'Clip.new events, overlapping' => [
+        -> { Sequence::Clip.new([MB::Sound::Sequence::Event.new(start: 0r, length: 3/8r, value: 60, velocity: 0.787), MB::Sound::Sequence::Event.new(start: 1/4r, length: 1/8r, value: 64, velocity: 1.0, accented: true, probability: 0.5)], length: 1/2r).loop.tone },
+        "events(\n  [0r, 3/8r, C4, 0.787],\n  [1/4r, 1/8r, E4, 1.0, { probability: 0.5, accented: true }],\n  length: 1/2r\n).loop",
+      ],
+      'baked transforms (saved as events)' => [-> { seq(C4, E4).n8.loop.bake(echo(1.n16, 2, velocity: 0.5).strum(20.ms)).tone }, "events(\n  [0r, 1/16r, C4, 0.75],"],
       'MIDI transform chains' => [-> { seq(C4, E4).n8.loop.notes.echo(1.n16, 2).tone }, 'seq(C4, E4).n8.loop.notes.echo(1.n16, 2)'],
       # (gen-ux-1: uneven echo gaps, cycled)
       'MIDI echo with an Array of gaps' => [-> { seq(C4, E4).n8.loop.notes.echo([3.n32, 5.n32], 3, pitch: [7.st, 5.st]).tone }, 'echo([3.n32, 5.n32], 3, pitch: [7.st, 5.st])'],
@@ -106,9 +112,9 @@ RSpec.describe('graph documents with clips', :aggregate_failures) do
     doc = io.dump(graph)
     expect(doc).to include(<<~RUBY.chomp)
       events(
-        [0r, 1/8r, 60, 0.7874015748031497],
-        [1/4r, 1/8r, 67, 0.5],
-        [1/2r, 31/64r, 64, 0.5],
+        [0r, 1/8r, C4, 0.7874015748031497],
+        [1/4r, 1/8r, G4, 0.5],
+        [1/2r, 31/64r, E4, 0.5],
         length: 1r, loop: true, performed: true
       ).named(:lead_1).hz.saw
     RUBY
