@@ -352,5 +352,3 @@ module MB
     end
   end
 end
-
-require_relative 'port_listing'
