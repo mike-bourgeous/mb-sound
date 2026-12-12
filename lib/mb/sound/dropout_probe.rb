@@ -4,6 +4,7 @@ require 'time'
 
 require_relative 'dropout_probe/analysis'
 require_relative 'dropout_probe/report'
+require_relative 'dropout_probe/gc_log'
 
 module MB
   module Sound
@@ -198,6 +199,7 @@ module MB
         @gc_majors = nil
         @gc_count_seen = nil
         @gc_majors_seen = nil
+        @gc_log = nil # (GCLog: every collection, from #start)
         @underruns0 = nil
         @outputs = 0
         @done_called = false
@@ -249,6 +251,7 @@ module MB
         attach_output
         @gc_count = GC.count
         @gc_majors = GC.stat(:major_gc_count)
+        @gc_log = GCLog.new(@started_mono, @gc_count)
         @yjit0 = @yjit_last = yjit_ns
         if @options[:system]
           @latency_probe = LatencyProbe.start(dir: latency_dir, ruby: @options[:ticker], flush_every: 86_400)
@@ -403,6 +406,7 @@ module MB
           gc_max_ns: @counts[:gc_max_ns],
           gc_collections: GC.count - @gc_count.to_i,
           gc_majors: GC.stat(:major_gc_count) - @gc_majors.to_i,
+          gc_log: @gc_log,
           yjit_ms: @yjit_last && @yjit0 ? (@yjit_last - @yjit0) / 1e6 : nil,
           queue_changes: @queue_changes,
           trace: @trace_stats || (@traced ? @output.trace_stats : nil),
@@ -609,6 +613,7 @@ module MB
             @counts[:gc_max_ns] = [@counts[:gc_max_ns], b - a].max
             @gc_by[thread || 'another thread'] += b - a
             @gc << { thread: thread, a: a, b: b, count: gc_count }
+            @gc_log&.step(gc_count, thread, a, b)
           else
             h = holder >= 0 ? names[holder] : nil
             @threads << { thread: thread, holder: h, a: a, b: b, c: c }
@@ -644,6 +649,7 @@ module MB
       end
 
       def sample(now)
+        @gc_log&.poll(now)
         count = GC.count
         majors = GC.stat(:major_gc_count)
         prev = @gc_majors_seen || @gc_majors.to_i

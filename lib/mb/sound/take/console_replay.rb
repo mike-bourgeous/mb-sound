@@ -574,6 +574,9 @@ module MB
                 render_max_ms: rs.map { |r| r[:probe][:render_max_ms] },
                 gc: rs.map { |r| r[:probe][:gc_collections] },
                 gc_ms: rs.map { |r| r[:probe][:gc_ms] },
+                gc_long: rs.map { |r| r[:probe][:gc_long] },
+                gc_minor_max_ms: rs.map { |r| r[:probe][:gc_minor_max_ms] },
+                gc_major_max_ms: rs.map { |r| r[:probe][:gc_major_max_ms] },
                 yjit_ms: rs.map { |r| r[:probe][:yjit_ms] },
                 late_max_s: rs.map { |r| r[:late_max_s] },
               }
@@ -603,6 +606,11 @@ module MB
                 s[:gvl_longest_ms].map { |x| x ? x.round(1) : '-' }.join(' '), s[:render_max_ms].map { |x| x.to_f.round(1) }.join(' '),
                 s[:gc].join(' '), s[:gc_ms].map { |x| x.to_f.round }.join(' '), s[:yjit_ms].map { |x| x ? x.round : '-' }.join(' '))
               out << format('%-10s   causes: %s', '', causes_text(s[:causes]))
+              unless s[:gc_long].compact.empty?
+                ms = ->(xs) { xs.map { |x| x ? x.round(1) : '-' }.join(' ') }
+                out << format('%-10s   GC collections with a step of 10 ms or more %s; longest minor step %s ms, major %s ms',
+                  '', s[:gc_long].map { |x| x || '-' }.join(' '), ms.(s[:gc_minor_max_ms]), ms.(s[:gc_major_max_ms]))
+              end
             end
             probed = @runs.each_with_index.select { |r, _| r[:probe] }
             unless probed.empty?
@@ -890,6 +898,11 @@ module MB
             gc_majors: s.dig(:gc, :majors),
             gc_ms: s.dig(:gc, :ms),
             gc_longest_ms: s.dig(:gc, :longest_ms),
+            # (collections with a step of 10 ms or more, the longest minor
+            # and major step: DropoutProbe::GCLog)
+            gc_long: (k = s.dig(:gc, :kinds)) ? k.dig(:minor, :over_10ms).to_i + k.dig(:major, :over_10ms).to_i : nil,
+            gc_minor_max_ms: s.dig(:gc, :kinds, :minor, :longest_ms, :max),
+            gc_major_max_ms: s.dig(:gc, :kinds, :major, :longest_ms, :max),
             yjit_ms: s[:yjit_ms],
             output: h.dig(:meta, :output),
             profile: h.dig(:meta, :profile),

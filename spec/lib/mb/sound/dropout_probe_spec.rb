@@ -255,6 +255,38 @@ RSpec.describe(MB::Sound::DropoutProbe) do
     session&.close
   end
 
+  describe MB::Sound::DropoutProbe::GCLog do
+    it 'records each collection with its steps by thread, whether it was a major and why, and allocation per second' do
+      t0 = MB::Sound::DropoutProbe.mono_ns
+      log = described_class.new(t0, GC.count)
+      GC.start(full_mark: true, immediate_sweep: true)
+      full = GC.count
+      log.step(full, 'main', t0 + 1_000_000, t0 + 3_000_000)
+      log.step(full, nil, t0 + 4_000_000, t0 + 4_500_000)
+      log.poll(t0 + 100_000_000)
+      GC.start(full_mark: false, immediate_sweep: true)
+      minor = GC.count
+      log.poll(t0 + 1_200_000_000)
+      log.poll(t0 + 2_300_000_000)
+
+      a = log.to_a.to_h { |c| [c[:count], c] }
+      # (major_by names the first reason Ruby found: force, or a limit
+      # already passed, as oldmalloc)
+      expect(a[full]).to include(major: true, major_by: a_kind_of(String), gc_by: 'method', ms: 2.5, longest_ms: 2.0, steps: 2, t_s: 0.001)
+      expect(a[full][:by]).to eq('main' => 2.0, 'another thread' => 0.5)
+      expect(a[minor]).to include(major: false, major_by: nil, gc_by: 'method', steps: 0, t_s: 1.2)
+
+      s = log.summary
+      expect(s[:major][:count]).to be >= 1
+      expect(s[:major_by].values.sum).to eq(s[:major][:count])
+      expect(s[:minor][:count]).to be >= 1
+      expect(log.seconds.map { |r| r[:second] }).to eq([0, 1])
+      expect(log.seconds[0][:collections]).to be >= 1
+      expect(log.seconds[0][:allocated]).to be > 0
+      expect(log.text_lines.join("\n")).to include('majors ', 'majors by: ', 'objects allocated per second')
+    end
+  end
+
   it 'traces a live Session, finds an injected render stall, and writes its log' do
     output = MB::Sound::DeviceOutput.new(channels: 1, backends: [:null], latency: 0.03, buffer_size: 512, adaptive: false)
     session = MB::Sound::Session.new(output: output)
@@ -285,6 +317,8 @@ RSpec.describe(MB::Sound::DropoutProbe) do
     expect(d['short_ms']).to be > 0
     expect(File.read(json.sub(/\.json\z/, '.csv')).lines.length).to be >= 2
     expect(File.read(json.sub(/\.json\z/, '.txt'))).to include('Likely causes:', 'render overrun')
+    expect(data).to include('gc_collections', 'gc_seconds')
+    expect(data['summary']['gc']['kinds']).to include('minor', 'major', 'major_by', 'alloc_per_s')
   end
 
   # (his 2026-11-21 session: the console's thread held the GVL in C code,
