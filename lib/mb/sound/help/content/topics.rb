@@ -2223,7 +2223,9 @@ module MB
         programs, Behringer BCF2000/BCR2000 presets.
         Editing a BCF2000 preset: `p = bcf.request(:preset).preset`;
         `p.fader(2).nrpn = [1, 23]`; `p.fader(2).bits = 14` (absolute/14,
-        0..16383); `p.fader(3).cc = 74`; `puts p.to_bcl` shows the text.
+        0..16383); `p.fader(3).cc = 74`; `p.fader(1).range = 0..16383`;
+        every 14-bit range at once: `p.elements.select { _1.bits == 14
+        }.each { _1.range = 0..16383 }`; `puts p.to_bcl` shows the text.
         Sending: `bcf.transmit p` (`store: 3` keeps it in memory slot 3)
         waits for the unit's reply to each line and stops at an error,
         naming the line; `sysex.transmit 'bank.syx', to: 'USB', gap: 0.1,
