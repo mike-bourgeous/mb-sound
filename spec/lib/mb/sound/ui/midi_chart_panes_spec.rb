@@ -107,7 +107,7 @@ RSpec.describe('UI MIDI chart panes', :aggregate_failures) do
     notes, = draw(ui.panes.fetch(:midi_notes), snap, 40, 20)
     expect(notes[1]).to eq('too small: needs 51x13')
     none, = draw(ui.panes.fetch(:midi_notes), ui_fake_snapshot, 60, 15)
-    expect(none[1]).to start_with('no Session MIDI here')
+    expect(none[1]).to start_with('waiting for MIDI')
   end
 
   it 'draws from a Session and keeps the event log across chart redraws, seconds while the timeline stands' do

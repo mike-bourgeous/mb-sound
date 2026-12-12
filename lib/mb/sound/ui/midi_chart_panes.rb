@@ -54,11 +54,12 @@ module MB
             true
           end
 
-          # Writes "no MIDI" when the snapshot has no chart (no Session).
+          # Says what to do when the snapshot has no chart (before the
+          # Session's first snapshot, or a screen without a Session).
           # Returns true if it did.
           def no_chart?(c, chart)
             return false if chart
-            c.text_fit(0, 0, 'no Session MIDI here (midi, or F2 the keyboard)', c.w, :dim)
+            c.text_fit(0, 0, 'waiting for MIDI (midi, or F2 the keyboard)', c.w, :dim)
             true
           end
 
