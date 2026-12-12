@@ -1853,8 +1853,9 @@ module MB
       about <<~TEXT
         Named values that graphs read (`knob(:cut)`) and you turn, with
         ramps, launch points, MIDI learn (`learn :cut` takes the next
-        controller moved, `unlearn :cut` forgets it), snapshots, and
-        crossfades.  Turns
+        controller moved, `unlearn :cut` forgets it; `ui.show
+        :midi_cc_history` lists controllers as they move, named), snapshots,
+        and crossfades.  Turns
         are journaled and undoable.  Read a knob before defining it and it
         starts at 0.5 of 0..1 (with a note); `knob :cut,
         (100.hz..8000.hz).at(800.hz)` later sets it up, and whatever reads

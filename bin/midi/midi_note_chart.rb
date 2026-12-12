@@ -14,7 +14,8 @@
 # Reads live MIDI (JACK or RtMidi; see MB::Sound::MIDI::Input) or a MIDI file
 # played in real time (see MB::Sound::MIDI::RealtimeReader).  Without an
 # argument, connect a MIDI source to the port it creates.  All 16 channels
-# are merged (the last event on any channel) unless --channel picks one.
+# are merged (the last event on any channel) unless --channel picks one,
+# which the chart, the log, and the plain lines all show.
 #
 # Keys (? lists them): q or Esc quits (also Ctrl-C).  A file's end ends it;
 # the chart is printed as a table when it ends.
