@@ -2177,7 +2177,11 @@ module MB
         in: `ui.show :midi` lists the latest events with the note's name
         and number (C4 = 60, so D2 is 38), velocity, channel, and the port
         it came from ("jack-keyboard", "keys" for the terminal keyboard);
-        the keys pane shows the last one (`in D2 38 v64 ch1 ...`).  MIDI
+        the keys pane shows the last one (`in D2 38 v64 ch1 ...`);
+        `ui.show :midi_events` is a MIDI monitor (every event with its time
+        to the millisecond, the time since the one before, names, and
+        bytes; clock and sensing summarized; Enter on it, then Space
+        pauses and the arrows scroll back).  MIDI
         input is read once a track is armed or `midi` is opened.
       TEXT
       commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :mod_sum, :mod_scale, :sysex
