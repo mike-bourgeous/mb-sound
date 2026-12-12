@@ -62,7 +62,7 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
   end
 
   it 'sends a dump request once listening' do
-    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'USB MIDI:Port 2 24:1', close: nil)
+    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'USB MIDI:Port 2 24:1', close: nil, drain: true)
     written = []
     allow(out).to receive(:write) { |b| written << b }
     allow(MB::Sound::MIDI::Output).to receive(:new).and_return(out)
@@ -86,7 +86,7 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
     dump = MB::Sound.sysex.load(path)
     expect(dump.programs.map(&:name)).to eq(['REESE '])
 
-    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'SQ', close: nil)
+    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'SQ', close: nil, drain: true)
     written = []
     allow(out).to receive(:write) { |b| written << b }
     allow(MB::Sound::MIDI::Output).to receive(:new).and_return(out)
@@ -106,7 +106,7 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
   end
 
   it 'sends a bank in the background, paced, with a status line' do
-    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'SQ', close: nil)
+    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'SQ', close: nil, drain: true)
     written = []
     allow(out).to receive(:write) { |b| written << b }
     allow(MB::Sound::MIDI::Output).to receive(:new).and_return(out)

@@ -113,6 +113,20 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
       end
     end
 
+    it 'sends every message to a device that does not answer, the last one too (--no-replies)' do
+      @in = MB::Sound::MIDI::Input.new(queue_size: 8192, max_message: 1 << 20, from_env: false) # mbspec_unit:midi_in
+      script_client!
+      out, status = run('send', '--api', 'jack', '--to', 'mbspec_unit', '--no-replies', '--gap', '0', preset)
+      expect(status).to be_success, out
+      got = []
+      asm = MB::Sound::MIDI::SysEx::Assembler.new
+      wait_until!('every message') do
+        @in.read_raw.each { |_f, data| asm.push(data).each { |bytes, _| got << bytes.bytes } }
+        got.length >= messages.length
+      end
+      expect(got.map { |b| b.pack('C*') }).to eq(messages.map(&:b)) # (closing the JACK port dropped what was still queued before midi-stack-1)
+    end
+
     it 'sends a preset with --store, waiting for the device to answer each line' do
       @in = MB::Sound::MIDI::Input.new(queue_size: 8192, max_message: 1 << 20, from_env: false) # mbspec_unit:midi_in
       @out = MB::Sound::MIDI::Output.new(same_key: :raw)

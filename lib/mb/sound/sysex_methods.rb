@@ -221,9 +221,15 @@ module MB
           @send
         end
 
-        # Closes the outputs #transmit opened.  Returns nil.
+        # Closes the outputs #transmit opened, once JACK has sent what they
+        # still queue (MIDI::Output#drain: closing a JACK port drops it, and
+        # a send that doesn't wait for replies ended with its last message
+        # still queued; midi-stack-1).  Returns nil.
         def close
-          @outputs.each_value(&:close)
+          @outputs.each_value do |o|
+            o.drain if o.respond_to?(:drain) && !o.closed?
+            o.close
+          end
           @outputs.clear
           nil
         end
