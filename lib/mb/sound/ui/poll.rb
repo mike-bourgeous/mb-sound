@@ -485,7 +485,7 @@ module MB
 
         # A decoded parameter Event (+type+ :param; MIDI::ParamDecoder) as
         # the MIDI pane and bin/midi's plain lines show it: [:param, text],
-        # "nrpn 1:23 = 8192 ch1", "rpn 0:0 Bend Range = 1536 (12.0) ch1",
+        # "nrpn 151 (1:23) = 8192 ch1", "rpn 0 (0:0) Bend Range = 1536 (12.00) ch1",
         # "cc 1+33 Mod Wheel = 8197 ch1", with " (msb only)", " (lsb
         # only)", or " step" for values that weren't a whole pair: the
         # parameter's text from MIDI::EventFormat.param_text (the one place

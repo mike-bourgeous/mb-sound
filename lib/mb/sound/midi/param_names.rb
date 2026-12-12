@@ -9,8 +9,8 @@ module MB
       # only (each manufacturer's own).  Kept apart from ControlNames,
       # which names the controllers themselves.
       #
-      #     MB::Sound::MIDI::ParamNames.label(:rpn, 0)     # => "rpn 0:0 Bend Range"
-      #     MB::Sound::MIDI::ParamNames.label(:nrpn, 151)  # => "nrpn 1:23"
+      #     MB::Sound::MIDI::ParamNames.label(:rpn, 0)     # => "rpn 0 (0:0) Bend Range"
+      #     MB::Sound::MIDI::ParamNames.label(:nrpn, 151)  # => "nrpn 151 (1:23)"
       #     MB::Sound::MIDI::ParamNames.label(:cc14, 1)    # => "cc 1+33 Mod Wheel"
       module ParamNames
         # Registered parameters (RPN number as MSB * 128 + LSB => [short,
@@ -50,13 +50,21 @@ module MB
           end
         end
 
-        # The number as people read it: "nrpn 1:23" (the number's MSB and
-        # LSB), "rpn 0:0", "cc 1+33" (a 14-bit pair).
+        # The number as people read it: an NRPN's or RPN's 14-bit number,
+        # then its MSB:LSB halves ("nrpn 151 (1:23)", "rpn 0 (0:0)"; the
+        # maintainer, 2026-12-12: "The BCF's UI shows NRPN numbers as 14-bit
+        # values, so it's worth considering doing the same by default"), or
+        # a 14-bit pair's controllers ("cc 1+33").
         def number_text(kind, number)
-          kind == :cc14 ? "cc #{number}+#{number + 32}" : "#{kind} #{number >> 7}:#{number & 127}"
+          kind == :cc14 ? "cc #{number}+#{number + 32}" : "#{kind} #{number} #{halves(kind, number)}"
         end
 
-        # "rpn 0:0 Bend Range", "nrpn 1:23", "cc 1+33 Mod Wheel".
+        # An NRPN's or RPN's halves, "(1:23)" (MSB:LSB), or nil for a pair.
+        def halves(kind, number)
+          kind == :cc14 ? nil : "(#{number >> 7}:#{number & 127})"
+        end
+
+        # "rpn 0 (0:0) Bend Range", "nrpn 151 (1:23)", "cc 1+33 Mod Wheel".
         def label(kind, number)
           name = short(kind, number)
           name ? "#{number_text(kind, number)} #{name}" : number_text(kind, number)

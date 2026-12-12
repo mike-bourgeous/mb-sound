@@ -172,7 +172,7 @@ module MB
         # tempo, sensing, the last start or stop) and as notices when they
         # start or stop, unless r lists them.  RPNs, NRPNs, and 14-bit
         # controller pairs show as the controllers that came in, then a
-        # derived "↳ nrpn 1:23 = 8192" row (a MIDI::ParamDecoder of its
+        # derived "↳ nrpn  151  8192 (1:23)" row (a MIDI::ParamDecoder of its
         # own, as the :midi pane's UI::Poll::LogParams).  Keeps the last
         # MidiEventLog::HISTORY rows.  `ui.show :midi_events` in the console
         # (`ui.show :midi_events, channel: 2` for one channel).

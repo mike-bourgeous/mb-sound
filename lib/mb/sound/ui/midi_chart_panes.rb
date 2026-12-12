@@ -361,7 +361,7 @@ module MB
             ((state[:hinted] ||= {})[n * 2 + (full ? 1 : 0)] ||= "#{name || "cc #{n}"} (14-bit pair?)".freeze)
           end
 
-          # "nrpn 1:23", "rpn 0:0 Bend Range", "cc 1+33 Mod Wheel" (the
+          # "nrpn 151 (1:23)", "rpn 0 (0:0) Bend Range", "cc 1+33 Mod Wheel" (the
           # full name when +full+), frozen and cached.
           def param_label(state, kind, n, full)
             (state[:params] ||= {})[(MIDI::Chart::KINDS.index(kind) << 16) | (n << 1) | (full ? 1 : 0)] ||= begin

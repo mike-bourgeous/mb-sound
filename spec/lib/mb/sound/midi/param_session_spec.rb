@@ -99,7 +99,7 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
       12.times { session.process_buffer(800) }
       expect(k.value).to be_within(1e-12).of((300 * 9 + 7) / 16383.0)
       expect(k.control_specs).to eq([]) # (no ControlSpec for parameters yet)
-      expect(k.spec.to_ruby).to eq('knob :cut, 0.5, cc: { nrpn: [1, 23] }, takeover: :jump, smooth: 0.0')
+      expect(k.spec.to_ruby).to eq('knob :cut, 0.5, cc: { nrpn: 151 }, takeover: :jump, smooth: 0.0') # (typed as halves: printed as the 14-bit number)
     end
 
     it 'learn an NRPN as itself, never its selection or Data Entry controllers' do
@@ -108,7 +108,7 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
       session.learn(:cut)
       12.times { session.process_buffer(800) }
       expect(k.cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: [1, 23] }))
-      expect(session.knob_info[:cut]).to include('nrpn 1:23')
+      expect(session.knob_info[:cut]).to include('nrpn 151 (1:23)')
     end
 
     # (the maintainer, 2026-12-12: "I'd kind of want 14-bit to happen
@@ -223,12 +223,15 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
     it 'take the parameter spellings, refuse others with the forms, and print and load them in documents' do
       expect(MB::Sound::GraphIO.since?(MB::Sound::GraphIO::FORMAT, :midi_params)).to eq(true)
       k = session.knob(:a, 0.5, cc: { rpn: 0 })
-      expect(k.cc.to_ruby).to eq('{ rpn: [0, 0] }')
+      expect(k.cc.to_ruby).to eq('{ rpn: 0 }')
+      expect(MB::Sound::MIDI::ParamNumber.of({ nrpn: [1, 23] })).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: 151 }))
+      expect { session.knob(:d, 0.5, cc: { nrpn: 16_384 }) }.to raise_error(ArgumentError, /0\.\.16383.*\{ nrpn: 151 \}.*each 0\.\.127.*\{ nrpn: \[1, 23\] \}/)
+      expect { session.knob(:d, 0.5, cc: { nrpn: [128, 0] }) }.to raise_error(ArgumentError, /got \{nrpn: \[128, 0\]\}|got \{:nrpn=>\[128, 0\]\}/)
       expect(MB::Sound::MIDI::ParamNumber.of([1, 33]).label).to eq('cc 1+33 Mod Wheel')
       expect { session.knob(:b, 0.5, cc: [1, 34]) }.to raise_error(ArgumentError, /\[1, 33\].*got \[1, 34\]/)
-      expect { session.knob(:c, 0.5, cc: { nprn: [1, 2] }) }.to raise_error(ArgumentError, /nrpn: \[1, 23\]/)
+      expect { session.knob(:c, 0.5, cc: { nprn: [1, 2] }) }.to raise_error(ArgumentError, /nrpn: 151.*nrpn: \[1, 23\]/)
       session.bind_cc(:a, { nrpn: [2, 3] })
-      expect(session.knobs[:a].cc.label).to eq('nrpn 2:3')
+      expect(session.knobs[:a].cc.label).to eq('nrpn 259 (2:3)')
 
       path = tmp_path('knobs.mbg.rb')
       MB::Sound::Session.with_context(session: session) do
@@ -236,11 +239,13 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
         MB::Sound::GraphIO.save(path, g)
       end
       text = File.read(path)
-      expect(text).to include('knob :cut, (100.hz..8000.hz).at(800.hz), cc: { nrpn: [1, 23] }', 'knob :mod, 0.5, cc: [1, 33]')
+      expect(text).to include('knob :cut, (100.hz..8000.hz).at(800.hz), cc: { nrpn: 151 }', 'knob :mod, 0.5, cc: [1, 33]')
+      # (a document written with the halves loads too, printing back as the number)
+      File.write(path, text.sub('cc: { nrpn: 151 }', 'cc: { nrpn: [1, 23] }'))
       s2 = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, realtime: false)
       MB::Sound::Session.with_context(session: s2) do
         knobs = MB::Sound::GraphIO.load(path).graph.grep(MB::Sound::GraphNode::Knob)
-        expect(knobs.map { |kn| [kn.name, kn.cc.to_ruby] }).to contain_exactly([:cut, '{ nrpn: [1, 23] }'], [:mod, '[1, 33]'])
+        expect(knobs.map { |kn| [kn.name, kn.cc.to_ruby] }).to contain_exactly([:cut, '{ nrpn: 151 }'], [:mod, '[1, 33]'])
       end
     ensure
       s2&.close
@@ -270,8 +275,8 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
       chart_events(nrpn_moves([0r, 1/100r]) + [*[cc(101, 0, 2/100r), cc(100, 0, 2/100r)], cc(6, 12, 2/100r), cc(38, 50, 2/100r)] + [cc(74, 9, 3/100r)])
       lines = draw(ui.panes.fetch(:midi_cc_history), snap, 60, 6)
       expect(lines[1]).to match(/\Acc 74 +Brightness +\S* +9 ch1\z/)
-      expect(lines[2]).to match(/\Arpn 0:0 Bend Range +\S* +1586 ch1\z/)
-      expect(lines[3]).to match(/\Anrpn 1:23 +\S* +307 ch1\z/)
+      expect(lines[2]).to match(/\Arpn 0 \(0:0\) Bend Range +\S* +1586 ch1\z/)
+      expect(lines[3]).to match(/\Anrpn 151 \(1:23\) +\S* +307 ch1\z/)
       expect(lines[4..]).to all(eq(''))
     end
 
@@ -286,7 +291,7 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
                ui::KnobValue.new(name: :b, value: 0.5, spec: spec, cc: 74)]
       lines = draw(ui.panes.fetch(:midi_cc_history), snap(knobs: bound), 60, 5)
       expect(lines[1]).to match(/\Acc 74 +→ :b Brightness/)
-      expect(lines[2]).to match(/\A→ :cut nrpn 1:23 +\S* +7 ch1\z/)
+      expect(lines[2]).to match(/\A→ :cut nrpn 151 \(1:23\) +\S* +7 ch1\z/)
     end
 
     it 'hints at a pair it classified without merging (pair_detection :hint)' do
@@ -302,13 +307,13 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
     it "writes a parameter's line as the MIDI pane and plain lines show it" do
       d = MB::Sound::MIDI::ParamDecoder.new
       e = d.decode([*nrpn_moves([0r]), cc(101, 0, 0r), cc(100, 0, 0r), cc(6, 12, 0r), cc(38, 50, 0r)], 1r).select { |x| x.type == :param }
-      expect(e.map { |x| ui::Poll.param_text(x) }).to eq([[:param, 'nrpn 1:23 = 7 ch1'], [:param, 'rpn 0:0 Bend Range = 1586 (12.50) ch1']])
+      expect(e.map { |x| ui::Poll.param_text(x) }).to eq([[:param, 'nrpn 151 (1:23) = 7 ch1'], [:param, 'rpn 0 (0:0) Bend Range = 1586 (12.50) ch1']])
       rows = []
       log = ui::Poll::LogParams.new
       [[[0xb0, 99, 1], 100], [[0xb0, 98, 23], 100], [[0xb0, 6, 64], 100], [[0xb0, 38, 0], 101], [[0x90, 60, 90], 200], [[0xb0, 6, 65], 300]].each { |b, f| log.row(b, f, 48000) { |*r| rows << r } }
       log.finish(300 + 239, 48000) { |*r| rows << r }
       log.finish(300 + 241, 48000) { |*r| rows << r }
-      expect(rows).to eq([[:param, 'nrpn 1:23 = 8192 ch1', 1, 101], [:on, 'C4 60 v90 ch1', 1, 200], [:param, 'nrpn 1:23 = 8320 (msb only) ch1', 1, 540]])
+      expect(rows).to eq([[:param, 'nrpn 151 (1:23) = 8192 ch1', 1, 101], [:on, 'C4 60 v90 ch1', 1, 200], [:param, 'nrpn 151 (1:23) = 8320 (msb only) ch1', 1, 540]])
     end
 
     it "prints a MIDI file's NRPN as one plain line in the viewer" do
@@ -317,7 +322,7 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
       out = StringIO.new
       MB::Sound::MidiViewer.new(path, chart: :ccs, ui: false, output: out).run
       text = out.string
-      expect(text).to match(/^ +\d+\.\d{3}  nrpn 1:23 = 8192 ch1$/)
+      expect(text).to match(/^ +\d+\.\d{3}  nrpn 151 \(1:23\) = 8192 ch1$/)
       note, param = text.lines.grep(/^ +[\d.]+  (C4 60 v100|nrpn)/).map(&:to_f)
       expect(param - note).to be_within(0.0011).of(0.05)
       expect(text).not_to include('NRPN MSB')

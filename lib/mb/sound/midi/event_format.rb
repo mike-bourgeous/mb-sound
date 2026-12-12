@@ -181,29 +181,39 @@ module MB
 
         # A decoded parameter (a :param Event from MIDI::ParamDecoder: an
         # RPN, an NRPN, or a 14-bit controller pair) as text, without its
-        # channel: "nrpn 1:23 = 8192", "rpn 0:0 Bend Range = 1536 (12.00)",
-        # "cc 1+33 Mod Wheel = 8197", with " (msb only)", " (lsb only)", or
-        # " step" for a value that wasn't a whole pair.  The one place this
-        # text is made: parameter rows here, UI::Poll.param_text (the :midi
-        # pane, MidiViewer's plain lines) and so every MIDI monitor.
+        # channel: "nrpn 151 (1:23) = 8192", "rpn 0 (0:0) Bend Range = 1536
+        # (12.00)", "cc 1+33 Mod Wheel = 8197", with " (msb only)" or "
+        # (lsb only)" for a value that wasn't a whole pair, and a step
+        # (Data Increment or Decrement) as "nrpn 151 (1:23) +1 = 8193".  The
+        # name part is ParamNames.label.  The one place this text is made:
+        # parameter rows here, UI::Poll.param_text (the :midi pane,
+        # MidiViewer's plain lines) and so every MIDI monitor.
         def self.param_text(event)
-          word, number, name, value, extra = param_fields(event)
-          "#{word} #{number}#{" #{name}" if name} = #{value}#{" #{extra}" unless extra.empty?}"
+          word, number, halves, name, value, extra, step = param_fields(event)
+          label = "#{word} #{number}#{" #{halves}" if halves}#{" #{name}" if name}"
+          tail = extra.empty? ? '' : " #{extra}"
+          step ? "#{label} #{step} = #{value}#{tail}" : "#{label} = #{value}#{tail}"
         end
 
         # The pieces of a decoded parameter, which .param_text joins into
         # one string and a monitor row puts in its columns (one source for
         # both): [the kind as people read it ("rpn", "nrpn", "cc"), the
-        # number ("1:23", "0:0", "1+33": ParamNames.number_text without the
-        # kind), the name (ParamNames.short, or nil), the value (0..16383,
-        # as text), and what it was made of ("(12.00)" for a bend range's
-        # halves, "(msb only)", "(lsb only)", "step", or "")].
+        # number (an NRPN's or RPN's 14-bit number, "151"; a pair's "1+33"),
+        # its MSB:LSB halves ("(1:23)", nil for a pair), the name
+        # (ParamNames.short, or nil), the value (0..16383, as text), what
+        # it was made of ("(12.00)" for a bend range's halves, "(msb
+        # only)", "(lsb only)", or ""), and a step's signed change ("+1",
+        # "-3"; nil for other values)].  ParamNames.number_text and
+        # .halves make the number's text.
         def self.param_fields(event)
           p = event.param
-          word, number = ParamNames.number_text(p.kind, event.note).split(' ', 2)
-          how = p.step ? 'step' : (p.lsb_received ? (p.msb_received ? nil : '(lsb only)') : '(msb only)')
-          halves = p.kind == :rpn && event.note == 0 ? "(#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : nil
-          [word, number, ParamNames.short(p.kind, event.note), event.raw.to_s, [halves, how].compact.join(' ')]
+          word, rest = ParamNames.number_text(p.kind, event.note).split(' ', 2)
+          halves = ParamNames.halves(p.kind, event.note)
+          number = halves ? rest.delete_suffix(" #{halves}") : rest
+          how = p.step ? nil : (p.lsb_received ? (p.msb_received ? nil : '(lsb only)') : '(msb only)')
+          bend = p.kind == :rpn && event.note == 0 ? "(#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : nil
+          step = p.step ? format('%+d', p.step.to_i) : nil
+          [word, number, halves, ParamNames.short(p.kind, event.note), event.raw.to_s, [bend, how].compact.join(' '), step]
         end
 
         # The kind column of a decoded parameter's row: "↳ rpn", "↳ nrpn",
@@ -256,9 +266,15 @@ module MB
             delta = EventFormat.delta(@last, t)
             @last = t
           end
+          halves = nil
           if param
-            _word, number, name, value, extra = param
+            _word, number, halves, name, value, extra, step = param
             name ||= ''
+            if step
+              # (a step reads as its signed change, the value it made beside)
+              extra = extra.empty? ? "= #{value}" : "= #{value} #{extra}"
+              value = step
+            end
             dkind = kind
           else
             dkind, dch, number, name, value = decode(bytes)
@@ -275,12 +291,20 @@ module MB
             # (number, value, name: the order of the maintainer's own MIDI
             # list, so the numbers read straight down beside their values)
             segs.push([number.rjust(NUMBER), :key], ' ', [value.rjust(VALUE), :key])
-            segs.push(' ', [fit(name, @name).ljust(@name), :text]) if name?
+            if name? && halves
+              # (an NRPN's or RPN's MSB:LSB halves, dim, before its name)
+              h = fit(halves, @name)
+              rest = @name - h.length
+              segs.push(' ', [h, :dim])
+              segs << [fit(name.empty? ? '' : " #{name}", rest).ljust(rest), :text] if rest > 0
+            elsif name?
+              segs.push(' ', [fit(name, @name).ljust(@name), :text])
+            end
             if param && !extra.empty?
               # (what the parameter was made of, in the bytes' place: cut
               # to the width like them)
               room = @width && @width - (@prefix + NUMBER + 1 + (name? ? @name + 1 : 0) + VALUE) - 1
-              segs.push(' ', [room ? fit(extra, room) : extra, :dim]) if room.nil? || room >= 2
+              segs.push(" ", [room ? fit(extra, room) : extra, :dim]) if room.nil? || room >= 6
             end
           else
             txt = (text || (bytes ? hex_text(bytes, nil) : '')).to_s

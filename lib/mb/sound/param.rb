@@ -524,7 +524,7 @@ module MB
         end
         unit ||= TYPE_UNITS[type] if vtype == :number
         unless cc.nil? || (cc.is_a?(Integer) && cc.between?(0, 127))
-          # (an RPN, NRPN, or 14-bit pair: { nrpn: [1, 23] }, { rpn: [0, 0] },
+          # (an RPN, NRPN, or 14-bit pair: { nrpn: 151 }, { rpn: [0, 0] },
           # [1, 33]; MIDI::ParamNumber, midi-params-1)
           begin
             cc = MIDI::ParamNumber.of(cc)

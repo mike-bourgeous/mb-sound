@@ -27,14 +27,25 @@ RSpec.describe('Decoded MIDI parameter text', :aggregate_failures) do
 
   it 'is made once, by EventFormat.param_text, and Poll.param_text adds the channel' do
     texts = decoded.map { |e| fmt.param_text(e) }
-    expect(texts).to eq(['nrpn 1:23 = 8192', 'rpn 0:0 Bend Range = 1536 (12.00) (msb only)'])
+    expect(texts).to eq(['nrpn 151 (1:23) = 8192', 'rpn 0 (0:0) Bend Range = 1536 (12.00) (msb only)'])
     expect(decoded.map { |e| ui::Poll.param_text(e) }).to eq(texts.map { |t| [:param, "#{t} ch1"] })
     # (a monitor row puts the same pieces in columns: number, name, value)
-    expect(decoded.map { |e| fmt.param_fields(e) }).to eq([['nrpn', '1:23', nil, '8192', ''], ['rpn', '0:0', 'Bend Range', '1536', '(12.00) (msb only)']])
+    expect(decoded.map { |e| fmt.param_fields(e) }).to eq([['nrpn', '151', '(1:23)', nil, '8192', '', nil], ['rpn', '0', '(0:0)', 'Bend Range', '1536', '(12.00) (msb only)', nil]])
+    expect(decoded.map { |e| fmt.param_text(e).split(' = ').first }).to eq(decoded.map { |e| MB::Sound::MIDI::ParamNames.label(e.param.kind, e.note) })
     row = fmt.new.row(decoded.first, time: 1)
-    expect(row.plain).to eq('    1.000          ch1  ↳ nrpn       1:23  8192')
-    expect(fmt.new.row(decoded.last, time: 1).plain).to eq('    1.000          ch1  ↳ rpn         0:0  1536 Bend Range          (12.00) (msb only)')
+    expect(row.plain).to eq('    1.000          ch1  ↳ nrpn        151  8192 (1:23)')
+    expect(fmt.new.row(decoded.last, time: 1).plain).to eq('    1.000          ch1  ↳ rpn           0  1536 (0:0) Bend Range    (12.00) (msb only)')
     expect(row.segments.find { |s| s.is_a?(Array) && s[0].start_with?('↳') }[1]).to eq(:dim) # (marked as derived)
+  end
+
+  it 'shows a step (Data Increment or Decrement) as its signed change, the value it made beside' do
+    d = MB::Sound::MIDI::ParamDecoder.new
+    steps = d.decode([*events.first(4), cc(96, 1, 2/10r), cc(97, 3, 3/10r)], 2r).select { |x| x.type == :param && x.param.step }
+    expect(steps.map { |e| [e.param.step, e.raw] }).to eq([[1, 8193], [-3, 8190]])
+    expect(steps.map { |e| fmt.param_text(e) }).to eq(['nrpn 151 (1:23) +1 = 8193', 'nrpn 151 (1:23) -3 = 8190'])
+    f = fmt.new
+    expect(f.row(steps[0], time: 1).plain).to eq('    1.000          ch1  ↳ nrpn        151    +1 (1:23)              = 8193')
+    expect(fmt.new(width: 60).row(steps[1], time: 1).plain).to eq('    1.000          ch1  ↳ nrpn        151    -3 (1:23)') # (no room for the value)
   end
 
   it 'reads the same in the :midi pane, the :midi_events pane, and the controller history of one Session' do
@@ -54,8 +65,8 @@ RSpec.describe('Decoded MIDI parameter text', :aggregate_failures) do
     ui.panes.fetch(:midi_events).draw(ui::Canvas.new(grid, 0, 0, 110, 16), snap, {})
     rows = grid.to_text(:none).lines.map(&:rstrip)
     decoded.each do |e|
-      _word, number, name, value, extra = fmt.param_fields(e)
-      expect(rows).to include(a_string_matching(/ch1  ↳ \w+ +#{Regexp.escape(number)} +#{value}( +#{Regexp.escape(name.to_s)})?#{" +#{Regexp.escape(extra)}" unless extra.empty?}\z/))
+      _word, number, halves, name, value, extra = fmt.param_fields(e)
+      expect(rows).to include(a_string_matching(/ch1  ↳ \w+ +#{Regexp.escape(number)} +#{value} #{Regexp.escape(halves)}( #{Regexp.escape(name.to_s)})?#{" +#{Regexp.escape(extra)}" unless extra.empty?}\z/))
     end
     expect(rows.grep(/NRPN MSB/).length).to eq(1) # (the controllers too, above it)
 

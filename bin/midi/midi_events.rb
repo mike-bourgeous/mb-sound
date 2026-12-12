@@ -9,7 +9,7 @@
 # millisecond, the time since the line before it (+0.000 for events that
 # came together, such as two faders moved at once), the channel (counted
 # from 1), the kind, the number in a column of its own (a controller's, a
-# note's with C4 = 60, a program's, a decoded parameter's "1:23"), the
+# note's with C4 = 60, a program's, a decoded NRPN's 14-bit "151", its MSB:LSB "(1:23)" beside it), the
 # value, the name (the controller's or parameter's standard name, the
 # note's "C4" with ↓ pressed or ↑ released), and the bytes in hex:
 #
@@ -25,8 +25,9 @@
 # (so captures diff cleanly) and no colors.
 #
 # RPNs, NRPNs, and 14-bit controller pairs (MB::Sound::MIDI::ParamDecoder)
-# print as the controllers that came in, then one "↳ nrpn 1:23 = 8192" line
-# with the decoded value; --no-param-ccs leaves those controllers out.
+# print as the controllers that came in, then one "↳ nrpn  151  8192
+# (1:23)" line with the decoded value (a step: its signed change, "+1");
+# --no-param-ccs leaves those controllers out.
 #
 # Clock ticks, active sensing, and MIDI time code quarter frames would
 # flood the lines, so they are summarized as a note when they start, stop,

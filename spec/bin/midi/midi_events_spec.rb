@@ -101,14 +101,14 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
       'ch1  cc             98    23 NRPN LSB            B0 62 17',
       'ch1  cc              6    64 Data Entry          B0 06 40',
       'ch1  cc             38     0 Data Entry LSB      B0 26 00',
-      'ch1  ↳ nrpn       1:23  8192',
+      'ch1  ↳ nrpn        151  8192 (1:23)',
       'ch1  cc              7   100 Volume              B0 07 64',
       '-- end of nrpn.mid: 6 events in 0.208 s',
     ])
 
     text, status = fork_script(script, '--no-param-ccs', path)
     expect(status).to be_success, text
-    expect(text).to include('ch1  ↳ nrpn       1:23  8192', '7   100 Volume', '-- end of nrpn.mid: 2 events')
+    expect(text).to include('ch1  ↳ nrpn        151  8192 (1:23)', '7   100 Volume', '-- end of nrpn.mid: 2 events')
     expect(text).not_to include('NRPN MSB', 'Data Entry')
   end
 

@@ -1858,8 +1858,9 @@ module MB
         controller moved, `unlearn :cut` forgets it; `ui.show
         :midi_cc_history` lists controllers as they move, named), snapshots,
         and crossfades.  An NRPN or RPN moved is learned as itself at full
-        14-bit resolution (`cc: { nrpn: [1, 23] }`, `cc: { rpn: [0, 0] }`:
-        the number's MSB and LSB).  A controller sending 14-bit pairs (1
+        14-bit resolution, by its 14-bit number as a BCF2000 shows it
+        (`cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; its MSB and LSB, `{ nrpn:
+        [1, 23] }`, work too and print as the number).  A controller sending 14-bit pairs (1
         with 33) is learned as itself, `cc: 1`, and follows the pair's
         14 bits once the input shows they belong together (`knobs` says
         "following 14-bit pairs"); `learn :cut, bits: 14` asks for the
@@ -2194,7 +2195,7 @@ module MB
         RPNs and NRPNs (controllers 101/100 and 99/98 choosing a
         parameter, 6 and 38 its 14-bit value) are decoded into one value
         each: the MIDI pane, the controller history, and bin/midi's lines
-        show `nrpn 1:23 = 8192 ch1` instead of four controllers, and knobs
+        show `nrpn 151 (1:23) = 8192 ch1` instead of four controllers, and knobs
         learn them whole (help :knobs).  Controllers 0..31 sent with their
         LSB (32..63) count as one 14-bit value once the decoder sees
         evidence that they belong together (or once a knob follows them as

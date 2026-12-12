@@ -18,7 +18,7 @@ module MB
     #     knob :morph, 0; xfade :dark, :bright, :morph; turn :morph, 1, over: 8.bars
     #     learn :cut                               # the next MIDI controller moved
     #     knob :space, cc: 74                      # or a controller number
-    #     knob :space, cc: { nrpn: [1, 23] }      # an NRPN (or { rpn: [0, 0] }), 14-bit
+    #     knob :space, cc: { nrpn: 151 }          # an NRPN by its 14-bit number (or { nrpn: [1, 23] }, { rpn: 0 })
     #     knob :space, cc: [1, 33]                 # controllers 1 and 33 as one 14-bit value
     #     undo                                     # turns are undoable
     module KnobMethods
@@ -26,8 +26,9 @@ module MB
       # existing knob's options, keeping its value): +range:+ (0..1 by
       # default), +curve:+ (:linear or :exp; the scale for ramps,
       # controllers, and crossfades), +unit:+, +cc:+ (a MIDI controller on
-      # live input, see #learn: a number, an RPN or NRPN as `{ nrpn: [1,
-      # 23] }`, or a 14-bit pair as `[1, 33]`), +takeover:+ (:pickup or :jump), +smooth:+
+      # live input, see #learn: a number, an RPN or NRPN as `{ nrpn: 151
+      # }` (its 14-bit number; `{ nrpn: [1, 23] }`, MSB and LSB, too), or
+      # a 14-bit pair as `[1, 33]`), +takeover:+ (:pickup or :jump), +smooth:+
       # (the glide of turns without +over:+, 5 ms by default; 0 for
       # jumps).  Returns the knob, a GraphNode to use anywhere a graph takes
       # a node: `110.hz.saw.lp4(knob(:cut))`.  Knob names share a
@@ -180,7 +181,7 @@ module MB
       # Makes knob +name+ follow the next MIDI controller moved on live
       # input (#midi_stream; see GraphNode::Knob#listen for :pickup and
       # :jump takeover).  An RPN or NRPN moved is learned as itself, at
-      # full resolution (`cc: { nrpn: [1, 23] }` when printed); a
+      # full resolution (`cc: { nrpn: 151 }` when printed); a
       # controller as itself (`cc: 1`), which follows its 14-bit pair (1
       # with 33) by itself once the input shows they belong together.
       # +bits: 14+ asks for the pair before any evidence (`cc: [1, 33]`),

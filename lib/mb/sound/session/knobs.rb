@@ -789,7 +789,7 @@ module MB
         end
 
         # Makes knob +name+ follow MIDI controller +cc+ on #knob_midi (or
-        # +stream+): a number, an RPN or NRPN (`{ nrpn: [1, 23] }`), or a
+        # +stream+): a number, an RPN or NRPN (`{ nrpn: 151 }` or `{ nrpn: [1, 23] }`), or a
         # 14-bit pair (`[1, 33]`; MIDI::ParamNumber); +bits: 7+ pins a
         # plain controller to 7 bits (else one 0..31 follows its 14-bit
         # pair while the decoder holds it as one).  Returns the knob.

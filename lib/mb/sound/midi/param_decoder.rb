@@ -16,7 +16,9 @@ module MB
       #   An MSB alone has LSB 0 (the MIDI 1.0 specification: an MSB resets
       #   the LSB); an LSB alone is a fine adjustment of the remembered MSB;
       #   a step has neither.
-      # - +step+: true for a Data Increment or Decrement (CC 96/97).
+      # - +step+: for a Data Increment or Decrement (CC 96/97), the signed
+      #   change it made (an Integer: +1, -3; 0 when clamped at an end);
+      #   false otherwise.
       # - +half_time+: the stream time of the last half that came (the
       #   Event's +time+ is later for a half that waited out the window).
       class ParamValue < Data.define(:kind, :msb, :lsb, :value, :msb_received, :lsb_received, :step, :half_time)
@@ -41,20 +43,22 @@ module MB
       # an RPN, an NRPN, or a 14-bit controller pair, as people write it
       # in a knob's +cc:+ (midi-params-1, 2026-12-12):
       #
-      #     knob :cut, 800.hz, 100.hz..8000.hz, cc: { nrpn: [1, 23] }  # NRPN MSB 1, LSB 23
-      #     knob :bend, 2, 0..24, cc: { rpn: [0, 0] }                  # RPN 0 (pitch bend sensitivity)
+      #     knob :cut, 800.hz, 100.hz..8000.hz, cc: { nrpn: 151 }      # NRPN 151 (MSB 1, LSB 23)
+      #     knob :bend, 2, 0..24, cc: { rpn: 0 }                       # RPN 0 (pitch bend sensitivity)
       #     knob :mod, cc: [1, 33]                                     # controllers 1 and 33 as one 14-bit value
       #
-      # An NRPN or RPN number may also be one number (`{ nrpn: 151 }`, MSB
-      # times 128 plus LSB); it prints back as [MSB, LSB].  A plain
-      # controller stays an Integer (`cc: 74`).
+      # An NRPN or RPN is its 14-bit number (0..16383, MSB times 128 plus
+      # LSB, as a BCF2000 shows it), which is how it prints; its halves
+      # (`{ nrpn: [1, 23] }`, each 0..127) are accepted too and print back
+      # as the number (the maintainer, 2026-12-12).  A plain controller
+      # stays an Integer (`cc: 74`).
       class ParamNumber < Data.define(:kind, :number)
         include MB::Sound::OneLinePrint
 
         KINDS = %i[rpn nrpn cc14].freeze
 
         # Returns +value+ as a ParamNumber (a ParamNumber; a Hash { nrpn:
-        # [msb, lsb] | number } or { rpn: ... }; an Array [n, n + 32] of a
+        # number | [msb, lsb] } or { rpn: ... }; an Array [n, n + 32] of a
         # controller from 0 to 31 and its LSB), an Integer (a plain
         # controller, 0..127) as it is, nil as nil; raises ArgumentError
         # naming the forms otherwise.
@@ -90,8 +94,9 @@ module MB
         private_class_method :number_of
 
         def self.form_error(value)
-          "A MIDI controller is a number 0..127 (cc: 74), an NRPN or RPN ({ nrpn: [1, 23] }, { rpn: [0, 0] }: " \
-            "the number's MSB and LSB), or a 14-bit controller pair ([1, 33]: a controller 0..31 and the one 32 above) " \
+          "A MIDI controller is a number 0..127 (cc: 74), an NRPN or RPN by its 14-bit number 0..16383 " \
+            "({ nrpn: 151 }, { rpn: 0 }) or its MSB and LSB, each 0..127 ({ nrpn: [1, 23] }, { rpn: [0, 0] }), " \
+            "or a 14-bit controller pair ([1, 33]: a controller 0..31 and the one 32 above) " \
             "(got #{value.inspect})"
         end
 
@@ -116,13 +121,14 @@ module MB
           event.type == :param && event.note == number && event.param.kind == kind
         end
 
-        # The Ruby that names it in a knob's +cc:+ ("{ nrpn: [1, 23] }",
-        # "[1, 33]").
+        # The Ruby that names it in a knob's +cc:+ ("{ nrpn: 151 }", "[1,
+        # 33]").
         def to_ruby
-          kind == :cc14 ? "[#{msb}, #{lsb}]" : "{ #{kind}: [#{msb}, #{lsb}] }"
+          kind == :cc14 ? "[#{msb}, #{lsb}]" : "{ #{kind}: #{number} }"
         end
 
-        # As people read it: "nrpn 1:23", "rpn 0:0", "cc 1+33".
+        # As people read it: "nrpn 151 (1:23)", "rpn 0 (0:0) Bend Range",
+        # "cc 1+33 Mod Wheel".
         def label
           ParamNames.label(kind, number)
         end
@@ -542,7 +548,7 @@ module MB
         # or anything ParamNumber.of takes) on +channel+ (1..16), or nil.
         def value(param, channel: 1)
           p = ParamNumber.of(param)
-          raise ArgumentError, 'Give a parameter ({ nrpn: [1, 23] }, { rpn: [0, 0] }, [1, 33])' unless p.is_a?(ParamNumber)
+          raise ArgumentError, 'Give a parameter ({ nrpn: 151 } or { nrpn: [1, 23] }, { rpn: 0 }, [1, 33])' unless p.is_a?(ParamNumber)
           @values[key(p.kind, Channel.of(channel), p.number)]
         end
 
@@ -902,7 +908,7 @@ module MB
           else
             new = (old + dir).clamp(0, 16383)
           end
-          give(ch, ch, new, false, false, true, t, t, kind: kind, number: number)
+          give(ch, ch, new, false, false, new - old, t, t, kind: kind, number: number)
         end
 
         # Records and sends out a value of slot +s+'s parameter.

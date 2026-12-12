@@ -897,8 +897,8 @@ module MB
           !!@learning
         end
 
-        # Sets the controller: a number 0..127, an RPN or NRPN ({ nrpn: [1,
-        # 23] }, { rpn: [0, 0] }), or a 14-bit pair ([1, 33]; see
+        # Sets the controller: a number 0..127, an RPN or NRPN ({ nrpn: 151
+        # }, { rpn: 0 }, or by halves { nrpn: [1, 23] }), or a 14-bit pair ([1, 33]; see
         # MIDI::ParamNumber), nil to forget it.  Returns the controller.
         def cc=(number)
           number = MIDI::ParamNumber.of(number)
