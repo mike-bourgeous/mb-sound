@@ -142,7 +142,7 @@ RSpec.describe(MB::Sound::MIDI::SysExSend, :aggregate_failures) do
   it 'sends in the background with a status line, and stops' do
     out = SysExSendOutput.new(-> { MB::U.clock_now })
     s = described_class.new(bank, output: out, to: 'Synth', out: say, gap: 0.2)
-    wait_until { out.written.length == 1 }
+    wait_until!('the first message') { out.written.length == 1 }
     expect(s.status).to match(/\Asysex: sending 1 of 4 messages \(400 bytes\) to Synth, 0:00, 200 ms gaps \(sysex.stop to stop\)\z/)
     s.stop
     expect(s.state).to eq(:stopped)

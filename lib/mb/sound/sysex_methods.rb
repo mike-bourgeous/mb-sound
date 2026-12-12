@@ -210,7 +210,7 @@ module MB
             return @send
           end
 
-          out = output(to, api)
+          out = midi_output(to, api)
           handshake, input = replies ? replies_for(list, from || to, api) : nil
           gap ||= handshake ? 0 : MIDI::SysExSend::DEFAULT_GAP
           background = !handshake.nil? || MIDI::SysExSend.pacing_time(list, gap: gap, rate: rate) > FOREGROUND_LIMIT
@@ -242,7 +242,7 @@ module MB
         private
 
         # The MIDI output for +to+ (kept open for the next send).
-        def output(to, api)
+        def midi_output(to, api)
           key = [to, api]
           out = @outputs[key]
           out = @outputs[key] = MIDI::Output.new(connect: to, api: api, same_key: :raw) if out.nil? || out.closed?
