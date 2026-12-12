@@ -1,4 +1,5 @@
 require_relative '../../../../support/ui_helpers'
+require_relative '../../../../support/midi_list_source'
 
 # The :midi_events pane (midi-events-1): a MIDI monitor on the Session's MIDI
 # log (Snapshot#midi_log), its rows formatted by MIDI::EventFormat as
@@ -183,6 +184,27 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     lines = draw(80, 8, state)
     expect(lines[3]).to include('Mod Wheel')
     expect(lines.length - 3).to eq(1)
+  end
+
+  it 'reads a Session\'s MIDI log through the snapshots its feed publishes' do
+    ev = MB::Sound::MIDI::Event
+    session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, realtime: false)
+    feed = ui::Feed.new
+    session.ui_feed = feed
+    events = [ev.parse([0x90, 62, 90], time: 1/10r), ev.parse([0xB2, 74, 33], time: 1/10r), *(0..30).map { |i| ev.parse([0xF8], time: Rational(i, 48)) }]
+    session.midi_in.add_source(MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events)), label: :file)
+    snaps = Array.new(40) { session.process_buffer(800); feed.take }.compact # (0.67 s)
+    snap = snaps.last
+    expect(snap.midi_log).to be_a(ui::MidiLogView)
+    expect(snaps.map { |x| x.midi_log }.uniq.length).to eq(1) # (one view per Session)
+    grid = MB::Term::Cells.new(100, 10)
+    state = {}
+    pane.draw(ui::Canvas.new(grid, 0, 0, 100, 10), snap, state)
+    text = grid.to_text(:none)
+    expect(text).to include('clock 120.0 BPM', 'note on   D4 62', 'ch3  cc        74 Brightness              33 B2 4A 21', '-- clock running, about 120.0 BPM')
+    expect(text).not_to match(/ clock +F8/)
+  ensure
+    session&.close
   end
 
   it 'takes a channel: placement option, says when it is too small, and waits without a log' do
