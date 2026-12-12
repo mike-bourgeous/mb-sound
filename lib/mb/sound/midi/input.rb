@@ -120,12 +120,35 @@ module MB
             raise FastMIDI::Error, detail.empty? ? message : "#{message}: #{detail}"
           end
 
-          # Formats the port lists from .find_port for error messages.
-          def port_list(lists)
-            lines = lists.flat_map { |a, names|
-              names.each_with_index.map { |n, i| "  #{i}: #{n}#{" (#{a})" if lists.length > 1}" }
-            }
-            lines.empty? ? '  (none)' : lines.join("\n")
+          # Formats the port lists from .find_port for error messages:
+          # grouped by device, each port once across APIs
+          # (MIDI::Ports.error_list).
+          def port_list(lists, kind: :input)
+            Ports.error_list(Ports.rows_of(lists, kind == :input ? :in : :out))
+          end
+
+          # The APIs' names in messages.
+          API_NAMES = { jack: 'JACK', alsa: 'ALSA', core: 'CoreMIDI' }.freeze
+
+          # What .open_live prints while an input waits for a connection:
+          # the port to connect to and its API, then +sources+ (Port rows)
+          # grouped by device (MIDI::Ports::Listing; midi-port-list-1) and
+          # an example command line, +command+ given a text that finds one
+          # source alone; one short line when there are no sources.
+          def waiting_notice(port, api, sources, command: $PROGRAM_NAME, width: Ports::Listing.width, color: ColorPolicy.color?)
+            virtual = port.end_with?(' (virtual)')
+            where = "Waiting for MIDI on #{port.delete_suffix(' (virtual)')} (#{API_NAMES.fetch(api, api.to_s)}#{', virtual' if virtual})"
+            return "#{where}\nNo MIDI sources found; connect one to that port." if sources.empty?
+
+            listing = Ports::Listing.new(sources)
+            example = listing.example
+            [
+              where,
+              'Connect a source to that port, or pass part of a name:',
+              '',
+              *listing.lines(width: width, color: color),
+              *(example ? ['', "  e.g. #{command} #{Ports::Listing.shell_word(example)}"] : []),
+            ].join("\n")
           end
 
           # Lists the names of the MIDI sources that an input can connect to.
@@ -141,9 +164,13 @@ module MB
             if input.connected_to
               puts "Reading MIDI from #{input.connected_to} (#{input.api})"
             else
-              sources = ports(api: input.api)
-              puts "Connect a MIDI source to #{input.port} (#{input.api})"
-              puts "or pass part of its name: #{sources.empty? ? 'no sources found' : sources.join(', ')}"
+              sources = begin
+                Ports.list(:in, api: input.api).reject(&:own)
+              rescue FastMIDI::Error, FastAudio::Error
+                []
+              end
+              puts waiting_notice(input.port, input.api, sources)
+              puts unless sources.empty?
             end
             input
           end

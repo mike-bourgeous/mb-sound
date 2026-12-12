@@ -154,7 +154,7 @@ RSpec.describe(MB::Sound::MIDI::Input, :aggregate_failures) do
       api, index, name, lists = MB::Sound::MIDI::Input.find_port('launchkey', kind: :input)
       expect([api, index, name]).to eq([:alsa, 0, 'Launchkey MIDI 20:0'])
       expect(lists.keys).to eq([:jack, :alsa])
-      expect(MB::Sound::MIDI::Input.port_list(lists)).to match(/0: mbspec_keyboard:out \(jack\).*0: Launchkey MIDI 20:0 \(alsa\)/m)
+      expect(MB::Sound::MIDI::Input.port_list(lists)).to match(/^  mbspec_keyboard +out\n  Launchkey MIDI$/)
     end
 
     it 'searches only ALSA without a JACK server' do
@@ -174,7 +174,7 @@ RSpec.describe(MB::Sound::MIDI::Input, :aggregate_failures) do
 
     it 'warns with the sources and opens an unconnected port when none match' do
       inp = nil
-      expect { inp = input(connect: 'Launchkey') }.to output(/No MIDI source matches "Launchkey"; opening an unconnected port.*0: mbspec_keyboard:out/m).to_stderr
+      expect { inp = input(connect: 'Launchkey') }.to output(/No MIDI source matches "Launchkey"; opening an unconnected port.  Sources:\n.*^  mbspec_keyboard +out$/m).to_stderr
       expect(inp.connected_to).to be_nil
       expect(inp.connections).to eq(["#{MB::Sound::Jack.client_name}:midi_in"])
     end
