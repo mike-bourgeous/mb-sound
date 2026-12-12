@@ -208,6 +208,11 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
     s&.close
   end
 
+  it 'says so when ui.edit has no terminal to show it on' do
+    expect { expect(MB::Sound::UI.facade.edit(:bass)).to be_nil }.to output(/ui.edit: no terminal to show the clip editor on/).to_stdout
+    expect(MB::Sound::UI.facade.mode).to eq(:off)
+  end
+
   describe 'on a screen' do
     after do
       @tiles&.stop

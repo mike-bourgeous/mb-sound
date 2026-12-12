@@ -94,7 +94,14 @@ module MB
         #     ui.edit :drums, view: :tracker
         def edit(track = nil, view: nil)
           t = screen
-          t = UI.show(:edit) unless t.is_a?(Tiles) && t.active?
+          unless t.is_a?(Tiles) && t.active?
+            # (no terminal, a script or a pipe: nothing to show it on)
+            unless $stdout.tty? || t
+              $stdout.puts "\e[33mui.edit: no terminal to show the clip editor on (tweak #{(track || :bass).inspect}, move: 1/16r, notes: 0 edits notes from code)\e[0m"
+              return nil
+            end
+            t = UI.show(:edit)
+          end
           line = Internal.yielding_to_render { t.edit(track, view: view) }
           $stdout.puts "\e[2m#{line}\e[0m" if line
           nil
