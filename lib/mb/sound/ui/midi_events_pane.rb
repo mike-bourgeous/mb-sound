@@ -59,13 +59,18 @@ module MB
           @summary = MIDI::RealtimeSummary.new
           @realtime = false
           @paused_at = nil
+          # (RPNs, NRPNs, and 14-bit pairs from the log's controllers, as
+          # UI::Poll::LogParams decodes them for the :midi pane: a decoded
+          # parameter Event is kept after the controllers that made it)
+          @decoder = MIDI::ParamDecoder.new
         end
 
         # The oldest row still kept (after a clear, the first since).
         def first = @start > @total - @history ? @start : @total - @history
 
-        # Row +n+'s content (bytes, an Array of Integers, or a notice
-        # String) and its time in seconds.
+        # Row +n+'s content (bytes, an Array of Integers; a decoded
+        # parameter, a MIDI::Event; or a notice String) and its time in
+        # seconds.
         def item(n) = @items[n % @history]
         def time(n) = @times[n % @history]
 
@@ -86,16 +91,46 @@ module MB
             t = f ? f / rate : 0.0
             timing = !bytes.empty? && @summary.feed(bytes[0], t) { |text| add(text, t) }
             add(bytes, t) if @realtime || !timing
+            decode(bytes, f, rate) if !timing && bytes[0].to_i & 0xF0 == 0xB0
             i += 1
           end
           @seen += k
           self
         end
 
-        # Adds notices for timing messages that stopped by +now+ (seconds).
+        # Adds notices for timing messages that stopped by +now+ (seconds),
+        # and parameters whose LSB did not come in their window.
         def tick(now)
           @summary.tick(now) { |text| add(text, now) }
+          if @decoder.pending?
+            @decoder.expire(now.to_r)
+            add_params
+          end
           self
+        end
+
+        # Feeds controller +bytes+ (landed on Session frame +frame+) to the
+        # parameter decoder, keeping the parameters it decodes.
+        def decode(bytes, frame, rate)
+          t = frame && rate > 0 ? Rational(frame.to_i, rate.to_i) : 0r
+          @decoder.expire(t)
+          add_params
+          MIDI::Event.parse_all(bytes, time: t).each do |e|
+            next unless @decoder.reads?(e)
+            @decoder.feed(e)
+            add_params
+          end
+        end
+
+        # Keeps the decoder's newest parameters (MIDI::Event, type :param).
+        def add_params
+          em = @decoder.emitted
+          k = 0
+          while k < em.length
+            e = em[k]
+            add(e, e.time.to_f)
+            k += 1
+          end
         end
 
         # Keeps +item+ at time +t+.
@@ -135,7 +170,10 @@ module MB
         # the pane is wide enough).  Clock, active sensing, and MTC messages
         # are summarized on the top row (MIDI::RealtimeSummary: the clock's
         # tempo, sensing, the last start or stop) and as notices when they
-        # start or stop, unless r lists them.  Keeps the last
+        # start or stop, unless r lists them.  RPNs, NRPNs, and 14-bit
+        # controller pairs show as the controllers that came in, then a
+        # derived "↳ nrpn 1:23 = 8192" row (a MIDI::ParamDecoder of its
+        # own, as the :midi pane's UI::Poll::LogParams).  Keeps the last
         # MidiEventLog::HISTORY rows.  `ui.show :midi_events` in the console
         # (`ui.show :midi_events, channel: 2` for one channel).
         #
@@ -336,6 +374,7 @@ module MB
             return true if ch.nil?
             item = l.item(n)
             return true if item.is_a?(String)
+            return item.channel.nil? || item.channel + 1 == ch if item.is_a?(MIDI::Event)
             st = item[0]
             st.nil? || st >= 0xF0 || (st & 15) + 1 == ch
           end
