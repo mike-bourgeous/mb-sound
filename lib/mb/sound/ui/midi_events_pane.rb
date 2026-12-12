@@ -223,6 +223,9 @@ module MB
               n = shown[k]
               row = cache[n] ||= format_row(fmt, l, n, shown[k + 1])
               c.line(y + top - 1 - k, *row.segments)
+              # (a row longer than a narrow pane: cut with the ellipsis,
+              # where Canvas#line leaves out segments past the edge)
+              c.text(c.w - 1, y + top - 1 - k, Canvas::ELLIPSIS, :dim) if row.plain.length > c.w
             end
           end
 

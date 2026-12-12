@@ -184,7 +184,7 @@ module MB
           dkind, dch, subject, value = decode(bytes)
           known = !dkind.nil? && text.nil?
           kind = (kind || dkind || 'event').to_s
-          ch = channel || dch
+          ch = channel.nil? ? dch : Chart.channel!(channel) # (counted from 1: 0 raises with the hint)
           role = ROLES.fetch(kind, SYSTEM.value?(kind) ? :title : :text)
 
           segs = [[time_text(t), :text], ' ']

@@ -29,16 +29,15 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     out = +''
     r, w, pid = PTY.spawn({ 'OUTPUT_TYPE' => 'null', 'COLUMNS' => cols.to_s, 'LINES' => rows.to_s }, script, *args)
     w.winsize = [rows, cols]
+    deadline = MB::U.clock_now + 30
     begin
-      loop { out << r.readpartial(65_536) }
+      while MB::U.clock_now < deadline
+        out << r.readpartial(65_536) if r.wait_readable(0.1)
+      end
     rescue IOError, SystemCallError
-      nil
+      nil # (EOF: the script ended)
     end
-    _, status = Process.wait2(pid)
-    pid = nil
-    [out, status]
-  ensure
-    Process.kill(:KILL, pid) rescue nil if pid
+    [out, wait_for_exit(pid, 'midi_events.rb in a pty', timeout: 10)]
   end
 
   it 'prints colored lines fitted to an 80-column terminal, and plain ones with --no-color' do

@@ -214,7 +214,7 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     expect(lines.join("\n")).not_to include('C4 60')
     expect(draw(20, 8, {})[1]).to start_with('too small: needs 24')
     narrow = draw(30, 8, {})
-    expect(narrow.last).to eq('    1.100 ch2  note on   D4 62') # (cut at the pane's edge)
+    expect(narrow.last).to eq('    1.100 ch2  note on   D4 6…') # (cut at the pane's edge)
 
     grid = MB::Term::Cells.new(60, 6)
     pane.draw(ui::Canvas.new(grid, 0, 0, 60, 6), ui_fake_snapshot, {})

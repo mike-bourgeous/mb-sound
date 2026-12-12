@@ -191,6 +191,8 @@ RSpec.describe('MIDI channels and programs count from 1 (guard)', :aggregate_fai
       'MB::Sound::MIDI::Chart.channel!(channel)' => ->(n) { MB::Sound::MIDI::Chart.channel!(n) },
       'MB::Sound::UI::Panes::MidiCCs#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::MidiCCs.new(channel: n) },
       'MB::Sound::UI::Panes::MidiNotes#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::MidiNotes.new(channel: n) },
+      'MB::Sound::UI::Panes::MidiEvents#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::MidiEvents.new(channel: n) },
+      'MB::Sound::MIDI::EventFormat#row(channel)' => ->(n) { MB::Sound::MIDI::EventFormat.new.row(nil, time: 0, text: 'rpn', channel: n) },
       'MB::Sound::MidiViewer#initialize(channel)' => ->(n) { MB::Sound::MidiViewer.new(nil, chart: :ccs, channel: n) },
       'MB::Sound::MIDI::Destination#initialize(channel)' => ->(n) { MB::Sound::MIDI::Destination.new(channel: n, log: true) },
       'MB::Sound::MIDI::Destination#initialize(program)' => ->(n) { MB::Sound::MIDI::Destination.new(program: n, log: true) },
