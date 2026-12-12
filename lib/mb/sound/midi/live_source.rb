@@ -121,8 +121,35 @@ module MB
           @last_frame = nil
           @latency = nil
           @read_length = 0r
+          @frames = nil
 
           @node_type_name = 'MIDI Live'
+        end
+
+        # Frames #keep_frames! keeps at most (the oldest drop).
+        MAX_FRAMES = 4096
+
+        # Starts keeping each message's JACK frame (the input's own 32-bit
+        # stamp, when it has frame times) for #take_frame: for logs of what
+        # arrived (MIDI::EventLog), not the render path.  Returns self.
+        def keep_frames!
+          @frames ||= []
+          self
+        end
+
+        # The JACK frame a message with +bytes+ (a String) arrived at: the
+        # oldest kept one with those bytes, dropping older kept messages
+        # that weren't asked for; nil if none is kept (no frame times, or
+        # #keep_frames! not called).
+        def take_frame(bytes)
+          return nil unless @frames && bytes
+
+          idx = @frames.index { |_, b| b == bytes }
+          return nil unless idx
+
+          frame = @frames[idx][0]
+          @frames.shift(idx + 1)
+          frame
         end
 
         # The constant latency (Rational seconds from an event's arrival to
@@ -216,7 +243,12 @@ module MB
               @late_events += 1
             end
 
-            @pending.concat(Event.parse_all(raw[idx][1], time: time))
+            parsed = Event.parse_all(raw[idx][1], time: time)
+            @pending.concat(parsed)
+            if @frames && @input.frame_times?
+              parsed.each { |e| @frames << [raw[idx][0], e.bytes] }
+              @frames.shift(@frames.length - MAX_FRAMES) if @frames.length > MAX_FRAMES
+            end
           end
 
           count = @pending.bsearch_index { |e| e.time >= to } || @pending.length
