@@ -14,6 +14,10 @@
 # names are cut) and are colored in the UI's theme; piped, every line has
 # every column (so captures diff cleanly) and no colors.
 #
+# RPNs, NRPNs, and 14-bit controller pairs (MB::Sound::MIDI::ParamDecoder)
+# print as the controllers that came in, then one "↳ nrpn 1:23 = 8192" line
+# with the decoded value; --no-param-ccs leaves those controllers out.
+#
 # Clock ticks, active sensing, and MIDI time code quarter frames would
 # flood the lines, so they are summarized as a note when they start, stop,
 # or the clock's tempo moves ("-- clock running, about 120.0 BPM", "--
@@ -48,6 +52,7 @@ MB::Sound.script(
   forward_to: [nil, String, 'Forward events to the MIDI destination whose name contains this (implies --forward)'],
   realtime: [false, 'Print every clock, active sensing, and MIDI time code message (default: a note when they start or stop)'],
   color: [true, 'Color the lines on a terminal (--no-color: plain; also NO_COLOR, or a pipe)'],
+  param_ccs: [true, 'Print the controllers that make up RPNs, NRPNs, and 14-bit pairs as well as their decoded value (--no-param-ccs: the decoded value only)'],
 ) { |(input), p|
   out = $stdout
   out.sync = true # (each line as it arrives, also through a pipe: `| tee`)
@@ -71,6 +76,10 @@ MB::Sound.script(
 
   show.(fmt.header)
   summary = MB::Sound::MIDI::RealtimeSummary.new
+  # (--no-param-ccs: a decoder like the stream's tells which controllers
+  # its parameters were made of)
+  sdec = midi_in.stream.param_decoder
+  hider = MB::Sound::MIDI::ParamDecoder.new(window: sdec.window, pairs: sdec.pairs, detect: sdec.detect) if sdec && !p.param_ccs
   count = 0
   last = 0.0
   begin
@@ -85,8 +94,14 @@ MB::Sound.script(
         bytes = e.bytes&.bytes
         last = e.time.to_f
         timing = bytes && summary.feed(bytes[0], e.time) { |n| note.(n, e.time) }
-        if p.realtime || !timing
-          show.(fmt.row(bytes, time: e.time, text: bytes ? nil : e.to_s))
+        if hider && e.type == :cc
+          hider.expire(e.time)
+          hidden = hider.reads?(e) && hider.feed(e)
+        end
+        if (p.realtime || !timing) && !hidden
+          # (a decoded parameter, after the controllers that made it: a
+          # "↳ nrpn" row; MIDI::EventFormat)
+          show.(fmt.row(e, time: e.time))
           count += 1
         end
         next unless midi_out && e.bytes

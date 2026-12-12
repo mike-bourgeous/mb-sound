@@ -91,6 +91,27 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     expect(lines[6]).to match(/\A +0\.\d{3} {10}-- end of pipe\.mid: 4 events in 0\.\d{3} s\z/)
   end
 
+  it 'prints a decoded NRPN after the controllers that made it, and alone with --no-param-ccs' do
+    path = MidiWriter.write(tmp_path('nrpn.mid'), tracks: [{ channel: 0, cc: [[96, 99, 1], [96, 98, 23], [100, 6, 64], [100, 38, 0], [400, 7, 100]] }])
+    out, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, path)
+    expect(status).to be_success, err
+    rows = out.lines.map(&:chomp)[2..]
+    expect(rows.map { |l| l[19..] }).to eq([
+      'ch1  cc        99 NRPN MSB                 1 B0 63 01',
+      'ch1  cc        98 NRPN LSB                23 B0 62 17',
+      'ch1  cc        6 Data Entry               64 B0 06 40',
+      'ch1  cc        38 Data Entry LSB           0 B0 26 00',
+      'ch1  ↳ nrpn    nrpn 1:23 = 8192',
+      'ch1  cc        7 Volume                  100 B0 07 64',
+      '-- end of nrpn.mid: 6 events in 0.208 s',
+    ])
+
+    text, status = fork_script(script, '--no-param-ccs', path)
+    expect(status).to be_success, text
+    expect(text).to include('ch1  ↳ nrpn    nrpn 1:23 = 8192', '7 Volume', '-- end of nrpn.mid: 2 events')
+    expect(text).not_to include('NRPN MSB', 'Data Entry')
+  end
+
   context 'with a JACK server' do
     before(:context) { @jack_error = JackDummy.start }
     after(:context) { JackDummy.stop }
