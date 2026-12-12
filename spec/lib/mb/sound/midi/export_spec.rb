@@ -143,6 +143,17 @@ RSpec.describe(MB::Sound::MIDI::Export) do
       expect(kit[:snare].save_midi(tmp_path('snare.mid')).tracks[0][1]).to eq(10)
     end
 
+    # The brief's guess, `L.gen.acid_bass.save_midi('acid.mid', bars: 8)`:
+    # generator entries save what they make
+    it 'saves what a library generator makes, beats on channel 10' do
+      r = MB::Sound::L.gen.acid_rhythm.save_midi(tmp_path('acid.mid'), bars: 2)
+      expect(r.tracks.map { |n, ch, _| [n, ch] }).to eq([['acid_rhythm', 1]])
+      expect(r.length).to eq(2r)
+      expect(MB::Sound::L.gen.house.save_midi(tmp_path('house.mid'), bars: 1).tracks[0][1]).to eq(10)
+      expect(MB::Sound.save_midi(tmp_path('acid2.mid'), MB::Sound::L.gen.acid_rhythm).tracks[0][0]).to eq('acid_rhythm')
+      expect { MB::Sound::L.fx.reverb.hall.save_midi(tmp_path('fx.mid')) }.to raise_error(ArgumentError, /is an? effect: save_midi saves what a generator makes/)
+    end
+
     it 'saves a stream through its transforms without reading the one given' do
       riff = MB::Sound.seq(MB::Sound::C4, MB::Sound::Rest, MB::Sound::Rest, MB::Sound::Rest).n8.loop
       stream = riff.stream.echo(1.n8, 2, velocity: 0.5)

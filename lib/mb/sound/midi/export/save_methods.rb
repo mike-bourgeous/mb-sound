@@ -88,12 +88,35 @@ module MB
           end
         end
 
+        # Library::Entry#save_midi (L.gen entries).
+        module EntrySave
+          # Saves the clip or beat a generator entry makes (its default
+          # settings; `L.gen.acid_rhythm.(seed: 4)` makes another to save),
+          # the track named for the entry, beats on channel 10 (see
+          # Clip#save_midi for the options).  Other entries raise: what
+          # plays them is a song.
+          #
+          #     L.gen.acid_rhythm.save_midi('acid.mid', bars: 8)
+          def save_midi(path, name: nil, **options)
+            unless kind == :generator
+              raise ArgumentError, "#{head_path} is #{kind == :instrument ? 'an' : 'a'} #{kind}: save_midi saves what a generator makes (L.gen), " \
+                                   "a clip, or a song that plays it (save_midi('song.mid', bars: 8) { ... })"
+            end
+            value = call
+            raise ArgumentError, "#{head_path} made a #{value.class}, which save_midi can't save" unless value.respond_to?(:save_midi)
+            # (beats make clips of drum notes: channel 10)
+            options = { drums: true }.merge(options) if family == :beat || tags.include?(:drums)
+            value.save_midi(path, name: name || self.name.to_s, **options)
+          end
+        end
+
         Sequence::Clip.include(ClipSave)
         Sequence::Kit.include(KitSave)
         Stream.include(StreamSave)
         MB::Sound::Notes.include(NotesSave)
         MB::Sound::Take.include(TakeSave)
         MB::Sound::Take::Replay.include(ReplaySave)
+        Library::Entry.include(EntrySave)
       end
     end
   end

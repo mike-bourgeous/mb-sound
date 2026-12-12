@@ -28,9 +28,10 @@ module MB
         # Writes +kit+ (a Sequence::Kit: a grid) as one drum track
         # (Kit#to_clip: every row stacked, on channel 10 unless
         # +channel:+).  Returns a Result.
-        def save_kit(path, kit, drums: true, **options)
+        def save_kit(path, kit, drums: true, name: nil, **options)
           clip = kit.to_clip or raise ArgumentError, 'save_midi: the kit has no rows'
-          save_clip(path, clip, drums: drums, **options)
+          name ||= kit.named? ? kit.name.to_s : nil if kit.respond_to?(:named?)
+          save_clip(path, clip, drums: drums, name: name, **options)
         end
 
         # Writes +stream+ (a MIDI::Stream made from a clip's #stream through
