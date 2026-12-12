@@ -96,12 +96,33 @@ module MB
         end
 
         # MIDI controllers this transform's own moving parameters read (see
-        # MIDI::Param and Stream#param_control_specs).
+        # MIDI::Param and Stream#param_control_specs).  A parameter reading
+        # one controller given no name is named after where it is used, the
+        # transform and the parameter ("Swing amount", "Humanize velocity";
+        # control-names-1, the maintainer: "If a name can be derived from
+        # context, use the derived name.  Otherwise use the shared name");
+        # one reading several unnamed controllers leaves them their shared
+        # names (one context can't tell them apart).
         def param_control_specs
           instance_variables.flat_map { |iv|
             v = instance_variable_get(iv)
-            v.is_a?(Param::Base) ? v.control_specs : []
+            next [] unless v.is_a?(Param::Base)
+            specs = v.control_specs
+            ccs = v.cc_params
+            if ccs.length == 1 && !ccs[0].named?
+              own = ccs[0].spec
+              named = own.named(Transform.context_name(self.class, iv))
+              specs = specs.map { |s| s.equal?(own) ? named : s }
+            end
+            specs
           }
+        end
+
+        # "Swing amount" for transform class +klass+'s parameter in
+        # instance variable +iv+ (:@amount).
+        def self.context_name(klass, iv)
+          words = iv.to_s.delete_prefix('@').tr('_', ' ')
+          "#{klass.name.split('::').last.gsub(/(?<=[a-z])(?=[A-Z])/, ' ')} #{words}"
         end
 
         def to_s
@@ -254,9 +275,9 @@ module MB
           # for MIDI::ControlMap (see Synth#control_specs).
           CONTROL_SPECS = [
             # (names from the shared table: MIDI::ControlNames)
-            ControlSpec.new(number: 64, name: ControlNames.short(64), curve: :switch, description: 'Sustain pedal'),
-            ControlSpec.new(number: 66, name: ControlNames.short(66), curve: :switch, description: 'Holds the notes down when pressed'),
-            ControlSpec.new(number: 67, name: ControlNames.short(67), curve: :switch, description: 'Softer note-on velocities'),
+            ControlSpec.new(number: 64, curve: :switch, description: 'Sustain pedal'),
+            ControlSpec.new(number: 66, curve: :switch, description: 'Holds the notes down when pressed'),
+            ControlSpec.new(number: 67, curve: :switch, description: 'Softer note-on velocities'),
           ].each(&:freeze).freeze
 
           def initialize(parent, soft: SOFT_VELOCITY)

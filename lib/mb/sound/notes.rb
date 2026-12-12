@@ -550,7 +550,9 @@ module MB
       #     v.cc(74, smooth: 30.ms)        # a slower glide
       #     v.cc(20, smooth: false)        # exact steps
       def cc(number, range: 0.0..1.0, default: 0, name: nil, description: nil, smooth: nil)
-        control(MIDI::ControlSpec.new(number: number, range: range, default: default, name: name, description: description), smooth: smooth)
+        # (without a name, the voices' name for the controller: "Brightness"
+        # for 74; control-names-1)
+        control(MIDI::ControlSpec.new(number: number, range: range, default: default, name: name || CONTROL_NAMES[number], description: description), smooth: smooth)
       end
 
       # A shared Notes::Control node for a MIDI::ControlSpec (see #cc).
