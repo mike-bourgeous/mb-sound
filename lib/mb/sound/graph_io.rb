@@ -147,8 +147,10 @@ module MB
       # MSB/LSB support"): a knob's controller may be an RPN or NRPN
       # (`cc: { nrpn: [1, 23] }`, `cc: { rpn: [0, 0] }`) or a 14-bit
       # controller pair (`cc: [1, 33]`), printed as written
-      # (MIDI::ParamNumber#to_ruby), which older mb-sound refuses as a
-      # bad cc:; nothing older changes.
+      # (MIDI::ParamNumber#to_ruby), and a plain controller may be pinned
+      # to 7 bits (`cc: 1, bits: 7`; a controller 0..31 otherwise follows
+      # its pair once detected), which older mb-sound refuses; nothing
+      # older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this

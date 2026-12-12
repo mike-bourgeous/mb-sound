@@ -1859,9 +1859,11 @@ module MB
         :midi_cc_history` lists controllers as they move, named), snapshots,
         and crossfades.  An NRPN or RPN moved is learned as itself at full
         14-bit resolution (`cc: { nrpn: [1, 23] }`, `cc: { rpn: [0, 0] }`:
-        the number's MSB and LSB); `learn :cut, bits: 14` learns a
-        controller sending 14-bit pairs (1 with 33: `cc: [1, 33]`), which
-        plain `learn` takes as 7 bits.  Turns
+        the number's MSB and LSB).  A controller sending 14-bit pairs (1
+        with 33) is learned as itself, `cc: 1`, and follows the pair's
+        14 bits once the input shows they belong together (`knobs` says
+        "following 14-bit pairs"); `learn :cut, bits: 14` asks for the
+        pair at once (`cc: [1, 33]`), `bits: 7` pins 7 bits.  Turns
         are journaled and undoable.  Read a knob before defining it and it
         starts at 0.5 of 0..1 (with a note); `knob :cut,
         (100.hz..8000.hz).at(800.hz)` later sets it up, and whatever reads
@@ -2191,7 +2193,7 @@ module MB
         learn them whole (help :knobs).  Controllers 0..31 sent with their
         LSB (32..63) count as one 14-bit value once the decoder sees
         evidence that they belong together (or once a knob follows them as
-        `cc: [1, 33]`).
+        `cc: [1, 33]`); a knob on `cc: 1` then follows the 14 bits too.
       TEXT
       commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :mod_sum, :mod_scale, :sysex
       dsl :gate, :trigger, :velocity, :amp_env, :hz, :cutoff, :reso, :arp, :echo, :chord, :within

@@ -765,8 +765,9 @@ module MB
         # a take replays it on the same frame.  Returns the knob.
         #
         # An RPN or NRPN moved is learned as itself at full resolution; a
-        # controller 0..63 as 7 bits unless +bits: 14+ (then with its pair,
-        # n and n + 32, as one 14-bit value; see GraphNode::Knob#learn).
+        # controller as itself, following its 14-bit pair while the
+        # decoder holds it as one; +bits: 14+ asks for the pair outright,
+        # +bits: 7+ pins 7 bits (see GraphNode::Knob#learn).
         def learn(name, stream: nil, bits: nil)
           k = knob!(name)
           raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})" unless [nil, 7, 14].include?(bits)
@@ -789,12 +790,15 @@ module MB
 
         # Makes knob +name+ follow MIDI controller +cc+ on #knob_midi (or
         # +stream+): a number, an RPN or NRPN (`{ nrpn: [1, 23] }`), or a
-        # 14-bit pair (`[1, 33]`; MIDI::ParamNumber).  Returns the knob.
-        def bind_cc(name, cc, stream: nil)
+        # 14-bit pair (`[1, 33]`; MIDI::ParamNumber); +bits: 7+ pins a
+        # plain controller to 7 bits (else one 0..31 follows its 14-bit
+        # pair while the decoder holds it as one).  Returns the knob.
+        def bind_cc(name, cc, stream: nil, bits: nil)
           k = knob!(name)
           stream ||= knob_midi
           k.listen(stream) if k.listening.nil?
           k.cc = cc
+          k.bits = bits
           k
         end
 
@@ -865,24 +869,14 @@ module MB
           knobs.transform_values { |k|
             parts = [k.value_string, "(#{GraphNode::Knob.number(k.range.begin)}..#{GraphNode::Knob.number(k.range.end)}#{k.spec.curve == :linear ? '' : " #{k.spec.curve}"})"]
             parts << MIDI::ParamNumber.text(k.cc) if k.cc
-            parts << pair_hint(k) if pair_hint(k)
+            parts << '(7-bit)' if k.cc && k.bits == 7
+            parts << 'following 14-bit pairs' if k.following_pair?
             parts << 'learning' if k.learning?
             parts << "-> #{GraphNode::Knob.number(MB::M.sigfigs(k.target, 4))}" if k.mode == :ramp
             parts << "following #{k.instance_variable_get(:@segment).label}" if k.mode == :follow
             parts << '(implicit: read before it was defined)' if k.implicit
             parts.join(' ')
           }
-        end
-
-        # A hint for a knob bound to one half of a controller pair its input
-        # sends as 14 bits (MIDI::ParamDecoder#detected? on any channel):
-        # "(sends 14-bit pairs: learn :cut, bits: 14)", else nil.
-        def pair_hint(k)
-          cc = k.cc
-          return nil unless cc.is_a?(Integer) && cc < 64
-          d = k.midi_params
-          return nil unless d && (0...16).any? { |ch| d.detected?(ch, cc) }
-          "(sends 14-bit pairs: learn #{k.name.inspect}, bits: 14)"
         end
 
         # The full name of the existing knob that short name +name+ stands for

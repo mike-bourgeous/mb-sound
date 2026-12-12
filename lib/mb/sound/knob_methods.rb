@@ -180,12 +180,15 @@ module MB
       # Makes knob +name+ follow the next MIDI controller moved on live
       # input (#midi_stream; see GraphNode::Knob#listen for :pickup and
       # :jump takeover).  An RPN or NRPN moved is learned as itself, at
-      # full resolution (`cc: { nrpn: [1, 23] }` when printed); +bits: 14+
-      # learns a controller 0..63 with its pair (n and n + 32) as one
-      # 14-bit value (`cc: [1, 33]`).  Returns the knob.
+      # full resolution (`cc: { nrpn: [1, 23] }` when printed); a
+      # controller as itself (`cc: 1`), which follows its 14-bit pair (1
+      # with 33) by itself once the input shows they belong together.
+      # +bits: 14+ asks for the pair before any evidence (`cc: [1, 33]`),
+      # +bits: 7+ pins 7 bits (`cc: 1, bits: 7`).  Returns the knob.
       #
       #     learn :cut             # the next controller (or NRPN) moved
       #     learn :cut, bits: 14   # a controller sending 14-bit pairs
+      #     learn :cut, bits: 7    # never its pair
       def learn(name, bits: nil)
         Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)

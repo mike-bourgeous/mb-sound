@@ -187,8 +187,8 @@ module MB
       # +cc+ (learned or declared: a number or a MIDI::ParamNumber; the
       # spec's when not given), and +learning+ (true while a `learn` waits
       # for a controller; midi-params-1, for the controller history).
-      KnobValue = Data.define(:name, :value, :spec, :cc, :learning) do
-        def initialize(name:, value:, spec:, cc: spec.respond_to?(:cc) ? spec.cc : nil, learning: false)
+      KnobValue = Data.define(:name, :value, :spec, :cc, :learning, :bits) do
+        def initialize(name:, value:, spec:, cc: spec.respond_to?(:cc) ? spec.cc : nil, learning: false, bits: spec.respond_to?(:bits) ? spec.bits : nil)
           super
         end
       end
@@ -714,7 +714,7 @@ module MB
           while same && i < n
             name, k = refs[i]
             kv = prev[i]
-            same = kv.name.equal?(name) && held[i].equal?(k) && kv.spec.equal?(k.spec) && kv.value.eql?(k.value) && kv.cc.equal?(k.cc) && kv.learning == k.learning?
+            same = kv.name.equal?(name) && held[i].equal?(k) && kv.spec.equal?(k.spec) && kv.value.eql?(k.value) && kv.cc.equal?(k.cc) && kv.learning == k.learning? && kv.bits == k.bits
             i += 1
           end
           return prev if same
@@ -728,7 +728,8 @@ module MB
             spec = k.spec
             cc = k.cc
             learning = k.learning?
-            out[i] = kv && kv.name.equal?(name) && held[i].equal?(k) && kv.spec.equal?(spec) && kv.value.eql?(value) && kv.cc.equal?(cc) && kv.learning == learning ? kv : KnobValue.new(name: name, value: value, spec: spec, cc: cc, learning: learning)
+            bits = k.bits
+            out[i] = kv && kv.name.equal?(name) && held[i].equal?(k) && kv.spec.equal?(spec) && kv.value.eql?(value) && kv.cc.equal?(cc) && kv.learning == learning && kv.bits == bits ? kv : KnobValue.new(name: name, value: value, spec: spec, cc: cc, learning: learning, bits: bits)
             held[i] = k
             i += 1
           end

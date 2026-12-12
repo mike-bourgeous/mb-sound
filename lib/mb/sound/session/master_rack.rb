@@ -300,6 +300,7 @@ module MB
           opts[:curve] = p.curve if p.curve && p.curve != p.default_curve
           opts[:unit] = p.unit if p.unit
           opts[:cc] = spec.cc if spec.cc
+          opts[:bits] = spec.bits if spec.bits
           opts[:description] = p.description if p.description
           opts[:clamp] = false unless p.clamp
           opts[:takeover] = spec.takeover unless spec.takeover == :pickup

@@ -111,28 +111,113 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
       expect(session.knob_info[:cut]).to include('nrpn 1:23')
     end
 
-    it 'learn a plain controller as 7 bits, hinting at a pair it belongs to, and the pair with bits: 14' do
+    # (the maintainer, 2026-12-12: "I'd kind of want 14-bit to happen
+    # automatically for e.g. cc: 1 and for learn")
+    it 'learn a plain controller that then follows its 14-bit pair; bits: 7 pins 7 bits, bits: 14 asks for the pair' do
       events = (0...6).flat_map { |i| t = Rational(10 + i * 21, 1000); [cc(1, 40, t), cc(33, i * 10, t)] }
+      learned = ->(**opts) {
+        s = session_with(events)
+        k = s.knob(:mod, 0.5, takeover: :jump, smooth: 0)
+        k.listen(s.midi_in)
+        s.learn(:mod, **opts)
+        8.times { s.process_buffer(800) }
+        [s, k]
+      }
+      s, k = learned.()
+      expect(k.cc).to eq(1)
+      expect(k.bits).to be_nil
+      expect(k.value).to be_within(1e-12).of(((40 << 7) | 50) / 16383.0) # (the pair, from its 2nd change)
+      expect(s.knob_info[:mod]).to include('cc1 following 14-bit pairs')
+      expect(k.spec.call_args(cc: k.cc, bits: k.bits).join(', ')).to eq(':mod, 0.5, cc: 1, takeover: :jump, smooth: 0.0')
+      s.close
+
+      s, k = learned.(bits: 7)
+      expect([k.cc, k.bits]).to eq([1, 7])
+      expect(k.value).to be_within(1e-12).of(40 / 127.0)
+      expect(s.knob_info[:mod]).to include('cc1 (7-bit)')
+      expect(s.knob_info[:mod]).not_to include('following')
+      expect(k.spec.call_args(cc: k.cc, bits: k.bits).join(', ')).to eq(':mod, 0.5, cc: 1, bits: 7, takeover: :jump, smooth: 0.0')
+      s.close
+
+      s, k = learned.(bits: 14)
+      expect(k.cc).to eq(MB::Sound::MIDI::ParamNumber.of([1, 33]))
+      expect(s.midi_in.param_decoder.pair?(1)).to eq(true) # (opted in for the knob)
+      expect(k.value).to be_within(1e-12).of(((40 << 7) | 50) / 16383.0)
+      expect(s.knob_info[:mod]).to include('cc 1+33 Mod Wheel')
+      expect { s.learn(:mod, bits: 12) }.to raise_error(ArgumentError, /7 or 14/)
+    ensure
+      s&.close
+    end
+
+    it 'learn the LSB controller of a detected pair as its MSB controller' do
+      events = (0...3).flat_map { |i| t = Rational(10 + i * 21, 1000); [cc(1, 40, t), cc(33, i * 10, t)] }
+      events << cc(33, 99, 200/1000r) << cc(1, 40, 200/1000r) # (an LSB first, after the learn)
       s = session_with(events)
       k = s.knob(:mod, 0.5, takeover: :jump, smooth: 0)
       k.listen(s.midi_in)
+      3.times { s.process_buffer(800) }
       s.learn(:mod)
       8.times { s.process_buffer(800) }
       expect(k.cc).to eq(1)
-      expect(s.knob_info[:mod]).to include('cc1 (sends 14-bit pairs: learn :mod, bits: 14)')
-
-      s2 = session_with(events)
-      k2 = s2.knob(:mod, 0.5, takeover: :jump, smooth: 0)
-      k2.listen(s2.midi_in)
-      s2.learn(:mod, bits: 14)
-      8.times { s2.process_buffer(800) }
-      expect(k2.cc).to eq(MB::Sound::MIDI::ParamNumber.of([1, 33]))
-      expect(s2.midi_in.param_decoder.pair?(1)).to eq(true) # (opted in for the knob)
-      expect(k2.value).to be_within(1e-12).of(((40 << 7) | 50) / 16383.0)
-      expect { s2.learn(:mod, bits: 12) }.to raise_error(ArgumentError, /7 or 14/)
     ensure
       s&.close
-      s2&.close
+    end
+
+    it 'follow the pair of a plain controller while it decodes, 7 bits otherwise, never jumping more than 1/128 at the switch' do
+      # A pair moving slowly (a pair from its 2nd change), then a lone MSB
+      # (dropped: 7 bits), then pairs again (back from its 2nd change).
+      values = (0...13).map { |i| 5000 + 37 * i } + (1..10).map { |i| 5444 + 41 * i }
+      events = []
+      lone_at = 12
+      values.each_with_index do |v, i|
+        t = Rational(10 + i * 23, 1000)
+        events << cc(1, v >> 7, t)
+        events << cc(33, v & 127, t) unless i == lone_at
+      end
+      [256, 800].each do |buf|
+        s = session_with(events)
+        k = s.knob(:mod, 0.5, takeover: :jump, smooth: 0, cc: 1)
+        k.listen(s.midi_in)
+        seen = []
+        ((0.6 * 48000) / buf).ceil.times do
+          s.process_buffer(buf)
+          seen << k.value if seen.last != k.value && k.value != 0.5
+        end
+        # (7 bits for the first change; the pair from the 2nd, its MSB
+        # re-sent unchanged; the lone MSB with LSB 0, which drops the pair;
+        # the next change is a pair again at once, its MSB re-sent
+        # unchanged beside the lone one)
+        expected = [(values[0] >> 7) / 127.0, *values[1...lone_at].map { |v| v / 16383.0 },
+                    ((values[lone_at] >> 7) << 7) / 16383.0, *values[(lone_at + 1)..].map { |v| v / 16383.0 }]
+        expect(seen.length).to eq(expected.length)
+        seen.zip(expected).each { |a, e| expect(a).to be_within(1e-12).of(e) }
+        # (the switches: 7 -> 14 bits moved 6/16383 where the controller
+        # moved 37; the drop to LSB 0 and back moved under 1/128 more than
+        # the controller did, 31 down and 109 up where it moved 37 and 41)
+        steps = seen.each_cons(2).map { |a, b| (b - a).abs }
+        expect(steps.max).to be < 1.0 / 128 + 41.0 / 16383
+        expect((seen[1] - seen[0]).abs).to be < 1.0 / 128
+        s.close
+      end
+    end
+
+    it 'follow 7 bits only with pair_detection :hint or :off, unless the pair is asked for' do
+      old = MB::Sound::MIDI::ParamDecoder.pair_detection
+      events = (0...6).flat_map { |i| t = Rational(10 + i * 21, 1000); [cc(1, 40, t), cc(33, i * 10, t)] }
+      %i[hint off].each do |mode|
+        MB::Sound::MIDI::ParamDecoder.pair_detection = mode
+        s = session_with(events)
+        k = s.knob(:mod, 0.5, takeover: :jump, smooth: 0, cc: 1)
+        k.listen(s.midi_in)
+        8.times { s.process_buffer(800) }
+        expect(k.value).to be_within(1e-12).of(40 / 127.0)
+        expect(k.following_pair?).to eq(false)
+        s.knob(:mod, cc: 1, bits: 14)
+        expect(s.knobs[:mod].cc).to eq(MB::Sound::MIDI::ParamNumber.of([1, 33])) # (cc: 1, bits: 14 is the pair)
+        s.close
+      end
+    ensure
+      MB::Sound::MIDI::ParamDecoder.pair_detection = old
     end
 
     it 'take the parameter spellings, refuse others with the forms, and print and load them in documents' do

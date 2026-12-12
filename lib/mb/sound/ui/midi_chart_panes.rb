@@ -329,6 +329,9 @@ module MB
               cc = k.cc
               if kind == :cc
                 return k if cc.equal?(n) || (cc.is_a?(Integer) && cc == n)
+              elsif kind == :cc14 && cc.is_a?(Integer) && cc == n && k.bits != 7
+                # (a plain controller 0..31 follows its pair; Knob::Spec)
+                return k
               elsif cc.is_a?(MIDI::ParamNumber) && cc.kind == kind && cc.number == n
                 return k
               end

@@ -99,6 +99,7 @@ module MB
           @param_decoder.pair_sink = @chart
           @params_window = @param_decoder.window
           @stamp_quantum = 0r
+          @reset_pairs = false # (#reset_pairs!)
           # The wired stream (see #wire_to), where it was wired, its
           # timeline nodes, the epoch they follow, events owed when a wire
           # ends (note-offs, pedal up), and the frame a segmented read
@@ -123,6 +124,16 @@ module MB
         #
         #     midi_in.param_decoder.pair(1)   # CC 1 with 33 as one 14-bit value
         attr_reader :param_decoder
+
+        # Makes the next span start with the decoder's controller pairs
+        # unclassified (MIDI::ParamDecoder#reset_pairs; on the render
+        # thread, before the span is read).  A take's start calls it: the
+        # take's replay decodes from an empty decoder, so a knob following
+        # a pair detected before the take would otherwise replay its first
+        # values as 7 bits where it played 14 (midi-params-1).
+        def reset_pairs!
+          @reset_pairs = true
+        end
 
         # True for a track's wire input (see the class comment).
         def wire_input?
@@ -366,6 +377,10 @@ module MB
         def pump(frame, count, from, per_sample, epoch, rate, cuts = nil)
           @lock.synchronize {
             @sample_rate = rate
+            if @reset_pairs
+              @reset_pairs = false
+              @param_decoder.reset_pairs
+            end
             rewire_after_seek(from) if @wired && @wire_epoch != epoch
             @span_sources = nil
             events =
