@@ -1,0 +1,70 @@
+module MB
+  module Sound
+    module MIDI
+      module Export
+        # Sequence::Clip#save_midi (Seqs, grid rows, generators, captures,
+        # imported clips).
+        module ClipSave
+          # Writes this clip to the MIDI file +path+ (a Standard MIDI File,
+          # format 1 at 960 PPQN; see MIDI::Export for what each mark
+          # becomes), as a clip track plays it from its start: one cycle of
+          # a loop (+cycles:+ more, or +bars:+ bars of the session meter or
+          # a Duration such as 8.bars; generators and variations make each
+          # cycle anew), at the session tempo (+bpm:+ another) and meter,
+          # on channel 1, or 10 for a drum grid's row (+channel:+ counted
+          # from 1, +drums: true+), the track named for the clip (+name:+).
+          # An existing file stays unless +overwrite: true+.  Returns an
+          # Export::Result (it prints what was written).
+          #
+          #     riff = seq(A2, ~C3, !E3, G3).n16.loop
+          #     riff.save_midi('riff.mid')
+          #     L.gen.acid_bass.save_midi('acid.mid', bars: 8)
+          #     midi_clip('riff.mid')       # back as a clip
+          def save_midi(path, cycles: nil, bars: nil, channel: nil, drums: nil, name: nil, bpm: nil, overwrite: false)
+            Export.save_clip(path, self, cycles: cycles, bars: bars, channel: channel, drums: drums, name: name, bpm: bpm, overwrite: overwrite)
+          end
+        end
+
+        # Sequence::Kit#save_midi (drum grids).
+        module KitSave
+          # Writes this kit's rows (stacked, Kit#to_clip) to the MIDI file
+          # +path+ as one drum track on channel 10, each row on its own
+          # note (the GM drum or the grid's map; see Clip#save_midi for the
+          # options).  `midi_kit('beat.mid')` reads it back.
+          #
+          #     grid(16, kick: 'x...x...', snare: '....x...', hat: 'x.x.x.x.').loop.save_midi('beat.mid')
+          def save_midi(path, **options)
+            Export.save_kit(path, self, **options)
+          end
+        end
+
+        # MIDI::Stream#save_midi.
+        module StreamSave
+          # Writes a clip's stream through its transforms
+          # (`riff.stream.echo(1.n8, 3)`, `.arp(:up, 16)`, `.transpose(7)`)
+          # to the MIDI file +path+: the stream is made again from the clip
+          # (this one is never read), for one cycle of the clip, +cycles:+,
+          # or +bars:+ (see Clip#save_midi for the other options).  Live
+          # input and streams of MIDI files raise.
+          def save_midi(path, **options)
+            Export.save_stream(path, self, **options)
+          end
+        end
+
+        # Notes#save_midi.
+        module NotesSave
+          # Writes the stream these notes play (Notes#stream; see
+          # Stream#save_midi) to the MIDI file +path+.
+          def save_midi(path, **options)
+            Export.save_stream(path, stream, **options)
+          end
+        end
+
+        Sequence::Clip.include(ClipSave)
+        Sequence::Kit.include(KitSave)
+        Stream.include(StreamSave)
+        MB::Sound::Notes.include(NotesSave)
+      end
+    end
+  end
+end
