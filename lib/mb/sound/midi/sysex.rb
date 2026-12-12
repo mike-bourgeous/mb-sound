@@ -303,19 +303,7 @@ module MB
           # the path written.
           def save(path, source)
             data = source.is_a?(String) && source.encoding == Encoding::BINARY ? source : messages(source).map(&:bytes).join
-            FileUtils.mkdir_p(File.dirname(path))
-            base = path.sub(/(\.[^.\/]*)?\z/, '')
-            ext = path[/\.[^.\/]*\z/] || ''
-            (1..10_000).each do |n|
-              candidate = n == 1 ? path : "#{base}-#{n}#{ext}"
-              begin
-                File.open(candidate, File::WRONLY | File::CREAT | File::EXCL | File::BINARY) { |f| f.write(data) }
-                return candidate
-              rescue Errno::EEXIST
-                next
-              end
-            end
-            raise IOError, "No free file name like #{path}"
+            Internal.create_free(path, binary: true) { |f| f.write(data) }
           end
         end
 
