@@ -60,10 +60,40 @@ module MB
           end
         end
 
+        # Take#save_midi.
+        module TakeSave
+          # Writes the MIDI the session's inputs read during the take (the
+          # take's MIDI log, #midi: what was played on keyboards and
+          # controllers, as played) to the MIDI file +path+: one track per
+          # input, at the timeline's positions (bar N of the file is bar N
+          # of the session) with the session's tempo map and meters.  See
+          # Export.save_take.
+          #
+          #     t = take
+          #     # ... play ...
+          #     t.save_midi('played.mid')
+          def save_midi(path, name: nil, overwrite: false)
+            Export.save_take(path, midi, session.transport, name: name, overwrite: overwrite)
+          end
+        end
+
+        # Take::Replay#save_midi.
+        module ReplaySave
+          # Writes the replay's MIDI log (a saved take's `r.midi` rows) to
+          # the MIDI file +path+ like Take#save_midi, with the tempo and
+          # meters the take started with (tempo lines typed during the take
+          # aren't followed).
+          def save_midi(path, name: nil, overwrite: false)
+            Export.save_take(path, midi_events, Export.replay_transport(@start), name: name, overwrite: overwrite)
+          end
+        end
+
         Sequence::Clip.include(ClipSave)
         Sequence::Kit.include(KitSave)
         Stream.include(StreamSave)
         MB::Sound::Notes.include(NotesSave)
+        MB::Sound::Take.include(TakeSave)
+        MB::Sound::Take::Replay.include(ReplaySave)
       end
     end
   end

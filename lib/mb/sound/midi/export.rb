@@ -325,4 +325,5 @@ end
 require_relative 'export/clips'
 require_relative 'export/recorder'
 require_relative 'export/songs'
+require_relative 'export/takes'
 require_relative 'export/save_methods'

@@ -283,6 +283,51 @@ RSpec.describe(MB::Sound::MIDI::Export) do
     end
   end
 
+  describe 'takes' do
+    let(:session) do
+      MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120),
+                             realtime: false, raise_errors: true)
+    end
+    after { session.close }
+
+    it "writes a take's MIDI log at its timeline positions, as played" do
+      ev = MB::Sound::MIDI::Event
+      played = [[60, 2.1r, 2.35r], [64, 2.6r, 2.9r], [67, 3.3r, 4.5r]]
+      events = played.flat_map { |n, on, off| [ev.parse([0x90, n, 90], time: on), ev.parse([0x80, n, 64], time: off)] }
+      events << ev.parse([0xb1, 74, 30], time: 3r)
+      session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
+      session.advance_idle = true
+      t = MB::Sound::Take.new(session: session)
+      300.times { session.process_buffer }
+      path = tmp_path('take.mid')
+      r = t.save_midi(path)
+      expect(r.tracks).to eq([['MIDI in', 1, 3]])
+      expect(r.length).to eq(3r) # (the bar line after the last event)
+      back = MB::Sound.midi_clip(path, bars: 3, loop: false)
+      # 120 BPM: half a whole note per second
+      expect(back.events.map { |e| [e.start, e.length, e.value, (e.velocity * 127).round] }).to eq(
+        played.map { |n, on, off| [on / 2, (off - on) / 2, n, 90] }
+      )
+      rows = rows_of(read_seq(path).tracks[1]).select { |_, k, _| k == 'Controller' }
+      expect(rows).to eq([[3 * 960 * 2, 'Controller', [0xb1, 74, 30]]]) # (its own channel)
+
+      r2 = t.replay.save_midi(tmp_path('replay.mid'))
+      expect(File.binread(tmp_path('replay.mid'))).to eq(File.binread(path))
+      expect(r2.tracks).to eq(r.tracks)
+    end
+
+    it 'lays later epochs after the earlier ones, from the bar line after their last event' do
+      r = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 1, fade_in: nil, fade_out: nil, rng: nil)
+      r.midi([[0, 0r, [0x90, 60, 100]], [0, 1/2r, [0x80, 60, 64]], [1, 1/4r, [0x90, 62, 100]], [1, 1/2r, [0x80, 62, 64]]])
+      path = tmp_path('epochs.mid')
+      expect(r.save_midi(path).length).to eq(2r)
+      back = MB::Sound.midi_clip(path, bars: 2, loop: false)
+      expect(back.events.map { |e| [e.start, e.value] }).to eq([[0r, 60], [5/4r, 62]])
+      empty = MB::Sound::Take::Replay.new(bpm: 120, bar_length: 1r, master_gain: 1, fade_in: nil, fade_out: nil, rng: nil)
+      expect { empty.save_midi(tmp_path('e.mid')) }.to raise_error(ArgumentError, /holds no MIDI/)
+    end
+  end
+
   # Random clips with marks, chords, ties, feel, and generators, saved and
   # read back through midi_clip: the notes come back at their positions
   # and lengths (to the nearest tick), with their velocities (to MIDI's
