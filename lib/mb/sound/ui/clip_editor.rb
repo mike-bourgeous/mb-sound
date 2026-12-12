@@ -546,11 +546,7 @@ module MB
           end
 
           def audition(state, n)
-            s = state[:snap]
-            whole = 240.0 / (s&.bpm || 120).to_f
-            secs = MB::M.min((n.length * whole).to_f, AUDITION)
-            secs = 0.1 if secs < 0.1
-            PaneKeys::Audition[n.value, (n.velocity * 127).round.clamp(1, 127), secs]
+            PaneKeys::Audition[n.value, (n.velocity * 127).round.clamp(1, 127), audition_seconds(state, n.length)]
           end
 
           # The note under the cursor: tracker, the cursor column's note in
@@ -641,7 +637,14 @@ module MB
             text = "add: [#{RubyValue.text(t)}, #{RubyValue.text(len)}, #{ClipEdit.note_text(pitch)}]"
             predict(state, m) { |c| c.edit(add: [t, len, pitch]) }
             r = run(state, [line(state, text)], "#{ClipEdit.note_text(pitch)} added at #{pos_text(state, t)}")
-            [*Array(r), PaneKeys::Audition[pitch, 96, MB::M.min((len * 240.0 / (state[:snap]&.bpm || 120).to_f).to_f, AUDITION)]]
+            [*Array(r), PaneKeys::Audition[pitch, 96, audition_seconds(state, len)]]
+          end
+
+          # Seconds a note +length+ whole notes long sounds at the
+          # snapshot's tempo, from 0.1 up to AUDITION.
+          def audition_seconds(state, length)
+            secs = Sequence::TempoMap.seconds_at(length, (state[:snap]&.bpm || 120).to_r).to_f
+            secs.clamp(0.1, AUDITION)
           end
 
           def line(state, text) = "tweak #{state[:track].inspect}, #{text}"
