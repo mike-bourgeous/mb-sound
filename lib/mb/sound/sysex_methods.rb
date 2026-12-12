@@ -20,6 +20,16 @@ module MB
         # Seconds `sysex.request` waits for the answer by default.
         REQUEST_TIMEOUT = 10
 
+        # What `sysex` prints before anything happened: the lines to type
+        # first.
+        NOTHING_YET = <<~TEXT.chomp.freeze
+          sysex: nothing captured yet.  Start with:
+            sysex.ports              the MIDI sources (any part of a name works below)
+            sysex.dump 'BCF2000'     waits for one dump from the device (start it there), returns it
+            bcf = sysex.device('BCF2000')   then bcf.dump, bcf.request(:preset), bcf.transmit(x)
+          help :sysex for more
+        TEXT
+
         def initialize
           @capture = nil
           @send = nil
@@ -236,7 +246,7 @@ module MB
 
         # The capture's status line, and the latest send's.
         def status
-          lines = [@capture ? @capture.status : 'sysex: nothing captured yet (sysex.capture listens; sysex.ports lists the sources)']
+          lines = [@capture ? @capture.status : NOTHING_YET]
           lines << @send.status if @send
           lines.join("\n")
         end
@@ -391,10 +401,11 @@ module MB
         end
       end
 
-      # SysEx in the console: `sysex.capture` receives dumps from MIDI
-      # hardware in the background (each dump saved to a .syx file in
-      # tmp/sysex/, never replacing one), `sysex.dump 'name'` waits at the
-      # prompt for one and returns it, `sysex.request :preset, to: 'name'`
+      # SysEx dumps from hardware: `sysex.dump 'name'` waits for one and
+      # returns it; `sysex.device('name')` keeps a device for dump, request,
+      # and transmit.  More: `sysex.capture` receives dumps in the
+      # background (each dump saved to a .syx file in tmp/sysex/, never
+      # replacing one), `sysex.request :preset, to: 'name'`
       # asks a device for one, `sysex` prints the status, `sysex.stop` ends
       # it, `sysex.load(path)` reads a file back (`.programs` decodes
       # SQ-80 programs, `.preset` a B-Control preset; `.hex` shows the

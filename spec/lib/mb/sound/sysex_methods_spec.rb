@@ -35,7 +35,8 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
   end
 
   it 'says how to start before any capture' do
-    expect(MB::Sound.sysex.inspect).to eq('sysex: nothing captured yet (sysex.capture listens; sysex.ports lists the sources)')
+    expect(MB::Sound.sysex.inspect).to eq(MB::Sound::SysExMethods::Console::NOTHING_YET)
+    expect(MB::Sound.sysex.inspect.lines.first(3).join).to eq("sysex: nothing captured yet.  Start with:\n  sysex.ports              the MIDI sources (any part of a name works below)\n  sysex.dump 'BCF2000'     waits for one dump from the device (start it there), returns it\n")
   end
 
   it 'captures in the background into the handoff inbox, then stops' do

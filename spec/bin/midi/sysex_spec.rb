@@ -51,13 +51,61 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
     expect(out).to eq("identical: 46 messages, 1196 bytes\n")
   end
 
-  it 'names a mistyped command and refuses sends without --to' do
-    out, status = run('shwo', preset)
-    expect(status.exitstatus).to eq(1)
-    expect(out).to include('unknown command "shwo"; did you mean show?')
-    out, status = run('send', preset)
-    expect(status.exitstatus).to eq(1)
-    expect(out).to include('give one or more .syx files and --to')
+  describe 'usage and guesses (the first minute with a control surface)' do
+    def run3(*args) = Open3.capture3(env, script, *args)
+
+    it 'prints the usage block first, naming every command, the same for --help and no arguments' do
+      help, err, status = run3('--help')
+      expect(status).to be_success, err
+      lines = help.lines
+      expect(lines[0]).to start_with('Captures, shows, compares, and sends MIDI System Exclusive dumps')
+      expect(lines[2]).to eq("Usage: sysex.rb COMMAND [options] [files]\n")
+      expect(lines[4, 5].map { |l| l.split.first(2).join(' ') }).to eq(['capture [FILE]', 'send FILE...', 'show FILE...', 'diff A', 'ports list'])
+      expect(help.index('Usage:')).to be < help.index('Options for sysex.rb, by command:')
+      # Every option the script declares is in the help, under its command
+      declared = File.read(script)[/^SYSEX_PARAMS = \{(.*?)^\}/m, 1].scan(/^  (\w+):/).flatten
+      expect(declared.length).to be > 10
+      declared.each { |name| expect(help).to match(/--(\[no-\])?#{name}\b/) }
+      expect(help).not_to include('Expected at least')
+
+      bare, err, status = run3
+      expect(status.exitstatus).to eq(1)
+      expect(err).to eq("sysex.rb needs a command (capture, send, show, diff, ports)\n")
+      expect(bare).to eq(help)
+    end
+
+    it 'shows a bare existing file, and names the line to type for other words' do
+      out, err, status = run3(preset)
+      expect(status).to be_success, err
+      expect(err).to eq("sysex.rb: no command given, so showing (as sysex.rb show #{preset})\n")
+      expect(out).to include('BCF2000 preset "synthetic spec preset"')
+
+      _, err, status = run3('shwo', preset)
+      expect(status.exitstatus).to eq(1)
+      expect(err).to start_with(%Q{sysex.rb needs a command: "shwo" is not one; did you mean show?\n\nCaptures})
+      expect(err).to include('Usage: sysex.rb COMMAND')
+
+      _, err, status = run3('new.syx')
+      expect(status.exitstatus).to eq(1)
+      expect(err.lines.first).to eq("sysex.rb needs a command: to capture into new.syx, type: sysex.rb capture -F NAME new.syx (sysex.rb ports lists the names)\n")
+
+      _, err, status = run3('-t', 'BCF2000', preset)
+      expect(status.exitstatus).to eq(1)
+      expect(err.lines.first).to eq("sysex.rb needs a command: to send #{preset}, type: sysex.rb send -t BCF2000 #{preset}\n")
+    end
+
+    it 'ends every refusal with the corrected command line built from what was typed' do
+      _, err, = run3('capture', '-F', 'BCF2000', 'a.syx', 'b.syx')
+      expect(err).to eq("sysex.rb capture: capture takes one FILE (later dumps go to FILE-2.syx, ...), or --dir for a folder: sysex.rb capture -F BCF2000 a.syx\n")
+      _, err, = run3('send', '-F', 'BCF2000', preset)
+      expect(err).to eq("sysex.rb send: needs --to (sysex.rb ports lists the destinations): sysex.rb send -t BCF2000 #{preset}\n")
+      _, err, = run3('capture', '-F', 'BCF2000', '-r', 'preset')
+      expect(err).to eq("sysex.rb capture: --request needs --to (the device to ask): sysex.rb capture -F BCF2000 -t BCF2000 -r preset\n")
+      _, err, = run3('diff', preset)
+      expect(err).to eq("sysex.rb diff: give two files: sysex.rb diff #{preset} A.syx\n")
+      _, err, = run3('show', '--bcl')
+      expect(err).to eq("sysex.rb show: give a .syx file: sysex.rb show --bcl FILE.syx\n")
+    end
   end
 
   it 'prints the BCL text on a terminal too' do
@@ -95,21 +143,22 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
     it 'captures a dump the device sends into one file, then exits' do
       @out = MB::Sound::MIDI::Output.new(same_key: :raw) # mbspec_unit:midi_out, the device's MIDI out
       script_client!
-      dir = File.dirname(tmp_path('x'))
-      cmd = [script, 'capture', '--api', 'jack', '--from', 'mbspec_unit', '--count', '1', '--timeout', '20', '--dir', dir]
-      Open3.popen2e(env, *cmd) do |_i, o, t|
+      path = tmp_path('preset.syx')
+      # (his first guess: -F NAME and a new file, no command word; a part
+      # of the port's name in capitals)
+      cmd = [script, '--api', 'jack', '-F', 'MBSPEC_UNIT', '--timeout', '20', path]
+      Open3.popen3(env, *cmd) do |_i, o, e, t|
         first = o.gets
-        expect(first).to eq("sysex: listening on mbspec_unit:midi_out\n")
-        next unless first&.include?('listening')
+        expect(first).to eq("sysex: capturing from mbspec_unit:midi_out into #{path} for up to 20 s, 1 dump: start the dump on the device (Ctrl-C stops)\n")
+        next unless first&.include?('capturing')
 
         wait_until!('the script connecting') { MB::Sound::Jack.connections('mbspec_unit:midi_out').any? }
         messages.each { |m| @out.write(m) }
         rest = o.read
         expect(t.value).to be_success, rest
-        expect(rest).to include('Behringer B-Control BCF2000 preset "synthetic spec preset" (7 elements), 46 lines, 46 messages, 1196 bytes from mbspec_unit:midi_out')
-        files = Dir[File.join(dir, '*.syx')]
-        expect(files.length).to eq(1)
-        expect(File.binread(files.first)).to eq(File.binread(preset))
+        expect(e.read).to eq("sysex.rb: no command given, so capturing into #{path} (as sysex.rb capture -F MBSPEC_UNIT -T 20 --api jack #{path})\n")
+        expect(rest).to include('Behringer B-Control BCF2000 preset "synthetic spec preset" (7 elements), 46 lines, 46 messages, 1196 bytes from mbspec_unit:midi_out', "saved #{path}")
+        expect(File.binread(path)).to eq(File.binread(preset))
       end
     end
 
@@ -163,7 +212,7 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
       @out = MB::Sound::MIDI::Output.new(same_key: :raw)
       script_client!
       status = pty_script(script, 'capture', '--api', 'jack', '--from', 'mbspec_unit', '--timeout', '60', '--dir', File.dirname(tmp_path('x'))) do |text, w, wait|
-        expect(wait.('listening on mbspec_unit:midi_out', 15)).to eq(true), text.call
+        expect(wait.('capturing from mbspec_unit:midi_out', 15)).to eq(true), text.call
         w.write("\x03")
         expect(wait.('sysex: stopped after', 15)).to eq(true), text.call
       end
