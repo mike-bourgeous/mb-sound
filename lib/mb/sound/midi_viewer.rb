@@ -158,7 +158,8 @@ module MB
       end
 
       # Plain lines (no terminal, or ui: false): every event as the MIDI
-      # pane shows it, with the seconds it landed at; Ctrl-C stops.
+      # pane shows it, with the seconds it landed at (only the channel's
+      # with a channel); Ctrl-C stops.
       def run_plain
         @output.puts "#{what} (#{channel_text})"
         old = Signal.trap('INT') { quit! }
@@ -172,6 +173,7 @@ module MB
           rows.each_with_index do |(_name, _epoch, _pos, bytes), i|
             _kind, text = UI::Poll.midi_text(bytes)
             next unless text
+            next if @channel && (bytes[0] >= 0xF0 || (bytes[0] & 15) + 1 != @channel)
             @output.puts "#{format('%.2f', frames[i].to_i / rate).rjust(8)}  #{text}"
           end
           seen += rows.length
@@ -188,7 +190,13 @@ module MB
         name, kind = CHARTS.fetch(@chart)
         UI.warm_up
         TerminalInfo.query!
-        panes = UI.panes.merge(name => UI.const_get(kind.delete_prefix('UI::')).new(channel: @channel))
+        # (the chart, the controller history, and the log made for the
+        # channel: a smaller screen's layout, chosen by size, keeps them)
+        panes = UI.panes.merge(
+          name => UI.const_get(kind.delete_prefix('UI::')).new(channel: @channel),
+          midi_cc_history: UI::Panes::MidiCCHistory.new(channel: @channel),
+          midi: UI::Panes::Midi.new(channel: @channel)
+        )
         on_action = ->(a) {
           if a.name == :help
             @tiles&.key_help

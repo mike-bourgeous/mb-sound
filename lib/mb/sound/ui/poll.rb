@@ -417,14 +417,17 @@ module MB
         # the last poll stopped: events as text, the last value of each
         # controller (from the Session's MIDI::Chart), and the knobs mapped
         # to controllers.  Each event is [stamp, source, kind, text,
-        # seconds]: the timeline position, where it came from
+        # seconds, channel]: the timeline position, where it came from
         # (#source_text), :on, :off, :cc, :bend, :pressure, or :other, the
         # event with its note name and number (C4 = 60), velocity, and
         # channel (counted from 1), "D2 38 v64 ch1" (ux-friction-6: the
         # maintainer wanted to see which note numbers his synth and
         # jack-keyboard send), and the Session time it landed at as text
         # ("12.34", seconds; midi-charts-1: the MIDI pane shows it while the
-        # timeline stands, where every stamp is the same).  Realtime
+        # timeline stands, where every stamp is the same), and its channel
+        # (1..16, nil for system messages; midi-charts-2: the pane's
+        # channel: option).  Controllers are named (MIDI::ControlNames:
+        # "cc 74 Brightness = 90 ch1").  Realtime
         # messages (clock, active sensing: 0xF8 and up) are left out, as
         # bin/midi's charts left them out: a clock would push everything
         # else out of the list.
@@ -441,7 +444,8 @@ module MB
               stamp = (Session::Stamp.at(pos, s.transport).to_s rescue '')
               f = frames[i]
               secs = f && rate > 0 ? format('%.2f', f / rate) : ''
-              @midi_events << [stamp.freeze, source_text(s, name, sources[i]), kind, text.freeze, secs.freeze].freeze
+              st = bytes[0]
+              @midi_events << [stamp.freeze, source_text(s, name, sources[i]), kind, text.freeze, secs.freeze, st < 0xF0 ? (st & 15) + 1 : nil].freeze
             end
             @midi_events.shift while @midi_events.length > MIDI_EVENTS
             @midi_seen = n
@@ -465,7 +469,7 @@ module MB
           case st & 0xF0
           when 0x90 then d2.to_i > 0 ? [:on, "#{Poll.note_text(d1)} v#{d2}#{ch}"] : [:off, "#{Poll.note_text(d1)} off#{ch}"]
           when 0x80 then [:off, "#{Poll.note_text(d1)} off#{ch}"]
-          when 0xB0 then [:cc, "cc #{d1} = #{d2}#{ch}"]
+          when 0xB0 then [:cc, "#{d1.is_a?(Integer) && d1 < 128 ? MIDI::ControlNames.label(d1) : "cc #{d1}"} = #{d2}#{ch}"]
           when 0xE0 then [:bend, "bend #{((d2.to_i << 7 | d1.to_i) - 8192)}#{ch}"]
           when 0xD0 then [:pressure, "pressure #{d1}#{ch}"]
           when 0xA0 then [:pressure, "#{Poll.note_text(d1)} pressure #{d2}#{ch}"]

@@ -23,6 +23,7 @@ module OneBasedGuard
   INTERNAL = 'internal: given the wire\'s 0-based channel after a user-facing method converted it (MIDI::Channel.of)'
   AUDIO = 'an audio channel index or count, not a MIDI channel'
   ALLOWED = {
+    'MB::Sound::UI::MidiChannelOption.text(channel)' => 'formats a 1-based channel a pane already checked ("ch10"); never takes input',
     'MB::Sound::MIDI::Chart#row(channel)' => 'private: the 1-based channel a public MIDI::Chart method took, converted here by MIDI::Channel.of',
     'MB::Sound::MIDI::Chart#index(channel)' => 'private: the 1-based channel a public MIDI::Chart method took, passed to #row',
     'MB::Sound::MIDI::Chart#set_cc(channel)' => INTERNAL,
@@ -184,6 +185,9 @@ RSpec.describe('MIDI channels and programs count from 1 (guard)', :aggregate_fai
       'MB::Sound::MIDI::Chart#velocity(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.velocity(60, channel: n) },
       'MB::Sound::MIDI::Chart#held?(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.held?(60, channel: n) },
       'MB::Sound::MIDI::Chart#note_frame(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.note_frame(60, channel: n) },
+      'MB::Sound::MIDI::Chart#recent_ccs(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.recent_ccs(1, channel: n) {} },
+      'MB::Sound::UI::Panes::MidiCCHistory#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::MidiCCHistory.new(channel: n) },
+      'MB::Sound::UI::Panes::Midi#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::Midi.new(channel: n) },
       'MB::Sound::MIDI::Chart.channel!(channel)' => ->(n) { MB::Sound::MIDI::Chart.channel!(n) },
       'MB::Sound::UI::Panes::MidiCCs#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::MidiCCs.new(channel: n) },
       'MB::Sound::UI::Panes::MidiNotes#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::MidiNotes.new(channel: n) },

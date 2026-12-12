@@ -299,7 +299,7 @@ RSpec.describe('script runner scripts', :smoke) do
     it 'reads a file with controllers to its end and prints the CC chart', smoke_run: 'midi_cc_chart plain' do
       text, status = runs.take('midi_cc_chart plain')
       expect(status).to be_success, text
-      expect(MB::U.remove_ansi(text)).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'cc 1 = ', 'CCs │')
+      expect(MB::U.remove_ansi(text)).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'cc 1 Mod Wheel = ', 'CCs │')
     end
 
     it 'reads a file with notes to its end and prints the note chart', smoke_run: 'midi_note_chart plain' do
