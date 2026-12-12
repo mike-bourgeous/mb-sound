@@ -147,8 +147,11 @@ module MB
         class MidiEvents < Pane
           include MidiChannelOption
 
-          # The smallest pane that shows rows.
-          MIN_W = 37
+          # The smallest pane that shows rows (the time, channel, and kind;
+          # rows narrower than EventFormat's 37 columns are cut at the
+          # pane's edge: `ui.show` into a console screen's narrow slot
+          # still shows them).
+          MIN_W = 24
           MIN_H = 3
 
           mode_keys do
