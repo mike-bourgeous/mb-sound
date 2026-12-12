@@ -18,167 +18,176 @@ module MB
       #
       # It is the one table of controller names (control-names-1; the
       # maintainer: "use a single shared control name table, with specific
-      # users allowed to set a custom name that preserves export").  A user
-      # of the table whose names reach a file format declares its own names
-      # for the controllers where they differ, as data where it lives, and
-      # reads every name through that view; controllers it doesn't name
-      # read the shared short names:
+      # users allowed to set a custom name that preserves export", and "I
+      # like rubyisms on built-in types, like .merge").  SHORT and FULL are
+      # plain frozen Hashes of number => String.  A user of the table whose
+      # names reach a file format makes its own table where it lives, with
+      # Hash#merge, and reads every name from it:
       #
-      #     NAMES = MB::Sound::MIDI::ControlNames.with(:notes, 1 => 'Modulation')
-      #     NAMES[1]    # => "Modulation" (ACID XML maps and control lists keep it)
-      #     NAMES[74]   # => "Brightness" (the shared name)
-      #     MB::Sound::MIDI::ControlNames.for(:notes)   # => the same view
+      #     CONTROL_NAMES = MB::Sound::MIDI::ControlNames::SHORT.merge(1 => 'Modulation').freeze
+      #     CONTROL_NAMES[1]    # => "Modulation" (ACID XML maps and control lists keep it)
+      #     CONTROL_NAMES[74]   # => "Brightness" (the shared name)
       #
-      # Notes::GM_CONTROLS, Notes::RESONANCE_AMOUNT, and the sustain pedals
-      # (MIDI::Transform::Sustain::CONTROL_SPECS) take their names this way;
-      # spec/lib/mb/sound/midi/control_names_spec.rb checks their exports
-      # byte for byte against spec/test_data/control_names_exports.txt and
-      # that no controller name is written into lib/ beside its number.
+      # Notes::CONTROL_NAMES is such a table (Notes::GM_CONTROLS,
+      # RESONANCE_AMOUNT, and Notes#cc read it); the sustain pedals and
+      # ControlSpecs without a name read SHORT.  spec/lib/mb/sound/midi/
+      # control_names_spec.rb lists every `SHORT.merge` table in lib/,
+      # checks the built-in specs' exports against
+      # spec/test_data/control_names_exports.txt, and finds no controller
+      # name written into lib/ beside its number.
       module ControlNames
-        # { number => [short name, full standard name] } for 0..31 and
-        # 64..127 (32..63 come from 0..31 as their LSBs).
-        BASE = {
-          0 => ['Bank Select', 'Bank Select'],
-          1 => ['Mod Wheel', 'Modulation Wheel'],
-          2 => ['Breath', 'Breath Controller'],
-          4 => ['Foot', 'Foot Controller'],
-          5 => ['Portamento Time', 'Portamento Time'],
-          6 => ['Data Entry', 'Data Entry'],
-          7 => ['Volume', 'Channel Volume'],
-          8 => ['Balance', 'Balance'],
-          10 => ['Pan', 'Pan'],
-          11 => ['Expression', 'Expression Controller'],
-          12 => ['Effect 1', 'Effect Control 1'],
-          13 => ['Effect 2', 'Effect Control 2'],
-          16 => ['General 1', 'General Purpose Controller 1'],
-          17 => ['General 2', 'General Purpose Controller 2'],
-          18 => ['General 3', 'General Purpose Controller 3'],
-          19 => ['General 4', 'General Purpose Controller 4'],
-          64 => ['Sustain', 'Sustain Pedal (damper)'],
-          65 => ['Portamento', 'Portamento On/Off'],
-          66 => ['Sostenuto', 'Sostenuto Pedal'],
-          67 => ['Soft Pedal', 'Soft Pedal'],
-          68 => ['Legato', 'Legato Footswitch'],
-          69 => ['Hold 2', 'Hold 2'],
-          70 => ['Variation', 'Sound Controller 1 (sound variation)'],
-          71 => ['Resonance', 'Sound Controller 2 (resonance / timbre)'],
-          72 => ['Release Time', 'Sound Controller 3 (release time)'],
-          73 => ['Attack Time', 'Sound Controller 4 (attack time)'],
-          74 => ['Brightness', 'Sound Controller 5 (brightness / cutoff)'],
-          75 => ['Decay Time', 'Sound Controller 6 (decay time)'],
-          76 => ['Vibrato Rate', 'Sound Controller 7 (vibrato rate)'],
-          77 => ['Vibrato Depth', 'Sound Controller 8 (vibrato depth)'],
-          78 => ['Vibrato Delay', 'Sound Controller 9 (vibrato delay)'],
-          79 => ['Sound Ctrl 10', 'Sound Controller 10'],
-          80 => ['General 5', 'General Purpose Controller 5'],
-          81 => ['General 6', 'General Purpose Controller 6'],
-          82 => ['General 7', 'General Purpose Controller 7'],
-          83 => ['General 8', 'General Purpose Controller 8'],
-          84 => ['Portamento Ctrl', 'Portamento Control'],
-          88 => ['Hi-Res Velocity', 'High Resolution Velocity Prefix'],
-          91 => ['Reverb Send', 'Effects 1 Depth (reverb send)'],
-          92 => ['Tremolo', 'Effects 2 Depth (tremolo)'],
-          93 => ['Chorus Send', 'Effects 3 Depth (chorus send)'],
-          94 => ['Detune', 'Effects 4 Depth (detune / celeste)'],
-          95 => ['Phaser', 'Effects 5 Depth (phaser)'],
-          96 => ['Data +1', 'Data Increment'],
-          97 => ['Data -1', 'Data Decrement'],
-          98 => ['NRPN LSB', 'Non-Registered Parameter Number LSB'],
-          99 => ['NRPN MSB', 'Non-Registered Parameter Number MSB'],
-          100 => ['RPN LSB', 'Registered Parameter Number LSB'],
-          101 => ['RPN MSB', 'Registered Parameter Number MSB'],
-          120 => ['All Sound Off', 'All Sound Off'],
-          121 => ['Reset Controllers', 'Reset All Controllers'],
-          122 => ['Local Control', 'Local Control On/Off'],
-          123 => ['All Notes Off', 'All Notes Off'],
-          124 => ['Omni Off', 'Omni Mode Off'],
-          125 => ['Omni On', 'Omni Mode On'],
-          126 => ['Mono On', 'Mono Mode On'],
-          127 => ['Poly On', 'Poly Mode On'],
+        # Number => short name ("Brightness") for 0..31 and 64..127.
+        SHORT_BASE = {
+          0 => 'Bank Select',
+          1 => 'Mod Wheel',
+          2 => 'Breath',
+          4 => 'Foot',
+          5 => 'Portamento Time',
+          6 => 'Data Entry',
+          7 => 'Volume',
+          8 => 'Balance',
+          10 => 'Pan',
+          11 => 'Expression',
+          12 => 'Effect 1',
+          13 => 'Effect 2',
+          16 => 'General 1',
+          17 => 'General 2',
+          18 => 'General 3',
+          19 => 'General 4',
+          64 => 'Sustain',
+          65 => 'Portamento',
+          66 => 'Sostenuto',
+          67 => 'Soft Pedal',
+          68 => 'Legato',
+          69 => 'Hold 2',
+          70 => 'Variation',
+          71 => 'Resonance',
+          72 => 'Release Time',
+          73 => 'Attack Time',
+          74 => 'Brightness',
+          75 => 'Decay Time',
+          76 => 'Vibrato Rate',
+          77 => 'Vibrato Depth',
+          78 => 'Vibrato Delay',
+          79 => 'Sound Ctrl 10',
+          80 => 'General 5',
+          81 => 'General 6',
+          82 => 'General 7',
+          83 => 'General 8',
+          84 => 'Portamento Ctrl',
+          88 => 'Hi-Res Velocity',
+          91 => 'Reverb Send',
+          92 => 'Tremolo',
+          93 => 'Chorus Send',
+          94 => 'Detune',
+          95 => 'Phaser',
+          96 => 'Data +1',
+          97 => 'Data -1',
+          98 => 'NRPN LSB',
+          99 => 'NRPN MSB',
+          100 => 'RPN LSB',
+          101 => 'RPN MSB',
+          120 => 'All Sound Off',
+          121 => 'Reset Controllers',
+          122 => 'Local Control',
+          123 => 'All Notes Off',
+          124 => 'Omni Off',
+          125 => 'Omni On',
+          126 => 'Mono On',
+          127 => 'Poly On',
         }.freeze
+        private_constant :SHORT_BASE
 
-        # Every named controller: BASE plus the LSBs (32..63) of 0..31.
-        NAMES = BASE.merge(
-          BASE.select { |n, _| n < 32 }.to_h { |n, (short, full)| [n + 32, ["#{short} LSB".freeze, "#{full} LSB".freeze].freeze] }
-        ).transform_values { |pair| pair.map(&:freeze).freeze }.sort.to_h.freeze
+        # Number => full standard name for 0..31 and 64..127.
+        FULL_BASE = {
+          0 => 'Bank Select',
+          1 => 'Modulation Wheel',
+          2 => 'Breath Controller',
+          4 => 'Foot Controller',
+          5 => 'Portamento Time',
+          6 => 'Data Entry',
+          7 => 'Channel Volume',
+          8 => 'Balance',
+          10 => 'Pan',
+          11 => 'Expression Controller',
+          12 => 'Effect Control 1',
+          13 => 'Effect Control 2',
+          16 => 'General Purpose Controller 1',
+          17 => 'General Purpose Controller 2',
+          18 => 'General Purpose Controller 3',
+          19 => 'General Purpose Controller 4',
+          64 => 'Sustain Pedal (damper)',
+          65 => 'Portamento On/Off',
+          66 => 'Sostenuto Pedal',
+          67 => 'Soft Pedal',
+          68 => 'Legato Footswitch',
+          69 => 'Hold 2',
+          70 => 'Sound Controller 1 (sound variation)',
+          71 => 'Sound Controller 2 (resonance / timbre)',
+          72 => 'Sound Controller 3 (release time)',
+          73 => 'Sound Controller 4 (attack time)',
+          74 => 'Sound Controller 5 (brightness / cutoff)',
+          75 => 'Sound Controller 6 (decay time)',
+          76 => 'Sound Controller 7 (vibrato rate)',
+          77 => 'Sound Controller 8 (vibrato depth)',
+          78 => 'Sound Controller 9 (vibrato delay)',
+          79 => 'Sound Controller 10',
+          80 => 'General Purpose Controller 5',
+          81 => 'General Purpose Controller 6',
+          82 => 'General Purpose Controller 7',
+          83 => 'General Purpose Controller 8',
+          84 => 'Portamento Control',
+          88 => 'High Resolution Velocity Prefix',
+          91 => 'Effects 1 Depth (reverb send)',
+          92 => 'Effects 2 Depth (tremolo)',
+          93 => 'Effects 3 Depth (chorus send)',
+          94 => 'Effects 4 Depth (detune / celeste)',
+          95 => 'Effects 5 Depth (phaser)',
+          96 => 'Data Increment',
+          97 => 'Data Decrement',
+          98 => 'Non-Registered Parameter Number LSB',
+          99 => 'Non-Registered Parameter Number MSB',
+          100 => 'Registered Parameter Number LSB',
+          101 => 'Registered Parameter Number MSB',
+          120 => 'All Sound Off',
+          121 => 'Reset All Controllers',
+          122 => 'Local Control On/Off',
+          123 => 'All Notes Off',
+          124 => 'Omni Mode Off',
+          125 => 'Omni Mode On',
+          126 => 'Mono Mode On',
+          127 => 'Poly Mode On',
+        }.freeze
+        private_constant :FULL_BASE
+
+        # Number => short name of every named controller (Strings, frozen):
+        # 0..31, their LSBs 32..63 ("Mod Wheel LSB"), and 64..127.  Users
+        # with their own names merge them in (see the module comment).
+        SHORT = SHORT_BASE.merge(SHORT_BASE.select { |n, _| n < 32 }.to_h { |n, s| [n + 32, "#{s} LSB"] })
+          .sort.to_h.transform_values { |s| s.dup.freeze }.freeze
+
+        # Number => full standard name ("Sound Controller 5 (brightness /
+        # cutoff)") of every named controller, the LSBs included.
+        FULL = FULL_BASE.merge(FULL_BASE.select { |n, _| n < 32 }.to_h { |n, s| [n + 32, "#{s} LSB"] })
+          .sort.to_h.transform_values { |s| s.dup.freeze }.freeze
 
         # "cc N" for each controller number, frozen (no Strings per draw).
         CC_TEXT = Array.new(128) { |n| "cc #{n}".freeze }.freeze
 
         # "cc N Name" (or "cc N" for unnamed ones), frozen.
-        LABELS = Array.new(128) { |n| (NAMES[n] ? "cc #{n} #{NAMES[n][0]}" : CC_TEXT[n]).freeze }.freeze
-
-        # A table user's view of the names (see .with): +view[number]+ is
-        # its own name for the controller, else the shared short name, else
-        # nil.  Frozen.
-        class View
-          # The user's name (a Symbol: :notes).
-          attr_reader :user
-
-          # Its own names: { number => name } (frozen).
-          attr_reader :overrides
-
-          def initialize(user, overrides)
-            @user = user
-            @overrides = overrides
-            @names = Array.new(128) { |n| overrides[n] || NAMES[n]&.first }.freeze
-            freeze
-          end
-
-          # The name controller +number+ has for this user, or nil.
-          def [](number)
-            @names.fetch(number)
-          end
-
-          def inspect = "#<#{self.class.name} #{@user.inspect} #{@overrides.inspect}>"
-        end
-
-        @views = {}
-
-        # Declares table user +user+'s own names (+overrides+: { number =>
-        # name }, only where they differ from the shared short names) and
-        # returns its View.  Declaring the same user again with other names
-        # raises (one declaration, where the user lives).
-        def self.with(user, overrides = {})
-          raise ArgumentError, "Table users are Symbols (got #{user.inspect})" unless user.is_a?(Symbol)
-          overrides = overrides.to_h { |n, name|
-            raise ArgumentError, "Controller numbers are 0 to 127 (got #{n.inspect})" unless n.is_a?(Integer) && n.between?(0, 127)
-            raise ArgumentError, "Controller names are Strings (got #{name.inspect})" unless name.is_a?(String)
-            raise ArgumentError, "#{user.inspect} names cc #{n} #{name.inspect}, as the shared table does: leave it out" if name == NAMES[n]&.first
-            [n, name.dup.freeze]
-          }.freeze
-          old = @views[user]
-          return old if old && old.overrides == overrides
-          raise ArgumentError, "#{user.inspect} already declared its controller names (#{old.overrides.inspect})" if old
-          @views[user] = View.new(user, overrides)
-        end
-
-        # The View table user +user+ declared with .with (raises KeyError
-        # naming the users for one that declared none).
-        def self.for(user)
-          @views.fetch(user) { raise KeyError, "No controller names declared for #{user.inspect} (users: #{@views.keys.map(&:inspect).join(', ')}; ControlNames.with declares them)" }
-        end
-
-        # Every declared View, by user.
-        def self.views
-          @views.dup.freeze
-        end
-
-        # The shared names as a View with no overrides (what a user that
-        # declares nothing reads).
-        SHARED = View.new(:shared, {}.freeze)
+        LABELS = Array.new(128) { |n| (SHORT[n] ? "cc #{n} #{SHORT[n]}" : CC_TEXT[n]).freeze }.freeze
 
         module_function
 
         # Controller +number+'s short name ("Brightness"), or nil.  (Not
         # #name: that is the Module's own.)
         def short(number)
-          NAMES[number]&.first
+          SHORT[number]
         end
 
         # Controller +number+'s full standard name, or nil.
         def full(number)
-          NAMES[number]&.last
+          FULL[number]
         end
 
         # "cc 74 Brightness" (or "cc 3" for an unnamed controller), frozen.

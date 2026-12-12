@@ -46,10 +46,11 @@ module MB
       include GraphNode::Inspect
 
       # The voices' controller names: the shared table's
-      # (MIDI::ControlNames), except where exports already carry another
-      # (ACID XML parameter maps and control lists say "Modulation" for the
-      # mod wheel; control-names-1).
-      CONTROL_NAMES = MIDI::ControlNames.with(:notes, 1 => 'Modulation')
+      # (MIDI::ControlNames::SHORT), except where exports already carry
+      # another (ACID XML parameter maps and control lists say "Modulation"
+      # for the mod wheel; control-names-1).  GM_CONTROLS, RESONANCE_AMOUNT,
+      # and #cc without a name read it.
+      CONTROL_NAMES = MIDI::ControlNames::SHORT.merge(1 => 'Modulation').freeze
 
       # The note number held before the first note when the source can't
       # tell its first note (C4).

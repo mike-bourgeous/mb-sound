@@ -18,7 +18,10 @@ RSpec.describe(MB::Sound::MIDI::ControlNames, :aggregate_failures) do
     expect(described_class.label(74)).to eq('cc 74 Brightness')
     expect(described_class.label(3)).to eq('cc 3')
     expect(described_class.label(74)).to be_frozen
-    expect(described_class::NAMES.keys).to all(be_between(0, 127))
+    expect(described_class::SHORT.keys).to all(be_between(0, 127))
+    expect(described_class::FULL.keys).to eq(described_class::SHORT.keys)
+    expect(described_class::SHORT).to be_frozen.and be_a(Hash)
+    expect(described_class::SHORT.values).to all(be_a(String).and(be_frozen))
   end
 
   it 'names every controller the voices read by a GM name (Notes::GM_CONTROLS)' do
@@ -35,27 +38,32 @@ end
 RSpec.describe('MB::Sound::MIDI::ControlNames users', :aggregate_failures) do
   let(:names) { MB::Sound::MIDI::ControlNames }
 
-  it "gives a user's own names where it declared them and the shared short names elsewhere" do
-    view = names.with(:control_names_spec, 1 => 'Modulation', 3 => 'Thing')
-    expect(view[1]).to eq('Modulation')
-    expect(view[3]).to eq('Thing')
-    expect(view[74]).to eq('Brightness')
-    expect(view[9]).to be_nil
-    expect(names.for(:control_names_spec)).to equal(view)
-    expect(names.with(:control_names_spec, 1 => 'Modulation', 3 => 'Thing')).to equal(view) # (the same declaration again: a reloaded file)
-    expect { names.with(:control_names_spec, 1 => 'Mod') }.to raise_error(ArgumentError, /already declared/)
-    expect { names.with(:control_names_spec_2, 74 => 'Brightness') }.to raise_error(ArgumentError, /as the shared table does: leave it out/)
-    expect { names.with(:control_names_spec_3, 128 => 'x') }.to raise_error(ArgumentError, /0 to 127/)
-    expect { names.for(:nobody) }.to raise_error(KeyError, /No controller names declared for :nobody.*:notes/)
-    expect(names::SHARED[1]).to eq('Mod Wheel')
-    expect(names.for(:notes)[1]).to eq('Modulation')
+  it "makes a user's own table with Hash#merge, its names over the shared ones" do
+    own = names::SHORT.merge(1 => 'Modulation', 3 => 'Thing').freeze
+    expect(own[1]).to eq('Modulation')
+    expect(own[3]).to eq('Thing')
+    expect(own[74]).to eq('Brightness')
+    expect(own[9]).to be_nil
+    expect(names::SHORT[1]).to eq('Mod Wheel')
+    expect(MB::Sound::Notes::CONTROL_NAMES[1]).to eq('Modulation')
   end
 
-  it "gives the library's own controller specs the names of their table user" do
+  # What a registry of users checked, kept where a spec can: every user's
+  # own table in lib/ is listed here (with what it is for), each made once
+  # with SHORT.merge, and none repeats a shared name as its own.
+  it "lists every user's own table in lib/, each naming only what differs from the shared names" do
+    users = { 'lib/mb/sound/notes.rb' => 'Notes::CONTROL_NAMES: the voices\' names, "Modulation" in ACID XML maps and control lists' }
+    sites = Dir['lib/**/*.rb'].flat_map { |f| File.readlines(f).reject { |l| l.lstrip.start_with?('#') }.grep(/ControlNames::SHORT\.merge\(/).map { f } }
+    expect(sites.sort).to eq(users.keys.sort), "A new table user? List it here with what it is for: #{sites.inspect}"
+    own = MB::Sound::Notes::CONTROL_NAMES.reject { |n, name| names::SHORT[n] == name }
+    expect(own).to eq(1 => 'Modulation')
+  end
+
+  it "gives the library's own controller specs their user's names" do
     s = MB::Sound
-    s::Notes::GM_CONTROLS.each_value { |spec| expect(spec.name).to eq(names.for(:notes)[spec.number]) }
-    expect(s::Notes::RESONANCE_AMOUNT.name).to eq(names.for(:notes)[71])
-    s::MIDI::Transform::Sustain::CONTROL_SPECS.each { |spec| expect(spec.name).to eq(names::SHARED[spec.number]) }
+    s::Notes::GM_CONTROLS.each_value { |spec| expect(spec.name).to eq(s::Notes::CONTROL_NAMES[spec.number]) }
+    expect(s::Notes::RESONANCE_AMOUNT.name).to eq(s::Notes::CONTROL_NAMES[71])
+    s::MIDI::Transform::Sustain::CONTROL_SPECS.each { |spec| expect(spec.name).to eq(names::SHORT[spec.number]) }
   end
 
   # The proof that moving the names into the table changed no export: the
@@ -77,6 +85,6 @@ RSpec.describe('MB::Sound::MIDI::ControlNames users', :aggregate_failures) do
     found = Dir['lib/**/*.rb'].flat_map { |f|
       File.readlines(f).each_with_index.filter_map { |line, i| "#{f}:#{i + 1}: #{line.strip}" if line.match?(pair) && !line.lstrip.start_with?('#') }
     }
-    expect(found).to eq([]), "Controller names belong in MIDI::ControlNames (a user's own names through ControlNames.with):\n#{found.join("\n")}"
+    expect(found).to eq([]), "Controller names belong in MIDI::ControlNames (a user's own names: ControlNames::SHORT.merge(n => 'Name')):\n#{found.join("\n")}"
   end
 end

@@ -254,9 +254,9 @@ module MB
           # for MIDI::ControlMap (see Synth#control_specs).
           CONTROL_SPECS = [
             # (names from the shared table: MIDI::ControlNames)
-            ControlSpec.new(number: 64, name: ControlNames::SHARED[64], curve: :switch, description: 'Sustain pedal'),
-            ControlSpec.new(number: 66, name: ControlNames::SHARED[66], curve: :switch, description: 'Holds the notes down when pressed'),
-            ControlSpec.new(number: 67, name: ControlNames::SHARED[67], curve: :switch, description: 'Softer note-on velocities'),
+            ControlSpec.new(number: 64, name: ControlNames.short(64), curve: :switch, description: 'Sustain pedal'),
+            ControlSpec.new(number: 66, name: ControlNames.short(66), curve: :switch, description: 'Holds the notes down when pressed'),
+            ControlSpec.new(number: 67, name: ControlNames.short(67), curve: :switch, description: 'Softer note-on velocities'),
           ].each(&:freeze).freeze
 
           def initialize(parent, soft: SOFT_VELOCITY)
