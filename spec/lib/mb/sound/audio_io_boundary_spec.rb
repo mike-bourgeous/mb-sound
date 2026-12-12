@@ -49,6 +49,9 @@ module AudioIOBoundary
       'mb/sound/midi/event.rb: Transform::Steps', 'mb/sound/midi/event.rb: Transform::Transpose',
       'mb/sound/midi/file_source.rb: NoteList', 'mb/sound/midi/midi_file.rb: NoteList',
       'mb/sound/midi/realtime_reader.rb: Stream', 'mb/sound/midi/control_map.rb: ControlSpec',
+      # (midi-stack-1: a decoded parameter's Event#to_s is the monitor's one
+      # parameter text; an extraction would give Event a plainer to_s)
+      'mb/sound/midi/event.rb: EventFormat',
     ],
   }.freeze
 
