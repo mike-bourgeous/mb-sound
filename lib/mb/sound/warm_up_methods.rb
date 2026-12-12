@@ -53,7 +53,10 @@ module MB
       # while quiet, nothing new is promoted, so memory grows (about 1-2 MB
       # a second while playing) and minor collections slow, until it is
       # turned back to normal.  Without an argument, prints and returns
-      # the mode (:quiet or :normal).
+      # the mode (:quiet, :lines, or :normal).  `gc :lines` holds majors
+      # off only while each console line runs, as scene builds do (an arm
+      # of jit-gc-1's GC study; GCQuiet.lines!).  MB_SOUND_GC=quiet or lines
+      # sets the mode when the console starts (.gc_from_env).
       #
       #     gc :quiet       # for the set
       #     gc :normal      # after it (a major may follow)
@@ -61,18 +64,29 @@ module MB
         case mode
         when nil
           puts GCQuiet.status
-          return GCQuiet.held? ? :quiet : :normal
-        when :quiet
-          raise ArgumentError, 'gc :quiet needs GC.config (Ruby 3.4+) and MB_SOUND_GC_QUIET not 0' unless GCQuiet::ENABLED
-          GCQuiet.hold
+          return GCQuiet.held? ? :quiet : GCQuiet.lines? ? :lines : :normal
+        when :quiet, :lines
+          raise ArgumentError, "gc #{mode.inspect} needs GC.config (Ruby 3.4+) and MB_SOUND_GC_QUIET not 0" unless GCQuiet::ENABLED
+          mode == :quiet ? GCQuiet.hold : GCQuiet.lines!
         when :normal
           GCQuiet.release
+          GCQuiet.lines!(false)
         else
-          near = DidYouMean::SpellChecker.new(dictionary: %w[quiet normal]).correct(mode.to_s).first
-          raise ArgumentError, "gc takes :quiet or :normal (got #{mode.inspect})#{near ? " (did you mean :#{near}?)" : ''}"
+          near = DidYouMean::SpellChecker.new(dictionary: %w[quiet lines normal]).correct(mode.to_s).first
+          raise ArgumentError, "gc takes :quiet, :lines, or :normal (got #{mode.inspect})#{near ? " (did you mean :#{near}?)" : ''}"
         end
         puts GCQuiet.status
         mode
+      end
+
+      # Sets the console's #gc mode from MB_SOUND_GC (quiet, lines, or
+      # normal; bin/sound.rb at its start, for console replays' arms).
+      # Returns the mode, or nil when unset.
+      def self.gc_from_env(env: ENV)
+        mode = env['MB_SOUND_GC'].to_s.strip
+        return nil if mode.empty?
+
+        MB::Sound.gc(mode.to_sym)
       end
 
       # Runs a throwaway graph of common node types (band-limited and naive

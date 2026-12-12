@@ -55,4 +55,27 @@ RSpec.describe(MB::Sound::GCQuiet) do
   ensure
     MB::Sound::GCQuiet.release
   end
+
+  # (jit-gc-1: an arm of the GC study at `latency :low`, where console lines'
+  # builds started majors)
+  it 'holds majors off while each console line runs with `gc :lines`, set by MB_SOUND_GC too' do
+    require 'pry'
+    pry = Pry.new(output: StringIO.new, color: false, pager: false, target: binding)
+    expect { expect(MB::Sound::WarmUpMethods.gc_from_env(env: { 'MB_SOUND_GC' => 'lines' })).to eq(:lines) }.to output(/gc lines/).to_stdout
+    expect(MB::Sound::GCQuiet.lines?).to eq(true)
+    expect(GC.config[:rgengc_allow_full_mark]).to eq(true) # (only while a line runs)
+    pry.eval('$gc_lines_seen = GC.config[:rgengc_allow_full_mark]')
+    expect($gc_lines_seen).to eq(false)
+    expect(GC.config[:rgengc_allow_full_mark]).to eq(true)
+    expect { expect(MB::Sound.gc).to eq(:lines) }.to output(/gc lines/).to_stdout
+
+    expect { MB::Sound.gc(:normal) }.to output(/gc normal/).to_stdout
+    pry.eval('$gc_lines_seen = GC.config[:rgengc_allow_full_mark]')
+    expect($gc_lines_seen).to eq(true)
+    expect(MB::Sound::WarmUpMethods.gc_from_env(env: {})).to eq(nil)
+    expect { MB::Sound.gc(:line) }.to raise_error(ArgumentError, /did you mean :lines/)
+  ensure
+    $gc_lines_seen = nil
+    MB::Sound::GCQuiet.lines!(false)
+  end
 end
