@@ -261,6 +261,7 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
     # track's clip ends as the editor shows it.
     it 'runs typed keys as console lines on a screen, journaled, the track\'s clip ending as shown' do
       @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      @session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new) # (the editor arms :bass: no MIDI port)
       arr = @session.arrangement
       MB::Sound::Session.with_context(session: @session) do
         arr.track(:bass) { |c| c.tone.saw.at(0.1) * c.amp_env }
@@ -284,6 +285,58 @@ RSpec.describe(MB::Sound::UI::Panes::ClipEditor, :aggregate_failures) do
       expect(@session.undo_steps.map(&:label).grep(/\Atweak :bass/).length).to eq(3)
       expect(arr.tracks[:bass].clip.events.find { |e| e.start == 3/16r }.to_h.slice(:value, :accented, :velocity)).to eq(value: 53, accented: nil, velocity: 0.75)
       expect(tiles.mode_problems).to eq([])
+    end
+
+    # clip-editor-2 (the maintainer's "Set + arm"): the track is armed
+    # while the editor is in its mode (auditions play its sound) and
+    # disarmed after only if the editor armed it; a stopped track's edits
+    # set its clip without starting it.
+    it 'arms its track while in its mode, disarms only what it armed, and leaves a stopped track stopped' do
+      @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      @session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new) # (no MIDI port)
+      arr = @session.arrangement
+      MB::Sound::Session.with_context(session: @session) do
+        arr.track(:bass) { |c| c.tone.saw.at(0.1) * c.amp_env }
+        arr.track(:lead) { |c| c.tone.square.at(0.1) * c.amp_env }
+        arr.play(:bass, riff.named(:riff_a), on: :now)
+        arr.play(:lead, MB::Sound.seq(MB::Sound::A2).n4.loop.named(:riff_b), on: :now)
+        @session.process_buffer(800)
+        MB::Sound.stop(:bass, on: :now)
+        @session.process_buffer(800)
+      end
+      expect(@session.playing_after_queue?(:bass)).to eq(false)
+      tiles, term = ui_tiles(:edit, rows: 45, cols: 160, session: @session)
+      expect(term.wait_for('t> ')).to eq(true)
+      tiles.edit(:bass)
+      st = tiles.instance_variable_get(:@states)[:editor]
+      expect(wait_until { st[:model] && tiles.router.mode == :pane && arr.armed?(:bass) }).to eq(true), term.text
+      st[:pitch] = 52
+      st[:t] = 1/8r
+      before = arr.tracks[:bass].clip
+      term.write("\e[1;2C") # (Shift-Right: a step later)
+      expect(wait_until { !arr.tracks[:bass].clip.equal?(before) }).to eq(true), term.text
+      @session.process_buffer(800)
+      expect(@session.playing_after_queue?(:bass)).to eq(false)
+      expect(arr.tracks[:bass].clip.name).to eq(:riff_a_v2)
+
+      # Another track: :bass given back, :lead armed
+      tiles.edit(:lead)
+      expect(wait_until { arr.armed?(:lead) && !arr.armed?(:bass) }).to eq(true)
+      tiles.act(MB::Term::Input::Action.of(:mode, :nav))
+      expect(wait_until { !arr.armed?(:lead) }).to eq(true)
+
+      # Armed before: left armed
+      MB::Sound::Session.with_context(session: @session) { MB::Sound.arm(:bass) }
+      tiles.edit(:bass)
+      expect(wait_until { tiles.router.mode == :pane }).to eq(true)
+      tiles.act(MB::Term::Input::Action.of(:mode, :nav))
+      expect(wait_until { tiles.router.mode == :nav }).to eq(true)
+      expect(arr.armed?(:bass)).to eq(true)
+      expect(@session.journal.changes.select { |c| %i[arm disarm].include?(c.kind) }.map { |c| [c.kind, c.subject] }).to eq([[:arm, :bass], [:disarm, :bass], [:arm, :lead], [:disarm, :lead], [:arm, :bass]])
+      expect(tiles.mode_problems).to eq([])
+    ensure
+      @session&.close
+      MB::Sound.rewind
     end
 
     [[45, 160], [24, 80]].each do |rows, cols|

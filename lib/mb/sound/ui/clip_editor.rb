@@ -233,6 +233,13 @@ module MB
             footer(c, state, m)
           end
 
+          # The track the screen arms while the editor is in its mode
+          # (Tiles#sync_mode_arm; clip-editor-2, the maintainer's "Set +
+          # arm"): the one it edits, so auditions play its sound, also
+          # while it is stopped.  Disarmed afterward only if the screen
+          # armed it.
+          def mode_arm(state) = ClipEditor.target || state[:track]
+
           # Escape in the mode: clears a selection first (nil: Esc leaves).
           def key_escape(state)
             return nil if (state[:sel] || []).empty?
@@ -657,6 +664,9 @@ module MB
 
           def run(state, lines, note)
             note = "#{note} (generated: baked to its first cycle as events(...))" if state[:baked]
+            # (a stopped track's edits set the clip its next launch plays)
+            lane = state[:snap]&.lane_state(state[:track]) rescue nil
+            note = "#{note} (stopped: the clip it plays next)" if lane == :stopped
             lines.map { |l| PaneKeys::Run[l, note] }
           end
 
