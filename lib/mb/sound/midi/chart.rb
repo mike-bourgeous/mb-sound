@@ -31,6 +31,9 @@ module MB
         # The table row of all channels merged.
         ANY = CHANNELS
 
+        # The sentinel of the recent-controller list (see #recent_ccs).
+        HEAD = CHANNELS * NUMBERS
+
         # Changes so far (an Integer that grows with every event charted;
         # panes may skip work while it stands still).
         attr_reader :version
@@ -45,6 +48,14 @@ module MB
           @version = 0
           @last_cc = nil # (the table index of the last controller that changed)
           @last_note = nil # (the table index of the last note event)
+          # The controllers per channel in the order they last moved, most
+          # recent first (#recent_ccs): a doubly linked list through the
+          # table indexes 0...CHANNELS * NUMBERS, HEAD its sentinel, so a
+          # move to the front writes Integers only
+          @next = Array.new(HEAD + 1)
+          @prev = Array.new(HEAD + 1)
+          @next[HEAD] = HEAD
+          @prev[HEAD] = HEAD
         end
 
         # Charts +event+ (a MIDI::Event), which landed on Session frame
@@ -120,6 +131,31 @@ module MB
           @note_frame[index(note, channel)]
         end
 
+        # Yields the controllers that moved, most recent first, each once
+        # however often it moved (a knob turned for a while is one entry,
+        # moved to the front): |number, channel (1..16), value, frame|, at
+        # most +limit+ of them, only those on +channel+ (1..16; nil: every
+        # channel).  Allocates nothing per entry.  A reader racing the
+        # render thread may see one move half done (an entry left out or
+        # seen twice for a frame), never a loop.  Returns the number
+        # yielded.
+        def recent_ccs(limit, channel: nil)
+          want = channel.nil? ? nil : Channel.of(channel)
+          i = @next[HEAD]
+          seen = 0
+          steps = 0
+          while !i.nil? && i != HEAD && seen < limit && steps < HEAD
+            ch = i / NUMBERS
+            if want.nil? || ch == want
+              yield i % NUMBERS, ch + 1, @cc[i], @cc_frame[i]
+              seen += 1
+            end
+            i = @next[i]
+            steps += 1
+          end
+          seen
+        end
+
         # The last values of the controllers that moved on +channel+ (nil:
         # any), as { number => value } (the MIDI pane's knob rows, through
         # UI::Poll; allocates the Hash).
@@ -139,6 +175,10 @@ module MB
         def clear
           [@cc, @cc_frame, @velocity, @note_frame].each { |a| a.fill(nil) }
           @held.fill(false)
+          @next.fill(nil)
+          @prev.fill(nil)
+          @next[HEAD] = HEAD
+          @prev[HEAD] = HEAD
           @last_cc = nil
           @last_note = nil
           @version = 0
@@ -173,7 +213,25 @@ module MB
           @cc_frame[i] = frame
           @cc_frame[a] = frame
           @last_cc = i
+          to_front(i)
           @version += 1
+        end
+
+        # Moves table index +i+ to the front of the recent-controller list
+        # (Integer writes only).
+        def to_front(i)
+          return if @next[HEAD] == i
+          n = @next[i]
+          unless n.nil?
+            p = @prev[i]
+            @next[p] = n
+            @prev[n] = p
+          end
+          f = @next[HEAD]
+          @next[i] = f
+          @prev[i] = HEAD
+          @prev[f] = i
+          @next[HEAD] = i
         end
 
         def set_note(channel, note, velocity, held, frame)

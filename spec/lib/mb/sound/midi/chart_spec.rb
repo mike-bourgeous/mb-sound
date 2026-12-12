@@ -42,6 +42,27 @@ RSpec.describe(MB::Sound::MIDI::Chart, :aggregate_failures) do
     expect([chart.last_note, chart.last_note_channel]).to eq([38, 10])
   end
 
+  # (midi-charts-2: the controller history for MIDI learning)
+  it 'lists the controllers that moved most recent first, each once, per channel' do
+    recent = ->(limit = 10, **o) { out = []; chart.recent_ccs(limit, **o) { |*a| out << a }; out }
+    expect(recent.()).to eq([])
+    feed([0xB0, 1, 10], 1)
+    feed([0xB0, 74, 20], 2)
+    feed([0xB2, 74, 30], 3) # (channel 3: its own entry)
+    50.times { |i| feed([0xB0, 1, 11 + i], 10 + i) } # (a wheel moving all the time: one entry, at the top)
+    expect(recent.()).to eq([[1, 1, 60, 59], [74, 3, 30, 3], [74, 1, 20, 2]])
+    expect(recent.(2)).to eq([[1, 1, 60, 59], [74, 3, 30, 3]])
+    expect(recent.(channel: 3)).to eq([[74, 3, 30, 3]])
+    expect(recent.(channel: 2)).to eq([])
+    feed([0xB0, 74, 21], 70)
+    expect(recent.().map { |n, c, *| [n, c] }).to eq([[74, 1], [1, 1], [74, 3]])
+    chart.clear
+    expect(recent.()).to eq([])
+    feed([0xB5, 7, 1], 80)
+    expect(recent.()).to eq([[7, 6, 1, 80]])
+    expect { chart.recent_ccs(1, channel: 0) {} }.to raise_error(ArgumentError, /1 to 16/)
+  end
+
   it 'ignores other events and forgets everything on #clear' do
     feed([0xE0, 0, 64], 1)
     feed([0xF8], 2)
@@ -63,10 +84,11 @@ RSpec.describe(MB::Sound::MIDI::Chart, :aggregate_failures) do
   it 'allocates nothing per event' do
     on = ev.parse([0x90, 60, 100], time: 0r)
     cc = ev.parse([0xB0, 7, 100], time: 0r)
-    10.times { chart.event(on, 1); chart.event(cc, 2) }
+    cc2 = ev.parse([0xB3, 9, 1], time: 0r)
+    10.times { chart.event(on, 1); chart.event(cc, 2); chart.event(cc2, 3) }
     GC.disable
     before = GC.stat(:total_allocated_objects)
-    1000.times { |i| chart.event(on, i); chart.event(cc, i) }
+    1000.times { |i| chart.event(on, i); chart.event(cc, i); chart.event(cc2, i) } # (moving to the front of the recent list too)
     expect(GC.stat(:total_allocated_objects) - before).to be < 10
   ensure
     GC.enable
