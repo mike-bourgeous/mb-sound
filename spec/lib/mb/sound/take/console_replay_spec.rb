@@ -101,6 +101,63 @@ RSpec.describe(MB::Sound::Take::ConsoleReplay) do
     ensure
       session&.close
     end
+
+    # take-typed-at-1: a saved take's positions can't say when lines were
+    # typed while the timeline stood still (576 s of 612 s in a first
+    # latency take), so save_debug writes `# typed at` and the reader uses it
+    it 'reads `# typed at` when every line has one, idle time included' do
+      text = take_text.gsub(/^  # took .*\n/) { |l| "  # typed at #{format('%.2f', 7.5 + $`.scan(/^  # took /).length * 100)} s\n#{l}" }
+      text = text.sub("    6 * 7\n  RUBY\n", "    6 * 7\n  RUBY\n  # typed at 900.25 s\n")
+      %w[ui.note play].each { |w| text = text.sub(/^(  # skipped \(foreground\): #{Regexp.escape(w)}.*\n)/) { "#{$1}  # typed at #{w == 'play' ? 410 : 400}.00 s\n" } }
+      text = text.sub("    save :x, 1.constant\n  RUBY\n", "    save :x, 1.constant\n  RUBY\n  # typed at 500.00 s\n")
+      path = tmp_path('take_typed.rb')
+      File.write(path, text)
+      e = described_class.entries(path)
+      expect(e.map(&:code).map(&:strip)).to eq(['latency :low', 'bg :a, 220.hz.triangle.at(-20.db).for(1.bar)', 'ui :tiles', 'bpm 240', "ui.note 'hello'", 'play 440.hz', 'save :x, 1.constant', '6 * 7'])
+      expect(e.map(&:at)).to eq([0.0, 100.0, 200.0, 300.0, 392.5, 402.5, 492.5, 892.75])
+      expect(e.map(&:took)).to eq([0.012, 1.25, 0.3, 0.0005, nil, nil, nil, nil])
+      expect(e.map(&:reason)).to eq([nil, nil, nil, nil, 'a ui note', 'foreground', 'a library write', nil])
+
+      # One line without it: the positions for all, as before
+      File.write(path, text.sub("  # typed at 900.25 s\n", ''))
+      expect(described_class.entries(path).map(&:at)).to eq([0.0, 0.5, 3.0, 5.0, 5.375, 5.5625, 5.75, 6.25])
+    end
+
+    it 'round-trips the times of a live take with the timeline stopped through take.save_debug' do
+      clock = [1000.0]
+      allow(MB::U).to receive(:clock_now) { clock[0] }
+      session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, buffer_size: 800, realtime: false)
+      take = MB::Sound::Take.new(session: session)
+      b = binding
+      clock[0] += 3.217
+      take.line('1 + 1', b)
+      [[41.5, 'ui :tiles'], [120.004, "ui.note 'x'"]].each do |dt, code|
+        clock[0] += dt # (idle: nothing plays, the timeline stands still)
+        l = take.begin_line(code)
+        clock[0] += 0.02
+        take.end_line
+        take.finish_line(l)
+      end
+      clock[0] += 0.333
+      take.line('2 + 2', b)
+      live = described_class.entries(take)
+      expect(live.map(&:at)).to match([0.0, be_within(1e-9).of(41.5), be_within(1e-9).of(161.524), be_within(1e-9).of(161.877)])
+
+      path = tmp_path('take_debug.rb')
+      File.write(path, take.to_ruby(printed: true))
+      expect(File.read(path).scan(/^  # typed at (.*)$/).flatten).to eq(['3.22 s', '44.72 s', '164.74 s', '165.09 s'])
+      saved = described_class.entries(path)
+      expect(saved.map { _1.code.strip }).to eq(live.map(&:code)) # (heredocs end with a newline)
+      expect(saved.map(&:typed)).to eq(live.map(&:typed))
+      saved.zip(live).each { |s, l| expect(s.at).to be_within(0.011).of(l.at) }
+
+      # Without the comments (take.save), the stopped timeline puts every
+      # line at its start
+      File.write(path, take.to_ruby)
+      expect(described_class.entries(path).map(&:at)).to eq([0.0, 0.0, 0.0, 0.0])
+    ensure
+      session&.close
+    end
   end
 
   describe '.arms' do

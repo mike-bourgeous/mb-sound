@@ -79,8 +79,8 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     took = {}
     after = ->(code) {
       i = lines.index { |l| l.strip == code }
-      i += 2 if i
-      i ||= lines.index("  # skipped (foreground): #{code}")&.+(1)
+      i += 3 if i # (the code, RUBY, `# typed at`)
+      i ||= lines.index("  # skipped (foreground): #{code}")&.+(2)
       expect(i).not_to be_nil, debug
       took[code] = lines[i]
       lines[(i + 1)..].take_while { |l| l.start_with?('  # printed') }
@@ -90,9 +90,14 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     expect(after.("warn 'tiles warning'")).to include('  # printed: tiles warning')
     expect(after.('sleep 0.3; :slept')).to eq(['  # printed: => :slept'])
     i = lines.index('    Integer(:not_a_number)')
-    expect(lines[i + 3]).to start_with("  # raised: TypeError: can't convert Symbol into Integer (at "), debug
+    expect(lines[i + 4]).to start_with("  # raised: TypeError: can't convert Symbol into Integer (at "), debug
     expect(lines.grep(/\A  # raised: /).length).to eq(1)
     expect(took).to all(satisfy { |_, l| l.match?(/\A  # took (<1 ms|\d+ ms|\d+\.\d\d s)\z/) })
+    typed = lines.grep(/\A  # typed at /)
+    expect(typed.length).to eq(lines.grep(/\A  # (took|still running)/).length) # (one per line)
+    at = typed.map { |l| l[/\A  # typed at (\d+\.\d\d) s\z/, 1]&.to_f }
+    expect(at).to all(be_a(Float))
+    expect(at).to eq(at.sort) # (when each line began, from the take's start)
     seconds = took['sleep 0.3; :slept'].then { |l| l.end_with?(' ms') ? l[/\d+/].to_f / 1000 : l[/[\d.]+/].to_f }
     expect(seconds).to be_between(0.3, 10) # (from the line's start to its next prompt)
     expect(lines).to include('  # skipped (foreground): take.save_debug \'' + debug_path + '\'', '  # still running when saved')
@@ -108,7 +113,7 @@ RSpec.describe('bin/sound.rb take output', :aggregate_failures) do
     # The plain take: the same script without the comments
     plain = File.read(plain_path)
     expect(plain).not_to include('# printed')
-    strip = ->(s) { s.lines.reject { |l| l.start_with?('  # printed', '  # took', '  # raised', '  # still running', '  # from its start', '  # Console output as comments', '  # lines ') || l.include?('# skipped (foreground): take.save') }.join.sub(/\d+ console lines\./, 'N console lines.') }
+    strip = ->(s) { s.lines.reject { |l| l.start_with?('  # printed', '  # typed at', '  # took', '  # began, in wall-clock', '  # raised', '  # still running', '  # from its start', '  # Console output as comments', '  # lines ') || l.include?('# skipped (foreground): take.save') }.join.sub(/\d+ console lines\./, 'N console lines.') }
     expect(strip.(debug)).to eq(strip.(plain))
   ensure
     begin

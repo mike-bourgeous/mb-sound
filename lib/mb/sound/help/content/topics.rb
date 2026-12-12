@@ -2396,8 +2396,9 @@ module MB
         The take logs every line and where each change landed (`take.save`
         replays it exactly; `take.save :tmp, 'a note'` keeps a note in it;
         `take.save_debug :tmp, 'a note'` also keeps what the console
-        printed, how long each line took (`# took 1.84 s`), and the error
-        a line raised (`# raised: ...`), as comments, for debugging;
+        printed, when each line was typed (`# typed at 12.34 s` into the
+        take), how long it took (`# took 1.84 s`), and the error a line
+        raised (`# raised: ...`), as comments, for debugging;
         a replay never writes to your library: its `save` lines keep the
         graph in memory for later `preset` lines).  `take.replay(console:
         true)` types the take into a new console on a terminal of its own
