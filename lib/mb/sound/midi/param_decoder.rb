@@ -122,7 +122,7 @@ module MB
 
         # As people read it: "nrpn 1:23", "rpn 0:0", "cc 1+33".
         def label
-          ControlNames.param_label(kind, number)
+          ParamNames.label(kind, number)
         end
 
         def to_s
@@ -488,20 +488,20 @@ module MB
           @selections.selected?(channel.to_i & 15)
         end
 
-        # The selected parameter on +channel+ (0-based) as a ParamNumber,
-        # or nil.
+        # The selected parameter on +channel+ (1..16, as people count
+        # channels) as a ParamNumber, or nil.
         def selection(channel)
-          ch = channel.to_i & 15
+          ch = Channel.of(channel)
           kind = @selections.kind(ch)
           kind ? ParamNumber.new(kind: kind, number: @selections.number(ch)) : nil
         end
 
         # The remembered 14-bit value of parameter +param+ (a ParamNumber
-        # or anything ParamNumber.of takes) on +channel+ (0-based), or nil.
-        def value(param, channel: 0)
+        # or anything ParamNumber.of takes) on +channel+ (1..16), or nil.
+        def value(param, channel: 1)
           p = ParamNumber.of(param)
           raise ArgumentError, 'Give a parameter ({ nrpn: [1, 23] }, { rpn: [0, 0] }, [1, 33])' unless p.is_a?(ParamNumber)
-          @values[key(p.kind, channel.to_i & 15, p.number)]
+          @values[key(p.kind, Channel.of(channel), p.number)]
         end
 
         # Forgets remembered values, selections, detected pairs, and

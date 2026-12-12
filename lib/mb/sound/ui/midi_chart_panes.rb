@@ -267,20 +267,115 @@ module MB
             full = c.w >= FULL_FROM
             name_w = c.w - NUM_W - VALUE_W - CH_W - (meter ? METER_W + 1 : 0)
             values = cells_for(VALUE_W - 1, state)[:pos]
+            knobs = s.knobs
             y = 0
-            chart.recent_ccs(c.h, channel: ch) do |n, nch, v, frame|
+            # (a learn waiting: the first row says so; midi-params-1, the
+            # maintainer's "2+3 as recommended" on the midi-charts-2 report)
+            learning = learning_knob(knobs)
+            if learning
+              c.run_pad(0, 0, learn_text(state, learning.name), c.w, :key, reverse: true)
+              y = 1
+            end
+            chart.recent(c.h - y, channel: ch) do |kind, n, nch, v, frame|
               mark = marked?(frame, s)
-              x = mark ? c.run_pad(0, y, NUM_TEXT[n], NUM_W, :key, reverse: true) : c.text_pad(0, y, NUM_TEXT[n], NUM_W, :key)
-              name = full ? MIDI::ControlNames.full(n) : MIDI::ControlNames.short(n)
-              x = c.text_pad(x, y, name || '', name_w, :name) if name_w > 0
-              x = c.meter(v / 127.0, width: METER_W, x: x + 1, y: y, role: :queued) if meter
-              x = c.text(x, y, ' ', nil)
-              x = c.text(x, y, values[v], :text)
+              bound = bound_knob(knobs, kind, n)
+              if kind == :cc
+                x = mark ? c.run_pad(0, y, NUM_TEXT[n], NUM_W, :key, reverse: true) : c.text_pad(0, y, NUM_TEXT[n], NUM_W, :key)
+                name = bound ? bound_text(state, bound.name, n, MIDI::ControlNames.short(n)) : cc_name(state, n, nch, chart, full)
+                x = c.text_pad(x, y, name || '', name_w, bound ? :key : :name) if name_w > 0
+                x = c.meter(v / 127.0, width: METER_W, x: x + 1, y: y, role: :queued) if meter
+                x = c.text(x, y, ' ', nil)
+                x = c.text(x, y, values[v], :text)
+              else
+                # (a decoded RPN, NRPN, or 14-bit pair: one row with its
+                # 14-bit value; midi-params-1)
+                lw = NUM_W + [name_w, 0].max - (VALUE14_W - VALUE_W)
+                label = param_label(state, kind, n, full)
+                label = bound_text(state, bound.name, (MIDI::Chart::KINDS.index(kind) + 1) << 16 | n, label) if bound
+                x = mark ? c.run_pad(0, y, label, lw, :key, reverse: true) : c.text_pad(0, y, label, lw, :key)
+                x = c.meter(v / 16383.0, width: METER_W, x: x + 1, y: y, role: :queued) if meter
+                x = c.text(x, y, ' ', nil)
+                x = c.text(x, y, value14(state, v), :text)
+              end
               c.text(x, y, CH_TEXT[nch], :dim)
               y += 1
             end
             c.text_fit(0, 0, "no controllers moved yet (#{MidiChannelOption.text(ch)})", c.w, :dim) if y == 0
           end
+
+          # The 14-bit value's column (" 16383" right-aligned in 5).
+          VALUE14_W = 6
+
+          private
+
+          # The knob (UI::KnobValue) waiting for a controller to learn, or
+          # nil.
+          def learning_knob(knobs)
+            i = 0
+            while i < knobs.length
+              k = knobs[i]
+              return k if k.learning
+              i += 1
+            end
+            nil
+          end
+
+          # The knob bound to controller +n+ (+kind+ :cc) or to parameter
+          # +n+ of +kind+ (:rpn, :nrpn, :cc14; MIDI::ParamNumber), or nil.
+          def bound_knob(knobs, kind, n)
+            i = 0
+            while i < knobs.length
+              k = knobs[i]
+              cc = k.cc
+              if kind == :cc
+                return k if cc.equal?(n) || (cc.is_a?(Integer) && cc == n)
+              elsif cc.is_a?(MIDI::ParamNumber) && cc.kind == kind && cc.number == n
+                return k
+              end
+              i += 1
+            end
+            nil
+          end
+
+          # "learning :cut: move a controller (or an NRPN)", frozen and
+          # cached per knob.
+          def learn_text(state, name)
+            (state[:learn] ||= {})[name] ||= "learning #{name.inspect}: move a controller (or an NRPN)".freeze
+          end
+
+          # A bound row's name: "→ :cut Brightness" (the knob it moves, then
+          # +name+), frozen and cached per knob and row key.
+          def bound_text(state, knob, key, name)
+            ((state[:bound] ||= {})[knob] ||= {})[key] ||= "→ #{knob.inspect}#{" #{name}" if name}".freeze
+          end
+
+          # Controller +n+'s name, marked when the pair decoder holds it for
+          # half of a 14-bit pair it isn't merging (ParamDecoder
+          # .pair_detection :hint), frozen and cached.
+          def cc_name(state, n, nch, chart, full)
+            name = full ? MIDI::ControlNames.full(n) : MIDI::ControlNames.short(n)
+            return name unless n < 64 && chart.pair_state(n, channel: nch) == :pair
+            ((state[:hinted] ||= {})[n * 2 + (full ? 1 : 0)] ||= "#{name || "cc #{n}"} (14-bit pair?)".freeze)
+          end
+
+          # "nrpn 1:23", "rpn 0:0 Bend Range", "cc 1+33 Mod Wheel" (the
+          # full name when +full+), frozen and cached.
+          def param_label(state, kind, n, full)
+            (state[:params] ||= {})[(MIDI::Chart::KINDS.index(kind) << 16) | (n << 1) | (full ? 1 : 0)] ||= begin
+              name = full ? MIDI::ParamNames.full(kind, n) : MIDI::ParamNames.short(kind, n)
+              "#{MIDI::ParamNames.number_text(kind, n)}#{" #{name}" if name}".freeze
+            end
+          end
+
+          # A 14-bit value right-aligned in VALUE14_W - 1 columns, frozen
+          # and cached (at most a few thousand kept).
+          def value14(state, v)
+            cache = (state[:v14] ||= {})
+            cache.clear if cache.length > 4096
+            cache[v] ||= v.to_s.rjust(VALUE14_W - 1).freeze
+          end
+
+          public
 
           # "cc 74" for every number (left-aligned in NUM_W), frozen.
           NUM_TEXT = MIDI::ControlNames::CC_TEXT

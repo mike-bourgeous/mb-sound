@@ -131,11 +131,11 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
       d.decode([*@sel, cc(6, 9, 1), cc(38, 1, 1), *rpn(0, 0, 5), cc(6, 2, 6), cc(38, 0, 6)], 1r)
       expect(d.value({ nrpn: [1, 23] })).to eq((9 << 7) | 1)
       expect(d.value({ rpn: [0, 0] })).to eq(2 << 7)
-      expect(d.value({ rpn: 0 }, channel: 1)).to be_nil
-      expect(d.selection(0)).to eq(MB::Sound::MIDI::ParamNumber.of({ rpn: [0, 0] }))
+      expect(d.value({ rpn: 0 }, channel: 2)).to be_nil
+      expect(d.selection(1)).to eq(MB::Sound::MIDI::ParamNumber.of({ rpn: [0, 0] }))
       d.reset
       expect(d.value({ nrpn: [1, 23] })).to be_nil
-      expect(d.selection(0)).to be_nil
+      expect(d.selection(1)).to be_nil
     end
   end
 
@@ -317,7 +317,7 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
       expect(raw.map { |e| [e.note, e.raw, e.time] }).to eq(events.map { |e| [e.note, e.raw, e.time] })
       st = MB::Sound::MIDI::Stream.new(MIDIListSource.new(events), params: false)
       expect(st.reader.next(10r).count { |e| e.type == :param }).to eq(0)
-      expect(st.params).to be_nil
+      expect(st.param_decoder).to be_nil
     end
 
     it 'gives a lone half on the window end when the read ends there exactly or later' do
@@ -341,6 +341,38 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
     ensure
       FileUtils.rm_rf(File.dirname(path)) if path
     end
+  end
+
+  # A sweep (midi-params-1, "a fix adds its case to a sweep"): random
+  # controller streams decoded in one read and in random reads give the
+  # same decoded events at the same times.
+  it 'decodes random controller streams the same in one read and in random reads' do
+    rng = Random.new(1212)
+    numbers = [99, 98, 99, 98, 101, 100, 6, 38, 6, 38, 6, 38, 96, 97, 121, 0, 32, 0, 32, 1, 33, 7, 39, 74]
+    total = 0
+    40.times do |round|
+      t = 0r
+      events = Array.new(80) {
+        t += [0, 0, 1, 2, 3, 6, 11, 25].sample(random: rng) * 1/1000r
+        cc(numbers.sample(random: rng), [0, 1, 23, 64, 127, rng.rand(128)].sample(random: rng), 0, ch: rng.rand(2)).at(t)
+      }
+      whole = described_class.new.decode(events, t + 1).select { |e| e.type == :param }
+      total += whole.length
+      d = described_class.new
+      split = []
+      from = 0r
+      i = 0
+      while from <= t
+        to = from + Rational(rng.rand(1..40), 1000)
+        seg = []
+        seg << events[(i += 1) - 1] while i < events.length && events[i].time < to
+        split.concat(d.decode(seg, to).select { |e| e.type == :param })
+        from = to
+      end
+      split.concat(d.decode([], t + 1).select { |e| e.type == :param })
+      expect(split.map { |e| [e.note, e.raw, e.time, e.param.to_h] }).to eq(whole.map { |e| [e.note, e.raw, e.time, e.param.to_h] }), "round #{round}"
+    end
+    expect(total).to be > 100
   end
 
   describe 'the selection shared with the bend range tracker' do

@@ -188,7 +188,7 @@ module MB
         #
         # Root streams decode RPNs, NRPNs, and 14-bit controller pairs
         # into :param Events beside the controllers (MIDI::ParamDecoder,
-        # #params): +:window+ (seconds an MSB waits for its LSB,
+        # #param_decoder): +:window+ (seconds an MSB waits for its LSB,
         # ParamDecoder::WINDOW by default), +:pairs+ (controllers 0..31
         # always decoded with n + 32), +:detect+ (false: pairs only when
         # opted in); +params: false+ decodes nothing (a Session input's
@@ -269,11 +269,13 @@ module MB
         # The MIDI::ParamDecoder making this stream's :param Events (a
         # transform's: its root stream's), or nil if it decodes nothing.
         #
-        #     midi_stream.params.pair(1)   # CC 1 with 33 as one 14-bit value
-        def params
+        # (Not #params: that is Traversable's parameter list.)
+        #
+        #     midi_stream.param_decoder.pair(1)   # CC 1 with 33 as one 14-bit value
+        def param_decoder
           return @params if @params || !@source.is_a?(Transform)
           parent = @source.parent
-          parent.respond_to?(:params) ? parent.params : nil
+          parent.respond_to?(:param_decoder) ? parent.param_decoder : nil
         end
 
         # Counts content jumps (see Source#generation).
