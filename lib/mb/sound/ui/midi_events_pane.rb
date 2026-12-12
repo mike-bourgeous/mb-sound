@@ -204,7 +204,7 @@ module MB
             c.text(x, 0, '  scrolled back (End: newest)', :key) if state[:anchor]
             y += 1
             if c.h >= 4
-              c.line(y, *fmt.header.segments)
+              c.line(y, *state[:header].segments)
               y += 1
             end
             rows = c.h - y
@@ -306,6 +306,7 @@ module MB
             key = state[:fmt_key]
             unless key && key[0] == w && key[1] == ch && state[:fmt]
               state[:fmt] = MIDI::EventFormat.new(width: w)
+              state[:header] = state[:fmt].header
               state[:fmt_key] = [w, ch].freeze
               state[:rows] = {}
             end
