@@ -1,0 +1,24 @@
+▶ 17:3   128 bpm 4/4  load  31% ▃  xruns│drop 1 ████▌    5/8  → break 21:1
+CLIP EDITOR                                                                   3
+▶bass riff_a 0.875 bars loop  grid 1/16 snap  tracker
+     voice 1   voice 2
+   0 C-3 75 <1 ··· ··
+   1  │        ··· ··
+   2 E-3 99!   ··· ··
+   3  │        ··· ··
+   4 G-3 75 >2 ··· ··
+   5  │        ··· ··
+   6  │        B-3 75
+   7 ··· ··     │
+   8 ··· ··     │
+1.1 C3 @-1/128r +1/8r v0.75 early 1/128r  note 0  6 notes
+──────────────────────────────────────────────────────────────────────────── 4 ─
+
+
+
+
+
+
+
+
+ EDITOR  editor  editing :bass (tracker; Tab switches, ? lists keys)     ▶ 17:3

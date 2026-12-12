@@ -19,7 +19,7 @@ module MB
       class Pending
         # Facade commands that need no screen (a bare `ui` before them
         # shows nothing).
-        QUIET = %i[note notes bind unbind key_table keyboard mode off keys perf pace panes].freeze
+        QUIET = %i[note notes bind unbind key_table keyboard mode off keys perf pace panes edit].freeze
 
         def method_missing(name, *args, **opts, &block)
           return super unless UI.facade.respond_to?(name)
@@ -85,6 +85,20 @@ module MB
 
         # The virtual keyboard (UI::Keyboard).
         def keyboard = UI.keyboard
+
+        # The clip editor on track +track+ (see Tiles#edit): on the tiled
+        # screen if one is up (put in for a while where its layout lacks
+        # it), else `ui :edit`.  Prints what it edits.
+        #
+        #     ui.edit :bass
+        #     ui.edit :drums, view: :tracker
+        def edit(track = nil, view: nil)
+          t = screen
+          t = UI.show(:edit) unless t.is_a?(Tiles) && t.active?
+          line = Internal.yielding_to_render { t.edit(track, view: view) }
+          $stdout.puts "\e[2m#{line}\e[0m" if line
+          nil
+        end
 
         # Binds a key for the tiled screen (see UI::Keys.bind); any mode.
         def bind(key, action, *args, mode: :repl, help: nil)

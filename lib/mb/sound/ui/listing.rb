@@ -118,7 +118,8 @@ module MB
       # them): name => the command.
       ON_DEMAND_PANES = { message: 'ui.message n', page: 'help (a page while the tiled screen is up), ui.page false closes it',
                          plot: 'plot, spectrum, chart { } (while the tiled screen is up), ui.plot false closes it',
-                         midi_ports: 'ui.show :midi_ports (or `pane :midi_ports` in a layout of yours)' }.freeze
+                         midi_ports: 'ui.show :midi_ports (or `pane :midi_ports` in a layout of yours)',
+                         editor: 'ui.edit :bass (or o on a clip matrix cell, NAV j; ui :edit is a screen with it)' }.freeze
 
       # The set's panes, shown by `ui :session` (and buses in :studio's
       # tabs) rather than on the :wall, which shows every other pane.

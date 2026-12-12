@@ -27,6 +27,7 @@ require_relative 'ui/tree_text'
 require_relative 'ui/session_panes'
 require_relative 'ui/midi_ports_pane'
 require_relative 'ui/set_panes'
+require_relative 'ui/clip_editor'
 require_relative 'ui/rack_pane'
 require_relative 'ui/player_panes'
 require_relative 'ui/buffer_feed'
@@ -129,7 +130,7 @@ module MB
         @panes ||= [
           Panes::Transport.new, Panes::Form.new, Panes::Tracks.new, Panes::Queue.new,
           Panes::Knobs.new, Panes::Meters.new, Panes::CPU.new, Panes::Scope.new, Panes::Spectrum.new, Panes::Messages.new, Panes::MessageDetail.new, Panes::Page.new, Panes::PlotView.new, Panes::Keyboard.new,
-          Panes::Buses.new, Panes::Log.new, Panes::Lane.new, Panes::Clips.new, Panes::ClipDetail.new, Panes::Racks.new, Panes::RackDetail.new, Panes::Midi.new, Panes::MidiPorts.new,
+          Panes::Buses.new, Panes::Log.new, Panes::Lane.new, Panes::Clips.new, Panes::ClipDetail.new, Panes::ClipEditor.new, Panes::Racks.new, Panes::RackDetail.new, Panes::Midi.new, Panes::MidiPorts.new,
           Panes::Inspector.new, Panes::Preview.new, Panes::Code.new, Panes::Picker.new, Panes::Audition.new, Panes::SoundKeys.new, Panes::Render.new,
           Panes::Tuner.new, Panes::TuneStrip.new,
         ].to_h { |p| [p.name, p] }
@@ -185,6 +186,7 @@ module MB
         mixer: ['the mix: buses with input, output, and send meters, the master meters, CPU, the console over a scope', '120x40 and up'],
         keys: ['the console over the keyboard, starting in KEYS mode', '100x30 and up'],
         blank: ['just the console under the one-row transport bar (ui.close :transport: the console alone; NAV, ?, flashes, and messages still show)', 'any size'],
+        edit: ['the clip editor (ui.edit :bass): a track\'s clip as a piano roll or a tracker over the console and the clip matrix (80x24: the console alone below)', '80x24 and up'],
         sound: ['sound design: the voice in sections or as a front panel (a track\'s knobs and params to turn), the picked row\'s preview, the graph\'s code, a render of one note, the CUE line, the console below, the library picker beside the tracks; fewer panes on smaller screens (80x24: the panel, its preview, the console, NAV l the picker for a while; the keys pane from 160x50)', '80x24 and up'],
         tuner: ['hand-tuning, steps 1 and 2 (tuner, NAV h): the tuner\'s list of references, then of synths to pair, with lengths, summaries, and scores; the tracks, the CUE line, the console', '80x24 and up'],
         tuning: ['hand-tuning, step 3: ui :sound with the tune strip (the reference, what is heard, refine, the keys: b A/B, R refine, A apply, E retune, # note, w W back to the tuner\'s steps)', '80x24 and up'],
@@ -266,6 +268,13 @@ module MB
               rows(width: 40) { pane :meters, height: 6; pane :buses; pane :midi, height: 8 }
             }
           },
+          # The clip editor (clip-editor-1): the editor over the console
+          # and the clip matrix (`ui.edit :bass`)
+          edit: MB::Term::Viewports.layout(:edit, focus: :editor) {
+            cols(height: 1) { pane :transport; pane :form }
+            pane :editor, weight: 3, min: 8
+            cols(weight: 2) { repl; pane :clips, width: 60 }
+          },
           # Sound design (sound-design-ui-1): the patch inspector beside
           # the node's preview and the graph's code with the patch's
           # offline render (sound-design-ui-2), the library picker
@@ -333,6 +342,14 @@ module MB
         @tile_layout_levels ||= {
           **player_layout_levels,
           **tuner_layout_levels,
+          # 80x24: the editor over the console (no clip matrix)
+          edit: {
+            compact: MB::Term::Viewports.layout(:edit, focus: :editor) {
+              cols(height: 1) { pane :transport; pane :form }
+              pane :editor, weight: 3, min: 8
+              repl weight: 2, min: 4
+            },
+          },
           sound: {
             # 80x24: the voice (its panel by default), the picked row's
             # preview, the console (NAV l puts the library picker in for a

@@ -1280,6 +1280,36 @@ module MB
           enter_unlocked(target)
         end
 
+        # The clip editor on track +track+ (a Symbol; nil: the track it
+        # edited last, else the clip matrix's cursor track), in +view+
+        # (:roll or :tracker; nil: as it was): focused and its keys on, put
+        # in for a while where the layout lacks it (its q takes it away;
+        # `ui :edit` is a screen with it).  Returns a line saying what it
+        # edits.  (clip-editor-1)
+        #
+        #     ui.edit :bass
+        #     ui.edit :drums, view: :tracker
+        def edit(track = nil, view: nil)
+          raise ArgumentError, "ui.edit names a track: ui.edit :bass (got #{track.inspect})" unless track.nil? || track.is_a?(Symbol)
+          unless view.nil? || Panes::ClipEditor::VIEWS.include?(view)
+            raise ArgumentError, "ui.edit's view: is #{Panes::ClipEditor::VIEWS.map(&:inspect).join(' or ')} (got #{view.inspect}#{Facade.did_you_mean(view, Panes::ClipEditor::VIEWS)})"
+          end
+          note = nil
+          @input_lock.synchronize do
+            if (target = jump_target(:editor))
+              enter_unlocked(target)
+            else
+              jump_unlocked(:editor)
+              target = jump_target(:editor)
+            end
+            return flash('no room for the clip editor here (ui :edit)', :warn) && nil unless target
+            note = @panes[target].key_open(@states[target], track || Panes::ClipEditor.target, view)
+            flash(Tiles.one_line(note), :key)
+            @full = true
+          end
+          "ui.edit: #{note}"
+        end
+
         # NAV #: a prompt line for a UI note (UI::NoteLog), the screen as it
         # is now kept for it (what was looked at, not the prompt).
         def note_prompt
@@ -1900,6 +1930,8 @@ module MB
               end
             when PaneKeys::Focus
               focus_pane(name, x)
+            when PaneKeys::Audition
+              (@keyboard.preview(x.note, x.velocity, x.seconds) rescue nil)
             when String
               flash(x, :key)
             when MB::Term::Input::Action

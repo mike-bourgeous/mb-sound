@@ -220,6 +220,10 @@ module MB
             parts.join(', ')
           end
 
+          # Where an edit puts a note moved to +s+ in a clip +length+ long
+          # (+loop+: looping): see move:.
+          def placed(s, length, loop) = place(s, length, loop)
+
           private
 
           def value_text(v)

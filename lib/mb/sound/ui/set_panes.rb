@@ -40,6 +40,10 @@ module MB
             ['R', 'reverse', ':reverse'],
           ].freeze
 
+          # The transpose keys of EDITS, one row in the key overlay.
+          TRANSPOSE_KEYS = %w[+ - > <].freeze
+          TRANSPOSE_HELP = 'transpose a semitone up, down; an octave'
+
           mode_keys do
             group 'Clip matrix'
             on [:up, 'k'], :move, 0, -1, help: 'move the cursor', label: 'arrows hjkl'
@@ -55,8 +59,11 @@ module MB
             on 's', :solo, help: 'solo, mute the track (again: un-)', label: 's m'
             on 'm', :mute, help: 'solo, mute the track (again: un-)', label: 's m'
             on 'a', :cue_cell, help: 'audition the cell in CUE (cue :bass, 3), again: uncue'
+            on 'o', :open_editor, help: 'the clip editor on the track'
             group 'Tweak the track\'s clip (a new slot, at its launch point)'
-            EDITS.each { |key, help, _| on key, :tweak, key, help: help }
+            # (the four transposes share one row of the ? overlay, so it
+            # keeps NAV's Panes group beside the matrix's keys)
+            EDITS.each { |key, help, _| TRANSPOSE_KEYS.include?(key) ? on(key, :tweak, key, help: TRANSPOSE_HELP, label: TRANSPOSE_KEYS.join(' ')) : on(key, :tweak, key, help: help) }
             group 'Clip matrix'
             on 'u', :undo, help: 'undo the last change (at the next bar)'
             on 'e', :edit_line, help: PaneKeys::EDIT_HELP
@@ -281,6 +288,17 @@ module MB
             return PaneKeys::Run["uncue #{t.name.inspect}", "#{t.name} out of CUE"] if state[:snap].players.any? { |p| p.name == cue }
             return "#{t.name.inspect}: nothing in this cell to audition" unless slot.is_a?(Integer)
             PaneKeys::Run["cue #{t.name.inspect}, #{slot}", "#{label(t, slot)} in CUE (the phones; a again: uncue, launch :#{t.name} takes it to MAIN)"]
+          end
+
+          # o (clip-editor-1): the clip editor on the cursor's track (put in
+          # for a while where the layout lacks it).  It edits the clip the
+          # track plays next (tweak's), so a cell of another slot is named.
+          def key_open_editor(state)
+            cell = cursor_cell(state) or return 'no track here'
+            t, slot, = cell
+            other = slot.is_a?(Integer) && slot != (t.queued.reverse.find { |q| q.kind == :launch }&.slot || t.playing)
+            note = other ? "#{t.name.inspect}'s clip in the editor is the one it plays (launch this cell to edit it)" : nil
+            PaneKeys::Focus[:editor, :open, t.name, rows: 20, note: note]
           end
 
           # e: Enter's line for the cell (PaneKeys#key_edit_line).

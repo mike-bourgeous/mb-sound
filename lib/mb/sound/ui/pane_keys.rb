@@ -188,6 +188,15 @@ module MB
           end
         end
 
+        # A note a pane key asks to hear (the clip editor's cursor landing
+        # on a note, clip-editor-1): the screen plays MIDI note +note+ at
+        # +velocity+ (1..127) for +seconds+ through the virtual keyboard's
+        # output (Keyboard#preview: the armed track's monitor, else the
+        # keyboard's own patch), unjournaled, as step entry's notes sound.
+        Audition = Data.define(:note, :velocity, :seconds) do
+          def self.[](note, velocity, seconds) = new(note: note, velocity: velocity, seconds: seconds)
+        end
+
         # The pane's keymap (its kind's), or nil.
         def keymap = self.class.keymap
 
