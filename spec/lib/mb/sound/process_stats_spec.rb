@@ -1,6 +1,20 @@
 RSpec.describe(MB::Sound::ProcessStats) do
   linux = described_class.linux?
 
+  # +bytes+ of fresh, untouched memory: an anonymous mapping (IO::Buffer maps
+  # buffers of a page or more).  A Numo array or String comes from the malloc
+  # heap, which hands back memory freed earlier that is still resident, so
+  # whether the resident set grows depended on what the process did before:
+  # after 95 MB of 100 KB arrays were freed, filling a new 64 MB Numo array
+  # grew it by 0 (batch55-fixes-1).
+  def fresh_memory(bytes)
+    old = Warning[:experimental]
+    Warning[:experimental] = false # (IO::Buffer is experimental)
+    IO::Buffer.new(bytes).tap { |b| raise "#{bytes} bytes weren't mapped" unless b.mapped? }
+  ensure
+    Warning[:experimental] = old
+  end
+
   describe 'on this platform' do
     it 'reads the resident set size in bytes without allocating' do
       rss = described_class.rss
@@ -21,10 +35,13 @@ RSpec.describe(MB::Sound::ProcessStats) do
     end
 
     it 'sees a big allocation in the resident set size' do
+      buf = fresh_memory(64 * 1048576)
       before = described_class.rss
-      buf = Numo::UInt8.new(64 * 1048576).fill(1)
+      buf.clear(1)
       expect(described_class.rss - before).to be > 48 * 1048576
-      expect(buf[-1]).to eq(1)
+      expect(buf.get_value(:U8, 64 * 1048576 - 1)).to eq(1)
+    ensure
+      buf&.free
     end
 
     it 'reads available and total memory, the CPU model, load averages, and busy CPU time where the platform has them' do
@@ -68,21 +85,32 @@ RSpec.describe(MB::Sound::ProcessStats) do
       expect(described_class.psi?).to eq(File.readable?('/proc/pressure/cpu'))
     end
 
+    # The child's growth, read in the child (a reading of the parent's
+    # memory wouldn't move).  (Not the child's reading minus the parent's: a
+    # forked child starts without the parent's resident file pages (shared
+    # libraries, mapped files), 12 MB fewer in a bare process and more in a
+    # spec process, so a 64 MB allocation once came out at 47.7 MB over the
+    # parent's reading.)  Freed heap memory first, as an earlier example may
+    # have left, which the child's allocation must not reuse.
     it 'reads a forked child its own resident memory' do
       r, w = IO.pipe
       pid = fork do
         r.close
-        big = Numo::UInt8.new(64 * 1048576).fill(1)
-        w.write("#{described_class.rss} #{big[0]}")
+        Array.new(300) { Numo::UInt8.new(100_000).fill(1) }.clear
+        GC.start
+        buf = fresh_memory(64 * 1048576)
+        before = described_class.rss
+        buf.clear(1)
+        w.write("#{described_class.rss - before} #{buf.get_value(:U8, 0)}")
         w.close
         exit!(0)
       end
       w.close
-      child, one = r.read.split.map(&:to_i)
+      grew, one = r.read.split.map(&:to_i)
       r.close
       Process.wait(pid)
       expect(one).to eq(1)
-      expect(child - described_class.rss).to be > 48 * 1048576
+      expect(grew).to be > 48 * 1048576
     end
   end
 

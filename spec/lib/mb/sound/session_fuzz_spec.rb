@@ -25,7 +25,7 @@ RSpec.describe('session fuzzing') do
   after { MB::Sound.rewind }
 
   it "holds every relation for #{seeds.length} random songs#{ENV['FUZZ'] ? '' : ' (FUZZ=N for more)'}",
-     render_budget: { seconds: 60 + seeds.length * 100, reason: 'each random song renders 2-3 bars 9-13 times (plus warm-up sandboxes): 58.6 s a seed on average, up to 116 s (seeds 1-60 and 770000-770047, fuzz-fixes-2; 60 a seed left batch9 soak groups of 12 seeds at 680-822 s against 760)' } do
+     render_budget: { seconds: 60 + seeds.length * 10 * SessionFuzz::RELATIONS.length, reason: 'each random song renders 2-3 bars about twice a relation (plus warm-up sandboxes): 58.6 s a seed on average, up to 116 s, with 8 relations (seeds 1-60 and 770000-770047, fuzz-fixes-2; 60 a seed left batch9 soak groups of 12 seeds at 680-822 s against 760); seeds 1 and 2 241 s with 10 (batch55-fixes-1)' } do
     counts = Hash.new(0)
     failures = seeds.flat_map { |s| SessionFuzz.run_seed(s, counts: counts) }
     summary = counts.sort.map { |k, v| "#{k} #{v}" }.join(', ')
@@ -102,7 +102,9 @@ RSpec.describe('session fuzzing') do
 
   # The 2026-10-30 batch soak's finds (batch-fixes-1030), as generated with
   # the 16 commands of their day: every relation, as the soak checked them
-  it 'holds every relation for seeds 766010 and 766044', :slow, render_budget: { seconds: 200, reason: 'two random songs, every relation' } do
+  # (the budgets of every-relation examples grow with SessionFuzz::RELATIONS:
+  # :ties took these two songs from 176 s to 201 s; batch55-fixes-1)
+  it 'holds every relation for seeds 766010 and 766044', :slow, render_budget: { seconds: 24 * SessionFuzz::RELATIONS.length, reason: 'two random songs, every relation: 201 s with 10 relations' } do
     [766010, 766044].each do |seed|
       song = SessionFuzz.generate(Random.new(seed), commands: 16)
       SessionFuzz::RELATIONS.each do |rel|
@@ -591,7 +593,7 @@ RSpec.describe('session fuzzing') do
   # feed; its whole song, every relation, as the soak checked it)
   # (fix-batch27-1110's gate drew seed 370295: :runs warned of an unseen
   # reader; its whole song, every relation)
-  it 'holds every relation for seed 370295', render_budget: { seconds: 120, reason: 'one random song, every relation' } do
+  it 'holds every relation for seed 370295', render_budget: { seconds: 12 * SessionFuzz::RELATIONS.length, reason: 'one random song, every relation: 91 s with 10 relations' } do
     song = SessionFuzz.generate(Random.new(370295), commands: 26)
     expect(song.code).to include('mute :t2')
     SessionFuzz::RELATIONS.each do |rel|
@@ -599,7 +601,7 @@ RSpec.describe('session fuzzing') do
     end
   end
 
-  it 'holds every relation for seed 777022', render_budget: { seconds: 120, reason: 'one random song, every relation' } do
+  it 'holds every relation for seed 777022', render_budget: { seconds: 12 * SessionFuzz::RELATIONS.length, reason: 'one random song, every relation: 104 s with 10 relations' } do
     song = SessionFuzz.generate(Random.new(777022), commands: 26)
     expect(song.code).to include('feed :t1, :wet, :busy, pre: :mute')
     SessionFuzz::RELATIONS.each do |rel|
