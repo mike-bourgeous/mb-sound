@@ -214,11 +214,13 @@ module MB
       # HeldNotes on the Session's MIDI inputs, always); +sounding+
       # (reserved for notes after a scale transform; nil); midi-charts-1:
       # +midi_chart+ (the Session's MIDI::Chart, the same object every
-      # snapshot, read without a lock; nil without a Session).
+      # snapshot, read without a lock; nil without a Session);
+      # midi-events-1: +midi_log+ (a MidiLogView on the Session's MIDI log,
+      # the same object every snapshot; nil without a Session).
       Snapshot = Data.define(
         :seq, :time, :frame, :pos, :bar, :beat, :bpm, :bar_length, :playing, :paused,
         :sample_rate, :buffer_size, :load, :load_max, :parts, :master, :scope,
-        :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding, :queue, :queue_base, :midi_chart
+        :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding, :queue, :queue_base, :midi_chart, :midi_log
       ) do
         # Defaults for every field (a stopped transport at bar 1).
         def self.defaults
@@ -226,7 +228,7 @@ module MB
             seq: 0, time: 0.0, frame: 0, pos: 0r, bar: 1, beat: 1r, bpm: 120, bar_length: 1r, playing: false, paused: false,
             sample_rate: 48000, buffer_size: 800, load: nil, load_max: nil, parts: [].freeze, master: nil, scope: nil,
             underruns: nil, knobs: [].freeze, slow: Slow.empty, latency: 0.0,
-            bus_levels: nil, send_levels: nil, notes: [].freeze, sounding: nil, queue: nil, queue_base: nil, midi_chart: nil,
+            bus_levels: nil, send_levels: nil, notes: [].freeze, sounding: nil, queue: nil, queue_base: nil, midi_chart: nil, midi_log: nil,
           }
         end
 
@@ -556,6 +558,7 @@ module MB
           @wave_tap = nil
           @knob_values = [].freeze # (the last snapshot's KnobValues, see #knob_values)
           @knob_objects = [] # (the knobs they were read from)
+          @midi_log_view = nil # (MidiLogView: made once per Session, see #midi_log_view)
           reset_interval
         end
 
@@ -689,8 +692,19 @@ module MB
             notes: session.respond_to?(:held_notes) ? session.held_notes : [].freeze,
             sounding: nil,
             queue: queue_base && out.queue_limit, queue_base: queue_base,
-            midi_chart: session.respond_to?(:midi_chart) ? session.midi_chart : nil
+            midi_chart: session.respond_to?(:midi_chart) ? session.midi_chart : nil,
+            midi_log: midi_log_view(session)
           )
+        end
+
+        # A MidiLogView on +session+'s MIDI log (the same one each snapshot
+        # of a Session: nothing allocated per buffer), or nil for a Session
+        # without one.
+        def midi_log_view(session)
+          return nil unless session.respond_to?(:midi_log_length)
+          v = @midi_log_view
+          return v if v&.of?(session)
+          @midi_log_view = MidiLogView.new(session)
         end
 
         # The snapshot's KnobValues for +refs+ ([name, knob] pairs): the last
