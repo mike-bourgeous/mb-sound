@@ -33,6 +33,8 @@ RSpec.describe(MB::Sound::MIDI::EventFormat, :aggregate_failures) do
     expect(b).to start_with('    0.102   +0.002 ch1')
     expect(described_class.delta(0.1004, 0.1016)).to eq(0.002)
     expect(described_class.delta(nil, 1)).to be_nil
+    expect(described_class.delta(0.26, 0.3125)).to eq(0.052) # (0.3125 shows as 0.312: 0.312 - 0.260)
+    expect(described_class.ms(-0.5)).to eq(-500)
     expect(full.row([0xB0, 1, 3], time: 1500.25).plain).to include('+1500 ') # (long gaps in whole seconds)
     full.reset!
     expect(full.row([0xB0, 1, 3], time: 2000).plain).to start_with(' 2000.000          ch1')

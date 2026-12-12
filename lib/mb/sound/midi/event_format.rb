@@ -144,8 +144,13 @@ module MB
         # between the shown milliseconds, so the column adds up with the
         # times beside it (nil without +from+).
         def self.delta(from, to)
-          from && ((to.to_f * 1000).round - (from.to_f * 1000).round) / 1000.0
+          from && (ms(to) - ms(from)) / 1000.0
         end
+
+        # Time +t+ (seconds) in whole milliseconds as the time column shows
+        # it: rounded as format('%.3f') rounds (0.3125 shows as 0.312, where
+        # (0.3125 * 1000).round is 313).
+        def self.ms(t) = format('%.3f', t.to_f).delete('.').to_i
 
         # Forgets the previous row's time (the next row's time since it is
         # blank).
