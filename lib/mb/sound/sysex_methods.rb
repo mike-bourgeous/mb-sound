@@ -35,8 +35,8 @@ module MB
         # source matching it; an Integer on that source (sysex.ports lists
         # them).  Ends after +timeout+ seconds (nil: never), +count+
         # dumps (nil: no limit), or `sysex.stop`.  +path+ names the first
-        # file (later ones get -2, -3, ...); by default files go in
-        # tmp/sysex/ of the main checkout (the handoff inbox), named by
+        # file (later ones get -2, -3, ...); by default files go in +dir+,
+        # else tmp/sysex/ of the main checkout (the handoff inbox), named by
         # date, time, and what the dump is.  +api+ picks the MIDI API
         # (:alsa, :jack, :core).  +request+ (bytes, e.g.
         # `SQ80::SysEx.request(:program)`, or a name a registered reader
@@ -48,7 +48,7 @@ module MB
         #     sysex.capture 'USB', timeout: 300, count: 1
         #     sysex                            # status
         #     sysex.stop
-        def capture(from = nil, timeout: MIDI::SysExCapture::DEFAULT_TIMEOUT, count: nil, path: nil, api: nil, request: nil, to: nil,
+        def capture(from = nil, timeout: MIDI::SysExCapture::DEFAULT_TIMEOUT, count: nil, path: nil, dir: nil, api: nil, request: nil, to: nil,
                     announce: nil)
           if @capture&.listening?
             puts "#{@capture.status.sub('sysex: listening', 'sysex: already listening')}"
@@ -57,7 +57,7 @@ module MB
           raise ArgumentError, 'sysex.capture: request: needs to: (the MIDI destination to send it to)' if request && to.nil?
 
           request = MIDI::SysEx.request(to, request) if request.is_a?(Symbol) || request.is_a?(Integer)
-          @capture = MIDI::SysExCapture.start(from, api: api, timeout: timeout, count: count, path: path)
+          @capture = MIDI::SysExCapture.start(from, api: api, timeout: timeout, count: count, path: path, dir: dir)
           names = @capture.sources
           shown = names.length > 6 ? names.first(6) + ["... (#{names.length - 6} more)"] : names
           puts announce ? format(announce, shown.join(', ')) : "sysex: listening on #{shown.join(', ')}"

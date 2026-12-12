@@ -127,7 +127,9 @@ module MB
           def lines
             out = []
             many = @a.length > 1 || @b.length > 1
-            if many
+            if many && same?
+              return ["identical: #{@a.length} messages, #{@a.sum(&:size)} bytes"]
+            elsif many
               differing = changes.count { |_, offs| !offs.empty? }
               out << "#{count} byte#{count == 1 ? ' differs' : 's differ'} in #{differing} of #{[@a.length, @b.length].max} messages; a #{@a.length} messages, b #{@b.length} messages"
             end
