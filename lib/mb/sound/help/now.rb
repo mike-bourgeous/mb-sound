@@ -61,7 +61,7 @@ module MB
               spec = k.spec
               target = info[name].to_s[/->\s*(\S+)/, 1]
               pos = spec.position(k.value).to_f.clamp(0, 1)
-              out << "  #{pad(c(:name, name.inspect), 14)} #{meter(pos, 20)} #{fmt(k.value)}#{spec.unit ? " #{spec.unit}" : ''}#{target ? c(:key, " → #{target}") : ''} #{c(:dim, "#{fmt(spec.range.begin)}..#{fmt(spec.range.end)}#{spec.cc ? " cc#{spec.cc}" : ''}")}"
+              out << "  #{pad(c(:name, name.inspect), 14)} #{meter(pos, 20)} #{fmt(k.value)}#{spec.unit ? " #{spec.unit}" : ''}#{target ? c(:key, " → #{target}") : ''} #{c(:dim, "#{fmt(spec.range.begin)}..#{fmt(spec.range.end)}#{spec.cc ? " #{MIDI::ParamNumber.text(spec.cc)}" : ''}")}"
             end
           end
 

@@ -18,13 +18,16 @@ module MB
     #     knob :morph, 0; xfade :dark, :bright, :morph; turn :morph, 1, over: 8.bars
     #     learn :cut                               # the next MIDI controller moved
     #     knob :space, cc: 74                      # or a controller number
+    #     knob :space, cc: { nrpn: [1, 23] }      # an NRPN (or { rpn: [0, 0] }), 14-bit
+    #     knob :space, cc: [1, 33]                 # controllers 1 and 33 as one 14-bit value
     #     undo                                     # turns are undoable
     module KnobMethods
       # With a default value or options, defines a knob (or changes an
       # existing knob's options, keeping its value): +range:+ (0..1 by
       # default), +curve:+ (:linear or :exp; the scale for ramps,
       # controllers, and crossfades), +unit:+, +cc:+ (a MIDI controller on
-      # live input, see #learn), +takeover:+ (:pickup or :jump), +smooth:+
+      # live input, see #learn: a number, an RPN or NRPN as `{ nrpn: [1,
+      # 23] }`, or a 14-bit pair as `[1, 33]`), +takeover:+ (:pickup or :jump), +smooth:+
       # (the glide of turns without +over:+, 5 ms by default; 0 for
       # jumps).  Returns the knob, a GraphNode to use anywhere a graph takes
       # a node: `110.hz.saw.lp4(knob(:cut))`.  Knob names share a
@@ -176,13 +179,19 @@ module MB
 
       # Makes knob +name+ follow the next MIDI controller moved on live
       # input (#midi_stream; see GraphNode::Knob#listen for :pickup and
-      # :jump takeover).  Returns the knob.
-      def learn(name)
+      # :jump takeover).  An RPN or NRPN moved is learned as itself, at
+      # full resolution (`cc: { nrpn: [1, 23] }` when printed); +bits: 14+
+      # learns a controller 0..63 with its pair (n and n + 32) as one
+      # 14-bit value (`cc: [1, 33]`).  Returns the knob.
+      #
+      #     learn :cut             # the next controller (or NRPN) moved
+      #     learn :cut, bits: 14   # a controller sending 14-bit pairs
+      def learn(name, bits: nil)
         Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
         k = session.knob!(knob_name(name))
         k.listen(session.knob_midi) unless k.listening
-        session.learn(k.name)
+        session.learn(k.name, bits: bits)
       end
 
       # Forgets knob +name+'s MIDI controller (one #learn found, #bind_cc
