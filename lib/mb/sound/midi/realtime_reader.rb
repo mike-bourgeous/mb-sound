@@ -25,17 +25,32 @@ module MB
         # connects to (MIDI::Input.open_live prints where to connect).
         # #read checks for new events every +:poll+ seconds while waiting.
         def initialize(input = nil, poll: 0.002)
-          if input && File.file?(input) && input.downcase.end_with?('.mid', '.midi')
-            @source = FileSource.new(input)
-          else
-            @source = LiveSource.new(Input.open_live(input), timing: :asap)
-            @owned_input = @source.input
-          end
+          @source = RealtimeReader.source(input)
+          @owned_input = @source.input unless @source.is_a?(FileSource)
 
           @stream = Stream.new(@source)
           @reader = @stream.reader
           @poll = poll
           @start = nil
+        end
+
+        # A FileSource for +input+ when it names a MIDI file (.mid or
+        # .midi), else a LiveSource (:asap timing) on a live input opened
+        # with MIDI::Input.open_live(+input+) (part of a source's name, or
+        # nil for a port to connect to), which the caller closes with the
+        # source's #input (see #close).  RealtimeReader and MidiViewer
+        # (bin/midi's chart screens) read their input through this.
+        def self.source(input)
+          if file?(input)
+            FileSource.new(input)
+          else
+            LiveSource.new(Input.open_live(input), timing: :asap)
+          end
+        end
+
+        # True if +input+ names a MIDI file (.mid or .midi) that exists.
+        def self.file?(input)
+          !input.nil? && File.file?(input) && input.downcase.end_with?('.mid', '.midi')
         end
 
         # True when reading a MIDI file.

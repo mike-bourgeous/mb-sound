@@ -174,6 +174,15 @@ module MB
           doc 'Ctrl-]', 'NAV (zoom a pane, ...)'
         end
 
+        # bin/midi's chart screens (MB::Sound::MidiViewer acts on them:
+        # MidiViewer::ACTIONS).
+        MIDI_SCREEN = Keymap.new(:midi_screen) do
+          group 'MIDI chart'
+          on ['q', 'Q', :escape], :quit, help: 'quit (also Ctrl-C)', label: 'q Esc'
+          on '?', :help, help: 'these keys'
+          doc 'Ctrl-]', 'NAV (zoom a pane, ...)'
+        end
+
         # A screen's status-line hints from its keymap ("q Esc quit  Space
         # pause ..."): the first words of each help line.
         # Kept per keymap until its bindings change (the status line reads
