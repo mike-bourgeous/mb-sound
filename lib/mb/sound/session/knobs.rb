@@ -763,12 +763,18 @@ module MB
         # GraphNode::Knob#listen for pickup and jump takeover).  Learning
         # starts through the change queue (a :learn change landing now), so
         # a take replays it on the same frame.  Returns the knob.
-        def learn(name, stream: nil)
+        #
+        # An RPN or NRPN moved is learned as itself at full resolution; a
+        # controller as itself, following its 14-bit pair while the
+        # decoder holds it as one; +bits: 14+ asks for the pair outright,
+        # +bits: 7+ pins 7 bits (see GraphNode::Knob#learn).
+        def learn(name, stream: nil, bits: nil)
           k = knob!(name)
+          raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})" unless [nil, 7, 14].include?(bits)
           explicit = !stream.nil?
           stream ||= knob_midi
           k.listen(stream) if k.listening.nil? || (explicit && !stream.equal?(k.listening))
-          change(:learn, k.name, now, data: {}) { |_t| k.learn(from_frame: @landing_frame || @frame) }
+          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| k.learn(from_frame: @landing_frame || @frame, bits: bits) }
           k
         end
 
@@ -783,12 +789,16 @@ module MB
         end
 
         # Makes knob +name+ follow MIDI controller +cc+ on #knob_midi (or
-        # +stream+).  Returns the knob.
-        def bind_cc(name, cc, stream: nil)
+        # +stream+): a number, an RPN or NRPN (`{ nrpn: [1, 23] }`), or a
+        # 14-bit pair (`[1, 33]`; MIDI::ParamNumber); +bits: 7+ pins a
+        # plain controller to 7 bits (else one 0..31 follows its 14-bit
+        # pair while the decoder holds it as one).  Returns the knob.
+        def bind_cc(name, cc, stream: nil, bits: nil)
           k = knob!(name)
           stream ||= knob_midi
           k.listen(stream) if k.listening.nil?
           k.cc = cc
+          k.bits = bits
           k
         end
 
@@ -858,7 +868,9 @@ module MB
         def knob_info
           knobs.transform_values { |k|
             parts = [k.value_string, "(#{GraphNode::Knob.number(k.range.begin)}..#{GraphNode::Knob.number(k.range.end)}#{k.spec.curve == :linear ? '' : " #{k.spec.curve}"})"]
-            parts << "cc#{k.cc}" if k.cc
+            parts << MIDI::ParamNumber.text(k.cc) if k.cc
+            parts << '(7-bit)' if k.cc && k.bits == 7
+            parts << 'following 14-bit pairs' if k.following_pair?
             parts << 'learning' if k.learning?
             parts << "-> #{GraphNode::Knob.number(MB::M.sigfigs(k.target, 4))}" if k.mode == :ramp
             parts << "following #{k.instance_variable_get(:@segment).label}" if k.mode == :follow

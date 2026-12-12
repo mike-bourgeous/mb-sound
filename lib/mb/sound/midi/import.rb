@@ -534,18 +534,22 @@ module MB
         # The pitch bend range (semitones) the file sets with RPN 0
         # (CC 101/100 = 0, then CC 6 semitones and CC 38 cents) before tick
         # +stop+ (the last one), or nil if it never does (2 semitones).
+        #
+        # Which parameter Data Entry goes to follows
+        # MIDI::ParamDecoder::Selection (the decoder's rule, as
+        # Stream::BendTracker; one selection for the whole track, whatever
+        # its channels, as before); the data applies at once and an MSB
+        # keeps the cents, so imports are as they were (midi-params-1).
         def bend_ranges(evs, stop)
-          rpn = [127, 127]
+          sel = ParamDecoder::Selection.new
           range = nil
           evs.each do |tick, e|
             break if tick >= stop
             next unless e.type == :cc
             case e.note
-            when 101 then rpn = [e.raw, rpn[1]]
-            when 100 then rpn = [rpn[0], e.raw]
-            when 98, 99, 121 then rpn = [127, 127]
-            when 6 then range = e.raw + (range ? range % 1 : 0) if rpn == [0, 0]
-            when 38 then range = (range || 2).floor + e.raw / 100.0 if rpn == [0, 0]
+            when 6 then range = e.raw + (range ? range % 1 : 0) if sel.rpn?(0, 0)
+            when 38 then range = (range || 2).floor + e.raw / 100.0 if sel.rpn?(0, 0)
+            else sel.follow(0, e.note, e.raw)
             end
           end
           range

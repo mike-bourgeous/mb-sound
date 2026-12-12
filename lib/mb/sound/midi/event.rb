@@ -68,6 +68,17 @@ module MB
       #   move note-offs.  Stream#legato below 1 shortens notes by it
       #   without added latency.  In-process only: never in MIDI bytes.
       #
+      # Decoded parameters (made by MIDI::ParamDecoder in Streams and
+      # Session inputs, beside the controller messages they came from,
+      # which pass through unchanged; no MIDI bytes of their own):
+      # - :param - an RPN, NRPN, or opted-in 14-bit controller pair's
+      #   value: +note+ the parameter number as one number (MSB * 128 +
+      #   LSB; a pair's MSB controller), +raw+ the 14-bit value
+      #   (0..16383), +value+ raw / 16383.0, +param+ a MIDI::ParamValue
+      #   (kind :rpn/:nrpn/:cc14, the number's halves, the value's halves,
+      #   whether the LSB came, whether it was an increment/decrement, and
+      #   when the last half came).  Every other event has +param+ nil.
+      #
       # Voice allocation events (made by Allocator for its lanes; they have
       # no MIDI bytes):
       # - :choke - the lane's note stops quickly (a 3 ms release,
@@ -84,7 +95,7 @@ module MB
       #     Event.parse("\x90\x3c\x40")          # note_on C4 (60), velocity 64/127
       #     Event.note_on(60, 0.5, channel: 9)   # normalized velocity
       #     Event.bend(-1.0).bend_semitones      # => -2.0
-      class Event < Data.define(:type, :channel, :note, :value, :velocity, :raw, :bytes, :time, :bend_range, :legato, :pitch, :flam, :length_hint, :reverse)
+      class Event < Data.define(:type, :channel, :note, :value, :velocity, :raw, :bytes, :time, :bend_range, :legato, :pitch, :flam, :length_hint, :reverse, :param)
         # The pitch bend range in semitones when nothing else sets it.
         DEFAULT_BEND_RANGE = 2
 
@@ -114,13 +125,14 @@ module MB
         SYSTEM_DATA_BYTES = { 0xf1 => 1, 0xf2 => 2, 0xf3 => 1, 0xf6 => 0 }.freeze
 
         def initialize(type:, time: 0r, channel: nil, note: nil, value: nil, velocity: nil, raw: nil, bytes: nil, bend_range: nil, legato: false, pitch: nil, flam: nil, length_hint: nil,
-                       reverse: nil)
+                       reverse: nil, param: nil)
           bytes = bytes.pack('C*') if bytes.is_a?(Array)
           bytes = bytes.b.freeze if bytes && !(bytes.frozen? && bytes.encoding == Encoding::BINARY)
           super(
             type: type, channel: channel, note: note, value: value, velocity: velocity, raw: raw, bytes: bytes,
             time: time.to_r, bend_range: bend_range, legato: !!legato, pitch: pitch&.to_f,
-            flam: flam == true ? true : flam&.to_f, length_hint: length_hint, reverse: reverse ? true : nil
+            flam: flam == true ? true : flam&.to_f, length_hint: length_hint, reverse: reverse ? true : nil,
+            param: param
           )
         end
 
@@ -488,6 +500,7 @@ module MB
                  when :bend then "#{MB::M.sigfigs(value, 4)}#{" (#{MB::M.sigfigs(bend_semitones, 4)} st)" if bend_range}"
                  when :sysex then "#{bytes.bytesize} bytes"
                  when :program then Program.show(value).to_s
+                 when :param then "#{param.kind == :cc14 ? "cc #{note}+#{note + 32}" : "#{param.kind} #{note >> 7}:#{note & 127}"} = #{raw}#{param.step ? ' step' : (param.lsb_received ? (param.msb_received ? '' : ' (lsb only)') : ' (msb only)')}"
                  else value.inspect
                  end
           # (shown counted from 1, as synths show channels and programs;

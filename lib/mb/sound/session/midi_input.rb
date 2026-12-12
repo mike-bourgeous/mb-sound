@@ -90,6 +90,16 @@ module MB
           # The Session's MIDI::Chart (controller values and note
           # velocities), written beside the held notes (see #track_held)
           @chart = session.respond_to?(:midi_chart) ? session.midi_chart : nil
+          # RPNs, NRPNs, and 14-bit controller pairs decoded from each
+          # span's events (#param_decoder; midi-params-1): one decoder for live
+          # input and take replays alike, on the frames the events landed
+          # on, so a replay decodes what was decoded live; the chart hears
+          # how controller pairs are classified
+          @param_decoder = MIDI::ParamDecoder.new
+          @param_decoder.pair_sink = @chart
+          @params_window = @param_decoder.window
+          @stamp_quantum = 0r
+          @reset_pairs = false # (#reset_pairs!)
           # The wired stream (see #wire_to), where it was wired, its
           # timeline nodes, the epoch they follow, events owed when a wire
           # ends (note-offs, pedal up), and the frame a segmented read
@@ -104,6 +114,25 @@ module MB
           # (a held track's wire input drops its stream's events: Session::Holds)
           @wire_track = Session::Name.wired(name)
           @wire_held = false
+        end
+
+        # The MIDI::ParamDecoder adding :param Events (RPN, NRPN, 14-bit
+        # controller pairs) to every span's events: what taps, knobs, the
+        # chart, and captures read beside the controllers.  The input's own
+        # stream decodes too, but its :param Events are left out here and
+        # decoded again from the span, the same live and in replays.
+        #
+        #     midi_in.param_decoder.pair(1)   # CC 1 with 33 as one 14-bit value
+        attr_reader :param_decoder
+
+        # Makes the next span start with the decoder's controller pairs
+        # unclassified (MIDI::ParamDecoder#reset_pairs; on the render
+        # thread, before the span is read).  A take's start calls it: the
+        # take's replay decodes from an empty decoder, so a knob following
+        # a pair detected before the take would otherwise replay its first
+        # values as 7 bits where it played 14 (midi-params-1).
+        def reset_pairs!
+          @reset_pairs = true
         end
 
         # True for a track's wire input (see the class comment).
@@ -282,13 +311,16 @@ module MB
             @replay = events.map { |epoch, pos, bytes| [epoch + base_epoch, pos.to_r, bytes] }
             @replay_index = 0
             @bends = MIDI::Stream::BendTracker.new(Interval.semitones(MIDI::Event::DEFAULT_BEND_RANGE))
+            # (a replay starts with no selection or values, as its bend
+            # ranges start at the default)
+            @param_decoder.reset
           }
         end
 
         # Stops playing a take's events (see #replay); the input is empty
         # until #input= gives it one.
         def end_replay
-          @lock.synchronize { @replay = nil; @bends = nil }
+          @lock.synchronize { @replay = nil; @bends = nil; @param_decoder.reset }
         end
 
         # True while playing a take's events (see #replay).
@@ -310,7 +342,8 @@ module MB
 
         # A new MIDI::Stream of this input's events for one graph (see Tap).
         def stream
-          MIDI::Stream.new(Tap.new(self))
+          # (the input decoded the span's parameters already)
+          MIDI::Stream.new(Tap.new(self), params: false)
         end
 
         # The span counter (see Span).
@@ -344,6 +377,10 @@ module MB
         def pump(frame, count, from, per_sample, epoch, rate, cuts = nil)
           @lock.synchronize {
             @sample_rate = rate
+            if @reset_pairs
+              @reset_pairs = false
+              @param_decoder.reset_pairs
+            end
             rewire_after_seek(from) if @wired && @wire_epoch != epoch
             @span_sources = nil
             events =
@@ -352,6 +389,7 @@ module MB
               else
                 read_cut(frame, count, from, per_sample, epoch, rate, cuts)
               end
+            events = decode_params(events, frame, count, from, per_sample, epoch, rate, cuts.nil?)
             @span = Span.new(id: @span_id += 1, frame: frame, count: count, events: events.freeze)
 
             unless events.empty?
@@ -516,7 +554,8 @@ module MB
             label = reader.equal?(@reader) ? :input : (@labels[@extras.key(reader)] || :extra)
             drop = @wire_held && label == :wire
             reader.next(Rational(count, rate)).each { |e|
-              next if drop || !e.is_a?(MIDI::Event)
+              # (parameters are decoded again from the span; see #param_decoder)
+              next if drop || !e.is_a?(MIDI::Event) || e.type == :param
               off = ((e.time - start) * rate).floor.clamp(0, count - 1)
               st = Stamped.new(frame: frame + off, pos: Sequence::Transport.position_at(from, off, per_sample), epoch: epoch, event: e.at(Rational(frame + off, rate)))
               (@span_sources ||= {}.compare_by_identity)[st] = label unless label == :input
@@ -552,6 +591,56 @@ module MB
               out
             }
           }
+        end
+
+        # The span's +events+ (Stamped, in frame order) with the decoded
+        # parameters (see #param_decoder) in place, each on the frame it was
+        # decided on: a pair's or step's on its last half's, a half that
+        # waited out the window on the window's end (a half whose window
+        # ends after the span goes out in a later span).  +tracked+ false
+        # (a span read in pieces, whose pieces were charted already) charts
+        # the decoded ones here.
+        def decode_params(events, frame, count, from, per_sample, epoch, rate, tracked)
+          d = @param_decoder
+          widen_params_window
+          return events if !d.pending? && events.none? { |st| d.reads?(st.event) }
+
+          out = []
+          events.each do |st|
+            e = st.event
+            stamp_params(out, frame, count, from, per_sample, epoch, rate) if d.pending? && d.expire(e.time) > 0
+            out << st
+            next unless d.reads?(e)
+            d.feed(e)
+            stamp_params(out, frame, count, from, per_sample, epoch, rate) unless d.emitted.empty?
+          end
+          stamp_params(out, frame, count, from, per_sample, epoch, rate) if d.pending? && d.expire(Rational(frame + count, rate)) > 0
+          if !tracked && @chart
+            out.each { |st| @chart.event(st.event, st.frame) if st.event.type == :param }
+          end
+          out
+        end
+
+        # Appends the decoder's #emitted Events to +out+ as Stamped, on the
+        # frame each was decided on (within the span).
+        def stamp_params(out, frame, count, from, per_sample, epoch, rate)
+          @param_decoder.emitted.each do |pe|
+            off = ((pe.time * rate).floor - frame).clamp(0, count - 1)
+            out << Stamped.new(frame: frame + off, pos: Sequence::Transport.position_at(from, off, per_sample), epoch: epoch, event: pe.at(Rational(frame + off, rate)))
+          end
+        end
+
+        # Widens the decoder's window by the live input's stamp quantum
+        # (MIDI::LiveSource#stamp_quantum: :asap timing stamps a read's
+        # messages together); kept while a take replays, so the replay
+        # decodes with the window the take was recorded with.
+        def widen_params_window
+          src = @input&.source
+          return unless src.respond_to?(:stamp_quantum)
+          q = src.stamp_quantum
+          return if q == @stamp_quantum
+          @stamp_quantum = q
+          @param_decoder.window = @params_window + q
         end
 
         # Updates the held notes (see #held_notes) and the Session's

@@ -67,9 +67,16 @@ module MB
         #
         # The default may be a typed value or a ranged default:
         # `Spec.new(name: :cut, default: (150.hz..8000.hz).at(2400.hz))`.
-        class Spec < Data.define(:name, :default, :unit, :cc, :takeover, :smooth, :param)
-          def initialize(name:, default: nil, range: nil, curve: nil, unit: nil, cc: nil, takeover: :pickup, smooth: Session::Fades::DECLICK_SECONDS, description: nil, clamp: true, param: nil)
+        #
+        # +bits+ (midi-params-1): a controller 0..31 follows its 14-bit pair
+        # (n with n + 32) by itself while the input's decoder holds the two
+        # as a detected pair (MIDI::ParamDecoder#decodes_pair?), else its
+        # 7 bits; +bits: 7+ pins it to 7 bits; +bits: 14+ asks for the pair
+        # outright and becomes `cc: [n, n + 32]` (MIDI::ParamNumber).
+        class Spec < Data.define(:name, :default, :unit, :cc, :takeover, :smooth, :param, :bits)
+          def initialize(name:, default: nil, range: nil, curve: nil, unit: nil, cc: nil, takeover: :pickup, smooth: Session::Fades::DECLICK_SECONDS, description: nil, clamp: true, param: nil, bits: nil)
             raise ArgumentError, "Knob names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
+            cc, bits = Spec.bits_of(cc || param&.cc, bits)
             if curve && !CURVES.key?(curve)
               raise ArgumentError, "Unknown knob curve #{curve.inspect} (#{CURVES.keys.map(&:inspect).join(', ')})"
             end
@@ -101,7 +108,26 @@ module MB
             unit = param.unit || (MB::Sound::Param::TYPE_UNITS[param.type] if param.type != :number)
             @scale = MB::Sound::Param::Scale.new(lo: lo, hi: hi, curve: c)
             @range = (lo..hi).freeze
-            super(name: name, default: default, unit: unit&.to_s&.freeze, cc: param.cc, takeover: takeover, smooth: smooth, param: param)
+            param = param.with(cc: cc) if param.cc != cc
+            super(name: name, default: default, unit: unit&.to_s&.freeze, cc: param.cc, takeover: takeover, smooth: smooth, param: param, bits: bits)
+          end
+
+          # [cc, bits] for a knob's controller +cc+ and +bits+ (nil, 7, or
+          # 14; see the class description): 14 turns a controller 0..31 into
+          # its pair, 7 needs a plain controller.
+          def self.bits_of(cc, bits)
+            case bits
+            when nil then [cc, nil]
+            when 7
+              raise ArgumentError, "bits: 7 pins a plain controller to 7 bits (cc: 1, bits: 7; got cc: #{cc.inspect})" unless cc.nil? || cc.is_a?(Integer)
+              [cc, 7]
+            when 14
+              return [cc, nil] if cc.is_a?(MIDI::ParamNumber)
+              raise ArgumentError, "bits: 14 is for a controller 0..31 and its pair (cc: 1, bits: 14 is cc: [1, 33]; got cc: #{cc.inspect})" unless cc.is_a?(Integer) && cc < 32
+              [MIDI::ParamNumber.new(kind: :cc14, number: cc), nil]
+            else
+              raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})"
+            end
           end
 
           # The knob's MB::Sound::Param::Scale (#range along #curve): the one
@@ -127,11 +153,11 @@ module MB
           end
 
           # The same Spec with +changes+ (the knob's options: default:,
-          # range:, curve:, unit:, cc:, takeover:, smooth:): a new
+          # range:, curve:, unit:, cc:, bits:, takeover:, smooth:): a new
           # declaration when any of the param's fields change.
           def respec(**changes)
-            keep = changes.slice(:takeover, :smooth)
-            decl = changes.except(:takeover, :smooth)
+            keep = changes.slice(:takeover, :smooth, :bits)
+            decl = changes.except(:takeover, :smooth, :bits)
             return Spec.new(**to_h.merge(keep)) if decl.empty?
             fields = {
               default: param.typed(default), range: param.implied ? nil : param.range, curve: param.curve == param.default_curve ? nil : param.curve,
@@ -145,7 +171,7 @@ module MB
             if decl.key?(:default) && !decl.key?(:range) && MB::Sound::Param.type_of(decl[:default]) == :number && typed?
               decl = decl.merge(default: param.typed(decl[:default])) # (a plain number for a typed knob: in its base unit)
             end
-            Spec.new(name: name, takeover: takeover, smooth: smooth, **fields.merge(decl))
+            Spec.new(name: name, takeover: takeover, smooth: smooth, bits: keep.key?(:bits) ? keep[:bits] : bits, **fields.merge(decl))
           end
 
           # The 0..1 position of +value+ (a number or a Numo::DFloat) in the
@@ -185,7 +211,8 @@ module MB
           # +cc+ by default; for MIDI::ControlMap and ACID XML), or nil
           # without one.
           def to_control_spec(number = cc)
-            return nil if number.nil?
+            # (RPNs, NRPNs, and 14-bit pairs have no ControlSpec yet)
+            return nil if number.nil? || number.is_a?(MIDI::ParamNumber)
             MIDI::ControlSpec.from_param(
               param, number: number, range: range, default_value: default, name: name.to_s,
               description: "Knob #{name.inspect}#{unit ? " (#{unit})" : ''}"
@@ -196,13 +223,15 @@ module MB
           # unless given; a base-unit number), as text (+literal+ prints
           # values; Param.literal unless given): Param#declaration_args with
           # the name (+name+ unless nil), +cc+ (the knob's controller,
-          # learned or declared), the knob's takeover: and smooth: when they
+          # learned or declared; +bits+ 7 adds bits: 7), the knob's
+          # takeover: and smooth: when they
           # aren't the defaults, and the description when +description+.
           # The same spelling for the console, recipes, and graph documents
           # (format 5).
-          def call_args(value: default, cc: self.cc, literal: nil, name: self.name, description: false)
+          def call_args(value: default, cc: self.cc, bits: self.bits, literal: nil, name: self.name, description: false)
             lit = literal || MB::Sound::Param.method(:literal)
             options = []
+            options << 'bits: 7' if bits == 7 && cc
             options << "takeover: #{takeover.inspect}" unless takeover == :pickup
             options << "smooth: #{lit.(smooth)}" unless smooth == Session::Fades::DECLICK_SECONDS
             parts = param.declaration_args(value: param.typed(value), literal: lit, cc: cc, description: description, options: options)
@@ -218,7 +247,7 @@ module MB
 
           def to_s
             "#{name.inspect} #{MB::M.sigfigs(range.begin, 4)}..#{MB::M.sigfigs(range.end, 4)}#{unit}" \
-              "#{curve == :linear ? '' : " #{curve}"}#{cc ? " cc#{cc}" : ''}"
+              "#{curve == :linear ? '' : " #{curve}"}#{cc ? " #{MIDI::ParamNumber.text(cc)}#{' (7-bit)' if bits == 7}" : ''}"
           end
         end
 
@@ -421,6 +450,12 @@ module MB
         # or nil.
         attr_reader :cc
 
+        # 7 when the controller is pinned to 7 bits, else nil: a controller
+        # 0..31 then follows its 14-bit pair while the input's decoder
+        # holds it as one (see Spec; learned or given, overrides the Spec's
+        # +bits+).
+        attr_reader :bits
+
         # For a rack's knob (MB::Sound::RackMethods#rack_knob), its
         # Rack::KnobInfo (the rack, the knob's own name, the application
         # that made it, share:, follow:); nil for other knobs.
@@ -462,8 +497,10 @@ module MB
           @follow_buf = nil
           @follow_range = nil
           @cc = @spec.cc
+          @bits = @spec.bits
           @midi = nil
           @learning = nil
+          @learn_bits = nil
           @picked_up = false
           @cc_position = nil
           @lock = Mutex.new
@@ -485,7 +522,11 @@ module MB
           @spec = @spec.respec(**options)
           # (ramps in progress move in the new scale)
           [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
-          @cc = @spec.cc if options.key?(:cc)
+          if options.key?(:cc) || options.key?(:bits)
+            @cc = @spec.cc
+            @bits = @spec.bits
+            pair_on_source
+          end
           self
         end
 
@@ -821,6 +862,7 @@ module MB
             @picked_up = false
             @cc_position = nil
           }
+          pair_on_source
           self
         end
 
@@ -835,9 +877,18 @@ module MB
         # then on (see #listen).  +from_frame+ ignores controllers moved
         # before that session frame (a learn landing partway through a
         # buffer).  Returns self.
-        def learn(from_frame: nil)
+        #
+        # An RPN or NRPN moved is learned as that parameter, at its full
+        # 14-bit resolution (the controllers carrying it, Data Entry and
+        # the selection, are never learned while a parameter is selected
+        # on their channel: MIDI::ParamDecoder#claims?).  A controller is
+        # learned as itself (`cc: 1`), which follows its 14-bit pair by
+        # itself while the decoder holds it as one; +bits: 14+ asks for
+        # the pair outright (`cc: [1, 33]`), +bits: 7+ pins 7 bits.
+        def learn(from_frame: nil, bits: nil)
           raise ArgumentError, "Knob #{name.inspect} isn't listening to MIDI (see #listen)" if @midi.nil?
-          @lock.synchronize { @learning = true; @learn_from = from_frame; @picked_up = false; @cc_position = nil }
+          raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})" unless [nil, 7, 14].include?(bits)
+          @lock.synchronize { @learning = true; @learn_from = from_frame; @learn_bits = bits; @picked_up = false; @cc_position = nil }
           self
         end
 
@@ -846,10 +897,40 @@ module MB
           !!@learning
         end
 
-        # Sets the controller number (nil to forget it).  Returns self.
+        # Sets the controller: a number 0..127, an RPN or NRPN ({ nrpn: [1,
+        # 23] }, { rpn: [0, 0] }), or a 14-bit pair ([1, 33]; see
+        # MIDI::ParamNumber), nil to forget it.  Returns the controller.
         def cc=(number)
-          raise ArgumentError, "cc must be 0..127 (got #{number.inspect})" unless number.nil? || (number.is_a?(Integer) && number.between?(0, 127))
-          @lock.synchronize { @cc = number; @learning = false; @picked_up = false; @cc_position = nil }
+          number = MIDI::ParamNumber.of(number)
+          @lock.synchronize { @cc = number; @bits = nil if number.is_a?(MIDI::ParamNumber); @learning = false; @picked_up = false; @cc_position = nil }
+          pair_on_source
+        end
+
+        # Pins the controller to 7 bits (7) or lets a controller 0..31
+        # follow its 14-bit pair while the decoder holds it as one (nil);
+        # 14 makes it the pair (`cc: [n, n + 32]`).  Returns the bits.
+        def bits=(bits)
+          cc, b = Spec.bits_of(@cc, bits)
+          @lock.synchronize { @cc = cc; @bits = b; @picked_up = false; @cc_position = nil }
+          pair_on_source
+          bits
+        end
+
+        # True while this knob's plain controller follows its 14-bit pair
+        # (on any channel; see Spec).
+        def following_pair?
+          cc = @cc
+          return false unless @bits.nil? && cc.is_a?(Integer) && cc < 32
+          d = midi_params
+          !d.nil? && (0...16).any? { |ch| d.decodes_pair?(ch, cc) }
+        end
+
+        # The MIDI::ParamDecoder of the input this knob listens to (a
+        # Session input's, or its stream's), or nil.
+        def midi_params
+          m = @midi
+          return m.param_decoder if m.is_a?(Session::MidiInput)
+          m.respond_to?(:stream) && m.stream.respond_to?(:param_decoder) ? m.stream.param_decoder : nil
         end
 
         # True once a :pickup controller has caught the knob (reset when
@@ -1120,23 +1201,76 @@ module MB
         end
 
         # Reads controller events for frames [+frame+, +frame+ + +count+)
-        # and queues them as Moves.
+        # and queues them as Moves: plain controllers, and decoded RPNs,
+        # NRPNs, and 14-bit pairs (:param Events, full resolution) for a
+        # knob following one (MIDI::ParamNumber).
         def read_midi(frame, count)
           midi_events(frame, count).each do |off, e|
-            next unless e.type == :cc
+            next unless e.type == :cc || e.type == :param
 
             if @learning && (@learn_from.nil? || frame + off >= @learn_from)
-              @cc = e.note
-              @learning = false
-              @picked_up = false
-              @cc_position = nil
+              learned = learned_controller(e)
+              if learned
+                @cc = learned
+                @bits = @learn_bits == 7 && learned.is_a?(Integer) ? 7 : nil
+                @learning = false
+                @picked_up = false
+                @cc_position = nil
+                pair_on_source if learned.is_a?(MIDI::ParamNumber)
+              end
             end
-            next unless e.note == @cc && !@learning
+            next if @learning
+            cc = @cc
+            if cc.is_a?(MIDI::ParamNumber)
+              next unless cc.match?(e)
+            elsif @bits.nil? && cc.is_a?(Integer) && cc < 32
+              # (a controller 0..31 follows its 14-bit pair while the
+              # decoder holds it as one, its 7 bits otherwise.  The pair's
+              # values exist only while it decodes, or for the lone half
+              # that drops it, so all of them count; the plain controller
+              # counts unless the decoder holds the pair after the span, so
+              # live and replays agree)
+              if e.type == :param
+                next unless e.param.kind == :cc14 && e.note == cc
+              else
+                next unless e.note == cc && !((d = midi_params) && d.decodes_pair?(e.channel.to_i, cc))
+              end
+            else
+              next unless e.type == :cc && e.note == cc
+            end
 
             mv = Move.new(frame + off, e.value.to_f, e.note)
             idx = @pending.bsearch_index { |s| s.start > mv.start } || @pending.length
             @pending.insert(idx, mv)
           end
+        end
+
+        # What a knob learning takes from event +e+: a decoded RPN or NRPN
+        # as itself (a 14-bit pair only if asked with bits: 14), a plain
+        # controller as its number (with bits: 14, 0..63 as the pair), or
+        # nil for controllers that carry a parameter (see #learn).
+        def learned_controller(e)
+          if e.type == :param
+            kind = e.param.kind
+            return nil if kind == :cc14 && @learn_bits != 14
+            return MIDI::ParamNumber.new(kind: kind, number: e.note)
+          end
+          n = e.note
+          return nil unless n.is_a?(Integer)
+          return nil if midi_params&.claims?(e.channel.to_i, n)
+          return MIDI::ParamNumber.new(kind: :cc14, number: n & 31) if @learn_bits == 14 && n < 64
+          # (an LSB controller of a pair the decoder holds: learned as its
+          # MSB controller, which follows the pair)
+          return n - 32 if @learn_bits.nil? && n >= 32 && n < 64 && midi_params&.decodes_pair?(e.channel.to_i, n - 32)
+          n
+        end
+
+        # Opts the input's decoder in to this knob's 14-bit pair, if it
+        # follows one (MIDI::ParamDecoder#pair).
+        def pair_on_source
+          cc = @cc
+          return unless cc.is_a?(MIDI::ParamNumber) && cc.kind == :cc14
+          midi_params&.pair(cc.number)
         end
 
         # [frame offset, MIDI::Event] pairs of the events for frames

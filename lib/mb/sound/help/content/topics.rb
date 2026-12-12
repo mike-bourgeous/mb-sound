@@ -1857,7 +1857,13 @@ module MB
         ramps, launch points, MIDI learn (`learn :cut` takes the next
         controller moved, `unlearn :cut` forgets it; `ui.show
         :midi_cc_history` lists controllers as they move, named), snapshots,
-        and crossfades.  Turns
+        and crossfades.  An NRPN or RPN moved is learned as itself at full
+        14-bit resolution (`cc: { nrpn: [1, 23] }`, `cc: { rpn: [0, 0] }`:
+        the number's MSB and LSB).  A controller sending 14-bit pairs (1
+        with 33) is learned as itself, `cc: 1`, and follows the pair's
+        14 bits once the input shows they belong together (`knobs` says
+        "following 14-bit pairs"); `learn :cut, bits: 14` asks for the
+        pair at once (`cc: [1, 33]`), `bits: 7` pins 7 bits.  Turns
         are journaled and undoable.  Read a knob before defining it and it
         starts at 0.5 of 0..1 (with a note); `knob :cut,
         (100.hz..8000.hz).at(800.hz)` later sets it up, and whatever reads
@@ -2179,6 +2185,15 @@ module MB
         it came from ("jack-keyboard", "keys" for the terminal keyboard);
         the keys pane shows the last one (`in D2 38 v64 ch1 ...`).  MIDI
         input is read once a track is armed or `midi` is opened.
+
+        RPNs and NRPNs (controllers 101/100 and 99/98 choosing a
+        parameter, 6 and 38 its 14-bit value) are decoded into one value
+        each: the MIDI pane, the controller history, and bin/midi's lines
+        show `nrpn 1:23 = 8192 ch1` instead of four controllers, and knobs
+        learn them whole (help :knobs).  Controllers 0..31 sent with their
+        LSB (32..63) count as one 14-bit value once the decoder sees
+        evidence that they belong together (or once a knob follows them as
+        `cc: [1, 33]`); a knob on `cc: 1` then follows the 14 bits too.
       TEXT
       commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :mod_sum, :mod_scale, :sysex
       dsl :gate, :trigger, :velocity, :amp_env, :hz, :cutoff, :reso, :arp, :echo, :chord, :within

@@ -29,7 +29,7 @@ RSpec.describe(MB::Sound::MidiViewer, :aggregate_failures) do
     expect(chart.velocity(64, channel: 3)).to eq(64)
     expect(chart.cc(74)).to eq(7) # (the last on any channel)
     expect(text.lines[0]).to start_with('Reading MIDI from ').and include('(all channels)')
-    expect(text).to match(/^ +0\.0\d  C4 60 v100 ch1$/).and match(/^ +0\.0\d  cc 74 Brightness = 7 ch3$/)
+    expect(text).to match(/^ +0\.0\d\d  C4 60 v100 ch1$/).and match(/^ +0\.0\d\d  cc 74 Brightness = 7 ch3$/)
     expect(text).to match(/^ +4 │ -64 │/)
     expect(v.session).to be_nil # (closed)
   end

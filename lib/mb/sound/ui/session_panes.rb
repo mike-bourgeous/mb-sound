@@ -498,8 +498,8 @@ module MB
             m.mapped.each do |name, cc|
               break if y >= c.h
               k = values[name]
-              hw = m.ccs[cc]
-              x = c.line(y, [c.pad(name, 6), :name], [" cc#{cc} ", :dim])
+              hw = cc.is_a?(Integer) ? m.ccs[cc] : nil # (RPN/NRPN knobs: no hardware value here yet)
+              x = c.line(y, [c.pad(name, 6), :name], [" #{MIDI::ParamNumber.text(cc)} ", :dim])
               mw = [(c.w - x - 4) / 2, 3].max
               x = c.meter(hw ? hw / 127.0 : 0.0, width: mw, x: x, y: y, role: :queued)
               x = c.text(x + 1, y, '', nil)

@@ -166,16 +166,15 @@ module MB
         attach_file
         seen = 0
         rate = @session.sample_rate.to_f
+        params = UI::Poll::LogParams.new
         loop do
           done = @quit || ended?
           rows = @session.midi_log(seen)
           frames = @session.midi_log_frames(seen)
-          rows.each_with_index do |(_name, _epoch, _pos, bytes), i|
-            _kind, text = UI::Poll.midi_text(bytes)
-            next unless text
-            next if @channel && (bytes[0] >= 0xF0 || (bytes[0] & 15) + 1 != @channel)
-            @output.puts "#{format('%.2f', frames[i].to_i / rate).rjust(8)}  #{text}"
-          end
+          # (RPN, NRPN, and 14-bit pairs as one line each: Poll::LogParams)
+          line = ->(_kind, text, ch, f) { @output.puts "#{format('%.3f', f.to_i / rate).rjust(8)}  #{text}" if text && !(@channel && ch != @channel) }
+          rows.each_with_index { |(_name, _epoch, _pos, bytes), i| params.row(bytes, frames[i], rate, &line) }
+          params.finish(@session.frame, rate, &line)
           seen += rows.length
           break if done
           sleep POLL

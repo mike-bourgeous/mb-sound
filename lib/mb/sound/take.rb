@@ -218,6 +218,11 @@ module MB
         @start_frame = (@session || Session.default).frame
         @started_at = MB::U.clock_now # (the clock of Line#started: #save_debug's `# typed at`)
         @midi_from = (@session || Session.default).midi_log_length
+        # (the replay decodes MIDI from an empty decoder: pairs detected
+        # before the take are forgotten live too, from the next span;
+        # Session::MidiInput#reset_pairs!)
+        s = @session || Session.default
+        s.midi_inputs.each_value(&:reset_pairs!) if s.respond_to?(:midi_inputs)
         @decisions_from = (@session || Session.default).decision_log_length
         @autosave = nil # (the #autosave! thread)
         @autosave_path = nil
