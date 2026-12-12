@@ -1599,7 +1599,7 @@ module MB
       # Mastering::Targeting), gets back +:session+ and +:origin+ (the frame
       # where the file starts), and with +:defer_report+ leaves printing the
       # report to the caller.
-      def render_session(filename, *sounds, bars: nil, seconds: nil, tail: false, bpm: nil, channels: 2, overwrite: false, buffer_size: 800, gain: nil, stems: nil, stem_format: nil, stem_gain: 1.0, bus_stems: false, max_seconds: nil, exact_lanes: false, from: nil, to: nil, preroll: true, ring: nil, report: nil, mastering: {}, grid_out: nil, &block)
+      def render_session(filename, *sounds, bars: nil, seconds: nil, tail: false, bpm: nil, channels: 2, overwrite: false, buffer_size: 800, gain: nil, stems: nil, stem_format: nil, stem_gain: 1.0, bus_stems: false, max_seconds: nil, exact_lanes: false, from: nil, to: nil, preroll: true, ring: nil, report: nil, mastering: {}, grid_out: nil, midi_export: nil, &block)
         raise ArgumentError, 'Pass one or more sounds or a block to render' if sounds.empty? && block.nil?
         raise ArgumentError, "max_seconds: must be positive (got #{max_seconds.inspect})" if max_seconds && max_seconds <= 0
         raise ArgumentError, 'Pass bars: or seconds:, not both' if bars && seconds
@@ -1632,6 +1632,8 @@ module MB
         mastering[:origin] = 0
         # The render's beat grid, for bar statistics (see BarStats::Grid::Recorder)
         recorder = grid_out && BarStats::Grid::Recorder.new(session)
+        # A MIDI file of what the tracks play (see MidiMethods#save_midi)
+        midi_export&.attach(session)
         # (a song that never sets master effects gets the override too)
         session.master(mastering[:override], on: :now) if mastering[:override]
         if stems
@@ -1709,6 +1711,7 @@ module MB
           session.stems&.origin = session.frame + skip
           mastering[:origin] = session.frame + skip
           recorder.origin = mastering[:origin] if recorder
+          midi_export&.origin = mastering[:origin]
           end_time = bars && -> { transport.bar_position(transport.bar_at(from_pos) + bars.to_r) }
         end
         if to
@@ -1756,7 +1759,7 @@ module MB
         }
         rebase_to.(transport.position) if rebase && transport.position > start_pos
         begin
-          until frames_left.call <= 0 || (session.idle? && !waiting.call)
+          until frames_left.call <= 0 || (session.idle? && !waiting.call) || midi_export&.done?
             # The end bar's frame is found in the span holding it (see
             # Session#process_buffer's until_pos:): the estimate at this
             # buffer's tempo only bounds the buffer
@@ -1777,7 +1780,9 @@ module MB
         # Tails ring out on a paused timeline, as before
         session.advance_idle = false
 
-        if interrupted
+        if midi_export&.done?
+          # (a MIDI file of a looping flow ends where it first jumped back)
+        elsif interrupted
           mastering[:interrupted] = true
           where = filename.is_a?(String) ? "#{filename} keeps" : 'the output got'
           warn "render stopped at #{progress.clock(frames.to_f / rate)} (Ctrl-C): #{where} the #{(frames.to_f / rate).round(1)} seconds rendered so far"
@@ -1806,7 +1811,7 @@ module MB
           frames += render_end(session, hold, nil, session.frame, max_seconds ? (max_seconds * rate).round - frames : Float::INFINITY, buffer_size)
         end
 
-        if !interrupted && bars.nil? && seconds.nil? && to.nil? && max_seconds.nil? && (!session.idle? || session.schedule_waiting?(repeating: false))
+        if !interrupted && bars.nil? && seconds.nil? && to.nil? && max_seconds.nil? && !midi_export&.done? && (!session.idle? || session.schedule_waiting?(repeating: false))
           hint = GraphNode::RingHint.message(sounds.select { |s| s.respond_to?(:sample) || s.is_a?(GraphNode::Channels) })
           warn "Stopped rendering #{filename} after #{MAX_RENDER_SECONDS} seconds; pass bars: or seconds: for sounds that never end (or blocks scheduled later)#{"\n#{hint}" if hint}"
         end
@@ -1829,6 +1834,7 @@ module MB
         end
 
         grid_out[:grid] = recorder.grid(frames) if recorder && !interrupted
+        midi_export&.finish(session.frame - (hold.trimmed || 0)) unless interrupted
 
         frames.to_f / rate
 

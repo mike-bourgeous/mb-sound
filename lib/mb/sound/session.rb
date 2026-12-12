@@ -487,6 +487,7 @@ module MB
         @write_frame = 0 # (see MidiOuts)
         @midi_outs = nil # (MidiOuts: OutNodes holding notes)
         @reading_player = nil # (MidiOuts: the player being read)
+        @midi_export = nil # (see #midi_export)
         @sound_end_frame = 0 # (see #sound_end_frame)
         @schedule_ran_kept = nil # (see #schedule_ran_frame)
         @ran_frame = nil # (see #note_schedule_ran_frame)
@@ -1191,6 +1192,11 @@ module MB
       # after it is set.
       attr_accessor :exact_lanes
 
+      # A MIDI::Export::Recorder that hears every player start and stop and
+      # every rendered span (an offline render for a MIDI file of a song;
+      # MidiMethods#save_midi), or nil.
+      attr_accessor :midi_export
+
       # How sums built for this Session end (GraphNode::Mixer.ring_mode):
       # nil or :all (the default; sums ring until every input has ended)
       # or :first (or false; a sum ends with its first input to end), for
@@ -1597,6 +1603,7 @@ module MB
         # except on the render thread; see #process_buffer)
         mix = mix.map(&:dup) if !@reuse_mix && mix.equal?(@span_mix_bufs)
         end_cue_span(mix, count) # the phones mix (see Cue)
+        @midi_export&.span_done(@frame, count, from, moving ? to : from, per_sample)
 
         @frame += count
         # A moving tempo is read for the next frame now, so changes landing
@@ -2045,6 +2052,7 @@ module MB
           carried: carried,
           clip: clip
         )
+        @midi_export&.player_started(@players[@next_serial])
 
         # A carrying rebuild's player takes the place of the one it
         # replaces (+after+, its serial), in the players' order and the mix
@@ -2097,6 +2105,7 @@ module MB
       def retire(p, keep: false, at: nil)
         e = at || p.read_to
         @sound_end_frame = e if e && e > @sound_end_frame
+        @midi_export&.player_retired(p, e)
         @mutex.synchronize {
           end_ring(p)
           @players.delete(p.serial)

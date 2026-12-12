@@ -2201,7 +2201,7 @@ module MB
       see :midi, :sets, :mixing
     end
 
-    Help.topic :midi_files, 'MIDI files as clips and kits', group: :perform do
+    Help.topic :midi_files, 'MIDI files in and out', group: :perform do
       about <<~TEXT
         `midi_tracks 'song.mid'` lists a file's tracks (notes, range, mono
         legato or chords, controller lanes).  `midi_clip 'song.mid',
@@ -2223,8 +2223,27 @@ module MB
         bar.  Saved graph documents keep the notes and lanes as
         `events(...)`, not the file.  Channels count from 1, as the
         listing shows them: `midi_clip 'song.mid', channel: 10`.
+
+        Export (to fix or tweak timing in a DAW, then read it back):
+        `riff.save_midi 'riff.mid'` writes a clip as it plays (one loop;
+        `cycles: 4` or `bars: 8` for more, generators making each cycle
+        anew), `beat.save_midi 'beat.mid'` a grid on channel 10, and
+        `riff.stream.echo(1.n8, 3).save_midi 'echo.mid'` a stream's
+        transforms.  `save_midi 'song.mid'` plays the set's flow in an
+        offline render (no audio) and writes what each track played, one
+        MIDI track per set track with its own channel (drums on 10), the
+        tempo map, meters, and a marker per section; a looping flow stops
+        where it first goes back (`bars: 64` plays on), `save_midi
+        'drop.mid', :drop` is one pass of a section, `from: :drop, to:
+        :outro` a window, and a block plays a song as `render` does.
+        Tracks without notes (audio, samples) are listed as skipped.
+        `take.save_midi 'played.mid'` writes what the keyboards played
+        during a take.  Velocities are MIDI's 1-127 (accents come back as
+        loud notes), slides are the overlap into the next note, pitch
+        marks a bend at a range of 24 (set by RPN), flams a grace note
+        before the hit; an existing file stays unless `overwrite: true`.
       TEXT
-      commands :midi_tracks, :midi_clip, :midi_kit, :midi_file
+      commands :midi_tracks, :midi_clip, :midi_kit, :midi_file, :save_midi
       note :midi
       see :midi, :sequences
     end

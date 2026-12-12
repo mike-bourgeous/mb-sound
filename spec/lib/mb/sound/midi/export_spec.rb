@@ -161,6 +161,128 @@ RSpec.describe(MB::Sound::MIDI::Export) do
     end
   end
 
+  describe 'songs' do
+    # A track whose patch only reads its clip's notes (cheap to render).
+    def number_track(set, name)
+      set.track(name) { |c| c.notes.number * 0 }
+    end
+
+    it 'writes what each track played, launched partway through buffers, with tempo and meter changes' do
+      path = tmp_path('song.mid')
+      lead = MB::Sound.seq(MB::Sound::C4, MB::Sound::D4, MB::Sound::E4).n8
+      r = MB::Sound.save_midi(path, bars: 4) do
+        MB::Sound.bpm(123)
+        set = MB::Sound::Session.current.arrangement
+        number_track(set, :bass)
+        number_track(set, :lead)
+        MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::A1, MB::Sound::E2).n4.loop)
+        MB::Sound.bg(:pad, MB::Sound.noise.at(0.01))
+        MB::Sound.at_bar(1, beat: 2) { MB::Sound.bg(:lead, lead) }
+        MB::Sound.at_bar(3) { MB::Sound.tempo(150) }
+        MB::Sound.meter(3, 4, at: MB::Sound.bar(4))
+      end
+      expect(r.skipped).to include(['pad', a_string_including('no MIDI notes')])
+      seq = read_seq(path)
+      expect(seq.tracks.map(&:name)).to eq(%w[Conductor bass lead])
+      tempos = seq.tracks[0].events.grep(::MIDI::Tempo).map { |e| [e.time_from_start, e.tempo] }
+      expect(tempos).to eq([[0, (60_000_000r / 123).round], [2 * 3840, 400_000]])
+      sigs = seq.tracks[0].events.grep(::MIDI::TimeSig).map { |e| [e.time_from_start, e.numerator] }
+      expect(sigs).to eq([[0, 4], [3 * 3840, 3]])
+
+      lead_back = MB::Sound.midi_clip(path, track: 'lead', bars: 4, loop: false)
+      expect(lead_back.events.map { |e| [e.start, e.value] }).to eq([[1/4r, 60], [3/8r, 62], [1/2r, 64]])
+      bass_back = MB::Sound.midi_clip(path, track: 'bass', bars: 4, loop: false)
+      expect(bass_back.events.first(3).map { |e| [e.start, e.value] }).to eq([[0r, 33], [1/4r, 40], [1/2r, 33]])
+      expect(MB::Sound.midi_tracks(path).to_a.map(&:channels)).to eq([[], [1], [2]])
+    end
+
+    # A set with a looping flow: :a one bar, then :b two bars and back.
+    def looping_set
+      set = MB::Sound::Session.current.arrangement
+      number_track(set, :x)
+      number_track(set, :y)
+      set.scene(:a, x: MB::Sound.seq(MB::Sound::C4).n4.loop)
+      set.scene(:b, x: MB::Sound.seq(MB::Sound::E4, MB::Sound::G4).n4.loop, y: MB::Sound.seq(MB::Sound::C2).n2.loop)
+      set
+    end
+
+    def markers(path)
+      read_seq(path).tracks[0].events.grep(::MIDI::Marker).map { |e| [e.time_from_start, e.data.pack('C*')] }
+    end
+
+    it 'plays a looping flow once through, to where it first goes back, with a marker per section' do
+      path = tmp_path('flow.mid')
+      r = MB::Sound.save_midi(path) do
+        looping_set
+        MB::Sound.flow(on: :now) { a 1; label :top; b 2; goto :top }
+      end
+      expect(r.length).to eq(3r)
+      expect(markers(path)).to eq([[0, 'a'], [3840, 'b']])
+      x = MB::Sound.midi_clip(path, track: 'x', bars: 3, loop: false)
+      expect(x.events.map { |e| [e.start, e.value] }).to eq(
+        [0r, 1/4r, 1/2r, 3/4r].map { |t| [t, 60] } + (0...8).map { |i| [1 + i * 1/4r, i.even? ? 64 : 67] }
+      )
+      y = MB::Sound.midi_clip(path, track: 'y', bars: 3, loop: false)
+      expect(y.events.map { |e| [e.start, e.length] }).to eq([[1r, 1/2r], [3/2r, 1/2r], [2r, 1/2r], [5/2r, 1/2r]])
+
+      # bars: plays on through the loop, laid out after it
+      r = MB::Sound.save_midi(tmp_path('flow5.mid'), bars: 5) do
+        looping_set
+        MB::Sound.flow(on: :now) { a 1; label :top; b 2; goto :top }
+      end
+      expect(r.length).to eq(5r)
+      expect(markers(tmp_path('flow5.mid'))).to eq([[0, 'a'], [3840, 'b'], [3 * 3840, 'b 2']])
+      x = MB::Sound.midi_clip(tmp_path('flow5.mid'), track: 'x', bars: 5, loop: false)
+      expect(x.events.length).to eq(4 + 16)
+    end
+
+    it 'saves one pass of a section, and the current set without a block' do
+      path = tmp_path('b.mid')
+      r = MB::Sound.save_midi(path, :b) do
+        looping_set
+        MB::Sound.flow(on: :now) { a 1; b 2; a 1 }
+      end
+      expect(r.length).to eq(2r)
+      expect(markers(path)).to eq([[0, 'b']])
+      expect(MB::Sound.midi_clip(path, track: 'x', bars: 2).events.first(2).map(&:value)).to eq([64, 67])
+
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120),
+                                 realtime: false, raise_errors: true)
+      begin
+        MB::Sound::Session.with_context(session: s) do
+          looping_set
+          MB::Sound.flow(play: false) { a 1; b 1 }
+          r = MB::Sound.save_midi(tmp_path('set.mid'))
+        end
+        expect(r.tracks.map(&:first)).to eq(%w[x y])
+        expect(r.length).to eq(2r)
+        expect(s.players).to be_empty
+      ensure
+        s.close
+      end
+      expect { MB::Sound.save_midi(tmp_path('none.mid')) }.to raise_error(ArgumentError, /no flow to play/)
+    end
+
+    it 'writes a tempo ramp as a tempo per cell' do
+      path = tmp_path('ramp.mid')
+      MB::Sound.save_midi(path, bars: 3) do
+        MB::Sound.bpm(100)
+        number_track(MB::Sound::Session.current.arrangement, :x)
+        MB::Sound.bg(:x, MB::Sound.seq(MB::Sound::C4).n4.loop)
+        MB::Sound.tempo(140, over: 1.bars, at: MB::Sound.bar(2))
+      end
+      tempos = read_seq(path).tracks[0].events.grep(::MIDI::Tempo).map { |e| [e.time_from_start, 60_000_000.0 / e.tempo] }
+      expect(tempos.first).to eq([0, 100.0])
+      ramp = tempos.select { |t, _| t > 3840 && t < 7680 }
+      expect(ramp.length).to be > 10
+      expect(ramp.map(&:last)).to eq(ramp.map(&:last).sort)
+      expect(tempos.last[1]).to be_within(0.01).of(140)
+      # Notes stay on their beats through the ramp
+      x = MB::Sound.midi_clip(path, track: 'x', bars: 3, loop: false)
+      expect(x.events.map(&:start)).to eq((0...12).map { |i| i * 1/4r })
+    end
+  end
+
   # Random clips with marks, chords, ties, feel, and generators, saved and
   # read back through midi_clip: the notes come back at their positions
   # and lengths (to the nearest tick), with their velocities (to MIDI's

@@ -84,6 +84,74 @@ module MB
         MB::Sound::MIDI::Import.new(midi_import_path(filename)).tracks
       end
 
+      # Writes a MIDI file (MIDI::Export; design/notes/midi.md, MIDI file
+      # export) to open in a DAW, and to read back with #midi_clip or
+      # #midi_kit.
+      #
+      # A song: with a block (as #render takes one), or with no block the
+      # current set's flow (the console's set, `demo`'s), the song plays
+      # in an offline render (no sound card, no file of audio) and each
+      # set track becomes a MIDI track of what it actually played (scenes,
+      # swaps, launches, generators, transforms, fills), named for it, on
+      # its own channel (drums on 10; +channels: :keep+ keeps the clips'
+      # channels), with the render's tempos (ramps too), meters, and a
+      # marker at each section pass.  Tracks that play no notes (audio,
+      # samples, plain graphs) are listed as skipped.  A flow that loops
+      # (a goto back) ends where it first jumps back; +bars:+ or +to:+
+      # play on through the loops, laid out one after another.  +from:+,
+      # +to:+, +bars:+, and +preroll:+ are #render's window: `from:
+      # :drop` starts the file where the section starts, the song played
+      # unheard up to there.  A section name in place of a clip saves one
+      # pass of it: `save_midi 'drop.mid', :drop`.  +name:+ names the
+      # conductor track.
+      #
+      # A clip, kit, stream, Notes, take, or replay in place of the song
+      # saves it with its own #save_midi (+cycles:+, +bars:+,
+      # +channel:+, +drums:+, +bpm:+, +name:+; see
+      # Sequence::Clip#save_midi).
+      #
+      # An existing file stays unless +overwrite: true+.  Returns a
+      # MIDI::Export::Result, which prints the tracks written.
+      #
+      #     demo :night_bus
+      #     save_midi 'night_bus.mid'                     # the whole flow, once through
+      #     save_midi 'drop.mid', :drop                   # one pass of the drop
+      #     save_midi('song.mid', bars: 16) { bpm 128; bg :bass, seq(A1, C2).n8.loop.synth { |v| v.hz.saw * v.env } }
+      #     save_midi 'riff.mid', seq(A2, ~C3, !E3, G3).n16.loop
+      def save_midi(path, what = nil, bars: nil, from: nil, to: nil, cycles: nil, preroll: true, channels: :tracks, channel: nil, drums: nil,
+                    name: nil, bpm: nil, overwrite: false, &block)
+        section = false
+        if what.is_a?(Symbol)
+          raise ArgumentError, "save_midi #{path.inspect}, #{what.inspect}: the section is where it starts; leave out from:" if from
+          raise ArgumentError, "save_midi #{path.inspect}, #{what.inspect}: one pass of the section is saved; leave out to:" if to
+          from = what
+          section = bars.nil?
+        elsif what
+          raise ArgumentError, 'save_midi takes a clip or a song (a block), not both' if block
+          unless what.respond_to?(:save_midi)
+            raise ArgumentError, "save_midi saves a clip, kit, stream, Notes, take, or a song (a block, or the set's flow); got #{what.class}"
+          end
+          raise ArgumentError, "save_midi of a #{what.class.name.split('::').last}: from:, to:, and preroll: are song options" if from || to || !preroll
+
+          if what.is_a?(Take) || what.is_a?(Take::Replay)
+            return what.save_midi(path, name: name, overwrite: overwrite)
+          end
+          return what.save_midi(path, cycles: cycles, bars: bars, channel: channel, drums: drums, name: name, bpm: bpm, overwrite: overwrite)
+        end
+        raise ArgumentError, 'save_midi of a song: cycles: is for clips (bars: or to: for the song)' if cycles
+        raise ArgumentError, 'save_midi of a song: channel: is for clips (channels: :tracks or :keep)' if channel
+
+        MIDI::Export.check_path(path, overwrite)
+        song = block
+        unless song
+          text = MIDI::Export.set_text(Session.current.arrangement)
+          song = -> { MIDI::Export.play_set(text) }
+        end
+        job = MIDI::Export::SongJob.new(path.to_s, stop_at_jump: bars.nil? && to.nil?, one_section: section, channels: channels, name: name)
+        render_session(MIDI::Export.sink(path), bars: bars, from: from, to: to, preroll: preroll, bpm: bpm, mastering: {}, midi_export: job, &song)
+        job.result
+      end
+
       private def midi_import_path(filename)
         unless filename.to_s.downcase.end_with?('.mid', '.midi')
           raise ArgumentError, "#{filename} is not a MIDI file (expected .mid or .midi)"

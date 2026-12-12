@@ -543,6 +543,12 @@ module MB
           @end_at
         end
 
+        # The timeline position (whole notes) where the form played its
+        # end (#finish_form), or nil (not yet, or stopped).
+        def end_pos
+          @end_pos
+        end
+
         # Stops the form: no more sections launch (what is playing keeps
         # playing).  Scheduled blocks are dropped.
         def stop
