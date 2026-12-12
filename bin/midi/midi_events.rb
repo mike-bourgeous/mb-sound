@@ -42,7 +42,7 @@ MB::Sound.script(
     while (events = midi_in.read)
       events.each_with_index do |e, idx|
         id = "#{MB::U.highlight(frame).strip}.#{MB::U.highlight(idx).strip}"
-        puts "#{('%.2f' % e.time).rjust(5)}: #{id.rjust(6)}: #{e}\e[K"
+        puts "#{('%.3f' % e.time).rjust(5)}: #{id.rjust(6)}: #{e}\e[K"
         midi_out&.write(e.bytes) if e.bytes
       end
 
