@@ -313,7 +313,7 @@ RSpec.describe('UI round 4 feed') do
         k = MB::Sound.tweak(:drums, add: [1/8r, 1/16r, 36], row: :kick)
         expect(k).not_to be_nil
         expect(arr.tracks[:drums].clip.rows[:kick].events.map(&:start)).to eq([0r, 1/8r, 1/4r, 1/2r, 3/4r])
-        expect(arr.tracks[:drums].clip.to_ruby).to start_with('grid(').and include('kick: events(')
+        expect(arr.tracks[:drums].clip.to_ruby).to start_with('grid(').and include('kick: seq(') # (clip-editor-2: seq where the notes fit)
       end
     end
 

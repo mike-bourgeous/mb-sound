@@ -137,6 +137,12 @@ module MB
       # block), and older documents' `Sample#instrument` calls without
       # `one_shot:` load with `one_shot: true`, as they played then
       # (Loader#old_release_arguments).
+      # Format 25 (clip-editor-2, 2026-12-12; the maintainer's "seq when
+      # possible"): a clip without a recipe (a note edit, a capture, a
+      # Clip.new) prints as `seq(C3, E3, G3.n4).n8.loop` when its notes fit
+      # a seq (Sequence::SeqLiteral), else as events(...) with note names
+      # for note numbers (`[0r, 1/8r, C3, 0.75]`; Event.from_row reads a
+      # Note as its number); older documents' numbers load as before.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -165,6 +171,7 @@ module MB
         22 => :sf2_dc,
         23 => :effect_chains,
         24 => :sample_release,
+        25 => :seq_literals,
       }.freeze
       FORMAT = FORMATS.keys.max
 
