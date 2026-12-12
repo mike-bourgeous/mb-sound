@@ -38,6 +38,7 @@ module OneBasedGuard
     'MB::Sound::MIDI::ParamDecoder#claims?(channel)' => 'the wire channel (0..15) of the Event a knob is learning from (MIDI::Event#channel)',
     'MB::Sound::MIDI::ParamDecoder#selected?(channel)' => 'the wire channel (0..15), as MIDI::Event#channel (#selection takes people\'s)',
     'MB::Sound::MIDI::ParamDecoder#pair_state(channel)' => 'the wire channel (0..15), as MIDI::Event#channel (MIDI::Chart#pair_state takes people\'s)',
+    'MB::Sound::MIDI::ParamDecoder#decodes_pair?(channel)' => 'the wire channel (0..15) of the Event a knob reads (MIDI::Event#channel)',
     'MB::Sound::MIDI::ParamDecoder#detected?(channel)' => 'the wire channel (0..15), as MIDI::Event#channel (the knob listing loops over 0..15)',
     'MB::Sound::MIDI::Event#initialize(channel)' => WIRE,
     'MB::Sound::MIDI::Event#with_channel(channel)' => WIRE,

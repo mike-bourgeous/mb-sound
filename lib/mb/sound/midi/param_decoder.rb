@@ -173,8 +173,10 @@ module MB
       # - a second MSB (or LSB) before the first was paired: the first
       #   goes at once, alone; the new one waits;
       # - a new selection or a reset: anything waiting goes first;
-      # - after LONE_LIMIT MSBs in a row with no LSB (a sender that never
-      #   sends LSBs), MSBs go at once; any LSB re-arms the wait;
+      # - after LONE_LIMIT MSBs in a row with no LSB for one parameter (a
+      #   sender that never sends that parameter's LSB), its MSBs go at
+      #   once; any LSB for it re-arms the wait (counted per channel and
+      #   parameter; per channel and controller for pairs);
       # - Data Increment / Decrement (CC 96/97): registered parameters as
       #   RP-018 says (the data byte ignored): RPN 0 steps its LSB (cents),
       #   wrapping at 100 into the MSB; RPN 2, 3, and 4 step the MSB;
@@ -305,8 +307,9 @@ module MB
         # Seconds an MSB waits for its LSB (and an LSB for an MSB).
         WINDOW = 5r / 1000
 
-        # MSBs without LSBs in a row (per channel's data entry, or per
-        # opted-in pair) after which MSBs no longer wait.
+        # MSBs without LSBs in a row (per channel and parameter for Data
+        # Entry, per channel and controller for an opted-in pair) after
+        # which MSBs no longer wait.
         LONE_LIMIT = 3
 
         # The most the 14-bit value may move when its MSB steps by one for
@@ -492,6 +495,16 @@ module MB
           STATES[@state[CHANNELS + (channel.to_i & 15) * 32 + (number & 31)]]
         end
 
+        # True if controller +number+ (0..31, or its LSB 32..63) on
+        # +channel+ (0-based) decodes as a 14-bit pair now: opted in
+        # (#pair), or classified as a pair while detection merges.  A knob
+        # on a plain controller follows the pair's value while this holds.
+        def decodes_pair?(channel, number)
+          return false unless number.is_a?(Integer) && number.between?(0, 63)
+          n = number & 31
+          @pairs[n] || (@merge && @state[CHANNELS + (channel.to_i & 15) * 32 + n] == PAIR)
+        end
+
         # True if controller +number+ (0..31, or 32..63) on +channel+
         # (0-based) is classified as a pair now.
         def detected?(channel, number)
@@ -503,8 +516,8 @@ module MB
         # parameter selection always, Data Entry and Increment/Decrement
         # while a parameter is selected, an opted-in pair's two
         # controllers.  Knobs learning skip these and learn the decoded
-        # parameter.  (Detected pairs aren't claimed: knobs bind them as 7
-        # bits unless asked.)
+        # parameter.  (Detected pairs aren't claimed: a knob learns the
+        # plain controller, which follows the pair by itself.)
         def claims?(channel, number)
           return true if SELECT.key?(number)
           return @selections.selected?(channel.to_i & 15) if number == DATA_MSB || number == DATA_LSB || number == INCREMENT || number == DECREMENT
@@ -539,6 +552,20 @@ module MB
           @values.clear
           @selections.reset
           reset_state
+          self
+        end
+
+        # Forgets how controller pairs were classified (every pair unknown
+        # again, their last values forgotten), keeping selections, values,
+        # and anything waiting.  A take's start does this to its Session
+        # inputs (Session::MidiInput#reset_pairs!), since its replay
+        # starts from an empty decoder.  Returns self.
+        def reset_pairs
+          @state.fill(UNKNOWN)
+          @counter.fill(0)
+          @last_msb.fill(nil)
+          @last_lsb.fill(nil)
+          @pair_sink&.clear_pair_states
           self
         end
 
@@ -652,7 +679,8 @@ module MB
           @wait_byte = Array.new(SLOTS)
           @wait_time = Array.new(SLOTS)
           @deadline = Array.new(SLOTS)
-          @lone = Array.new(SLOTS, 0)
+          @lone = Array.new(SLOTS, 0) # (pair slots; Data Entry counts per parameter in @lone_params)
+          @lone_params = {}
           @state = Array.new(SLOTS, UNKNOWN)
           @counter = Array.new(SLOTS, 0)
           @last_msb = Array.new(SLOTS)
@@ -700,7 +728,7 @@ module MB
             m = msb ? v : @wait_byte[s]
             l = msb ? @wait_byte[s] : v
             clear_wait(s)
-            @lone[s] = 0
+            set_lone(s, ch, 0)
             classify(s, ch, m, l) if s >= CHANNELS && @classify
             give(s, ch, (m << 7) | l, true, true, false, t, t) if decoding?(s)
             return
@@ -712,20 +740,43 @@ module MB
 
           if msb
             if s < CHANNELS || @pairs[(s - CHANNELS) & 31]
-              if @lone[s] >= @lone_limit
+              if lone(s, ch) >= @lone_limit
                 # (a sender that never sends LSBs: no more waiting)
                 give(s, ch, v << 7, true, false, false, t, t)
                 return
               end
             end
           else
-            @lone[s] = 0
+            set_lone(s, ch, 0)
           end
           @wait[s] = msb ? :msb : :lsb
           @wait_byte[s] = v
           @wait_time[s] = t
           @deadline[s] = t + @window
           @waiting << s
+        end
+
+        # MSBs alone in a row for slot +s+ on channel +ch+: per selected
+        # parameter for Data Entry (the maintainer, 2026-12-12: "Per
+        # parameter"; kept beside the value memory, under the same keys,
+        # so it grows only with the parameters that sent an MSB alone), per
+        # channel and controller for pairs.
+        def lone(s, ch)
+          return @lone[s] if s >= CHANNELS
+          kind = @selections.kind(ch) or return 0
+          @lone_params[key(kind, ch, @selections.number(ch))] || 0
+        end
+
+        def set_lone(s, ch, count)
+          if s >= CHANNELS
+            @lone[s] = count
+            return
+          end
+          kind = @selections.kind(ch) or return
+          k = key(kind, ch, @selections.number(ch))
+          # (no entry for a parameter that never sent an MSB alone)
+          return if count == 0 && !@lone_params.key?(k)
+          @lone_params[k] = count
         end
 
         # Classifies pair slot +s+ on channel +ch+ from both halves (+m+,
@@ -782,7 +833,7 @@ module MB
           return unless decode
 
           if w == :msb
-            @lone[s] += 1
+            set_lone(s, ch, lone(s, ch) + 1)
             give(s, ch, byte << 7, true, false, false, at, came)
           else
             kind, number = param_of(s, ch)

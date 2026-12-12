@@ -206,6 +206,41 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
     end
   end
 
+  # (the maintainer, 2026-12-12: "Per parameter")
+  describe 'senders without LSBs, per parameter' do
+    it 'stops waiting for one parameter that sends MSBs alone, while another keeps pairing and a new one waits' do
+      evs = []
+      6.times do |i|
+        t = i * 20
+        evs.concat(nrpn(1, 1, t)) << cc(6, 10 + i, t)                       # (A: 7-bit data, MSBs alone)
+        evs.concat(nrpn(1, 2, t + 2)) << cc(6, 50, t + 2) << cc(38, i, t + 2) # (B: pairs)
+      end
+      evs.concat(nrpn(1, 3, 200)) << cc(6, 70, 200)                           # (C: new, MSB alone)
+      out = decoded(evs)
+      a = out.select { |r| r[1] == 129 }
+      b = out.select { |r| r[1] == 130 }
+      c = out.select { |r| r[1] == 131 }
+      # A's first three wait until B's selection sends them (2 ms, inside
+      # the window); from the fourth they go at once
+      expect(a.map { |r| r[3] }).to eq([2, 22, 42, 60, 80, 100])
+      expect(a.map { |r| r[4] }).to all(eq([:msb_only]))
+      expect(b.map { |r| [r[2], r[3], r[4]] }).to eq((0...6).map { |i| [(50 << 7) | i, i * 20 + 2, []] })
+      expect(c.map { |r| [r[3], r[4]] }).to eq([[200 + w * 1000, [:msb_only]]]) # (a new parameter waits again)
+    end
+
+    it 're-arms a parameter at any LSB for it, and counts pairs per controller' do
+      evs = [*nrpn(1, 1, 0)]
+      4.times { |i| evs << cc(6, 10 + i, 10 + i * 10) }
+      evs << cc(38, 1, 60) << cc(6, 20, 80)
+      times = decoded(evs).map { |r| [r[3], r[4]] }
+      expect(times.last).to eq([80 + w * 1000, [:msb_only]]) # (waiting again)
+      d = described_class.new(pairs: [7])
+      pairs = (0...4).map { |i| cc(7, 10 + i, i * 10) } + [cc(7, 20, 50, ch: 1)]
+      out = d.decode(pairs, 1r).select { |e| e.type == :param }
+      expect(out.map { |e| [e.channel, e.time * 1000] }).to eq([[0, 5], [0, 15], [0, 25], [0, 30], [1, 55]]) # (channel 2's controller 7 counts on its own)
+    end
+  end
+
   describe 'pair detection' do
     # A control surface's bursts: every control that changed, sent
     # together about every 21 ms with one timestamp (the last burst
