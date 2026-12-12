@@ -45,6 +45,7 @@ module OutputSwitchSites
     'lib/mb/sound/playback_methods.rb#live_midi_latency' => 'gives a default session whose output has not opened the :low ' \
                                                             'output (no new session, also pinned); switches only an empty, unpinned one',
     'lib/mb/sound/playback_methods.rb#switch_output' => 'the switch itself (Session.use_output)',
+    'lib/mb/sound/midi_viewer.rb#open_session' => 'bin/midi\'s chart scripts start a fresh session on a NullOutput on purpose and keep the new one',
     'lib/mb/sound/player.rb#new_session' => 'bin/player.rb starts a fresh session per file on purpose and keeps the new one',
     'lib/mb/sound/record_methods.rb#arm' => 'uses Session.current after attaching live MIDI',
     'lib/mb/sound/record_methods.rb#rec' => 'uses Session.current after attaching live MIDI',

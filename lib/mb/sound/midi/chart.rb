@@ -145,20 +145,18 @@ module MB
           self
         end
 
-        # Checks +channel+ (1..16 or nil), raising ArgumentError otherwise.
-        # Returns it.
+        # Checks +channel+ (1..16, or nil for all), raising ArgumentError
+        # with MIDI::Channel's count-from-1 hint otherwise.  Returns it.
         def self.channel!(channel)
-          return nil if channel.nil?
-          unless channel.is_a?(Integer) && channel.between?(1, CHANNELS)
-            raise ArgumentError, "MIDI channels are 1 to #{CHANNELS}, or nil for all of them (got #{channel.inspect})"
-          end
+          Channel.of(channel) unless channel.nil?
           channel
         end
 
         private
 
+        # The table row of people's +channel+ (1..16, nil: ANY).
         def row(channel)
-          channel.nil? ? ANY : Chart.channel!(channel) - 1
+          channel.nil? ? ANY : Channel.of(channel)
         end
 
         def index(number, channel)
