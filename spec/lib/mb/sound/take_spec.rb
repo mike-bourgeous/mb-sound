@@ -379,9 +379,16 @@ RSpec.describe(MB::Sound::Take) do
         'go :one, at: :now',
       ],
       97 => ['tweak :bass, move: 1/16r, notes: 1', 'tweak :bass, add: [3/8r, 1/16r, D4]'],
-      230 => ['tweak :bass, :delete, notes: 0', 'tweak :drums, add: [1/8r, 1/16r, 36], row: :kick'],
+      230 => ['tweak :bass, :delete, notes: 0, on: :now', 'tweak :drums, add: [1/8r, 1/16r, 36], row: :kick'],
       330 => ['tweak :bass, transpose: 12, notes: [0, 2], on: :beat', 'undo'],
+      # (clip-editor-2: the editor's lines land now, its undo too)
+      371 => ['tweak :bass, velocity: 0.3, notes: 0, on: :now'],
+      390 => ['undo on: :now'],
       420 => ['tweak :bass, shift: -1/8r, from: 1/8r', 'tweak :bass, lengthen: 1/16r, notes: 0..1'],
+      # (a stopped track's edit sets the clip its next launch plays)
+      500 => ['stop :bass, on: :now'],
+      510 => ['tweak :bass, transpose: 2, notes: 0, on: :now'],
+      530 => ['bg :bass, on: :now'],
     }
     b = MB::Sound::Take.console_binding
     out = []
@@ -393,7 +400,9 @@ RSpec.describe(MB::Sound::Take) do
     end
     live = SpecBuffers.join(out)
     expect(live.abs.max).to be > 0.01
-    expect(session.arrangement.tracks[:bass].clip.to_ruby).to start_with('events(')
+    expect(session.arrangement.tracks[:bass].clip.to_ruby).to match(/\A(seq|events)\(/)
+    expect(session.arrangement.tweak_history(session.arrangement.tracks[:bass].clip)[1].last).to eq('transpose: 2, notes: 0')
+    expect(session.journal.changes.select { |c| c.subject == :bass }.map(&:kind).last(2)).to eq(%i[stop bg]) # (the edit while stopped started nothing)
 
     r = t.replay
     [[800], *slow_tier([[367, 368]], keep: 0)].each do |sizes|
