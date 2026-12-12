@@ -43,8 +43,9 @@ module MB
         # Landed changes kept (the log pane).
         LANDED = 40
 
-        # MIDI events kept (the MIDI pane).
-        MIDI_EVENTS = 24
+        # MIDI events kept (the MIDI pane; a tall one on bin/midi's chart
+        # screens shows about 35).
+        MIDI_EVENTS = 64
 
         # Columns of a clip's one-line pattern.
         PATTERN = 32
@@ -67,7 +68,6 @@ module MB
           @clip_cache = {}.compare_by_identity
           @midi_seen = nil
           @midi_events = []
-          @ccs = {}
           @live_names = {} # (input name => [checked at, source text]: #source_text)
           # The clip matrix: journal entries per subject that change what
           # it plays ({ subject => { seq => Entry } }; the newest landed
@@ -415,45 +415,63 @@ module MB
 
         # Recent MIDI from the Session's log (its own lock), read from where
         # the last poll stopped: events as text, the last value of each
-        # controller, and the knobs mapped to controllers.  Each event is
-        # [stamp, source, kind, text]: the timeline position, where it came
-        # from (#source_text), :on, :off, :cc, :bend, :pressure, or :other,
-        # and the event with its note name and number (C4 = 60), velocity,
-        # and channel (counted from 1), "D2 38 v64 ch1" (ux-friction-6: the
+        # controller (from the Session's MIDI::Chart), and the knobs mapped
+        # to controllers.  Each event is [stamp, source, kind, text,
+        # seconds]: the timeline position, where it came from
+        # (#source_text), :on, :off, :cc, :bend, :pressure, or :other, the
+        # event with its note name and number (C4 = 60), velocity, and
+        # channel (counted from 1), "D2 38 v64 ch1" (ux-friction-6: the
         # maintainer wanted to see which note numbers his synth and
-        # jack-keyboard send).
+        # jack-keyboard send), and the Session time it landed at as text
+        # ("12.34", seconds; midi-charts-1: the MIDI pane shows it while the
+        # timeline stands, where every stamp is the same).  Realtime
+        # messages (clock, active sensing: 0xF8 and up) are left out, as
+        # bin/midi's charts left them out: a clock would push everything
+        # else out of the list.
         def midi_info(s, knobs)
           n = s.midi_log_length
           @midi_seen = [n - MIDI_EVENTS, 0].max if @midi_seen.nil? || @midi_seen > n
           if n > @midi_seen
             sources = s.midi_log_sources(@midi_seen)
+            frames = s.midi_log_frames(@midi_seen)
+            rate = s.sample_rate.to_f
             s.midi_log(@midi_seen).each_with_index do |(name, _epoch, pos, bytes), i|
-              st, d1, d2 = bytes
-              next unless st
-              ch = " ch#{(st & 15) + 1}"
-              kind, text =
-                case st & 0xF0
-                when 0x90 then d2.to_i > 0 ? [:on, "#{Poll.note_text(d1)} v#{d2}#{ch}"] : [:off, "#{Poll.note_text(d1)} off#{ch}"]
-                when 0x80 then [:off, "#{Poll.note_text(d1)} off#{ch}"]
-                when 0xB0
-                  @ccs[d1] = d2
-                  [:cc, "cc #{d1} = #{d2}#{ch}"]
-                when 0xE0 then [:bend, "bend #{((d2.to_i << 7 | d1.to_i) - 8192)}#{ch}"]
-                when 0xD0 then [:pressure, "pressure #{d1}#{ch}"]
-                when 0xA0 then [:pressure, "#{Poll.note_text(d1)} pressure #{d2}#{ch}"]
-                when 0xC0 then [:other, "program #{d1.to_i + 1}#{ch}"]
-                else [:other, bytes.map { |b| format('%02X', b) }.join(' ')]
-                end
+              kind, text = Poll.midi_text(bytes)
+              next unless kind
               stamp = (Session::Stamp.at(pos, s.transport).to_s rescue '')
-              @midi_events << [stamp.freeze, source_text(s, name, sources[i]), kind, text.freeze].freeze
+              f = frames[i]
+              secs = f && rate > 0 ? format('%.2f', f / rate) : ''
+              @midi_events << [stamp.freeze, source_text(s, name, sources[i]), kind, text.freeze, secs.freeze].freeze
             end
             @midi_events.shift while @midi_events.length > MIDI_EVENTS
             @midi_seen = n
           end
           mapped = knobs.filter_map { |name, k| [name, k.spec.cc] if k.spec.cc }.freeze
-          MidiInfo.new(events: @midi_events.dup.freeze, ccs: @ccs.dup.freeze, mapped: mapped)
+          MidiInfo.new(events: @midi_events.dup.freeze, ccs: s.midi_chart.ccs.freeze, mapped: mapped)
         rescue StandardError
           nil
+        end
+
+        # MIDI message +bytes+ (Integers) as the MIDI pane shows it: [kind,
+        # text], kind :on, :off, :cc, :bend, :pressure, or :other, the text
+        # with the note's name and number (C4 = 60), velocity, and channel
+        # (counted from 1), "D2 38 v64 ch1"; nil for nothing and for
+        # realtime messages (0xF8 and up: clock, active sensing).
+        # bin/midi's chart scripts print their plain lines with it.
+        def self.midi_text(bytes)
+          st, d1, d2 = bytes
+          return nil if st.nil? || st >= 0xF8
+          ch = " ch#{(st & 15) + 1}"
+          case st & 0xF0
+          when 0x90 then d2.to_i > 0 ? [:on, "#{Poll.note_text(d1)} v#{d2}#{ch}"] : [:off, "#{Poll.note_text(d1)} off#{ch}"]
+          when 0x80 then [:off, "#{Poll.note_text(d1)} off#{ch}"]
+          when 0xB0 then [:cc, "cc #{d1} = #{d2}#{ch}"]
+          when 0xE0 then [:bend, "bend #{((d2.to_i << 7 | d1.to_i) - 8192)}#{ch}"]
+          when 0xD0 then [:pressure, "pressure #{d1}#{ch}"]
+          when 0xA0 then [:pressure, "#{Poll.note_text(d1)} pressure #{d2}#{ch}"]
+          when 0xC0 then [:other, "program #{d1.to_i + 1}#{ch}"]
+          else [:other, bytes.map { |b| format('%02X', b) }.join(' ')]
+          end
         end
 
         # A note number as the MIDI pane shows it: its name and the number,

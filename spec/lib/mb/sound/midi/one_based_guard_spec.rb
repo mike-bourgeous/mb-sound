@@ -23,6 +23,10 @@ module OneBasedGuard
   INTERNAL = 'internal: given the wire\'s 0-based channel after a user-facing method converted it (MIDI::Channel.of)'
   AUDIO = 'an audio channel index or count, not a MIDI channel'
   ALLOWED = {
+    'MB::Sound::MIDI::Chart#row(channel)' => 'private: the 1-based channel a public MIDI::Chart method took, converted here by MIDI::Channel.of',
+    'MB::Sound::MIDI::Chart#index(channel)' => 'private: the 1-based channel a public MIDI::Chart method took, passed to #row',
+    'MB::Sound::MIDI::Chart#set_cc(channel)' => INTERNAL,
+    'MB::Sound::MIDI::Chart#set_note(channel)' => INTERNAL,
     'MB::Sound::MIDI::Event#initialize(channel)' => WIRE,
     'MB::Sound::MIDI::Event#with_channel(channel)' => WIRE,
     'MB::Sound::MIDI::Event.bend(channel)' => WIRE,
@@ -174,6 +178,16 @@ RSpec.describe('MIDI channels and programs count from 1 (guard)', :aggregate_fai
       'MB::Sound::SignalEvents::NoteSource#initialize(channel)' => ->(n) { 100.hz.sine.detect.notes(:up, channel: n) },
       'MB::Sound::MidiOutMethods#midi_out(channel)' => ->(n) { MB::Sound.midi_out(channel: n, log: true) },
       'MB::Sound::MidiOutMethods#midi_out(program)' => ->(n) { MB::Sound.midi_out(program: n, log: true) },
+      'MB::Sound::MIDI::Chart#cc(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.cc(1, channel: n) },
+      'MB::Sound::MIDI::Chart#cc_frame(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.cc_frame(1, channel: n) },
+      'MB::Sound::MIDI::Chart#ccs(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.ccs(channel: n) },
+      'MB::Sound::MIDI::Chart#velocity(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.velocity(60, channel: n) },
+      'MB::Sound::MIDI::Chart#held?(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.held?(60, channel: n) },
+      'MB::Sound::MIDI::Chart#note_frame(channel)' => ->(n) { MB::Sound::MIDI::Chart.new.note_frame(60, channel: n) },
+      'MB::Sound::MIDI::Chart.channel!(channel)' => ->(n) { MB::Sound::MIDI::Chart.channel!(n) },
+      'MB::Sound::UI::Panes::MidiCCs#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::MidiCCs.new(channel: n) },
+      'MB::Sound::UI::Panes::MidiNotes#initialize(channel)' => ->(n) { MB::Sound::UI::Panes::MidiNotes.new(channel: n) },
+      'MB::Sound::MidiViewer#initialize(channel)' => ->(n) { MB::Sound::MidiViewer.new(nil, chart: :ccs, channel: n) },
       'MB::Sound::MIDI::Destination#initialize(channel)' => ->(n) { MB::Sound::MIDI::Destination.new(channel: n, log: true) },
       'MB::Sound::MIDI::Destination#initialize(program)' => ->(n) { MB::Sound::MIDI::Destination.new(program: n, log: true) },
       'MB::Sound::MIDI::Destination.check_channel(channel)' => ->(n) { MB::Sound::MIDI::Destination.check_channel(n) },

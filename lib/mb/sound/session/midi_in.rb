@@ -84,6 +84,22 @@ module MB
           @midi_lock.synchronize { @midi_log_sources[from..] || [] }
         end
 
+        # The Session frame each #midi_log row landed on, from row +from+
+        # on (one per row, like #midi_log_sources: for the terminal UI's
+        # MIDI monitor, which shows seconds while the timeline stands; not
+        # saved in takes).
+        def midi_log_frames(from = 0)
+          @midi_lock.synchronize { @midi_log_frames[from..] || [] }
+        end
+
+        # The last value of every MIDI controller and the last velocity of
+        # every note on any of this Session's MIDI inputs (a MIDI::Chart,
+        # written by the render thread, read without a lock; the terminal
+        # UI's :midi_ccs and :midi_notes panes).
+        def midi_chart
+          @midi_chart
+        end
+
         # The number of events in #midi_log so far.
         def midi_log_length
           @midi_lock.synchronize { @midi_log.length }
@@ -119,6 +135,8 @@ module MB
           @midi_pump = [].freeze # (#midi_inputs in the order #pump_midi reads them)
           @midi_log = []
           @midi_log_sources = [] # (#midi_log_sources)
+          @midi_log_frames = [] # (#midi_log_frames)
+          @midi_chart = MIDI::Chart.new
           @replay_mode = false
         end
 
@@ -212,14 +230,17 @@ module MB
         def log_midi(input, events)
           rows = []
           sources = []
+          frames = []
           events.each do |s|
             next unless s.event.bytes
             rows << [input.name, s.epoch, s.pos, s.event.bytes.bytes.freeze].freeze
             sources << input.source_of(s)
+            frames << s.frame
           end
           @midi_lock.synchronize {
             @midi_log.concat(rows)
             @midi_log_sources.concat(sources)
+            @midi_log_frames.concat(frames)
           }
         end
       end

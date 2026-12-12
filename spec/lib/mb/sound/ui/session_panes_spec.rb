@@ -552,7 +552,8 @@ RSpec.describe('UI session panes', :aggregate_failures) do
     expect(session.midi_log_sources).to eq(%i[input input input keyboard])
     poll = ui::Poll.new(session)
     midi = poll.call[0].midi
-    expect(midi.events.map { |e| e[1..] }).to eq([
+    expect(midi.events.map { |e| e[4] }).to eq(%w[0.01 0.02 0.03 0.04]) # (the Session's seconds: midi-charts-1)
+    expect(midi.events.map { |e| e[1..3] }).to eq([
       ['jack-keyboard', :on, 'D2 38 v64 ch1'],
       ['jack-keyboard', :off, 'D2 38 off ch1'],
       ['jack-keyboard', :on, 'E2 40 v100 ch10'],
@@ -562,6 +563,8 @@ RSpec.describe('UI session panes', :aggregate_failures) do
     lines = draw(:midi, snap_with(midi: midi), 50, 6)
     expect(ui.panes.fetch(:midi).title).to eq('midi in')
     expect(lines[0]).to match(/\A1:1\S* +D2 38 v64 ch1 jack-keyboard\z/) # (the stamp: where on the timeline)
+    standing = draw(:midi, snap_with(midi: midi).with(playing: false), 50, 6)
+    expect(standing[0]).to match(/\A0\.01 +D2 38 v64 ch1 jack-keyboard\z/) # (the timeline stands: the Session's seconds)
     expect(lines[3]).to match(/C4 60 v96 ch1 keys\z/)
 
     # The keys pane: the last note in from outside it, even below its keys

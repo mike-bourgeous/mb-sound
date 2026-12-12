@@ -288,6 +288,27 @@ RSpec.describe('script runner scripts', :smoke) do
     end
   end
 
+  # bin/midi's charts read a MIDI file in real time to its end as plain
+  # lines, then print the chart (midi-charts-1; the screens:
+  # spec/bin/midi/midi_cc_chart_spec.rb and midi_note_chart_spec.rb), about
+  # 3 s each on the wall clock
+  describe 'bin/midi charts (plain lines)' do
+    runs.add('midi_cc_chart plain', 'bin/midi/midi_cc_chart.rb --no-ui spec/test_data/mod_wheel.mid', env: shared_env)
+    runs.add('midi_note_chart plain', 'bin/midi/midi_note_chart.rb --no-ui spec/test_data/fast_note_velocity.mid', env: shared_env)
+
+    it 'reads a file with controllers to its end and prints the CC chart', smoke_run: 'midi_cc_chart plain' do
+      text, status = runs.take('midi_cc_chart plain')
+      expect(status).to be_success, text
+      expect(MB::U.remove_ansi(text)).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'cc 1 = ', 'CCs │')
+    end
+
+    it 'reads a file with notes to its end and prints the note chart', smoke_run: 'midi_note_chart plain' do
+      text, status = runs.take('midi_note_chart plain')
+      expect(status).to be_success, text
+      expect(MB::U.remove_ansi(text)).to include('Reading MIDI from spec/test_data/fast_note_velocity.mid', ' off ch2', '### │')
+    end
+  end
+
   # The dropout probe plays live (it refuses renders): a few seconds on
   # miniaudio's null device with stalls injected, about 10 s
   describe 'bin/dropout_probe.rb' do

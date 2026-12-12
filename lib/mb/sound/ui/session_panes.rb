@@ -469,7 +469,10 @@ module MB
         # (the connected port, "keys" for the terminal keyboard; Poll's
         # MidiInfo; ux-friction-6, the maintainer: "keys UI doesn't show
         # incoming MIDI events ... I want to see what events are coming in
-        # from jack-keyboard").  `ui.show :midi` puts it on any screen.
+        # from jack-keyboard").  While the timeline stands, the Session's
+        # seconds stand in for the timeline stamp (midi-charts-1: bin/midi's
+        # chart screens use this pane as their event log).  `ui.show :midi`
+        # puts it on any screen.
         class Midi < Pane
           def initialize = super(:midi, rate: 8, height: 8, width: 36, title: 'midi in', min_height: 2,
                                         description: 'MIDI in: controllers mapped to knobs (hardware vs knob) and the latest events, note name and number (C4 = 60), velocity, channel, port')
@@ -497,7 +500,11 @@ module MB
               y += 1
             end
             rows = c.h - y
-            m.events.last(rows).each do |stamp, src, kind, text|
+            # (while the timeline stands every stamp is the same: the
+            # Session's seconds instead; midi-charts-1)
+            standing = !s.playing
+            m.events.last(rows).each do |stamp, src, kind, text, secs|
+              stamp = secs if standing && secs && !secs.empty?
               x = c.line(y, [stamp.ljust(6), :dim], ' ')
               x = c.text(x, y, text, kind == :on ? :name : kind == :cc ? :key : :dim)
               c.text_fit(x + 1, y, src.to_s, [c.w - x - 1, 0].max, :dim)
