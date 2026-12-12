@@ -287,8 +287,8 @@ RSpec.describe(MB::Sound::MIDI::SysExCapture, :aggregate_failures) do
 
     it 'raises with the sources when nothing matches' do
       expect { described_class.sources('Launchkey') }.to raise_error(MB::Sound::MIDI::Ports::NotFound, /No MIDI source matches "Launchkey".*^  USB MIDI +Port 1 · Port 2$/m)
-      expect { described_class.sources(/Launchkey/) }.to raise_error(ArgumentError, /No MIDI source matches.*1: USB MIDI:Port 1/m)
-      expect { described_class.sources(7) }.to raise_error(ArgumentError, /No MIDI source matches 7/)
+      expect { described_class.sources(/Launchkey/) }.to raise_error(ArgumentError, /No MIDI source matches \/Launchkey\/\.  Sources:\n  Midi Through  Port-0\n  USB MIDI      Port 1 · Port 2\z/)
+      expect { described_class.sources(7) }.to raise_error(ArgumentError, /No MIDI source matches 7 \(sources count from 0 to 2, in sysex.ports' order\)/)
       expect { described_class.sources(1.5) }.to raise_error(ArgumentError, /part of a name/)
     end
 

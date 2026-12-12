@@ -121,12 +121,18 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
     expect(written.length).to eq(3)
   end
 
-  it 'lists the MIDI sources, numbered, or the destinations' do
-    allow(MB::Sound::MIDI::Input).to receive(:ports).and_return(['Midi Through:Port-0 14:0', 'USB MIDI:Port 1 24:0'])
-    expect { expect(MB::Sound.sysex.ports).to eq(['Midi Through:Port-0 14:0', 'USB MIDI:Port 1 24:0']) }
-      .to output("   0: Midi Through:Port-0 14:0\n   1: USB MIDI:Port 1 24:0\n").to_stdout
-    allow(MB::Sound::MIDI::Output).to receive(:ports).and_return(['SQ-80'])
-    expect { MB::Sound.sysex.ports(:out) }.to output("   0: SQ-80\n").to_stdout
+  # (midi-port-list-1: grouped by device; the returned names keep the
+  # order capture(from: Integer) counts in)
+  it 'lists the MIDI sources or the destinations grouped by device, returning names in capture(from:) order' do
+    row = ->(name, dir) { MB::Sound::MIDI::Ports.send(:rows, [name], :alsa, dir).first }
+    ins = ['Midi Through:Midi Through Port-0 14:0', 'USB MIDI:USB MIDI Port 1 24:0', 'USB MIDI:USB MIDI Port 2 24:1'].map { |n| row.(n, :in) }
+    allow(MB::Sound::MIDI::SysExCapture).to receive(:sources).with(nil, api: nil).and_return(ins)
+    expect { expect(MB::Sound.sysex.ports).to eq(ins.map(&:name)) }
+      .to output("  Midi Through  Port-0\n  USB MIDI      Port 1 · Port 2\n").to_stdout
+    allow(MB::Sound::MIDI::Ports).to receive(:list).with(:out, api: nil).and_return([row.('Synth Box:Synth Box MIDI 1 28:0', :out)])
+    expect { MB::Sound.sysex.ports(:out) }.to output("  Synth Box  MIDI 1\n").to_stdout
+    allow(MB::Sound::MIDI::Ports).to receive(:list).with(:out, api: nil).and_return([])
+    expect { MB::Sound.sysex.ports(:out) }.to output("  (no MIDI destinations)\n").to_stdout
     expect { MB::Sound.sysex.ports(:sideways) }.to raise_error(ArgumentError, /:in.*:out/)
   end
 
@@ -194,9 +200,10 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
       expect(MB::Sound.sysex.dev('Some Synth').kind).to be_nil
       expect(MB::Sound.sysex.device('USB 1', kind: :b_control).kind).to eq('B-Control')
       expect { MB::Sound.sysex.device('USB', kind: :nope) }.to raise_error(ArgumentError, /No SysEx reader named :nope \(readers: .*B-Control/)
-      allow(MB::Sound::MIDI::Input).to receive(:ports).and_return(['Midi Through:Port-0 14:0', 'BCF2000:BCF2000 MIDI 1 20:0'])
-      allow(MB::Sound::MIDI::Output).to receive(:ports).and_return(['BCF2000:BCF2000 MIDI 1 20:0'])
-      expect { bcf.ports }.to output("  in:  BCF2000:BCF2000 MIDI 1 20:0\n  out: BCF2000:BCF2000 MIDI 1 20:0\n").to_stdout
+      row = ->(name, dir) { MB::Sound::MIDI::Ports.send(:rows, [name], :alsa, dir).first }
+      allow(MB::Sound::MIDI::Ports).to receive(:list).with(:in, api: nil).and_return(['Midi Through:Midi Through Port-0 14:0', 'BCF2000:BCF2000 Port 1 20:0'].map { |n| row.(n, :in) })
+      allow(MB::Sound::MIDI::Ports).to receive(:list).with(:out, api: nil).and_return([])
+      expect { bcf.ports }.to output("  in:\n    BCF2000  Port 1\n  out: (none)\n").to_stdout
     end
 
     it 'asks for the preset being edited and returns it as one dump, saved as one file' do

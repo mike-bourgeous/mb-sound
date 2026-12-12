@@ -72,8 +72,10 @@ MB::Sound.script(
   show = ->(row) { out.puts fmt.ansi(row, color: color) }
   note = ->(text, time, role = :dim) { show.(fmt.notice(text, time: time, role: role)) }
 
-  midi_in = MB::Sound::MIDI::RealtimeReader.new(input)
-  out.puts midi_in.file? ? "Reading MIDI from #{input}" : "Reading live MIDI#{input ? " from #{input}" : ''}"
+  # (live input prints its own lines: where to connect, the sources, and
+  # "Reading live MIDI ..."; MIDI::Input.open_live)
+  midi_in = MB::Sound::MIDI::RealtimeReader.new(input, color: color)
+  out.puts MB::Sound::MIDI::Input.reading_text(nil, file: input) if midi_in.file?
 
   if p.forward || p.forward_to
     # (:raw: forwarded as they arrived; the default restrikes overlapping

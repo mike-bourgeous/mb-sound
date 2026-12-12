@@ -35,8 +35,10 @@ module MB
         # never finds an event's time already passed.
         LIVE_LATENCY = 10r / 1000
 
-        def initialize(input = nil, poll: 0.002)
-          @source = RealtimeReader.source(input, latency: LIVE_LATENCY)
+        # +:note+ and +:color+ go to MIDI::Input.open_live for live input
+        # (what it prints).
+        def initialize(input = nil, poll: 0.002, note: nil, color: nil)
+          @source = RealtimeReader.source(input, latency: LIVE_LATENCY, note: note, color: color)
           @owned_input = @source.input unless @source.is_a?(FileSource)
 
           @stream = Stream.new(@source)
@@ -49,14 +51,15 @@ module MB
         # .midi), else a LiveSource (:exact timing, +:latency+ as
         # LiveSource takes it: nil for one read) on a live input opened
         # with MIDI::Input.open_live(+input+) (part of a source's name, or
-        # nil for a port to connect to), which the caller closes with the
-        # source's #input (see #close).  RealtimeReader and MidiViewer
-        # (bin/midi's chart screens) read their input through this.
-        def self.source(input, latency: nil)
+        # nil for a port to connect to; +:note+ and +:color+ as open_live
+        # takes them), which the caller closes with the source's #input
+        # (see #close).  RealtimeReader and MidiViewer (bin/midi's chart
+        # screens) read their input through this.
+        def self.source(input, latency: nil, note: nil, color: nil)
           if file?(input)
             FileSource.new(input)
           else
-            LiveSource.new(Input.open_live(input), timing: :exact, latency: latency)
+            LiveSource.new(Input.open_live(input, note: note, color: color), timing: :exact, latency: latency)
           end
         end
 

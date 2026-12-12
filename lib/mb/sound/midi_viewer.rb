@@ -120,7 +120,7 @@ module MB
       # A fresh default Session, its live MIDI input attached (a file waits
       # for #attach_file, so it starts once the screen is up).
       def open_session
-        @source = MIDI::RealtimeReader.source(@midi)
+        @source = MIDI::RealtimeReader.source(@midi, note: channel_text)
         @stream = MIDI::Stream.new(@source)
         Session.use_output(@audio ? @audio.call : NullOutput.new(channels: 2, sleep: true), chosen: false)
         @session = Session.default
@@ -148,9 +148,13 @@ module MB
         end
       end
 
-      # What is read, for the status line and the plain output's first line.
+      # What is read, for the status line: "Reading MIDI from PATH", or
+      # live "Reading live MIDI" (from the source it connected to).
       def what
-        file? ? "Reading MIDI from #{@midi}" : "Reading live MIDI#{@midi ? " from #{@midi}" : ' (connect a source to its port)'}"
+        return "Reading MIDI from #{@midi}" if file?
+
+        from = @source && !@source.is_a?(MIDI::FileSource) ? @source.input.connected_to : nil
+        "Reading live MIDI#{" from #{from}" if from}"
       end
 
       def channel_text
@@ -161,7 +165,8 @@ module MB
       # pane shows it, with the seconds it landed at (only the channel's
       # with a channel); Ctrl-C stops.
       def run_plain
-        @output.puts "#{what} (#{channel_text})"
+        # (live input printed its line when it opened: MIDI::Input.open_live)
+        @output.puts MIDI::Input.reading_text(nil, file: @midi, note: channel_text) if file?
         old = Signal.trap('INT') { quit! }
         attach_file
         seen = 0

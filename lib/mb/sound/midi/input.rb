@@ -157,22 +157,41 @@ module MB
           end
 
           # Opens an input for a script: connected to +connect+ (part of a
-          # source's name) if given, else a virtual port, printing where to
-          # connect MIDI and which sources exist (for bin/midi scripts).
-          def open_live(connect = nil)
+          # source's name) if given, else a virtual port, and prints what it
+          # reads: "Reading live MIDI from NAME (JACK; Ctrl-C quits)" when
+          # connected, else the waiting notice (.waiting_notice), a blank
+          # line, and "Reading live MIDI (Ctrl-C quits)".  +note+ adds a
+          # word to that line's parentheses (the charts' "all channels");
+          # +color+ (default ColorPolicy.color?) colors the notice.  The
+          # one wording of the bin/midi scripts' first lines (.reading_text;
+          # a file's is "Reading MIDI from PATH").
+          def open_live(connect = nil, note: nil, color: nil)
             input = new(connect: connect)
             if input.connected_to
-              puts "Reading MIDI from #{input.connected_to} (#{input.api})"
+              puts reading_text(input.connected_to, api: input.api, note: note)
             else
               sources = begin
                 Ports.list(:in, api: input.api).reject(&:own)
               rescue FastMIDI::Error, FastAudio::Error
                 []
               end
-              puts waiting_notice(input.port, input.api, sources)
-              puts unless sources.empty?
+              puts waiting_notice(input.port, input.api, sources, color: color.nil? ? ColorPolicy.color? : color)
+              puts
+              puts reading_text(nil, note: note)
             end
             input
+          end
+
+          # The line a bin/midi script prints for what it reads: "Reading
+          # MIDI from PATH" for a +file+, "Reading live MIDI from NAME
+          # (JACK; Ctrl-C quits)" for a live source by +name+, "Reading live
+          # MIDI (Ctrl-C quits)" for a port waiting for one; +note+ joins
+          # the parentheses ("all channels").
+          def reading_text(name, api: nil, note: nil, file: nil)
+            return "Reading MIDI from #{file}#{" (#{note})" if note}" if file
+
+            parts = [(API_NAMES.fetch(api, api.to_s) if name && api), note, 'Ctrl-C quits'].compact
+            "Reading live MIDI#{" from #{name}" if name} (#{parts.join('; ')})"
           end
 
           private

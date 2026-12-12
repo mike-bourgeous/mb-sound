@@ -101,9 +101,10 @@ module MB
             found = found.reject { |p| own_port?(p) }
             return found unless found.empty?
 
-            names = Ports.list(:in, api: api).reject { |p| own_port?(p) }.map(&:name)
+            rows = Ports.list(:in, api: api).reject { |p| own_port?(p) }
             what = from.nil? ? 'No MIDI sources found' : "No MIDI source matches #{from.inspect}"
-            raise Ports::NotFound.new("#{what}.  Sources:\n#{names.empty? ? '  (none)' : names.each_with_index.map { |n, i| "  #{i}: #{n}" }.join("\n")}", names)
+            what += " (sources count from 0 to #{rows.length - 1}, in sysex.ports' order)" if from.is_a?(Integer) && !rows.empty?
+            raise Ports::NotFound.new("#{what}.  Sources:\n#{Ports.error_list(rows)}", rows.map(&:name))
           end
 
           # True if +port+ (a MIDI::Ports::Port) belongs to this process (our

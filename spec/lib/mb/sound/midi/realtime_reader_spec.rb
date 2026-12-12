@@ -39,7 +39,7 @@ RSpec.describe(MB::Sound::MIDI::RealtimeReader) do
     it 'reads live MIDI from a source by name, leaving out realtime messages' do
       keyboard = MB::Sound::FastMIDI::Output.new(:jack, 'mbspec_rtkeys', nil, 'out')
       reader = nil
-      expect { reader = MB::Sound::MIDI::RealtimeReader.new('mbspec_rtkeys') }.to output(/Reading MIDI from mbspec_rtkeys/).to_stdout
+      expect { reader = MB::Sound::MIDI::RealtimeReader.new('mbspec_rtkeys') }.to output(/\AReading live MIDI from mbspec_rtkeys:out \(JACK; Ctrl-C quits\)\n\z/).to_stdout
       expect(reader.file?).to eq(false)
       expect(reader.read(wait: false)).to eq([])
 
@@ -67,7 +67,7 @@ RSpec.describe(MB::Sound::MIDI::RealtimeReader) do
       old_timing = ENV.delete('MIDI_TIMING')
       out = MB::Sound::MIDI::Output.new(port_name: 'mbspec_spacing', api: :jack)
       reader = nil
-      expect { reader = MB::Sound::MIDI::RealtimeReader.new('mbspec_spacing') }.to output(/Reading MIDI from .*mbspec_spacing/).to_stdout
+      expect { reader = MB::Sound::MIDI::RealtimeReader.new('mbspec_spacing') }.to output(/Reading live MIDI from .*mbspec_spacing/).to_stdout
       expect(reader.source.timing).to eq(:exact)
       rate = MB::Sound::Jack.info[:sample_rate]
       period = MB::Sound::Jack.info[:buffer_size]

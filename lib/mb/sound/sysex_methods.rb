@@ -42,8 +42,8 @@ module MB
         # sent one text line per message, goes in one file), printing what
         # came from which MIDI port.  +from+: nil listens on every MIDI
         # source; part of a source's name (any case) listens on every
-        # source matching it; an Integer on that source (sysex.ports lists
-        # them).  Ends after +timeout+ seconds (nil: never), +count+
+        # source matching it; an Integer on that source (its index in the
+        # names sysex.ports returns).  Ends after +timeout+ seconds (nil: never), +count+
         # dumps (nil: no limit), or `sysex.stop`.  +path+ names the first
         # file (later ones get -2, -3, ...); by default files go in +dir+,
         # else tmp/sysex/ of the main checkout (the handoff inbox), named by
@@ -164,18 +164,32 @@ module MB
         # The latest send (MIDI::SysExSend; prints its status), or nil.
         def sending = @send
 
-        # Lists the MIDI sources a capture can listen on (+direction+ :in),
-        # or the destinations sends go to (:out), numbered, and returns
-        # their names (+api+ as for #capture).
+        # Prints the MIDI sources a capture can listen on (+direction+ :in),
+        # or the destinations sends go to (:out), grouped by device
+        # (MIDI::Ports.grouped), and returns their full names: the index
+        # of a source in that Array is what `capture(from: 2)` takes (the
+        # order of SysExCapture.sources; this process's own ports left
+        # out).  +api+ as for #capture.
         def ports(direction = :in, api: nil)
           unless %i[in out].include?(direction)
             raise ArgumentError, "sysex.ports lists :in (sources) or :out (destinations) (got #{direction.inspect})"
           end
 
-          names = direction == :in ? MIDI::Input.ports(api: api) : MIDI::Output.ports(api: api)
-          names.each_with_index { |n, i| puts format('  %2d: %s', i, n) }
-          puts "  (no MIDI #{direction == :in ? 'sources' : 'destinations'})" if names.empty?
-          names
+          rows = if direction == :in
+                   begin
+                     MIDI::SysExCapture.sources(nil, api: api)
+                   rescue MIDI::Ports::NotFound
+                     []
+                   end
+                 else
+                   MIDI::Ports.list(:out, api: api).reject(&:own)
+                 end
+          if rows.empty?
+            puts "  (no MIDI #{direction == :in ? 'sources' : 'destinations'})"
+          else
+            MIDI::Ports.grouped(rows).print
+          end
+          rows.map(&:name)
         end
 
         # The messages of the .syx file at +path+ (a MIDI::SysEx::Dump: one
@@ -367,12 +381,18 @@ module MB
         end
         alias tx transmit
 
-        # Lists the device's MIDI sources and destinations.  Returns nil.
+        # Lists the device's MIDI sources and destinations, grouped by
+        # device (MIDI::Ports.grouped).  Returns nil.
         def ports
-          ins = MIDI::Input.ports(api: @api).select { |n| match?(n) }
-          outs = MIDI::Output.ports(api: @api).select { |n| match?(n) }
-          puts "  in:  #{ins.empty? ? '(none)' : ins.join(', ')}"
-          puts "  out: #{outs.empty? ? '(none)' : outs.join(', ')}"
+          { 'in' => :in, 'out' => :out }.each do |label, dir|
+            rows = MIDI::Ports.list(dir, api: @api).reject(&:own).select { |p| match?(p.name) }
+            if rows.empty?
+              puts "  #{label}: (none)"
+            else
+              puts "  #{label}:"
+              MIDI::Ports.grouped(rows).print(indent: 4)
+            end
+          end
           nil
         end
 

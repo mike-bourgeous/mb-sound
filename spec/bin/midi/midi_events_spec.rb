@@ -157,13 +157,13 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     it 'lists the sources grouped by device in a terminal while it waits, with an example line' do
       two_sources
       status = pty_script(script, rows: 30, cols: 80) do |text, w, wait|
-        expect(wait.('e.g. ')).to eq(true), text.call
+        expect(wait.('Reading live MIDI (Ctrl-C quits)')).to eq(true), text.call
         screen = text.call.lines.map(&:rstrip).join("\n")
         expect(screen).to match(/^Waiting for MIDI on midi_events:midi_in \(JACK\)$/)
         expect(screen).to include('Connect a source to that port, or pass part of a name:')
         expect(screen).to match(/^  mbspec_pads +Pads Out$/)
         expect(screen).to match(/^  mbspec_keys +MIDI 1$/) # (the client's name repeated in the port's left out)
-        expect(screen).to match(%r{^  e\.g\. bin/midi/midi_events\.rb \S+$})
+        expect(screen).to match(%r{^  e\.g\. bin/midi/midi_events\.rb \S+\n\nReading live MIDI \(Ctrl-C quits\)$})
         w.write("\x03") # (Ctrl-C)
       end
       expect(status).to be_success
