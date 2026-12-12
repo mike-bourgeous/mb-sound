@@ -27,8 +27,10 @@ RSpec.describe('bin/midi/midi_cc_chart.rb', :aggregate_failures) do
       %w[MIDI\ CCS MIDI\ IN MESSAGES].each { |s| expect(wait.(s)).to eq(true), "#{s}\n#{text.call}" }
       expect(wait.(/^ 70 +(· +){4}100 /)).to eq(true), text.call # (row 70, column 4: CC 74)
       expect(wait.(/^  0 +· +64 +· +· +· +· +· +90 /)).to eq(true), text.call
-      expect(wait.('cc 1 = 64 ch2 file')).to eq(true), text.call
-      expect(text.call).to include('cc 74 = 100 ch1 file', 'last cc 7 = 90 ch1', 'ccs.mid · all channels')
+      expect(wait.('cc 1 Mod Wheel = 64 ch2 file')).to eq(true), text.call
+      expect(text.call).to include('cc 74 Brightness = 100 ch1 file', 'last cc 7 Volume = 90 ch1', 'ccs.mid · all channels', 'CC HISTORY')
+      expect(text.call).to match(/│cc 7 +Volume .* 90 ch1/).and match(/│cc 74 +Brightness .* 100 ch1/) # (the history beside the chart, newest first)
+      expect(text.call.index(/│cc 7 /)).to be < text.call.index(/│cc 1 /)
       w.write('?')
       expect(wait.(/MIDI chart.*q Esc +quit/m)).to eq(true), text.call
       w.write("\e") # (closes the list: back to the chart's keys)
@@ -45,7 +47,10 @@ RSpec.describe('bin/midi/midi_cc_chart.rb', :aggregate_failures) do
     status = pty_script(script, '--channel', '2', path, rows: 24, cols: 80, after: ->(t) { after = t }) do |text, _w, wait|
       expect(wait.('MIDI CCS CH2')).to eq(true), text.call
       expect(wait.(/^  0 +· +64( +·){8} *$/)).to eq(true), text.call # (channel 2's CC 1; channel 1's CC 7 left out)
-      expect(text.call).to include('MIDI IN')
+      expect(wait.('cc 1 Mod Wheel = 64 ch2 file')).to eq(true), text.call
+      expect(text.call).to include('MIDI IN', 'showing ch2 only')
+      expect(text.call).not_to include('ch1 file') # (the log shows channel 2 only too)
+      expect(text.call).not_to include('CC HISTORY') # (80x24: the chart needs the room)
       expect(text.call.lines.length).to eq(24)
     end
     expect(status).to be_success # (it exits by itself after the file)
@@ -66,17 +71,19 @@ RSpec.describe('bin/midi/midi_cc_chart.rb', :aggregate_failures) do
     expect(status).to be_success, err
     expect(out).not_to include("\e[?1049h") # (no screen)
     expect(out).to include("Reading MIDI from #{path} (all channels)")
-    expect(out).to match(/^ +0\.\d\d  cc 74 = 100 ch1$/).and match(/^ +0\.\d\d  cc 1 = 64 ch2$/)
+    expect(out).to match(/^ +0\.\d\d  cc 74 Brightness = 100 ch1$/).and match(/^ +0\.\d\d  cc 1 Mod Wheel = 64 ch2$/)
     expect(out).to match(/^ 70 +│ +│ +│ +│ +│ 100/)
 
     out, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, '--channel', '2', path)
     expect(status).to be_success, err
     expect(out).to include('(channel 2)')
+    expect(out).to match(/^ +0\.\d\d  cc 1 Mod Wheel = 64 ch2$/)
+    expect(out).not_to match(/ch1$/) # (plain lines: channel 2's events only)
     expect(out).to match(/^ +0 │ +│ 64 │[ │]*$/) # (channel 2's CC 1 only, not channel 1's CC 7)
     expect(out).not_to match(/│ 100/)
 
     status = pty_script(script, '--no-ui', path) do |text, _w, wait|
-      expect(wait.('cc 74 = 100 ch1')).to eq(true), text.call
+      expect(wait.('cc 74 Brightness = 100 ch1')).to eq(true), text.call
     end
     expect(status).to be_success
   end

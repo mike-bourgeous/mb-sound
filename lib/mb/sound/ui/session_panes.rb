@@ -473,14 +473,24 @@ module MB
         # seconds stand in for the timeline stamp (midi-charts-1: bin/midi's
         # chart screens use this pane as their event log).  `ui.show :midi`
         # puts it on any screen.
+        # With a channel (`ui.show :midi, channel: 10`, or made with
+        # +channel:+; UI::MidiChannelOption) it lists only that channel's
+        # events, saying so on its first row (midi-charts-2).
         class Midi < Pane
-          def initialize = super(:midi, rate: 8, height: 8, width: 36, title: 'midi in', min_height: 2,
-                                        description: 'MIDI in: controllers mapped to knobs (hardware vs knob) and the latest events, note name and number (C4 = 60), velocity, channel, port')
+          include MidiChannelOption
 
-          def draw_body(c, s, _state)
+          def initialize(channel: nil)
+            @channel = MIDI::Chart.channel!(channel)
+            super(:midi, rate: 8, height: 8, width: 36, title: 'midi in', min_height: 2,
+                         description: 'MIDI in: controllers mapped to knobs (hardware vs knob) and the latest events, note name and number (C4 = 60), velocity, channel, port')
+          end
+
+          def draw_body(c, s, state)
+            return if channel_problem?(c, state)
+            ch = shown_channel(state)
             m = s&.midi
             if m.nil? || (m.events.empty? && m.mapped.empty?)
-              c.puts ['no MIDI in yet (notes: C4 = 60)', :dim]
+              c.puts ["no MIDI in yet (notes: C4 = 60#{ch ? "; showing ch#{ch}" : ''})", :dim]
               return
             end
             values = s.knobs.to_h { |k| [k.name, k] }
@@ -499,11 +509,16 @@ module MB
               c.text(x + 1, y, gap > 0.02 ? '≠' : '', :warn)
               y += 1
             end
+            if ch && y < c.h
+              c.text_fit(0, y, "showing ch#{ch} only", c.w, :dim)
+              y += 1
+            end
             rows = c.h - y
             # (while the timeline stands every stamp is the same: the
             # Session's seconds instead; midi-charts-1)
             standing = !s.playing
-            m.events.last(rows).each do |stamp, src, kind, text, secs|
+            events = ch ? m.events.select { |e| e[5] == ch } : m.events
+            events.last(rows).each do |stamp, src, kind, text, secs|
               stamp = secs if standing && secs && !secs.empty?
               x = c.line(y, [stamp.ljust(6), :dim], ' ')
               x = c.text(x, y, text, kind == :on ? :name : kind == :cc ? :key : :dim)

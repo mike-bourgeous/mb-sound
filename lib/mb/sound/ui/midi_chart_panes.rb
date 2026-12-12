@@ -9,20 +9,20 @@ module MB
         # MIDI input's controllers and notes, written on the render thread,
         # read here without a lock), as a grid of numbers with labeled rows
         # and columns, for all channels merged (the last event on any
-        # channel wins) or one channel (+channel+, 1..16).  A pane too small
+        # channel wins) or one channel (+channel+, 1..16, or the placement's
+        # `channel:` option: MidiChannelOption).  A pane too small
         # for its grid says what size it needs instead of drawing part of
         # it.  The cell texts are built once per width (no Strings per
         # frame).
         module MidiChartGrid
+          include MidiChannelOption
+
           # Seconds a controller or note stays marked after it changes.
           MARK_SECONDS = 1.0
 
           # The narrowest and widest cells.
           CELL_MIN = 4
           CELL_MAX = 6
-
-          # The channel shown (1..16), or nil for all of them.
-          attr_reader :channel
 
           # The cell width for a pane +w+ columns wide (+label+ columns for
           # the row labels, +cols+ cells), or nil if the grid doesn't fit.
@@ -71,10 +71,6 @@ module MB
             age >= 0 && age < MARK_SECONDS * s.sample_rate
           end
 
-          # The channel words for footers and titles.
-          def channel_text
-            @channel ? "ch#{@channel}" : 'all channels'
-          end
         end
 
         # The last value of each of the 128 MIDI controllers, ten to a row
@@ -104,7 +100,7 @@ module MB
 
           def draw_body(c, s, state)
             chart = s&.midi_chart
-            return if no_chart?(c, chart)
+            return if no_chart?(c, chart) || channel_problem?(c, state)
             return if too_small?(c, LABEL + COLS * CELL_MIN, 1 + ROWS)
 
             cw = cell_width(c.w, LABEL, COLS)
@@ -112,7 +108,7 @@ module MB
             heads = (state[:heads] ||= {})[cw] ||= Array.new(COLS) { |i| i.to_s.rjust(cw).freeze }.freeze
             c.text(0, 0, 'cc', :dim)
             COLS.times { |i| c.text(LABEL + i * cw, 0, heads[i], :dim) }
-            ch = @channel
+            ch = shown_channel(state)
             ROWS.times do |r|
               y = 1 + r
               c.text(0, y, LABELS[r], :title)
@@ -130,7 +126,7 @@ module MB
                 end
               end
             end
-            footer(c, chart, 1 + ROWS) if c.h > 1 + ROWS
+            footer(c, chart, ch, 1 + ROWS) if c.h > 1 + ROWS
           end
 
           # Row labels ("  0 " .. "120 ").
@@ -138,15 +134,14 @@ module MB
 
           private
 
-          def footer(c, chart, y)
-            n = chart.last_cc
-            if n.nil?
-              c.text_fit(0, y, "no controllers yet (#{channel_text})", c.w, :dim)
-              return
+          # The last controller that moved (on the channel shown), named:
+          # "last cc 74 Brightness = 90 ch1".
+          def footer(c, chart, ch, y)
+            found = chart.recent_ccs(1, channel: ch) do |n, lch, v, _frame|
+              x = c.line(y, ['last ', :dim], [MIDI::ControlNames.label(n), :key], [" = #{v}", :key], [" ch#{lch}", :dim])
+              c.text_fit(x + 2, y, "showing #{MidiChannelOption.text(ch)}", [c.w - x - 2, 0].max, :dim) if ch
             end
-            lch = chart.last_cc_channel
-            x = c.line(y, ['last ', :dim], ["cc #{n} = #{chart.cc(n, channel: lch)}", :key], [" ch#{lch}", :dim])
-            c.text_fit(x + 2, y, "showing #{channel_text}", [c.w - x - 2, 0].max, :dim) if @channel
+            c.text_fit(0, y, "no controllers yet (#{MidiChannelOption.text(ch)})", c.w, :dim) if found == 0
           end
         end
 
@@ -180,14 +175,14 @@ module MB
 
           def draw_body(c, s, state)
             chart = s&.midi_chart
-            return if no_chart?(c, chart)
+            return if no_chart?(c, chart) || channel_problem?(c, state)
             return if too_small?(c, LABEL + COLS * CELL_MIN, 1 + ROWS)
 
             cw = cell_width(c.w, LABEL, COLS)
             t = cells_for(cw, state)
             heads = (state[:heads] ||= {})[cw] ||= NAMES.map { |n| n.rjust(cw).freeze }.freeze
             COLS.times { |i| c.text(LABEL + i * cw, 0, heads[i], :dim) }
-            ch = @channel
+            ch = shown_channel(state)
             held = 0
             ROWS.times do |r|
               y = 1 + r
@@ -207,7 +202,7 @@ module MB
                 end
               end
             end
-            footer(c, chart, held, 1 + ROWS) if c.h > 1 + ROWS
+            footer(c, chart, held, ch, 1 + ROWS) if c.h > 1 + ROWS
           end
 
           # Row labels ("-1 ", " 0 ", .. " 9 ").
@@ -215,18 +210,83 @@ module MB
 
           private
 
-          def footer(c, chart, held, y)
+          def footer(c, chart, held, ch, y)
             n = chart.last_note
             if n.nil?
-              c.text_fit(0, y, "no notes yet (#{channel_text}; C4 = 60)", c.w, :dim)
+              c.text_fit(0, y, "no notes yet (#{MidiChannelOption.text(ch)}; C4 = 60)", c.w, :dim)
               return
             end
             lch = chart.last_note_channel
             v = chart.velocity(n, channel: lch)
             on = chart.held?(n, channel: lch)
             x = c.line(y, ['last ', :dim], ["#{Poll.note_text(n)} #{on ? 'v' : 'off v'}#{v}", on ? :key : :text], [" ch#{lch}", :dim])
-            c.text_fit(x + 2, y, "#{held} held#{@channel ? ", showing #{channel_text}" : ''}", [c.w - x - 2, 0].max, :dim)
+            c.text_fit(x + 2, y, "#{held} held#{ch ? ", showing #{MidiChannelOption.text(ch)}" : ''}", [c.w - x - 2, 0].max, :dim)
           end
+        end
+
+        # The controllers that moved, most recent first, for MIDI learning
+        # (midi-charts-2; the maintainer: "A controller history to help with
+        # MIDI learning might be useful, where the last N controllers that
+        # changed are listed with names in a separate area"): a row per
+        # controller and channel with its number, its standard name
+        # (MIDI::ControlNames; the full one when the pane is wide), its
+        # value (and a meter when there is room), and its channel.  A
+        # controller moving all the time is one row, updated and moved to
+        # the top (MIDI::Chart#recent_ccs), reversed while it moved in the
+        # last second; as many rows as the pane has.  `learn :cut` binds the
+        # next controller moved, which then comes to the top here.
+        # `ui.show :midi_cc_history` in the console (beside the knobs while
+        # learning); bin/midi/midi_cc_chart.rb shows it beside the chart.
+        class MidiCCHistory < Pane
+          include MidiChartGrid
+
+          # Columns for "cc 127 ", the value, and " ch16".
+          NUM_W = 7
+          VALUE_W = 4
+          CH_W = 5
+
+          # Pane widths from which the meter and the full names show.
+          METER_FROM = 44
+          FULL_FROM = 64
+
+          # The meter's width.
+          METER_W = 10
+
+          def initialize(channel: nil)
+            @channel = MIDI::Chart.channel!(channel)
+            super(:midi_cc_history, rate: 20, height: 10, width: 40, title: channel ? "cc history ch#{channel}" : 'cc history', min_height: 2,
+                                    description: 'MIDI controllers in the order they last moved, newest first, with names, values, and channels (for MIDI learn: learn :knob takes the next one moved)')
+          end
+
+          def draw_body(c, s, state)
+            chart = s&.midi_chart
+            return if no_chart?(c, chart) || channel_problem?(c, state)
+
+            ch = shown_channel(state)
+            meter = c.w >= METER_FROM
+            full = c.w >= FULL_FROM
+            name_w = c.w - NUM_W - VALUE_W - CH_W - (meter ? METER_W + 1 : 0)
+            values = cells_for(VALUE_W - 1, state)[:pos]
+            y = 0
+            chart.recent_ccs(c.h, channel: ch) do |n, nch, v, frame|
+              mark = marked?(frame, s)
+              x = mark ? c.run_pad(0, y, NUM_TEXT[n], NUM_W, :key, reverse: true) : c.text_pad(0, y, NUM_TEXT[n], NUM_W, :key)
+              name = full ? MIDI::ControlNames.full(n) : MIDI::ControlNames.short(n)
+              x = c.text_pad(x, y, name || '', name_w, :name) if name_w > 0
+              x = c.meter(v / 127.0, width: METER_W, x: x + 1, y: y, role: :queued) if meter
+              x = c.text(x, y, ' ', nil)
+              x = c.text(x, y, values[v], :text)
+              c.text(x, y, CH_TEXT[nch], :dim)
+              y += 1
+            end
+            c.text_fit(0, 0, "no controllers moved yet (#{MidiChannelOption.text(ch)})", c.w, :dim) if y == 0
+          end
+
+          # "cc 74" for every number (left-aligned in NUM_W), frozen.
+          NUM_TEXT = MIDI::ControlNames::CC_TEXT
+
+          # " ch1" .. " ch16", frozen.
+          CH_TEXT = Array.new(MIDI::Chart::CHANNELS + 1) { |i| " ch#{i}".freeze }.freeze
         end
       end
     end
