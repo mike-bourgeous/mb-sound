@@ -183,8 +183,15 @@ module MB
       end
 
       # A knob's +value+ as of the snapshot, with its +spec+
-      # (GraphNode::Knob::Spec: range, curve, unit).
-      KnobValue = Data.define(:name, :value, :spec)
+      # (GraphNode::Knob::Spec: range, curve, unit), its MIDI controller
+      # +cc+ (learned or declared: a number or a MIDI::ParamNumber; the
+      # spec's when not given), and +learning+ (true while a `learn` waits
+      # for a controller; midi-params-1, for the controller history).
+      KnobValue = Data.define(:name, :value, :spec, :cc, :learning) do
+        def initialize(name:, value:, spec:, cc: spec.respond_to?(:cc) ? spec.cc : nil, learning: false)
+          super
+        end
+      end
 
       # What every pane draws from: published by the render thread once per
       # buffer while the painter keeps up ("snapshots in, cells out"), so
@@ -721,7 +728,7 @@ module MB
           while same && i < n
             name, k = refs[i]
             kv = prev[i]
-            same = kv.name.equal?(name) && held[i].equal?(k) && kv.spec.equal?(k.spec) && kv.value.eql?(k.value)
+            same = kv.name.equal?(name) && held[i].equal?(k) && kv.spec.equal?(k.spec) && kv.value.eql?(k.value) && kv.cc.equal?(k.cc) && kv.learning == k.learning?
             i += 1
           end
           return prev if same
@@ -733,7 +740,9 @@ module MB
             kv = prev[i]
             value = k.value
             spec = k.spec
-            out[i] = kv && kv.name.equal?(name) && held[i].equal?(k) && kv.spec.equal?(spec) && kv.value.eql?(value) ? kv : KnobValue.new(name: name, value: value, spec: spec)
+            cc = k.cc
+            learning = k.learning?
+            out[i] = kv && kv.name.equal?(name) && held[i].equal?(k) && kv.spec.equal?(spec) && kv.value.eql?(value) && kv.cc.equal?(cc) && kv.learning == learning ? kv : KnobValue.new(name: name, value: value, spec: spec, cc: cc, learning: learning)
             held[i] = k
             i += 1
           end

@@ -212,6 +212,55 @@ RSpec.describe(MB::Sound::Take) do
     end
   end
 
+  # midi-params-1: a knob learned on an NRPN follows its 14-bit values,
+  # decoded again in the replay from the logged controllers on the same
+  # frames (complete 99, 98, 6, 38 sequences, as a control surface sends
+  # them, a few lone MSBs, and a 14-bit pair learned with bits: 14)
+  it 'replays a knob learned on an NRPN and one on a 14-bit pair bit for bit' do
+    ev = MB::Sound::MIDI::Event
+    events = []
+    (0..24).each do |i|
+      t = 1 + Rational(i, 37)
+      v = 300 * i + 7
+      events += [[99, 1], [98, 23], [6, v >> 7]].map { |n, b| ev.parse([0xb0, n, b], time: t) }
+      events << ev.parse([0xb0, 38, v & 127], time: t) unless i % 7 == 3 # (some lone MSBs)
+      w = 9000 + 3 * i
+      events += [ev.parse([0xb1, 7, w >> 7], time: t + 1), ev.parse([0xb1, 39, w & 127], time: t + 1)]
+    end
+    session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
+
+    lines = {
+      0 => ['knob :cut, 0.5, takeover: :jump, smooth: 0', 'knob :vol, 0.5, takeover: :jump, smooth: 0', 'bg :k, (knob(:cut) + knob(:vol)) * 0.1, on: :now'],
+      30 => ['learn :cut'],
+      110 => ['learn :vol, bits: 14'],
+    }
+    b = MB::Sound::Take.console_binding
+    out = []
+    MB::Sound.seed(5)
+    t = MB::Sound::Take.new(session: session)
+    200.times do |i|
+      lines.fetch(i, []).each { |code| MB::Sound::Session.with_context(session: session) { t.line(code, b) } }
+      out << session.process_buffer[0].dup
+    end
+    live = SpecBuffers.join(out)
+    expect(session.knobs[:cut].cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: [1, 23] }))
+    expect(session.knobs[:vol].cc).to eq(MB::Sound::MIDI::ParamNumber.of([7, 39]))
+    expect(session.knobs[:cut].value).to be_within(1e-12).of(((300 * 24 + 7) >> 7 << 7) / 16383.0) # (the last was a lone MSB: LSB 0)
+    expect(session.knobs[:vol].value).to be_within(1e-12).of((9000 + 3 * 24) / 16383.0)
+    expect(t.midi[nil].length).to eq(events.length) # (the controllers, not the decoded values)
+
+    path = tmp_path('nrpn_take.rb')
+    expect { t.save(path) }.to output(/Saved the take/).to_stdout
+    load path
+    saved = MB::Sound::Take::Replay.last
+    [[t.replay, [800]], [saved, [800]], *slow_tier([[saved, [367, 368]]], keep: 0)].each do |r, sizes|
+      MB::Sound.seed(5)
+      data = replay(r, sizes)
+      diff = (data[0...live.length] - live).abs.max
+      expect(diff).to eq(0), "max difference #{diff} at buffer sizes #{sizes}"
+    end
+  end
+
   it "keeps ux-1's screen commands out of replays (keys, fg, jobs, debug_dump)" do
     %w[keys fg jobs debug_dump].each { |c| expect(take.send(:foreground?, "#{c} ")).to eq(true), c }
   end

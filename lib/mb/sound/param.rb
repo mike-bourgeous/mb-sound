@@ -524,7 +524,13 @@ module MB
         end
         unit ||= TYPE_UNITS[type] if vtype == :number
         unless cc.nil? || (cc.is_a?(Integer) && cc.between?(0, 127))
-          raise Error.new("#{name}: cc: must be 0..127 (got #{cc.inspect})")
+          # (an RPN, NRPN, or 14-bit pair: { nrpn: [1, 23] }, { rpn: [0, 0] },
+          # [1, 33]; MIDI::ParamNumber, midi-params-1)
+          begin
+            cc = MIDI::ParamNumber.of(cc)
+          rescue ArgumentError => e
+            raise Error.new("#{name}: #{e.message}")
+          end
         end
         unless description.nil? || description.is_a?(String)
           raise Error.new("#{name}: description: is a String (got #{description.inspect})")
@@ -678,7 +684,10 @@ module MB
 
       # A MIDI::ControlSpec on controller +number+ (this param's +cc+ by
       # default), with the default's raw position.
+      # A parameter (MIDI::ParamNumber: an RPN, NRPN, or 14-bit pair) has
+      # no ControlSpec yet: nil.
       def control_spec(number: cc, **options)
+        return nil if number.is_a?(MIDI::ParamNumber)
         MIDI::ControlSpec.from_param(self, number: number, **options)
       end
 
@@ -794,7 +803,7 @@ module MB
         parts = []
         parts << "curve: #{curve.inspect}" if curve != default_curve && !(implied && Param.name_entry(name)&.dig(:curve) == curve)
         parts << "unit: #{lit.(unit)}" if unit && unit != TYPE_UNITS[type]
-        parts << "cc: #{cc}" if cc
+        parts << "cc: #{cc.respond_to?(:to_ruby) ? cc.to_ruby : cc}" if cc
         parts.concat(options)
         parts << 'clamp: false' unless clamp
         parts << "description: #{lit.(self.description)}" if description && self.description

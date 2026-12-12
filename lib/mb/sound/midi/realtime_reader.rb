@@ -4,9 +4,15 @@ module MB
       # Reads a MIDI file or live MIDI input as it plays in real time,
       # without audio: for tools that show events as they happen (the
       # bin/midi charts and event printer).  Files play through a FileSource,
-      # live input through a LiveSource (:asap timing unless MIDI_TIMING says
-      # otherwise), both read through a Stream, with the wall clock deciding
-      # how far to read.
+      # live input through a LiveSource (:exact timing unless MIDI_TIMING says
+      # otherwise: each event keeps the input's own timestamp, JACK's frame
+      # or RtMidi's delta, shown LIVE_LATENCY after it arrived), both read
+      # through a Stream, with the wall clock deciding how far to read.
+      #
+      # (midi-params-1, 2026-12-12: these tools used :asap, which stamps
+      # every message of a read with the read's start, so two messages sent
+      # together showed the same time, or a read apart when a read fell
+      # between them; the maintainer expected each event's own time.)
       #
       # Example:
       #     reader = MB::Sound::MIDI::RealtimeReader.new('spec/test_data/midi.mid')
@@ -24,8 +30,13 @@ module MB
         # source's name to connect to, or nil for a port that other software
         # connects to (MIDI::Input.open_live prints where to connect).
         # #read checks for new events every +:poll+ seconds while waiting.
+        # How long after it arrives a live event is shown (LiveSource's
+        # +:latency+ for :exact timing): a few polls, so an irregular read
+        # never finds an event's time already passed.
+        LIVE_LATENCY = 10r / 1000
+
         def initialize(input = nil, poll: 0.002)
-          @source = RealtimeReader.source(input)
+          @source = RealtimeReader.source(input, latency: LIVE_LATENCY)
           @owned_input = @source.input unless @source.is_a?(FileSource)
 
           @stream = Stream.new(@source)
@@ -35,16 +46,17 @@ module MB
         end
 
         # A FileSource for +input+ when it names a MIDI file (.mid or
-        # .midi), else a LiveSource (:asap timing) on a live input opened
+        # .midi), else a LiveSource (:exact timing, +:latency+ as
+        # LiveSource takes it: nil for one read) on a live input opened
         # with MIDI::Input.open_live(+input+) (part of a source's name, or
         # nil for a port to connect to), which the caller closes with the
         # source's #input (see #close).  RealtimeReader and MidiViewer
         # (bin/midi's chart screens) read their input through this.
-        def self.source(input)
+        def self.source(input, latency: nil)
           if file?(input)
             FileSource.new(input)
           else
-            LiveSource.new(Input.open_live(input), timing: :asap)
+            LiveSource.new(Input.open_live(input), timing: :exact, latency: latency)
           end
         end
 
