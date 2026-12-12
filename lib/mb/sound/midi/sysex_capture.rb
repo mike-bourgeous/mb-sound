@@ -12,9 +12,13 @@ module MB
       #
       # A thread polls the inputs every POLL seconds and builds messages
       # with SysEx::Assembler (whole messages, or pieces from JACK bridges).
-      # The capture ends after +count+ messages, +timeout+ seconds (a dump
-      # still arriving then gets GRACE seconds after its last bytes), or
-      # #stop, and closes its inputs.  Files never replace others (see
+      # A dump a registered reader knows as several messages (SysEx.group;
+      # a control surface's preset, one text line per message) is kept
+      # together: one file and one printed line for the whole dump.  The
+      # capture ends after +count+ dumps (a message of its own counts as
+      # one), +timeout+ seconds (a dump still arriving then gets GRACE
+      # seconds after its last bytes), or #stop, and closes its inputs.
+      # Files never replace others (see
       # SysEx.save): by default <handoff inbox>/sysex/<date>_<time>_<what>.syx
       # (Internal.checkout_inbox: tmp/sysex/ of the main checkout,
       # $MB_SOUND_CHECKOUT_TMP, or the user data directory's tmp/).
@@ -59,8 +63,9 @@ module MB
 
         # One input listened to: the source's +name+, the +input+ (anything
         # with #read_raw ([[time, bytes], ...]) and #close; #dropped
-        # optional), and its Assembler.
-        Listener = Struct.new(:name, :input, :assembler, :dropped)
+        # optional), its Assembler, and the messages of a multi-message dump
+        # in progress (+chain+; see SysEx.group), or nil.
+        Listener = Struct.new(:name, :input, :assembler, :dropped, :chain)
 
         class << self
           # The MIDI sources to listen on for +from+ (MIDI::Ports, direction
@@ -137,7 +142,8 @@ module MB
 
         # Captures SysEx from +inputs+ (pairs of [source name, input]; see
         # Listener).  +timeout+ seconds (nil: until #stop or +count+),
-        # +count+ messages (nil: until the timeout or #stop).  +path+ names
+        # +count+ dumps (a message of its own, or a multi-message dump; nil:
+        # until the timeout or #stop).  +path+ names
         # the first file (later messages get -2, -3, ...; see SysEx.save),
         # else files go in +dir+ (.default_dir) with generated names; +save+
         # false keeps messages in memory only.  +out+ is called with each
@@ -147,9 +153,9 @@ module MB
                        out: nil, thread: true, clock: nil)
           raise ArgumentError, 'A SysEx capture needs at least one input' if inputs.empty?
           raise ArgumentError, "timeout: is seconds or nil (got #{timeout.inspect})" unless timeout.nil? || (timeout.is_a?(Numeric) && timeout > 0)
-          raise ArgumentError, "count: is a number of messages or nil (got #{count.inspect})" unless count.nil? || (count.is_a?(Integer) && count > 0)
+          raise ArgumentError, "count: is a number of dumps or nil (got #{count.inspect})" unless count.nil? || (count.is_a?(Integer) && count > 0)
 
-          @listeners = inputs.map { |name, input| Listener.new(name.to_s, input, SysEx::Assembler.new, 0) }
+          @listeners = inputs.map { |name, input| Listener.new(name.to_s, input, SysEx::Assembler.new, 0, nil) }
           @timeout = timeout
           @count = count
           @path = path && File.expand_path(path.to_s)
@@ -159,6 +165,7 @@ module MB
           @clock = clock || -> { MB::U.clock_now }
           @lock = Mutex.new
           @messages = []
+          @dumps = []
           @paths = []
           @lines = []
           @state = :listening
@@ -176,6 +183,10 @@ module MB
 
         # The messages received so far (SysEx::Messages, a copy).
         def messages = @lock.synchronize { @messages.dup }
+
+        # The dumps received so far (SysEx::Dumps, one per saved file: a
+        # multi-message dump together, other messages one each; a copy).
+        def dumps = @lock.synchronize { @dumps.dup }
 
         # The files written so far (a copy).
         def paths = @lock.synchronize { @paths.dup }
@@ -195,7 +206,7 @@ module MB
 
             read_inputs
             now = @clock.call
-            if @count && @messages.length >= @count
+            if @count && @dumps.length >= @count
               finish(:count)
             elsif @timeout && now - @started >= @timeout && !(receiving? && now - @last_bytes < GRACE)
               finish(:timeout)
@@ -240,7 +251,14 @@ module MB
             if @state == :listening
               limit = @timeout ? " of #{clock(@timeout)}" : ''
               rx = @listeners.find { |l| l.assembler.receiving? }
-              receiving = rx ? ", receiving #{rx.assembler.pending_bytes} bytes from #{rx.name}" : ''
+              chain = @listeners.find(&:chain)
+              receiving = if rx
+                            ", receiving #{rx.assembler.pending_bytes} bytes from #{rx.name}"
+                          elsif chain
+                            ", receiving a dump (#{chain.chain.length} messages so far) from #{chain.name}"
+                          else
+                            ''
+                          end
               "sysex: listening on #{source_names} for #{clock(elapsed)}#{limit}, #{got}#{receiving} (sysex.stop to stop)"
             else
               saved = @paths.empty? ? '' : "; saved #{@paths.length == 1 ? @paths.first : "#{@paths.length} files in #{File.dirname(@paths.first)}"}"
@@ -261,7 +279,7 @@ module MB
           sleep POLL while poll
         end
 
-        def receiving? = @listeners.any? { |l| l.assembler.receiving? }
+        def receiving? = @listeners.any? { |l| l.assembler.receiving? || l.chain }
 
         # (under @lock) Queues a line to print once the lock is released
         # (#flush_lines), so printing (a screen's lock) never waits inside it.
@@ -282,7 +300,7 @@ module MB
           @listeners.each do |l|
             l.input.read_raw.each do |_time, bytes|
               @last_bytes = @clock.call if bytes.include?("\xF0".b) || l.assembler.receiving?
-              l.assembler.push(bytes).each { |b, complete| add(b, complete, l.name) }
+              l.assembler.push(bytes).each { |b, complete| add(b, complete, l) }
             end
 
             next unless l.input.respond_to?(:dropped)
@@ -295,19 +313,58 @@ module MB
           end
         end
 
-        # (under @lock)
-        def add(bytes, complete, port)
-          msg = SysEx::Message.new(bytes: bytes, port: port, time: Time.now, complete: complete)
+        # (under @lock) Takes a message from listener +l+: a message of its
+        # own is a dump at once; the messages of a multi-message dump wait
+        # for its end (SysEx.chain_kind).
+        def add(bytes, complete, l)
+          msg = SysEx::Message.new(bytes: bytes, port: l.name, time: Time.now, complete: complete)
           @messages << msg
-          path = @save ? save(msg) : nil
-          @paths << path if path
-          say("sysex: #{msg}#{"\n  saved #{path}" if path}")
+          kind = complete ? SysEx.chain_kind(msg.to_a) : nil
+          case kind
+          when :start
+            close_chain(l, partial: true) if l.chain
+            l.chain = [msg]
+          when :part, :end
+            if l.chain
+              l.chain << msg
+              close_chain(l) if kind == :end
+            else
+              add_dump([msg])
+            end
+          else
+            add_dump([msg])
+          end
         end
 
-        def save(msg)
-          path = @path || File.join(@dir || self.class.default_dir,
-                                    "#{msg.time.strftime('%Y-%m-%d_%H%M%S')}_#{msg.slug}#{'_incomplete' unless msg.complete?}.syx")
-          SysEx.save(path, msg.bytes)
+        # (under @lock) Ends listener +l+'s multi-message dump (+partial+:
+        # cut short by the end of the capture or a new dump).
+        def close_chain(l, partial: false)
+          list = l.chain
+          l.chain = nil
+          add_dump(list, partial: partial) if list
+        end
+
+        # (under @lock) Saves and prints +list+ (Messages) as one dump.
+        def add_dump(list, partial: false)
+          info = SysEx.read_chain(list) if list.length > 1 || SysEx.chain_kind(list.first.to_a)
+          path = @save ? save(list, info, partial) : nil
+          @paths << path if path
+          @dumps << SysEx::Dump.new(messages: list, path: path)
+          line = if info
+                   bytes = list.sum(&:size)
+                   "#{info.description}, #{list.length} messages, #{bytes} bytes#{' (CUT SHORT: no end)' if partial} from #{list.first.port}"
+                 else
+                   list.first.to_s
+                 end
+          say("sysex: #{line}#{"\n  saved #{path}" if path}")
+        end
+
+        def save(list, info, partial)
+          first = list.first
+          slug = info&.slug ? SysEx.clean_slug(info.slug) : first.slug
+          cut = partial || !first.complete? ? (info ? '_partial' : '_incomplete') : ''
+          path = @path || File.join(@dir || self.class.default_dir, "#{first.time.strftime('%Y-%m-%d_%H%M%S')}_#{slug}#{cut}.syx")
+          SysEx.save(path, list.map(&:bytes).join)
         end
 
         # (under @lock) Moves to the state for +event+, flushes dumps in
@@ -316,7 +373,12 @@ module MB
           to = TRANSITIONS.fetch(@state)[event]
           return unless to
 
-          @listeners.each { |l| l.assembler.flush.each { |b, complete| add(b, complete, l.name) } } unless event == :error
+          unless event == :error
+            @listeners.each do |l|
+              l.assembler.flush.each { |b, complete| add(b, complete, l) }
+              close_chain(l, partial: true)
+            end
+          end
           @error = error
           @state = to
           @ended = @clock.call
