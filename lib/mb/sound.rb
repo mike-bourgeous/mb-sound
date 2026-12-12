@@ -223,6 +223,7 @@ require_relative 'sound/bass808'
 require_relative 'sound/graph_node_input'
 
 require_relative 'sound/midi'
+require_relative 'sound/b_control'
 require_relative 'sound/timeline_interpolator'
 
 require_relative 'sound/io_base'

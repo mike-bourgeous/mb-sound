@@ -325,6 +325,19 @@ RSpec.describe('script runner scripts', :smoke) do
     end
   end
 
+  # bin/midi/sysex.rb shows a synthetic control surface preset as dump lines,
+  # its BCL text, and hex, then exits (sysex-tools-1; captures and sends
+  # through JACK: spec/bin/midi/sysex_spec.rb), about 1 s
+  describe 'bin/midi/sysex.rb (plain lines)' do
+    runs.add('sysex show', 'bin/midi/sysex.rb show --text --hex spec/test_data/bcf_preset.syx', env: shared_env)
+
+    it 'shows a preset dump file and exits', smoke_run: 'sysex show' do
+      text, status = runs.take('sysex show')
+      expect(status).to be_success, text
+      expect(text).to include('BCF2000 preset "synthetic spec preset" (7 elements), 46 lines', '$fader 2', '0000  F0 00 20 32 00 14 20 00')
+    end
+  end
+
   # The dropout probe plays live (it refuses renders): a few seconds on
   # miniaudio's null device with stalls injected, about 10 s
   describe 'bin/dropout_probe.rb' do

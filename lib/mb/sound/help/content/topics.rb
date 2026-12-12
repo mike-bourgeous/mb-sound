@@ -2176,7 +2176,8 @@ module MB
         synths: `midi.channel(10)` keeps the drums, `cc(1, channel: 2)`
         listens to channel 2, `C4.to_midi(channel: 1)` (channel 0 raises).
         `sysex.capture` saves patch dumps from hardware to .syx files in
-        the background (`sysex.load` reads them).  `midi('name')` opens a
+        the background (`sysex.load` reads them; help :sysex for dumps,
+        hex views, and sending them back).  `midi('name')` opens a
         keyboard or program by name as its own input; `wire
         midi('name')` (no track) plays it into the keyboard's input
         instead, as the terminal keyboard does (help :wire).  What comes
@@ -2202,7 +2203,35 @@ module MB
       commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :mod_sum, :mod_scale, :sysex
       dsl :gate, :trigger, :velocity, :amp_env, :hz, :cutoff, :reso, :arp, :echo, :chord, :within
       note :midi
-      see :record, :midi_files, :wire, :midi_out
+      see :record, :midi_files, :wire, :midi_out, :sysex
+    end
+
+    Help.topic :sysex, 'SysEx dumps', group: :perform do
+      about <<~TEXT
+        `sysex.dump 'BCF'` waits for what a device sends when you start its
+        dump (its dump button or menu; Ctrl-C stops) and returns it, saved
+        to tmp/sysex/; `sysex.capture` listens in the background instead
+        (`sysex` shows its status, `sysex.stop` ends it).
+        `sysex.request :preset, to: 'BCF'` asks a device that answers
+        requests.  `sysex.device('BCF')` keeps the name: `bcf.dump`,
+        `bcf.request(:preset)`, `bcf.transmit x`.
+        Looking: a dump prints one line per patch; `.hex` shows every
+        byte with ASCII, `a.diff(b)` marks the bytes that differ,
+        `.preset` (or `.programs`) decodes what a reader knows: SQ-80
+        programs, Behringer BCF2000/BCR2000 presets.
+        Editing a BCF2000 preset: `p = bcf.request(:preset).preset`;
+        `p.fader(2).nrpn = [1, 23]`; `p.fader(2).bits = 14` (absolute/14,
+        0..16383); `p.fader(3).cc = 74`; `puts p.to_bcl` shows the text.
+        Sending: `bcf.transmit p` (`store: 3` keeps it in memory slot 3)
+        waits for the unit's reply to each line and stops at an error,
+        naming the line; `sysex.transmit 'bank.syx', to: 'USB', gap: 0.1,
+        rate: 3125` paces an old instrument (seconds between messages,
+        bytes per second).  Long sends run in the background.
+        From a shell: bin/midi/sysex.rb capture, send, show, diff, ports.
+      TEXT
+      commands :sysex
+      note :midi
+      see :midi, :midi_out
     end
 
     Help.topic :midi_out, 'MIDI out: tracks on synths and other programs', group: :perform do

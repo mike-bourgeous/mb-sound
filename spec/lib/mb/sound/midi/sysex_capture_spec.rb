@@ -211,6 +211,55 @@ RSpec.describe(MB::Sound::MIDI::SysExCapture, :aggregate_failures) do
     expect(cap.paths.length).to eq(1)
   end
 
+  # A dump sent as several messages (a B-Control preset: one BCL text line
+  # per message; synthetic, spec/test_data/make_bcf_preset.rb)
+  describe 'multi-message dumps' do
+    let(:preset) { File.binread('spec/test_data/bcf_preset.syx') }
+    let(:preset_messages) { MB::Sound::MIDI::SysEx.messages(preset).map(&:bytes) }
+
+    it 'keeps a dump together: one file, one line, and count: counts it once' do
+      cap = capture(count: 1)
+      a.feed(*preset_messages.first(20))
+      expect(cap.poll).to eq(true)
+      expect(lines).to eq([])
+      expect(cap.status).to include('receiving a dump (20 messages so far) from Port A')
+      a.feed(*preset_messages.drop(20))
+      expect(cap.poll).to eq(false)
+      expect(cap.state).to eq(:finished)
+      expect(cap.messages.length).to eq(46)
+      expect(cap.dumps.map(&:size)).to eq([46])
+      expect(cap.paths.length).to eq(1)
+      expect(File.binread(cap.paths.first)).to eq(preset)
+      expect(File.basename(cap.paths.first)).to match(/\A\d{4}-\d\d-\d\d_\d{6}_bcf2000-preset-synthetic-spec-preset\.syx\z/)
+      expect(lines).to eq(["sysex: Behringer B-Control BCF2000 preset \"synthetic spec preset\" (7 elements), 46 lines, 46 messages, 1196 bytes from Port A\n  saved #{cap.paths.first}"])
+      expect(cap.dumps.first.preset.fader(1).cc).to eq(7)
+    end
+
+    it 'saves a dump cut short by the end of the capture as partial' do
+      cap = capture
+      a.feed(*preset_messages.first(10))
+      cap.poll
+      cap.stop
+      expect(cap.paths.map { |p| File.basename(p) }).to all(end_with('_partial.syx'))
+      expect(lines.first).to include('10 lines, 10 messages, ', '(CUT SHORT: no end) from Port A')
+      expect(lines.last).to eq('sysex: stopped after 0:00, 10 messages')
+    end
+
+    it 'lets a dump still arriving at the timeout finish, and keeps another port\'s message apart' do
+      cap = capture(timeout: 5)
+      now[0] = 4.8
+      a.feed(*preset_messages.first(10))
+      cap.poll
+      now[0] = 5.5
+      expect(cap.poll).to eq(true) # (lines came 0.7 s ago: within GRACE)
+      b.feed(korg)
+      a.feed(*preset_messages.drop(10))
+      expect(cap.poll).to eq(false) # (the dump is whole: past the timeout, the capture ends)
+      expect(cap.dumps.map(&:size)).to eq([46, 1])
+      expect(cap.state).to eq(:timed_out)
+    end
+  end
+
   describe '.sources' do
     around(:each) do |ex|
       saved = %w[MIDI_API MIDI_DEVICE].to_h { |k| [k, ENV.delete(k)] }
