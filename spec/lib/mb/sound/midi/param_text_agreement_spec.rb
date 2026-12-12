@@ -29,8 +29,11 @@ RSpec.describe('Decoded MIDI parameter text', :aggregate_failures) do
     texts = decoded.map { |e| fmt.param_text(e) }
     expect(texts).to eq(['nrpn 1:23 = 8192', 'rpn 0:0 Bend Range = 1536 (12.00) (msb only)'])
     expect(decoded.map { |e| ui::Poll.param_text(e) }).to eq(texts.map { |t| [:param, "#{t} ch1"] })
+    # (a monitor row puts the same pieces in columns: number, name, value)
+    expect(decoded.map { |e| fmt.param_fields(e) }).to eq([['nrpn', '1:23', nil, '8192', ''], ['rpn', '0:0', 'Bend Range', '1536', '(12.00) (msb only)']])
     row = fmt.new.row(decoded.first, time: 1)
-    expect(row.plain).to eq("    1.000          ch1  ↳ nrpn    #{texts.first}")
+    expect(row.plain).to eq('    1.000          ch1  ↳ nrpn       1:23  8192')
+    expect(fmt.new.row(decoded.last, time: 1).plain).to eq('    1.000          ch1  ↳ rpn         0:0  1536 Bend Range          (12.00) (msb only)')
     expect(row.segments.find { |s| s.is_a?(Array) && s[0].start_with?('↳') }[1]).to eq(:dim) # (marked as derived)
   end
 
@@ -50,7 +53,10 @@ RSpec.describe('Decoded MIDI parameter text', :aggregate_failures) do
     grid = MB::Term::Cells.new(110, 16)
     ui.panes.fetch(:midi_events).draw(ui::Canvas.new(grid, 0, 0, 110, 16), snap, {})
     rows = grid.to_text(:none).lines.map(&:rstrip)
-    texts.each { |t| expect(rows).to include(a_string_ending_with("ch1  ↳ #{t.split.first.ljust(7)} #{t}")) }
+    decoded.each do |e|
+      _word, number, name, value, extra = fmt.param_fields(e)
+      expect(rows).to include(a_string_matching(/ch1  ↳ \w+ +#{Regexp.escape(number)} +#{value}( +#{Regexp.escape(name.to_s)})?#{" +#{Regexp.escape(extra)}" unless extra.empty?}\z/))
+    end
     expect(rows.grep(/NRPN MSB/).length).to eq(1) # (the controllers too, above it)
 
     grid = MB::Term::Cells.new(60, 6)

@@ -61,7 +61,7 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     lines = draw(100, 10, state)
     expect(lines[0]).to eq('MIDI EVENTS')
     expect(lines[1]).to eq('no clock')
-    expect(lines[2]).to match(/\A +time +since ch +kind +subject +value bytes\z/)
+    expect(lines[2]).to match(/\A +time +since ch +kind +number value name +bytes\z/)
 
     # (the same rows the script prints at that width)
     fmt = fmt_class.new(width: 100)
@@ -70,10 +70,10 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
       fmt.row([0x80, 60, 64], time: 1.021), fmt.row([0xE1, 0, 0x40], time: 2.5),
     ].map(&:plain)
     expect(lines[3..6]).to eq(expected)
-    expect(lines[3]).to include('cc        74 Brightness', ' 90 B0 4A 5A')
-    expect(lines[4]).to include('+0.000 ch1  note on   C4 60', 'v100 90 3C 64')
+    expect(lines[3]).to include('cc             74    90 Brightness', ' B0 4A 5A')
+    expect(lines[4]).to include('+0.000 ch1  note on        60  v100 C4 ↓', '90 3C 64')
     expect(lines[5]).to include('+0.021 ch1  note off')
-    expect(lines[6]).to include('ch2  bend', '0 E1 00 40')
+    expect(lines[6]).to include('ch2  bend                  0', 'E1 00 40')
   end
 
   it 'summarizes clock and active sensing on its top row and as notices, and lists them on r' do
@@ -86,7 +86,7 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     lines = draw(90, 12, state, t + 0.55)
     expect(lines[1]).to start_with('clock 125.0 BPM · sensing · start at 1.000')
     body = lines[3..].join("\n")
-    expect(body).to include('start', '-- clock running, about 125.0 BPM', '-- active sensing seen', 'note on   E4 64')
+    expect(body).to include('start', '-- clock running, about 125.0 BPM', '-- active sensing seen', 'note on        64   v80 E4')
     expect(body).not_to match(/ clock  /) # (no clock rows)
 
     # Half a second later with nothing new: both stopped
@@ -108,10 +108,10 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     log.add([0xB0, 1, 2], 1.1).add([0xB0, 1, 3], 1.2)
     lines = draw(80, 8, state)
     expect(lines[1]).to include('PAUSED: 2 new (Space)')
-    expect(lines.join("\n")).not_to include('Mod Wheel                 2')
+    expect(lines.join("\n")).not_to include('1     2 Mod Wheel')
     expect(pane.key_pause(state)).to eq('resumed (2 arrived while paused)')
     lines = draw(80, 8, state)
-    expect(lines.last).to include('Mod Wheel                 3')
+    expect(lines.last).to include('1     3 Mod Wheel')
     expect(lines[1]).not_to include('PAUSED')
   end
 
@@ -170,10 +170,10 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     lines = draw(80, 8, state)
     expect(lines[1]).to include('ch1')
     body = lines[3..].join("\n")
-    expect(body).to include('C4 60', 'start')
-    expect(body).not_to include('D4 62')
+    expect(body).to include('60  v100 C4', 'start')
+    expect(body).not_to include('D4')
     expect(pane.key_next_channel(state)).to eq('showing ch2')
-    expect(draw(80, 8, state)[3..].join("\n")).to include('D4 62').and include('start')
+    expect(draw(80, 8, state)[3..].join("\n")).to include('62  v100 D4').and include('start')
     15.times { pane.key_next_channel(state) }
     expect(state[:ch]).to be_nil
 
@@ -201,7 +201,7 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     state = {}
     pane.draw(ui::Canvas.new(grid, 0, 0, 100, 10), snap, state)
     text = grid.to_text(:none)
-    expect(text).to include('clock 120.0 BPM', 'note on   D4 62', 'ch3  cc        74 Brightness              33 B2 4A 21', '-- clock running, about 120.0 BPM')
+    expect(text).to include('clock 120.0 BPM', 'note on        62   v90 D4', 'ch3  cc             74    33 Brightness          B2 4A 21', '-- clock running, about 120.0 BPM')
     expect(text).not_to match(/ clock +F8/)
   ensure
     session&.close
@@ -214,7 +214,7 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     expect(lines.join("\n")).not_to include('C4 60')
     expect(draw(20, 8, {})[1]).to start_with('too small: needs 24')
     narrow = draw(30, 8, {})
-    expect(narrow.last).to eq('    1.100 ch2  note on   D4 6…') # (cut at the pane's edge)
+    expect(narrow.last).to eq('    1.100 ch2  note on       …') # (cut at the pane's edge)
 
     grid = MB::Term::Cells.new(60, 6)
     pane.draw(ui::Canvas.new(grid, 0, 0, 60, 6), ui_fake_snapshot, {})
@@ -225,7 +225,7 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     log.add([0xB0, 74, 90], 1.0).add([0xF0, *Array.new(30, 1), 0xF7], 1.5)
     lines = draw(80, 6, {})
     expect(lines.map(&:length).max).to be <= 80
-    expect(lines.last).to match(/sysex +32 bytes +F0 01 01 01 01 …\z/)
+    expect(lines.last).to match(/sysex +32 bytes +F0 01 01 01…\z/)
     lines = draw(44, 6, {})
     expect(lines[2]).to eq(fmt_class.new(width: 44).header.plain)
     expect(lines[2]).not_to include('since')

@@ -573,8 +573,9 @@ A MIDI monitor: this prints every MIDI event as it arrives, one line each,
 from a MIDI input or a MIDI file played in real time, into the terminal's own
 scrolling output.  Each line has the time to the millisecond, the time since
 the line before (`+0.000` for events that came together), the channel, the
-kind, the note or the controller with its standard name, the value, and the
-bytes in hex.  Clock and active sensing messages are summarized as a note
+kind, the number (a controller's, a note's, a program's) in a column of its
+own, the value, the name (the controller's standard name, the note's), and
+the bytes in hex.  Clock and active sensing messages are summarized as a note
 when they start or stop instead of flooding the lines (`--realtime` prints
 them all).  `--forward-to NAME` sends every event on to a MIDI destination.
 Piped, every line has every column and no colors.  The console shows the
@@ -586,14 +587,14 @@ bin/midi/midi_events.rb spec/test_data/midi.mid
 
 ```
 Reading MIDI from spec/test_data/midi.mid
-     time    since ch   kind      subject                 value bytes
-    0.000          ch1  cc        6 Data Entry               12 B0 06 0C
-    0.000   +0.000 ch1  cc        0 Bank Select              16 B0 00 10
-    0.000   +0.000 ch1  cc        32 Bank Select LSB          0 B0 20 00
-    0.000   +0.000 ch1  note on   G#5 80                   v101 90 50 65
-    0.000   +0.000 ch1  note on   D#5 75                    v31 90 4B 1F
-    0.000   +0.000 ch1  note on   C5 72                     v31 90 48 1F
-    1.714   +1.714 ch1  note off  G#5 80                     v0 80 50 00
+     time    since ch   kind       number value name                bytes
+    0.000          ch1  cc              6    12 Data Entry          B0 06 0C
+    0.000   +0.000 ch1  cc              0    16 Bank Select         B0 00 10
+    0.000   +0.000 ch1  cc             32     0 Bank Select LSB     B0 20 00
+    0.000   +0.000 ch1  note on        80  v101 G#5 ↓               90 50 65
+    0.000   +0.000 ch1  note on        75   v31 D#5 ↓               90 4B 1F
+    0.000   +0.000 ch1  note on        72   v31 C5 ↓                90 48 1F
+    1.714   +1.714 ch1  note off       80    v0 G#5 ↑               80 50 00
 ```
 
 #### `bin/synths/ep2_syn.rb`

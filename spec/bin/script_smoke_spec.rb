@@ -319,7 +319,8 @@ RSpec.describe('script runner scripts', :smoke) do
       text, status = runs.take('midi_events plain')
       expect(status).to be_success, text
       expect(text).not_to include("\e[")
-      expect(text).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'ch1  cc        1 Mod Wheel', '-- end of mod_wheel.mid: ')
+      expect(text).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'Mod Wheel', '-- end of mod_wheel.mid: ')
+      expect(text).to match(/ch1  cc {14}1 +\d+ Mod Wheel /)
       expect(text).to match(/^ +\d+\.\d{3} +\+\d\.\d{3} ch1  cc /)
     end
   end

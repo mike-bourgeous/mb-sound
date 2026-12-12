@@ -8,52 +8,64 @@ module MB
       # plain when piped) and the terminal UI's :midi_events pane draws the
       # same rows, so a capture from either reads the same.
       #
-      #      time    since ch   kind      subject                 value bytes
-      #     12.345  +0.021 ch1  cc        74 Brightness              90 B0 4A 5A
-      #     12.345  +0.000 ch1  note on   C4 60                    v100 90 3C 64
+      #      time    since ch   kind       number value name                bytes
+      #     12.345          ch1  cc             74    90 Brightness          B0 4A 5A
+      #     12.345   +0.000 ch1  note on        60  v100 C4 ↓                90 3C 64
+      #     12.346   +0.001 ch1  ↳ nrpn       1:23  8192
       #
       # The columns: the event's time in seconds to the millisecond, the
       # time since the previous row (+0.000 for a burst read together;
       # blank for the first), the channel counted from 1 (blank for system
-      # messages), the kind, the subject (a note's name and number with C4
-      # = 60, a controller's number and standard name from ControlNames, a
-      # SysEx message's length), the value (velocity, controller value,
-      # bend from -8192 to +8191, program counted from 1), and the bytes in
-      # hex.  A Row is a list of [text, role] segments (roles of the UI
+      # messages), the kind, the number (a controller's, a note's with C4
+      # = 60, a program's counted from 1, a decoded parameter's "1:23" or
+      # "1+33"; right-aligned so numbers line up; blank for bend, pressure,
+      # and system messages), the value (velocity, controller value, bend
+      # from -8192 to +8191), the name (a controller's or parameter's
+      # standard name from ControlNames or ParamNames, blank when it has
+      # none; a note's "C4" with ↓ pressed or ↑ released; a SysEx
+      # message's length), and the bytes in hex (for a decoded parameter: what it was made of, "(msb
+      # only)", a bend range's "(12.00)").  The maintainer (2026-12-12):
+      # "I'd like CC number as a separate column in midi_events.rb rather
+      # than part of the subject column."  A Row is a list of [text, role] segments (roles of the UI
       # theme: :text, :dim, :key, :name, ...), which Canvas#line draws as
       # is and #ansi turns into SGR colors.
       #
       #     fmt = MB::Sound::MIDI::EventFormat.new             # the full format (pipes, logs)
       #     fmt = MB::Sound::MIDI::EventFormat.new(width: 80)  # fitted to 80 columns
       #     row = fmt.row([0xb0, 74, 90], time: 12.345)        # (the time since the last row: automatic)
-      #     row.plain                                          # => "   12.345          ch1  cc        74 Brightness ..."
+      #     row.plain                                          # => "   12.345          ch1  cc             74    90 Brightness ..."
       #     fmt.ansi(row)                                      # the same in colors
       #     canvas.line(y, *row.segments)                      # in a pane
       #
       # Widths: without +width+ every column is there at its full size (so
-      # captures diff cleanly); with one, the bytes go first (cut with an
-      # ellipsis, then left out below 72 columns), then the subject
-      # narrows (controller names cut), then the time since the previous
-      # row goes (below 48 columns).  Below 37 columns rows are longer than
-      # the width (a pane clips them).
+      # captures diff cleanly); with one, columns give way in this order:
+      # the bytes are cut with an ellipsis, then left out (below 76
+      # columns); names are cut (below 67); the name column goes (below
+      # 54); the time since the previous row goes (below 47).  The number
+      # column always stays: numbers are what people read when mapping a
+      # control surface.  Below 38 columns rows are longer than the width
+      # (a pane cuts them).
       #
       # #row also takes a MIDI::Event: its bytes, or for a decoded
       # parameter (a :param Event from MIDI::ParamDecoder: an RPN, NRPN, or
       # 14-bit controller pair made of several controller messages) a
-      # derived row, "↳ nrpn" in the kind column and .param_text ("nrpn
-      # 1:23 = 8192 (msb only)", the one place that text is made) in the
-      # subject's place.  Other events this formatter doesn't know: give
-      # +text:+ (the event's own text, e.g. MIDI::Event#to_s) and
-      # optionally +kind:+ and +channel:+; the text then fills the subject
-      # and value columns.  Bytes that don't decode and come without text
-      # show their hex as the subject.
+      # derived row: "↳ nrpn" in the kind column, the parameter's number,
+      # value, and name in theirs, from .param_fields, the same pieces
+      # .param_text joins into one string ("nrpn 1:23 = 8192 (msb only)")
+      # for the :midi pane, the history, and MidiViewer's plain lines.
+      # Other events this formatter doesn't know: give +text:+ (the
+      # event's own text, e.g. MIDI::Event#to_s) and optionally +kind:+ and
+      # +channel:+; the text then fills the number, value, and name
+      # columns.  Bytes that don't decode and come without text show their
+      # hex there.
       class EventFormat
         # Column widths (the full format).
         TIME = 9
         DELTA = 8
         CHANNEL = 4
         KIND = 9
-        SUBJECT = 23
+        NUMBER = 7 # ("127:127", an NRPN's number)
+        NAME = 19 # ("Portamento Time LSB")
         VALUE = 5
 
         # Hex bytes shown at most (longer SysEx messages end in "… N
@@ -61,15 +73,17 @@ module MB
         HEX_BYTES = 16
 
         # Columns of a full row before the bytes.
-        BASE = TIME + 1 + DELTA + 1 + CHANNEL + 1 + KIND + 1 + SUBJECT + 1 + VALUE
+        BASE = TIME + 1 + DELTA + 1 + CHANNEL + 1 + KIND + 1 + NUMBER + 1 + NAME + 1 + VALUE
 
-        # The narrowest subject (a note: "C#-1 13").
-        MIN_SUBJECT = 8
+        # The narrowest name column (a note: "C#-1").
+        MIN_NAME = 6
 
-        # Widths from which the bytes show (at least "B0 4A 5A"), and below
-        # which the time since the previous row is left out.
+        # Widths from which the bytes show (at least "B0 4A 5A"), below
+        # which the name column is left out, and below which the time since
+        # the previous row is too (see the class description).
         HEX_FROM = BASE + 1 + 8
-        DELTA_FROM = BASE - SUBJECT + MIN_SUBJECT
+        NAME_FROM = BASE - NAME + MIN_NAME
+        DELTA_FROM = BASE - NAME - 1
 
         # Theme roles by kind.
         ROLES = {
@@ -86,8 +100,15 @@ module MB
         # Note names by pitch class.
         NOTE_NAMES = %w[C C# D D# E F F# G G# A A# B].freeze
 
-        # "C4 60" for each note number (C4 = 60), frozen.
-        NOTES = Array.new(128) { |n| "#{NOTE_NAMES[n % 12]}#{n / 12 - 1} #{n}".freeze }.freeze
+        # "C4" for each note number (C4 = 60), frozen.
+        NOTES = Array.new(128) { |n| "#{NOTE_NAMES[n % 12]}#{n / 12 - 1}".freeze }.freeze
+
+        # "C4 ↓" (pressed) and "C4 ↑" (released) for each note number, frozen.
+        NOTES_ON = NOTES.map { |n| "#{n} ↓".freeze }.freeze
+        NOTES_OFF = NOTES.map { |n| "#{n} ↑".freeze }.freeze
+
+        # "0".."128", frozen (128: a program's number counted from 1).
+        NUMBERS = Array.new(129) { |n| n.to_s.freeze }.freeze
 
         # "ch1".."ch16" padded to the channel column, frozen.
         CHANNELS = Array.new(16) { |c| "ch#{c + 1}".ljust(CHANNEL).freeze }.freeze
@@ -96,7 +117,7 @@ module MB
         HEX = Array.new(256) { |b| format('%02X', b).freeze }.freeze
 
         # The column headings for the full format, as a Row (#header).
-        HEADINGS = %w[time since ch kind subject value bytes].freeze
+        HEADINGS = %w[time since ch kind number value name bytes].freeze
 
         # A formatted row: [text, role] segments (role nil for the plain
         # spaces between columns).  #plain is its text without trailing
@@ -130,8 +151,8 @@ module MB
           @last = nil
           @delta = width.nil? || width >= DELTA_FROM
           @hex = width.nil? ? HEX_BYTES * 3 - 1 : (width >= HEX_FROM ? width - BASE - 1 : 0)
-          fixed = BASE - SUBJECT - (@delta ? 0 : DELTA + 1)
-          @subject = width.nil? ? SUBJECT : (width - fixed - (@hex > 0 ? @hex + 1 : 0)).clamp(MIN_SUBJECT, SUBJECT)
+          # (the name column: full, cut, or left out; the class description)
+          @name = width.nil? || width >= BASE ? NAME : (width >= NAME_FROM ? width - (BASE - NAME) : 0)
           @prefix = TIME + 1 + (@delta ? DELTA + 1 : 0) + CHANNEL + 1 + KIND + 1
           @blank_delta = (' ' * DELTA).freeze
           @blank_channel = (' ' * CHANNEL).freeze
@@ -142,6 +163,9 @@ module MB
 
         # True when rows show the bytes in hex.
         def hex? = @hex > 0
+
+        # True when rows show the name column.
+        def name? = @name > 0
 
         # Seconds from time +from+ to time +to+ as the rows show them:
         # between the shown milliseconds, so the column adds up with the
@@ -163,10 +187,23 @@ module MB
         # text is made: parameter rows here, UI::Poll.param_text (the :midi
         # pane, MidiViewer's plain lines) and so every MIDI monitor.
         def self.param_text(event)
+          word, number, name, value, extra = param_fields(event)
+          "#{word} #{number}#{" #{name}" if name} = #{value}#{" #{extra}" unless extra.empty?}"
+        end
+
+        # The pieces of a decoded parameter, which .param_text joins into
+        # one string and a monitor row puts in its columns (one source for
+        # both): [the kind as people read it ("rpn", "nrpn", "cc"), the
+        # number ("1:23", "0:0", "1+33": ParamNames.number_text without the
+        # kind), the name (ParamNames.short, or nil), the value (0..16383,
+        # as text), and what it was made of ("(12.00)" for a bend range's
+        # halves, "(msb only)", "(lsb only)", "step", or "")].
+        def self.param_fields(event)
           p = event.param
-          how = p.step ? ' step' : (p.lsb_received ? (p.msb_received ? '' : ' (lsb only)') : ' (msb only)')
-          halves = p.kind == :rpn && event.note == 0 ? " (#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : ''
-          "#{ParamNames.label(p.kind, event.note)} = #{event.raw}#{halves}#{how}"
+          word, number = ParamNames.number_text(p.kind, event.note).split(' ', 2)
+          how = p.step ? 'step' : (p.lsb_received ? (p.msb_received ? nil : '(lsb only)') : '(msb only)')
+          halves = p.kind == :rpn && event.note == 0 ? "(#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : nil
+          [word, number, ParamNames.short(p.kind, event.note), event.raw.to_s, [halves, how].compact.join(' ')]
         end
 
         # The kind column of a decoded parameter's row: "↳ rpn", "↳ nrpn",
@@ -184,8 +221,9 @@ module MB
         def header
           parts = [HEADINGS[0].rjust(TIME)]
           parts << HEADINGS[1].rjust(DELTA) if @delta
-          parts.push(HEADINGS[2].ljust(CHANNEL), HEADINGS[3].ljust(KIND), HEADINGS[4].ljust(@subject), HEADINGS[5].rjust(VALUE))
-          parts << HEADINGS[6] if hex?
+          parts.push(HEADINGS[2].ljust(CHANNEL), HEADINGS[3].ljust(KIND), HEADINGS[4].rjust(NUMBER), HEADINGS[5].rjust(VALUE))
+          parts << HEADINGS[6].ljust(@name)[0, @name] if name?
+          parts << HEADINGS[7] if hex?
           Row.new([[parts.join(' ').freeze, :dim]])
         end
 
@@ -198,12 +236,13 @@ module MB
         # and +channel+ (1..16) describe an event this formatter doesn't
         # decode (see the class description).
         def row(bytes, time:, delta: :auto, kind: nil, text: nil, channel: nil)
+          param = nil
           if bytes.is_a?(Event)
             e = bytes
             if e.type == :param && e.param
               # (a decoded parameter: derived from the controllers above it)
               kind ||= PARAM_KINDS.fetch(e.param.kind, "↳ #{e.param.kind}")
-              text ||= EventFormat.param_text(e)
+              param = EventFormat.param_fields(e) unless text
               channel ||= e.channel && e.channel + 1
               bytes = nil
             else
@@ -217,7 +256,13 @@ module MB
             delta = EventFormat.delta(@last, t)
             @last = t
           end
-          dkind, dch, subject, value = decode(bytes)
+          if param
+            _word, number, name, value, extra = param
+            name ||= ''
+            dkind = kind
+          else
+            dkind, dch, number, name, value = decode(bytes)
+          end
           known = !dkind.nil? && text.nil?
           kind = (kind || dkind || 'event').to_s
           ch = channel.nil? ? dch : Chart.channel!(channel) # (counted from 1: 0 raises with the hint)
@@ -227,10 +272,19 @@ module MB
           segs.push([delta_text(delta), :dim], ' ') if @delta
           segs.push([ch ? CHANNELS[ch - 1] : @blank_channel, :name], ' ', [kind.ljust(KIND), role], ' ')
           if known
-            segs.push([fit(subject, @subject).ljust(@subject), :text], ' ', [value.rjust(VALUE), :key])
+            # (number, value, name: the order of the maintainer's own MIDI
+            # list, so the numbers read straight down beside their values)
+            segs.push([number.rjust(NUMBER), :key], ' ', [value.rjust(VALUE), :key])
+            segs.push(' ', [fit(name, @name).ljust(@name), :text]) if name?
+            if param && !extra.empty?
+              # (what the parameter was made of, in the bytes' place: cut
+              # to the width like them)
+              room = @width && @width - (@prefix + NUMBER + 1 + (name? ? @name + 1 : 0) + VALUE) - 1
+              segs.push(' ', [room ? fit(extra, room) : extra, :dim]) if room.nil? || room >= 2
+            end
           else
             txt = (text || (bytes ? hex_text(bytes, nil) : '')).to_s
-            room = @subject + 1 + VALUE
+            room = NUMBER + 1 + (name? ? @name + 1 : 0) + VALUE
             hex = hex? && text && bytes && !bytes.empty?
             # (the text takes the bytes' room too when there are none)
             fit_to = hex || @width.nil? ? room : [@width - @prefix, room].max
@@ -269,7 +323,7 @@ module MB
           out
         end
 
-        # [kind, channel (1..16 or nil), subject, value] for +bytes+
+        # [kind, channel (1..16 or nil), number, name, value] for +bytes+
         # (Integers), or [nil] for bytes it doesn't know.
         def decode(bytes)
           st = bytes&.first
@@ -279,27 +333,26 @@ module MB
           d2 = bytes[2].to_i
           if st < 0xF0
             ch = (st & 15) + 1
+            n = d1 & 127
             case st & 0xF0
-            when 0x80 then ['note off', ch, NOTES[d1 & 127], "v#{d2}"]
-            when 0x90 then [d2 > 0 ? 'note on' : 'note off', ch, NOTES[d1 & 127], "v#{d2}"]
-            when 0xA0 then ['poly pres', ch, NOTES[d1 & 127], d2.to_s]
-            when 0xB0
-              name = ControlNames.short(d1)
-              [CC, ch, name ? "#{d1} #{name}" : d1.to_s, d2.to_s]
-            when 0xC0 then ['program', ch, '', (d1 + 1).to_s]
-            when 0xD0 then ['pressure', ch, '', d1.to_s]
+            when 0x80 then ['note off', ch, NUMBERS[n], NOTES_OFF[n], "v#{d2}"]
+            when 0x90 then d2 > 0 ? ['note on', ch, NUMBERS[n], NOTES_ON[n], "v#{d2}"] : ['note off', ch, NUMBERS[n], NOTES_OFF[n], "v#{d2}"]
+            when 0xA0 then ['poly pres', ch, NUMBERS[n], NOTES[n], d2.to_s]
+            when 0xB0 then [CC, ch, NUMBERS[n], ControlNames.short(n) || '', d2.to_s]
+            when 0xC0 then ['program', ch, NUMBERS[n + 1], '', '']
+            when 0xD0 then ['pressure', ch, '', '', d1.to_s]
             else
               b = (d2 << 7 | d1) - 8192
-              ['bend', ch, '', b > 0 ? "+#{b}" : b.to_s]
+              ['bend', ch, '', '', b > 0 ? "+#{b}" : b.to_s]
             end
           else
             kind = SYSTEM[st] || 'undefined'
             case st
-            when 0xF0 then [kind, nil, "#{bytes.length} bytes", '']
-            when 0xF1 then [kind, nil, MTC_PIECES[d1 >> 4], (d1 & 15).to_s]
-            when 0xF2 then [kind, nil, 'sixteenths', (d2 << 7 | d1).to_s]
-            when 0xF3 then [kind, nil, 'song', d1.to_s]
-            else [kind, nil, '', '']
+            when 0xF0 then [kind, nil, '', "#{bytes.length} bytes", '']
+            when 0xF1 then [kind, nil, '', MTC_PIECES[d1 >> 4], (d1 & 15).to_s]
+            when 0xF2 then [kind, nil, '', 'sixteenths', (d2 << 7 | d1).to_s]
+            when 0xF3 then [kind, nil, '', 'song', d1.to_s]
+            else [kind, nil, '', '', '']
             end
           end
         end

@@ -37,7 +37,7 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     rescue IOError, SystemCallError
       nil # (EOF: the script ended)
     end
-    [out, wait_for_exit(pid, 'midi_events.rb in a pty', timeout: 10)]
+    [out.force_encoding(Encoding::UTF_8), wait_for_exit(pid, 'midi_events.rb in a pty', timeout: 10)]
   end
 
   it 'prints colored lines fitted to an 80-column terminal, and plain ones with --no-color' do
@@ -49,9 +49,9 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     text = MB::U.remove_ansi(raw).delete("\r").lines.map(&:rstrip)
     expect(text.drop(1).map(&:length).max).to be <= 80 # (after the file's name)
     expect(text).to include("Reading MIDI from #{path}", fmt.new(width: 80).header.plain)
-    expect(text.join("\n")).to match(/^ +0\.\d{3} {10}ch1  cc        74 Brightness {13}100 B0 4A 64$/)
-      .and match(/^ +0\.\d{3} +\+0\.\d{3} ch2  cc        1 Mod Wheel {16}64 B1 01 40$/)
-      .and match(/ch1  note on   C4 60 {20}v100 90 3C 64$/)
+    expect(text.join("\n")).to match(/^ +0\.\d{3} {10}ch1  cc {13}74   100 Brightness {10}B0 4A 64$/)
+      .and match(/^ +0\.\d{3} +\+0\.\d{3} ch2  cc {14}1    64 Mod Wheel {11}B1 01 40$/)
+      .and match(/ch1  note on {8}60  v100 C4 ↓ {16}90 3C 64$/)
       .and match(/^ +0\.\d{3} {10}-- end of pty\.mid: 4 events in 0\.\d{3} s$/)
 
     raw, status = raw_pty('--no-color', path, rows: 24, cols: 80)
@@ -65,7 +65,7 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     status = pty_script(script, path, rows: 40, cols: 120) do |text, _w, wait|
       expect(wait.('-- end of wide.mid')).to eq(true), text.call
       expect(text.call).to include(fmt.new(width: 120).header.plain)
-      expect(text.call).to match(/ch1  note off  C4 60 {21}v64 80 3C 40 *$/)
+      expect(text.call).to match(/ch1  note off {7}60   v64 C4 ↑ {16}80 3C 40 *$/)
     end
     expect(status).to be_success # (the file's end ends it)
   end
@@ -80,10 +80,10 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     expect(lines[1]).to eq(fmt.new.header.plain)
     rows = lines[2..5]
     expect(rows.map { |l| l[19..] }).to eq([
-      'ch1  cc        74 Brightness             100 B0 4A 64',
-      'ch2  cc        1 Mod Wheel                64 B1 01 40',
-      'ch1  note on   C4 60                    v100 90 3C 64',
-      'ch1  note off  C4 60                     v64 80 3C 40',
+      'ch1  cc             74   100 Brightness          B0 4A 64',
+      'ch2  cc              1    64 Mod Wheel           B1 01 40',
+      'ch1  note on        60  v100 C4 ↓                90 3C 64',
+      'ch1  note off       60   v64 C4 ↑                80 3C 40',
     ])
     times = rows.map { |l| l[0, 9].to_f }
     expect(times[0]).to be_within(0.01).of(0.05)
@@ -97,18 +97,18 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     expect(status).to be_success, err
     rows = out.lines.map(&:chomp)[2..]
     expect(rows.map { |l| l[19..] }).to eq([
-      'ch1  cc        99 NRPN MSB                 1 B0 63 01',
-      'ch1  cc        98 NRPN LSB                23 B0 62 17',
-      'ch1  cc        6 Data Entry               64 B0 06 40',
-      'ch1  cc        38 Data Entry LSB           0 B0 26 00',
-      'ch1  ↳ nrpn    nrpn 1:23 = 8192',
-      'ch1  cc        7 Volume                  100 B0 07 64',
+      'ch1  cc             99     1 NRPN MSB            B0 63 01',
+      'ch1  cc             98    23 NRPN LSB            B0 62 17',
+      'ch1  cc              6    64 Data Entry          B0 06 40',
+      'ch1  cc             38     0 Data Entry LSB      B0 26 00',
+      'ch1  ↳ nrpn       1:23  8192',
+      'ch1  cc              7   100 Volume              B0 07 64',
       '-- end of nrpn.mid: 6 events in 0.208 s',
     ])
 
     text, status = fork_script(script, '--no-param-ccs', path)
     expect(status).to be_success, text
-    expect(text).to include('ch1  ↳ nrpn    nrpn 1:23 = 8192', '7 Volume', '-- end of nrpn.mid: 2 events')
+    expect(text).to include('ch1  ↳ nrpn       1:23  8192', '7   100 Volume', '-- end of nrpn.mid: 2 events')
     expect(text).not_to include('NRPN MSB', 'Data Entry')
   end
 

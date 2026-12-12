@@ -8,11 +8,21 @@
 # `ui.show :midi_events` pane) has the event's time in seconds to the
 # millisecond, the time since the line before it (+0.000 for events that
 # came together, such as two faders moved at once), the channel (counted
-# from 1), the kind, the note's name and number (C4 = 60) or the
-# controller's number and standard name, the value, and the bytes in hex.
+# from 1), the kind, the number in a column of its own (a controller's, a
+# note's with C4 = 60, a program's, a decoded parameter's "1:23"), the
+# value, the name (the controller's or parameter's standard name, the
+# note's "C4" with ↓ pressed or ↑ released), and the bytes in hex:
+#
+#      time    since ch   kind       number value name                bytes
+#     0.104   +0.054 ch1  cc              7   100 Volume              B0 07 64
+#     0.130   +0.026 ch1  cc             74    64 Brightness          B0 4A 40
+#     0.250   +0.000 ch10 note on        36  v120 C2 ↓                99 24 78
+#     0.271   +0.000 ch1  ↳ cc14       1+33  8201 Mod Wheel
+#
 # On a terminal the lines fit its width (the bytes go first, then long
-# names are cut) and are colored in the UI's theme; piped, every line has
-# every column (so captures diff cleanly) and no colors.
+# names are cut, then the name column; the number column always stays)
+# and are colored in the UI's theme; piped, every line has every column
+# (so captures diff cleanly) and no colors.
 #
 # RPNs, NRPNs, and 14-bit controller pairs (MB::Sound::MIDI::ParamDecoder)
 # print as the controllers that came in, then one "↳ nrpn 1:23 = 8192" line
