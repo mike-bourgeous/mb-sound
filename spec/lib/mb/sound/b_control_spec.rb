@@ -172,6 +172,107 @@ RSpec.describe(MB::Sound::BControl, :aggregate_failures) do
     end
   end
 
+  # The forms a unit writes in its own dumps (sections in this order, .default
+  # on encoders and buttons, 14-bit ranges short of 16383, an inc/dec NRPN,
+  # the foot controller as fader 9), written here by hand with made-up values
+  describe 'forms a unit writes' do
+    let(:unit_text) do
+      <<~BCL
+        $rev F1
+        $preset
+          .name 'forms                   '
+          .snapshot off
+          .request off
+          .egroups 4
+          .fkeys on
+          .lock off
+          .init
+        $encoder 1
+          .easypar NRPN 1 2 0 127 inc/dec
+          .showvalue on
+          .mode 12dot
+          .resolution 96 96 96 96
+          .default 0
+        $encoder 2
+          .easypar CC 1 20 5 100 absolute
+          .showvalue on
+          .mode 12dot
+          .resolution 96 96 96 96
+          .default 5
+        $button 1
+          .easypar CC 1 80 127 0 toggleon
+          .showvalue on
+          .default 0
+        $fader 1
+          .easypar CC 1 1 0 2000 absolute/14
+          .showvalue on
+          .motor on
+          .override move
+          .keyoverride off
+        $fader 3
+          .easypar NRPN 1 300 0 3000 absolute/14
+          .showvalue on
+          .motor on
+          .override move
+          .keyoverride off
+        $fader 9
+          .easypar CC 1 4 0 127 absolute
+          .showvalue off
+          .motor off
+          .override move
+          .keyoverride off
+        $end
+      BCL
+    end
+    let(:unit) { described_class::Preset.parse(unit_text, device: 0, model: 0x14) }
+
+    it 'reads them, saying what an inc/dec NRPN sends and naming the foot controller' do
+      expect(unit.to_sysex).to eq(described_class::Chain.parse(unit_text, device: 0, model: 0x14).to_sysex)
+      expect(unit.encoder(1).to_s).to eq('encoder 1: NRPN 2 (MSB 0, LSB 2), channel 1, 0..127, inc/dec (data increment/decrement, CC 96/97 per step)')
+      expect(unit.fader(1).to_s).to eq('fader 1: CC 1+33, channel 1, 0..2000, absolute/14 (14-bit)')
+      expect(unit.fader(9).to_s).to eq('fader 9 (foot controller): CC 4, channel 1, 0..127, absolute')
+      expect(unit.button(1).range).to eq(127..0)
+      expect(unit.elements(:fader).map(&:number)).to eq([1, 3, 9])
+      expect { unit.elements(:knob) }.to raise_error(ArgumentError, /:encoder, :button, :fader/)
+    end
+
+    it 'sets every 14-bit range to the full 0..16383 in one line, changing only those lines' do
+      before = unit.rows.dup
+      unit.elements.select { _1.bits == 14 }.each { _1.range = 0..16383 }
+      changed = before.each_index.reject { |i| before[i] == unit.rows[i] }.map { |i| [before[i].strip, unit.rows[i].strip] }
+      expect(changed).to eq([
+        ['.easypar CC 1 1 0 2000 absolute/14', '.easypar CC 1 1 0 16383 absolute/14'],
+        ['.easypar NRPN 1 300 0 3000 absolute/14', '.easypar NRPN 1 300 0 16383 absolute/14'],
+      ])
+      expect(unit.rows.length).to eq(before.length)
+    end
+
+    it 'moves a .default that was the start value with the range, and clamps one left outside' do
+      unit.encoder(2).range = 10..90 # (the default was the low end, 5)
+      expect(unit.encoder(2)[:default]).to eq('10')
+      unit.encoder(2)[:default] = 50
+      unit.encoder(2).range = 0..20 # (50 is outside: clamped)
+      expect(unit.encoder(2)[:default]).to eq('20')
+      unit.button(1).range = 100..1 # (a button's default is its off value, Value2)
+      expect(unit.button(1)[:default]).to eq('1')
+      expect { unit.fader(9).range = 0..1000 }.to raise_error(ArgumentError, /7-bit values \(absolute\).*\.bits = 14 first/)
+      expect { unit.encoder(1).bits = 14 }.to raise_error(ArgumentError, /inc\/dec.*no 14-bit form.*\.mode = 'absolute'/)
+    end
+
+    it 'gives a new element the sections a unit writes' do
+      unit.encoder(3).nrpn = 400
+      unit.button(2).cc = 81
+      p = described_class::Preset.parse("$rev F1\n$preset\n$end\n")
+      p.fader(9).cc = 11
+      rows = ->(pr, sel) { i = pr.rows.index(sel); pr.rows[i..].take_while.with_index { |r, k| k == 0 || !r.start_with?('$') } }
+      expect(rows.(unit, '$encoder 3')).to eq(['$encoder 3', '  .easypar NRPN 1 400 0 127 absolute', '  .showvalue on', '  .mode 12dot', '  .resolution 96 96 96 96', '  .default 0'])
+      expect(rows.(unit, '$button 2')).to eq(['$button 2', '  .easypar CC 1 81 127 0 toggleon', '  .showvalue on', '  .default 0'])
+      expect(rows.(p, '$fader 9')).to eq(['$fader 9', '  .easypar CC 1 11 0 127 absolute', '  .showvalue on', '  .motor off', '  .override move', '  .keyoverride off'])
+      expect(unit.rows.index('$encoder 3')).to be < unit.rows.index('$button 1')
+      expect(unit.rows.index('$button 2')).to be < unit.rows.index('$fader 1')
+    end
+  end
+
   describe 'requests and replies' do
     it 'builds the documented requests' do
       expect(described_class.request(:preset)).to eq([0xF0, 0, 0x20, 0x32, 0x7F, 0x7F, 0x40, 0x7F, 0xF7])

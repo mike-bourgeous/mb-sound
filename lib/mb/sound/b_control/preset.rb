@@ -36,13 +36,24 @@ module MB
         # Button modes (.easypar CC and NRPN).
         BUTTON_MODES = %w[toggleoff toggleon increment].freeze
 
-        # What a new element's section holds besides its .easypar (what
-        # BC-EDIT and the unit's own dumps show for an assigned element):
-        # value shown, the fader's motor on.
+        # What a new element's section holds after its .easypar, in the
+        # order a BCF2000 writes them in its own preset dumps (seen in a
+        # unit's dump, 2026-12-12; firmware 1.10): faders .showvalue,
+        # .motor, .override, .keyoverride (no .default); encoders
+        # .showvalue, .mode, .resolution, .default (the low end of the
+        # range); buttons .showvalue, .default (Value2, the off value).
+        # :default is filled in from the .easypar; fader 9 (the foot
+        # controller socket) has no motor.
         NEW_SECTION = {
           fader: ['.showvalue on', '.motor on', '.override move', '.keyoverride off'],
-          encoder: ['.showvalue on', '.mode 1dot', '.resolution 96 96 96 96'],
-          button: ['.showvalue on'],
+          encoder: ['.showvalue on', '.mode 12dot', '.resolution 96 96 96 96', :default],
+          button: ['.showvalue on', :default],
+        }.freeze
+
+        # Elements with a role besides their number (MIDI Implementation
+        # sections 15 and 18): shown in Element#to_s.
+        ROLES = {
+          [:fader, 9] => 'foot controller', [:button, 61] => 'foot switch', [:button, 62] => 'foot switch 2 (BCR2000)',
         }.freeze
 
         attr_reader :rows, :chain
@@ -122,10 +133,17 @@ module MB
         end
 
         # The elements with a section in the preset (the unit sends those
-        # with settings), in order.
-        def elements
+        # with settings), in order; only those of +kind+ (:fader, :encoder,
+        # :button) when given.
+        #
+        #     p.elements.select { _1.bits == 14 }.each { _1.range = 0..16383 }
+        #     p.elements(:fader).each { _1.channel = 2 }
+        def elements(kind = nil)
+          raise ArgumentError, "B-Control elements are #{KINDS.keys.map(&:inspect).join(', ')} (got #{kind.inspect})" unless kind.nil? || KINDS.key?(kind)
+
           @rows.filter_map do |t|
             next unless (m = t.strip.match(/\A\$(encoder|button|fader)\s+(\d+)/))
+            next if kind && m[1].to_sym != kind
 
             Element.new(self, m[1].to_sym, m[2].to_i)
           end
@@ -352,15 +370,38 @@ module MB
           edit(:nrpn) { |a| a[2] = n.to_s }
         end
 
-        # The value range (Value1..Value2) of a CC or NRPN assignment.
+        # The value range (Value1..Value2) of a CC or NRPN assignment: the
+        # low and high ends of a fader or encoder, a button's on and off
+        # values (127..0 for a button sending 127 when on).
         def range = cc_or_nrpn? ? (easypar[3].to_i..easypar[4].to_i) : nil
         def min = range&.begin
         def max = range&.end
 
+        # Sets the range (Value1..Value2; 0..16383 for 14-bit modes, 0..127
+        # for 7-bit ones).  A .default statement that was the old start
+        # value (the low end; a button's off value, Value2) moves with it,
+        # and one outside the new range is clamped into it.
+        #
+        #     p.fader(1).range = 0..16383
+        #     p.elements.select { _1.bits == 14 }.each { _1.range = 0..16383 }
         def range=(r)
           raise ArgumentError, "A range of values 0..16383 (got #{r.inspect})" unless r.is_a?(Range) && r.begin.is_a?(Integer) && r.end.is_a?(Integer) && [r.begin, r.end].all? { |v| v.between?(0, 16383) }
+          if bits == 7 && [r.begin, r.end].max > 127
+            raise ArgumentError, "#{label} sends 7-bit values (#{mode}): ranges up to 127, or .bits = 14 first (got #{r})"
+          end
 
+          old = range
+          default = self[:default]
           edit { |a| a[3] = r.begin.to_s; a[4] = r.end.to_s }
+          return if old.nil? || default.nil? || !default.match?(/\A\d+\z/)
+
+          d = default.to_i
+          start = @kind == :button ? old.end : old.begin
+          lo, hi = [r.begin, r.end].minmax
+          to = if d == start then (@kind == :button ? r.end : r.begin)
+               else d.clamp(lo, hi)
+               end
+          self[:default] = to unless to == d
         end
 
         def min=(v)
@@ -402,13 +443,15 @@ module MB
           raise ArgumentError, "bits are 7 or 14 (got #{b.inspect})" unless [7, 14].include?(b)
           raise ArgumentError, "#{label}: buttons send 7-bit values" if @kind == :button
           raise ArgumentError, "#{label} has no CC or NRPN assignment to set bits on (set .cc or .nrpn first)" unless cc_or_nrpn?
+          if b == 14 && mode == 'inc/dec'
+            raise ArgumentError, "#{label} sends increment/decrement steps (inc/dec), which have no 14-bit form: set .mode = 'absolute' first"
+          end
           if b == 14 && type == :cc && cc > 31
             raise ArgumentError, "14-bit CC needs controller 0..31 (its LSB goes on controller + 32; #{label} sends CC #{cc}): use .nrpn instead"
           end
 
           edit do |a|
             base = a[5].to_s.sub(%r{/14\z}, '')
-            base = 'absolute' if base == 'inc/dec' && b == 14
             a[5] = b == 14 ? "#{base}/14" : base
             a[4] = '16383' if b == 14 && a[4] == '127'
             if b == 7
@@ -422,18 +465,21 @@ module MB
         # One line: "fader 2: NRPN 151 (MSB 1, LSB 23), channel 1, 0..16383,
         # absolute/14 (14-bit)".
         def to_s
-          return "#{label}: (not in the preset: no output)" unless in_preset?
+          role = Preset::ROLES[[@kind, @number]]
+          name = role ? "#{label} (#{role})" : label
+          return "#{name}: (not in the preset: no output)" unless in_preset?
 
           case type
           when :cc
-            "#{label}: CC #{cc}, channel #{channel}, #{range}, #{mode}#{' (14-bit)' if bits == 14}"
+            "#{name}: CC #{cc}#{"+#{cc + 32}" if bits == 14}, channel #{channel}, #{range}, #{mode}#{' (14-bit)' if bits == 14}"
           when :nrpn
             msb, lsb = nrpn_pair
-            "#{label}: NRPN #{nrpn} (MSB #{msb}, LSB #{lsb}), channel #{channel}, #{range}, #{mode}#{' (14-bit)' if bits == 14}"
+            steps = mode == 'inc/dec' ? ' (data increment/decrement, CC 96/97 per step)' : ''
+            "#{name}: NRPN #{nrpn} (MSB #{msb}, LSB #{lsb}), channel #{channel}, #{range}, #{mode}#{' (14-bit)' if bits == 14}#{steps}"
           when nil
-            self[:tx] ? "#{label}: custom output (.tx #{self[:tx]})" : "#{label}: no output"
+            self[:tx] ? "#{name}: custom output (.tx #{self[:tx]})" : "#{name}: no output"
           else
-            "#{label}: #{easypar.join(' ')}"
+            "#{name}: #{easypar.join(' ')}"
           end
         end
 
@@ -444,26 +490,39 @@ module MB
 
         def cc_or_nrpn? = %i[cc nrpn].include?(type)
 
-        # The lines a new section gets.
-        def fresh = Preset::NEW_SECTION.fetch(@kind)
+        # The lines a new section gets after its .easypar +a+ (the
+        # arguments; nil when a statement other than .easypar creates it):
+        # :default becomes the start value (a button's off value, Value2).
+        def fresh(a = nil)
+          Preset::NEW_SECTION.fetch(@kind).filter_map do |line|
+            if line == :default
+              a && ".default #{@kind == :button ? a[4] : a[3]}"
+            elsif line == '.motor on' && @number == 9
+              '.motor off' # (the foot controller socket has no motor)
+            else
+              line
+            end
+          end
+        end
 
         # Changes the .easypar arguments in the block (an Array: type,
         # channel, number, value1, value2, mode, ...).  +as+ (:cc, :nrpn)
         # changes the type, keeping the channel, range, and mode of a CC or
-        # NRPN assignment (anything else starts from channel 1, 0..127,
-        # absolute or toggleoff).
+        # NRPN assignment (anything else starts from channel 1 and the form a
+        # unit writes: 0..127 absolute, or for a button 127 on, 0 off,
+        # toggleon).
         def edit(as = nil)
           a = easypar
           if a.nil? || !cc_or_nrpn?
             raise ArgumentError, "#{label} has no CC or NRPN assignment (set .cc or .nrpn first)" unless as
 
             ch = a && a[1].to_s.match?(/\A\d+\z/) ? a[1] : '1'
-            a = [as.to_s.upcase, ch, '0', '0', '127', @kind == :button ? 'toggleoff' : 'absolute']
+            a = @kind == :button ? [as.to_s.upcase, ch, '0', '127', '0', 'toggleon'] : [as.to_s.upcase, ch, '0', '0', '127', 'absolute']
           end
           a = a.dup
           a[0] = as.to_s.upcase if as
           yield a
-          @preset.set_statement(@kind, @number, '.easypar', a.join(' '), fresh: fresh)
+          @preset.set_statement(@kind, @number, '.easypar', a.join(' '), fresh: fresh(a))
           self
         end
       end
