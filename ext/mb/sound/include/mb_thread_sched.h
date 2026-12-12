@@ -49,6 +49,7 @@
 #else
 #include <sched.h>
 #include <sys/resource.h>
+#include <unistd.h>
 #endif
 
 // What mb_sched_boost_self / mb_sched_time_constraint_self obtained:
@@ -331,15 +332,36 @@ static inline int mb_sched_read_self(void)
 }
 
 /*
- * Puts the calling thread back to SCHED_OTHER at nice 0 (lowering a
- * thread's priority never needs privileges).  Returns 0, or -1 if either
- * call failed.
+ * Puts the calling thread back to SCHED_OTHER at the process's nice value
+ * (its main thread's: what a new thread starts with).  Returns 0, or -1 if
+ * either call failed.
+ *
+ * Two things the first version got wrong (it asked for plain SCHED_OTHER
+ * at nice 0; found on the Linux desktop, 2026-12-12, where a kicker
+ * thread stayed at SCHED_FIFO 1 for good):
+ * - The kernel refuses to CLEAR SCHED_RESET_ON_FORK for a thread without
+ *   CAP_SYS_NICE in the initial user namespace (EPERM: an ordinary user
+ *   with an rtprio limit, a rootless container), and mb_sched_boost_self
+ *   sets it.  So leaving realtime keeps the flag when the thread has it
+ *   (on a SCHED_OTHER thread it only means a forked child starts at
+ *   nice 0 if this one's is negative).
+ * - Nice 0 is a raise for a process started under `nice`, which needs
+ *   RLIMIT_NICE or the capability; the process's own value never does
+ *   (from the boost's fallback nice it is a step down or none).
  */
 static inline int mb_sched_normal_self(void)
 {
 	struct sched_param sp = { .sched_priority = 0 };
-	int r = sched_setscheduler(0, SCHED_OTHER, &sp);
-	if (setpriority(PRIO_PROCESS, 0, 0) != 0) {
+	int policy = sched_getscheduler(0);
+	int keep = policy >= 0 ? (policy & SCHED_RESET_ON_FORK) : 0;
+	int r = sched_setscheduler(0, SCHED_OTHER | keep, &sp);
+
+	errno = 0;
+	int nice = getpriority(PRIO_PROCESS, (id_t)getpid());
+	if (nice == -1 && errno != 0) {
+		nice = 0;
+	}
+	if (setpriority(PRIO_PROCESS, 0, nice) != 0) {
 		r = -1;
 	}
 	return r;
