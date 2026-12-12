@@ -3,6 +3,7 @@
 # since ClipSource follows the sequence timeline.
 require_relative 'channel'
 require_relative 'event'
+require_relative 'param_decoder'
 require_relative 'control_spec'
 require_relative 'control_map'
 require_relative 'param'

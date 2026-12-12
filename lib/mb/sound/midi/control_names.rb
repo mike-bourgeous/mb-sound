@@ -109,6 +109,52 @@ module MB
         def label(number)
           LABELS.fetch(number)
         end
+
+        # Registered parameters (RPN number as MSB * 128 + LSB => [short,
+        # full]): MIDI 1.0's pitch bend sensitivity, fine and coarse tuning,
+        # the MIDI Tuning Standard's tuning program and bank, CA-026's
+        # modulation depth range, and the null function (127, 127).
+        RPNS = {
+          0 => ['Bend Range', 'Pitch Bend Sensitivity (semitones, cents)'],
+          1 => ['Fine Tune', 'Channel Fine Tuning'],
+          2 => ['Coarse Tune', 'Channel Coarse Tuning (semitones)'],
+          3 => ['Tuning Program', 'Tuning Program Change'],
+          4 => ['Tuning Bank', 'Tuning Bank Select'],
+          5 => ['Mod Depth Range', 'Modulation Depth Range'],
+          16_383 => ['Null', 'Null Function (no parameter)'],
+        }.transform_values { |pair| pair.map(&:freeze).freeze }.freeze
+
+        # A decoded parameter's short name: an RPN's standard name, a 14-bit
+        # pair's controller name, the null NRPN's; nil for other NRPNs (the
+        # manufacturer's).  +kind+ is :rpn, :nrpn, or :cc14 (MIDI::ParamNumber).
+        def param_short(kind, number)
+          case kind
+          when :rpn then RPNS[number]&.first
+          when :nrpn then number == 16_383 ? RPNS[number].first : nil
+          when :cc14 then short(number)
+          end
+        end
+
+        # A decoded parameter's full name (see #param_short), or nil.
+        def param_full(kind, number)
+          case kind
+          when :rpn then RPNS[number]&.last
+          when :nrpn then number == 16_383 ? RPNS[number].last : nil
+          when :cc14 then full(number) && "#{full(number)} (14-bit, with #{number + 32})"
+          end
+        end
+
+        # A decoded parameter's number as people read it: "nrpn 1:23" (the
+        # number's MSB and LSB), "rpn 0:0", "cc 1+33" (a 14-bit pair).
+        def param_number(kind, number)
+          kind == :cc14 ? "cc #{number}+#{number + 32}" : "#{kind} #{number >> 7}:#{number & 127}"
+        end
+
+        # "rpn 0:0 Bend Range", "nrpn 1:23", "cc 1+33 Mod Wheel".
+        def param_label(kind, number)
+          name = param_short(kind, number)
+          name ? "#{param_number(kind, number)} #{name}" : param_number(kind, number)
+        end
       end
     end
   end

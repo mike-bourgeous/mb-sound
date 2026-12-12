@@ -120,6 +120,7 @@ module MB
           @frame_total = nil
           @last_frame = nil
           @latency = nil
+          @read_length = 0r
 
           @node_type_name = 'MIDI Live'
         end
@@ -144,6 +145,19 @@ module MB
         # JACK frame clock (see the class comment).
         def frame_exact?
           @timing == :exact && @input.frame_times? && !jack_clock.nil?
+        end
+
+        # The :exact or :asap timing in use (see the class comment).
+        attr_reader :timing
+
+        # How much coarser than a message's arrival this source's stamps
+        # may be (Rational seconds), for MIDI::ParamDecoder's window: with
+        # :asap every message of a read is stamped at the read's start, so
+        # two halves of a pair sent together can land a read apart (the
+        # length of the latest read); with :exact the input's own stamps
+        # are kept (JACK frames, RtMidi deltas): 0.
+        def stamp_quantum
+          @timing == :asap ? @read_length : 0r
         end
 
         # Live input has no content position, so this does nothing (the
@@ -191,6 +205,7 @@ module MB
         # Polls the input, gives new messages stream times, and returns the
         # waiting events before +to+ (see Source#read_events).
         def read_events(from, to)
+          @read_length = to - from if @timing == :asap
           raw = @closed ? [] : @input.read_raw
           stamp(raw, from, to).each_with_index do |time, idx|
             time = @last_time if @last_time && time < @last_time
