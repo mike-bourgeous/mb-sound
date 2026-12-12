@@ -126,6 +126,10 @@ module MB
         # adding a bar to the clip (see the class description).
         END_GRACE = 1/32r
 
+        # The channel (counted from 1, as Track#channels lists them) that
+        # marks drum tracks: GM's channel 10.
+        DRUM_CHANNEL = 10
+
         # Track names that mark drum tracks besides channel 10.
         DRUM_NAMES = /kick|snare|hat|drum|perc|tom|cymbal|crash|ride|clap|rim|shaker|conga|bongo|cowbell/i
 
@@ -183,7 +187,7 @@ module MB
               nums = notes.map { |n| n[2] }
               Track.new(
                 index: i, name: name, channels: chans, notes: notes.length, low: nums.min, high: nums.max,
-                controls: lanes, drums: !notes.empty? && (chans == [9] || name.match?(DRUM_NAMES)), polyphony: Import.polyphony(notes),
+                controls: lanes, drums: !notes.empty? && (chans == [DRUM_CHANNEL] || name.match?(DRUM_NAMES)), polyphony: Import.polyphony(notes),
                 slides: notes.length > 1 ? legato_pairs(notes).count(true) : 0
               )
             }
