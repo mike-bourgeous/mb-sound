@@ -9,8 +9,14 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
   around do |example|
     old = $stdout
     $stdout = StringIO.new
+    # (ui.save among the methods called: a temporary directory, never the
+    # user's; clip-editor-1's first run saved a layout there)
+    old_dir = ENV['MB_SOUND_UI_DIR']
+    ENV['MB_SOUND_UI_DIR'] = Dir.mktmpdir('facade_spec')
     example.run
   ensure
+    FileUtils.rm_rf(ENV['MB_SOUND_UI_DIR']) if ENV['MB_SOUND_UI_DIR']&.include?('facade_spec')
+    ENV['MB_SOUND_UI_DIR'] = old_dir
     ui.off
     ui.instance_variable_set(:@tiles, nil)
     $stdout = old
@@ -23,7 +29,8 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
     expect(facade.mode).to eq(:off)
     surface.each { |m| expect(facade.respond_to?(m)).to eq(true), m.to_s }
     # Off: Tiles-only and Band-only methods explain instead of raising
-    (surface - %i[keys]).each do |m|
+    # (keys and edit open the tiled screen from anywhere)
+    (surface - %i[keys edit]).each do |m|
       expect { facade.public_send(m) }.not_to raise_error, "off: ui.#{m}"
     end
     expect($stdout.string).to include('ui.split: a screen\'s: none is on')
@@ -39,7 +46,7 @@ RSpec.describe(MB::Sound::UI::Facade, :aggregate_failures) do
     expect(MB::Sound.ui).to equal(facade) # (a screen on: the facade)
     expect(facade.mode).to eq(:band)
     expect(facade.screen).to be_a(ui::Band)
-    tiles_only = ui::Tiles.public_instance_methods(false) - ui::Band.public_instance_methods(false) - %i[keys start stop hide refresh pump]
+    tiles_only = ui::Tiles.public_instance_methods(false) - ui::Band.public_instance_methods(false) - %i[keys edit start stop hide refresh pump]
     tiles_only.each do |m|
       $stdout.truncate(0)
       expect { facade.public_send(m) }.not_to raise_error, "band: ui.#{m}"

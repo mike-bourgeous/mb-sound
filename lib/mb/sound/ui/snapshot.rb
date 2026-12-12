@@ -6,7 +6,7 @@ module MB
       # the painter thread by Poll from public APIs that never take the
       # render lock.  Frozen plain data.
       Slow = Data.define(:tracks, :scenes, :scene, :queued, :recording, :armed, :form, :knob_specs, :buses, :routes, :landed, :clips, :midi,
-                         :matrix, :racks, :clocks, :inspector, :render_source, :cue_heard, :stopped, :build_knobs, :knob_users) do
+                         :matrix, :racks, :clocks, :inspector, :render_source, :cue_heard, :stopped, :build_knobs, :knob_users, :editor) do
         # (The fields ux-1 r3 added default to empty: +buses+ BusInfos,
         # +routes+ (player => { to:, send: { bus => level } }), +landed+
         # LandedInfos (newest last), +clips+ ClipInfos, +midi+ a MidiInfo;
@@ -22,15 +22,29 @@ module MB
         # them a step a press, never a held sweep); tracks-enter-1:
         # +knob_users+ { player name => [knob names] } the knobs each
         # player's graph reads (Session#knob_readers) with the build knobs
-        # each track's patch read)
+        # each track's patch read; clip-editor-1: +editor+ an EditorInfo
+        # while a pane needs :edit, else nil)
         def initialize(tracks:, scenes:, scene:, queued:, recording:, armed:, form:, knob_specs:, buses: [].freeze, routes: {}.freeze,
                        landed: [].freeze, clips: [].freeze, midi: nil, matrix: nil, racks: [].freeze, clocks: [].freeze, inspector: nil, render_source: nil,
-                       cue_heard: false, stopped: [].freeze, build_knobs: [].freeze, knob_users: {}.freeze)
+                       cue_heard: false, stopped: [].freeze, build_knobs: [].freeze, knob_users: {}.freeze, editor: nil)
           super
         end
 
         def self.empty
           @empty ||= new(tracks: [].freeze, scenes: [].freeze, scene: nil, queued: [].freeze, recording: [].freeze, armed: [].freeze, form: nil, knob_specs: {}.freeze)
+        end
+      end
+
+      # The clip editor's track (clip-editor-1; Poll, while a pane needs
+      # :edit): +track+ (its name, or nil), +clip+ (the Clip or Kit the
+      # track plays next: its clip queued last, else playing; immutable,
+      # read by the editor's model), +name+ (the clip's name or slot
+      # label), +error+ (why there is nothing to edit, or nil).  (Whether
+      # the track plays: Snapshot#lane_state; Poll never takes the render
+      # lock.)
+      EditorInfo = Data.define(:track, :clip, :name, :error) do
+        def initialize(track:, clip: nil, name: nil, error: nil)
+          super
         end
       end
 
@@ -250,6 +264,7 @@ module MB
         def stopped = slow.stopped
         def build_knobs = slow.build_knobs
         def knob_users = slow.knob_users
+        def editor = slow.editor
 
         # Track +name+'s state for the clip matrix: the player's state this
         # buffer (#parts: :playing, :starting, :stopping, :ringing,

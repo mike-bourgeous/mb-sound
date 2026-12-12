@@ -45,6 +45,46 @@ module MB
           x ? true : nil
         end
 
+        # An Event from an events row: [start, length, value, velocity],
+        # plus a Hash of note marks (ROW_MARKS) when it has any.  Starts
+        # and lengths are exact whole notes (Rationals or Integers); values
+        # are numbers or Pitches; velocities numbers from 0 to 1.  How
+        # SequenceMethods#events and NoteEdit's +add:+ read their rows (one
+        # reader, one set of messages).  +velocity:+, if given, is the
+        # velocity of a row given as [start, length, value] (or with marks
+        # after the value).
+        def self.from_row(row, velocity: nil)
+          short = velocity.nil? ? 4 : 3
+          unless row.is_a?(Array) && row.length.between?(short, 5)
+            raise ArgumentError, "Event rows are Arrays [start, length, value, #{velocity.nil? ? 'velocity' : '(velocity)'}, { marks }] (got #{row.inspect})"
+          end
+          start, len, value, vel, marks = row
+          if !velocity.nil? && (vel.nil? || vel.is_a?(Hash))
+            marks = vel if vel.is_a?(Hash) && marks.nil?
+            vel = velocity
+          end
+          [start, len].each { |t|
+            raise ArgumentError, "Event starts and lengths are whole notes (got #{t.inspect})" unless t.is_a?(Numeric) && t.real? && !t.is_a?(Float)
+          }
+          raise ArgumentError, "Event lengths can't be negative (got #{len})" if len < 0
+          raise ArgumentError, "Event values are numbers or Pitches (got #{value.inspect})" unless (value.is_a?(Numeric) && value.real?) || value.is_a?(MB::Sound::Pitch)
+          raise ArgumentError, "Event velocities are numbers from 0 to 1 (got #{vel.inspect})" unless vel.is_a?(Numeric) && vel.real?
+          marks ||= {}
+          raise ArgumentError, "Event marks are a Hash (got #{marks.inspect})" unless marks.is_a?(Hash)
+          unknown = marks.keys - Event::ROW_MARKS
+          raise ArgumentError, "Unknown event marks #{unknown.map(&:inspect).join(', ')} (#{Event::ROW_MARKS.join(', ')})" unless unknown.empty?
+          marks = marks.merge(reverse: reverse_mark(marks[:reverse])) if marks.key?(:reverse)
+          Event.new(start: start.to_r, length: len.to_r, value: value, velocity: vel, **marks)
+        end
+
+        # The events row of this event: [start, length, value, velocity],
+        # plus a Hash of its marks when it has any (see .from_row; what
+        # #to_ruby prints for clips without a recipe).
+        def to_row
+          marks = Event::ROW_MARKS.to_h { |k| [k, self[k]] }.compact
+          [start, length, value, velocity, *(marks.empty? ? [] : [marks])]
+        end
+
         # True for values Event#to_s prints as note names: Integers from
         # 12 (C0) to 127 (G9).  Lower ones are more often semitone or
         # degree offsets (a transpose clip) than notes below 16 Hz.
@@ -102,6 +142,10 @@ module MB
           "#<Event #{self}>"
         end
       end
+
+      # Note marks an events row (SequenceMethods#events, NoteEdit's add:)
+      # may give in its trailing Hash (see Event.from_row).
+      Event::ROW_MARKS = [:probability, :accented, :slid, :condition, :fill_mark, :pitch, :flam, :reverse].freeze
     end
   end
 end

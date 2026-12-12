@@ -18,6 +18,7 @@ RSpec.describe('UI text fitting', :aggregate_failures) do
       clips: [ui::ClipInfo.new(name: "#{long}clip", kind: :clip, bars: 1r, pattern: '█' * 32, used: [:"#{long}track"].freeze)].freeze,
       midi: ui::MidiInfo.new(events: [['17:1', :"#{long}src", :on, "#{long}event"]].freeze, ccs: {}.freeze, mapped: [].freeze),
       recording: [].freeze,
+      editor: ui::EditorInfo.new(track: :"#{long}track", clip: MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.loop, name: "#{long}clip"),
       matrix: ui_fake_matrix(long),
       racks: ui_fake_racks(long),
       inspector: ui_fake_inspector(long, knob: :"#{long}knob"),
@@ -49,7 +50,9 @@ RSpec.describe('UI text fitting', :aggregate_failures) do
       mark = pane.name == :code ? /…|\\\z/ : /…/
       cut.each { |r| expect(r).to match(mark), "#{pane.name}: #{r.inspect}" }
       # Whatever reaches the right edge was cut with an ellipsis, or is a number or meter that fits
-      rows.each { |r| expect(r[-1]).to match(pane.name == :code ? /[\s…\\]/ : /[\s…\d%█▏▎▍▌▋▊▉·│]/), "#{pane.name}: #{r.inspect}" }
+      # (the clip editor's rows below its header are a drawing: grid and bar glyphs reach the edge)
+      edge = pane.name == :editor ? rows.first(1) : rows
+      edge.each { |r| expect(r[-1]).to match(pane.name == :code ? /[\s…\\]/ : /[\s…\d%█▏▎▍▌▋▊▉·│]/), "#{pane.name}: #{r.inspect}" }
     end
   end
 

@@ -133,6 +133,7 @@ module MB
           @sustain = false
           @active = false
           @held = {}
+          @previews = [] # ([note, off time] of #preview's notes)
           @played = []
           @clips = []
           @message = nil
@@ -332,6 +333,7 @@ module MB
               changed = true
             end
             changed = true if @step.tick(now)
+            @previews.reject! { |note, off| now >= off && (@out&.note_off(note, channel: @channel, time: off) || true) }
             changed!(now) if changed
             changed
           end
@@ -342,7 +344,7 @@ module MB
         # Seconds until #tick has something to do, or nil.
         def wait(now = @clock.call)
           @lock.synchronize do
-            times = @held.each_value.filter_map { |h| h[:off_at] }
+            times = @held.each_value.filter_map { |h| h[:off_at] } + @previews.map(&:last)
             s = @step.next_due
             times << s if s
             times.empty? ? nil : MB::M.max(times.min - now, 0.0)
@@ -434,6 +436,24 @@ module MB
           note_off(key, now) if @held.key?(key)
           note_on(key, note, velocity, now)
           @held[key][:off_at] = now + length
+        end
+
+        # Plays MIDI note +note+ at +velocity+ (1..127) for +seconds+
+        # through the keyboard's output (the clip editor's auditions,
+        # PaneKeys::Audition), its note-off from #tick.  Returns self.
+        # (Kept apart from the held keys: KEYS mode's invariants, and its
+        # all-notes-off, are about notes played on the keys.)
+        def preview(note, velocity, seconds)
+          @lock.synchronize do
+            now = @clock.call
+            if (old = @previews.find { |p| p[0] == note })
+              @out&.note_off(note, channel: @channel, time: now)
+              @previews.delete(old)
+            end
+            @out&.note_on(note, velocity / 127.0, channel: @channel, time: now)
+            @previews << [note, now + seconds]
+          end
+          self
         end
 
         # Sends a note-off for +key+'s note (used by StepEntry).

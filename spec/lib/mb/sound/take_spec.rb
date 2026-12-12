@@ -367,6 +367,43 @@ RSpec.describe(MB::Sound::Take) do
     end
   end
 
+  # (clip-editor-1: the clip editor's keys run these lines)
+  it 'replays note edits (literal clip versions), their undo, and an edited kit bit for bit' do
+    lines = {
+      0 => [
+        'a = seq(C3, E3, G3, B3).n8.loop.named(:riff_a)',
+        'k = grid(16, kick: "x...x...").loop',
+        'track(:bass, q: 1) { |c| c.number * 0.01 * c.gate }',
+        'track(:drums, q: 1) { |k| k[:kick].gate * 0.2 }',
+        'scene :one, bass: a, drums: k',
+        'go :one, at: :now',
+      ],
+      97 => ['tweak :bass, move: 1/16r, notes: 1', 'tweak :bass, add: [3/8r, 1/16r, D4]'],
+      230 => ['tweak :bass, :delete, notes: 0', 'tweak :drums, add: [1/8r, 1/16r, 36], row: :kick'],
+      330 => ['tweak :bass, transpose: 12, notes: [0, 2], on: :beat', 'undo'],
+      420 => ['tweak :bass, shift: -1/8r, from: 1/8r', 'tweak :bass, lengthen: 1/16r, notes: 0..1'],
+    }
+    b = MB::Sound::Take.console_binding
+    out = []
+    MB::Sound.seed(5)
+    t = MB::Sound::Take.new(session: session)
+    560.times do |i|
+      lines.fetch(i, []).each { |code| MB::Sound::Session.with_context(session: session) { t.line(code, b) } }
+      out << session.process_buffer[0].dup
+    end
+    live = SpecBuffers.join(out)
+    expect(live.abs.max).to be > 0.01
+    expect(session.arrangement.tracks[:bass].clip.to_ruby).to start_with('events(')
+
+    r = t.replay
+    [[800], *slow_tier([[367, 368]], keep: 0)].each do |sizes|
+      MB::Sound.seed(5)
+      data = replay(r, sizes)
+      diff = (data[0...live.length] - live).abs.max
+      expect(diff).to eq(0), "max difference #{diff} at buffer sizes #{sizes}"
+    end
+  end
+
   it 'replays buses, sends, feeds, bus readers, bus mutes and solos, and undo bit for bit' do
     lines = {
       0 => [

@@ -137,12 +137,31 @@ module MB
             knob_users: knob_users(s, arr),
             inspector: (info = needs&.include?(:inspect) ? (@inspector ||= Inspect::Gatherer.new).call(s) : nil),
             render_source: needs&.include?(:render) ? render_source(s, arr, info) : nil,
-            cue_heard: (s.cue_heard? rescue false)
+            cue_heard: (s.cue_heard? rescue false),
+            editor: needs&.include?(:edit) ? editor_info(s, arr) : nil
           )
           # (live wave displays: the node the preview shows, watched by the
           # render thread's tap; off by default, ui-wave-perf-1)
           WaveView.watch_for(s, @inspector, info) if WaveView.live? && info
           [slow, knobs.to_a.freeze]
+        end
+
+        # The clip editor's track and the clip it plays next (an
+        # EditorInfo): the editor's target (Panes::ClipEditor.target), else
+        # the clip matrix's cursor track, else the first track with a clip.
+        def editor_info(_s, arr)
+          name = Panes::ClipEditor.target || Panes::Clips.selected&.first ||
+                 arr.tracks.find { |_, tr| tr.patch? && clip_like?(tr.clip) }&.first
+          return EditorInfo.new(track: nil, error: 'no track to edit (ui.edit :bass, or o on a clip matrix cell)') unless name
+          tr = arr.tracks[name]
+          return EditorInfo.new(track: name, error: "no track #{name.inspect}") unless tr
+          return EditorInfo.new(track: name, error: "#{name.inspect} plays a graph, not clips") unless tr.patch?
+          clip = tr.clip
+          return EditorInfo.new(track: name, error: "#{name.inspect} has no clip yet") unless clip.is_a?(Sequence::Clip) || clip.is_a?(Sequence::Kit)
+          EditorInfo.new(track: name, clip: clip, name: arr.name_of(clip).to_s.freeze)
+        rescue StandardError => e
+          warn_once(e)
+          nil
         end
 
         # { player name => [knob names] }: the knobs each player's graph

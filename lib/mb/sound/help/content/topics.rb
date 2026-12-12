@@ -1364,6 +1364,12 @@ module MB
         `:degrees` (scale degrees in the session key).
         `lead.within(E1..E2)` moves every note into a register by octaves
         (same degrees; generators keep generating, streams too).
+        `clip.edit(move: 1/16r, notes: 3)` changes single notes (picked
+        by index; also lengthen:, transpose:, velocity:, accent:, slide:,
+        flam:, `add: [1/4r, 1/16r, E4]`, `:delete`, duplicate:,
+        quantize:, `shift: 1/16r, from: 1/2r`; a kit's `row: :sd`), and
+        the result prints as `events(...)` to edit by hand (the clip
+        editor's lines, `ui.edit :bass`).
       TEXT
       commands :seq, :grid, :events, :rest, :euclid, :melody, :acid, :chord, :arp, :strum, :echo, :scale
       dsl :loop, :n8, :n16, :transpose, :within, :swing, :humanize, :chance, :every, :reverse, :rotate, :shift, :halftime, :doubletime, :synth, :tone, :amp_env, :swap
@@ -1593,7 +1599,12 @@ module MB
         :reverse, :halftime, :doubletime, :double, :half) plays a changed
         copy as a new slot, named with a version mark (`:bass_b_v2`, then
         `_v3`; `launch :bass, :bass_b_v2` plays it again); the clip pane
-        shows what made it.
+        shows what made it.  Note edits change single notes, picked by
+        index (`tweak :bass, move: 1/16r, notes: 3`; lengthen:, velocity:,
+        accent:, slide:, flam:, `add: [1/4r, 1/16r, E2]`, `:delete`,
+        duplicate:, `shift: 1/16r, from: 1/2r`; a kit's `row: :sd`), and
+        write the version as `events(...)` to edit by hand: what the clip
+        editor (`ui.edit :bass`) runs for its keys.
 
         A library instrument is a patch too: `track :bass, L.inst.dnb.dnb_reese`
         (or `track :bass, :dnb_reese`, or with its clip: `track :bass, riff,
@@ -2874,6 +2885,23 @@ module MB
         line: journaled, undoable, in your take (knob turns show on the
         pane's last row, other lines in the console).  `ui :mixer` shows
         buses beside the master.
+
+        The clip editor (`ui.edit :bass`, `ui.edit :drums, view:
+        :tracker`, o on a clip matrix cell, NAV j; `ui :edit` is a screen
+        with it): the track's clip as a piano roll (time across, pitch
+        down; i o zoom, notes ending inside a cell as half cells ▌ ▐) or
+        a tracker (rows of steps down, a column per voice or drum, cells
+        like `C-4 75!>2`: velocity, ! accent ~ slide f flam, and an
+        off-grid note's offset in eighths of a step, < early > late); Tab
+        switches.  Arrows move the cursor (landing on a note plays it), the
+        lower row z..m , enters notes, Enter adds or deletes one, Del
+        deletes, Ins and BkSp insert or remove a step, Shift-arrows move a
+        note a step, [ ] nudge, + - > < transpose, { } shorter, longer,
+        0-9 velocity, a (accent), backquote (slide), f (flam), D duplicate, Q quantize, Space selects
+        (Esc clears), G grid finer, T triplets, N snap off (1/8 steps), u
+        undo, q close.  Each edit is a `tweak :bass, move: 1/16r, notes: 3`
+        line, and the edited clip becomes a literal, `events(...)`, to
+        edit by hand (a generated clip is baked to its first cycle).
       TEXT
       section do |d|
         rows = UI.layout_table.map do |name, kind, desc, size, panes, current|
