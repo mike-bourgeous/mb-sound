@@ -253,4 +253,29 @@ RSpec.describe(MB::Sound::MIDI::Stream) do
     expect(a).to be_frozen
     expect(b).to equal(a)
   end
+
+  # midi-export-1: spies stamp events from the frame the reading player
+  # starts the span on; a player launched partway through a span read its
+  # first events from there, but they were stamped from the span's first
+  # frame, up to a buffer early (MIDI files of songs put notes there)
+  describe '#spy' do
+    it 'stamps the events of a player launched partway through a buffer on their own frames' do
+      transport = MB::Sound::Sequence::Transport.new(bpm: 123)
+      session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), transport: transport, channels: 1,
+                                       buffer_size: 800, realtime: false, raise_errors: true)
+      clip = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8
+      notes = clip.notes
+      seen = []
+      notes.stream.spy { |e, at| seen << [e.note, at.frame, at.pos] if e.note_on? }
+      session.add(notes.number * 0, at: MB::Sound.bar(1, beat: 2))
+      50.times { session.process_buffer }
+      per = transport.whole_notes_per_frame(48000)
+      launch = (1/4r / per).floor
+      expect(launch % 800).not_to eq(0)
+      expect(seen.map { |n, f, _| [n, f] }).to eq([[60, launch], [64, ((1/4r + 1/8r) / per).floor]])
+      expect(seen[0][2]).to be_within(per).of(1/4r)
+    ensure
+      session&.close
+    end
+  end
 end
