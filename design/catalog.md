@@ -243,6 +243,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:cue` CUE: audition in the phones, then launch: cue launch uncue cues cue_output cue_mix
 - `:racks` Racks: reusable graphs with typed ports: rack racks mrack irack arack lrack modrack
 - `:midi` MIDI: midi midi_file midi_stream synth per_voice close_midi mod_sum mod_scale sysex .gate .trigger .velocity .amp_env .hz ...
+- `:sysex` SysEx dumps: sysex
 - `:midi_out` MIDI out: tracks on synths and other programs: midi_out midi_ports
 - `:midi_files` MIDI files in and out: midi_tracks midi_clip midi_kit midi_file save_midi
 - `:wire` Wiring streams into tracks: wire unwire wires

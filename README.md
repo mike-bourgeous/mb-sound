@@ -457,6 +457,23 @@ midi.mid: Unnamed
  1 | Unnamed |       | [0]      | [0]       | 32     | 26
 ```
 
+#### `bin/midi/sysex.rb`
+
+This captures, shows, compares, and sends System Exclusive dumps (synth
+patches, banks, control surface presets): `capture` saves each dump a device
+sends to a `.syx` file, `show --hex` prints every byte, `show --text` prints
+what a reader decodes (e.g. a Behringer BCF2000 preset's text), `diff`
+compares two files, and `send` sends paced, waiting for the device's replies
+where it gives them.  In the console, `help :sysex` (`sysex.dump`,
+`sysex.device('BCF')`).
+
+```bash
+bin/midi/sysex.rb ports
+bin/midi/sysex.rb capture --from BCF --count 1
+bin/midi/sysex.rb show --hex spec/test_data/bcf_preset.syx
+bin/midi/sysex.rb send --to BCF preset.syx
+```
+
 #### `bin/midi/midi_roll.rb`
 
 This draws a MIDI piano roll to the terminal, with each channel getting its own
