@@ -100,6 +100,26 @@ module MB
           h
         end
 
+        # A log's header line (a Hash; see Writer#initialize for the
+        # arguments), for writers of their own (the MIDI bridge's link
+        # starts with one).
+        def self.header(script: nil, timing: nil, rate: nil, sources: [], names: true, start: Time.now, git: nil)
+          sources = Array(sources)
+          header = { 'type' => 'header', 'format' => FORMAT, 'version' => VERSION, 'script' => script,
+                     'timing' => timing&.to_s, 'rate' => rate }
+          if names
+            header['sources'] = sources
+          else
+            header['sources'] = nil
+            header['source_count'] = sources.length
+            header['names'] = false
+          end
+          header['start'] = start.iso8601(3)
+          header['mb_sound'] = MB::Sound::VERSION
+          header['git'] = git if git
+          header
+        end
+
         # Hex text of +bytes+ (a String): "B0 07 64".
         def self.hex(bytes)
           bytes.unpack1('H*').upcase.scan(/../).join(' ')
@@ -140,20 +160,7 @@ module MB
             @format = EventFormat.new
             @pending_rn = Hash.new { |h, k| h[k] = [] }
             @pending14 = Hash.new { |h, k| h[k] = [] }
-            sources = Array(sources)
-            header = { 'type' => 'header', 'format' => FORMAT, 'version' => VERSION, 'script' => script,
-                       'timing' => timing&.to_s, 'rate' => rate }
-            if names
-              header['sources'] = sources
-            else
-              header['sources'] = nil
-              header['source_count'] = sources.length
-              header['names'] = false
-            end
-            header['start'] = start.iso8601(3)
-            header['mb_sound'] = MB::Sound::VERSION
-            header['git'] = git if git
-            write(header)
+            write(EventLog.header(script: script, timing: timing, rate: rate, sources: sources, names: names, start: start, git: git))
           end
 
           # Writes a raw Event +e+ (one with bytes) that arrived on source
