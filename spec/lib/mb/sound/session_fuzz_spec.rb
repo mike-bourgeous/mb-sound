@@ -25,7 +25,7 @@ RSpec.describe('session fuzzing') do
   after { MB::Sound.rewind }
 
   it "holds every relation for #{seeds.length} random songs#{ENV['FUZZ'] ? '' : ' (FUZZ=N for more)'}",
-     render_budget: { seconds: 60 + seeds.length * 10 * SessionFuzz::RELATIONS.length, reason: 'each random song renders 2-3 bars about twice a relation (plus warm-up sandboxes): 58.6 s a seed on average, up to 116 s, with 8 relations (seeds 1-60 and 770000-770047, fuzz-fixes-2; 60 a seed left batch9 soak groups of 12 seeds at 680-822 s against 760); seeds 1 and 2 241 s with 10 (batch55-fixes-1)' } do
+     render_budget: { seconds: 60 + seeds.length * 15 * SessionFuzz::RELATIONS.length, reason: 'each random song renders 2-3 bars about twice a relation (plus warm-up sandboxes): 58.6 s a seed on average, up to 116 s, with 8 relations (seeds 1-60 and 770000-770047, fuzz-fixes-2; 60 a seed left batch9 soak groups of 12 seeds at 680-822 s against 760); seeds 1 and 2 241 s with 10 (batch55-fixes-1); with SLOW=1 the 92 EVERYDAY_SEEDS render 80.3 s on average, up to 134.0 s (990681), so seeds 1 and 2 plus one of them reached 375.4 s against the 360 of 10 a relation (rspec seed 47385 picked 169386: 369.1 s; merge train 61)' } do
     counts = Hash.new(0)
     failures = seeds.flat_map { |s| SessionFuzz.run_seed(s, counts: counts) }
     summary = counts.sort.map { |k, v| "#{k} #{v}" }.join(', ')
