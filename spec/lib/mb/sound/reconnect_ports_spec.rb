@@ -57,15 +57,17 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
   # A CARD_CHILD process: #state asks for its state; #said is what it
   # printed (stderr lines and stdout lines that aren't states).
   class CardChild
-    def initialize(extra = {})
+    def initialize(extra = {}, code = CARD_CHILD)
       env = PipeWireDummy.child_env({ 'OUTPUT_TYPE' => nil, 'AUDIO_BACKEND' => nil, 'PIPEWIRE_QUANTUM' => nil, 'PIPEWIRE_LATENCY' => nil,
                                       'JACK_CLIENT_NAME' => 'sound', 'AUDIO_ADAPTIVE' => '0', 'OUTPUT_DEVICE' => nil }.merge(extra))
       in_r, @in = IO.pipe
       @out, out_w = IO.pipe
       err_r, err_w = IO.pipe
-      @pid = spawn(env, RbConfig.ruby, '-I', File.expand_path('../../../../lib', __dir__), '-e', CARD_CHILD, in: in_r, out: out_w, err: err_w)
+      @pid = spawn(env, RbConfig.ruby, '-I', File.expand_path('../../../../lib', __dir__), '-e', code, in: in_r, out: out_w, err: err_w)
       [in_r, out_w, err_w].each(&:close)
       @said = []
+      @status = nil # (the child's Process::Status once reaped)
+      @killed = false
       @lock = Mutex.new
       @err = Thread.new { err_r.each_line { |l| @lock.synchronize { @said << l.chomp } } }
     end
@@ -88,11 +90,30 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     def state
       send_command('state')
       loop do
-        ready = IO.select([@out], nil, nil, 30) or raise 'the child did not answer'
-        line = @out.gets or raise "the child exited: #{said.last(5).join("\n")}"
+        ready = IO.select([@out], nil, nil, 30) or raise "the child did not answer; it said:\n#{said.join("\n")}"
+        line = @out.gets or raise exited
         return JSON.parse(line) if line.start_with?('{')
         @lock.synchronize { @said << line.chomp }
         _ = ready
+      end
+    end
+
+    # The failure text for a child that exited unasked: how it ended and
+    # everything it wrote to stderr, whole (segv-hunt-2: a crash's Ruby
+    # [BUG] header and backtrace come before its memory map, and the last
+    # five lines kept before showed only the map).
+    def exited
+      @err.join(10) # (its stderr ends with the child)
+      deadline = MB::U.clock_now + 10
+      sleep 0.02 until (@status = Process.wait2(@pid, Process::WNOHANG)&.last) || MB::U.clock_now > deadline
+      "the child exited (#{ending}); its whole stderr:\n#{said.join("\n")}"
+    end
+
+    # How the child ended, as words.
+    def ending
+      if @status.nil? then 'still running'
+      elsif @status.signaled? then "killed by SIG#{Signal.signame(@status.termsig)}"
+      else "exit status #{@status.exitstatus}"
       end
     end
 
@@ -131,17 +152,23 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
       wait("#{what}: rendering") { |s| s['frame'] > a['frame'] && s['played'] > a['played'] && s['conns'] == a['conns'] }
     end
 
+    # Ends the child.  Raises, with its whole stderr, if a signal it wasn't
+    # sent ended it (a crash, at any moment of the example).
     def finish
       send_command('quit') rescue nil
       @in.close unless @in.closed?
-      deadline = MB::U.clock_now + 10
-      sleep 0.02 until Process.wait(@pid, Process::WNOHANG) || MB::U.clock_now > deadline
-      if MB::U.clock_now > deadline
-        Process.kill('KILL', @pid) rescue nil
-        Process.wait(@pid) rescue nil
+      unless @status
+        deadline = MB::U.clock_now + 10
+        sleep 0.02 until (@status = Process.wait2(@pid, Process::WNOHANG)&.last) || MB::U.clock_now > deadline
+        unless @status
+          Process.kill('KILL', @pid) rescue nil
+          Process.wait(@pid) rescue nil
+          @killed = true
+        end
       end
       @err.join(5)
       @out.close unless @out.closed?
+      raise "the child crashed (#{ending}); its whole stderr:\n#{said.join("\n")}" if @status&.signaled? && !@killed
     rescue Errno::ECHILD
       nil
     end
@@ -367,5 +394,29 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     @child.wait('moved back') { |st| st['conns'] == CARD_A.map { |p| [p] } }
     @child.wait_said(/\AAudio out: switched back to the named device "Card A"/)
     expect(@child.said).to include('Audio out: switched back to the named device "Card A" (connected to Card A:playback_FL, Card A:playback_FR)')
+  end
+
+  # segv-hunt-2: a child that crashed once printed Ruby's crash report, but
+  # the failure kept only its last five lines (the memory map), so the
+  # [BUG] header and the backtrace were lost.
+  it 'shows the whole stderr and the signal of a child that crashes, when asked or at the end' do
+    crash = <<~'RUBY'
+      STDERR.puts 'first line of the crash'
+      STDERR.puts(*Array.new(40) { |i| "filler #{i}" })
+      STDERR.flush
+      STDIN.gets
+      Process.kill(:SEGV, Process.pid) # (Ruby prints its crash report and dies of the signal)
+      sleep 10
+    RUBY
+    child = CardChild.new({}, crash)
+    expect { child.state }.to raise_error(RuntimeError) { |e|
+      expect(e.message).to match(/\Athe child exited \(killed by SIGSEGV\); its whole stderr:\nfirst line of the crash\n/)
+      expect(e.message).to include('filler 39', '[BUG] Segmentation fault')
+    }
+    expect { child.finish }.to raise_error(RuntimeError, /\Athe child crashed \(killed by SIGSEGV\); its whole stderr:\nfirst line of the crash\n.*\[BUG\]/m)
+
+    @child = CardChild.new({}, crash.sub('STDIN.gets', 'STDIN.read')) # (crashes as #finish closes its stdin)
+    expect { @child.finish }.to raise_error(RuntimeError, /\Athe child crashed \(killed by SIGSEGV\); its whole stderr:\nfirst line of the crash\n.*filler 39.*\[BUG\]/m)
+    @child = nil
   end
 end
