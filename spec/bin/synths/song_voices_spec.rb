@@ -31,7 +31,7 @@ RSpec.describe('bin/synths/song_voices.rb') do
 
   # The songs' voices (test oracles: each song's code for the sound, with
   # MB::Sound methods named where the song ran inside MB::Sound).
-  S = MB::Sound
+  SV = MB::Sound
   ORACLES = {
     # The converted song's bass voice (its synth seed is the library's, so
     # the saws start in the same phases; the song's cutoff and volume were
@@ -39,21 +39,21 @@ RSpec.describe('bin/synths/song_voices.rb') do
     clean_reese: ->(clip) {
       cutoff = 300.0
       volume = 1.0
-      ((S.synth(clip, voices: 1, seed: S::CLEAN_REESE_SEED) { |v| (v.hz.glide(0.035, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato }.filter(:lowpass, cutoff: cutoff, quality: 0.71).filter(:highpass, cutoff: 34.3, quality: 0.7) * volume * -13.7.db).width(0.1).then { |sig| sig.compress(threshold: -25.0.db, ratio: 4.1, attack: 0.00035, release: 0.035, makeup: 0.0.db).then { |s| m = s.mono; m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((1r).n4, feedback: 0.62, dry: 0, wet: 0.196, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(-0.8) + m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((15/16r).n4, feedback: 0.68, dry: 0, wet: 0.1988, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(0.8) + s * 1.0 } }).then { |x| ms = x.mid_side; S.channels(ms.left, ms.right.filter(:highpass, cutoff: 500.0, quality: 0.7071)).from_mid_side } * 20.2.db
+      ((SV.synth(clip, voices: 1, seed: SV::CLEAN_REESE_SEED) { |v| (v.hz.glide(0.035, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato }.filter(:lowpass, cutoff: cutoff, quality: 0.71).filter(:highpass, cutoff: 34.3, quality: 0.7) * volume * -13.7.db).width(0.1).then { |sig| sig.compress(threshold: -25.0.db, ratio: 4.1, attack: 0.00035, release: 0.035, makeup: 0.0.db).then { |s| m = s.mono; m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((1r).n4, feedback: 0.62, dry: 0, wet: 0.196, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(-0.8) + m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((15/16r).n4, feedback: 0.68, dry: 0, wet: 0.1988, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(0.8) + s * 1.0 } }).then { |x| ms = x.mid_side; SV.channels(ms.left, ms.right.filter(:highpass, cutoff: 500.0, quality: 0.7071)).from_mid_side } * 20.2.db
     },
     # The converted song's lead (the init voice then had no library trim).
     square_pluck: ->(clip) {
-      (S.init_voice(clip, wave1: 0.67, wave2: 0.67, tune2: 0.07, mix: 0.5, cutoff: 2000.0, reso: 0.1, fenv: 1.0, release: 0.015, decay: 1.5, sustain: 0.0) * -10.0.db).ping_pong(3.n8, feedback: 0.66, wet: 0.7943).swap
+      (SV.init_voice(clip, wave1: 0.67, wave2: 0.67, tune2: 0.07, mix: 0.5, cutoff: 2000.0, reso: 0.1, fenv: 1.0, release: 0.015, decay: 1.5, sustain: 0.0) * -10.0.db).ping_pong(3.n8, feedback: 0.66, wet: 0.7943).swap
     },
     plain_strings: ->(clip) {
-      S.init_voice(clip, wave1: 1.0, wave2: 1.0, tune2: 0.09, mix: 0.5, cutoff: 1500.0, reso: 0.05, fenv: 0.6, fdecay: 2.0, attack: 0.35, decay: 1.0, sustain: 0.85, release: 0.9) * -18.0.db
+      SV.init_voice(clip, wave1: 1.0, wave2: 1.0, tune2: 0.09, mix: 0.5, cutoff: 1500.0, reso: 0.05, fenv: 0.6, fdecay: 2.0, attack: 0.35, decay: 1.0, sustain: 0.85, release: 0.9) * -18.0.db
     },
     # Odile Farrant's trailer sketch (OdileTrailer.braam and .hit).
     braam: ->(source) {
       cutoff = 180
       open = 3.5
       level = 0.5
-      dry = S.synth(source, voices: 2) { |v|
+      dry = SV.synth(source, voices: 2) { |v|
         fenv = v.env(0.08, 1.2, 0.35, 1.5, gm: false)
         saws = v.hz.unison(5, detune: 0.25, spread: 0.0) { |p, _i| p.saw }
         low = v.hz.transpose(-12).sine
@@ -64,11 +64,11 @@ RSpec.describe('bin/synths/song_voices.rb') do
     },
     gong_hit: ->(source) {
       level = 0.8
-      dry = S.synth(source, voices: 2) { |v|
+      dry = SV.synth(source, voices: 2) { |v|
         dive = v.env(0.0005, 0.7, 0, 0.3, gm: false)
         sub = ((2 ** (dive * 3)) * 30).tone.sine * v.env(0.001, 1.8, 0, 0.6, gm: false)
         metal = v.trigger.resonate(:gong, 70, decay: 4) * 0.4
-        crack = S.noise.filter(:lowpass, cutoff: 4000, quality: 0.7) * v.env(0.0005, 0.09, 0, 0.05, gm: false) * 0.5
+        crack = SV.noise.filter(:lowpass, cutoff: 4000, quality: 0.7) * v.env(0.0005, 0.09, 0, 0.05, gm: false) * 0.5
         sub + metal + crack
       } * level
       dry.reverb(:hall, mix: 0.25)
@@ -85,7 +85,7 @@ RSpec.describe('bin/synths/song_voices.rb') do
     # Kaede Rowntree's reel_thud.
     membrane_thud: ->(clip) {
       trig = clip.notes.trigger
-      burst = S.noise(:brown).filter(:lowpass, cutoff: 140, quality: 0.7) * trig.adsr(0.002, 0.09, 0, 0.05, curve: 30)
+      burst = SV.noise(:brown).filter(:lowpass, cutoff: 140, quality: 0.7) * trig.adsr(0.002, 0.09, 0, 0.05, curve: 30)
       head = trig.resonate(:membrane, 46, glide: 5, glide_time: 0.18, decay: 1.4, normalize: true)
       (burst * 1.4 + head * 0.5).softclip(0.6, 0.98).pan(0)
     },
