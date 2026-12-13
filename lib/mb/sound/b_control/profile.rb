@@ -344,6 +344,10 @@ module MB
         end
         private :out
 
+        # Seconds a read-back waits for the unit's whole preset (it ends at
+        # the dump's $end).
+        READ_TIMEOUT = 20
+
         # `surface.reload`: the base preset again (see #upload).
         def reload(link) = upload(link)
 
@@ -398,7 +402,9 @@ module MB
 
         # Reads the working preset back from the unit (a Preset), or nil.
         def read_preset(link)
-          texts = link.request_lines(BControl.request(:preset), timeout: 5)
+          # (the unit dumps a 235-line preset in ~6.5 s, one line about
+          # every 28 ms, measured 2026-12-13; the read ends at $end)
+          texts = link.request_lines(BControl.request(:preset), timeout: READ_TIMEOUT)
           texts.empty? ? nil : Preset.parse(texts.join("\n"))
         end
 
