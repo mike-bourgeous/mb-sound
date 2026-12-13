@@ -1163,15 +1163,20 @@ module MB
           v
         end
 
-        # #ramp_values written into out[pos, n] in C (Kernels.knob_ramp:
-        # the same values) for ramps without a curve or with a linear or
-        # smoothstep one; false for others.
+        # #ramp_values written into out[pos, n] in C (Kernels.knob_ramp and
+        # .knob_ramp_fader, the fader taper's: the same values) for ramps
+        # without a curve or with a linear or smoothstep one; false for
+        # others.
         def ramp_into(out, pos, seg, f, n)
           cv = seg.curve
           kind = cv.nil? || cv.equal?(MB::Sound::Curve.linear) ? 0 : (cv.equal?(MB::Sound::Curve.smoothstep) ? 1 : nil)
-          return false unless kind && @spec.curve != :fader # (the taper's ramps: Ruby only)
+          return false unless kind
 
           k, a, b = ramp_terms(seg)
+          if @spec.curve == :fader
+            sc = @spec.scale
+            return !!MB::Sound::Kernels.knob_ramp_fader(out, pos, n, f - seg.start, seg.length, kind, k, a, sc.lo.to_f, (sc.hi - sc.lo).to_f, seg.to)
+          end
           !!MB::Sound::Kernels.knob_ramp(out, pos, n, f - seg.start, seg.length, kind, @spec.curve == :exp, k, a, b, seg.to)
         end
 

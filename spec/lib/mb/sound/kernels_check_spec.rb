@@ -87,6 +87,7 @@ module KernelCheckExtras
         k.cast_copy(f.(), Numo::DFloat.new(8).seq), k.complex_part(f.(), Numo::SComplex.new(8).seq, true),
         k.mix(f.(), 0.5, [[src, 1.0]]), k.product(f.(), 0.5, [[src, nil]]), k.circular_read(src, 5, 6, f.()),
         k.ease_plain(f.(), src, 0.0, 0.1, 0, true, 1.0, 0.0), k.knob_ramp(f.(), 2, 4, 0, 16, 0, 1.0, 1.0, 0.0, 0.0, 1.0),
+        k.knob_ramp_fader(f.(), 2, 4, 0, 16, 1, 0.5, 0.25, 0.0, 2.0, 2.0),
         k.wet_dry(f.(), src, 0.5, src, 0.5), k.pan(0, Numo::SFloat.new(8).fill(0.2), src, [f.(), f.()], [f.(), f.()]),
         k.matrix_mix(Numo::DFloat[[1.0, 0.5]], [src, src], [f.()]),
       ]
