@@ -1974,12 +1974,15 @@ module MB
         else
           value, changes = session.command(label) { command.call(session, time) }
           return value if kind.nil? || value.nil?
+          # (a turn says what it waits for only past Session::Knobs::SHOWN_WAIT)
+          shown = kind == :turn ? ->(e) { session.turn_shown(e) } : ->(e) { e }
           if all
-            entries = (changes || []).select { |c| c.kind == kind }.map { |c| session.journal[c.seq] }
+            entries = (changes || []).select { |c| c.kind == kind }.map { |c| shown.(session.journal[c.seq]) }
             return value if entries.empty?
             return entries.length == 1 ? entries.first : entries
           end
-          changes&.reverse&.find { |c| c.kind == kind }&.then { |c| session.journal[c.seq] } || value
+          e = changes&.reverse&.find { |c| c.kind == kind }&.then { |c| session.journal[c.seq] }
+          e ? shown.(e) : value
         end
       end
 

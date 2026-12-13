@@ -40,6 +40,51 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
 
   # ux-fix-1 item 11: unknown names list what there is and suggest
 
+
+
+  # (the maintainer, 2026-12-13: "I'd only need to see a message if that
+  # wait is longer than ~150ms", then "~500ms": Session::Knobs::SHOWN_WAIT)
+  it 'says when a knob value waits only past SHOWN_WAIT: never one buffer, a launch point two bars on, a Session rendering nothing' do
+    expect(MB::Sound::Session::SHOWN_WAIT).to eq(0.5)
+    s = new_session # (renders when processed: a buffer is all a turn waits)
+    within(s) do
+      k = MB::Sound.knob(:w, 0.2, range: 0.0..1.0)
+      render(s, 800)
+      e = MB::Sound.turn(:w, 0.4)
+      expect(e.to_s).to eq('turn :w landed 1:1')
+      expect(k.inspect).to eq('#<Knob :w 0.4>') # (printed at once, not rendered yet: no note)
+      q = MB::Sound.turn(:w, 0.9, at: MB::Sound.bar(3))
+      expect(q.to_s).to eq('turn :w lands 3:1 (queued)')
+      expect(k.inspect).to eq('#<Knob :w 0.9 (lands 3:1)>')
+      expect(s.knob_info[:w]).to start_with('0.9 (lands 3:1) (0..1)')
+      soon = MB::Sound.turn(:w, 0.5, in: 1.n16) # (a sixteenth on: 125 ms at 120 BPM)
+      expect(soon.to_s).to eq("turn :w lands #{soon.lands}")
+    end
+  ensure
+    s&.close
+  end
+  it 'returns a track turn\'s entry (it returned nil), saying while nothing plays that the knob takes it then; names a track param\'s spelling' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: :virtual, buffer_size: 800), buffer_size: 800) # (realtime, never started)
+    within(s) do
+      MB::Sound.knob(:"bass/cutoff", 80, range: 20..2000)
+      e = MB::Sound.turn(:bass, cutoff: 900)
+      expect(e).to be_a(MB::Sound::Session::Journal::Entry)
+      expect(e.inspect).to eq('#<turn :"bass/cutoff" landed 1:1 (when playback starts)>')
+      expect(MB::Sound.turn(:"bass/cutoff", 950).to_s).to end_with('(when playback starts)')
+      expect(s.knob_named(:"bass/cutoff").inspect).to eq('#<Knob :"bass/cutoff" 950 (when playback starts)>')
+      expect(s.knob_info[:"bass/cutoff"]).to start_with('950 (when playback starts) (20..2000')
+      expect(s.knob_named(:"bass/cutoff").latest_value).to eq(950)
+      expect { MB::Sound.turn(:cutoff, 900) }.to raise_error(ArgumentError, /No knob :cutoff \(:"bass\/cutoff" is named so: `turn :bass, cutoff: value` turns it/)
+    end
+    n = new_session # (non-realtime: renders print no such note)
+    within(n) do
+      MB::Sound.knob(:"bass/cutoff", 80, range: 20..2000)
+      expect(MB::Sound.turn(:bass, cutoff: 900).inspect).to eq('#<turn :"bass/cutoff" landed 1:1>')
+    end
+  ensure
+    s&.close
+    n&.close
+  end
   it 'gives a reader the value its queued changes land on (latest_value) before anything renders, the rendered one after' do
     s = new_session
     k = within(s) { MB::Sound.knob(:lv, 0.2, range: 0.0..1.0) }
@@ -47,8 +92,8 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
     within(s) { MB::Sound.turn(:lv, 0.6) } # (a Session that has rendered nothing: it waits)
     expect(k.value).to eq(0.2)
     expect(k.latest_value).to eq(0.6)
-    expect(k.inspect).to eq('#<Knob :lv 0.6 (queued)>') # (the console's print: what lands, marked)
-    expect(s.knob_info[:lv]).to eq('0.6 (queued) (0..1)')
+    expect(k.inspect).to eq('#<Knob :lv 0.6>') # (what lands; a Session rendering lands it within SHOWN_WAIT: no note)
+    expect(s.knob_info[:lv]).to eq('0.6 (0..1)')
     within(s) { s.preview_turn(:lv, 0.7) } # (a surface's or a pane's live move: a short glide)
     expect(k.latest_value).to eq(0.7)
     render(s, 4800)

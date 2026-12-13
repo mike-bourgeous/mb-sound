@@ -8,6 +8,12 @@ require 'fileutils'
 require_relative 'support/stale_extensions'
 StaleExtensions.check!
 
+# Source files edited while the run goes on are listed after it
+# (support/source_watch.rb; rake spec:parallel fails such a run)
+require_relative 'support/source_watch'
+SOURCES_AT_START = SourceWatch.snapshot
+RSpec.configure { |c| c.after(:suite) { SourceWatch.message(SourceWatch.changed(SOURCES_AT_START)).each { |l| $stderr.puts(l) } } }
+
 # Ruby warnings fail the example that printed them (or the run, for
 # warnings outside examples); see support/warning_guard.rb.  Installed
 # first, so warnings from loading the library count too (verbose-only

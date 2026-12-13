@@ -95,7 +95,7 @@ RSpec.describe(MB::Sound::Surface::Link) do
     @surface.send_bytes([0xB0, 7, 1]) # (not the base preset's)
     @surface.send_bytes([0xB5, 123, 0]) # (EDIT + EXIT's panic: dropped)
     wait_until!('the stray', poll: 0.002) { @events.any? { |e| e.type == :stray } }
-    expect(@events.map(&:to_s)).to eq(['move fader 3 0.5', 'press upper 1', "release upper 1 #{@events[2].duration} s", 'stray B0 07 01'])
+    expect(@events.map(&:to_s)).to eq(['move fader 3 0.5', 'press upper row 1', "release upper row 1 #{@events[2].duration} s", 'stray B0 07 01'])
 
     @link.model.set(:encoder4, 0.25)
     @link.model.led(:page2, :on)

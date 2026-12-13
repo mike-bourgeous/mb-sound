@@ -557,6 +557,16 @@ module MB
 
       # True if a player named +name+ will be playing once the changes
       # waiting in the change queue have landed.
+      # True while a current player plays +name+ (the players' mutex only,
+      # never the render lock, and nothing allocated: a control surface's
+      # poll asks it ten times a second).  Queued launches don't count (see
+      # #playing_after_queue?).
+      def player_current?(name)
+        found = false
+        @mutex.synchronize { @players.each_value { |p| found = true if !found && p.name == name && p.current? } }
+        found
+      end
+
       def playing_after_queue?(name)
         @render_lock.synchronize {
           playing = @mutex.synchronize { @players.each_value.any? { |p| p.name == name && p.current? } }

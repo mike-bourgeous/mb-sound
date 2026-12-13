@@ -598,6 +598,9 @@ module MB
             end
           end
           @arrangement.turn_build_knobs(build, tracks, point: point) unless build.empty?
+          # (true: the console's `turn :bass, cutoff: 900` returned nil, the
+          # value its command returns, so it printed nil though it landed)
+          true
         end
 
         # Ruby's own error for Symbol keys that aren't keywords of #turn (the
@@ -902,6 +905,55 @@ module MB
           full
         end
 
+        # Seconds a change may take to land before what shows it says so (the
+        # maintainer, 2026-12-13: "I'd only need to see a message if that
+        # wait is longer than ~150ms", then "Actually maybe even longer,
+        # ~500ms").  Measured: a change lands within one buffer of a running
+        # or paused Session (5.3-16.7 ms at the latency profiles' 256-800
+        # frames), at its launch point (up to a bar: 2 s at 120 BPM), and in
+        # a Session that renders nothing yet only once something plays.
+        SHOWN_WAIT = 0.5
+
+        # What knob +k+ shows ([value, note]): the value it is heading to,
+        # and when that won't land within SHOWN_WAIT, a note saying when:
+        # "when playback starts" (a realtime Session that renders nothing
+        # yet), "lands 5:1" (a turn queued for a launch point further away);
+        # else nil.  The one rule for the knob's print, the `knobs` listing,
+        # and a turn's printed result (#turn_shown).
+        def knob_wait(k)
+          if @realtime && !running?
+            v = k.latest_value
+            return [v, 'when playback starts'] if v != k.value
+          end
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name } }
+          if c && (v = c.entry&.data&.[](:value)).is_a?(Numeric) && c.time && far?(c.time)
+            return [v, "lands #{c.entry.lands}"]
+          end
+          [k.latest_value, nil]
+        end
+
+        # A turn's journal entry +e+ as a command returns it (KnobMethods#turn,
+        # by SHOWN_WAIT's rule): landed in a Session that renders nothing yet,
+        # saying "when playback starts"; queued for sooner than SHOWN_WAIT,
+        # without "(queued)".  The journal keeps its own entry.
+        def turn_shown(e)
+          if e.landed?
+            return @realtime && !running? ? e.with(data: e.data.merge(shown_note: 'when playback starts').freeze) : e
+          end
+          return e unless e.queued? && e.lands&.pos && !far?(e.lands.pos)
+
+          e.with(data: e.data.merge(shown_soon: true).freeze)
+        end
+
+        # True when position +pos+ (whole notes) is more than SHOWN_WAIT
+        # ahead of the transport.
+        def far?(pos)
+          @transport.seconds(pos - @transport.position) > SHOWN_WAIT
+        rescue StandardError
+          false
+        end
+        private :far?
+
         # Runs the block with #knob_frame set to +frame+ (a knob following a
         # Session knob from inside the span: GraphNode::Knob#render), then
         # puts it back.  Returns the block's value.
@@ -942,6 +994,14 @@ module MB
           names = @knob_lock.synchronize { @knobs.keys }
           how = define ? "; `knob #{name.inspect}, value, range: lo..hi` makes one" : ''
           return " (no knobs yet#{how})" if names.empty?
+          # (a track param's short name, `turn :cutoff, 900`: name its
+          # track's knob; the console's spelling is `turn :bass, cutoff: 900`)
+          owned = names.select { |n| x = Session::Name[n] rescue nil; x && x.leaf.to_s == name.to_s && x.owner != x.leaf }
+          unless owned.empty?
+            first = Session::Name[owned.first]
+            return " (#{owned.map(&:inspect).join(', ')} #{owned.length == 1 ? 'is' : 'are'} named so: " \
+                   "`turn #{first.owner.inspect}, #{first.leaf}: value` turns #{owned.length == 1 ? 'it' : 'the first'}#{how})"
+          end
           " (knobs: #{names.map(&:inspect).join(', ')}#{how})#{Form.suggest(name, names)}"
         end
 

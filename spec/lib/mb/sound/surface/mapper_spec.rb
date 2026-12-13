@@ -52,6 +52,20 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(side.calls.last).to eq([:level, 0.5])
   end
 
+  it 'says in its title when the track is not playing, following a launch and a stop within a poll' do
+    side.playing = false
+    mapper.page = 1
+    expect(mapper.title).to eq('DESIGN  FILTER columns (bass, not playing)')
+    side.playing = true # (launched: a player now)
+    at(10.05) # (the next poll: before, only a page change said so)
+    expect(mapper.title).to eq('DESIGN  FILTER columns (bass)')
+    side.playing = false
+    at(10.06)
+    expect(mapper.title).to eq('DESIGN  FILTER columns (bass)') # (polls come every POLL seconds)
+    at(10.05 + described_class::POLL + 0.01)
+    expect(mapper.title).to eq('DESIGN  FILTER columns (bass, not playing)')
+  end
+
   it 'moves a fader to its encoder once the encoder is still, never while a hand was just on the fader' do
     mapper
     at(11.0)

@@ -92,8 +92,10 @@ module MB
                    else "#{kind} #{subject.inspect}"
                    end
             case status
-            when :queued then "#{what} lands #{lands} (queued)#{fade_text}"
-            when :landed then "#{what} landed #{lands}#{fade_text}"
+            # (a turn a command returns carries what it waits for, by
+            # Session::Knobs::SHOWN_WAIT: #turn_shown)
+            when :queued then "#{what} lands #{lands}#{' (queued)' unless data[:shown_soon]}#{fade_text}"
+            when :landed then "#{what} landed #{lands}#{" (#{data[:shown_note]})" if data[:shown_note]}#{fade_text}"
             when :cancelled then "#{what} cancelled (was for #{lands})"
             when :failed then "#{what} failed at #{lands}: #{data[:error]}"
             else "#{what} #{status} #{lands}"
@@ -119,6 +121,7 @@ module MB
             q.text(inspect)
           end
 
+
           # The player name (or other subject), for passing an entry
           # returned by a command back to another command.
           def name
@@ -133,6 +136,7 @@ module MB
             status == :queued
           end
         end
+
 
         # The most entries kept (oldest are dropped first).
         DEFAULT_LIMIT = 10_000

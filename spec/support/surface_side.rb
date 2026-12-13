@@ -4,7 +4,7 @@ module MapperSpec
   # Records what the mapper asks of the session.
   class Side
     attr_reader :calls, :positions
-    attr_accessor :diffs, :refuse, :level
+    attr_accessor :diffs, :refuse, :level, :playing
 
     def initialize(params = 10)
       @params = params
@@ -14,7 +14,11 @@ module MapperSpec
       @level = 0.8
       @refuse = nil
       @ring_kinds = {}
+      @playing = nil # (nil: the stand-in doesn't say; true/false: #playing? and #playing_now?)
     end
+
+    def playing?(_t) = @playing.nil? ? true : @playing
+    def playing_now?(_t) = @playing.nil? ? true : @playing
 
     def inspected_track = nil
     def binding(i) = MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p#{i}", label: "p#{i}", param: :"p#{i}")

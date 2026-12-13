@@ -655,14 +655,15 @@ module MB
           "#<Knob #{name.inspect} #{latest_value_string}#{state_suffix}>"
         end
 
-        # #value_string of #latest_value, "(queued)" after it when that
-        # differs from the value rendered (a Session that renders nothing
-        # yet: `turn :x, 0.5` in a fresh console prints "0.5 (queued)").
+        # #value_string of the value the knob is heading to, with when it
+        # lands when that is further than Session::Knobs::SHOWN_WAIT away
+        # (Session#knob_wait: "900 (when playback starts)" in a fresh
+        # console, "900 (lands 5:1)" for a turn at a launch point).
         def latest_value_string
-          v = latest_value
-          return value_string if !v.is_a?(Numeric) || v == @value
+          v, note = @session.respond_to?(:knob_wait) ? @session.knob_wait(self) : [latest_value, nil]
+          return value_string if !v.is_a?(Numeric) || (v == @value && note.nil?)
 
-          "#{Knob.number(MB::M.sigfigs(v, 4))}#{@spec.unit ? " #{@spec.unit}" : ''} (queued)"
+          "#{Knob.number(MB::M.sigfigs(v, 4))}#{@spec.unit ? " #{@spec.unit}" : ''}#{" (#{note})" if note}"
         end
 
         def pretty_print(q)

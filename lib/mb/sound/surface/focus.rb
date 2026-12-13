@@ -242,11 +242,11 @@ module MB
           end
 
           def key(id, action, shift: false)
-            (shift ? @shift_keys : @keys)[id.to_sym] = action.to_sym
+            (shift ? @shift_keys : @keys)[Mappings.key_id(id)] = action.to_sym
           end
 
           def hold(id, action, seconds: 1, shift: false)
-            (shift ? @shift_holds : @holds)[id.to_sym] = [seconds, action.to_sym]
+            (shift ? @shift_holds : @holds)[Mappings.key_id(id)] = [seconds, action.to_sym]
           end
 
           def build
@@ -338,6 +338,20 @@ module MB
 
             [t.to_sym, ps.to_h { |pn, k| [pn.to_sym, RingStyle.check(k)] }.freeze]
           }.freeze
+        end
+
+        # Keys a mapping names, by group and position (left to right; page
+        # and user keys left to right, then top to bottom).
+        KEY_ID = /\A(upper[1-8]|lower[1-8]|push[1-8]|page[1-4]|user[1-4])\z/
+
+        # Key +id+ checked: a position (:lower7), never a device's own
+        # button number (those stay in its profile).
+        def key_id(id)
+          return id.to_sym if (id.is_a?(Symbol) || id.is_a?(String)) && id.to_s.match?(KEY_ID)
+
+          raise ArgumentError, "keys are named by group and position: :upper1-:upper8 and :lower1-:lower8 (the rows under the encoders, left to right), " \
+                               ":push1-:push8, :page1-:page4 and :user1-:user4 (each 2x2 group left to right, then top to bottom); " \
+                               "never a device's own number (got #{id.inspect}; `surface.map` shows them)"
         end
 
         # +setting+ checked (a RingStyle::SETTINGS key).

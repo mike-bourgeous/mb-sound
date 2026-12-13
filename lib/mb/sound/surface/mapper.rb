@@ -102,6 +102,13 @@ module MB
           reset: 'turns the encoder\'s param back to the saved value (wide view: pushes)',
         }.freeze
 
+        # What a focus key's action is called on the panel map and in names
+        # (#role): short, in capitals.
+        ROLES = {
+          revert: 'REVERT', prev: 'PREV', next: 'NEXT', compare: 'COMPARE', audition: 'AUDITION', revert_all: 'REV ALL', ab: 'A/B',
+          save: 'SAVE', save_over: 'SAVE OVER', reset: 'RESET',
+        }.freeze
+
         attr_reader :model, :side, :focuses, :focus, :page_index, :view, :track, :bindings, :message, :messages, :diffs, :bank, :selected
 
         # True while the current focus watches (faders show what is heard).
@@ -191,6 +198,48 @@ module MB
             [n, %i[generic pages_differ]]
           end
         end
+
+        # What control +id+ does in the focus showing ("SAVE", "WATCH",
+        # "PLAY"), or nil: the frame's keys, then the focus's keys and holds
+        # (a hold says so), then a track focus's rows.
+        def role(id)
+          frame = case id
+                  when :user1 then 'FOCUS left'
+                  when :user2 then 'FOCUS right'
+                  when :user3 then 'PLAY'
+                  when :user4 then 'SHIFT'
+                  when :upper8 then page&.eight ? nil : 'WATCH'
+                  when :lower8 then 'DIM'
+                  end
+          return frame if frame
+
+          if (a = @focus.keys[id])
+            return ROLES.fetch(a) { a.to_s.upcase }
+          end
+          if (h = @focus.holds[id])
+            return "hold #{ROLES.fetch(h[1]) { h[1].to_s.upcase }}"
+          end
+          return nil unless @focus.tracks?
+
+          c = @model.controls[id] or return nil
+          return 'SELECT' if c.role == :upper && c.index <= 7
+          return 'MUTE' if c.role == :lower && c.index <= 7
+
+          nil
+        end
+
+        # Control +id+ as people say it: its position, and its role in the
+        # focus showing ("lower row 7 (hold SAVE)", "user top-left (FOCUS
+        # left)").  Device numbers never appear.
+        def spoken(id)
+          c = @model.controls[id] or return id.to_s
+          r = role(id)
+          r ? "#{c.name} (#{r})" : c.name
+        end
+
+        # What encoder 8 turns off eight pages, in words ("phones", "cue
+        # mix", "master gain").
+        def master_encoder_name = master_encoder.to_s.tr('_', ' ')
 
         # The encoder bound now on column +n+ (a SessionSide::Binding), or
         # nil.
@@ -318,6 +367,9 @@ module MB
           tempo_commit(now)
           if now - @last_poll >= POLL
             @last_poll = now
+            # (the title's "not playing" follows a launch or a stop within a
+            # poll; before, only the next refresh changed it)
+            @idle_track = !@side.playing_now?(@track) if @track && !@focus.tracks? && @side.respond_to?(:playing_now?)
             @focus.tracks? ? poll_tracks : poll_values
           end
           if @focus.tracks? && now - @last_state >= STATE_POLL

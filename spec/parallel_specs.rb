@@ -13,6 +13,7 @@ require 'yaml'
 require 'fileutils'
 require 'etc'
 require 'rbconfig'
+require_relative 'support/source_watch'
 
 module ParallelSpecs
   ROOT = File.expand_path('..', __dir__)
@@ -197,6 +198,7 @@ module ParallelSpecs
   # Runs the groups, returns true if every process passed.
   def run(count: 4, patterns: nil, extra_args: [])
     load_before = LoadWatch.snapshot
+    sources_before = SourceWatch.snapshot
     files = spec_files(patterns)
     groups = partition(files, count)
     FileUtils.rm_rf(OUT_DIR)
@@ -219,7 +221,11 @@ module ParallelSpecs
     statuses = pids.map { |pid| Process.wait2(pid).last }
     wall = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 
-    report(groups.map(&:first), statuses, wall, budget_scale: scale, load: LoadWatch.between(load_before, LoadWatch.snapshot))
+    ok = report(groups.map(&:first), statuses, wall, budget_scale: scale, load: LoadWatch.between(load_before, LoadWatch.snapshot))
+    edits = SourceWatch.message(SourceWatch.changed(sources_before))
+    edits.each { |l| puts l }
+    $stdout.flush
+    ok && edits.empty?
   end
 
   # Prints the summary of a run of +groups+ (lists of files), whose

@@ -28,8 +28,8 @@ RSpec.describe(MB::Sound::Surface::Model) do
     model.input(:shift, :press)
     model.input(:push1, :press)
     model.input(:encoder1, :step, -2)
-    expect(events.map(&:to_s)).to eq(['move fader 1 0.5', 'press upper 1', 'hold upper 1 0.5 s', 'hold upper 1 1.0 s',
-                                      'release upper 1 1.05 s', 'press user 4', 'press push 1 SHIFT', 'step encoder 1 -2 SHIFT'])
+    expect(events.map(&:to_s)).to eq(['move fader 1 0.5', 'press upper row 1', 'hold upper row 1 0.5 s', 'hold upper row 1 1.0 s',
+                                      'release upper row 1 1.05 s', 'press user key 4', 'press push 1 SHIFT', 'step encoder 1 -2 SHIFT'])
     expect(model.shift?).to eq(true)
     expect(model.value(:fader1)).to eq(0.5)
   end
