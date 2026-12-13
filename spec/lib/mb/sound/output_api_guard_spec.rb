@@ -18,8 +18,16 @@ RSpec.describe('output API guard') do
 
   def output_classes
     roots = [MB::Sound::NullOutput, MB::Sound::IOOutput, MB::Sound::DeviceOutput, MB::Sound::BackgroundOutput]
-    # (named classes only: not the stand-in below)
-    ObjectSpace.each_object(Class).select { |c| c.name && roots.any? { |r| c < r } && (Object.const_get(c.name) rescue nil).equal?(c) }
+    # (named classes only: not the stand-in below; and only the library's:
+    # a bin/ script another spec file loaded into this process defines
+    # outputs of its own, e.g. bin/ui_bench.rb's DeviceModel through
+    # spec/bin/ui_bench_spec.rb, which made this guard fail or pass by the
+    # order the two files ran in)
+    lib = File.expand_path('../../../../lib', __dir__) + File::SEPARATOR
+    ObjectSpace.each_object(Class).select { |c|
+      c.name && roots.any? { |r| c < r } && (Object.const_get(c.name) rescue nil).equal?(c) &&
+        Object.const_source_location(c.name)&.first.to_s.start_with?(lib)
+    }
   end
 
   def calls_super?(klass, name)

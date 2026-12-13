@@ -143,6 +143,15 @@ module MB
       # a seq (Sequence::SeqLiteral), else as events(...) with note names
       # for note numbers (`[0r, 1/8r, C3, 0.75]`; Event.from_row reads a
       # Note as its number); older documents' numbers load as before.
+      # Format 26 (midi-params-1, 2026-12-12; the maintainer's "NRPN and
+      # MSB/LSB support"): a knob's controller may be an RPN or NRPN by
+      # its 14-bit number (`cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; the
+      # MSB:LSB halves `{ nrpn: [1, 23] }` load too and print back as the
+      # number: the maintainer's "14-bit, halves beside", 2026-12-12) or a
+      # 14-bit controller pair (`cc: [1, 33]`; MIDI::ParamNumber#to_ruby), and a plain controller may be pinned
+      # to 7 bits (`cc: 1, bits: 7`; a controller 0..31 otherwise follows
+      # its pair once detected), which older mb-sound refuses; nothing
+      # older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -172,6 +181,7 @@ module MB
         23 => :effect_chains,
         24 => :sample_release,
         25 => :seq_literals,
+        26 => :midi_params,
       }.freeze
       FORMAT = FORMATS.keys.max
 

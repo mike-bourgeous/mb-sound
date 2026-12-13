@@ -45,6 +45,13 @@ module MB
       include ModMethods
       include GraphNode::Inspect
 
+      # The voices' controller names: the shared table's
+      # (MIDI::ControlNames::SHORT), except where exports already carry
+      # another (ACID XML parameter maps and control lists say "Modulation"
+      # for the mod wheel; control-names-1).  GM_CONTROLS, RESONANCE_AMOUNT,
+      # and #cc without a name read it.
+      CONTROL_NAMES = MIDI::ControlNames::SHORT.merge(1 => 'Modulation').freeze
+
       # The note number held before the first note when the source can't
       # tell its first note (C4).
       DEFAULT_NUMBER = 60.0
@@ -66,59 +73,59 @@ module MB
       # - volume (7), balance (8), pan (10), and expression (11) are not
       #   used by default (synth output controls are opt-in).
       GM_CONTROLS = {
-        mod: { number: 1, name: 'Modulation', description: 'Mod wheel (vibrato depth for NotePitch#vibrato)' },
-        breath: { number: 2, name: 'Breath' },
-        foot: { number: 4, name: 'Foot' },
+        mod: { number: 1, description: 'Mod wheel (vibrato depth for NotePitch#vibrato)' },
+        breath: { number: 2 },
+        foot: { number: 4 },
         portamento_time: {
-          number: 5, name: 'Portamento Time', range: 0.002..5.0, curve: :exp,
+          number: 5, range: 0.002..5.0, curve: :exp,
           description: 'Glide time in seconds (NotePitch#glide(:gm))',
         },
-        volume: { number: 7, name: 'Volume', default: 100 },
-        balance: { number: 8, name: 'Balance', range: -1.0..1.0, center: 0, default: 64 },
-        pan: { number: 10, name: 'Pan', range: -1.0..1.0, center: 0, default: 64 },
-        expression: { number: 11, name: 'Expression', default: 127 },
-        portamento: { number: 65, name: 'Portamento', curve: :switch, description: 'Glide on/off (NotePitch#glide(:gm))' },
+        volume: { number: 7, default: 100 },
+        balance: { number: 8, range: -1.0..1.0, center: 0, default: 64 },
+        pan: { number: 10, range: -1.0..1.0, center: 0, default: 64 },
+        expression: { number: 11, default: 127 },
+        portamento: { number: 65, curve: :switch, description: 'Glide on/off (NotePitch#glide(:gm))' },
         resonance: {
-          number: 71, name: 'Resonance', range: 0.5..4.0, center: 1, curve: :exp, default: 64,
+          number: 71, range: 0.5..4.0, center: 1, curve: :exp, default: 64,
           description: 'Filter quality multiplier (Notes#quality)',
         },
         release_time: {
-          number: 72, name: 'Release Time', range: 0.125..8.0, center: 1, curve: :exp, default: 64,
+          number: 72, range: 0.125..8.0, center: 1, curve: :exp, default: 64,
           description: 'Envelope release time multiplier (.gm)',
         },
         attack_time: {
-          number: 73, name: 'Attack Time', range: 0.125..8.0, center: 1, curve: :exp, default: 64,
+          number: 73, range: 0.125..8.0, center: 1, curve: :exp, default: 64,
           description: 'Envelope attack time multiplier (.gm)',
         },
         brightness: {
-          number: 74, name: 'Brightness', range: 0.25..4.0, center: 1, curve: :exp, default: 64,
+          number: 74, range: 0.25..4.0, center: 1, curve: :exp, default: 64,
           description: 'Filter cutoff multiplier, +-2 octaves (Notes#cutoff)',
         },
         decay_time: {
-          number: 75, name: 'Decay Time', range: 0.125..8.0, center: 1, curve: :exp, default: 64,
+          number: 75, range: 0.125..8.0, center: 1, curve: :exp, default: 64,
           description: 'Envelope decay time multiplier (.gm)',
         },
         vibrato_rate: {
-          number: 76, name: 'Vibrato Rate', range: 1.375..22.0, center: 5.5, curve: :exp, default: 64,
+          number: 76, range: 1.375..22.0, center: 5.5, curve: :exp, default: 64,
           description: 'Vibrato rate in Hz (NotePitch#vibrato)',
         },
         vibrato_depth: {
-          number: 77, name: 'Vibrato Depth', range: 0.0..2.0, center: 1, default: 64,
+          number: 77, range: 0.0..2.0, center: 1, default: 64,
           description: 'Vibrato depth multiplier (NotePitch#vibrato)',
         },
         vibrato_delay: {
-          number: 78, name: 'Vibrato Delay', range: 0.0..2.0, center: 0, default: 64,
+          number: 78, range: 0.0..2.0, center: 0, default: 64,
           description: 'Vibrato fade-in time in seconds (NotePitch#vibrato)',
         },
-        reverb_send: { number: 91, name: 'Reverb Send', default: 40 },
-        chorus_send: { number: 93, name: 'Chorus Send' },
-      }.transform_values { |h| MIDI::ControlSpec.new(**h).freeze }.freeze
+        reverb_send: { number: 91, default: 40 },
+        chorus_send: { number: 93 },
+      }.transform_values { |h| MIDI::ControlSpec.new(name: CONTROL_NAMES[h.fetch(:number)], **h).freeze }.freeze
 
       # CC 71 (GM2 "resonance", the same controller as #resonance) as a
       # position -1..1 around the knob's center, for #reso: 0 at raw 0, the
       # base amount at 64, 1 at 127.
       RESONANCE_AMOUNT = MIDI::ControlSpec.new(
-        number: 71, name: 'Resonance', range: -1.0..1.0, center: 0, default: 64,
+        number: 71, name: CONTROL_NAMES[71], range: -1.0..1.0, center: 0, default: 64,
         description: '4-pole resonance: 0, the base at 64, 1 (Notes#reso)'
       ).freeze
 
@@ -543,7 +550,9 @@ module MB
       #     v.cc(74, smooth: 30.ms)        # a slower glide
       #     v.cc(20, smooth: false)        # exact steps
       def cc(number, range: 0.0..1.0, default: 0, name: nil, description: nil, smooth: nil)
-        control(MIDI::ControlSpec.new(number: number, range: range, default: default, name: name, description: description), smooth: smooth)
+        # (without a name, the voices' name for the controller: "Brightness"
+        # for 74; control-names-1)
+        control(MIDI::ControlSpec.new(number: number, range: range, default: default, name: name || CONTROL_NAMES[number], description: description), smooth: smooth)
       end
 
       # A shared Notes::Control node for a MIDI::ControlSpec (see #cc).

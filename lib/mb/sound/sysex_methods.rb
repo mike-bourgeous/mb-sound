@@ -1,70 +1,154 @@
 module MB
   module Sound
-    # The console's `sysex` command: receive SysEx dumps (patches, banks)
-    # from hardware into .syx files without blocking the console, load
-    # them back, and send them out again (MIDI::SysEx, MIDI::SysExCapture;
-    # design note midi.md, SysEx).
+    # The console's `sysex` command: receive SysEx dumps (patches, banks,
+    # control surface presets) from hardware into .syx files without
+    # blocking the console, look at them in hex, change them, and send them
+    # back, paced, waiting for the device's replies where it gives them
+    # (MIDI::SysEx, MIDI::SysExCapture, MIDI::SysExSend; design note
+    # midi.md, SysEx).
     module SysExMethods
-      # What `sysex` returns: the commands, and the capture's status line
-      # when printed.
+      # What `sysex` returns: the commands, and the capture's and send's
+      # status lines when printed.
       class Console
+        # Sends whose pacing alone takes longer than this many seconds run in
+        # the background (so do sends that wait for replies).
+        FOREGROUND_LIMIT = 0.2
+
+        # Seconds `sysex.dump` waits for a device by default.
+        DUMP_TIMEOUT = 60
+
+        # Seconds `sysex.request` waits for the answer by default.
+        REQUEST_TIMEOUT = 10
+
+        # What `sysex` prints before anything happened: the lines to type
+        # first.
+        NOTHING_YET = <<~TEXT.chomp.freeze
+          sysex: nothing captured yet.  Start with:
+            sysex.ports              the MIDI sources (any part of a name works below)
+            sysex.dump 'BCF2000'     waits for one dump from the device (start it there), returns it
+            bcf = sysex.device('BCF2000')   then bcf.dump, bcf.request(:preset), bcf.transmit(x)
+          help :sysex for more
+        TEXT
+
         def initialize
           @capture = nil
+          @send = nil
           @outputs = {}
         end
 
-        # Listens for SysEx in the background and saves each message to a
-        # .syx file as it arrives (never replacing a file), printing what
+        # Listens for SysEx in the background and saves each dump to a .syx
+        # file as it arrives (never replacing a file; a dump a registered
+        # reader knows as several messages, like a control surface's preset
+        # sent one text line per message, goes in one file), printing what
         # came from which MIDI port.  +from+: nil listens on every MIDI
         # source; part of a source's name (any case) listens on every
-        # source matching it; an Integer on that source (sysex.ports lists
-        # them).  Ends after +timeout+ seconds (nil: never), +count+
-        # messages (nil: no limit), or `sysex.stop`.  +path+ names the
-        # first file (later ones get -2, -3, ...); by default files go in
-        # tmp/sysex/ of the main checkout (the handoff inbox), named by
-        # date, time, and what the message is.  +api+ picks the MIDI API
+        # source matching it; an Integer on that source (its index in the
+        # names sysex.ports returns).  Ends after +timeout+ seconds (nil: never), +count+
+        # dumps (nil: no limit), or `sysex.stop`.  +path+ names the first
+        # file (later ones get -2, -3, ...); by default files go in +dir+,
+        # else tmp/sysex/ of the main checkout (the handoff inbox), named by
+        # date, time, and what the dump is.  +api+ picks the MIDI API
         # (:alsa, :jack, :core).  +request+ (bytes, e.g.
-        # `SQ80::SysEx.request(:program)`) is sent to the MIDI destination
-        # +to+ once listening, for instruments that answer dump requests.
-        # Returns the console (printed as the status line).
+        # `SQ80::SysEx.request(:program)`, or a name a registered reader
+        # knows for the device +to+ names, e.g. :preset) is sent to the MIDI
+        # destination +to+ once listening, for instruments that answer
+        # dump requests.  Returns the console (printed as the status line).
         #
         #     sysex.capture                    # every source, 60 s
         #     sysex.capture 'USB', timeout: 300, count: 1
         #     sysex                            # status
         #     sysex.stop
-        def capture(from = nil, timeout: MIDI::SysExCapture::DEFAULT_TIMEOUT, count: nil, path: nil, api: nil, request: nil, to: nil)
+        def capture(from = nil, timeout: MIDI::SysExCapture::DEFAULT_TIMEOUT, count: nil, path: nil, dir: nil, api: nil, request: nil, to: nil,
+                    announce: nil)
           if @capture&.listening?
             puts "#{@capture.status.sub('sysex: listening', 'sysex: already listening')}"
             return self
           end
           raise ArgumentError, 'sysex.capture: request: needs to: (the MIDI destination to send it to)' if request && to.nil?
 
-          @capture = MIDI::SysExCapture.start(from, api: api, timeout: timeout, count: count, path: path)
+          request = MIDI::SysEx.request(to, request) if request.is_a?(Symbol) || request.is_a?(Integer)
+          @capture = MIDI::SysExCapture.start(from, api: api, timeout: timeout, count: count, path: path, dir: dir)
           names = @capture.sources
           shown = names.length > 6 ? names.first(6) + ["... (#{names.length - 6} more)"] : names
-          puts "sysex: listening on #{shown.join(', ')}"
+          puts announce ? format(announce, shown.join(', ')) : "sysex: listening on #{shown.join(', ')}"
           transmit(request, to: to, api: api) if request
           self
         end
 
-        # Stops the capture (keeping what arrived).  Returns the console.
+        # Waits for one dump from a device, at the prompt, and returns it
+        # (a MIDI::SysEx::Dump: prints one line per dump; `.hex`,
+        # `.preset`, `.save`): press the device's dump button (or start its
+        # dump from its menus) after typing this.  +from+ as for #capture;
+        # +count+ dumps (an Array of them when more than one).  Saved to
+        # the handoff inbox as #capture does.  Gives up after +timeout+
+        # seconds (returning nil); Ctrl-C stops it.
+        #
+        #     d = sysex.dump 'BCF'        # then EDIT + PRESET < on the unit
+        #     d.hex
+        def dump(from = nil, timeout: DUMP_TIMEOUT, count: 1, path: nil, api: nil)
+          capture(from, timeout: timeout, count: count, path: path, api: api,
+                  announce: "sysex: waiting for a dump from %s (start it on the device; Ctrl-C stops)")
+          finish_wait(timeout, count)
+        end
+
+        # Sends a dump request to a device and waits for its answer, at the
+        # prompt (see #dump).  +what+: the request's bytes, or a name the
+        # device's registered reader knows (e.g. :preset, 3, :identity for
+        # a B-Control unit; +options+ go to it; +kind+ names the reader when
+        # the port name doesn't find it).  +to+ is the device's MIDI
+        # destination, +from+ its source (default: the same name).
+        #
+        #     sysex.request :preset, to: 'BCF'
+        #     sysex.request SQ80::SysEx.request(:program), to: 'USB'
+        def request(what, to:, from: nil, timeout: REQUEST_TIMEOUT, count: 1, path: nil, api: nil, kind: nil, **options)
+          bytes = what.is_a?(Symbol) || what.is_a?(Integer) ? MIDI::SysEx.request(kind || to, what, **options) : what
+          capture(from || to, timeout: timeout, count: count, path: path, api: api, request: bytes, to: to,
+                  announce: "sysex: asked #{to} for #{what.is_a?(Symbol) || what.is_a?(Integer) ? what.inspect : 'a dump'}; listening on %s")
+          finish_wait(timeout, count)
+        end
+
+        # A handle for one device: its name (part of its MIDI port names,
+        # as for #capture) and API remembered, so dumps, requests, and sends
+        # don't repeat them (Device).  +kind+ names the registered reader
+        # for named requests (found from the port name when nil, e.g.
+        # BCF2000 ports find the B-Control reader).
+        #
+        #     bcf = sysex.device('BCF')
+        #     p = bcf.request(:preset).preset
+        #     p.fader(2).nrpn = [1, 23]
+        #     bcf.transmit p
+        def device(name, api: nil, kind: nil)
+          Device.new(self, name, api: api, kind: kind)
+        end
+        alias dev device
+
+        # Stops the capture and any send in progress (keeping what
+        # arrived).  Returns the console.
         def stop
           @capture&.stop
+          @send&.stop
           self
         end
 
-        # Waits until the capture ends (at most +seconds+; nil for no
-        # limit), for scripts.  Returns the console.
+        # Waits until the capture and any send end (each at most +seconds+;
+        # nil for no limit), for scripts.  Returns the console.
         def wait(seconds = nil)
           @capture&.wait(seconds)
+          @send&.wait(seconds)
           self
         end
 
         # The messages of the latest capture (MIDI::SysEx::Messages; each
-        # prints one line, `.decode` gives programs, `.save(path)` writes
-        # it).
+        # prints one line, `.hex` shows its bytes, `.decode` gives programs,
+        # `.save(path)` writes it).
         def messages
           @capture ? @capture.messages : []
+        end
+
+        # The dumps of the latest capture (MIDI::SysEx::Dumps, one per file
+        # saved: a multi-message dump together, other messages one each).
+        def dumps
+          @capture ? @capture.dumps : []
         end
 
         # The last message received, or nil.
@@ -77,61 +161,250 @@ module MB
           @capture ? @capture.paths : []
         end
 
-        # Lists the MIDI sources a capture can listen on, numbered, and
-        # returns their names (+api+ as for #capture).
-        def ports(api: nil)
-          names = MIDI::Input.ports(api: api)
-          names.each_with_index { |n, i| puts format('  %2d: %s', i, n) }
-          puts '  (no MIDI sources)' if names.empty?
-          names
+        # The latest send (MIDI::SysExSend; prints its status), or nil.
+        def sending = @send
+
+        # Prints the MIDI sources a capture can listen on (+direction+ :in),
+        # or the destinations sends go to (:out), grouped by device
+        # (MIDI::Ports.grouped), and returns their full names: the index
+        # of a source in that Array is what `capture(from: 2)` takes (the
+        # order of SysExCapture.sources; this process's own ports left
+        # out).  +api+ as for #capture.
+        def ports(direction = :in, api: nil)
+          unless %i[in out].include?(direction)
+            raise ArgumentError, "sysex.ports lists :in (sources) or :out (destinations) (got #{direction.inspect})"
+          end
+
+          rows = if direction == :in
+                   begin
+                     MIDI::SysExCapture.sources(nil, api: api)
+                   rescue MIDI::Ports::NotFound
+                     []
+                   end
+                 else
+                   MIDI::Ports.list(:out, api: api).reject(&:own)
+                 end
+          if rows.empty?
+            puts "  (no MIDI #{direction == :in ? 'sources' : 'destinations'})"
+          else
+            MIDI::Ports.grouped(rows).print
+          end
+          rows.map(&:name)
         end
 
         # The messages of the .syx file at +path+ (a MIDI::SysEx::Dump: one
-        # line per message; `.programs` decodes them, e.g. SQ-80 programs
-        # that print their panel values; `.save(path)`).
+        # line per dump; `.programs`/`.preset` decode them, e.g. SQ-80
+        # programs that print their panel values, a B-Control preset to
+        # edit; `.hex`; `.save(path)`).
         def load(path)
           MIDI::SysEx.load(path)
         end
 
         # Sends SysEx to the MIDI destination whose name contains +to+ (an
         # index works too; see MIDI::Output): +source+ is a .syx file name,
-        # a Dump or Message, or bytes (an Array or binary String).  Each
-        # message goes out whole through MIDI::Output#write; the output
-        # stays open for the next send.  Returns the number of messages.
+        # a Dump or Message, bytes (an Array or binary String), or an object
+        # that makes its own (a BControl::Preset; +store+ asks it to store
+        # itself in that memory slot).  Each message goes out whole; between
+        # messages the send waits +gap+ seconds (default 20 ms; none when
+        # the device replies) and, with +rate+ (bytes per second; 3125 is a
+        # MIDI cable's speed), the time the message takes at that rate.
+        # Messages a registered reader says the device answers (a B-Control
+        # unit answers every BCL line) wait for the reply on the source
+        # +from+ (default: the name +to+) at most +reply_timeout+ seconds,
+        # and an error reply stops the send, naming the line (+replies+
+        # false skips this).  Short sends finish before returning; longer
+        # ones run in the background with a status line (`sysex`).  The
+        # output stays open for the next send (`sysex.close`).  Returns the
+        # send (MIDI::SysExSend; prints its status).
         #
         #     sysex.transmit 'tmp/sysex/patch.syx', to: 'USB'
+        #     sysex.transmit 'bank.syx', to: 'USB', gap: 0.1, rate: 3125
         #     sysex.transmit SQ80::SysEx.request(:program), to: 'USB'
-        def transmit(source, to:, api: nil)
+        def transmit(source, to:, api: nil, gap: nil, rate: nil, from: nil, replies: true,
+                     reply_timeout: MIDI::SysExSend::DEFAULT_REPLY_TIMEOUT, store: nil)
+          source = with_store(source, store) if store
           list = MIDI::SysEx.messages(source)
           raise ArgumentError, 'sysex.transmit: no SysEx messages (F0 ... F7) to send' if list.empty?
 
           incomplete = list.reject(&:complete?)
           raise ArgumentError, "sysex.transmit: #{incomplete.length} message(s) have no F7 (incomplete); not sent" unless incomplete.empty?
 
-          key = [to, api]
-          out = @outputs[key]
-          out = @outputs[key] = MIDI::Output.new(connect: to, api: api, same_key: :raw) if out.nil? || out.closed?
-          list.each { |m| out.write(m.bytes) }
-          bytes = list.sum(&:size)
-          puts "sysex: sent #{list.length} message#{'s' unless list.length == 1} (#{bytes} bytes) to #{out.connected_to || out.port}"
-          list.length
+          if @send&.sending?
+            puts @send.status.sub('sysex: sending', 'sysex: already sending')
+            return @send
+          end
+
+          out = midi_output(to, api)
+          handshake, input = replies ? replies_for(list, from || to, api) : nil
+          gap ||= handshake ? 0 : MIDI::SysExSend::DEFAULT_GAP
+          background = !handshake.nil? || MIDI::SysExSend.pacing_time(list, gap: gap, rate: rate) > FOREGROUND_LIMIT
+          @send = MIDI::SysExSend.new(list, output: out, to: out.connected_to || out.port, gap: gap, rate: rate,
+                                      handshake: handshake, input: input, reply_timeout: reply_timeout,
+                                      thread: background)
+          @send.run unless background
+          @send
         end
 
-        # Closes the outputs #transmit opened.  Returns nil.
+        # Closes the outputs #transmit opened, once JACK has sent what they
+        # still queue (MIDI::Output#drain: closing a JACK port drops it, and
+        # a send that doesn't wait for replies ended with its last message
+        # still queued; midi-stack-1).  Returns nil.
         def close
-          @outputs.each_value(&:close)
+          @outputs.each_value do |o|
+            o.drain if o.respond_to?(:drain) && !o.closed?
+            o.close
+          end
           @outputs.clear
           nil
         end
 
-        # The capture's status line.
+        # The capture's status line, and the latest send's.
         def status
-          @capture ? @capture.status : 'sysex: nothing captured yet (sysex.capture listens; sysex.ports lists the sources)'
+          lines = [@capture ? @capture.status : NOTHING_YET]
+          lines << @send.status if @send
+          lines.join("\n")
         end
         alias to_s status
 
         def inspect = status
         def pretty_print(q) = q.text(status)
+
+        private
+
+        # The MIDI output for +to+ (kept open for the next send).
+        def midi_output(to, api)
+          key = [to, api]
+          out = @outputs[key]
+          out = @outputs[key] = MIDI::Output.new(connect: to, api: api, same_key: :raw) if out.nil? || out.closed?
+          out
+        end
+
+        # [handshake, input] when a registered reader says the device
+        # answers +list+'s messages and a source matches +name+; else nil
+        # (saying why when there is no source).
+        def replies_for(list, name, api)
+          reader = MIDI::SysEx.readers(MIDI::SysEx.manufacturer_id(list.first.to_a)).find(&:handshake)
+          return nil unless reader
+
+          hs = reader.handshake
+          return nil unless list.any? { |m| !hs.respond_to?(:expects_reply?) || hs.expects_reply?(m.to_a) }
+
+          port = begin
+            MIDI::SysExCapture.sources(name, api: api).first
+          rescue ArgumentError
+            nil
+          end
+          unless port
+            puts "sysex: no MIDI source matches #{name.inspect}, so the #{reader.name} replies can't be checked; sending with gaps instead (from: names the source)"
+            return nil
+          end
+
+          input = MIDI::Input.new(connect: port.index || port.name, api: port.api, queue_size: 8192,
+                                  max_message: MIDI::SysExCapture::MAX_MESSAGE, from_env: false)
+          [hs, input]
+        end
+
+        # +source+ made to store itself in memory slot +store+.
+        def with_store(source, store)
+          obj = source.respond_to?(:to_sysex) ? source : (source.preset if source.respond_to?(:preset))
+          unless obj.respond_to?(:to_sysex) && obj.method(:to_sysex).parameters.any? { |_, n| n == :store }
+            raise ArgumentError, "sysex.transmit: store: needs something that can store itself (a B-Control preset: dump.preset), not #{source.class}"
+          end
+
+          obj.to_sysex(store: store)
+        end
+
+        # Waits for the capture's dumps; returns the dump (or +count+ of
+        # them), or nil if none came.  Ctrl-C stops the capture.
+        def finish_wait(timeout, count)
+          done = false
+          @capture.wait(timeout && timeout + MIDI::SysExCapture::GRACE + 1)
+          done = true
+          got = @capture.dumps
+          return nil if got.empty?
+
+          count == 1 ? got.first : got
+        ensure
+          @capture.stop unless done
+        end
+      end
+
+      # One device for `sysex` commands: the part of its MIDI port names
+      # (+name+) and +api+, so its dumps, requests, and sends don't repeat
+      # them; `kind` is the registered reader (MIDI::SysEx.register) that
+      # knows its requests by name (found from the port name, or given).
+      #
+      #     bcf = sysex.device('BCF')
+      #     d = bcf.dump                 # then EDIT + PRESET < on the unit
+      #     p = bcf.request(:preset).preset
+      #     bcf.transmit p, store: 3
+      class Device
+        attr_reader :name, :api, :reader
+
+        def initialize(console, name, api: nil, kind: nil)
+          raise ArgumentError, "A device is named by part of its MIDI port names (got #{name.inspect})" unless name.is_a?(String) || name.is_a?(Regexp)
+
+          @console = console
+          @name = name
+          @api = api
+          @reader = MIDI::SysEx.reader_for_port(kind || name)
+          if kind && @reader.nil?
+            names = MIDI::SysEx.all_readers.map(&:name)
+            raise ArgumentError, "No SysEx reader named #{kind.inspect} (readers: #{names.join(', ')})"
+          end
+        end
+
+        # The name of the registered reader, or nil.
+        def kind = @reader&.name
+
+        # Waits for a dump the device sends (its dump button) and returns
+        # it (see Console#dump).
+        def dump(timeout: Console::DUMP_TIMEOUT, count: 1, path: nil)
+          @console.dump(@name, timeout: timeout, count: count, path: path, api: @api)
+        end
+
+        # Asks the device for +what+ (a name its reader knows, e.g.
+        # :preset, or the request's bytes) and returns the answer (see
+        # Console#request).
+        def request(what = :preset, timeout: Console::REQUEST_TIMEOUT, count: 1, path: nil, **options)
+          if (what.is_a?(Symbol) || what.is_a?(Integer)) && !@reader&.request
+            raise ArgumentError, "#{self}: no reader knows requests by name here; give the request's bytes (or kind:)"
+          end
+
+          @console.request(what, to: @name, from: @name, timeout: timeout, count: count, path: path, api: @api, kind: @reader, **options)
+        end
+
+        # Sends +source+ to the device (see Console#transmit; replies come
+        # back on the device's own source).
+        def transmit(source, **options)
+          @console.transmit(source, to: @name, from: @name, api: @api, **options)
+        end
+        alias tx transmit
+
+        # Lists the device's MIDI sources and destinations, grouped by
+        # device (MIDI::Ports.grouped).  Returns nil.
+        def ports
+          { 'in' => :in, 'out' => :out }.each do |label, dir|
+            rows = MIDI::Ports.list(dir, api: @api).reject(&:own).select { |p| match?(p.name) }
+            if rows.empty?
+              puts "  #{label}: (none)"
+            else
+              puts "  #{label}:"
+              MIDI::Ports.grouped(rows).print(indent: 4)
+            end
+          end
+          nil
+        end
+
+        def to_s
+          "sysex device #{@name.inspect}#{" (#{@api})" if @api}#{@reader ? ", #{@reader.name}" : ''}: .dump, .request#{@reader&.request ? '(:preset ...)' : '(bytes)'}, .transmit(x), .ports"
+        end
+        alias inspect to_s
+        def pretty_print(q) = q.text(to_s)
+
+        private
+
+        def match?(port) = @name.is_a?(Regexp) ? @name.match?(port) : port.downcase.include?(@name.downcase)
       end
 
       class << self
@@ -140,7 +413,7 @@ module MB
           @console ||= Console.new
         end
 
-        # Stops any capture and forgets the console (specs).
+        # Stops any capture and send and forgets the console (specs).
         def reset
           @console&.stop
           @console&.close
@@ -148,16 +421,22 @@ module MB
         end
       end
 
-      # SysEx in the console: `sysex.capture` receives dumps from MIDI
-      # hardware in the background (each message saved to a .syx file in
-      # tmp/sysex/, never replacing one), `sysex` prints its status,
-      # `sysex.stop` ends it, `sysex.load(path)` reads a file back
-      # (`.programs` decodes SQ-80 programs), `sysex.transmit(path, to:)`
-      # sends one out, `sysex.ports` lists the MIDI sources.
+      # SysEx dumps from hardware: `sysex.dump 'name'` waits for one and
+      # returns it; `sysex.device('name')` keeps a device for dump, request,
+      # and transmit.  More: `sysex.capture` receives dumps in the
+      # background (each dump saved to a .syx file in tmp/sysex/, never
+      # replacing one), `sysex.request :preset, to: 'name'`
+      # asks a device for one, `sysex` prints the status, `sysex.stop` ends
+      # it, `sysex.load(path)` reads a file back (`.programs` decodes
+      # SQ-80 programs, `.preset` a B-Control preset; `.hex` shows the
+      # bytes, `a.diff(b)` what differs), `sysex.transmit(x, to:)` sends,
+      # paced, `sysex.device('name')` keeps a device's name for all of
+      # these, `sysex.ports` lists the MIDI sources.
       #
       #     sysex.capture 'USB', timeout: 300   # then send the dump from the instrument
       #     sysex.last.decode.first             # an SQ-80 program's panel values
       #     sysex.load('tmp/sysex/x.syx').programs
+      #     bcf = sysex.device('BCF'); p = bcf.request(:preset).preset
       def sysex
         SysExMethods.console
       end

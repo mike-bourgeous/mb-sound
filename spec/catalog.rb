@@ -43,7 +43,9 @@ module Catalog
   # question for the maintainer, as before)
   # 19 400 on fx-entries-1: crush, about 110 bytes (a question for the
   # maintainer, as before)
-  BUDGET = 19_400
+  # 19 450 on sysex-tools-1: the :sysex help topic, 29 bytes (a question for
+  # the maintainer, as before)
+  BUDGET = 19_450
 
   # Characters for a description, and bytes for a whole line
   DESCRIPTION_MAX = 80

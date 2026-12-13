@@ -120,7 +120,7 @@ module MB
       # A fresh default Session, its live MIDI input attached (a file waits
       # for #attach_file, so it starts once the screen is up).
       def open_session
-        @source = MIDI::RealtimeReader.source(@midi)
+        @source = MIDI::RealtimeReader.source(@midi, note: channel_text)
         @stream = MIDI::Stream.new(@source)
         Session.use_output(@audio ? @audio.call : NullOutput.new(channels: 2, sleep: true), chosen: false)
         @session = Session.default
@@ -148,9 +148,13 @@ module MB
         end
       end
 
-      # What is read, for the status line and the plain output's first line.
+      # What is read, for the status line: "Reading MIDI from PATH", or
+      # live "Reading live MIDI" (from the source it connected to).
       def what
-        file? ? "Reading MIDI from #{@midi}" : "Reading live MIDI#{@midi ? " from #{@midi}" : ' (connect a source to its port)'}"
+        return "Reading MIDI from #{@midi}" if file?
+
+        from = @source && !@source.is_a?(MIDI::FileSource) ? @source.input.connected_to : nil
+        "Reading live MIDI#{" from #{from}" if from}"
       end
 
       def channel_text
@@ -158,22 +162,24 @@ module MB
       end
 
       # Plain lines (no terminal, or ui: false): every event as the MIDI
-      # pane shows it, with the seconds it landed at; Ctrl-C stops.
+      # pane shows it, with the seconds it landed at (only the channel's
+      # with a channel); Ctrl-C stops.
       def run_plain
-        @output.puts "#{what} (#{channel_text})"
+        # (live input printed its line when it opened: MIDI::Input.open_live)
+        @output.puts MIDI::Input.reading_text(nil, file: @midi, note: channel_text) if file?
         old = Signal.trap('INT') { quit! }
         attach_file
         seen = 0
         rate = @session.sample_rate.to_f
+        params = UI::Poll::LogParams.new
         loop do
           done = @quit || ended?
           rows = @session.midi_log(seen)
           frames = @session.midi_log_frames(seen)
-          rows.each_with_index do |(_name, _epoch, _pos, bytes), i|
-            _kind, text = UI::Poll.midi_text(bytes)
-            next unless text
-            @output.puts "#{format('%.2f', frames[i].to_i / rate).rjust(8)}  #{text}"
-          end
+          # (RPN, NRPN, and 14-bit pairs as one line each: Poll::LogParams)
+          line = ->(_kind, text, ch, f) { @output.puts "#{format('%.3f', f.to_i / rate).rjust(8)}  #{text}" if text && !(@channel && ch != @channel) }
+          rows.each_with_index { |(_name, _epoch, _pos, bytes), i| params.row(bytes, frames[i], rate, &line) }
+          params.finish(@session.frame, rate, &line)
           seen += rows.length
           break if done
           sleep POLL
@@ -188,7 +194,13 @@ module MB
         name, kind = CHARTS.fetch(@chart)
         UI.warm_up
         TerminalInfo.query!
-        panes = UI.panes.merge(name => UI.const_get(kind.delete_prefix('UI::')).new(channel: @channel))
+        # (the chart, the controller history, and the log made for the
+        # channel: a smaller screen's layout, chosen by size, keeps them)
+        panes = UI.panes.merge(
+          name => UI.const_get(kind.delete_prefix('UI::')).new(channel: @channel),
+          midi_cc_history: UI::Panes::MidiCCHistory.new(channel: @channel),
+          midi: UI::Panes::Midi.new(channel: @channel)
+        )
         on_action = ->(a) {
           if a.name == :help
             @tiles&.key_help

@@ -457,6 +457,23 @@ midi.mid: Unnamed
  1 | Unnamed |       | [0]      | [0]       | 32     | 26
 ```
 
+#### `bin/midi/sysex.rb`
+
+This captures, shows, compares, and sends System Exclusive dumps (synth
+patches, banks, control surface presets): `capture` saves each dump a device
+sends to a `.syx` file, `show --hex` prints every byte, `show --text` prints
+what a reader decodes (e.g. a Behringer BCF2000 preset's text), `diff`
+compares two files, and `send` sends paced, waiting for the device's replies
+where it gives them.  In the console, `help :sysex` (`sysex.dump`,
+`sysex.device('BCF')`).
+
+```bash
+bin/midi/sysex.rb ports
+bin/midi/sysex.rb capture --from BCF --count 1
+bin/midi/sysex.rb show --hex spec/test_data/bcf_preset.syx
+bin/midi/sysex.rb send --to BCF preset.syx
+```
+
 #### `bin/midi/midi_roll.rb`
 
 This draws a MIDI piano roll to the terminal, with each channel getting its own
@@ -565,6 +582,36 @@ last G4 67 v90 ch1  3 held
 3.16   E4 64 pressure 78 ch1 file
 3.16   G4 67 pressure 30 ch1 file
  PLAY  midi_notes  poly_chord.mid · all channels                          ■ 1:1
+```
+
+#### `bin/midi/midi_events.rb`
+
+A MIDI monitor: this prints every MIDI event as it arrives, one line each,
+from a MIDI input or a MIDI file played in real time, into the terminal's own
+scrolling output.  Each line has the time to the millisecond, the time since
+the line before (`+0.000` for events that came together), the channel, the
+kind, the number (a controller's, a note's, a program's) in a column of its
+own, the value, the name (the controller's standard name, the note's), and
+the bytes in hex.  Clock and active sensing messages are summarized as a note
+when they start or stop instead of flooding the lines (`--realtime` prints
+them all).  `--forward-to NAME` sends every event on to a MIDI destination.
+Piped, every line has every column and no colors.  The console shows the
+same rows with `ui.show :midi_events`.
+
+```bash
+bin/midi/midi_events.rb spec/test_data/midi.mid
+```
+
+```
+Reading MIDI from spec/test_data/midi.mid
+     time    since ch   kind       number value name                bytes
+    0.000          ch1  cc              6    12 Data Entry          B0 06 0C
+    0.000   +0.000 ch1  cc              0    16 Bank Select         B0 00 10
+    0.000   +0.000 ch1  cc             32     0 Bank Select LSB     B0 20 00
+    0.000   +0.000 ch1  note on        80  v101 G#5 ↓               90 50 65
+    0.000   +0.000 ch1  note on        75   v31 D#5 ↓               90 4B 1F
+    0.000   +0.000 ch1  note on        72   v31 C5 ↓                90 48 1F
+    1.714   +1.714 ch1  note off       80    v0 G#5 ↑               80 50 00
 ```
 
 #### `bin/synths/ep2_syn.rb`

@@ -51,7 +51,12 @@ module MB
         class FormatError < ArgumentError; end
 
         # A reader registered for one manufacturer's messages (see .register).
-        Reader = Data.define(:id, :name, :describe, :decode, :slug)
+        Reader = Data.define(:id, :name, :describe, :decode, :slug, :header, :chain, :read_chain, :request, :handshake, :ports)
+
+        # What Reader#read_chain returns for a multi-message dump: a
+        # +description+ (one line), a file-name +slug+ (or nil), and the
+        # decoded +objects+ (e.g. a preset; an Array, maybe empty).
+        ChainInfo = Data.define(:description, :slug, :objects)
 
         @readers = {}
 
@@ -65,17 +70,123 @@ module MB
           # nil).  Each Proc may raise; the message is then described
           # generically.  A later registration for the same ID and name
           # replaces the earlier one.
-          def register(id, name, describe:, decode: nil, slug: nil)
+          #
+          # Optional, for devices with more to say (see BControl):
+          # +header+ returns a message's header fields for hex views
+          # ([[offset, length, label], ...], or nil); +chain+ says where a
+          # message stands in a dump sent as several messages (:start,
+          # :part, :end, or nil for a message of its own; see .group), and
+          # +read_chain+ reads such a dump (Arrays of bytes) into a
+          # ChainInfo; +request+ returns the bytes asking the device for
+          # something by name (`request.call(:preset, **options)`);
+          # +handshake+ is an object whose #reply?(sent, received) and
+          # #error(sent, received) (Arrays of bytes) let a send wait for the
+          # device's acknowledgment of each message (MIDI::SysExSend);
+          # +ports+ is a Regexp matching the device's MIDI port names, so a
+          # device handle (`sysex.device`) knows its reader.
+          def register(id, name, describe:, decode: nil, slug: nil, header: nil, chain: nil, read_chain: nil,
+                       request: nil, handshake: nil, ports: nil)
             id = Array(id)
             list = (@readers[id] ||= [])
             list.reject! { |r| r.name == name }
-            list << Reader.new(id: id, name: name, describe: describe, decode: decode, slug: slug)
+            list << Reader.new(id: id, name: name, describe: describe, decode: decode, slug: slug, header: header,
+                               chain: chain, read_chain: read_chain, request: request, handshake: handshake, ports: ports)
             nil
           end
 
           # The readers registered for manufacturer ID +id+ (an Array).
           def readers(id)
             @readers.fetch(Array(id), [])
+          end
+
+          # Every registered reader.
+          def all_readers = @readers.values.flatten
+
+          # The reader whose +ports+ Regexp matches the MIDI port name
+          # +port+, or whose name is +port+ (any case, ignoring spaces and
+          # dashes); nil if none.
+          def reader_for_port(port)
+            key = port.to_s.downcase.delete(' -_')
+            all_readers.find { |r| r.name.downcase.delete(' -_/') == key } ||
+              all_readers.find { |r| r.ports&.match?(port.to_s) }
+          end
+
+          # Where +bytes+ (an Array) stands in a multi-message dump, by its
+          # registered reader (see .register): :start, :part, :end, or nil
+          # (a message of its own).
+          def chain_kind(bytes)
+            readers(manufacturer_id(bytes)).each do |r|
+              next unless r.chain
+
+              kind = begin
+                r.chain.call(bytes)
+              rescue StandardError
+                nil
+              end
+              return kind if kind
+            end
+            nil
+          end
+
+          # The reader that knows the multi-message dump starting with
+          # +bytes+ (an Array), or nil.
+          def chain_reader(bytes)
+            readers(manufacturer_id(bytes)).find { |r| r.read_chain && r.chain && (r.chain.call(bytes) rescue nil) }
+          end
+
+          # What the registered reader says about the multi-message dump
+          # +list+ (Arrays of bytes, or Messages): a ChainInfo, or nil.
+          def read_chain(list)
+            list = list.map { |m| m.is_a?(Message) ? m.to_a : m }
+            r = list.first && chain_reader(list.first)
+            return nil unless r
+
+            r.read_chain.call(list)
+          rescue StandardError
+            nil
+          end
+
+          # +messages+ (Messages) in dumps: each multi-message dump a
+          # registered reader recognizes (.chain_kind; e.g. a control
+          # surface's preset sent one text line per message) together, every
+          # other message on its own, in the order their first messages
+          # came.  A dump cut short (a new start, or the end of the list)
+          # stays a group of its own.  Returns an Array of Arrays.
+          def group(messages)
+            groups = []
+            open = nil
+            messages.each do |m|
+              kind = chain_kind(m.to_a)
+              case kind
+              when :start
+                open = [m]
+                groups << open
+              when :part, :end
+                if open
+                  open << m
+                else
+                  groups << [m]
+                end
+                open = nil if kind == :end
+              else
+                groups << [m]
+              end
+            end
+            groups
+          end
+
+          # The bytes asking a device for +what+ (a Symbol, e.g. :preset),
+          # from the reader registered as +reader+ (a Reader, or a name for
+          # .reader_for_port).  Raises ArgumentError naming the readers that
+          # take requests when none fits.
+          def request(reader, what, **options)
+            r = reader.is_a?(Reader) ? reader : reader_for_port(reader)
+            unless r&.request
+              names = all_readers.select(&:request).map(&:name)
+              raise ArgumentError, "No SysEx reader with named requests for #{reader.inspect} (readers with requests: #{names.join(', ')}); give the request's bytes instead"
+            end
+
+            r.request.call(what, **options)
           end
 
           # The manufacturer ID of +bytes+ (an Array starting with F0): one
@@ -161,6 +272,8 @@ module MB
             if source.is_a?(Array) && source.all?(Message)
               return source
             end
+            # Objects that make their own SysEx (e.g. BControl::Preset)
+            return messages(source.to_sysex, port: port, time: time) if source.respond_to?(:to_sysex)
 
             data = case source
                    when Array then source.pack('C*')
@@ -190,19 +303,7 @@ module MB
           # the path written.
           def save(path, source)
             data = source.is_a?(String) && source.encoding == Encoding::BINARY ? source : messages(source).map(&:bytes).join
-            FileUtils.mkdir_p(File.dirname(path))
-            base = path.sub(/(\.[^.\/]*)?\z/, '')
-            ext = path[/\.[^.\/]*\z/] || ''
-            (1..10_000).each do |n|
-              candidate = n == 1 ? path : "#{base}-#{n}#{ext}"
-              begin
-                File.open(candidate, File::WRONLY | File::CREAT | File::EXCL | File::BINARY) { |f| f.write(data) }
-                return candidate
-              rescue Errno::EEXIST
-                next
-              end
-            end
-            raise IOError, "No free file name like #{path}"
+            Internal.create_free(path, binary: true) { |f| f.write(data) }
           end
         end
 
@@ -239,6 +340,16 @@ module MB
           # SysEx.save).  Returns the path written.
           def save(path) = SysEx.save(path, bytes)
 
+          # A hex dump of the message (SysEx::Hex: its description and
+          # header fields on top, then 16 bytes a row with offsets and
+          # ASCII), for reading and reverse engineering.
+          def hex = Hex.new([self])
+
+          # The bytes that differ from +other+ (a Message, Dump, bytes, or
+          # a file name; SysEx::Diff prints both rows with the differing
+          # bytes marked).
+          def diff(other) = Diff.new(self, other)
+
           def to_s
             "#{description}, #{size} bytes#{' (INCOMPLETE: no F7)' unless complete?}#{" from #{port}" if port}"
           end
@@ -260,17 +371,55 @@ module MB
           # All the bytes, as a binary String.
           def bytes = messages.map(&:bytes).join
 
-          # What registered readers decode from the messages (e.g. SQ-80
-          # programs; SQ80::Program prints its panel values), in order.
-          def programs = messages.flat_map(&:decode)
+          # The messages in dumps (SysEx.group): a dump sent as several
+          # messages (a control surface's preset, one text line each)
+          # together, other messages one by one.  An Array of Arrays.
+          def chains = SysEx.group(messages)
+
+          # What registered readers decode from the messages, in order:
+          # SQ-80 programs (SQ80::Program prints its panel values), a
+          # B-Control preset from its text lines (BControl::Preset), ...
+          def programs
+            chains.flat_map do |list|
+              info = SysEx.read_chain(list) if list.length > 1 || SysEx.chain_kind(list.first.to_a)
+              info ? info.objects : list.flat_map(&:decode)
+            end
+          end
+          alias_method :decode, :programs
+          alias_method :presets, :programs
+
+          # The first decoded object (see #programs), or nil.
+          def preset = programs.first
+          alias_method :program, :preset
 
           # Writes the messages to +path+ (never replacing a file; see
           # SysEx.save).  Returns the path written.
           def save(path) = SysEx.save(path, bytes)
 
+          # A hex dump of every message (SysEx::Hex).
+          def hex = Hex.new(messages)
+
+          # The bytes that differ from +other+, message by message
+          # (SysEx::Diff).
+          def diff(other) = Diff.new(self, other)
+
+          # One line for each dump in the file (see #chains).
+          def lines
+            chains.each_with_index.map do |list, i|
+              info = SysEx.read_chain(list) if list.length > 1 || SysEx.chain_kind(list.first.to_a)
+              n = list.sum(&:size)
+              if info
+                "#{i + 1}. #{info.description}, #{list.length} messages, #{n} bytes"
+              else
+                m = list.first
+                "#{i + 1}. #{m.description}, #{m.size} bytes#{' (INCOMPLETE)' unless m.complete?}"
+              end
+            end
+          end
+
           def to_s
-            head = "#{path}: #{size} SysEx message#{'s' unless size == 1}, #{bytes.bytesize} bytes"
-            ([head] + messages.each_with_index.map { |m, i| "  #{i + 1}. #{m.description}, #{m.size} bytes#{' (INCOMPLETE)' unless m.complete?}" }).join("\n")
+            head = "#{path || 'SysEx'}: #{size} SysEx message#{'s' unless size == 1}, #{bytes.bytesize} bytes"
+            ([head] + lines.map { |l| "  #{l}" }).join("\n")
           end
 
           def inspect = "#<SysEx::Dump #{path} (#{size} messages)>"

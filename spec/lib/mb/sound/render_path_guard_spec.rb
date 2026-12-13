@@ -129,6 +129,7 @@ RSpec.describe('render path code guards') do
     ['lib/mb/sound/graph_node/sampler_voice.rb', 'off = ((c.time - (to - Rational(count) / rate)) * rate).floor', 'rate is @sample_rate.to_r (Rational; a resumed note, regions-1)'],
     ['lib/mb/sound/wavetable/builder.rb', '(valid * rate).ceil', 'a Float length in seconds'],
     ['lib/mb/sound/session/midi_input.rb', '((e.time - start) * rate).floor', 'rate is output.sample_rate.round (Integer)'],
+    ['lib/mb/sound/session/midi_input.rb', 'off = ((pe.time * rate).floor - frame).clamp(0, count - 1)', 'rate is output.sample_rate.round (Integer); a decoded parameter (midi-params-1)'],
     ['lib/mb/sound/ui/patch_render.rb', 'held = (hold * rate).floor', 'how much of a RENDER pane preview the note is held for (Float seconds, a display bound)'],
     ['lib/mb/sound/plot/envelope_view.rb', 'n = (total * rate).ceil', "the envelope preview copy's length (Float seconds at a display rate)"],
     ['lib/mb/sound/bar_stats/timing.rb', 'def frame_floor(seconds, rate) = (seconds * rate).floor', 'Float seconds of an analysis window (bar statistics), not a render frame count'],

@@ -51,7 +51,7 @@ RSpec.describe('bin/midi/midi_note_chart.rb', :aggregate_failures) do
     out, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, path)
     expect(status).to be_success, err
     expect(out).not_to include("\e[?1049h")
-    expect(out).to match(/^ +0\.\d\d  C4 60 v100 ch1$/).and match(/^ +0\.\d\d  E4 64 off ch2$/)
+    expect(out).to match(/^ +0\.\d{3}  C4 60 v100 ch1$/).and match(/^ +0\.\d{3}  E4 64 off ch2$/)
     expect(out).to match(/^ +4 │ -64 │/).and include('-64 │    │') # (C4 and E4 released at 64)
   end
 end

@@ -4,16 +4,21 @@
 # A terminal screen (MB::Sound::MidiViewer): the 128 controllers ten to a
 # row (the row label plus the column is the controller number), the ones
 # that moved in the last second drawn reversed, the last one named under
-# them, and the events coming in below, in a log of their own.  The chart
-# is the terminal UI's :midi_ccs pane and the log its :midi pane, so the
-# console shows the same on its own MIDI input (`ui :tiles`, then
-# `ui.show :midi_ccs`).  Without a terminal, or with --no-ui: a line per
-# event, then the chart as a table.
+# them; beside them the controllers in the order they moved, newest first,
+# with their standard names (one row each however long they move: a help
+# for MIDI learning; not at 80x24, where the chart needs the room); and
+# the events coming in below, in a log of their own.  The chart is the
+# terminal UI's :midi_ccs pane, the history its :midi_cc_history pane, and
+# the log its :midi pane, so the console shows the same on its own MIDI
+# input (`ui.show :midi_cc_history` beside the knobs while you `learn`).
+# Without a terminal, or with --no-ui: a line per event, then the chart as
+# a table.
 #
 # Reads live MIDI (JACK or RtMidi; see MB::Sound::MIDI::Input) or a MIDI file
 # played in real time (see MB::Sound::MIDI::RealtimeReader).  Without an
 # argument, connect a MIDI source to the port it creates.  All 16 channels
-# are merged (the last value on any channel) unless --channel picks one.
+# are merged (the last value on any channel) unless --channel picks one,
+# which the chart, the history, the log, and the plain lines all show.
 #
 # Keys (? lists them): q or Esc quits (also Ctrl-C).  A file's end ends it;
 # the chart is printed as a table when it ends.

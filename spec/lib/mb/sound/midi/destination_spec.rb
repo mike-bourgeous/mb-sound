@@ -257,7 +257,7 @@ RSpec.describe(MB::Sound::MIDI::Destination, :aggregate_failures) do
       expect {
         d = MB::Sound.midi_out('KRONOS')
         expect(s.arrangement.track(:drums, d)).to be_nil
-      }.to output(/Ambiguous: 2 MIDI destinations match "KRONOS".*"KRONOS _ SOUND".*"mioXL Korg KRONOS".*track :drums wasn't changed: midi_out\("KRONOS"\) matches several ports/m).to_stderr
+      }.to output(/Ambiguous: 2 MIDI destinations match "KRONOS".*"KRONOS _ SOUND".*"Korg KRONOS".*track :drums wasn't changed: midi_out\("KRONOS"\) matches several ports/m).to_stderr
       expect(d.lookup).to eq(:ambiguous)
       expect(s.arrangement.tracks).not_to have_key(:drums)
     end

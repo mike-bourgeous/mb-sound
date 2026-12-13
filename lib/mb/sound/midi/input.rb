@@ -120,12 +120,35 @@ module MB
             raise FastMIDI::Error, detail.empty? ? message : "#{message}: #{detail}"
           end
 
-          # Formats the port lists from .find_port for error messages.
-          def port_list(lists)
-            lines = lists.flat_map { |a, names|
-              names.each_with_index.map { |n, i| "  #{i}: #{n}#{" (#{a})" if lists.length > 1}" }
-            }
-            lines.empty? ? '  (none)' : lines.join("\n")
+          # Formats the port lists from .find_port for error messages:
+          # grouped by device, each port once across APIs
+          # (MIDI::Ports.error_list).
+          def port_list(lists, kind: :input)
+            Ports.error_list(Ports.rows_of(lists, kind == :input ? :in : :out))
+          end
+
+          # The APIs' names in messages.
+          API_NAMES = { jack: 'JACK', alsa: 'ALSA', core: 'CoreMIDI' }.freeze
+
+          # What .open_live prints while an input waits for a connection:
+          # the port to connect to and its API, then +sources+ (Port rows)
+          # grouped by device (MIDI::Ports::Listing; midi-port-list-1) and
+          # an example command line, +command+ given a text that finds one
+          # source alone; one short line when there are no sources.
+          def waiting_notice(port, api, sources, command: $PROGRAM_NAME, width: Ports::Listing.width, color: ColorPolicy.color?)
+            virtual = port.end_with?(' (virtual)')
+            where = "Waiting for MIDI on #{port.delete_suffix(' (virtual)')} (#{API_NAMES.fetch(api, api.to_s)}#{', virtual' if virtual})"
+            return "#{where}\nNo MIDI sources found; connect one to that port." if sources.empty?
+
+            listing = Ports::Listing.new(sources)
+            example = listing.example
+            [
+              where,
+              'Connect a source to that port, or pass part of a name:',
+              '',
+              *listing.lines(width: width, color: color),
+              *(example ? ['', "  e.g. #{command} #{Ports::Listing.shell_word(example)}"] : []),
+            ].join("\n")
           end
 
           # Lists the names of the MIDI sources that an input can connect to.
@@ -134,18 +157,41 @@ module MB
           end
 
           # Opens an input for a script: connected to +connect+ (part of a
-          # source's name) if given, else a virtual port, printing where to
-          # connect MIDI and which sources exist (for bin/midi scripts).
-          def open_live(connect = nil)
+          # source's name) if given, else a virtual port, and prints what it
+          # reads: "Reading live MIDI from NAME (JACK; Ctrl-C quits)" when
+          # connected, else the waiting notice (.waiting_notice), a blank
+          # line, and "Reading live MIDI (Ctrl-C quits)".  +note+ adds a
+          # word to that line's parentheses (the charts' "all channels");
+          # +color+ (default ColorPolicy.color?) colors the notice.  The
+          # one wording of the bin/midi scripts' first lines (.reading_text;
+          # a file's is "Reading MIDI from PATH").
+          def open_live(connect = nil, note: nil, color: nil)
             input = new(connect: connect)
             if input.connected_to
-              puts "Reading MIDI from #{input.connected_to} (#{input.api})"
+              puts reading_text(input.connected_to, api: input.api, note: note)
             else
-              sources = ports(api: input.api)
-              puts "Connect a MIDI source to #{input.port} (#{input.api})"
-              puts "or pass part of its name: #{sources.empty? ? 'no sources found' : sources.join(', ')}"
+              sources = begin
+                Ports.list(:in, api: input.api).reject(&:own)
+              rescue FastMIDI::Error, FastAudio::Error
+                []
+              end
+              puts waiting_notice(input.port, input.api, sources, color: color.nil? ? ColorPolicy.color? : color)
+              puts
+              puts reading_text(nil, note: note)
             end
             input
+          end
+
+          # The line a bin/midi script prints for what it reads: "Reading
+          # MIDI from PATH" for a +file+, "Reading live MIDI from NAME
+          # (JACK; Ctrl-C quits)" for a live source by +name+, "Reading live
+          # MIDI (Ctrl-C quits)" for a port waiting for one; +note+ joins
+          # the parentheses ("all channels").
+          def reading_text(name, api: nil, note: nil, file: nil)
+            return "Reading MIDI from #{file}#{" (#{note})" if note}" if file
+
+            parts = [(API_NAMES.fetch(api, api.to_s) if name && api), note, 'Ctrl-C quits'].compact
+            "Reading live MIDI#{" from #{name}" if name} (#{parts.join('; ')})"
           end
 
           private

@@ -65,6 +65,12 @@ module MB
           )
         end
 
+        # This spec named +name+ (its Param's name follows).
+        def named(name)
+          return self if name == self.name
+          ControlSpec.new(type: type, number: number, name: name, range: range, default: default, description: description, center: center, curve: curve)
+        end
+
         # The mapped value for +raw+ (see #value) of a spec with these
         # fields.
         def self.map(raw, lo, hi, top, center, curve)
@@ -123,7 +129,12 @@ module MB
             raise ArgumentError, "An exponential range can't include or cross 0 (got #{range})"
           end
 
-          name = (name || info[:name] || "CC #{number}").freeze
+          # (an explicit name; else the type's, the shared table's
+          # (MIDI::ControlNames::SHORT: "Brightness"), or "CC 3" for a
+          # controller it doesn't name; control-names-1, the maintainer:
+          # "If a name can be derived from context, use the derived name.
+          # Otherwise use the shared name.")
+          name = (name || info[:name] || ControlNames.short(number) || "CC #{number}").freeze
           center = center&.to_f
           # The declaration of the mapped value (the same record knobs and
           # script options use), at the default raw value's value

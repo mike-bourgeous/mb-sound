@@ -25,9 +25,9 @@ module MB
       # (ignoring case), else, for several words, names containing every
       # word in any order ("korg kronos"); among several, the one whose
       # whole name, port, or client (or its short port or device name, see
-      # Port#short_name) equals the text wins.  Errors stay short: an
-      # ambiguous name lists a name for each candidate that finds it alone,
-      # a missing one the closest few devices, once each.
+      # Port#short_name) equals the text wins.  Errors list ports grouped
+      # by device (Ports.grouped, Listing): an ambiguous name its matches
+      # and texts that find each alone, a missing one every port once.
       module Ports
         # One MIDI port: +api+ (:jack, :alsa, :core), +name+ (the full name:
         # "client:port" on JACK and ALSA), +client+ and +port+ (its two
@@ -80,7 +80,63 @@ module MB
               name
             end
           end
+
+          # The device (card or client) this port belongs to, as port lists
+          # group it (Ports.grouped): a PipeWire Midi-Bridge port's card
+          # without its USB path or ALSA client number ("Hub 3" of
+          # "Midi-Bridge:Hub 3 20:(capture_0) Hub 3 Synth A"), an a2j
+          # port's card without its number, else the client part (nil for
+          # names without one, as CoreMIDI's: Listing groups those by their
+          # shared first words).  For display only: matching reads the full
+          # name (Ports.matching).
+          def device
+            if (m = name.match(BRIDGE))
+              head = m[1]
+              head.include?(' at ') ? head.sub(/ at .*\z/m, '') : head.sub(/ \d+\z/, '')
+            elsif (m = name.match(A2J))
+              m[1]
+            elsif api != :jack && name.match?(/\A[^:]* \d+:\d+\z/)
+              nil # (an RtMidi name whose only colon is in its numbers)
+            else
+              client
+            end
+          end
+
+          # The name without an RtMidi ALSA name's client:port numbers, for
+          # names without a client part (Listing groups those itself).
+          def bare_name
+            api == :jack ? name : name.sub(/ \d+:\d+\z/, '')
+          end
+
+          # The port's name as port lists show it beside its #device: its
+          # own name (#short_port; an a2j port's after the colon) without
+          # the device's name, or its last words, at the start ("Synth A"
+          # of "Hub 3 Synth A"; Ports.label_for).
+          def label
+            own = (m = name.match(A2J)) ? m[2] : short_port
+            Ports.label_for(own, device)
+          end
+
+          # True for a hardware port, as far as the name and JACK tell:
+          # JACK's physical flag, a Midi-Bridge or a2j port, or an ALSA
+          # kernel client (numbers under 128), except Midi Through.
+          def hardware?
+            return false if name.match?(VIRTUAL)
+            return true if physical || name.match?(BRIDGE) || name.match?(A2J)
+            api == :alsa && (n = name[/ (\d+):\d+\z/, 1]) ? n.to_i < 128 : false
+          end
         end
+
+        # A PipeWire JACK bridge port: the card (and its USB path or ALSA
+        # client number), then the port's own name.
+        BRIDGE = /\AMidi-Bridge:(.+):\((?:capture|playback)_\d+\) (.+)\z/m
+
+        # Ports every system has that aren't hardware: ALSA's Midi Through,
+        # CoreMIDI's IAC Driver buses and network sessions (Port#hardware?).
+        VIRTUAL = /midi through|\AIAC Driver |\ANetwork Session /i
+
+        # An a2jmidid port: "a2j:Card [20] (capture): Card Port".
+        A2J = /\Aa2j:(.+?) \[\d+\] \((?:capture|playback)\): (.+)\z/m
 
         # Raised by .find when several ports match.  #candidates lists them.
         class Ambiguous < ArgumentError
@@ -104,8 +160,8 @@ module MB
 
         DIRECTIONS = [:out, :in].freeze
 
-        # How many devices NotFound lists.
-        CLOSEST = 5
+        # How many candidates an Ambiguous error names a unique text for.
+        AMBIGUOUS_EXAMPLES = 3
 
         class << self
           # The MIDI ports of +direction+ (:out, :in, or nil for both) on
@@ -155,18 +211,21 @@ module MB
 
           # The one of +ports+ (Port rows of one API) that +name+ names (see
           # .matching), nil when none does; raises Ambiguous when several
-          # do, naming for each a text that finds it alone.
+          # do, listing them grouped by device (Listing) and, for the first
+          # few, a text that finds each alone.
           def choose(ports, name, direction)
             matches = matching(ports, name)
             return matches.first if matches.length <= 1
 
             what = direction == :out ? 'destinations' : 'sources'
-            rows = matches.map { |p|
-              t = unique_text(p, ports)
-              shown = t && t.downcase == p.short_name.downcase ? '' : "  (#{p.short_name})"
-              "  #{t ? t.inspect : p.name.inspect}#{shown}"
+            texts = matches.first(AMBIGUOUS_EXAMPLES).map { |p|
+              (matching(ports, p.label) == [p] ? p.label : unique_text(p, ports) || p.name).inspect
             }
-            raise Ambiguous.new("#{matches.length} MIDI #{what} match #{name.inspect}; say more of the name, e.g.:\n#{rows.join("\n")}", matches)
+            list = Listing.new(matches).lines(width: Listing.width($stderr), color: false)
+            raise Ambiguous.new(
+              "#{matches.length} MIDI #{what} match #{name.inspect}; say more of the name:\n#{list.join("\n")}\n  e.g. #{texts.join(' or ')}",
+              matches
+            )
           end
 
           # The ports of +ports+ that +name+ names, in tiers: a Regexp
@@ -267,28 +326,15 @@ module MB
             raise ArgumentError, 'Give part of a MIDI port name (a String) or a Regexp'
           end
 
-          # NotFound for +name+: a did-you-mean, then the closest few of
-          # +seen+ (the ports searched, every API) by the words of +name+
-          # they contain, each device once by its short name (the same port
-          # through another API, e.g. ALSA's name beside PipeWire's bridge,
-          # shows once), and where the full list is.  #names keeps every
-          # port's full name.
+          # NotFound for +name+: a did-you-mean, then +seen+ (the ports
+          # searched, every API) grouped by device, each port once (the same
+          # port through another API, e.g. ALSA's name beside PipeWire's
+          # bridge, shows once; .error_list).  #names keeps every port's
+          # full name.
           def not_found(name, direction, seen)
             what = direction == :out ? 'destination' : 'source'
-            # (each API's ports, then the next API's that have no port of
-            # the same short name already)
-            once = []
-            seen.group_by(&:api).each_value do |ps|
-              have = once.map { |p| p.short_port.downcase }
-              once.concat(ps.reject { |p| have.include?(p.short_port.downcase) })
-            end
-            words = name.is_a?(Regexp) ? [] : name.to_s.downcase.split
-            score = ->(p) { words.count { |w| words?(p, [w]) } }
-            closest = once.each_with_index.sort_by { |p, i| [-score.(p), i] }.map(&:first).first(CLOSEST)
-            more = once.length > closest.length ? "\n  (#{once.length - closest.length} more: midi_ports #{direction.inspect} lists them all)" : ''
-            list = closest.empty? ? '  (none)' : closest.map { |p| "  #{p.short_name}" }.join("\n")
             NotFound.new(
-              "No MIDI #{what} matches #{name.inspect}#{did_you_mean(name, seen)}.  #{closest.length < once.length ? 'Closest' : "#{what.capitalize}s"}:\n#{list}#{more}",
+              "No MIDI #{what} matches #{name.inspect}#{did_you_mean(name, seen)}.  #{what.capitalize}s:\n#{error_list(seen)}",
               seen.map(&:name)
             )
           end

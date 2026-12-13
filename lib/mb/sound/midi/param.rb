@@ -173,6 +173,12 @@ module MB
             []
           end
 
+          # The controller params (CCs) this param reads, for naming them
+          # after where they are used (Transform#param_control_specs).
+          def cc_params
+            []
+          end
+
           # The graph nodes this param reads (knobs, tempo LFOs), so graph
           # traversals (documents' knob headers, Sessions adopting knobs)
           # find them through the transforms that hold the param.
@@ -255,6 +261,10 @@ module MB
             [@a, @b].flat_map { |x| x.respond_to?(:control_specs) ? x.control_specs : [] }
           end
 
+          def cc_params
+            [@a, @b].flat_map { |x| x.is_a?(Base) ? x.cc_params : [] }
+          end
+
           def nodes
             [@a, @b].flat_map { |x| x.is_a?(Base) ? x.nodes : [] }
           end
@@ -273,6 +283,7 @@ module MB
 
           def initialize(number, range = 0.0..1.0, curve: :linear, default: nil, channel: nil, name: nil)
             @wire_channel = MIDI::Channel.of_optional(channel)
+            @named = !name.nil?
             @spec = ControlSpec.new(number: number, range: range, curve: curve, default: default, name: name, description: 'Param read by MIDI transforms')
             kwargs = { curve: (curve unless curve == :linear), default: default, channel: MIDI::Channel.show(@wire_channel), name: name }.compact
             args = [number]
@@ -298,6 +309,16 @@ module MB
 
           def control_specs
             [@spec]
+          end
+
+          def cc_params
+            [self]
+          end
+
+          # True if it was given a +name:+ (else its spec has the shared
+          # table's name until where it is used names it).
+          def named?
+            @named
           end
         end
 
@@ -370,6 +391,10 @@ module MB
 
           def control_specs
             @source.respond_to?(:control_specs) ? @source.control_specs : []
+          end
+
+          def cc_params
+            @source.is_a?(Base) ? @source.cc_params : []
           end
 
           def nodes

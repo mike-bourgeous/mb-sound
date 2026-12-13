@@ -1855,8 +1855,19 @@ module MB
       about <<~TEXT
         Named values that graphs read (`knob(:cut)`) and you turn, with
         ramps, launch points, MIDI learn (`learn :cut` takes the next
-        controller moved, `unlearn :cut` forgets it), snapshots, and
-        crossfades.  Turns
+        controller moved, `unlearn :cut` forgets it; `ui.show
+        :midi_cc_history` lists controllers as they move, named), snapshots,
+        and crossfades.  An NRPN or RPN moved is learned as itself at full
+        14-bit resolution, by its 14-bit number as a BCF2000 shows it
+        (`cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; its MSB and LSB, `{ nrpn:
+        [1, 23] }`, work too and print as the number).  A controller sending 14-bit pairs (1
+        with 33) is learned as itself, `cc: 1`, and follows the pair's
+        14 bits once the input shows they belong together (`knobs` says
+        "following 14-bit pairs"); `learn :cut, bits: 14` asks for the
+        pair at once (`cc: [1, 33]`), `bits: 7` pins 7 bits.  An encoder
+        that steps a parameter (Data Increment/Decrement) moves its knob
+        1/128 of the range per step (`step: 1/64r` on the knob for more).
+        Turns
         are journaled and undoable.  Read a knob before defining it and it
         starts at 0.5 of 0..1 (with a note); `knob :cut,
         (100.hz..8000.hz).at(800.hz)` later sets it up, and whatever reads
@@ -2169,20 +2180,66 @@ module MB
         synths: `midi.channel(10)` keeps the drums, `cc(1, channel: 2)`
         listens to channel 2, `C4.to_midi(channel: 1)` (channel 0 raises).
         `sysex.capture` saves patch dumps from hardware to .syx files in
-        the background (`sysex.load` reads them).  `midi('name')` opens a
+        the background (`sysex.load` reads them; help :sysex for dumps,
+        hex views, and sending them back).  `midi('name')` opens a
         keyboard or program by name as its own input; `wire
         midi('name')` (no track) plays it into the keyboard's input
         instead, as the terminal keyboard does (help :wire).  What comes
         in: `ui.show :midi` lists the latest events with the note's name
         and number (C4 = 60, so D2 is 38), velocity, channel, and the port
         it came from ("jack-keyboard", "keys" for the terminal keyboard);
-        the keys pane shows the last one (`in D2 38 v64 ch1 ...`).  MIDI
+        the keys pane shows the last one (`in D2 38 v64 ch1 ...`);
+        `ui.show :midi_events` is a MIDI monitor (every event with its time
+        to the millisecond, the time since the one before, names, and
+        bytes; clock and sensing summarized; Enter on it, then Space
+        pauses and the arrows scroll back).  MIDI
         input is read once a track is armed or `midi` is opened.
+
+        RPNs and NRPNs (controllers 101/100 and 99/98 choosing a
+        parameter, 6 and 38 its 14-bit value) are decoded into one value
+        each: the MIDI pane, the controller history, and bin/midi's lines
+        show `nrpn 151 (1:23) = 8192 ch1` instead of four controllers, and knobs
+        learn them whole (help :knobs).  Controllers 0..31 sent with their
+        LSB (32..63) count as one 14-bit value once the decoder sees
+        evidence that they belong together (or once a knob follows them as
+        `cc: [1, 33]`); a knob on `cc: 1` then follows the 14 bits too.
       TEXT
       commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :mod_sum, :mod_scale, :sysex
       dsl :gate, :trigger, :velocity, :amp_env, :hz, :cutoff, :reso, :arp, :echo, :chord, :within
       note :midi
-      see :record, :midi_files, :wire, :midi_out
+      see :record, :midi_files, :wire, :midi_out, :sysex
+    end
+
+    Help.topic :sysex, 'SysEx dumps', group: :perform do
+      about <<~TEXT
+        Start here: `sysex.ports` lists the MIDI sources (any part of a
+        name works, any case); `sysex.dump 'BCF'` waits for what a device
+        sends when you start its dump (its dump button or menu; Ctrl-C
+        stops) and returns it, saved to tmp/sysex/; `bcf =
+        sysex.device('BCF')` keeps the name: `bcf.dump`,
+        `bcf.request(:preset)`, `bcf.transmit x`.
+        `sysex.capture` listens in the background instead (`sysex` shows
+        its status, `sysex.stop` ends it); `sysex.request :preset, to:
+        'BCF'` asks a device that answers requests.
+        Looking: a dump prints one line per patch; `.hex` shows every
+        byte with ASCII, `a.diff(b)` marks the bytes that differ,
+        `.preset` (or `.programs`) decodes what a reader knows: SQ-80
+        programs, Behringer BCF2000/BCR2000 presets.
+        Editing a BCF2000 preset: `p = bcf.request(:preset).preset`;
+        `p.fader(2).nrpn = [1, 23]`; `p.fader(2).bits = 14` (absolute/14,
+        0..16383); `p.fader(3).cc = 74`; `p.fader(1).range = 0..16383`;
+        every 14-bit range at once: `p.elements.select { _1.bits == 14
+        }.each { _1.range = 0..16383 }`; `puts p.to_bcl` shows the text.
+        Sending: `bcf.transmit p` (`store: 3` keeps it in memory slot 3)
+        waits for the unit's reply to each line and stops at an error,
+        naming the line; `sysex.transmit 'bank.syx', to: 'USB', gap: 0.1,
+        rate: 3125` paces an old instrument (seconds between messages,
+        bytes per second).  Long sends run in the background.
+        From a shell: bin/midi/sysex.rb capture, send, show, diff, ports.
+      TEXT
+      commands :sysex
+      note :midi
+      see :midi, :midi_out
     end
 
     Help.topic :midi_out, 'MIDI out: tracks on synths and other programs', group: :perform do

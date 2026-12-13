@@ -98,16 +98,24 @@ module MB
         # Keeps each channel's pitch bend range from RPN 0 (MSB = semitones,
         # LSB = cents) and adds it to :bend Events.  Used by root streams
         # and Stream#bend_range.
+        #
+        # Which parameter Data Entry goes to follows ParamDecoder::Selection,
+        # the decoder's own rule (midi-params-1), so the two never disagree.
+        # The data itself applies at once and an MSB keeps the cents (not
+        # the decoder's window and "an MSB resets the LSB"): bend ranges
+        # stay exactly as they were (a question for the maintainer in the
+        # midi-params-1 report).
         class BendTracker
           def initialize(range)
             @default = range
+            @selections = ParamDecoder::Selection.new
             reset
           end
 
           # Forgets RPN selections and per-channel ranges.
           def reset
             @ranges = Array.new(16) { @default }
-            @rpn = Array.new(16) { [127, 127] }
+            @selections.reset
           end
 
           # Returns +event+, with the bend range added to bend events, after
@@ -121,18 +129,16 @@ module MB
               return event.with(bend_range: @ranges[ch])
 
             when :cc
-              case event.note
-              when 101 then @rpn[ch] = [event.raw, @rpn[ch][1]]
-              when 100 then @rpn[ch] = [@rpn[ch][0], event.raw]
-              when 99, 98 then @rpn[ch] = [127, 127] # NRPN: data entry no longer goes to an RPN
-              when 121 then @rpn[ch] = [127, 127] # Reset controllers sets the RPN to null (RP-15)
-              when 6
-                if @rpn[ch] == [0, 0]
+              n = event.note
+              if n == 6
+                if @selections.rpn?(ch, 0)
                   cents = (@ranges[ch] * 100) % 100
                   @ranges[ch] = event.raw + Rational(cents, 100)
                 end
-              when 38
-                @ranges[ch] = @ranges[ch].floor + Rational(event.raw, 100) if @rpn[ch] == [0, 0]
+              elsif n == 38
+                @ranges[ch] = @ranges[ch].floor + Rational(event.raw, 100) if @selections.rpn?(ch, 0)
+              else
+                @selections.follow(ch, n, event.raw)
               end
             end
 
@@ -142,7 +148,8 @@ module MB
 
         # Returns a Stream reading +obj+: a Source, a Stream (returned as-is),
         # a Sequence::Clip (ClipSource), a grid Sequence::Kit (its rows
-        # stacked, Kit#to_clip), a MIDIFile, a MIDI filename (FileSource), a
+        # stacked, Kit#to_clip), a MIDIFile, a MIDI filename (FileSource; a
+        # .jsonl MIDI event log: EventLogSource), a
         # live MIDI::Input (LiveSource), or anything with #to_midi_stream
         # (e.g. MB::Sound::Notes, whose stream is used).
         def self.for(obj)
@@ -154,7 +161,8 @@ module MB
           when Input then new(LiveSource.new(obj))
           when Sequence::Clip then new(ClipSource.new(obj))
           when Sequence::Kit then new(ClipSource.new(obj.to_clip))
-          when MIDIFile, String then new(FileSource.new(obj))
+          when String then new(EventLog.path?(obj) ? EventLogSource.new(obj) : FileSource.new(obj))
+          when MIDIFile then new(FileSource.new(obj))
           else raise ArgumentError, "Cannot make a MIDI stream from #{obj.inspect}"
           end
         end
@@ -179,12 +187,25 @@ module MB
 
         # +source+ is a Source.  Pass +:bend_range+ (an Interval or
         # semitones) to change the default bend range of a root stream.
-        def initialize(source, bend_range: Event::DEFAULT_BEND_RANGE)
+        #
+        # Root streams decode RPNs, NRPNs, and 14-bit controller pairs
+        # into :param Events beside the controllers (MIDI::ParamDecoder,
+        # #param_decoder): +:window+ (seconds an MSB waits for its LSB,
+        # ParamDecoder::WINDOW by default), +:pairs+ (controllers 0..31
+        # always decoded with n + 32), +:detect+ (false: pairs only when
+        # opted in); +params: false+ decodes nothing (a Session input's
+        # taps, whose input already did).
+        def initialize(source, bend_range: Event::DEFAULT_BEND_RANGE, params: true, window: ParamDecoder::WINDOW, pairs: nil, detect: true)
           @source = source
           @read_to = source.position
           @log = []
           @readers = ObjectSpace::WeakMap.new
           @bends = source.is_a?(Transform) ? nil : BendTracker.new(Interval.semitones(bend_range))
+          @params = source.is_a?(Transform) || !params ? nil : ParamDecoder.new(window: window, pairs: pairs, detect: detect)
+          # (a live source whose stamps are coarser than arrival widens the
+          # window by that much; see LiveSource#stamp_quantum)
+          @params_window = @params&.window
+          @stamp_quantum = nil
           # Set while reading (here so every stream has one instance
           # variable layout; see GraphNode::IvarPreset)
           @last_from = @last_to = @last_events = nil
@@ -245,6 +266,18 @@ module MB
         # input, or a Transform of another stream (Transform#parent).
         def source
           @source
+        end
+
+        # The MIDI::ParamDecoder making this stream's :param Events (a
+        # transform's: its root stream's), or nil if it decodes nothing.
+        #
+        # (Not #params: that is Traversable's parameter list.)
+        #
+        #     midi_stream.param_decoder.pair(1)   # CC 1 with 33 as one 14-bit value
+        def param_decoder
+          return @params if @params || !@source.is_a?(Transform)
+          parent = @source.parent
+          parent.respond_to?(:param_decoder) ? parent.param_decoder : nil
         end
 
         # Counts content jumps (see Source#generation).
@@ -535,16 +568,35 @@ module MB
           from = @read_to
           events = @source.read(from, to)
           @read_to = to
+          widen_params_window if @params && @source.respond_to?(:stamp_quantum)
 
-          return if events.empty?
+          if events.empty?
+            # (a half whose window ends in this read goes out in it)
+            return unless @params&.pending?
+            events = @params.decode(events, to)
+            return if events.empty?
+            @log.concat(events)
+            call_spies(events, from) if @spies
+            return
+          end
 
           # Late events (from live sources) play where they arrived
           events = events.map { |e| e.time < from ? e.at(from) : e } if events.any? { |e| e.time < from }
           events = events.each_with_index.sort_by { |e, idx| [e.time, idx] }.map(&:first) unless sorted?(events)
           events = events.map { |e| @bends.process(e) } if @bends
+          events = @params.decode(events, to) if @params
 
           @log.concat(events)
           call_spies(events, from) if @spies
+        end
+
+        # Sets the parameter decoder's window to the stream's window plus
+        # the live source's stamp quantum when that changed.
+        def widen_params_window
+          q = @source.stamp_quantum
+          return if q.equal?(@stamp_quantum) || q == @stamp_quantum
+          @stamp_quantum = q
+          @params.window = @params_window + q
         end
 
         # Gives +events+ (read from stream time +from+) to the spies (see

@@ -657,7 +657,7 @@ module MB
           # printed by +literal+.
           def self.knob_args(k, literal, name: nil)
             value = k.moving? || k.target.nil? ? k.value : k.target
-            parts = k.spec.call_args(value: value, cc: k.cc, literal: literal, name: name || (k.rack_knob ? k.rack_knob.knob : k.name))
+            parts = k.spec.call_args(value: value, cc: k.cc, bits: k.bits, literal: literal, name: name || (k.rack_knob ? k.rack_knob.knob : k.name))
             if (m = k.rack_knob)
               parts << 'share: true' if m.share
               parts << "follow: #{m.follow.inspect}" if m.follow

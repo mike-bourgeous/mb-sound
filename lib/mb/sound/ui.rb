@@ -24,9 +24,11 @@ require_relative 'ui/carried_values'
 require_relative 'ui/knob_turns'
 require_relative 'ui/panes'
 require_relative 'ui/tree_text'
+require_relative 'ui/midi_channel_option'
 require_relative 'ui/session_panes'
 require_relative 'ui/midi_ports_pane'
 require_relative 'ui/midi_chart_panes'
+require_relative 'ui/midi_events_pane'
 require_relative 'ui/set_panes'
 require_relative 'ui/clip_editor'
 require_relative 'ui/rack_pane'
@@ -131,7 +133,7 @@ module MB
         @panes ||= [
           Panes::Transport.new, Panes::Form.new, Panes::Tracks.new, Panes::Queue.new,
           Panes::Knobs.new, Panes::Meters.new, Panes::CPU.new, Panes::Scope.new, Panes::Spectrum.new, Panes::Messages.new, Panes::MessageDetail.new, Panes::Page.new, Panes::PlotView.new, Panes::Keyboard.new,
-          Panes::Buses.new, Panes::Log.new, Panes::Lane.new, Panes::Clips.new, Panes::ClipDetail.new, Panes::ClipEditor.new, Panes::Racks.new, Panes::RackDetail.new, Panes::Midi.new, Panes::MidiPorts.new, Panes::MidiCCs.new, Panes::MidiNotes.new,
+          Panes::Buses.new, Panes::Log.new, Panes::Lane.new, Panes::Clips.new, Panes::ClipDetail.new, Panes::ClipEditor.new, Panes::Racks.new, Panes::RackDetail.new, Panes::Midi.new, Panes::MidiPorts.new, Panes::MidiCCs.new, Panes::MidiNotes.new, Panes::MidiCCHistory.new, Panes::MidiEvents.new,
           Panes::Inspector.new, Panes::Preview.new, Panes::Code.new, Panes::Picker.new, Panes::Audition.new, Panes::SoundKeys.new, Panes::Render.new,
           Panes::Tuner.new, Panes::TuneStrip.new,
         ].to_h { |p| [p.name, p] }
@@ -198,7 +200,7 @@ module MB
         player_module: ['bin/play.rb, a tracker module: its pattern rows with a VU per channel, scope, meters, info, playlist', '80x24 and up'],
         player_midi: ['bin/play.rb, a MIDI file: its notes as a piano roll, scope, meters, info, playlist', '80x24 and up'],
         player: ['bin/play.rb, anything else: scope, spectrum, meters, info, playlist', '80x24 and up'],
-        midi_ccs: ['bin/midi/midi_cc_chart.rb: the last value of every MIDI controller over the event log and messages', '80x24 and up'],
+        midi_ccs: ['bin/midi/midi_cc_chart.rb: the last value of every MIDI controller beside the controller history, over the event log and messages (80x24: the chart over the log)', '80x24 and up'],
         midi_notes: ['bin/midi/midi_note_chart.rb: note velocities by octave and pitch class over the event log and messages', '80x24 and up'],
       }.freeze
 
@@ -441,7 +443,8 @@ module MB
       end
 
       # Smaller versions of bin/midi's chart screens (MidiViewer): at 80x24
-      # the chart over the event log, without the messages.
+      # the chart over the event log, without the messages (and without the
+      # controller history: the chart needs the room).
       def self.midi_chart_layout_levels
         { midi_ccs: 16, midi_notes: 14 }.to_h { |name, h|
           compact = MB::Term::Viewports.layout(name, focus: name) {
@@ -506,7 +509,7 @@ module MB
           # MidiViewer; midi-charts-1): the chart over the MIDI pane's event
           # log and the messages
           midi_ccs: MB::Term::Viewports.layout(:midi_ccs, focus: :midi_ccs) {
-            pane :midi_ccs, height: 17
+            cols(height: 17) { pane :midi_ccs, width: 66; pane :midi_cc_history }
             cols { pane :midi, weight: 3; pane :messages, width: 36 }
           },
           midi_notes: MB::Term::Viewports.layout(:midi_notes, focus: :midi_notes) {

@@ -1,3 +1,4 @@
+require 'json'
 require 'fileutils'
 require 'shellwords'
 require_relative '../support/module_writer'
@@ -299,13 +300,57 @@ RSpec.describe('script runner scripts', :smoke) do
     it 'reads a file with controllers to its end and prints the CC chart', smoke_run: 'midi_cc_chart plain' do
       text, status = runs.take('midi_cc_chart plain')
       expect(status).to be_success, text
-      expect(MB::U.remove_ansi(text)).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'cc 1 = ', 'CCs │')
+      expect(MB::U.remove_ansi(text)).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'cc 1 Mod Wheel = ', 'CCs │')
     end
 
     it 'reads a file with notes to its end and prints the note chart', smoke_run: 'midi_note_chart plain' do
       text, status = runs.take('midi_note_chart plain')
       expect(status).to be_success, text
       expect(MB::U.remove_ansi(text)).to include('Reading MIDI from spec/test_data/fast_note_velocity.mid', ' off ch2', '### │')
+    end
+  end
+
+  # bin/midi/midi_events.rb prints a line per event through a pipe (every
+  # column, no colors) and ends with the file (midi-events-1; the terminal
+  # and forwarding: spec/bin/midi/midi_events_spec.rb), about 3 s
+  describe 'bin/midi/midi_events.rb (a pipe)' do
+    runs.add('midi_events plain', 'bin/midi/midi_events.rb spec/test_data/mod_wheel.mid', env: shared_env)
+
+    it 'prints a line per event with the time since the one before, then the end of the file', smoke_run: 'midi_events plain' do
+      text, status = runs.take('midi_events plain')
+      expect(status).to be_success, text
+      expect(text).not_to include("\e[")
+      expect(text).to include('Reading MIDI from spec/test_data/mod_wheel.mid', 'Mod Wheel', '-- end of mod_wheel.mid: ')
+      expect(text).to match(/ch1  cc {14}1 +\d+ Mod Wheel /)
+      expect(text).to match(/^ +\d+\.\d{3} +\+\d\.\d{3} ch1  cc /)
+    end
+
+    # (midi-port-list-1: --save writes a MIDI event log as it prints)
+    save_log = File.join(out_dir, 'smoke_midi_events.jsonl')
+    runs.add('midi_events save', "bin/midi/midi_events.rb --save #{save_log.shellescape} --no-names spec/test_data/mod_wheel.mid", env: shared_env)
+
+    it 'writes a MIDI event log with --save', smoke_run: 'midi_events save' do
+      text, status = runs.take('midi_events save')
+      expect(status).to be_success, text
+      expect(text).to include('-- saving events to ')
+      path = text[/-- saving events to (\S+\.jsonl)/, 1]
+      lines = File.readlines(path).map { |l| JSON.parse(l) }
+      expect(lines[0]).to include('type' => 'header', 'timing' => 'file', 'names' => false, 'sources' => nil)
+      expect(lines.count { |h| h['bytes'] }).to eq(text.scan(/ B0 01 /).length)
+      expect(lines.last['notice']).to start_with('end of mod_wheel.mid')
+    end
+  end
+
+  # bin/midi/sysex.rb shows a synthetic control surface preset as dump lines,
+  # its BCL text, and hex, then exits (sysex-tools-1; captures and sends
+  # through JACK: spec/bin/midi/sysex_spec.rb), about 1 s
+  describe 'bin/midi/sysex.rb (plain lines)' do
+    runs.add('sysex show', 'bin/midi/sysex.rb show --text --hex spec/test_data/bcf_preset.syx', env: shared_env)
+
+    it 'shows a preset dump file and exits', smoke_run: 'sysex show' do
+      text, status = runs.take('sysex show')
+      expect(status).to be_success, text
+      expect(text).to include('BCF2000 preset "synthetic spec preset" (7 elements), 46 lines', '$fader 2', '0000  F0 00 20 32 00 14 20 00')
     end
   end
 

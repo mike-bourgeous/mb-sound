@@ -1,3 +1,4 @@
+require 'fileutils'
 require 'open3'
 require 'tempfile'
 
@@ -253,6 +254,39 @@ module MB
 
       def line_string(n)
         LINE_STRINGS[n] || n.to_s
+      end
+
+      # Creates +path+ for writing without ever replacing a file: if it is
+      # taken, the first free of name-2.ext, name-3.ext, ... (created
+      # with O_EXCL, so two writers never share a name).  Creates the
+      # folder.  With a block, yields the open File and closes it after;
+      # returns the path written.  Without one, returns [file, path] (the
+      # caller closes the file).  The one rule for files that capture
+      # what a device sent (SysEx dumps, MIDI event logs).
+      def create_free(path, binary: false)
+        path = path.to_s
+        FileUtils.mkdir_p(File.dirname(path))
+        base = path.sub(/(\.[^.\/]*)?\z/, '')
+        ext = path[/\.[^.\/]*\z/] || ''
+        flags = File::WRONLY | File::CREAT | File::EXCL
+        flags |= File::BINARY if binary
+        (1..10_000).each do |n|
+          candidate = n == 1 ? path : "#{base}-#{n}#{ext}"
+          begin
+            f = File.open(candidate, flags)
+          rescue Errno::EEXIST
+            next
+          end
+          return [f, candidate] unless block_given?
+
+          begin
+            yield f
+          ensure
+            f.close
+          end
+          return candidate
+        end
+        raise IOError, "No free file name like #{path}"
       end
 
       # Warns +message+ once per line of user code calling into mb-sound

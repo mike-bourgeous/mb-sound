@@ -25,7 +25,7 @@ module MB
 
         # Options of a knob (GraphNode::Knob::Spec, as the console's `knob`
         # command takes them, plus a description).
-        KNOB_KEYS = %i[range curve unit cc takeover smooth description clamp].freeze
+        KNOB_KEYS = %i[range curve unit cc bits step takeover smooth description clamp].freeze
 
         # Options only a rack document's knob lines (its knobs) take (see
         # MB::Sound::RackMethods#rack_knob).
@@ -445,7 +445,7 @@ module MB
             lines << "# #{knob.name.inspect} was #{what} when saved; documents keep knob values, so it holds #{GraphNode::Knob.number(value)}"
           end
           spec = knob.spec
-          parts = spec.call_args(value: value, cc: knob.cc, literal: writer.method(:literal))
+          parts = spec.call_args(value: value, cc: knob.cc, bits: knob.bits, literal: writer.method(:literal))
           # (level and key level knobs take the fader taper from their
           # names, Session::Knobs#knob, so their lines stay as they were)
           nm = Session::Name[knob.name]

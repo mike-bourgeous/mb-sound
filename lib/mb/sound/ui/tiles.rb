@@ -2694,10 +2694,13 @@ module MB
               # overlays painted after the panes stay on top (ui-fix-3)
               canvas = (@canvases[p.name] ||= Canvas.new(@grid, r.x, r.y, r.w, r.h, glyphs: @glyphs))
               canvas.row = 0
+              # (the placement's options, e.g. the MIDI panes' channel:;
+              # UI::MidiChannelOption)
+              (st = @states[p.name])[:opts] = p.opts
               if pane.plot?
-                pane.draw(canvas, pane.needs.empty? ? snap : heard_snap, @states[p.name], look: p.opts[:look] || @look)
+                pane.draw(canvas, pane.needs.empty? ? snap : heard_snap, st, look: p.opts[:look] || @look)
               else
-                pane.draw(canvas, pane.needs.empty? ? snap : heard_snap, @states[p.name])
+                pane.draw(canvas, pane.needs.empty? ? snap : heard_snap, st)
               end
               @failures.delete(p.name)
             rescue => e

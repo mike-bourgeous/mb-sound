@@ -68,6 +68,7 @@ module MB
           @clip_cache = {}.compare_by_identity
           @midi_seen = nil
           @midi_events = []
+          @midi_params = LogParams.new
           @live_names = {} # (input name => [checked at, source text]: #source_text)
           # The clip matrix: journal entries per subject that change what
           # it plays ({ subject => { seq => Entry } }; the newest landed
@@ -417,14 +418,17 @@ module MB
         # the last poll stopped: events as text, the last value of each
         # controller (from the Session's MIDI::Chart), and the knobs mapped
         # to controllers.  Each event is [stamp, source, kind, text,
-        # seconds]: the timeline position, where it came from
+        # seconds, channel]: the timeline position, where it came from
         # (#source_text), :on, :off, :cc, :bend, :pressure, or :other, the
         # event with its note name and number (C4 = 60), velocity, and
         # channel (counted from 1), "D2 38 v64 ch1" (ux-friction-6: the
         # maintainer wanted to see which note numbers his synth and
         # jack-keyboard send), and the Session time it landed at as text
         # ("12.34", seconds; midi-charts-1: the MIDI pane shows it while the
-        # timeline stands, where every stamp is the same).  Realtime
+        # timeline stands, where every stamp is the same), and its channel
+        # (1..16, nil for system messages; midi-charts-2: the pane's
+        # channel: option).  Controllers are named (MIDI::ControlNames:
+        # "cc 74 Brightness = 90 ch1").  Realtime
         # messages (clock, active sensing: 0xF8 and up) are left out, as
         # bin/midi's charts left them out: a clock would push everything
         # else out of the list.
@@ -436,12 +440,17 @@ module MB
             frames = s.midi_log_frames(@midi_seen)
             rate = s.sample_rate.to_f
             s.midi_log(@midi_seen).each_with_index do |(name, _epoch, pos, bytes), i|
-              kind, text = Poll.midi_text(bytes)
-              next unless kind
               stamp = (Session::Stamp.at(pos, s.transport).to_s rescue '')
               f = frames[i]
-              secs = f && rate > 0 ? format('%.2f', f / rate) : ''
-              @midi_events << [stamp.freeze, source_text(s, name, sources[i]), kind, text.freeze, secs.freeze].freeze
+              src = source_text(s, name, sources[i])
+              # (RPN, NRPN, and 14-bit pairs as one row each: LogParams)
+              @midi_params.row(bytes, f, rate) do |kind, text, channel, frame|
+                secs = frame && rate > 0 ? format('%.2f', frame / rate) : ''
+                @midi_events << [stamp.freeze, src, kind, text.freeze, secs.freeze, channel].freeze
+              end
+            end
+            @midi_params.finish(s.frame, rate) do |kind, text, channel, frame|
+              @midi_events << [''.freeze, ''.freeze, kind, text.freeze, format('%.2f', frame / rate).freeze, channel].freeze
             end
             @midi_events.shift while @midi_events.length > MIDI_EVENTS
             @midi_seen = n
@@ -465,12 +474,97 @@ module MB
           case st & 0xF0
           when 0x90 then d2.to_i > 0 ? [:on, "#{Poll.note_text(d1)} v#{d2}#{ch}"] : [:off, "#{Poll.note_text(d1)} off#{ch}"]
           when 0x80 then [:off, "#{Poll.note_text(d1)} off#{ch}"]
-          when 0xB0 then [:cc, "cc #{d1} = #{d2}#{ch}"]
+          when 0xB0 then [:cc, "#{d1.is_a?(Integer) && d1 < 128 ? MIDI::ControlNames.label(d1) : "cc #{d1}"} = #{d2}#{ch}"]
           when 0xE0 then [:bend, "bend #{((d2.to_i << 7 | d1.to_i) - 8192)}#{ch}"]
           when 0xD0 then [:pressure, "pressure #{d1}#{ch}"]
           when 0xA0 then [:pressure, "#{Poll.note_text(d1)} pressure #{d2}#{ch}"]
           when 0xC0 then [:other, "program #{d1.to_i + 1}#{ch}"]
           else [:other, bytes.map { |b| format('%02X', b) }.join(' ')]
+          end
+        end
+
+        # A decoded parameter Event (+type+ :param; MIDI::ParamDecoder) as
+        # the MIDI pane and bin/midi's plain lines show it: [:param, text],
+        # "nrpn 151 (1:23) = 8192 ch1", "rpn 0 (0:0) Bend Range = 1536 (12.00) ch1",
+        # "cc 1+33 Mod Wheel = 8197 ch1", with " (msb only)", " (lsb
+        # only)", or " step" for values that weren't a whole pair: the
+        # parameter's text from MIDI::EventFormat.param_text (the one place
+        # it is made; bin/midi/midi_events.rb's lines and the :midi_events
+        # pane show the same text in their rows), then the channel.
+        def self.param_text(event)
+          e = event.is_a?(MIDI::EventFormat::StepBurst) ? event.event : event
+          [:param, "#{MIDI::EventFormat.param_text(event)} ch#{e.channel + 1}"]
+        end
+
+        # Turns the Session's MIDI log rows into the MIDI pane's rows, with
+        # RPNs, NRPNs, and 14-bit controller pairs as one row each: a
+        # MIDI::ParamDecoder of its own reads the logged bytes at their
+        # frames (the log keeps what came in, for takes), the controllers
+        # it decoded are left out, and each decoded value is a row
+        # (Poll.param_text).  MidiViewer's plain lines use it too.
+        class LogParams
+          def initialize
+            @decoder = MIDI::ParamDecoder.new
+            # (an encoder's burst of steps as one row: EventFormat::StepBursts)
+            @bursts = MIDI::EventFormat::StepBursts.new
+          end
+
+          # Yields the rows of one log row (+bytes+, an Array of Integers,
+          # landed on Session frame +frame+ at +rate+): |kind, text,
+          # channel (1..16 or nil), frame|.
+          def row(bytes, frame, rate)
+            t = frame && rate.to_f > 0 ? Rational(frame.to_i, rate.to_i) : 0r
+            @decoder.expire(t)
+            emit(rate) { |*r| yield(*r) }
+            events = MIDI::Event.parse_all(bytes, time: t)
+            unless events.any? { |e| @decoder.reads?(e) }
+              # (as the pane always showed a row: its first message)
+              kind, text = Poll.midi_text(bytes)
+              first = events.first
+              @bursts.raw(first&.channel, first&.type == :cc ? first.note : nil, t) { |b| shown(b, rate) { |*r| yield(*r) } }
+              yield kind, text, bytes[0].to_i < 0xF0 ? (bytes[0] & 15) + 1 : nil, frame if kind
+              return
+            end
+            events.each do |e|
+              @decoder.expire(t)
+              emit(rate) { |*r| yield(*r) }
+              claimed = @decoder.reads?(e) && @decoder.feed(e)
+              decoded = @decoder.emitted.dup
+              @bursts.raw(e.channel, e.type == :cc ? e.note : nil, t) { |b| shown(b, rate) { |*r| yield(*r) } }
+              unless claimed
+                kind, text = Poll.midi_text(e.bytes.bytes)
+                yield kind, text, e.channel && e.channel + 1, frame if kind
+              end
+              decoded.each { |pe| @bursts.param(pe) { |it| shown(it, rate) { |*r| yield(*r) } } }
+            end
+          end
+
+          # Yields the rows of halves whose window ended before Session
+          # frame +frame+ (see #row).
+          def finish(frame, rate)
+            return unless frame && rate.to_f > 0
+            @decoder.expire(Rational(frame.to_i, rate.to_i))
+            emit(rate) { |*r| yield(*r) }
+            @bursts.flush { |b| shown(b, rate) { |*r| yield(*r) } }
+          end
+
+          private
+
+          # The Session frame decoded Event +pe+ landed on (an Integer rate
+          # times its Rational time: exact).
+          def frame_of(pe, rate)
+            r = rate.to_i
+            (pe.time * r).floor
+          end
+
+          # Yields the row of a decoded parameter or a burst of steps.
+          def shown(item, rate)
+            e = item.is_a?(MIDI::EventFormat::StepBurst) ? item.event : item
+            yield(*Poll.param_text(item), e.channel + 1, frame_of(e, rate))
+          end
+
+          def emit(rate)
+            @decoder.emitted.dup.each { |pe| @bursts.param(pe) { |it| shown(it, rate) { |*r| yield(*r) } } }
           end
         end
 
