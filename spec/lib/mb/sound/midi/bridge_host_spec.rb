@@ -168,6 +168,24 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'with an RtMidi-style device') do
     expect(host.counts[:in]).to eq(7)
   end
 
+  it "counts by kind of message both ways, and ends with the counts as a plain table" do
+    dev = BridgeHostSpec::Device.new
+    pr = bridge(dev)
+    i, o = client
+    dev.send_bytes([0x90, 60, 100], [0x80, 60, 0], [0xBF, 99, 1])
+    wait_until!('the messages', timeout: 3, poll: 0.005) { pr[:host].counts[:in] >= 3 }
+    o.write(MB::Sound::BControl.request(:global))
+    read_lines(i, 5)
+    o.write([0xB0, 7, 100])
+    wait_until!('the send', timeout: 3, poll: 0.005) { dev.written.length >= 2 }
+    d = pr[:host].instance_variable_get(:@display)
+    expect([d[:note, :from], d[:parameter, :from], d[:sysex_read, :to], d[:sysex_from, :from], d[:controller, :to]]).to eq([2, 1, 1, 5, 1])
+    pr[:host].stop('the spec ended')
+    pr[:host_thread].join(2)
+    sum = pr[:host].summary
+    expect(sum[2..].map { |l| l.split(/\s{2,}/).reject(&:empty?) }).to include(%w[notes 0 2 0], ['SysEx: read requests', '1', '0', '0'])
+  end
+
   it 'ends the host, saying why, when its hub goes away, and a new pair works' do
     dev = BridgeHostSpec::Device.new
     pr = bridge(dev)
@@ -307,7 +325,7 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'when its device goes away') do
     t = Thread.new { send.run }
     wait_until!('some lines', timeout: 5, poll: 0.002) { dev.written.length >= 20 }
     unplugged = MB::U.clock_now
-    expect { dev.present = false; t.join(5) }.to output(/the bridge's host says #{Regexp.escape(gone)}/).to_stderr
+    expect { dev.present = false; t.join(5); wait_until!('the input to hear it', timeout: 3, poll: 0.005) { i.read_raw; i.device_gone } }.to output(/the bridge's host says #{Regexp.escape(gone)}/).to_stderr
     expect(MB::U.clock_now - unplugged).to be < MB::Sound::MIDI::Bridge::VERDICT_TIMEOUT
     expect(send.status).to match(/failed after \d+ of 469 messages .*(refused by the bridge: |no reply: the bridge's host says )#{Regexp.escape(gone)}/)
   end

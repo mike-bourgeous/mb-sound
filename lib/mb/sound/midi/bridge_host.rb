@@ -79,7 +79,7 @@ module MB
           # false, nil for "can't tell") instead of its API's port listing
           # (specs: a device a spec unplugs).
           def initialize(port, link_in:, link_out:, api: nil, allow: [], out: nil, err: $stderr, script: 'midi_bridge.rb', status: nil, own: false,
-                         device: nil, watch: nil)
+                         device: nil, watch: nil, color: nil, clock: nil)
             @policy = Policy.new(allow)
             @err = err
             @status = status.nil? ? err.respond_to?(:tty?) && err.tty? : status
@@ -105,8 +105,9 @@ module MB
             @clients = 0
             @connected = false
             @ended = nil
-            @shown = 0
-            @status_text = nil
+            @started = MB::U.clock_now
+            @display = HostDisplay.new(err, color: color.nil? ? ColorPolicy.color?(err) : color, clock: clock) { display_header }
+            @display.start if @status
             @closed = false
             @script = script
             @link.write_line(header)
@@ -150,7 +151,6 @@ module MB
             read_device unless @gone
             read_link
             @link.flush_some
-            show_status
           end
 
           # Ends the run (from another thread, or before #close).
@@ -165,7 +165,7 @@ module MB
 
             @closed = true
             stop(reason) if reason
-            clear_status
+            @display.stop
             @link.write_line({ 'bridge' => 'bye', 'reason' => @ended || 'the host stopped' })
             @link.flush(1.0)
             begin
@@ -181,7 +181,8 @@ module MB
           def summary
             n = ->(c, word) { "#{c} #{word}#{'s' unless c == 1}" }
             lines = ["midi bridge: ended: #{@ended || 'stopped'}",
-                     "  from the device: #{n.(@counts[:in], 'message')}; to it: #{@counts[:out]} sent, #{@counts[:refused]} refused"]
+                     "  from the device: #{n.(@counts[:in], 'message')}; to it: #{@counts[:out]} sent, #{@counts[:refused]} refused",
+                     *@display.summary]
             lines << "  #{@counts[:dropped]} messages from the device dropped (the link was full)" if @counts[:dropped] > 0
             @refusals.each { |klass, (n, reason)| lines << "    #{klass}: #{n} (#{reason})" }
             lines
@@ -211,6 +212,7 @@ module MB
             h['complete'] = false unless complete
             @link.write_line(h)
             @counts[:in] += 1
+            @display.count(HostDisplay.row_of(bytes, :from), :from)
           end
 
           def read_link
@@ -246,6 +248,7 @@ module MB
                 return refuse(id, bytes, :device, @gone || DEVICE_GONE)
               end
               @counts[:out] += 1
+              @display.count(HostDisplay.row_of(bytes, :to, v.klass), :to)
               @link.write_line({ 'bridge' => 'ok', 'id' => id }) if Bridge.checked?(bytes)
             else
               refuse(id, bytes, v.klass, v.reason)
@@ -254,6 +257,7 @@ module MB
 
           def refuse(id, bytes, klass, reason)
             @counts[:refused] += 1
+            @display.count(HostDisplay.row_of(bytes, :to, klass), :refused)
             r = @refusals[klass]
             r[0] += 1
             r[1] = reason
@@ -319,39 +323,22 @@ module MB
             @link.write_line({ 'bridge' => 'device', 'state' => 'back' })
           end
 
-          # Prints a line above the status line.
+          # Prints a line above the status table (HostDisplay).
           def say(text)
-            clear_status
-            @err.puts(text)
-            @shown = 0
+            @status ? @display.say(text) : @err.puts(text)
           end
 
-          def status_text
+          # The status table's header parts (from the painter's thread).
+          def display_header
+            up = ((MB::U.clock_now - @started) / 60).floor
             [
-              "midi bridge: #{@input.connected_to} (#{@input.api})",
+              "#{@in_name} (#{@api})",
+              @gone ? (@gone == DEVICE_GONE ? 'DEVICE GONE (unplugged or powered off)' : "DEVICE GONE: #{@gone.delete_prefix("#{DEVICE_GONE}; ")}") : nil,
               @connected ? 'hub up' : 'waiting for the hub',
               "#{@clients} client#{'s' unless @clients == 1}",
-              "from the device #{@counts[:in]}", "to it #{@counts[:out]}", "refused #{@counts[:refused]}",
-            ].join(' | ')
-          end
-
-          def show_status
-            return unless @status
-
-            now = MB::U.clock_now
-            return if now - @shown < 0.5
-
-            @shown = now
-            @status_text = status_text
-            @err.print("\r\e[K#{@status_text}")
-            @err.flush
-          end
-
-          def clear_status
-            return unless @status && @status_text
-
-            @err.print("\r\e[K")
-            @status_text = nil
+              "up #{up} min",
+              "allow #{@policy.allow.empty? ? 'the defaults' : @policy.allow.join(',')}",
+            ].compact
           end
         end
       end

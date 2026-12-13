@@ -57,7 +57,8 @@ BRIDGE_PARAMS = {
   engine: [nil, String, 'host: podman or docker for --container (default: podman if installed)'],
   workdir: ['/app', String, 'host: the mb-sound checkout inside the container (--container)'],
   save: [nil, String, 'hub: also keep the link in this event log (.jsonl)'],
-  status: [true, 'host: a status line on a terminal'],
+  status: [true, 'host: a table of counts by kind of message on a terminal (--no-status: none)'],
+  color: [true, 'host: color the table (--no-color: plain; also NO_COLOR)'],
 }.freeze
 
 # The container's name for --container: NAME, or with "auto" the one
@@ -117,7 +118,7 @@ def run_host(port, command, p)
     end
 
     host = MB::Sound::MIDI::Bridge::Host.new(port, link_in: link_in, link_out: link_out, api: p.api, allow: p.allow.to_s, out: p.out,
-                                                   status: p.status && $stderr.tty?)
+                                                   status: p.status && $stderr.tty?, color: p.color && MB::Sound::ColorPolicy.color?($stderr))
     rules = host.policy.allow
     $stderr.puts "midi bridge: allowing #{rules.empty? ? 'only the defaults (no uploads, stores, selects, or other SysEx)' : rules.join(', ')}; firmware never"
     $stderr.puts "midi bridge: #{host.input.connected_to} -> the hub#{" (#{command.shelljoin})" if command} (Ctrl-C stops)"
