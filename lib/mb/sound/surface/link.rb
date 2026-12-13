@@ -18,6 +18,10 @@ module MB
         # Seconds between reads of the device.
         POLL = 0.002
 
+        # Seconds the thread waits for the device at most while nothing is
+        # pending (its timers' grain: the mapper's 20 ms previews).
+        IDLE = 0.02
+
         attr_reader :profile, :model, :input, :output, :feedback, :name, :errors, :started
 
         # Opens +connect+ (part of the device's port name, both directions)
@@ -136,7 +140,10 @@ module MB
               rescue StandardError => e
                 note_error(e)
               end
-              sleep POLL
+              # (the device's wake IO, or a poll: POLL while moves, a half
+              # parameter, or feedback wait, else up to IDLE for the timers:
+              # holds, quiet periods, the mapper's previews and polls)
+              @input.wait_readable(busy? ? POLL : IDLE)
             end
           end
           self
@@ -169,6 +176,12 @@ module MB
           @tickers.each { |t| t.call(now) }
           @feedback.flush
         end
+
+        # True while something waits for the next pass soon (held moves, a
+        # parameter's other half, feedback held back by its rates); the
+        # model's and the mapper's timers (holds at 0.5 s, quiet periods,
+        # blinks, 20 ms previews, 0.1 s polls) keep to IDLE's grain.
+        def busy? = !@moves.empty? || @decoder.pending? || @feedback.pending?
 
         # Calls the block with the time at every pass of the reading
         # thread (a Mapper's timers).  Returns the block.

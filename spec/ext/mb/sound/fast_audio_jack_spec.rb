@@ -370,6 +370,25 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
       expect { inp.read_into(nil) }.to raise_error(TypeError)
     end
 
+    it 'wakes a waiting reader through its pipe (a helper thread turns the cycle into a byte)' do
+      out = midi_out
+      inp = midi_in
+      fa.jack_connect("#{client}:midi_out", "#{client}:midi_in")
+      io = IO.for_fd(inp.wake_fd, autoclose: false)
+      expect(inp.wake_fd).to eq(io.fileno) # (the same pipe each time)
+      expect(io.wait_readable(0.05)).to be_nil
+      out.write([0x90, 1, 2].pack('C*'))
+      expect(io.wait_readable(2)).not_to be_nil
+      expect(inp.read(false).map(&:last)).to eq([[0x90, 1, 2].pack('C*')])
+      expect(io.wait_readable(0.1)).to be_nil # (emptied by the read; nothing new)
+      out.write([0x80, 1, 0].pack('C*'))
+      expect(io.wait_readable(2)).not_to be_nil
+      list = []
+      expect(inp.read_into(list)).to eq(1)
+      inp.close # (stops the helper and closes the pipe)
+      expect(inp).to be_closed
+    end
+
     it 'waits for a message with read(true)' do
       out = midi_out
       inp = midi_in

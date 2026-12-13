@@ -245,6 +245,19 @@ RSpec.describe(MB::Sound::MIDI::Input, :aggregate_failures) do
       expect(GC.stat(:total_allocated_objects) - a).to be <= 2
     end
 
+    it 'waits on its reader instead of polling: #to_io, #wait_readable' do
+      inp = input(connect: 'mbspec_keyboard')
+      io = inp.to_io
+      expect(io).to be_a(IO)
+      expect(inp.to_io).to be(io) # (kept while the reader is the same)
+      expect(inp.wait_readable(0.05)).to eq(false)
+      sleep 0.05
+      send([0x90, 64, 90])
+      expect(inp.wait_readable(2)).to eq(true)
+      expect(inp.read_raw.map { |_, b| b.bytes }).to eq([[0x90, 64, 90]])
+      expect(inp.wait_readable(0.05)).to eq(false)
+    end
+
     it 'returns [] from #read_raw when nothing has arrived' do
       inp = input(connect: 'mbspec_keyboard')
       expect(inp.read_raw).to eq([])
