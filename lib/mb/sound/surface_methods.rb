@@ -248,15 +248,14 @@ module MB
               sleep WATCH
               link = @link or break
               there = port_listed?(link)
-              if !there || link.ended?
-                unless @gone
-                  @gone = true
-                  Internal.console_puts("surface: #{link.name} went away; mb-sound connects again when it is back")
-                end
-                next unless there || port_back?(link)
-
-                rejoin
+              if (!there || link.ended?) && !@gone
+                @gone = true
+                gone = link.input.device_gone
+                Internal.console_puts("surface: #{link.name} went away#{"; the bridge's host says #{gone}" if gone}; mb-sound connects again when it is back")
               end
+              # (a port listed again: connect again; before, a port that came
+              # back while its link had not ended was never reconnected)
+              rejoin if @gone && there
             end
           end
         end
@@ -268,13 +267,12 @@ module MB
           w&.join(1)
         end
 
+        # (MIDI::PortWatch's listing rule, shared with the bridge's host; a
+        # bridged device whose host says it is gone is not listed)
         def port_listed?(link)
-          MIDI::Ports.list(:in, api: link.input.api).any? { |p| p.name == link.name || p.name == link.name.delete_prefix(MIDI::Bridge::PREFIX) }
-        rescue StandardError
-          true # (a listing that failed says nothing)
+          there = MIDI::PortWatch.listed?(link.name, api: link.input.api)
+          there.nil? ? true : there # (a listing that failed says nothing)
         end
-
-        def port_back?(link) = port_listed?(link)
 
         # Connects again after the device came back, keeping the focus.
         def rejoin

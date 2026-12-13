@@ -13,10 +13,14 @@ module BridgeHostSpec
   class Device
     attr_reader :written
 
+    # False while it is "unplugged" (the host's watch asks).
+    attr_accessor :present
+
     def initialize
       @queue = Queue.new
       @written = []
       @last = nil
+      @present = true
     end
 
     # Messages the device sends now.
@@ -38,10 +42,11 @@ module BridgeHostSpec
     def connected_to = 'synthetic:surface 20:0'
     def close = nil
 
-    # (the output side)
+    # (the output side; an unplugged device answers nothing)
     def write(bytes)
       b = bytes.is_a?(String) ? bytes.bytes : bytes.to_a
       @written << b
+      return unless @present
       if b[0] == 0xF0 && b[6] == 0x41
         ['$rev F1', '$global', '  .deadtime 450', '  .txinterval 2', '$end'].each_with_index do |t, i|
           send_bytes(MB::Sound::BControl.line_bytes(t, index: i, device: 0, model: 0x14))
@@ -100,7 +105,7 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'with an RtMidi-style device') do
   # A host on +device+ and a hub on pipes; the hub starts +late+ seconds
   # after the host (podman exec), its link through +trickle+ (one byte at a
   # time) when asked, the writers block buffered when +buffered+.
-  def bridge(device, late: 0, trickle: false, buffered: false)
+  def bridge(device, late: 0, trickle: false, buffered: false, watch: nil)
     hub_in_r, hub_in_w = IO.pipe
     host_in_r, host_in_w = IO.pipe
     pipes = [hub_in_r, hub_in_w, host_in_r, host_in_w]
@@ -110,11 +115,12 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'with an RtMidi-style device') do
       pipes = [hub_in_w, raw, hub_in_r, host_in_r, host_in_w, *pipes]
     end
     hub_in_w.sync = host_in_w.sync = false if buffered # (a pipe as stdout: Ruby buffers it)
-    host = described_class.new('x', link_in: host_in_r, link_out: hub_in_w, err: StringIO.new, status: false, device: [device, device])
-    pr = { host: host, host_thread: Thread.new { host.run }, pipes: pipes, trickle: trickle_thread }
+    host_err = StringIO.new
+    host = described_class.new('x', link_in: host_in_r, link_out: hub_in_w, err: host_err, status: false, device: [device, device], watch: watch)
+    pr = { host: host, host_thread: Thread.new { host.run }, pipes: pipes, trickle: trickle_thread, host_err: host_err, hub_err: StringIO.new }
     @pairs << pr
     sleep late
-    pr[:hub] = b::Hub.new(link_in: hub_in_r, link_out: host_in_w, err: StringIO.new)
+    pr[:hub] = b::Hub.new(link_in: hub_in_r, link_out: host_in_w, err: pr[:hub_err])
     pr[:hub_thread] = Thread.new { pr[:hub].run }
     wait_until!('the hub', timeout: 5, poll: 0.005) { b.any? && host.connected? }
     pr
@@ -202,5 +208,131 @@ RSpec.describe(MB::Sound::MIDI::Ports, 'a device whose ports share one name (ALS
     expect([i.direction, i.index]).to eq([:in, 1])
     expect([o.direction, o.index]).to eq([:out, 2])
     expect(i.name).to eq(o.name)
+  end
+end
+
+RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'when its device goes away') do
+  let(:b) { MB::Sound::MIDI::Bridge }
+  let(:gone) { MB::Sound::MIDI::Bridge::DEVICE_GONE }
+
+  before do
+    stub_const('MB::Sound::MIDI::PortWatch::EVERY', 0.02)
+    @clients = []
+    @pairs = []
+  end
+
+  after do
+    @clients.each(&:close)
+    @pairs.each do |pr|
+      pr[:host].stop('the spec ended')
+      pr[:host_thread].join(2)
+      pr[:host].close
+      pr[:hub].stop('the spec ended') unless pr[:hub_thread].join(2)
+      pr[:hub_thread].join(2)
+      pr[:pipes].each { |io| io.close unless io.closed? }
+    end
+  end
+
+  def bridge(device)
+    hub_in_r, hub_in_w = IO.pipe
+    host_in_r, host_in_w = IO.pipe
+    host_err = StringIO.new
+    hub_err = StringIO.new
+    host = described_class.new('x', link_in: host_in_r, link_out: hub_in_w, err: host_err, status: false, device: [device, device],
+                                    watch: -> { device.present }, allow: 'upload')
+    hub = b::Hub.new(link_in: hub_in_r, link_out: host_in_w, err: hub_err)
+    pr = { host: host, hub: hub, host_err: host_err, hub_err: hub_err, pipes: [hub_in_r, hub_in_w, host_in_r, host_in_w],
+           host_thread: Thread.new { host.run }, hub_thread: Thread.new { hub.run } }
+    @pairs << pr
+    wait_until!('the hub', timeout: 5, poll: 0.005) { b.any? && host.connected? }
+    pr
+  end
+
+  def open_output
+    MB::Sound::MIDI::Output.new(connect: 'surface', api: :bridge, same_key: :raw).tap { |o| @clients << o }
+  end
+
+  def open_input
+    MB::Sound::MIDI::Input.new(connect: 'surface', api: :bridge).tap { |i| @clients << i }
+  end
+
+  def unplug(dev, pr)
+    dev.present = false
+    wait_until!('the hub to hear it', timeout: 3, poll: 0.005) { b.gone?('synthetic:surface 20:0') }
+    expect(pr[:host].device_gone).to eq(gone)
+  end
+
+  def plug(dev)
+    dev.present = true
+    wait_until!('the hub to hear it', timeout: 3, poll: 0.005) { !b.gone?('synthetic:surface 20:0') && !b.port_names(:input).empty? }
+  end
+
+  it 'says so on both sides, refuses sends at once with the reason, leaves the port lists, and works again when it is back' do
+    dev = BridgeHostSpec::Device.new
+    pr = bridge(dev)
+    o = open_output
+    o.write([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7])
+    expect(b.port_names(:input)).to eq(['bridge:synthetic:surface 20:0'])
+
+    unplug(dev, pr)
+    expect(pr[:host_err].string).to include("midi bridge: #{gone}: synthetic:surface 20:0; sends are refused until it is back")
+    expect(pr[:hub_err].string).to include("midi bridge hub: the host says #{gone}; bridge:synthetic:surface 20:0 is out of the port lists until it is back")
+    expect(b.port_names(:input)).to eq([]) # (a client's first look tells the truth)
+    expect { MB::Sound::MIDI::Output.new(connect: 'surface', api: :bridge) }.to raise_error(StandardError)
+    t = MB::U.clock_now
+    expect { o.write([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]) }.to raise_error(b::DeviceGone, "refused by the bridge: #{gone}")
+    expect { o.write([0x90, 60, 100]) }.to raise_error(b::DeviceGone) # (unchecked messages too)
+    expect(MB::U.clock_now - t).to be < 0.5 # (at once: no wait for a verdict)
+    n = dev.written.length
+
+    plug(dev)
+    expect(pr[:host_err].string).to include('midi bridge: the device is back: synthetic:surface 20:0')
+    expect(pr[:hub_err].string).to include('the host says the device is back')
+    o.write([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]) # (the same open output: nothing restarted)
+    expect(dev.written.length).to eq(n + 1)
+  end
+
+  it 'fails an upload in flight at once with the reason, not after a reply timeout' do
+    dev = BridgeHostSpec::Device.new
+    bridge(dev)
+    i = open_input
+    o = open_output
+    text = "$rev F1\n$preset\n" + (1..466).map { |k| "  .name 'line #{k}'" }.join("\n") + "\n$end\n"
+    chain = MB::Sound::BControl::Chain.parse(text)
+    expect(chain.texts.length).to eq(469)
+    out = []
+    send = MB::Sound::MIDI::SysExSend.new(MB::Sound::MIDI::SysEx.messages(chain.to_sysex), output: o, to: 'x', handshake: MB::Sound::BControl::Handshake,
+                                          input: i, out: ->(l) { out << l }, thread: false)
+    unplugged = nil
+    t = Thread.new { send.run }
+    wait_until!('some lines', timeout: 5, poll: 0.002) { dev.written.length >= 20 }
+    unplugged = MB::U.clock_now
+    expect { dev.present = false; t.join(5) }.to output(/the bridge's host says #{Regexp.escape(gone)}/).to_stderr
+    expect(MB::U.clock_now - unplugged).to be < MB::Sound::MIDI::Bridge::VERDICT_TIMEOUT
+    expect(send.status).to match(/failed after \d+ of 469 messages .*(refused by the bridge: |no reply: the bridge's host says )#{Regexp.escape(gone)}/)
+  end
+
+  it 'tells a client that only listens, and two clients alike' do
+    dev = BridgeHostSpec::Device.new
+    pr = bridge(dev)
+    i = open_input
+    o1 = open_output
+    o2 = open_output
+    dev.send_bytes([0x90, 1, 1])
+    wait_until!('a message', timeout: 3, poll: 0.005) { !i.read_raw.empty? }
+    expect do
+      unplug(dev, pr)
+      wait_until!('the listener to hear it', timeout: 3, poll: 0.005) { i.read_raw.empty? && i.instance_variable_get(:@input).device_gone }
+    end.to output(/MIDI bridge bridge:synthetic:surface 20:0: the bridge's host says #{Regexp.escape(gone)}; messages come again when it is back/).to_stderr
+    [o1, o2].each { |o| expect { o.write([0xB0, 7, 1]) }.to raise_error(b::DeviceGone) }
+    expect do
+      plug(dev)
+      wait_until!('the listener to hear it', timeout: 3, poll: 0.005) { i.read_raw.empty? && i.instance_variable_get(:@input).device_gone.nil? }
+    end.to output(/the device is back/).to_stderr
+    dev.send_bytes([0x90, 2, 2])
+    got = []
+    wait_until!('messages again', timeout: 3, poll: 0.005) { got.concat(i.read_raw).any? }
+    expect(got.map { |_, m| m.bytes }).to eq([[0x90, 2, 2]])
+    [o1, o2].each { |o| o.write([0xB0, 7, 2]) }
   end
 end

@@ -117,7 +117,7 @@ module MB
           @capture.wait(timeout + 1)
           got = @capture.messages
           if got.empty?
-            hint = out ? "  #{no_reply_hint(out, from || to, probe: false).sub(/\Anothing came back, so the message may not have reached the device\.  /, '')}" : ''
+            hint = out ? "  #{no_reply_hint(out, from || to, probe: false).sub(/\Anothing came back, so the message may not have reached the device\.  /, '').sub(/\A\w/, &:upcase)}" : ''
             puts "sysex: probe: no answer within #{timeout} s.  The request may not have reached the device, or it doesn't answer identity requests.#{hint}"
           else
             puts "sysex: probe: #{got.length} answer#{'s' unless got.length == 1} through #{route}: the route works both ways"
@@ -347,6 +347,9 @@ module MB
         # took a preset through ALSA while the JACK route reached nothing,
         # 2026-12-12), a probe, and sending without replies.
         def no_reply_hint(out, from, probe: true)
+          gone = out.respond_to?(:device_gone) && out.device_gone
+          return "the bridge's host says #{gone}: switch it on or plug it in; the bridge opens it again by itself" if gone
+
           tries = []
           if out.api == :jack && alsa_available?
             bridge = out.connected_to.to_s.include?('Midi-Bridge') ? " (#{out.connected_to.to_s.split(':').first} is PipeWire's bridge to hardware)" : ''

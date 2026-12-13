@@ -121,6 +121,10 @@ module MB
           DeviceOutput.track(self, true)
         end
 
+        # For a bridged output: the bridge's host's reason while its device
+        # is gone (Bridge::DEVICE_GONE), else nil (always nil for other APIs).
+        def device_gone = @output.respond_to?(:device_gone) ? @output.device_gone : nil
+
         # Sends one MIDI message: an Array of byte values, a binary String,
         # or a MIDI::Event with bytes (e.g. `C4.to_midi`).
         def write(message)

@@ -321,6 +321,10 @@ module MB
           @api == :jack ? @input.stats[:dropped] : @input.dropped
         end
 
+        # For a bridged input: the bridge's host's reason while its device is
+        # gone (Bridge::DEVICE_GONE), else nil (always nil for other APIs).
+        def device_gone = @input.respond_to?(:device_gone) ? @input.device_gone : nil
+
         # True if #read_raw gives JACK frame times, false for RtMidi deltas.
         def frame_times?
           @api == :jack

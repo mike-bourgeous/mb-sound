@@ -364,7 +364,10 @@ module MB
           return status if status.start_with?('sysex: sent')
 
           n = status[/after (\d+) of/, 1].to_i
-          state = if n.zero? || status.include?('no reply to message 1 ')
+          state = if status.include?(MIDI::Bridge::DEVICE_GONE)
+                    "The bridge's host says the device is gone (unplugged or powered off)#{n > 1 ? ", after #{n - 1} line#{'s' unless n == 2} it accepted" : ': its working preset is as it was'}; " \
+                      'when it is back the surface connects again and uploads the base preset.'
+                  elsif n.zero? || status.include?('no reply to message 1 ')
                     'The unit answered nothing: its working preset is as it was (is it showing its preset number, not a menu? ' \
                       'sysex.probe to: "BCF2000" checks the route; behind PipeWire\'s JACK, surface "BCF2000", api: :alsa).'
                   else
