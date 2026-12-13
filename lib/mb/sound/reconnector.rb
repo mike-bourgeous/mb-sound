@@ -283,7 +283,10 @@ module MB
           @mutex.synchronize { @lost_at = clock if @lost_at.nil? || @state == :connected }
           if attempt(fallback: true)
             @attempt_lock.synchronize { server_back(typed: true) }
-            @mutex.synchronize { start_worker } if @state == :waiting_ports
+            # (and wakes it: it may be pausing between attempts, and now
+            # watches for the card's ports; it slept out its pause, up to
+            # MAX_WAIT, before connecting ports that appeared meanwhile)
+            @mutex.synchronize { start_worker; wake } if @state == :waiting_ports
             @state == :connected
           else
             puts "Audio: still gone (#{@last_error&.message || 'no answer'}); #{prompt? ? '`reconnect` tries again' : 'still trying (Ctrl-C stops)'}"
@@ -395,6 +398,7 @@ module MB
             case @state
             when :retrying
               break if pause(wait)
+              next unless @state == :retrying # (a typed `reconnect` got there first)
 
               if attempt
                 @attempt_lock.synchronize { server_back }
@@ -559,10 +563,15 @@ module MB
         def connect_waiting(typed: false)
           notes = []
           jack_outputs.select(&:waiting_for_ports?).each do |d|
+            lost = d.lost_targets
             made = d.connect_by_rule(fallback: typed)
             next if made.empty?
-            forget_output(d)
-            notes << [d, { connected: made, moved: true }]
+            # (the ports it played into may be back already, the watch not
+            # having looked yet: then nothing moved, and the line says the
+            # connections were restored, not "did not come back")
+            moved = !(made - lost).empty?
+            forget_output(d) if moved
+            notes << [d, { connected: made, moved: moved }]
           end
           retry_pending
           if jack_outputs.none?(&:waiting_for_ports?)
@@ -730,6 +739,11 @@ module MB
 
           after = @lost_at ? " after #{(clock - @lost_at).round(1)} s" : ''
           detail = []
+          # (remembered connections that the output's own route made in the
+          # meantime count as restored: a connection already there connects
+          # again as true; before, "0 connections restored, 2 waiting for
+          # their ports" was said while they played)
+          retry_pending if Jack.open?
           if Jack.open?
             n = FastAudio.jack_ports("^#{Regexp.escape(Jack.client_name)}:", nil, 0).length
             detail << "JACK client #{Jack.client_name}, #{n} port#{'s' unless n == 1}"

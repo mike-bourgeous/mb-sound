@@ -23,6 +23,8 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
       ['MB::Sound::DeviceOutput::JackRoutes', :ROUTE_GRACE, ENV['SPEC_ROUTE_GRACE']],
       ['MB::Sound::Reconnector', :GIVE_UP, ENV['SPEC_GIVE_UP']],
       ['MB::Sound::Reconnector', :GONE_HOLD, ENV['SPEC_GONE_HOLD']],
+      ['MB::Sound::Reconnector', :SETTLE, ENV['SPEC_SETTLE']],
+      ['MB::Sound::Reconnector', :FIRST_WAIT, ENV['SPEC_FIRST_WAIT']],
     ].each do |path, name, value|
       next unless value && Object.const_defined?(path)
       mod = Object.const_get(path)
@@ -342,6 +344,54 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     )
   end
 
+  # segv-hunt-2 (a merged quick run's song screen, traced on the private
+  # daemon): the order of a typed `reconnect` and the card's ports coming
+  # back, one example per order.  Each order worked (the output waited,
+  # the timeline with it, and connected), but two said wrong things: a
+  # `reconnect` after the ports were back and before the watch looked said
+  # "0 connections restored); the ports it was connected to did not come
+  # back; connected to Card A:..." (the same ports), and a `reconnect`
+  # before the server's own attempt, the ports coming later, said "0
+  # connections restored, 2 waiting for their ports" while they played.
+  # (The watch first, then `reconnect`: 'waits for a card whose ports come
+  # back late' above.)
+  it 'says the connections were restored when `reconnect` connects the same ports before the watch looked' do
+    play_then_restart('SPEC_SETTLE' => '5') # (the watch looks 5 s after the ports appear)
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    @child.send_command('reconnect')
+    @child.wait('reconnect answered') { |_| @child.said.include?('reconnect true') }
+    s = @child.wait_flowing('audio back')
+    expect(s['conns']).to eq(CARD_A.map { |p| [p] })
+    expect(@child.audio_lines_after(/\AAudio is back after/)).to match([
+      /\AAudio: PipeWire went away/, /\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports/,
+      /\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/,
+    ])
+  end
+
+  it 'says `reconnect` found no ports when typed before they are back, then connects them when they appear' do
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    @child = CardChild.new('SPEC_FIRST_WAIT' => '5') # (its own first attempt 5 s after the loss: the typed one is first)
+    @child.wait('playing into Card A') { |st| st['conns'] == CARD_A.map { |p| [p] } }
+    PipeWireDummy.kill
+    @child.wait('the session waiting') { |st| st['waiting'] }
+    expect(PipeWireDummy.restart).to eq(nil)
+    @child.send_command('reconnect')
+    @child.wait('reconnect answered') { |_| @child.said.include?('reconnect false') }
+    s = @child.state
+    expect(s).to include('state' => 'waiting_ports', 'waiting' => true, 'conns' => [[], []])
+    f = s['frame']
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    s = @child.wait_flowing('audio back')
+    expect(s['conns']).to eq(CARD_A.map { |p| [p] })
+    expect(s['frame']).to be > f # (the timeline waited, then plays on)
+    expect(@child.said.join("\n")).not_to match(/Audio is back after [5-9]\.\d s/) # (the watch connected at once: before, it slept out its own 5 s pause first)
+    expect(@child.audio_lines_after(/\AAudio is back after/)).to match([
+      /\AAudio: PipeWire went away/,
+      'Audio: PipeWire is back, but there are no playback ports to connect to yet (waiting for Card A:playback_FL, Card A:playback_FR); they are connected when they appear',
+      /\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/,
+    ])
+  end
+
   it 'says truthfully that no card came back, `reconnect` finds nothing, and a card appearing later is picked up' do
     play_then_restart('SPEC_ROUTE_GRACE' => '0.3', 'SPEC_GIVE_UP' => '1.5')
     @child.wait_said(/still no sound card ports/)
@@ -500,10 +550,13 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     end
   end
 
-  def song_script(seconds)
+  # +first_wait+: Reconnector::FIRST_WAIT in the script (a long one keeps
+  # its own attempts away, so `r` is the one that reconnects).
+  def song_script(seconds, first_wait: nil)
     path = tmp_path('tone_song.rb')
     File.write(path, <<~RUBY)
       require 'mb-sound'
+      #{"MB::Sound::Reconnector.send(:remove_const, :FIRST_WAIT); MB::Sound::Reconnector.const_set(:FIRST_WAIT, #{first_wait})" if first_wait}
       MB::Sound.song_script { MB::Sound.bg(:tone, 220.hz.sine.at(-20.db).until(#{seconds}), fade: 0) }
       $stderr.puts "frames \#{MB::Sound::Session.current.frame}" # (after the song: the frames rendered)
     RUBY
@@ -553,6 +606,10 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     ]), run.lines.join("\n")
   end
 
+  # (the status row only: messages wrap and scroll in the small pane, and a
+  # merged quick run once lost the head of "Audio is back ..." there; `r`
+  # first, the card's ports after, made explicit by the script's own
+  # attempts held off)
   it "shows a song script's screen waiting for audio, `r` tries at once, and the song plays on to its end" do
     require 'pty'
     PipeWireDummy.create_sink('card_a', description: 'Card A')
@@ -560,7 +617,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     lock = Mutex.new
     env = PipeWireDummy.child_env('JACK_CLIENT_NAME' => 'sound', 'AUDIO_BACKEND' => 'jack', 'OUTPUT_TYPE' => 'device', 'AUDIO_ADAPTIVE' => '0',
                                   'OUTPUT_DEVICE' => nil, 'PIPEWIRE_QUANTUM' => nil, 'PIPEWIRE_LATENCY' => nil, 'COLUMNS' => '140', 'LINES' => '40')
-    r, w, pid = PTY.spawn(env, RbConfig.ruby, '-I', File.expand_path('../../../../lib', __dir__), song_script(3), '--ui')
+    r, w, pid = PTY.spawn(env, RbConfig.ruby, '-I', File.expand_path('../../../../lib', __dir__), song_script(3, first_wait: 5), '--ui')
     w.winsize = [40, 140]
     reader = Thread.new do
       loop do
@@ -581,11 +638,11 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     PipeWireDummy.kill
     expect(see.('waiting for audio to come back: r tries now, q quits')).to be_truthy, text.call
     expect(PipeWireDummy.restart).to eq(nil)
+    w.write('r') # (its own attempts wait 5 s: `r` reconnects, and finds no card yet)
+    expect(see.("waiting for the sound card's ports: r tries now, q quits")).to be_truthy, text.call
     PipeWireDummy.create_sink('card_a', description: 'Card A')
-    w.write('r') # (or it connects by itself)
-    expect(see.('Audio is back after')).to be_truthy, text.call
-    expect(see.('ended: q quits')).to be_truthy, text.call # (it played on to its end)
-    expect(text.call).not_to include('waiting for audio')
+    expect(see.('ended: q quits')).to be_truthy, text.call # (the watch connected it, and it played on to its end)
+    expect(text.call).not_to include('waiting for audio to come back:', "waiting for the sound card's ports:") # (the status row's notes)
     w.write('q')
     status = wait_for_exit(pid, 'the song script')
     pid = nil

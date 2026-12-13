@@ -1273,10 +1273,18 @@ module MB
             tiles.status_note = 'ended: q quits'
           end
           # (audio gone: the song waits where it stopped and plays on when
-          # it is back; reconnect-scripts-1)
-          if !ended && session.reconnecting? != gone
-            gone = !gone
-            tiles.status_note = gone ? "waiting for audio to come back: #{@kind == :song ? 'r tries now, ' : ''}q quits" : (session.paused? ? 'paused: Space plays on, q quits' : nil)
+          # it is back; reconnect-scripts-1.  The server back but the card's
+          # ports not yet is said apart, so what `r` did shows.)
+          now_gone = session.reconnecting? && (Reconnector.state == :waiting_ports ? :ports : :server)
+          if !ended && now_gone != gone
+            gone = now_gone
+            keys = "#{@kind == :song ? 'r tries now, ' : ''}q quits"
+            tiles.status_note =
+              case gone
+              when :ports then "waiting for the sound card's ports: #{keys}"
+              when :server then "waiting for audio to come back: #{keys}"
+              else session.paused? ? 'paused: Space plays on, q quits' : nil
+              end
           end
           sleep 0.05
         end
