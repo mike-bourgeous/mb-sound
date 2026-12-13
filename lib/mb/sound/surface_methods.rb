@@ -104,6 +104,44 @@ module MB
         # Surface::Mappings), or the default when none is in use.
         def mapping = @mapper ? @mapper.to_ruby : Surface::Mappings.to_ruby(Surface::Mappings.defaults)
 
+        # Where mapping +name+ (a Symbol) is kept: beside the saved UI
+        # layouts (UI.layouts_dir, MB_SOUND_UI_DIR), in surface/.
+        def mapping_path(name)
+          raise ArgumentError, "Mapping names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
+          raise ArgumentError, "Mapping names are words (got #{name.inspect})" unless name.to_s.match?(/\A[a-z0-9_]+\z/i)
+
+          File.join(UI.layouts_dir, 'surface', "#{name}.rb")
+        end
+
+        # Saves the mapping in use (#mapping) as +name+.  Returns the path.
+        #
+        #     surface.save_mapping :mine
+        def save_mapping(name)
+          path = mapping_path(name)
+          text = mapping
+          Surface::Mappings.parse(text, path) # (what is saved reads back)
+          FileUtils.mkdir_p(File.dirname(path))
+          File.write(path, "# mb-sound control surface mapping: `surface.load_mapping #{name.inspect}` uses it (see help :surface)\n#{text}")
+          path
+        end
+
+        # Uses the mapping saved as +name+ (read as data, never run), on
+        # focus +focus+ (default: the one shown, else the mapping's first).
+        #
+        #     surface.load_mapping :mine
+        def load_mapping(name, focus: nil)
+          need_link
+          path = mapping_path(name)
+          unless File.file?(path)
+            saved = Dir.glob(File.join(File.dirname(path), '*.rb')).map { |f| File.basename(f, '.rb').to_sym.inspect }.sort
+            raise ArgumentError, "no surface mapping #{name.inspect} (#{saved.empty? ? 'none saved: surface.save_mapping :name saves one' : "saved: #{saved.join(', ')}"})"
+          end
+          focuses = Surface::Mappings.load(path)
+          want = focus || @mapper&.focus&.name
+          want = focuses.first.name unless want && focuses.any? { |f| f.name == want.to_sym }
+          self.focus(want, mapping: focuses)
+        end
+
         # Uploads the base preset again (repairs a control an accidental
         # LEARN or EDIT changed on the unit), then sends every value and
         # light again.  Returns self.

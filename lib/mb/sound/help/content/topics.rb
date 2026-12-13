@@ -2285,7 +2285,9 @@ module MB
         off, SHIFT + encoder 8 the tempo (its push: `tap_tempo`).  The
         surface comes back by itself when its port does.
         `surface.mapping` prints the mapping as Ruby; `surface.focus
-        :design, mapping: text` uses another; `surface.follow_ui = true`
+        :design, mapping: text` uses another, `surface.save_mapping :mine`
+        keeps the one in use beside the UI layouts and
+        `surface.load_mapping :mine` uses it again; `surface.follow_ui = true`
         shows each focus's layout (:sound, :studio, :mixer) with the
         :surface pane while the tiled screen is up.  The unit's own keys
         (STORE, LEARN, EDIT, EXIT, PRESET) stay its own (EDIT + PRESET >

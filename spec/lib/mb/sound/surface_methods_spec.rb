@@ -68,6 +68,30 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       wait_until!('the worker', poll: 0.005) { done }
     end
 
+    it 'saves the mapping as readable Ruby beside the UI layouts and uses it again' do
+      ENV['MB_SOUND_UI_DIR'] = File.dirname(tmp_path('ui/x'))
+      s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf, setup: false)
+      s.focus(:perform)
+      path = s.save_mapping(:mine)
+      expect(path).to eq(File.join(ENV['MB_SOUND_UI_DIR'], 'surface', 'mine.rb'))
+      text = File.read(path)
+      expect(text).to start_with('# mb-sound control surface mapping: `surface.load_mapping :mine`')
+      expect(text).to include("focus :perform, ui: :studio, kind: :tracks do\n")
+
+      File.write(path, text.sub('focus :design, ui: :sound do', 'focus :design, ui: :mixer do'))
+      s.load_mapping(:mine)
+      expect(s.mapper.focus.name).to eq(:perform)
+      expect(s.mapping).to include('focus :design, ui: :mixer do')
+      s.load_mapping(:mine, focus: :mix)
+      expect(s.mapper.focus.name).to eq(:mix)
+
+      expect { s.load_mapping(:other) }.to raise_error(ArgumentError, /no surface mapping :other \(saved: :mine\)/)
+      expect { s.save_mapping('mine') }.to raise_error(ArgumentError, /Mapping names are Symbols/)
+      expect { s.save_mapping(:'../x') }.to raise_error(ArgumentError, /Mapping names are words/)
+      File.write(path, "focus :x do\n  system 'true'\nend\n")
+      expect { s.load_mapping(:mine) }.to raise_error(StandardError, /system/)
+    end
+
     it "shows each focus's layout with the :surface pane when asked to (follow_ui), only while a tiled screen is up" do
       tiles = Struct.new(:layout_name, :panes, :active) do
         def active? = active
