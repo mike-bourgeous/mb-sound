@@ -63,6 +63,7 @@ module MB
         def connect(name, api: nil, profile: nil, setup: true, track: nil, learned: nil)
           pr = learned ? learned_profile(learned) : profile_for(name, profile)
           off if @link
+          Surface::WarmUp.run(pr) # (once per process, with YJIT: before a hand moves anything)
           @link = Surface::Link.new(pr, name, api: api)
           @args = { name: name, api: api, profile: learned ? pr : profile, track: track }
           @gone = false

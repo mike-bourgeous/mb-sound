@@ -10,7 +10,7 @@ RSpec.describe(MB::Sound::Surface::Generic) do
   let(:clock) { -> { now[0] } }
   let(:profile) { described_class.new(name: 'synthetic controller') }
   let(:model) { MB::Sound::Surface::Model.new(profile.controls, shift: profile.shift, quiet: profile.quiet, guard: profile.guard, clock: clock) }
-  let(:decoder) { MB::Sound::MIDI::ParamDecoder.new(detect: :off) } # (as the link's)
+  let(:decoder) { MB::Sound::MIDI::ParamDecoder.new(**profile.decoder_options).tap { |d| profile.decoder = d } } # (as the link makes it)
   let(:said) { [] }
 
   # What the link does with a message (Link#take's event path).
@@ -20,7 +20,7 @@ RSpec.describe(MB::Sound::Surface::Generic) do
     events = MB::Sound::MIDI::Event.parse_all(bytes.flatten.pack('C*'), time: Rational((t * 1_000_000).round, 1_000_000))
     out = decoder.decode(events, Rational((t * 1_000_000).round, 1_000_000))
     out.each do |e|
-      next if e.type != :param && decoder.reads?(e)
+      next if e.type == :cc && decoder.claims?(e.channel, e.note)
       next if profile.drop?(e)
 
       r = profile.decode(e)
@@ -83,6 +83,32 @@ RSpec.describe(MB::Sound::Surface::Generic) do
     expect(moves).to eq(fader1: 1.0, fader2: 1.0, fader3: 0.0, encoder1: 0.5) # (fader 2: 127 / 127)
     expect(events.select { |e| %i[press release].include?(e.type) }.map { |e| [e.type, e.control.id] }).to eq([%i[press upper1], %i[release upper1]])
     expect(model.counts[:stray]).to eq(stray + 1)
+  end
+
+  it 'reads a 14-bit controller pair at 7 bits until the decoder has seen it is one, then at 14' do
+    events = []
+    model.on_event { |e| events << e }
+    profile.bind(:fader1, [:cc, 0, 1])
+    pair(1, 4000)
+    first = events.select { |e| e.type == :move }.map { |e| e.value.round(6) }
+    expect(first).to eq([(4000 >> 7) / 127.0].map { |v| v.round(6) }) # (its high half alone so far)
+    # (the high half re-sent beside a changed low half: the decoder's evidence of a pair)
+    pair(1, 4001)
+    pair(1, 4002)
+    events.clear
+    now[0] += 1
+    pair(1, 9000)
+    moves = events.select { |e| e.type == :move }
+    expect(moves.map { |e| e.value.round(6) }).to eq([(9000 / 16_383.0).round(6)])
+    expect(model.counts[:stray]).to eq(0)
+  end
+
+  it 'reads Data Increment and Decrement as steps of its 7-bit size' do
+    events = []
+    model.on_event { |e| events << e }
+    profile.bind(:encoder1, [:nrpn, 0, 300])
+    send_bytes([0xB0, 99, 2, 0xB0, 98, 44, 0xB0, 96, 1, 0xB0, 96, 1, 0xB0, 97, 1])
+    expect(events.map { |e| [e.type, e.control.id, e.value] }).to eq([[:step, :encoder1, 1], [:step, :encoder1, 1], [:step, :encoder1, -1]])
   end
 
   it 'reads and writes its learned controls as Ruby data, never run' do

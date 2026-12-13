@@ -122,6 +122,10 @@ module MB
         # Faders 1-8 (motor, ~10 bits measured), encoders 1-8 (ring, 14
         # bits), encoder pushes (no LED), strip rows, user keys, and page
         # keys (LEDs).
+        # 14-bit units one Data Increment or Decrement moves (1/128 of the
+        # range, as one step of a 7-bit control).
+        STEP = 128
+
         def controls
           @controls ||= [
             *(1..8).map { |i| Surface::Control.new(id: :"fader#{i}", role: :fader, index: i, kind: :fader, motor: true, bits: 10) },
@@ -231,9 +235,15 @@ module MB
           case e.type
           when :param
             pv = e.param
-            return nil unless e.channel == CHANNEL - 1 && pv.kind == :nrpn && !pv.value.nil?
+            return nil unless e.channel == CHANNEL - 1 && pv.kind == :nrpn
 
             c = @by_nrpn[pv.number] or return nil
+            # (an encoder set to increment/decrement: Data Increment and
+            # Decrement, one message a detent, several in a burst when turned
+            # fast; a detent is STEP of the 14-bit range)
+            return [c.id, :step, pv.step * STEP, nil] if pv.step
+            return nil if pv.value.nil?
+
             [c.id, :value, pv.value / 16_383.0, pv.value]
           when :note_on, :note_off
             return nil unless e.channel == CHANNEL - 1
@@ -252,6 +262,7 @@ module MB
         # completes the value) and its NOTE buttons.
         def decode_raw(bytes, state)
           st = bytes.getbyte(0)
+          o = state[:out] ||= Array.new(4) # (reused: no Array per message)
           case st
           when 0xB0 | (CHANNEL - 1)
             return nil unless bytes.bytesize == 3
@@ -266,7 +277,12 @@ module MB
               d = state[:data] or return nil
               c = @by_nrpn[(state[:msb].to_i << 7) | state[:lsb].to_i] or return nil
               value = (d << 7) | v
-              return [c.id, :value, value / 16_383.0, value]
+              return out(o, c.id, :value, value / 16_383.0, value)
+            when 96, 97
+              # (Data Increment and Decrement: see #decode)
+              c = state[:msb] && state[:lsb] && @by_nrpn[(state[:msb] << 7) | state[:lsb]] or return nil
+              k = v.zero? ? 1 : v # (the data byte, 0 counting as 1: ParamDecoder's NRPN steps)
+              return out(o, c.id, :step, (n == 96 ? k : -k) * STEP, nil)
             else return nil
             end
             :part
@@ -274,12 +290,12 @@ module MB
             return nil unless bytes.bytesize == 3
 
             c = @by_note[bytes.getbyte(1)] or return nil
-            [c.id, bytes.getbyte(2) > 0 ? :press : :release, nil, bytes.getbyte(1)]
+            out(o, c.id, bytes.getbyte(2) > 0 ? :press : :release, nil, bytes.getbyte(1))
           when 0x80 | (CHANNEL - 1)
             return nil unless bytes.bytesize == 3
 
             c = @by_note[bytes.getbyte(1)] or return nil
-            [c.id, :release, nil, bytes.getbyte(1)]
+            out(o, c.id, :release, nil, bytes.getbyte(1))
           end
         end
 
@@ -317,6 +333,16 @@ module MB
           sync(link)
           line
         end
+
+        # (fills #decode_raw's reused Array)
+        def out(o, id, type, value, raw)
+          o[0] = id
+          o[1] = type
+          o[2] = value
+          o[3] = raw
+          o
+        end
+        private :out
 
         # `surface.reload`: the base preset again (see #upload).
         def reload(link) = upload(link)

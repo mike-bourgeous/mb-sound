@@ -96,17 +96,73 @@ module MB
       # Greedy refinement (deterministic): from the end points, adds the
       # step farthest from the curve until every step is within
       # +tolerance+ or +budget+ keys are used.  Returns [indexes, error].
+      #
+      # Each added key changes the curve only in the segments next to it
+      # (a cubic's slopes at the keys depend on their neighbors), so only
+      # the steps of segments whose ends or slopes changed are measured
+      # again: the same numbers as measuring every step each time (#errors
+      # is the reference), without a pass over every step per key.  A long
+      # gesture (a surface's fader moved for seconds: hundreds of steps)
+      # took 2-20 ms and 10 000-50 000 objects at its end this way, on a
+      # thread beside the render thread (surface-6).
       def self.fit_mode(xs, ps, mode, tolerance, budget)
-        idx = [0, xs.length - 1]
+        n = xs.length
+        idx = [0, n - 1]
+        errs = Array.new(n, 0.0)
+        shapes = []
         loop do
-          errs = errors(xs, ps, idx, mode)
-          worst = errs.each_with_index.max_by { |e, i| [e, -i] }
-          return [idx, worst[0]] if worst[0] <= tolerance || idx.length >= budget
-          idx = (idx + [worst[1]]).sort
+          kx = idx.map { |i| xs[i] }
+          kp = idx.map { |i| ps[i] }
+          segs = segment_params(kx, kp, mode)
+          segs.each_with_index do |sg, j|
+            next if shapes[j] == sg
+
+            a = kx[j]
+            b = kx[j + 1]
+            ((idx[j] + 1)..idx[j + 1]).each do |i|
+              u = (xs[i] - a).to_f / (b - a)
+              errs[i] = (kp[j] + (kp[j + 1] - kp[j]) * shape_at(sg, u) - ps[i]).abs
+            end
+          end
+          shapes = segs
+          w = 0
+          e = errs[0]
+          (1...n).each { |i| (w = i; e = errs[i]) if errs[i] > e }
+          return [idx, e] if e <= tolerance || idx.length >= budget
+
+          k = idx.bsearch_index { |i| i > w } || idx.length
+          idx = idx.dup.insert(k, w)
+          shapes = shapes.dup.insert(k, nil) # (the split segment's two halves: measured again)
+          shapes[k - 1] = nil
+          Thread.pass # (a gesture's end runs beside the render thread: never one long hold)
         end
       end
 
-      # Distances of every step from the curve through keys +idx+.
+      # What decides each segment's shape between keys at frames +kx+ with
+      # positions +kp+ (see .segment_shapes): [frame from, frame to, position
+      # from, position to, kind, a, b], kind :line or :hermite (a and b its
+      # scaled end slopes).  Equal parameters, equal curve.
+      def self.segment_params(kx, kp, mode)
+        n = kx.length - 1
+        if mode == :linear || n < 2
+          return Array.new(n) { |k| [kx[k], kx[k + 1], kp[k], kp[k + 1], :line, nil, nil] }
+        end
+
+        slopes = GraphNode::Dynamics::Transfer.pchip_slopes(kx.map(&:to_f), kp)
+        Array.new(n) do |k|
+          h = (kx[k + 1] - kx[k]).to_f
+          dy = kp[k + 1] - kp[k]
+          next [kx[k], kx[k + 1], kp[k], kp[k + 1], :line, nil, nil] if dy == 0
+
+          [kx[k], kx[k + 1], kp[k], kp[k + 1], :hermite, h * slopes[k] / dy, h * slopes[k + 1] / dy]
+        end
+      end
+
+      # The shape of a segment (see .segment_params) at +u+ (0..1).
+      def self.shape_at(sg, u) = sg[4] == :line ? u : hermite(u, sg[5], sg[6])
+
+      # Distances of every step from the curve through keys +idx+ (the
+      # reference .fit_mode's incremental measuring matches).
       def self.errors(xs, ps, idx, mode)
         kx = idx.map { |i| xs[i] }
         kp = idx.map { |i| ps[i] }

@@ -6,11 +6,11 @@ module MB
       # for it.  Its controls are the ones the mappings use (faders and
       # encoders 1-8, pushes, upper and lower keys 1-8, page and user keys
       # 1-4; the fourth user key is SHIFT), each bound to one message as
-      # the link's MIDI::ParamDecoder reads it: a 7-bit controller, an NRPN
-      # or RPN (14 bits), a note, or the pitch bend.  A 14-bit controller
-      # pair is read by its high half (7 bits; its low half is dropped):
-      # the link's decoder keeps pair detection off, and a detected pair
-      # comes both as the plain controller and as the pair.  #learn walks
+      # the link's MIDI::ParamDecoder reads it: a controller, an NRPN or
+      # RPN (14 bits), a note, or the pitch bend.  A 14-bit controller pair
+      # (CC n with n + 32) is learned by its high half and read at 7 bits
+      # until the decoder has seen it is a pair (ParamDecoder's detection),
+      # then at 14 bits; its low half is never a control.  #learn walks
       # the controls in LEARN_ORDER: move or press each in turn.
       # Unlearned controls never send.
       #
@@ -19,8 +19,8 @@ module MB
       # device takes its own messages back (lights on its keys, rings on
       # its knobs, positions of its motor faders where it has them) and
       # host values go out in the form each control sends; without it
-      # nothing is sent.  The keys report lights either way, kept on the
-      # host (the mapping lights keys of every device it knows).
+      # nothing is sent (the keys have no lights: the model keeps their
+      # states).
       #
       #     surface 'nanoKONTROL', profile: :generic
       #     surface.learn                 # move fader 1, then fader 2, ...
@@ -64,19 +64,27 @@ module MB
           @learn_out = nil
           @learn_last = nil
           @controls = nil
+          @decoder = nil
           map.each { |k, id| bind(id, k) }
         end
 
         def ports = NEVER
+
+        # (pairs of 14-bit controllers detected by the link's decoder; see
+        # #decoder=)
+        def decoder_options = { detect: :merge }
+
+        # The link's decoder, asked which controllers it reads as pairs.
+        attr_writer :decoder
         def shift = :user4
 
         # Faders and encoders send values 0..1; no motors; rings only with
-        # +echo+; every key reports lights (see the class comment).
+        # +echo+; lights on the keys only with +echo+.
         def controls
           @controls ||= [
             *(1..8).map { |i| Control.new(id: :"fader#{i}", role: :fader, index: i, kind: :fader) },
             *(1..8).map { |i| Control.new(id: :"encoder#{i}", role: :encoder, index: i, kind: :encoder, ring: @echo) },
-            *BUTTONS.flat_map { |role, n| (1..n).map { |i| Control.new(id: :"#{role}#{i}", role: role, index: i, kind: :button, led: true) } },
+            *BUTTONS.flat_map { |role, n| (1..n).map { |i| Control.new(id: :"#{role}#{i}", role: role, index: i, kind: :button, led: @echo) } },
           ].freeze
         end
 
@@ -128,7 +136,13 @@ module MB
         # The low half of a 14-bit pair before the decoder knew it was one
         # (controller n + 32 of a bound controller n): never a control.
         def drop?(e)
-          e.type == :cc && e.note.between?(32, 63) && @map.key?([:cc, e.channel, e.note - 32])
+          return false unless e.type == :cc
+
+          n = e.note
+          return true if n.between?(32, 63) && @map.key?([:cc, e.channel, n - 32])
+
+          # (a detected pair's high half: the pair itself comes as a :param)
+          n < 32 && !@decoder.nil? && @decoder.decodes_pair?(e.channel, n) && @map.key?([:cc, e.channel, n])
         end
 
         # Writes +value+ (0..1, or a light) back in the form control +c+
@@ -271,6 +285,10 @@ module MB
                  end
             return [c.id, on ? :press : :release, nil, k[2]]
           end
+
+          # (Data Increment and Decrement: steps of the control's own size,
+          # 1/127 of the range: its controls are 7-bit)
+          return [c.id, :step, e.param.step, nil] if e.type == :param && e.param.step
 
           v = case e.type
               when :param then (pv = e.param.value) && pv / 16_383.0

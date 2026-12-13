@@ -44,7 +44,8 @@ module MB
           @feedback = MIDI::Feedback.new(@locked_output, rates: profile.rates, clock: @clock)
           @model = Model.new(profile.controls, shift: profile.shift, quiet: profile.quiet, guard: profile.guard,
                              sink: method(:to_device), clock: @clock)
-          @decoder = MIDI::ParamDecoder.new(detect: :off)
+          @decoder = MIDI::ParamDecoder.new(**profile.decoder_options)
+          profile.decoder = @decoder if profile.respond_to?(:decoder=)
           @stamper = MIDI::Bridge::Stamper.new
           @assembler = MIDI::SysEx::Assembler.new
           @origin = @clock.call
@@ -57,6 +58,7 @@ module MB
           @received = 0
           @tickers = []
           @moves = {}
+          @move_slots = {}
           @raw_state = {}
           @closed = false
           ExitClose.register(self)
@@ -242,7 +244,7 @@ module MB
           unless @assembler.receiving? || data.getbyte(0) == 0xF0
             r = @profile.decode_raw(data, @raw_state)
             return if r == :part
-            return input(*r, t) if r
+            return input(r[0], r[1], r[2], r[3], t) if r # (r may be the profile's reused Array)
           end
           time = Rational(((t - @origin) * 1_000_000).round, 1_000_000)
           if data.getbyte(0) == 0xF0 || @assembler.receiving?
@@ -258,7 +260,10 @@ module MB
           end
           events = MIDI::Event.parse_all(data, time: time)
           @decoder.decode(events, time).each do |e|
-            next if e.type != :param && @decoder.reads?(e) # (an NRPN's or a pair's parts)
+            # (an NRPN's parts, an opted-in pair's halves: what the decoder
+            # claims; a detected pair's halves also pass, for the profile
+            # to drop if it reads the pair)
+            next if e.type == :cc && @decoder.claims?(e.channel, e.note)
 
             dispatch(e, t)
           end
@@ -282,8 +287,12 @@ module MB
               # (moves of one control in one pass: only the latest goes on,
               # so a burst after a stall costs one session move per control;
               # measured on a replayed busy surface beside a playing song)
+            m = @move_slots[id] ||= [nil, nil, nil] # (one Array per control, reused)
             @moves.delete(id)
-            @moves[id] = [value, raw, t]
+            m[0] = value
+            m[1] = raw
+            m[2] = t
+            @moves[id] = m
             return
           end
           flush_moves

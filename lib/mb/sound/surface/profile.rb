@@ -27,7 +27,11 @@ module MB
       #   expects; e.g. upload a generated preset), #sync(link) (ask for
       #   its current values), #reload(link) (`surface.reload`: the setup
       #   again, or the part of it that matters), and #status (lines for
-      #   people).
+      #   people);
+      # - #decoder_options: the link's MIDI::ParamDecoder options (pair
+      #   detection off unless the profile reads 14-bit controller pairs
+      #   it does not know in advance; it may then take the decoder with
+      #   #decoder= to ask what it detected).
       class Profile
         def name = self.class.name.split('::').last
         def ports = nil
@@ -39,7 +43,8 @@ module MB
         # Optional fast path: [id, type, value, raw] for one message's bytes
         # (a binary String) that is the profile's own, :part for a part of
         # one (an NRPN's first three), nil to let #decode read it as an
-        # Event.  +state+ is a Hash the link keeps for it.
+        # Event.  +state+ is a Hash the link keeps for it.  The Array may be
+        # reused by the next call (the link reads it at once).
         def decode_raw(_bytes, _state) = nil
         def transmit(_feedback, _control, _what, _value) = nil
         def rates = MIDI::Feedback::RATES
@@ -47,6 +52,7 @@ module MB
         def guard(_count = 1) = 0.25
         def setup(_link) = nil
         def reload(link) = setup(link)
+        def decoder_options = { detect: :off }
         def sync(_link) = nil
         def status = []
 

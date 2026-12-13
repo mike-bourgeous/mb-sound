@@ -207,3 +207,33 @@ RSpec.describe(MB::Sound::Surface::Mapper, 'live moves') do
     expect(side.calls.last).to eq([:commit, :"bass/p2"])
   end
 end
+
+RSpec.describe(MB::Sound::Surface::Mapper, 'relative controls') do
+  it "turns steps into moves by the control's step size, bursts and all, from where the param is" do
+    now = [10.0]
+    ctl = MB::Sound::Surface::Control.new(id: :encoder1, role: :encoder, index: 1, kind: :encoder, bits: 7, relative: true)
+    others = MB::Sound::BControl::Profile.new.controls.reject { |c| c.id == :encoder1 }
+    model = MB::Sound::Surface::Model.new([ctl, *others], shift: :user4, guard: 0, quiet: 0.05, clock: -> { now[0] })
+    side = MapperSpec::Side.new
+    m = MB::Sound::Surface::Mapper.new(model, side, track: :bass, worker: false, clock: -> { now[0] })
+    m.page = 1
+    side.positions[:"bass/p1"] = 0.5
+    # (one step, a burst of three, a burst of twelve back: the factory
+    # transmit interval's bursts)
+    [1, 3, -12].each_with_index do |n, i|
+      now[0] = 11.0 + i * 0.05
+      model.input(:encoder1, :step, n, time: now[0])
+      m.tick(now[0])
+    end
+    previews = side.calls.select { |c| c[0] == :preview }.map(&:last)
+    expect(previews).to eq([(0.5 + 1 / 127.0).round(3), (0.5 + 4 / 127.0).round(3), (0.5 - 8 / 127.0).round(3)])
+    m.tick(12.0)
+    expect(side.calls.last).to eq([:commit, :"bass/p1"])
+    # (a new gesture starts from the param's own position)
+    side.positions[:"bass/p1"] = 0.0
+    now[0] = 13.0
+    model.input(:encoder1, :step, -2, time: now[0]) # (clamped at the bottom)
+    m.tick(now[0])
+    expect(side.calls.select { |c| c[0] == :preview }.last).to eq([:preview, :"bass/p1", 0.0])
+  end
+end

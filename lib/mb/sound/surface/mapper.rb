@@ -59,6 +59,13 @@ module MB
         # were most of a busy surface's allocations.
         PREVIEW = 0.02
 
+        # Control ids by column (index 1..8; built once: an interpolated
+        # Symbol allocates its String on every poll).
+        FADER_IDS = (0..8).map { |n| :"fader#{n}" }.freeze
+        ENCODER_IDS = (0..8).map { |n| :"encoder#{n}" }.freeze
+        UPPER_IDS = (0..8).map { |n| :"upper#{n}" }.freeze
+        LOWER_IDS = (0..8).map { |n| :"lower#{n}" }.freeze
+
         # Listening level drop of DIM (dB).
         DIM_DB = 20.0
 
@@ -143,10 +150,14 @@ module MB
           @sections = {}
           @clock = clock || -> { MB::U.clock_now }
           @gestures = {}
+          @gesture_due = Float::INFINITY
           @touched = {}
           @follow = {}
           @pending = {}
           @previewed = {}
+          @rel = {}
+          @rel_at = {}
+          @bank_cache = nil
           @last_poll = -Float::INFINITY
           @last_diff = -Float::INFINITY
           @diffs = {}
@@ -207,8 +218,14 @@ module MB
         # Runs timed work (from the link thread): gesture ends, polls.
         def tick(now = @clock.call)
           flush_previews(now) unless @pending.empty?
-          unless @gestures.empty?
-            due = @lock.synchronize { @gestures.select { |_, t| now - t >= GAP }.keys.each { |k| @gestures.delete(k) } }
+          # (the earliest a gesture can end: nothing is looked at, or
+          # allocated, before it; a move only makes it later)
+          if now >= @gesture_due
+            due = @lock.synchronize do
+              d = @gestures.select { |_, t| now - t >= GAP }.keys.each { |k| @gestures.delete(k) }
+              @gesture_due = @gestures.empty? ? Float::INFINITY : @gestures.each_value.min + GAP
+              d
+            end
             due.each do |k|
               # (the last value lands before its line, on this thread: the
               # pending values are this thread's)
@@ -328,9 +345,9 @@ module MB
             next if n == 8 && !(p&.eight)
 
             fb = faders[n]
-            @model.set(:"fader#{n}", (fb && @side.position(fb.knob)) || 0.0, jump: true)
+            @model.set(FADER_IDS[n], (fb && @side.position(fb.knob)) || 0.0, jump: true)
             eb = encoders[n]
-            @model.set(:"encoder#{n}", (eb && @side.position(eb.knob)) || 0.0)
+            @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
           end
           unless p&.eight
             @model.set(:fader8, @side.level_position, jump: true)
@@ -370,7 +387,11 @@ module MB
         # The bank's tracks: column N is track bank * 7 + N.
         def bank_tracks
           names = @side.track_names
-          (1..7).to_h { |n| [n, names[@bank * 7 + n - 1]] }.compact
+          # (the same tracks and bank: the same Hash, polled 4 times a second)
+          return @bank_cache[2] if @bank_cache && @bank_cache[0] == names && @bank_cache[1] == @bank
+
+          @bank_cache = [names, @bank, (1..7).to_h { |n| [n, names[@bank * 7 + n - 1]] }.compact.freeze]
+          @bank_cache[2]
         end
 
         # A track focus: faders the bank's tracks' levels, encoders the page's.
@@ -395,9 +416,9 @@ module MB
           (1..7).each do |n|
             fb = faders[n]
             pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
-            @model.set(:"fader#{n}", pos || 0.0, jump: true)
+            @model.set(FADER_IDS[n], pos || 0.0, jump: true)
             eb = encoders[n]
-            @model.set(:"encoder#{n}", (eb && @side.position(eb.knob)) || 0.0)
+            @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
           end
           @model.set(:fader8, @side.level_position, jump: true)
           @enc8 = master_encoder_position || 0.0
@@ -425,6 +446,7 @@ module MB
         def handle(e)
           case e.type
           when :move then move(e)
+          when :step then step(e)
           when :press then press(e)
           when :release then release(e)
           when :hold then hold(e)
@@ -458,17 +480,40 @@ module MB
           preview(b.knob, e.value, t)
           @lock.synchronize do
             @gestures[b.knob] = t
+            @gesture_due = t + GAP if t + GAP < @gesture_due
             @touched[b.knob] = t
           end
           # (the column's other control on the same param follows: a ring at
           # once, a motor fader once the encoder is still: #follow_faders)
           if @view == :columns && !@focus.tracks? # (a track focus's encoder is another param)
             if c.fader?
-              @model.set(:"encoder#{n}", e.value)
+              @model.set(ENCODER_IDS[n], e.value)
             else
               @lock.synchronize { @follow[n] = [t, e.value] }
             end
           end
+        end
+
+        # A relative control's steps (an encoder sending increments and
+        # decrements; Event#value the signed count): a move from where the
+        # control is by the count times its step, 1 / (2**bits - 1) of the
+        # range.  During a gesture the position is the mapper's own (the
+        # session's lags the previews); otherwise the bound param's.
+        def step(e)
+          c = e.control
+          return unless c&.encoder? || c&.fader?
+
+          size = 1.0 / ((1 << (c.bits || 7)) - 1)
+          from = @rel[c.id] if @rel.key?(c.id) && (t = @rel_at[c.id]) && (e.time || @clock.call) - t < GAP
+          if from.nil?
+            b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[c.index] }
+            from = (b && @side.position(b.knob)) || @model.value(c.id) || CENTER
+          end
+          v = (from + e.value.to_f * size).clamp(0.0, 1.0)
+          @rel[c.id] = v
+          @rel_at[c.id] = e.time || @clock.call
+          @model.set(c.id, v) if c.ring # (the ring shows where it went)
+          move(Event.new(type: :move, control: c, value: v, raw: e.raw, time: e.time, shift: e.shift))
         end
 
         # A live move of +knob+ to +v+, at most every PREVIEW seconds per
@@ -735,8 +780,8 @@ module MB
                   elsif @side.muted?(t) then :on
                   else :off
                   end
-            @model.led(:"upper#{n}", up) if @model.controls.key?(:"upper#{n}")
-            @model.led(:"lower#{n}", low) if @model.controls.key?(:"lower#{n}")
+            @model.led(UPPER_IDS[n], up) if @model.controls.key?(UPPER_IDS[n])
+            @model.led(LOWER_IDS[n], low) if @model.controls.key?(LOWER_IDS[n])
           end
           st = @side.transport_state
           @model.led(:user3, { playing: :on, paused: :slow }.fetch(st, :off)) if @model.controls.key?(:user3)
@@ -750,19 +795,18 @@ module MB
 
           now = @clock.call
           b = @lock.synchronize { @bindings }
-          moving = @lock.synchronize { @touched.select { |_, t| now - t < SETTLE }.keys }
           b[:faders].each do |n, x|
-            next if moving.include?(x.knob) || @latched[@focus.name][n]
+            next if settling?(x.knob, now) || @latched[@focus.name][n]
 
             v = @side.heard_position(x.label.to_sym) or next
             @watched_at[n] = v
-            @model.set(:"fader#{n}", v) if ((@model.value(:"fader#{n}") || -1) - v).abs > 0.5 / 1024
+            @model.set(FADER_IDS[n], v) if ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
           end
           b[:encoders].each do |n, x|
-            next if moving.include?(x.knob)
+            next if settling?(x.knob, now)
 
             v = @side.position(x.knob)
-            @model.set(:"encoder#{n}", v) if v && ((@model.value(:"encoder#{n}") || -1) - v).abs > 0.5 / 16_384
+            @model.set(ENCODER_IDS[n], v) if v && ((@model.value(ENCODER_IDS[n]) || -1) - v).abs > 0.5 / 16_384
           end
         end
 
@@ -877,30 +921,35 @@ module MB
           return unless due
 
           due.each do |n, (_, v)|
-            last = @model.last_input(:"fader#{n}")
+            last = @model.last_input(FADER_IDS[n])
             next if last && now - last < HANDS
 
-            @model.set(:"fader#{n}", v)
+            @model.set(FADER_IDS[n], v)
           end
         end
 
         # Values the session changed by itself (a console turn, a ramp)
         # back on the controls; never a control being moved.
+        # True while +knob+'s control moved in the last SETTLE seconds.
+        def settling?(knob, now)
+          t = @lock.synchronize { @touched[knob] }
+          t && now - t < SETTLE
+        end
+
         def poll_values
           now = @clock.call
           b = @lock.synchronize { @bindings }
-          moving = @lock.synchronize { @touched.select { |_, t| now - t < SETTLE }.keys }
           b[:faders].each do |n, x|
-            next if moving.include?(x.knob)
+            next if settling?(x.knob, now)
 
             v = @side.position(x.knob)
-            @model.set(:"fader#{n}", v) if v && ((@model.value(:"fader#{n}") || -1) - v).abs > 0.5 / 1024
+            @model.set(FADER_IDS[n], v) if v && ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
           end
           b[:encoders].each do |n, x|
-            next if moving.include?(x.knob)
+            next if settling?(x.knob, now)
 
             v = @side.position(x.knob)
-            @model.set(:"encoder#{n}", v) if v && ((@model.value(:"encoder#{n}") || -1) - v).abs > 0.5 / 16_384
+            @model.set(ENCODER_IDS[n], v) if v && ((@model.value(ENCODER_IDS[n]) || -1) - v).abs > 0.5 / 16_384
           end
         end
 
