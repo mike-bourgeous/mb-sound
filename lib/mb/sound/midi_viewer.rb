@@ -89,10 +89,20 @@ module MB
       end
 
       # Reads MIDI until the file's end, q, or Ctrl-C, on a screen or as
-      # plain lines, then prints the chart.  Returns the Session's MIDI::Chart.
+      # plain lines, then prints the chart.  Returns the Session's
+      # MIDI::Chart (nil if Ctrl-C came before the Session opened).
+      #
+      # Ctrl-C quits the same way from the moment live input's line says
+      # so (MB::Sound::CtrlC.quits around the setup too; midi-ctrl-c-1:
+      # one between that line and the plain lines' trap or the screen's
+      # keys ended the chart scripts by SIGINT with a backtrace).
       def run
-        open_session
-        screen? ? run_screen : run_plain
+        CtrlC.quits do
+          open_session
+          screen? ? run_screen : run_plain
+        end
+        return nil unless @session
+
         print_chart
         @session.midi_chart
       ensure

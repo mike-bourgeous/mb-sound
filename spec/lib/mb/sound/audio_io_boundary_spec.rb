@@ -45,6 +45,9 @@ module AudioIOBoundary
     'port lists for people (grouped by device, theme colors, terminal widths; midi-port-list-1): a gem would raise with the Port rows and print plain names, mb-sound would group and color them' => [
       'mb/sound/midi/ports.rb: Listing', 'mb/sound/midi/input.rb: Ports::Listing', 'mb/sound/midi/input.rb: ColorPolicy',
     ],
+    "the bin/midi scripts' Ctrl-C promise (midi-ctrl-c-1): a gem would leave \"Ctrl-C quits\" to its callers, mb-sound's scripts add it inside MB::Sound::CtrlC.quits" => [
+      'mb/sound/midi/input.rb: CtrlC',
+    ],
     "mb-sound's Internal helpers (quiet_stderr and friends)" => [
       'mb/sound/device_output.rb: Internal', 'mb/sound/midi/input.rb: Internal',
       # (midi-port-list-1: event logs never replace a file, Internal.create_free;
