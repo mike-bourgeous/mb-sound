@@ -424,7 +424,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
       deadline = MB::U.clock_now + timeout
       sleep 0.02 until exited? || MB::U.clock_now > deadline
       unless @status
-        Process.kill('KILL', @pid) rescue nil
+        Process.kill(:KILL, @pid) rescue nil
         _, @status = Process.wait2(@pid)
       end
       @reader.join(5)
