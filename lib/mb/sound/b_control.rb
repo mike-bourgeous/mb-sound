@@ -334,6 +334,7 @@ end
 
 require_relative 'b_control/chain'
 require_relative 'b_control/preset'
+require_relative 'b_control/profile'
 
 MB::Sound::MIDI::SysEx.register(
   MB::Sound::BControl::BEHRINGER, 'B-Control',

@@ -1,0 +1,332 @@
+module MB
+  module Sound
+    module BControl
+      # The B-Control BCF2000 as a control surface (a Surface::Profile; the
+      # control surface design: design/notes/control_surface.md): its
+      # controls, the base preset mb-sound generates and uploads into the
+      # unit's working memory (never a memory slot), how its messages
+      # become surface input and surface output becomes its messages, and
+      # its timing and quirks as measured on a unit (2026-12-12).
+      #
+      # The base preset (#base_preset; MIDI Implementation 1.2.9 sections in
+      # brackets):
+      # - `.fkeys on`, `.lock off`: STORE, LEARN, EDIT, EXIT and the PRESET
+      #   keys work as the unit's own [13.5, 13.6]; `.egroups 1`: one
+      #   encoder group, so the four ENCODER GROUPS keys are buttons 57-60
+      #   (the host's page keys) [13.4]; `.request on` with a LEARN output
+      #   of HELLO, sent when the preset is selected again (PRESET keys back
+      #   to it), so mb-sound resyncs [13.3, 13.7]; `.init` clears whatever
+      #   elements were there [13.8].
+      # - One channel, CHANNEL (16: away from channel 1, where keyboards
+      #   and synths default, so the surface's notes and NRPNs never reach
+      #   an instrument by accident; and the panic messages EDIT + EXIT
+      #   sends on every channel are told apart [23.3]).
+      # - Faders 1-8: 14-bit NRPN, full range (MSB FADER_MSB, LSB the
+      #   fader: NRPN 129-136), motors on, `.override move`,
+      #   `.keyoverride 52`: holding the SHIFT key (button 52) switches the
+      #   motors off inside the unit [18.2-18.4].  Fader 9 (the foot
+      #   controller socket) and the foot switches have no section: no
+      #   output (an open pedal socket sends noise while the motors run,
+      #   measured).
+      # - Encoders 1-8: 14-bit NRPN, full range (MSB ENCODER_MSB: NRPN
+      #   257-264), absolute, so a host value sets the encoder and its ring;
+      #   `.resolution` RESOLUTION; ring style per encoder (#ring_styles).
+      # - Buttons: NOTE buttons (note = the unit's button number), velocity
+      #   127, momentary (`toggleoff`: note-on at press, note-on 0 at
+      #   release) [15.5]: encoder pushes 1-8, the strip rows 33-40 and
+      #   41-48, the user keys 49-52, the page keys 57-60.  An incoming
+      #   note-on above velocity 63 lights a button, 63 or less clears it;
+      #   the host sends 127 and 0 only.
+      # - `.showvalue off` everywhere: the four-digit display cannot show
+      #   14-bit values (10000 shows as 0000) [14.2].
+      # - No `$global` section (the unit's global settings are the
+      #   maintainer's: interval and dead time are read, never written) and
+      #   no `$store`.
+      class Profile < Surface::Profile
+        # The MIDI channel of every control (counted from 1).
+        CHANNEL = 16
+
+        # NRPN MSBs: the control's kind in the high half, its number in the
+        # low half (faders 129-136, encoders 257-264).
+        FADER_MSB = 1
+        ENCODER_MSB = 2
+
+        # Button numbers (= their notes) by surface role.
+        BUTTONS = { push: 1..8, upper: 33..40, lower: 41..48, user: 49..52, page: 57..60 }.freeze
+
+        # The LEARN output sent when the preset is selected: a SysEx
+        # message with the non-commercial ID 7D, "mb", and the preset's
+        # version (so a newer base preset can tell an older one).
+        HELLO = [0xF0, 0x7D, 0x6D, 0x62, 0x01, 0xF7].freeze
+
+        # Encoder resolution (value change per turn in four speed regions,
+        # slow to fast; MIDI Implementation 17.3): 0..16383 in 8 slow
+        # turns, 4, 2, or 1 fast one.  (The unit's own default for a 14-bit
+        # range is 96 192 768 2304: 170 slow turns end to end.)  A tuning
+        # question for the maintainer.
+        RESOLUTION = [2048, 4096, 8192, 16_384].freeze
+
+        # Ring styles by surface value kind (Surface::RingStyle::KINDS) as
+        # the unit names them (`.mode`, MIDI Implementation 17.2; the
+        # manual's descriptions: 12dot moves in half steps between two
+        # LEDs, bar fills from the left, spread from the top center to
+        # both sides, pan from the top center to one side, qual is spread
+        # backward, cut lights all and goes out with the value, damp fans
+        # out from the right).
+        RING_STYLES = {
+          steps: '1dot', pan: 'pan', width: 'spread', level: 'bar', cutoff: 'cut',
+          resonance: 'qual', damping: 'damp', generic: '12dot',
+        }.freeze
+
+        # The base preset's ring style per encoder: E1-7 show a param of
+        # the page (fine control of the fader's param, or a param of its
+        # own in wide view): 12dot, the one style honest for any value
+        # (finest steps, no fill that means "more"); E8 is the master
+        # column's phones level: bar.
+        BASE_RINGS = { 1 => '12dot', 2 => '12dot', 3 => '12dot', 4 => '12dot', 5 => '12dot', 6 => '12dot', 7 => '12dot', 8 => 'bar' }.freeze
+
+        # The SHIFT key (button 52, the fourth user key): `.keyoverride`.
+        SHIFT_BUTTON = 52
+
+        # The preset's name on the unit.
+        NAME = 'mb-sound surface'.freeze
+
+        # The unit's dead time as read (seconds; nil before #read_global).
+        attr_reader :dead_time, :interval, :global
+
+        # +rings+: ring styles by encoder (1..8 => a `.mode` name) instead
+        # of BASE_RINGS.
+        def initialize(rings: BASE_RINGS)
+          super()
+          @rings = BASE_RINGS.merge(rings)
+          @dead_time = nil
+          @interval = nil
+          @global = nil
+          @uploaded = nil
+          @controls = nil
+          @by_nrpn = {}
+          @by_note = {}
+          controls.each do |c|
+            case c.kind
+            when :fader then @by_nrpn[(FADER_MSB << 7) | c.index] = c
+            when :encoder then @by_nrpn[(ENCODER_MSB << 7) | c.index] = c
+            else @by_note[button_number(c)] = c
+            end
+          end
+        end
+
+        def name = 'B-Control BCF2000'
+        def ports = BControl::PORTS
+        def shift = :user4
+
+        # Faders 1-8 (motor, ~10 bits measured), encoders 1-8 (ring, 14
+        # bits), encoder pushes (no LED), strip rows, user keys, and page
+        # keys (LEDs).
+        def controls
+          @controls ||= [
+            *(1..8).map { |i| Surface::Control.new(id: :"fader#{i}", role: :fader, index: i, kind: :fader, motor: true, bits: 10) },
+            *(1..8).map { |i| Surface::Control.new(id: :"encoder#{i}", role: :encoder, index: i, kind: :encoder, ring: true, bits: 14) },
+            *BUTTONS.flat_map { |role, range|
+              range.each_with_index.map { |_, k|
+                Surface::Control.new(id: :"#{role}#{k + 1}", role: role, index: k + 1, kind: :button, led: role != :push)
+              }
+            },
+          ].freeze
+        end
+
+        # The unit's button number (and note) of button control +c+.
+        def button_number(c) = BUTTONS.fetch(c.role).begin + c.index - 1
+
+        # The NRPN number of fader or encoder control +c+.
+        def nrpn_of(c) = ((c.fader? ? FADER_MSB : ENCODER_MSB) << 7) | c.index
+
+        # The generated base preset (a BControl::Preset; see the class
+        # comment).  +rings+ overrides ring styles by encoder number.
+        def base_preset(rings: {})
+          rings = @rings.merge(rings)
+          p = Preset.blank(model: :bcf, name: NAME)
+          p[:request] = true
+          p[:egroups] = 1
+          p.learn_output = HELLO
+          (1..8).each do |i|
+            e = p.encoder(i)
+            e.nrpn = (ENCODER_MSB << 7) | i
+            e.channel = CHANNEL
+            e.bits = 14
+            e.range = 0..16_383
+            e[:showvalue] = false
+            e[:mode] = rings.fetch(i)
+            e[:resolution] = RESOLUTION
+          end
+          BUTTONS.each_value do |range|
+            range.each do |n|
+              b = p.button(n)
+              b.note = n
+              b.channel = CHANNEL
+              b[:showvalue] = false
+            end
+          end
+          (1..8).each do |i|
+            f = p.fader(i)
+            f.nrpn = (FADER_MSB << 7) | i
+            f.channel = CHANNEL
+            f.bits = 14
+            f.range = 0..16_383
+            f[:showvalue] = false
+            f[:motor] = true
+            f[:override] = 'move'
+            f[:keyoverride] = SHIFT_BUTTON
+          end
+          p
+        end
+
+        # Differences between +preset+ (e.g. what the unit sent back) and
+        # the base preset, as lines; [] when they agree on everything the
+        # profile relies on (assignments, motor and key override, ring
+        # styles, resolution, the preset settings and LEARN output).
+        def differences(preset, rings: {})
+          want = base_preset(rings: rings)
+          diffs = []
+          %i[request egroups fkeys lock snapshot].each do |k|
+            diffs << "$preset .#{k}: #{preset[k].inspect}, want #{want[k].inspect}" unless preset[k] == want[k]
+          end
+          diffs << "LEARN output #{preset.learn_output.inspect}, want #{want.learn_output.inspect}" unless preset.learn_output == want.learn_output
+          want.elements.each do |w|
+            got = preset.element(w.kind, w.number)
+            unless got.in_preset?
+              diffs << "#{w.label}: missing"
+              next
+            end
+            keys = %i[easypar]
+            keys += %i[motor override keyoverride] if w.kind == :fader
+            keys += %i[mode resolution] if w.kind == :encoder
+            keys.each do |k|
+              a = got[k].to_s.split
+              b = w[k].to_s.split
+              diffs << "#{w.label} .#{k}: #{got[k].inspect}, want #{w[k].inspect}" unless a == b
+            end
+          end
+          extra = preset.elements.reject { |e| want.element(e.kind, e.number).in_preset? }
+          extra.each { |e| diffs << "#{e.label}: not in the base preset (#{e})" }
+          diffs
+        end
+
+        # Ring styles by encoder number in use.
+        def ring_styles = @rings.dup
+
+        def rates = { ring: 30, motor: 20, cc: 50 }
+
+        # The unit ignores host values for its dead time after a touch:
+        # the host waits that long too, plus 50 ms (450 ms dead time when
+        # nothing was read: the maintainer's setting, 2026-12-12).
+        def quiet = (@dead_time || 0.45) + 0.05
+
+        # Full motor travel takes ~150 ms on one fader and longer with all
+        # eight (measured 2026-12-12): 250 ms after one, 400 ms after more.
+        def guard(count = 1) = count > 1 ? 0.4 : 0.25
+
+        # [control id, type, value, raw] for a message of the base preset,
+        # :hello for HELLO, nil for anything else.
+        def decode(e)
+          case e.type
+          when :param
+            pv = e.param
+            return nil unless e.channel == CHANNEL - 1 && pv.kind == :nrpn && !pv.value.nil?
+
+            c = @by_nrpn[pv.number] or return nil
+            [c.id, :value, pv.value / 16_383.0, pv.value]
+          when :note_on, :note_off
+            return nil unless e.channel == CHANNEL - 1
+
+            c = @by_note[e.note] or return nil
+            on = e.type == :note_on && e.raw.to_i > 0
+            [c.id, on ? :press : :release, nil, e.note]
+          when :sysex
+            bytes = e.bytes.is_a?(String) ? e.bytes.bytes : e.bytes
+            bytes == HELLO ? [nil, :hello, nil, nil] : nil
+          end
+        end
+
+        # Messages to ignore: what EDIT + EXIT (panic reset) sends on every
+        # channel (all notes off, all sound off, sustain and modulation 0,
+        # pitch bend center) [23.3], and the unit's BCL replies and dumps
+        # (they go to whoever asked).
+        def drop?(e)
+          case e.type
+          when :cc then [120, 123, 64, 1].include?(e.note) && e.raw.to_i == 0
+          when :bend then e.raw.to_i == 8192
+          when :sysex
+            bytes = e.bytes.is_a?(String) ? e.bytes.bytes : e.bytes
+            BControl.b_control?(bytes)
+          else false
+          end
+        end
+
+        # Writes a value (0..1, as 0..16383) or an LED (note-on 127 or 0).
+        def transmit(feedback, c, what, value)
+          if what == :led
+            feedback.note(CHANNEL, button_number(c), value ? 127 : 0, kind: nil)
+          else
+            feedback.nrpn(CHANNEL, nrpn_of(c), (value.to_f * 16_383).round.clamp(0, 16_383), kind: c.motor ? :motor : :ring)
+          end
+        end
+
+        # Uploads the base preset into the unit's working preset (replies
+        # checked line by line; nothing stored), reads the unit's global
+        # setup (its dead time and interval: never written) and asks for a
+        # snapshot of its values.  Returns the upload's status line.
+        def setup(link)
+          read_global(link)
+          line = upload(link)
+          sync(link)
+          line
+        end
+
+        # Sends the base preset to the working preset through +link+
+        # (Surface::Link) with the reply handshake.  Returns the status line.
+        def upload(link, preset = base_preset)
+          lines = []
+          send = MIDI::SysExSend.new(preset.messages, output: link.sysex_output, to: link.output.connected_to,
+                                     handshake: Handshake, input: link.sysex_input, thread: false, out: ->(l) { lines << l })
+          send.run
+          @uploaded = send.status
+          lines.last || send.status
+        end
+
+        # Asks the unit for its current values (the request comes back as
+        # each control's message; taken without moves).
+        def sync(link)
+          link.model.expect_snapshot(0.3)
+          link.write_sysex(BControl.request(:snapshot))
+        end
+
+        # Reads the unit's global setup (dead time, transmit interval).
+        # Returns the setup's lines, or nil when it did not answer.
+        def read_global(link)
+          texts = link.request_lines(BControl.request(:global), timeout: 1.5)
+          return nil if texts.empty?
+
+          @global = texts
+          num = ->(key) { texts.find { |t| t.strip.start_with?(key) }&.then { |t| t[/\d+/]&.to_i } }
+          @dead_time = num.('.deadtime')&./(1000.0)
+          @interval = num.('.txinterval')
+          link.model.quiet = quiet
+          texts
+        end
+
+        # Reads the working preset back from the unit (a Preset), or nil.
+        def read_preset(link)
+          texts = link.request_lines(BControl.request(:preset), timeout: 5)
+          texts.empty? ? nil : Preset.parse(texts.join("\n"))
+        end
+
+        def status
+          [
+            "#{name}, channel #{CHANNEL}, dead time #{@dead_time ? "#{(@dead_time * 1000).round} ms" : 'not read'}, interval #{@interval ? "#{@interval} ms" : 'not read'}",
+            ("preset: #{@uploaded}" if @uploaded),
+          ].compact
+        end
+      end
+    end
+  end
+end

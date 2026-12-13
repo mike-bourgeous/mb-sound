@@ -7,6 +7,13 @@
 # BCL line (a reply with the line's index, OK, or an error code for lines
 # in #errors).  Everything received is kept with its arrival time.
 #
+# It also keeps what a host sets: 14-bit NRPN values (#nrpn: by [channel,
+# number], channels from 1), LEDs lit by note-on velocity above 63 (#leds),
+# and the BCL chain uploaded last (#uploaded, a BControl::Preset); a
+# snapshot request then sends the NRPN values it holds (else CCs 81-88), and
+# #select_preset sends the uploaded preset's LEARN output (its hello) as a
+# unit does when its preset is selected with `.request on`.
+#
 #     surface = FakeSurface.new('mbspec_surface')
 #     surface.send_cc(7, 100)
 #     surface.received   # => [[time, bytes], ...]
@@ -25,6 +32,11 @@ class FakeSurface
     @received = []
     @errors = {}
     @faders = Array.new(8, 0)
+    @nrpn = {}
+    @selected = {}
+    @leds = {}
+    @lines = []
+    @uploaded = nil
     @lock = Mutex.new
     @stop = false
     @thread = Thread.new { run }
@@ -53,6 +65,30 @@ class FakeSurface
   end
 
   def send_cc(number, value, channel: 0) = send_bytes([0xB0 | channel, number, value])
+
+  # Sends a 14-bit NRPN as the unit does (99, 98, 6, 38; +channel+ from 1).
+  def send_nrpn(number, value, channel: 16)
+    st = 0xB0 | (channel - 1)
+    [[st, 99, number >> 7], [st, 98, number & 127], [st, 6, value >> 7], [st, 38, value & 127]].each { |m| @out.write(m) }
+  end
+
+  # Presses (+on+ true) or releases a NOTE button (+channel+ from 1).
+  def send_note(note, on, channel: 16) = send_bytes([0x90 | (channel - 1), note, on ? 127 : 0])
+
+  # NRPN values a host set: { [channel, number] => value }.
+  def nrpn = @lock.synchronize { @nrpn.dup }
+
+  # LEDs a host lit: { [channel, note] => true/false }.
+  def leds = @lock.synchronize { @leds.dup }
+
+  # The preset uploaded last (a BControl::Preset), or nil.
+  def uploaded = @lock.synchronize { @uploaded }
+
+  # Sends the uploaded preset's LEARN output (the unit's preset selected).
+  def select_preset
+    bytes = uploaded&.learn_output or return
+    @out.write(bytes)
+  end
 
   def close
     @stop = true
@@ -84,12 +120,33 @@ class FakeSurface
           @out.write(MB::Sound::BControl.line_bytes(text, index: i, device: 0, model: 0x14))
         end
       when 0x43
-        @faders.each_with_index { |v, i| @out.write([0xB0, 81 + i, v]) }
+        values = @lock.synchronize { @nrpn.dup }
+        if values.empty?
+          @faders.each_with_index { |v, i| @out.write([0xB0, 81 + i, v]) }
+        else
+          values.each { |(ch, n), v| send_nrpn(n, v, channel: ch) }
+        end
       when MB::Sound::BControl::LINE
         l = MB::Sound::BControl.line(bytes)
         code = @errors.fetch(l.index, 0)
+        @lock.synchronize do
+          @lines = [] if l.index == 0
+          @lines << l.text
+          @uploaded = (MB::Sound::BControl::Preset.parse(@lines.join("\n")) rescue nil) if l.text.strip == '$end'
+        end
         @out.write([0xF0, *MB::Sound::BControl::BEHRINGER, 0, 0x14, MB::Sound::BControl::REPLY, l.index >> 7, l.index & 127, code, 0xF7])
       end
+    elsif bytes[0] & 0xF0 == 0xB0 && [99, 98, 6, 38].include?(bytes[1])
+      ch = (bytes[0] & 15) + 1
+      sel = (@selected[ch] ||= [0, 0, 0])
+      case bytes[1]
+      when 99 then sel[0] = bytes[2]
+      when 98 then sel[1] = bytes[2]
+      when 6 then sel[2] = bytes[2]
+      when 38 then @lock.synchronize { @nrpn[[ch, (sel[0] << 7) | sel[1]]] = (sel[2] << 7) | bytes[2] }
+      end
+    elsif bytes[0] & 0xF0 == 0x90
+      @lock.synchronize { @leds[[(bytes[0] & 15) + 1, bytes[1]]] = bytes[2] > 63 }
     elsif bytes[0] & 0xF0 == 0xB0 && bytes[1].between?(81, 88)
       @faders[bytes[1] - 81] = bytes[2]
     end
