@@ -27,7 +27,13 @@ module MB
           @hello = nil
           @mapper = nil
           @ticker = nil
+          @args = nil
+          @watchdog = nil
+          @gone = false
         end
+
+        # Seconds between checks that the device's port is still there.
+        WATCH = 2.0
 
         # The mapping at work (a Surface::Mapper), or nil.
         attr_reader :mapper
@@ -43,10 +49,13 @@ module MB
           off if @link
           pr = profile_for(name, profile)
           @link = Surface::Link.new(pr, name, api: api)
+          @args = { name: name, api: api, profile: profile, track: track }
+          @gone = false
           @hello = @link.model.on_event { |e| @link.model.resync if e.type == :hello }
           @setup_line = setup ? 'setting the device up...' : nil
           start_setup(then_focus: track) if setup
           focus(:design, track: track) unless setup
+          start_watchdog
           self
         end
 
@@ -56,16 +65,22 @@ module MB
         # Returns self.
         def focus(name = :design, track: nil, mapping: nil)
           need_link
+          if @mapper && mapping.nil?
+            @mapper.track = track if track
+            @mapper.focus = name unless @mapper.focus.name == name.to_sym
+            return self
+          end
           focuses = case mapping
                     when nil then Surface::Mappings.defaults
                     when String then Surface::Mappings.parse(mapping)
                     else Array(mapping)
                     end
-          f = focuses.find { |x| x.name == name.to_sym } or
+          i = focuses.index { |x| x.name == name.to_sym } or
             raise ArgumentError, "no focus #{name.inspect} in the mapping (#{focuses.map { |x| x.name.inspect }.join(', ')})"
           stop_mapper
-          @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: [f] + (focuses - [f]), track: track,
+          @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: focuses, track: track,
                                         out: ->(t) { Internal.console_puts(t) })
+          @mapper.focus = i if i > 0
           @ticker = @link.on_tick { |now| @mapper&.tick(now) }
           self
         end
@@ -83,10 +98,17 @@ module MB
           self
         end
 
-        # Disconnects (the device keeps its preset).  Returns self.
+        # Disconnects, its lights off (the unit keeps mb-sound's preset in
+        # its working memory and works as a plain controller; its PRESET
+        # keys bring back a stored preset).  Returns self.
         def off
+          stop_watchdog
           @setup_thread&.join(10)
           stop_mapper
+          if @link && !@link.closed? && !@link.ended?
+            @link.profile.controls.select(&:led).each { |c| @link.model.led(c.id, :off) rescue nil }
+            @link.feedback.flush
+          end
           @link&.close
           @link = nil
           @setup_thread = nil
@@ -123,6 +145,68 @@ module MB
         def pretty_print(q) = q.text(status)
 
         private
+
+        # Checks every WATCH seconds that the device's port is still listed;
+        # when it goes (unplugged, the bridge stopped) says so once, and when
+        # it comes back connects again: the base preset again, its values,
+        # the same focus (as Reconnector does for audio and MIDI ports).
+        def start_watchdog
+          @watchdog = Thread.new do
+            Thread.current.name = 'surface watch'
+            Thread.current.report_on_exception = false
+            loop do
+              sleep WATCH
+              link = @link or break
+              there = port_listed?(link)
+              if !there || link.ended?
+                unless @gone
+                  @gone = true
+                  Internal.console_puts("surface: #{link.name} went away; mb-sound connects again when it is back")
+                end
+                next unless there || port_back?(link)
+
+                rejoin
+              end
+            end
+          end
+        end
+
+        def stop_watchdog
+          w = @watchdog
+          @watchdog = nil
+          w&.kill unless w.equal?(Thread.current)
+          w&.join(1)
+        end
+
+        def port_listed?(link)
+          MIDI::Ports.list(:in, api: link.input.api).any? { |p| p.name == link.name || p.name == link.name.delete_prefix(MIDI::Bridge::PREFIX) }
+        rescue StandardError
+          true # (a listing that failed says nothing)
+        end
+
+        def port_back?(link) = port_listed?(link)
+
+        # Connects again after the device came back, keeping the focus.
+        def rejoin
+          focus_name = @mapper&.focus&.name || :design
+          old = @link
+          stop_mapper
+          old&.close rescue nil
+          a = @args
+          @link = Surface::Link.new(old.profile, a[:name], api: a[:api])
+          @hello = @link.model.on_event { |e| @link.model.resync if e.type == :hello }
+          @gone = false
+          @setup_line = 'setting the device up again...'
+          link = @link
+          line = link.profile.setup(link)
+          link.model.resync
+          @setup_line = line
+          focus(focus_name, track: a[:track])
+          Internal.console_puts("surface: #{link.name} is back: #{line}")
+        rescue StandardError => e
+          @gone = true
+          Internal.console_puts("surface: #{a&.dig(:name)} is listed again but did not open: #{e.message}")
+        end
 
         def stop_mapper
           @link&.off_tick(@ticker) if @ticker

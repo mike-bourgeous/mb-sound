@@ -64,6 +64,17 @@ RSpec.describe(MB::Sound::BControl::Profile) do
     expect(profile.guard(8)).to be > profile.guard(1)
   end
 
+  it 'reads its own messages straight from the bytes, as #decode reads them as events' do
+    st = {}
+    raw = ->(*b) { profile.decode_raw(b.pack('C*'), st) }
+    expect([raw.(0xBF, 99, 1), raw.(0xBF, 98, 3), raw.(0xBF, 6, 127)]).to eq(%i[part part part])
+    expect(raw.(0xBF, 38, 127)).to eq([:fader3, :value, 1.0, 16_383])
+    expect(raw.(0x9F, 33, 127)).to eq([:upper1, :press, nil, 33])
+    expect(raw.(0x9F, 33, 0)).to eq([:upper1, :release, nil, 33])
+    expect(raw.(0x90, 33, 127)).to be_nil # (another channel: the event path calls it stray)
+    expect(raw.(0xBF, 7, 1)).to be_nil
+  end
+
   it 'keeps a ring style per value kind as data, for every kind' do
     expect(described_class::RING_STYLES.keys).to match_array(MB::Sound::Surface::RingStyle::KINDS.keys)
     expect(described_class::RING_STYLES.values.uniq.length).to eq(8)

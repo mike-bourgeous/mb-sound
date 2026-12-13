@@ -140,7 +140,12 @@ module MB
             return nil
           end
           target = GraphIO.target_path(name)
-          if bump && exists?(target)
+          if bump == :always && taken?(name)
+            # (always a new name: never a shipped entry's own name on the
+            # user shelf, which would change what that name plays)
+            name = next_version(name, always: true)
+            target = GraphIO.target_path(name)
+          elsif bump && exists?(target)
             name = next_version(name)
             target = GraphIO.target_path(name)
           end
@@ -318,7 +323,13 @@ module MB
 
         # The next free version name for +name+: :x -> :x_v2 (or :x_v3 when
         # :x_v2 exists), :x_v2 -> :x_v3.
-        def next_version(name)
+        # True if +name+ is any library entry's name (a shipped one too) or
+        # a saved file's (bump: :always).
+        def taken?(name)
+          exists?(GraphIO.target_path(name)) || Library.index.all_entries.any? { |e| e.name.to_s == name.to_s }
+        end
+
+        def next_version(name, always: false)
           text = name.to_s
           if (m = text.match(/\A(.*)_v(\d+)\z/))
             base = m[1]
@@ -327,7 +338,7 @@ module MB
             base = text
             n = 2
           end
-          n += 1 while exists?(GraphIO.target_path(versioned(base, n, name)))
+          n += 1 while (always ? taken?(versioned(base, n, name)) : exists?(GraphIO.target_path(versioned(base, n, name))))
           versioned(base, n, name)
         end
 

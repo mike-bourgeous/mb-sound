@@ -752,6 +752,23 @@ module MB
       end
       alias ritardando rit
 
+      # Tap tempo: call it on each beat (a key bound to it, or Enter on
+      # `tap_tempo` lines); from the fourth tap it sets the tempo (#bpm) to
+      # the average of the last eight taps, and a pause of two seconds
+      # starts again (MB::Sound::TapTempo; a control surface's SHIFT +
+      # encoder 8 push taps too).  Returns the tempo it set, or the number
+      # of taps so far.
+      #
+      #     tap_tempo; tap_tempo; tap_tempo; tap_tempo   # => 121.3
+      def tap_tempo
+        @tap_tempo ||= []
+        bpm = TapTempo.tap(@tap_tempo, MB::U.clock_now)
+        return @tap_tempo.length unless bpm
+
+        self.bpm(bpm)
+        bpm
+      end
+
       private
 
       # True if +x+ is a tempo to follow (a knob name, a Knob or reader, a

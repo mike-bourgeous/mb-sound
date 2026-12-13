@@ -247,6 +247,42 @@ module MB
           end
         end
 
+        # The base preset's messages straight from the bytes (see
+        # Surface::Profile#decode_raw): NRPNs on CHANNEL (99, 98, 6, then 38
+        # completes the value) and its NOTE buttons.
+        def decode_raw(bytes, state)
+          st = bytes.getbyte(0)
+          case st
+          when 0xB0 | (CHANNEL - 1)
+            return nil unless bytes.bytesize == 3
+
+            n = bytes.getbyte(1)
+            v = bytes.getbyte(2)
+            case n
+            when 99 then state[:msb] = v
+            when 98 then state[:lsb] = v
+            when 6 then state[:data] = v
+            when 38
+              d = state[:data] or return nil
+              c = @by_nrpn[(state[:msb].to_i << 7) | state[:lsb].to_i] or return nil
+              value = (d << 7) | v
+              return [c.id, :value, value / 16_383.0, value]
+            else return nil
+            end
+            :part
+          when 0x90 | (CHANNEL - 1)
+            return nil unless bytes.bytesize == 3
+
+            c = @by_note[bytes.getbyte(1)] or return nil
+            [c.id, bytes.getbyte(2) > 0 ? :press : :release, nil, bytes.getbyte(1)]
+          when 0x80 | (CHANNEL - 1)
+            return nil unless bytes.bytesize == 3
+
+            c = @by_note[bytes.getbyte(1)] or return nil
+            [c.id, :release, nil, bytes.getbyte(1)]
+          end
+        end
+
         # Messages to ignore: what EDIT + EXIT (panic reset) sends on every
         # channel (all notes off, all sound off, sustain and modulation 0,
         # pitch bend center) [23.3], and the unit's BCL replies and dumps

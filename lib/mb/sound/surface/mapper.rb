@@ -53,6 +53,28 @@ module MB
         # Listening level drop of DIM (dB).
         DIM_DB = 20.0
 
+        # A watched fader counts as grabbed only after it moved this much
+        # (0..1; his unit's faders step ~1/1000 and stick after a motor move,
+        # so a light touch changes nothing: four steps are a real move).
+        GRAB = 0.004
+
+        # Tempo on SHIFT + encoder 8: BPM per encoder unit (0.1 BPM per 51
+        # units: a slow full turn, 2048 units, is ~4 BPM), and the center
+        # the encoder goes back to after a turn.
+        TEMPO_PER_UNIT = 0.1 / 51
+        CENTER = 0.5
+
+        # Seconds between reads of mutes, solos, cues, and the transport for
+        # the lights of the track focuses.
+        STATE_POLL = 0.25
+
+        # Seconds both focus keys are held for the home focus (PERFORM).
+        HOME_HOLD = 0.5
+
+        # The focus code on the focus keys (49, 50): DESIGN on/off, PERFORM
+        # off/on, MIX on/on.
+        FOCUS_LEDS = { design: %i[on off], perform: %i[off on], mix: %i[on on] }.freeze
+
         # Actions by name, what they do (focus keys name them).
         ACTIONS = {
           revert: 'turns its column\'s param back to the saved value (the light: differs from saved)',
@@ -64,7 +86,25 @@ module MB
           reset: 'turns the encoder\'s param back to the saved value (wide view: pushes)',
         }.freeze
 
-        attr_reader :model, :side, :focuses, :focus, :page_index, :view, :track, :bindings, :message, :messages, :diffs
+        attr_reader :model, :side, :focuses, :focus, :page_index, :view, :track, :bindings, :message, :messages, :diffs, :bank, :selected
+
+        # True while the current focus watches (faders show what is heard).
+        def watching? = !!@watch[@focus.name]
+
+        # Puts focus +name+ (or index) on the surface.
+        def focus=(name)
+          i = name.is_a?(Integer) ? name : @focuses.index { |f| f.name == name.to_sym }
+          raise ArgumentError, "no focus #{name.inspect} (#{@focuses.map { |f| f.name.inspect }.join(', ')})" unless i && @focuses[i]
+
+          end_compare
+          @focus = @focuses[i]
+          @page_index = 0
+          @view = :columns
+          @offset = 0
+          @model.motors = !@motors_off[@focus.name]
+          enqueue { refresh }
+          say("focus #{@focus.name.to_s.upcase}#{" (ui :#{@focus.ui})" if @focus.ui}")
+        end
 
         # +model+: a Surface::Model; +side+: a SessionSide (or a stand-in);
         # +focuses+: Focuses (Mappings.defaults); +track+: the track DESIGN
@@ -92,6 +132,18 @@ module MB
           @compare = nil
           @ab = nil
           @dim = nil
+          @bank = 0
+          @selected = nil
+          @watch = {}
+          @latched = Hash.new { |h, k| h[k] = {} }
+          @motors_off = {}
+          @watched_at = {}
+          @tempo = nil
+          @tempo_from = nil
+          @enc8 = nil
+          @taps = []
+          @last_state = -Float::INFINITY
+          @user_held = {}
           @message = nil
           @messages = []
           @out = out
@@ -137,11 +189,16 @@ module MB
             due.each { |k| enqueue { commit(k) } }
           end
           follow_faders(now)
+          tempo_commit(now)
           if now - @last_poll >= POLL
             @last_poll = now
-            poll_values
+            @focus.tracks? ? poll_tracks : poll_values
           end
-          if now - @last_diff >= DIFF_POLL
+          if @focus.tracks? && now - @last_state >= STATE_POLL
+            @last_state = now
+            enqueue { poll_state }
+          end
+          if !@focus.tracks? && now - @last_diff >= DIFF_POLL
             @last_diff = now
             enqueue { poll_diff }
             enqueue { refresh } if !@fixed_track && @side.inspected_track && @side.inspected_track != @track
@@ -159,6 +216,10 @@ module MB
         def title
           p = page
           name = p ? p.name.to_s.upcase : '(no page)'
+          if @focus.tracks?
+            return "#{@focus.name.to_s.upcase}  #{name}  bank #{@bank + 1}#{' WATCH' if watching?}#{' motors off' if @motors_off[@focus.name]}" \
+                   "#{" (#{@selected} selected)" if @selected}"
+          end
           return "#{@focus.name.to_s.upcase}  #{name}  (no track: design :name, or surface.focus :design, track: :name)" unless @track
 
           view = p&.kind == :section && @sections.fetch(p.section, []).length <= 7 ? 'fits' : @view.to_s
@@ -207,7 +268,9 @@ module MB
         # Gathers the page's params and puts them on the controls (faders
         # jump once; rings follow).
         def refresh
-          @track = @side.inspected_track unless @fixed_track
+          return refresh_tracks if @focus.tracks?
+
+          @track = (@selected || @side.inspected_track) unless @fixed_track
           p = page
           faders = {}
           encoders = {}
@@ -239,7 +302,11 @@ module MB
             eb = encoders[n]
             @model.set(:"encoder#{n}", (eb && @side.position(eb.knob)) || 0.0)
           end
-          @model.set(:fader8, @side.level_position, jump: true) unless p&.eight
+          unless p&.eight
+            @model.set(:fader8, @side.level_position, jump: true)
+            @enc8 = @side.position(:phones) || 0.0
+            @model.set(:encoder8, @enc8)
+          end
           page_lights
           @diffs = {}
           poll_diff
@@ -258,9 +325,70 @@ module MB
                     end
             @model.led(id, state)
           end
-          # (the focus code on the focus keys: DESIGN on, off)
-          @model.led(:user1, :on) if @model.controls.key?(:user1)
-          @model.led(:user2, :off) if @model.controls.key?(:user2)
+          focus_lights
+        end
+
+        # The focus code on the focus keys, PLAY, and SHIFT's motor light.
+        def focus_lights
+          a, b = FOCUS_LEDS.fetch(@focus.name, %i[on on])
+          @model.led(:user1, a) if @model.controls.key?(:user1)
+          @model.led(:user2, b) if @model.controls.key?(:user2)
+          @model.led(:user4, @motors_off[@focus.name] ? :slow : :off) if @model.controls.key?(:user4)
+          @model.led(:upper8, watching? ? :on : :off) if @model.controls.key?(:upper8)
+        end
+
+        # The bank's tracks: column N is track bank * 7 + N.
+        def bank_tracks
+          names = @side.track_names
+          (1..7).to_h { |n| [n, names[@bank * 7 + n - 1]] }.compact
+        end
+
+        # A track focus: faders the bank's tracks' levels, encoders the page's.
+        def refresh_tracks
+          p = page
+          faders = {}
+          encoders = {}
+          bank_tracks.each do |n, t|
+            faders[n] = SessionSide::Binding.new(knob: @side.level_knob(t), label: t.to_s, param: nil)
+            k = case p&.section
+                when :pan then @side.pan_knob(t)
+                when :key then @side.key_knob(t)
+                when :send_a then @side.send_knob(t, 0)
+                when :send_b then @side.send_knob(t, 1)
+                when :macro_a then @side.macro_knob(t, 0)
+                when :macro_b then @side.macro_knob(t, 1)
+                end
+            encoders[n] = SessionSide::Binding.new(knob: k, label: t.to_s, param: nil) if k
+          end
+          @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
+          (1..7).each do |n|
+            fb = faders[n]
+            pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
+            @model.set(:"fader#{n}", pos || 0.0, jump: true)
+            eb = encoders[n]
+            @model.set(:"encoder#{n}", (eb && @side.position(eb.knob)) || 0.0)
+          end
+          @model.set(:fader8, @side.level_position, jump: true)
+          @enc8 = master_encoder_position || 0.0
+          @model.set(:encoder8, @enc8)
+          page_lights
+          poll_state
+        end
+
+        # What encoder 8 shows in a track focus: MIX page 2 the cue mix,
+        # page 4 the master gain, else the phones.
+        def master_encoder_position
+          case master_encoder
+          when :cue_mix then @side.position(:cue_mix)
+          when :master_gain then @side.master_gain_position
+          else @side.position(:phones)
+          end
+        end
+
+        def master_encoder
+          return :phones unless @focus.name == :mix
+
+          { 1 => :cue_mix, 3 => :master_gain }.fetch(@page_index, :phones)
         end
 
         def handle(e)
@@ -276,11 +404,25 @@ module MB
         def move(e)
           c = e.control
           n = c.index
+          if n == 8 && c.encoder? && e.shift
+            tempo_turn(e)
+            @enc8 = e.value
+            return
+          end
+          @enc8 = e.value if n == 8 && c.encoder?
           if n == 8 && !page&.eight
             master(c, e.value)
             return
           end
           b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[n] } or return
+          if c.fader? && @focus.tracks? && watching? && !@latched[@focus.name][n]
+            # (a watched fader: a grab after a real move latches it out of watch)
+            last = @watched_at[n]
+            return if last && (e.value - last).abs < GRAB
+
+            @latched[@focus.name][n] = true
+            say("#{b.label} latched out of watch (SHIFT + push #{n} watches it again)")
+          end
           @side.preview(b.knob, e.value)
           t = e.time || @clock.call
           @lock.synchronize do
@@ -289,7 +431,7 @@ module MB
           end
           # (the column's other control on the same param follows: a ring at
           # once, a motor fader once the encoder is still: #follow_faders)
-          if @view == :columns
+          if @view == :columns && !@focus.tracks? # (a track focus's encoder is another param)
             if c.fader?
               @model.set(:"encoder#{n}", e.value)
             else
@@ -302,15 +444,65 @@ module MB
           if c.fader?
             @side.level_position = v
             @dim = nil
-          else
-            @side.preview(:phones, v) if @side.position(:phones)
+            return
           end
+          case @focus.tracks? ? master_encoder : :phones
+          when :master_gain then @side.master_gain_position = v
+          when :cue_mix then @side.preview(:cue_mix, v) if @side.position(:cue_mix)
+          else @side.preview(:phones, v) if @side.position(:phones)
+          end
+        end
+
+        # SHIFT + encoder 8: the tempo by the encoder's change (0.1 BPM per
+        # TEMPO_PER_UNIT), one `bpm` line once it is still; the encoder goes
+        # back to the center then.
+        def tempo_turn(e)
+          @tempo_from ||= @enc8 || CENTER
+          raw = ((e.value - @tempo_from) * 16_383).round
+          base = @tempo&.first || @side.bpm
+          bpm = (base + raw * TEMPO_PER_UNIT).round(1).clamp(20.0, 400.0)
+          @tempo_from = e.value
+          @tempo = [bpm, e.time || @clock.call]
+          say(format('tempo %.1f BPM (lands when the encoder stops)', bpm))
+        end
+
+        def tempo_commit(now)
+          return unless @tempo && now - @tempo[1] >= GAP
+
+          bpm = @tempo[0]
+          @tempo = nil
+          @tempo_from = nil
+          enqueue do
+            @side.run("bpm #{RubyValue.to_ruby(bpm)}")
+            say(format('tempo %.1f BPM', bpm))
+          end
+          @enc8 = CENTER
+          @model.set(:encoder8, CENTER)
+        end
+
+        # A push of encoder 8 with SHIFT: one tap (TapTempo); four or more
+        # set the tempo.
+        def tap(e)
+          t = (e.time || @clock.call).to_f
+          bpm = MB::Sound::TapTempo.tap(@taps, t)
+          return say("tap (#{@taps.length})") unless bpm
+
+          enqueue { @side.run("bpm #{RubyValue.to_ruby(bpm)}") }
+          say(format('tapped %.1f BPM (%d taps)', bpm, @taps.length))
         end
 
         def press(e)
           id = e.id
+          return if frame_press(e)
+
           if (m = id.to_s.match(/\Apage(\d)\z/))
             i = m[1].to_i - 1
+            if e.shift && @focus.tracks?
+              @bank = i
+              say("bank #{i + 1}: tracks #{i * 7 + 1}-#{i * 7 + 7}")
+              enqueue { refresh }
+              return
+            end
             i = 4 if i == 3 && e.shift
             choose_page(i)
             return
@@ -319,22 +511,202 @@ module MB
             dim
             return
           end
+          return track_press(e) if @focus.tracks?
+
           keys = e.shift ? @focus.shift_keys : @focus.keys
           action = keys[id] or return
           act(action, e.control)
         end
 
         def release(e)
+          @user_held.delete(e.id)
           a = @focus.keys[e.id]
           end_compare if a == :compare
         end
 
         def hold(e)
+          if %i[user1 user2].include?(e.id) && (e.duration.to_f - HOME_HOLD).abs < 1e-6 && @user_held.key?(:user1) && @user_held.key?(:user2)
+            self.focus = :perform if @focuses.any? { |f| f.name == :perform }
+            return
+          end
+          return track_hold(e) if @focus.tracks?
+
           holds = e.shift ? @focus.shift_holds : @focus.holds
           seconds, action = holds[e.id]
           return unless action && (e.duration.to_f - seconds).abs < 1e-6
 
           act(action, e.control)
+        end
+
+        # The frame's keys in every focus (layout-decided.md section 2):
+        # focus keys (SHIFT: undo, redo), PLAY (SHIFT: panic), 40 WATCH
+        # (SHIFT: motors), SHIFT + push N: watch a column again, SHIFT + push
+        # 8: tap.  True when the press was the frame's.
+        def frame_press(e)
+          id = e.id
+          case id
+          when :user1, :user2
+            @user_held[id] = true
+            if e.shift
+              enqueue { @side.run(id == :user1 ? 'undo' : 'redo!'); say(id == :user1 ? 'undo' : 'redo') }
+            elsif !(@user_held.key?(:user1) && @user_held.key?(:user2))
+              i = @focuses.index(@focus)
+              self.focus = (i + (id == :user1 ? -1 : 1)) % @focuses.length
+            end
+            true
+          when :user3
+            if e.shift
+              enqueue { @side.run('panic'); say('panic') }
+            else
+              enqueue { play_key }
+            end
+            true
+          when :upper8
+            return false if page&.eight
+
+            if e.shift
+              @motors_off[@focus.name] = !@motors_off[@focus.name]
+              @model.motors = !@motors_off[@focus.name]
+              say("motors #{@motors_off[@focus.name] ? 'off' : 'on'} in #{@focus.name.to_s.upcase}")
+            else
+              @watch[@focus.name] = !@watch[@focus.name]
+              @latched[@focus.name].clear
+              say("watch #{watching? ? 'on: faders show what is heard' : 'off: faders show the levels set'}")
+              enqueue { refresh }
+            end
+            focus_lights
+            true
+          when :push8
+            return false unless e.shift
+
+            tap(e)
+            true
+          else
+            if e.shift && e.control&.role == :push && @focus.tracks?
+              n = e.control.index
+              if @latched[@focus.name].delete(n)
+                say("column #{n} watched again")
+              else
+                @latched[@focus.name][n] = true
+                say("column #{n} not watched")
+              end
+              enqueue { refresh }
+              return true
+            end
+            false
+          end
+        end
+
+        # PLAY: start, pause, or unpause (as the transport commands mean them).
+        def play_key
+          line = case @side.transport_state
+                 when :paused then 'unpause'
+                 when :playing then 'pause'
+                 else 'start'
+                 end
+          @side.run(line)
+          say(line)
+          poll_state
+        end
+
+        # A track focus's strip keys: upper select (SHIFT: the bank's
+        # scene N), lower mute (SHIFT: solo); MIX's upper key cues.
+        def track_press(e)
+          c = e.control or return
+          t = bank_tracks[c.index]
+          case c.role
+          when :upper
+            if e.shift
+              scene = @side.scene_names[@bank * 7 + c.index - 1]
+              return say("no scene #{@bank * 7 + c.index}") unless scene
+
+              enqueue { @side.run("go #{RubyValue.to_ruby(scene)}"); say("scene #{scene.inspect}") }
+              return
+            end
+            return say("no track on column #{c.index}") unless t
+
+            if @focus.name == :mix
+              enqueue { @side.run("#{@side.cued?(t) ? 'uncue' : 'cue'} #{RubyValue.to_ruby(t)}"); poll_state }
+            else
+              @selected = t
+              say("#{t} selected (FOC< designs it)")
+              poll_state
+            end
+          when :lower
+            return say("no track on column #{c.index}") unless t
+
+            if e.shift
+              enqueue { @side.run("#{@side.soloed?(t) ? 'unsolo' : 'solo'} #{RubyValue.to_ruby(t)}"); poll_state }
+            else
+              enqueue { @side.run("#{@side.muted?(t) ? 'unmute' : 'mute'} #{RubyValue.to_ruby(t)}"); poll_state }
+            end
+          end
+        end
+
+        # Upper keys held half a second: PERFORM cues the track (or, cued
+        # already, launches it); MIX launches the cued track.
+        def track_hold(e)
+          c = e.control
+          return unless c&.role == :upper && !e.shift && (e.duration.to_f - Model::HOLD_TIMES.first).abs < 1e-6
+
+          t = bank_tracks[c.index] or return
+          enqueue do
+            if @side.cued?(t)
+              @side.run("launch #{RubyValue.to_ruby(t)}")
+              say("#{t} launched")
+            elsif @focus.name == :perform
+              @side.run("cue #{RubyValue.to_ruby(t)}")
+              say("#{t} cued (hold again: launch)")
+            end
+            poll_state
+          end
+        end
+
+        # Lights of a track focus: upper selected (on) or cued (slow), lower
+        # muted (on) or soloed (fast), PLAY playing (on) or paused (slow).
+        def poll_state
+          tracks = bank_tracks
+          (1..7).each do |n|
+            t = tracks[n]
+            up = if t.nil? then :off
+                 elsif @side.cued?(t) then :slow
+                 elsif t == @selected then :on
+                 else :off
+                 end
+            low = if t.nil? then :off
+                  elsif @side.soloed?(t) then :fast
+                  elsif @side.muted?(t) then :on
+                  else :off
+                  end
+            @model.led(:"upper#{n}", up) if @model.controls.key?(:"upper#{n}")
+            @model.led(:"lower#{n}", low) if @model.controls.key?(:"lower#{n}")
+          end
+          st = @side.transport_state
+          @model.led(:user3, { playing: :on, paused: :slow }.fetch(st, :off)) if @model.controls.key?(:user3)
+        end
+
+        # A track focus's values: with watch, faders show what is heard
+        # (level x scene automation), except latched columns; rings and
+        # unwatched faders as poll_values does.
+        def poll_tracks
+          return poll_values unless watching?
+
+          now = @clock.call
+          b = @lock.synchronize { @bindings }
+          moving = @lock.synchronize { @touched.select { |_, t| now - t < SETTLE }.keys }
+          b[:faders].each do |n, x|
+            next if moving.include?(x.knob) || @latched[@focus.name][n]
+
+            v = @side.heard_position(x.label.to_sym) or next
+            @watched_at[n] = v
+            @model.set(:"fader#{n}", v) if ((@model.value(:"fader#{n}") || -1) - v).abs > 0.5 / 1024
+          end
+          b[:encoders].each do |n, x|
+            next if moving.include?(x.knob)
+
+            v = @side.position(x.knob)
+            @model.set(:"encoder#{n}", v) if v && ((@model.value(:"encoder#{n}") || -1) - v).abs > 0.5 / 16_384
+          end
         end
 
         def choose_page(i)

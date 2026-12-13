@@ -56,6 +56,8 @@ module MB
           @started = @origin
           @received = 0
           @tickers = []
+          @moves = {}
+          @raw_state = {}
           @closed = false
           ExitClose.register(self)
           start if run
@@ -102,6 +104,7 @@ module MB
             @decoder.expire(Rational(((now - @origin) * 1_000_000).round, 1_000_000))
             @decoder.emitted.dup.each { |e| dispatch(e, now) }
           end
+          flush_moves
           @model.tick(now)
           @tickers.each { |t| t.call(now) }
           @feedback.flush
@@ -183,6 +186,13 @@ module MB
         # One message from the device.
         def take(t, data)
           @received += 1
+          # (the profile's own messages read straight from the bytes: no
+          # Event objects, the busy path; measured beside a playing song)
+          unless @assembler.receiving? || data.getbyte(0) == 0xF0
+            r = @profile.decode_raw(data, @raw_state)
+            return if r == :part
+            return input(*r, t) if r
+          end
           time = Rational(((t - @origin) * 1_000_000).round, 1_000_000)
           if data.getbyte(0) == 0xF0 || @assembler.receiving?
             @assembler.push(data).each do |bytes, complete|
@@ -208,11 +218,33 @@ module MB
 
           r = @profile.decode(e)
           if r
-            id, type, value, raw = r
-            @model.input(id, type, value, raw: raw, time: t)
+            input(*r, t)
           else
             @model.input(nil, :stray, e.bytes, raw: e.type, time: t)
           end
+        end
+
+        # One decoded input: values held for the end of the pass (see
+        # #flush_moves), the rest to the model at once.
+        def input(id, type, value, raw, t)
+          if type == :value
+              # (moves of one control in one pass: only the latest goes on,
+              # so a burst after a stall costs one session move per control;
+              # measured on a replayed busy surface beside a playing song)
+            @moves.delete(id)
+            @moves[id] = [value, raw, t]
+            return
+          end
+          flush_moves
+          @model.input(id, type, value, raw: raw, time: t)
+        end
+
+        # The moves held back in this pass, in their order (see #dispatch).
+        def flush_moves
+          return if @moves.empty?
+
+          @moves.each { |id, (v, raw, t)| @model.input(id, :value, v, raw: raw, time: t) }
+          @moves.clear
         end
 
         def to_device(control, what, value)

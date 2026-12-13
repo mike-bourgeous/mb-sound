@@ -1,49 +1,6 @@
 # The DESIGN mapping at work (surface-2) on a virtual clock, with a stand-in
 # for the session side (the real one: session_side_spec.rb).
-module MapperSpec
-  # Records what the mapper asks of the session.
-  class Side
-    attr_reader :calls, :positions
-    attr_accessor :diffs, :refuse, :level
-
-    def initialize(params = 10)
-      @params = params
-      @calls = []
-      @positions = Hash.new(0.5)
-      @diffs = {}
-      @level = 0.8
-      @refuse = nil
-    end
-
-    def inspected_track = nil
-    def binding(i) = MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p#{i}", label: "p#{i}", param: :"p#{i}")
-    def sections(_t) = { source: [binding(1)], filter: (1..@params).map { |i| binding(i) } }
-    def position(k) = k == :phones ? nil : @positions[k]
-    def preview(k, v) = (@calls << [:preview, k, v.round(3)]; @positions[k] = v)
-    def commit(k) = (@calls << [:commit, k]; "turn #{k.inspect}")
-    def level_position = @level
-
-    def level_position=(v)
-      @calls << [:level, v.round(3)]
-      @level = v
-    end
-
-    def diff(_t) = @diffs
-    def revert(t, *p) = @calls << [:revert, t, *p]
-    def step(t, by) = (@calls << [:step, t, by]; Data.define(:name).new(name: :next_one))
-    def audition(t) = @calls << [:audition, t]
-    def saved_values(_t) = { :"bass/p1" => 0.1 }
-    def values(names) = names.to_h { |n| [n, @positions[n]] }
-    def restore(v) = v.each { |k, x| @calls << [:restore, k, x]; @positions[k] = x }
-
-    def save(t, replace: false)
-      raise ArgumentError, @refuse if @refuse
-
-      @calls << [:save, t, replace]
-      "/user/#{t}_v2.rb"
-    end
-  end
-end
+require_relative '../../../../support/surface_side'
 
 RSpec.describe(MB::Sound::Surface::Mapper) do
   let(:now) { [10.0] }

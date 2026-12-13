@@ -74,15 +74,15 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     expect(model.led_state(:"upper#{col}")).to eq(:on)
 
     path = MB::Sound::Session.with_context(session: s) { side.save(:bass) }
-    # (the first save of a shipped preset's name goes on the user shelf under
-    # that name, shadowing the shipped one; the next one bumps)
-    expect(File.basename(path)).to eq('clean_reese.mbg.rb')
+    # (save as new: always a new name, never the shipped preset's own name
+    # on the user shelf, which would change what L.inst.clean_reese plays)
+    expect(File.basename(path)).to eq('clean_reese_v2.mbg.rb')
     expect(path).to start_with(user)
     run(s)
     MB::Sound::Session.with_context(session: s) { model.input(:"fader#{col}", :value, 0.6) }
     run(s)
     path2 = MB::Sound::Session.with_context(session: s) { side.save(:bass) }
-    expect(File.basename(path2)).to eq('clean_reese_v2.mbg.rb')
+    expect(File.basename(path2)).to eq('clean_reese_v3.mbg.rb')
     run(s)
     expect(side.diff(:bass)).to eq({})
 

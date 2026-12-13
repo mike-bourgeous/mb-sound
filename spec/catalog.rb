@@ -48,7 +48,9 @@ module Catalog
   # 19 455 on surface-1: the :surface help topic, 38 bytes, 6 of them taken
   # back from :midi_out's title ("other programs" -> "programs"); 1 byte over
   # (a question for the maintainer, as before)
-  BUDGET = 19_455
+  # 19 465 on surface-3: tap_tempo in :tempo, 10 bytes (a question for the
+  # maintainer, as before)
+  BUDGET = 19_465
 
   # Characters for a description, and bytes for a whole line
   DESCRIPTION_MAX = 80
