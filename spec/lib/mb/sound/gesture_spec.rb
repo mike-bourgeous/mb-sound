@@ -198,3 +198,40 @@ RSpec.describe(MB::Sound::Gesture, :aggregate_failures) do
     end
   end
 end
+
+RSpec.describe(MB::Sound::Gesture, 'fitting incrementally') do
+  # The fit as it was (every step measured for every key added): the
+  # reference the incremental one must match number for number.
+  def reference_fit_mode(xs, ps, mode, tolerance, budget)
+    idx = [0, xs.length - 1]
+    loop do
+      errs = described_class.errors(xs, ps, idx, mode)
+      worst = errs.each_with_index.max_by { |e, i| [e, -i] }
+      return [idx, worst[0]] if worst[0] <= tolerance || idx.length >= budget
+
+      idx = (idx + [worst[1]]).sort
+    end
+  end
+
+  it 'finds the same keys and error as measuring every step, for hand-like and random gestures' do
+    rng = Random.new(5) # (a spec's own data; the library's randomness is not involved)
+    cases = [
+      (0...300).map { |i| [i * 17, 0.5 + 0.4 * Math.sin(i * 0.05)] },
+      (0...200).map { |i| [i * 23 + (i % 3), (i / 40) * 0.2 + 0.01 * (i % 7)] },
+      (0...150).map { |i| [i * 11, rng.rand] },
+      (0...40).map { |i| [i * 900, i.even? ? 0.25 : 0.25] },
+      [[0, 0.1], [5, 0.9], [9, 0.1]],
+    ]
+    cases.each do |steps|
+      xs = steps.map(&:first)
+      ps = steps.map(&:last)
+      %i[cubic linear].each do |mode|
+        [1e-3, 1e-2, 1e-5].each do |tol| # (fit never calls fit_mode with 0: it keeps the steps)
+          [64, 8].each do |budget|
+            expect(described_class.fit_mode(xs, ps, mode, tol, budget)).to eq(reference_fit_mode(xs, ps, mode, tol, budget)), "#{mode} #{tol} #{budget} #{steps.length} steps"
+          end
+        end
+      end
+    end
+  end
+end
