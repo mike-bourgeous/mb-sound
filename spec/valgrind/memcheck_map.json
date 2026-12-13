@@ -100,6 +100,7 @@
         "FastArithmetic.ease_plain",
         "FastArithmetic.fill_range",
         "FastArithmetic.knob_ramp",
+        "FastArithmetic.knob_ramp_fader",
         "FastArithmetic.last_at_least",
         "FastArithmetic.min_max",
         "FastArithmetic.mix",
@@ -159,6 +160,7 @@
         "FastAudio::JackMIDIInput#read",
         "FastAudio::JackMIDIInput#read_into",
         "FastAudio::JackMIDIInput#stats",
+        "FastAudio::JackMIDIInput#wake_fd",
         "FastAudio::JackMIDIOutput#close",
         "FastAudio::JackMIDIOutput#initialize",
         "FastAudio::JackMIDIOutput#port_name",
@@ -362,6 +364,7 @@
         "FastMIDI::Input#ports",
         "FastMIDI::Input#read",
         "FastMIDI::Input#read_into",
+        "FastMIDI::Input#wake_fd",
         "FastMIDI::Output#close",
         "FastMIDI::Output#send_bytes",
         "FastMIDI::Output.new"
@@ -989,6 +992,8 @@
         "FastUI::GVLYield.priority"
       ],
       "fast_wavetable": [
+        "FastWavetable.half_means",
+        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate"
       ]
     },
@@ -1718,7 +1723,6 @@
         "FastAudio.jack_wake_graph",
         "FastAudio::Capture#backend",
         "FastAudio::Capture#close",
-        "FastAudio::Capture#closed?",
         "FastAudio::Capture#device_name",
         "FastAudio::Capture#device_rate",
         "FastAudio::Capture#initialize",
@@ -1730,7 +1734,6 @@
         "FastAudio::Capture#resampling?",
         "FastAudio::Capture#sample_rate",
         "FastAudio::JackMIDIInput#close",
-        "FastAudio::JackMIDIInput#closed?",
         "FastAudio::JackMIDIInput#initialize",
         "FastAudio::JackMIDIOutput#close",
         "FastAudio::JackMIDIOutput#initialize",
@@ -1788,7 +1791,8 @@
         "FastAudio::JackMIDIInput#port_name",
         "FastAudio::JackMIDIInput#read",
         "FastAudio::JackMIDIInput#read_into",
-        "FastAudio::JackMIDIInput#repeated"
+        "FastAudio::JackMIDIInput#repeated",
+        "FastAudio::JackMIDIInput#wake_fd"
       ],
       "fast_midi": [
         "FastMIDI.compiled_apis",
