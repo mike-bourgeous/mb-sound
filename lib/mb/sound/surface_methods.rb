@@ -170,6 +170,18 @@ module MB
           self
         end
 
+        # A map of the surface's controls by group and position with what
+        # each does in the focus showing (Surface::PanelMap): which key is
+        # which, without the unit's own numbers.
+        #
+        #     surface.map
+        def map
+          need_link
+          raise ArgumentError, 'no focus on the surface yet' unless @mapper
+
+          Surface::PanelMap::View.new(text: Surface::PanelMap.text(@mapper))
+        end
+
         # The mapping in use as Ruby (what a mapping file holds; see
         # Surface::Mappings), or the default when none is in use.
         def mapping = Surface::Mappings.to_ruby(@mapper ? @mapper.focuses : Surface::Mappings.defaults, rings: current_rings, ring_styles: @ring_styles)

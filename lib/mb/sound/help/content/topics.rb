@@ -2278,19 +2278,21 @@ module MB
         new preset (SHIFT: over the loaded one).  Column 8: fader the
         listening level, encoder the phones, lower key DIM.  A move is
         one console line (one undo step) when the control stops.
-        PERFORM and MIX/CUE (the focus keys 49 and 50 cycle DESIGN,
+        PERFORM and MIX/CUE (the FOCUS keys, user top-left and top-right, cycle DESIGN,
         PERFORM, MIX; both held: PERFORM; their lights on/off, off/on,
         on/on): the bank's seven tracks on the columns, faders their
         levels, encoders the page's (PERFORM: two macros, send A, pan;
         MIX: pan, send A, send B, key level), upper keys select (hold:
         cue; again: launch; MIX: cue), lower keys mute (SHIFT: solo), SHIFT
         + upper the bank's scenes, SHIFT + page keys the banks.  Every
-        focus: PLAY (51) starts, pauses, unpauses (SHIFT: panic), SHIFT +
-        focus keys undo and redo, 40 watches (faders show what is heard;
-        moving one by hand takes it out of watch), SHIFT + 40 motors on or
+        focus: PLAY (user bottom-left) starts, pauses, unpauses (SHIFT: panic), SHIFT +
+        FOCUS keys undo and redo, upper row 8 watches (faders show what is heard;
+        moving one by hand takes it out of watch), SHIFT + upper row 8 motors on or
         off, SHIFT + encoder 8 the tempo (its push: `tap_tempo`).  The
         surface comes back by itself when its port does.
-        `surface.mapping` prints the mapping as Ruby; `surface.focus
+        `surface.map` draws the controls by group and position with what
+        each does in the focus showing (rows 1-8 left to right; the page
+        and user keys as their 2x2 groups); `surface.mapping` prints the mapping as Ruby; `surface.focus
         :design, mapping: text` uses another, `surface.save_mapping :mine`
         keeps the one in use beside the UI layouts and
         `surface.load_mapping :mine` uses it again; `surface.follow_ui = true`
@@ -2307,7 +2309,7 @@ module MB
         its set and in saved mappings), and `surface.ring 3, :pan` sets the
         one under encoder 3.  The unit's own keys
         (STORE, LEARN, EDIT, EXIT, PRESET) stay its own (EDIT + PRESET >
-        sends its values: taken as a sync); the fourth user key is SHIFT,
+        sends its values: taken as a sync); user bottom-right is SHIFT,
         and holding it stops the motors.
       TEXT
       commands :surface

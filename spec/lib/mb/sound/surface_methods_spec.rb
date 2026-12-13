@@ -53,7 +53,7 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       @surface.send_note(57, true)
       wait_until!('the press', poll: 0.005) { s.model.pressed?(:page1) }
       text = draw.join("\n")
-      expect(text).to include('B-Control BCF2000', 'encoder 1:1.000', 'page    ■1', 'press page 1')
+      expect(text).to include('B-Control BCF2000', 'encoder 1:1.000', 'page    ■1', 'press page key 1')
 
       n = @surface.received.length
       s.reload

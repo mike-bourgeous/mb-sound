@@ -106,6 +106,15 @@ module MB
         # column's phones level: bar.
         BASE_RINGS = { 1 => '12dot', 2 => '12dot', 3 => '12dot', 4 => '12dot', 5 => '12dot', 6 => '12dot', 7 => '12dot', 8 => 'bar' }.freeze
 
+        # The four user keys (a 2x2 group) by position, as people name them:
+        # { index => [position, short] }.  Positions follow the document's
+        # numbering (left to right, then top to bottom) and are not yet
+        # confirmed on the unit: the guided checks light each one and ask
+        # where it lit; correct them here (the one table).
+        USER_KEYS = {
+          1 => ['user top-left', 'UTL'], 2 => ['user top-right', 'UTR'], 3 => ['user bottom-left', 'UBL'], 4 => ['user bottom-right', 'UBR'],
+        }.freeze
+
         # The SHIFT key (button 52, the fourth user key): `.keyoverride`.
         SHIFT_BUTTON = 52
 
@@ -157,7 +166,8 @@ module MB
             *(1..8).map { |i| Surface::Control.new(id: :"encoder#{i}", role: :encoder, index: i, kind: :encoder, ring: true, bits: 14) },
             *BUTTONS.flat_map { |role, range|
               range.each_with_index.map { |_, k|
-                Surface::Control.new(id: :"#{role}#{k + 1}", role: role, index: k + 1, kind: :button, led: role != :push)
+                name, short = role == :user ? USER_KEYS.fetch(k + 1) : nil
+                Surface::Control.new(id: :"#{role}#{k + 1}", role: role, index: k + 1, kind: :button, led: role != :push, name: name, short: short)
               }
             },
           ].freeze
