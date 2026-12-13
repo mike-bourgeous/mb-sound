@@ -27,7 +27,11 @@ module MB
       #   expects; e.g. upload a generated preset), #sync(link) (ask for
       #   its current values), #reload(link) (`surface.reload`: the setup
       #   again, or the part of it that matters), and #status (lines for
-      #   people).
+      #   people);
+      # - #decoder_options: the link's MIDI::ParamDecoder options (pair
+      #   detection off unless the profile reads 14-bit controller pairs
+      #   it does not know in advance; it may then take the decoder with
+      #   #decoder= to ask what it detected).
       class Profile
         def name = self.class.name.split('::').last
         def ports = nil
@@ -48,6 +52,7 @@ module MB
         def guard(_count = 1) = 0.25
         def setup(_link) = nil
         def reload(link) = setup(link)
+        def decoder_options = { detect: :off }
         def sync(_link) = nil
         def status = []
 

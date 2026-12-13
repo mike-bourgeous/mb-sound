@@ -44,7 +44,8 @@ module MB
           @feedback = MIDI::Feedback.new(@locked_output, rates: profile.rates, clock: @clock)
           @model = Model.new(profile.controls, shift: profile.shift, quiet: profile.quiet, guard: profile.guard,
                              sink: method(:to_device), clock: @clock)
-          @decoder = MIDI::ParamDecoder.new(detect: :off)
+          @decoder = MIDI::ParamDecoder.new(**profile.decoder_options)
+          profile.decoder = @decoder if profile.respond_to?(:decoder=)
           @stamper = MIDI::Bridge::Stamper.new
           @assembler = MIDI::SysEx::Assembler.new
           @origin = @clock.call
@@ -259,7 +260,10 @@ module MB
           end
           events = MIDI::Event.parse_all(data, time: time)
           @decoder.decode(events, time).each do |e|
-            next if e.type != :param && @decoder.reads?(e) # (an NRPN's or a pair's parts)
+            # (an NRPN's parts, an opted-in pair's halves: what the decoder
+            # claims; a detected pair's halves also pass, for the profile
+            # to drop if it reads the pair)
+            next if e.type == :cc && @decoder.claims?(e.channel, e.note)
 
             dispatch(e, t)
           end
