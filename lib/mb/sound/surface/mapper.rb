@@ -113,6 +113,16 @@ module MB
           @model.motors = !@motors_off[@focus.name]
           enqueue { refresh }
           say("focus #{@focus.name.to_s.upcase}#{" (ui :#{@focus.ui})" if @focus.ui}")
+          f = @focus
+          hooks = @focus_hooks
+          enqueue { hooks.each { |h| h.call(f) } } unless hooks.empty?
+        end
+
+        # Calls the block with the new Focus after every focus change (on
+        # the worker: the console's follow_ui).  Returns the block.
+        def on_focus(&block)
+          @focus_hooks = [*@focus_hooks, block].freeze
+          block
         end
 
         # +model+: a Surface::Model; +side+: a SessionSide (or a stand-in);
@@ -158,6 +168,7 @@ module MB
           @message = nil
           @messages = []
           @out = out
+          @focus_hooks = [].freeze
           @lock = Mutex.new
           @jobs = worker ? Queue.new : nil
           @worker = nil

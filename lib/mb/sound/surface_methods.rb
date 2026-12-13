@@ -30,6 +30,19 @@ module MB
           @args = nil
           @watchdog = nil
           @gone = false
+          @follow_ui = false
+        end
+
+        # True when a focus change also shows its UI layout (`ui :studio`
+        # for PERFORM, :mixer for MIX, :sound for DESIGN) with the
+        # :surface pane in it, while a tiled screen is up.  Off by default.
+        #
+        #     surface.follow_ui = true
+        attr_reader :follow_ui
+
+        def follow_ui=(on)
+          @follow_ui = !!on
+          follow_focus(@mapper.focus) if @follow_ui && @mapper
         end
 
         # Seconds between checks that the device's port is still there.
@@ -81,6 +94,8 @@ module MB
           @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: focuses, track: track,
                                         out: ->(t) { Internal.console_puts(t) })
           @mapper.focus = i if i > 0
+          @mapper.on_focus { |f| follow_focus(f) }
+          follow_focus(@mapper.focus)
           @ticker = @link.on_tick { |now| @mapper&.tick(now) }
           self
         end
@@ -206,6 +221,22 @@ module MB
         rescue StandardError => e
           @gone = true
           Internal.console_puts("surface: #{a&.dig(:name)} is listed again but did not open: #{e.message}")
+        end
+
+        # (see #follow_ui) The focus's layout and the :surface pane, when a
+        # tiled screen is up and the layout isn't already showing; never a
+        # screen of its own (the console may be at its prompt).
+        def follow_focus(focus)
+          return unless @follow_ui && focus&.ui
+
+          t = UI.tiles
+          return unless t&.active?
+
+          Internal.yielding_to_render { UI.show(focus.ui) } unless t.layout_name == focus.ui
+          t = UI.tiles
+          t.show(:surface) if t&.active? && !t.pane_object(:surface)
+        rescue StandardError => e
+          Internal.console_puts("surface: follow_ui: #{e.message}")
         end
 
         def stop_mapper
