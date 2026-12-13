@@ -53,7 +53,9 @@ module MB
           # (kept per track until its graph changes: gathering walks the graph
           # and held the GVL 8-10 ms a page change, measured beside a playing
           # song; the graph is what the session plays, read under its mutex)
-          graph = session.ui_graphs[track]
+          # (a track that is not playing: what it will play, the same
+          # gatherer on Arrangement#idle_graph)
+          graph = session.ui_graphs[track] || session.arrangement.idle_graph(track)
           hit = @sections[track]
           return hit[1] if hit && hit[0].equal?(graph)
 
@@ -217,6 +219,9 @@ module MB
           k.spec.position(g).to_f.clamp(0.0, 1.0)
         end
 
+        # True while track +track+ plays (or a queued launch will play it).
+        def playing?(track) = session.playing_after_queue?(track)
+
         def muted?(track) = session.muted?(track)
         def soloed?(track) = session.soloed?(track)
         def cued?(track) = session.cued?(track)
@@ -285,9 +290,20 @@ module MB
         end
 
         # Auditions the track's library entry.
+        # A track that isn't playing plays instead, as `design` plays it
+        # (its clip, else its role's note), so what was tuned is heard: an
+        # entry's audition plays its saved sound.  Returns what it did, a
+        # line.
         def audition(track)
-          e = entry(track) or raise ArgumentError, "track #{track.inspect} plays no library instrument to audition"
-          Session.with_context(session: session) { MB::Sound.audition(e) }
+          Session.with_context(session: session) do
+            unless session.playing_after_queue?(track)
+              _, what = UI::Design.play_track(track)
+              next "#{track} plays #{what} on MAIN (it was not playing: what is tuned is heard)"
+            end
+            e = entry(track) or raise ArgumentError, "track #{track.inspect} plays no library instrument to audition"
+            MB::Sound.audition(e)
+            "auditioning #{track}'s preset"
+          end
         end
 
         # Live positions of every knob in +names+ (for compare: { name =>

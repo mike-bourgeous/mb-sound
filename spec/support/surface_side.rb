@@ -39,7 +39,7 @@ module MapperSpec
     def diff(_t) = @diffs
     def revert(t, *p) = @calls << [:revert, t, *p]
     def step(t, by) = (@calls << [:step, t, by]; Data.define(:name).new(name: :next_one))
-    def audition(t) = @calls << [:audition, t]
+    def audition(t) = (@calls << [:audition, t]; "auditioning #{t}")
     def saved_values(_t) = { :"bass/p1" => 0.1 }
     def values(names) = names.to_h { |n| [n, @positions[n]] }
     def restore(v) = v.each { |k, x| @calls << [:restore, k, x]; @positions[k] = x }

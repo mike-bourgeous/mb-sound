@@ -103,13 +103,15 @@ module MB
         # +instrument+ is the name of the library instrument the track plays
         # (`design :bass, L.inst.acid`: :acid, for the header; nil for a
         # patch block or a graph; sd-ux-fixes-1, the review's #24).
+        # +idle+ is true when the track is not playing: the info is of
+        # what it will play (Arrangement#idle_graph).
         InspectInfo = Data.define(:track, :tracks, :knobs, :nodes, :node, :code, :error, :loose, :hidden, :voices, :voice, :unfit, :document, :voice_knobs,
-                                  :build_knobs, :instrument) do
+                                  :build_knobs, :instrument, :idle) do
           def initialize(track:, tracks:, knobs:, nodes:, node:, code:, error:, loose: nil, hidden: {}.freeze, voices: [].freeze, voice: nil, unfit: 0, document: nil,
-                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil)
+                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false)
             super(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: node, code: code, error: error, loose: loose || knobs,
                   hidden: hidden, voices: voices, voice: voice, unfit: unfit, document: document, voice_knobs: voice_knobs, build_knobs: build_knobs,
-                  instrument: instrument)
+                  instrument: instrument, idle: idle)
           end
 
           # The selected NodeInfo, or nil.
@@ -165,19 +167,33 @@ module MB
           # Inspect.target), or nil without a session.  Never raises: a
           # graph that can't be read (one changing as it is walked) keeps
           # the last info for that track with +error+ set.
+          #
+          # A track that is not playing shows what it will play
+          # (Arrangement#idle_graph: its patch built, never played; +idle+
+          # is true): the playing tracks come first in +tracks+, then the
+          # set's others.
           def call(session, target = Inspect.target)
             target ||= {}
             graphs = session.respond_to?(:ui_graphs) ? session.ui_graphs : {}
-            tracks = graphs.keys.reject { |n| Session::Name.monitored(n) }.freeze
+            arr = session.respond_to?(:arrangement) ? session.arrangement : nil
+            idle_names = arr ? arr.tracks.keys - graphs.keys : []
+            tracks = (graphs.keys + idle_names).reject { |n| Session::Name.monitored(n) }.freeze
             track = pick_track(target[:track], tracks)
             return InspectInfo.new(track: nil, tracks: tracks, knobs: [].freeze, nodes: [].freeze, node: nil, code: nil, error: nil) unless track
 
-            roots = Inspect.roots(graphs[track])
+            idle = !graphs.key?(track)
+            graph = idle ? arr.idle_graph(track) : graphs[track]
+            unless graph
+              return InspectInfo.new(track: track, tracks: tracks, knobs: [].freeze, nodes: [].freeze, node: nil, code: nil, idle: true,
+                                     error: "#{track.inspect} is not playing, and its patch did not build from its clip or a test note".freeze)
+            end
+
+            roots = Inspect.roots(graph)
             entry = @cache[track]
             unless entry && entry[:roots].length == roots.length && entry[:roots].zip(roots).all? { |a, b| a.equal?(b) }
               entry = @cache[track] = { roots: roots, **Inspect.walk(roots) }
             end
-            @cache.select! { |k, _| graphs.key?(k) }
+            @cache.select! { |k, _| tracks.include?(k) }
 
             nodes = entry[:nodes]
             voices = entry[:voices]
@@ -201,7 +217,8 @@ module MB
             end
             InspectInfo.new(track: track, tracks: tracks, knobs: entry[:knobs], nodes: nodes, node: sel, code: entry[:code], error: nil,
                             loose: entry[:loose], hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
-                            voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track))
+                            voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
+                            idle: idle)
           rescue StandardError => e
             info = InspectInfo.new(track: track, tracks: tracks || [].freeze, knobs: entry&.[](:knobs) || [].freeze, nodes: entry&.[](:nodes) || [].freeze,
                                    node: nil, code: entry&.[](:code), error: "#{e.class}: #{e.message}".freeze)

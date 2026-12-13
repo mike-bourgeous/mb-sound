@@ -237,8 +237,9 @@ module MB
             unless hd && hd[0].equal?(info) && hd[1] == mode && hd[2] == hint
               idx = info.tracks.index(info.track)
               name = info.document || info.instrument # (a preset's document, else a library instrument's name: acid)
+              # (a track that isn't playing shows what it will play)
               hd = state[:header] = [info, mode, -hint, info.track.to_s.freeze, (name ? "  #{name}" : '').freeze,
-                                     "  #{idx ? idx + 1 : '?'}/#{info.tracks.length}".freeze, (mode ? "  #{hint}" : '').freeze].freeze
+                                     "  #{idx ? idx + 1 : '?'}/#{info.tracks.length}#{'  not playing' if info.idle}".freeze, (mode ? "  #{hint}" : '').freeze].freeze
             end
             x = c.text(0, 0, hd[3], :name)
             x = c.text(x, 0, hd[4], :text)

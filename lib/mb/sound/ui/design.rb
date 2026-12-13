@@ -84,6 +84,17 @@ module MB
             opened(session, name, instrument, created, clip_text || clip_name(clip), played, entry)
           end
 
+          # Plays track +name+ on MAIN as `design` plays a track that isn't
+          # playing: its clip, else its role's note on a loop.  Returns
+          # [what bg returned, what it plays].
+          def play_track(name)
+            tr = Session.current.arrangement.tracks[name] or raise ArgumentError, "no track #{name.inspect}"
+            clip = tr.clip
+            text = clip && clip_name(clip)
+            clip, text = default_clip_text(name, Arrangement::InstrumentPatch.entry_of(tr.patch)) unless clip
+            [MB::Sound.bg(name, clip), text]
+          end
+
           # Puts back the screen that was up before `design` (ui off when
           # none was).  Returns a line saying so.
           # True while track +name+ is in sound design: opened by `design`

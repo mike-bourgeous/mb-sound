@@ -96,7 +96,7 @@ module MB
           revert: 'turns its column\'s param back to the saved value (the light: differs from saved)',
           prev: 'loads the previous preset of the shelf onto the track', next: 'loads the next preset of the shelf',
           compare: 'while held, plays the saved sound (the tuned one again on release)',
-          audition: 'auditions the track\'s library entry', revert_all: 'turns every param back to the saved sound',
+          audition: 'auditions the track\'s library entry (a track not playing plays, as `design` plays it)', revert_all: 'turns every param back to the saved sound',
           ab: 'switches between the tuned and the saved sound (latched compare)',
           save: 'saves the tuned sound as a new preset (a bumped name)', save_over: 'saves the tuned sound over the loaded preset',
           reset: 'turns the encoder\'s param back to the saved value (wide view: pushes)',
@@ -230,6 +230,7 @@ module MB
           @messages = []
           @out = out
           @focus_hooks = [].freeze
+          @idle_track = false
           @rings_out = rings_out
           @ring_table = ring_table
           @lock = Mutex.new
@@ -325,7 +326,7 @@ module MB
           return "#{@focus.name.to_s.upcase}  #{name}  (no track: design :name, or surface.focus :design, track: :name)" unless @track
 
           view = p&.kind == :section && @sections.fetch(p.section, []).length <= 7 ? 'fits' : @view.to_s
-          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track})"
+          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})"
         end
 
         # The mapping as Ruby (every focus).
@@ -374,6 +375,8 @@ module MB
           return refresh_tracks(reason || :encoders) if @focus.tracks?
 
           @track = (@selected || @side.inspected_track) unless @fixed_track
+          # (a track that isn't playing shows what it will play: the title says so)
+          @idle_track = !!(@track && @side.respond_to?(:playing?) && !@side.playing?(@track))
           p = page
           faders = {}
           encoders = {}
@@ -932,7 +935,7 @@ module MB
               say("#{track} plays #{e&.name.inspect}")
               refresh
             end
-          when :audition then enqueue { @side.audition(track); say("auditioning #{track}'s preset") }
+          when :audition then enqueue { say(@side.audition(track)) }
           when :compare then start_compare(track)
           when :ab then @compare ? end_compare : start_compare(track, latched: true)
           when :save, :save_over
