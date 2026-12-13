@@ -35,6 +35,9 @@ RSpec.describe('Ctrl-C from the line that says so (bin/ sweep)', :aggregate_fail
     'bin/midi/midi_note_chart.rb' => [['--no-ui']],
     'bin/midi/sysex.rb' => [['capture', '--from', CTRL_C_SOURCE]],
     'bin/midi/midi_parameter_test.rb' => [[]],
+    # (the host of a MIDI bridge, its COMMAND the hub: the device is the
+    # spec's source and destination; midi-bridge-1)
+    'bin/midi/midi_bridge.rb' => [['--api', 'jack', CTRL_C_SOURCE, '--', 'bin/midi/midi_bridge.rb', '--hub']],
   }.freeze
 
   CTRL_C_PROMISE = /Ctrl-C (quits|stops)/
@@ -71,9 +74,12 @@ RSpec.describe('Ctrl-C from the line that says so (bin/ sweep)', :aggregate_fail
       ENV['MIDI_API'] = 'jack'
       ENV['NO_COLOR'] = '1'
       @source = MB::Sound::FastMIDI::Output.new(:jack, CTRL_C_SOURCE, nil, 'out')
+      # (a destination too, for scripts that open a device both ways)
+      @destination = MB::Sound::FastMIDI::Input.new(:jack, CTRL_C_SOURCE, nil, 'in', 16, nil)
     end
     after(:each) do
       @source&.close
+      @destination&.close
       MB::Sound::Jack.close
     end
 
