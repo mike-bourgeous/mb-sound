@@ -35,8 +35,10 @@ module MB
       #   127, momentary (`toggleoff`: note-on at press, note-on 0 at
       #   release) [15.5]: encoder pushes 1-8, the strip rows 33-40 and
       #   41-48, the user keys 49-52, the page keys 57-60.  An incoming
-      #   note-on above velocity 63 lights a button, 63 or less clears it;
-      #   the host sends 127 and 0 only.
+      #   note-on above velocity 63 lights a button, 63 or less clears it
+      #   (the document's "above the button's velocity div 2"; seen on the
+      #   unit, 2026-12-13: of 50, 51, 63, and 64 only 64 lit); the host
+      #   sends 127 and 0 only.
       # - `.showvalue off` everywhere: the four-digit display cannot show
       #   14-bit values (10000 shows as 0000) [14.2].
       # - No `$global` section (the unit's global settings are the
@@ -74,8 +76,8 @@ module MB
         # backward, cut lights all and goes out with the value, damp fans
         # out from the right).
         RING_STYLES = {
-          steps: '1dot', pan: 'pan', width: 'spread', level: 'bar', cutoff: 'cut',
-          resonance: 'qual', damping: 'damp', generic: '12dot',
+          steps: '1dot', pan: 'pan', width: 'spread', quality: 'qual', level: 'bar', lowpass: 'bar', highpass: 'cut',
+          generic: '12dot', reduction: 'damp',
         }.freeze
 
         # The base preset's ring style per encoder: E1-7 show a param of
