@@ -185,6 +185,9 @@ module MB
         # The longest lookahead (bars) the adaptive lookahead grows to.
         MAX_LOOKAHEAD = 2
 
+        # The grid :auto lookaheads are rounded up to (whole notes).
+        LOOKAHEAD_GRID = 65536
+
         # The adaptive lookahead (see #lookahead) runs blocks at least this
         # many times their recent slowest run ahead, plus SAFETY_SECONDS.
         SAFETY_FACTOR = 2
@@ -268,7 +271,12 @@ module MB
 
           min = bar * MIN_LOOKAHEAD
           wanted = @transport.whole_notes_of(slow * SAFETY_FACTOR + SAFETY_SECONDS)
-          value = MB::M.clamp(wanted.to_r, min, bar * MAX_LOOKAHEAD)
+          # (rounded up to LOOKAHEAD_GRID: Float#to_r's power-of-two
+          # denominator made every horizon a Rational of Bignums, and each
+          # comparison with an entry's time made more, about 20 a buffer
+          # in a demo song; jit-gc-1)
+          wanted = Rational((wanted * LOOKAHEAD_GRID).ceil, LOOKAHEAD_GRID)
+          value = MB::M.clamp(wanted, min, bar * MAX_LOOKAHEAD)
           @lookahead_cache = [bar, slow, wnps, value]
           value
         end

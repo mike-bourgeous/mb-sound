@@ -996,7 +996,9 @@ module MB
                 n = ons.length
                 while i < n
                   on = ons[i]
-                  on = 0r if first == 0 && on < 0 # (cycle 0's early notes play at 0)
+                  # (cycle 0's early notes play at 0; negative?, as comparing
+                  # a Rational with an Integer makes a Rational: jit-gc-1)
+                  on = 0r if first == 0 && on.negative?
                   best = on if on >= pos && (best.nil? || on < best)
                   off = offs[i]
                   best = off if off >= pos && (best.nil? || off < best)

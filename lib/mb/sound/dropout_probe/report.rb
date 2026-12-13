@@ -94,6 +94,7 @@ module MB
           gc_threads = t[:gc_by].sort_by { |_, v| -v }.map { |k, v| format('%s %.0f ms', k, v / 1e6) }.join(', ')
           out << format('GC: %d collections (%d major), %d steps of 0.1 ms or more, %.0f ms in all, longest step %.1f ms%s',
             t[:gc_collections], t[:gc_majors], t[:log][:gc_steps].to_i, t[:log][:gc_ns].to_i / 1e6, t[:log][:gc_max_ns].to_i / 1e6, gc_threads.empty? ? '' : " (#{gc_threads})")
+          out.concat(t[:gc_log].text_lines) if t[:gc_log]
           out << format('YJIT: %s', t[:yjit_ms] ? format('%.0f ms compiling', t[:yjit_ms]) : 'off')
           if (tr = t[:trace])
             out << format('Device: %d pulls, %d late (more than twice the period %.2f ms after the one before), longest between two %.1f ms; records lost %d writes, %d gaps, %d log',
@@ -186,7 +187,8 @@ module MB
               gvl_waits: hist_h(h[:gvl_wait]).merge(by: t[:gvl_by].transform_values { |v| (v / 1e6).round(3) },
                 longest: t[:gvl_top].map { |ns, at, holder| { ms: (ns / 1e6).round(3), t_s: ((at - t[:started_mono]) / 1e9).round(3), holder: holder } }),
               gc: { collections: t[:gc_collections], majors: t[:gc_majors], steps: t[:log][:gc_steps], ms: (t[:log][:gc_ns].to_i / 1e6).round(3),
-                    longest_ms: (t[:log][:gc_max_ns].to_i / 1e6).round(3), by: t[:gc_by].transform_values { |v| (v / 1e6).round(3) } },
+                    longest_ms: (t[:log][:gc_max_ns].to_i / 1e6).round(3), by: t[:gc_by].transform_values { |v| (v / 1e6).round(3) },
+                    kinds: t[:gc_log]&.summary },
               yjit_ms: t[:yjit_ms]&.round(3),
               device: t[:trace],
               log: t[:log],
@@ -198,6 +200,8 @@ module MB
             marks: matched_marks,
             stacks: @probe.stacks,
             dropouts: @dropouts.map { |d| dropout_h(d) },
+            gc_collections: t[:gc_log] ? t[:gc_log].to_a : [],
+            gc_seconds: t[:gc_log] ? t[:gc_log].seconds : [],
           }
         end
 

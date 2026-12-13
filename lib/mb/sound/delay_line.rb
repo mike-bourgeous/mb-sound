@@ -143,10 +143,7 @@ module MB
       # delay (it would output the delay unchanged).  Returns the smoothed
       # delays.
       def self.smooth(filter, delays)
-        if filter.is_a?(MB::Sound::Filter::LinearFollower)
-          min, max = delays.minmax
-          return delays if min == max && min == filter.peek
-        end
+        return delays if filter.is_a?(MB::Sound::Filter::LinearFollower) && filter.settled_at?(delays)
 
         filter.process(delays.dup.inplace).not_inplace!
       end

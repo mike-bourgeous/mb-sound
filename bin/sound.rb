@@ -117,6 +117,10 @@ puts MB::Sound::Help.welcome, ''
 # MB::Sound::DropoutMethods)
 MB::Sound::DropoutMethods.start_from_env
 
+# MB_SOUND_GC=quiet or lines sets `gc` (Ruby's major collections held off for
+# the set, or while each console line runs) for A/B runs
+MB::Sound::WarmUpMethods.gc_from_env
+
 # A line when the sound card opens (backend, rate, buffer, and how many frames
 # it pulls at a time), and a warning when it pulls more than the buffer; checked
 # after every console line, on the console's thread (MB::Sound::DeviceReport)

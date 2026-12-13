@@ -117,6 +117,19 @@ RSpec.describe('render-path allocations') do
       expect_budget(objects: 45, bytes: 3_800) # (before: 475, 33 kB; alloc-2: 126, 6.2 kB; dropouts-2: 34.0, 2.7 kB)
     end
 
+    # (jit-gc-1: in a demo song, a Rational per note per read of a
+    # generator's first cycle, and new lists and views every buffer in each
+    # delay network)
+    it 'a generator with notes off the beat, through a ping-pong delay' do
+      ctx do
+        gen = MB::Sound.generate(1.bar, values: [60], seed: 1) { |_cycle, _dice|
+          Array.new(12) { |i| [(2 * i + 1) / 32r, 1 / 32r, 60 + i % 7, 1] }
+        }
+        MB::Sound.bg(:gen, gen.synth(voices: 4) { |v| v.hz.triangle * v.amp_env(0.005, 0.05, 0.3, 0.05) }.ping_pong(0.15, feedback: 0.4))
+      end
+      expect_budget(objects: 55, bytes: 4_700) # (jit-gc-1: 71.0 objects, 5.4 kB before its fixes; 49.0, 4.2 kB after)
+    end
+
     it 'a modulated synth on dense_modulated.mid (8 busy voices, controllers and bend every 10 ms)' do
       MB::Sound.seed(0)
       ctx do

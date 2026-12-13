@@ -289,4 +289,29 @@ RSpec.describe('MB::Sound generator steering (G3)', :aggregate_failures) do
       session&.close
     end
   end
+
+  # (jit-gc-1: a demo song's render thread made a Rational for every note
+  # of every cycle-0 table read, comparing it with the Integer 0; 30% of
+  # its objects)
+  it "allocates no more in #edge_horizon for a cycle with many notes than for one with two" do
+    session = new_session
+    per_call = ->(notes) do
+      clip = MB::Sound::Session.with_context(session: session) {
+        MB::Sound.generate(1.bar, values: [60], seed: 1) { |_cycle, _dice| notes }
+      }
+      clip.edges(0, 1r / 2)
+      clip.edge_horizon(1r / 4)
+      GC.disable
+      a = GC.stat(:total_allocated_objects)
+      50.times { clip.edge_horizon(1r / 4) }
+      (GC.stat(:total_allocated_objects) - a) / 50.0
+    ensure
+      GC.enable
+    end
+    few = per_call.([[1r / 32, 1r / 16, 60, 1], [3r / 32, 1r / 16, 62, 1]])
+    many = per_call.(Array.new(24) { |i| [(2 * i + 1) / 64r, 1r / 64, 60 + i % 12, 1] })
+    expect(many).to be < few + 1 # (not one more per note; before, about 24 more)
+  ensure
+    session&.close
+  end
 end
