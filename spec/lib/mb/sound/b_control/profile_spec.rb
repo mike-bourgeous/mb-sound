@@ -42,6 +42,12 @@ RSpec.describe(MB::Sound::BControl::Profile) do
     expect(profile.decode(nrpn.(131, 16_383))).to eq([:fader3, :value, 1.0, 16_383])
     expect(profile.decode(nrpn.(264, 0))).to eq([:encoder8, :value, 0.0, 0])
     expect(profile.decode(nrpn.(140, 0))).to be_nil
+    # (an encoder set to increment/decrement: a burst of Data Increments,
+    # then a Decrement, each a step of STEP 14-bit units)
+    dec = MB::Sound::MIDI::ParamDecoder.new
+    burst = [0xBF, 99, 2, 0xBF, 98, 1, 0xBF, 96, 1, 0xBF, 96, 1, 0xBF, 96, 1, 0xBF, 97, 1]
+    steps = dec.decode(MB::Sound::MIDI::Event.parse_all(burst.pack('C*')), 1r).select { |e| e.type == :param }.map { |e| profile.decode(e) }
+    expect(steps).to eq([[:encoder1, :step, 128, nil]] * 3 + [[:encoder1, :step, -128, nil]])
     note = ->(*b) { MB::Sound::MIDI::Event.parse(b.pack('C*')) }
     expect(profile.decode(note.(0x9F, 52, 127))).to eq([:user4, :press, nil, 52])
     expect(profile.decode(note.(0x9F, 52, 0))).to eq([:user4, :release, nil, 52])
@@ -69,6 +75,7 @@ RSpec.describe(MB::Sound::BControl::Profile) do
     raw = ->(*b) { profile.decode_raw(b.pack('C*'), st) }
     expect([raw.(0xBF, 99, 1), raw.(0xBF, 98, 3), raw.(0xBF, 6, 127)]).to eq(%i[part part part])
     expect(raw.(0xBF, 38, 127)).to eq([:fader3, :value, 1.0, 16_383])
+    expect([raw.(0xBF, 96, 1), raw.(0xBF, 96, 0), raw.(0xBF, 97, 2)]).to eq([[:fader3, :step, 128, nil], [:fader3, :step, 128, nil], [:fader3, :step, -256, nil]])
     expect(raw.(0x9F, 33, 127)).to eq([:upper1, :press, nil, 33])
     expect(raw.(0x9F, 33, 0)).to eq([:upper1, :release, nil, 33])
     expect(raw.(0x90, 33, 127)).to be_nil # (another channel: the event path calls it stray)

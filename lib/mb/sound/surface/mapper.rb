@@ -148,6 +148,8 @@ module MB
           @follow = {}
           @pending = {}
           @previewed = {}
+          @rel = {}
+          @rel_at = {}
           @last_poll = -Float::INFINITY
           @last_diff = -Float::INFINITY
           @diffs = {}
@@ -432,6 +434,7 @@ module MB
         def handle(e)
           case e.type
           when :move then move(e)
+          when :step then step(e)
           when :press then press(e)
           when :release then release(e)
           when :hold then hold(e)
@@ -477,6 +480,28 @@ module MB
               @lock.synchronize { @follow[n] = [t, e.value] }
             end
           end
+        end
+
+        # A relative control's steps (an encoder sending increments and
+        # decrements; Event#value the signed count): a move from where the
+        # control is by the count times its step, 1 / (2**bits - 1) of the
+        # range.  During a gesture the position is the mapper's own (the
+        # session's lags the previews); otherwise the bound param's.
+        def step(e)
+          c = e.control
+          return unless c&.encoder? || c&.fader?
+
+          size = 1.0 / ((1 << (c.bits || 7)) - 1)
+          from = @rel[c.id] if @rel.key?(c.id) && (t = @rel_at[c.id]) && (e.time || @clock.call) - t < GAP
+          if from.nil?
+            b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[c.index] }
+            from = (b && @side.position(b.knob)) || @model.value(c.id) || CENTER
+          end
+          v = (from + e.value.to_f * size).clamp(0.0, 1.0)
+          @rel[c.id] = v
+          @rel_at[c.id] = e.time || @clock.call
+          @model.set(c.id, v) if c.ring # (the ring shows where it went)
+          move(Event.new(type: :move, control: c, value: v, raw: e.raw, time: e.time, shift: e.shift))
         end
 
         # A live move of +knob+ to +v+, at most every PREVIEW seconds per

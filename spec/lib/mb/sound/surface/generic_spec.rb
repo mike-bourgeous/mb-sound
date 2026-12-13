@@ -85,6 +85,14 @@ RSpec.describe(MB::Sound::Surface::Generic) do
     expect(model.counts[:stray]).to eq(stray + 1)
   end
 
+  it 'reads Data Increment and Decrement as steps of its 7-bit size' do
+    events = []
+    model.on_event { |e| events << e }
+    profile.bind(:encoder1, [:nrpn, 0, 300])
+    send_bytes([0xB0, 99, 2, 0xB0, 98, 44, 0xB0, 96, 1, 0xB0, 96, 1, 0xB0, 97, 1])
+    expect(events.map { |e| [e.type, e.control.id, e.value] }).to eq([[:step, :encoder1, 1], [:step, :encoder1, 1], [:step, :encoder1, -1]])
+  end
+
   it 'reads and writes its learned controls as Ruby data, never run' do
     profile.bind(:fader1, [:cc, 0, 7]).bind(:upper1, [:note, 9, 36]).bind(:encoder2, [:nrpn, 1, 300]).bind(:fader3, [:bend, 0, nil])
     text = profile.to_ruby

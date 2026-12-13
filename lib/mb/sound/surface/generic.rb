@@ -272,6 +272,10 @@ module MB
             return [c.id, on ? :press : :release, nil, k[2]]
           end
 
+          # (Data Increment and Decrement: steps of the control's own size,
+          # 1/127 of the range: its controls are 7-bit)
+          return [c.id, :step, e.param.step, nil] if e.type == :param && e.param.step
+
           v = case e.type
               when :param then (pv = e.param.value) && pv / 16_383.0
               when :bend then e.raw.to_i / 16_383.0
