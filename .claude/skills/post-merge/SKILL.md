@@ -155,3 +155,4 @@ A merge isn't finished until these are done, in this order, without being asked 
 - Readline's edited history (recalled entries keep edits; revert-all-at-newline, history-preserve-point, operate-and-get-next / Ctrl-O replays a block; bash erasedups), after batch 50 (2026-12-06)
 - W^X JIT memory (YJIT's per-page mprotect, SpiderMonkey's batching and its OS X remark, Intel MPK pkeys in V8, Apple Silicon's MAP_JIT + pthread_jit_write_protect_np; mac_ab.rb measures the mprotect toll), after batch 54 (2026-12-10)
 - Real-time allocators (TLSF's two-level bitmaps and O(1) malloc/free, SuperCollider's RTAlloc pool and memSize, Bencina's no-malloc rule; jemalloc's oversize_threshold slowed 8 MB+ blocks), after batch 56 (2026-12-13)
+- RTP-MIDI (RFC 6295, AppleMIDI sessions and Bonjour, macOS Audio MIDI Setup's Network window, rtpmidid on Linux, the recovery journal), after batches 57-59 (2026-12-13)
