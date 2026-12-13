@@ -21,6 +21,7 @@ RSpec.describe('Ctrl-C from the line that says so (bin/ sweep)', :aggregate_fail
   }.freeze
   CTRL_C_NOT_SCRIPT_LINES = {
     'lib/mb/sound/graph_node/ring_hint.rb' => "a console hint about play, which Pry's Ctrl-C handles",
+    'lib/mb/sound/reconnector.rb' => "a script's audio reconnect wait, not live input; reconnect_ports_spec's Ctrl-C example checks the promise (status 0, no backtrace)",
   }.freeze
 
   # The sweep: each script, the arguments that make it read live input
