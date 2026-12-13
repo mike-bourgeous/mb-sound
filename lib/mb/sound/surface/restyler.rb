@@ -39,7 +39,8 @@ module MB
           lines = ["rings: #{setting.inspect} (#{RingStyle::SETTINGS[setting]})"]
           w = [rows.map { |r| r.label.to_s.length }.max || 0, 8].max
           rows.each do |r|
-            lines << format("  E%d %-#{w}s %-9s %-5s from %-8s%s", r.n, r.label || '-', r.kind, r.style, r.source,
+            lines << format("  E%d %-#{w}s %-9s %-5s %-14s%s", r.n, r.label || '-', r.kind, r.style,
+                            r.source == :pages_differ ? 'generic: pages differ' : "from #{r.source}",
                             r.unit == r.style ? '' : " (the unit shows #{r.unit || 'unknown'})")
           end
           lines.join("\n")
@@ -64,8 +65,11 @@ module MB
 
         attr_reader :setting, :link, :last_status
 
-        # The kinds last reported ({ n => [kind, source] }; Mapper#ring_kinds).
-        def kinds = @lock.synchronize { @kinds }
+        # The kinds the setting takes from the last report ({ n => [kind,
+        # source] }): under :design in a track focus those decided across
+        # its pages (Mapper#aligned_ring_kinds), else the page's
+        # (Mapper#ring_kinds).
+        def kinds = @lock.synchronize { chosen_kinds }
 
         # +link+: a Surface::Link; +setting+: a RingStyle::SETTINGS key;
         # +out+ is called with messages; +thread+ false sends at once from
@@ -82,6 +86,7 @@ module MB
           @wanted = nil
           @sending = false
           @kinds = {}.freeze
+          @aligned = nil
           @due = nil
           @failed = nil
           @last_status = nil
@@ -94,11 +99,16 @@ module MB
         def available? = !@profile.ring_style(:generic).nil?
 
         # The mapper's report: +kinds+ ({ n => [kind, source] }) gathered for
-        # +reason+ (:focus, :page, :encoders, or :console: a command).
-        def want(kinds, reason)
-          styles = kinds.transform_values { |k, _| @profile.ring_style(k) }
-          @lock.synchronize { @kinds = kinds.freeze }
-          request(styles, reason)
+        # +reason+ (:focus, :page, :encoders, or :console: a command), and
+        # +aligned+, a track focus's kinds decided across its pages (nil in
+        # DESIGN): what :design gives there, set once on entering the focus
+        # (the maintainer, 2026-12-13), while :pages follows each page.
+        def want(kinds, reason, aligned = nil)
+          @lock.synchronize do
+            @kinds = kinds.freeze
+            @aligned = aligned&.freeze
+          end
+          request(reason)
         end
 
         # True when a refresh for +reason+ restyles under the setting.
@@ -114,16 +124,9 @@ module MB
         # the base styles back, the others the styles of the encoders
         # showing.
         def setting=(setting)
-          s = Mappings.check_ring_styles(setting)
-          styles = if s == :static
-                     @profile.base_rings
-                   else
-                     k = kinds
-                     k.empty? ? nil : k.transform_values { |kd, _| @profile.ring_style(kd) }
-                   end
           # (the setting and its request together: a report gathered under
           # the old setting can't land after them)
-          request(styles, nil, setting: s)
+          request(nil, setting: Mappings.check_ring_styles(setting))
         end
 
         # Forgets a waiting request (`surface.reload`: the base styles stay
@@ -205,12 +208,19 @@ module MB
 
         private
 
-        # Waits +styles+ to be sent, if the setting (+setting+: a new one,
-        # set here) restyles for +reason+ (nil: always).
-        def request(styles, reason, setting: nil)
+        # (under the lock) See #kinds.
+        def chosen_kinds = @setting == :design && @aligned ? @aligned : @kinds
+
+        # Waits the styles of the setting (+setting+: a new one, set here)
+        # to be sent, if it restyles for +reason+ (nil: always).
+        def request(reason, setting: nil)
           @lock.synchronize do
             @setting = setting if setting
-            return if styles.nil? || (reason && !applies?(reason))
+            return if reason && !applies?(reason)
+
+            k = chosen_kinds
+            styles = @setting == :static ? @profile.base_rings : (k.empty? ? nil : k.transform_values { |kd, _| @profile.ring_style(kd) })
+            return if styles.nil?
 
             @wanted = styles
             @due = @clock.call + COALESCE

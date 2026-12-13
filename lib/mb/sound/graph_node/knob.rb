@@ -648,11 +648,21 @@ module MB
         end
 
         def to_s
-          "Knob #{name.inspect} (#{value_string})"
+          "Knob #{name.inspect} (#{latest_value_string})"
         end
 
         def inspect
-          "#<Knob #{name.inspect} #{value_string}#{state_suffix}>"
+          "#<Knob #{name.inspect} #{latest_value_string}#{state_suffix}>"
+        end
+
+        # #value_string of #latest_value, "(queued)" after it when that
+        # differs from the value rendered (a Session that renders nothing
+        # yet: `turn :x, 0.5` in a fresh console prints "0.5 (queued)").
+        def latest_value_string
+          v = latest_value
+          return value_string if !v.is_a?(Numeric) || v == @value
+
+          "#{Knob.number(MB::M.sigfigs(v, 4))}#{@spec.unit ? " #{@spec.unit}" : ''} (queued)"
         end
 
         def pretty_print(q)

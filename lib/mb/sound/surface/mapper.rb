@@ -96,7 +96,7 @@ module MB
           revert: 'turns its column\'s param back to the saved value (the light: differs from saved)',
           prev: 'loads the previous preset of the shelf onto the track', next: 'loads the next preset of the shelf',
           compare: 'while held, plays the saved sound (the tuned one again on release)',
-          audition: 'auditions the track\'s library entry', revert_all: 'turns every param back to the saved sound',
+          audition: 'auditions the track\'s library entry (a track not playing plays, as `design` plays it)', revert_all: 'turns every param back to the saved sound',
           ab: 'switches between the tuned and the saved sound (latched compare)',
           save: 'saves the tuned sound as a new preset (a bumped name)', save_over: 'saves the tuned sound over the loaded preset',
           reset: 'turns the encoder\'s param back to the saved value (wide view: pushes)',
@@ -126,10 +126,12 @@ module MB
         end
 
         # Calls the block with the encoders' ring kinds ({ n => [kind,
-        # source] }, see #ring_kinds) and why they were gathered (:focus a
+        # source] }, see #ring_kinds), why they were gathered (:focus a
         # focus change, :page a DESIGN page or view or track change: the
-        # faders move too, :encoders a track focus's encoder page or bank)
-        # after every refresh, on the worker (Surface::Restyler#want).
+        # faders move too, :encoders a track focus's encoder page or bank),
+        # and in a track focus the kinds decided across its pages
+        # (#aligned_ring_kinds; else nil) after every refresh, on the
+        # worker (Surface::Restyler#want).
         # Replaces the last one; returns the block.
         def on_rings(&block)
           @rings_out = block
@@ -144,9 +146,10 @@ module MB
         # `ring:`), :set (the set's rings table), :param (the param's own
         # kind, RingStyle.kind), :generic (nothing better), :unbound (no
         # param), :frame (the master column's encoder 8: a level).
-        def ring_kinds
-          b = @lock.synchronize { @bindings[:encoders].dup }
-          p = page
+        # +b+ and +p+: another page's encoder bindings and Page (see
+        # #aligned_ring_kinds).
+        def ring_kinds(b = nil, p = page)
+          b ||= @lock.synchronize { @bindings[:encoders].dup }
           table = @ring_table&.call || {}
           (1..8).to_h do |n|
             next [n, %i[level frame]] if n == 8 && !p&.eight
@@ -166,6 +169,26 @@ module MB
 
             k = @side.ring_kind(eb.knob, filter: eb.filter)
             [n, [k, k == :generic ? :generic : :param]]
+          end
+        end
+
+        # A track focus's ring kinds decided per encoder across its pages
+        # (the maintainer, 2026-12-13: "Try to assign encoders such that they
+        # don't have to change styles across pages; otherwise generic if
+        # multiple pages are required and style alignment isn't possible"):
+        # an encoder whose pages all put one kind on it (pages where it
+        # turns nothing aside) gets that kind, else [:generic,
+        # :pages_differ].  Nil in a DESIGN focus.
+        def aligned_ring_kinds
+          return nil unless @focus.tracks?
+
+          per_page = @focus.pages.map { |pg| ring_kinds(track_encoders(pg), pg) }
+          (1..8).to_h do |n|
+            bound = per_page.map { |k| k[n] }.reject { |_, src| src == :unbound }
+            next [n, %i[generic unbound]] if bound.empty?
+            next [n, bound.first] if bound.map(&:first).uniq.length == 1
+
+            [n, %i[generic pages_differ]]
           end
         end
 
@@ -230,6 +253,7 @@ module MB
           @messages = []
           @out = out
           @focus_hooks = [].freeze
+          @idle_track = false
           @rings_out = rings_out
           @ring_table = ring_table
           @lock = Mutex.new
@@ -325,7 +349,7 @@ module MB
           return "#{@focus.name.to_s.upcase}  #{name}  (no track: design :name, or surface.focus :design, track: :name)" unless @track
 
           view = p&.kind == :section && @sections.fetch(p.section, []).length <= 7 ? 'fits' : @view.to_s
-          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track})"
+          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})"
         end
 
         # The mapping as Ruby (every focus).
@@ -374,6 +398,8 @@ module MB
           return refresh_tracks(reason || :encoders) if @focus.tracks?
 
           @track = (@selected || @side.inspected_track) unless @fixed_track
+          # (a track that isn't playing shows what it will play: the title says so)
+          @idle_track = !!(@track && @side.respond_to?(:playing?) && !@side.playing?(@track))
           p = page
           faders = {}
           encoders = {}
@@ -419,7 +445,29 @@ module MB
 
         def report_rings(reason)
           out = @rings_out or return
-          out.call(ring_kinds, reason)
+          out.call(ring_kinds, reason, aligned_ring_kinds)
+        end
+
+        # { column => Binding } of a track focus's page +p+ for the bank
+        # showing.
+        def track_encoders(p)
+          bank_tracks.each_with_object({}) do |(n, t), out|
+            k = track_encoder_knob(p&.section, t)
+            out[n] = SessionSide::Binding.new(knob: k, label: t.to_s, param: nil) if k
+          end
+        end
+
+        # Track +t+'s knob a track focus's page of +section+ puts on its
+        # encoder, or nil.
+        def track_encoder_knob(section, t)
+          case section
+          when :pan then @side.pan_knob(t)
+          when :key then @side.key_knob(t)
+          when :send_a then @side.send_knob(t, 0)
+          when :send_b then @side.send_knob(t, 1)
+          when :macro_a then @side.macro_knob(t, 0)
+          when :macro_b then @side.macro_knob(t, 1)
+          end
         end
 
         # Page keys: the current page steady (wide: slow blink), others off.
@@ -465,14 +513,7 @@ module MB
           bank_tracks.each do |n, t|
             Thread.pass # (let the render thread in between tracks)
             faders[n] = SessionSide::Binding.new(knob: @side.level_knob(t), label: t.to_s, param: nil)
-            k = case p&.section
-                when :pan then @side.pan_knob(t)
-                when :key then @side.key_knob(t)
-                when :send_a then @side.send_knob(t, 0)
-                when :send_b then @side.send_knob(t, 1)
-                when :macro_a then @side.macro_knob(t, 0)
-                when :macro_b then @side.macro_knob(t, 1)
-                end
+            k = track_encoder_knob(p&.section, t)
             encoders[n] = SessionSide::Binding.new(knob: k, label: t.to_s, param: nil) if k
           end
           @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
@@ -932,7 +973,7 @@ module MB
               say("#{track} plays #{e&.name.inspect}")
               refresh
             end
-          when :audition then enqueue { @side.audition(track); say("auditioning #{track}'s preset") }
+          when :audition then enqueue { say(@side.audition(track)) }
           when :compare then start_compare(track)
           when :ab then @compare ? end_compare : start_compare(track, latched: true)
           when :save, :save_over

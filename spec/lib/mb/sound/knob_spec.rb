@@ -47,11 +47,14 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
     within(s) { MB::Sound.turn(:lv, 0.6) } # (a Session that has rendered nothing: it waits)
     expect(k.value).to eq(0.2)
     expect(k.latest_value).to eq(0.6)
+    expect(k.inspect).to eq('#<Knob :lv 0.6 (queued)>') # (the console's print: what lands, marked)
+    expect(s.knob_info[:lv]).to eq('0.6 (queued) (0..1)')
     within(s) { s.preview_turn(:lv, 0.7) } # (a surface's or a pane's live move: a short glide)
     expect(k.latest_value).to eq(0.7)
     render(s, 4800)
     expect(k.value).to eq(0.7)
     expect(k.latest_value).to eq(0.7)
+    expect(k.inspect).to eq('#<Knob :lv 0.7>')
   ensure
     s&.close
   end

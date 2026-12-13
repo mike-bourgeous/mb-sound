@@ -874,7 +874,7 @@ module MB
         # A listing of the knobs: name => "800 Hz (100..8000 exp) cc74 -> 3000".
         def knob_info
           knobs.transform_values { |k|
-            parts = [k.value_string, "(#{GraphNode::Knob.number(k.range.begin)}..#{GraphNode::Knob.number(k.range.end)}#{k.spec.curve == :linear ? '' : " #{k.spec.curve}"})"]
+            parts = [k.latest_value_string, "(#{GraphNode::Knob.number(k.range.begin)}..#{GraphNode::Knob.number(k.range.end)}#{k.spec.curve == :linear ? '' : " #{k.spec.curve}"})"]
             parts << MIDI::ParamNumber.text(k.cc) if k.cc
             parts << '(7-bit)' if k.cc && k.bits == 7
             parts << 'following 14-bit pairs' if k.following_pair?
