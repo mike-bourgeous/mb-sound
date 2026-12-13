@@ -868,8 +868,9 @@ void mb_jack_close(void)
 
 // (segv-hunt-2: FastAudio.jack_info checked mb_jack_is_open, then each
 // getter checked again; a shutdown landing between made the name getter
-// return NULL, and the watch's look segfaulted making a String of it, 1 in
-// 62 kills of PipeWire inside the look.  After the one check, +client+
+// return NULL, and the watch's look segfaulted making a String of it: 7 in
+// 400 kills of PipeWire and 21 in 238 of jackd sent from inside the look,
+// under ASan; 0 in 400 and 0 in 272 after.  After the one check, +client+
 // stays valid: only mb_jack_close clears it, and libjack frees a client the
 // server dropped only inside a later jack_client_open, both on Ruby
 // threads holding the GVL, as callers of this do.)
