@@ -3,7 +3,8 @@
  * diode ladder (ruby_diode_ladder below), the state-variable filter,
  * ruby_svf below, the filter bank (GraphNode::FilterBank and Formant),
  * ruby_filter_bank (mb_filter_bank.h), and a phaser's allpass chain,
- * ruby_phaser, with a self-oscillating loop in ruby_phaser_osc).
+ * ruby_phaser, with a self-oscillating loop in ruby_phaser_osc), and a
+ * single-sideband frequency shifter, ruby_freq_shift.
  *
  * four_pole: a 4-pole resonant lowpass in the style of the CEM3379 (and
  * CEM3320): four one-pole OTA-C stages in a cascade with resonance feedback
@@ -1095,6 +1096,141 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
 	return out;
 }
 
+/*
+ * freq_shift: GraphNode::FrequencyShifter, a single-sideband (Bode)
+ * frequency shifter.  Two chains of first-order allpasses (the phase
+ * difference network of Filter::HilbertIIR, whose coefficients come in
+ * +coeffs+) turn the input into the two parts of an analytic signal, I + jQ
+ * (Q lags I by 90 degrees over the audio band); multiplied by a quadrature
+ * oscillator e^(j 2 pi phase), the real part I cos - Q sin moves every
+ * frequency up by the oscillator's frequency (down for a negative one).
+ *
+ * Each section is y = b (y1 - u) + x1 (H(z) = (z^-1 - b) / (1 - b z^-1),
+ * the Biquad(-b, 1, 0, -b, 0) of HilbertIIR), in double from section to
+ * section.  Each sample's oscillator reads the phase in cycles, which then
+ * advances by sign * hz / rate (hz a signal input; NaN reads as 0) and
+ * wraps to 0...1, so a moving frequency passes through zero.  The output is
+ * (1 - mix) x + mix (I cos - Q sin) as float32.
+ *
+ * +coeffs+ is a DFloat of 2 M values (the cosine chain's M coefficients,
+ * then the sine chain's), +state+ a DFloat of 4 M + 2 values (each
+ * section's last input and output, cosine chain first, then the phase and
+ * the samples since the last flush grid point, MB_FLUSH_GRID in mb_svf.h).
+ * Ruby mirror: MB::Sound::GraphNode::FrequencyShifter.process_ruby (the
+ * same operations; libm's sin and cos, which a compiler may merge into one
+ * sincos call, so specs compare within a tolerance).
+ */
+#define FREQ_SHIFT_MAX_SECTIONS 16
+
+static VALUE ruby_freq_shift(VALUE self, VALUE out, VALUE x, VALUE hz, VALUE sign_v, VALUE mix, VALUE coeffs, VALUE state, VALUE rate_v)
+{
+	if (CLASS_OF(out) != numo_cSFloat || RNARRAY_NDIM(out) != 1 || !RTEST(nary_check_contiguous(out))) {
+		rb_raise(rb_eArgError, "The output must be a contiguous 1D SFloat");
+	}
+	if (CLASS_OF(coeffs) != numo_cDFloat || RNARRAY_NDIM(coeffs) != 1 ||
+			RNARRAY_SHAPE(coeffs)[0] < 2 || RNARRAY_SHAPE(coeffs)[0] > 2 * FREQ_SHIFT_MAX_SECTIONS ||
+			RNARRAY_SHAPE(coeffs)[0] % 2 != 0 || !RTEST(nary_check_contiguous(coeffs))) {
+		rb_raise(rb_eArgError, "The coefficients must be a contiguous DFloat of 2 to %d values (two chains of equal length)", 2 * FREQ_SHIFT_MAX_SECTIONS);
+	}
+	long sections = (long)RNARRAY_SHAPE(coeffs)[0] / 2;
+	if (CLASS_OF(state) != numo_cDFloat || RNARRAY_NDIM(state) != 1 ||
+			RNARRAY_SHAPE(state)[0] != (size_t)(4 * sections + 2) || !RTEST(nary_check_contiguous(state))) {
+		rb_raise(rb_eArgError, "The frequency shifter state must be a contiguous DFloat of %ld values (four per coefficient pair, the phase, and the flush grid count)", 4 * sections + 2);
+	}
+	rb_check_frozen(out);
+	rb_check_frozen(state);
+
+	double rate = NUM2DBL(rate_v);
+	if (!(rate > 0) || !isfinite(rate)) {
+		rb_raise(rb_eArgError, "Sample rate must be positive and finite");
+	}
+	double sign = NUM2DBL(sign_v);
+
+	size_t length = RNARRAY_SHAPE(out)[0];
+	struct mb_signal xs, hs, ms;
+	mb_signal_input(&x, length, "The input", &xs);
+	mb_signal_input(&hz, length, "Frequency", &hs);
+	mb_signal_input(&mix, length, "Mix", &ms);
+
+	const double *cb = (const double *)(nary_get_pointer_for_read(coeffs) + nary_get_offset(coeffs));
+	double *st = (double *)(nary_get_pointer_for_write(state) + nary_get_offset(state));
+	float *op = mb_sfloat_ptr(out);
+
+	// state layout: [I x1 (M), I y1 (M), Q x1 (M), Q y1 (M), phase, flush count]
+	double *cx = st;
+	double *cy = st + sections;
+	double *sx = st + 2 * sections;
+	double *sy = st + 3 * sections;
+	const double *bc = cb;
+	const double *bs = cb + sections;
+
+	double phase = st[4 * sections];
+	if (!(phase >= 0.0 && phase < 1.0)) {
+		phase = 0.0;
+	}
+	long fk = 0;
+	double fkd = st[4 * sections + 1];
+	if (fkd >= 0 && fkd < MB_FLUSH_GRID) {
+		fk = (long)fkd;
+	}
+
+	double step = sign / rate;
+	double two_pi = 2.0 * M_PI;
+	for (size_t i = 0; i < length; i++) {
+		double xi = mb_signal_at(&xs, i);
+
+		double u = xi;
+		for (long j = 0; j < sections; j++) {
+			double y = bc[j] * (cy[j] - u) + cx[j];
+			cx[j] = u;
+			cy[j] = y;
+			u = y;
+		}
+		double re = u;
+
+		u = xi;
+		for (long j = 0; j < sections; j++) {
+			double y = bs[j] * (sy[j] - u) + sx[j];
+			sx[j] = u;
+			sy[j] = y;
+			u = y;
+		}
+		double im = u;
+
+		double angle = two_pi * phase;
+		double w = re * cos(angle) - im * sin(angle);
+		double m = mb_signal_at(&ms, i);
+		op[i] = (float)((1.0 - m) * xi + m * w);
+
+		double f = mb_signal_at(&hs, i);
+		if (isnan(f)) {
+			f = 0.0;
+		}
+		phase = phase + f * step;
+		phase = phase - floor(phase);
+		if (!(phase >= 0.0 && phase < 1.0)) {
+			// (phase - floor(phase) rounds to 1.0 just below an integer;
+			// an infinite frequency gives NaN)
+			phase = 0.0;
+		}
+
+		if (++fk >= MB_FLUSH_GRID) {
+			fk = 0;
+			for (long j = 0; j < 4 * sections; j++) {
+				mb_flush_value(&st[j]);
+			}
+		}
+	}
+	st[4 * sections] = phase;
+	st[4 * sections + 1] = (double)fk;
+
+	RB_GC_GUARD(x);
+	RB_GC_GUARD(hz);
+	RB_GC_GUARD(mix);
+
+	return out;
+}
+
 static VALUE ruby_self_osc_gain(VALUE self, VALUE r, VALUE db, VALUE k_max)
 {
 	return rb_float_new(fp_self_osc_gain(NUM2DBL(r), RTEST(db), NUM2DBL(k_max)));
@@ -1111,6 +1247,7 @@ void Init_fast_filter(void)
 	rb_define_module_function(fast_filter, "filter_bank", ruby_filter_bank, 6);
 	rb_define_module_function(fast_filter, "phaser", ruby_phaser, 11);
 	rb_define_module_function(fast_filter, "phaser_osc", ruby_phaser_osc, -1);
+	rb_define_module_function(fast_filter, "freq_shift", ruby_freq_shift, 8);
 	rb_define_module_function(fast_filter, "tan", ruby_tan, 1);
 	rb_define_module_function(fast_filter, "tanh", ruby_tanh, 1);
 	rb_define_module_function(fast_filter, "secant", ruby_secant, 2);

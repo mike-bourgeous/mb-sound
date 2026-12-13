@@ -39,6 +39,7 @@ module MB
         include BlendMethods
         include MasteringMethods
         include ModulationMethods
+        include FreqShiftMethods
         include TremoloMethods
         include SlotMethods
         include SignalEventMethods
