@@ -138,7 +138,10 @@ module MB
           print_end
           self
         rescue StandardError => e
-          @lock.synchronize { finish(:error, "#{e.class}: #{e.message}") if @state == :sending }
+          # (the bridge's errors say what happened in words: "refused by
+          # the bridge: storing ... needs --allow upload,store on the host")
+          text = e.is_a?(Bridge::Error) ? e.message : "#{e.class}: #{e.message}"
+          @lock.synchronize { finish(:error, text) if @state == :sending }
           print_end
           self
         ensure

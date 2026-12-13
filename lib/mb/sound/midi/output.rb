@@ -108,6 +108,11 @@ module MB
             @output = FastAudio::JackMIDIOutput.new(client, @port_name, queue_bytes)
             @jack_generation = Jack.generation
             FastAudio.jack_connect(@output.port_name, @connected_to) if @connected_to
+          elsif @api == :bridge
+            raise ArgumentError, 'a bridged MIDI device has no virtual port: name the device (connect:)' unless @connected_to
+
+            @port_name = @connected_to
+            @output = Bridge::ClientOutput.new(Bridge.hub_for(@connected_to, :output))
           else
             @port_name = port_name || (@api == :core && connect.nil? ? client : 'midi_out')
             @output = Input.rtmidi_quietly { FastMIDI::Output.new(@api, client, index, @port_name) }
@@ -210,6 +215,8 @@ module MB
         # This output's port: the full JACK name (client:port), or a
         # description of the RtMidi port.
         def port
+          return @port_name if @api == :bridge
+
           @api == :jack ? (@output.port_name || "#{Jack.client_name}:#{@port_name}") : "#{DeviceOutput.client_name}:#{@port_name} (virtual)"
         end
 

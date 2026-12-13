@@ -233,6 +233,44 @@ module MB
         :part
       end
 
+      # What +bytes+ would do to a unit, for the MIDI bridge's rules
+      # (MIDI::SysEx.register's +classify+; MIDI::Bridge::Policy): :read
+      # for the requests (identity, data, global setup, preset names,
+      # snapshot), :upload for a BCL line, :store for `$store`, :recall for
+      # `$recall`, :global for the `$global` section's lines, :select for
+      # selecting a preset, :firmware for the firmware commands (34, 35:
+      # whatever the model byte says), :other for the rest (replies,
+      # identity answers, text, unknown commands, other Behringer
+      # devices); nil for other manufacturers.  +state+ (a Hash kept per
+      # device by the caller) remembers the section of the chain being
+      # sent, from its first line ($rev, index 0) on.
+      def classify(bytes, state = {})
+        return nil unless bytes.length >= 7 && bytes[0] == 0xF0 && bytes[1, 3] == BEHRINGER
+        return :firmware if [0x34, 0x35].include?(bytes[6])
+        return :other unless MODELS.key?(bytes[5])
+
+        case bytes[6]
+        when 0x01, 0x40, 0x41, 0x42, 0x43 then :read
+        when 0x22 then :select
+        when LINE
+          l = line(bytes) or return :other
+          state[:section] = nil if l.index == 0
+          word = l.text.strip.split(/[\s;]/).first.to_s
+          if word.start_with?('$')
+            state[:section] = word
+            case word
+            when '$store' then :store
+            when '$recall' then :recall
+            when '$global' then :global
+            else :upload
+            end
+          else
+            state[:section] == '$global' ? :global : :upload
+          end
+        else :other
+        end
+      end
+
       # A file-name part for messages of their own.
       def slug(bytes)
         return nil unless b_control?(bytes)
@@ -307,4 +345,5 @@ MB::Sound::MIDI::SysEx.register(
   request: MB::Sound::BControl.method(:request),
   handshake: MB::Sound::BControl::Handshake,
   ports: MB::Sound::BControl::PORTS,
+  classify: MB::Sound::BControl.method(:classify),
 )

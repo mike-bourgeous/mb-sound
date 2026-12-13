@@ -11,13 +11,13 @@ module AudioIOBoundary
   FILES = (
     %w[array_input background_output concealment device_input device_output exit_close ffmpeg_input ffmpeg_output
        input_buffer_wrapper output_buffer_wrapper io_base io_input io_output jack null_input null_output device_output/queue_rule reconnector].map { |f| "mb/sound/#{f}.rb" } +
-    %w[event event_log source file_source live_source input output connection_wait ports virtual_input midi_file control_map realtime_reader tempo_map].map { |f| "mb/sound/midi/#{f}.rb" }
+    %w[event event_log source file_source live_source input output connection_wait ports virtual_input midi_file control_map realtime_reader tempo_map bridge].map { |f| "mb/sound/midi/#{f}.rb" }
   ).freeze
 
   EXT_DIRS = %w[ext/mb/sound/fast_audio ext/mb/sound/fast_midi].freeze
 
   # Libraries the files may require (the standard library and gems).
-  REQUIRES = %w[set json time shellwords forwardable tempfile builder midilib].freeze
+  REQUIRES = %w[set json time shellwords forwardable tempfile builder midilib socket tmpdir].freeze
   # Constants of those libraries, loaded only when used.
   EXTERNAL = %w[Builder].freeze
 

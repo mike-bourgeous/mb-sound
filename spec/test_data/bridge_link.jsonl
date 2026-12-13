@@ -1,0 +1,5 @@
+{"type":"header","format":"mb-sound MIDI event log","version":1,"script":"midi_bridge.rb","timing":"exact","rate":null,"sources":["synthetic:surface out"],"start":"2026-12-12T23:00:00.000-07:00","mb_sound":"0.12.0","bridge":{"version":1,"role":"host","api":"jack","in":"synthetic:surface out","out":"synthetic:surface in","clock":{"kind":"monotonic","origin":1000.0},"allow":[]}}
+{"time":0.1,"port":0,"bytes":"B0 51 40","ch":1,"kind":"cc","number":81,"value":64}
+{"time":0.125,"port":0,"bytes":"B0 51 41","ch":1,"kind":"cc","number":81,"value":65}
+{"time":0.2,"port":0,"bytes":"F0 7E 00 06 02 00 20 32 14 00 01 00 01 00 00 F7","kind":"sysex","length":16}
+{"bridge":"bye","reason":"the host stopped (a synthetic link)"}
