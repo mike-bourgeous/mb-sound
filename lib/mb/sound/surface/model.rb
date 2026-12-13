@@ -81,13 +81,13 @@ module MB
 
         # Calls the block with each Event (from the link's thread).
         def on_event(&block)
-          @lock.synchronize { @listeners << block }
+          @lock.synchronize { @listeners = (@listeners + [block]).freeze }
           block
         end
 
         # Stops calling +block+.
         def off_event(block)
-          @lock.synchronize { @listeners.delete(block) }
+          @lock.synchronize { @listeners = (@listeners - [block]).freeze }
         end
 
         # A value 0..1 of fader or encoder +id+ (nil before any).
@@ -326,15 +326,21 @@ module MB
           @sink&.call(c, :value, v)
         end
 
+        # (a busy surface moves hundreds of times a second: nothing here
+        # allocates but the events themselves; listeners are replaced, never
+        # changed in place, so the list read under the lock stays whole)
         def dispatch(events)
           return if events.empty?
 
-
           listeners = @lock.synchronize do
-            @recent.concat(events.reject { |e| e.type == :stray && @recent.last&.type == :stray })
-            @recent.shift(@recent.length - 32) if @recent.length > 32
-            events.each { |e| @counts[e.type] += 1 }
-            @listeners.dup
+            events.each do |e|
+              @counts[e.type] += 1
+              next if e.type == :stray && @recent.last&.type == :stray
+
+              @recent << e
+              @recent.shift if @recent.length > 32
+            end
+            @listeners
           end
           events.each { |e| listeners.each { |l| l.call(e) } }
         end

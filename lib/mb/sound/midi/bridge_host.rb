@@ -25,7 +25,12 @@ module MB
             @since = now
             return raw if raw.empty?
 
-            out = raw.map do |stamp, data|
+            # (each entry's time written in place: the reader's entries are
+            # fresh Arrays of its own, and a busy surface reads thousands a
+            # second; the times replace the input's stamps)
+            out = raw
+            out.each do |m|
+              stamp = m[0]
               d = if frames
                     prev = @frame
                     @frame = stamp
@@ -36,7 +41,7 @@ module MB
               t = d ? @t + d : now
               t = now if t > now
               @t = t
-              [t, data]
+              m[0] = t
             end
 
             if since && out.last[0] < since - @slack
