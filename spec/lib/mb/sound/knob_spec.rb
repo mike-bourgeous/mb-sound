@@ -40,6 +40,27 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
 
   # ux-fix-1 item 11: unknown names list what there is and suggest
 
+
+  it 'returns a track turn\'s entry (it returned nil), saying while nothing plays that the knob takes it then; names a track param\'s spelling' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: :virtual, buffer_size: 800), buffer_size: 800) # (realtime, never started)
+    within(s) do
+      MB::Sound.knob(:"bass/cutoff", 80, range: 20..2000)
+      e = MB::Sound.turn(:bass, cutoff: 900)
+      expect(e).to be_a(MB::Sound::Session::Journal::Entry)
+      expect(e.inspect).to eq('#<turn :"bass/cutoff" landed 1:1 (the knob takes it once something plays)>')
+      expect(MB::Sound.turn(:"bass/cutoff", 950).to_s).to end_with('(the knob takes it once something plays)')
+      expect(s.knob_named(:"bass/cutoff").latest_value).to eq(950)
+      expect { MB::Sound.turn(:cutoff, 900) }.to raise_error(ArgumentError, /No knob :cutoff \(:"bass\/cutoff" is named so: `turn :bass, cutoff: value` turns it/)
+    end
+    n = new_session # (non-realtime: renders print no such note)
+    within(n) do
+      MB::Sound.knob(:"bass/cutoff", 80, range: 20..2000)
+      expect(MB::Sound.turn(:bass, cutoff: 900).inspect).to eq('#<turn :"bass/cutoff" landed 1:1>')
+    end
+  ensure
+    s&.close
+    n&.close
+  end
   it 'gives a reader the value its queued changes land on (latest_value) before anything renders, the rendered one after' do
     s = new_session
     k = within(s) { MB::Sound.knob(:lv, 0.2, range: 0.0..1.0) }

@@ -598,6 +598,9 @@ module MB
             end
           end
           @arrangement.turn_build_knobs(build, tracks, point: point) unless build.empty?
+          # (true: the console's `turn :bass, cutoff: 900` returned nil, the
+          # value its command returns, so it printed nil though it landed)
+          true
         end
 
         # Ruby's own error for Symbol keys that aren't keywords of #turn (the
@@ -942,6 +945,14 @@ module MB
           names = @knob_lock.synchronize { @knobs.keys }
           how = define ? "; `knob #{name.inspect}, value, range: lo..hi` makes one" : ''
           return " (no knobs yet#{how})" if names.empty?
+          # (a track param's short name, `turn :cutoff, 900`: name its
+          # track's knob; the console's spelling is `turn :bass, cutoff: 900`)
+          owned = names.select { |n| x = Session::Name[n] rescue nil; x && x.leaf.to_s == name.to_s && x.owner != x.leaf }
+          unless owned.empty?
+            first = Session::Name[owned.first]
+            return " (#{owned.map(&:inspect).join(', ')} #{owned.length == 1 ? 'is' : 'are'} named so: " \
+                   "`turn #{first.owner.inspect}, #{first.leaf}: value` turns #{owned.length == 1 ? 'it' : 'the first'}#{how})"
+          end
           " (knobs: #{names.map(&:inspect).join(', ')}#{how})#{Form.suggest(name, names)}"
         end
 

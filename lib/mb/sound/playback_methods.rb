@@ -1974,12 +1974,19 @@ module MB
         else
           value, changes = session.command(label) { command.call(session, time) }
           return value if kind.nil? || value.nil?
+          # (a turn in a Session that renders nothing yet says that its knob
+          # takes it once something plays)
+          idle = kind == :turn && session.realtime? && !session.running?
           if all
             entries = (changes || []).select { |c| c.kind == kind }.map { |c| session.journal[c.seq] }
             return value if entries.empty?
+            entries = entries.map { |e| e.landed? ? e.waiting : e } if idle
             return entries.length == 1 ? entries.first : entries
           end
-          changes&.reverse&.find { |c| c.kind == kind }&.then { |c| session.journal[c.seq] } || value
+          e = changes&.reverse&.find { |c| c.kind == kind }&.then { |c| session.journal[c.seq] }
+          return value unless e
+
+          idle && e.landed? ? e.waiting : e
         end
       end
 
