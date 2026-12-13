@@ -23,6 +23,7 @@
 
 #include <stdatomic.h>
 #include <pthread.h>
+#include <fcntl.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -3893,6 +3894,17 @@ struct jack_midi {
 	pthread_mutex_t lock;
 	pthread_cond_t ready;
 	int interrupted;
+
+	// Input only, once #wake_fd is asked (midi-wait-c-1): a pipe whose
+	// read end becomes readable when messages are queued, written by a
+	// helper thread that waits on +ready+ (the process callback never
+	// writes to a file descriptor), so a reader can wait on it.
+	int wake[2];
+	_Atomic int wake_pending;
+	_Atomic unsigned arrivals; // (the process callback: one more per cycle with messages)
+	pthread_t waker;
+	int waker_running;
+	int waker_stop;
 };
 
 static void ring_put(struct jack_midi *m, size_t pos, const uint8_t *src, size_t n)
@@ -4003,9 +4015,10 @@ static void midi_in_process(struct mb_jack_unit *unit, uint32_t nframes)
 	}
 
 	atomic_store_explicit(&m->write_pos, wp, memory_order_release);
+	atomic_fetch_add_explicit(&m->arrivals, 1, memory_order_release);
 
 	if (pthread_mutex_trylock(&m->lock) == 0) {
-		pthread_cond_signal(&m->ready);
+		pthread_cond_broadcast(&m->ready); // (a blocking #read and the wake helper)
 		pthread_mutex_unlock(&m->lock);
 	}
 }
@@ -4152,12 +4165,35 @@ static void midi_jack_shutdown(struct mb_jack_unit *unit)
 	}
 }
 
+// Stops the wake helper and closes its pipe (see #wake_fd).
+static void jack_midi_wake_stop(struct jack_midi *m)
+{
+	if (m->pid != getpid()) {
+		return;
+	}
+	if (m->waker_running) {
+		pthread_mutex_lock(&m->lock);
+		m->waker_stop = 1;
+		pthread_cond_broadcast(&m->ready);
+		pthread_mutex_unlock(&m->lock);
+		pthread_join(m->waker, NULL);
+		m->waker_running = 0;
+	}
+	for (int i = 0; i < 2; i++) {
+		if (m->wake[i] >= 0) {
+			close(m->wake[i]);
+		}
+		m->wake[i] = -1;
+	}
+}
+
 static void jack_midi_release(struct jack_midi *m)
 {
 	atomic_store(&m->open, 0);
 	if (m->pid == getpid()) {
 		mb_jack_detach(&m->unit);
 	}
+	jack_midi_wake_stop(m);
 }
 
 static void jack_midi_free(void *ptr)
@@ -4196,6 +4232,7 @@ static VALUE jack_midi_alloc(VALUE klass)
 		rb_raise(rb_eNoMemError, "Could not allocate JACK MIDI");
 	}
 	m->pid = getpid();
+	m->wake[0] = m->wake[1] = -1;
 	pthread_mutex_init(&m->lock, NULL);
 	pthread_cond_init(&m->ready, NULL);
 	return TypedData_Wrap_Struct(klass, &jack_midi_type, m);
@@ -4359,6 +4396,91 @@ static void unblock_midi_wait(void *arg)
  * cycle it arrived in, and its bytes as a binary String.  With +blocking+,
  * waits (without the GVL) for at least one message.
  */
+// The wake helper's thread (see #wake_fd): a byte into the pipe whenever
+// messages are queued and the reader has not been woken for them yet.
+static void *jack_midi_waker(void *arg)
+{
+	struct jack_midi *m = arg;
+	pthread_mutex_lock(&m->lock);
+	while (!m->waker_stop) {
+		unsigned seen = atomic_load_explicit(&m->arrivals, memory_order_acquire);
+		if (midi_queued(m) > 0 && atomic_exchange(&m->wake_pending, 1) == 0) {
+			char b = 1;
+			ssize_t r = write(m->wake[1], &b, 1);
+			(void)r;
+		}
+		// (the process callback broadcasts when messages arrive, but its
+		// trylock skips the broadcast while this thread holds the lock:
+		// messages that came meanwhile are seen here, and the timeout covers
+		// the last instructions before the wait)
+		struct timespec ts;
+		clock_gettime(CLOCK_REALTIME, &ts);
+		ts.tv_nsec += 10000000;
+		if (ts.tv_nsec >= 1000000000) {
+			ts.tv_sec++;
+			ts.tv_nsec -= 1000000000;
+		}
+		if (atomic_load_explicit(&m->arrivals, memory_order_acquire) != seen) {
+			continue;
+		}
+		pthread_cond_timedwait(&m->ready, &m->lock, &ts);
+	}
+	pthread_mutex_unlock(&m->lock);
+	return NULL;
+}
+
+// Empties the wake pipe and clears its flag (before reading the ring).
+static void jack_midi_wake_drain(struct jack_midi *m)
+{
+	if (m->wake[0] < 0) {
+		return;
+	}
+	char junk[64];
+	while (read(m->wake[0], junk, sizeof(junk)) > 0) {
+	}
+	atomic_store(&m->wake_pending, 0);
+}
+
+/*
+ * call-seq:
+ *   input.wake_fd -> Integer
+ *
+ * The read end of a pipe that becomes readable when messages are queued
+ * (#read and #read_into empty it), for a reader that waits (IO.select,
+ * IO#wait_readable) instead of polling.  The first call starts a helper
+ * thread that turns the process callback's signal into the pipe's byte
+ * (the callback itself never writes to a file descriptor).  Closed with
+ * the input.
+ */
+static VALUE jack_midi_wake_fd(VALUE self)
+{
+	struct jack_midi *m = get_jack_midi(self);
+	jack_midi_check_open(m);
+	if (m->output) {
+		rb_raise(rb_eIOError, "This is a MIDI output");
+	}
+	if (m->wake[0] < 0) {
+		if (pipe(m->wake) != 0) {
+			m->wake[0] = m->wake[1] = -1;
+			rb_sys_fail("Creating the JACK MIDI input's wake pipe");
+		}
+		for (int i = 0; i < 2; i++) {
+			fcntl(m->wake[i], F_SETFL, fcntl(m->wake[i], F_GETFL) | O_NONBLOCK);
+			fcntl(m->wake[i], F_SETFD, FD_CLOEXEC);
+		}
+		m->waker_stop = 0;
+		atomic_store(&m->wake_pending, 0);
+		if (pthread_create(&m->waker, NULL, jack_midi_waker, m) != 0) {
+			close(m->wake[0]);
+			close(m->wake[1]);
+			m->wake[0] = m->wake[1] = -1;
+			rb_raise(cError, "Could not start the JACK MIDI input's wake helper");
+		}
+		m->waker_running = 1;
+	}
+	return INT2NUM(m->wake[0]);
+}
+
 static VALUE jack_midi_read(VALUE self, VALUE blocking)
 {
 	struct jack_midi *m = get_jack_midi(self);
@@ -4367,6 +4489,7 @@ static VALUE jack_midi_read(VALUE self, VALUE blocking)
 		rb_raise(rb_eIOError, "This is a MIDI output");
 	}
 
+	jack_midi_wake_drain(m);
 	while (RTEST(blocking) && midi_queued(m) == 0) {
 		m->interrupted = 0;
 		rb_thread_call_without_gvl(wait_for_midi, m, unblock_midi_wait, m);
@@ -4420,6 +4543,7 @@ static VALUE jack_midi_read_into(VALUE self, VALUE list)
 	}
 	Check_Type(list, T_ARRAY);
 	rb_check_frozen(list);
+	jack_midi_wake_drain(m);
 
 	size_t rp = atomic_load_explicit(&m->read_pos, memory_order_relaxed);
 	size_t wp = atomic_load_explicit(&m->write_pos, memory_order_acquire);
@@ -4693,6 +4817,7 @@ static void init_jack_midi(VALUE fast_audio)
 	rb_define_method(input, "initialize", jack_midi_in_initialize, 3);
 	rb_define_method(input, "read", jack_midi_read, 1);
 	rb_define_method(input, "read_into", jack_midi_read_into, 1);
+	rb_define_method(input, "wake_fd", jack_midi_wake_fd, 0);
 
 	jack_midi_empty_read = rb_obj_freeze(rb_ary_new());
 	rb_gc_register_address(&jack_midi_empty_read);

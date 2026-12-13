@@ -145,9 +145,26 @@ module MB
           def run
             until @ended
               step
-              @link.wait_readable(0.001) unless @ended
+              wait_for_input unless @ended
             end
             @ended
+          end
+
+          # Seconds the host waits for the device or the link at most (its
+          # timers: the status line, the device watch).
+          WAIT = 0.25
+
+          # Waits in one IO.select for the device (MIDI::Input#to_io: its
+          # reader's wake pipe) and the link (and the link's writer while
+          # lines wait to go), WAIT at most; a device without an IO is
+          # polled every millisecond as before (midi-wait-c-1).
+          def wait_for_input
+            dev = @input.respond_to?(:to_io) ? @input.to_io : nil
+            return @link.wait_readable(0.001) unless dev
+
+            IO.select([dev, @link.reader], @link.pending > 0 ? [@link.writer] : nil, nil, WAIT)
+          rescue IOError, SystemCallError
+            nil
           end
 
           # One pass: messages from the device to the link, lines from the

@@ -66,6 +66,41 @@ RSpec.describe('MB::Sound::FastMIDI', :aggregate_failures) do
       input.read
     end
 
+    it 'wakes a waiting reader through its pipe instead of a poll, with the deltas RtMidi gives, and counts what its queue drops' do
+      output
+      input = open_input
+      wait_for_connection(input)
+      io = IO.for_fd(input.wake_fd, autoclose: false)
+      expect(io.wait_readable(0.05)).to be_nil # (idle: nothing to wake for)
+      t1 = MB::U.clock_now
+      output.send_bytes([0x90, 60, 1].pack('C*'))
+      expect(io.wait_readable(2)).not_to be_nil
+      first = input.read
+      expect(first.map(&:last)).to eq([[0x90, 60, 1].pack('C*')])
+      expect(io.wait_readable(0.05)).to be_nil # (emptied by the read)
+      t2 = MB::U.clock_now
+      output.send_bytes([0x80, 60, 0].pack('C*'))
+      expect(io.wait_readable(2)).not_to be_nil
+      second = input.read
+      # (RtMidi's delta: seconds since the previous message, as its queue gave it)
+      expect(second.first[0]).to be_within(0.05).of(t2 - t1)
+
+      # (a flood past the queue: 100 messages of 64 bytes and one longest)
+      sent = 2000
+      sent.times { |i| output.send_bytes([0xB0, 7, i & 127].pack('C*')) }
+      got = 0
+      deadline = MB::U.clock_now + 3
+      while MB::U.clock_now < deadline
+        n = input.read.length
+        got += n
+        break if got + input.dropped >= sent
+        io.wait_readable(0.2)
+      end
+      expect(got + input.dropped).to eq(sent)
+    ensure
+      input&.close
+    end
+
     it 'reads into a reused list, and an idle read allocates nothing' do
       output
       input = open_input

@@ -231,6 +231,8 @@ module MB
         # chose the source, e.g. MIDI::SysExCapture).
         def initialize(connect: nil, port_name: nil, api: nil, queue_size: 1024, max_message: nil, from_env: true)
           @api = self.class.api(api)
+          @wake_io = nil
+          @wake_src = nil
           connect = ENV['MIDI_DEVICE'] if from_env && ENV['MIDI_DEVICE'] && !ENV['MIDI_DEVICE'].empty?
           client = DeviceOutput.client_name
 
@@ -387,8 +389,42 @@ module MB
         # Closes the port.  Safe to call more than once.
         def close
           @input.close
+          @wake_io = nil # (never closed here: the C reader owns its pipe)
           DeviceOutput.track(self, false)
           nil
+        end
+
+        # An IO that becomes readable when a message arrives (midi-wait-c-1:
+        # the C reader's wake pipe, FastMIDI::Input#wake_fd and
+        # FastAudio::JackMIDIInput#wake_fd; a bridged input's socket), for
+        # IO.select beside other IOs; nil for an input without one (then
+        # poll).  Empty it by reading (#read_raw, #read_raw_into).
+        def to_io
+          src = @input
+          return @wake_io if @wake_io && @wake_src.equal?(src)
+
+          @wake_src = src
+          @wake_io = if src.respond_to?(:wake_fd)
+                       IO.for_fd(src.wake_fd, autoclose: false)
+                     elsif src.respond_to?(:to_io)
+                       src.to_io
+                     end
+        rescue FastAudio::Error, IOError, SystemCallError
+          @wake_io = nil
+        end
+
+        # Waits up to +timeout+ seconds for a message (without polling where
+        # #to_io has an IO; else sleeps +timeout+).  True when something may
+        # be there to read.
+        def wait_readable(timeout)
+          io = to_io
+          unless io
+            sleep(timeout)
+            return true
+          end
+          !io.wait_readable(timeout).nil?
+        rescue IOError, SystemCallError
+          true # (a closed or reopened reader: read and see)
         end
 
         def closed?

@@ -434,6 +434,9 @@ module MB
 
           def dropped = 0
 
+          # The hub's socket (readable when lines arrive; MIDI::Input#to_io).
+          def to_io = @sock
+
           def close
             return if @closed
 
