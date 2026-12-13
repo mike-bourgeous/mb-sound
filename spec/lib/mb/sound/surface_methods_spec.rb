@@ -6,7 +6,7 @@ require_relative '../../../support/fake_surface'
 RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
   let(:ui) { MB::Sound::UI }
 
-  def draw(w = 76, h = 11)
+  def draw(w = 76, h = 16)
     grid = MB::Term::Cells.new(w, h)
     ui.panes.fetch(:surface).draw(ui::Canvas.new(grid, 0, 0, w, h), ui_fake_snapshot, { title_in_rule: true })
     grid.to_text(:none).lines.map(&:rstrip)

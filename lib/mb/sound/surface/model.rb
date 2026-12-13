@@ -55,11 +55,13 @@ module MB
           @clock = clock || -> { MB::U.clock_now }
           @lock = Mutex.new
           @values = {}
+          @shown = {}
           @leds = {}
           @led_lit = {}
           @pressed = {}
           @holds = {}
           @quiet_until = {}
+          @last_input = {}
           @guard_until = {}
           @deferred = {}
           @listeners = []
@@ -90,6 +92,9 @@ module MB
 
         # A value 0..1 of fader or encoder +id+ (nil before any).
         def value(id) = @lock.synchronize { @values[id] }
+
+        # When control +id+ last moved or was pressed (seconds), or nil.
+        def last_input(id) = @lock.synchronize { @last_input[id] }
 
         # The LED state of +id+.
         def led_state(id) = @lock.synchronize { @leds[id] || :off }
@@ -148,6 +153,8 @@ module MB
           raise ArgumentError, "LED states are #{LEDS.map(&:inspect).join(', ')} (got #{state.inspect})" unless LEDS.include?(state)
 
           @lock.synchronize do
+            next if @leds[id] == state # (already so: nothing to send)
+
             @leds[id] = state
             lit = state != :off
             @led_lit[id] = [lit, @clock.call]
@@ -161,7 +168,7 @@ module MB
         def resync
           now = @clock.call
           @lock.synchronize do
-            @values.each { |id, v| send_value(@controls[id], v, true, now) if @controls[id] }
+            @values.each { |id, v| send_value(@controls[id], v, true, now, force: true) if @controls[id] }
             @controls.each_value do |c|
               next unless c.led
 
@@ -176,7 +183,10 @@ module MB
         # Forgets every value (before asking the device for its own: a
         # snapshot then fills them in).
         def forget_values
-          @lock.synchronize { @values.clear }
+          @lock.synchronize do
+            @values.clear
+            @shown.clear
+          end
         end
 
         # Values that arrive in the next +seconds+ are a snapshot: taken
@@ -227,6 +237,8 @@ module MB
               return []
             end
             @values[id] = value.to_f.clamp(0.0, 1.0)
+            @shown[id] = @values[id]
+            @last_input[id] = now
             @quiet_until[id] = now + @quiet
             if snap
               @snapshot_values += 1
@@ -240,6 +252,7 @@ module MB
           when :press
             return [] unless c
             @pressed[id] = now
+            @last_input[id] = now
             @holds[id] = 0
             [Event.new(type: :press, control: c, raw: raw, time: now, shift: id == @shift_id ? false : shift)]
           when :release
@@ -262,15 +275,19 @@ module MB
           end
         end
 
-        def tick_locked(now)
-          events = []
-          @pressed.each do |id, t|
-            n = @holds[id] || 0
-            next unless n < HOLD_TIMES.length && now - t >= HOLD_TIMES[n]
+        # (no events: the idle tick allocates nothing)
+        NO_EVENTS = [].freeze
 
-            @holds[id] = n + 1
-            events << Event.new(type: :hold, control: @controls[id], time: now, duration: HOLD_TIMES[n],
-                                shift: !!(id != @shift_id && @shift_id && @pressed.key?(@shift_id)))
+        def tick_locked(now)
+          events = NO_EVENTS
+          @pressed.each do |id, t|
+            # (every hold time passed since the last tick, in order)
+            while (n = @holds[id] || 0) < HOLD_TIMES.length && now - t >= HOLD_TIMES[n]
+              @holds[id] = n + 1
+              events = [] if events.frozen?
+              events << Event.new(type: :hold, control: @controls[id], time: now, duration: HOLD_TIMES[n],
+                                  shift: !!(id != @shift_id && @shift_id && @pressed.key?(@shift_id)))
+            end
           end
           @leds.each do |id, state|
             period = BLINK[state] or next
@@ -280,23 +297,30 @@ module MB
             @led_lit[id] = [!lit, now]
             @sink&.call(@controls[id], :led, !lit) unless @pressed.key?(id)
           end
-          @deferred.keys.each do |id|
+          (@deferred.empty? ? NO_EVENTS : @deferred.keys).each do |id|
             next if (q = @quiet_until[id]) && now < q
 
             v, jump = @deferred.delete(id)
             send_value(@controls[id], v, jump, now) unless v == @values[id]
           end
           if @snapshot_until && now > @snapshot_until
+            events = [] if events.frozen?
             events << Event.new(type: :snapshot, value: @snapshot_values, time: now)
             @snapshot_until = nil
           end
           events
         end
 
-        # (under the lock)
-        def send_value(c, v, jump, now)
+        # (under the lock) Sends +v+ unless the control already shows it
+        # (+force+: send anyway, a resync): an unchanged value never moves
+        # a motor.
+        def send_value(c, v, jump, now, force: false)
+          return if !force && @values[c.id] == v && @shown[c.id] == v
+
           @values[c.id] = v
           return if c.motor && !@motors && !jump
+
+          @shown[c.id] = v
 
           @guard_until[c.id] = now + @guard if c.motor
           @sink&.call(c, :value, v)
@@ -304,6 +328,7 @@ module MB
 
         def dispatch(events)
           return if events.empty?
+
 
           listeners = @lock.synchronize do
             @recent.concat(events.reject { |e| e.type == :stray && @recent.last&.type == :stray })

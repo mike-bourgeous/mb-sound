@@ -1,7 +1,7 @@
 # Control surfaces (`MB::Sound::Surface`, `BControl::Profile`, `surface`)
 
 <!-- summary -->
-A control surface is four layers: a device profile at the edge (`Surface::Profile`; `BControl::Profile` for the BCF2000: controls, its generated base preset, decoding, feedback, quirks), the device-independent surface model (`Surface::Model`: values, gestures, quiet periods, motor guard, LEDs), the mapping (focuses and pages; slice 2), and the session side as it is.
+A control surface is four layers: a device profile at the edge (`Surface::Profile`; `BControl::Profile` for the BCF2000: controls, its generated base preset, decoding, feedback, quirks), the device-independent surface model (`Surface::Model`: values, gestures, quiet periods, motor guard, LEDs), the mapping (`Surface::Mapper`: focuses and pages as Ruby data, DESIGN first), and the session side through `Surface::SessionSide` (knob turns, the library).
 `Surface::Link` connects a profile to a device by port name (the MIDI bridge too); `MIDI::Feedback` sends NRPNs, pairs, CCs, and LED note-ons coalesced and rate-limited.
 Console: `surface 'BCF2000'`, `ui.show :surface`.
 <!-- /summary -->
@@ -11,6 +11,7 @@ Console: `surface 'BCF2000'`, `ui.show :surface`.
 - `surface 'BCF2000'` (`api: :bridge` for a unit bridged in) connects and sets the unit up: global setup read (dead time, interval; never written), base preset uploaded into the working preset (never a slot), values read; `surface` status, `surface.reload`, `surface.off`, `surface.model` (`set`, `led`, `on_event`, `snapshot`).
 - `BControl::Profile.new.base_preset` (`.to_bcl`), `#differences(preset)`, `#upload(link)`, `#read_global`, `#read_preset`; `BControl::Preset.blank`, `#learn_output=`, NOTE buttons (`#note=`).
 - `Surface::Link.new(profile, 'name', api:)`; `Surface::Model` (`HOLD_TIMES`, quiet, guard, motors, `expect_snapshot`, `resync`); `Surface::RingStyle.kind(param)`.
+- Mapping: `surface.focus :design, track:`, `surface.mapping` (Ruby; `Surface::Mappings.parse/load/build`, `DESIGN`), `Surface::Mapper` (`ACTIONS`, GAP, FOLLOW, HANDS), `Surface::SessionSide` (sections, preview, commit, TrackSound).
 - `MIDI::Feedback.new(output, rates:)` (`nrpn`, `cc14`, `cc`, `note`, `flush`, `start`); `midi_out(...).feedback`.
 - Specs: `spec/support/fake_surface.rb` (a pretend unit on the JACK dummy: answers BCL lines, global setup, snapshots; keeps NRPN values, LEDs, the uploaded preset; sends its hello); never a real unit.
 
@@ -38,6 +39,30 @@ The base preset (`BControl::Profile#base_preset`, 235 lines; checked: it parses 
 - `.showvalue off` everywhere (the 4-digit display cannot show 14-bit values).
 - Fader 9 (the foot controller socket) and the foot switches have no section: no output.
 - No `$global` section and no `$store`: the unit's global settings are his, and the preset lives in the working memory only.  An upload sets every element's Default, so its Value: the faders move to 0 on every upload (8 motor moves).
+
+## The mapping and the DESIGN focus (surface-2, 2026-12-13)
+
+The decided layout (`layout-decided.md`, the persona's first picks where he has not answered) as data and a runtime:
+
+- `Surface::Focus` (name, `ui:` the screen it pairs with, pages, keys, SHIFT keys, holds) and `Surface::Page` (a section page generated from the inspected track's params, or a free page written control by control; `eight: true` gives it column 8, whose keys 40 and 48 stay the master's).  `Surface::Mappings` is the DSL (`focus`, `section`, `page`, `fader`, `encoder`, `push`, `key`, `hold`); `#to_ruby` prints it, and `Mappings.parse`/`.load` read it back as data (`MB::Term::DataFile`: no eval).  `Mappings::DESIGN` is the default focus.
+- `Surface::Mapper` runs a focus on a model: the frame (page keys choose pages; the lit one again: wide, faders params 1-7 and encoders 8-14, then columns again; more than 14 params: the next 14; SHIFT + page 4 the fifth section; column 8 the master: fader the listening level, `Session.monitor_gain`, 0 = silence, else -48..0 dB; encoder the `:phones` knob; lower key 48 DIM, -20 dB), the column rule (fader coarse and encoder fine on one param, both absolute positions of the knob's own range and curve), and the focus keys (ACTIONS: revert, prev, next, compare held, audition, revert_all, ab latched, save and save_over on a 1 s hold).
+- Moves are live (`Session#preview_turn`) and become one console line, one undo step, GAP (0.6 s, the screen's) after the control stops (`Session#gesture_line` run as the screen runs a pane's line).  Values changed elsewhere (console turns, ramps) come back on the controls (10 polls a second), except a param whose control moved in the last SETTLE (1.5 s: a live move lands on the next buffer).  Upper keys light while their param differs from the saved preset (`TrackSound.diff`, twice a second).  Slow actions (save, next preset, audition, gathering a page) run on a worker thread; what they say (a refusal's reason too) is `Mapper#message`, on the pane and the console.
+- In columns view the ring follows its fader at once, and a fader follows its encoder once the encoder has been still FOLLOW (0.3 s), never within HANDS (2 s) of the fader's own last move.  Replaying his hand logs (below) made that rule: following every encoder step sent 147 and 419 motor targets in 20 and 49 s and dropped 264 of his own fader moves inside motor guards; with it, 9 and 24 targets and none dropped.
+- `Model#set` sends nothing for a value the control already shows (re-gathering a page never moves a motor that is already there), and LEDs are sent only when their state changes.
+- Saving: `TrackSound.save(track, bump: true)`; the first save of a shipped preset's name goes on the user shelf under that name (shadowing the shipped one), later ones bump (`_v2`).
+
+### His hand logs, replayed (2026-12-13; private logs, translated in a scratch script, never in specs)
+
+Two of his saved logs (his old test preset: 14-bit pairs, 14- and 7-bit NRPNs, 7-bit CCs, an inc/dec encoder, toggle buttons) were rewritten to the base preset's numbering and replayed through the profile, the model, and the DESIGN mapper on a virtual clock stepping 2 ms like the link's thread: five faders and an encoder together (5184 messages in 20 s) and every control kind including button mashing (4111 in 49 s).  Every move became a live preview (4920 and 4028); the gestures became 13 and 15 journal lines; the feedback wrote 7189 and 4435 messages with 690 and 851 coalesced.  What it changed: the fader-follow rule above, and unchanged values not sent (the mashed preset keys re-gathered the page 28 times, each moving every fader before).
+
+### Cost beside a live console (2026-12-13, the fake surface on the JACK dummy, load 4-5)
+
+- Idle: 1 object per pass of the link's thread (the C input's empty read Array; RtMidi's and JACK's `read` allocate one), about 500 a second; the Ruby side allocates nothing per idle pass (fast paths in `Model#tick`, `Mapper#tick`, `Feedback#flush`); a pass takes 7 µs median, 16 µs p99.
+- Busy (16 controls at 50 updates a second each, far more than hands: 3200 MIDI messages a second): ~77 000 objects a second, ~24 per message (events, decoding); a pass 11 µs median, 0.75 ms p99, 3.3 ms at most for a burst, so the thread lets the render thread have the GVL every 16 messages.
+
+## The first upload (defensive)
+
+`BControl::Profile#upload` stops at the first line the unit refuses or does not answer and says, in the status: the message and line number, the line's text, the unit's error code and its meaning (`BControl::ERRORS`, the document's table), what the unit's working preset holds now (the lines it accepted: a mix of the base preset and what was there, naming the last accepted line), and how to get back (the unit's PRESET keys select a stored preset again; `surface.reload` tries again).  No answer at all says the working preset is as it was and what to check (a menu on the unit's display; the route; `api: :alsa` behind PipeWire's JACK).
 
 ## Ring styles
 

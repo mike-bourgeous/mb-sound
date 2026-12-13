@@ -25,7 +25,12 @@ module MB
           @setup_thread = nil
           @setup_line = nil
           @hello = nil
+          @mapper = nil
+          @ticker = nil
         end
+
+        # The mapping at work (a Surface::Mapper), or nil.
+        attr_reader :mapper
 
         # Connects the surface on the port +name+ names (both directions;
         # +api+ :alsa, :jack, :core, or :bridge) with +profile+ (:bcf; by
@@ -34,15 +39,40 @@ module MB
         # a B-Control, reading its global setup (never writing it),
         # uploading the base preset into its working memory (never a memory
         # slot), and asking for its values.  Returns self.
-        def connect(name, api: nil, profile: nil, setup: true)
+        def connect(name, api: nil, profile: nil, setup: true, track: nil)
           off if @link
           pr = profile_for(name, profile)
           @link = Surface::Link.new(pr, name, api: api)
           @hello = @link.model.on_event { |e| @link.model.resync if e.type == :hello }
           @setup_line = setup ? 'setting the device up...' : nil
-          start_setup if setup
+          start_setup(then_focus: track) if setup
+          focus(:design, track: track) unless setup
           self
         end
+
+        # Puts focus +name+ (:design) on the surface, showing +track+ (nil:
+        # the track the inspector shows, `design :bass`), with +mapping+
+        # (Focuses, or mapping Ruby text; the default DESIGN focus without).
+        # Returns self.
+        def focus(name = :design, track: nil, mapping: nil)
+          need_link
+          focuses = case mapping
+                    when nil then Surface::Mappings.defaults
+                    when String then Surface::Mappings.parse(mapping)
+                    else Array(mapping)
+                    end
+          f = focuses.find { |x| x.name == name.to_sym } or
+            raise ArgumentError, "no focus #{name.inspect} in the mapping (#{focuses.map { |x| x.name.inspect }.join(', ')})"
+          stop_mapper
+          @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: [f] + (focuses - [f]), track: track,
+                                        out: ->(t) { Internal.console_puts(t) })
+          @ticker = @link.on_tick { |now| @mapper&.tick(now) }
+          self
+        end
+
+        # The mapping in use as Ruby (what a mapping file holds; see
+        # Surface::Mappings), or the default when none is in use.
+        def mapping = @mapper ? @mapper.to_ruby : Surface::Mappings.to_ruby(Surface::Mappings.defaults)
 
         # Uploads the base preset again (repairs a control an accidental
         # LEARN or EDIT changed on the unit), then sends every value and
@@ -56,6 +86,7 @@ module MB
         # Disconnects (the device keeps its preset).  Returns self.
         def off
           @setup_thread&.join(10)
+          stop_mapper
           @link&.close
           @link = nil
           @setup_thread = nil
@@ -80,6 +111,7 @@ module MB
           lines = ["surface: #{@link.profile.name} on #{@link.name}#{' (gone: the port or bridge ended)' if @link.ended?}"]
           lines.concat(@link.profile.status.map { |l| "  #{l}" })
           lines << "  #{@setup_line}" if @setup_line
+          lines << "  focus #{@mapper.title}#{"; #{@mapper.message}" if @mapper.message}" if @mapper
           lines << "  motors #{m[:motors] ? 'on' : 'off'}; #{@link.received} messages in, #{@link.feedback.sent} out" \
                    "#{"; #{m[:counts][:stray]} stray" if m[:counts][:stray].to_i > 0}"
           lines << "  last: #{m[:recent].last(4).map(&:to_s).join('; ')}" unless m[:recent].empty?
@@ -91,6 +123,13 @@ module MB
         def pretty_print(q) = q.text(status)
 
         private
+
+        def stop_mapper
+          @link&.off_tick(@ticker) if @ticker
+          @ticker = nil
+          @mapper&.close
+          @mapper = nil
+        end
 
         def need_link
           raise ArgumentError, 'no surface connected (surface "BCF2000" connects one)' unless @link
@@ -109,7 +148,7 @@ module MB
           end
         end
 
-        def start_setup(full: true)
+        def start_setup(full: true, then_focus: nil)
           link = @link
           @setup_thread = Thread.new do
             Thread.current.name = 'surface setup'
@@ -118,6 +157,7 @@ module MB
               line = full ? link.profile.setup(link) : link.profile.upload(link)
               link.model.resync
               @setup_line = line
+              focus(:design, track: then_focus) if full && @link.equal?(link) && @mapper.nil?
             rescue StandardError => e
               @setup_line = "setup failed: #{e.message}"
             end

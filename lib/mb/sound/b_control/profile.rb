@@ -289,8 +289,25 @@ module MB
           send = MIDI::SysExSend.new(preset.messages, output: link.sysex_output, to: link.output.connected_to,
                                      handshake: Handshake, input: link.sysex_input, thread: false, out: ->(l) { lines << l })
           send.run
-          @uploaded = send.status
-          lines.last || send.status
+          @uploaded = upload_result(send.status, preset)
+        end
+
+        # What an upload's +status+ line means for the unit, in words: as
+        # is when every line was acknowledged; otherwise which line stopped
+        # it, what the unit holds now, and how to get back.
+        def upload_result(status, preset)
+          return status if status.start_with?('sysex: sent')
+
+          n = status[/after (\d+) of/, 1].to_i
+          state = if n.zero? || status.include?('no reply to message 1 ')
+                    'The unit answered nothing: its working preset is as it was (is it showing its preset number, not a menu? ' \
+                      'sysex.probe to: "BCF2000" checks the route; behind PipeWire\'s JACK, surface "BCF2000", api: :alsa).'
+                  else
+                    "The unit's working preset holds the #{n - 1} line#{'s' unless n == 2} it accepted before that " \
+                      "(#{preset.rows[n - 2].to_s.strip.inspect} the last): a mix of the base preset and what was there; " \
+                      'select a preset on the unit (PRESET < then >) to get its stored one back, or surface.reload to try again.'
+                  end
+          "#{status}.  #{state}"
         end
 
         # Asks the unit for its current values (the request comes back as

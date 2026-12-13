@@ -35,6 +35,17 @@ RSpec.describe(MB::Sound::Surface::Link) do
     expect(@profile.status.first).to include('dead time 100 ms')
   end
 
+  it 'stops an upload at a line the unit refuses, saying which, why, what the unit holds, and the way back' do
+    @surface.errors[3] = 11
+    line = @profile.upload(@link)
+    expect(line).to eq("sysex: failed after 4 of 235 messages to mbspec_surfacelink:mbspec_unit_in: message 4 (line 3: .snapshot off): " \
+                       'the unit answered error 11 (valoutofrange: argument value out of range).  ' \
+                       "The unit's working preset holds the 3 lines it accepted before that (\".name 'mb-sound surface        '\" the last): " \
+                       'a mix of the base preset and what was there; select a preset on the unit (PRESET < then >) to get its stored one back, ' \
+                       'or surface.reload to try again.')
+    expect(@surface.received.length).to eq(4)
+  end
+
   it 'turns what the unit sends into surface events, and feedback into its messages' do
     @surface.send_nrpn(131, 8192)
     @surface.send_note(33, true)

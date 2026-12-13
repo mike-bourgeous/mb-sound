@@ -2257,12 +2257,23 @@ module MB
         status; `ui.show :surface` shows every control's value, light,
         and the latest events; `surface.reload` sends the base preset
         again (after an accidental LEARN or EDIT on the unit);
-        `surface.off` disconnects.  `surface.model.set(:fader1, 0.5)`,
-        `.led(:upper1, :on)`, and `.on_event { |e| }` reach the controls
-        directly (the mapping of controls to the session comes next).
-        The unit's own keys (STORE, LEARN, EDIT, EXIT, PRESET) stay its
-        own; the fourth user key is SHIFT, and holding it stops the
-        motors.
+        `surface.off` disconnects.  Behind PipeWire's JACK on Linux use
+        `api: :alsa` (its JACK route loses SysEx).
+        DESIGN, the first focus: the track `design :bass` shows (or
+        `surface.focus :design, track: :bass`) on the controls, one
+        inspector section a page (page keys 1-4: SOURCE FILTER AMP MOD,
+        SHIFT + 4 FX; the lit key again: the page wide, faders params 1-7
+        and encoders 8-14).  Column N: the fader coarse, the encoder fine
+        on one param; the upper key turns it back to the saved value (lit:
+        it differs).  Lower row: previous and next preset of the shelf,
+        compare (held), audition, revert all, A/B, hold 1 s to save as a
+        new preset (SHIFT: over the loaded one).  Column 8: fader the
+        listening level, encoder the phones, lower key DIM.  A move is
+        one console line (one undo step) when the control stops.
+        `surface.mapping` prints the mapping as Ruby; `surface.focus
+        :design, mapping: text` uses another.  The unit's own keys
+        (STORE, LEARN, EDIT, EXIT, PRESET) stay its own; the fourth user
+        key is SHIFT, and holding it stops the motors.
       TEXT
       commands :surface
       note :control_surface

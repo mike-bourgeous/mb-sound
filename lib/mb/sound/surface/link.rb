@@ -55,6 +55,7 @@ module MB
           @thread = nil
           @started = @origin
           @received = 0
+          @tickers = []
           @closed = false
           ExitClose.register(self)
           start if run
@@ -89,15 +90,31 @@ module MB
           now = @clock.call
           raw = @input.read_raw
           msgs = @stamper.stamp(raw, now: now, frames: @input.frame_times?, rate: @input.frame_rate)
-          msgs.each { |t, data| take(t, data) }
+          msgs.each_with_index do |(t, data), i|
+            take(t, data)
+            # (a burst, e.g. a snapshot or eight faders at once: let the render
+            # thread have the GVL between every 16 messages; measured: a busy
+            # pass held it up to ~3 ms)
+            Thread.pass if i & 15 == 15
+          end
           if @decoder.pending?
             # (a half whose other half never came: out at the end of its window)
             @decoder.expire(Rational(((now - @origin) * 1_000_000).round, 1_000_000))
             @decoder.emitted.dup.each { |e| dispatch(e, now) }
           end
           @model.tick(now)
+          @tickers.each { |t| t.call(now) }
           @feedback.flush
         end
+
+        # Calls the block with the time at every pass of the reading
+        # thread (a Mapper's timers).  Returns the block.
+        def on_tick(&block)
+          @tickers << block
+          block
+        end
+
+        def off_tick(block) = @tickers.delete(block)
 
         # Messages received so far.
         def received = @received
