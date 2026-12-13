@@ -18,11 +18,9 @@ RSpec.describe('Session::Carry over the shipped presets', :aggregate_failures) d
   # goal was 31), at 800- and 367-frame buffers: a new preset with a node
   # kind that starts fresh (NodeTraits' fresh:) goes here or gets that kind
   # an adoption.
-  CROSSFADE_PRESETS = {
-    # (remove once Filter::NoiseColor carries its state: a library fix of its
-    # own, for every noise(:brown))
-    membrane_thud: 'the optional burst\'s noise(:brown) is a Filter::NoiseColor in a SampleWrapper, which declares no carry, so it starts fresh on a rebuild; the burst level is 0 by default',
-  }.freeze
+  # (membrane_thud was one until library-tune-1: its burst's noise(:brown)
+  # started fresh on a rebuild until Filter::NoiseColor adopted its state)
+  CROSSFADE_PRESETS = {}.freeze
 
   # Known carry gaps: cuts that are not yet bit for bit, with the reason
   # and the worst residual allowed meanwhile.  An entry fails once its

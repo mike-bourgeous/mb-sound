@@ -110,6 +110,24 @@ RSpec.describe(MB::Sound::GenerationMethods) do
         errs = (0..60).map { |i| hz = 20 * 1000.0**(i / 60.0); 20 * Math.log10(f.response(2 * Math::PI * hz / 48000).abs * Math.sqrt(hz)) }
         expect(errs.max - errs.min).to be < 0.5
       end
+
+      # (library-tune-1: a rebuilt graph's colored noise goes on from the old
+      # one's filter state instead of starting fresh; a membrane thud's
+      # brown noise burst crossfaded on every rebuild before)
+      it 'adopts a colored filter\'s state on a carry, and only from the same color and rate' do
+        white = Numo::SFloat.new(2000).rand(-1, 1)
+        old = MB::Sound::Filter::NoiseColor.new(:brown, sample_rate: 48000)
+        old.process(white[0...1000].dup)
+        expected = MB::Sound::Filter::NoiseColor.new(:brown, sample_rate: 48000)
+        expected.process(white[0...1000].dup)
+        fresh = MB::Sound::Filter::NoiseColor.new(:brown, sample_rate: 48000)
+        expect(fresh.carry_fits?(old)).to eq(true)
+        expect(fresh.carry_fits?(MB::Sound::Filter::NoiseColor.new(:pink, sample_rate: 48000))).to eq(false)
+        expect(fresh.carry_fits?(MB::Sound::Filter::NoiseColor.new(:brown, sample_rate: 44100))).to eq(false)
+        fresh.carry_adopt(old)
+        expect(fresh.process(white[1000..].dup)).to eq(expected.process(white[1000..].dup))
+        expect(MB::Sound::NodeTraits.of(MB::Sound.noise(:brown)).adopt?).to eq(true)
+      end
     end
 
     it 'takes an explicit seed' do
