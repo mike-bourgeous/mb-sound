@@ -193,7 +193,7 @@ The hand-tune loop (`hand_tune.rb`, `hand_tune/`, `fit_patch.rb`, `reference.rb`
 
 The Session groundwork: `Session::Stamp` (frame + Rational position), `Session::Journal`, and one change queue (`Session#change`) through which every command lands on an exact sample, with mute/solo, undo, launch points (`on:`/`in:`/`at:`), and takes that replay exactly at any buffer size.
 On top, the Set layer (`MB::Sound::Arrangement`, `Session#arrangement`): `track`, `scene`, `go`, the clip matrix (`launch`, `tweak`), ring-outs, song forms (`flow` with labels, gotos, picks, fills), seeks, markers, knobs (`knob`, `turn`, scenes and sections turning them), clocks, recording (`arm`, `rec`, `capture`, `rec_audio`), wires (`wire`).
-Rules: changes go through `Session#change`; scene graphs build ahead on the scheduler thread and warm in a sandbox; the render lock never waits for a song form's lock (seeks try-lock it); no TracePoint in library code (YJIT); Sessions keep one ivar layout.
+Rules: changes go through `Session#change`; scene graphs build ahead and warm in a sandbox; the render lock never waits for a song form's lock (seeks try-lock it); no TracePoint (YJIT); Sessions keep one ivar layout; monitors follow `Track#build_rev`.
 
 ### [Master effects](master_effects.md)
 
