@@ -825,19 +825,23 @@ void mb_jack_close(void)
 	pthread_mutex_unlock(&change_lock);
 }
 
-const char *mb_jack_client_name(void)
+// (segv-hunt-2: FastAudio.jack_info checked mb_jack_is_open, then each
+// getter checked again; a shutdown landing between made the name getter
+// return NULL, and the watch's look segfaulted making a String of it, 1 in
+// 62 kills of PipeWire inside the look.  After the one check, +client+
+// stays valid: only mb_jack_close clears it, and libjack frees a client the
+// server dropped only inside a later jack_client_open, both on Ruby
+// threads holding the GVL, as callers of this do.)
+int mb_jack_client_info(char *name, size_t size, uint32_t *rate, uint32_t *period)
 {
-	return mb_jack_is_open() ? jack.get_client_name(client) : NULL;
-}
-
-uint32_t mb_jack_sample_rate(void)
-{
-	return mb_jack_is_open() ? jack.get_sample_rate(client) : 0;
-}
-
-uint32_t mb_jack_buffer_size(void)
-{
-	return mb_jack_is_open() ? jack.get_buffer_size(client) : 0;
+	if (!mb_jack_is_open()) {
+		return -1;
+	}
+	const char *n = jack.get_client_name(client);
+	snprintf(name, size, "%s", n != NULL ? n : "");
+	*rate = jack.get_sample_rate(client);
+	*period = jack.get_buffer_size(client);
+	return 0;
 }
 
 size_t mb_jack_cycles(void)

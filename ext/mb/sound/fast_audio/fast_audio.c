@@ -358,14 +358,16 @@ static VALUE ruby_jack_frame_time(VALUE self)
 
 static VALUE ruby_jack_info(VALUE self)
 {
-	if (!mb_jack_is_open()) {
+	char name[256];
+	uint32_t rate, period;
+	if (mb_jack_client_info(name, sizeof(name), &rate, &period) != 0) {
 		return Qnil;
 	}
 
 	VALUE h = rb_hash_new();
-	rb_hash_aset(h, ID2SYM(rb_intern("client_name")), rb_utf8_str_new_cstr(mb_jack_client_name()));
-	rb_hash_aset(h, ID2SYM(rb_intern("sample_rate")), UINT2NUM(mb_jack_sample_rate()));
-	rb_hash_aset(h, ID2SYM(rb_intern("buffer_size")), UINT2NUM(mb_jack_buffer_size()));
+	rb_hash_aset(h, ID2SYM(rb_intern("client_name")), rb_utf8_str_new_cstr(name));
+	rb_hash_aset(h, ID2SYM(rb_intern("sample_rate")), UINT2NUM(rate));
+	rb_hash_aset(h, ID2SYM(rb_intern("buffer_size")), UINT2NUM(period));
 	rb_hash_aset(h, ID2SYM(rb_intern("cycles")), SIZET2NUM(mb_jack_cycles()));
 	rb_hash_aset(h, ID2SYM(rb_intern("skipped_cycles")), SIZET2NUM(mb_jack_cycles_skipped()));
 	rb_hash_aset(h, ID2SYM(rb_intern("repeated_cycles")), SIZET2NUM(mb_jack_cycles_repeated()));
@@ -709,10 +711,17 @@ static void dev_info_from_miniaudio(struct dev_info *info, ma_device *device, in
 static void dev_info_from_jack(struct dev_info *info)
 {
 	info->ready = 1;
-	info->rate = mb_jack_sample_rate();
-	info->period = mb_jack_buffer_size();
+	uint32_t rate, period;
+	if (mb_jack_client_info(info->name, sizeof(info->name), &rate, &period) != 0) {
+		// (the server went away since the ports were registered: as before,
+		// a rate and period of 0 and no name)
+		rate = 0;
+		period = 0;
+		info->name[0] = '\0';
+	}
+	info->rate = rate;
+	info->period = period;
 	info->periods = 1;
-	snprintf(info->name, sizeof(info->name), "%s", mb_jack_client_name());
 	info->backend = ID2SYM(rb_intern("jack"));
 }
 
@@ -744,12 +753,17 @@ static void jack_register_ports(struct mb_jack_unit *unit, const char *client_na
 	}
 }
 
-// The full names (client:port) of +unit+'s ports.
+// The full names (client:port) of +unit+'s ports (one libjack can't name,
+// as PipeWire's answers for a port object it has dropped, is left out:
+// never a String made of NULL; segv-hunt-2).
 static VALUE jack_port_names(struct mb_jack_unit *unit)
 {
 	VALUE list = rb_ary_new_capa(unit->port_count);
 	for (int i = 0; i < unit->port_count; i++) {
-		rb_ary_push(list, rb_utf8_str_new_cstr(mb_jack_port_name(unit->ports[i])));
+		const char *name = mb_jack_port_name(unit->ports[i]);
+		if (name != NULL) {
+			rb_ary_push(list, rb_utf8_str_new_cstr(name));
+		}
 	}
 	return list;
 }
@@ -4427,7 +4441,8 @@ static VALUE jack_midi_closed(VALUE self)
 static VALUE jack_midi_port_name(VALUE self)
 {
 	struct jack_midi *m = get_jack_midi(self);
-	return atomic_load(&m->open) && m->unit.port_count ? rb_utf8_str_new_cstr(mb_jack_port_name(m->unit.ports[0])) : Qnil;
+	const char *name = atomic_load(&m->open) && m->unit.port_count ? mb_jack_port_name(m->unit.ports[0]) : NULL;
+	return name != NULL ? rb_utf8_str_new_cstr(name) : Qnil;
 }
 
 /*
