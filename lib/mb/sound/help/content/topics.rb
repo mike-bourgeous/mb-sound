@@ -2295,7 +2295,17 @@ module MB
         keeps the one in use beside the UI layouts and
         `surface.load_mapping :mine` uses it again; `surface.follow_ui = true`
         shows each focus's layout (:sound, :studio, :mixer) with the
-        :surface pane while the tiled screen is up.  The unit's own keys
+        :surface pane while the tiled screen is up.  Encoder rings follow
+        their params (Pan for pans, Bar for levels and low-pass cutoffs, Cut
+        for high-pass, Sprd for widths, Qual for Q): `surface.ring_styles`
+        is :design (on DESIGN page changes and focus changes, when the
+        faders move anyway), :pages (every page change), or :static; each
+        change is a partial upload (the ring blanks a moment and the motors
+        engage; `surface` counts them).  `surface.rings` shows each
+        encoder's style and where it came from; a song gives its own after
+        its tracks, `surface.rings bass: { cutoff: :highpass }` (kept with
+        its set and in saved mappings), and `surface.ring 3, :pan` sets the
+        one under encoder 3.  The unit's own keys
         (STORE, LEARN, EDIT, EXIT, PRESET) stay its own (EDIT + PRESET >
         sends its values: taken as a sync); the fourth user key is SHIFT,
         and holding it stops the motors.

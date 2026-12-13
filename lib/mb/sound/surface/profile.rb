@@ -53,6 +53,22 @@ module MB
         def setup(_link) = nil
         def reload(link) = setup(link)
         def decoder_options = { detect: :off }
+
+        # Encoder ring styles (Surface::Restyler): #ring_style(kind) is the
+        # device's style for a RingStyle kind (nil: rings it cannot set),
+        # #unit_rings the styles the device shows by encoder number (as far
+        # as the profile knows), #send_rings(link, { n => [style, value] })
+        # sets them (each at +value+, 0..1) and returns a status line
+        # starting with "sysex: sent" when it worked, #partial_uploads how
+        # many times it was asked.
+        # #base_rings the styles its setup gives by encoder number, and
+        # #ring_style_name(style) the name the device shows for a style.
+        def ring_style(_kind) = nil
+        def base_rings = {}
+        def ring_style_name(style) = style.to_s
+        def unit_rings = {}
+        def send_rings(_link, _changes) = nil
+        def partial_uploads = 0
         def sync(_link) = nil
         def status = []
 

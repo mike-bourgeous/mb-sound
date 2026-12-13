@@ -6,9 +6,9 @@ module MB
       # which a Profile turns into its own ring style (BControl::Profile's
       # RING_STYLES).  Kept as data so it is there however rings end up
       # being set: today's base preset gives every encoder one fixed style
-      # (a ring style is part of the preset; changing it per page means
-      # sending encoder sections again, which waits for the maintainer's
-      # decision).
+      # (a ring style is part of the preset: changing one means sending the
+      # encoder's section again, a partial upload; Surface::Restyler
+      # decides when, SETTINGS).
       #
       # The kinds follow the maintainer's look at a B-Control's rings
       # (2026-12-13, the eight styles side by side on the unit): "1-dot and
@@ -44,6 +44,16 @@ module MB
           reduction: 'a value that moves right to left (a compressor\'s gain reduction): a reverse bar',
         }.freeze
 
+        # When encoders change their ring styles (`surface.ring_styles =`;
+        # the maintainer, 2026-12-13: "B+C as a setting, D opt-in").  Each
+        # change is a partial upload: the ring blanks for ~55 ms and the
+        # unit's fader motors engage audibly (measured on a B-Control).
+        SETTINGS = {
+          design: 'on DESIGN page changes (the faders move then anyway) and on focus changes',
+          pages: 'on every page change, PERFORM and MIX encoder pages too',
+          static: "never: the base preset's styles",
+        }.freeze
+
         # Name parts that say a kind (checked after the Param's type).
         NAMES = {
           pan: /(\A|_)(pan|balance|bal)(\z|_)/,
@@ -67,11 +77,13 @@ module MB
         # Symbol name), +filter+ the type of the filter the param belongs
         # to when the patch says (:lowpass, :highpass, ...).  A cutoff whose
         # filter can't be told is :generic.
-        def kind(param, filter: nil)
-          return name_kind(param.to_s) || :generic unless param.respond_to?(:range)
+        # +name+ is the name to read instead of the Param's own (a knob's
+        # leaf: :"bass/cutoff" reads as cutoff).
+        def kind(param, filter: nil, name: nil)
+          return name_kind((name || param).to_s.downcase) || :generic unless param.respond_to?(:range)
           return :steps if param.choices? || param.stepped? || param.type == :boolean
 
-          name = param.name.to_s.downcase
+          name = (name || param.name).to_s.downcase
           by_name = name_kind(name)
           return by_name if %i[pan width quality highpass lowpass].include?(by_name)
           return :pan if centered?(param)
@@ -80,6 +92,25 @@ module MB
 
           by_name || :generic
         end
+
+        # +kind+ (a Symbol of KINDS or DISPLAY_KINDS), or raises naming
+        # them (with the nearest when it reads like a device's style name:
+        # 'Bar', '2d', :spread).
+        def check(kind)
+          k = kind.is_a?(String) ? kind.downcase.to_sym : kind
+          return k if KINDS.key?(k) || DISPLAY_KINDS.key?(k)
+
+          near = ALIASES[k] || ALIASES[k.to_s.downcase.delete('-').to_sym]
+          raise ArgumentError, "ring kinds are #{(KINDS.keys + DISPLAY_KINDS.keys).map(&:inspect).join(', ')} " \
+                               "(got #{kind.inspect}#{"; did you mean #{near.inspect}?" if near})"
+        end
+
+        # Words people try for a kind (a device's style names among them).
+        ALIASES = {
+          bar: :level, volume: :level, gain: :level, spread: :width, sprd: :width, qual: :quality, q: :quality,
+          resonance: :quality, cut: :highpass, damp: :reduction, '1d': :steps, '1dot': :steps, '2d': :generic,
+          '12dot': :generic, dot: :generic, center: :pan, balance: :pan, cutoff: :lowpass,
+        }.freeze
 
         # The kind a name alone says, or nil.
         def name_kind(name)

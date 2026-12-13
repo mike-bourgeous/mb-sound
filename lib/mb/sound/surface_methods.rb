@@ -22,6 +22,9 @@ module MB
       class Console
         attr_reader :link, :setup_line
 
+        # The Surface::Restyler at work (ring styles), or nil.
+        attr_reader :restyler
+
         def initialize
           @link = nil
           @setup_thread = nil
@@ -33,6 +36,67 @@ module MB
           @watchdog = nil
           @gone = false
           @follow_ui = false
+          @restyler = nil
+          @ring_styles = :design
+          @rings = nil
+        end
+
+        # When encoders change ring styles to suit their params
+        # (Surface::RingStyle::SETTINGS): :design (the default) on DESIGN
+        # page changes and on focus changes, :pages on every page change,
+        # :static never (the base preset's styles).  Each change is a
+        # partial upload: the ring blanks for a moment and the unit's fader
+        # motors engage (`surface` counts them).
+        #
+        #     surface.ring_styles = :pages
+        attr_reader :ring_styles
+
+        def ring_styles=(setting)
+          @ring_styles = Surface::Mappings.check_ring_styles(setting)
+          @restyler.setting = @ring_styles if @restyler
+        end
+
+        # The set's own ring kinds by track and param, for a song: `surface.rings
+        # bass: { cutoff: :highpass, q: :quality }` (Surface::RingStyle kinds;
+        # params by their knob's last name part).  They belong to the set
+        # loaded when they are given (a song script gives them after its
+        # tracks; a set cleared or another demo loaded leaves them behind,
+        # undo brings them back), come after a mapping page's `ring:` and
+        # before each param's own kind, and are saved with the mapping
+        # (`surface.save_mapping`; `load_mapping` gives them to the set
+        # loaded then).  `surface.rings({})` drops them.  With no argument,
+        # the styles showing and where each came from (a Surface::RingView).
+        def rings(table = :show, **tracks)
+          return ring_view if table == :show && tracks.empty?
+
+          table = table == :show ? tracks : table.to_h.merge(tracks)
+          @rings = { set: set_id, table: Surface::Mappings.check_rings(table) }
+          rings_changed
+          current_rings
+        end
+
+        # Sets encoder +n+'s ring kind for the param it turns now (in the
+        # set's rings, see #rings).
+        #
+        #     surface.ring 3, :pan
+        def ring(n, kind)
+          need_link
+          raise ArgumentError, 'no focus on the surface yet' unless @mapper
+          raise ArgumentError, "encoders are 1..8 (got #{n.inspect})" unless n.is_a?(Integer) && n.between?(1, 8)
+
+          kind = Surface::RingStyle.check(kind)
+          b = @mapper.encoder_binding(n) or raise ArgumentError, "encoder #{n} turns nothing on this page"
+          if (fixed = @mapper.page&.rings&.[](n))
+            raise ArgumentError, "the mapping's page gives encoder #{n} ring: #{fixed.inspect}, which comes first (change it in the mapping)"
+          end
+
+          track = @mapper.focus.tracks? ? b.label.to_sym : @mapper.track
+          raise ArgumentError, 'no track showing' unless track
+
+          leaf = Session::Name[b.knob].leaf.to_sym
+          table = current_rings.dup
+          table[track] = (table[track] || {}).merge(leaf => kind).freeze
+          rings(table)
         end
 
         # True when a focus change also shows its UI layout (`ui :studio`
@@ -65,6 +129,7 @@ module MB
           off if @link
           Surface::WarmUp.run(pr) # (once per process, with YJIT: before a hand moves anything)
           @link = Surface::Link.new(pr, name, api: api)
+          start_restyler
           @args = { name: name, api: api, profile: learned ? pr : profile, track: track }
           @gone = false
           @hello = @link.model.on_event { |e| @link.model.resync if e.type == :hello }
@@ -88,14 +153,16 @@ module MB
           end
           focuses = case mapping
                     when nil then Surface::Mappings.defaults
-                    when String then Surface::Mappings.parse(mapping)
+                    when String then take_mapping(Surface::Mappings.read(mapping))
                     else Array(mapping)
                     end
           i = focuses.index { |x| x.name == name.to_sym } or
             raise ArgumentError, "no focus #{name.inspect} in the mapping (#{focuses.map { |x| x.name.inspect }.join(', ')})"
           stop_mapper
+          restyler = @restyler
           @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: focuses, track: track,
-                                        out: ->(t) { Internal.console_puts(t) })
+                                        out: ->(t) { Internal.console_puts(t) },
+                                        rings_out: ->(kinds, why) { restyler&.want(kinds, why) }, ring_table: -> { current_rings })
           @mapper.focus = i if i > 0
           @mapper.on_focus { |f| follow_focus(f) }
           follow_focus(@mapper.focus)
@@ -105,7 +172,7 @@ module MB
 
         # The mapping in use as Ruby (what a mapping file holds; see
         # Surface::Mappings), or the default when none is in use.
-        def mapping = @mapper ? @mapper.to_ruby : Surface::Mappings.to_ruby(Surface::Mappings.defaults)
+        def mapping = Surface::Mappings.to_ruby(@mapper ? @mapper.focuses : Surface::Mappings.defaults, rings: current_rings, ring_styles: @ring_styles)
 
         # Learns a learned controller's controls (profile: :generic) in
         # order: move or press each as asked.  +what+ :skip skips the one
@@ -173,7 +240,7 @@ module MB
             saved = Dir.glob(File.join(File.dirname(path), '*.rb')).map { |f| File.basename(f, '.rb').to_sym.inspect }.sort
             raise ArgumentError, "no surface mapping #{name.inspect} (#{saved.empty? ? 'none saved: surface.save_mapping :name saves one' : "saved: #{saved.join(', ')}"})"
           end
-          focuses = Surface::Mappings.load(path)
+          focuses = take_mapping(Surface::Mappings.load_all(path))
           want = focus || @mapper&.focus&.name
           want = focuses.first.name unless want && focuses.any? { |f| f.name == want.to_sym }
           self.focus(want, mapping: focuses)
@@ -184,6 +251,7 @@ module MB
         # light again.  Returns self.
         def reload
           need_link
+          @restyler&.forget
           start_setup(full: false)
           self
         end
@@ -195,6 +263,8 @@ module MB
           stop_watchdog
           @setup_thread&.join(10)
           stop_mapper
+          @restyler&.close
+          @restyler = nil
           if @link && !@link.closed? && !@link.ended?
             @link.profile.controls.select(&:led).each { |c| @link.model.led(c.id, :off) rescue nil }
             @link.feedback.flush
@@ -224,6 +294,7 @@ module MB
           lines.concat(@link.profile.status.map { |l| "  #{l}" })
           lines << "  #{@setup_line}" if @setup_line
           lines << "  focus #{@mapper.title}#{"; #{@mapper.message}" if @mapper.message}" if @mapper
+          (r = @restyler&.status) and lines << "  #{r}"
           lines << "  motors #{m[:motors] ? 'on' : 'off'}; #{@link.received} messages in, #{@link.feedback.sent} out" \
                    "#{"; #{m[:counts][:stray]} stray" if m[:counts][:stray].to_i > 0}"
           lines << "  last: #{m[:recent].last(4).map(&:to_s).join('; ')}" unless m[:recent].empty?
@@ -277,11 +348,17 @@ module MB
         # Connects again after the device came back, keeping the focus.
         def rejoin
           focus_name = @mapper&.focus&.name || :design
+          # (the mapping in use and its track come back too; before, a
+          # return brought the default mapping back)
+          focuses = @mapper&.focuses
+          track = @mapper ? @mapper.fixed_track : @args[:track]
           old = @link
           stop_mapper
           old&.close rescue nil
+          @restyler&.close
           a = @args
           @link = Surface::Link.new(old.profile, a[:name], api: a[:api])
+          start_restyler
           @hello = @link.model.on_event { |e| @link.model.resync if e.type == :hello }
           @gone = false
           @setup_line = 'setting the device up again...'
@@ -289,7 +366,7 @@ module MB
           line = link.profile.setup(link)
           link.model.resync
           @setup_line = line
-          focus(focus_name, track: a[:track])
+          focus(focus_name, track: track, mapping: focuses)
           Internal.console_puts("surface: #{link.name} is back: #{line}")
         rescue StandardError => e
           @gone = true
@@ -334,6 +411,51 @@ module MB
             raise ArgumentError, "no learned controller #{name.inspect} (#{saved.empty? ? 'none saved: surface.save_learned :name saves one' : "saved: #{saved.join(', ')}"})"
           end
           Surface::Generic.load(path)
+        end
+
+        def start_restyler
+          @restyler = Surface::Restyler.new(@link, setting: @ring_styles, out: ->(t) { Internal.console_puts(t) })
+        end
+
+        # (an identity for the set loaded now: its Arrangement, replaced by
+        # clear_set and put back by its undo; object ids are never reused)
+        def set_id = Session.current.arrangement.object_id
+
+        # The set's rings when they belong to the set loaded now, else {}.
+        def current_rings
+          r = @rings
+          r && r[:set] == set_id ? r[:table] : {}.freeze
+        end
+
+        # (the rings changed: the encoders showing restyle)
+        def rings_changed
+          return unless @mapper && @restyler
+
+          @restyler.want(@mapper.ring_kinds, :console)
+        end
+
+        # A read mapping's rings (for the set loaded now) and setting; its
+        # Focuses.
+        def take_mapping(m)
+          @rings = { set: set_id, table: m.rings } unless m.rings.empty?
+          self.ring_styles = m.ring_styles if m.ring_styles
+          m.focuses
+        end
+
+        def ring_view
+          setting = @ring_styles
+          return Surface::RingView.new(setting: setting, rows: []) unless @mapper && @link
+
+          pr = @link.profile
+          unit = pr.unit_rings
+          rows = @mapper.ring_kinds.map do |n, (kind, source)|
+            b = @mapper.encoder_binding(n)
+            label = n == 8 && source == :frame ? 'master' : b&.label
+            style = pr.ring_style(kind)
+            Surface::RingView::Row.new(n: n, label: label, kind: kind, source: source, style: style && pr.ring_style_name(style),
+                                       unit: unit[n] && pr.ring_style_name(unit[n]))
+          end
+          Surface::RingView.new(setting: setting, rows: rows)
         end
 
         def need_link

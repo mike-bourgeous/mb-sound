@@ -763,6 +763,14 @@ module MB
           }
         end
 
+        # The value with the changes landing on the knob's next frame
+        # (#settled_value), else the value on the last frame rendered: what
+        # a reader showing, comparing, or saving the knob means.  In a
+        # Session that renders nothing yet (a fresh console), turns, undo
+        # steps, and a control surface's moves wait for its next frame, so
+        # #value alone would show them only once something plays.
+        def latest_value = settled_value || value
+
         # True if changes land after the knob's next frame (moves a
         # document can't save; see #settled_value).
         def moves_after_next_frame?

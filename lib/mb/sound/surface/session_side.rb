@@ -15,9 +15,14 @@ module MB
         # One param on a column: +knob+ (the Session knob's name), +label+
         # (the param's name, as the inspector shows it), +param+ (its
         # name on the track's library entry, for revert; nil when it is not
-        # an entry param).
-        Binding = Data.define(:knob, :label, :param) do
+        # an entry param), +filter+ (the type of the filter the param
+        # belongs to, when known: :lowpass, :highpass, ...; a ring's kind).
+        Binding = Data.define(:knob, :label, :param, :filter) do
           include OneLinePrint
+
+          def initialize(knob:, label:, param:, filter: nil)
+            super
+          end
 
           def inspect = "#<Surface::Binding #{knob}>"
         end
@@ -56,6 +61,18 @@ module MB
           @sections[track][1]
         end
 
+        # The filter type of an inspected node (NodeInfo), or nil: a
+        # Filter's own type, :lowpass for the four-pole ladder.
+        def filter_of(info)
+          snap = info.params
+          return nil unless snap.respond_to?(:node_class)
+
+          t = snap.preview.is_a?(Hash) ? snap.preview[:filter_type] : nil
+          t || (snap.node_class <= GraphNode::FourPole ? :lowpass : nil)
+        rescue StandardError
+          nil
+        end
+
         def gather_sections(track)
           info = @gatherer.call(session, { track: track })
           return {} unless info && info.track == track
@@ -76,16 +93,31 @@ module MB
 
               seen[kn] = true
               leaf = (Session::Name[kn].leaf rescue nil) || kn
-              out[n.section] << Binding.new(knob: kn, label: leaf.to_s, param: entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil)
+              out[n.section] << Binding.new(knob: kn, label: leaf.to_s, param: entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil,
+                                            filter: filter_of(n))
             end
           end
           UI::Inspect::SECTIONS.to_h { |s| [s, out[s].freeze] }.reject { |_, v| v.empty? }
         end
 
         # Knob +name+'s position 0..1, or nil (no such knob).
+        # The ring kind (Surface::RingStyle) of knob +name+'s param: its
+        # Param read by its leaf name (+filter+ the filter type of the node
+        # it belongs to), or :generic when it has none.
+        def ring_kind(name, filter: nil)
+          k = session.knob_named(name) or return :generic
+          RingStyle.kind(k.spec.param, filter: filter, name: Session::Name[name].leaf)
+        rescue StandardError
+          :generic
+        end
+
+        # Knob +name+'s position (0..1), with the changes waiting for its
+        # next frame (Knob#latest_value: a Session that renders nothing yet
+        # applies a move only when something plays, and a control showing
+        # the last rendered value would be pulled back), or nil.
         def position(name)
           k = session.knob_named(name) or return nil
-          v = k.value
+          v = k.latest_value
           return nil unless v.is_a?(Numeric)
 
           k.spec.position(v.to_f).to_f.clamp(0.0, 1.0)
@@ -94,7 +126,10 @@ module MB
         # Knob +name+'s value as text ("2400 Hz"), or nil.
         def value_text(name)
           k = session.knob_named(name) or return nil
-          k.respond_to?(:value_string) ? k.value_string : GraphNode::Knob.number(k.value).to_s
+          return GraphNode::Knob.number(k.value).to_s unless k.respond_to?(:latest_value)
+
+          v = k.latest_value
+          v.is_a?(Numeric) ? "#{GraphNode::Knob.number(MB::M.sigfigs(v, 4))}#{k.spec.unit ? " #{k.spec.unit}" : ''}" : k.value_string
         end
 
         # Moves knob +name+ to position +pos+ live (unjournaled, a gesture
@@ -178,7 +213,7 @@ module MB
         def heard_position(track)
           k = session.fader(track) or return nil
           a = session.auto_fader(track)
-          g = k.value.to_f * (a ? a.value.to_f : 1.0)
+          g = k.latest_value.to_f * (a ? a.latest_value.to_f : 1.0)
           k.spec.position(g).to_f.clamp(0.0, 1.0)
         end
 
@@ -257,7 +292,7 @@ module MB
 
         # Live positions of every knob in +names+ (for compare: { name =>
         # value }), and setting them back (unjournaled).
-        def values(names) = names.to_h { |n| [n, session.knob_named(n)&.value] }
+        def values(names) = names.to_h { |n| [n, session.knob_named(n)&.latest_value] }
 
         def restore(values)
           values.each { |n, v| session.preview_turn(n, v) if v.is_a?(Numeric) }

@@ -208,6 +208,36 @@ module MB
           nil
         end
 
+        # True while control +id+ is held or in its quiet period after a
+        # touch (a hand on it: redefining it now would move it under the
+        # hand).
+        def quiet?(id)
+          now = @clock.call
+          @lock.synchronize { @pressed.key?(id) || ((q = @quiet_until[id]) && now < q) || false }
+        end
+
+        # Control +id+ was defined again on the device, which now shows
+        # +shown+ (0..1: the redefinition's default); sends the host's
+        # value when it differs (it changed meanwhile).
+        def redefined(id, shown)
+          c = control(id)
+          now = @clock.call
+          @lock.synchronize do
+            @shown[id] = shown.to_f
+            v = @values[id]
+            send_value(c, v, true, now) if v && v != shown.to_f
+          end
+          nil
+        end
+
+        # Every motor fader's values count as motor echoes for the guard
+        # from now (a partial upload engages the motors).
+        def guard_motors
+          now = @clock.call
+          @lock.synchronize { @controls.each_value { |c| @guard_until[c.id] = now + @guard if c.motor } }
+          nil
+        end
+
         # Forgets every value (before asking the device for its own: a
         # snapshot then fills them in).
         def forget_values

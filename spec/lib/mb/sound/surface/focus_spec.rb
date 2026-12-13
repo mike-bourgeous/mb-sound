@@ -46,4 +46,31 @@ RSpec.describe(MB::Sound::Surface::Mappings) do
     expect { described_class.parse("File.delete('x')\n") }.to raise_error(MB::Term::DataFile::LoadError)
     expect { described_class.build { focus(:x) { page(:p) { fader 9, :a } } } }.to raise_error(ArgumentError, /1..8/)
   end
+
+  it 'keeps a page encoder\'s ring, the set\'s rings, and when rings change, reading back what it prints' do
+    text = <<~RUBY
+      focus :mine do
+        page :drums do
+          encoder 1, :"kick/pan", ring: :pan
+          encoder 2, :"kick/decay"
+        end
+      end
+
+      ring_styles :pages
+
+      rings kick: { decay: :level }, "dub/fx": { width: :width }
+    RUBY
+    m = described_class.read(text)
+    expect(m.focuses.first.pages.first.rings).to eq(1 => :pan)
+    expect(m.rings).to eq(kick: { decay: :level }, 'dub/fx': { width: :width })
+    expect(m.ring_styles).to eq(:pages)
+    expect(described_class.to_ruby(m.focuses, rings: m.rings, ring_styles: m.ring_styles)).to eq(text)
+    expect(described_class.read("focus :x do\nend\n").ring_styles).to be_nil
+    expect(described_class.to_ruby(m.focuses, rings: {}, ring_styles: :design)).not_to include('rings', 'ring_styles')
+
+    expect { described_class.read('rings kick: { decay: :bar }') }.to raise_error(StandardError, /ring kinds are .* \(got :bar; did you mean :level\?\)/)
+    expect { described_class.read("focus :x do\n page :p do\n encoder 1, :a, ring: '2d'\n end\nend") }.to raise_error(StandardError, /did you mean :generic/)
+    expect { described_class.read('ring_styles :always') }.to raise_error(StandardError, /ring_styles are :design/)
+    expect { described_class.read('rings kick: :pan') }.to raise_error(StandardError, /rings for :kick are \{ param => kind \}/)
+  end
 end
