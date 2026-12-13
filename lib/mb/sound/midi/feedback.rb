@@ -161,10 +161,10 @@ module MB
 
         private
 
-        def status(channel)
-          raise ArgumentError, "MIDI channels are 1..16 (got #{channel.inspect})" unless channel.is_a?(Integer) && channel.between?(1, 16)
-
-          0xB0 | (channel - 1)
+        # The controller status byte for a channel counted from 1 (the
+        # count-from-1 edge: MIDI::Channel.of).
+        def status(user)
+          0xB0 | Channel.of(user)
         end
 
         def check(v, max, what)

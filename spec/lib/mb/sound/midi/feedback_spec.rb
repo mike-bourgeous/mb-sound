@@ -69,7 +69,7 @@ RSpec.describe(MB::Sound::MIDI::Feedback) do
     # (the second value goes out, as the first or 10 ms after it)
     expect(wait_until(timeout: 2, poll: 0.005) { out.messages.last&.last == [0xBF, 38, 2] }).to eq(true)
     f.stop
-    expect { fb.nrpn(0, 1, 1) }.to raise_error(ArgumentError, /channels are 1..16/)
+    expect { fb.nrpn(0, 1, 1) }.to raise_error(ArgumentError, /count from 1/)
     expect { fb.nrpn(1, 16_384, 1) }.to raise_error(ArgumentError, /NRPN numbers/)
     expect { fb.cc14(1, 32, 1) }.to raise_error(ArgumentError, /14-bit controller numbers are 0..31/)
     expect { fb.note(1, 60, 128) }.to raise_error(ArgumentError, /Velocities/)

@@ -11,6 +11,8 @@ module MB
       # (the resolution it really has: a motor fader's ~10, an encoder's
       # 14), +relative+ (sends steps rather than values).
       Control = Data.define(:id, :role, :index, :kind, :motor, :ring, :led, :bits, :relative) do
+        include OneLinePrint
+
         def initialize(id:, role:, index:, kind:, motor: false, ring: false, led: false, bits: 7, relative: false)
           super
         end

@@ -14,6 +14,8 @@ require 'mb/sound/help'
 
 module OneBasedGuard
   NAMES = %i[channel program bank].freeze
+  # (an output that drops what MIDI::Feedback writes)
+  NULL_OUT = Object.new.tap { |o| o.define_singleton_method(:write) { |_m| nil } }
   # (channels also names audio channel counts everywhere; only these
   # namespaces' channels are MIDI channel filters)
   MIDI_SPACES = /\AMB::Sound::(MIDI|Notes|Sequence|MidiMethods|RecordMethods|Arrangement::Recording)\b/
@@ -213,6 +215,10 @@ RSpec.describe('MIDI channels and programs count from 1 (guard)', :aggregate_fai
       'MB::Sound::MidiViewer#initialize(channel)' => ->(n) { MB::Sound::MidiViewer.new(nil, chart: :ccs, channel: n) },
       'MB::Sound::MIDI::Destination#initialize(channel)' => ->(n) { MB::Sound::MIDI::Destination.new(channel: n, log: true) },
       'MB::Sound::MIDI::Destination#initialize(program)' => ->(n) { MB::Sound::MIDI::Destination.new(program: n, log: true) },
+      'MB::Sound::MIDI::Feedback#nrpn(channel)' => ->(n) { MB::Sound::MIDI::Feedback.new(OneBasedGuard::NULL_OUT).nrpn(n, 1, 1) },
+      'MB::Sound::MIDI::Feedback#cc14(channel)' => ->(n) { MB::Sound::MIDI::Feedback.new(OneBasedGuard::NULL_OUT).cc14(n, 1, 1) },
+      'MB::Sound::MIDI::Feedback#cc(channel)' => ->(n) { MB::Sound::MIDI::Feedback.new(OneBasedGuard::NULL_OUT).cc(n, 1, 1) },
+      'MB::Sound::MIDI::Feedback#note(channel)' => ->(n) { MB::Sound::MIDI::Feedback.new(OneBasedGuard::NULL_OUT).note(n, 60, true) },
       'MB::Sound::MIDI::Destination.check_channel(channel)' => ->(n) { MB::Sound::MIDI::Destination.check_channel(n) },
       'MB::Sound::MIDI::Destination.check_program(program)' => ->(n) { MB::Sound::MIDI::Destination.check_program(n) },
       'MB::Sound::SQ80::SysEx.dump(channel)' => ->(n) { MB::Sound::SQ80::SysEx.dump([MB::Sound::SQ80::Program.init], channel: n) },
