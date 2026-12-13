@@ -30,5 +30,12 @@ RSpec.describe(MB::Sound::Surface::RingStyle) do
     expect(styles.keys.sort).to eq((described_class::KINDS.keys + described_class::DISPLAY_KINDS.keys).sort)
     expect(styles.values_at(:generic, :steps, :level, :lowpass, :highpass, :width, :quality, :pan, :reduction))
       .to eq(%w[12dot 1dot bar bar cut spread qual pan damp])
+    names = MB::Sound::BControl::Profile::RING_STYLE_NAMES
+    expect(styles.values - names.keys).to eq([]) # (every style named as the unit shows it)
+    expect(names.transform_values(&:first)).to eq(
+      'off' => 'OFF', '1dot' => '1d', '1dot/off' => '1d-', '12dot' => '2d', '12dot/off' => '2d-', 'bar' => 'Bar', 'bar/off' => 'Bar-',
+      'spread' => 'Sprd', 'pan' => 'Pan', 'qual' => 'Qual', 'cut' => 'Cut', 'damp' => 'Damp'
+    )
+    expect(names.keys.grep(%r{/off})).to eq(%w[1dot/off 12dot/off bar/off]) # (none at zero: the manual's "-")
   end
 end

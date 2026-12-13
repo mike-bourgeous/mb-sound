@@ -68,13 +68,32 @@ module MB
         # question for the maintainer.
         RESOLUTION = [2048, 4096, 8192, 16_384].freeze
 
-        # Ring styles by surface value kind (Surface::RingStyle::KINDS) as
-        # the unit names them (`.mode`, MIDI Implementation 17.2; the
-        # manual's descriptions: 12dot moves in half steps between two
-        # LEDs, bar fills from the left, spread from the top center to
-        # both sides, pan from the top center to one side, qual is spread
-        # backward, cut lights all and goes out with the value, damp fans
-        # out from the right).
+        # The ring styles: the BCL keyword written to a preset (`.mode`,
+        # MIDI Implementation 17.2) => [the unit's display name when editing
+        # (the owner's manual, 4.3), what it shows].  "12dot" is "one or two
+        # dots" (an in-between position lights two LEDs; the manual's 2d), not
+        # twelve (the maintainer, 2026-12-13); the "/off" variants (the
+        # manual's "-") show nothing at zero, for params whose zero means
+        # "nothing".
+        RING_STYLE_NAMES = {
+          'off' => ['OFF', 'no LEDs'],
+          '1dot' => ['1d', 'one dot'],
+          '1dot/off' => ['1d-', 'one dot, none at zero'],
+          '12dot' => ['2d', 'one or two dots (an in-between position lights two)'],
+          '12dot/off' => ['2d-', 'one or two dots, none at zero'],
+          'bar' => ['Bar', 'a bar filling from the left'],
+          'bar/off' => ['Bar-', 'a bar filling from the left, none at zero'],
+          'spread' => ['Sprd', 'out from the top center to both sides as it rises'],
+          'pan' => ['Pan', 'from the top center to the left or right'],
+          'qual' => ['Qual', 'spread backward: in toward the top center as it rises'],
+          'cut' => ['Cut', 'all lit at zero, going out from the left as it rises (a bar from the right end)'],
+          'damp' => ['Damp', 'a reverse bar: fanning out from the right end to the left as it rises'],
+        }.freeze
+
+        # Ring styles by surface value kind (Surface::RingStyle::KINDS and
+        # DISPLAY_KINDS), BCL keywords (RING_STYLE_NAMES): the maintainer's
+        # assignments from looking at the unit (2026-12-13; see RingStyle).
+        # A param whose zero should show nothing can take a "/off" variant.
         RING_STYLES = {
           steps: '1dot', pan: 'pan', width: 'spread', quality: 'qual', level: 'bar', lowpass: 'bar', highpass: 'cut',
           generic: '12dot', reduction: 'damp',
@@ -82,7 +101,7 @@ module MB
 
         # The base preset's ring style per encoder: E1-7 show a param of
         # the page (fine control of the fader's param, or a param of its
-        # own in wide view): 12dot, the one style honest for any value
+        # own in wide view): 12dot (2d, one or two dots), the one style honest for any value
         # (finest steps, no fill that means "more"); E8 is the master
         # column's phones level: bar.
         BASE_RINGS = { 1 => '12dot', 2 => '12dot', 3 => '12dot', 4 => '12dot', 5 => '12dot', 6 => '12dot', 7 => '12dot', 8 => 'bar' }.freeze
