@@ -31,8 +31,9 @@ module MB
         with `require 'mb/sound/dsl'` (run it with `ruby song.rb`; at its end
         it waits for what plays in the background, like `wait`).  For a
         live set, `gc :quiet` holds Ruby's major garbage collections off
-        (no 45-80 ms stalls; memory grows about 1-2 MB/s until `gc
-        :normal`; `now` shows it).
+        (no 45-80 ms stalls; memory grows about 1-2 MB/s and minor
+        collections slow until `gc :normal`; `now` shows it), and `gc
+        :lines` holds them off only while each console line runs.
       TEXT
       commands :bg, :stop, :outro, :fadeout, :fadein, :panic, :players, :stopped, :resume, :forget, :play, :wait, :master_gain, :monitor_gain, :warm_up, :gc
       dsl :at, :until, :for, :and_then
