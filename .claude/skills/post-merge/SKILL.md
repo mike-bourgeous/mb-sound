@@ -154,3 +154,4 @@ A merge isn't finished until these are done, in this order, without being asked 
 - Micro-timing on drum machines (Elektron micro timing in 384ths of a 16th, Hydrogen lead/lag, MPC Shift Timing: per-hit nudges vs swing's step classes; for drum-grid-1's < > marks), after batches 48-49 (2026-12-06)
 - Readline's edited history (recalled entries keep edits; revert-all-at-newline, history-preserve-point, operate-and-get-next / Ctrl-O replays a block; bash erasedups), after batch 50 (2026-12-06)
 - W^X JIT memory (YJIT's per-page mprotect, SpiderMonkey's batching and its OS X remark, Intel MPK pkeys in V8, Apple Silicon's MAP_JIT + pthread_jit_write_protect_np; mac_ab.rb measures the mprotect toll), after batch 54 (2026-12-10)
+- Real-time allocators (TLSF's two-level bitmaps and O(1) malloc/free, SuperCollider's RTAlloc pool and memSize, Bencina's no-malloc rule; jemalloc's oversize_threshold slowed 8 MB+ blocks), after batch 56 (2026-12-13)
