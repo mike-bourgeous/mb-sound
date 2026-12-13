@@ -15,7 +15,7 @@ module MB
       # so a poll that saw several collections names only the last).  The
       # per-second rows give objects allocated (every thread), live, old,
       # and write-barrier-unprotected objects, malloc growth and its limit,
-      # and collections, so a burst of
+      # collections, YJIT's compile time, and resident memory, so a burst of
       # collections can be matched with what allocated then.
       #
       # Fed by the probe's thread under its lock; read by Report.
@@ -50,8 +50,9 @@ module MB
           c[:by][name] = c[:by].fetch(name, 0) + (b - a)
         end
 
-        # Reads GC's counters at a poll (+now+: monotonic ns).
-        def poll(now)
+        # Reads GC's counters at a poll (+now+: monotonic ns; +yjit_ns+:
+        # YJIT's compile time so far, or nil).
+        def poll(now, yjit_ns = nil)
           count = GC.count
           majors = GC.stat(:major_gc_count)
           if count > @last_count
@@ -62,7 +63,10 @@ module MB
               major_by = GC.latest_gc_info(:major_by)
               newest[:gc_by] = GC.latest_gc_info(:gc_by)&.to_s
               newest[:major_by] = major_by&.to_s
-              newest[:major] = true if major_by
+              # (major_by names a reason even when the collection ran as a
+              # minor, as with full marking off: GCQuiet; only a major count
+              # that grew makes it a major)
+              newest[:major] = true if major_by && new_majors > 0
             end
             # (the rest of this poll's majors: the earliest collections,
             # as DropoutProbe#sample guesses)
@@ -82,10 +86,10 @@ module MB
           sec = (now - @started_mono) / 1_000_000_000
           allocated = GC.stat(:total_allocated_objects)
           if @second.nil?
-            @second = [sec, allocated, count, majors]
+            @second = [sec, allocated, count, majors, yjit_ns]
           elsif sec > @second[0]
-            row(@second, allocated, count, majors)
-            @second = [sec, allocated, count, majors]
+            row(@second, allocated, count, majors, yjit_ns)
+            @second = [sec, allocated, count, majors, yjit_ns]
           end
         end
 
@@ -163,16 +167,18 @@ module MB
           @collections[count] = { count: count, a: nil, seen: nil, ns: 0, longest_ns: 0, steps: 0, by: {}, major: false, major_by: nil, gc_by: nil }
         end
 
-        def row(start, allocated, count, majors)
+        def row(start, allocated, count, majors, yjit_ns)
           return if @seconds.length >= MAX_SECONDS
 
           @seconds << {
             second: start[0], allocated: allocated - start[1], collections: count - start[2], majors: majors - start[3],
+            yjit_ms: yjit_ns && start[4] ? ((yjit_ns - start[4]) / 1e6).round(2) : nil,
             live: GC.stat(:heap_live_slots), old: GC.stat(:old_objects), available: GC.stat(:heap_available_slots),
             # (write-barrier-unprotected objects every minor marks again, as
             # Numo arrays: the remembered set)
             unprotected: GC.stat(:remembered_wb_unprotected_objects),
             malloc_limit_mb: (GC.stat(:malloc_increase_bytes_limit) / 1e6).round(2),
+            rss_mb: ProcessStats.rss_mb&.round(1),
             malloc_mb: (GC.stat(:malloc_increase_bytes) / 1e6).round(2), oldmalloc_mb: (GC.stat(:oldmalloc_increase_bytes) / 1e6).round(2),
           }
         end

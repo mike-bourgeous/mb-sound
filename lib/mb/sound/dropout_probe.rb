@@ -649,7 +649,7 @@ module MB
       end
 
       def sample(now)
-        @gc_log&.poll(now)
+        @gc_log&.poll(now, yjit_ns)
         count = GC.count
         majors = GC.stat(:major_gc_count)
         prev = @gc_majors_seen || @gc_majors.to_i

@@ -263,11 +263,11 @@ RSpec.describe(MB::Sound::DropoutProbe) do
       full = GC.count
       log.step(full, 'main', t0 + 1_000_000, t0 + 3_000_000)
       log.step(full, nil, t0 + 4_000_000, t0 + 4_500_000)
-      log.poll(t0 + 100_000_000)
+      log.poll(t0 + 100_000_000, 1_000_000)
       GC.start(full_mark: false, immediate_sweep: true)
       minor = GC.count
-      log.poll(t0 + 1_200_000_000)
-      log.poll(t0 + 2_300_000_000)
+      log.poll(t0 + 1_200_000_000, 3_000_000)
+      log.poll(t0 + 2_300_000_000, 4_000_000)
 
       a = log.to_a.to_h { |c| [c[:count], c] }
       # (major_by names the first reason Ruby found: force, or a limit
@@ -281,6 +281,7 @@ RSpec.describe(MB::Sound::DropoutProbe) do
       expect(s[:major_by].values.sum).to eq(s[:major][:count])
       expect(s[:minor][:count]).to be >= 1
       expect(log.seconds.map { |r| r[:second] }).to eq([0, 1])
+      expect(log.seconds.map { |r| r[:yjit_ms] }).to eq([2.0, 1.0])
       expect(log.seconds[0][:collections]).to be >= 1
       expect(log.seconds[0][:allocated]).to be > 0
       expect(log.text_lines.join("\n")).to include('majors ', 'majors by: ', 'objects allocated per second')
