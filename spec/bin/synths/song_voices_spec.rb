@@ -30,26 +30,34 @@ RSpec.describe('bin/synths/song_voices.rb') do
   end
 
   # The songs' voices (test oracles: each song's code for the sound, with
-  # MB::Sound methods named where the song ran inside MB::Sound).
+  # MB::Sound methods named where the song ran inside MB::Sound), each as a
+  # case: [voice, the song's part, the voice's knobs, the effects after it
+  # (a Proc of the dry voice: the effect presets' methods, or a library
+  # reverb), the song's code (a Proc of the clip), the gain the song put
+  # after the voice, a transpose of the clip, and the residual allowed in dB
+  # (nil: bit for bit, or within -120 dB where a knob became a named
+  # Constant)].
   SV = MB::Sound
-  ORACLES = {
-    # The converted song's bass voice (its synth seed is the library's, so
-    # the saws start in the same phases; the song's cutoff and volume were
-    # its controller curves).
-    clean_reese: ->(clip) {
+  SONG_VOICE_CASES = [
+    # The converted song's bass voice and its bus (its synth seed is the
+    # library's, so the saws start in the same phases; the song's cutoff
+    # and volume were its controller curves).
+    [:clean_reese, 'the converted song\'s bass', { cutoff: 300.0, sweep: 0.0 }, ->(d) { SV.song_voice_effect(d, :bass_echo_bus) }, ->(clip) {
       cutoff = 300.0
       volume = 1.0
       ((SV.synth(clip, voices: 1, seed: SV::CLEAN_REESE_SEED) { |v| (v.hz.glide(0.035, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato }.filter(:lowpass, cutoff: cutoff, quality: 0.71).filter(:highpass, cutoff: 34.3, quality: 0.7) * volume * -13.7.db).width(0.1).then { |sig| sig.compress(threshold: -25.0.db, ratio: 4.1, attack: 0.00035, release: 0.035, makeup: 0.0.db).then { |s| m = s.mono; m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((1r).n4, feedback: 0.62, dry: 0, wet: 0.196, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(-0.8) + m.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071).delay((15/16r).n4, feedback: 0.68, dry: 0, wet: 0.1988, max_delay: 8.0) { |fb| fb.filter(:lowpass, cutoff: 20000.0, quality: 0.7071).filter(:highpass, cutoff: 107.0, quality: 0.7071) }.pan(0.8) + s * 1.0 } }).then { |x| ms = x.mid_side; SV.channels(ms.left, ms.right.filter(:highpass, cutoff: 500.0, quality: 0.7071)).from_mid_side } * 20.2.db
-    },
-    # The converted song's lead (the init voice then had no library trim).
-    square_pluck: ->(clip) {
+    }, 1, 0, nil],
+    # The converted song's lead and its echo (the init voice then had no
+    # library trim).
+    [:square_pluck, 'the converted song\'s lead', {}, ->(d) { SV.song_voice_effect(d, :dotted_ping_pong) }, ->(clip) {
       (SV.init_voice(clip, wave1: 0.67, wave2: 0.67, tune2: 0.07, mix: 0.5, cutoff: 2000.0, reso: 0.1, fenv: 1.0, release: 0.015, decay: 1.5, sustain: 0.0) * -10.0.db).ping_pong(3.n8, feedback: 0.66, wet: 0.7943).swap
-    },
-    plain_strings: ->(clip) {
+    }, 1, 0, nil],
+    [:plain_strings, 'a converted song\'s strings', {}, nil, ->(clip) {
       SV.init_voice(clip, wave1: 1.0, wave2: 1.0, tune2: 0.09, mix: 0.5, cutoff: 1500.0, reso: 0.05, fenv: 0.6, fdecay: 2.0, attack: 0.35, decay: 1.0, sustain: 0.85, release: 0.9) * -18.0.db
-    },
-    # Odile Farrant's trailer sketch (OdileTrailer.braam and .hit).
-    braam: ->(source) {
+    }, 1, 0, nil],
+    # Odile Farrant's trailer sketch (OdileTrailer.braam and .hit) in the
+    # library's reverbs.
+    [:braam, 'Odile\'s braam', {}, ->(d) { SV::L.fx.stadium.(d, mix: 0.35) }, ->(source) {
       cutoff = 180
       open = 3.5
       level = 0.5
@@ -61,8 +69,8 @@ RSpec.describe('bin/synths/song_voices.rb') do
         ((saws.lp4((2 ** (fenv * open)) * cutoff, resonance: 0.35) * 1.6 + low * 0.6).softclip(0.5, 0.95) * amp)
       } * level
       dry.reverb(:stadium, mix: 0.35)
-    },
-    gong_hit: ->(source) {
+    }, 1, 0, nil],
+    [:gong_hit, 'Odile\'s trailer hit', {}, ->(d) { SV::L.fx.hall.(d, mix: 0.25) }, ->(source) {
       level = 0.8
       dry = SV.synth(source, voices: 2) { |v|
         dive = v.env(0.0005, 0.7, 0, 0.3, gm: false)
@@ -72,32 +80,65 @@ RSpec.describe('bin/synths/song_voices.rb') do
         sub + metal + crack
       } * level
       dry.reverb(:hall, mix: 0.25)
-    },
+    }, 1, 0, nil],
     # Munro's gr_bass.
-    pulse_bass: ->(clip) {
+    [:pulse_bass, 'Munro\'s bass', {}, nil, ->(clip) {
       cutoff = 160
       n = clip.notes
       osc = n.hz.square.pwm(0.3).filter(:highpass, cutoff: 60, quality: 0.7)
       env = n.amp_env(0.002, 1.n8.dotted, 0.1, 0.04)
       fenv = n.filter_env(0.002, 0.12, 0.0, 0.05)
       osc.lp4(fenv * 1400 + cutoff, resonance: 0.3) * env * 0.5
-    },
+    }, 1, 0, nil],
     # Kaede Rowntree's reel_thud.
-    membrane_thud: ->(clip) {
+    [:membrane_thud, 'Kaede\'s thud', {}, nil, ->(clip) {
       trig = clip.notes.trigger
       burst = SV.noise(:brown).filter(:lowpass, cutoff: 140, quality: 0.7) * trig.adsr(0.002, 0.09, 0, 0.05, curve: 30)
       head = trig.resonate(:membrane, 46, glide: 5, glide_time: 0.18, decay: 1.4, normalize: true)
       (burst * 1.4 + head * 0.5).softclip(0.6, 0.98).pan(0)
-    },
+    }, 1, 0, nil],
     # Nev Ashdown's bell piano.
-    fm_bell_piano: ->(clip) {
+    [:fm_bell_piano, 'Nev\'s bell piano', {}, nil, ->(clip) {
       clip.synth(voices: 6) { |v|
         strike = v.env(0.001, 0.35, 0.05, 0.4)
         (v.hz.fm(v.hz.transpose(24).sine * strike * 900).sine +
          v.hz.transpose(12).sine.at(0.15)) * v.amp_env(0.002, 1.4, 0.0, 0.9)
       }
-    },
-  }.freeze
+    }, 1, 0, nil],
+    # The panel's subs: Nev's (night_level) as it is; Munro's (gr_sub) an
+    # octave down from its clip; Kez's (signal_box) and Odile's (saltpan)
+    # with envelopes of another kind (env rather than amp_env: other
+    # curves and velocity), so they are near, not equal (measured over 2 s:
+    # -9.9 and -12.4 dB residuals, levels -3.3 and +1.9 dB).
+    [:sine_sub, 'Nev\'s sub', {}, nil, ->(clip) {
+      clip.synth(voices: 1) { |v| v.hz.sine * v.amp_env(0.004, 0.2, 0.9, 0.08) } * 0.42
+    }, 0.42, 0, nil],
+    [:sine_sub, 'Munro\'s sub', { release: 0.03 }, nil, ->(clip) {
+      n = clip.notes
+      n.hz.transpose(-12).sine * n.amp_env(0.004, 0.2, 0.9, 0.03) * 0.45
+    }, 0.45, -12, nil],
+    [:sine_sub, 'Kez\'s sub', { attack: 0.003, decay: 0.1, sustain: 1.0, release: 0.03 }, nil, ->(clip) {
+      n = clip.notes
+      (n.hz.sine * n.env(0.003, 0.1, 1, 0.03)) * 0.5
+    }, 0.5, 0, -9.5],
+    [:sine_sub, 'Odile\'s sub', { attack: 0.003, decay: 0.25, sustain: 0.6, release: 0.06, saw: 0.25 }, nil, ->(clip) {
+      SV.synth(clip, voices: 1) { |v|
+        (v.hz.sine + v.hz.saw.lp4(300, resonance: 0.1) * 0.25) * v.env(0.003, 0.25, 0.6, 0.06, gm: false) * 0.55
+      }
+    }, 1, 0, -12],
+    # The fifth pad as its fitted document played it (its chorus and
+    # autopan after it).
+    [:low_fifth_pad, 'the fitted pad', {}, ->(d) { SV.song_voice_effect(d, :chorus_autopan) }, ->(midi) {
+      SV.synth(midi, voices: 8) { |v|
+        f = v.hz
+        a = f.saw.rnd
+        b = f.transpose(-6.9932).saw.rnd * 0.9448
+        cut = 669.4 * 2 ** ((v.number - 60) / 12.0 * 0.8095)
+        amp = v.env(1.2774, 5.3205, 0.8794, 5.6244, gm: false).no_velocity * (v.velocity * 0.8455 + (1 - 0.8455))
+        (a + b).lp4(cut, resonance: 0.3036) * amp * 0.5
+      }.chorus(:juno2, mix: 0.66, rate: 0.64).balance(1.n4.dotted.lfo.with_phase(0.0141) * -0.648, law: :constant_power)
+    }, 1, 0, nil],
+  ].freeze
 
   # A clip in +name+'s register (the songs played clips), the phrase's
   # notes as a sequence.
@@ -107,20 +148,23 @@ RSpec.describe('bin/synths/song_voices.rb') do
     MB::Sound.seq(base.n8, base.transpose(7).n8, MB::Sound.seq([base, base.transpose(4), base.transpose(7)]).len(1.n4), MB::Sound::R.n4)
   end
 
-  it 'has an oracle for every voice' do
-    expect(ORACLES.keys).to eq(MB::Sound::SONG_VOICES.keys)
+  it 'has a song case for every voice' do
+    expect(SONG_VOICE_CASES.map(&:first).uniq).to eq(MB::Sound::SONG_VOICES.keys)
   end
 
-  MB::Sound::SONG_VOICES.each_key do |name|
-    it "plays #{name} like its song's code" do
+  SONG_VOICE_CASES.each do |name, part, knobs, effects, oracle, gain, transpose, allowed|
+    it "plays #{name}#{' and its effects' if effects} like #{part}" do
       MB::Sound.bpm(120)
-      knobs = name == :clean_reese ? { cutoff: 300.0, sweep: 0.0 } : {}
-      got = MB::Sound.with_seed(0) { render_patch(MB::Sound.song_voice(clip_of(name), name, **knobs), 0.8) }
-      expected = MB::Sound.with_seed(0) { render_patch(ORACLES.fetch(name).(clip_of(name)), 0.8) }
+      clip = -> { transpose == 0 ? clip_of(name) : clip_of(name).transpose(transpose) }
+      got = MB::Sound.with_seed(0) {
+        dry = MB::Sound.song_voice(clip.(), name, **knobs)
+        render_patch((effects ? effects.(dry) : dry) * gain, 0.8)
+      }
+      expected = MB::Sound.with_seed(0) { render_patch(oracle.(clip_of(name)), 0.8) }
       expect(expected.map { |c| peak_db(c) }.max).to be > -40
-      if got == expected
-        expect(got).to eq(expected)
-      else
+      if allowed
+        expect(residual_db(got, expected)).to be < allowed, "#{name} as #{part}: #{residual_db(got, expected).round(1)} dB"
+      elsif got != expected
         # (a knob read through a named Constant instead of a literal number)
         expect(residual_db(got, expected)).to be < -120, name.to_s
       end
@@ -143,6 +187,7 @@ RSpec.describe('bin/synths/song_voices.rb') do
       plain = render(name)
       s[:knobs].each do |knob, (default, range, _description)|
         next if knob == :sync # (hard sync: square_pluck's and plain_strings' oscillators are a fifth of a semitone apart)
+        next if name == :low_fifth_pad && %i[decay sustain].include?(knob) # (the phrase's notes end before its 1.3 s attack does)
 
         other = (default - range.begin).abs > (range.end - default).abs ? range.begin : range.end
         turned = render(name, **{ knob => other })

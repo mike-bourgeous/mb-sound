@@ -150,16 +150,18 @@ RSpec.describe('bin/save_presets.rb') do
     end
   end
 
-  MB::Sound::LIBRARY_PRESET_EFFECTS.each do |name, (_script, params, builder)|
+  MB::Sound::LIBRARY_PRESET_EFFECTS.each do |name, (script, params, builder, options)|
     it "loads the #{name} effect and plays it like its method" do
       file = MB::Sound.library_preset_file(io.library_presets_dir, name)
       doc = io.parse(file)
       expect(doc.inputs).to eq([:input])
       expect(doc.params.keys).to eq(params.keys)
       expect(doc.description).not_to match(provenance_words)
-      expect(doc.meta[:origin]).to start_with('From bin/synths/').and include('first made by')
+      expect(doc.meta[:origin]).to start_with('From bin/synths/')
+      expect(doc.meta[:origin]).to include(script.end_with?('song_voices.rb') ? 'library-additions-1' : 'first made by')
 
-      source = -> { 110.hz.saw.at(0.3) * MB::Sound.adsr(0.01, 0.2, 0, 0.1) }
+      mono = -> { 110.hz.saw.at(0.3) * MB::Sound.adsr(0.01, 0.2, 0, 0.1) }
+      source = options&.dig(:channels) == 2 ? -> { mono.().pan(-0.3) } : mono
       direct = MB::Sound.with_seed(0) { builder.call(source.(), params.transform_values { |p| p[:value].constant }) }
       loaded = io.load(file, inputs: { input: source.() })
       expect(render_buffers(loaded, 40)).to eq(render_buffers(direct, 40))

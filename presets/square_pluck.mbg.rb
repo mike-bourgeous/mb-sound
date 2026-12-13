@@ -3,11 +3,11 @@
 graph 25,
   name: "square_pluck",
   kind: :synth,
-  saved: "2026-12-13T02:45:09Z",
-  mb_sound: "0.12.0.usegit (f98349c)",
+  saved: "2026-12-13T03:23:56Z",
+  mb_sound: "0.12.0.usegit (72b85eb)",
   from: "bin/synths/song_voices.rb",
-  description: "A square pluck: two square waves 7 cents apart decaying to nothing in about a second and a half through a gentle four-pole and a ping-pong echo of three eighths, the first repeat on the right.",
-  tags: [:pluck, :lead, :square, :echo, :stereo],
+  description: "A square pluck: two square waves 7 cents apart decaying to nothing in about a second and a half through a gentle four-pole; dry (dotted_ping_pong is the echo it played through).",
+  tags: [:pluck, :lead, :square],
   meta: { origin: "From bin/synths/song_voices.rb (library-additions-1, 2026-12-12). A part of one of the maintainer's old songs, rebuilt from library pieces when the song's project was converted into mb-sound and matched to his own render by ear (2026-11)." },
   options: { patch: :square_pluck }
 inputs midi: :notes
@@ -27,8 +27,6 @@ param :decay, (0.001..10.0).at(1.5), description: "Amplitude decay in seconds"
 param :sustain, (0.0..1.0).at(0.0), description: "Amplitude sustain level 0..1"
 param :release, (0.001..10.0).at(0.015), description: "Amplitude release in seconds (the filter envelope's too)"
 param :glide, (0.0..2.0).at(0.0), description: "Glide between notes in seconds, 0: off"
-param :echo, (0.0..1.0).at(0.7943), description: "Ping-pong echo level (wet)"
-param :feedback, (0.0..0.95).at(0.66), description: "Ping-pong echo feedback"
 
 (synth(midi, voices: 8) { |v|
   f = v.hz.glide(glide)
@@ -38,4 +36,4 @@ param :feedback, (0.0..0.95).at(0.66), description: "Ping-pong echo feedback"
   cut = cutoff * 2 ** ((v.number - 60) / 24.0) * v.filter_env(0.002, fdecay, 0, release, depth: fenv)
   amp = v.amp_env(attack, decay, sustain, release)
   oscs.lp4(cut, resonance: reso) * amp * 1.8
-} * -10.0.db).ping_pong(3.n8, feedback: feedback, wet: echo).swap.at(6.4.db)
+} * -10.0.db).at(8.1.db)

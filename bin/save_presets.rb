@@ -127,11 +127,11 @@ module MB::Sound
     ambient_rainstick: 5.7,
     ambient_rin: -2.2,
     bowed_glass: -2.9,
-    braam: 0.5,
+    braam: -3.2,
     breath_vowel: -0.2,
     cheby_bass: -0.8,
     clack_kit: 4.8,
-    clean_reese: -4.2,
+    clean_reese: -3.7,
     digibrass: -3.0,
     dnb_boom: 3.5,
     dnb_drums: -1.4,
@@ -151,7 +151,7 @@ module MB::Sound
     funk_perc: 5.9,
     funk_talkbox: -1.7,
     ghost_voice: -7.7,
-    gong_hit: -0.7,
+    gong_hit: -3.1,
     grain_pad: -0.4,
     init: -5.0,
     jungle_breaks: 0.9,
@@ -162,6 +162,7 @@ module MB::Sound
     jungle_reese: 6.2,
     jungle_sub: 4.4,
     ladder_lead: 0.2,
+    low_fifth_pad: -4.3,
     membrane_thud: 10.6,
     noise_bands: 5.5,
     notch_reese: 0.8,
@@ -174,6 +175,7 @@ module MB::Sound
     reed_piano: -0.9,
     ring_mod_bell: 0.7,
     scan_pad: -1.1,
+    sine_sub: -2.1,
     sq80_chop: -0.5,
     sq80_classic: -0.9,
     sq80_flutter_pad: -2.0,
@@ -181,7 +183,7 @@ module MB::Sound
     sq80_prime_bass: -2.7,
     sq80_vox_lead: -2.5,
     square_bass: -2.3,
-    square_pluck: 6.4,
+    square_pluck: 8.1,
     supersaw: 3.0,
     sync_lead: -1.1,
     talking_sub: -3.1,
@@ -208,6 +210,15 @@ module MB::Sound
                       keep: { value: 0.82, range: 0.0..0.99, description: 'Loop feedback per pass' },
                     },
                     ->(input, p) { funk_dub_loop(input, dub: p[:dub], keep: p[:keep]) }],
+    # The effects the song voices played through (bin/synths/song_voices.rb;
+    # a fourth element gives the input's channels).  The bass bus meets the
+    # clean Reese at its library level: its input gain takes the Reese's
+    # LIBRARY_LEVELS trim back off, so the two in a row play as the song did.
+    **SONG_VOICE_EFFECTS.to_h { |name, e|
+      params = e[:params].to_h { |k, (value, range, about)| [k, { value: value, range: range, description: about }] }
+      trim = -> { e[:trim] ? LIBRARY_LEVELS.fetch(e[:trim], 0.0) : 0.0 }
+      [name, ['bin/synths/song_voices.rb', params, ->(input, p) { song_voice_effect(input, name, trim: trim.(), **p) }, { channels: e[:channels] }]]
+    },
   }.freeze
 
   # Rack presets (rack documents, racks R2): { name => [script, method,
@@ -392,10 +403,10 @@ module MB::Sound
         end
       end
     elsif (effect = LIBRARY_PRESET_EFFECTS[name])
-      script, params, builder = effect
+      script, params, builder, options = effect
       require File.join(root, script)
       MB::Sound.with_seed(0) do
-        input = ArrayInput.new(data: [Numo::SFloat.zeros(1)])
+        input = ArrayInput.new(data: Array.new(options&.fetch(:channels, 1) || 1) { Numo::SFloat.zeros(1) })
         constants = params.to_h { |k, spec| [k, spec[:value].constant.named(k.to_s)] }
         graph = builder.call(input, constants)
         Dir.chdir(root) do
