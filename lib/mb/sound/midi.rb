@@ -13,6 +13,7 @@ require_relative 'midi/output'
 require_relative 'midi/feedback'
 require_relative 'midi/bridge'
 require_relative 'midi/ports'
+require_relative 'midi/port_watch'
 require_relative 'midi/port_listing' # (people-facing lists: outside the I/O part, audio_io_boundary_spec.rb)
 require_relative 'midi/sysex'
 require_relative 'midi/sysex_hex'

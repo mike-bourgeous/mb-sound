@@ -39,6 +39,8 @@ module MB
       #     {"bridge":"ok","id":7}                               the host sent it (SysEx, program changes, system messages)
       #     {"bridge":"refused","id":7,"class":"store","reason":"..."}  the host refused it
       #     {"bridge":"clients","count":2}                       hub -> host
+      #     {"bridge":"device","state":"gone","reason":"..."}   host -> hub -> clients: the device's ports are gone
+      #     {"bridge":"device","state":"back"}                   ... and listed again, reopened
       #     {"bridge":"bye","reason":"..."}                      either side ends
       #     {"notice":"...","time":3.2}                          for people (an event log's notice)
       #
@@ -77,6 +79,18 @@ module MB
         # The bridge ended (its host or hub stopped).
         class Closed < Error; end
 
+        # What the host says while its device's ports are gone.
+        DEVICE_GONE = 'the device is gone (unplugged or powered off)'.freeze
+
+        # A send refused because the host's device is gone (its ports no
+        # longer listed, or a write failed): raised at once, before a send,
+        # once the hub has said so (a Refused, class "device").
+        class DeviceGone < Refused
+          def initialize(reason = DEVICE_GONE)
+            super(reason, 'device')
+          end
+        end
+
         class << self
           # The folder of the hubs' sockets: MB_SOUND_BRIDGE_DIR, else
           # mb-sound-bridge-UID in XDG_RUNTIME_DIR or the temporary folder.
@@ -108,17 +122,29 @@ module MB
           end
 
           # Bridged port names: sources (+kind+ :input) or destinations
-          # (:output), "bridge:NAME".
+          # (:output), "bridge:NAME".  A hub whose host says the device is
+          # gone lists nothing (a client's first look tells the truth, and a
+          # surface's watch sees its port go and come back; .gone?).
           def port_names(kind)
             key = kind == :input ? 'in' : 'out'
-            hubs.filter_map { |h| h[key] && "#{PREFIX}#{h[key]}" }
+            hubs.filter_map { |h| h[key] && h['device'] != 'gone' && "#{PREFIX}#{h[key]}" }
+          end
+
+          # True if the hub for bridged port +name+ (either direction, with
+          # or without "bridge:") says its host's device is gone.
+          def gone?(name)
+            bare = name.to_s.delete_prefix(PREFIX)
+            hubs.any? { |h| h['device'] == 'gone' && (h['in'] == bare || h['out'] == bare) }
           end
 
           # The hub serving port +name+ (from .port_names) for +kind+, or
-          # raises Closed.
+          # raises Closed (DeviceGone when its host says the device is gone).
           def hub_for(name, kind)
             key = kind == :input ? 'in' : 'out'
-            hubs.find { |h| "#{PREFIX}#{h[key]}" == name } or raise Closed, "no MIDI bridge serves #{name.inspect} (its hub ended?)"
+            h = hubs.find { |x| "#{PREFIX}#{x[key]}" == name } or raise Closed, "no MIDI bridge serves #{name.inspect} (its hub ended?)"
+            raise DeviceGone if h['device'] == 'gone'
+
+            h
           end
 
           # True if the host answers a send of +bytes+ (a binary String)
@@ -402,8 +428,13 @@ module MB
             @clock = ClockMap.new(@header.dig('bridge', 'clock', 'origin').to_f)
             @last = nil
             @ended = nil
+            @gone = nil
             @closed = false
           end
+
+          # The host's reason while its device is gone (Bridge::DEVICE_GONE),
+          # else nil.  Messages come again when it is back, on this input.
+          def device_gone = @gone
 
           # [[delta, bytes], ...] for the messages that arrived (see
           # MIDI::Input#read_raw); [] once the bridge ended.
@@ -423,6 +454,8 @@ module MB
                 @last = t
               elsif h['bridge'] == 'bye'
                 end_with(h['reason'])
+              elsif h['bridge'] == 'device'
+                device_state(h)
               end
             end
             end_with('the hub stopped') if @io.eof? && !@ended
@@ -449,6 +482,16 @@ module MB
             @ended = reason || 'the bridge ended'
             warn "MIDI bridge #{PREFIX}#{@hub['in']}: #{@ended}; no more messages from it"
           end
+
+          def device_state(h)
+            if h['state'] == 'gone'
+              @gone = h['reason'] || DEVICE_GONE
+              warn "MIDI bridge #{PREFIX}#{@hub['in']}: the bridge's host says #{@gone}; messages come again when it is back"
+            else
+              @gone = nil
+              warn "MIDI bridge #{PREFIX}#{@hub['in']}: the device is back"
+            end
+          end
         end
 
         # A bridged destination for MIDI::Output (the :bridge API):
@@ -469,8 +512,16 @@ module MB
             @id = 0
             @lock = Mutex.new
             @ended = nil
+            @gone = nil
             @closed = false
             @late = nil
+          end
+
+          # The host's reason while its device is gone, else nil (see
+          # #send_bytes).
+          def device_gone
+            @lock.synchronize { take_lines }
+            @gone
           end
 
           # Sends one message (a binary String); raises Refused, Closed, or
@@ -485,6 +536,7 @@ module MB
               raise IOError, 'closed MIDI bridge output' if @closed
               take_lines
               raise Closed, "the MIDI bridge to #{@hub['out']} ended: #{@ended}" if @ended
+              raise DeviceGone, @gone if @gone # (at once: no send, no wait for a verdict)
               if (late = @late)
                 @late = nil
                 raise late
@@ -526,6 +578,7 @@ module MB
               v = take_lines(id)
               return if v == :ok
               raise v if v.is_a?(Refused)
+              raise DeviceGone, @gone if @gone
               raise Closed, "the MIDI bridge to #{@hub['out']} ended: #{@ended}" if @ended
 
               left = deadline - MB::U.clock_now
@@ -545,8 +598,10 @@ module MB
               when 'ok'
                 found = :ok if h['id'] == id
               when 'refused'
-                e = Refused.new(h['reason'].to_s, h['class'])
-                h['id'] == id ? (found = e) : (@late = e)
+                e = h['class'] == 'device' ? DeviceGone.new(h['reason'] || DEVICE_GONE) : Refused.new(h['reason'].to_s, h['class'])
+                h['id'] == id ? (found = e) : (@late = e unless h['class'] == 'device')
+              when 'device'
+                @gone = h['state'] == 'gone' ? (h['reason'] || DEVICE_GONE) : nil
               when 'bye'
                 end_with(h['reason'])
               end
