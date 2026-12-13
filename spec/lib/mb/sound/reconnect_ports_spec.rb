@@ -30,6 +30,7 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
       mod.const_set(name, Float(value))
     end
 
+    R.prompt = true # (the console's lines, as bin/sound.rb: a prompt to type `reconnect` at)
     out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:jack], profile: :default, adaptive: false)
     session = MB::Sound::Session.new(output: out, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
     session.add(220.hz.sine.at(-20.db), name: :tone)
@@ -162,7 +163,10 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     expect_script_warnings(/\AAudio/)
   end
 
-  after(:each) { @child&.finish }
+  after(:each) do
+    @child&.finish
+    @scripts&.each(&:finish)
+  end
 
   # Starts a child playing into Card A, then restarts the daemon, waiting
   # until the child waits for the card's ports.
@@ -371,5 +375,113 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     @child.wait('moved back') { |st| st['conns'] == CARD_A.map { |p| [p] } }
     @child.wait_said(/\AAudio out: switched back to the named device "Card A"/)
     expect(@child.said).to include('Audio out: switched back to the named device "Card A" (connected to Card A:playback_FL, Card A:playback_FR)')
+  end
+
+  # reconnect-scripts-1 (the maintainer's desktop, 2026-12-12: a song
+  # script printed "Audio: PipeWire went away; reconnecting in the
+  # background ..." and exited): its main thread waited in MB::Sound.wait,
+  # which took the render thread stopping for the reconnect as the song's
+  # end.  A real script process here, a 2 s tone played as a song script.
+  class SongScriptRun
+    attr_reader :pid
+
+    def initialize(path)
+      env = PipeWireDummy.child_env('JACK_CLIENT_NAME' => 'sound', 'AUDIO_BACKEND' => 'jack', 'OUTPUT_TYPE' => 'device',
+                                    'AUDIO_ADAPTIVE' => '0', 'OUTPUT_DEVICE' => nil, 'PIPEWIRE_QUANTUM' => nil, 'PIPEWIRE_LATENCY' => nil)
+      r, w = IO.pipe
+      @pid = spawn(env, RbConfig.ruby, '-I', File.expand_path('../../../../lib', __dir__), path, out: w, err: w)
+      w.close
+      @lines = []
+      @lock = Mutex.new
+      @reader = Thread.new { r.each_line { |l| @lock.synchronize { @lines << l.chomp } } }
+    end
+
+    def lines
+      @lock.synchronize { @lines.dup }
+    end
+
+    def audio_lines
+      lines.grep(/\AAudio/)
+    end
+
+    def wait_line(pattern, timeout = 20)
+      deadline = MB::U.clock_now + timeout
+      until lines.any? { |l| l.match?(pattern) }
+        raise "timeout: a line matching #{pattern.inspect}\n#{lines.join("\n")}" if MB::U.clock_now > deadline || exited?
+        sleep 0.02
+      end
+    end
+
+    def exited?
+      return true if @status
+      _, @status = Process.wait2(@pid, Process::WNOHANG)
+      !@status.nil?
+    end
+
+    # Waits for the script to exit (killing it after +timeout+ seconds);
+    # returns its Process::Status.
+    def finish(timeout = 20)
+      deadline = MB::U.clock_now + timeout
+      sleep 0.02 until exited? || MB::U.clock_now > deadline
+      unless @status
+        Process.kill('KILL', @pid) rescue nil
+        _, @status = Process.wait2(@pid)
+      end
+      @reader.join(5)
+      @status
+    end
+  end
+
+  def song_script(seconds)
+    path = tmp_path('tone_song.rb')
+    File.write(path, <<~RUBY)
+      require 'mb-sound'
+      MB::Sound.song_script { MB::Sound.bg(:tone, 220.hz.sine.at(-20.db).until(#{seconds}), fade: 0) }
+      $stderr.puts "frames \#{MB::Sound::Session.current.frame}" # (after the song: the frames rendered)
+    RUBY
+    path
+  end
+
+  it 'keeps a song script playing through a PipeWire restart: it plays on and ends at the song\'s end' do
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    run = SongScriptRun.new(song_script(2))
+    @scripts = [run]
+    run.wait_line(/\APlaying/)
+    PipeWireDummy.kill
+    run.wait_line(/\AAudio: PipeWire went away/)
+    expect(PipeWireDummy.restart).to eq(nil)
+    run.wait_line(/\AAudio: PipeWire is back after/)
+    expect(run.exited?).to eq(false) # (before: it had exited)
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    run.wait_line(/\AAudio is back after/)
+    status = run.finish
+    expect(status.success?).to eq(true)
+    expect(run.audio_lines).to match([
+      'Audio: PipeWire went away; reconnecting in the background until it is back (Ctrl-C stops)',
+      /\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/,
+      /\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/,
+    ])
+    frames = run.lines.grep(/\Aframes /).last&.split&.last.to_i
+    expect(frames).to be >= 2 * 48_000 # (the whole song played, on from where it stopped)
+  end
+
+  it 'lets Ctrl-C end a song script that waits for audio to come back' do
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    run = SongScriptRun.new(song_script(30))
+    @scripts = [run]
+    run.wait_line(/\APlaying/)
+    PipeWireDummy.kill
+    run.wait_line(/\AAudio: PipeWire went away/)
+    expect(PipeWireDummy.restart).to eq(nil)
+    run.wait_line(/\AAudio: PipeWire is back after/) # (still waiting: for the card's ports)
+    Process.kill('INT', run.pid)
+    status = run.finish(10)
+    expect(status.signaled?).to eq(false) # (exited by itself, not killed)
+    expect(status.success?).to eq(true)
+    expect(run.lines.grep(/Error|\.rb:\d+:in /)).to eq([])
+    expect(run.audio_lines).to match([
+      'Audio: PipeWire went away; reconnecting in the background until it is back (Ctrl-C stops)',
+      /\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/,
+    ]), run.lines.join("\n")
   end
 end

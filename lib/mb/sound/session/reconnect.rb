@@ -9,9 +9,21 @@ module MB
       # on from the next sample, faded in like a pause (PauseFade).
       module Reconnect
         # True if this Session waits for its output to come back (see
-        # Reconnector): nothing renders, and the timeline waits.
+        # Reconnector): nothing renders, and the timeline waits (also while
+        # its render thread starts again once audio is back).
         def reconnecting?
-          Reconnector.waiting?(self)
+          Reconnector.reconnecting?(self)
+        end
+
+        # True while the render thread runs or the Session waits for its
+        # output to come back (#reconnecting?): what waits for a song's end
+        # (MB::Sound.wait, PlaybackEnd, a script's screen) reads this, not
+        # #running?, since a Session waiting on a reconnect plays on from
+        # where it stopped once audio is back (reconnect-scripts-1: a song
+        # script whose PipeWire restarted took the stopped render thread
+        # for the song's end and exited while the reconnect still tried).
+        def playing_on?
+          running? || reconnecting?
         end
 
         # Starts the render thread again after Reconnector reopened the
