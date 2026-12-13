@@ -91,6 +91,8 @@ module MB
 
         # Sends what is due now.  Returns the number of messages written.
         def flush
+          return 0 if @pending.empty? # (idle: nothing to do, nothing allocated)
+
           now = @clock.call
           due = @lock.synchronize do
             list = @pending.select { |key, (k, _)| due?(key, k, now) }
