@@ -102,6 +102,7 @@ module MB
           @dead_time = nil
           @interval = nil
           @global = nil
+          @global_error = nil
           @uploaded = nil
           @controls = nil
           @by_nrpn = {}
@@ -344,10 +345,6 @@ module MB
         end
         private :out
 
-        # Seconds a read-back waits for the unit's whole preset (it ends at
-        # the dump's $end).
-        READ_TIMEOUT = 20
-
         # `surface.reload`: the base preset again (see #upload).
         def reload(link) = upload(link)
 
@@ -389,8 +386,12 @@ module MB
         # Reads the unit's global setup (dead time, transmit interval).
         # Returns the setup's lines, or nil when it did not answer.
         def read_global(link)
-          texts = link.request_lines(BControl.request(:global), timeout: 1.5)
-          return nil if texts.empty?
+          texts = begin
+            link.request_lines(BControl.request(:global), what: "the unit's global setup")
+          rescue MIDI::ReplyWait::Timeout => e
+            @global_error = e.message
+            return nil
+          end
 
           @global = texts
           num = ->(key) { texts.find { |t| t.strip.start_with?(key) }&.then { |t| t[/\d+/]&.to_i } }
@@ -400,17 +401,24 @@ module MB
           texts
         end
 
-        # Reads the working preset back from the unit (a Preset), or nil.
+        # Reads the working preset back from the unit (a Preset); raises
+        # MIDI::ReplyWait::Timeout when it does not answer or stops.
         def read_preset(link)
           # (the unit dumps a 235-line preset in ~6.5 s, one line about
-          # every 28 ms, measured 2026-12-13; the read ends at $end)
-          texts = link.request_lines(BControl.request(:preset), timeout: READ_TIMEOUT)
-          texts.empty? ? nil : Preset.parse(texts.join("\n"))
+          # every 26 ms, measured 2026-12-13: waited for per line,
+          # MIDI::ReplyWait; a stall raises its Timeout with the count)
+          texts = link.request_lines(BControl.request(:preset), what: "the unit's preset read back")
+          Preset.parse(texts.join("\n"))
         end
+
+        # Why the last global setup read failed (MIDI::ReplyWait's text), or
+        # nil.
+        attr_reader :global_error
 
         def status
           [
-            "#{name}, channel #{CHANNEL}, dead time #{@dead_time ? "#{(@dead_time * 1000).round} ms" : 'not read'}, interval #{@interval ? "#{@interval} ms" : 'not read'}",
+            "#{name}, channel #{CHANNEL}, dead time #{@dead_time ? "#{(@dead_time * 1000).round} ms" : 'not read'}, interval #{@interval ? "#{@interval} ms" : 'not read'}" \
+              "#{" (#{@global_error})" if @global_error && !@dead_time}",
             ("preset: #{@uploaded}" if @uploaded),
           ].compact
         end

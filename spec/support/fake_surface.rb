@@ -12,7 +12,10 @@
 # and the BCL chain uploaded last (#uploaded, a BControl::Preset); a
 # snapshot request then sends the NRPN values it holds (else CCs 81-88), and
 # #select_preset sends the uploaded preset's LEARN output (its hello) as a
-# unit does when its preset is selected with `.request on`.
+# unit does when its preset is selected with `.request on`.  A preset
+# request ($40 7F) is answered with the uploaded preset's lines (or
+# #dump_lines), one every #dump_pace seconds, stopping after
+# #dump_stop_after lines (a stall) or not at all with #dump_silent.
 #
 #     surface = FakeSurface.new('mbspec_surface')
 #     surface.send_cc(7, 100)
@@ -23,6 +26,9 @@ class FakeSurface
 
   # Line indexes the surface answers with an error (index => code).
   attr_reader :errors
+
+  # How it answers a preset request (see the class comment).
+  attr_accessor :dump_lines, :dump_pace, :dump_stop_after, :dump_silent
 
   def initialize(name = 'surface', dead_time: 100)
     @name = name
@@ -37,6 +43,11 @@ class FakeSurface
     @leds = {}
     @lines = []
     @uploaded = nil
+    @dump_lines = nil
+    @dump_pace = 0.0
+    @dump_stop_after = nil
+    @dump_silent = false
+    @dumper = nil
     @lock = Mutex.new
     @stop = false
     @thread = Thread.new { run }
@@ -93,11 +104,29 @@ class FakeSurface
   def close
     @stop = true
     @thread&.join(2)
+    @dumper&.join(5)
     @out.close
     @in.close
   end
 
   private
+
+  # Answers a preset request on a thread of its own (paced lines).
+  def dump_preset
+    lines = @dump_lines || @lock.synchronize { @lines.dup }
+    return if lines.empty?
+
+    lines = lines.first(@dump_stop_after) if @dump_stop_after
+    @dumper&.join(5)
+    @dumper = Thread.new do
+      lines.each_with_index do |text, i|
+        break if @stop
+
+        @out.write(MB::Sound::BControl.line_bytes(text, index: i, device: 0, model: 0x14))
+        sleep @dump_pace if @dump_pace > 0 # (the device's own pace, not a wait in a spec)
+      end
+    end
+  end
 
   def run
     until @stop
@@ -115,6 +144,8 @@ class FakeSurface
       @out.write([0xF0, 0x7E, 0x00, 0x06, 0x02, 0x00, 0x20, 0x32, 0x14, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xF7])
     elsif bytes[0] == 0xF0 && bytes[1, 3] == MB::Sound::BControl::BEHRINGER
       case bytes[6]
+      when 0x40
+        dump_preset if bytes[7] == 0x7F && !@dump_silent
       when 0x41
         ['$rev F1', '$global', "  .deadtime #{@dead_time}", '  .txinterval 1', '$end'].each_with_index do |text, i|
           @out.write(MB::Sound::BControl.line_bytes(text, index: i, device: 0, model: 0x14))

@@ -70,13 +70,6 @@ RSpec.describe(MB::Sound::BControl::Profile) do
     expect(profile.guard(8)).to be > profile.guard(1)
   end
 
-  it 'waits long enough for a whole preset read back (the unit dumps one line about every 28 ms)' do
-    link = double('link')
-    lines = profile.base_preset.to_bcl.lines.map(&:chomp)
-    expect(link).to receive(:request_lines).with(MB::Sound::BControl.request(:preset), timeout: satisfy { |t| t >= lines.length * 0.028 * 1.5 }).and_return(lines)
-    expect(profile.differences(profile.read_preset(link))).to eq([])
-  end
-
   it 'reads its own messages straight from the bytes, as #decode reads them as events' do
     st = {}
     raw = ->(*b) { r = profile.decode_raw(b.pack('C*'), st); r.is_a?(Array) ? r.dup : r } # (the profile reuses its Array)

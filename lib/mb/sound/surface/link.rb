@@ -186,22 +186,26 @@ module MB
         # from this link's thread; closing it stops the tap).
         def sysex_input = Tap.new(self)
 
-        # Sends +bytes+ (a request) and returns the BCL-style text lines of
-        # the answer (SysEx messages the profile's reader turns into lines:
-        # here B-Control lines), waiting until a line starts with "$end" or
-        # +timeout+ seconds pass.
-        def request_lines(bytes, timeout: 2.0)
+        # Sends request +bytes+ and collects the BCL lines of the answer
+        # until its $end (MIDI::ReplyWait: per line, the first within
+        # FIRST, the next within GAP of the last, +backstop+ seconds in
+        # all).  Returns the lines' texts; raises MIDI::ReplyWait::Timeout
+        # saying how many lines came and which was last.  +what+ names the
+        # answer for that text.
+        def request_lines(bytes, what: 'the answer', backstop: MIDI::ReplyWait::BACKSTOP)
           tap = sysex_input
           write_sysex(bytes)
           texts = []
-          deadline = MB::U.clock_now + timeout
-          until MB::U.clock_now > deadline
+          wait = MIDI::ReplyWait.new(what, backstop: backstop, clock: @clock)
+          loop do
             tap.read_raw.each do |_, data|
               l = BControl.line(data.bytes) or next
               texts << l.text
+              wait.got(l.text)
             end
             break if texts.last&.strip&.start_with?('$end')
 
+            wait.check!
             sleep 0.005
           end
           texts

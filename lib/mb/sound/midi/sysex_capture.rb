@@ -174,6 +174,8 @@ module MB
           @started = @clock.call
           @ended = nil
           @last_bytes = @started
+          @reply = nil
+          @reply_failure = nil
           @thread = nil
           ExitClose.register(self)
           @thread = Thread.new { run } if thread
@@ -190,6 +192,17 @@ module MB
           @listeners.all? do |l|
             !l.input.respond_to?(:wait_connected) || l.input.wait_connected([deadline - MB::U.clock_now, 0.01].max)
           end
+        end
+
+        # Waits for the answer to a request sent now message by message
+        # (MIDI::ReplyWait: the first within its FIRST, each next within
+        # its GAP, +backstop+ seconds in all) instead of the capture's
+        # timeout alone: an answer that stops ends the capture at once,
+        # saying how many messages came and which was last (what came is
+        # kept).  +what+ names the answer.  Returns self.
+        def expect_reply(what, backstop: ReplyWait::BACKSTOP)
+          @lock.synchronize { @reply = ReplyWait.new(what, backstop: backstop, clock: @clock) }
+          self
         end
 
         # The messages received so far (SysEx::Messages, a copy).
@@ -219,6 +232,9 @@ module MB
             now = @clock.call
             if @count && @dumps.length >= @count
               finish(:count)
+            elsif @reply && (f = @reply.failure(now))
+              @reply_failure = f
+              finish(:timeout)
             elsif @timeout && now - @started >= @timeout && !(receiving? && now - @last_bytes < GRACE)
               finish(:timeout)
             end
@@ -330,6 +346,7 @@ module MB
         def add(bytes, complete, l)
           msg = SysEx::Message.new(bytes: bytes, port: l.name, time: Time.now, complete: complete)
           @messages << msg
+          @reply&.got(msg.to_s[0, 60])
           kind = complete ? SysEx.chain_kind(msg.to_a) : nil
           case kind
           when :start
@@ -402,6 +419,8 @@ module MB
           n = @messages.length
           if event == :error
             say("sysex: capture failed: #{error.class}: #{error.message}")
+          elsif @reply_failure
+            say("sysex: #{@reply_failure}#{n.zero? ? '' : "; #{n} message#{'s' unless n == 1} kept"}")
           elsif n == 0
             say("sysex: #{ENDINGS[to]} after #{clock(elapsed)}, nothing received")
           elsif event != :count
