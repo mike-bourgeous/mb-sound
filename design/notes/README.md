@@ -255,6 +255,12 @@ Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, 
 
 `ui :sound` (or `design :bass`) is the tiled screen for designing a track's sound: the patch inspector (`Panes::Inspector`: the voice in SOURCE FILTER AMP MOD FX sections, knobs turned with arrows, Enter types a value), the node's preview (`Plot::Panels`; an oscillator's cycle, `UI::ToneCycle`), the graph's code, and the RENDER pane (`UI::PatchRender`: a second copy of one voice, reset to its post-build snapshot and played one note in windows after the live render thread's buffers, showing a settled cycle, spectrum, and envelope; on a worker yielding to the render thread), and the library picker (`Panes::Picker`, NAV l: find as you type, a auditions, Enter loads).  A new track starts from the init voice (`preset :init`, `bin/synths/init_voice.rb`); binds, build knobs, redefinitions, and new instruments rebuild a track's patch, carrying its state (`Session::Carry`) and spilling the rest.
 
+### [Control surfaces (`MB::Sound::Surface`, `BControl::Profile`, `surface`)](control_surface.md)
+
+A control surface is four layers: a device profile at the edge (`Surface::Profile`; `BControl::Profile` for the BCF2000: controls, its generated base preset, decoding, feedback, quirks), the device-independent surface model (`Surface::Model`: values, gestures, quiet periods, motor guard, LEDs), the mapping (focuses and pages; slice 2), and the session side as it is.
+`Surface::Link` connects a profile to a device by port name (the MIDI bridge too); `MIDI::Feedback` sends NRPNs, pairs, CCs, and LED note-ons coalesced and rate-limited.
+Console: `surface 'BCF2000'`, `ui.show :surface`.
+
 ### [Scripts](scripts.md)
 
 Every bin/ script except the console `bin/sound.rb` uses a `ScriptingMethods` helper backed by `ScriptRunner`: `effect_script { |input, p| }`, `synth_script { |midi, p| }`, `song_script(bars:) { |p| }`, or `script(args:) { |args, p| }`, sharing `-o`, `-f`, `-g`, `-P`, `-q`, `-L`, `--ui [LAYOUT]`.

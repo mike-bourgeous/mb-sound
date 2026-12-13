@@ -2246,7 +2246,30 @@ module MB
       see :midi, :midi_out
     end
 
-    Help.topic :midi_out, 'MIDI out: tracks on synths and other programs', group: :perform do
+    Help.topic :surface, 'Control surface', group: :perform do
+      about <<~TEXT
+        `surface 'BCF2000'` connects a control surface by part of its MIDI
+        port name (`api: :bridge` for one bridged in from another
+        machine) and sets it up: for a Behringer BCF2000 it reads the
+        unit's global setup (dead time, interval: never written),
+        uploads mb-sound's base preset into the unit's working memory
+        (never a memory slot), and reads its values.  `surface` shows the
+        status; `ui.show :surface` shows every control's value, light,
+        and the latest events; `surface.reload` sends the base preset
+        again (after an accidental LEARN or EDIT on the unit);
+        `surface.off` disconnects.  `surface.model.set(:fader1, 0.5)`,
+        `.led(:upper1, :on)`, and `.on_event { |e| }` reach the controls
+        directly (the mapping of controls to the session comes next).
+        The unit's own keys (STORE, LEARN, EDIT, EXIT, PRESET) stay its
+        own; the fourth user key is SHIFT, and holding it stops the
+        motors.
+      TEXT
+      commands :surface
+      note :control_surface
+      see :midi_out, :sysex, :ui
+    end
+
+    Help.topic :midi_out, 'MIDI out: tracks on synths and programs', group: :perform do
       about <<~TEXT
         `midi_ports` lists the MIDI ports: synths bridged by JACK or
         PipeWire, other programs' inputs, keyboards.  `track :kronos,

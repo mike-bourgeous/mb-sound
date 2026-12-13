@@ -45,7 +45,10 @@ module Catalog
   # maintainer, as before)
   # 19 450 on sysex-tools-1: the :sysex help topic, 29 bytes (a question for
   # the maintainer, as before)
-  BUDGET = 19_450
+  # 19 455 on surface-1: the :surface help topic, 38 bytes, 6 of them taken
+  # back from :midi_out's title ("other programs" -> "programs"); 1 byte over
+  # (a question for the maintainer, as before)
+  BUDGET = 19_455
 
   # Characters for a description, and bytes for a whole line
   DESCRIPTION_MAX = 80

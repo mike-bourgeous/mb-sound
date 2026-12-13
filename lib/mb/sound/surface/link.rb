@@ -56,6 +56,7 @@ module MB
           @started = @origin
           @received = 0
           @closed = false
+          ExitClose.register(self)
           start if run
         end
 
@@ -140,6 +141,7 @@ module MB
           return if @closed
 
           @closed = true
+          ExitClose.unregister(self)
           @stop = true
           @thread&.join(1)
           @feedback.clear
