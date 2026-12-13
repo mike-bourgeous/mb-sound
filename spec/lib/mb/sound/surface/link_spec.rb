@@ -1,0 +1,74 @@
+require_relative '../../../../support/fake_surface'
+
+RSpec.describe(MB::Sound::Surface::Link) do
+  before(:context) { @jack_error = JackDummy.start(period: 64) }
+  after(:context) { JackDummy.stop }
+  around(:each) do |ex|
+    saved = %w[MIDI_API JACK_CLIENT_NAME MIDI_DEVICE].to_h { |k| [k, ENV.delete(k)] }
+    ENV['JACK_CLIENT_NAME'] = 'mbspec_surfacelink'
+    ex.run
+  ensure
+    saved.each { |k, v| v ? ENV[k] = v : ENV.delete(k) }
+  end
+  before(:each) do
+    skip @jack_error if @jack_error
+    @surface = FakeSurface.new('mbspec_unit')
+    @profile = MB::Sound::BControl::Profile.new
+    @link = described_class.new(@profile, 'mbspec_unit', api: :jack)
+    @events = []
+    @link.model.on_event { |e| @events << e }
+  end
+  after(:each) do
+    @link&.close
+    @surface&.close
+    MB::Sound::Jack.close
+  end
+
+  it 'sets a fake unit up: global setup read, base preset uploaded line by line, values asked for' do
+    line = @profile.setup(@link)
+    expect(line).to match(/\Asysex: sent 235 messages .* every one acknowledged\z/)
+    expect(@profile.dead_time).to eq(0.1)
+    expect(@link.model.quiet).to be_within(1e-9).of(0.15)
+    expect(@profile.differences(@surface.uploaded)).to eq([])
+    back = @profile.read_preset(@link)
+    expect(back).to be_nil # (the fake answers no data requests)
+    expect(@profile.status.first).to include('dead time 100 ms')
+  end
+
+  it 'turns what the unit sends into surface events, and feedback into its messages' do
+    @surface.send_nrpn(131, 8192)
+    @surface.send_note(33, true)
+    wait_until!('the press', poll: 0.002) { @events.any? { |e| e.type == :press } }
+    @surface.send_note(33, false)
+    @surface.send_bytes([0xB0, 7, 1]) # (not the base preset's)
+    @surface.send_bytes([0xB5, 123, 0]) # (EDIT + EXIT's panic: dropped)
+    wait_until!('the stray', poll: 0.002) { @events.any? { |e| e.type == :stray } }
+    expect(@events.map(&:to_s)).to eq(['move fader 3 0.5', 'press upper 1', "release upper 1 #{@events[2].duration} s", 'stray B0 07 01'])
+
+    @link.model.set(:encoder4, 0.25)
+    @link.model.led(:page2, :on)
+    wait_until!('the values', poll: 0.002) { @surface.nrpn[[16, 260]] && @surface.leds[[16, 58]] }
+    expect(@surface.nrpn).to eq({ [16, 260] => 4096 })
+    @link.model.led(:page2, :off)
+    wait_until!('the LED off', poll: 0.002) { @surface.leds[[16, 58]] == false }
+  end
+
+  it 'resyncs when the preset comes back (the hello), and takes a snapshot without moves' do
+    @profile.upload(@link)
+    @link.model.set(:fader2, 0.5)
+    @link.model.set(:encoder1, 1.0)
+    wait_until!('the values', poll: 0.002) { @surface.nrpn.length == 2 }
+    @link.model.on_event { |e| @link.model.resync if e.type == :hello }
+    n = @surface.received.length
+    @surface.select_preset
+    wait_until!('the resync', poll: 0.002) { @surface.received.length >= n + 8 }
+    expect(@events.map(&:type)).to include(:hello)
+
+    @link.model.forget_values
+    @profile.sync(@link)
+    wait_until!('the snapshot', timeout: 2, poll: 0.005) { @events.any? { |e| e.type == :snapshot } }
+    expect(@events.map(&:type)).not_to include(:move)
+    expect(@link.model.value(:fader2)).to be_within(1e-4).of(0.5)
+    expect(@link.model.value(:encoder1)).to eq(1.0)
+  end
+end

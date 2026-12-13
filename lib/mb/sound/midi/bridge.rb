@@ -422,10 +422,10 @@ module MB
                 out << [@last ? [t - @last, 0.0].max : 0.0, [hex.delete(' ')].pack('H*')]
                 @last = t
               elsif h['bridge'] == 'bye'
-                ended(h['reason'])
+                end_with(h['reason'])
               end
             end
-            ended('the hub stopped') if @io.eof? && !@ended
+            end_with('the hub stopped') if @io.eof? && !@ended
             out
           end
 
@@ -445,7 +445,7 @@ module MB
 
           private
 
-          def ended(reason)
+          def end_with(reason)
             @ended = reason || 'the bridge ended'
             warn "MIDI bridge #{PREFIX}#{@hub['in']}: #{@ended}; no more messages from it"
           end
@@ -494,7 +494,7 @@ module MB
               line = { 'id' => id, 'time' => (MB::U.clock_now - @origin).round(6), 'port' => 0, 'bytes' => EventLog.hex(bytes) }
               @io.write_line(line.merge!(EventLog.fields(arr)))
               unless @io.flush(VERDICT_TIMEOUT)
-                ended('the hub stopped')
+                end_with('the hub stopped')
                 raise Closed, "the MIDI bridge to #{@hub['out']} ended: #{@ended}"
               end
               wait_verdict(id) if Bridge.checked?(bytes)
@@ -548,14 +548,14 @@ module MB
                 e = Refused.new(h['reason'].to_s, h['class'])
                 h['id'] == id ? (found = e) : (@late = e)
               when 'bye'
-                ended(h['reason'])
+                end_with(h['reason'])
               end
             end
-            ended('the hub stopped') if @io.eof? && !@ended
+            end_with('the hub stopped') if @io.eof? && !@ended
             found
           end
 
-          def ended(reason)
+          def end_with(reason)
             @ended ||= reason || 'the bridge ended'
           end
         end

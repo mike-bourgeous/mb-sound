@@ -123,6 +123,7 @@ module MB
                          midi_notes: 'ui.show :midi_notes (or `pane :midi_notes` in a layout of yours; bin/midi/midi_note_chart.rb is a screen with it)',
                          midi_cc_history: 'ui.show :midi_cc_history (beside the knobs while you `learn`; bin/midi/midi_cc_chart.rb shows it beside its chart)',
                          midi_events: 'ui.show :midi_events (a MIDI monitor; ui.show :midi_events, channel: 2 for one channel; bin/midi/midi_events.rb prints the same rows as lines)',
+                         surface: 'ui.show :surface (a control surface connected with `surface "BCF2000"`)',
                          editor: 'ui.edit :bass (or o on a clip matrix cell, NAV j; ui :edit is a screen with it)' }.freeze
 
       # The set's panes, shown by `ui :session` (and buses in :studio's

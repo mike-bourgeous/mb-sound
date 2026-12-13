@@ -1,0 +1,253 @@
+module MB
+  module Sound
+    module Surface
+      # A surface connected: a Profile, the device's MIDI input and output
+      # (found by name like any port, the bridge's included), a Model, and
+      # one thread that reads the device every 2 ms (decoding NRPNs and
+      # pairs with MIDI::ParamDecoder, stamping with the input's own
+      # spacing), feeds the model, runs its timers, and flushes the
+      # MIDI::Feedback the model writes through.  SysEx from the device
+      # goes to whoever asked (#request_lines, #sysex_input for a send's
+      # replies), never to the model except the profile's hello.
+      #
+      #     link = Surface::Link.new(BControl::Profile.new, 'BCF2000')
+      #     link.model.on_event { |e| puts e }
+      #     link.model.set(:fader1, 0.5)
+      #     link.close
+      class Link
+        # Seconds between reads of the device.
+        POLL = 0.002
+
+        attr_reader :profile, :model, :input, :output, :feedback, :name, :errors, :started
+
+        # Opens +connect+ (part of the device's port name, both directions)
+        # on +api+ (default: as MIDI::Input finds it; :bridge for a bridged
+        # device).  +run+ false leaves the thread off (#step by hand:
+        # specs).
+        def initialize(profile, connect, api: nil, run: true, clock: nil)
+          @profile = profile
+          @clock = clock || -> { MB::U.clock_now }
+          @input = MIDI::Input.new(connect: connect, api: api, from_env: false, max_message: 1 << 20, queue_size: 4096)
+          unless @input.connected_to
+            @input.close
+            raise ArgumentError, "no MIDI source matches #{connect.inspect} for the surface (midi_ports lists them)"
+          end
+          begin
+            @output = MIDI::Output.new(connect: connect, api: api || @input.api, same_key: :raw)
+          rescue StandardError
+            @input.close
+            raise
+          end
+          @name = @input.connected_to
+          @out_lock = Mutex.new
+          @locked_output = LockedOutput.new(@output, @out_lock)
+          @feedback = MIDI::Feedback.new(@locked_output, rates: profile.rates, clock: @clock)
+          @model = Model.new(profile.controls, shift: profile.shift, quiet: profile.quiet, guard: profile.guard,
+                             sink: method(:to_device), clock: @clock)
+          @decoder = MIDI::ParamDecoder.new(detect: :off)
+          @stamper = MIDI::Bridge::Stamper.new
+          @assembler = MIDI::SysEx::Assembler.new
+          @origin = @clock.call
+          @taps = []
+          @tap_lock = Mutex.new
+          @errors = []
+          @stop = false
+          @thread = nil
+          @started = @origin
+          @received = 0
+          @closed = false
+          ExitClose.register(self)
+          start if run
+        end
+
+        # Starts the reading thread.  Returns self.
+        def start
+          return self if @thread
+
+          @stop = false
+          @thread = Thread.new do
+            Thread.current.name = 'surface'
+            Thread.current.report_on_exception = false
+            until @stop
+              begin
+                step
+              rescue MIDI::Bridge::Closed => e
+                note_error(e)
+                break
+              rescue StandardError => e
+                note_error(e)
+              end
+              sleep POLL
+            end
+          end
+          self
+        end
+
+        # One pass: read the device, feed the model, run its timers, send
+        # what is due.
+        def step
+          now = @clock.call
+          raw = @input.read_raw
+          msgs = @stamper.stamp(raw, now: now, frames: @input.frame_times?, rate: @input.frame_rate)
+          msgs.each { |t, data| take(t, data) }
+          if @decoder.pending?
+            # (a half whose other half never came: out at the end of its window)
+            @decoder.expire(Rational(((now - @origin) * 1_000_000).round, 1_000_000))
+            @decoder.emitted.dup.each { |e| dispatch(e, now) }
+          end
+          @model.tick(now)
+          @feedback.flush
+        end
+
+        # Messages received so far.
+        def received = @received
+
+        # Writes a SysEx message (Array or String) to the device (between
+        # feedback messages, never inside an NRPN's four).
+        def write_sysex(bytes) = @locked_output.write(bytes)
+
+        # The output a SysExSend writes to (shares the feedback's lock).
+        def sysex_output = @locked_output
+
+        # A SysEx input for a send's replies (#read_raw like MIDI::Input's,
+        # from this link's thread; closing it stops the tap).
+        def sysex_input = Tap.new(self)
+
+        # Sends +bytes+ (a request) and returns the BCL-style text lines of
+        # the answer (SysEx messages the profile's reader turns into lines:
+        # here B-Control lines), waiting until a line starts with "$end" or
+        # +timeout+ seconds pass.
+        def request_lines(bytes, timeout: 2.0)
+          tap = sysex_input
+          write_sysex(bytes)
+          texts = []
+          deadline = MB::U.clock_now + timeout
+          until MB::U.clock_now > deadline
+            tap.read_raw.each do |_, data|
+              l = BControl.line(data.bytes) or next
+              texts << l.text
+            end
+            break if texts.last&.strip&.start_with?('$end')
+
+            sleep 0.005
+          end
+          texts
+        ensure
+          tap&.close
+        end
+
+        # Stops the thread and closes the ports.  Safe to call more than once.
+        def close
+          return if @closed
+
+          @closed = true
+          ExitClose.unregister(self)
+          @stop = true
+          @thread&.join(1)
+          @feedback.clear
+          @output.close
+          @input.close
+        end
+
+        def closed? = !!@closed
+
+        # True while the device's bridge or port is gone.
+        def ended? = @errors.any? { |e| e.is_a?(MIDI::Bridge::Closed) }
+
+        def to_s = "#<Surface::Link #{@profile.name} on #{@name}#{' closed' if closed?}>"
+        alias inspect to_s
+
+        # (Tap) Adds or removes a SysEx tap.
+        def tap_add(t) = @tap_lock.synchronize { @taps << t }
+        def tap_remove(t) = @tap_lock.synchronize { @taps.delete(t) }
+
+        private
+
+        # One message from the device.
+        def take(t, data)
+          @received += 1
+          time = Rational(((t - @origin) * 1_000_000).round, 1_000_000)
+          if data.getbyte(0) == 0xF0 || @assembler.receiving?
+            @assembler.push(data).each do |bytes, complete|
+              next unless complete
+
+              taps = @tap_lock.synchronize { @taps.dup }
+              taps.each { |tp| tp.push(bytes) }
+              ev = MIDI::Event.parse_all(bytes, time: time).first
+              dispatch(ev, t) if ev
+            end
+            return
+          end
+          events = MIDI::Event.parse_all(data, time: time)
+          @decoder.decode(events, time).each do |e|
+            next if e.type != :param && @decoder.reads?(e) # (an NRPN's or a pair's parts)
+
+            dispatch(e, t)
+          end
+        end
+
+        def dispatch(e, t)
+          return if @profile.drop?(e)
+
+          r = @profile.decode(e)
+          if r
+            id, type, value, raw = r
+            @model.input(id, type, value, raw: raw, time: t)
+          else
+            @model.input(nil, :stray, e.bytes, raw: e.type, time: t)
+          end
+        end
+
+        def to_device(control, what, value)
+          @profile.transmit(@feedback, control, what, value)
+        end
+
+        def note_error(e)
+          @errors << e
+          @errors.shift if @errors.length > 20
+        end
+
+        # A MIDI output whose writes take a lock (feedback and SysEx share it).
+        class LockedOutput
+          def initialize(output, lock)
+            @output = output
+            @lock = lock
+          end
+
+          def write(m)
+            @lock.synchronize { @output.write(m) }
+          end
+          alias << write
+
+          def connected_to = @output.connected_to
+          def port = @output.port
+        end
+
+        # SysEx from the device for one reader (MIDI::Input's #read_raw:
+        # [[0, bytes], ...]).
+        class Tap
+          def initialize(link)
+            @link = link
+            @queue = Queue.new
+            link.tap_add(self)
+          end
+
+          def push(bytes) = @queue << bytes
+
+          def read_raw
+            out = []
+            out << [0.0, @queue.pop(true)] until @queue.empty?
+            out
+          rescue ThreadError
+            out
+          end
+
+          def close
+            @link.tap_remove(self)
+            nil
+          end
+        end
+      end
+    end
+  end
+end

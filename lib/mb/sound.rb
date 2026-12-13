@@ -126,6 +126,7 @@ require_relative 'sound/tracker'
 require_relative 'sound/tracker_methods'
 require_relative 'sound/dropout_methods'
 require_relative 'sound/sysex_methods'
+require_relative 'sound/surface_methods'
 require_relative 'sound/fit_patch'
 require_relative 'sound/hand_tune'
 require_relative 'sound/reference'
@@ -183,6 +184,7 @@ module MB
     extend TrackerMethods
     extend DropoutMethods
     extend SysExMethods
+    extend SurfaceMethods
     extend HelpAutoload
 
     # Speed of sound for wavelength calculations, in meters per second.
@@ -224,6 +226,7 @@ require_relative 'sound/bass808'
 require_relative 'sound/graph_node_input'
 
 require_relative 'sound/midi'
+require_relative 'sound/surface'
 require_relative 'sound/b_control'
 require_relative 'sound/timeline_interpolator'
 

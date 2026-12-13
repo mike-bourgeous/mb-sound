@@ -1,0 +1,319 @@
+module MB
+  module Sound
+    module Surface
+      # The surface model: what every control is doing, device-independent
+      # (a Profile turns device messages into #input calls and #set/#led
+      # into device messages; the mapping listens to #on_event and calls
+      # #set and #led).  Written once for every device:
+      #
+      # - values 0..1 per fader and encoder, pressed buttons, LED states
+      #   (:off, :on, :slow, :fast; blinks are timed here, #tick);
+      # - gestures: :press, :release, :hold (once per HOLD_TIMES entry while
+      #   held), :step for relative encoders, every event marked +shift+
+      #   while the shift key (+shift:+) is down;
+      # - jump, never pickup (the maintainer, 2026-12-12: "Jump the value to
+      #   the fader when I move it"): a moved control's value is its value;
+      # - a quiet period per control after it moves (+quiet+: the device's
+      #   own dead time, which ignores host values that long after a touch):
+      #   host values for it wait and go out when it ends, the latest only;
+      # - the motor guard (+guard+): after a host value moves a motor
+      #   fader, input from that fader is ignored that long (it reports
+      #   nothing while its motor runs; what comes right after is the motor
+      #   settling, not a hand);
+      # - motors on or off (+motors+): off, fader values stay on the host
+      #   until #set(..., jump: true) (a page or focus change jumps them once);
+      # - LEDs of momentary buttons: the device lights them while held and
+      #   clears them on release, so the intended state goes out again at
+      #   once on release;
+      # - a requested snapshot (#expect_snapshot): values in the window are
+      #   taken without :move events, then one :snapshot event.
+      #
+      # Times come from +clock+ (seconds); #tick runs holds, blinks, and
+      # quiet-period ends (the link calls it every few milliseconds).
+      class Model
+        # Seconds a button is held for each :hold event.
+        HOLD_TIMES = [0.5, 1.0].freeze
+
+        # Seconds an LED stays on and off when blinking (slow 1.5 Hz, fast 5 Hz).
+        BLINK = { slow: 1 / 3.0, fast: 0.1 }.freeze
+
+        # LED states.
+        LEDS = %i[off on slow fast].freeze
+
+        attr_reader :controls, :shift_id, :guard, :counts
+
+        # +controls+: Controls (from a Profile); +shift+: the id of the
+        # shift key (nil: none); +quiet+ and +guard+: seconds (see the class
+        # comment); +sink+: called with (control, :value or :led, value)
+        # for what goes to the device; +clock+ gives seconds.
+        def initialize(controls, shift: nil, quiet: 0.45, guard: 0.25, sink: nil, clock: nil)
+          @controls = controls.to_h { |c| [c.id, c] }.freeze
+          @shift_id = shift
+          @quiet = quiet
+          @guard = guard
+          @sink = sink
+          @clock = clock || -> { MB::U.clock_now }
+          @lock = Mutex.new
+          @values = {}
+          @leds = {}
+          @led_lit = {}
+          @pressed = {}
+          @holds = {}
+          @quiet_until = {}
+          @guard_until = {}
+          @deferred = {}
+          @listeners = []
+          @motors = true
+          @snapshot_until = nil
+          @snapshot_values = 0
+          @counts = Hash.new(0)
+          @recent = []
+        end
+
+        attr_accessor :sink, :quiet
+
+        # The control +id+ (a Control), or raises.
+        def control(id)
+          @controls.fetch(id) { raise ArgumentError, "no control #{id.inspect} (#{@controls.keys.first(6).map(&:inspect).join(', ')}, ...)" }
+        end
+
+        # Calls the block with each Event (from the link's thread).
+        def on_event(&block)
+          @lock.synchronize { @listeners << block }
+          block
+        end
+
+        # Stops calling +block+.
+        def off_event(block)
+          @lock.synchronize { @listeners.delete(block) }
+        end
+
+        # A value 0..1 of fader or encoder +id+ (nil before any).
+        def value(id) = @lock.synchronize { @values[id] }
+
+        # The LED state of +id+.
+        def led_state(id) = @lock.synchronize { @leds[id] || :off }
+
+        # True while button +id+ is held.
+        def pressed?(id) = @lock.synchronize { @pressed.key?(id) }
+
+        # True while the shift key is held.
+        def shift? = @shift_id ? pressed?(@shift_id) : false
+
+        # Motor faders follow host values (true), or not (false).
+        def motors? = @motors
+
+        def motors=(on)
+          @motors = !!on
+        end
+
+        # (from the link) Input from the device: +type+ :value (a fader or
+        # encoder at +value+ 0..1), :step (+value+ a signed step), :press,
+        # :release, :hello, :stray (+value+ the bytes); +raw+ the device's
+        # number; at +time+ (default now).
+        def input(id, type, value = nil, raw: nil, time: nil)
+          now = time || @clock.call
+          events = @lock.synchronize { input_locked(id, type, value, raw, now) }
+          dispatch(events)
+        end
+
+        # Sets fader or encoder +id+ to +value+ (0..1) from the host: sent
+        # unless the control is in its quiet period (then when it ends) or
+        # it is a motor fader with motors off (+jump+ true sends it
+        # anyway: a page or focus change).
+        def set(id, value, jump: false)
+          c = control(id)
+          raise ArgumentError, "#{c.label} has no value to set (a button: use #led)" if c.button?
+
+          v = value.to_f.clamp(0.0, 1.0)
+          now = @clock.call
+          @lock.synchronize do
+            if (q = @quiet_until[id]) && now < q
+              @deferred[id] = [v, jump]
+              @counts[:deferred] += 1
+              next
+            end
+            send_value(c, v, jump, now)
+          end
+          nil
+        end
+
+        # Sets button +id+'s LED (:off, :on, :slow, :fast; true and false
+        # for :on and :off).
+        def led(id, state)
+          c = control(id)
+          raise ArgumentError, "#{c.label} has no LED" unless c.led
+
+          state = state == true ? :on : (state == false || state.nil? ? :off : state)
+          raise ArgumentError, "LED states are #{LEDS.map(&:inspect).join(', ')} (got #{state.inspect})" unless LEDS.include?(state)
+
+          @lock.synchronize do
+            @leds[id] = state
+            lit = state != :off
+            @led_lit[id] = [lit, @clock.call]
+            @sink&.call(c, :led, lit)
+          end
+          nil
+        end
+
+        # Sends every value and LED again (the device came back, or its
+        # preset was reloaded); faders move even with motors off.
+        def resync
+          now = @clock.call
+          @lock.synchronize do
+            @values.each { |id, v| send_value(@controls[id], v, true, now) if @controls[id] }
+            @controls.each_value do |c|
+              next unless c.led
+
+              lit = (@leds[c.id] || :off) != :off
+              @led_lit[c.id] = [lit, now]
+              @sink&.call(c, :led, lit)
+            end
+          end
+          nil
+        end
+
+        # Forgets every value (before asking the device for its own: a
+        # snapshot then fills them in).
+        def forget_values
+          @lock.synchronize { @values.clear }
+        end
+
+        # Values that arrive in the next +seconds+ are a snapshot: taken
+        # without :move events, then one :snapshot event (#tick).
+        def expect_snapshot(seconds = 0.3)
+          @lock.synchronize do
+            @snapshot_until = @clock.call + seconds
+            @snapshot_values = 0
+          end
+        end
+
+        # Runs timed behavior at +now+: holds, blinks, quiet-period ends, a
+        # snapshot's end.
+        def tick(now = nil)
+          now ||= @clock.call
+          events = @lock.synchronize { tick_locked(now) }
+          dispatch(events)
+        end
+
+        # The last +n+ events (newest last), for the pane.
+        def recent(n = 8) = @lock.synchronize { @recent.last(n) }
+
+        # A frozen picture of the model (for panes): values, LEDs, pressed
+        # buttons, quiet controls, counts.
+        def snapshot
+          now = @clock.call
+          @lock.synchronize do
+            {
+              values: @values.dup.freeze, leds: @leds.dup.freeze, pressed: @pressed.keys.freeze,
+              quiet: @quiet_until.select { |_, t| t > now }.keys.freeze, motors: @motors,
+              counts: @counts.dup.freeze, recent: @recent.last(8).freeze,
+            }.freeze
+          end
+        end
+
+        private
+
+        def input_locked(id, type, value, raw, now)
+          c = @controls[id]
+          shift = @shift_id ? @pressed.key?(@shift_id) : false
+          case type
+          when :value
+            return [] unless c
+            snap = @snapshot_until && now <= @snapshot_until
+            # (a snapshot reports stored values, not a hand: never guarded)
+            if c.motor && !snap && (g = @guard_until[id]) && now < g
+              @counts[:guarded] += 1
+              return []
+            end
+            @values[id] = value.to_f.clamp(0.0, 1.0)
+            @quiet_until[id] = now + @quiet
+            if snap
+              @snapshot_values += 1
+              return []
+            end
+            [Event.new(type: :move, control: c, value: @values[id], raw: raw, time: now, shift: shift)]
+          when :step
+            return [] unless c
+            @quiet_until[id] = now + @quiet
+            [Event.new(type: :step, control: c, value: value, raw: raw, time: now, shift: shift)]
+          when :press
+            return [] unless c
+            @pressed[id] = now
+            @holds[id] = 0
+            [Event.new(type: :press, control: c, raw: raw, time: now, shift: id == @shift_id ? false : shift)]
+          when :release
+            return [] unless c
+            held = @pressed.delete(id)
+            @holds.delete(id)
+            # (the device cleared its own light: the intended state again)
+            if c.led
+              lit = (@leds[id] || :off) != :off
+              @led_lit[id] = [lit, now]
+              @sink&.call(c, :led, lit)
+            end
+            [Event.new(type: :release, control: c, raw: raw, time: now, shift: shift, duration: held && (now - held).round(3))]
+          when :hello
+            [Event.new(type: :hello, time: now)]
+          when :stray
+            [Event.new(type: :stray, value: value, raw: raw, time: now)]
+          else
+            raise ArgumentError, "input types are :value, :step, :press, :release, :hello, :stray (got #{type.inspect})"
+          end
+        end
+
+        def tick_locked(now)
+          events = []
+          @pressed.each do |id, t|
+            n = @holds[id] || 0
+            next unless n < HOLD_TIMES.length && now - t >= HOLD_TIMES[n]
+
+            @holds[id] = n + 1
+            events << Event.new(type: :hold, control: @controls[id], time: now, duration: HOLD_TIMES[n],
+                                shift: !!(id != @shift_id && @shift_id && @pressed.key?(@shift_id)))
+          end
+          @leds.each do |id, state|
+            period = BLINK[state] or next
+            lit, at = @led_lit[id]
+            next unless now - at.to_f >= period
+
+            @led_lit[id] = [!lit, now]
+            @sink&.call(@controls[id], :led, !lit) unless @pressed.key?(id)
+          end
+          @deferred.keys.each do |id|
+            next if (q = @quiet_until[id]) && now < q
+
+            v, jump = @deferred.delete(id)
+            send_value(@controls[id], v, jump, now) unless v == @values[id]
+          end
+          if @snapshot_until && now > @snapshot_until
+            events << Event.new(type: :snapshot, value: @snapshot_values, time: now)
+            @snapshot_until = nil
+          end
+          events
+        end
+
+        # (under the lock)
+        def send_value(c, v, jump, now)
+          @values[c.id] = v
+          return if c.motor && !@motors && !jump
+
+          @guard_until[c.id] = now + @guard if c.motor
+          @sink&.call(c, :value, v)
+        end
+
+        def dispatch(events)
+          return if events.empty?
+
+          listeners = @lock.synchronize do
+            @recent.concat(events.reject { |e| e.type == :stray && @recent.last&.type == :stray })
+            @recent.shift(@recent.length - 32) if @recent.length > 32
+            events.each { |e| @counts[e.type] += 1 }
+            @listeners.dup
+          end
+          events.each { |e| listeners.each { |l| l.call(e) } }
+        end
+      end
+    end
+  end
+end

@@ -73,6 +73,31 @@ module MB
         # A Preset from BCL text (see Chain.parse).
         def self.parse(text, **header) = new(Chain.parse(text, **header))
 
+        # The $preset statements a unit writes, in its order (MIDI
+        # Implementation 13: the LEARN output, `.tx`, comes before .init).
+        PRESET_STATEMENTS = %w[.name .snapshot .request .egroups .fkeys .lock .tx .init].freeze
+
+        # A new preset with no elements, to build element by element: the
+        # $preset section a unit sends for an empty preset (+name+, every
+        # setting at its default, `.init` so the elements the unit had are
+        # cleared), then $end.  +model+ :bcf or :bcr; the header bytes are
+        # the model's and +device+ (any unit by default).
+        #
+        #     p = BControl::Preset.blank(name: 'mb-sound')
+        #     p[:egroups] = 1
+        #     p.fader(1).nrpn = [1, 1]
+        #     p.fader(1).bits = 14
+        def self.blank(model: :bcf, name: '', device: ANY)
+          letter = model.to_s.downcase.include?('r') ? 'R' : 'F'
+          raise ArgumentError, "B-Control models are :bcf and :bcr (got #{model.inspect})" unless %w[bcf bcr bcf2000 bcr2000 f r].include?(model.to_s.downcase)
+
+          rows = ["$rev #{letter}1", '$preset', "  .name '#{' ' * 24}'", '  .snapshot off', '  .request off', '  .egroups 4',
+                  '  .fkeys on', '  .lock off', '  .init', '$end']
+          p = parse(rows.join("\n"), device: device, model: letter == 'R' ? 0x15 : 0x14)
+          p.name = name unless name.to_s.empty?
+          p
+        end
+
         # True once a line was changed (then #to_sysex numbers the lines
         # from 0 again).
         def changed? = @changed
@@ -115,6 +140,32 @@ module MB
         # number, true/false for on/off, or an Array of them).
         def []=(key, value)
           set_statement(:preset, nil, ".#{key}", Preset.bcl_value(value))
+        end
+
+        # The LEARN output: the bytes the unit sends when the preset is
+        # selected with `.request on` (and on EDIT + LEARN), as an Array, or
+        # nil (MIDI Implementation 13.7).
+        def learn_output
+          rows = section_rows(:preset)&.select { |t| statement(t) == '.tx' } or return nil
+          return nil if rows.empty?
+
+          rows.flat_map { |t| args(t).map { |b| b.start_with?('$') ? b[1..].to_i(16) : b.to_i } }
+        end
+
+        # Sets the LEARN output to +bytes+ (at most 125, as one `.tx`
+        # statement before .init, where the unit puts it); nil removes it.
+        def learn_output=(bytes)
+          range = section_range(:preset, nil) || add_section(:preset, nil, [])
+          @rows[range] = @rows[range].reject { |t| statement(t) == '.tx' }
+          @changed = true
+          return if bytes.nil?
+
+          bytes = Array(bytes)
+          raise ArgumentError, 'a LEARN output holds 1 to 125 bytes' unless bytes.length.between?(1, 125) && bytes.all? { |b| b.is_a?(Integer) && b.between?(0, 255) }
+
+          range = section_range(:preset, nil)
+          at = range.find { |j| statement(@rows[j]) == '.init' } || range.end + 1
+          @rows.insert(at, "  .tx #{bytes.map { |b| format('$%02X', b) }.join(' ')}")
         end
 
         # Encoder +n+, fader +n+, button +n+ (Element; numbers as the unit
@@ -330,8 +381,35 @@ module MB
 
         def channel=(ch)
           raise ArgumentError, "MIDI channels are 1..16 (got #{ch.inspect})" unless ch.is_a?(Integer) && ch.between?(1, 16)
+          return edit_note { |a| a[1] = ch.to_s } if type == :note
 
           edit { |a| a[1] = ch.to_s }
+        end
+
+        # The note number of a NOTE button (`.easypar NOTE channel note
+        # velocity mode`, MIDI Implementation 15.5), else nil.
+        def note = type == :note ? easypar[2].to_i : nil
+
+        # A NOTE button's velocity (its on message; the unit lights the
+        # button for an incoming note-on above half of it), else nil.
+        def velocity = type == :note ? easypar[3].to_i : nil
+
+        # Makes the button send note +n+ (0..127): note-on with its
+        # velocity when pressed, note-on 0 when released (momentary,
+        # toggleoff) or at the second press (toggleon), keeping its channel;
+        # a new NOTE button sends velocity 127, momentary.
+        def note=(n)
+          raise ArgumentError, "#{label}: only buttons send notes (encoders and faders: .cc or .nrpn)" unless @kind == :button
+          raise ArgumentError, "Note numbers are 0..127 (got #{n.inspect})" unless n.is_a?(Integer) && n.between?(0, 127)
+
+          edit_note { |a| a[2] = n.to_s }
+        end
+
+        def velocity=(v)
+          raise ArgumentError, "Velocities are 1..127 (got #{v.inspect})" unless v.is_a?(Integer) && v.between?(1, 127)
+          raise ArgumentError, "#{label} isn't a NOTE button (set .note first)" unless type == :note
+
+          edit_note { |a| a[3] = v.to_s }
         end
 
         # The controller number of a CC assignment, else nil.
@@ -413,12 +491,22 @@ module MB
         end
 
         # The mode of a CC or NRPN assignment ("absolute", "absolute/14",
-        # "toggleon", ...).
-        def mode = cc_or_nrpn? ? easypar[5] : nil
+        # "toggleon", ...) or of a NOTE button ("toggleoff": momentary,
+        # "toggleon").
+        def mode
+          return easypar[4] if type == :note
+
+          cc_or_nrpn? ? easypar[5] : nil
+        end
 
         def mode=(m)
           m = m.to_s.tr('_', '-')
           m = m.sub(/-14\z/, '/14')
+          if type == :note
+            raise ArgumentError, "NOTE buttons are toggleoff (momentary) or toggleon (got #{m.inspect})" unless %w[toggleoff toggleon].include?(m)
+
+            return edit_note { |a| a[4] = m }
+          end
           allowed = @kind == :button ? Preset::BUTTON_MODES : Preset::CONTINUOUS_MODES
           unless allowed.include?(m)
             hint = DidYouMean::SpellChecker.new(dictionary: allowed).correct(m).first
@@ -476,6 +564,8 @@ module MB
             msb, lsb = nrpn_pair
             steps = mode == 'inc/dec' ? ' (data increment/decrement, CC 96/97 per step)' : ''
             "#{name}: NRPN #{nrpn} (MSB #{msb}, LSB #{lsb}), channel #{channel}, #{range}, #{mode}#{' (14-bit)' if bits == 14}#{steps}"
+          when :note
+            "#{name}: note #{note}, channel #{channel}, velocity #{velocity}, #{mode}#{' (momentary)' if mode == 'toggleoff'}"
           when nil
             self[:tx] ? "#{name}: custom output (.tx #{self[:tx]})" : "#{name}: no output"
           else
@@ -503,6 +593,21 @@ module MB
               line
             end
           end
+        end
+
+        # Changes a NOTE button's .easypar arguments in the block (NOTE,
+        # channel, note, velocity, mode), making the button a NOTE button
+        # (channel 1, or its channel; velocity 127, toggleoff) first.
+        def edit_note
+          a = easypar
+          unless type == :note
+            ch = a && a[1].to_s.match?(/\A\d+\z/) ? a[1] : '1'
+            a = ['NOTE', ch, '0', '127', 'toggleoff']
+          end
+          a = a.dup
+          yield a
+          @preset.set_statement(@kind, @number, '.easypar', a.join(' '), fresh: fresh(['NOTE', a[1], a[2], '0', '0']))
+          self
         end
 
         # Changes the .easypar arguments in the block (an Array: type,
