@@ -36,6 +36,8 @@ module MB
         # out of the middle of it (see #render_loop).
         def write_output(bufs)
           output.write(bufs)
+          # (an opt-in minor collection right after the write: GCTidy)
+          GCTidy.after_write if GCTidy.free_slots && Thread.current[:mb_sound_render_session].equal?(self)
         rescue FastAudio::Error, IOError => e
           raise unless Thread.current[:mb_sound_render_session].equal?(self) && output.respond_to?(:reconnect_needed?) && output.reconnect_needed?
           @output_lost = e
