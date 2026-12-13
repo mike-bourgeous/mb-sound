@@ -143,6 +143,7 @@ module MB
           @sections = {}
           @clock = clock || -> { MB::U.clock_now }
           @gestures = {}
+          @gesture_due = Float::INFINITY
           @touched = {}
           @follow = {}
           @pending = {}
@@ -207,8 +208,14 @@ module MB
         # Runs timed work (from the link thread): gesture ends, polls.
         def tick(now = @clock.call)
           flush_previews(now) unless @pending.empty?
-          unless @gestures.empty?
-            due = @lock.synchronize { @gestures.select { |_, t| now - t >= GAP }.keys.each { |k| @gestures.delete(k) } }
+          # (the earliest a gesture can end: nothing is looked at, or
+          # allocated, before it; a move only makes it later)
+          if now >= @gesture_due
+            due = @lock.synchronize do
+              d = @gestures.select { |_, t| now - t >= GAP }.keys.each { |k| @gestures.delete(k) }
+              @gesture_due = @gestures.empty? ? Float::INFINITY : @gestures.each_value.min + GAP
+              d
+            end
             due.each do |k|
               # (the last value lands before its line, on this thread: the
               # pending values are this thread's)
@@ -458,6 +465,7 @@ module MB
           preview(b.knob, e.value, t)
           @lock.synchronize do
             @gestures[b.knob] = t
+            @gesture_due = t + GAP if t + GAP < @gesture_due
             @touched[b.knob] = t
           end
           # (the column's other control on the same param follows: a ring at
