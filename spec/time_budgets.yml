@@ -58,6 +58,12 @@ files:
   spec/bin/sound_nudge_spec.rb:
     example: 14
     reason: one real bin/sound.rb in a pty with a track playing (about 2 s of startup), a track line defined, recalled, and nudged three times with each step landing a bar later at 960 bpm, three console probes, undo landing, and a failing line; 7.8 s at PARALLEL=4 on the busy 7950X container against the default 8 (repl-scrub-1, 2026-11-21)
+  spec/bin/sound_tiles_spec.rb:
+    example: 12
+    reason: one real bin/sound.rb in a pty (about 2 s of startup) entering the tiled screen, the console moved into the REPL pane, output, stderr, Ctrl-C, NAV keys, `ui off`, and exit, each waited for on the screen; 7.67 s alone and 8.07 s in the SLOW suite at PARALLEL=12 on an idle 7950X container against the default 8 (merge train 56, 2026-12-12)
+  spec/bin/save_presets_spec.rb:
+    file: 26
+    reason: one or more examples per shipped preset (85 presets, 90 examples with the SLOW tier), each loading its document and playing it against the script that made it, plus the loudness check of every instrument preset and a real run of the script; it grows with the library (library-additions-1 added 13 presets); 17.5 s alone and 20.36 s in the SLOW suite at PARALLEL=12 on an idle 7950X container against the default 20 (merge train 56, 2026-12-12)
   spec/bin/sound_take_output_spec.rb:
     example: 14
     reason: one real bin/sound.rb in a pty (about 2 s of startup) moving from the band into the tiles, eight console lines, two take saves read back, and exit; 11.9 s alone on the Mac container (take-output-1, 2026-12-06)
