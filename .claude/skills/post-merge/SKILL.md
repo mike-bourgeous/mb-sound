@@ -156,3 +156,4 @@ A merge isn't finished until these are done, in this order, without being asked 
 - W^X JIT memory (YJIT's per-page mprotect, SpiderMonkey's batching and its OS X remark, Intel MPK pkeys in V8, Apple Silicon's MAP_JIT + pthread_jit_write_protect_np; mac_ab.rb measures the mprotect toll), after batch 54 (2026-12-10)
 - Real-time allocators (TLSF's two-level bitmaps and O(1) malloc/free, SuperCollider's RTAlloc pool and memSize, Bencina's no-malloc rule; jemalloc's oversize_threshold slowed 8 MB+ blocks), after batch 56 (2026-12-13)
 - RTP-MIDI (RFC 6295, AppleMIDI sessions and Bonjour, macOS Audio MIDI Setup's Network window, rtpmidid on Linux, the recovery journal), after batches 57-59 (2026-12-13)
+- DAW automation modes (Read, Write, Touch, Latch, Trim; console flying faders, Pro Tools; touch sensing vs motion timeouts; a Touch/Latch switch for the surface's PERFORM focus), after batches 60-66 (2026-12-13)
