@@ -216,7 +216,7 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
         w.write("\x03")
         expect(wait.('sysex: stopped after', 15)).to eq(true), text.call
       end
-      expect(status.exitstatus).to eq(130)
+      expect(status.exitstatus).to eq(0) # (the bin/midi scripts' one convention for the Ctrl-C their line promises: a normal end; midi-ctrl-c-1)
     end
   end
 end

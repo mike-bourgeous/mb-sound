@@ -186,11 +186,13 @@ module MB
           # MIDI from PATH" for a +file+, "Reading live MIDI from NAME
           # (JACK; Ctrl-C quits)" for a live source by +name+, "Reading live
           # MIDI (Ctrl-C quits)" for a port waiting for one; +note+ joins
-          # the parentheses ("all channels").
+          # the parentheses ("all channels").  "Ctrl-C quits" only inside
+          # MB::Sound::CtrlC.quits, which makes it true (midi-ctrl-c-1).
           def reading_text(name, api: nil, note: nil, file: nil)
             return "Reading MIDI from #{file}#{" (#{note})" if note}" if file
 
-            parts = [(API_NAMES.fetch(api, api.to_s) if name && api), note, 'Ctrl-C quits'].compact
+            parts = [(API_NAMES.fetch(api, api.to_s) if name && api), note, ('Ctrl-C quits' if CtrlC.armed?)].compact
+            return "Reading live MIDI#{" from #{name}" if name}" if parts.empty?
             "Reading live MIDI#{" from #{name}" if name} (#{parts.join('; ')})"
           end
 

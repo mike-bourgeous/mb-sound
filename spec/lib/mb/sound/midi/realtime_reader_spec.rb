@@ -39,7 +39,11 @@ RSpec.describe(MB::Sound::MIDI::RealtimeReader) do
     it 'reads live MIDI from a source by name, leaving out realtime messages' do
       keyboard = MB::Sound::FastMIDI::Output.new(:jack, 'mbspec_rtkeys', nil, 'out')
       reader = nil
-      expect { reader = MB::Sound::MIDI::RealtimeReader.new('mbspec_rtkeys') }.to output(/\AReading live MIDI from mbspec_rtkeys:out \(JACK; Ctrl-C quits\)\n\z/).to_stdout
+      # (the line promises Ctrl-C quits only where it does: inside
+      # MB::Sound::CtrlC.quits, as the bin/midi scripts read; midi-ctrl-c-1)
+      expect { MB::Sound::CtrlC.quits { reader = MB::Sound::MIDI::RealtimeReader.new('mbspec_rtkeys') } }.to output(/\AReading live MIDI from mbspec_rtkeys:out \(JACK; Ctrl-C quits\)\n\z/).to_stdout
+      expect(MB::Sound::MIDI::Input.reading_text('mbspec_rtkeys:out', api: :jack)).to eq('Reading live MIDI from mbspec_rtkeys:out (JACK)')
+      expect(MB::Sound::MIDI::Input.reading_text(nil)).to eq('Reading live MIDI')
       expect(reader.file?).to eq(false)
       expect(reader.read(wait: false)).to eq([])
 

@@ -252,9 +252,11 @@ MB::Sound.script(**SYSEX_PARAMS) { |args, p|
       end
     end
   rescue Interrupt
+    # (Ctrl-C is how a capture stops, as its line says: the bin/midi
+    # scripts' one convention, a normal end with status 0; MB::Sound::CtrlC)
     sysex.stop
     puts sysex.status
-    status = 130
+    status = 0
   rescue MB::Sound::MIDI::Ports::NotFound => e
     $stderr.puts "sysex.rb #{command}: #{e.message}"
     $stderr.puts '(--from and --to take any part of a name, any case; sysex.rb ports lists them)'

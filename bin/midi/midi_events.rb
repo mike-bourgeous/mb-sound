@@ -99,8 +99,9 @@ MB::Sound.script(
   }
 
   # (Ctrl-C quits from the moment the first line says so: the setup runs
-  # inside the rescue, since opening live input prints "Ctrl-C quits")
-  begin
+  # inside MB::Sound::CtrlC.quits, which is what lets opening live input
+  # print "Ctrl-C quits")
+  MB::Sound::CtrlC.quits do
     # (live input prints its own lines: where to connect, the sources, and
     # "Reading live MIDI ..."; MIDI::Input.open_live)
     midi_in = MB::Sound::MIDI::RealtimeReader.new(input, color: color, fast: p.fast)
@@ -183,8 +184,6 @@ MB::Sound.script(
     end
     bursts.flush { |item| row.(item) }
     note.("end of #{File.basename(input)}: #{count} event#{count == 1 ? '' : 's'} in #{format('%.3f', last)} s", last, :warn) if midi_in.file?
-  rescue Interrupt
-    nil
   ensure
     midi_in&.close
     log&.close
