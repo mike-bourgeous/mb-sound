@@ -119,6 +119,7 @@ module MB
 
         # (parsed names; cleared when it grows past CACHE_LIMIT)
         @cache = {}
+        @cues = {} # (see .cue)
         CACHE_LIMIT = 4096
 
         class << self
@@ -155,9 +156,13 @@ module MB
             join(track, MONITOR)
           end
 
-          # Player +name+'s cue player name (:"lead/cue").
+          # Player +name+'s cue player name (:"lead/cue"), kept per name (a
+          # control surface asks for every track's four times a second).
           def cue(name)
-            join(name, CUE)
+            hit = @cues[name]
+            return hit if hit
+            @cues.clear if @cues.size >= CACHE_LIMIT
+            @cues[name] = join(name, CUE)
           end
 
           # Track +track+'s wire input name (:"lead/wire"; a Session MIDI

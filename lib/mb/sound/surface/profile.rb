@@ -39,7 +39,8 @@ module MB
         # Optional fast path: [id, type, value, raw] for one message's bytes
         # (a binary String) that is the profile's own, :part for a part of
         # one (an NRPN's first three), nil to let #decode read it as an
-        # Event.  +state+ is a Hash the link keeps for it.
+        # Event.  +state+ is a Hash the link keeps for it.  The Array may be
+        # reused by the next call (the link reads it at once).
         def decode_raw(_bytes, _state) = nil
         def transmit(_feedback, _control, _what, _value) = nil
         def rates = MIDI::Feedback::RATES

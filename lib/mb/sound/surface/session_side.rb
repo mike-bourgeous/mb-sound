@@ -84,7 +84,7 @@ module MB
 
         # Knob +name+'s position 0..1, or nil (no such knob).
         def position(name)
-          k = session.knobs[name] or return nil
+          k = session.knob_named(name) or return nil
           v = k.value
           return nil unless v.is_a?(Numeric)
 
@@ -93,14 +93,14 @@ module MB
 
         # Knob +name+'s value as text ("2400 Hz"), or nil.
         def value_text(name)
-          k = session.knobs[name] or return nil
+          k = session.knob_named(name) or return nil
           k.respond_to?(:value_string) ? k.value_string : GraphNode::Knob.number(k.value).to_s
         end
 
         # Moves knob +name+ to position +pos+ live (unjournaled, a gesture
         # step).  Returns the value.
         def preview(name, pos)
-          k = session.knobs[name] or return nil
+          k = session.knob_named(name) or return nil
           session.preview_turn(name, k.spec.value(pos.to_f.clamp(0.0, 1.0)))
         end
 
@@ -149,7 +149,7 @@ module MB
         def send_knob(track, i)
           bus = session.bus_names[i] or return nil
           k = Session::Name.send_knob(track, bus)
-          session.knobs[k] ? k : nil
+          session.knob_named(k) ? k : nil
         end
 
         # Leaves of a track's strip knobs (not its sound's).
@@ -257,7 +257,7 @@ module MB
 
         # Live positions of every knob in +names+ (for compare: { name =>
         # value }), and setting them back (unjournaled).
-        def values(names) = names.to_h { |n| [n, session.knobs[n]&.value] }
+        def values(names) = names.to_h { |n| [n, session.knob_named(n)&.value] }
 
         def restore(values)
           values.each { |n, v| session.preview_turn(n, v) if v.is_a?(Numeric) }

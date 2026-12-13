@@ -72,7 +72,7 @@ RSpec.describe(MB::Sound::BControl::Profile) do
 
   it 'reads its own messages straight from the bytes, as #decode reads them as events' do
     st = {}
-    raw = ->(*b) { profile.decode_raw(b.pack('C*'), st) }
+    raw = ->(*b) { r = profile.decode_raw(b.pack('C*'), st); r.is_a?(Array) ? r.dup : r } # (the profile reuses its Array)
     expect([raw.(0xBF, 99, 1), raw.(0xBF, 98, 3), raw.(0xBF, 6, 127)]).to eq(%i[part part part])
     expect(raw.(0xBF, 38, 127)).to eq([:fader3, :value, 1.0, 16_383])
     expect([raw.(0xBF, 96, 1), raw.(0xBF, 96, 0), raw.(0xBF, 97, 2)]).to eq([[:fader3, :step, 128, nil], [:fader3, :step, 128, nil], [:fader3, :step, -256, nil]])

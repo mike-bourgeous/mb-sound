@@ -59,6 +59,13 @@ module MB
         # were most of a busy surface's allocations.
         PREVIEW = 0.02
 
+        # Control ids by column (index 1..8; built once: an interpolated
+        # Symbol allocates its String on every poll).
+        FADER_IDS = (0..8).map { |n| :"fader#{n}" }.freeze
+        ENCODER_IDS = (0..8).map { |n| :"encoder#{n}" }.freeze
+        UPPER_IDS = (0..8).map { |n| :"upper#{n}" }.freeze
+        LOWER_IDS = (0..8).map { |n| :"lower#{n}" }.freeze
+
         # Listening level drop of DIM (dB).
         DIM_DB = 20.0
 
@@ -150,6 +157,7 @@ module MB
           @previewed = {}
           @rel = {}
           @rel_at = {}
+          @bank_cache = nil
           @last_poll = -Float::INFINITY
           @last_diff = -Float::INFINITY
           @diffs = {}
@@ -337,9 +345,9 @@ module MB
             next if n == 8 && !(p&.eight)
 
             fb = faders[n]
-            @model.set(:"fader#{n}", (fb && @side.position(fb.knob)) || 0.0, jump: true)
+            @model.set(FADER_IDS[n], (fb && @side.position(fb.knob)) || 0.0, jump: true)
             eb = encoders[n]
-            @model.set(:"encoder#{n}", (eb && @side.position(eb.knob)) || 0.0)
+            @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
           end
           unless p&.eight
             @model.set(:fader8, @side.level_position, jump: true)
@@ -379,7 +387,11 @@ module MB
         # The bank's tracks: column N is track bank * 7 + N.
         def bank_tracks
           names = @side.track_names
-          (1..7).to_h { |n| [n, names[@bank * 7 + n - 1]] }.compact
+          # (the same tracks and bank: the same Hash, polled 4 times a second)
+          return @bank_cache[2] if @bank_cache && @bank_cache[0] == names && @bank_cache[1] == @bank
+
+          @bank_cache = [names, @bank, (1..7).to_h { |n| [n, names[@bank * 7 + n - 1]] }.compact.freeze]
+          @bank_cache[2]
         end
 
         # A track focus: faders the bank's tracks' levels, encoders the page's.
@@ -404,9 +416,9 @@ module MB
           (1..7).each do |n|
             fb = faders[n]
             pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
-            @model.set(:"fader#{n}", pos || 0.0, jump: true)
+            @model.set(FADER_IDS[n], pos || 0.0, jump: true)
             eb = encoders[n]
-            @model.set(:"encoder#{n}", (eb && @side.position(eb.knob)) || 0.0)
+            @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
           end
           @model.set(:fader8, @side.level_position, jump: true)
           @enc8 = master_encoder_position || 0.0
@@ -475,7 +487,7 @@ module MB
           # once, a motor fader once the encoder is still: #follow_faders)
           if @view == :columns && !@focus.tracks? # (a track focus's encoder is another param)
             if c.fader?
-              @model.set(:"encoder#{n}", e.value)
+              @model.set(ENCODER_IDS[n], e.value)
             else
               @lock.synchronize { @follow[n] = [t, e.value] }
             end
@@ -768,8 +780,8 @@ module MB
                   elsif @side.muted?(t) then :on
                   else :off
                   end
-            @model.led(:"upper#{n}", up) if @model.controls.key?(:"upper#{n}")
-            @model.led(:"lower#{n}", low) if @model.controls.key?(:"lower#{n}")
+            @model.led(UPPER_IDS[n], up) if @model.controls.key?(UPPER_IDS[n])
+            @model.led(LOWER_IDS[n], low) if @model.controls.key?(LOWER_IDS[n])
           end
           st = @side.transport_state
           @model.led(:user3, { playing: :on, paused: :slow }.fetch(st, :off)) if @model.controls.key?(:user3)
@@ -783,19 +795,18 @@ module MB
 
           now = @clock.call
           b = @lock.synchronize { @bindings }
-          moving = @lock.synchronize { @touched.select { |_, t| now - t < SETTLE }.keys }
           b[:faders].each do |n, x|
-            next if moving.include?(x.knob) || @latched[@focus.name][n]
+            next if settling?(x.knob, now) || @latched[@focus.name][n]
 
             v = @side.heard_position(x.label.to_sym) or next
             @watched_at[n] = v
-            @model.set(:"fader#{n}", v) if ((@model.value(:"fader#{n}") || -1) - v).abs > 0.5 / 1024
+            @model.set(FADER_IDS[n], v) if ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
           end
           b[:encoders].each do |n, x|
-            next if moving.include?(x.knob)
+            next if settling?(x.knob, now)
 
             v = @side.position(x.knob)
-            @model.set(:"encoder#{n}", v) if v && ((@model.value(:"encoder#{n}") || -1) - v).abs > 0.5 / 16_384
+            @model.set(ENCODER_IDS[n], v) if v && ((@model.value(ENCODER_IDS[n]) || -1) - v).abs > 0.5 / 16_384
           end
         end
 
@@ -910,30 +921,35 @@ module MB
           return unless due
 
           due.each do |n, (_, v)|
-            last = @model.last_input(:"fader#{n}")
+            last = @model.last_input(FADER_IDS[n])
             next if last && now - last < HANDS
 
-            @model.set(:"fader#{n}", v)
+            @model.set(FADER_IDS[n], v)
           end
         end
 
         # Values the session changed by itself (a console turn, a ramp)
         # back on the controls; never a control being moved.
+        # True while +knob+'s control moved in the last SETTLE seconds.
+        def settling?(knob, now)
+          t = @lock.synchronize { @touched[knob] }
+          t && now - t < SETTLE
+        end
+
         def poll_values
           now = @clock.call
           b = @lock.synchronize { @bindings }
-          moving = @lock.synchronize { @touched.select { |_, t| now - t < SETTLE }.keys }
           b[:faders].each do |n, x|
-            next if moving.include?(x.knob)
+            next if settling?(x.knob, now)
 
             v = @side.position(x.knob)
-            @model.set(:"fader#{n}", v) if v && ((@model.value(:"fader#{n}") || -1) - v).abs > 0.5 / 1024
+            @model.set(FADER_IDS[n], v) if v && ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
           end
           b[:encoders].each do |n, x|
-            next if moving.include?(x.knob)
+            next if settling?(x.knob, now)
 
             v = @side.position(x.knob)
-            @model.set(:"encoder#{n}", v) if v && ((@model.value(:"encoder#{n}") || -1) - v).abs > 0.5 / 16_384
+            @model.set(ENCODER_IDS[n], v) if v && ((@model.value(ENCODER_IDS[n]) || -1) - v).abs > 0.5 / 16_384
           end
         end
 

@@ -293,6 +293,13 @@ module MB
           @knob_lock.synchronize { @knobs.dup }
         end
 
+        # The knob named +name+, or nil: no copy of the whole Hash (#knobs)
+        # and nothing made (#knob! makes a track's strip knobs), for readers
+        # that poll (a control surface, ten times a second).
+        def knob_named(name)
+          @knob_lock.synchronize { @knobs[name] }
+        end
+
         # Brings the standalone knobs in +sound+ (a graph, bundle, or Array
         # of graphs; e.g. a graph document's `knob` lines, which load as
         # GraphNode::Knobs belonging to no Session) into this Session, so

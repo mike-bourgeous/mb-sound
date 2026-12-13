@@ -57,6 +57,7 @@ module MB
           @received = 0
           @tickers = []
           @moves = {}
+          @move_slots = {}
           @raw_state = {}
           @closed = false
           ExitClose.register(self)
@@ -242,7 +243,7 @@ module MB
           unless @assembler.receiving? || data.getbyte(0) == 0xF0
             r = @profile.decode_raw(data, @raw_state)
             return if r == :part
-            return input(*r, t) if r
+            return input(r[0], r[1], r[2], r[3], t) if r # (r may be the profile's reused Array)
           end
           time = Rational(((t - @origin) * 1_000_000).round, 1_000_000)
           if data.getbyte(0) == 0xF0 || @assembler.receiving?
@@ -282,8 +283,12 @@ module MB
               # (moves of one control in one pass: only the latest goes on,
               # so a burst after a stall costs one session move per control;
               # measured on a replayed busy surface beside a playing song)
+            m = @move_slots[id] ||= [nil, nil, nil] # (one Array per control, reused)
             @moves.delete(id)
-            @moves[id] = [value, raw, t]
+            m[0] = value
+            m[1] = raw
+            m[2] = t
+            @moves[id] = m
             return
           end
           flush_moves
