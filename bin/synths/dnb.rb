@@ -129,9 +129,27 @@ module MB::Sound
     synth(midi, voices: 1) { |v|
       pitch = v.hz.glide(glide, legato: true)
       env = v.env(0.003, 0.3, 0.9, release, gm: false).legato
-      upper = pitch.transpose(12).sine * h2 + pitch.transpose(12 * Math.log2(3)).sine * h3
-      ((pitch.sine * env).filter(:lowpass, cutoff: cutoff, quality: 0.7) + upper * env) * (1 / Math.sqrt(1 + h2**2 + h3**2))
+      upper = sub_harmonics(pitch, h2, h3)
+      ((pitch.sine * env).filter(:lowpass, cutoff: cutoff, quality: 0.7) + upper * env) * sub_harmonics_gain(h2, h3)
     }
+  end
+
+  # A sub's harmonics (patches-3, 2026-10-13; the dnb sub, Small Talk's
+  # sub, and the song voices' sine_sub): sines at 2x and 3x of +pitch+ at
+  # levels +h2+ and +h3+ (numbers or nodes), phase-locked to the sub, so it
+  # carries on speakers that can't play its fundamental.  Add them to the
+  # sub (times its envelope) and scale the sum by #sub_harmonics_gain.
+  def self.sub_harmonics(pitch, h2, h3)
+    pitch.transpose(12).sine * h2 + pitch.transpose(12 * Math.log2(3)).sine * h3
+  end
+
+  # The gain that keeps a sub's RMS with harmonics +h2+ and +h3+ added (see
+  # #sub_harmonics): 1 / sqrt(1 + h2^2 + h3^2), a number for numbers, a
+  # node for nodes.
+  def self.sub_harmonics_gain(h2, h3)
+    return 1 / Math.sqrt(1 + h2**2 + h3**2) if h2.is_a?(Numeric) && h3.is_a?(Numeric)
+
+    (h2 * h2 + h3 * h3 + 1) ** -0.5
   end
 
   # dnb_neuro_voice's default top end (patches-4, 2026-10-13; maintainer
