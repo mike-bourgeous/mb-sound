@@ -168,10 +168,10 @@ module MB
 
         # Sets button +id+'s LED (:off, :on, :slow, :fast; true and false
         # for :on and :off).
+        # A control without a light keeps the state (the pane shows it) and
+        # sends nothing.
         def led(id, state)
           c = control(id)
-          raise ArgumentError, "#{c.label} has no LED" unless c.led
-
           state = state == true ? :on : (state == false || state.nil? ? :off : state)
           raise ArgumentError, "LED states are #{LEDS.map(&:inspect).join(', ')} (got #{state.inspect})" unless LEDS.include?(state)
 
@@ -179,6 +179,8 @@ module MB
             next if @leds[id] == state # (already so: nothing to send)
 
             @leds[id] = state
+            next unless c.led
+
             lit = state != :off
             @led_lit[id] = [lit, @clock.call]
             @sink&.call(c, :led, lit)
@@ -348,6 +350,8 @@ module MB
           end
           @leds.each do |id, state|
             period = BLINK[state] or next
+            next unless @controls[id].led
+
             lit, at = @led_lit[id]
             next unless now - at.to_f >= period
 

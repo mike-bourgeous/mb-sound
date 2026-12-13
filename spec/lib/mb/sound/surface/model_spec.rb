@@ -77,7 +77,11 @@ RSpec.describe(MB::Sound::Surface::Model) do
     model.input(:upper1, :release)
     expect(sent.map { |t, id, w, v| [t, id, w, v] }).to eq([[0.0, :upper1, :led, true], [0.34, :upper1, :led, false], [0.68, :upper1, :led, true],
                                                            [0.68, :upper1, :led, true], [0.68, :upper1, :led, true]])
-    expect { model.led(:push1, :on) }.to raise_error(ArgumentError, /has no LED/)
+    n = sent.length
+    model.led(:push1, :fast) # (no light: the state is kept, nothing is sent, nothing blinks)
+    expect(model.led_state(:push1)).to eq(:fast)
+    model.tick(5.0)
+    expect(sent.length).to eq(n)
     expect { model.led(:upper1, :dim) }.to raise_error(ArgumentError, /LED states/)
   end
 

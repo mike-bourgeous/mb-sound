@@ -19,8 +19,8 @@ module MB
       # device takes its own messages back (lights on its keys, rings on
       # its knobs, positions of its motor faders where it has them) and
       # host values go out in the form each control sends; without it
-      # nothing is sent.  The keys report lights either way, kept on the
-      # host (the mapping lights keys of every device it knows).
+      # nothing is sent (the keys have no lights: the model keeps their
+      # states).
       #
       #     surface 'nanoKONTROL', profile: :generic
       #     surface.learn                 # move fader 1, then fader 2, ...
@@ -71,12 +71,12 @@ module MB
         def shift = :user4
 
         # Faders and encoders send values 0..1; no motors; rings only with
-        # +echo+; every key reports lights (see the class comment).
+        # +echo+; lights on the keys only with +echo+.
         def controls
           @controls ||= [
             *(1..8).map { |i| Control.new(id: :"fader#{i}", role: :fader, index: i, kind: :fader) },
             *(1..8).map { |i| Control.new(id: :"encoder#{i}", role: :encoder, index: i, kind: :encoder, ring: @echo) },
-            *BUTTONS.flat_map { |role, n| (1..n).map { |i| Control.new(id: :"#{role}#{i}", role: role, index: i, kind: :button, led: true) } },
+            *BUTTONS.flat_map { |role, n| (1..n).map { |i| Control.new(id: :"#{role}#{i}", role: role, index: i, kind: :button, led: @echo) } },
           ].freeze
         end
 
