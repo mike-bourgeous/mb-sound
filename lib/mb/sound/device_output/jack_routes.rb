@@ -163,6 +163,14 @@ module MB
           return nil unless @jack && !closed? && !reconnect_needed? && @route_state && @route_state != :none
 
           links = jack_links.map { |ours, other| [short(ours), other] }
+          # (a look the server's loss cut short read nothing, or part of the
+          # connections, from a client that is gone: it says nothing about
+          # the ports, so it changes nothing; before, a loss landing between
+          # the check above and the reads made the output :waiting with
+          # "the ports it played into went away" printed before "PipeWire
+          # went away", or cut its rule's connections to those read first)
+          return nil if reconnect_needed?
+
           forget_own_unlinks(links)
           if !links.empty?
             @seen_links = links

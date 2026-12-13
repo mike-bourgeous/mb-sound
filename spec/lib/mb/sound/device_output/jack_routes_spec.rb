@@ -95,6 +95,39 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
     out.jack_links.map(&:last)
   end
 
+  # A look of the watch that the server's loss cuts short: the first +reads+
+  # reads of a port's connections answer, then the client is lost (its
+  # shutdown callback ran on JACK's thread) and the rest read nothing, as
+  # FastAudio.jack_connections does for a lost client (and the port list:
+  # Jack.port?, Jack.targets).  Returns the note.
+  def look_cut_short(out, reads)
+    g = @graph
+    n = 0
+    allow(MB::Sound::FastAudio).to receive(:jack_connections) { |p|
+      n += 1
+      out.lost = true if n > reads
+      out.lost ? [] : g.connections(p)
+    }
+    allow(MB::Sound::Jack).to receive(:port?) { |name| !out.lost && g.ports.key?(name) }
+    allow(MB::Sound::Jack).to receive(:targets) { |device, **| out.lost ? [] : g.targets(device) }
+    out.check_routes(out.now)
+  ensure
+    allow(MB::Sound::FastAudio).to receive(:jack_connections) { |p| g.connections(p) }
+    allow(MB::Sound::Jack).to receive(:port?) { |name| g.ports.key?(name) }
+    allow(MB::Sound::Jack).to receive(:targets) { |device, **| g.targets(device) }
+  end
+
+  # The server goes away and comes back (Reconnector's attempt): the
+  # client's memory of the connections, the outage, the reopen.
+  def restart(out, remembered = @graph.links.map { |o, other| [o.delete_prefix('sound:'), other, true] })
+    out.lost = true
+    lost = out.links_lost(remembered)
+    @graph.links.clear
+    out.lost = false
+    out.routes_reopened
+    lost
+  end
+
   it 'has a transition for every event in every state' do
     t = MB::Sound::DeviceOutput::JackRoutes::ROUTE_TRANSITIONS
     states = t.keys.map(&:first).uniq
@@ -241,6 +274,30 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
     expect(quick.links_lost([])).to eq([['out_1', 'Card B:playback_FL', true], ['out_2', 'Card B:playback_FR', true]])
   end
 
+  # reconnect-notice-order-1: the server went away in the middle of a look
+  # (between its check of the client and its reads), and the reads of the
+  # lost client, empty, counted as the card's ports gone: "Audio out: the
+  # ports it played into went away" came before "PipeWire went away"
+  # (reconnect_ports_spec, once in a suite run), or, cut after one port,
+  # the rule forgot the other port's connection.
+  it 'changes nothing on a look that the server going away cuts short' do
+    [0, 1].each do |reads|
+      @graph.ports.clear
+      @graph.links.clear
+      @graph.add_card('Card A')
+      out = FakeRoutedOutput.new(nil)
+      out.now = 1.0
+      expect(look_cut_short(out, reads)).to eq(nil), "#{reads} reads"
+      expect(out.route_state).to eq(:rule)
+
+      # (and the server's memory forgot them as it went: the rule's
+      # connections are still what the output waits for)
+      expect(restart(out, [])).to eq([['out_1', 'Card A:playback_FL', true], ['out_2', 'Card A:playback_FR', true]]), "#{reads} reads"
+      expect(out.waiting_for_ports?).to eq(true)
+      expect(out.check_routes(1.5)).to eq(connected: ['Card A:playback_FL', 'Card A:playback_FR'], moved: false)
+    end
+  end
+
   # fixes-25: a connection this process removed (Jack.disconnect) counted
   # as lost with the server when the server went away within
   # TEARDOWN_WINDOW after it, and was connected again.
@@ -304,7 +361,7 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
   # and its grace over is connected after a look; a note names exactly the
   # ports connected.
   it 'keeps its invariants over random outage shapes' do
-    events = %i[remove_a add_a add_a_renamed remove_renamed rewire user_link own_unlink restart time]
+    events = %i[remove_a add_a add_a_renamed remove_renamed rewire user_link own_unlink restart lost_mid_look time]
     seen = Hash.new(0)
     40.times do |seed|
       rng = Random.new(seed)
@@ -336,12 +393,15 @@ RSpec.describe(MB::Sound::DeviceOutput::JackRoutes, :aggregate_failures) do
             unlinked << pair
           end
         when :restart
+          restart(out)
+        when :lost_mid_look
+          # (the server goes in the middle of a look: the look changes
+          # nothing, then the restart; reconnect-notice-order-1)
+          state = out.route_state
           remembered = @graph.links.map { |o, other| [o.delete_prefix('sound:'), other, true] }
-          out.lost = true
-          out.links_lost(remembered)
-          @graph.links.clear
-          out.lost = false
-          out.routes_reopened
+          expect(look_cut_short(out, rng.rand(3))).to eq(nil), "seed #{seed}: #{log.inspect} (a look cut short said something)"
+          expect(out.route_state).to eq(state), "seed #{seed}: #{log.inspect} (a look cut short moved the state)"
+          restart(out, remembered)
         when :time then out.now += rng.rand * 2 * GRACE
         end
         links_mid = @graph.links.dup
