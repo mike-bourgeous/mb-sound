@@ -205,11 +205,12 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
   # restored)" with the output connected to nothing, and `reconnect` found
   # nothing to do)
   # (and only "PipeWire went away" is said, never "the ports it played into
-  # went away" first: reconnect-notice-order-1; the hold is longer than the
-  # default here so that a loaded machine can't stretch the gap past it)
+  # went away" first: reconnect-notice-order-1; with the library's own hold,
+  # since the gap here, a state poll, is a few ms, as in the maintainer's
+  # restarts: 5-24 ms)
   it 'counts links removed just before the server stops as part of the outage' do
     PipeWireDummy.create_sink('card_a', description: 'Card A')
-    @child = CardChild.new('SPEC_GONE_HOLD' => '5')
+    @child = CardChild.new
     @child.wait('playing into Card A') { |st| st['conns'] == CARD_A.map { |p| [p] } && st['remembered'] == 2 }
     PipeWireDummy.remove_sink('card_a')
     @child.wait('the removal announced') { |st| st['remembered'] == 0 }
@@ -232,7 +233,10 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
   # reconnect-notice-order-1: the same with the watch's look between the
   # card going and the server going (it has seen the ports gone, and the
   # output waits for ports): before, "Audio out: the ports it played into
-  # went away" came first, as if the card had been unplugged.
+  # went away" came first, as if the card had been unplugged.  (A hold of
+  # 5 s here: the gap is the look plus a state poll, which a loaded machine
+  # could stretch past the library's 0.2 s; the hold's edges are in
+  # reconnector_spec.)
   it 'says only that PipeWire went away when the watch saw the card go just before the server' do
     PipeWireDummy.create_sink('card_a', description: 'Card A')
     @child = CardChild.new('SPEC_GONE_HOLD' => '5')

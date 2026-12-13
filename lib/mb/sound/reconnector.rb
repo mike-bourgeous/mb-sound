@@ -84,7 +84,18 @@ module MB
       # the line waits, the mirror image of
       # DeviceOutput::JackRoutes::TEARDOWN_WINDOW, which counts the
       # connections lost with a server that goes away soon after.
-      GONE_HOLD = 0.5
+      #
+      # How long: on the maintainer's Linux desktop (2026-12-12, three
+      # `systemctl --user restart` runs, systemd's journal times, not the
+      # client's callbacks) the session manager disconnected from PipeWire
+      # (about when the card's ports go) 24.4, 5.3, and 7.7 ms before
+      # PipeWire had stopped.  The watch looks SETTLE (0.15 s) after the
+      # last announcement, and the server going away within that settle
+      # already keeps the look from happening, so the hold is margin on top
+      # of it for a slower or loaded machine: the line is said about
+      # SETTLE + GONE_HOLD (0.35 s) after a card's ports go, and a server
+      # that goes up to that long after its card's ports is the only line.
+      GONE_HOLD = 0.2
 
       # [state, event] => the next state.  Events: :lost (something went
       # away), :server_back (an attempt reopened the client, but an output

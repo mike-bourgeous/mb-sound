@@ -395,6 +395,25 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
       expect(@said).to eq(['Audio: PipeWire went away; reconnecting in the background for up to a minute (`reconnect` tries now)'])
     end
 
+    # (the edges of the hold: a server that goes just under GONE_HOLD after
+    # the look that saw its card's ports go is the only line; one that goes
+    # just over it comes after the card's line, as an unplug would)
+    it 'says only the server line just under GONE_HOLD, and both lines in order just over it' do
+      [[R::GONE_HOLD - 0.01, ['Audio: PipeWire went away']], [R::GONE_HOLD + 0.01, [gone_line, 'Audio: PipeWire went away']]].each do |gap, lines|
+        R.reset!
+        @said.clear
+        @lost = false
+        look(gone)
+        @now += gap
+        look # (the watch wakes when the line is due)
+        @lost = true
+        R.stopped(@fake)
+        @now += 1
+        look
+        expect(@said.map { |l| l.sub(/; reconnecting.*/, '') }).to eq(lines), "gap #{gap}"
+      end
+    end
+
     it 'drops it when the server went away or came back as another client before anyone said so' do
       look(gone)
       @now += R::GONE_HOLD
