@@ -167,9 +167,13 @@ module MB
           # The MIDI ports of +direction+ (:out, :in, or nil for both) on
           # +api+ (default: MIDI::Input.api, JACK when a server answers),
           # destinations first.  +:all+ for +api+ lists every compiled API.
+          # Without +api+, a device bridged from another machine is listed
+          # too (MIDI::Bridge: "bridge:NAME").
           def list(direction = nil, api: nil)
             dirs = direction.nil? ? DIRECTIONS : [check_direction(direction)]
             apis = api == :all ? Input.apis : [Input.api(api)]
+            # (a bridged device shows beside the default API's ports)
+            apis += [:bridge] if api.nil? && !apis.include?(:bridge) && Bridge.any?
             apis.flat_map { |a|
               dirs.flat_map { |d|
                 begin

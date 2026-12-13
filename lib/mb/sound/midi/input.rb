@@ -23,7 +23,9 @@ module MB
       # Environment variables take precedence:
       #   MIDI_API=jack        API: core (macOS), alsa or jack (Linux); by
       #                        default JACK when a JACK server answers
-      #                        (jackd, or PipeWire's JACK), else ALSA
+      #                        (jackd, or PipeWire's JACK), else ALSA;
+      #                        bridge for a device bridged from another
+      #                        machine (MIDI::Bridge)
       #   MIDI_DEVICE=name     a source to connect to instead of a virtual port
       #
       # Example:
@@ -38,10 +40,12 @@ module MB
 
           # The MIDI APIs available: RtMidi's (:core, :alsa) plus :jack (the
           # shared JACK client, loaded at run time) except on macOS, where
-          # CoreMIDI covers everything.
+          # CoreMIDI covers everything; plus :bridge while a MIDI bridge's
+          # hub runs here (MIDI::Bridge).
           def apis
             rtmidi = FastMIDI.compiled_apis - [:jack]
-            RUBY_PLATFORM =~ /darwin/ ? rtmidi : rtmidi + [:jack]
+            list = RUBY_PLATFORM =~ /darwin/ ? rtmidi : rtmidi + [:jack]
+            Bridge.any? ? list + [:bridge] : list
           end
 
           # The MIDI API to use for +api+, MIDI_API, or the platform default
@@ -60,7 +64,9 @@ module MB
           # Names of the MIDI sources (+kind+ :input) or destinations
           # (:output) on +api+.  JACK lists open the shared client.
           def port_names(api, kind)
-            if api == :jack
+            if api == :bridge
+              Bridge.port_names(kind)
+            elsif api == :jack
               Jack.open
               flags = kind == :input ? FastAudio::JACK_PORT_IS_OUTPUT : FastAudio::JACK_PORT_IS_INPUT
               FastAudio.jack_ports(nil, true, flags)
@@ -130,7 +136,7 @@ module MB
           end
 
           # The APIs' names in messages.
-          API_NAMES = { jack: 'JACK', alsa: 'ALSA', core: 'CoreMIDI' }.freeze
+          API_NAMES = { jack: 'JACK', alsa: 'ALSA', core: 'CoreMIDI', bridge: 'bridge' }.freeze
 
           # What .open_live prints while an input waits for a connection:
           # the port to connect to and its API, then +sources+ (Port rows)
@@ -249,6 +255,11 @@ module MB
             @rate = Jack.info[:sample_rate].to_f
             @jack_generation = Jack.generation
             FastAudio.jack_connect(@connected_to, @input.port_name) if @connected_to
+          elsif @api == :bridge
+            raise ArgumentError, 'a bridged MIDI device has no virtual port: name the device (connect:)' unless @connected_to
+
+            @port_name = @connected_to
+            @input = Bridge::ClientInput.new(Bridge.hub_for(@connected_to, :input))
           else
             @port_name = port_name || (@api == :core && connect.nil? ? client : 'midi_in')
             @input = self.class.rtmidi_quietly { FastMIDI::Input.new(@api, client, index, @port_name, queue_size, max_message) }
@@ -324,6 +335,8 @@ module MB
         # This input's port: the full JACK name (client:port), or a
         # description of the RtMidi port.
         def port
+          return @port_name if @api == :bridge
+
           @api == :jack ? (@input.port_name || "#{Jack.client_name}:#{@port_name}") : "#{DeviceOutput.client_name}:#{@port_name} (virtual)"
         end
 

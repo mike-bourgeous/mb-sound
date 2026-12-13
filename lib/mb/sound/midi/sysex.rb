@@ -51,7 +51,7 @@ module MB
         class FormatError < ArgumentError; end
 
         # A reader registered for one manufacturer's messages (see .register).
-        Reader = Data.define(:id, :name, :describe, :decode, :slug, :header, :chain, :read_chain, :request, :handshake, :ports)
+        Reader = Data.define(:id, :name, :describe, :decode, :slug, :header, :chain, :read_chain, :request, :handshake, :ports, :classify)
 
         # What Reader#read_chain returns for a multi-message dump: a
         # +description+ (one line), a file-name +slug+ (or nil), and the
@@ -83,15 +83,44 @@ module MB
           # #error(sent, received) (Arrays of bytes) let a send wait for the
           # device's acknowledgment of each message (MIDI::SysExSend);
           # +ports+ is a Regexp matching the device's MIDI port names, so a
-          # device handle (`sysex.device`) knows its reader.
+          # device handle (`sysex.device`) knows its reader.  +classify+
+          # says what a message would do to the device, for the MIDI
+          # bridge's rules (MIDI::Bridge::Policy): called with the bytes
+          # and a Hash the caller keeps per device (for state across a
+          # chain), it returns :read (asks for data, changes nothing),
+          # :upload (into the device's working memory), :store, :recall,
+          # :global (settings of the whole device), :select, :firmware,
+          # :other (a message of the device's the rules don't know), or nil
+          # (not this reader's).
           def register(id, name, describe:, decode: nil, slug: nil, header: nil, chain: nil, read_chain: nil,
-                       request: nil, handshake: nil, ports: nil)
+                       request: nil, handshake: nil, ports: nil, classify: nil)
             id = Array(id)
             list = (@readers[id] ||= [])
             list.reject! { |r| r.name == name }
             list << Reader.new(id: id, name: name, describe: describe, decode: decode, slug: slug, header: header,
-                               chain: chain, read_chain: read_chain, request: request, handshake: handshake, ports: ports)
+                               chain: chain, read_chain: read_chain, request: request, handshake: handshake, ports: ports,
+                               classify: classify)
             nil
+          end
+
+          # What SysEx +bytes+ (Integers) would do to a device (see
+          # .register's +classify+): :identity for the universal identity
+          # request, a registered reader's class, else :unknown.  +state+
+          # is a Hash the caller keeps for each reader (by its name).
+          def classify(bytes, state = {})
+            return :identity if bytes.length == 6 && bytes[1] == 0x7E && bytes[3] == 0x06 && bytes[4] == 0x01 && bytes[5] == 0xF7
+
+            readers(manufacturer_id(bytes)).each do |r|
+              next unless r.classify
+
+              k = begin
+                r.classify.call(bytes, (state[r.name] ||= {}))
+              rescue StandardError
+                nil
+              end
+              return k if k
+            end
+            :unknown
           end
 
           # The readers registered for manufacturer ID +id+ (an Array).

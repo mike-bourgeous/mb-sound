@@ -84,6 +84,9 @@ ENV['MB_SOUND_USER_PRESETS'] = File.join(SpecTmp::ROOT, 'user-presets')
 # (and UI notes, ui.note, go to one too)
 ENV['MB_SOUND_UI_NOTES'] = File.join(SpecTmp::ROOT, 'ui-notes')
 ENV['MB_SOUND_FITS'] = File.join(SpecTmp::ROOT, 'fits')
+# (and MIDI bridges: a hub running on this machine never shows in the
+# specs' port lists; bridge specs start their own here)
+ENV['MB_SOUND_BRIDGE_DIR'] = File.join(SpecTmp::ROOT, 'midi-bridge')
 # (the console's tune doesn't start refine's worker ahead in the specs;
 # refine's specs start their own: hand_tune/worker_spec.rb)
 ENV['MB_SOUND_REFINE_WORKER'] ||= '0'

@@ -355,6 +355,26 @@ RSpec.describe('script runner scripts', :smoke) do
     end
   end
 
+  # bin/midi/midi_bridge.rb --hub reads a synthetic link on stdin
+  # (spec/test_data/bridge_link.jsonl: a host's header, two controller
+  # messages and an identity answer from a pretend surface, the host's bye),
+  # offers the device here, keeps the link with --save, and ends with the
+  # host (midi-bridge-1; both halves with a device through JACK:
+  # spec/bin/midi/midi_bridge_spec.rb), about 1 s
+  describe 'bin/midi/midi_bridge.rb --hub (a synthetic link)' do
+    link_log = File.join(out_dir, 'smoke_bridge_link.jsonl')
+    runs.add('midi_bridge hub', "bin/midi/midi_bridge.rb --hub --save #{link_log.shellescape} < spec/test_data/bridge_link.jsonl", env: shared_env)
+
+    it 'offers the device, keeps the link as an event log, and ends with the host', smoke_run: 'midi_bridge hub' do
+      text, status = runs.take('midi_bridge hub')
+      expect(status).to be_success, text
+      expect(text).to include('midi bridge hub: offering bridge:synthetic:surface out', 'ended (the host ended: the host stopped (a synthetic link))')
+      events = MB::Sound::MIDI::EventLogSource.new(link_log).read(0, 1)
+      expect(events.map { |e| e.bytes.bytes.first(3) }).to eq([[0xB0, 0x51, 0x40], [0xB0, 0x51, 0x41], [0xF0, 0x7E, 0x00]])
+      expect(events.map(&:time)).to eq([1/10r, 1/8r, 1/5r])
+    end
+  end
+
   # The dropout probe plays live (it refuses renders): a few seconds on
   # miniaudio's null device with stalls injected, about 10 s
   describe 'bin/dropout_probe.rb' do
