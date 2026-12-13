@@ -58,6 +58,10 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # The halftime tape pads (n109-1): their Juno chorus's triangle LFOs, as pwm_strings'.
     [:tape_pad, 'triangle', :frequency] => 'chorus LFO internals', [:tape_pad, 'triangle', :phase] => 'chorus LFO internals',
     [:tape_pad_high, 'triangle', :frequency] => 'chorus LFO internals', [:tape_pad_high, 'triangle', :phase] => 'chorus LFO internals',
+    # The song voices (library-additions-1): the pulse bass as its song
+    # wrote it, a square given its width by `.pwm(0.3)` and a decay of a
+    # dotted eighth (a tempo length, not a number).
+    [:pulse_bass, 'square', :width] => 'pwm width from a chained call', [:pulse_bass, 'amp_env', :decay] => 'a tempo length',
     # A lowpass inside a feedback loop whose row's first node has a call
     # recorded without an ordinal (one of the copies; the others have
     # keys): to investigate.

@@ -176,6 +176,7 @@ RSpec.describe('script runner scripts', :smoke) do
     'bin/synths/library_voices.rb' => ['-p', 'sync_lead', '--sweep', '5'],
     'bin/synths/pluck.rb' => ['--stretch', '1', '--damping', '4'],
     'bin/synths/sinewave.rb' => [],
+    'bin/synths/song_voices.rb' => ['-p', 'clean_reese', '--cutoff', '200'],
     'bin/synths/sq80_voice.rb' => ['-p', 'flutter_pad', '--cutoff', '700'],
     'bin/synths/stereo_graph_synth_example.rb' => [],
     'bin/synths/vocal_lead.rb' => ['-V', 'i,a,u', '-j', '0.2'],
