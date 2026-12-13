@@ -60,7 +60,7 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
       lines = help.lines
       expect(lines[0]).to start_with('Captures, shows, compares, and sends MIDI System Exclusive dumps')
       expect(lines[2]).to eq("Usage: sysex.rb COMMAND [options] [files]\n")
-      expect(lines[4, 5].map { |l| l.split.first(2).join(' ') }).to eq(['capture [FILE]', 'send FILE...', 'show FILE...', 'diff A', 'ports list'])
+      expect(lines[4, 6].map { |l| l.split.first(2).join(' ') }).to eq(['capture [FILE]', 'send FILE...', 'show FILE...', 'diff A', 'ports list', 'probe --to'])
       expect(help.index('Usage:')).to be < help.index('Options for sysex.rb, by command:')
       # Every option the script declares is in the help, under its command
       declared = File.read(script)[/^SYSEX_PARAMS = \{(.*?)^\}/m, 1].scan(/^  (\w+):/).flatten
@@ -217,6 +217,37 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
         expect(wait.('sysex: stopped after', 15)).to eq(true), text.call
       end
       expect(status.exitstatus).to eq(0) # (the bin/midi scripts' one convention for the Ctrl-C their line promises: a normal end; midi-ctrl-c-1)
+    end
+
+    # The diagnostic after a send that got no reply: the device answers its
+    # identity request (this process plays a BCF2000), or stays silent
+    it 'probes a device: an answer exits 0, silence exits 1 saying what to try' do
+      @in = MB::Sound::MIDI::Input.new(queue_size: 8192, max_message: 1 << 20, from_env: false) # mbspec_unit:midi_in
+      @out = MB::Sound::MIDI::Output.new(same_key: :raw)
+      script_client!
+      answer = true
+      @unit = Thread.new do
+        asm = MB::Sound::MIDI::SysEx::Assembler.new
+        loop do
+          @in.read_raw.each do |_f, data|
+            asm.push(data).each do |bytes, _|
+              # (the Universal Identity Request: the port name finds no reader here)
+              next unless answer && bytes.bytes == [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]
+
+              @out.write([0xF0, 0x7E, 0x00, 0x06, 0x02, 0x00, 0x20, 0x32, 0x14, 0x00, 0x00, 0x00, 0x01, 0x10, 0xF7])
+            end
+          end
+          sleep 0.001
+        end
+      end
+      out, status = run('probe', '--api', 'jack', '--to', 'mbspec_unit')
+      expect(status).to be_success, out
+      expect(out).to include('sysex: probe: asking "mbspec_unit" who it is (JACK)', 'universal non-real-time, 15 bytes from mbspec_unit:midi_out',
+                             'sysex: probe: 1 answer through JACK: the route works both ways')
+      answer = false
+      out, status = run('probe', '--api', 'jack', '--to', 'mbspec_unit', '-T', '0.3')
+      expect(status.exitstatus).to eq(1)
+      expect(out).to include("sysex: probe: no answer within 0.3 s.  The request may not have reached the device, or it doesn't answer identity requests.")
     end
   end
 end

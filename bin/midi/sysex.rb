@@ -24,6 +24,7 @@ SYSEX_COMMANDS = {
   'show' => ['FILE...', 'print what a .syx file holds'],
   'diff' => ['A B', 'compare two .syx files byte by byte'],
   'ports' => ['', 'list MIDI sources and destinations (the names for --from and --to)'],
+  'probe' => ['--to NAME', 'ask a device who it is: checks the route both ways'],
 }.freeze
 
 # The help: the same text for --help and for no arguments.
@@ -40,6 +41,7 @@ SYSEX_USAGE = <<~TEXT.freeze
                                                    (BCF2000: hold EDIT, press PRESET <)
     sysex.rb show --bcl preset.syx > preset.bcl    edit preset.bcl, then:
     sysex.rb send --to BCF2000 --store 3 preset.bcl
+    sysex.rb probe --to BCF2000 --api alsa           when a send gets no reply
 
   Options for sysex.rb, by command:
     capture [FILE]
@@ -56,6 +58,10 @@ SYSEX_USAGE = <<~TEXT.freeze
           --rate BYTES         bytes per second at most (3125 is a MIDI cable)
           --[no-]replies       wait for the device's reply to each message where it gives one
           --store N            a B-Control preset: also keep it in memory slot N (1-32)
+    probe --to NAME
+      -t, --to NAME            the device's MIDI destination (any part of its name)
+      -F, --from NAME          where its answer comes from (default: the --to name)
+      -T, --timeout SECONDS    how long to listen (default 2 for probe)
     show FILE...
       -x, --hex                every byte, 16 a row, with ASCII
           --text               what a reader decodes (a B-Control preset's text, SQ-80 programs)
@@ -174,6 +180,12 @@ MB::Sound.script(**SYSEX_PARAMS) { |args, p|
   status = 0
   begin
     case command
+    when 'probe'
+      raise ArgumentError, "needs --to NAME (sysex.rb ports lists the destinations): #{typed(p, 'probe', [], to: p.from || 'NAME', from: nil)}" if p.to.nil?
+
+      got = sysex.probe(to: p.to, from: p.from, api: api, timeout: p.timeout == SYSEX_DEFAULTS[:timeout] ? 2 : p.timeout)
+      status = 1 if got.empty?
+
     when 'ports'
       puts 'MIDI sources (capture --from NAME; any part of a name, any case):'
       sysex.ports(:in, api: api)

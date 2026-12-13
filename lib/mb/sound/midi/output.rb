@@ -23,6 +23,8 @@ module MB
       #     out.write([0x90, 60, 100])
       #     out.write("\x80\x3c\x00".b)
       class Output
+        include ConnectionWait
+
         # Keeps note messages written to a MIDI output unambiguous: at most
         # one note per (channel, key) sounds, a note-on for a held key is
         # preceded by a note-off for it, and note-offs for keys not held
@@ -229,6 +231,13 @@ module MB
         # of a file bin/midi/midi_events.rb forwarded were dropped before
         # midi-events-1).  RtMidi sends at once.  Returns true if nothing is
         # left queued.
+        #
+        # An empty queue only means JACK's thread put the last message in
+        # the port's buffer for this cycle; a port closed in that same cycle
+        # can still lose it on the way to a reader processed after it (a
+        # port of this client read 15 of 20 last messages; sysex-send-1,
+        # 2026-12-12), so it waits two periods more, as #wait_connected does
+        # after a link appears.
         def drain(timeout: 0.5)
           return true unless @api == :jack && !@output.closed?
           deadline = MB::U.clock_now + timeout
@@ -236,6 +245,9 @@ module MB
             return false if MB::U.clock_now > deadline
             sleep 0.002
           end
+          info = Jack.info
+          period = info[:buffer_size].to_f / info[:sample_rate]
+          sleep([2 * period, 0.1].min) if period.finite? && period > 0
           true
         end
 
