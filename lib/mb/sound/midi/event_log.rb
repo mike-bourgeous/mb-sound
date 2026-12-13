@@ -26,6 +26,7 @@ module MB
       #     {"time":0.104,"frame":5000,"port":0,"bytes":"B0 07 64","ch":1,"kind":"cc","number":7,"value":100,"name":"Volume"}
       #     {"time":0.25,"port":0,"bytes":"F0 7E 7F 06 01 F7","kind":"sysex","length":6}
       #     {"derived":true,"time":0.271,"ch":1,"kind":"nrpn","number":151,"msb":1,"lsb":23,"value":8192,"from":[3,4,5,6]}
+      #     {"derived":true,"time":0.3,"ch":1,"kind":"nrpn","number":2,"msb":0,"lsb":2,"value":null,"step":1,"from":[7,8,9]}
       #     {"notice":"clock stopped","time":1.5}
       #
       # +time+ is seconds since the reading started, as the shortest
@@ -41,7 +42,9 @@ module MB
       # +name+.  Derived lines are decoded parameters (MIDI::ParamDecoder:
       # RPNs, NRPNs, 14-bit pairs) with +from+, the line numbers (0-based,
       # the header being 0) of the controllers on their channel that made
-      # them; replays ignore them and decode again.  Notices are what the
+      # them (+step+: an increment's or decrement's signed size, +value+
+      # null when none was known; +bits+ 7: a parameter that has only sent
+      # MSBs, +value+ then MSB * 128); replays ignore them and decode again.  Notices are what the
       # monitor said (realtime messages summarized, forwarding); realtime
       # messages themselves are only in a log made with --realtime.
       #
@@ -181,7 +184,8 @@ module MB
             h['number'] = pv.number
             h['msb'] = pv.msb
             h['lsb'] = pv.lsb
-            h['value'] = pv.value
+            h['value'] = pv.value # (null for a step of a parameter with no known value)
+            h['bits'] = 7 if pv.respond_to?(:seven_bit?) && pv.seven_bit? && !pv.value.nil?
             h['step'] = pv.step if pv.step
             h['from'] = from || []
             write(h)

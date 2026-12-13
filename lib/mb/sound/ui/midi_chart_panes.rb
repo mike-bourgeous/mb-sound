@@ -276,7 +276,7 @@ module MB
               c.run_pad(0, 0, learn_text(state, learning.name), c.w, :key, reverse: true)
               y = 1
             end
-            chart.recent(c.h - y, channel: ch) do |kind, n, nch, v, frame|
+            chart.recent(c.h - y, channel: ch) do |kind, n, nch, v, frame, step, bits|
               mark = marked?(frame, s)
               bound = bound_knob(knobs, kind, n)
               if kind == :cc
@@ -288,14 +288,23 @@ module MB
                 x = c.text(x, y, values[v], :text)
               else
                 # (a decoded RPN, NRPN, or 14-bit pair: one row with its
-                # 14-bit value; midi-params-1)
+                # 14-bit value, midi-params-1; a 7-bit one's 0..127 marked
+                # "7-bit", and a parameter that only steps its last step,
+                # "+1", midi-params-2)
                 lw = NUM_W + [name_w, 0].max - (VALUE14_W - VALUE_W)
-                label = param_label(state, kind, n, full)
-                label = bound_text(state, bound.name, (MIDI::Chart::KINDS.index(kind) + 1) << 16 | n, label) if bound
+                seven = bits == 7 && !v.nil?
+                label = param_label(state, kind, n, full, seven)
+                label = bound_text(state, bound.name, (MIDI::Chart::KINDS.index(kind) + 1) << 16 | n | (seven ? 1 << 15 : 0), label) if bound
                 x = mark ? c.run_pad(0, y, label, lw, :key, reverse: true) : c.text_pad(0, y, label, lw, :key)
-                x = c.meter(v / 16383.0, width: METER_W, x: x + 1, y: y, role: :queued) if meter
+                if meter
+                  x = v.nil? ? c.text(x, y, BLANK_METER, nil) : c.meter(seven ? (v >> 7) / 127.0 : v / 16383.0, width: METER_W, x: x + 1, y: y, role: :queued)
+                end
                 x = c.text(x, y, ' ', nil)
-                x = c.text(x, y, value14(state, v), :text)
+                text = if v.nil? then step_text(state, step)
+                       elsif step then step_text(state, step)
+                       else value14(state, seven ? v >> 7 : v)
+                       end
+                x = c.text(x, y, text, :text)
               end
               c.text(x, y, CH_TEXT[nch], :dim)
               y += 1
@@ -305,6 +314,9 @@ module MB
 
           # The 14-bit value's column (" 16383" right-aligned in 5).
           VALUE14_W = 6
+
+          # A meter's room left blank (a parameter that only steps).
+          BLANK_METER = (' ' * (METER_W + 1)).freeze
 
           private
 
@@ -363,11 +375,18 @@ module MB
 
           # "nrpn 151 (1:23)", "rpn 0 (0:0) Bend Range", "cc 1+33 Mod Wheel" (the
           # full name when +full+), frozen and cached.
-          def param_label(state, kind, n, full)
-            (state[:params] ||= {})[(MIDI::Chart::KINDS.index(kind) << 16) | (n << 1) | (full ? 1 : 0)] ||= begin
+          def param_label(state, kind, n, full, seven = false)
+            (state[:params] ||= {})[(MIDI::Chart::KINDS.index(kind) << 17) | (n << 2) | (full ? 1 : 0) | (seven ? 2 : 0)] ||= begin
               name = full ? MIDI::ParamNames.full(kind, n) : MIDI::ParamNames.short(kind, n)
+              name = name ? "#{name} 7-bit" : '7-bit' if seven
               "#{MIDI::ParamNames.number_text(kind, n)}#{" #{name}" if name}".freeze
             end
+          end
+
+          # A step's signed size ("+1", "-20") right-aligned like a value,
+          # frozen and cached.
+          def step_text(state, step)
+            (state[:steps] ||= {})[step] ||= format('%+d', step.to_i).rjust(VALUE14_W - 1).freeze
           end
 
           # A 14-bit value right-aligned in VALUE14_W - 1 columns, frozen

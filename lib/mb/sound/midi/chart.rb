@@ -77,6 +77,8 @@ module MB
           @p_number = Array.new(PARAM_SLOTS)
           @p_channel = Array.new(PARAM_SLOTS)
           @p_value = Array.new(PARAM_SLOTS)
+          @p_step = Array.new(PARAM_SLOTS) # (the last step, Data Increment/Decrement; nil after a value)
+          @p_bits = Array.new(PARAM_SLOTS) # (7 for a parameter that has only sent MSBs, else 14)
           @p_frame = Array.new(PARAM_SLOTS)
           @p_used = Array.new(PARAM_SLOTS, 0)
           @p_count = 0
@@ -96,7 +98,8 @@ module MB
           when :cc
             set_cc(event.channel, event.note, event.raw, frame)
           when :param
-            set_param(event.param.kind, event.note, event.channel, event.raw, frame)
+            pv = event.param
+            set_param(pv.kind, event.note, event.channel, event.raw, frame, pv.step || nil, pv.bits == 7 ? 7 : 14)
           when :note_on
             set_note(event.channel, event.note, event.raw, true, frame)
           when :note_off
@@ -165,7 +168,11 @@ module MB
         # moved: controllers and decoded parameters (RPN, NRPN, 14-bit
         # pairs), as |kind (:cc, :rpn, :nrpn, :cc14), number (a controller,
         # or MSB * 128 + LSB, or a pair's MSB controller), channel (1..16),
-        # value (0..127, or 0..16383 for parameters), frame|, at most
+        # value (0..127, or 0..16383 for parameters; nil for a parameter
+        # that only ever stepped), frame, step (a parameter's last step,
+        # Data Increment or Decrement: its signed size, nil after a
+        # value), bits (a parameter's: 7 while it has sent only MSBs, its
+        # value then MSB * 128; else 14; nil for controllers)|, at most
         # +limit+, on +channel+ (1..16; nil: every channel).  A controller
         # that went into a decoded parameter (Data Entry and the RPN/NRPN
         # selection while that channel's parameters are newer; a pair's
@@ -182,7 +189,7 @@ module MB
               k = i - HEAD - 1
               ch = @p_channel[k]
               if want.nil? || ch == want
-                yield KINDS[@p_kind[k]], @p_number[k], ch + 1, @p_value[k], @p_frame[k]
+                yield KINDS[@p_kind[k]], @p_number[k], ch + 1, @p_value[k], @p_frame[k], @p_step[k], @p_bits[k]
                 seen += 1
               end
             else
@@ -260,7 +267,7 @@ module MB
 
         # Forgets every value.  Returns self.
         def clear
-          [@cc, @cc_frame, @velocity, @note_frame, @p_kind, @p_number, @p_channel, @p_value, @p_frame, @rpn_frame, @pair_frame].each { |a| a.fill(nil) }
+          [@cc, @cc_frame, @velocity, @note_frame, @p_kind, @p_number, @p_channel, @p_value, @p_step, @p_bits, @p_frame, @rpn_frame, @pair_frame].each { |a| a.fill(nil) }
           @p_used.fill(0)
           @pair_states.fill(0)
           @p_count = 0
@@ -340,8 +347,8 @@ module MB
 
         # Charts a decoded parameter (see #event) in its slot, moved to the
         # front of the recent list (Integer writes only).
-        def set_param(kind, number, channel, value, frame)
-          return if channel.nil? || number.nil? || value.nil?
+        def set_param(kind, number, channel, value, frame, step = nil, bits = 14)
+          return if channel.nil? || number.nil? || (value.nil? && step.nil?)
           code = kind == :rpn ? 0 : (kind == :nrpn ? 1 : 2)
           ch = channel & 15
           k = 0
@@ -370,6 +377,8 @@ module MB
             @p_channel[slot] = ch
           end
           @p_value[slot] = value
+          @p_step[slot] = step
+          @p_bits[slot] = bits
           @p_frame[slot] = frame
           @p_used[slot] = (@p_clock += 1)
           if code == 2
