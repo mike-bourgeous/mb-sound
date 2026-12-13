@@ -1,0 +1,186 @@
+module MB
+  module Sound
+    module Library
+      # A track's sound as a library entry (library-save-track-1,
+      # 2026-12-13; the maintainer wants to tune and create library presets
+      # by hand, with a control surface's "hold to save" and "save over"):
+      # the library instrument a track plays (a graph document entry) and
+      # the values its knobs hold now (TrackKnobs made one knob per param
+      # the patch leaves out: `:"bass/cutoff"`).
+      #
+      #     Library::TrackSound.entry(:bass)            # => the Entry it plays
+      #     Library::TrackSound.diff(:bass)             # => { cutoff: [83.0, 220.0] } (saved, now)
+      #     Library::TrackSound.revert(:bass, :cutoff)  # turns it back (one undo step)
+      #     Library::TrackSound.save(:bass, bump: true) # :clean_reese_v2 on the save shelf
+      #     Library::TrackSound.step(entry, 1)          # the next entry of its kind on its shelf
+      #
+      # The console's `save :name, :bass` and `save! :name, :bass` save
+      # through #save (Saving.save).
+      module TrackSound
+        module_function
+
+        # The Library::Entry track +track+ (a Symbol) plays in +session+, or
+        # nil (a patch block, a graph, no such track).
+        def entry(track, session: Session.current)
+          tr = session.arrangement.tracks[track.to_sym] or return nil
+          Arrangement::InstrumentPatch.entry_of(tr.patch)
+        end
+
+        # The entry track +track+ plays, if it is a graph document the
+        # track's knobs can be saved into; else raises ArgumentError saying
+        # why, naming +verb+ (the command).
+        def document_entry(track, verb: 'save', session: Session.current)
+          tr = session.arrangement.tracks[track.to_sym]
+          raise ArgumentError, "#{verb}: no track #{track.inspect}#{GraphIO.suggest(track, session.arrangement.tracks.keys)}" unless tr
+          e = Arrangement::InstrumentPatch.entry_of(tr.patch)
+          unless e
+            raise ArgumentError, "#{verb}: track #{track.inspect} plays its own patch, not a library instrument " \
+                                 "(save :my_set, set keeps it with its knobs; a fitted sound saves with save_fit #{track.inspect})"
+          end
+          unless e.family == :preset && e.settings.is_a?(Hash) && e.settings[:document] && e.location
+            raise ArgumentError, "#{verb}: track #{track.inspect} plays #{e.label}, which has no graph document to save its " \
+                                 "knobs into (only graph document instruments save from a track for now)"
+          end
+          e
+        end
+
+        # { param => value } of the knobs track +track+'s entry made (the
+        # params its patch left out), as they are now.
+        def values(track, session: Session.current)
+          e = document_entry(track, verb: 'values', session: session)
+          knobs(track, e, session).to_h { |p, k| [p.name, k.value] }
+        end
+
+        # [[Param, Knob], ...] for entry +e+'s params on track +track+.
+        def knobs(track, e, session)
+          ps = e.params
+          (ps.is_a?(Hash) ? ps.values : Array(ps)).filter_map { |p|
+            k = session.knobs[Session::Name.param(track.to_sym, p.name)]
+            [p, k] if k && k.value.is_a?(Numeric)
+          }
+        end
+
+        # { param => [saved, now] } for the params whose knob on track
+        # +track+ differs from the entry's saved value (relative 1e-9),
+        # each as a plain number; empty when it plays as saved.
+        def diff(track, session: Session.current)
+          e = document_entry(track, verb: 'diff', session: session)
+          knobs(track, e, session).each_with_object({}) { |(p, k), out|
+            saved = Param.magnitude(p.default).to_f
+            now = k.value.to_f
+            out[p.name] = [saved, now] if (now - saved).abs > 1e-9 * [saved.abs, 1.0].max
+          }
+        end
+
+        # Turns the knobs of track +track+ named in +params+ (all of them
+        # when none are given) back to its entry's saved values, as one
+        # change (one undo step; MB::Sound.turn with the track's params).
+        # Returns the { param => value } it turned (empty: nothing to do).
+        def revert(track, *params, session: Session.current)
+          d = diff(track, session: session)
+          unless params.empty?
+            names = params.flatten.map(&:to_sym)
+            unknown = names - values(track, session: session).keys
+            raise ArgumentError, "revert: track #{track.inspect} has no knob #{unknown.map(&:inspect).join(', ')}#{GraphIO.suggest(unknown.first, d.keys)}" unless unknown.empty?
+            d = d.slice(*names)
+          end
+          back = d.transform_values(&:first)
+          Session.with_context(session: session) { MB::Sound.turn(track.to_sym, **back) } unless back.empty?
+          back
+        end
+
+        # The graph document text of track +track+'s sound: its entry's
+        # document with each param's value set to its knob's (as save_fit
+        # writes a fit: FitPatch.retext), named +name+, and a `tuned_from:`
+        # in its descriptive metadata ({ name:, shelf:, mb_sound: }: which
+        # entry it was tuned from, never read to build anything).  Returns
+        # [text, changed ({ param => [from, to] }), entry].
+        def text(track, name, session: Session.current)
+          e = document_entry(track, session: session)
+          values = knobs(track, e, session).to_h { |p, k| [p.name, k.value] }
+          text, changed = entry_text(e, values, name)
+          [text, changed, e]
+        end
+
+        # Graph document entry +e+'s document text with its params' values
+        # set to +values+ ({ param => number }), named +name+, its
+        # descriptive metadata kept and `tuned_from:` added (see #text).
+        # Returns [text, changed].
+        def entry_text(e, values, name)
+          source = File.read(e.location)
+          text, changed, = FitPatch.retext(source, values)
+          meta = GraphIO.parse(source).meta.without(*GraphIO::Document::STAMP_KEYS, :tuned).to_h.dup
+          meta[:tuned_from] = { name: e.name, shelf: e.shelf.name, mb_sound: GraphIO.library_version }
+          stamp = Time.now.utc.strftime('%Y-%m-%dT%H:%M:%SZ')
+          [FitPatch.rewrite_meta(text, name: name.to_s, saved: stamp, meta: meta), changed]
+        end
+
+        # The names a saved document refuses (graph_io's loader): every
+        # param of +text+ loads under its name, none is named like one of
+        # its inputs, and the document parses and loads (reading its assets
+        # from +base_dir+, its bundle's).  Raises
+        # ArgumentError naming what to rename, before anything is written.
+        def check(text, name, base_dir: nil)
+          doc = GraphIO.parse(text)
+          clash = doc.params.keys & doc.inputs
+          raise ArgumentError, "#{name}: param #{clash.map(&:inspect).join(', ')} has the name of the document's input; rename it" unless clash.empty?
+          types = doc.respond_to?(:input_types) ? doc.input_types : {}
+          stub = doc.inputs.to_h { |i|
+            notes = (types[i] || (i == :midi ? :notes : :audio)) == :notes
+            [i, notes ? MB::Sound.seq(MB::Sound::C2.n4).loop : ArrayInput.new(data: [Numo::SFloat.zeros(1)])] # (C2: GM's kick, for kits)
+          }
+          GraphIO.load(text, inputs: stub, base_dir: base_dir)
+          true
+        rescue GraphIO::LoadError => e
+          raise ArgumentError, "#{name}: the document would not load (#{e.message.sub(/\A.*?:\d+: /, '')}); nothing was saved"
+        end
+
+        # Saves track +track+'s sound (see #text) as preset +name+ (nil:
+        # the entry's own name, so +replace+ saves over it and +bump+ saves
+        # its next version) on the save shelf (Library.save_shelf), then
+        # plays it on the track (#play_saved), with Saving's rules: never replaces unless +replace+ (save!), +bump+
+        # picks the next free version, a shipped preset is never written (a
+        # save under its name goes to the save shelf and shadows it), the
+        # user shelf commits, a take replay writes nothing.  Prints what
+        # happened; returns the path or nil.
+        def save(track, name = nil, replace: false, bump: false, session: Session.current)
+          verb = replace ? 'save!' : 'save'
+          e = document_entry(track, verb: verb, session: session)
+          name = (name || e.name).to_sym
+          path = Saving.save_text(name, replace: replace, bump: bump) { |as|
+            text, changed, = text(track, as, session: session)
+            check(text, as, base_dir: File.dirname(e.location))
+            [text, e, changed]
+          }
+          play_saved(track, path, session) if path
+          path
+        rescue ArgumentError => err
+          raise if err.message.start_with?('Not saved: ') # (Saving.save_text said so)
+          MB::Sound.live_error(ArgumentError.new("Not saved: #{err.message}"))
+        end
+
+        # Gives track +track+ the entry saved at +path+ (as save_fit plays
+        # the fit it saved): one undo step; its knobs start at the saved
+        # values, which they hold, so it sounds the same, and #diff against
+        # what it plays is empty.
+        def play_saved(track, path, session)
+          saved = Library.index.entries(family: :preset, shadowed: true).find { |x|
+            x.location && File.expand_path(x.location.to_s) == File.expand_path(path)
+          }
+          Session.with_context(session: session) { MB::Sound.track(track.to_sym, saved) } if saved
+          saved
+        end
+
+        # The entry +by+ places after +entry+ (negative: before) among the
+        # entries of its kind on its shelf, by name, wrapping around; for a
+        # control surface's next and previous keys.
+        def step(entry, by = 1)
+          list = Library.index.entries(kind: entry.kind, shadowed: true).select { |x| x.shelf.name == entry.shelf.name }
+                        .uniq { |x| [x.family, x.name] }.sort_by { |x| [x.name.to_s, x.family.to_s] }
+          i = list.index { |x| x.name == entry.name && x.family == entry.family } or return entry
+          list[(i + by) % list.length]
+        end
+      end
+    end
+  end
+end

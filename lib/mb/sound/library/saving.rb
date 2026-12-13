@@ -16,6 +16,12 @@ module MB
         # description:; the library's index words), and +meta:+ keys other
         # than those into the header's descriptive `meta: { ... }`.  Prints what happened; returns the path or nil.
         def save(name, graph, replace:, bump:, tags: nil, about: nil, **opts)
+          if (track = track_named(graph))
+            unless tags.nil? && about.nil? && opts.empty?
+              return MB::Sound.live_error(ArgumentError.new("#{replace ? 'save!' : 'save'} #{name.inspect}, #{track.inspect}: a track's sound keeps its instrument's tags and description; nothing was saved"))
+            end
+            return TrackSound.save(track, name, replace: replace, bump: bump)
+          end
           return nil unless graph_given?(name, graph, replace)
           given = name
           if (saves = replaying)
@@ -103,6 +109,79 @@ module MB
           nil
         end
 
+        # The track +graph+ names in the current Session (a Symbol naming a
+        # track, or a Track), or nil (library-save-track-1: `save :x, :bass`
+        # saves the track's sound; see TrackSound.save).
+        def track_named(graph)
+          name = graph.is_a?(Arrangement::Track) ? graph.name : graph
+          return nil unless name.is_a?(Symbol)
+
+          s = Session.existing or return nil
+          s.arrangement.tracks.key?(name) ? name : nil
+        end
+
+        # Writes the document text the block gives for preset +name+ (the
+        # block gets the name it saves as, and returns [text, entry,
+        # changed]: the entry whose document it is, whose bundle's assets
+        # come along, and the params changed) with #save's rules: never
+        # replaces unless +replace+, +bump+ picks the next free version, the
+        # user shelf commits, a take replay keeps the text in its memory and
+        # writes nothing.  Prints what happened; returns the path or nil.
+        def save_text(name, replace:, bump:)
+          given = name
+          if (saves = replaying)
+            saves.tell("save #{label(name)}")
+            as = Take.replay_choice(:save, name)
+            if as.nil?
+              there = saves.document(name) || exists?(GraphIO.target_path(name))
+              as = !there || replace ? name : (bump && next_version(name))
+            end
+            saves.keep(as, yield(as).first) if as
+            return nil
+          end
+          target = GraphIO.target_path(name)
+          if bump && exists?(target)
+            name = next_version(name)
+            target = GraphIO.target_path(name)
+          end
+          existed = exists?(target)
+          if existed && !replace
+            Take.note_choice(:save, given, false)
+            warn "Not saved: #{name} exists (#{shown(target)}); save! #{label(name)}, ... replaces it, bump: true saves #{label(next_version(name))}"
+            return nil
+          end
+          text, entry, changed = yield(name)
+          path = write_text(target, text, entry)
+          Take.note_choice(:save, given, name)
+          Library.reload!
+          committed = Git.commit_save(path, "save #{label(name)}#{' (replaced)' if existed}")
+          what = changed.empty? ? 'as saved' : changed.keys.join(', ')
+          puts "Saved #{name} (#{entry.label} tuned: #{what}) to #{shown(path)}#{' (replaced)' if existed}#{' (committed)' if committed}"
+          path
+        rescue ArgumentError => e
+          Take.note_choice(:save, given, false)
+          MB::Sound.live_error(ArgumentError.new("Not saved: #{e.message}"))
+        end
+
+        # Writes document +text+ at +target+ (a document path), in a bundle
+        # with the assets of +entry+'s bundle when its document is in one.
+        # Returns the path written (the bundle's document for a bundle).
+        def write_text(target, text, entry)
+          src_dir = File.dirname(entry.location)
+          if src_dir.end_with?('.mbg')
+            dir = GraphIO.bundle_dir(target)
+            FileUtils.rm_rf(dir) if File.directory?(dir)
+            FileUtils.mkdir_p(dir)
+            Dir.children(src_dir).each { |f| FileUtils.cp_r(File.join(src_dir, f), dir) unless f.end_with?(GraphIO::EXTENSION) }
+            path = File.join(dir, "#{File.basename(dir).delete_suffix('.mbg')}#{GraphIO::EXTENSION}")
+          else
+            FileUtils.mkdir_p(File.dirname(target))
+            path = target
+          end
+          File.write(path, text)
+          path
+        end
+
         # True if +graph+ is something save writes (a graph, a rack, a set,
         # a clip); else MB::Sound.live_error with what save takes and how to
         # keep a track's sound today (sd-ux-fixes-1, the review's #3:
@@ -120,7 +199,8 @@ module MB
           track = graph.is_a?(Symbol) ? graph : graph.is_a?(Arrangement::Track) ? graph.name : :lead
           MB::Sound.live_error(ArgumentError.new(
             "#{cmd} #{name.inspect}, ...: #{what}; #{cmd} takes a graph (a node chain, a rack, a clip) or the set " \
-            "(#{cmd} #{name.inspect}, set).  To keep a track's sound today: `save :my_set, set` saves every track with its knobs, " \
+            "(#{cmd} #{name.inspect}, set), or a track playing a library instrument (#{cmd} #{name.inspect}, :bass: the instrument with " \
+            "its knobs as they are).  To keep a track's sound otherwise: `save :my_set, set` saves every track with its knobs, " \
             "`ruby set` prints its track #{track.inspect} line to paste, and a fitted sound saves with save_fit #{track.inspect}; nothing was saved"
           ))
           false

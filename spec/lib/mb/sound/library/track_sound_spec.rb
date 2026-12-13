@@ -1,0 +1,196 @@
+require 'fileutils'
+
+# A track's tuned library instrument saved as a library entry
+# (library-save-track-1): `save :name, :track`, `save!`, bump, the saved
+# document's values and provenance, playing it back, and the calls a control
+# surface needs (diff, revert, step).
+RSpec.describe MB::Sound::Library::TrackSound do
+  let(:lib) { MB::Sound::Library }
+  let(:user) { File.dirname(tmp_path('user/x')) }
+  let(:clip) { -> { MB::Sound.seq(MB::Sound::F1.n4, MB::Sound::Ab1.n4, MB::Sound::C2.n2).loop } }
+
+  around do |ex|
+    old = ENV.to_h.slice('MB_SOUND_USER_PRESETS', 'MB_SOUND_PRESETS')
+    ENV.delete('MB_SOUND_PRESETS')
+    ENV['MB_SOUND_USER_PRESETS'] = user
+    lib.reload!
+    ex.run
+  ensure
+    ENV.delete('MB_SOUND_PRESETS')
+    old.each { |k, v| ENV[k] = v }
+    lib.reload!
+  end
+
+  before do
+    @sessions = []
+  end
+
+  after do
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  # A non-realtime Session collecting its output, with track :bass playing
+  # +entry+ on the clip and its knobs turned to +knobs+.
+  def session(entry, **knobs)
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+    s = MB::Sound::Session.new(realtime: false, output: out)
+    @sessions << s
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:bass, entry)
+      MB::Sound.turn(:bass, **knobs) unless knobs.empty?
+      # (the turns land before the clip starts: a turn glides briefly)
+      4.times { s.process_buffer }
+      MB::Sound.bg(:bass, clip.())
+    end
+    [s, out]
+  end
+
+  def run(s, n)
+    MB::Sound::Session.with_context(session: s) { n.times { s.process_buffer } }
+  end
+
+  def quietly(&block)
+    expect(&block).to output.to_stdout
+  end
+
+  it 'saves a track\'s tuned instrument as a new entry with its knobs as the values, plays it, and refuses to replace it' do
+    s, = session(MB::Sound::L.inst.clean_reese, cutoff: 220.0, glide: 0.09)
+    run(s, 4)
+    MB::Sound::Session.with_context(session: s) do
+      expect(described_class.entry(:bass).name).to eq(:clean_reese)
+      expect(described_class.diff(:bass)).to eq(cutoff: [83.0, 220.0], glide: [0.035, 0.09])
+
+      path = nil
+      expect { path = MB::Sound.save(:reese_tuned, :bass) }.to output(/Saved reese_tuned \(preset :clean_reese tuned: cutoff, glide\) to .*reese_tuned\.mbg\.rb/).to_stdout
+      expect(path).to eq(File.join(user, 'reese_tuned.mbg.rb'))
+      doc = MB::Sound::GraphIO.parse(File.read(path))
+      expect(doc.name).to eq('reese_tuned')
+      expect(doc.declarations[:cutoff].default).to eq(220.0)
+      expect(doc.declarations[:glide].default).to eq(0.09)
+      expect(doc.declarations[:sweep].default).to eq(5.554)
+      expect(doc.meta[:tuned_from]).to include(name: :clean_reese, shelf: :builtin)
+      expect(doc.meta[:origin]).to eq(MB::Sound::L.inst.clean_reese.meta[:origin])
+      expect(doc.description).to eq(MB::Sound::L.inst.clean_reese.about)
+
+      # (the track plays what it saved, so nothing differs from its entry now)
+      run(s, 2)
+      expect(described_class.entry(:bass).name).to eq(:reese_tuned)
+      expect(described_class.diff(:bass)).to eq({})
+
+      expect { expect(MB::Sound.save(:reese_tuned, :bass)).to be_nil }.to output(/Not saved: reese_tuned exists .*bump: true saves :reese_tuned_v2/).to_stderr
+      quietly { MB::Sound.save(:reese_tuned, :bass, bump: true) }
+      expect(File.exist?(File.join(user, 'reese_tuned_v2.mbg.rb'))).to eq(true)
+    end
+  end
+
+  it 'saves over the entry a track plays with save!, on the save shelf (a shipped preset is shadowed, never written)' do
+    shipped = File.read(MB::Sound::L.inst.clean_reese.location)
+    s, = session(MB::Sound::L.inst.clean_reese, cutoff: 150.0)
+    run(s, 2)
+    MB::Sound::Session.with_context(session: s) do
+      expect { MB::Sound.save!(:clean_reese, :bass) }.to output(/Saved clean_reese \(preset :clean_reese tuned: cutoff\) to .*user.*clean_reese\.mbg\.rb/).to_stdout
+      expect(File.read(MB::Sound::Library::TrackSound.entry(:bass).location)).to include('(20.0..2000.0).at(150.0)')
+      MB::Sound.turn(:bass, cutoff: 300.0)
+      run(s, 2)
+      expect { MB::Sound.save!(:clean_reese, :bass) }.to output(/Saved clean_reese .*tuned: cutoff.*\(replaced\)/).to_stdout
+      expect(MB::Sound::GraphIO.parse(File.read(File.join(user, 'clean_reese.mbg.rb'))).declarations[:cutoff].default).to eq(300.0)
+    end
+    expect(File.read(MB::Sound::GraphIO.library_presets_dir + '/clean_reese.mbg.rb')).to eq(shipped)
+  end
+
+  it 'plays the saved entry back as the tuned track played, bit for bit' do
+    tuned, = session(MB::Sound::L.inst.clean_reese, cutoff: 260.0, sweep: 2.0, glide: 0.07)
+    path = nil
+    MB::Sound::Session.with_context(session: tuned) { quietly { path = MB::Sound.save(:reese_tuned, :bass) } }
+    # (the tuned track as it played, before the save switched it)
+    reference, reference_out = session(MB::Sound::L.inst.clean_reese, cutoff: 260.0, sweep: 2.0, glide: 0.07)
+    run(reference, 30)
+    saved, saved_out = session(lib.index.entries(family: :preset, shadowed: true).find { |e| e.location == path })
+    run(saved, 30)
+    expected = reference_out.captured
+    expect(expected.map { |c| c.abs.max }.max).to be > 0.01
+    expect(saved_out.captured).to eq(expected)
+    # (and differently from the entry it was tuned from)
+    plain, plain_out = session(MB::Sound::L.inst.clean_reese)
+    run(plain, 30)
+    expect(plain_out.captured).not_to eq(expected)
+  end
+
+  it 'saves a bundled instrument (one with an audio asset) as a bundle of its own' do
+    s, = session(MB::Sound::L.inst.grain_pad, density: 12.0)
+    run(s, 2)
+    path = nil
+    MB::Sound::Session.with_context(session: s) { quietly { path = MB::Sound.save(:grains_sparse, :bass) } }
+    expect(path).to eq(File.join(user, 'grains_sparse.mbg', 'grains_sparse.mbg.rb'))
+    expect(File.file?(File.join(user, 'grains_sparse.mbg', 'assets', 'grain_source.flac'))).to eq(true)
+    MB::Sound::Session.with_context(session: s) { expect(described_class.entry(:bass).name).to eq(:grains_sparse) }
+    expect(MB::Sound::GraphIO.parse(File.read(path)).declarations[:density].default).to eq(12.0)
+  end
+
+  it 'reverts one knob or all of them to the saved values, as one change each' do
+    s, = session(MB::Sound::L.inst.clean_reese, cutoff: 220.0, glide: 0.09, sweep: 3.0)
+    run(s, 2)
+    MB::Sound::Session.with_context(session: s) do
+      expect(described_class.revert(:bass, :glide)).to eq(glide: 0.035)
+      run(s, 2)
+      expect(described_class.diff(:bass).keys).to eq(%i[cutoff sweep])
+      expect(described_class.revert(:bass)).to eq(cutoff: 83.0, sweep: 5.554)
+      run(s, 2)
+      expect(described_class.diff(:bass)).to eq({})
+      expect(described_class.revert(:bass)).to eq({})
+      expect { described_class.revert(:bass, :cutof) }.to raise_error(ArgumentError, /no knob :cutof/)
+    end
+  end
+
+  it 'steps to the next and previous entries of a kind on a shelf, wrapping around' do
+    e = MB::Sound::L.inst.clean_reese
+    list = lib.index.entries(kind: :instrument, shadowed: true).select { |x| x.shelf.name == e.shelf.name }.uniq { |x| [x.family, x.name] }.sort_by { |x| [x.name.to_s, x.family.to_s] }
+    i = list.index { |x| x.name == e.name }
+    expect(described_class.step(e, 1)).to eq(list[i + 1])
+    expect(described_class.step(e, -1)).to eq(list[i - 1])
+    expect(described_class.step(list.last, 1)).to eq(list.first)
+  end
+
+  it 'refuses tracks it can\'t save, and a document that wouldn\'t load, writing nothing' do
+    s, = session(MB::Sound::L.inst.bell)
+    MB::Sound::Session.with_context(session: s) do
+      expect { MB::Sound.save(:bell_tuned, :bass) }.to raise_error(ArgumentError, /Not saved: save: track :bass plays struck :bell, which has no graph document/)
+      MB::Sound.track(:pad) { |c| c.synth { |v| v.hz.sine * v.amp_env } }
+      expect { MB::Sound.save(:pad_x, :pad) }.to raise_error(ArgumentError, /track :pad plays its own patch/)
+      expect { MB::Sound.save(:x, :nope) }.to raise_error(ArgumentError, /:nope is a name; save takes a graph .*or a track playing a library instrument/)
+
+      MB::Sound.track(:bass, MB::Sound::L.inst.clean_reese)
+      good = described_class.method(:text)
+      allow(described_class).to receive(:text) { |*a, **k|
+        text, changed, e = good.call(*a, **k)
+        [text.sub('param :glide,', 'param :midi,').gsub('glide(glide,', 'glide(midi,'), changed, e]
+      }
+      expect { MB::Sound.save(:reese_bad, :bass) }.to raise_error(ArgumentError, /Not saved: reese_bad: param :midi has the name of the document's input; rename it/)
+    end
+    expect(Dir.exist?(user) ? Dir.children(user).grep(/bell_tuned|pad_x|reese_bad/) : []).to eq([])
+  end
+
+  # The save-time guard as a sweep: every shipped graph document instrument
+  # with params saves from a track (each param at the far end of its
+  # range) into a document that loads, so no shipped knob has a name the
+  # loader refuses (a knob `open` saved but never loaded; an effect param
+  # `input` met its document's input).
+  it 'saves every shipped instrument document with its knobs turned into a document that loads' do
+    entries = lib.index.entries(kind: :instrument, family: :preset)
+      .select { |e| e.shelf.shipped? && e.settings.is_a?(Hash) && e.settings[:document] && !e.params.empty? }
+    expect(entries.length).to be > 40
+    entries.each do |e|
+      values = e.params.values.select { |p| p.numeric? && p.range }.to_h { |p|
+        lo, hi = MB::Sound::Param.magnitude(p.range.begin).to_f, MB::Sound::Param.magnitude(p.range.end).to_f
+        d = MB::Sound::Param.magnitude(p.default).to_f
+        [p.name, (d - lo).abs > (hi - d).abs ? lo : hi]
+      }
+      text, changed = described_class.entry_text(e, values, :"#{e.name}_tuned")
+      expect(described_class.check(text, e.name, base_dir: File.dirname(e.location))).to eq(true), e.name.to_s
+      expect(changed.keys).to match_array(values.reject { |k, v| (v - MB::Sound::Param.magnitude(e.params[k].default).to_f).abs < 1e-12 }.keys), e.name.to_s
+    end
+  end
+end
