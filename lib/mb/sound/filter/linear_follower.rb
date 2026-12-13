@@ -69,6 +69,17 @@ module MB
           @absolute = !!absolute
 
           @s = 0.0
+          @range = [nil, nil] # (#settled_at?'s min and max, reused)
+        end
+
+        # True if every value of +buf+ (a real NArray) equals where this
+        # follower stands, so #process would return it unchanged
+        # (DelayLine.smooth).  Allocates nothing for contiguous buffers
+        # (Kernels.min_max into a kept Array; NArray#minmax made three
+        # objects per delay line per buffer: jit-gc-1).
+        def settled_at?(buf)
+          min, max = Kernels.min_max(buf, @range) || buf.minmax
+          min == max && min == @s
         end
 
         # Changes the sample rate of this filter (used to convert rise and fall

@@ -232,6 +232,8 @@ module MB
           @tail_start = 0
           @delays = Array.new(@taps.length)
           @gain_values = @gains.map { |row| Array.new(row.length) }
+          @delay_views = Array.new(@taps.length) # (#run's reused lists)
+          @gain_views = @gains.map { |row| Array.new(row.length) }
           @states = @taps.map(&:network_read_state)
           @tap_lines = @taps.map(&:line)
           @filters = tap_filters(filters)
@@ -453,8 +455,26 @@ module MB
           @outs = nil unless @outs && @outs[0].length == n
           @outs ||= @taps.map { Numo::SFloat.zeros(n) }
 
-          delays = @delays.map { |d| d.is_a?(Numo::NArray) ? d[0...n] : d }
-          gains = @gain_values.map { |row| row.map { |g| g.is_a?(Numo::NArray) ? g[0...n] : g } }
+          # (reused lists, and views only of inputs longer than the buffer:
+          # new ones every buffer were 6 objects per tap; jit-gc-1)
+          delays = @delay_views
+          i = 0
+          while i < @delays.length
+            delays[i] = buffer_part(@delays[i], n)
+            i += 1
+          end
+          gains = @gain_views
+          j = 0
+          while j < @gain_values.length
+            row = @gain_values[j]
+            out = gains[j]
+            k = 0
+            while k < row.length
+              out[k] = buffer_part(row[k], n)
+              k += 1
+            end
+            j += 1
+          end
           MB::Sound::DelayLine.network(@lines, @in_bufs, @tap_lines, delays, gains, n, interpolation: @interpolation, states: @states, filters: @filter_entries, outs: @outs)
 
           return @outs unless @ended.all?
@@ -492,6 +512,12 @@ module MB
         end
 
         # delays.max.real without allocating for real buffers.
+        # +v+ (a delay or gain: a number or an NArray) cut to +n+ samples:
+        # a view only when it is longer.
+        def buffer_part(v, n)
+          v.is_a?(Numo::NArray) && v.length != n ? v[0...n] : v
+        end
+
         def delays_max(delays)
           r = (@delay_range ||= [0.0, 0.0])
           MB::Sound::Kernels.min_max(delays, r) ? r[1] : delays.max.real
