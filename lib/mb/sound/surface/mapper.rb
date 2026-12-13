@@ -412,8 +412,9 @@ module MB
           end
           page_lights
           @diffs = {}
-          poll_diff
+          # (before the diff's lights: a failing read must not keep the rings)
           report_rings(reason || :page)
+          poll_diff
         end
 
         def report_rings(reason)
@@ -486,8 +487,8 @@ module MB
           @enc8 = master_encoder_position || 0.0
           @model.set(:encoder8, @enc8)
           page_lights
-          poll_state
           report_rings(reason)
+          poll_state
         end
 
         # What encoder 8 shows in a track focus: MIX page 2 the cue mix,
