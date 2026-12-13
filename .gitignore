@@ -38,3 +38,6 @@
 # Golden screen captures that differ (spec/support/golden.rb)
 spec/lib/mb/sound/ui/golden/*.actual.txt
 spec/lib/mb/sound/ui/golden/*.diff.html
+
+# Local-only version management config
+.versions.conf

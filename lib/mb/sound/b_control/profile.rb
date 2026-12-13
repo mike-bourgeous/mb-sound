@@ -125,6 +125,9 @@ module MB
           @global = nil
           @global_error = nil
           @uploaded = nil
+          @unit_rings = {}
+          @partial_uploads = 0
+          @sysex_lock = Mutex.new
           @controls = nil
           @by_nrpn = {}
           @by_note = {}
@@ -239,6 +242,55 @@ module MB
 
         # Ring styles by encoder number in use.
         def ring_styles = @rings.dup
+
+        # The `.mode` style for a Surface::RingStyle kind.
+        def ring_style(kind) = RING_STYLES.fetch(kind)
+
+        # The base preset's styles by encoder number.
+        def base_rings = @rings.dup
+
+        # The unit's display name of `.mode` style +style+ ("2d", "Bar").
+        def ring_style_name(style) = RING_STYLE_NAMES[style]&.first || style.to_s
+
+        # Styles the unit shows by encoder number: the base preset's after
+        # an upload, then what #send_rings changed ({} when an upload
+        # failed: unknown).
+        def unit_rings = @unit_rings.dup
+
+        # How many partial uploads #send_rings made (each engages the
+        # unit's fader motors audibly, measured 2026-12-13).
+        attr_reader :partial_uploads
+
+        # Sends the sections of the encoders in +changes+ ({ n => [style,
+        # value] }, style a `.mode` keyword, value 0..1) again in one chain
+        # to the working preset, each with `.default` at its value: the
+        # unit then shows the value in the new style, with no value message
+        # after (hw5).  The ring blanks for the redefinition, ~55 ms an
+        # encoder, and the motors engage.  On success #unit_rings follows;
+        # otherwise it stays as it was.  Returns the status line.
+        def send_rings(link, changes)
+          base = base_preset
+          rows = changes.sort.flat_map do |n, (style, value)|
+            raise ArgumentError, "unknown ring style #{style.inspect} (#{RING_STYLE_NAMES.keys.join(', ')})" unless RING_STYLE_NAMES.key?(style)
+
+            base.section_rows(:encoder, n).map do |r|
+              case r.strip.split(/\s+/, 2).first
+              when '.mode' then "  .mode #{style}"
+              when '.default' then "  .default #{(value.to_f.clamp(0.0, 1.0) * 16_383).round}"
+              else r
+              end
+            end
+          end
+          chain = Chain.parse((['$rev F1', *rows, '$end']).join("\n") + "\n")
+          send = MIDI::SysExSend.new(MIDI::SysEx.messages(chain.to_sysex), output: link.sysex_output, to: link.output.connected_to,
+                                     handshake: Handshake, input: link.sysex_input, thread: false, out: ->(_) {})
+          @sysex_lock.synchronize do
+            @partial_uploads += 1
+            send.run
+          end
+          changes.each { |n, (style, _)| @unit_rings[n] = style } if send.status.start_with?('sysex: sent')
+          send.status
+        end
 
         def rates = { ring: 30, motor: 20, cc: 50 }
 
@@ -375,7 +427,10 @@ module MB
           lines = []
           send = MIDI::SysExSend.new(preset.messages, output: link.sysex_output, to: link.output.connected_to,
                                      handshake: Handshake, input: link.sysex_input, thread: false, out: ->(l) { lines << l })
-          send.run
+          # (one chain at a time: a restyle's replies would mix with an
+          # upload's or a read's)
+          @sysex_lock.synchronize { send.run }
+          @unit_rings = send.status.start_with?('sysex: sent') ? preset.elements(:encoder).to_h { |e| [e.number, e[:mode].to_s] } : {}
           @uploaded = upload_result(send.status, preset)
         end
 
@@ -411,7 +466,7 @@ module MB
         # Returns the setup's lines, or nil when it did not answer.
         def read_global(link)
           texts = begin
-            link.request_lines(BControl.request(:global), what: "the unit's global setup")
+            @sysex_lock.synchronize { link.request_lines(BControl.request(:global), what: "the unit's global setup") }
           rescue MIDI::ReplyWait::Timeout => e
             @global_error = e.message
             return nil
@@ -431,7 +486,7 @@ module MB
           # (the unit dumps a 235-line preset in ~6.5 s, one line about
           # every 26 ms, measured 2026-12-13: waited for per line,
           # MIDI::ReplyWait; a stall raises its Timeout with the count)
-          texts = link.request_lines(BControl.request(:preset), what: "the unit's preset read back")
+          texts = @sysex_lock.synchronize { link.request_lines(BControl.request(:preset), what: "the unit's preset read back") }
           Preset.parse(texts.join("\n"))
         end
 

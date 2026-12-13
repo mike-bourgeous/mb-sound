@@ -138,4 +138,148 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
   ensure
     MB::Sound::Session.monitor_gain = old
   end
+
+  # (a console where nothing has played: a Session renders nothing, so
+  # its knobs' changes wait for its next frame; Knob#value is the last
+  # rendered value, and a control reading it was pulled back by the
+  # mapper's poll ~1.5 s after its move, measured on a pty console)
+  it 'keeps a move in a Session that renders nothing yet: read back, journaled, undone, the values landing once it plays' do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(realtime: false, output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800))
+    @sessions << s
+    side = described_class.new(s)
+    now = [100.0]
+    model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+    focuses = MB::Sound::Surface::Mappings.parse(<<~RUBY) + MB::Sound::Surface::Mappings.parse(MB::Sound::Surface::Mappings::TRACKS)
+      focus :design do
+        page :p do
+          fader 1, :x
+          encoder 2, :y
+        end
+        key :lower2, :next
+      end
+    RUBY
+    mapper = nil
+    tick = ->(t) { now[0] = t; MB::Sound::Session.with_context(session: s) { model.tick(t); mapper.tick(t) } }
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:bass, MB::Sound::L.inst.clean_reese)
+      MB::Sound.knob(:x, 0.2, range: 0.0..1.0)
+      MB::Sound.knob(:y, 0.5, range: 0.0..1.0)
+      mapper = MB::Sound::Surface::Mapper.new(model, side, focuses: focuses, track: :bass, worker: false, clock: -> { now[0] })
+    end
+    expect(model.value(:fader1)).to eq(0.2)
+
+    tick.(101.0) # (past the motor guard of the page's own fader move)
+    model.input(:fader1, :value, 0.8)
+    model.input(:encoder2, :value, 0.3)
+    tick.(101.7) # (the gestures end: their lines)
+    tick.(104.0) # (past SETTLE: the polls read the knobs again)
+    expect(s.knob_named(:x).value).to eq(0.2) # (nothing rendered)
+    expect(side.position(:x)).to be_within(1e-3).of(0.8)
+    expect(model.value(:fader1)).to be_within(1e-3).of(0.8) # (before: pulled back to 0.2)
+    expect(model.value(:encoder2)).to be_within(1e-3).of(0.3)
+    expect(s.journal.entries.map(&:to_s).grep(/\Aturn :[xy] landed/).length).to eq(2) # (one line a gesture)
+
+    MB::Sound::Session.with_context(session: s) { MB::Sound.undo }
+    tick.(104.5)
+    expect(model.value(:encoder2)).to eq(0.5)
+
+    first = MB::Sound::Session.with_context(session: s) { side.entry(:bass).name }
+    model.input(:lower2, :press) # (DESIGN: the next preset of the shelf)
+    model.input(:lower2, :release)
+    expect(MB::Sound::Session.with_context(session: s) { side.entry(:bass).name }).not_to eq(first)
+
+    mapper.focus = :perform # (fader 1 the track's level, lower 1 its mute)
+    model.input(:lower1, :press)
+    model.input(:lower1, :release)
+    expect(s.muted?(:bass)).to eq(true)
+    tick.(106.0)
+    model.input(:fader1, :value, 0.25)
+    tick.(106.7)
+    tick.(109.0)
+    expect(model.value(:fader1)).to be_within(1e-3).of(0.25)
+
+    run(s) # (it plays: what was set lands)
+    expect(s.knob_named(:x).value).to be_within(1e-3).of(0.8)
+    expect(s.knob_named(:y).value).to eq(0.5)
+    expect(side.position(s.fader(:bass).name)).to be_within(1e-3).of(0.25)
+    expect(s.muted?(:bass)).to eq(true)
+  end
+
+  # (the first minute with a surface: `track :bass, L.inst.clean_reese`,
+  # then DESIGN before anything plays; before, its pages were empty: the
+  # inspector gathered from playing graphs only)
+  context 'with a track that is not playing' do
+    def idle_session
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800))
+      @sessions << s
+      s
+    end
+
+    def labels(side, track) = side.sections(track).transform_values { |v| v.map(&:label) }
+
+    it 'shows a library instrument nothing played as it will play: its pages, moves, diff, revert, a step, and key 44 playing it' do
+      s = idle_session
+      side = described_class.new(s)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.track(:bass, MB::Sound::L.inst.clean_reese) }
+      idle = labels(side, :bass)
+      expect(idle.values.flatten).to include('cutoff', 'glide')
+      info = MB::Sound::UI::Inspect::Gatherer.new.call(s, { track: :bass })
+      expect([info.track, info.idle, info.error]).to eq([:bass, true, nil])
+
+      now = [100.0]
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      mapper = nil
+      tick = ->(t) { now[0] = t; MB::Sound::Session.with_context(session: s) { model.tick(t); mapper.tick(t) } }
+      MB::Sound::Session.with_context(session: s) do
+        mapper = MB::Sound::Surface::Mapper.new(model, side, track: :bass, worker: false, clock: -> { now[0] })
+        mapper.page = mapper.focus.pages.index { |p| p.section == idle.keys.find { |k| idle[k].include?('cutoff') } }
+      end
+      expect(mapper.title).to include('(bass, not playing)')
+      col = mapper.columns.find { |_, f, _| f == 'cutoff' }.first
+
+      tick.(101.0)
+      model.input(:"fader#{col}", :value, 0.9)
+      tick.(101.7)
+      tick.(104.0)
+      expect(model.value(:"fader#{col}")).to be_within(1e-3).of(0.9)
+      moved = s.knob_named(:"bass/cutoff").latest_value
+      expect(side.diff(:bass).keys).to eq([:cutoff])
+      expect(model.led_state(:"upper#{col}")).to eq(:on)
+      MB::Sound::Session.with_context(session: s) { side.revert(:bass) }
+      expect(side.diff(:bass)).to eq({})
+      MB::Sound::Session.with_context(session: s) { MB::Sound.undo } # (the revert undone: the move again)
+      expect(s.knob_named(:"bass/cutoff").latest_value).to eq(moved)
+
+      model.input(:lower4, :press) # (key 44: a track not playing plays, as `design` plays it)
+      model.input(:lower4, :release)
+      expect(mapper.message).to match(/\Abass plays .* on MAIN \(it was not playing/)
+      run(s)
+      expect(s.knob_named(:"bass/cutoff").value).to eq(moved) # (what was set is what plays)
+      expect(labels(side, :bass)).to eq(idle) # (the same pages from the playing graph)
+      expect(MB::Sound::UI::Inspect::Gatherer.new.call(s, { track: :bass }).idle).to eq(false)
+
+      MB::Sound::Session.with_context(session: s) { MB::Sound.stop(:bass, fade: 0) }
+      run(s, 4)
+      expect(s.ui_graphs).not_to have_key(:bass)
+      expect(labels(side, :bass)).to eq(idle) # (played and stopped: still what it plays)
+
+      first = MB::Sound::Session.with_context(session: s) { side.entry(:bass).name }
+      MB::Sound::Session.with_context(session: s) { side.step(:bass, 1) }
+      expect(MB::Sound::Session.with_context(session: s) { side.entry(:bass).name }).not_to eq(first)
+      expect(labels(side, :bass)).not_to be_empty # (the next preset's pages, built for looking)
+    end
+
+    it 'shows a graph track that is not playing' do
+      s = idle_session
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.knob(:pad_amp, 0.5, range: 0.0..1.0)
+        MB::Sound.track(:pad, 220.hz.sine * MB::Sound.knob(:pad_amp))
+      end
+      info = MB::Sound::UI::Inspect::Gatherer.new.call(s, { track: :pad })
+      expect([info.track, info.idle]).to eq([:pad, true])
+      expect(info.nodes.map(&:label)).to include(a_string_matching(/sine|tone/i))
+    end
+  end
 end

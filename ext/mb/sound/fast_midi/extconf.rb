@@ -35,6 +35,10 @@ end
 
 have_library('pthread')
 
+# The read into a reused Array, shared with fast_audio's JACK MIDI input
+# (mb_midi_read.h)
+$INCFLAGS << " -I#{File.expand_path('../include', __dir__)}"
+
 # Drop libraries Ruby's own LIBS already has (e.g. -lpthread, and -lc++ on
 # macOS), which macOS's ld warns about as duplicates.
 $libs = ($libs.split.uniq - $LIBS.split).join(' ')

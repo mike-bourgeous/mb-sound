@@ -231,6 +231,8 @@ module MB
         # chose the source, e.g. MIDI::SysExCapture).
         def initialize(connect: nil, port_name: nil, api: nil, queue_size: 1024, max_message: nil, from_env: true)
           @api = self.class.api(api)
+          @wake_io = nil
+          @wake_src = nil
           connect = ENV['MIDI_DEVICE'] if from_env && ENV['MIDI_DEVICE'] && !ENV['MIDI_DEVICE'].empty?
           client = DeviceOutput.client_name
 
@@ -292,6 +294,38 @@ module MB
         end
 
         NO_EVENTS = [].freeze
+
+        # Like #read_raw, into +list+ (an Array the caller keeps and passes
+        # again): list[0, count] are the messages, [time, bytes] each, and
+        # count is returned.  The pairs and Strings +list+ already holds are
+        # reused (FastMIDI::Input#read_into, FastAudio::JackMIDIInput
+        # #read_into), so a poll allocates nothing, idle or busy, once
+        # +list+ has grown to a read's length; entries past count are
+        # stale.  Copy a String to keep it.  A bridged input (no C reader)
+        # stores its new pairs in +list+.
+        def read_raw_into(list)
+          return copy_into(list, read_raw) unless @input.respond_to?(:read_into)
+
+          n = @input.read_into(list)
+          warn_repeats if @api == :jack && @input.repeated != 0
+          n
+        rescue FastAudio::Error
+          raise unless reconnect_needed?
+
+          Reconnector.stopped(self)
+          0
+        end
+
+        # (see #read_raw_into)
+        def copy_into(list, raw)
+          i = 0
+          while i < raw.length
+            list[i] = raw[i]
+            i += 1
+          end
+          i
+        end
+        private :copy_into
 
         # True if this input has to #reopen to receive again: its JACK port
         # went with a shared client that the server dropped (Reconnector).
@@ -359,8 +393,42 @@ module MB
         # Closes the port.  Safe to call more than once.
         def close
           @input.close
+          @wake_io = nil # (never closed here: the C reader owns its pipe)
           DeviceOutput.track(self, false)
           nil
+        end
+
+        # An IO that becomes readable when a message arrives (midi-wait-c-1:
+        # the C reader's wake pipe, FastMIDI::Input#wake_fd and
+        # FastAudio::JackMIDIInput#wake_fd; a bridged input's socket), for
+        # IO.select beside other IOs; nil for an input without one (then
+        # poll).  Empty it by reading (#read_raw, #read_raw_into).
+        def to_io
+          src = @input
+          return @wake_io if @wake_io && @wake_src.equal?(src)
+
+          @wake_src = src
+          @wake_io = if src.respond_to?(:wake_fd)
+                       IO.for_fd(src.wake_fd, autoclose: false)
+                     elsif src.respond_to?(:to_io)
+                       src.to_io
+                     end
+        rescue FastAudio::Error, IOError, SystemCallError
+          @wake_io = nil
+        end
+
+        # Waits up to +timeout+ seconds for a message (without polling where
+        # #to_io has an IO; else sleeps +timeout+).  True when something may
+        # be there to read.
+        def wait_readable(timeout)
+          io = to_io
+          unless io
+            sleep(timeout)
+            return true
+          end
+          !io.wait_readable(timeout).nil?
+        rescue IOError, SystemCallError
+          true # (a closed or reopened reader: read and see)
         end
 
         def closed?

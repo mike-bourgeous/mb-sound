@@ -648,11 +648,21 @@ module MB
         end
 
         def to_s
-          "Knob #{name.inspect} (#{value_string})"
+          "Knob #{name.inspect} (#{latest_value_string})"
         end
 
         def inspect
-          "#<Knob #{name.inspect} #{value_string}#{state_suffix}>"
+          "#<Knob #{name.inspect} #{latest_value_string}#{state_suffix}>"
+        end
+
+        # #value_string of #latest_value, "(queued)" after it when that
+        # differs from the value rendered (a Session that renders nothing
+        # yet: `turn :x, 0.5` in a fresh console prints "0.5 (queued)").
+        def latest_value_string
+          v = latest_value
+          return value_string if !v.is_a?(Numeric) || v == @value
+
+          "#{Knob.number(MB::M.sigfigs(v, 4))}#{@spec.unit ? " #{@spec.unit}" : ''} (queued)"
         end
 
         def pretty_print(q)
@@ -762,6 +772,14 @@ module MB
             end
           }
         end
+
+        # The value with the changes landing on the knob's next frame
+        # (#settled_value), else the value on the last frame rendered: what
+        # a reader showing, comparing, or saving the knob means.  In a
+        # Session that renders nothing yet (a fresh console), turns, undo
+        # steps, and a control surface's moves wait for its next frame, so
+        # #value alone would show them only once something plays.
+        def latest_value = settled_value || value
 
         # True if changes land after the knob's next frame (moves a
         # document can't save; see #settled_value).
@@ -1163,15 +1181,20 @@ module MB
           v
         end
 
-        # #ramp_values written into out[pos, n] in C (Kernels.knob_ramp:
-        # the same values) for ramps without a curve or with a linear or
-        # smoothstep one; false for others.
+        # #ramp_values written into out[pos, n] in C (Kernels.knob_ramp and
+        # .knob_ramp_fader, the fader taper's: the same values) for ramps
+        # without a curve or with a linear or smoothstep one; false for
+        # others.
         def ramp_into(out, pos, seg, f, n)
           cv = seg.curve
           kind = cv.nil? || cv.equal?(MB::Sound::Curve.linear) ? 0 : (cv.equal?(MB::Sound::Curve.smoothstep) ? 1 : nil)
-          return false unless kind && @spec.curve != :fader # (the taper's ramps: Ruby only)
+          return false unless kind
 
           k, a, b = ramp_terms(seg)
+          if @spec.curve == :fader
+            sc = @spec.scale
+            return !!MB::Sound::Kernels.knob_ramp_fader(out, pos, n, f - seg.start, seg.length, kind, k, a, sc.lo.to_f, (sc.hi - sc.lo).to_f, seg.to)
+          end
           !!MB::Sound::Kernels.knob_ramp(out, pos, n, f - seg.start, seg.length, kind, @spec.curve == :exp, k, a, b, seg.to)
         end
 

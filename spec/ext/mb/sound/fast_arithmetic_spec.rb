@@ -719,6 +719,41 @@ RSpec.describe(MB::Sound::FastArithmetic) do
     end
   end
 
+  describe '.knob_ramp_fader' do
+    # GraphNode::Knob#ramp_values is the reference (surface-6: a level
+    # knob's taper ran in Numo on the render thread)
+    it 'writes Knob#ramp_values bit for bit for knobs in the fader taper' do
+      ramp = MB::Sound::GraphNode::Knob::Ramp
+      [0.0..2.0, 0.0..1.0, -1.0..1.0, 0.0..4].each do |range|
+        knob = MB::Sound::GraphNode::Knob.new(:k, range.begin, range: range, curve: :fader)
+        sc = knob.spec.scale
+        [nil, MB::Sound::Curve.linear, MB::Sound::Curve.smoothstep].each do |c|
+          [[0, 37, 4000], [3950, 64, 4000], [0, 256, 100], [99, 1, 100], [17, 300, 31]].each do |j0, n, length|
+            [[0.9, 0.1], [0.1, 0.95], [0.5, 0.5]].each do |to_f, from_f|
+              to = (range.begin + (range.end - range.begin) * to_f).to_f
+              from = (range.begin + (range.end - range.begin) * from_f).to_f
+              seg = ramp.new(0, length, to, c, from)
+              ref = Numo::SFloat.cast(knob.send(:ramp_values, seg, j0, n))
+              k, a, = sc.ramp_terms(from, to)
+              out = Numo::SFloat.zeros(n + 5)
+              expect(MB::Sound::FastArithmetic.knob_ramp_fader(out, 5, n, j0, length, c&.equal?(MB::Sound::Curve.smoothstep) ? 1 : 0, k, a,
+                                                              sc.lo.to_f, (sc.hi - sc.lo).to_f, seg.to)).to equal(out)
+              expect(out[5..].to_binary).to eq(ref.to_binary), [range, c&.name, j0, n, length, to_f, from_f].inspect
+              expect(out[0...5].to_a).to eq([0.0] * 5)
+            end
+          end
+        end
+      end
+    end
+
+    it 'declines what it does not take' do
+      expect(MB::Sound::FastArithmetic.knob_ramp_fader(Numo::DFloat.zeros(4), 0, 4, 0, 4, 0, 1.0, 0.0, 0.0, 1.0, 1.0)).to be_nil
+      expect(MB::Sound::FastArithmetic.knob_ramp_fader(Numo::SFloat.zeros(4), 0, 5, 0, 4, 0, 1.0, 0.0, 0.0, 1.0, 1.0)).to be_nil
+      expect(MB::Sound::FastArithmetic.knob_ramp_fader(Numo::SFloat.zeros(4), 0, 4, 0, 4, 2, 1.0, 0.0, 0.0, 1.0, 1.0)).to be_nil
+      expect(MB::Sound::FastArithmetic.knob_ramp_fader(Numo::SFloat.zeros(4), 0, 4, 0, 4, 0, 1, 0.0, 0.0, 1.0, 1.0)).to be_nil
+    end
+  end
+
   describe '.knob_ramp' do
     # GraphNode::Knob#ramp_values is the reference (dropouts-2)
     it 'writes Knob#ramp_values bit for bit' do

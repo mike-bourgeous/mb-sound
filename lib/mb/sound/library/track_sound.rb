@@ -45,10 +45,11 @@ module MB
         end
 
         # { param => value } of the knobs track +track+'s entry made (the
-        # params its patch left out), as they are now.
+        # params its patch left out), as they are now (with changes waiting
+        # for the next frame: Knob#latest_value).
         def values(track, session: Session.current)
           e = document_entry(track, verb: 'values', session: session)
-          knobs(track, e, session).to_h { |p, k| [p.name, k.value] }
+          knobs(track, e, session).to_h { |p, k| [p.name, k.latest_value] }
         end
 
         # [[Param, Knob], ...] for entry +e+'s params on track +track+.
@@ -56,7 +57,7 @@ module MB
           ps = e.params
           (ps.is_a?(Hash) ? ps.values : Array(ps)).filter_map { |p|
             k = session.knobs[Session::Name.param(track.to_sym, p.name)]
-            [p, k] if k && k.value.is_a?(Numeric)
+            [p, k] if k && k.latest_value.is_a?(Numeric)
           }
         end
 
@@ -67,7 +68,7 @@ module MB
           e = document_entry(track, verb: 'diff', session: session)
           knobs(track, e, session).each_with_object({}) { |(p, k), out|
             saved = Param.magnitude(p.default).to_f
-            now = k.value.to_f
+            now = k.latest_value.to_f
             out[p.name] = [saved, now] if (now - saved).abs > 1e-9 * [saved.abs, 1.0].max
           }
         end
@@ -97,7 +98,7 @@ module MB
         # [text, changed ({ param => [from, to] }), entry].
         def text(track, name, session: Session.current)
           e = document_entry(track, session: session)
-          values = knobs(track, e, session).to_h { |p, k| [p.name, k.value] }
+          values = knobs(track, e, session).to_h { |p, k| [p.name, k.latest_value] }
           text, changed = entry_text(e, values, name)
           [text, changed, e]
         end

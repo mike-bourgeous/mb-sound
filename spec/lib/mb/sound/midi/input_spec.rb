@@ -73,6 +73,18 @@ RSpec.describe(MB::Sound::MIDI::Input, :aggregate_failures) do
     ensure
       inp&.close
     end
+
+    it 'reads into a reused list through the C reader' do
+      rtmidi = instance_double(MB::Sound::FastMIDI::Input, close: nil, closed?: false)
+      allow(MB::Sound::FastMIDI::Input).to receive(:new).and_return(rtmidi)
+      allow(rtmidi).to receive(:read_into) { |list| list[0] = [0.5, "\x90<d"]; 1 }
+      inp = MB::Sound::MIDI::Input.new(api: :alsa)
+      list = []
+      expect(inp.read_raw_into(list)).to eq(1)
+      expect(list).to eq([[0.5, "\x90<d"]])
+    ensure
+      inp&.close
+    end
   end
 
   context 'with a JACK server' do
@@ -212,6 +224,38 @@ RSpec.describe(MB::Sound::MIDI::Input, :aggregate_failures) do
       gap = (raw[1][0] - raw[0][0]) & 0xffff_ffff
       expect(gap % 256).to eq(0)
       expect(gap).to be_between(512, 4800)
+    end
+
+    it 'reads raw JACK frame times into a reused list, nothing allocated while idle' do
+      inp = input(connect: 'mbspec_keyboard')
+      list = []
+      expect(inp.read_raw_into(list)).to eq(0)
+      sleep 0.05
+      send([0x90, 64, 90])
+      seen = []
+      deadline = MB::U.clock_now + 2
+      while seen.empty? && MB::U.clock_now < deadline
+        inp.read_raw_into(list).times { |i| seen << [list[i][0], list[i][1].bytes] }
+        sleep 0.005
+      end
+      expect(seen.map(&:last)).to eq([[0x90, 64, 90]])
+      expect(seen.map(&:first)).to all(be_a(Integer))
+      a = GC.stat(:total_allocated_objects)
+      10.times { inp.read_raw_into(list) }
+      expect(GC.stat(:total_allocated_objects) - a).to be <= 2
+    end
+
+    it 'waits on its reader instead of polling: #to_io, #wait_readable' do
+      inp = input(connect: 'mbspec_keyboard')
+      io = inp.to_io
+      expect(io).to be_a(IO)
+      expect(inp.to_io).to be(io) # (kept while the reader is the same)
+      expect(inp.wait_readable(0.05)).to eq(false)
+      sleep 0.05
+      send([0x90, 64, 90])
+      expect(inp.wait_readable(2)).to eq(true)
+      expect(inp.read_raw.map { |_, b| b.bytes }).to eq([[0x90, 64, 90]])
+      expect(inp.wait_readable(0.05)).to eq(false)
     end
 
     it 'returns [] from #read_raw when nothing has arrived' do

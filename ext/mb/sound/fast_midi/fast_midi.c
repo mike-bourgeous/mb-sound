@@ -4,9 +4,10 @@
  * updating it) for MB::Sound::MIDI::Input and MIDI::Output:
  * CoreMIDI on macOS, the ALSA sequencer and JACK MIDI on Linux.
  *
- * RtMidi's own thread queues incoming messages, and Ruby polls the queue
- * (rtmidi_in_get_message) once per audio buffer, so no Ruby code runs on
- * a MIDI thread.  Every RtMidi call goes through its C API, which catches
+ * RtMidi's own thread hands each incoming message to our callback, which
+ * copies it into the input's ring and writes a byte to a wake pipe; Ruby
+ * reads the ring (once per audio buffer, or when the pipe is readable:
+ * #wake_fd), so no Ruby code runs on a MIDI thread.  Every RtMidi call goes through its C API, which catches
  * C++ exceptions and clears the ok field; those are raised here as
  * FastMIDI::Error.  The C API's msg field points into the destroyed
  * exception, so it is never read; RtMidi prints the details to stderr.
@@ -16,11 +17,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <stdatomic.h>
+#include <stdint.h>
 
 #include <ruby.h>
 
 #include "rtmidi_c.h"
 #include "rtmidi_build.h"
+#include "mb_midi_read.h"
 
 
 // The longest message (e.g. SysEx) read at once, unless Input.new is given
@@ -37,6 +42,10 @@
 #define MAX_MESSAGES 4096
 
 static VALUE cError;
+
+// The shared result of a #read that found nothing (frozen: an idle poll
+// allocates nothing).
+static VALUE empty_read;
 
 static VALUE api_to_sym(enum RtMidiApi api)
 {
@@ -164,23 +173,106 @@ static VALUE ruby_input_ports(VALUE self, VALUE api, VALUE client_name)
 
 /* Input -------------------------------------------------------------------- */
 
+// An input's messages pass from RtMidi's thread (its callback) to Ruby
+// through a ring of its own (midi-wait-c-1): each message a header (its
+// delta, a double, and its length) and its bytes; RtMidi's thread only
+// copies and writes one byte to a wake pipe (never Ruby, never malloc),
+// so a reader can wait on the pipe's read end (#wake_fd) instead of
+// polling.
+#define RING_HEADER (sizeof(double) + sizeof(uint32_t))
+
 struct midi_input {
 	RtMidiInPtr device;
 	pid_t pid;
 	unsigned char *buf;
 	size_t buf_size; // bytes in buf: the longest message #read returns
-	size_t dropped; // messages longer than buf_size, dropped by #read
+	atomic_size_t dropped; // messages lost: longer than buf_size, or the ring full
+
+	unsigned char *ring;
+	size_t ring_size;
+	atomic_size_t write_pos; // (RtMidi's thread)
+	atomic_size_t read_pos;  // (Ruby's)
+	int wake[2];             // the pipe: [read end, write end], or -1
+	atomic_int wake_pending; // a byte is in the pipe (or about to be)
 };
+
+// Copies +n+ bytes into the ring at +pos+ (wrapping).
+static void ring_write(struct midi_input *in, size_t pos, const void *src, size_t n)
+{
+	size_t at = pos % in->ring_size;
+	size_t first = in->ring_size - at < n ? in->ring_size - at : n;
+	memcpy(in->ring + at, src, first);
+	if (first < n) {
+		memcpy(in->ring, (const unsigned char *)src + first, n - first);
+	}
+}
+
+// Copies +n+ bytes out of the ring at +pos+ (wrapping).
+static void ring_read(struct midi_input *in, size_t pos, void *dst, size_t n)
+{
+	size_t at = pos % in->ring_size;
+	size_t first = in->ring_size - at < n ? in->ring_size - at : n;
+	memcpy(dst, in->ring + at, first);
+	if (first < n) {
+		memcpy((unsigned char *)dst + first, in->ring, n - first);
+	}
+}
+
+// RtMidi's thread: one message (its delta as #read gives it).  Never Ruby.
+static void input_callback(double delta, const unsigned char *message, size_t size, void *data)
+{
+	struct midi_input *in = data;
+	if (size == 0) {
+		return;
+	}
+	size_t wp = atomic_load_explicit(&in->write_pos, memory_order_relaxed);
+	size_t rp = atomic_load_explicit(&in->read_pos, memory_order_acquire);
+	if (size > in->buf_size || in->ring_size - (wp - rp) < RING_HEADER + size) {
+		atomic_fetch_add_explicit(&in->dropped, 1, memory_order_relaxed);
+		return;
+	}
+	uint32_t len = (uint32_t)size;
+	ring_write(in, wp, &delta, sizeof(double));
+	ring_write(in, wp + sizeof(double), &len, sizeof(uint32_t));
+	ring_write(in, wp + RING_HEADER, message, size);
+	atomic_store_explicit(&in->write_pos, wp + RING_HEADER + size, memory_order_release);
+
+	if (in->wake[1] >= 0 && atomic_exchange(&in->wake_pending, 1) == 0) {
+		char b = 1;
+		ssize_t r = write(in->wake[1], &b, 1); // (non-blocking: a full pipe wakes a reader already)
+		(void)r;
+	}
+}
+
+// Empties the wake pipe and clears its flag (the reader, before reading
+// the ring: a message pushed after this writes another byte).
+static void wake_drain(struct midi_input *in)
+{
+	if (in->wake[0] < 0) {
+		return;
+	}
+	char junk[64];
+	while (read(in->wake[0], junk, sizeof(junk)) > 0) {
+	}
+	atomic_store(&in->wake_pending, 0);
+}
 
 static void input_release(struct midi_input *in)
 {
 	// A forked child has no RtMidi thread to stop; leave the copy alone.
 	if (in->device != NULL && in->pid == getpid()) {
+		rtmidi_in_cancel_callback(in->device);
 		mb_rtmidi_jack_release(in->device, 1);
 		rtmidi_close_port(in->device);
 		rtmidi_in_free(in->device);
 	}
 	in->device = NULL;
+	for (int i = 0; i < 2; i++) {
+		if (in->wake[i] >= 0 && in->pid == getpid()) {
+			close(in->wake[i]);
+		}
+		in->wake[i] = -1;
+	}
 }
 
 static void input_free(void *ptr)
@@ -188,6 +280,7 @@ static void input_free(void *ptr)
 	struct midi_input *in = ptr;
 	input_release(in);
 	free(in->buf);
+	free(in->ring);
 	free(in);
 }
 
@@ -208,6 +301,7 @@ static VALUE input_alloc(VALUE klass)
 		rb_raise(rb_eNoMemError, "Could not allocate MIDI input");
 	}
 	in->pid = getpid();
+	in->wake[0] = in->wake[1] = -1;
 	return TypedData_Wrap_Struct(klass, &input_type, in);
 }
 
@@ -266,7 +360,30 @@ static VALUE input_initialize(int argc, VALUE *argv, VALUE self)
 		rb_raise(rb_eNoMemError, "Could not allocate the MIDI message buffer");
 	}
 	in->buf_size = buf_size;
-	in->dropped = 0;
+	atomic_store(&in->dropped, 0);
+
+	// The ring between RtMidi's thread and #read: +queue+ messages of 64
+	// bytes, and room for one of the longest
+	free(in->ring);
+	in->ring_size = (size_t)queue * 64 + buf_size + RING_HEADER;
+	in->ring = malloc(in->ring_size);
+	if (in->ring == NULL) {
+		in->ring_size = 0;
+		rb_raise(rb_eNoMemError, "Could not allocate the MIDI input queue");
+	}
+	atomic_store(&in->write_pos, 0);
+	atomic_store(&in->read_pos, 0);
+	atomic_store(&in->wake_pending, 0);
+	if (in->wake[0] < 0) {
+		if (pipe(in->wake) != 0) {
+			in->wake[0] = in->wake[1] = -1;
+			rb_sys_fail("Creating the MIDI input's wake pipe");
+		}
+		for (int i = 0; i < 2; i++) {
+			fcntl(in->wake[i], F_SETFL, fcntl(in->wake[i], F_GETFL) | O_NONBLOCK);
+			fcntl(in->wake[i], F_SETFD, FD_CLOEXEC);
+		}
+	}
 
 	RtMidiInPtr device = rtmidi_in_create(sym_to_api(api), StringValueCStr(client_name), queue);
 	if (device == NULL || !device->ok) {
@@ -285,6 +402,11 @@ static VALUE input_initialize(int argc, VALUE *argv, VALUE self)
 	}
 
 	rtmidi_in_ignore_types(device, false, true, true);
+	rtmidi_in_set_callback(device, input_callback, in);
+	if (!device->ok) {
+		input_release(in);
+		rb_raise(cError, "Setting the MIDI input's callback failed (see RtMidi's message above)");
+	}
 
 	RB_GC_GUARD(client_name);
 	RB_GC_GUARD(port_name);
@@ -305,34 +427,84 @@ static VALUE input_initialize(int argc, VALUE *argv, VALUE self)
 static VALUE input_read(VALUE self)
 {
 	struct midi_input *in = get_input(self);
-	VALUE messages = rb_ary_new();
+	wake_drain(in);
+	VALUE messages = Qnil;
+	size_t rp = atomic_load_explicit(&in->read_pos, memory_order_relaxed);
+	size_t wp = atomic_load_explicit(&in->write_pos, memory_order_acquire);
 
-	for (int i = 0; i < MAX_MESSAGES; i++) {
-		size_t size = in->buf_size;
-		double delta = rtmidi_in_get_message(in->device, in->buf, &size);
-		check(in->device, "Reading MIDI");
-		if (size == 0) {
-			break;
+	for (int i = 0; i < MAX_MESSAGES && wp - rp >= RING_HEADER; i++) {
+		double delta;
+		uint32_t len;
+		ring_read(in, rp, &delta, sizeof(double));
+		ring_read(in, rp + sizeof(double), &len, sizeof(uint32_t));
+		ring_read(in, rp + RING_HEADER, in->buf, len);
+		rp += RING_HEADER + len;
+		if (NIL_P(messages)) {
+			messages = rb_ary_new();
 		}
-		if (size > in->buf_size) {
-			// RtMidi didn't copy it (see MAX_MESSAGE)
-			in->dropped++;
-			continue;
-		}
-
-		rb_ary_push(messages, rb_ary_new_from_args(2, DBL2NUM(delta), rb_str_new((const char *)in->buf, size)));
+		rb_ary_push(messages, rb_ary_new_from_args(2, DBL2NUM(delta), rb_str_new((const char *)in->buf, len)));
 	}
 
-	return messages;
+	atomic_store_explicit(&in->read_pos, rp, memory_order_release);
+	return NIL_P(messages) ? empty_read : messages;
 }
 
 /*
- * The messages #read dropped because they were longer than the input's
- * longest message (see Input.new).
+ * call-seq:
+ *   input.read_into(list) -> count
+ *
+ * Like #read, into +list+ (an Array the caller keeps): list[0, count] are
+ * the messages, [delta_seconds, bytes] each, reusing the pairs and Strings
+ * +list+ already holds (see mb_midi_read.h); entries past +count+ are left
+ * from earlier reads.  Allocates nothing per message once +list+ is as
+ * long as a read's messages.  Copy a String to keep it.
+ */
+static VALUE input_read_into(VALUE self, VALUE list)
+{
+	struct midi_input *in = get_input(self);
+	Check_Type(list, T_ARRAY);
+	rb_check_frozen(list);
+	wake_drain(in);
+	long count = 0;
+	size_t rp = atomic_load_explicit(&in->read_pos, memory_order_relaxed);
+	size_t wp = atomic_load_explicit(&in->write_pos, memory_order_acquire);
+
+	while (count < MAX_MESSAGES && wp - rp >= RING_HEADER) {
+		double delta;
+		uint32_t len;
+		ring_read(in, rp, &delta, sizeof(double));
+		ring_read(in, rp + sizeof(double), &len, sizeof(uint32_t));
+		ring_read(in, rp + RING_HEADER, in->buf, len);
+		rp += RING_HEADER + len;
+		mb_midi_list_store(list, count++, DBL2NUM(delta), in->buf, len);
+	}
+
+	atomic_store_explicit(&in->read_pos, rp, memory_order_release);
+	return LONG2NUM(count);
+}
+
+/*
+ * call-seq:
+ *   input.wake_fd -> Integer
+ *
+ * The read end of a pipe that becomes readable when a message arrives
+ * (RtMidi's thread writes a byte; #read and #read_into empty it), for a
+ * reader that waits (IO.select, IO#wait_readable) instead of polling.
+ * Owned by the input: closed with it.
+ */
+static VALUE input_wake_fd(VALUE self)
+{
+	struct midi_input *in = get_input(self);
+	return INT2NUM(in->wake[0]);
+}
+
+/*
+ * The messages lost: longer than the input's longest message (see
+ * Input.new), or arriving while its queue was full.
  */
 static VALUE input_dropped(VALUE self)
 {
-	return SIZET2NUM(get_input(self)->dropped);
+	return SIZET2NUM(atomic_load(&get_input(self)->dropped));
 }
 
 /* The longest message #read returns, in bytes (see Input.new). */
@@ -517,6 +689,9 @@ void Init_fast_midi(void)
 
 	cError = rb_define_class_under(fast_midi, "Error", rb_eRuntimeError);
 
+	empty_read = rb_obj_freeze(rb_ary_new());
+	rb_gc_register_address(&empty_read);
+
 	rb_define_const(fast_midi, "RTMIDI_VERSION", rb_str_freeze(rb_str_new_cstr(rtmidi_get_version())));
 	rb_define_module_function(fast_midi, "compiled_apis", ruby_compiled_apis, 0);
 	rb_define_module_function(fast_midi, "input_ports", ruby_input_ports, 2);
@@ -526,6 +701,8 @@ void Init_fast_midi(void)
 	rb_define_alloc_func(input, input_alloc);
 	rb_define_method(input, "initialize", input_initialize, -1);
 	rb_define_method(input, "read", input_read, 0);
+	rb_define_method(input, "read_into", input_read_into, 1);
+	rb_define_method(input, "wake_fd", input_wake_fd, 0);
 	rb_define_method(input, "dropped", input_dropped, 0);
 	rb_define_method(input, "max_message", input_max_message, 0);
 	rb_define_method(input, "api", input_api, 0);

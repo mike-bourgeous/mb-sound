@@ -19,17 +19,23 @@ module MB
           end
 
           # [[seconds, bytes], ...] for +raw+ (from #read_raw) read at
-          # +now+; +frames+ true for JACK frame times at +rate+.
-          def stamp(raw, now:, frames: false, rate: nil)
+          # +now+; +frames+ true for JACK frame times at +rate+.  With
+          # +count+, only raw[0, count] (a list MIDI::Input#read_raw_into
+          # filled, whose later entries are stale).
+          def stamp(raw, now:, frames: false, rate: nil, count: nil)
             since = @since
             @since = now
-            return raw if raw.empty?
+            count ||= raw.length
+            return raw if count == 0
 
             # (each entry's time written in place: the reader's entries are
-            # fresh Arrays of its own, and a busy surface reads thousands a
-            # second; the times replace the input's stamps)
+            # its own Arrays, and a busy surface reads thousands a second;
+            # the times replace the input's stamps)
             out = raw
-            out.each do |m|
+            i = 0
+            while i < count
+              m = out[i]
+              i += 1
               stamp = m[0]
               d = if frames
                     prev = @frame
@@ -44,10 +50,15 @@ module MB
               m[0] = t
             end
 
-            if since && out.last[0] < since - @slack
-              shift = since - out.last[0]
-              out.each { |m| m[0] += shift }
-              @t = out.last[0]
+            last = out[count - 1]
+            if since && last[0] < since - @slack
+              shift = since - last[0]
+              i = 0
+              while i < count
+                out[i][0] += shift
+                i += 1
+              end
+              @t = last[0]
             end
             out
           end
@@ -138,9 +149,26 @@ module MB
           def run
             until @ended
               step
-              @link.wait_readable(0.001) unless @ended
+              wait_for_input unless @ended
             end
             @ended
+          end
+
+          # Seconds the host waits for the device or the link at most (its
+          # timers: the status line, the device watch).
+          WAIT = 0.25
+
+          # Waits in one IO.select for the device (MIDI::Input#to_io: its
+          # reader's wake pipe) and the link (and the link's writer while
+          # lines wait to go), WAIT at most; a device without an IO is
+          # polled every millisecond as before (midi-wait-c-1).
+          def wait_for_input
+            dev = @input.respond_to?(:to_io) ? @input.to_io : nil
+            return @link.wait_readable(0.001) unless dev
+
+            IO.select([dev, @link.reader], @link.pending > 0 ? [@link.writer] : nil, nil, WAIT)
+          rescue IOError, SystemCallError
+            nil
           end
 
           # One pass: messages from the device to the link, lines from the

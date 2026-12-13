@@ -39,6 +39,25 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
   end
 
   # ux-fix-1 item 11: unknown names list what there is and suggest
+
+  it 'gives a reader the value its queued changes land on (latest_value) before anything renders, the rendered one after' do
+    s = new_session
+    k = within(s) { MB::Sound.knob(:lv, 0.2, range: 0.0..1.0) }
+    expect(k.latest_value).to eq(0.2)
+    within(s) { MB::Sound.turn(:lv, 0.6) } # (a Session that has rendered nothing: it waits)
+    expect(k.value).to eq(0.2)
+    expect(k.latest_value).to eq(0.6)
+    expect(k.inspect).to eq('#<Knob :lv 0.6 (queued)>') # (the console's print: what lands, marked)
+    expect(s.knob_info[:lv]).to eq('0.6 (queued) (0..1)')
+    within(s) { s.preview_turn(:lv, 0.7) } # (a surface's or a pane's live move: a short glide)
+    expect(k.latest_value).to eq(0.7)
+    render(s, 4800)
+    expect(k.value).to eq(0.7)
+    expect(k.latest_value).to eq(0.7)
+    expect(k.inspect).to eq('#<Knob :lv 0.7>')
+  ensure
+    s&.close
+  end
   it 'lists knobs and suggests close names for an unknown knob' do
     session = MB::Sound::Session.new(realtime: false)
     session.knob(:cut, 800, range: 100..8000)

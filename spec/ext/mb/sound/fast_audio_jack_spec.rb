@@ -322,6 +322,73 @@ RSpec.describe('MB::Sound::FastAudio JACK client', :aggregate_failures) do
       keyboard&.close
     end
 
+    it 'reads into a reused list: nothing allocated when idle or per message once it has grown' do
+      out = midi_out
+      inp = midi_in
+      fa.jack_connect("#{client}:midi_out", "#{client}:midi_in")
+      expect(inp.read(false)).to be_frozen.and(eq([])) # (idle: one shared empty result)
+      expect(inp.read(false)).to equal(inp.read(false))
+      list = []
+      expect(inp.read_into(list)).to eq(0)
+
+      sysex = ([0xf0] + Array.new(300) { |i| i % 128 } + [0xf7]).pack('C*')
+      [[0x90, 60, 100].pack('C*'), sysex, [0xb0, 1, 2].pack('C*')].each { |m| out.write(m) }
+      n = 0
+      deadline = MB::U.clock_now + 2
+      n = inp.read_into(list) while n == 0 && MB::U.clock_now < deadline && sleep(0.005)
+      # (all three: queued before the cycle that carried them over)
+      expect(n).to eq(3)
+      expect(list.first(3).map(&:last)).to eq([[0x90, 60, 100].pack('C*'), sysex, [0xb0, 1, 2].pack('C*')])
+      expect(list.map { |_, b| b.encoding }.uniq).to eq([Encoding::BINARY])
+      expect(list.map(&:first)).to all(be_a(Integer))
+      pairs = list.map(&:object_id)
+      strings = list.map { |_, b| b.object_id }
+      kept = list[1][1].dup
+
+      # (the same pairs and Strings again: a shorter message into the long one's String)
+      [[0x80, 60, 0].pack('C*'), [0xc0, 7].pack('C*')].each { |m| out.write(m) }
+      deadline = MB::U.clock_now + 2
+      n = 0
+      n = inp.read_into(list) while n == 0 && MB::U.clock_now < deadline && sleep(0.005)
+      expect(n).to eq(2)
+      expect(list.first(2).map(&:last)).to eq([[0x80, 60, 0].pack('C*'), [0xc0, 7].pack('C*')])
+      expect(list.map(&:object_id)).to eq(pairs)
+      expect(list.map { |_, b| b.object_id }).to eq(strings)
+      expect(kept).to eq(sysex) # (a copy the caller made stays as it was)
+      a = GC.stat(:total_allocated_objects)
+      10.times { inp.read_into(list) }
+      expect(GC.stat(:total_allocated_objects) - a).to be <= 1 # (idle reads; the spec's own Integer at most)
+
+      list[0][1].freeze # (a frozen String or pair is replaced, never written)
+      out.write([0x90, 1, 1].pack('C*'))
+      deadline = MB::U.clock_now + 2
+      n = 0
+      n = inp.read_into(list) while n == 0 && MB::U.clock_now < deadline && sleep(0.005)
+      expect(list[0][1]).to eq([0x90, 1, 1].pack('C*'))
+      expect(list[0].object_id).not_to eq(pairs[0])
+      expect { inp.read_into([].freeze) }.to raise_error(FrozenError)
+      expect { inp.read_into(nil) }.to raise_error(TypeError)
+    end
+
+    it 'wakes a waiting reader through its pipe (a helper thread turns the cycle into a byte)' do
+      out = midi_out
+      inp = midi_in
+      fa.jack_connect("#{client}:midi_out", "#{client}:midi_in")
+      io = IO.for_fd(inp.wake_fd, autoclose: false)
+      expect(inp.wake_fd).to eq(io.fileno) # (the same pipe each time)
+      expect(io.wait_readable(0.05)).to be_nil
+      out.write([0x90, 1, 2].pack('C*'))
+      expect(io.wait_readable(2)).not_to be_nil
+      expect(inp.read(false).map(&:last)).to eq([[0x90, 1, 2].pack('C*')])
+      expect(io.wait_readable(0.1)).to be_nil # (emptied by the read; nothing new)
+      out.write([0x80, 1, 0].pack('C*'))
+      expect(io.wait_readable(2)).not_to be_nil
+      list = []
+      expect(inp.read_into(list)).to eq(1)
+      inp.close # (stops the helper and closes the pipe)
+      expect(inp).to be_closed
+    end
+
     it 'waits for a message with read(true)' do
       out = midi_out
       inp = midi_in

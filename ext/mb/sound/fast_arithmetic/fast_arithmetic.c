@@ -681,6 +681,69 @@ static VALUE ruby_knob_ramp(VALUE self, VALUE out, VALUE pos_v, VALUE n_v, VALUE
 	return out;
 }
 
+/*
+ * call-seq: MB::Sound::FastArithmetic.knob_ramp_fader(out, pos, n, j0, length, curve, mul, add, lo, span, to) -> out or nil
+ *
+ * GraphNode::Knob#ramp_values for a knob in the fader taper (Param::Scale
+ * curve :fader, a track's level knob), written into out[pos, n] (an
+ * SFloat) as its Numo code computes them: t and the curve as .knob_ramp;
+ * then the position x = c * mul + add and the value
+ * x * |x| * span + lo (Param::Scale.value's `pos * pos.abs * (hi - lo) +
+ * lo`, +span+ being hi - lo), and +to+ where t reached 1; stored as float.
+ * Moving a level knob ran that Numo code on the render thread: about ten
+ * Arrays a buffer (surface-6, measured beside a playing song with a
+ * fader moving).  Returns nil without writing for other arguments.
+ */
+static VALUE ruby_knob_ramp_fader(VALUE self, VALUE out, VALUE pos_v, VALUE n_v, VALUE j0_v, VALUE length_v, VALUE curve_v, VALUE mul_v, VALUE add_v, VALUE lo_v, VALUE span_v, VALUE to_v)
+{
+	if (writable_real(out) != MB_ARITH_SF) {
+		return Qnil;
+	}
+	if (!RB_INTEGER_TYPE_P(pos_v) || !RB_INTEGER_TYPE_P(n_v) || !RB_INTEGER_TYPE_P(j0_v) || !RB_INTEGER_TYPE_P(length_v) || !RB_INTEGER_TYPE_P(curve_v)) {
+		return Qnil;
+	}
+	if (!RB_FLOAT_TYPE_P(mul_v) || !RB_FLOAT_TYPE_P(add_v) || !RB_FLOAT_TYPE_P(lo_v) || !RB_FLOAT_TYPE_P(span_v) || !RB_FLOAT_TYPE_P(to_v)) {
+		return Qnil;
+	}
+	long pos = NUM2LONG(pos_v), n = NUM2LONG(n_v), j0 = NUM2LONG(j0_v), length = NUM2LONG(length_v), curve = NUM2LONG(curve_v);
+	long size = (long)RNARRAY_SIZE(out);
+	if (pos < 0 || n < 0 || pos + n > size || length <= 0 || (curve != 0 && curve != 1)) {
+		return Qnil;
+	}
+
+	double mul = RFLOAT_VALUE(mul_v), add = RFLOAT_VALUE(add_v), lo = RFLOAT_VALUE(lo_v), span = RFLOAT_VALUE(span_v), to = RFLOAT_VALUE(to_v);
+	double len = (double)length;
+	_Bool ends = j0 + n >= length;
+	float *o = (float *)(nary_get_pointer_for_write(out) + nary_get_offset(out)) + pos;
+	for (long i = 0; i < n; i++) {
+		double t = (double)(j0 + 1) + (double)i;
+		t = t / len;
+		if (ends) {
+			if (t < 0.0) t = 0.0;
+			if (t > 1.0) t = 1.0;
+		}
+		double x = t;
+		if (curve == 1) {
+			double sc = x * -2.0;
+			sc = sc + 3.0;
+			double q = x * x;
+			x = q * sc;
+		}
+		x = x * mul;
+		x = x + add;
+		double y = fabs(x);
+		y = x * y;
+		y = y * span;
+		y = y + lo;
+		if (ends && t >= 1.0) {
+			y = to;
+		}
+		o[i] = (float)y;
+	}
+
+	return out;
+}
+
 // Numo's default min/max (types/real_accum.h f_min/f_max): leading NaNs
 // are skipped, later NaNs never compare, and an all-NaN buffer gives its last
 // value.
@@ -1537,6 +1600,7 @@ void Init_fast_arithmetic(void)
 	rb_define_module_function(fast_arithmetic, "cast_copy", ruby_cast_copy, 2);
 	rb_define_module_function(fast_arithmetic, "ease_plain", ruby_ease_plain, 8);
 	rb_define_module_function(fast_arithmetic, "knob_ramp", ruby_knob_ramp, 11);
+	rb_define_module_function(fast_arithmetic, "knob_ramp_fader", ruby_knob_ramp_fader, 11);
 	rb_define_module_function(fast_arithmetic, "min_max", ruby_min_max, 2);
 	rb_define_module_function(fast_arithmetic, "divide", ruby_divide, 2);
 	rb_define_module_function(fast_arithmetic, "power", ruby_power, 2);

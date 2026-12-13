@@ -13,12 +13,20 @@ module MapperSpec
       @diffs = {}
       @level = 0.8
       @refuse = nil
+      @ring_kinds = {}
     end
 
     def inspected_track = nil
     def binding(i) = MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p#{i}", label: "p#{i}", param: :"p#{i}")
     def sections(_t) = { source: [binding(1)], filter: (1..@params).map { |i| binding(i) } }
     def position(k) = k == :phones ? nil : @positions[k]
+
+    # Ring kinds by knob (else what the knob's last name part says).
+    attr_reader :ring_kinds
+
+    def ring_kind(k, filter: nil)
+      ring_kinds.fetch(k) { MB::Sound::Surface::RingStyle.kind(MB::Sound::Session::Name[k].leaf.to_s, filter: filter) }
+    end
     def preview(k, v) = (@calls << [:preview, k, v.round(3)]; @positions[k] = v)
     def commit(k) = (@calls << [:commit, k]; "turn #{k.inspect}")
     def level_position = @level
@@ -31,7 +39,7 @@ module MapperSpec
     def diff(_t) = @diffs
     def revert(t, *p) = @calls << [:revert, t, *p]
     def step(t, by) = (@calls << [:step, t, by]; Data.define(:name).new(name: :next_one))
-    def audition(t) = @calls << [:audition, t]
+    def audition(t) = (@calls << [:audition, t]; "auditioning #{t}")
     def saved_values(_t) = { :"bass/p1" => 0.1 }
     def values(names) = names.to_h { |n| [n, @positions[n]] }
     def restore(v) = v.each { |k, x| @calls << [:restore, k, x]; @positions[k] = x }

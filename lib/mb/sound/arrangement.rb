@@ -122,6 +122,8 @@ module MB
         @checked_build = nil # (PatchCheck#check_build: the build #build_patch takes next)
         @build_for = nil # (#building_for: [track name, clip] #track's check builds for)
         @build_knob_lock = Mutex.new
+        @idle_graphs = {} # (PatchCheck#idle_graph: track name => [patch, clip, graph])
+        @idle_lock = Mutex.new
       end
 
       # Calls +block+ with each Form #play_form is about to start, before

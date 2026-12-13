@@ -66,6 +66,73 @@ RSpec.describe('MB::Sound::FastMIDI', :aggregate_failures) do
       input.read
     end
 
+    it 'wakes a waiting reader through its pipe instead of a poll, with the deltas RtMidi gives, and counts what its queue drops' do
+      output
+      input = open_input
+      wait_for_connection(input)
+      io = IO.for_fd(input.wake_fd, autoclose: false)
+      expect(io.wait_readable(0.05)).to be_nil # (idle: nothing to wake for)
+      t1 = MB::U.clock_now
+      output.send_bytes([0x90, 60, 1].pack('C*'))
+      expect(io.wait_readable(2)).not_to be_nil
+      first = input.read
+      expect(first.map(&:last)).to eq([[0x90, 60, 1].pack('C*')])
+      expect(io.wait_readable(0.05)).to be_nil # (emptied by the read)
+      t2 = MB::U.clock_now
+      output.send_bytes([0x80, 60, 0].pack('C*'))
+      expect(io.wait_readable(2)).not_to be_nil
+      second = input.read
+      # (RtMidi's delta: seconds since the previous message, as its queue gave it)
+      expect(second.first[0]).to be_within(0.05).of(t2 - t1)
+
+      # (a flood past the queue: 100 messages of 64 bytes and one longest)
+      sent = 2000
+      sent.times { |i| output.send_bytes([0xB0, 7, i & 127].pack('C*')) }
+      got = 0
+      deadline = MB::U.clock_now + 3
+      while MB::U.clock_now < deadline
+        n = input.read.length
+        got += n
+        break if got + input.dropped >= sent
+        io.wait_readable(0.2)
+      end
+      expect(got + input.dropped).to eq(sent)
+    ensure
+      input&.close
+    end
+
+    it 'reads into a reused list, and an idle read allocates nothing' do
+      output
+      input = open_input
+      wait_for_connection(input)
+      expect(input.read).to be_frozen.and(eq([]))
+      expect(input.read).to equal(input.read)
+      list = []
+      expect(input.read_into(list)).to eq(0)
+      output.send_bytes([0x90, 60, 1].pack('C*'))
+      output.send_bytes([0xb0, 7, 2].pack('C*'))
+      seen = []
+      deadline = MB::U.clock_now + 2
+      while seen.length < 2 && MB::U.clock_now < deadline
+        input.read_into(list).times { |i| seen << list[i].map(&:dup) } # (copies: the list is reused)
+        sleep 0.005
+      end
+      expect(seen.map(&:last)).to eq([[0x90, 60, 1].pack('C*'), [0xb0, 7, 2].pack('C*')])
+      expect(seen.map(&:first)).to all(be_a(Float))
+      ids = list.map { |_, b| b.object_id }
+      output.send_bytes([0x80, 60, 0].pack('C*'))
+      m = 0
+      deadline = MB::U.clock_now + 2
+      m = input.read_into(list) while m.zero? && MB::U.clock_now < deadline && sleep(0.005)
+      expect(list[0][1]).to eq([0x80, 60, 0].pack('C*'))
+      expect(list[0][1].object_id).to eq(ids[0])
+      a = GC.stat(:total_allocated_objects)
+      10.times { input.read_into(list) }
+      expect(GC.stat(:total_allocated_objects) - a).to be <= 1
+    ensure
+      input&.close
+    end
+
     it 'receives exactly the messages sent' do
       output
       input = open_input

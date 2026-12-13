@@ -57,6 +57,49 @@ module MB
           build_checked(name, patch, source, probe, what)
         end
 
+        # Track +name+'s sound as a graph to look at while it is not
+        # playing: what the inspector and a control surface's DESIGN show
+        # for it (the params, sections, and knobs of what it will play).
+        # A patch track's patch is built from its clip (else PROBE) as a
+        # check builds it, with the random state kept, once per patch and
+        # clip, and never played; a graph track gives its graph.  Nil for
+        # no such track, or a patch that doesn't build from what it has.
+        def idle_graph(name)
+          tr = @mutex.synchronize { @tracks[name] } or return nil
+          return tr.graph unless tr.patch
+
+          clip = tr.clip
+          @idle_lock.synchronize do
+            hit = @idle_graphs[name]
+            return hit[2] if hit && hit[0].equal?(tr.patch) && hit[1].equal?(clip)
+
+            graph = idle_build(tr.patch, clip)
+            names = @mutex.synchronize { @tracks.keys }
+            @idle_graphs.select! { |n, _| names.include?(n) }
+            @idle_graphs[name] = [tr.patch, clip, graph] if graph
+            graph
+          end
+        end
+
+        # (see #idle_graph) +patch+ built from +clip+, else PROBE; nil when
+        # neither builds.
+        def idle_build(patch, clip)
+          [clip, PatchCheck.probe].compact.uniq.each do |source|
+            g = begin
+              MB::Sound.keeping_random_state do
+                Session.with_context(session: @session) do
+                  GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { patch.call(source) }
+                end
+              end
+            rescue ScriptError, StandardError
+              nil
+            end
+            return g if g
+          end
+          nil
+        end
+        private :idle_build
+
         # A check of +patch+ for a playing track +name+ given a new
         # instrument (#track; its rebuild follows in the same command) that
         # is the rebuild's build: +patch+ built from +source+ (the clip the

@@ -18,6 +18,10 @@ module MB
         # Seconds between reads of the device.
         POLL = 0.002
 
+        # Seconds the thread waits for the device at most while nothing is
+        # pending (its timers' grain: the mapper's 20 ms previews).
+        IDLE = 0.02
+
         attr_reader :profile, :model, :input, :output, :feedback, :name, :errors, :started
 
         # Opens +connect+ (part of the device's port name, both directions)
@@ -50,6 +54,7 @@ module MB
           profile.decoder = @decoder if profile.respond_to?(:decoder=)
           @stamper = MIDI::Bridge::Stamper.new
           @assembler = MIDI::SysEx::Assembler.new
+          @raw = [] # (read into, reused: MIDI::Input#read_raw_into)
           @origin = @clock.call
           @taps = []
           @tap_lock = Mutex.new
@@ -135,7 +140,10 @@ module MB
               rescue StandardError => e
                 note_error(e)
               end
-              sleep POLL
+              # (the device's wake IO, or a poll: POLL while moves, a half
+              # parameter, or feedback wait, else up to IDLE for the timers:
+              # holds, quiet periods, the mapper's previews and polls)
+              @input.wait_readable(busy? ? POLL : IDLE)
             end
           end
           self
@@ -145,14 +153,18 @@ module MB
         # what is due.
         def step
           now = @clock.call
-          raw = @input.read_raw
-          msgs = @stamper.stamp(raw, now: now, frames: @input.frame_times?, rate: @input.frame_rate)
-          msgs.each_with_index do |(t, data), i|
-            take(t, data)
+          # (into a list of its own, reused: no Array or String per message)
+          n = @input.read_raw_into(@raw)
+          msgs = @stamper.stamp(@raw, now: now, frames: @input.frame_times?, rate: @input.frame_rate, count: n)
+          i = 0
+          while i < n
+            m = msgs[i]
+            take(m[0], m[1])
             # (a burst, e.g. a snapshot or eight faders at once: let the render
             # thread have the GVL between every 16 messages; measured: a busy
             # pass held it up to ~3 ms)
             Thread.pass if i & 15 == 15
+            i += 1
           end
           if @decoder.pending?
             # (a half whose other half never came: out at the end of its window)
@@ -164,6 +176,12 @@ module MB
           @tickers.each { |t| t.call(now) }
           @feedback.flush
         end
+
+        # True while something waits for the next pass soon (held moves, a
+        # parameter's other half, feedback held back by its rates); the
+        # model's and the mapper's timers (holds at 0.5 s, quiet periods,
+        # blinks, 20 ms previews, 0.1 s polls) keep to IDLE's grain.
+        def busy? = !@moves.empty? || @decoder.pending? || @feedback.pending?
 
         # Calls the block with the time at every pass of the reading
         # thread (a Mapper's timers).  Returns the block.
