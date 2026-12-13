@@ -39,6 +39,9 @@ RSpec.describe(MB::Sound::GCTidy) do
 
     out = MB::Sound::NullOutput.new(channels: 1, sleep: :virtual, buffer_size: 256)
     session = MB::Sound::Session.new(output: out, realtime: true)
+    # (no collection under way: an incremental one started earlier in the
+    # process, e.g. by the example above, would hold scheduled ones off)
+    GC.start
     session.add(0.1.constant, name: :hum)
     expect(wait_until { out.consume(0.05); described_class.count > n }).to eq(true)
   ensure
