@@ -466,6 +466,10 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
       said = Queue.new
       allow(R).to receive(:clock) { now }
       allow(R).to receive(:say) { |t| said << t }
+      # (the retry pauses are real waits, FIRST_WAIT doubling to MAX_WAIT:
+      # 11 s of this example; the clock above is what the lines count, so
+      # the pauses are cut short without changing what is said)
+      allow(R).to receive(:pause).and_wrap_original { |m, seconds| m.call([seconds, 0.005].min) }
       allow(@out).to receive(:reopen).and_raise(MB::Sound::FastAudio::Error, 'no device yet')
 
       @out.instance_variable_get(:@playback).stop_device
