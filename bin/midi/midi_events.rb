@@ -26,8 +26,11 @@
 #
 # RPNs, NRPNs, and 14-bit controller pairs (MB::Sound::MIDI::ParamDecoder)
 # print as the controllers that came in, then one "↳ nrpn  151  8192
-# (1:23)" line with the decoded value (a step: its signed change, "+1");
-# --no-param-ccs leaves those controllers out.
+# (1:23)" line with the decoded value (a step: its signed change, "+1";
+# an encoder's burst of steps one line, "+20 (20 steps)"); a value from a
+# lone half or a 7-bit one names its controller ("= 0 7-bit cc 6");
+# --no-param-ccs leaves those controllers out.  Saved logs keep one line
+# per step.
 #
 # Clock ticks, active sensing, and MIDI time code quarter frames would
 # flood the lines, so they are summarized as a note when they start, stop,
@@ -123,8 +126,15 @@ MB::Sound.script(
   hider = MB::Sound::MIDI::ParamDecoder.new(window: sdec.window, pairs: sdec.pairs, detect: sdec.detect) if sdec && !p.param_ccs
   count = 0
   last = 0.0
+  bursts = MB::Sound::MIDI::EventFormat::StepBursts.new
+  row = ->(item) {
+    burst = item.is_a?(MB::Sound::MIDI::EventFormat::StepBurst)
+    show.(fmt.row(item, time: (burst ? item.event : item).time))
+    count += burst ? item.count : 1 # (events, as before: a burst's steps each)
+  }
   begin
     while (events = midi_in.read(wait: false, realtime: true))
+      bursts.flush { |item| row.(item) } # (a burst arrives in one read)
       if events.empty?
         summary.tick(midi_in.elapsed) { |n| note.(n, midi_in.elapsed) }
         sleep 0.002
@@ -148,9 +158,15 @@ MB::Sound.script(
         end
         if (p.realtime || !timing) && !hidden
           # (a decoded parameter, after the controllers that made it: a
-          # "↳ nrpn" row; MIDI::EventFormat)
-          show.(fmt.row(e, time: e.time))
-          count += 1
+          # "↳ nrpn" row; MIDI::EventFormat; an encoder's burst of steps one
+          # summed row after them, EventFormat::StepBursts)
+          if e.type == :param
+            bursts.param(e) { |item| row.(item) }
+          else
+            bursts.raw(e.channel, e.type == :cc ? e.note : nil, e.time) { |item| row.(item) }
+            show.(fmt.row(e, time: e.time))
+            count += 1
+          end
         end
         next unless midi_out && e.bytes
 
@@ -163,6 +179,7 @@ MB::Sound.script(
         end
       end
     end
+    bursts.flush { |item| row.(item) }
     note.("end of #{File.basename(input)}: #{count} event#{count == 1 ? '' : 's'} in #{format('%.3f', last)} s", last, :warn) if midi_in.file?
   rescue Interrupt
     nil

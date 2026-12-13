@@ -422,7 +422,7 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
       [[[0xb0, 99, 1], 100], [[0xb0, 98, 23], 100], [[0xb0, 6, 64], 100], [[0xb0, 38, 0], 101], [[0x90, 60, 90], 200], [[0xb0, 6, 65], 300]].each { |b, f| log.row(b, f, 48000) { |*r| rows << r } }
       log.finish(300 + 239, 48000) { |*r| rows << r }
       log.finish(300 + 241, 48000) { |*r| rows << r }
-      expect(rows).to eq([[:param, 'nrpn 151 (1:23) = 8192 ch1', 1, 101], [:on, 'C4 60 v90 ch1', 1, 200], [:param, 'nrpn 151 (1:23) = 8320 (msb only) ch1', 1, 540]])
+      expect(rows).to eq([[:param, 'nrpn 151 (1:23) = 8192 ch1', 1, 101], [:on, 'C4 60 v90 ch1', 1, 200], [:param, 'nrpn 151 (1:23) = 8320 (msb only) cc 6 ch1', 1, 540]])
     end
 
     it "prints a MIDI file's NRPN as one plain line in the viewer" do

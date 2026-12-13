@@ -63,13 +63,17 @@ module MB
           # UI::Poll::LogParams decodes them for the :midi pane: a decoded
           # parameter Event is kept after the controllers that made it)
           @decoder = MIDI::ParamDecoder.new
+          # (an encoder's burst of steps kept as one row,
+          # MIDI::EventFormat::StepBursts: the maintainer, "summed row")
+          @bursts = MIDI::EventFormat::StepBursts.new
         end
 
         # The oldest row still kept (after a clear, the first since).
         def first = @start > @total - @history ? @start : @total - @history
 
         # Row +n+'s content (bytes, an Array of Integers; a decoded
-        # parameter, a MIDI::Event; or a notice String) and its time in
+        # parameter, a MIDI::Event, or a burst of its steps, a
+        # MIDI::EventFormat::StepBurst; or a notice String) and its time in
         # seconds.
         def item(n) = @items[n % @history]
         def time(n) = @times[n % @history]
@@ -90,11 +94,14 @@ module MB
             f = frames[i]
             t = f ? f / rate : 0.0
             timing = !bytes.empty? && @summary.feed(bytes[0], t) { |text| add(text, t) }
+            st = bytes[0].to_i
+            @bursts.raw(st < 0xF0 ? st & 15 : nil, st & 0xF0 == 0xB0 ? bytes[1] : nil, f ? Rational(f.to_i, rate.to_i) : 0r) { |b| add_burst(b) }
             add(bytes, t) if @realtime || !timing
             decode(bytes, f, rate) if !timing && bytes[0].to_i & 0xF0 == 0xB0
             i += 1
           end
           @seen += k
+          @bursts.flush { |b| add_burst(b) } # (a burst is logged in one span)
           self
         end
 
@@ -106,6 +113,7 @@ module MB
             @decoder.expire(now.to_r)
             add_params
           end
+          @bursts.flush { |b| add_burst(b) }
           self
         end
 
@@ -127,10 +135,14 @@ module MB
           em = @decoder.emitted
           k = 0
           while k < em.length
-            e = em[k]
-            add(e, e.time.to_f)
+            @bursts.param(em[k]) { |item| item.is_a?(MIDI::EventFormat::StepBurst) ? add_burst(item) : add(item, item.time.to_f) }
             k += 1
           end
+        end
+
+        # Keeps a burst of steps (MIDI::EventFormat::StepBurst) at its time.
+        def add_burst(b)
+          add(b, b.event.time.to_f)
         end
 
         # Keeps +item+ at time +t+.
@@ -374,6 +386,7 @@ module MB
             return true if ch.nil?
             item = l.item(n)
             return true if item.is_a?(String)
+            item = item.event if item.is_a?(MIDI::EventFormat::StepBurst)
             return item.channel.nil? || item.channel + 1 == ch if item.is_a?(MIDI::Event)
             st = item[0]
             st.nil? || st >= 0xF0 || (st & 15) + 1 == ch

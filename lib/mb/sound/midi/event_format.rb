@@ -191,8 +191,17 @@ module MB
         # name part is ParamNames.label.  The one place this text is made:
         # parameter rows here, UI::Poll.param_text (the :midi pane,
         # MidiViewer's plain lines) and so every MIDI monitor.
-        def self.param_text(event)
-          word, number, halves, name, value, extra, step = param_fields(event)
+        #
+        # +steps+: a burst of that many steps shown as one (StepBursts):
+        # "nrpn 2 (0:2) +20 (20 steps)", "+2 = 8194 (4 steps)" for a burst
+        # whose steps went both ways (its sum, then its count).  A value
+        # from a lone half or a 7-bit one names the controller it came from
+        # ("= 0 7-bit cc 6", "(lsb only) cc 38"; midi-params-2, the
+        # maintainer's "2+3 as recommended").  An Event's +param+ may also
+        # be given a StepBurst.
+        def self.param_text(event, steps: nil)
+          event, steps = event.event, event.count if event.is_a?(StepBurst)
+          word, number, halves, name, value, extra, step = param_fields(event, steps: steps)
           label = "#{word} #{number}#{" #{halves}" if halves}#{" #{name}" if name}"
           tail = extra.empty? ? '' : " #{extra}"
           return "#{label} #{step}#{tail}" if step && value.nil?
@@ -210,7 +219,8 @@ module MB
         # only)", "7-bit" for a parameter that has only sent MSBs, or ""),
         # and a step's signed size ("+1", "-3"; nil for other values)].  ParamNames.number_text and
         # .halves make the number's text.
-        def self.param_fields(event)
+        def self.param_fields(event, steps: nil)
+          event, steps = event.event, event.count if event.is_a?(StepBurst)
           p = event.param
           word, rest = ParamNames.number_text(p.kind, event.note).split(' ', 2)
           halves = ParamNames.halves(p.kind, event.note)
@@ -220,7 +230,93 @@ module MB
           bend = p.kind == :rpn && event.note == 0 && !p.value.nil? && !seven ? "(#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : nil
           step = p.step ? format('%+d', p.step.to_i) : nil
           value = p.value.nil? ? nil : (seven ? p.value_msb.to_s : event.raw.to_s)
-          [word, number, halves, ParamNames.short(p.kind, event.note), value, [bend, how].compact.join(' '), step]
+          # (where a lone half or a 7-bit value came from: Data Entry's 6 or
+          # 38, a pair's n or n + 32)
+          src = nil
+          if how
+            hi, lo = p.kind == :cc14 ? [event.note, event.note + 32] : [6, 38]
+            src = "cc #{p.msb_received ? hi : lo}"
+          end
+          many = steps && steps > 1 ? "(#{steps} steps)" : nil
+          [word, number, halves, ParamNames.short(p.kind, event.note), value, [bend, how, src, many].compact.join(' '), step]
+        end
+
+        # A burst of steps shown as one row: the last step's Event with
+        # +step+ the burst's sum (its value the last one's) and +count+ the
+        # steps in it (see StepBursts).
+        StepBurst = Data.define(:event, :count)
+
+        # Gathers a parameter's steps that arrive together into one row
+        # (midi-params-2; the maintainer: "summed row"): a burst is
+        # consecutive steps (Data Increment/Decrement, :param Events with a
+        # +step+) of one channel and parameter at one time, as a control
+        # surface sends an encoder's turn in one scan; steps at another
+        # time start another row.  The controllers carrying them (96 to 101
+        # on that channel at that time) pass through without ending the
+        # burst; anything else ends it first.  For display only: decoders
+        # still give one Event per step, knobs move by each, event logs
+        # write each.
+        #
+        #     b = MIDI::EventFormat::StepBursts.new
+        #     events.each do |e|
+        #       if e.type == :param then b.param(e) { |item| show(item) }   # an Event or a StepBurst
+        #       else b.raw(e.channel, e.note, e.time) { |item| show(item) }; show(e)
+        #       end
+        #     end
+        #     b.flush { |item| show(item) }
+        class StepBursts
+          # The controllers a burst's steps are made of.
+          CARRIERS = [96, 97, 98, 99, 100, 101].freeze
+
+          def initialize
+            @event = nil
+            @sum = 0
+            @count = 0
+          end
+
+          # True while a burst waits to be shown.
+          def pending? = !@event.nil?
+
+          # Before showing a raw event on +channel+ (0-based; nil for
+          # system messages) of controller number +number+ (nil for other
+          # messages) at +time+: yields the waiting burst if this event ends
+          # it.
+          def raw(channel, number, time)
+            return unless @event
+            return if channel == @event.channel && CARRIERS.include?(number) && time == @event.time
+            flush { |b| yield b }
+          end
+
+          # A decoded parameter Event +e+: yields what to show now, in
+          # order: a burst it ends, and +e+ itself unless it is a step
+          # (which waits to be summed with the steps after it).
+          def param(e)
+            pv = e.param
+            if pv&.step
+              if @event && e.channel == @event.channel && e.note == @event.note && pv.kind == @event.param.kind && e.time == @event.time
+                @sum += pv.step
+                @count += 1
+                @event = e
+                return
+              end
+              flush { |b| yield b }
+              @event = e
+              @sum = pv.step
+              @count = 1
+              return
+            end
+            flush { |b| yield b }
+            yield e
+          end
+
+          # Yields the waiting burst (a StepBurst), if any.
+          def flush
+            return unless @event
+            e = @event
+            item = StepBurst.new(event: e.with(param: e.param.with(step: @sum)), count: @count)
+            @event = nil
+            yield item
+          end
         end
 
         # The kind column of a decoded parameter's row: "↳ rpn", "↳ nrpn",
@@ -254,12 +350,14 @@ module MB
         # decode (see the class description).
         def row(bytes, time:, delta: :auto, kind: nil, text: nil, channel: nil)
           param = nil
+          steps = nil
+          bytes, steps = bytes.event, bytes.count if bytes.is_a?(StepBurst)
           if bytes.is_a?(Event)
             e = bytes
             if e.type == :param && e.param
               # (a decoded parameter: derived from the controllers above it)
               kind ||= PARAM_KINDS.fetch(e.param.kind, "↳ #{e.param.kind}")
-              param = EventFormat.param_fields(e) unless text
+              param = EventFormat.param_fields(e, steps: steps) unless text
               channel ||= e.channel && e.channel + 1
               bytes = nil
             else

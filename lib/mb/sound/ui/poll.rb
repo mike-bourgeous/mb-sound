@@ -492,7 +492,8 @@ module MB
         # it is made; bin/midi/midi_events.rb's lines and the :midi_events
         # pane show the same text in their rows), then the channel.
         def self.param_text(event)
-          [:param, "#{MIDI::EventFormat.param_text(event)} ch#{event.channel + 1}"]
+          e = event.is_a?(MIDI::EventFormat::StepBurst) ? event.event : event
+          [:param, "#{MIDI::EventFormat.param_text(event)} ch#{e.channel + 1}"]
         end
 
         # Turns the Session's MIDI log rows into the MIDI pane's rows, with
@@ -504,6 +505,8 @@ module MB
         class LogParams
           def initialize
             @decoder = MIDI::ParamDecoder.new
+            # (an encoder's burst of steps as one row: EventFormat::StepBursts)
+            @bursts = MIDI::EventFormat::StepBursts.new
           end
 
           # Yields the rows of one log row (+bytes+, an Array of Integers,
@@ -517,6 +520,8 @@ module MB
             unless events.any? { |e| @decoder.reads?(e) }
               # (as the pane always showed a row: its first message)
               kind, text = Poll.midi_text(bytes)
+              first = events.first
+              @bursts.raw(first&.channel, first&.type == :cc ? first.note : nil, t) { |b| shown(b, rate) { |*r| yield(*r) } }
               yield kind, text, bytes[0].to_i < 0xF0 ? (bytes[0] & 15) + 1 : nil, frame if kind
               return
             end
@@ -525,11 +530,12 @@ module MB
               emit(rate) { |*r| yield(*r) }
               claimed = @decoder.reads?(e) && @decoder.feed(e)
               decoded = @decoder.emitted.dup
+              @bursts.raw(e.channel, e.type == :cc ? e.note : nil, t) { |b| shown(b, rate) { |*r| yield(*r) } }
               unless claimed
                 kind, text = Poll.midi_text(e.bytes.bytes)
                 yield kind, text, e.channel && e.channel + 1, frame if kind
               end
-              decoded.each { |pe| yield(*Poll.param_text(pe), pe.channel + 1, frame_of(pe, rate)) }
+              decoded.each { |pe| @bursts.param(pe) { |it| shown(it, rate) { |*r| yield(*r) } } }
             end
           end
 
@@ -539,6 +545,7 @@ module MB
             return unless frame && rate.to_f > 0
             @decoder.expire(Rational(frame.to_i, rate.to_i))
             emit(rate) { |*r| yield(*r) }
+            @bursts.flush { |b| shown(b, rate) { |*r| yield(*r) } }
           end
 
           private
@@ -550,8 +557,14 @@ module MB
             (pe.time * r).floor
           end
 
+          # Yields the row of a decoded parameter or a burst of steps.
+          def shown(item, rate)
+            e = item.is_a?(MIDI::EventFormat::StepBurst) ? item.event : item
+            yield(*Poll.param_text(item), e.channel + 1, frame_of(e, rate))
+          end
+
           def emit(rate)
-            @decoder.emitted.dup.each { |pe| yield(*Poll.param_text(pe), pe.channel + 1, frame_of(pe, rate)) }
+            @decoder.emitted.dup.each { |pe| @bursts.param(pe) { |it| shown(it, rate) { |*r| yield(*r) } } }
           end
         end
 

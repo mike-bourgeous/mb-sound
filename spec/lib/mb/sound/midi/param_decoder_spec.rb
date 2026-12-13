@@ -253,7 +253,7 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
         [0, 7, 0.0], [64 << 7, 7, 64 / 127.0], [127 << 7, 7, 1.0], [100 << 7, 7, 100 / 127.0],
         [(100 << 7) | 5, 14, ((100 << 7) | 5) / 16383.0], [127 << 7, 14, (127 << 7) / 16383.0],
       ])
-      expect(MB::Sound::MIDI::EventFormat.param_text(out[1])).to eq('nrpn 1 (0:1) = 64 7-bit')
+      expect(MB::Sound::MIDI::EventFormat.param_text(out[1])).to eq('nrpn 1 (0:1) = 64 7-bit cc 6')
       expect(MB::Sound::MIDI::EventFormat.param_text(out[5])).to include('= 16256 (msb only)')
     end
 

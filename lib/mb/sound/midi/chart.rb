@@ -170,8 +170,8 @@ module MB
         # or MSB * 128 + LSB, or a pair's MSB controller), channel (1..16),
         # value (0..127, or 0..16383 for parameters; nil for a parameter
         # that only ever stepped), frame, step (a parameter's last step,
-        # Data Increment or Decrement: its signed size, nil after a
-        # value), bits (a parameter's: 7 while it has sent only MSBs, its
+        # Data Increment or Decrement: its signed size, a burst's on one
+        # frame summed; nil after a value), bits (a parameter's: 7 while it has sent only MSBs, its
         # value then MSB * 128; else 14; nil for controllers)|, at most
         # +limit+, on +channel+ (1..16; nil: every channel).  A controller
         # that went into a decoded parameter (Data Entry and the RPN/NRPN
@@ -377,6 +377,9 @@ module MB
             @p_channel[slot] = ch
           end
           @p_value[slot] = value
+          # (a burst of steps on one frame shows as its sum, as the monitor's
+          # summed row: EventFormat::StepBursts)
+          step += @p_step[slot] if step && @p_step[slot] && @p_frame[slot] == frame
           @p_step[slot] = step
           @p_bits[slot] = bits
           @p_frame[slot] = frame
