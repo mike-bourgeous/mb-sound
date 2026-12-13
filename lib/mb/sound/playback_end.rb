@@ -14,9 +14,15 @@ module MB
     #                rendered audio more
     #     :ended     done (+leftovers+: the tail ran out with players
     #                still playing, which the caller stops)
-    #     :failed    the render thread stopped with an error (#reason)
+    #     :failed    the render thread stopped with an error (#reason),
+    #                or stopped while no reconnect waits for the output
     #     :stalled   no buffer rendered for STALL_SECONDS while not
     #                paused (the output stopped taking audio)
+    #
+    # While the Session waits for its output to come back (a server
+    # restart, Reconnector; Session#playing_on?), the timeline doesn't move
+    # and nothing renders, so a playback neither ends nor stalls: it plays
+    # on when audio is back (reconnect-scripts-1).
     #     :closed    the Session was closed
     #
     # Before, each kind had its own lambda (`!started || busy`), which
@@ -154,7 +160,7 @@ module MB
       def observe
         s = @session
         return :closed if s.closed?
-        return :failed if s.render_error || (s.realtime? && !s.running?)
+        return :failed if s.render_error || (s.realtime? && !s.playing_on?) # (a reconnect plays on: Session#playing_on?)
         return :stalled if stalled?
 
         rate = s.sample_rate.to_f
@@ -177,7 +183,7 @@ module MB
         return false unless @session.realtime?
         now = @clock.call
         frames = @session.frames_rendered
-        if frames != @seen_frame || @session.paused? || @session.pause_state == :paused
+        if frames != @seen_frame || @session.paused? || @session.pause_state == :paused || @session.reconnecting?
           @seen_frame = frames
           @seen_at = now
           return false

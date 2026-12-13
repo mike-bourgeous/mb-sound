@@ -134,9 +134,11 @@ int mb_jack_is_open(void);
 // Detaches every unit and closes the client.
 void mb_jack_close(void);
 
-const char *mb_jack_client_name(void);
-uint32_t mb_jack_sample_rate(void);
-uint32_t mb_jack_buffer_size(void);
+// The open client's name (copied into +name+, +size+ bytes), sample rate,
+// and period, all read after one check that it is open: 0, or -1 (and
+// nothing written) if it isn't.  One check, so a server going away between
+// two reads can't leave one of them NULL (see mb_jack.c).
+int mb_jack_client_info(char *name, size_t size, uint32_t *rate, uint32_t *period);
 size_t mb_jack_cycles(void);
 // Asks the server for +frames+ per cycle (jack_set_buffer_size).  Under
 // PipeWire's libjack (pipewire-jack, by default) that sets
@@ -156,6 +158,9 @@ size_t mb_jack_cycles_repeated(void);
 // For specs: sleep +microseconds+ at the start of every +every+-th process
 // callback (0 microseconds stops; +every+ must be at least 1).
 void mb_jack_stall(unsigned microseconds, unsigned every);
+// For specs: sleep +microseconds+ in the shutdown callback after each
+// attached unit's shutdown call (0 stops; opening a client clears it).
+void mb_jack_stall_shutdown(unsigned microseconds);
 // For specs: mb_jack_frame_log_start clears the log and starts recording,
 // for each process callback (up to MB_JACK_FRAME_LOG_MAX), the frame time it
 // read at its start and the one after its units ran; mb_jack_frame_log_stop

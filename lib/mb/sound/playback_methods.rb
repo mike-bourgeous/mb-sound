@@ -1202,7 +1202,7 @@ module MB
         raise 'Cannot wait inside a scheduled block (it would block the scheduler)' if Session.context&.batch
 
         session = Session.current
-        return true unless session.running?
+        return true unless session.playing_on? # (a reconnect waits too: Session#playing_on?)
 
         rate = session.output.sample_rate
         window = (QuietRun::QUIET_SECONDS * rate).round
@@ -1233,7 +1233,7 @@ module MB
         deadline = timeout && MB::U.clock_now + timeout
         until done
           return false if deadline && MB::U.clock_now > deadline
-          return true unless session.running?
+          return true unless session.playing_on?
           Internal.wait_audio(session, 0.05)
         end
 
@@ -1524,7 +1524,7 @@ module MB
         if stop
           sleep 0.05 until stop.call
         else
-          sleep 0.05 while session.running?
+          sleep 0.05 while session.playing_on?
         end
         visualize_result(start, band.stats[:frames])
       rescue Interrupt

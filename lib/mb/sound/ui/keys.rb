@@ -144,6 +144,7 @@ module MB
           on [']', :down], :section_next, help: 'previous, next section', label: '[ ] Up Down'
           on :page_up, :scene_prev, help: 'previous, next scene', label: 'PgUp PgDn'
           on :page_down, :scene_next, help: 'previous, next scene', label: 'PgUp PgDn'
+          on 'r', :reconnect, help: 'reconnect now, while audio is gone (it also tries by itself)'
           doc 'Ctrl-] F2', 'NAV (zoom a pane, ...), the keyboard'
         end
 

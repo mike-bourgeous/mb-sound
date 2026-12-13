@@ -126,7 +126,7 @@ module MB
           return false unless MB::Sound::DSL.wait_at_exit && $!.nil?
 
           session = Session.existing
-          return false unless session&.running? && (!session.idle? || session.schedule_due?)
+          return false unless session&.playing_on? && (!session.idle? || session.schedule_due?)
 
           (message = forever_message(session)) && warn(message)
           MB::Sound.wait
