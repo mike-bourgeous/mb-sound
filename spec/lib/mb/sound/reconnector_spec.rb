@@ -327,6 +327,100 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
     end
   end
 
+  # reconnect-notice-order-1: when the sound card's ports go a moment before
+  # their server (a graceful restart stops the session manager first), the
+  # watch said "the ports it played into went away" before "PipeWire went
+  # away".  The line now waits GONE_HOLD seconds and is dropped if the server
+  # goes meanwhile.  (The watch's looks are driven by hand here, on a fake
+  # output whose looks return the given notes; reconnect_ports_spec.rb has
+  # the same on a PipeWire daemon.)
+  describe 'the line about the ports an output played into going away' do
+    let(:gone) { { gone: ['Card A:playback_FL', 'Card A:playback_FR'] } }
+    let(:gone_line) {
+      'Audio out: the ports it played into went away (Card A:playback_FL, Card A:playback_FR); it plays into nothing until playback ports appear (`reconnect` tries now)'
+    }
+
+    before(:each) do
+      @now = 100.0
+      @said = []
+      @lost = false
+      @generation = 1
+      @fake = Struct.new(:notes) {
+        def check_routes(_now) = notes.shift
+        def closed? = false
+        def route_state = :waiting
+        def unconnected? = true
+        def connect_by_rule(**) = []
+        def route_grace_left = nil
+        def jack_ports = ['sound:out_1', 'sound:out_2']
+      }.new([])
+      allow(R).to receive(:clock) { @now }
+      allow(R).to receive(:start_worker) # (the looks are driven by hand)
+      allow(R).to receive(:say) { |t| @said << t }
+      allow(R).to receive(:puts) { |t| @said << t }
+      allow(R).to receive(:jack_outputs) { [@fake] }
+      allow(MB::Sound::Jack).to receive(:lost?) { @lost }
+      allow(MB::Sound::Jack).to receive(:pipewire?).and_return(true)
+      allow(MB::Sound::Jack).to receive(:generation) { @generation }
+      allow(MB::Sound::FastAudio).to receive(:jack_forget)
+    end
+
+    def look(note = nil)
+      @fake.notes << note if note
+      R.send(:watch_step)
+    end
+
+    it 'says it once GONE_HOLD has passed with the server still there (a card unplugged)' do
+      look(gone)
+      expect(@said).to eq([])
+      expect(R.send(:watch_wait)).to be_within(1e-9).of(R::GONE_HOLD) # (the watch wakes for it)
+      @now += R::GONE_HOLD - 0.01
+      look
+      expect(@said).to eq([])
+      @now += 0.01
+      look
+      expect(@said).to eq([gone_line])
+      @now += 10
+      look
+      expect(@said).to eq([gone_line])
+    end
+
+    it 'drops it when the server goes away meanwhile, saying only that' do
+      look(gone)
+      @now += 0.1
+      @lost = true # (the shutdown callback ran; the render thread's write finds it)
+      R.stopped(@fake)
+      @now += R::GONE_HOLD
+      look
+      expect(@said).to eq(['Audio: PipeWire went away; reconnecting in the background for up to a minute (`reconnect` tries now)'])
+    end
+
+    it 'drops it when the server went away or came back as another client before anyone said so' do
+      look(gone)
+      @now += R::GONE_HOLD
+      @lost = true
+      R.send(:say_held, due: @now)
+      look(gone)
+      @lost = false
+      @generation = 2
+      @now += R::GONE_HOLD
+      R.send(:say_held, due: @now)
+      expect(@said).to eq([])
+    end
+
+    it 'says it first when something comes of it within GONE_HOLD' do
+      look(gone)
+      @now += 0.1
+      look(connected: ['Card A:playback_FL', 'Card A:playback_FR'], moved: false) # (plugged back in)
+      expect(@said).to eq([gone_line, 'Audio out: connected to Card A:playback_FL, Card A:playback_FR again'])
+
+      @said.clear
+      look(gone)
+      R.reconnect # (typed)
+      expect(@said).to eq([gone_line, 'Audio out: there are no playback ports to connect to; the output is connected when they appear'])
+    end
+  end
+
   it 'has a transition for every event in every state it can be in' do
     states = R::TRANSITIONS.keys.map(&:first).uniq
     expect(states).to contain_exactly(:connected, :retrying, :waiting_ports, :gave_up)

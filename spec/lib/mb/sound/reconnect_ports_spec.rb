@@ -22,10 +22,11 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     [
       ['MB::Sound::DeviceOutput::JackRoutes', :ROUTE_GRACE, ENV['SPEC_ROUTE_GRACE']],
       ['MB::Sound::Reconnector', :GIVE_UP, ENV['SPEC_GIVE_UP']],
+      ['MB::Sound::Reconnector', :GONE_HOLD, ENV['SPEC_GONE_HOLD']],
     ].each do |path, name, value|
       next unless value && Object.const_defined?(path)
       mod = Object.const_get(path)
-      mod.send(:remove_const, name)
+      mod.send(:remove_const, name) if mod.const_defined?(name, false)
       mod.const_set(name, Float(value))
     end
 
@@ -203,9 +204,12 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
   # "Audio is back after 1.2 s (JACK client sound, 2 ports, 0 connections
   # restored)" with the output connected to nothing, and `reconnect` found
   # nothing to do)
+  # (and only "PipeWire went away" is said, never "the ports it played into
+  # went away" first: reconnect-notice-order-1; the hold is longer than the
+  # default here so that a loaded machine can't stretch the gap past it)
   it 'counts links removed just before the server stops as part of the outage' do
     PipeWireDummy.create_sink('card_a', description: 'Card A')
-    @child = CardChild.new
+    @child = CardChild.new('SPEC_GONE_HOLD' => '5')
     @child.wait('playing into Card A') { |st| st['conns'] == CARD_A.map { |p| [p] } && st['remembered'] == 2 }
     PipeWireDummy.remove_sink('card_a')
     @child.wait('the removal announced') { |st| st['remembered'] == 0 }
@@ -214,12 +218,43 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
     expect(PipeWireDummy.restart).to eq(nil)
     s = @child.wait('the server back') { |st| st['state'] == 'waiting_ports' }
     expect(s).to include('waiting' => true, 'conns' => [[], []])
-    expect(@child.audio_lines_after(/\AAudio: PipeWire is back after/).last).to match(/\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/)
+    expect(@child.audio_lines_after(/\AAudio: PipeWire is back after/)).to match([
+      /\AAudio: PipeWire went away; reconnecting in the background/,
+      /\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/,
+    ])
 
     PipeWireDummy.create_sink('card_a', description: 'Card A')
     s = @child.wait_flowing('audio back')
     expect(s['conns']).to eq(CARD_A.map { |p| [p] })
     expect(@child.audio_lines_after(/\AAudio is back after/).last).to match(/\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/)
+  end
+
+  # reconnect-notice-order-1: the same with the watch's look between the
+  # card going and the server going (it has seen the ports gone, and the
+  # output waits for ports): before, "Audio out: the ports it played into
+  # went away" came first, as if the card had been unplugged.
+  it 'says only that PipeWire went away when the watch saw the card go just before the server' do
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    @child = CardChild.new('SPEC_GONE_HOLD' => '5')
+    @child.wait('playing into Card A') { |st| st['conns'] == CARD_A.map { |p| [p] } && st['remembered'] == 2 }
+    PipeWireDummy.remove_sink('card_a')
+    @child.wait('the watch saw the ports go') { |st| st['routes'] == 'waiting' }
+    PipeWireDummy.kill
+    @child.wait('the session waiting') { |st| st['waiting'] }
+    expect(PipeWireDummy.restart).to eq(nil)
+    @child.wait('the server back') { |st| st['state'] == 'waiting_ports' }
+    expect(@child.audio_lines_after(/\AAudio: PipeWire is back after/)).to match([
+      /\AAudio: PipeWire went away; reconnecting in the background/,
+      /\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/,
+    ])
+
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    s = @child.wait_flowing('audio back')
+    expect(s['conns']).to eq(CARD_A.map { |p| [p] })
+    expect(@child.audio_lines_after(/\AAudio is back after/)).to match([
+      /\AAudio: PipeWire went away/, /\AAudio: PipeWire is back after/,
+      /\AAudio is back after [\d.]+ s \(JACK client sound, 2 ports, 2 connections restored\)\z/,
+    ])
   end
 
   it 'connects by its rule to a card that comes back under other names, saying so' do

@@ -73,6 +73,19 @@ module MB
       # nothing waits (it wakes at every announcement).
       WATCH_WAIT = 30.0
 
+      # Seconds the line "Audio out: the ports it played into went away"
+      # waits before it is said; it is dropped if the server goes away
+      # meanwhile (reconnect-notice-order-1).  A server stopping gracefully
+      # (`systemctl restart pipewire wireplumber` stops the session manager
+      # first) takes the sound card's ports a moment before it goes itself,
+      # and the watch, which can't tell that from a card unplugged (JACK
+      # gives no reason), said the ports went away before "PipeWire went
+      # away".  The output's state moves at once (it waits for ports): only
+      # the line waits, the mirror image of
+      # DeviceOutput::JackRoutes::TEARDOWN_WINDOW, which counts the
+      # connections lost with a server that goes away soon after.
+      GONE_HOLD = 0.5
+
       # [state, event] => the next state.  Events: :lost (something went
       # away), :server_back (an attempt reopened the client, but an output
       # waits for its ports), :back (everything is back), :give_up (GIVE_UP
@@ -111,6 +124,7 @@ module MB
       @marked = false
       @said_waiting = false
       @look_now = false
+      @held = [] # ([[output, note, when to say it, Jack.generation]], see GONE_HOLD)
 
       class << self
         # :connected, :retrying, or :gave_up (see TRANSITIONS).
@@ -200,6 +214,7 @@ module MB
             @marked = false
             @said_waiting = false
             @last_error = nil
+            @held.clear # (the ports went with the server: see GONE_HOLD)
             start_worker
             wake
           }
@@ -262,6 +277,7 @@ module MB
             @jack_reopen = false
             @marked = false
             @said_waiting = false
+            @held.clear
             @stopping = false
           }
           nil
@@ -364,9 +380,10 @@ module MB
                 @look_now = false
                 seen = FastAudio.jack_graph_changes
               else
-                seen = FastAudio.jack_wait_graph(seen, watch_wait)
+                n = FastAudio.jack_wait_graph(seen, watch_wait)
                 break if @stopping
-                seen = settle(seen)
+                # (nothing announced: a timed decision is due, so no settling)
+                seen = n == seen ? n : settle(n)
               end
               watch_step unless @state == :retrying || Jack.lost?
             end
@@ -377,18 +394,21 @@ module MB
 
         # True while the watch has something to follow: an output waiting
         # for ports, connections to retry, or a JACK output connected by its
-        # rule (or waiting for its rule's ports).
+        # rule (or waiting for its rule's ports), or a held line (GONE_HOLD).
         def watching?
-          @state == :waiting_ports || !@mutex.synchronize { @pending.empty? } || jack_outputs.any? { |d| routed?(d) }
+          @state == :waiting_ports || !@mutex.synchronize { @pending.empty? && @held.empty? } || jack_outputs.any? { |d| routed?(d) }
         end
 
         # How long the watch waits for an announcement: MAX_WAIT while
         # something waits (remembered connections are retried, and a
-        # waiting output's grace runs out), else WATCH_WAIT.
+        # waiting output's grace runs out), else WATCH_WAIT, or until a held
+        # line is due (GONE_HOLD).
         def watch_wait
           busy = @state == :waiting_ports || !@mutex.synchronize { @pending.empty? }
           grace = jack_outputs.filter_map(&:route_grace_left).min
-          [busy ? MAX_WAIT : WATCH_WAIT, grace].compact.min
+          held = @mutex.synchronize { @held.map { |_, _, due, _| due }.min }
+          held &&= [held - clock, 0.001].max
+          [busy ? MAX_WAIT : WATCH_WAIT, grace, held].compact.min
         end
 
         # Waits until the announcements stop for SETTLE seconds (at most a
@@ -417,7 +437,15 @@ module MB
                 give_up_pending(jack_outputs.select(&:waiting_for_ports?).flat_map { |d| d.jack_ports.map { |p| p.split(':', 2).last } })
               end
             else
-              notes.each { |out, n| say_route(out, n) }
+              notes.each { |out, n|
+                if n[:gone]
+                  hold_route(out, n)
+                else
+                  say_held(out) # (what came before, first)
+                  say_route(out, n)
+                end
+              }
+              say_held(due: clock)
               give_up if !@mutex.synchronize { @pending.empty? } && @lost_at && clock - @lost_at >= GIVE_UP
             end
           end
@@ -454,6 +482,27 @@ module MB
           end
         end
 
+        # Holds +out+'s line about its ports going away for GONE_HOLD
+        # seconds (see #say_held).
+        def hold_route(out, note)
+          @mutex.synchronize { @held << [out, note, clock + GONE_HOLD, Jack.generation] }
+        end
+
+        # Says the held lines (see GONE_HOLD): +out+'s only, or those due by
+        # +due+ (the time), or all.  A line whose server went away (or came
+        # back as another client) meanwhile, or whose output closed, is
+        # dropped: "PipeWire went away" tells of it.
+        def say_held(out = nil, due: nil)
+          list = @mutex.synchronize {
+            take, @held = @held.partition { |o, _, at, _| (out.nil? || o.equal?(out)) && (due.nil? || at <= due) }
+            take
+          }
+          list.each do |o, note, _, generation|
+            next if Jack.lost? || Jack.generation != generation || o.closed?
+            say_route(o, note)
+          end
+        end
+
         # Connects the outputs that wait for ports by their rule (the
         # console's `reconnect` while the server is back but an output waits:
         # with fallback for outputs asked for by name or rewired by hand),
@@ -487,6 +536,7 @@ module MB
 
           @attempt_lock.synchronize do
             outs.each do |d|
+              say_held(d) # (the ports went away: said before what comes of it)
               made = d.connect_by_rule(fallback: true)
               if made.empty?
                 puts 'Audio out: there are no playback ports to connect to; the output is connected when they appear'
