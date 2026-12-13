@@ -183,8 +183,11 @@ module MB
         # RPN, an NRPN, or a 14-bit controller pair) as text, without its
         # channel: "nrpn 151 (1:23) = 8192", "rpn 0 (0:0) Bend Range = 1536
         # (12.00)", "cc 1+33 Mod Wheel = 8197", with " (msb only)" or "
-        # (lsb only)" for a value that wasn't a whole pair, and a step
-        # (Data Increment or Decrement) as "nrpn 151 (1:23) +1 = 8193".  The
+        # (lsb only)" for a value that wasn't a whole pair, a step (Data
+        # Increment or Decrement) as "nrpn 151 (1:23) +1 = 8193", a step of
+        # a parameter with no known value as "nrpn 2 (0:2) +1", and a
+        # parameter that has only sent MSBs as its 7-bit value, "nrpn 1
+        # (0:1) = 94 7-bit" (midi-params-2).  The
         # name part is ParamNames.label.  The one place this text is made:
         # parameter rows here, UI::Poll.param_text (the :midi pane,
         # MidiViewer's plain lines) and so every MIDI monitor.
@@ -192,6 +195,7 @@ module MB
           word, number, halves, name, value, extra, step = param_fields(event)
           label = "#{word} #{number}#{" #{halves}" if halves}#{" #{name}" if name}"
           tail = extra.empty? ? '' : " #{extra}"
+          return "#{label} #{step}#{tail}" if step && value.nil?
           step ? "#{label} #{step} = #{value}#{tail}" : "#{label} = #{value}#{tail}"
         end
 
@@ -200,20 +204,23 @@ module MB
         # both): [the kind as people read it ("rpn", "nrpn", "cc"), the
         # number (an NRPN's or RPN's 14-bit number, "151"; a pair's "1+33"),
         # its MSB:LSB halves ("(1:23)", nil for a pair), the name
-        # (ParamNames.short, or nil), the value (0..16383, as text), what
-        # it was made of ("(12.00)" for a bend range's halves, "(msb
-        # only)", "(lsb only)", or ""), and a step's signed change ("+1",
-        # "-3"; nil for other values)].  ParamNames.number_text and
+        # (ParamNames.short, or nil), the value (0..16383, as text; 0..127
+        # for a 7-bit one; nil for a step with no known value), what it was
+        # made of ("(12.00)" for a bend range's halves, "(msb only)", "(lsb
+        # only)", "7-bit" for a parameter that has only sent MSBs, or ""),
+        # and a step's signed size ("+1", "-3"; nil for other values)].  ParamNames.number_text and
         # .halves make the number's text.
         def self.param_fields(event)
           p = event.param
           word, rest = ParamNames.number_text(p.kind, event.note).split(' ', 2)
           halves = ParamNames.halves(p.kind, event.note)
           number = halves ? rest.delete_suffix(" #{halves}") : rest
-          how = p.step ? nil : (p.lsb_received ? (p.msb_received ? nil : '(lsb only)') : '(msb only)')
-          bend = p.kind == :rpn && event.note == 0 ? "(#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : nil
+          seven = p.respond_to?(:seven_bit?) && p.seven_bit? && !p.value.nil?
+          how = p.step || p.value.nil? ? nil : (seven ? '7-bit' : (p.lsb_received ? (p.msb_received ? nil : '(lsb only)') : '(msb only)'))
+          bend = p.kind == :rpn && event.note == 0 && !p.value.nil? && !seven ? "(#{p.value_msb}.#{p.value_lsb.to_s.rjust(2, '0')})" : nil
           step = p.step ? format('%+d', p.step.to_i) : nil
-          [word, number, halves, ParamNames.short(p.kind, event.note), event.raw.to_s, [bend, how].compact.join(' '), step]
+          value = p.value.nil? ? nil : (seven ? p.value_msb.to_s : event.raw.to_s)
+          [word, number, halves, ParamNames.short(p.kind, event.note), value, [bend, how].compact.join(' '), step]
         end
 
         # The kind column of a decoded parameter's row: "↳ rpn", "↳ nrpn",
@@ -271,8 +278,9 @@ module MB
             _word, number, halves, name, value, extra, step = param
             name ||= ''
             if step
-              # (a step reads as its signed change, the value it made beside)
-              extra = extra.empty? ? "= #{value}" : "= #{value} #{extra}"
+              # (a step reads as its signed size, the value it made beside
+              # when one is known)
+              extra = value.nil? ? extra : (extra.empty? ? "= #{value}" : "= #{value} #{extra}")
               value = step
             end
             dkind = kind

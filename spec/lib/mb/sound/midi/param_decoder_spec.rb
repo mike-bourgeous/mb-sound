@@ -184,9 +184,88 @@ RSpec.describe(MB::Sound::MIDI::ParamDecoder, :aggregate_failures) do
       described_class.nrpn_step = old if old
     end
 
-    it 'steps nothing without a remembered value or a selection' do
-      expect(decoded([*nrpn(1, 23, 0), cc(96, 0, 1)])).to eq([])
+    it 'steps nothing without a selection' do
       expect(decoded([cc(96, 0, 1)])).to eq([])
+      expect(decoded([*nrpn(127, 127, 0), cc(96, 0, 1)])).to eq([])
+    end
+  end
+
+  # midi-params-2: an encoder that only ever steps (the maintainer's
+  # control surface sends CC 96/97 with data byte 1 per click, any number
+  # in one burst after one selection, on one timestamp)
+  describe 'stepping parameters' do
+    def steps_of(events, decoder: described_class.new)
+      decoder.decode(events, 10r).select { |e| e.type == :param }.map { |e| [e.note, e.raw, e.value, e.param.step, e.time * 1000] }
+    end
+
+    [1, 4, 20, 64].each do |n|
+      it "gives every step of a burst of #{n} as its own relative step, both ways, with no value known" do
+        up = [*nrpn(0, 2, 0)] + Array.new(n) { cc(96, 1, 0) }
+        down = [*nrpn(0, 2, 10)] + Array.new(n) { cc(97, 1, 10) }
+        out = steps_of(up + down)
+        expect(out.length).to eq(2 * n)
+        expect(out.first(n)).to all(eq([2, nil, nil, 1, 0]))
+        expect(out.last(n)).to all(eq([2, nil, nil, -1, 10]))
+        expect(out.sum { |r| r[3] }).to eq(0)
+      end
+    end
+
+    it 'steps a known value, giving the step it asked for even where the value stops at an end' do
+      out = steps_of([*nrpn(0, 2, 0), cc(6, 127, 0), cc(38, 126, 0), cc(96, 1, 1), cc(96, 1, 1), cc(96, 5, 2), cc(97, 3, 3)])
+      expect(out.map { |r| [r[1], r[3]] }).to eq([[16382, false], [16383, 1], [16383, 1], [16383, 5], [16380, -3]])
+    end
+
+    it 'gives a stepping parameter and two data-entry parameters interleaved on one channel each their own events' do
+      evs = []
+      4.times do |i|
+        t = i * 20
+        evs.concat(nrpn(0, 0, t)) << cc(6, 10 + i, t) << cc(38, i, t)       # (14-bit)
+        evs.concat(nrpn(0, 2, t + 1)) << cc(96, 1, t + 1) << cc(96, 1, t + 1) # (an encoder)
+        evs.concat(nrpn(0, 1, t + 2)) << cc(6, 20 + i, t + 2)                # (7-bit)
+      end
+      out = described_class.new.decode(evs, 10r).select { |e| e.type == :param }
+      by = out.group_by(&:note)
+      expect(by[0].map(&:raw)).to eq((0...4).map { |i| ((10 + i) << 7) | i })
+      expect(by[2].map { |e| [e.raw, e.param.step] }).to all(eq([nil, 1]))
+      expect(by[2].length).to eq(8)
+      expect(by[1].map { |e| [e.raw >> 7, e.param.bits] }).to eq((0...4).map { |i| [20 + i, 7] })
+    end
+
+    it "leaves Data Entry from other controls to the selected parameter, as the standard says (a value dump's order)" do
+      # (a unit's "send all values" burst: each parameter's selection and
+      # value, the last parameter left selected, then plain controllers 6
+      # and 38 of other controls)
+      evs = [*nrpn(0, 0, 0), cc(6, 0, 0), cc(38, 0, 0), *nrpn(0, 1, 0), cc(6, 3, 0), *nrpn(0, 2, 5), cc(0, 64, 6), cc(32, 0, 6),
+             cc(6, 0, 10), cc(38, 0, 20)]
+      out = described_class.new.decode(evs, 1r).select { |e| e.type == :param }
+      expect(out.map { |e| [e.note, e.param.msb_received, e.param.lsb_received] }).to eq([[0, true, true], [1, true, false], [2, true, false], [2, false, true]])
+    end
+  end
+
+  # midi-params-2: the maintainer's "Treat as 7-bit"
+  describe '7-bit parameters' do
+    it 'gives a parameter that has only sent MSBs a 7-bit value reaching the whole range, 14 bits for good from its first LSB' do
+      evs = [*nrpn(0, 1, 0), cc(6, 0, 0), cc(6, 64, 10), cc(6, 127, 20), cc(6, 100, 30), cc(38, 5, 31), cc(6, 127, 40)]
+      out = described_class.new.decode(evs, 1r).select { |e| e.type == :param }
+      expect(out.map { |e| [e.raw, e.param.bits, e.value] }).to eq([
+        # (the fourth MSB alone goes at once, the LSB after it a fine
+        # adjustment: from it the parameter is 14-bit)
+        [0, 7, 0.0], [64 << 7, 7, 64 / 127.0], [127 << 7, 7, 1.0], [100 << 7, 7, 100 / 127.0],
+        [(100 << 7) | 5, 14, ((100 << 7) | 5) / 16383.0], [127 << 7, 14, (127 << 7) / 16383.0],
+      ])
+      expect(MB::Sound::MIDI::EventFormat.param_text(out[1])).to eq('nrpn 1 (0:1) = 64 7-bit')
+      expect(MB::Sound::MIDI::EventFormat.param_text(out[5])).to include('= 16256 (msb only)')
+    end
+
+    it 'treats a pair that has only sent MSBs the same way, and forgets it all with #reset' do
+      d = described_class.new(pairs: [7])
+      out = d.decode([cc(7, 127, 0), cc(7, 127, 10)], 1r).select { |e| e.type == :param }
+      expect(out.map { |e| [e.param.bits, e.value] }).to eq([[7, 1.0], [7, 1.0]])
+      out = d.decode([cc(7, 1, 20), cc(39, 2, 20), cc(7, 127, 30)], 1r).select { |e| e.type == :param }
+      expect(out.map { |e| e.param.bits }).to eq([14, 14])
+      d.reset
+      out = d.decode([cc(7, 127, 40)], 2r).select { |e| e.type == :param }
+      expect(out.map { |e| e.param.bits }).to eq([7])
     end
   end
 

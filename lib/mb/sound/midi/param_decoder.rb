@@ -17,25 +17,47 @@ module MB
       #   the LSB); an LSB alone is a fine adjustment of the remembered MSB;
       #   a step has neither.
       # - +step+: for a Data Increment or Decrement (CC 96/97), the signed
-      #   change it made (an Integer: +1, -3; 0 when clamped at an end);
-      #   false otherwise.
+      #   step it asked for (an Integer: +1, -3: an NRPN's data byte, else
+      #   one; the value may move less at an end); false otherwise.  A step
+      #   of a parameter with no remembered value still comes out, as a
+      #   relative step: +value+ nil (midi-params-2: an encoder that only
+      #   ever steps).
+      # - +bits+: 7 while the parameter has only ever sent MSBs (its value
+      #   a 7-bit one: #value7, and the Event's +value+ is value7 / 127.0
+      #   so a knob reaches its whole range), 14 once an LSB (or a step
+      #   that moved its value) came, for good until MIDI::ParamDecoder
+      #   #reset (the maintainer, 2026-12-12: "Treat as 7-bit").
       # - +half_time+: the stream time of the last half that came (the
       #   Event's +time+ is later for a half that waited out the window).
-      class ParamValue < Data.define(:kind, :msb, :lsb, :value, :msb_received, :lsb_received, :step, :half_time)
+      class ParamValue < Data.define(:kind, :msb, :lsb, :value, :msb_received, :lsb_received, :step, :half_time, :bits)
+        def initialize(kind:, msb:, lsb:, value:, msb_received:, lsb_received:, step:, half_time:, bits: 14)
+          super
+        end
+
         # The parameter number as one number: msb * 128 + lsb (for :cc14,
         # the MSB controller, 0..31).
         def number
           kind == :cc14 ? msb : (msb << 7) | lsb
         end
 
-        # The value's upper 7 bits.
+        # The value's upper 7 bits (nil for a relative step).
         def value_msb
-          value >> 7
+          value && value >> 7
         end
 
-        # The value's lower 7 bits.
+        # The value's lower 7 bits (nil for a relative step).
         def value_lsb
-          value & 127
+          value && value & 127
+        end
+
+        # True for a 7-bit value (see +bits+).
+        def seven_bit?
+          bits == 7
+        end
+
+        # True for a step with no remembered value (see +step+).
+        def relative?
+          value.nil?
         end
       end
 
@@ -687,6 +709,10 @@ module MB
           @deadline = Array.new(SLOTS)
           @lone = Array.new(SLOTS, 0) # (pair slots; Data Entry counts per parameter in @lone_params)
           @lone_params = {}
+          # Parameters (keys as @values) and pair slots that sent an LSB:
+          # their values are 14-bit (see ParamValue#bits)
+          @lsb_params = {}
+          @lsb_slots = Array.new(SLOTS, false)
           @state = Array.new(SLOTS, UNKNOWN)
           @counter = Array.new(SLOTS, 0)
           @last_msb = Array.new(SLOTS)
@@ -888,7 +914,12 @@ module MB
           kind, number = param_of(ch, ch)
           return unless kind
           old = @values[key(kind, ch, number)]
-          return if old.nil?
+          ask = kind == :nrpn && @nrpn_step == :data ? dir * (byte > 0 ? byte : 1) : dir
+          if old.nil?
+            # (nothing to step: a relative step, its sign and size only)
+            give(ch, ch, nil, false, false, ask, t, t, kind: kind, number: number)
+            return
+          end
           m = old >> 7
           l = old & 127
           if kind == :rpn && number == 0
@@ -902,25 +933,39 @@ module MB
             new = (m << 7) | l
           elsif kind == :rpn && MSB_STEPS.include?(number)
             new = ((m + dir).clamp(0, 127) << 7) | l
-          elsif kind == :nrpn && @nrpn_step == :data
-            # (the data byte as the step, 0 as 1: the maintainer, 2026-12-12)
-            new = (old + dir * (byte > 0 ? byte : 1)).clamp(0, 16383)
           else
-            new = (old + dir).clamp(0, 16383)
+            # (an NRPN by its data byte, 0 as 1, the maintainer, 2026-12-12;
+            # other RPNs by one)
+            new = (old + ask).clamp(0, 16383)
           end
-          give(ch, ch, new, false, false, new - old, t, t, kind: kind, number: number)
+          give(ch, ch, new, false, false, ask, t, t, kind: kind, number: number)
         end
 
         # Records and sends out a value of slot +s+'s parameter.
         def give(s, ch, value, msb_received, lsb_received, step, at, came, kind: nil, number: nil)
           kind, number = param_of(s, ch) unless kind
           return unless kind
-          @values[key(kind, ch, number)] = value
+          k = key(kind, ch, number)
+          @values[k] = value unless value.nil?
+          bits = seven_bit(s, k, lsb_received || (step && !value.nil?)) ? 7 : 14
           info = ParamValue.new(
             kind: kind, msb: kind == :cc14 ? number : number >> 7, lsb: kind == :cc14 ? number + 32 : number & 127,
-            value: value, msb_received: msb_received, lsb_received: lsb_received, step: step, half_time: came
+            value: value, msb_received: msb_received, lsb_received: lsb_received, step: step, half_time: came, bits: bits
           )
-          @emitted << Event.new(type: :param, channel: ch, note: number, value: value / 16383.0, raw: value, time: at, param: info)
+          norm = value.nil? ? nil : (bits == 7 ? (value >> 7) / 127.0 : value / 16383.0)
+          @emitted << Event.new(type: :param, channel: ch, note: number, value: norm, raw: value, time: at, param: info)
+        end
+
+        # True while the parameter (key +k+; pair slot +s+) has sent only
+        # MSBs, after noting an LSB (+lsb+ true) if one came now.
+        def seven_bit(s, k, lsb)
+          if s >= CHANNELS
+            @lsb_slots[s] = true if lsb
+            !@lsb_slots[s]
+          else
+            @lsb_params[k] = true if lsb && !@lsb_params.key?(k)
+            !@lsb_params.key?(k)
+          end
         end
       end
     end

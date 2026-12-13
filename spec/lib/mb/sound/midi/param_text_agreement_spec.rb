@@ -27,15 +27,27 @@ RSpec.describe('Decoded MIDI parameter text', :aggregate_failures) do
 
   it 'is made once, by EventFormat.param_text, and Poll.param_text adds the channel' do
     texts = decoded.map { |e| fmt.param_text(e) }
-    expect(texts).to eq(['nrpn 151 (1:23) = 8192', 'rpn 0 (0:0) Bend Range = 1536 (12.00) (msb only)'])
+    # (RPN 0 has sent only its MSB: a 7-bit value, 12 semitones; midi-params-2)
+    expect(texts).to eq(['nrpn 151 (1:23) = 8192', 'rpn 0 (0:0) Bend Range = 12 7-bit'])
     expect(decoded.map { |e| ui::Poll.param_text(e) }).to eq(texts.map { |t| [:param, "#{t} ch1"] })
     # (a monitor row puts the same pieces in columns: number, name, value)
-    expect(decoded.map { |e| fmt.param_fields(e) }).to eq([['nrpn', '151', '(1:23)', nil, '8192', '', nil], ['rpn', '0', '(0:0)', 'Bend Range', '1536', '(12.00) (msb only)', nil]])
+    expect(decoded.map { |e| fmt.param_fields(e) }).to eq([['nrpn', '151', '(1:23)', nil, '8192', '', nil], ['rpn', '0', '(0:0)', 'Bend Range', '12', '7-bit', nil]])
     expect(decoded.map { |e| fmt.param_text(e).split(' = ').first }).to eq(decoded.map { |e| MB::Sound::MIDI::ParamNames.label(e.param.kind, e.note) })
     row = fmt.new.row(decoded.first, time: 1)
     expect(row.plain).to eq('    1.000          ch1  ↳ nrpn        151  8192 (1:23)')
-    expect(fmt.new.row(decoded.last, time: 1).plain).to eq('    1.000          ch1  ↳ rpn           0  1536 (0:0) Bend Range    (12.00) (msb only)')
+    expect(fmt.new.row(decoded.last, time: 1).plain).to eq('    1.000          ch1  ↳ rpn           0    12 (0:0) Bend Range    7-bit')
     expect(row.segments.find { |s| s.is_a?(Array) && s[0].start_with?('↳') }[1]).to eq(:dim) # (marked as derived)
+  end
+
+  # midi-params-2: an encoder that only steps, and a parameter that has
+  # only sent MSBs (the maintainer's mockup: "↳ nrpn 1 (0:1) 94 7-bit")
+  it 'shows a step with no known value as its signed size alone, and a 7-bit value as 0..127 marked 7-bit' do
+    d = MB::Sound::MIDI::ParamDecoder.new
+    out = d.decode([cc(99, 0, 0r), cc(98, 2, 0r), cc(96, 1, 0r), cc(97, 1, 0r), cc(99, 0, 1/10r), cc(98, 1, 1/10r), cc(6, 94, 1/10r)], 1r).select { |x| x.type == :param }
+    expect(out.map { |e| fmt.param_text(e) }).to eq(['nrpn 2 (0:2) +1', 'nrpn 2 (0:2) -1', 'nrpn 1 (0:1) = 94 7-bit'])
+    expect(out.map { |e| ui::Poll.param_text(e)[1] }).to eq(['nrpn 2 (0:2) +1 ch1', 'nrpn 2 (0:2) -1 ch1', 'nrpn 1 (0:1) = 94 7-bit ch1'])
+    expect(fmt.new.row(out[0], time: 1).plain).to eq('    1.000          ch1  ↳ nrpn          2    +1 (0:2)')
+    expect(fmt.new.row(out[2], time: 1).plain).to eq('    1.000          ch1  ↳ nrpn          1    94 (0:1)               7-bit')
   end
 
   it 'shows a step (Data Increment or Decrement) as its signed change, the value it made beside' do
@@ -73,7 +85,7 @@ RSpec.describe('Decoded MIDI parameter text', :aggregate_failures) do
     grid = MB::Term::Cells.new(60, 6)
     ui.panes.fetch(:midi_cc_history).draw(ui::Canvas.new(grid, 0, 0, 60, 6), snap.with(knobs: [].freeze), {})
     hist = grid.to_text(:none)
-    decoded.each { |e| expect(hist).to match(/#{Regexp.escape(MB::Sound::MIDI::ParamNames.label(e.param.kind, e.note))} .* #{e.raw} ch1/) }
+    decoded.each { |e| expect(hist).to match(/#{Regexp.escape(MB::Sound::MIDI::ParamNames.label(e.param.kind, e.note))} .* #{e.param.seven_bit? ? e.raw >> 7 : e.raw} ch1/) }
     poll.close
   ensure
     session&.close
