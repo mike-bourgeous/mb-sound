@@ -206,3 +206,25 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(model.value(:encoder6)).to eq(0.3)
   end
 end
+
+RSpec.describe(MB::Sound::Surface::Mapper, 'free pages') do
+  it 'puts a free page\'s knobs on its controls, column 8 too on an eight page' do
+    now = [5.0]
+    model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+    side = MapperSpec::Side.new
+    focuses = MB::Sound::Surface::Mappings.build do
+      focus :organ do
+        page :drawbars, eight: true do
+          fader 1, :"organ/sixteen"
+          fader 8, :"organ/one"
+          encoder 2, :"organ/drive"
+        end
+      end
+    end
+    m = MB::Sound::Surface::Mapper.new(model, side, focuses: focuses, track: :organ, worker: false, clock: -> { now[0] })
+    expect(m.columns.values_at(0, 1, 7)).to eq([[1, 'sixteen', nil], [2, nil, 'drive'], [8, 'one', nil]])
+    now[0] = 6.0
+    model.input(:fader8, :value, 0.4)
+    expect(side.calls.last).to eq([:preview, :"organ/one", 0.4]) # (column 8 is the page's, not the listening level)
+  end
+end

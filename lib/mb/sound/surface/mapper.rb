@@ -223,8 +223,9 @@ module MB
                 (1..cols).each { |n| faders[n] = encoders[n] = list[@offset + n - 1] }
               end
             else
-              p.faders.each { |n, k| faders[n] = SessionSide::Binding.new(knob: k, label: k.to_s.split('/').last, param: nil) }
-              p.encoders.each { |n, k| encoders[n] = SessionSide::Binding.new(knob: k, label: k.to_s.split('/').last, param: nil) }
+              label = ->(k) { Session::Name[k].leaf.to_s }
+              p.faders.each { |n, k| faders[n] = SessionSide::Binding.new(knob: k, label: label.(k), param: nil) }
+              p.encoders.each { |n, k| encoders[n] = SessionSide::Binding.new(knob: k, label: label.(k), param: nil) }
             end
           end
           faders.compact!
