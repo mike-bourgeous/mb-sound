@@ -72,21 +72,29 @@ module MB
           # IOs; +err+ where people read (refusals, the status line);
           # +own+ true finds the device among this process's own JACK
           # ports too (a pretend device in specs).
-          def initialize(port, link_in:, link_out:, api: nil, allow: [], out: nil, err: $stderr, script: 'midi_bridge.rb', status: nil, own: false)
+          # +device+ ([input, output]: objects with MIDI::Input's and
+          # MIDI::Output's methods) replaces opening +port+ (specs: an
+          # RtMidi-style input that sends deltas).
+          def initialize(port, link_in:, link_out:, api: nil, allow: [], out: nil, err: $stderr, script: 'midi_bridge.rb', status: nil, own: false,
+                         device: nil)
             @policy = Policy.new(allow)
             @err = err
             @status = status.nil? ? err.respond_to?(:tty?) && err.tty? : status
-            in_port = Ports.find(port, :in, api: api, own: own)
-            out_port = Ports.find(out || port, :out, api: api, own: own)
-            [in_port, out_port].each do |p|
-              raise ArgumentError, "#{p.name} is a bridged port already: run the bridge where the device is plugged in" if p.api == :bridge
-            end
-            @input = Input.new(connect: in_port.name, api: in_port.api, from_env: false, max_message: 1 << 20)
-            begin
-              @output = Output.new(connect: out_port.name, api: out_port.api, same_key: :raw)
-            rescue StandardError
-              @input.close
-              raise
+            if device
+              @input, @output = device
+            else
+              in_port = Ports.find(port, :in, api: api, own: own)
+              out_port = Ports.find(out || port, :out, api: api, own: own)
+              [in_port, out_port].each do |p|
+                raise ArgumentError, "#{p.name} is a bridged port already: run the bridge where the device is plugged in" if p.api == :bridge
+              end
+              @input = Input.new(connect: in_port.name, api: in_port.api, from_env: false, max_message: 1 << 20)
+              begin
+                @output = Output.new(connect: out_port.name, api: out_port.api, same_key: :raw)
+              rescue StandardError
+                @input.close
+                raise
+              end
             end
             @link = LineIO.new(link_in, link_out)
             @origin = MB::U.clock_now
