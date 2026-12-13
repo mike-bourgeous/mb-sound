@@ -19,7 +19,7 @@ module MB
       # -1..1, RMS 0.577) come out at RMS 0.2 (-14 dBFS): Gaussian-like
       # peaks pass full scale about once per 1.7 million samples (35 s).
       class NoiseColor < Filter
-        node_traits memory: :short
+        node_traits memory: :short, carry: :adopt
 
         COLORS = [:pink, :brown].freeze
         ALIASES = { red: :brown }.freeze
@@ -72,6 +72,23 @@ module MB
           @chain.reset(value)
           value
         end
+
+        # Session::Carry's adoption (NodeTraits' +carry+ :adopt): true if
+        # +old+ colors the same way at the same rate (its filter state then
+        # fits this one's).
+        def carry_fits?(old)
+          old.class == self.class && old.color == @color && old.sample_rate == @sample_rate
+        end
+
+        # Takes over +old+'s filter state (the old one gets this one's
+        # fresh state), so a rebuilt graph's colored noise goes on without
+        # a step.  On the swap frame; O(1).
+        def carry_adopt(old)
+          NodeTraits.swap_ivars(self, old, ADOPT_IVARS)
+        end
+
+        # The running state #carry_adopt swaps.
+        ADOPT_IVARS = %i[@chain].freeze
 
         # Complex response at angular frequency +omega+ (radians per sample).
         def response(omega)

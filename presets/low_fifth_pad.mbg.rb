@@ -1,12 +1,12 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 25,
+graph 26,
   name: "low_fifth_pad",
   kind: :synth,
-  saved: "2026-12-13T03:26:21Z",
-  mb_sound: "0.12.0.usegit (72b85eb)",
+  saved: "2026-12-13T05:04:40Z",
+  mb_sound: "0.12.0.usegit (0ee1d7f)",
   from: "bin/synths/song_voices.rb",
-  description: "A low fifth pad: a saw and a saw a fifth below through a resonant four-pole, keytracked, swelling in over a second and releasing over five, velocity-shaded; dry (chorus_autopan is its chorus and autopan).",
+  description: "A low fifth pad: a saw and a saw a fifth below through a resonant four-pole, keytracked, swelling in over a second and releasing over five, velocity-shaded; dry (it was played through chorus_autopan).",
   tags: [:pad, :saw, :soft],
   meta: { origin: "From bin/synths/song_voices.rb (library-additions-1, 2026-12-12). Fitted by ear and measurement to a recording of a hardware synth pad in one of the maintainer's old songs (2026-11)." },
   options: { patch: :low_fifth_pad }

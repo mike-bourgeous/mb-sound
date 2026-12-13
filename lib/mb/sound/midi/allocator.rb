@@ -101,8 +101,14 @@ module MB
       # true (see Event), at the same time, so Notes keeps the gate up and
       # glides instead of retriggering.  Releasing the sounding note while
       # others are held returns to the one +:priority+ picks, also legato.
-      # A note played with nothing held is a normal note-on.  Pass
-      # +mono: false+ for one polyphonic voice (stealing with a spare).
+      # A note played with nothing held is a normal note-on, unless
+      # +legato: :touching+ (library-tune-1, 2026-12-12; the maintainer, on
+      # a converted song's Reese: "Still need the legato on the descending
+      # notes") and it starts at the very time the last note ended (one note
+      # handing over to the next, as clips' and files' notes written end to
+      # end do): it is legato too.  The default, +legato: :overlap+, makes
+      # only overlapping notes legato.  Pass +mono: false+ for one
+      # polyphonic voice (stealing with a spare).
       #
       # Event routing:
       # - Notes route by (channel, note), so MPE fits later.  Overlapping
@@ -166,6 +172,9 @@ module MB
 
         # Polyphonic glide modes (see the class description).
         GLIDE_MODES = [:last, :voice, nil].freeze
+
+        # Mono mode legato modes (see the class description).
+        LEGATO_MODES = %i[overlap touching].freeze
 
         # Event types that change whether a lane is sounding (see #idle?).
         NOTE_TYPES = [:note_on, :note_off, :choke].freeze
@@ -420,6 +429,10 @@ module MB
         # The polyphonic glide mode (:last, :voice, or nil).
         attr_reader :glide_mode
 
+        # The mono mode legato mode (:overlap or :touching; see the class
+        # description).
+        attr_reader :legato
+
         # The same-note retrigger mode (:reuse, :louder, or :new_voice).
         attr_reader :retrigger
 
@@ -437,12 +450,13 @@ module MB
         # MIDIFile, or filename).  See the class description for
         # +:voices+, +:spares+, +:steal+ (a policy or Array of policies),
         # +:protect+, +:mono+ (true by default for one voice), and
-        # +:priority+, +:glide_mode+, +:retrigger+, and +:same_key+ (nil: :restrike
-        # for real-time input, else :count).  +:choke_time+ is the seconds
-        # after a :choke event when a lane counts as free.
+        # +:priority+, +:glide_mode+, +:retrigger+, +:same_key+ (nil: :restrike
+        # for real-time input, else :count), and +:legato+ (mono mode).
+        # +:choke_time+ is the seconds after a :choke event when a lane
+        # counts as free.
         def initialize(
           stream, voices: 8, spares: 2, steal: DEFAULT_STEAL, protect: nil, mono: nil, priority: :last,
-          glide_mode: :last, retrigger: :reuse, same_key: nil, choke_time: Envelope::CHOKE_TIME
+          glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, choke_time: Envelope::CHOKE_TIME
         )
           unless voices.is_a?(Integer) && voices >= 1
             raise ArgumentError, "Voices must be a positive Integer (got #{voices.inspect})"
@@ -482,8 +496,15 @@ module MB
           @spares = spares
           @max_spares = spares
           @priority = priority
+          unless LEGATO_MODES.include?(legato)
+            raise ArgumentError, "Unknown legato mode #{legato.inspect} (use #{LEGATO_MODES})"
+          end
+          @legato = legato
           @stack = []
           @playing = nil
+          # (legato: :touching: the note that ended with nothing held, and when)
+          @ended = nil
+          @ended_at = nil
           @choke_time = choke_time.to_r.rationalize(Rational(1, 10**12))
 
           @stream = Stream.for(stream)
@@ -1049,7 +1070,9 @@ module MB
             send_to(voice, Event.note_off(prev.note, channel: prev.channel, time: e.time))
             mono_play(voice, target, e.time, legato: true)
           else
-            mono_play(voice, target, e.time, legato: false)
+            # (the lane already has the ended note's note-off at this time)
+            touching = @legato == :touching && @ended && @ended_at == e.time
+            mono_play(voice, target, e.time, legato: touching)
           end
         end
 
@@ -1085,6 +1108,8 @@ module MB
 
           if @stack.empty?
             @playing = nil
+            @ended = removed
+            @ended_at = e.time
             voice.state = :released
             voice.off_seq = next_seq
           else
