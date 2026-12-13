@@ -222,6 +222,10 @@ module MB
         # True while track +track+ plays (or a queued launch will play it).
         def playing?(track) = session.playing_after_queue?(track)
 
+        # True while a player plays track +track+ now (cheap: the surface's
+        # poll; Session#player_current?).
+        def playing_now?(track) = session.player_current?(track)
+
         def muted?(track) = session.muted?(track)
         def soloed?(track) = session.soloed?(track)
         def cued?(track) = session.cued?(track)

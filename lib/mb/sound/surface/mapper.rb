@@ -318,6 +318,9 @@ module MB
           tempo_commit(now)
           if now - @last_poll >= POLL
             @last_poll = now
+            # (the title's "not playing" follows a launch or a stop within a
+            # poll; before, only the next refresh changed it)
+            @idle_track = !@side.playing_now?(@track) if @track && !@focus.tracks? && @side.respond_to?(:playing_now?)
             @focus.tracks? ? poll_tracks : poll_values
           end
           if @focus.tracks? && now - @last_state >= STATE_POLL
