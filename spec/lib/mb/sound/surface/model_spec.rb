@@ -162,6 +162,20 @@ RSpec.describe(MB::Sound::Surface::Model, 'an unrequested snapshot') do
     expect(model.counts[:burst_hands]).to eq(1)
   end
 
+  it "takes keys inside a requested snapshot as their states, never presses (the unit's snapshot sends every key's state)" do
+    now[0] = 400.0
+    model.expect_snapshot(0.3)
+    at(400.01, :page1, :press, nil)   # (a lit key: note-on 127)
+    at(400.02, :page2, :release, nil) # (an unlit one: note-on 0)
+    at(400.03, :encoder1, :value, 0.5)
+    finish(401.0)
+    expect(events.map(&:type)).to eq([:snapshot])
+    expect(model.counts[:snapshot_keys]).to eq(2)
+    expect(model.pressed?(:page1)).to eq(false)
+    at(401.5, :page1, :press, nil) # (after the window: a press)
+    expect(events.last.type).to eq(:press)
+  end
+
   it 'never takes a slow walk over the controls for a burst' do
     (1..8).each { |i| at(300.0 + i * 0.1, :"fader#{i}", :value, 0.3) }
     finish(302.0)

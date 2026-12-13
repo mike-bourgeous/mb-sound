@@ -34,8 +34,11 @@ module MB
       #   (its :snapshot event's raw is :unrequested).  A hand starts one or
       #   two controls at a time and sends many values from each; a unit
       #   sends every control once, back to back: a second value from one
-      #   of them ends the window (a hand after all).  Keys inside its window are
-      #   its states, never presses.
+      #   of them ends the window (a hand after all).
+      # - keys inside any snapshot's window, requested or not, are their
+      #   states, never presses or releases (measured on the unit,
+      #   2026-12-13: its snapshot sends every key's state, note-on 127 for
+      #   a lit one, 0 for the rest).
       #
       # Times come from +clock+ (seconds); #tick runs holds, blinks, and
       # quiet-period ends (the link calls it every few milliseconds).
@@ -302,7 +305,7 @@ module MB
             Event.new(type: :step, control: c, value: value, raw: raw, time: now, shift: shift)
           when :press
             return nil unless c
-            if @unrequested && @snapshot_until && now <= @snapshot_until
+            if @snapshot_until && now <= @snapshot_until
               @counts[:snapshot_keys] += 1 # (a key's state in a snapshot, not a press)
               return nil
             end
@@ -313,7 +316,7 @@ module MB
           when :release
             return nil unless c
             held = @pressed.delete(id)
-            if held.nil? && @unrequested && @snapshot_until && now <= @snapshot_until
+            if held.nil? && @snapshot_until && now <= @snapshot_until
               @counts[:snapshot_keys] += 1
               return nil
             end
