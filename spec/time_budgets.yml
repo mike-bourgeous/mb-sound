@@ -127,3 +127,9 @@ files:
   spec/bin/preset_bench_spec.rb:
     example: 12
     reason: the slow tier's --vs example runs bin/preset_bench.rb as a real process, which renders the preset in this checkout and again through a child process in the other (two Ruby starts and two renders); 18.9-22.0 s at PARALLEL=8 in the Mac container's spec:full in the 2026-10-31 and 2026-11-01 batches, up to 10.9 reference seconds at the idle calibration x2.02 (fix-batch-1101)
+  spec/bin/midi/midi_events_spec.rb:
+    file: 30
+    reason: 11 examples running bin/midi/midi_events.rb as real processes (through a pipe, in a pty, against the dummy JACK server, saving and replaying event logs; about 2 s of startup each); 24.7 s in a PARALLEL=4 quick run on the Linux desktop, 2026-12-12, against the default 20
+  spec/bin/midi/sysex_spec.rb:
+    file: 32
+    reason: 10 examples running bin/midi/sysex.rb as real processes (usage and guesses, captures and paced sends against the dummy JACK server with a simulated device that answers each line; about 2 s of startup each, the slowest example 6.0 s); 27.1 s in a PARALLEL=4 quick run on the Linux desktop, 2026-12-12, against the default 20
