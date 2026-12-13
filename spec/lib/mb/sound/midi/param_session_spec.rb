@@ -252,6 +252,115 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
     end
   end
 
+  # midi-params-2: an encoder that only steps (CC 96/97 after an NRPN
+  # selection, any number in one burst), and parameters that only send
+  # MSBs (the maintainer's "Steps move the knob" and "Treat as 7-bit")
+  describe 'stepping encoders and 7-bit parameters' do
+    def burst(t, n, dir, number: 2)
+      [cc(99, number >> 7, t), cc(98, number & 127, t), *Array.new(n) { cc(dir > 0 ? 96 : 97, 1, t) }]
+    end
+
+    def knob_through(events, seconds: 1.0, buf: 800, **opts)
+      s = session_with(events)
+      k = s.knob(:cut, 0.5, takeover: :jump, smooth: 0, cc: { nrpn: 2 }, **opts)
+      k.listen(s.midi_in)
+      vals = []
+      (seconds * 48000 / buf).ceil.times { s.process_buffer(buf); vals << k.value }
+      [s, k, vals]
+    end
+
+    it 'moves a knob by the sum of every burst of steps, 1/128 of its range each, staying at its ends' do
+      # (bursts of 1, 4, 20, and 64 steps up, then down past the bottom)
+      sizes = [1, 4, 20, 64]
+      events = sizes.each_with_index.flat_map { |n, i| burst(Rational(10 + 40 * i, 1000), n, +1) }
+      events += sizes.each_with_index.flat_map { |n, i| burst(Rational(200 + 40 * i, 1000), n, -1) } + burst(400/1000r, 64, -1)
+      s, k, vals = knob_through(events, seconds: 0.5)
+      ups = sizes.inject([0.5]) { |a, n| a << [a.last + n / 128.0, 1.0].min }
+      expect(vals.uniq.first(4)).to eq(ups.drop(1)) # (from 0.5: +1, +4, +20 steps; +64 stops at the top)
+      expect(ups.last).to eq(1.0)
+      expect(vals.last).to eq(0.0) # (89 down and 64 more: at the bottom, and it stays there)
+      expect(k.cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: 2 }))
+    ensure
+      s&.close
+    end
+
+    it 'takes its step from step: on the binding, printed and saved with it' do
+      s, k, vals = knob_through(burst(10/1000r, 3, +1), seconds: 0.1, step: 1/64r)
+      expect(vals.last).to eq(0.5 + 3 / 64.0)
+      expect(k.spec.to_ruby).to eq('knob :cut, 0.5, cc: { nrpn: 2 }, step: 1/64r, takeover: :jump, smooth: 0.0')
+      expect { s.knob(:bad, 0.5, step: 2) }.to raise_error(ArgumentError, /step: is a fraction/)
+    ensure
+      s&.close
+    end
+
+    it 'moves the same at any buffer size, smoothing included' do
+      events = (0...12).flat_map { |i| burst(Rational(10 + 23 * i, 1000), 1 + i % 5, i.even? ? 1 : -1) }
+      ref = nil
+      [64, 256, 800].each do |buf|
+        s, k, = knob_through(events, seconds: 0.4, buf: buf)
+        k.respec(smooth: 0.005)
+        ref ||= k.value
+        expect(k.value).to eq(ref)
+        s.close
+      end
+    end
+
+    it 'is caught by learn, shown in the history with its last step, and written to an event log line per step' do
+      s = session_with(burst(10/1000r, 4, +1) + burst(60/1000r, 1, -1))
+      k = s.knob(:cut, 0.5, takeover: :jump, smooth: 0)
+      k.listen(s.midi_in)
+      s.learn(:cut)
+      4.times { s.process_buffer(800) }
+      expect(k.cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: 2 }))
+      expect(k.value).to eq(0.5 + 3 / 128.0) # (learned at the first step, which counts as a controller learned moves the knob; 4 up, 1 down)
+      rows = []
+      s.midi_chart.recent(4) { |*r| rows << r }
+      expect(rows.first.values_at(0, 1, 3, 5)).to eq([:nrpn, 2, nil, -1])
+      expect(MB::Sound::MIDI::EventFormat.param_text(MB::Sound::MIDI::ParamDecoder.new.decode(burst(0r, 1, +1), 1r).last)).to eq('nrpn 2 (0:2) +1')
+      path = tmp_path('steps.jsonl')
+      log = MB::Sound::MIDI::EventLog::Writer.create(path, script: 'spec', timing: :file)
+      d = MB::Sound::MIDI::ParamDecoder.new
+      burst(0r, 3, +1).each { |e| log.event(e); d.feed(e); d.emitted.each { |pe| log.derived(pe) } }
+      log.close
+      derived = File.readlines(log.path).map { |l| JSON.parse(l) }.select { |h| h['derived'] }
+      expect(derived.map { |h| h.values_at('number', 'value', 'step') }).to eq([[2, nil, 1]] * 3)
+      expect(derived.map { |h| h['from'] }).to eq([[1, 2, 3], [5], [7]]) # (the selection and each step's own line)
+    ensure
+      s&.close
+    end
+
+    it 'saves and loads step: and bits: 7 in graph documents' do
+      path = tmp_path('steps.mbg.rb')
+      s = session_with([])
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound::GraphIO.save(path, s.knob(:cut, 0.5, cc: { nrpn: 2 }, step: 1/64r) + s.knob(:mod, 0.5, cc: 1, bits: 7))
+      end
+      expect(File.read(path)).to include('knob :cut, 0.5, cc: { nrpn: 2 }, step: 1/64r', 'knob :mod, 0.5, cc: 1, bits: 7')
+      s2 = session_with([])
+      MB::Sound::Session.with_context(session: s2) do
+        knobs = MB::Sound::GraphIO.load(path).graph.grep(MB::Sound::GraphNode::Knob).to_h { |k| [k.name, [k.cc, k.bits, k.spec.step]] }
+        expect(knobs).to eq(cut: [MB::Sound::MIDI::ParamNumber.of({ nrpn: 2 }), nil, 1/64r], mod: [1, 7, nil])
+      end
+    ensure
+      s&.close
+      s2&.close
+    end
+
+    it 'lets a knob following a parameter that only sends MSBs reach its whole range (it stopped at 0.992 before)' do
+      events = [cc(99, 0, 10/1000r), cc(98, 1, 10/1000r), cc(6, 0, 10/1000r), cc(6, 127, 40/1000r)]
+      s = session_with(events)
+      k = s.knob(:lvl, 0.5, takeover: :jump, smooth: 0, cc: { nrpn: 1 })
+      k.listen(s.midi_in)
+      4.times { s.process_buffer(800) }
+      expect(k.value).to eq(1.0) # (16256 / 16383 = 0.992 before midi-params-2)
+      rows = []
+      s.midi_chart.recent(2) { |*r| rows << r }
+      expect(rows.first.values_at(1, 3, 6)).to eq([1, 127 << 7, 7])
+    ensure
+      s&.close
+    end
+  end
+
   describe 'panes and lines' do
     let(:chart) { MB::Sound::MIDI::Chart.new }
 

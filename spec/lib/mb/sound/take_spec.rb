@@ -261,6 +261,46 @@ RSpec.describe(MB::Sound::Take) do
     end
   end
 
+  # midi-params-2: a stepping encoder (CC 96/97 bursts after an NRPN
+  # selection) learned by a knob moves it by every step, and a replay
+  # decodes the same steps on the same frames
+  it 'replays a knob learned on a stepping encoder bit for bit' do
+    ev = MB::Sound::MIDI::Event
+    events = (0..40).flat_map { |i|
+      t = 1 + Rational(i, 29)
+      n = [1, 4, 20, 2, 64][i % 5]
+      dir = i % 3 == 2 ? 0x61 : 0x60
+      [ev.parse([0xb0, 99, 0], time: t), ev.parse([0xb0, 98, 2], time: t)] + Array.new(n) { ev.parse([0xb0, dir, 1], time: t) }
+    }
+    session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
+    lines = {
+      0 => ['knob :enc, 0.5', 'bg :k, knob(:enc) * 0.1, on: :now'],
+      30 => ['learn :enc'],
+    }
+    b = MB::Sound::Take.console_binding
+    out = []
+    MB::Sound.seed(5)
+    t = MB::Sound::Take.new(session: session)
+    200.times do |i|
+      lines.fetch(i, []).each { |code| MB::Sound::Session.with_context(session: session) { t.line(code, b) } }
+      out << session.process_buffer[0].dup
+    end
+    live = SpecBuffers.join(out)
+    expect(session.knobs[:enc].cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: 2 }))
+    expect(live.abs.max).to be > 0.05
+
+    path = tmp_path('steps_take.rb')
+    expect { t.save(path) }.to output(/Saved the take/).to_stdout
+    load path
+    saved = MB::Sound::Take::Replay.last
+    [[t.replay, [800]], [saved, [800]], *slow_tier([[saved, [367, 368]]], keep: 0)].each do |r, sizes|
+      MB::Sound.seed(5)
+      data = replay(r, sizes)
+      diff = (data[0...live.length] - live).abs.max
+      expect(diff).to eq(0), "max difference #{diff} at buffer sizes #{sizes}"
+    end
+  end
+
   # midi-params-1 follow-up: a knob on a plain controller follows its
   # 14-bit pair once the decoder holds the two as one.  A take that starts
   # with the pair already detected replays from an empty classifier, so

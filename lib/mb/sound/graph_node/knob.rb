@@ -73,8 +73,17 @@ module MB
         # as a detected pair (MIDI::ParamDecoder#decodes_pair?), else its
         # 7 bits; +bits: 7+ pins it to 7 bits; +bits: 14+ asks for the pair
         # outright and becomes `cc: [n, n + 32]` (MIDI::ParamNumber).
-        class Spec < Data.define(:name, :default, :unit, :cc, :takeover, :smooth, :param, :bits)
-          def initialize(name:, default: nil, range: nil, curve: nil, unit: nil, cc: nil, takeover: :pickup, smooth: Session::Fades::DECLICK_SECONDS, description: nil, clamp: true, param: nil, bits: nil)
+        #
+        # +step+ (midi-params-2; the maintainer, 2026-12-12: "Steps move the
+        # knob"): how far one unit step of a parameter's Data Increment or
+        # Decrement (CC 96/97: a stepping encoder) moves the knob, a
+        # fraction of its range (PARAM_STEP, 1/128, when nil: 128 clicks
+        # across the range).  Steps move the knob from where it is.
+        class Spec < Data.define(:name, :default, :unit, :cc, :takeover, :smooth, :param, :bits, :step)
+          def initialize(name:, default: nil, range: nil, curve: nil, unit: nil, cc: nil, takeover: :pickup, smooth: Session::Fades::DECLICK_SECONDS, description: nil, clamp: true, param: nil, bits: nil, step: nil)
+            unless step.nil? || (step.is_a?(Numeric) && step.real? && step > 0 && step <= 1)
+              raise ArgumentError, "step: is a fraction of the knob's range for each step of a stepping parameter, above 0 and at most 1 (1/128r by default; got #{step.inspect})"
+            end
             raise ArgumentError, "Knob names must be Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
             cc, bits = Spec.bits_of(cc || param&.cc, bits)
             if curve && !CURVES.key?(curve)
@@ -109,7 +118,7 @@ module MB
             @scale = MB::Sound::Param::Scale.new(lo: lo, hi: hi, curve: c)
             @range = (lo..hi).freeze
             param = param.with(cc: cc) if param.cc != cc
-            super(name: name, default: default, unit: unit&.to_s&.freeze, cc: param.cc, takeover: takeover, smooth: smooth, param: param, bits: bits)
+            super(name: name, default: default, unit: unit&.to_s&.freeze, cc: param.cc, takeover: takeover, smooth: smooth, param: param, bits: bits, step: step)
           end
 
           # [cc, bits] for a knob's controller +cc+ and +bits+ (nil, 7, or
@@ -156,8 +165,8 @@ module MB
           # range:, curve:, unit:, cc:, bits:, takeover:, smooth:): a new
           # declaration when any of the param's fields change.
           def respec(**changes)
-            keep = changes.slice(:takeover, :smooth, :bits)
-            decl = changes.except(:takeover, :smooth, :bits)
+            keep = changes.slice(:takeover, :smooth, :bits, :step)
+            decl = changes.except(:takeover, :smooth, :bits, :step)
             return Spec.new(**to_h.merge(keep)) if decl.empty?
             fields = {
               default: param.typed(default), range: param.implied ? nil : param.range, curve: param.curve == param.default_curve ? nil : param.curve,
@@ -171,7 +180,8 @@ module MB
             if decl.key?(:default) && !decl.key?(:range) && MB::Sound::Param.type_of(decl[:default]) == :number && typed?
               decl = decl.merge(default: param.typed(decl[:default])) # (a plain number for a typed knob: in its base unit)
             end
-            Spec.new(name: name, takeover: takeover, smooth: smooth, bits: keep.key?(:bits) ? keep[:bits] : bits, **fields.merge(decl))
+            Spec.new(name: name, takeover: takeover, smooth: smooth, bits: keep.key?(:bits) ? keep[:bits] : bits, step: keep.key?(:step) ? keep[:step] : step,
+                     **fields.merge(decl))
           end
 
           # The 0..1 position of +value+ (a number or a Numo::DFloat) in the
@@ -232,6 +242,7 @@ module MB
             lit = literal || MB::Sound::Param.method(:literal)
             options = []
             options << 'bits: 7' if bits == 7 && cc
+            options << "step: #{lit.(step)}" if step
             options << "takeover: #{takeover.inspect}" unless takeover == :pickup
             options << "smooth: #{lit.(smooth)}" unless smooth == Session::Fades::DECLICK_SECONDS
             parts = param.declaration_args(value: param.typed(value), literal: lit, cc: cc, description: description, options: options)
@@ -276,7 +287,14 @@ module MB
 
         # A MIDI controller move landing on frame +start+: +position+ (0..1)
         # from controller +cc+.
-        Move = Struct.new(:start, :position, :cc)
+        # (+delta+: a step of a stepping parameter, a fraction of the range
+        # to move from where the knob is; +position+ nil then)
+        Move = Struct.new(:start, :position, :cc, :delta)
+
+        # How far one unit step of a stepping parameter moves a knob
+        # without its own +step:+ (Spec): 1/128 of its range, so an encoder
+        # sending one step per click turns it across in 128 clicks.
+        PARAM_STEP = 1/128r
 
         # Reads a knob for one consumer (see Knob#get_sampler): the values of
         # the buffer its Session is rendering, or (outside a Session) the
@@ -501,6 +519,8 @@ module MB
           @midi = nil
           @learning = nil
           @learn_bits = nil
+          @step_segment = nil # (the segment the last controller move made, and its position: steps add up from there)
+          @step_position = nil
           @picked_up = false
           @cc_position = nil
           @lock = Mutex.new
@@ -1239,7 +1259,13 @@ module MB
               next unless e.type == :cc && e.note == cc
             end
 
-            mv = Move.new(frame + off, e.value.to_f, e.note)
+            mv = if e.type == :param && e.param.step
+                   # (a step moves the knob from where it is, by its own
+                   # step size; midi-params-2)
+                   Move.new(frame + off, nil, e.note, e.param.step * (@spec.step || PARAM_STEP))
+                 else
+                   Move.new(frame + off, e.value.to_f, e.note, nil)
+                 end
             idx = @pending.bsearch_index { |s| s.start > mv.start } || @pending.length
             @pending.insert(idx, mv)
           end
@@ -1294,6 +1320,14 @@ module MB
         # The segment a controller move starts (nil if a :pickup controller
         # hasn't caught the knob yet).
         def move_segment(mv)
+          if mv.delta
+            # (from the last controller move's position while its segment
+            # plays, so steps in one burst add up exactly; else from where
+            # the knob is; an end stays an end)
+            base = @segment.equal?(@step_segment) && @step_position ? @step_position : @spec.position(@value).to_f
+            mv.position = (base + mv.delta).clamp(0.0, 1.0).to_f
+            @picked_up = true
+          end
           prev = @cc_position
           @cc_position = mv.position
 
@@ -1307,11 +1341,14 @@ module MB
 
           value = @spec.value(mv.position.clamp(0.0, 1.0))
           frames = (@spec.smooth * @sample_rate).round
-          if frames > 1
-            Ramp.new(mv.start, frames, @spec.clamp(value), nil, nil)
-          else
-            Hold.new(mv.start, @spec.clamp(value))
-          end
+          seg = if frames > 1
+                  Ramp.new(mv.start, frames, @spec.clamp(value), nil, nil)
+                else
+                  Hold.new(mv.start, @spec.clamp(value))
+                end
+          @step_segment = seg
+          @step_position = mv.position.clamp(0.0, 1.0)
+          seg
         end
       end
     end
