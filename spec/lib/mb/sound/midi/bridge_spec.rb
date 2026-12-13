@@ -320,6 +320,8 @@ RSpec.describe(MB::Sound::MIDI::Bridge) do
       expect(b.any?).to eq(false)
       expect { i.read_raw }.to output(/MIDI bridge bridge:mbspec_bridge:mbspec_surface_out: the host ended: the host stopped \(Ctrl-C\); no more messages from it/).to_stderr
       expect { i.read_raw }.not_to output.to_stderr
+      # (the reader of why it ended, public: a private writer once had its name)
+      expect(i.instance_variable_get(:@input).ended).to eq('the host ended: the host stopped (Ctrl-C)')
       expect { o.write([0xB0, 1, 1]) }.to raise_error(MB::Sound::MIDI::Bridge::Closed, /ended: the host ended: the host stopped \(Ctrl-C\)/)
       expect { MB::Sound::MIDI::Input.new(connect: 'mbspec_surface', api: :bridge) }.to output(/No MIDI source matches/).to_stderr
         .and raise_error(ArgumentError, /no virtual port/)
@@ -333,6 +335,7 @@ RSpec.describe(MB::Sound::MIDI::Bridge) do
       @host_thread.join(2)
       expect(@host.ended).to eq('the hub ended: the hub was stopped (TERM)')
       expect { o.write([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]) }.to raise_error(MB::Sound::MIDI::Bridge::Closed, /the hub was stopped/)
+      expect(o.instance_variable_get(:@output).ended).to eq('the hub was stopped (TERM)')
     end
 
     it 'forgets a client that ends, even one waiting for an answer' do
