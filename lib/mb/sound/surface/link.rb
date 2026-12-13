@@ -47,6 +47,7 @@ module MB
           @decoder = MIDI::ParamDecoder.new(detect: :off)
           @stamper = MIDI::Bridge::Stamper.new
           @assembler = MIDI::SysEx::Assembler.new
+          @raw = [] # (read into, reused: MIDI::Input#read_raw_into)
           @origin = @clock.call
           @taps = []
           @tap_lock = Mutex.new
@@ -141,14 +142,18 @@ module MB
         # what is due.
         def step
           now = @clock.call
-          raw = @input.read_raw
-          msgs = @stamper.stamp(raw, now: now, frames: @input.frame_times?, rate: @input.frame_rate)
-          msgs.each_with_index do |(t, data), i|
-            take(t, data)
+          # (into a list of its own, reused: no Array or String per message)
+          n = @input.read_raw_into(@raw)
+          msgs = @stamper.stamp(@raw, now: now, frames: @input.frame_times?, rate: @input.frame_rate, count: n)
+          i = 0
+          while i < n
+            m = msgs[i]
+            take(m[0], m[1])
             # (a burst, e.g. a snapshot or eight faders at once: let the render
             # thread have the GVL between every 16 messages; measured: a busy
             # pass held it up to ~3 ms)
             Thread.pass if i & 15 == 15
+            i += 1
           end
           if @decoder.pending?
             # (a half whose other half never came: out at the end of its window)

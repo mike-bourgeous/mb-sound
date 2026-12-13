@@ -293,6 +293,38 @@ module MB
 
         NO_EVENTS = [].freeze
 
+        # Like #read_raw, into +list+ (an Array the caller keeps and passes
+        # again): list[0, count] are the messages, [time, bytes] each, and
+        # count is returned.  The pairs and Strings +list+ already holds are
+        # reused (FastMIDI::Input#read_into, FastAudio::JackMIDIInput
+        # #read_into), so a poll allocates nothing, idle or busy, once
+        # +list+ has grown to a read's length; entries past count are
+        # stale.  Copy a String to keep it.  A bridged input (no C reader)
+        # stores its new pairs in +list+.
+        def read_raw_into(list)
+          return copy_into(list, read_raw) unless @input.respond_to?(:read_into)
+
+          n = @input.read_into(list)
+          warn_repeats if @api == :jack && @input.repeated != 0
+          n
+        rescue FastAudio::Error
+          raise unless reconnect_needed?
+
+          Reconnector.stopped(self)
+          0
+        end
+
+        # (see #read_raw_into)
+        def copy_into(list, raw)
+          i = 0
+          while i < raw.length
+            list[i] = raw[i]
+            i += 1
+          end
+          i
+        end
+        private :copy_into
+
         # True if this input has to #reopen to receive again: its JACK port
         # went with a shared client that the server dropped (Reconnector).
         # RtMidi inputs (ALSA sequencer, CoreMIDI) don't depend on an audio

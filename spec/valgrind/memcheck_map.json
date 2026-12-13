@@ -1,6 +1,6 @@
 {
   "about": "Extensions (and their methods) each memcheck spec file calls, and the ext/ structure they were recorded against; `rake memcheck:map` regenerates it.  See spec/valgrind/memcheck_selection.rb.",
-  "generated": "2026-12-12",
+  "generated": "2026-12-13",
   "specs": {
     "gems/mb-term/spec/native_spec.rb": {
       "fast_term": [
@@ -157,6 +157,7 @@
         "FastAudio::JackMIDIInput#initialize",
         "FastAudio::JackMIDIInput#port_name",
         "FastAudio::JackMIDIInput#read",
+        "FastAudio::JackMIDIInput#read_into",
         "FastAudio::JackMIDIInput#stats",
         "FastAudio::JackMIDIOutput#close",
         "FastAudio::JackMIDIOutput#initialize",
@@ -360,6 +361,7 @@
         "FastMIDI::Input#max_message",
         "FastMIDI::Input#ports",
         "FastMIDI::Input#read",
+        "FastMIDI::Input#read_into",
         "FastMIDI::Output#close",
         "FastMIDI::Output#send_bytes",
         "FastMIDI::Output.new"
@@ -1707,13 +1709,16 @@
         "FastAudio.jack_generation",
         "FastAudio.jack_graph_changes",
         "FastAudio.jack_info",
+        "FastAudio.jack_lost?",
         "FastAudio.jack_open",
         "FastAudio.jack_period_changes",
         "FastAudio.jack_ports",
         "FastAudio.jack_server?",
+        "FastAudio.jack_wait_graph",
         "FastAudio.jack_wake_graph",
         "FastAudio::Capture#backend",
         "FastAudio::Capture#close",
+        "FastAudio::Capture#closed?",
         "FastAudio::Capture#device_name",
         "FastAudio::Capture#device_rate",
         "FastAudio::Capture#initialize",
@@ -1725,11 +1730,13 @@
         "FastAudio::Capture#resampling?",
         "FastAudio::Capture#sample_rate",
         "FastAudio::JackMIDIInput#close",
+        "FastAudio::JackMIDIInput#closed?",
         "FastAudio::JackMIDIInput#initialize",
         "FastAudio::JackMIDIOutput#close",
         "FastAudio::JackMIDIOutput#initialize",
         "FastAudio::Playback#backend",
         "FastAudio::Playback#close",
+        "FastAudio::Playback#closed?",
         "FastAudio::Playback#device_name",
         "FastAudio::Playback#device_rate",
         "FastAudio::Playback#initialize",
@@ -1741,6 +1748,7 @@
         "FastAudio::Playback#repeated",
         "FastAudio::Playback#resampling?",
         "FastAudio::Playback#sample_rate",
+        "FastAudio::Playback#stopped?",
         "FastAudio::Playback#underruns",
         "FastAudio::Playback#write"
       ],
@@ -1779,6 +1787,7 @@
         "FastAudio::JackMIDIInput#initialize",
         "FastAudio::JackMIDIInput#port_name",
         "FastAudio::JackMIDIInput#read",
+        "FastAudio::JackMIDIInput#read_into",
         "FastAudio::JackMIDIInput#repeated"
       ],
       "fast_midi": [
@@ -2475,8 +2484,6 @@
         "FastUI::GVLYield.priority"
       ],
       "fast_wavetable": [
-        "FastWavetable.half_means",
-        "FastWavetable.harmonic_spectra",
         "FastWavetable.oscillate",
         "FastWavetable.shape"
       ]
@@ -2754,6 +2761,7 @@
         "ext/mb/sound/fast_audio/mb_midi_timed.h",
         "ext/mb/sound/fast_audio/mb_miniaudio.h",
         "ext/mb/sound/fast_audio/miniaudio.h",
+        "ext/mb/sound/include/mb_midi_read.h",
         "ext/mb/sound/include/mb_thread_sched.h"
       ],
       "depend": {
@@ -2764,6 +2772,7 @@
           "ext/mb/sound/fast_audio/mb_midi_timed.h",
           "ext/mb/sound/fast_audio/mb_miniaudio.h",
           "ext/mb/sound/fast_audio/miniaudio.h",
+          "ext/mb/sound/include/mb_midi_read.h",
           "ext/mb/sound/include/mb_thread_sched.h"
         ],
         "mb_jack.o": [
@@ -3036,7 +3045,8 @@
         "ext/mb/sound/fast_midi/RtMidi.cpp",
         "ext/mb/sound/fast_midi/RtMidi.h",
         "ext/mb/sound/fast_midi/rtmidi_build.h",
-        "ext/mb/sound/fast_midi/rtmidi_c.h"
+        "ext/mb/sound/fast_midi/rtmidi_c.h",
+        "ext/mb/sound/include/mb_midi_read.h"
       ],
       "depend": {
         "RtMidi.o": [
@@ -3046,7 +3056,8 @@
         "fast_midi.o": [
           "ext/mb/sound/fast_midi/fast_midi.c",
           "ext/mb/sound/fast_midi/rtmidi_build.h",
-          "ext/mb/sound/fast_midi/rtmidi_c.h"
+          "ext/mb/sound/fast_midi/rtmidi_c.h",
+          "ext/mb/sound/include/mb_midi_read.h"
         ],
         "rtmidi_build.o": [
           "ext/mb/sound/fast_midi/RtMidi.cpp",

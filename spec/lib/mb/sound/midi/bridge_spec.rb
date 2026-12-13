@@ -61,6 +61,15 @@ RSpec.describe(MB::Sound::MIDI::Bridge) do
       expect(s.stamp([], now: 10.06)).to eq([])
     end
 
+    it 'stamps only the first count entries of a reused list' do
+      s = described_class.new
+      list = [[0.0, 'a'], [0.01, 'b'], [99.0, 'stale']]
+      expect(s.stamp(list, now: 10.0, count: 2)).to equal(list)
+      expect(list.map(&:first)).to eq([10.0, 10.0, 99.0])
+      expect(s.stamp(list, now: 10.5, count: 0)).to equal(list)
+      expect(list.map(&:first)).to eq([10.0, 10.0, 99.0])
+    end
+
     it 'reads JACK frame times across the 32-bit wrap' do
       s = described_class.new
       s.stamp([[0xFFFF_FF00, 'a']], now: 5.0, frames: true, rate: 48_000)
