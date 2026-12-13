@@ -1864,7 +1864,10 @@ module MB
         with 33) is learned as itself, `cc: 1`, and follows the pair's
         14 bits once the input shows they belong together (`knobs` says
         "following 14-bit pairs"); `learn :cut, bits: 14` asks for the
-        pair at once (`cc: [1, 33]`), `bits: 7` pins 7 bits.  Turns
+        pair at once (`cc: [1, 33]`), `bits: 7` pins 7 bits.  An encoder
+        that steps a parameter (Data Increment/Decrement) moves its knob
+        1/128 of the range per step (`step: 1/64r` on the knob for more).
+        Turns
         are journaled and undoable.  Read a knob before defining it and it
         starts at 0.5 of 0..1 (with a note); `knob :cut,
         (100.hz..8000.hz).at(800.hz)` later sets it up, and whatever reads
