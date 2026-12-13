@@ -94,6 +94,21 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       expect { s.load_mapping(:mine) }.to raise_error(StandardError, /system/)
     end
 
+    it 'says when the device goes and connects again when it is back (the port watch)' do
+      stub_const('MB::Sound::SurfaceMethods::Console::WATCH', 0.05)
+      said = []
+      allow(MB::Sound::Internal).to receive(:console_puts) { |t| said << t }
+      s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf, setup: false)
+      expect(s.link.input).to be_a(MB::Sound::MIDI::Input) # (a private method of the link once hid it)
+      @surface.close
+      @surface = nil
+      wait_until!('the watch to see it go', timeout: 5, poll: 0.01) { said.any? { |t| t.include?('went away') } }
+      expect(said.grep(/went away/).first).to eq("surface: #{s.link.name} went away; mb-sound connects again when it is back")
+      @surface = FakeSurface.new('mbspec_unit')
+      wait_until!('the watch to see it back', timeout: 15, poll: 0.01) { said.any? { |t| t.include?(' is back: ') } }
+      expect(said.grep(/ is back: /).first).to match(/\Asurface: .* is back: sysex: sent 235 messages/)
+    end
+
     it "shows each focus's layout with the :surface pane when asked to (follow_ui), only while a tiled screen is up" do
       tiles = Struct.new(:layout_name, :panes, :active) do
         def active? = active

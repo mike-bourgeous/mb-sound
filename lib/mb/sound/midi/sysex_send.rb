@@ -247,6 +247,11 @@ module MB
                 return
               end
             end
+            if (gone = device_gone)
+              # (a bridge whose host's device went: no reply can come)
+              @lock.synchronize { finish(:error, "message #{i + 1}#{label(sent)}: no reply: the bridge's host says #{gone}") }
+              return
+            end
             if @clock.call >= deadline
               hint = @replies == 0 && @no_reply_hint ? @no_reply_hint : "is the device's MIDI out connected?"
               @lock.synchronize { finish(:error, "no reply to message #{i + 1}#{label(sent)} within #{@reply_timeout} s (#{hint})") }
@@ -254,6 +259,16 @@ module MB
             end
             @sleeper.call(POLL)
           end
+        end
+
+        # The bridge's host's reason while its device is gone (through the
+        # output or the reply input), else nil.
+        def device_gone
+          [@output, @input].each do |x|
+            g = x.respond_to?(:device_gone) && x.device_gone
+            return g if g
+          end
+          nil
         end
 
         # What the handshake says message bytes are (e.g. a BCL line), in

@@ -30,6 +30,8 @@ module MB
           @input = MIDI::Input.new(connect: connect, api: api, from_env: false, max_message: 1 << 20, queue_size: 4096)
           unless @input.connected_to
             @input.close
+            gone = MIDI::Bridge.hubs.find { |h| h['device'] == 'gone' && h['in'].to_s.include?(connect.to_s) }
+            raise ArgumentError, "the bridge's host for #{MIDI::Bridge::PREFIX}#{gone['in']} says #{MIDI::Bridge::DEVICE_GONE}" if gone
             raise ArgumentError, "no MIDI source matches #{connect.inspect} for the surface (midi_ports lists them)"
           end
           begin
@@ -248,7 +250,7 @@ module MB
           unless @assembler.receiving? || data.getbyte(0) == 0xF0
             r = @profile.decode_raw(data, @raw_state)
             return if r == :part
-            return input(r[0], r[1], r[2], r[3], t) if r # (r may be the profile's reused Array)
+            return take_input(r[0], r[1], r[2], r[3], t) if r # (r may be the profile's reused Array)
           end
           time = Rational(((t - @origin) * 1_000_000).round, 1_000_000)
           if data.getbyte(0) == 0xF0 || @assembler.receiving?
@@ -278,7 +280,7 @@ module MB
 
           r = @profile.decode(e)
           if r
-            input(*r, t)
+            take_input(*r, t)
           else
             @model.input(nil, :stray, e.bytes, raw: e.type, time: t)
           end
@@ -286,7 +288,9 @@ module MB
 
         # One decoded input: values held for the end of the pass (see
         # #flush_moves), the rest to the model at once.
-        def input(id, type, value, raw, t)
+        # (named so: a private #input hid the public reader of the device's
+        # MIDI::Input, so the surface's watch never saw a port go)
+        def take_input(id, type, value, raw, t)
           if type == :value
               # (moves of one control in one pass: only the latest goes on,
               # so a burst after a stall costs one session move per control;
@@ -334,6 +338,7 @@ module MB
 
           def connected_to = @output.connected_to
           def port = @output.port
+          def device_gone = @output.device_gone
         end
 
         # SysEx from the device for one reader (MIDI::Input's #read_raw:
@@ -346,6 +351,8 @@ module MB
           end
 
           def push(bytes) = @queue << bytes
+
+          def device_gone = @link.input.device_gone
 
           def read_raw
             out = []

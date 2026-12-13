@@ -34,6 +34,8 @@ module MB
             @server = nil
             @socket_path = nil
             @info_path = nil
+            @info = nil
+            @device_line = nil
             @wake_r, @wake_w = IO.pipe
           end
 
@@ -94,11 +96,28 @@ module MB
             end
             @server = UNIXServer.new(@socket_path)
             @info_path = File.join(@dir, "#{slug}.json")
-            info = { 'version' => VERSION, 'pid' => Process.pid, 'socket' => @socket_path, 'slug' => slug,
-                     'in' => b['in'], 'out' => b['out'], 'api' => b['api'] }
+            @info = { 'version' => VERSION, 'pid' => Process.pid, 'socket' => @socket_path, 'slug' => slug,
+                      'in' => b['in'], 'out' => b['out'], 'api' => b['api'], 'device' => 'present' }
+            write_info
+          end
+
+          # The info file (MIDI::Bridge.hubs reads it), written whole.
+          def write_info
             tmp = "#{@info_path}.#{Process.pid}.tmp"
-            File.write(tmp, JSON.generate(info))
+            File.write(tmp, JSON.generate(@info))
             File.rename(tmp, @info_path)
+          end
+
+          # The host says its device went or came back: the info file (port
+          # listings leave a gone device out), every client, the terminal.
+          def device_state(h, text)
+            gone = h['state'] == 'gone'
+            @info['device'] = gone ? 'gone' : 'present'
+            write_info
+            @device_line = gone ? text : nil
+            @clients.each_key { |s| send_client(s, text) }
+            @save&.write(text)
+            say(gone ? "the host says #{h['reason'] || DEVICE_GONE}; #{PREFIX}#{@header.dig('bridge', 'in')} is out of the port lists until it is back" : "the host says the device is back: #{PREFIX}#{@header.dig('bridge', 'in')} is listed again")
           end
 
           def loop_once
@@ -138,6 +157,8 @@ module MB
                   @save&.write(text) if h['bridge'] == 'refused'
                 when 'bye'
                   stop("the host ended: #{h['reason']}")
+                when 'device'
+                  device_state(h, text)
                 else
                   if h.key?('notice')
                     @clients.each_key { |s| send_client(s, text) }
@@ -168,6 +189,7 @@ module MB
                 c[:wants] = h['wants'] == 'in' ? 'in' : 'out'
                 c[:pid] = h['pid']
                 send_client(sock, @header_text)
+                send_client(sock, @device_line) if @device_line # (a client's first look tells the truth)
                 announce
               end
             end

@@ -75,27 +75,26 @@ module MB
           # +device+ ([input, output]: objects with MIDI::Input's and
           # MIDI::Output's methods) replaces opening +port+ (specs: an
           # RtMidi-style input that sends deltas).
+          # +watch+: a callable answering whether the device is there (true,
+          # false, nil for "can't tell") instead of its API's port listing
+          # (specs: a device a spec unplugs).
           def initialize(port, link_in:, link_out:, api: nil, allow: [], out: nil, err: $stderr, script: 'midi_bridge.rb', status: nil, own: false,
-                         device: nil)
+                         device: nil, watch: nil, color: nil, clock: nil)
             @policy = Policy.new(allow)
             @err = err
             @status = status.nil? ? err.respond_to?(:tty?) && err.tty? : status
+            @own = own
+            @injected = !device.nil?
             if device
               @input, @output = device
             else
-              in_port = Ports.find(port, :in, api: api, own: own)
-              out_port = Ports.find(out || port, :out, api: api, own: own)
-              [in_port, out_port].each do |p|
-                raise ArgumentError, "#{p.name} is a bridged port already: run the bridge where the device is plugged in" if p.api == :bridge
-              end
-              @input = Input.new(connect: in_port.name, api: in_port.api, from_env: false, max_message: 1 << 20)
-              begin
-                @output = Output.new(connect: out_port.name, api: out_port.api, same_key: :raw)
-              rescue StandardError
-                @input.close
-                raise
-              end
+              open_device(port, out, api)
             end
+            @in_name = @input.connected_to
+            @out_name = @output.connected_to
+            @api = @input.api
+            @gone = nil
+            @watch = PortWatch.new(@in_name, api: @api, lister: watch || (@injected ? -> { true } : nil))
             @link = LineIO.new(link_in, link_out)
             @origin = MB::U.clock_now
             @stamper = Stamper.new
@@ -106,8 +105,9 @@ module MB
             @clients = 0
             @connected = false
             @ended = nil
-            @shown = 0
-            @status_text = nil
+            @started = MB::U.clock_now
+            @display = HostDisplay.new(err, color: color.nil? ? ColorPolicy.color?(err) : color, clock: clock) { display_header }
+            @display.start if @status
             @closed = false
             @script = script
             @link.write_line(header)
@@ -129,6 +129,10 @@ module MB
           # True once the hub said hello.
           def connected? = @connected
 
+          # Why the device is gone (Bridge::DEVICE_GONE, or a write's
+          # failure), or nil while it is there.
+          def device_gone = @gone
+
           # Runs until the link ends, the hub says bye, or #stop (or an
           # Interrupt: the caller's).  Returns the reason it ended.
           def run
@@ -140,12 +144,13 @@ module MB
           end
 
           # One pass: messages from the device to the link, lines from the
-          # link to the device, the status line.
+          # link to the device, the status line; whether the device is still
+          # there (MIDI::PortWatch, once a second).
           def step
-            read_device
+            watch_device
+            read_device unless @gone
             read_link
             @link.flush_some
-            show_status
           end
 
           # Ends the run (from another thread, or before #close).
@@ -160,7 +165,7 @@ module MB
 
             @closed = true
             stop(reason) if reason
-            clear_status
+            @display.stop
             @link.write_line({ 'bridge' => 'bye', 'reason' => @ended || 'the host stopped' })
             @link.flush(1.0)
             begin
@@ -176,7 +181,8 @@ module MB
           def summary
             n = ->(c, word) { "#{c} #{word}#{'s' unless c == 1}" }
             lines = ["midi bridge: ended: #{@ended || 'stopped'}",
-                     "  from the device: #{n.(@counts[:in], 'message')}; to it: #{@counts[:out]} sent, #{@counts[:refused]} refused"]
+                     "  from the device: #{n.(@counts[:in], 'message')}; to it: #{@counts[:out]} sent, #{@counts[:refused]} refused",
+                     *@display.summary]
             lines << "  #{@counts[:dropped]} messages from the device dropped (the link was full)" if @counts[:dropped] > 0
             @refusals.each { |klass, (n, reason)| lines << "    #{klass}: #{n} (#{reason})" }
             lines
@@ -206,6 +212,7 @@ module MB
             h['complete'] = false unless complete
             @link.write_line(h)
             @counts[:in] += 1
+            @display.count(HostDisplay.row_of(bytes, :from), :from)
           end
 
           def read_link
@@ -228,14 +235,20 @@ module MB
           end
 
           def send_to_device(id, bytes)
+            return refuse(id, bytes, :device, @gone) if @gone
+
             v = @policy.check(bytes)
             if v.ok
               begin
                 @output.write(bytes)
               rescue StandardError => e
-                return refuse(id, bytes, v.klass, "the device's port failed: #{e.message}")
+                # (a port its API refuses a write to: gone as far as anyone
+                # can tell; the watch says when it is listed and opens again)
+                mark_gone("#{DEVICE_GONE}; its port refused a write: #{e.message}") if @watch.gone!
+                return refuse(id, bytes, :device, @gone || DEVICE_GONE)
               end
               @counts[:out] += 1
+              @display.count(HostDisplay.row_of(bytes, :to, v.klass), :to)
               @link.write_line({ 'bridge' => 'ok', 'id' => id }) if Bridge.checked?(bytes)
             else
               refuse(id, bytes, v.klass, v.reason)
@@ -244,6 +257,7 @@ module MB
 
           def refuse(id, bytes, klass, reason)
             @counts[:refused] += 1
+            @display.count(HostDisplay.row_of(bytes, :to, klass), :refused)
             r = @refusals[klass]
             r[0] += 1
             r[1] = reason
@@ -252,39 +266,79 @@ module MB
             @link.write_line({ 'bridge' => 'refused', 'id' => id, 'class' => klass.to_s, 'reason' => reason })
           end
 
-          # Prints a line above the status line.
-          def say(text)
-            clear_status
-            @err.puts(text)
-            @shown = 0
+          # The device's ports, found by name and opened (+port+ part of the
+          # name, +out+ the destination's when it differs).
+          def open_device(port, out, api)
+            in_port = Ports.find(port, :in, api: api, own: @own)
+            out_port = Ports.find(out || port, :out, api: api, own: @own)
+            [in_port, out_port].each do |p|
+              raise ArgumentError, "#{p.name} is a bridged port already: run the bridge where the device is plugged in" if p.api == :bridge
+            end
+            @input = Input.new(connect: in_port.name, api: in_port.api, from_env: false, max_message: 1 << 20)
+            begin
+              @output = Output.new(connect: out_port.name, api: out_port.api, same_key: :raw)
+            rescue StandardError
+              @input.close
+              raise
+            end
           end
 
-          def status_text
+          # The device went (its port no longer listed) or came back.
+          def watch_device
+            case @watch.poll
+            when :gone then mark_gone(DEVICE_GONE)
+            when :back then device_back
+            end
+          end
+
+          def mark_gone(reason)
+            @gone = reason
+            @counts[:gone] += 1
+            say "midi bridge: #{reason}: #{@in_name}; sends are refused until it is back"
+            @link.write_line({ 'bridge' => 'device', 'state' => 'gone', 'reason' => reason })
+            return if @injected
+
+            # (its ports closed: the API's subscription to a dead port goes)
+            [@output, @input].each do |io|
+              io.close
+            rescue StandardError
+              nil
+            end
+          end
+
+          def device_back
+            unless @injected
+              begin
+                open_device(@in_name, @out_name, @api)
+              rescue StandardError => e
+                say "midi bridge: #{@in_name} is listed again but did not open (#{e.message}); trying again"
+                @watch.gone!
+                return
+              end
+            end
+            @gone = nil
+            @stamper = Stamper.new
+            @assembler = SysEx::Assembler.new
+            say "midi bridge: the device is back: #{@in_name}"
+            @link.write_line({ 'bridge' => 'device', 'state' => 'back' })
+          end
+
+          # Prints a line above the status table (HostDisplay).
+          def say(text)
+            @status ? @display.say(text) : @err.puts(text)
+          end
+
+          # The status table's header parts (from the painter's thread).
+          def display_header
+            up = ((MB::U.clock_now - @started) / 60).floor
             [
-              "midi bridge: #{@input.connected_to} (#{@input.api})",
+              "#{@in_name} (#{@api})",
+              @gone ? (@gone == DEVICE_GONE ? 'DEVICE GONE (unplugged or powered off)' : "DEVICE GONE: #{@gone.delete_prefix("#{DEVICE_GONE}; ")}") : nil,
               @connected ? 'hub up' : 'waiting for the hub',
               "#{@clients} client#{'s' unless @clients == 1}",
-              "from the device #{@counts[:in]}", "to it #{@counts[:out]}", "refused #{@counts[:refused]}",
-            ].join(' | ')
-          end
-
-          def show_status
-            return unless @status
-
-            now = MB::U.clock_now
-            return if now - @shown < 0.5
-
-            @shown = now
-            @status_text = status_text
-            @err.print("\r\e[K#{@status_text}")
-            @err.flush
-          end
-
-          def clear_status
-            return unless @status && @status_text
-
-            @err.print("\r\e[K")
-            @status_text = nil
+              "up #{up} min",
+              "allow #{@policy.allow.empty? ? 'the defaults' : @policy.allow.join(',')}",
+            ].compact
           end
         end
       end

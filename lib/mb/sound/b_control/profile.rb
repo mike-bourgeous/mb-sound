@@ -35,8 +35,10 @@ module MB
       #   127, momentary (`toggleoff`: note-on at press, note-on 0 at
       #   release) [15.5]: encoder pushes 1-8, the strip rows 33-40 and
       #   41-48, the user keys 49-52, the page keys 57-60.  An incoming
-      #   note-on above velocity 63 lights a button, 63 or less clears it;
-      #   the host sends 127 and 0 only.
+      #   note-on above velocity 63 lights a button, 63 or less clears it
+      #   (the document's "above the button's velocity div 2"; seen on the
+      #   unit, 2026-12-13: of 50, 51, 63, and 64 only 64 lit); the host
+      #   sends 127 and 0 only.
       # - `.showvalue off` everywhere: the four-digit display cannot show
       #   14-bit values (10000 shows as 0000) [14.2].
       # - No `$global` section (the unit's global settings are the
@@ -66,21 +68,40 @@ module MB
         # question for the maintainer.
         RESOLUTION = [2048, 4096, 8192, 16_384].freeze
 
-        # Ring styles by surface value kind (Surface::RingStyle::KINDS) as
-        # the unit names them (`.mode`, MIDI Implementation 17.2; the
-        # manual's descriptions: 12dot moves in half steps between two
-        # LEDs, bar fills from the left, spread from the top center to
-        # both sides, pan from the top center to one side, qual is spread
-        # backward, cut lights all and goes out with the value, damp fans
-        # out from the right).
+        # The ring styles: the BCL keyword written to a preset (`.mode`,
+        # MIDI Implementation 17.2) => [the unit's display name when editing
+        # (the owner's manual, 4.3), what it shows].  "12dot" is "one or two
+        # dots" (an in-between position lights two LEDs; the manual's 2d), not
+        # twelve (the maintainer, 2026-12-13); the "/off" variants (the
+        # manual's "-") show nothing at zero, for params whose zero means
+        # "nothing".
+        RING_STYLE_NAMES = {
+          'off' => ['OFF', 'no LEDs'],
+          '1dot' => ['1d', 'one dot'],
+          '1dot/off' => ['1d-', 'one dot, none at zero'],
+          '12dot' => ['2d', 'one or two dots (an in-between position lights two)'],
+          '12dot/off' => ['2d-', 'one or two dots, none at zero'],
+          'bar' => ['Bar', 'a bar filling from the left'],
+          'bar/off' => ['Bar-', 'a bar filling from the left, none at zero'],
+          'spread' => ['Sprd', 'out from the top center to both sides as it rises'],
+          'pan' => ['Pan', 'from the top center to the left or right'],
+          'qual' => ['Qual', 'spread backward: in toward the top center as it rises'],
+          'cut' => ['Cut', 'all lit at zero, going out from the left as it rises (a bar from the right end)'],
+          'damp' => ['Damp', 'a reverse bar: fanning out from the right end to the left as it rises'],
+        }.freeze
+
+        # Ring styles by surface value kind (Surface::RingStyle::KINDS and
+        # DISPLAY_KINDS), BCL keywords (RING_STYLE_NAMES): the maintainer's
+        # assignments from looking at the unit (2026-12-13; see RingStyle).
+        # A param whose zero should show nothing can take a "/off" variant.
         RING_STYLES = {
-          steps: '1dot', pan: 'pan', width: 'spread', level: 'bar', cutoff: 'cut',
-          resonance: 'qual', damping: 'damp', generic: '12dot',
+          steps: '1dot', pan: 'pan', width: 'spread', quality: 'qual', level: 'bar', lowpass: 'bar', highpass: 'cut',
+          generic: '12dot', reduction: 'damp',
         }.freeze
 
         # The base preset's ring style per encoder: E1-7 show a param of
         # the page (fine control of the fader's param, or a param of its
-        # own in wide view): 12dot, the one style honest for any value
+        # own in wide view): 12dot (2d, one or two dots), the one style honest for any value
         # (finest steps, no fill that means "more"); E8 is the master
         # column's phones level: bar.
         BASE_RINGS = { 1 => '12dot', 2 => '12dot', 3 => '12dot', 4 => '12dot', 5 => '12dot', 6 => '12dot', 7 => '12dot', 8 => 'bar' }.freeze
@@ -365,7 +386,10 @@ module MB
           return status if status.start_with?('sysex: sent')
 
           n = status[/after (\d+) of/, 1].to_i
-          state = if n.zero? || status.include?('no reply to message 1 ')
+          state = if status.include?(MIDI::Bridge::DEVICE_GONE)
+                    "The bridge's host says the device is gone (unplugged or powered off)#{n > 1 ? ", after #{n - 1} line#{'s' unless n == 2} it accepted" : ': its working preset is as it was'}; " \
+                      'when it is back the surface connects again and uploads the base preset.'
+                  elsif n.zero? || status.include?('no reply to message 1 ')
                     'The unit answered nothing: its working preset is as it was (is it showing its preset number, not a menu? ' \
                       'sysex.probe to: "BCF2000" checks the route; behind PipeWire\'s JACK, surface "BCF2000", api: :alsa).'
                   else

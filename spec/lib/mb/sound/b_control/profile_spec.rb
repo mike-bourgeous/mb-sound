@@ -83,7 +83,7 @@ RSpec.describe(MB::Sound::BControl::Profile) do
   end
 
   it 'keeps a ring style per value kind as data, for every kind' do
-    expect(described_class::RING_STYLES.keys).to match_array(MB::Sound::Surface::RingStyle::KINDS.keys)
+    expect(described_class::RING_STYLES.keys).to match_array(MB::Sound::Surface::RingStyle::KINDS.keys + MB::Sound::Surface::RingStyle::DISPLAY_KINDS.keys)
     expect(described_class::RING_STYLES.values.uniq.length).to eq(8)
     expect(described_class.new(rings: { 3 => 'pan' }).base_preset.encoder(3)[:mode]).to eq('pan')
   end
