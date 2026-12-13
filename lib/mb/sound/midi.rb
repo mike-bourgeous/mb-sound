@@ -10,6 +10,7 @@ require_relative 'midi/marks'
 require_relative 'midi/connection_wait'
 require_relative 'midi/input'
 require_relative 'midi/output'
+require_relative 'midi/feedback'
 require_relative 'midi/bridge'
 require_relative 'midi/ports'
 require_relative 'midi/port_listing' # (people-facing lists: outside the I/O part, audio_io_boundary_spec.rb)

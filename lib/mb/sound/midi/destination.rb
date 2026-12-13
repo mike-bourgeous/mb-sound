@@ -142,6 +142,7 @@ module MB
           @status_base = @channel - 1
           @held = Array.new(128, 0) # notes on our channel sent and not ended, by key (for #panic)
           @output = nil
+          @feedback = nil
           @port = nil
           @error = nil
           @lookup = nil
@@ -235,6 +236,19 @@ module MB
         # The shared MIDI::Output, or nil (see #connected?).
         def output
           @output
+        end
+
+        # Controller values and LEDs back to the device (MIDI::Feedback:
+        # 14-bit NRPNs and pairs, controllers, note-on LEDs, coalesced and
+        # rate-limited; `feedback.start` for a thread that sends values
+        # held back by a rate), or nil when not connected.
+        #
+        #     midi_out('surface').feedback.nrpn(16, 257, 8192, kind: :ring)
+        def feedback
+          return nil unless @output
+
+          @feedback = nil if @feedback && !@feedback.output.equal?(@output)
+          @feedback ||= Feedback.new(@output)
         end
 
         # The port's counters (MIDI::Output#stats: messages, dropped,
