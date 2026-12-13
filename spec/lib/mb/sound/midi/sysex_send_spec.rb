@@ -199,5 +199,31 @@ RSpec.describe(MB::Sound::MIDI::SysExSend, :aggregate_failures) do
       period = info[:buffer_size]
       expect(frame_gaps(0.02)).to all(be >= (0.02 * rate - period).floor)
     end
+
+    # (sysex-send-1: the first message written right after opening and
+    # connecting, many times over, each new port waiting for its link first)
+    it 'waits until a new port is linked, then the first message arrives every time' do
+      ENV['MIDI_API'] = 'jack'
+      ENV['JACK_CLIENT_NAME'] = 'mbspec_sysexlink'
+      @input = MB::Sound::MIDI::Input.new(queue_size: 8192, max_message: 1 << 20, from_env: false)
+      expect(@input.wait_connected).to eq(true) # (nothing asked: true at once)
+      got = []
+      20.times do |i|
+        out = MB::Sound::MIDI::Output.new(connect: 'mbspec_sysexlink:midi_in', same_key: :raw)
+        t = MB::U.clock_now
+        expect(out.wait_connected(1)).to eq(true)
+        expect(MB::U.clock_now - t).to be < 0.5
+        expect(MB::Sound::Jack.connections(out.port)).to eq(['mbspec_sysexlink:midi_in'])
+        out.write([0xF0, 0x7D, i, 0xF7])
+        out.drain
+        out.close
+        deadline = MB::U.clock_now + 0.5
+        until got.include?(i) || MB::U.clock_now > deadline
+          got.concat(@input.read_raw.map { |_, b| b.bytes[2] })
+          sleep 0.002
+        end
+      end
+      expect(got).to eq((0...20).to_a)
+    end
   end
 end

@@ -182,6 +182,16 @@ module MB
         # The source names listened to.
         def sources = @listeners.map(&:name)
 
+        # Waits until every input's connection is live (MIDI::ConnectionWait;
+        # at most +timeout+ seconds), so a request sent next can't be
+        # answered before the capture hears it.  True when they all are.
+        def wait_connected(timeout = ConnectionWait::CONNECT_TIMEOUT)
+          deadline = MB::U.clock_now + timeout
+          @listeners.all? do |l|
+            !l.input.respond_to?(:wait_connected) || l.input.wait_connected([deadline - MB::U.clock_now, 0.01].max)
+          end
+        end
+
         # The messages received so far (SysEx::Messages, a copy).
         def messages = @lock.synchronize { @messages.dup }
 

@@ -30,6 +30,8 @@ module MB
       #     input = MB::Sound::MIDI::Input.new(connect: 'Launchkey')
       #     input.read_raw  # => [[0.0, "\x90<d"], [0.012, "\x80<\x00"]] (RtMidi deltas)
       class Input
+        include ConnectionWait
+
         class << self
           # True once an input has warned about a repeated JACK cycle.
           attr_accessor :repeats_reported
