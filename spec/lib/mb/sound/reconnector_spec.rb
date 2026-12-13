@@ -8,6 +8,11 @@ require 'open3'
 RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
   R = MB::Sound::Reconnector unless defined?(R)
 
+  # (the console's wording and give-up, as bin/sound.rb in live mode has a
+  # prompt to type `reconnect` at; scripts, which have none, are in
+  # 'in a script' below)
+  before(:each) { allow(R).to receive(:prompt?).and_return(true) }
+
   after(:each) do
     @session&.close
     @out&.close
@@ -395,6 +400,25 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
       expect(@said).to eq(['Audio: PipeWire went away; reconnecting in the background for up to a minute (`reconnect` tries now)'])
     end
 
+    # (the edges of the hold: a server that goes just under GONE_HOLD after
+    # the look that saw its card's ports go is the only line; one that goes
+    # just over it comes after the card's line, as an unplug would)
+    it 'says only the server line just under GONE_HOLD, and both lines in order just over it' do
+      [[R::GONE_HOLD - 0.01, ['Audio: PipeWire went away']], [R::GONE_HOLD + 0.01, [gone_line, 'Audio: PipeWire went away']]].each do |gap, lines|
+        R.reset!
+        @said.clear
+        @lost = false
+        look(gone)
+        @now += gap
+        look # (the watch wakes when the line is due)
+        @lost = true
+        R.stopped(@fake)
+        @now += 1
+        look
+        expect(@said.map { |l| l.sub(/; reconnecting.*/, '') }).to eq(lines), "gap #{gap}"
+      end
+    end
+
     it 'drops it when the server went away or came back as another client before anyone said so' do
       look(gone)
       @now += R::GONE_HOLD
@@ -418,6 +442,74 @@ RSpec.describe(MB::Sound::Reconnector, :aggregate_failures) do
       look(gone)
       R.reconnect # (typed)
       expect(@said).to eq([gone_line, 'Audio out: there are no playback ports to connect to; the output is connected when they appear'])
+    end
+  end
+
+  # reconnect-scripts-1 (the maintainer's desktop, 2026-12-12: "A song
+  # script did not reconnect and resume"): a script's main thread waited in
+  # MB::Sound.wait, which took the render thread stopping for the reconnect
+  # as the song's end, and the script exited while the reconnect still
+  # tried.  Scripts have no prompt to type `reconnect` at, so past GIVE_UP
+  # they keep trying (his pick: "keep waiting and retrying").
+  describe 'in a script (no prompt to type `reconnect` at)' do
+    before(:each) { allow(R).to receive(:prompt?).and_return(false) }
+
+    # The next line said (from a Queue), failing instead of hanging.
+    def next_line(q)
+      wait_until!('a line') { !q.empty? }
+      q.pop
+    end
+
+    it 'keeps trying past a minute, saying so once a minute, and plays on when audio is back' do
+      ramp_session
+      now = 1000.0
+      said = Queue.new
+      allow(R).to receive(:clock) { now }
+      allow(R).to receive(:say) { |t| said << t }
+      allow(@out).to receive(:reopen).and_raise(MB::Sound::FastAudio::Error, 'no device yet')
+
+      @out.instance_variable_get(:@playback).stop_device
+      expect(next_line(said)).to eq('Audio: the output "NULL Playback Device" stopped; reconnecting in the background until it is back (Ctrl-C stops)')
+      wait_until!('a failed attempt') { R.last_error }
+      now += 60
+      expect(next_line(said)).to eq('Audio: still gone after 60 s (no device yet); still trying every 2 s (Ctrl-C stops)')
+      expect(R.state).to eq(:retrying)
+      calls = 0
+      allow(@out).to receive(:reopen) { calls += 1; raise MB::Sound::FastAudio::Error, 'no device yet' }
+      wait_until!('attempts go on after the minute') { calls >= 2 }
+      now += 30
+      wait_until!('another attempt') { calls >= 4 }
+      expect(said).to be_empty # (one line a minute)
+      now += 30
+      expect(next_line(said)).to eq('Audio: still gone after 2 min (no device yet); still trying every 2 s (Ctrl-C stops)')
+      expect(@session.reconnecting?).to eq(true)
+      expect(@session.playing_on?).to eq(true)
+
+      allow(@out).to receive(:reopen).and_call_original
+      expect(next_line(said)).to match(/\AAudio is back after 120\.\d s\z/)
+      wait_until!('rendering') { render_thread_alive? && @taps.length > 2 }
+      expect(R.state).to eq(:connected)
+    end
+
+    it 'keeps MB::Sound.wait waiting through the outage; the song plays on and the wait ends at its end' do
+      @out = MB::Sound::DeviceOutput.new(channels: 2, backends: [:null], adaptive: false, conceal: false)
+      @session = MB::Sound::Session.new(output: @out, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      allow(R).to receive(:say)
+      gone = true
+      allow(@out).to receive(:reopen).and_wrap_original { |m, *a, **kw| raise MB::Sound::FastAudio::Error, 'no device yet' if gone; m.call(*a, **kw) }
+      @session.add(220.hz.sine.at(0.01).until(0.4), name: :song)
+      waiter = Thread.new { MB::Sound::Session.with_context(session: @session) { MB::Sound.wait(timeout: 30) } }
+      wait_until!('playing') { @session.frame > 0 }
+      at = @session.frame
+      @out.instance_variable_get(:@playback).stop_device
+      wait_until!('waiting for audio') { @session.reconnecting? && R.last_error }
+      expect(@session.running?).to eq(false)
+      expect(waiter.alive?).to eq(true) # (before: the wait had returned, and a script exited here)
+      expect(@session.frame - at).to be < 48_000 * 0.4 # (the song isn't over)
+
+      gone = false
+      expect(waiter.value).to eq(true) # (true: the song ended; false would be the timeout)
+      expect(@session.frame).to be >= 48_000 * 0.4 # (it played on to its end)
     end
   end
 

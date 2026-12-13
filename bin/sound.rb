@@ -63,6 +63,10 @@ end
 # playing (see MB::Sound::LiveMethods)
 MB::Sound.live = true
 
+# A prompt to type `reconnect` at: the audio reconnect's lines name it, and
+# it stops trying after a minute (scripts keep trying; MB::Sound::Reconnector)
+MB::Sound::Reconnector.prompt = true
+
 # Every Pry result printed requires io/console again, and Ruby looks a C
 # extension's feature up on the load path each time, holding the GVL: over
 # a network mount of the checkout that held it up to 135 ms a line

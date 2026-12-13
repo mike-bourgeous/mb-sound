@@ -1220,7 +1220,7 @@ module MB
       # the screen is up goes to its messages pane.
       # The actions of UI::Keys::SONG_SCREEN and SYNTH_SCREEN that #live_ui
       # acts on (a spec checks the key tables bind no others).
-      SCREEN_ACTIONS = %i[quit panic pause bar_back bar_forward section_prev section_next scene_prev scene_next].freeze
+      SCREEN_ACTIONS = %i[quit panic pause bar_back bar_forward section_prev section_next scene_prev scene_next reconnect].freeze
 
       def live_ui(name)
         name = @kind == :song ? :show : :play if name == :default
@@ -1252,6 +1252,9 @@ module MB
           when :section_next then ui_section(tiles) { MB::Sound.skip }
           when :scene_prev then ui_section(tiles) { ui_scene(tiles, session, -1) }
           when :scene_next then ui_section(tiles) { ui_scene(tiles, session, 1) }
+          when :reconnect
+            # (an attempt opens a client: off the key thread)
+            Thread.new { Reconnector.reconnect }.name = 'MB::Sound::ScriptRunner reconnect'
           end
         }
         play_keys = @kind == :song ? UI::Keys::SONG_SCREEN : UI::Keys::SYNTH_SCREEN
@@ -1263,10 +1266,17 @@ module MB
         tiles.start
         tiles.keys(patch: nil) if @kind != :song && layout.panes.include?(:keyboard) && !@options[:input]
         ended = false
+        gone = false
         until quit
           if !ended && !waiter.alive?
             ended = true
             tiles.status_note = 'ended: q quits'
+          end
+          # (audio gone: the song waits where it stopped and plays on when
+          # it is back; reconnect-scripts-1)
+          if !ended && session.reconnecting? != gone
+            gone = !gone
+            tiles.status_note = gone ? "waiting for audio to come back: #{@kind == :song ? 'r tries now, ' : ''}q quits" : (session.paused? ? 'paused: Space plays on, q quits' : nil)
           end
           sleep 0.05
         end

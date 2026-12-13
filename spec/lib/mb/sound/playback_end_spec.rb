@@ -128,6 +128,31 @@ RSpec.describe(MB::Sound::PlaybackEnd, :aggregate_failures) do
     s&.paused = false
   end
 
+  # reconnect-scripts-1: a Session waiting for its output to come back has
+  # no render thread and renders nothing; that is neither a failed render
+  # thread nor a stall (before, :failed at once: a foreground `play`, a
+  # module in bin/play.rb, ended when PipeWire restarted under it)
+  it 'keeps playing while the Session waits for audio to come back, and fails when it stops waiting without a render thread' do
+    stub_const('MB::Sound::PlaybackEnd::STALL_SECONDS', 0.3)
+    s = MB::Sound::Session.default
+    MB::Sound.bg(:play, 220.hz.sine, fade: 0)
+    clock = 0.0
+    ending = described_class.new(s, busy: -> { true }, clock: -> { clock })
+    MB::Sound::Internal.wait_audio(s, 0.05)
+    expect(ending.check).to eq(:playing)
+
+    waiting = true
+    allow(s).to receive(:running?).and_return(false)
+    allow(s).to receive(:reconnecting?) { waiting }
+    clock = 5.0
+    expect(ending.check).to eq(:playing)
+    clock = 10.0
+    expect(ending.check).to eq(:playing)
+
+    waiting = false
+    expect(ending.check).to eq(:failed)
+  end
+
   context 'at 512-frame buffers (a JACK period)' do
     let(:out) { MB::Sound::NullOutput.new(channels: 2, sleep: :virtual, buffer_size: 512) }
 
