@@ -192,7 +192,10 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
       s, *got = run(->(_s) { MB::Sound.bg(:pad, MB::Sound.preset(n, midi: clip)) }, buffers: 30)
       expect(got).to eq(ref)
       expect(ref[0].abs.max).to be > 0.001
-      build = n == :init ? %i[sync] : [] # (init's sync chooses the graph's structure: a build knob on tracks, a number here)
+      # (init's sync chooses the graph's structure: a build knob on tracks, a
+      # number here; the presets built from init's voice share it.  Params
+      # carry no build-time mark yet, only their description says so.)
+      build = %i[init plain_strings square_pluck].include?(n) ? %i[sync] : []
       build += defaults.keys.reject { |k| doc.declarations[k].numeric? } # (choice params: dnb_reese's slope)
       # (clack_kit's variant sets the clap's weight while the kit builds, so
       # no param Constant reaches the Drums::Kit graph and a bg player
