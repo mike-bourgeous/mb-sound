@@ -162,6 +162,14 @@ module MB
           end
         end
 
+        # MIDI::EventLogSource.new (MIDI event logs, MIDI streams of .jsonl)
+        module EventLogFile
+          def initialize(path, **kwargs)
+            super(FileGuard.resolve(path, 'reading a MIDI event log'), **kwargs)
+          end
+        end
+
+        MB::Sound::MIDI::EventLogSource.prepend(EventLogFile)
         MB::Sound::Wavetable.singleton_class.prepend(WavetableFile)
         MB::Sound::FFMPEGInput.prepend(SoundFile)
         MB::Sound::MIDI::MIDIFile.prepend(MidiFile)

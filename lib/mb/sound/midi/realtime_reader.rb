@@ -36,10 +36,13 @@ module MB
         LIVE_LATENCY = 10r / 1000
 
         # +:note+ and +:color+ go to MIDI::Input.open_live for live input
-        # (what it prints).
-        def initialize(input = nil, poll: 0.002, note: nil, color: nil)
+        # (what it prints).  +:fast+ reads a file or event log as fast as it
+        # can instead of in real time (#elapsed then follows the file).
+        def initialize(input = nil, poll: 0.002, note: nil, color: nil, fast: false)
           @source = RealtimeReader.source(input, latency: LIVE_LATENCY, note: note, color: color)
           @owned_input = @source.input unless @source.is_a?(FileSource)
+          @fast = fast && @source.is_a?(FileSource)
+          @input_name = input
 
           @stream = Stream.new(@source)
           @reader = @stream.reader
@@ -48,7 +51,7 @@ module MB
         end
 
         # A FileSource for +input+ when it names a MIDI file (.mid or
-        # .midi), else a LiveSource (:exact timing, +:latency+ as
+        # .midi; an EventLogSource for a .jsonl MIDI event log), else a LiveSource (:exact timing, +:latency+ as
         # LiveSource takes it: nil for one read) on a live input opened
         # with MIDI::Input.open_live(+input+) (part of a source's name, or
         # nil for a port to connect to; +:note+ and +:color+ as open_live
@@ -57,15 +60,16 @@ module MB
         # screens) read their input through this.
         def self.source(input, latency: nil, note: nil, color: nil)
           if file?(input)
-            FileSource.new(input)
+            EventLog.path?(input) ? EventLogSource.new(input) : FileSource.new(input)
           else
             LiveSource.new(Input.open_live(input, note: note, color: color), timing: :exact, latency: latency)
           end
         end
 
-        # True if +input+ names a MIDI file (.mid or .midi) that exists.
+        # True if +input+ names a MIDI file (.mid or .midi) or a MIDI event
+        # log (.jsonl, MIDI::EventLog) that exists.
         def self.file?(input)
-          !input.nil? && File.file?(input) && input.downcase.end_with?('.mid', '.midi')
+          !input.nil? && File.file?(input) && input.downcase.end_with?('.mid', '.midi', '.jsonl')
         end
 
         # True when reading a MIDI file.
@@ -73,9 +77,41 @@ module MB
           @source.is_a?(FileSource)
         end
 
-        # Seconds since the first #read.
+        # Seconds since the first #read (with +:fast+, how far the file has
+        # been read).
         def elapsed
+          return @reader.cursor.to_f if @fast
           @start ? MB::U.clock_now - @start : 0.0
+        end
+
+        # How much of a file a +:fast+ read covers at most.
+        FAST_STEP = 1r / 10
+
+        # What an event log's header says about this reader (see
+        # MIDI::EventLog::Writer#initialize): { timing:, rate:, sources: }.
+        def log_info
+          if file?
+            { timing: :file, rate: nil, sources: [File.basename(@input_name.to_s)] }
+          else
+            input = @source.input
+            names = input.respond_to?(:connected_to) && input.connected_to ? [input.connected_to] : []
+            { timing: @source.timing, rate: input.frame_times? ? Integer(input.frame_rate) : nil, sources: names }
+          end
+        end
+
+        # Starts an event log (MIDI::EventLog::Writer.create) at +path+ for
+        # what this reader reads, keeping live JACK frames for its lines.
+        # +header+ adds to the header (+script:+, +names:+).
+        def log_to(path, **header)
+          @source.keep_frames! if @source.respond_to?(:keep_frames!)
+          git = Internal.git_head(File.expand_path('../../../..', __dir__))
+          EventLog::Writer.create(path, **log_info, git: git, **header)
+        end
+
+        # The JACK frame a live event arrived at, when this reader keeps
+        # them (#log_to), else nil.
+        def frame_of(event)
+          @source.respond_to?(:take_frame) ? @source.take_frame(event.bytes) : nil
         end
 
         # Waits until events arrive (or are due, for a file), returning every
@@ -90,12 +126,12 @@ module MB
           loop do
             return nil if @reader.ended?
 
-            now = Rational((elapsed * 1_000_000).round, 1_000_000)
+            now = @fast ? @reader.cursor + FAST_STEP : Rational((elapsed * 1_000_000).round, 1_000_000)
             events = @reader.events(@reader.cursor, MB::M.max(now, @reader.cursor))
             events = events.reject { |e| e.type == :system && e.raw >= 0xf8 } unless realtime
-            return events if !events.empty? || !wait
+            return events if !events.empty? || (!wait && !@fast)
 
-            sleep @poll
+            sleep @poll unless @fast
           end
         end
 

@@ -148,7 +148,8 @@ module MB
 
         # Returns a Stream reading +obj+: a Source, a Stream (returned as-is),
         # a Sequence::Clip (ClipSource), a grid Sequence::Kit (its rows
-        # stacked, Kit#to_clip), a MIDIFile, a MIDI filename (FileSource), a
+        # stacked, Kit#to_clip), a MIDIFile, a MIDI filename (FileSource; a
+        # .jsonl MIDI event log: EventLogSource), a
         # live MIDI::Input (LiveSource), or anything with #to_midi_stream
         # (e.g. MB::Sound::Notes, whose stream is used).
         def self.for(obj)
@@ -160,7 +161,8 @@ module MB
           when Input then new(LiveSource.new(obj))
           when Sequence::Clip then new(ClipSource.new(obj))
           when Sequence::Kit then new(ClipSource.new(obj.to_clip))
-          when MIDIFile, String then new(FileSource.new(obj))
+          when String then new(EventLog.path?(obj) ? EventLogSource.new(obj) : FileSource.new(obj))
+          when MIDIFile then new(FileSource.new(obj))
           else raise ArgumentError, "Cannot make a MIDI stream from #{obj.inspect}"
           end
         end

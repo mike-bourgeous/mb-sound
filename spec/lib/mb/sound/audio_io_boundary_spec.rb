@@ -11,13 +11,13 @@ module AudioIOBoundary
   FILES = (
     %w[array_input background_output concealment device_input device_output exit_close ffmpeg_input ffmpeg_output
        input_buffer_wrapper output_buffer_wrapper io_base io_input io_output jack null_input null_output device_output/queue_rule reconnector].map { |f| "mb/sound/#{f}.rb" } +
-    %w[event source file_source live_source input output ports virtual_input midi_file control_map realtime_reader tempo_map].map { |f| "mb/sound/midi/#{f}.rb" }
+    %w[event event_log source file_source live_source input output ports virtual_input midi_file control_map realtime_reader tempo_map].map { |f| "mb/sound/midi/#{f}.rb" }
   ).freeze
 
   EXT_DIRS = %w[ext/mb/sound/fast_audio ext/mb/sound/fast_midi].freeze
 
   # Libraries the files may require (the standard library and gems).
-  REQUIRES = %w[set json shellwords forwardable tempfile builder midilib].freeze
+  REQUIRES = %w[set json time shellwords forwardable tempfile builder midilib].freeze
   # Constants of those libraries, loaded only when used.
   EXTERNAL = %w[Builder].freeze
 
@@ -47,6 +47,9 @@ module AudioIOBoundary
     ],
     "mb-sound's Internal helpers (quiet_stderr and friends)" => [
       'mb/sound/device_output.rb: Internal', 'mb/sound/midi/input.rb: Internal',
+      # (midi-port-list-1: event logs never replace a file, Internal.create_free;
+      # the header's git commit, Internal.git_head)
+      'mb/sound/midi/event_log.rb: Internal', 'mb/sound/midi/realtime_reader.rb: Internal',
     ],
     'MIDI parts that stay in mb-sound (events transposed by transforms, note lists, streams, Param-based control specs)' => [
       'mb/sound/midi/event.rb: Transform::Steps', 'mb/sound/midi/event.rb: Transform::Transpose',
@@ -55,6 +58,10 @@ module AudioIOBoundary
       # (midi-stack-1: a decoded parameter's Event#to_s is the monitor's one
       # parameter text; an extraction would give Event a plainer to_s)
       'mb/sound/midi/event.rb: EventFormat',
+      # (midi-port-list-1: an event log's convenience fields are the
+      # monitor's columns; a replayed log's notes are a NoteList)
+      'mb/sound/midi/event_log.rb: EventFormat', 'mb/sound/midi/event_log.rb: EventFormat::NOTES',
+      'mb/sound/midi/event_log.rb: NoteList',
     ],
   }.freeze
 
