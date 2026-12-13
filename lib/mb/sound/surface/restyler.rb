@@ -26,7 +26,32 @@ module MB
       #   leave (looked at again every RETRY seconds);
       # - a chain that fails leaves the profile's idea of the unit's styles
       #   as it was and says so once;
-      # - the motor guard covers the upload (Model#guard_motors).
+      # - the motor guard covers the upload (Model#guard_motors);
+      # - nothing is sent while the profile does not know the unit's styles
+      #   (before its setup's upload, with `setup: false`, after a failed
+      #   upload).
+      # What `surface.rings` shows: a row per encoder (+n+, +label+ the
+      # param, +kind+ and +source+ from Mapper#ring_kinds, +style+ the
+      # device's name for the style it should show, +unit+ the one it shows
+      # as far as the profile knows), and the +setting+.
+      RingView = Data.define(:setting, :rows) do
+        def to_s
+          lines = ["rings: #{setting.inspect} (#{RingStyle::SETTINGS[setting]})"]
+          w = [rows.map { |r| r.label.to_s.length }.max || 0, 8].max
+          rows.each do |r|
+            lines << format("  E%d %-#{w}s %-9s %-5s from %-8s%s", r.n, r.label || '-', r.kind, r.style, r.source,
+                            r.unit == r.style ? '' : " (the unit shows #{r.unit || 'unknown'})")
+          end
+          lines.join("\n")
+        end
+
+        def inspect = to_s
+        def pretty_print(q) = q.text(to_s)
+      end
+
+      # One encoder of a RingView.
+      RingView::Row = Data.define(:n, :label, :kind, :source, :style, :unit)
+
       class Restyler
         # Seconds after the last request before sending.
         COALESCE = 0.15
@@ -110,6 +135,12 @@ module MB
         def flush
           wanted = @lock.synchronize { @wanted } or return nil
           unit = @profile.unit_rings
+          if unit.empty?
+            # (styles unknown: no upload yet, `setup: false`, or one that
+            # failed; nothing is written to the unit until one works)
+            @lock.synchronize { @wanted = nil if @wanted.equal?(wanted) }
+            return nil
+          end
           changes = {}
           waiting = false
           wanted.each do |n, style|

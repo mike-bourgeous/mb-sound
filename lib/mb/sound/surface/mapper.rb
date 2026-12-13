@@ -118,12 +118,60 @@ module MB
           @view = :columns
           @offset = 0
           @model.motors = !@motors_off[@focus.name]
-          enqueue { refresh }
+          enqueue { refresh(:focus) }
           say("focus #{@focus.name.to_s.upcase}#{" (ui :#{@focus.ui})" if @focus.ui}")
           f = @focus
           hooks = @focus_hooks
           enqueue { hooks.each { |h| h.call(f) } } unless hooks.empty?
         end
+
+        # Calls the block with the encoders' ring kinds ({ n => [kind,
+        # source] }, see #ring_kinds) and why they were gathered (:focus a
+        # focus change, :page a DESIGN page or view or track change: the
+        # faders move too, :encoders a track focus's encoder page or bank)
+        # after every refresh, on the worker (Surface::Restyler#want).
+        # Replaces the last one; returns the block.
+        def on_rings(&block)
+          @rings_out = block
+        end
+
+        # A proc giving the set's ring kinds ({ track => { param => kind } },
+        # Mappings), or nil.
+        attr_accessor :ring_table
+
+        # The ring kind of each encoder showing now, by encoder number, with
+        # where it came from: [kind, source], source :mapping (the page's
+        # `ring:`), :set (the set's rings table), :param (the param's own
+        # kind, RingStyle.kind), :generic (nothing better), :unbound (no
+        # param), :frame (the master column's encoder 8: a level).
+        def ring_kinds
+          b = @lock.synchronize { @bindings[:encoders].dup }
+          p = page
+          table = @ring_table&.call || {}
+          (1..8).to_h do |n|
+            next [n, %i[level frame]] if n == 8 && !p&.eight
+
+            eb = b[n]
+            next [n, %i[generic unbound]] unless eb
+
+            if (k = p&.rings&.[](n))
+              next [n, [k, :mapping]]
+            end
+
+            track = @focus.tracks? ? eb.label.to_sym : @track
+            leaf = (Session::Name[eb.knob].leaf rescue nil)
+            if track && leaf && (k = table[track]&.[](leaf.to_sym))
+              next [n, [k, :set]]
+            end
+
+            k = @side.ring_kind(eb.knob, filter: eb.filter)
+            [n, [k, k == :generic ? :generic : :param]]
+          end
+        end
+
+        # The encoder bound now on column +n+ (a SessionSide::Binding), or
+        # nil.
+        def encoder_binding(n) = @lock.synchronize { @bindings[:encoders][n] }
 
         # Calls the block with the new Focus after every focus change (on
         # the worker: the console's follow_ui).  Returns the block.
@@ -136,7 +184,9 @@ module MB
         # +focuses+: Focuses (Mappings.defaults); +track+: the track DESIGN
         # shows (nil: the inspector's); +worker+ false runs slow actions at
         # once (specs); +out+ is called with messages for the console.
-        def initialize(model, side, focuses: Mappings.defaults, track: nil, clock: nil, worker: true, out: nil)
+        # +rings_out+ and +ring_table+: see #on_rings and #ring_table (given
+        # here, the first refresh's report goes out too).
+        def initialize(model, side, focuses: Mappings.defaults, track: nil, clock: nil, worker: true, out: nil, rings_out: nil, ring_table: nil)
           @model = model
           @side = side
           @focuses = focuses
@@ -180,12 +230,14 @@ module MB
           @messages = []
           @out = out
           @focus_hooks = [].freeze
+          @rings_out = rings_out
+          @ring_table = ring_table
           @lock = Mutex.new
           @jobs = worker ? Queue.new : nil
           @worker = nil
           @listener = model.on_event { |e| handle(e) }
           start_worker if worker
-          enqueue { refresh }
+          enqueue { refresh(:focus) }
         end
 
         # Stops listening and the worker.
@@ -196,6 +248,9 @@ module MB
             @worker&.join(2)
           end
         end
+
+        # The track given to show (not the inspector's), or nil.
+        def fixed_track = @fixed_track ? @track : nil
 
         # The current Page, or nil.
         def page = @focus&.pages&.[](@page_index)
@@ -313,9 +368,10 @@ module MB
         end
 
         # Gathers the page's params and puts them on the controls (faders
-        # jump once; rings follow).
-        def refresh
-          return refresh_tracks if @focus.tracks?
+        # jump once; rings follow), then reports the rings' kinds (see
+        # #on_rings; +reason+ nil: a page's, for the focus's kind).
+        def refresh(reason = nil)
+          return refresh_tracks(reason || :encoders) if @focus.tracks?
 
           @track = (@selected || @side.inspected_track) unless @fixed_track
           p = page
@@ -357,6 +413,12 @@ module MB
           page_lights
           @diffs = {}
           poll_diff
+          report_rings(reason || :page)
+        end
+
+        def report_rings(reason)
+          out = @rings_out or return
+          out.call(ring_kinds, reason)
         end
 
         # Page keys: the current page steady (wide: slow blink), others off.
@@ -395,7 +457,7 @@ module MB
         end
 
         # A track focus: faders the bank's tracks' levels, encoders the page's.
-        def refresh_tracks
+        def refresh_tracks(reason = :encoders)
           p = page
           faders = {}
           encoders = {}
@@ -425,6 +487,7 @@ module MB
           @model.set(:encoder8, @enc8)
           page_lights
           poll_state
+          report_rings(reason)
         end
 
         # What encoder 8 shows in a track focus: MIX page 2 the cue mix,
@@ -450,7 +513,7 @@ module MB
           when :press then press(e)
           when :release then release(e)
           when :hold then hold(e)
-          when :hello then enqueue { refresh }
+          when :hello then enqueue { refresh(:focus) }
           end
         end
 

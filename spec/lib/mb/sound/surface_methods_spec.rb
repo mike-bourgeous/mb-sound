@@ -109,6 +109,88 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       expect(said.grep(/ is back: /).first).to match(/\Asurface: .* is back: sysex: sent 235 messages/)
     end
 
+    it 'restyles encoders by partial uploads the unit takes as it did on the real one, coalesced, refused, after a reload and a return' do
+      stub_const('MB::Sound::SurfaceMethods::Console::WATCH', 0.05)
+      ENV['MB_SOUND_UI_DIR'] = File.dirname(tmp_path('ui/x'))
+      said = []
+      allow(MB::Sound::Internal).to receive(:console_puts) { |t| said << t }
+      s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf)
+      wait_until!('the setup', timeout: 10, poll: 0.01) { s.setup_line&.start_with?('sysex: sent') }
+      expect(@surface.uploads).to eq(1)
+      s.focus(:design, track: :t1, mapping: <<~RUBY)
+        focus :design do
+          page :a do
+            encoder 1, :"t1/x", ring: :pan
+            encoder 2, :"t1/y"
+          end
+          page :b do
+            encoder 1, :"t1/x", ring: :width
+          end
+          page :c do
+            encoder 1, :"t1/x", ring: :quality
+          end
+        end
+      RUBY
+      wait_until!('the first restyle', timeout: 5, poll: 0.005) { @surface.partial_uploads == 1 && !s.restyler.waiting? }
+      expect(@surface.redefinitions).to eq([[:encoder, 1, 0]]) # (only the encoder whose style changed, at its value)
+      expect(@surface.uploaded.encoder(1)[:mode]).to eq('pan')
+      expect(@surface.uploaded.encoder(2)[:mode]).to eq('12dot')
+      expect(s.rings.to_s).to include('rings: :design', 'E1 x', 'Pan', 'from mapping', 'E8 master')
+      expect(s.status).to include('rings: :design', '1 partial upload (each engages the motors)')
+
+      # (a hand's value stays: the section's default is the encoder's value)
+      s.model.set(:encoder2, 0.5)
+      wait_until!('the value out', timeout: 5, poll: 0.005) { !s.link.feedback.pending? }
+      s.rings(t1: { y: :width })
+      wait_until!('the set\'s ring', timeout: 5, poll: 0.005) { @surface.partial_uploads == 2 && !s.restyler.waiting? }
+      expect(@surface.redefinitions.last).to eq([:encoder, 2, 8192])
+      expect(@surface.uploaded.encoder(2)[:mode]).to eq('spread')
+      expect(s.rings.rows[1].source).to eq(:set)
+      s.ring_styles = :pages
+      text = File.read(s.save_mapping(:song))
+      expect(text).to include("ring_styles :pages\n", "rings t1: { y: :width }\n", 'encoder 1, :"t1/x", ring: :pan')
+      s.ring_styles = :design
+
+      # (pages changed quickly: the last one's style)
+      s.mapper.page = 1
+      s.mapper.page = 2
+      wait_until!('the coalesced restyle', timeout: 5, poll: 0.005) { @surface.uploaded.encoder(1)[:mode] == 'qual' && !s.restyler.waiting? }
+      expect(@surface.partial_uploads).to be_between(3, 4)
+
+      # (a chain the unit refuses: the styles known stay, said once)
+      @surface.errors[1] = 9
+      s.mapper.page = 0
+      wait_until!('the refusal', timeout: 5, poll: 0.005) { said.any? { |t| t.include?('ring styles not changed') } }
+      expect(s.link.profile.unit_rings[1]).to eq('qual')
+      @surface.errors.clear
+
+      # (the set cleared: its rings stay behind)
+      MB::Sound.clear_set
+      expect(s.rings({})).to eq({})
+      s.load_mapping(:song) # (its rings for the set loaded now, its setting)
+      expect(s.ring_styles).to eq(:pages)
+      s.ring_styles = :design
+      s.focus(:design, track: :t1)
+      wait_until!('the restyle', timeout: 5, poll: 0.005) { @surface.uploaded.encoder(1)[:mode] == 'pan' && !s.restyler.waiting? }
+
+      # (reload: the base styles, kept until the next change)
+      n = @surface.partial_uploads
+      s.reload
+      wait_until!('the reload', timeout: 10, poll: 0.01) { @surface.uploads == 2 && s.setup_line&.start_with?('sysex: sent') }
+      expect(@surface.uploaded.encoder(1)[:mode]).to eq('12dot')
+      expect(@surface.partial_uploads).to eq(n)
+
+      # (the device gone and back: the base preset, then the page's styles)
+      @surface.close
+      @surface = nil
+      wait_until!('the watch to see it go', timeout: 5, poll: 0.01) { said.any? { |t| t.include?('went away') } }
+      @surface = FakeSurface.new('mbspec_unit')
+      wait_until!('the return and its styles', timeout: 15, poll: 0.01) { @surface.partial_uploads == 1 && !s.restyler.waiting? }
+      expect(@surface.uploads).to eq(1)
+      expect(@surface.uploaded.encoder(1)[:mode]).to eq('pan')
+      expect(@surface.uploaded.encoder(2)[:mode]).to eq('spread')
+    end
+
     it "shows each focus's layout with the :surface pane when asked to (follow_ui), only while a tiled screen is up" do
       tiles = Struct.new(:layout_name, :panes, :active) do
         def active? = active

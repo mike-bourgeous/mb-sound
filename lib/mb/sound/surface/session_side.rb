@@ -15,9 +15,14 @@ module MB
         # One param on a column: +knob+ (the Session knob's name), +label+
         # (the param's name, as the inspector shows it), +param+ (its
         # name on the track's library entry, for revert; nil when it is not
-        # an entry param).
-        Binding = Data.define(:knob, :label, :param) do
+        # an entry param), +filter+ (the type of the filter the param
+        # belongs to, when known: :lowpass, :highpass, ...; a ring's kind).
+        Binding = Data.define(:knob, :label, :param, :filter) do
           include OneLinePrint
+
+          def initialize(knob:, label:, param:, filter: nil)
+            super
+          end
 
           def inspect = "#<Surface::Binding #{knob}>"
         end
@@ -56,6 +61,18 @@ module MB
           @sections[track][1]
         end
 
+        # The filter type of an inspected node (NodeInfo), or nil: a
+        # Filter's own type, :lowpass for the four-pole ladder.
+        def filter_of(info)
+          snap = info.params
+          return nil unless snap.respond_to?(:node_class)
+
+          t = snap.preview.is_a?(Hash) ? snap.preview[:filter_type] : nil
+          t || (snap.node_class <= GraphNode::FourPole ? :lowpass : nil)
+        rescue StandardError
+          nil
+        end
+
         def gather_sections(track)
           info = @gatherer.call(session, { track: track })
           return {} unless info && info.track == track
@@ -76,13 +93,24 @@ module MB
 
               seen[kn] = true
               leaf = (Session::Name[kn].leaf rescue nil) || kn
-              out[n.section] << Binding.new(knob: kn, label: leaf.to_s, param: entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil)
+              out[n.section] << Binding.new(knob: kn, label: leaf.to_s, param: entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil,
+                                            filter: filter_of(n))
             end
           end
           UI::Inspect::SECTIONS.to_h { |s| [s, out[s].freeze] }.reject { |_, v| v.empty? }
         end
 
         # Knob +name+'s position 0..1, or nil (no such knob).
+        # The ring kind (Surface::RingStyle) of knob +name+'s param: its
+        # Param read by its leaf name (+filter+ the filter type of the node
+        # it belongs to), or :generic when it has none.
+        def ring_kind(name, filter: nil)
+          k = session.knob_named(name) or return :generic
+          RingStyle.kind(k.spec.param, filter: filter, name: Session::Name[name].leaf)
+        rescue StandardError
+          :generic
+        end
+
         def position(name)
           k = session.knob_named(name) or return nil
           v = k.value
