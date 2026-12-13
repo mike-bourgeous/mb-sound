@@ -11,6 +11,11 @@ module MB
       # knobs by control number, +pushes+ actions).  +eight+ true lets the
       # page have column 8 too (the master column's fader, encoder, and
       # push; its keys 40 and 48 stay the master's).
+      #
+      # In a track focus (Focus +kind+ :tracks) a page (+kind+ :tracks) is
+      # what the encoders do to the bank's tracks (+section+ names it:
+      # :pan, :send_a, :send_b, :key, :macro_a, :macro_b); the faders are
+      # always the tracks' levels.
       Page = Data.define(:name, :kind, :section, :eight, :wide, :faders, :encoders, :pushes) do
         include OneLinePrint
 
@@ -24,6 +29,8 @@ module MB
 
         # The page as mapping Ruby (Mappings.parse reads it back).
         def to_ruby(indent = '  ')
+          return "#{indent}encoders #{RubyValue.to_ruby(section)}\n" if kind == :tracks
+
           if kind == :section
             opts = []
             opts << "section: #{RubyValue.to_ruby(section)}" if section && section != name
@@ -49,18 +56,23 @@ module MB
       # control id => [seconds, action] } for keys that act when held, and
       # +shift_holds+), paired with a UI layout (+ui+, the `ui` screen it
       # goes with).  Actions are Symbols the mapper knows (Mapper::ACTIONS).
-      Focus = Data.define(:name, :ui, :pages, :keys, :shift_keys, :holds, :shift_holds) do
+      #
+      # +kind+: :design (columns are params of one track) or :tracks
+      # (columns are the tracks of a bank of seven: PERFORM, MIX/CUE).
+      Focus = Data.define(:name, :ui, :kind, :pages, :keys, :shift_keys, :holds, :shift_holds) do
         include OneLinePrint
 
-        def initialize(name:, ui: nil, pages: [].freeze, keys: {}.freeze, shift_keys: {}.freeze, holds: {}.freeze, shift_holds: {}.freeze)
+        def initialize(name:, ui: nil, kind: :design, pages: [].freeze, keys: {}.freeze, shift_keys: {}.freeze, holds: {}.freeze, shift_holds: {}.freeze)
           super
         end
+
+        def tracks? = kind == :tracks
 
         def inspect = "#<Surface::Focus #{name} (#{pages.length} pages)>"
 
         # The focus as mapping Ruby (Mappings.parse reads it back).
         def to_ruby
-          out = ["focus #{RubyValue.to_ruby(name)}#{ui ? ", ui: #{RubyValue.to_ruby(ui)}" : ''} do\n"]
+          out = ["focus #{RubyValue.to_ruby(name)}#{ui ? ", ui: #{RubyValue.to_ruby(ui)}" : ''}#{kind == :design ? '' : ", kind: #{RubyValue.to_ruby(kind)}"} do\n"]
           pages.each { |p| out << p.to_ruby }
           keys.each { |id, a| out << "  key #{RubyValue.to_ruby(id)}, #{RubyValue.to_ruby(a)}\n" }
           shift_keys.each { |id, a| out << "  key #{RubyValue.to_ruby(id)}, #{RubyValue.to_ruby(a)}, shift: true\n" }
@@ -88,7 +100,10 @@ module MB
       #     end
       module Mappings
         # The calls a mapping file may hold, by the call they are inside.
-        CALLS = { nil => %i[focus], focus: %i[section page key hold], page: %i[fader encoder push] }.freeze
+        CALLS = { nil => %i[focus], focus: %i[section page encoders key hold], page: %i[fader encoder push] }.freeze
+
+        # What a track focus's encoder pages can be.
+        TRACK_PAGES = %i[pan send_a send_b key macro_a macro_b].freeze
 
         # The default DESIGN focus (the decided layout's DESIGN: pages from
         # the inspector's sections, upper keys revert their column's param,
@@ -118,6 +133,24 @@ module MB
           end
         RUBY
 
+        # PERFORM and MIX/CUE (layout-decided.md section 7): the bank's seven
+        # tracks and the master; faders their levels.
+        TRACKS = <<~RUBY.freeze
+          focus :perform, ui: :studio, kind: :tracks do
+            encoders :macro_a
+            encoders :macro_b
+            encoders :send_a
+            encoders :pan
+          end
+
+          focus :mix, ui: :mixer, kind: :tracks do
+            encoders :pan
+            encoders :send_a
+            encoders :send_b
+            encoders :key
+          end
+        RUBY
+
         # Builds Focuses from the DSL (the console's block or a file's calls).
         class Builder
           attr_reader :focuses
@@ -126,8 +159,10 @@ module MB
             @focuses = []
           end
 
-          def focus(name, ui: nil, &block)
-            f = FocusBuilder.new(name.to_sym, ui&.to_sym)
+          def focus(name, ui: nil, kind: :design, &block)
+            raise ArgumentError, "focus kinds are :design and :tracks (got #{kind.inspect})" unless %i[design tracks].include?(kind)
+
+            f = FocusBuilder.new(name.to_sym, ui&.to_sym, kind)
             block ? f.instance_exec(&block) : nil
             @focuses << f.build
             @focuses.last
@@ -136,9 +171,10 @@ module MB
 
         # (Builder) One focus's calls.
         class FocusBuilder
-          def initialize(name, ui)
+          def initialize(name, ui, kind = :design)
             @name = name
             @ui = ui
+            @kind = kind
             @pages = []
             @keys = {}
             @shift_keys = {}
@@ -159,6 +195,13 @@ module MB
                                faders: pb.faders.freeze, encoders: pb.encoders.freeze, pushes: pb.pushes.freeze)
           end
 
+          # A track focus's encoder page (Mappings::TRACK_PAGES).
+          def encoders(what)
+            raise ArgumentError, "a track focus's encoder pages are #{TRACK_PAGES.map(&:inspect).join(', ')} (got #{what.inspect})" unless TRACK_PAGES.include?(what.to_sym)
+
+            @pages << Page.new(name: what.to_sym, kind: :tracks, section: what.to_sym)
+          end
+
           def key(id, action, shift: false)
             (shift ? @shift_keys : @keys)[id.to_sym] = action.to_sym
           end
@@ -168,7 +211,7 @@ module MB
           end
 
           def build
-            Focus.new(name: @name, ui: @ui, pages: @pages.freeze, keys: @keys.freeze, shift_keys: @shift_keys.freeze,
+            Focus.new(name: @name, ui: @ui, kind: @kind, pages: @pages.freeze, keys: @keys.freeze, shift_keys: @shift_keys.freeze,
                       holds: @holds.freeze, shift_holds: @shift_holds.freeze)
           end
         end
@@ -219,8 +262,9 @@ module MB
         # Mapping Ruby for +focuses+.
         def to_ruby(focuses) = Array(focuses).map(&:to_ruby).join("\n")
 
-        # The default focuses (DESIGN; PERFORM and MIX/CUE come later).
-        def defaults = parse(DESIGN, '(default design focus)')
+        # The default focuses, in the focus keys' order: DESIGN, PERFORM,
+        # MIX/CUE.
+        def defaults = parse(DESIGN, '(default design focus)') + parse(TRACKS, '(default track focuses)')
       end
     end
   end

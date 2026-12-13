@@ -115,6 +115,81 @@ module MB
           Session.monitor_gain = pos <= 0 ? 0.0 : 10**((LEVEL_FLOOR_DB * (1 - pos)) / 20.0)
         end
 
+        # --- track focuses (PERFORM, MIX/CUE) ---
+
+        # The set's tracks, in their order (Arrangement#tracks).
+        def track_names = session.arrangement.tracks.keys
+
+        # The set's scenes, in order.
+        def scene_names = session.arrangement.scenes.keys
+
+        # Track +track+'s level knob name, made at unity if there is none
+        # (Session#fader!: what `level` does).
+        def level_knob(track) = session.fader!(track)&.name
+
+        # Its pan knob (made at the center) and key level knob.
+        def pan_knob(track) = session.pan_fader!(track)&.name
+        def key_knob(track) = session.key_fader!(track)&.name
+
+        # Its send knob to the +i+th bus (0-based, the buses' order), or
+        # nil (no such bus, or the track does not feed it: `feed` first).
+        def send_knob(track, i)
+          bus = session.bus_names[i] or return nil
+          k = Session::Name.send_knob(track, bus)
+          session.knobs[k] ? k : nil
+        end
+
+        # The +i+th knob of the track's own sound (0-based; the inspector's
+        # first params, in section order): its "macros" until a patch names
+        # its own.
+        def macro_knob(track, i) = sections(track).values.flatten[i]&.knob
+
+        # What track +track+ is heard at, as a position on its level knob:
+        # the level times its scene automation (`:"x/auto"`).
+        def heard_position(track)
+          k = session.fader(track) or return nil
+          a = session.auto_fader(track)
+          g = k.value.to_f * (a ? a.value.to_f : 1.0)
+          k.spec.position(g).to_f.clamp(0.0, 1.0)
+        end
+
+        def muted?(track) = session.muted?(track)
+        def soloed?(track) = session.soloed?(track)
+        def cued?(track) = session.cued?(track)
+
+        # :playing, :paused, or :stopped.
+        def transport_state
+          return :paused if session.paused?
+
+          # (Session#idle?: one look under the render lock, never #players,
+          # which describes every player)
+          session.idle? ? :stopped : :playing
+        rescue StandardError
+          :stopped
+        end
+
+        # The tempo now (beats a minute).
+        def bpm = session.transport.bpm.to_f
+
+        # The master gain as a position: -30 dB..+6 dB, even in dB.
+        MASTER_DB = (-30.0..6.0)
+
+        def master_gain_position
+          g = session.master_gain.to_f
+          return 0.0 if g <= 0
+
+          ((20 * Math.log10(g) - MASTER_DB.begin) / (MASTER_DB.end - MASTER_DB.begin)).clamp(0.0, 1.0)
+        end
+
+        def master_gain_position=(pos)
+          db = MASTER_DB.begin + pos.to_f.clamp(0.0, 1.0) * (MASTER_DB.end - MASTER_DB.begin)
+          session.master_gain = 10**(db / 20.0)
+        end
+
+        # Runs console Ruby +code+ as the screen runs a pane's line
+        # (journaled where the command is).  Returns its result.
+        def run(code) = UI.run_line(code, session)
+
         # The library entry track +track+ plays, or nil.
         def entry(track) = Library::TrackSound.entry(track, session: session)
 
@@ -129,9 +204,10 @@ module MB
         # Turns +params+ (all when none) back to the saved values.
         def revert(track, *params) = Library::TrackSound.revert(track, *params, session: session)
 
-        # Saves the track's sound: a new entry (bump) or over the loaded one
+        # Saves the track's sound: a new entry (always a new name, bump:
+        # :always) or over the loaded one
         # (+replace+).  Returns the path; raises ArgumentError with why not.
-        def save(track, replace: false) = Library::TrackSound.save(track, replace: replace, bump: !replace, session: session)
+        def save(track, replace: false) = Library::TrackSound.save(track, replace: replace, bump: replace ? false : :always, session: session)
 
         # Loads the entry +by+ steps along the shelf (1 next, -1 previous)
         # onto the track.  Returns the entry, or nil.
