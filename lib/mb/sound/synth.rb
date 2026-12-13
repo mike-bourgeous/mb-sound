@@ -18,9 +18,10 @@ module MB
     # overrides it; 2 semitones otherwise).
     #
     # Voices: +:voices+, +:spares+, +:steal+, +:protect+, +:mono+,
-    # +:priority+, and +:glide_mode+ go to MIDI::Allocator (see there for
-    # stealing with chokes, spare lanes, mono mode, and glide modes).  The
-    # block is called once per lane (voices + spares lanes, or one in mono
+    # +:priority+, +:glide_mode+, and +:legato+ go to MIDI::Allocator (see
+    # there for stealing with chokes, spare lanes, mono mode, glide modes,
+    # and +legato: :touching+: notes written end to end play legato in mono
+    # mode).  The block is called once per lane (voices + spares lanes, or one in mono
     # mode) with the lane's Notes and the lane index.  Each lane's Notes
     # tells the allocator when a released lane has gone quiet (Notes#idle?:
     # no held note, every envelope made through +v+ idle, and the lane's
@@ -248,7 +249,7 @@ module MB
       # See the class description.
       def initialize(
         source, voices: 8, spares: 2, steal: nil, protect: nil, mono: nil,
-        priority: :last, glide_mode: :last, retrigger: :reuse, same_key: nil, controls: [], bend_range: nil, sustain: true,
+        priority: :last, glide_mode: :last, retrigger: :reuse, same_key: nil, legato: :overlap, controls: [], bend_range: nil, sustain: true,
         seed: nil, tail: TAIL_SECONDS, skip_idle: true, exact_lanes: false, highpass: nil, sample_rate: 48000, &block
       )
         raise ArgumentError, 'Pass a block that builds the graph of one voice from |v, index|' unless block
@@ -323,7 +324,7 @@ module MB
         @allocator = MIDI::Allocator.new(
           stream, voices: voices, spares: spares, steal: steal, protect: protect, mono: mono,
           priority: priority, glide_mode: glide_mode, retrigger: ALLOCATOR_RETRIGGER.fetch(retrigger, retrigger),
-          same_key: same_key
+          same_key: same_key, legato: legato
         )
 
         @notes = []

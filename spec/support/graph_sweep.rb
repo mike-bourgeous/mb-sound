@@ -771,6 +771,8 @@ module GraphSweep
       ['notes lfo and fade-in', ->(c) { c.notes.lfo(5, delay: 0.002) + c.notes.lfo(3, shape: :noise) + c.notes.hz.vibrato(5).sine }],
       ['synth', ->(c) { c.clip.synth(voices: 2) { |v, _i| v.hz.saw.filter(:lowpass, cutoff: v.cutoff(1000)) * v.amp_env(0.001, 0.002, 0.5, 0.002) } }],
       ['synth stereo voices', ->(c) { c.clip.synth(voices: 2) { |v, _i| (v.hz.saw * v.env).pan(0.3) } }],
+      # a mono synth playing notes written end to end legato (library-tune-1)
+      ['mono synth, touching legato', ->(c) { c.clip.synth(voices: 1, legato: :touching) { |v, _i| v.hz.glide(0.01, legato: true).saw * v.env(0.001, 0.002, 0.5, 0.002).legato } }],
       # The melodic 808 (melodic-808-1): legato strikes, two rings struck in
       # turn and choked, a gliding slide, the drive stage
       ['melodic 808 (bass808)', ->(c) {
