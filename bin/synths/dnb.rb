@@ -139,8 +139,13 @@ module MB::Sound
   # levels +h2+ and +h3+ (numbers or nodes), phase-locked to the sub, so it
   # carries on speakers that can't play its fundamental.  Add them to the
   # sub (times its envelope) and scale the sum by #sub_harmonics_gain.
-  def self.sub_harmonics(pitch, h2, h3)
-    pitch.transpose(12).sine * h2 + pitch.transpose(12 * Math.log2(3)).sine * h3
+  # +free+ makes them free-running (Tone#free), as a free-running sub's
+  # sine must be to stay locked to them.
+  def self.sub_harmonics(pitch, h2, h3, free: false)
+    s2 = pitch.transpose(12).sine
+    s3 = pitch.transpose(12 * Math.log2(3)).sine
+    s2, s3 = s2.free, s3.free if free
+    s2 * h2 + s3 * h3
   end
 
   # The gain that keeps a sub's RMS with harmonics +h2+ and +h3+ added (see

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby
-# Instruments that first played in songs (a clean Reese, a square pluck, plain strings, a braam, a gong hit, a pulse bass, a membrane thud, an FM bell piano, a sine sub, a low fifth pad), dry, playable from MIDI, and the effects they played through.
+# Instruments that first played in songs (a clean Reese, a square pluck, plain strings, a braam, a pulse bass, a membrane thud, an FM bell piano, a sine sub, a low fifth pad), dry, playable from MIDI, and the effects they played through.
 #
 # Where they came from (library-additions-1, 2026-12-12; the maintainer:
 # the synth sounds that came out of converting his old song projects,
@@ -12,8 +12,8 @@
 #     correct recreation of the original".
 #   - low_fifth_pad: fitted by ear and measurement to a recording of a
 #     hardware synth pad in one of those songs (2026-11).
-#   - braam, gong_hit: Odile Farrant's trailer sketch and game cue in the
-#     persona panel's second round (2026-10-18); pulse_bass: Charlie
+#   - braam: Odile Farrant's trailer sketch in the persona panel's second
+#     round (2026-10-18); pulse_bass: Charlie
 #     "Munro" Munro's house track there; membrane_thud: Kaede Rowntree's
 #     ambient piece there; sine_sub: the subs of four songs there, as one
 #     voice; fm_bell_piano: Nev Ashdown's long jungle piece in the third
@@ -39,13 +39,11 @@
 #   braam          five detuned saws and a sine an octave down through a
 #                  lowpass opening over each note, softclipped (its song:
 #                  L.fx.stadium at mix 0.35)
-#   gong_hit       a sub diving three octaves onto 30 Hz, a struck gong
-#                  mode at 70 Hz, a noise crack; it ignores the note's
-#                  pitch (its song: L.fx.hall at mix 0.25)
 #   pulse_bass     a pulse wave through a four-pole lowpass with a short
 #                  filter envelope and a dotted-eighth decay, mono
-#   membrane_thud  a drum head gliding down onto 46 Hz, softclipped, and
-#                  an optional brown noise burst (it ignores the pitch)
+#   membrane_thud  a drum head gliding down onto 46 Hz under a burst of
+#                  brown noise, softclipped: a deep kick or an 808-like
+#                  boom (it ignores the pitch)
 #   fm_bell_piano  two-operator FM (a modulator two octaves up whose index
 #                  falls fast) plus a quiet sine an octave up
 #   sine_sub       a sine under an ADSR, an optional dark saw, and the dnb
@@ -70,7 +68,7 @@
 #     fx :bass, L.fx.bass_echo_bus                          # the bus it played through
 #     turn :"bass/cutoff", 0 => 83, 8.bars => 400            # (or learn the knob to a controller)
 #     bpm 120
-#     bg :hit, preset(:gong_hit, midi: seq(C2.n1, R.n1, R.n1, R.n1).loop).then { L.fx.hall.(it, mix: 0.25) }
+#     bg :kick, preset(:membrane_thud, midi: seq(C2.n4, R.n4, R.n8, C2.n8, R.n4).loop)
 #     bg :sub, preset(:sine_sub, midi: seq(A1.n4, R.n4, A1.n8, C2.n8, R.n4).loop, h2: 0.2, h3: 0.1)
 #     bg :keys, preset(:fm_bell_piano, midi: seq([C5, Eb5, G5].n2, [Bb4, D5, F5].n2).loop)
 
@@ -85,17 +83,21 @@ module MB::Sound
   CLEAN_REESE_SEED = 7
 
   # The clean Reese (see the header): six saws (detune 0.32, the unison's
-  # spread 0.5) with 35 ms of legato glide and a legato envelope, one
-  # voice; a 2-pole lowpass (Q 0.71) at +cutoff+ Hz times 2 ** (+sweep+
+  # spread 0.5), one voice: a note played while another is held, or
+  # starting as the last one ends (+legato:+ :touching, library-tune-1; the
+  # maintainer: "Still need the legato on the descending notes"; its song
+  # played :overlap, where touching notes jumped to their pitch), glides
+  # from it over +glide+ seconds (35 ms in its song) without restarting the
+  # envelope; a 2-pole lowpass (Q 0.71) at +cutoff+ Hz times 2 ** (+sweep+
   # times the mod wheel, 0..1; the wheel starts in the middle until CC 1
   # moves it); a highpass at 34.3 Hz; width 0.1 (nearly mono).  Dry: its
   # song played it through #bass_echo_bus.
-  def self.clean_reese(midi, cutoff: 83.0, sweep: 5.554, seed: CLEAN_REESE_SEED)
+  def self.clean_reese(midi, cutoff: 83.0, sweep: 5.554, glide: 0.035, legato: :touching, seed: CLEAN_REESE_SEED)
     # (one Notes for the voice and the wheel, so a saved document reads the
     # wheel from any MIDI source it is given)
     notes = Notes.new(midi)
-    syn = synth(notes, voices: 1, seed: seed) { |v|
-      (v.hz.glide(0.035, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
+    syn = synth(notes, voices: 1, seed: seed, legato: legato) { |v|
+      (v.hz.glide(glide, legato: true).unison(6, detune: 0.32, spread: 0.5) { |p, _i| p.saw }) * v.env(0.004, 0.25, 0.85, 0.06, gm: false).legato
     }
     wheel = notes.cc(1, default: 64, name: 'Reese cutoff')
     cut = cutoff * 2 ** (sweep * wheel)
@@ -151,35 +153,23 @@ module MB::Sound
     init_voice(midi, **PLAIN_STRINGS_INIT, **init) * -18.0.db
   end
 
-  # A braam: per note (two voices) five saws (unison detune 0.25, no
-  # spread) through lp4 (resonance 0.35) opening from +cutoff+ Hz by up to
-  # +sweep+ octaves over a slow filter envelope, plus a sine an octave down,
-  # softclipped, under a slow amplitude envelope.  Dry: its song played it
-  # through the stadium reverb at mix 0.35 (`L.fx.stadium.(braam, mix:
-  # 0.35)`).
-  def self.braam(midi, cutoff: 180.0, sweep: 3.5)
+  # A braam: per note (two voices) +detune+d unison saws (five, mono) at
+  # +saw+ and a sine an octave down at +sub+,
+  # the saws through lp4 (+resonance+) opening from +cutoff+ Hz by up to
+  # +sweep+ octaves along a filter envelope (+fattack+, +fdecay+,
+  # +fsustain+, +frelease+), the sum times +drive+ into a softclipper,
+  # under an amplitude envelope (+attack+, +decay+, +sustain+,
+  # +release+).  Dry: its song played it through the stadium reverb at mix
+  # 0.35 (`L.fx.stadium.(braam, mix: 0.35)`).
+  def self.braam(midi, cutoff: 180.0, sweep: 3.5, resonance: 0.35, detune: 0.25, saw: 1.6, sub: 0.6, drive: 1.0,
+                 fattack: 0.08, fdecay: 1.2, fsustain: 0.35, frelease: 1.5, attack: 0.03, decay: 2.0, sustain: 0.6, release: 1.8)
     synth(midi, voices: 2) { |v|
-      fenv = v.env(0.08, 1.2, 0.35, 1.5, gm: false)
-      saws = v.hz.unison(5, detune: 0.25, spread: 0.0) { |p, _i| p.saw }
+      fenv = v.env(fattack, fdecay, fsustain, frelease, gm: false)
+      saws = v.hz.unison(5, detune: detune, spread: 0.0) { |p, _i| p.saw }
       low = v.hz.transpose(-12).sine
-      amp = v.env(0.03, 2.0, 0.6, 1.8, gm: false)
-      ((saws.lp4((2 ** (fenv * sweep)) * cutoff, resonance: 0.35) * 1.6 + low * 0.6).softclip(0.5, 0.95) * amp)
+      amp = v.env(attack, decay, sustain, release, gm: false)
+      (((saws.lp4((2 ** (fenv * sweep)) * cutoff, resonance: resonance) * saw + low * sub) * drive).softclip(0.5, 0.95) * amp)
     } * 0.5
-  end
-
-  # A gong hit: per note (two voices) a sine diving +dive+ octaves onto 30
-  # Hz over 0.7 s, decaying over +decay+ seconds; a gong mode resonator at
-  # +ring+ Hz struck by the note (decay 4 s); lowpassed noise, a 90 ms
-  # +crack+.  The note's pitch is ignored.  Dry: its song played it through
-  # the hall reverb at mix 0.25 (`L.fx.hall.(hit, mix: 0.25)`).
-  def self.gong_hit(midi, dive: 3.0, decay: 1.8, ring: 70.0, crack: 0.5)
-    synth(midi, voices: 2) { |v|
-      fall = v.env(0.0005, 0.7, 0, 0.3, gm: false)
-      sub = ((2 ** (fall * dive)) * 30).tone.sine * v.env(0.001, decay, 0, 0.6, gm: false)
-      metal = v.trigger.resonate(:gong, ring, decay: 4) * 0.4
-      snap = noise.filter(:lowpass, cutoff: 4000, quality: 0.7) * v.env(0.0005, 0.09, 0, 0.05, gm: false) * crack
-      sub + metal + snap
-    } * 0.8
   end
 
   # A pulse bass: a pulse wave (pwm 0.3) highpassed at 60 Hz through lp4
@@ -196,11 +186,12 @@ module MB::Sound
 
   # A membrane thud: each note's trigger strikes a membrane resonator
   # gliding five times down onto +tune+ Hz in 0.18 s (+decay+ seconds),
-  # softclipped, centered in stereo; +burst+ adds a 90 ms burst of brown
-  # noise lowpassed at 140 Hz under it (0 in the song: there the burst's
-  # envelope multiplied the trigger's impulses, so it never sounded).  The
+  # with a 90 ms burst of brown noise lowpassed at 140 Hz under it
+  # (+burst+, its level: 1.4, the maintainer's pick of 2026-12-12; 0 is
+  # the song's thud, whose burst's envelope multiplied the trigger's
+  # impulses, so it never sounded), softclipped, centered in stereo.  The
   # note's pitch is ignored.
-  def self.membrane_thud(midi, tune: 46.0, burst: 0.0, decay: 1.4)
+  def self.membrane_thud(midi, tune: 46.0, burst: 1.4, decay: 1.4)
     trig = song_voice_notes(midi).trigger
     noise_burst = noise(:brown).filter(:lowpass, cutoff: 140, quality: 0.7) * adsr(0.002, 0.09, 0, 0.05, trigger: trig, curve: 30)
     head = trig.resonate(:membrane, tune, glide: 5, glide_time: 0.18, decay: decay, normalize: true)
@@ -222,12 +213,16 @@ module MB::Sound
   # +decay+, +sustain+, +release+), plus +saw+ of a saw through a dark lp4
   # (300 Hz) and the dnb sub's harmonics (+h2+ and +h3+, the 2nd and 3rd
   # harmonic levels, off by default; MB::Sound.sub_harmonics, its RMS kept
-  # by sub_harmonics_gain) so it carries on small speakers.
+  # by sub_harmonics_gain) so it carries on small speakers.  The
+  # oscillators run free (Tone#free): a note that takes over a sounding one
+  # (touching notes in one voice) keeps their phase, where restarting it
+  # jumped to zero, a click (library-tune-1; the maintainer: "there's a
+  # click on note-on that's annoying when the oscillator phase jumps").
   def self.sine_sub(midi, attack: 0.004, decay: 0.2, sustain: 0.9, release: 0.08, saw: 0.0, h2: 0.0, h3: 0.0)
     synth(midi, voices: 1) { |v|
       pitch = v.hz
-      tone = pitch.sine + pitch.saw.lp4(300, resonance: 0.1) * saw
-      (tone + sub_harmonics(pitch, h2, h3)) * sub_harmonics_gain(h2, h3) * v.amp_env(attack, decay, sustain, release)
+      tone = pitch.sine.free + pitch.saw.free.lp4(300, resonance: 0.1) * saw
+      (tone + sub_harmonics(pitch, h2, h3, free: true)) * sub_harmonics_gain(h2, h3) * v.amp_env(attack, decay, sustain, release)
     }
   end
 
@@ -285,8 +280,9 @@ module MB::Sound
       knobs: {
         cutoff: [83.0, 20.0..2000.0, 'Lowpass cutoff in Hz with the mod wheel (CC 1) down'],
         sweep: [5.554, 0.0..8.0, 'Octaves the mod wheel opens the cutoff (5.55: 83 Hz to 3.9 kHz)'],
+        glide: [0.035, 0.001..1.0, 'Glide time in seconds into a note that overlaps or touches the last one'],
       },
-      build: ->(midi, k) { clean_reese(midi, cutoff: k[:cutoff], sweep: k[:sweep]) },
+      build: ->(midi, k) { clean_reese(midi, cutoff: k[:cutoff], sweep: k[:sweep], glide: k[:glide]) },
     },
     square_pluck: {
       about: 'A square pluck: two square waves 7 cents apart decaying to nothing in about a second and a half through ' \
@@ -314,21 +310,21 @@ module MB::Sound
       knobs: {
         cutoff: [180.0, 40.0..2000.0, 'Lowpass cutoff in Hz before the filter envelope'],
         sweep: [3.5, 0.0..6.0, 'Octaves the filter envelope opens the cutoff'],
+        resonance: [0.35, 0.0..1.0, 'lp4 resonance 0..1'],
+        detune: [0.25, 0.0..1.0, 'Unison detune of the five saws (0..1)'],
+        saw: [1.6, 0.0..4.0, 'Level of the filtered saws into the softclipper'],
+        sub: [0.6, 0.0..2.0, 'Level of the sine an octave down into the softclipper'],
+        drive: [1.0, 0.25..8.0, 'Gain of the saws and the sine into the softclipper'],
+        fattack: [0.08, 0.001..10.0, 'Filter envelope attack in seconds'],
+        fdecay: [1.2, 0.01..10.0, 'Filter envelope decay in seconds'],
+        fsustain: [0.35, 0.0..1.0, 'Filter envelope sustain level 0..1'],
+        frelease: [1.5, 0.01..10.0, 'Filter envelope release in seconds'],
+        attack: [0.03, 0.001..10.0, 'Amplitude attack in seconds'],
+        decay: [2.0, 0.01..10.0, 'Amplitude decay in seconds'],
+        sustain: [0.6, 0.0..1.0, 'Amplitude sustain level 0..1'],
+        release: [1.8, 0.01..10.0, 'Amplitude release in seconds'],
       },
-      build: ->(midi, k) { braam(midi, cutoff: k[:cutoff], sweep: k[:sweep]) },
-    },
-    gong_hit: {
-      about: 'A gong hit: a sub diving three octaves onto 30 Hz, a struck gong mode at 70 Hz, and a noise crack; the ' \
-             'note\'s pitch is ignored; dry (it played in the hall reverb at mix 0.25)',
-      tags: %i[film hit sub],
-      origin: :odile,
-      knobs: {
-        dive: [3.0, 0.0..5.0, 'Octaves the sub dives onto 30 Hz'],
-        decay: [1.8, 0.1..6.0, 'Sub decay in seconds'],
-        ring: [70.0, 30.0..400.0, 'Gong mode frequency in Hz'],
-        crack: [0.5, 0.0..2.0, 'Noise crack level'],
-      },
-      build: ->(midi, k) { gong_hit(midi, dive: k[:dive], decay: k[:decay], ring: k[:ring], crack: k[:crack]) },
+      build: ->(midi, k) { braam(midi, **k) },
     },
     pulse_bass: {
       about: 'A pulse bass: a narrow pulse through a resonant four-pole with a short filter envelope and a dotted-eighth ' \
@@ -343,13 +339,13 @@ module MB::Sound
       build: ->(midi, k) { pulse_bass(midi, cutoff: k[:cutoff], fenv: k[:fenv], reso: k[:reso]) },
     },
     membrane_thud: {
-      about: 'A membrane thud: a drum head gliding down onto 46 Hz, softclipped, like a fist on a roof, with an optional ' \
-             'burst of dark noise; the note\'s pitch is ignored',
-      tags: %i[drum thud low ambient],
+      about: 'A membrane thud: a drum head gliding down onto 46 Hz under a burst of dark noise, softclipped: a deep ' \
+             'kick or an 808-like boom; the note\'s pitch is ignored',
+      tags: %i[drum kick thud low],
       origin: :kaede,
       knobs: {
         tune: [46.0, 20.0..200.0, 'Drum head frequency in Hz (after the glide)'],
-        burst: [0.0, 0.0..4.0, 'Level of a 90 ms burst of dark noise under the head (0: none, as in the song)'],
+        burst: [1.4, 0.0..4.0, 'Level of a 90 ms burst of dark noise under the head (0: the plain head)'],
         decay: [1.4, 0.1..8.0, 'Drum head decay in seconds'],
       },
       build: ->(midi, k) { membrane_thud(midi, tune: k[:tune], burst: k[:burst], decay: k[:decay]) },
@@ -385,7 +381,7 @@ module MB::Sound
     },
     low_fifth_pad: {
       about: 'A low fifth pad: a saw and a saw a fifth below through a resonant four-pole, keytracked, swelling in over a ' \
-             'second and releasing over five, velocity-shaded; dry (chorus_autopan is its chorus and autopan)',
+             'second and releasing over five, velocity-shaded; dry (it was played through chorus_autopan)',
       tags: %i[pad saw soft],
       origin: :fitted,
       knobs: {
@@ -409,9 +405,8 @@ module MB::Sound
   # +:channels+ (of the input a saved document is built on), +:params+ ({
   # name => [default, range, description] }), +:build+ (the input and the
   # params; bin/save_presets.rb adds the instrument's library trim where
-  # +:trim+ names the instrument).  The braam and the gong hit played
-  # through library reverbs (L.fx.stadium at mix 0.35, L.fx.hall at mix
-  # 0.25), so they need none of their own.
+  # +:trim+ names the instrument).  The braam played through a library
+  # reverb (L.fx.stadium at mix 0.35), so it needs none of its own.
   SONG_VOICE_EFFECTS = {
     bass_echo_bus: {
       about: 'A bass bus: a fast compressor, two tempo echoes of the mono signal panned apart (a quarter left, 15/16 of ' \
@@ -467,8 +462,8 @@ module MB::Sound
   SONG_VOICE_ORIGINS = {
     converted: 'A part of one of the maintainer\'s old songs, rebuilt from library pieces when the song\'s project was ' \
                'converted into mb-sound and matched to his own render by ear (2026-11)',
-    odile: 'First made by Odile Farrant, a fictional film, trailer, and game sound designer, for her trailer sketch and ' \
-           'game cue in the persona panel\'s second round (2026-10-18)',
+    odile: 'First made by Odile Farrant, a fictional film, trailer, and game sound designer, for her trailer sketch in ' \
+           'the persona panel\'s second round (2026-10-18)',
     munro: 'First made by Charlie "Munro" Munro, a fictional Detroit house and techno producer, for his track in the ' \
            'persona panel\'s second round (2026-10-18)',
     kaede: 'First made by Kaede Rowntree, a fictional ambient composer, for her piece in the persona panel\'s second ' \
