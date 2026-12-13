@@ -1,6 +1,6 @@
 {
   "about": "Extensions (and their methods) each memcheck spec file calls, and the ext/ structure they were recorded against; `rake memcheck:map` regenerates it.  See spec/valgrind/memcheck_selection.rb.",
-  "generated": "2026-12-07",
+  "generated": "2026-12-12",
   "specs": {
     "gems/mb-term/spec/native_spec.rb": {
       "fast_term": [
@@ -59,6 +59,11 @@
         "FastUI::GVLYield.priority"
       ]
     },
+    "spec/ext/extconf_flags_spec.rb": {
+      "fast_ui": [
+        "FastUI::GVLYield.priority"
+      ]
+    },
     "spec/ext/mb/fast_sound/complex_synthesis_spec.rb": {
       "fast_sound": [
         "FastSound::ComplexSynthesis.cot_int",
@@ -113,6 +118,7 @@
         "FastAudio::Concealer#initialize",
         "FastAudio::Concealer#pull",
         "FastAudio::Concealer#state",
+        "FastAudio::Playback#backend",
         "FastAudio::Playback#captured",
         "FastAudio::Playback#close",
         "FastAudio::Playback#device_channels",
@@ -218,6 +224,7 @@
     },
     "spec/ext/mb/sound/fast_audio_trace_spec.rb": {
       "fast_audio": [
+        "FastAudio::Playback#backend",
         "FastAudio::Playback#close",
         "FastAudio::Playback#initialize",
         "FastAudio::Playback#stats",
@@ -297,7 +304,9 @@
       "fast_latency": [
         "FastLatency.bucket",
         "FastLatency.bucket_floor",
+        "FastLatency.cpu_model",
         "FastLatency.percentile",
+        "FastLatency.rss_bytes",
         "FastLatency.system_sample",
         "FastLatency::Probe#drain",
         "FastLatency::Probe#histogram",
@@ -612,6 +621,7 @@
         "FastAudio::JackMIDIOutput#write",
         "FastAudio::JackMIDIOutput#write_after",
         "FastAudio::JackMIDIOutput#write_at",
+        "FastAudio::Playback#backend",
         "FastAudio::Playback#captured",
         "FastAudio::Playback#close",
         "FastAudio::Playback#initialize",
@@ -2360,6 +2370,8 @@
         "FastSampler.play"
       ],
       "fast_sound": [
+        "FastSound.biquad_narray",
+        "FastSound.cookbook",
         "FastSound.fast_math=",
         "FastSound.oscillate"
       ],
@@ -2522,6 +2534,9 @@
       ],
       "fast_delay": [
         "FastDelay.read"
+      ],
+      "fast_envelope": [
+        "FastEnvelope.process"
       ],
       "fast_plan": [
         "FastPlan.run"
