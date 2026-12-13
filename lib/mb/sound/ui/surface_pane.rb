@@ -15,7 +15,7 @@ module MB
           # Characters for one control.
           CELL = 9
 
-          def initialize = super(:surface, rate: 10, height: 11, width: 76, title: 'surface', min_height: 2,
+          def initialize = super(:surface, rate: 10, height: 14, width: 76, title: 'surface', min_height: 2,
                                            description: 'the control surface: each control row with values, lights, held keys, and the latest events (surface "BCF2000" connects one)')
 
           def draw_body(c, _s, _state)
@@ -31,6 +31,11 @@ module MB
             y = 0
             c.text_fit(0, y, head, c.w, :name)
             y += 1
+            if (m = con.mapper)
+              c.text_fit(0, y, "#{m.title}#{"  #{m.message}" if m.message}", c.w, :key)
+              y += 1
+              y = mapped(c, y, m, snap)
+            end
             rows(link).each do |role, controls|
               break if y >= c.h
 
@@ -55,6 +60,28 @@ module MB
           end
 
           private
+
+          # Two rows for a mapped focus: each column's param (fader; the
+          # encoder's below when it differs: wide view) and value.
+          def mapped(c, y, m, snap)
+            cols = m.columns
+            [[:fader, 1], [:encoder, 2]].each do |kind, i|
+              break if y >= c.h
+
+              x = c.text(0, y, (kind == :fader ? 'params' : 'encoders').ljust(8), :dim)
+              cols.each do |n, fl, el|
+                break if x + CELL > c.w
+
+                label = kind == :fader ? (n == 8 ? fl || 'MASTER' : fl) : (el == fl ? nil : el)
+                v = snap[:values][:"#{kind}#{n}"]
+                text = label ? "#{label[0, CELL - 5]}#{v ? format(' %.2f', v)[1..] : ''}" : (kind == :fader ? '·' : '')
+                c.text(x, y, text[0, CELL - 1].ljust(CELL - 1), label ? :name : :dim)
+                x += CELL
+              end
+              y += 1
+            end
+            y
+          end
 
           # The controls by role, in the profile's order.
           def rows(link)
