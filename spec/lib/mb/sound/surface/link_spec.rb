@@ -24,6 +24,17 @@ RSpec.describe(MB::Sound::Surface::Link) do
     MB::Sound::Jack.close
   end
 
+  it 'warms its reading path at connect without touching the device or its model' do
+    # (the constructor warmed already; once more with every event counted)
+    expect(@link.model.counts.values.sum).to eq(0)
+    @link.warm(rounds: 2)
+    expect(@events).to eq([])
+    expect(@link.model.counts.values.sum).to eq(0)
+    expect(@link.received).to eq(0)
+    expect(@link.model.value(:fader1)).to be_nil
+    expect(@surface.received).to eq([])
+  end
+
   it 'sets a fake unit up: global setup read, base preset uploaded line by line, values asked for' do
     line = @profile.setup(@link)
     expect(line).to match(/\Asysex: sent 235 messages .* every one acknowledged\z/)

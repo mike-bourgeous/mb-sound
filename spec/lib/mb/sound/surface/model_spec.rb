@@ -104,3 +104,63 @@ RSpec.describe(MB::Sound::Surface::Model) do
     expect { model.input(:fader1, :wiggle) }.to raise_error(ArgumentError, /input types/)
   end
 end
+
+RSpec.describe(MB::Sound::Surface::Model, 'an unrequested snapshot') do
+  let(:now) { [100.0] }
+  let(:profile) { MB::Sound::BControl::Profile.new }
+  let(:model) { described_class.new(profile.controls, shift: profile.shift, quiet: 0.1, guard: 0, clock: -> { now[0] }) }
+  let(:events) { [] }
+
+  before { model.on_event { |e| events << e } }
+
+  def at(t, *input)
+    now[0] = t
+    model.tick(t)
+    model.input(*input, time: t)
+  end
+
+  def finish(t)
+    now[0] = t
+    model.tick(t)
+  end
+
+  it "takes a unit's own burst of every control once, keys included, as a sync, and its unchanged first values as reports" do
+    (1..8).each { |i| at(100.0 + i * 0.1, :"fader#{i}", :value, 0.5) }
+    finish(101.0)
+    events.clear
+    # (the unit's values: back to back, one each; two unchanged)
+    t = 102.0
+    (1..8).each do |i|
+      at(t += 0.002, :"fader#{i}", :value, i <= 2 ? 0.5 : 0.25)
+    end
+    at(t += 0.002, :page1, :press, nil)
+    at(t += 0.002, :encoder1, :value, 0.75)
+    finish(t + 0.5)
+    moves = events.select { |e| e.type == :move }
+    expect(moves.map { |e| e.control.id }).to eq(%i[fader3]) # (before the fourth still control told it apart)
+    expect(events.select { |e| e.type == :press }).to eq([])
+    snap = events.find { |e| e.type == :snapshot }
+    expect([snap.raw, snap.value]).to eq([:unrequested, 6]) # (faders 4-8 and encoder 1)
+    expect(model.value(:fader8)).to eq(0.25)
+    expect(model.value(:encoder1)).to eq(0.75)
+    expect(model.counts.slice(:reports, :unrequested_snapshots, :snapshot_keys)).to eq(reports: 2, unrequested_snapshots: 1, snapshot_keys: 1)
+  end
+
+  it 'moves a hand that lands on several faders at once: a second value from one ends the window' do
+    t = 200.0
+    6.times do |step|
+      (1..5).each { |i| at(t += 0.004, :"fader#{i}", :value, 0.1 + step * 0.05 + i * 0.01) }
+    end
+    finish(t + 0.5)
+    expect(events.count { |e| e.type == :move }).to eq(28) # (all but faders 4 and 5's first values)
+    expect(events.none? { |e| e.type == :snapshot }).to eq(true)
+    expect((1..5).map { |i| model.value(:"fader#{i}") }).to eq((1..5).map { |i| 0.1 + 5 * 0.05 + i * 0.01 })
+    expect(model.counts[:burst_hands]).to eq(1)
+  end
+
+  it 'never takes a slow walk over the controls for a burst' do
+    (1..8).each { |i| at(300.0 + i * 0.1, :"fader#{i}", :value, 0.3) }
+    finish(302.0)
+    expect(events.count { |e| e.type == :move }).to eq(8)
+  end
+end

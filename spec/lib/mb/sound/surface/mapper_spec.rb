@@ -185,3 +185,25 @@ RSpec.describe(MB::Sound::Surface::Mapper, 'free pages') do
     expect(side.calls.last).to eq([:preview, :"organ/one", 0.4]) # (column 8 is the page's, not the listening level)
   end
 end
+
+RSpec.describe(MB::Sound::Surface::Mapper, 'live moves') do
+  it 'moves a knob at most about 50 times a second, the latest value each time, and the last always lands' do
+    now = [10.0]
+    model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, guard: 0, clock: -> { now[0] })
+    side = MapperSpec::Side.new
+    m = MB::Sound::Surface::Mapper.new(model, side, track: :bass, worker: false, clock: -> { now[0] })
+    m.page = 1
+    now[0] = 11.0
+    20.times do |i| # (an encoder reporting every 2 ms)
+      now[0] = 11.0 + i * 0.002
+      model.input(:encoder2, :value, 0.3 + i * 0.01, time: now[0])
+      m.tick(now[0])
+    end
+    previews = side.calls.select { |c| c[0] == :preview && c[1] == :"bass/p2" }
+    expect(previews.length).to eq(2) # (at 11.000 and 11.020: 40 ms of moves)
+    m.tick(11.06)
+    expect(side.calls.select { |c| c[0] == :preview }.last).to eq([:preview, :"bass/p2", 0.49]) # (the last value)
+    m.tick(11.7)
+    expect(side.calls.last).to eq([:commit, :"bass/p2"])
+  end
+end

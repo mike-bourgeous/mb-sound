@@ -26,13 +26,33 @@ module MB
       #   clears them on release, so the intended state goes out again at
       #   once on release;
       # - a requested snapshot (#expect_snapshot): values in the window are
-      #   taken without :move events, then one :snapshot event.
+      #   taken without :move events, then one :snapshot event;
+      # - an unrequested one (a unit's own "send the values" key): a value
+      #   from a still control (no input for STILL seconds) equal to the one
+      #   the model has is a report, never a move; once BURST still controls
+      #   report within BURST_WINDOW, the rest of the burst is a snapshot
+      #   (its :snapshot event's raw is :unrequested).  A hand starts one or
+      #   two controls at a time and sends many values from each; a unit
+      #   sends every control once, back to back: a second value from one
+      #   of them ends the window (a hand after all).  Keys inside its window are
+      #   its states, never presses.
       #
       # Times come from +clock+ (seconds); #tick runs holds, blinks, and
       # quiet-period ends (the link calls it every few milliseconds).
       class Model
         # Seconds a button is held for each :hold event.
         HOLD_TIMES = [0.5, 1.0].freeze
+
+        # Seconds without input after which a control is still (see the
+        # class comment).
+        STILL = 0.5
+
+        # Still controls whose first values within BURST_WINDOW seconds make
+        # an unrequested snapshot, and the seconds its window stays open
+        # after each of its values.
+        BURST = 4
+        BURST_WINDOW = 0.05
+        BURST_TAIL = 0.1
 
         # Seconds an LED stays on and off when blinking (slow 1.5 Hz, fast 5 Hz).
         BLINK = { slow: 1 / 3.0, fast: 0.1 }.freeze
@@ -68,6 +88,9 @@ module MB
           @motors = true
           @snapshot_until = nil
           @snapshot_values = 0
+          @unrequested = false
+          @firsts = []
+          @burst_ids = {}
           @counts = Hash.new(0)
           @recent = []
         end
@@ -195,6 +218,7 @@ module MB
           @lock.synchronize do
             @snapshot_until = @clock.call + seconds
             @snapshot_values = 0
+            @unrequested = false
           end
         end
 
@@ -229,12 +253,37 @@ module MB
           shift = @shift_id ? @pressed.key?(@shift_id) : false
           case type
           when :value
-            return [] unless c
+            return nil unless c
             snap = @snapshot_until && now <= @snapshot_until
             # (a snapshot reports stored values, not a hand: never guarded)
             if c.motor && !snap && (g = @guard_until[id]) && now < g
               @counts[:guarded] += 1
-              return []
+              return nil
+            end
+            if snap && @unrequested && @burst_ids.key?(id)
+              # (a second value from one of the burst's controls: a hand after
+              # all; from here on its values are moves)
+              @snapshot_until = nil
+              @unrequested = false
+              @burst_ids.clear
+              @counts[:burst_hands] += 1
+              snap = false
+            elsif snap
+              if @unrequested
+                @burst_ids[id] = true
+                @snapshot_until = now + BURST_TAIL if @snapshot_until < now + BURST_TAIL
+              end
+            elsif (l = @last_input[id]).nil? || now - l > STILL
+              old = @values[id]
+              report = old && (value.to_f - old).abs <= 0.5 / ((1 << (c.bits || 7)) - 1)
+              snap = burst?(id, now)
+              if report && !snap
+                @last_input[id] = now
+                @counts[:reports] += 1
+                return nil
+              end
+            elsif !@firsts.empty? && @firsts.any? { |_, i| i == id }
+              @firsts.clear # (a second value from one of them: a hand, not a report)
             end
             @values[id] = value.to_f.clamp(0.0, 1.0)
             @shown[id] = @values[id]
@@ -242,22 +291,30 @@ module MB
             @quiet_until[id] = now + @quiet
             if snap
               @snapshot_values += 1
-              return []
+              return nil
             end
-            [Event.new(type: :move, control: c, value: @values[id], raw: raw, time: now, shift: shift)]
+            Event.new(type: :move, control: c, value: @values[id], raw: raw, time: now, shift: shift)
           when :step
-            return [] unless c
+            return nil unless c
             @quiet_until[id] = now + @quiet
-            [Event.new(type: :step, control: c, value: value, raw: raw, time: now, shift: shift)]
+            Event.new(type: :step, control: c, value: value, raw: raw, time: now, shift: shift)
           when :press
-            return [] unless c
+            return nil unless c
+            if @unrequested && @snapshot_until && now <= @snapshot_until
+              @counts[:snapshot_keys] += 1 # (a key's state in a snapshot, not a press)
+              return nil
+            end
             @pressed[id] = now
             @last_input[id] = now
             @holds[id] = 0
-            [Event.new(type: :press, control: c, raw: raw, time: now, shift: id == @shift_id ? false : shift)]
+            Event.new(type: :press, control: c, raw: raw, time: now, shift: id == @shift_id ? false : shift)
           when :release
-            return [] unless c
+            return nil unless c
             held = @pressed.delete(id)
+            if held.nil? && @unrequested && @snapshot_until && now <= @snapshot_until
+              @counts[:snapshot_keys] += 1
+              return nil
+            end
             @holds.delete(id)
             # (the device cleared its own light: the intended state again)
             if c.led
@@ -265,11 +322,11 @@ module MB
               @led_lit[id] = [lit, now]
               @sink&.call(c, :led, lit)
             end
-            [Event.new(type: :release, control: c, raw: raw, time: now, shift: shift, duration: held && (now - held).round(3))]
+            Event.new(type: :release, control: c, raw: raw, time: now, shift: shift, duration: held && (now - held).round(3))
           when :hello
-            [Event.new(type: :hello, time: now)]
+            Event.new(type: :hello, time: now)
           when :stray
-            [Event.new(type: :stray, value: value, raw: raw, time: now)]
+            Event.new(type: :stray, value: value, raw: raw, time: now)
           else
             raise ArgumentError, "input types are :value, :step, :press, :release, :hello, :stray (got #{type.inspect})"
           end
@@ -305,10 +362,30 @@ module MB
           end
           if @snapshot_until && now > @snapshot_until
             events = [] if events.frozen?
-            events << Event.new(type: :snapshot, value: @snapshot_values, time: now)
+            events << Event.new(type: :snapshot, value: @snapshot_values, time: now, raw: @unrequested ? :unrequested : nil)
+            @counts[:unrequested_snapshots] += 1 if @unrequested
             @snapshot_until = nil
+            @unrequested = false
+            @burst_ids.clear
           end
           events
+        end
+
+        # (under the lock) Notes a first value from still control +id+;
+        # true once BURST of them came within BURST_WINDOW (an unrequested
+        # snapshot: its window opens here).
+        def burst?(id, now)
+          @firsts.shift while (f = @firsts.first) && now - f[0] > BURST_WINDOW
+          @firsts << [now, id] unless @firsts.any? { |_, i| i == id }
+          return false if @firsts.length < BURST
+
+          @burst_ids.clear
+          @firsts.each { |_, i| @burst_ids[i] = true }
+          @firsts.clear
+          @unrequested = true
+          @snapshot_until = now + BURST_TAIL
+          @snapshot_values = 0
+          true
         end
 
         # (under the lock) Sends +v+ unless the control already shows it
@@ -330,19 +407,32 @@ module MB
         # allocates but the events themselves; listeners are replaced, never
         # changed in place, so the list read under the lock stays whole)
         def dispatch(events)
+          return if events.nil?
+
+          if events.is_a?(Event) # (one event, the usual case: no Array)
+            listeners = @lock.synchronize do
+              note(events)
+              @listeners
+            end
+            listeners.each { |l| l.call(events) }
+            return
+          end
           return if events.empty?
 
           listeners = @lock.synchronize do
-            events.each do |e|
-              @counts[e.type] += 1
-              next if e.type == :stray && @recent.last&.type == :stray
-
-              @recent << e
-              @recent.shift if @recent.length > 32
-            end
+            events.each { |e| note(e) }
             @listeners
           end
           events.each { |e| listeners.each { |l| l.call(e) } }
+        end
+
+        # (under the lock) Counts +e+ and keeps it among the recent ones.
+        def note(e)
+          @counts[e.type] += 1
+          return if e.type == :stray && @recent.last&.type == :stray
+
+          @recent << e
+          @recent.shift if @recent.length > 32
         end
       end
     end

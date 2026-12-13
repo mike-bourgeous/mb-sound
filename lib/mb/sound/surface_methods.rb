@@ -30,6 +30,19 @@ module MB
           @args = nil
           @watchdog = nil
           @gone = false
+          @follow_ui = false
+        end
+
+        # True when a focus change also shows its UI layout (`ui :studio`
+        # for PERFORM, :mixer for MIX, :sound for DESIGN) with the
+        # :surface pane in it, while a tiled screen is up.  Off by default.
+        #
+        #     surface.follow_ui = true
+        attr_reader :follow_ui
+
+        def follow_ui=(on)
+          @follow_ui = !!on
+          follow_focus(@mapper.focus) if @follow_ui && @mapper
         end
 
         # Seconds between checks that the device's port is still there.
@@ -81,6 +94,8 @@ module MB
           @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: focuses, track: track,
                                         out: ->(t) { Internal.console_puts(t) })
           @mapper.focus = i if i > 0
+          @mapper.on_focus { |f| follow_focus(f) }
+          follow_focus(@mapper.focus)
           @ticker = @link.on_tick { |now| @mapper&.tick(now) }
           self
         end
@@ -88,6 +103,44 @@ module MB
         # The mapping in use as Ruby (what a mapping file holds; see
         # Surface::Mappings), or the default when none is in use.
         def mapping = @mapper ? @mapper.to_ruby : Surface::Mappings.to_ruby(Surface::Mappings.defaults)
+
+        # Where mapping +name+ (a Symbol) is kept: beside the saved UI
+        # layouts (UI.layouts_dir, MB_SOUND_UI_DIR), in surface/.
+        def mapping_path(name)
+          raise ArgumentError, "Mapping names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
+          raise ArgumentError, "Mapping names are words (got #{name.inspect})" unless name.to_s.match?(/\A[a-z0-9_]+\z/i)
+
+          File.join(UI.layouts_dir, 'surface', "#{name}.rb")
+        end
+
+        # Saves the mapping in use (#mapping) as +name+.  Returns the path.
+        #
+        #     surface.save_mapping :mine
+        def save_mapping(name)
+          path = mapping_path(name)
+          text = mapping
+          Surface::Mappings.parse(text, path) # (what is saved reads back)
+          FileUtils.mkdir_p(File.dirname(path))
+          File.write(path, "# mb-sound control surface mapping: `surface.load_mapping #{name.inspect}` uses it (see help :surface)\n#{text}")
+          path
+        end
+
+        # Uses the mapping saved as +name+ (read as data, never run), on
+        # focus +focus+ (default: the one shown, else the mapping's first).
+        #
+        #     surface.load_mapping :mine
+        def load_mapping(name, focus: nil)
+          need_link
+          path = mapping_path(name)
+          unless File.file?(path)
+            saved = Dir.glob(File.join(File.dirname(path), '*.rb')).map { |f| File.basename(f, '.rb').to_sym.inspect }.sort
+            raise ArgumentError, "no surface mapping #{name.inspect} (#{saved.empty? ? 'none saved: surface.save_mapping :name saves one' : "saved: #{saved.join(', ')}"})"
+          end
+          focuses = Surface::Mappings.load(path)
+          want = focus || @mapper&.focus&.name
+          want = focuses.first.name unless want && focuses.any? { |f| f.name == want.to_sym }
+          self.focus(want, mapping: focuses)
+        end
 
         # Uploads the base preset again (repairs a control an accidental
         # LEARN or EDIT changed on the unit), then sends every value and
@@ -206,6 +259,22 @@ module MB
         rescue StandardError => e
           @gone = true
           Internal.console_puts("surface: #{a&.dig(:name)} is listed again but did not open: #{e.message}")
+        end
+
+        # (see #follow_ui) The focus's layout and the :surface pane, when a
+        # tiled screen is up and the layout isn't already showing; never a
+        # screen of its own (the console may be at its prompt).
+        def follow_focus(focus)
+          return unless @follow_ui && focus&.ui
+
+          t = UI.tiles
+          return unless t&.active?
+
+          Internal.yielding_to_render { UI.show(focus.ui) } unless t.layout_name == focus.ui
+          t = UI.tiles
+          t.show(:surface) if t&.active? && !t.pane_object(:surface)
+        rescue StandardError => e
+          Internal.console_puts("surface: follow_ui: #{e.message}")
         end
 
         def stop_mapper

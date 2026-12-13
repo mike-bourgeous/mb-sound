@@ -60,5 +60,70 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       expect(s).not_to be_on
       expect(s.status).to start_with('surface: none connected')
     end
+
+    # Waits for the mapper's worker to finish what it was given.
+    def drain(s)
+      done = false
+      s.mapper.send(:enqueue) { done = true }
+      wait_until!('the worker', poll: 0.005) { done }
+    end
+
+    it 'saves the mapping as readable Ruby beside the UI layouts and uses it again' do
+      ENV['MB_SOUND_UI_DIR'] = File.dirname(tmp_path('ui/x'))
+      s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf, setup: false)
+      s.focus(:perform)
+      path = s.save_mapping(:mine)
+      expect(path).to eq(File.join(ENV['MB_SOUND_UI_DIR'], 'surface', 'mine.rb'))
+      text = File.read(path)
+      expect(text).to start_with('# mb-sound control surface mapping: `surface.load_mapping :mine`')
+      expect(text).to include("focus :perform, ui: :studio, kind: :tracks do\n")
+
+      File.write(path, text.sub('focus :design, ui: :sound do', 'focus :design, ui: :mixer do'))
+      s.load_mapping(:mine)
+      expect(s.mapper.focus.name).to eq(:perform)
+      expect(s.mapping).to include('focus :design, ui: :mixer do')
+      s.load_mapping(:mine, focus: :mix)
+      expect(s.mapper.focus.name).to eq(:mix)
+
+      expect { s.load_mapping(:other) }.to raise_error(ArgumentError, /no surface mapping :other \(saved: :mine\)/)
+      expect { s.save_mapping('mine') }.to raise_error(ArgumentError, /Mapping names are Symbols/)
+      expect { s.save_mapping(:'../x') }.to raise_error(ArgumentError, /Mapping names are words/)
+      File.write(path, "focus :x do\n  system 'true'\nend\n")
+      expect { s.load_mapping(:mine) }.to raise_error(StandardError, /system/)
+    end
+
+    it "shows each focus's layout with the :surface pane when asked to (follow_ui), only while a tiled screen is up" do
+      tiles = Struct.new(:layout_name, :panes, :active) do
+        def active? = active
+        def pane_object(name) = panes.include?(name) ? name : nil
+        def show(name) = panes << name
+      end.new(:tiles, [], true)
+      shown = []
+      allow(ui).to receive(:tiles).and_return(tiles)
+      allow(ui).to receive(:show) { |name| shown << name; tiles.layout_name = name; tiles.panes.clear }
+
+      s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf, setup: false)
+      s.focus(:design)
+      expect(s.follow_ui).to eq(false)
+      s.focus(:perform)
+      drain(s)
+      expect(shown).to eq([])
+
+      s.follow_ui = true
+      expect(shown).to eq([:studio])
+      expect(tiles.panes).to eq([:surface])
+      s.focus(:mix)
+      wait_until!('the layout', poll: 0.005) { shown.length == 2 && tiles.panes == [:surface] }
+      expect(shown).to eq(%i[studio mixer])
+      s.focus(:mix) # (the same focus: nothing again)
+      s.mapper.focus = :mix # (from the device: the layout is up already)
+      drain(s)
+      expect(shown).to eq(%i[studio mixer])
+
+      tiles.active = false
+      s.focus(:design)
+      drain(s)
+      expect(shown).to eq(%i[studio mixer])
+    end
   end
 end

@@ -50,6 +50,15 @@ module MB
         FOLLOW = 0.3
         HANDS = 2.0
 
+        # Seconds between live session moves of one knob: a control moving
+        # faster (a fader reports every ~18 ms, an encoder every 2-3 ms, and
+        # a burst after a stall at once) moves its knob at most about 50
+        # times a second, the latest value each time; the last value always
+        # lands (#flush_previews), and the gesture's one journal line is
+        # unchanged.  Measured beside a playing song: the session's moves
+        # were most of a busy surface's allocations.
+        PREVIEW = 0.02
+
         # Listening level drop of DIM (dB).
         DIM_DB = 20.0
 
@@ -104,6 +113,16 @@ module MB
           @model.motors = !@motors_off[@focus.name]
           enqueue { refresh }
           say("focus #{@focus.name.to_s.upcase}#{" (ui :#{@focus.ui})" if @focus.ui}")
+          f = @focus
+          hooks = @focus_hooks
+          enqueue { hooks.each { |h| h.call(f) } } unless hooks.empty?
+        end
+
+        # Calls the block with the new Focus after every focus change (on
+        # the worker: the console's follow_ui).  Returns the block.
+        def on_focus(&block)
+          @focus_hooks = [*@focus_hooks, block].freeze
+          block
         end
 
         # +model+: a Surface::Model; +side+: a SessionSide (or a stand-in);
@@ -126,6 +145,8 @@ module MB
           @gestures = {}
           @touched = {}
           @follow = {}
+          @pending = {}
+          @previewed = {}
           @last_poll = -Float::INFINITY
           @last_diff = -Float::INFINITY
           @diffs = {}
@@ -147,6 +168,7 @@ module MB
           @message = nil
           @messages = []
           @out = out
+          @focus_hooks = [].freeze
           @lock = Mutex.new
           @jobs = worker ? Queue.new : nil
           @worker = nil
@@ -184,9 +206,17 @@ module MB
 
         # Runs timed work (from the link thread): gesture ends, polls.
         def tick(now = @clock.call)
+          flush_previews(now) unless @pending.empty?
           unless @gestures.empty?
             due = @lock.synchronize { @gestures.select { |_, t| now - t >= GAP }.keys.each { |k| @gestures.delete(k) } }
-            due.each { |k| enqueue { commit(k) } }
+            due.each do |k|
+              # (the last value lands before its line, on this thread: the
+              # pending values are this thread's)
+              if (v = @pending.delete(k))
+                @side.preview(k, v)
+              end
+              enqueue { commit(k) }
+            end
           end
           follow_faders(now)
           tempo_commit(now)
@@ -349,6 +379,7 @@ module MB
           faders = {}
           encoders = {}
           bank_tracks.each do |n, t|
+            Thread.pass # (let the render thread in between tracks)
             faders[n] = SessionSide::Binding.new(knob: @side.level_knob(t), label: t.to_s, param: nil)
             k = case p&.section
                 when :pan then @side.pan_knob(t)
@@ -423,8 +454,8 @@ module MB
             @latched[@focus.name][n] = true
             say("#{b.label} latched out of watch (SHIFT + push #{n} watches it again)")
           end
-          @side.preview(b.knob, e.value)
           t = e.time || @clock.call
+          preview(b.knob, e.value, t)
           @lock.synchronize do
             @gestures[b.knob] = t
             @touched[b.knob] = t
@@ -438,6 +469,32 @@ module MB
               @lock.synchronize { @follow[n] = [t, e.value] }
             end
           end
+        end
+
+        # A live move of +knob+ to +v+, at most every PREVIEW seconds per
+        # knob; the latest value waits for #flush_previews.
+        def preview(knob, v, t)
+          last = @previewed[knob]
+          if last.nil? || t - last >= PREVIEW
+            @pending.delete(knob)
+            @previewed[knob] = t
+            @side.preview(knob, v)
+          else
+            @pending[knob] = v
+          end
+        end
+
+        # Sends the values that waited (see #preview) once their knob's
+        # interval passed.
+        def flush_previews(now)
+          @pending.each_key do |k|
+            next if now - @previewed[k].to_f < PREVIEW
+
+            @previewed[k] = now
+            @side.preview(k, @pending[k])
+            @pending[k] = nil
+          end
+          @pending.delete_if { |_, v| v.nil? }
         end
 
         def master(c, v)

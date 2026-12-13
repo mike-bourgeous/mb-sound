@@ -104,6 +104,27 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     expect { side.step(:pad, 1) }.to raise_error(ArgumentError, /no library instrument to step from/)
   end
 
+  it "names a track's macros from its knobs, never its strip's, and keeps its sections until its graph changes" do
+    s = session do
+      MB::Sound.track(:bass, MB::Sound::L.inst.clean_reese)
+      MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::F1.n4).loop)
+      MB::Sound.level(:bass, -6.db)
+    end
+    side = described_class.new(s)
+    own = s.knobs.keys.select { |k| MB::Sound::Session::Name[k].owner == :bass && !described_class::STRIP_LEAVES.include?(MB::Sound::Session::Name[k].leaf) }
+    expect(own).not_to be_empty
+    expect((0...own.length).map { |i| side.macro_knob(:bass, i) }).to eq(own)
+    expect(side.macro_knob(:bass, own.length)).to be_nil
+    expect(side.macro_knob(:nothing, 0)).to be_nil
+
+    first = side.sections(:bass)
+    expect(side.sections(:bass)).to be(first)
+    # (another graph playing on the track: gathered again)
+    graphs = s.ui_graphs
+    allow(s).to receive(:ui_graphs).and_return(graphs.merge(bass: Object.new))
+    expect(side.sections(:bass)).not_to be(first)
+  end
+
   it 'reads and sets the listening level as a position' do
     old = MB::Sound::Session.monitor_gain
     side = described_class.new(session {})

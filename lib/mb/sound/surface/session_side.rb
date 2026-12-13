@@ -30,6 +30,7 @@ module MB
         def initialize(session = nil)
           @session = session
           @gatherer = UI::Inspect::Gatherer.new
+          @sections = {}
         end
 
         def session = @session || Session.current
@@ -44,6 +45,18 @@ module MB
         # inspector shows, in its order (sections in signal order: source,
         # filter, amp, mod, fx; params a knob drives only).
         def sections(track)
+          # (kept per track until its graph changes: gathering walks the graph
+          # and held the GVL 8-10 ms a page change, measured beside a playing
+          # song; the graph is what the session plays, read under its mutex)
+          graph = session.ui_graphs[track]
+          hit = @sections[track]
+          return hit[1] if hit && hit[0].equal?(graph)
+
+          @sections[track] = [graph, gather_sections(track)]
+          @sections[track][1]
+        end
+
+        def gather_sections(track)
           info = @gatherer.call(session, { track: track })
           return {} unless info && info.track == track
 
@@ -139,10 +152,26 @@ module MB
           session.knobs[k] ? k : nil
         end
 
-        # The +i+th knob of the track's own sound (0-based; the inspector's
-        # first params, in section order): its "macros" until a patch names
-        # its own.
-        def macro_knob(track, i) = sections(track).values.flatten[i]&.knob
+        # Leaves of a track's strip knobs (not its sound's).
+        STRIP_LEAVES = %i[level pan auto key live cue].freeze
+
+        # The +i+th knob of the track's own sound (0-based; its knobs in the
+        # order the patch made them): its "macros" until a patch names its
+        # own.  Read from the knob names, never by walking the graph (the
+        # inspector's walk held the GVL up to ~100 ms on a page change,
+        # measured beside a playing song).
+        def macro_knob(track, i)
+          t = track.to_sym
+          n = -1
+          session.knobs.each_key do |k|
+            nm = Session::Name[k]
+            next unless nm.owner == t && !nm.plain? && !STRIP_LEAVES.include?(nm.leaf)
+
+            n += 1
+            return k if n == i
+          end
+          nil
+        end
 
         # What track +track+ is heard at, as a position on its level knob:
         # the level times its scene automation (`:"x/auto"`).
