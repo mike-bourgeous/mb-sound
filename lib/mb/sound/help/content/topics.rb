@@ -2541,6 +2541,10 @@ module MB
         graph document (or the whole set) and never replaces one (`save!`
         does; `bump: true` saves `:name_v2`; `tags:` and `about:` describe
         it for `find`), `preset` loads one with new inputs and params.
+        `save :warm_reese, :bass` keeps the library instrument track :bass
+        plays as tuned (its knobs as the new preset's values; the track
+        plays it from then on), `save! :clean_reese, :bass` saves over the
+        one it plays (on your shelf: the shipped one stays).
         `master.save_rack :glue` saves the master chain as a rack document
         (`master :glue` or `fx :drums, :glue` plays it again).
 
