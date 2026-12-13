@@ -198,6 +198,29 @@ module MB
           out
         end
 
+        def knob_ramp_fader(out, pos, n, j0, length, curve, mul, add, lo, span, to)
+          return nil unless out.class == Numo::SFloat && writable?(out)
+          return nil unless [pos, n, j0, length, curve].all?(Integer) && [mul, add, lo, span, to].all?(Float)
+          return nil if pos < 0 || n < 0 || pos + n > out.size || length <= 0 || (curve != 0 && curve != 1)
+          return out if n == 0
+
+          ends = j0 + n >= length
+          t = Numo::DFloat.new(n).seq(j0 + 1)
+          t = t / length.to_f
+          t = t.clip(0.0, 1.0) if ends
+          x = t
+          x = (x * x) * ((x * -2.0) + 3.0) if curve == 1
+          x = x * mul
+          x = x + add
+          y = x * x.abs
+          y = y * span
+          y = y + lo
+          y[t.ge(1.0)] = to if ends
+          write_ready(out)
+          out[pos...(pos + n)] = y
+          out
+        end
+
         def min_max(buf, result)
           raise TypeError, "wrong argument type #{result.class} (expected Array)" unless result.is_a?(Array)
           return nil unless narray?(buf, REAL) && contiguous1?(buf) && buf.size > 0
