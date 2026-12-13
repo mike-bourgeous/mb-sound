@@ -60,7 +60,58 @@ module MB
           @raw_state = {}
           @closed = false
           ExitClose.register(self)
+          warm if run
           start if run
+        end
+
+        # Rounds of #warm.
+        WARM_ROUNDS = 40
+
+        # Bytes collected by #warm.
+        class Collect < Array
+          def write(bytes) = push(bytes.is_a?(String) ? bytes.b : bytes.pack('C*'))
+        end
+
+        # Runs the reading path (the profile's decoding, the model's input,
+        # dispatch, and timers) over messages the device would send for
+        # every control, on a model of its own, before the thread starts.
+        # With YJIT on, the first runs of each path compile it, holding the
+        # GVL ~0.5-1.6 ms each; on the reading thread a first move compiled
+        # several at once (a render-thread wait of 3.5-5.5 ms beside a
+        # playing song, Linux).  Here, on the caller's thread with a pass
+        # between messages, they happen at connect.  Nothing reaches the
+        # device or the real model.  Returns self.
+        def warm(rounds: WARM_ROUNDS)
+          t = 0.0
+          out = Collect.new
+          fb = MIDI::Feedback.new(out, rates: @profile.rates, clock: -> { t })
+          @profile.controls.each do |c|
+            2.times do |i|
+              t += 1.0
+              # (a button's light goes out in the form its press comes in)
+              @profile.transmit(fb, c, c.kind == :button ? :led : :value, c.kind == :button ? i == 0 : i * 0.5)
+              fb.flush
+            end
+          end
+          real = @model
+          @model = Model.new(@profile.controls, shift: @profile.shift, quiet: @profile.quiet, guard: @profile.guard,
+                             sink: ->(*) {}, clock: -> { t })
+          @model.on_event { |_e| nil }
+          rounds.times do
+            out.each do |data|
+              t += 0.01
+              take(t, data)
+              flush_moves
+              @model.tick(t)
+              Thread.pass
+            end
+          end
+          self
+        ensure
+          @model = real if real
+          @moves.clear
+          @raw_state.clear
+          @received = 0
         end
 
         # Starts the reading thread.  Returns self.
