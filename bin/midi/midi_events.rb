@@ -98,41 +98,43 @@ MB::Sound.script(
     log&.notice(logged, time) if logged
   }
 
-  # (live input prints its own lines: where to connect, the sources, and
-  # "Reading live MIDI ..."; MIDI::Input.open_live)
-  midi_in = MB::Sound::MIDI::RealtimeReader.new(input, color: color, fast: p.fast)
-  out.puts MB::Sound::MIDI::Input.reading_text(nil, file: input) if midi_in.file?
-  if p.save
-    log = midi_in.log_to(p.save, script: File.basename($PROGRAM_NAME), names: p.names)
-    note.("saving events to #{log.path}", 0, :warn, logged: nil)
-  end
-
-  if p.forward || p.forward_to
-    # (:raw: forwarded as they arrived; the default restrikes overlapping
-    # notes on one key)
-    midi_out = MB::Sound::MIDI::Output.new(connect: p.forward_to, same_key: :raw)
-    to = midi_out.connections.join(', ')
-    text = "forwarding to #{to.empty? ? midi_out.port : to} (#{midi_out.api})"
-    note.(text, 0, :warn, logged: p.names ? text : 'forwarding')
-  end
-  sent = 0
-  failed = 0
-
-  show.(fmt.header)
-  summary = MB::Sound::MIDI::RealtimeSummary.new
-  # (--no-param-ccs: a decoder like the stream's tells which controllers
-  # its parameters were made of)
-  sdec = midi_in.stream.param_decoder
-  hider = MB::Sound::MIDI::ParamDecoder.new(window: sdec.window, pairs: sdec.pairs, detect: sdec.detect) if sdec && !p.param_ccs
-  count = 0
-  last = 0.0
-  bursts = MB::Sound::MIDI::EventFormat::StepBursts.new
-  row = ->(item) {
-    burst = item.is_a?(MB::Sound::MIDI::EventFormat::StepBurst)
-    show.(fmt.row(item, time: (burst ? item.event : item).time))
-    count += burst ? item.count : 1 # (events, as before: a burst's steps each)
-  }
+  # (Ctrl-C quits from the moment the first line says so: the setup runs
+  # inside the rescue, since opening live input prints "Ctrl-C quits")
   begin
+    # (live input prints its own lines: where to connect, the sources, and
+    # "Reading live MIDI ..."; MIDI::Input.open_live)
+    midi_in = MB::Sound::MIDI::RealtimeReader.new(input, color: color, fast: p.fast)
+    out.puts MB::Sound::MIDI::Input.reading_text(nil, file: input) if midi_in.file?
+    if p.save
+      log = midi_in.log_to(p.save, script: File.basename($PROGRAM_NAME), names: p.names)
+      note.("saving events to #{log.path}", 0, :warn, logged: nil)
+    end
+
+    if p.forward || p.forward_to
+      # (:raw: forwarded as they arrived; the default restrikes overlapping
+      # notes on one key)
+      midi_out = MB::Sound::MIDI::Output.new(connect: p.forward_to, same_key: :raw)
+      to = midi_out.connections.join(', ')
+      text = "forwarding to #{to.empty? ? midi_out.port : to} (#{midi_out.api})"
+      note.(text, 0, :warn, logged: p.names ? text : 'forwarding')
+    end
+    sent = 0
+    failed = 0
+
+    show.(fmt.header)
+    summary = MB::Sound::MIDI::RealtimeSummary.new
+    # (--no-param-ccs: a decoder like the stream's tells which controllers
+    # its parameters were made of)
+    sdec = midi_in.stream.param_decoder
+    hider = MB::Sound::MIDI::ParamDecoder.new(window: sdec.window, pairs: sdec.pairs, detect: sdec.detect) if sdec && !p.param_ccs
+    count = 0
+    last = 0.0
+    bursts = MB::Sound::MIDI::EventFormat::StepBursts.new
+    row = ->(item) {
+      burst = item.is_a?(MB::Sound::MIDI::EventFormat::StepBurst)
+      show.(fmt.row(item, time: (burst ? item.event : item).time))
+      count += burst ? item.count : 1 # (events, as before: a burst's steps each)
+    }
     while (events = midi_in.read(wait: false, realtime: true))
       bursts.flush { |item| row.(item) } # (a burst arrives in one read)
       if events.empty?
@@ -184,7 +186,7 @@ MB::Sound.script(
   rescue Interrupt
     nil
   ensure
-    midi_in.close
+    midi_in&.close
     log&.close
     if midi_out
       midi_out.drain # (JACK sends queued messages next cycle: the file's last ones too)
