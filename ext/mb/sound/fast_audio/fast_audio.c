@@ -47,6 +47,7 @@
 #include "mb_jack.h"
 #include "mb_conceal.h"
 #include "mb_midi_timed.h"
+#include "mb_midi_read.h"
 
 #define MAX_CHANNELS 64
 #define MAX_BACKENDS 16
@@ -65,6 +66,10 @@
 #define PB_STALL_NS 5000000000LL
 
 static VALUE cError;
+
+// The shared result of a JACK MIDI #read that found nothing (frozen: an
+// idle poll allocates nothing; see jack_midi_read).
+static VALUE jack_midi_empty_read;
 
 static const struct {
 	const char *name;
@@ -4369,10 +4374,13 @@ static VALUE jack_midi_read(VALUE self, VALUE blocking)
 		jack_midi_check_open(m);
 	}
 
-	VALUE result = rb_ary_new();
 	size_t rp = atomic_load_explicit(&m->read_pos, memory_order_relaxed);
 	size_t wp = atomic_load_explicit(&m->write_pos, memory_order_acquire);
+	if (wp - rp < MIDI_HEADER) {
+		return jack_midi_empty_read; // (nothing: the shared frozen result, no allocation)
+	}
 
+	VALUE result = rb_ary_new();
 	while (wp - rp >= MIDI_HEADER) {
 		uint8_t header[MIDI_HEADER];
 		ring_get(m, rp, header, MIDI_HEADER);
@@ -4391,6 +4399,47 @@ static VALUE jack_midi_read(VALUE self, VALUE blocking)
 
 	atomic_store_explicit(&m->read_pos, rp, memory_order_release);
 	return result;
+}
+
+/*
+ * call-seq:
+ *   input.read_into(list) -> count
+ *
+ * Like #read (without waiting), into +list+ (an Array the caller keeps):
+ * list[0, count] are the messages, [frame_time, bytes] each, reusing the
+ * pairs and Strings +list+ already holds (see mb_midi_read.h); entries
+ * past +count+ are left from earlier reads.  Allocates nothing per message
+ * once +list+ is as long as a read's messages.  Copy a String to keep it.
+ */
+static VALUE jack_midi_read_into(VALUE self, VALUE list)
+{
+	struct jack_midi *m = get_jack_midi(self);
+	jack_midi_check_open(m);
+	if (m->output) {
+		rb_raise(rb_eIOError, "This is a MIDI output");
+	}
+	Check_Type(list, T_ARRAY);
+	rb_check_frozen(list);
+
+	size_t rp = atomic_load_explicit(&m->read_pos, memory_order_relaxed);
+	size_t wp = atomic_load_explicit(&m->write_pos, memory_order_acquire);
+	long count = 0;
+	uint8_t msg[MIDI_MAX_MESSAGE];
+
+	while (wp - rp >= MIDI_HEADER) {
+		uint8_t header[MIDI_HEADER];
+		ring_get(m, rp, header, MIDI_HEADER);
+		uint32_t frame;
+		memcpy(&frame, header, 4);
+		size_t size = header[4] | (header[5] << 8);
+
+		ring_get(m, rp + MIDI_HEADER, msg, size);
+		mb_midi_list_store(list, count++, UINT2NUM(frame), msg, size);
+		rp += MIDI_HEADER + size;
+	}
+
+	atomic_store_explicit(&m->read_pos, rp, memory_order_release);
+	return LONG2NUM(count);
 }
 
 /*
@@ -4643,6 +4692,10 @@ static void init_jack_midi(VALUE fast_audio)
 	rb_define_alloc_func(input, jack_midi_alloc);
 	rb_define_method(input, "initialize", jack_midi_in_initialize, 3);
 	rb_define_method(input, "read", jack_midi_read, 1);
+	rb_define_method(input, "read_into", jack_midi_read_into, 1);
+
+	jack_midi_empty_read = rb_obj_freeze(rb_ary_new());
+	rb_gc_register_address(&jack_midi_empty_read);
 	rb_define_method(input, "close", jack_midi_close, 0);
 	rb_define_method(input, "closed?", jack_midi_closed, 0);
 	rb_define_method(input, "port_name", jack_midi_port_name, 0);

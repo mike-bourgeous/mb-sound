@@ -21,6 +21,7 @@
 
 #include "rtmidi_c.h"
 #include "rtmidi_build.h"
+#include "mb_midi_read.h"
 
 
 // The longest message (e.g. SysEx) read at once, unless Input.new is given
@@ -37,6 +38,10 @@
 #define MAX_MESSAGES 4096
 
 static VALUE cError;
+
+// The shared result of a #read that found nothing (frozen: an idle poll
+// allocates nothing).
+static VALUE empty_read;
 
 static VALUE api_to_sym(enum RtMidiApi api)
 {
@@ -305,7 +310,7 @@ static VALUE input_initialize(int argc, VALUE *argv, VALUE self)
 static VALUE input_read(VALUE self)
 {
 	struct midi_input *in = get_input(self);
-	VALUE messages = rb_ary_new();
+	VALUE messages = Qnil;
 
 	for (int i = 0; i < MAX_MESSAGES; i++) {
 		size_t size = in->buf_size;
@@ -320,10 +325,49 @@ static VALUE input_read(VALUE self)
 			continue;
 		}
 
+		if (NIL_P(messages)) {
+			messages = rb_ary_new();
+		}
 		rb_ary_push(messages, rb_ary_new_from_args(2, DBL2NUM(delta), rb_str_new((const char *)in->buf, size)));
 	}
 
-	return messages;
+	return NIL_P(messages) ? empty_read : messages;
+}
+
+/*
+ * call-seq:
+ *   input.read_into(list) -> count
+ *
+ * Like #read, into +list+ (an Array the caller keeps): list[0, count] are
+ * the messages, [delta_seconds, bytes] each, reusing the pairs and Strings
+ * +list+ already holds (see mb_midi_read.h); entries past +count+ are left
+ * from earlier reads.  Allocates nothing per message once +list+ is as
+ * long as a read's messages.  Copy a String to keep it.
+ */
+static VALUE input_read_into(VALUE self, VALUE list)
+{
+	struct midi_input *in = get_input(self);
+	Check_Type(list, T_ARRAY);
+	rb_check_frozen(list);
+	long count = 0;
+
+	for (int i = 0; i < MAX_MESSAGES; i++) {
+		size_t size = in->buf_size;
+		double delta = rtmidi_in_get_message(in->device, in->buf, &size);
+		check(in->device, "Reading MIDI");
+		if (size == 0) {
+			break;
+		}
+		if (size > in->buf_size) {
+			// RtMidi didn't copy it (see MAX_MESSAGE)
+			in->dropped++;
+			continue;
+		}
+
+		mb_midi_list_store(list, count++, DBL2NUM(delta), in->buf, size);
+	}
+
+	return LONG2NUM(count);
 }
 
 /*
@@ -517,6 +561,9 @@ void Init_fast_midi(void)
 
 	cError = rb_define_class_under(fast_midi, "Error", rb_eRuntimeError);
 
+	empty_read = rb_obj_freeze(rb_ary_new());
+	rb_gc_register_address(&empty_read);
+
 	rb_define_const(fast_midi, "RTMIDI_VERSION", rb_str_freeze(rb_str_new_cstr(rtmidi_get_version())));
 	rb_define_module_function(fast_midi, "compiled_apis", ruby_compiled_apis, 0);
 	rb_define_module_function(fast_midi, "input_ports", ruby_input_ports, 2);
@@ -526,6 +573,7 @@ void Init_fast_midi(void)
 	rb_define_alloc_func(input, input_alloc);
 	rb_define_method(input, "initialize", input_initialize, -1);
 	rb_define_method(input, "read", input_read, 0);
+	rb_define_method(input, "read_into", input_read_into, 1);
 	rb_define_method(input, "dropped", input_dropped, 0);
 	rb_define_method(input, "max_message", input_max_message, 0);
 	rb_define_method(input, "api", input_api, 0);
