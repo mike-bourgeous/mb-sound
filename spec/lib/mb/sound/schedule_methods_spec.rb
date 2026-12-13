@@ -498,7 +498,10 @@ RSpec.describe(MB::Sound::ScheduleMethods) do
       scheduler.send(:note_duration, 0.2) # 2 * 0.2 + 0.1 < 1 s
       expect(scheduler.lookahead_whole_notes).to eq(bar / 2)
       scheduler.send(:note_duration, 0.7) # 2 * 0.7 + 0.1 = 1.5 s
-      expect(scheduler.lookahead_whole_notes).to be_within(1e-9).of(bar * 3 / 4)
+      expect(scheduler.lookahead_whole_notes).to be_within(1r / MB::Sound::Session::Scheduler::LOOKAHEAD_GRID).of(bar * 3 / 4)
+      expect(scheduler.lookahead_whole_notes).to be >= bar * 3 / 4 - 1e-12 # (rounded up)
+      # (a small denominator: comparisons with entries' times make no Bignums; jit-gc-1)
+      expect(scheduler.lookahead_whole_notes.denominator).to be <= MB::Sound::Session::Scheduler::LOOKAHEAD_GRID
       scheduler.send(:note_duration, 5)
       expect(scheduler.lookahead_whole_notes).to eq(bar * 2)
       17.times { scheduler.send(:note_duration, 0.01) } # the slow ones age out
