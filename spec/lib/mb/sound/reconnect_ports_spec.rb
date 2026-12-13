@@ -484,4 +484,49 @@ RSpec.describe(MB::Sound::Reconnector, 'with sound card ports that come back lat
       /\AAudio: PipeWire is back after [\d.]+ s; waiting for the sound card's ports \(Card A:playback_FL, Card A:playback_FR\)\z/,
     ]), run.lines.join("\n")
   end
+
+  it "shows a song script's screen waiting for audio, `r` tries at once, and the song plays on to its end" do
+    require 'pty'
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    vt = MB::Term::VT.new(40, 140, scrollback: 0)
+    lock = Mutex.new
+    env = PipeWireDummy.child_env('JACK_CLIENT_NAME' => 'sound', 'AUDIO_BACKEND' => 'jack', 'OUTPUT_TYPE' => 'device', 'AUDIO_ADAPTIVE' => '0',
+                                  'OUTPUT_DEVICE' => nil, 'PIPEWIRE_QUANTUM' => nil, 'PIPEWIRE_LATENCY' => nil, 'COLUMNS' => '140', 'LINES' => '40')
+    r, w, pid = PTY.spawn(env, RbConfig.ruby, '-I', File.expand_path('../../../../lib', __dir__), song_script(3), '--ui')
+    w.winsize = [40, 140]
+    reader = Thread.new do
+      loop do
+        d = r.readpartial(65_536)
+        lock.synchronize {
+          vt.feed(d)
+          x = vt.take_replies
+          w.write(x) unless x.empty?
+        }
+      end
+    rescue IOError, SystemCallError
+      nil
+    end
+    text = -> { lock.synchronize { vt.text } }
+    see = ->(what) { wait_until(timeout: 30) { text.call.include?(what) } }
+
+    expect(see.(' PLAY ')).to be_truthy, text.call
+    PipeWireDummy.kill
+    expect(see.('waiting for audio to come back: r tries now, q quits')).to be_truthy, text.call
+    expect(PipeWireDummy.restart).to eq(nil)
+    PipeWireDummy.create_sink('card_a', description: 'Card A')
+    w.write('r') # (or it connects by itself)
+    expect(see.('Audio is back after')).to be_truthy, text.call
+    expect(see.('ended: q quits')).to be_truthy, text.call # (it played on to its end)
+    expect(text.call).not_to include('waiting for audio')
+    w.write('q')
+    status = wait_for_exit(pid, 'the song script')
+    pid = nil
+    expect(status).to be_success
+  ensure
+    reader&.join(1)
+    if pid
+      Process.kill(:KILL, pid) rescue nil
+      Process.wait(pid) rescue nil
+    end
+  end
 end
