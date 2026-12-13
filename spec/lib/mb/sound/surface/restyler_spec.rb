@@ -7,16 +7,18 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
   # A B-Control profile whose partial uploads are recorded, not sent.
   class RingSpecProfile < MB::Sound::BControl::Profile
     attr_reader :chains
-    attr_accessor :answer
+    attr_accessor :answer, :during
 
     def initialize(known: true)
       super()
       @chains = []
       @answer = 'sysex: sent 8 messages, every one acknowledged'
+      @during = nil
       @unit_rings = known ? base_rings : {}
     end
 
     def send_rings(_link, changes)
+      @during&.call
       @chains << changes.transform_values { |st, v| [st, v.round(3)] }
       @partial_uploads += 1
       changes.each { |n, (st, _)| @unit_rings[n] = st } if @answer.start_with?('sysex: sent')
@@ -65,6 +67,14 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
     expect(profile.unit_rings).to include(2 => 'pan', 3 => 'bar', 4 => 'cut', 1 => '12dot', 8 => 'bar')
     expect(profile.partial_uploads).to eq(1)
 
+    seen = []
+    profile.during = -> { seen << restyler.waiting? }
+    mapper.page = 2
+    expect(seen).to eq([true]) # (a chain in flight still counts as waiting: a caller waiting for the styles waits for it)
+    mapper.page = 1
+    profile.during = nil
+    profile.chains.pop(2)
+
     mapper.page = 1 # (the same page again: the styles are there already)
     expect(profile.chains.length).to eq(1)
 
@@ -75,7 +85,7 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
     expect(profile.chains.length).to eq(2)
     expect(restyler.kinds[1]).to eq(%i[pan param])
     expect(restyler.status).to eq('rings: :design (on DESIGN page changes (the faders move then anyway) and on focus changes); ' \
-                                  '2 partial uploads (each engages the motors)')
+                                  '4 partial uploads (each engages the motors)') # (two of them the in-flight check's)
 
     mapper.focus = :mix # (MIX starts on its pan page: a focus change takes its styles)
     expect(profile.chains.last.keys).to eq((1..7).to_a)

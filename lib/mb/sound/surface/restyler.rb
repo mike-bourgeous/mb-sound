@@ -80,6 +80,7 @@ module MB
           @lock = Mutex.new
           @cond = ConditionVariable.new
           @wanted = nil
+          @sending = false
           @kinds = {}.freeze
           @due = nil
           @failed = nil
@@ -95,10 +96,9 @@ module MB
         # The mapper's report: +kinds+ ({ n => [kind, source] }) gathered for
         # +reason+ (:focus, :page, :encoders, or :console: a command).
         def want(kinds, reason)
+          styles = kinds.transform_values { |k, _| @profile.ring_style(k) }
           @lock.synchronize { @kinds = kinds.freeze }
-          return unless applies?(reason)
-
-          request(kinds.transform_values { |k, _| @profile.ring_style(k) })
+          request(styles, reason)
         end
 
         # True when a refresh for +reason+ restyles under the setting.
@@ -114,13 +114,16 @@ module MB
         # the base styles back, the others the styles of the encoders
         # showing.
         def setting=(setting)
-          @setting = Mappings.check_ring_styles(setting)
-          if @setting == :static
-            request(@profile.base_rings)
-          else
-            k = kinds
-            request(k.transform_values { |kd, _| @profile.ring_style(kd) }) unless k.empty?
-          end
+          s = Mappings.check_ring_styles(setting)
+          styles = if s == :static
+                     @profile.base_rings
+                   else
+                     k = kinds
+                     k.empty? ? nil : k.transform_values { |kd, _| @profile.ring_style(kd) }
+                   end
+          # (the setting and its request together: a report gathered under
+          # the old setting can't land after them)
+          request(styles, nil, setting: s)
         end
 
         # Forgets a waiting request (`surface.reload`: the base styles stay
@@ -153,10 +156,17 @@ module MB
             end
             changes[n] = [style, @model.value(id) || 0.0]
           end
-          @lock.synchronize { @wanted = nil if @wanted.equal?(wanted) && !waiting }
+          @lock.synchronize do
+            @wanted = nil if @wanted.equal?(wanted) && !waiting
+            @sending = !changes.empty?
+          end
           return nil if changes.empty?
 
-          status = @profile.send_rings(@link, changes)
+          status = begin
+            @profile.send_rings(@link, changes)
+          ensure
+            @lock.synchronize { @sending = false }
+          end
           @model.guard_motors
           @last_status = status
           if status.to_s.start_with?('sysex: sent')
@@ -171,8 +181,8 @@ module MB
           status
         end
 
-        # True while a request waits.
-        def waiting? = !@lock.synchronize { @wanted }.nil?
+        # True while a request waits or its chain is being sent.
+        def waiting? = @lock.synchronize { !@wanted.nil? || @sending }
 
         # A line for `surface`'s status.
         def status
@@ -195,8 +205,13 @@ module MB
 
         private
 
-        def request(styles)
+        # Waits +styles+ to be sent, if the setting (+setting+: a new one,
+        # set here) restyles for +reason+ (nil: always).
+        def request(styles, reason, setting: nil)
           @lock.synchronize do
+            @setting = setting if setting
+            return if styles.nil? || (reason && !applies?(reason))
+
             @wanted = styles
             @due = @clock.call + COALESCE
             @cond.broadcast
