@@ -13,7 +13,9 @@ module MB
     module SurfaceMethods
       # Profiles by name: [a Regexp of the port names that pick it, a
       # block making one] (read when called: the devices load later).
-      def self.profiles = { bcf: [BControl::PORTS, -> { BControl::Profile.new }] }
+      # Profiles by name: [a Regexp of port names it is picked by (or one
+      # matching none), a Proc making one].
+      def self.profiles = { bcf: [BControl::PORTS, -> { BControl::Profile.new }], generic: [Surface::Generic::NEVER, -> { Surface::Generic.new }] }
 
       # What `surface` returns: the connected surface and its commands;
       # prints as its status.
@@ -58,11 +60,11 @@ module MB
         # a B-Control, reading its global setup (never writing it),
         # uploading the base preset into its working memory (never a memory
         # slot), and asking for its values.  Returns self.
-        def connect(name, api: nil, profile: nil, setup: true, track: nil)
+        def connect(name, api: nil, profile: nil, setup: true, track: nil, learned: nil)
+          pr = learned ? learned_profile(learned) : profile_for(name, profile)
           off if @link
-          pr = profile_for(name, profile)
           @link = Surface::Link.new(pr, name, api: api)
-          @args = { name: name, api: api, profile: profile, track: track }
+          @args = { name: name, api: api, profile: learned ? pr : profile, track: track }
           @gone = false
           @hello = @link.model.on_event { |e| @link.model.resync if e.type == :hello }
           @setup_line = setup ? 'setting the device up...' : nil
@@ -103,6 +105,40 @@ module MB
         # The mapping in use as Ruby (what a mapping file holds; see
         # Surface::Mappings), or the default when none is in use.
         def mapping = @mapper ? @mapper.to_ruby : Surface::Mappings.to_ruby(Surface::Mappings.defaults)
+
+        # Learns a learned controller's controls (profile: :generic) in
+        # order: move or press each as asked.  +what+ :skip skips the one
+        # asked for (the device lacks it), :done stops; a control id starts
+        # there.  Returns the control asked for.
+        #
+        #     surface.learn
+        #     surface.learn :skip
+        #     surface.learn :upper1
+        def learn(what = nil)
+          pr = generic!
+          case what
+          when nil then pr.learn(out: ->(t) { Internal.console_puts(t) })
+          when :skip then pr.learn_skip
+          when :done then pr.learn_done && nil
+          else pr.learn(from: what, out: ->(t) { Internal.console_puts(t) })
+          end
+        end
+
+        # Keeps a learned controller's controls as +name+ (a Symbol), beside
+        # the saved mappings (surface/learned/NAME.rb), for `surface 'port',
+        # profile: :generic, learned: name`.  Returns the path.
+        def save_learned(name)
+          pr = generic!
+          path = learned_path(name)
+          text = pr.to_ruby
+          Surface::Generic.parse(text, path) # (what is saved reads back)
+          FileUtils.mkdir_p(File.dirname(path))
+          File.write(path, "# mb-sound learned controller: `surface 'port', profile: :generic, learned: #{name.inspect}` uses it\n#{text}")
+          path
+        end
+
+        # Where learned controller +name+ is kept.
+        def learned_path(name) = File.join(File.dirname(mapping_path(name)), 'learned', "#{name}.rb")
 
         # Where mapping +name+ (a Symbol) is kept: beside the saved UI
         # layouts (UI.layouts_dir, MB_SOUND_UI_DIR), in surface/.
@@ -284,6 +320,23 @@ module MB
           @mapper = nil
         end
 
+        def generic!
+          need_link
+          pr = @link.profile
+          raise ArgumentError, "#{pr.name} is not a learned controller (connect one with profile: :generic)" unless pr.is_a?(Surface::Generic)
+
+          pr
+        end
+
+        def learned_profile(name)
+          path = learned_path(name)
+          unless File.file?(path)
+            saved = Dir.glob(File.join(File.dirname(path), '*.rb')).map { |f| File.basename(f, '.rb').to_sym.inspect }.sort
+            raise ArgumentError, "no learned controller #{name.inspect} (#{saved.empty? ? 'none saved: surface.save_learned :name saves one' : "saved: #{saved.join(', ')}"})"
+          end
+          Surface::Generic.load(path)
+        end
+
         def need_link
           raise ArgumentError, 'no surface connected (surface "BCF2000" connects one)' unless @link
         end
@@ -307,7 +360,7 @@ module MB
             Thread.current.name = 'surface setup'
             Thread.current.report_on_exception = false
             begin
-              line = full ? link.profile.setup(link) : link.profile.upload(link)
+              line = full ? link.profile.setup(link) : link.profile.reload(link)
               link.model.resync
               @setup_line = line
               focus(:design, track: then_focus) if full && @link.equal?(link) && @mapper.nil?
@@ -338,11 +391,11 @@ module MB
       #
       #     surface 'BCF2000'
       #     surface.model.set(:fader1, 0.5)
-      def surface(name = nil, api: nil, profile: nil, setup: true)
+      def surface(name = nil, api: nil, profile: nil, setup: true, learned: nil)
         c = SurfaceMethods.console
         return c if name.nil?
 
-        c.connect(name, api: api, profile: profile, setup: setup)
+        c.connect(name, api: api, profile: profile, setup: setup, learned: learned)
       end
     end
   end

@@ -25,7 +25,9 @@ module MB
       #   motors run after a host move of +count+ faders);
       # - setup: #setup(link) (bring the device into the state the profile
       #   expects; e.g. upload a generated preset), #sync(link) (ask for
-      #   its current values), and #status (lines for people).
+      #   its current values), #reload(link) (`surface.reload`: the setup
+      #   again, or the part of it that matters), and #status (lines for
+      #   people).
       class Profile
         def name = self.class.name.split('::').last
         def ports = nil
@@ -44,6 +46,7 @@ module MB
         def quiet = 0.1
         def guard(_count = 1) = 0.25
         def setup(_link) = nil
+        def reload(link) = setup(link)
         def sync(_link) = nil
         def status = []
 
