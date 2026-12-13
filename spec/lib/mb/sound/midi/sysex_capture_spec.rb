@@ -339,3 +339,75 @@ RSpec.describe(MB::Sound::MIDI::SysExCapture, :aggregate_failures) do
     end
   end
 end
+
+RSpec.describe(MB::Sound::MIDI::SysExCapture, 'waiting for a requested answer per message') do
+  let(:now) { [0.0] }
+  let(:lines) { [] }
+  let(:input) { FakeSysExInput.new }
+  let(:bcl) { ->(text, i) { MB::Sound::BControl.line_bytes(text, index: i, device: 0, model: 0x14) } }
+
+  def capture(backstop: MB::Sound::MIDI::ReplyWait::BACKSTOP_ALL)
+    @capture = described_class.new([['Port A', input]], save: false, out: ->(l) { lines << l }, thread: false, clock: -> { now[0] }, timeout: 600, count: 1)
+                              .expect_reply('the answer to :preset', backstop: backstop)
+  end
+
+  after(:each) { @capture&.stop }
+
+  it 'keeps listening while lines come, however long the answer takes in all, and ends at its $end' do
+    cap = capture
+    texts = ['$rev F1', '$preset', *(1..300).map { |i| "  .name 'line #{i}'" }, '$end']
+    texts.each_with_index do |t, i|
+      now[0] += 0.5 # (each within the gap: 151 s in all)
+      input.feed(bcl.(t, i))
+      expect(cap.poll).to eq(i < texts.length - 1)
+    end
+    expect(cap.dumps.length).to eq(1)
+  end
+
+  it 'ends a stalled answer after the gap, keeping what came and saying how many and which was last' do
+    cap = capture
+    3.times { |i| now[0] += 0.1; input.feed(bcl.(['$rev F1', '$preset', "  .name 'a'"][i], i)); cap.poll }
+    now[0] += 0.9
+    expect(cap.poll).to eq(true)
+    now[0] += 0.2
+    expect(cap.poll).to eq(false)
+    expect(cap.state).to eq(:timed_out)
+    expect(lines.last).to start_with('sysex: the answer to :preset stopped after 3 messages (the last: ')
+    expect(lines.last).to end_with('nothing more for 1.0 s; 3 messages kept')
+    expect(cap.messages.length).to eq(3)
+  end
+
+  it 'ends after the first-message wait when nothing answers' do
+    cap = capture
+    now[0] = 1.9
+    expect(cap.poll).to eq(true)
+    now[0] = 2.1
+    expect(cap.poll).to eq(false)
+    expect(lines.last).to eq('sysex: no answer to the answer to :preset in 2.0 s')
+  end
+end
+
+RSpec.describe(MB::Sound::MIDI::ReplyWait) do
+  it 'waits for the first message, then per message, with a backstop far past any real answer' do
+    now = [0.0]
+    w = described_class.new('the read back', clock: -> { now[0] })
+    now[0] = 1.99
+    expect(w.failure).to be_nil
+    now[0] = 2.01
+    expect(w.failure).to eq('no answer to the read back in 2.0 s')
+    w.got('$rev F1')
+    now[0] = 2.9
+    expect(w.failure).to be_nil
+    now[0] = 3.1
+    expect(w.failure).to eq('the read back stopped after 1 message (the last: "$rev F1"): nothing more for 1.0 s')
+    w.got('x', 59.0)
+    now[0] = 59.5
+    expect(w.failure).to be_nil
+    now[0] = 60.5
+    w.got('y')
+    expect(w.failure).to eq('the read back went on past 60 s (3 messages; a backstop no real answer reaches)')
+    expect { w.check! }.to raise_error(described_class::Timeout, /went on past 60 s/)
+    expect(described_class.backstop_for(:all)).to eq(600)
+    expect(described_class.backstop_for(:preset)).to eq(60)
+  end
+end

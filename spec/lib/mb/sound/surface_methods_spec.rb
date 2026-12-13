@@ -47,6 +47,8 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       expect(@surface.uploaded.name).to eq('mb-sound surface')
       expect(s.status).to include('surface: B-Control BCF2000 on mbspec_surfacecmd:mbspec_unit_out', 'dead time 100 ms', 'every one acknowledged', 'motors on')
 
+      # (a press inside the setup's snapshot window would be a key's state)
+      wait_until!('the snapshot window', timeout: 5, poll: 0.01) { s.model.counts[:snapshot] >= 1 }
       @surface.send_nrpn(257, 16_383)
       @surface.send_note(57, true)
       wait_until!('the press', poll: 0.005) { s.model.pressed?(:page1) }

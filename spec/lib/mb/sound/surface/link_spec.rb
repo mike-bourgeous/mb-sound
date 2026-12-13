@@ -42,8 +42,38 @@ RSpec.describe(MB::Sound::Surface::Link) do
     expect(@link.model.quiet).to be_within(1e-9).of(0.15)
     expect(@profile.differences(@surface.uploaded)).to eq([])
     back = @profile.read_preset(@link)
-    expect(back).to be_nil # (the fake answers no data requests)
+    expect(@profile.differences(back)).to eq([]) # (the fake dumps what it holds)
     expect(@profile.status.first).to include('dead time 100 ms')
+  end
+
+  describe 'answers of several lines, waited for per line (MIDI::ReplyWait)' do
+    before do
+      stub_const('MB::Sound::MIDI::ReplyWait::FIRST', 0.5)
+      stub_const('MB::Sound::MIDI::ReplyWait::GAP', 0.25)
+    end
+
+    let(:dump) { ['$rev F1', '$preset', *(1..26).map { |i| "  .name 'line #{i}'" }, '$end'] }
+
+    it 'reads a slow dump to its end, however long it takes in all' do
+      @surface.dump_lines = dump
+      @surface.dump_pace = 0.05 # (29 lines: ~1.45 s, past FIRST and GAP together several times)
+      t = MB::U.clock_now
+      texts = @link.request_lines(MB::Sound::BControl.request(:preset), what: 'the read back')
+      expect(texts).to eq(dump)
+      expect(MB::U.clock_now - t).to be > 1.0
+    end
+
+    it 'fails a dump that stalls mid-way after the gap, saying how many lines came and which was last' do
+      @surface.dump_lines = dump
+      @surface.dump_stop_after = 10
+      expect { @profile.read_preset(@link) }
+        .to raise_error(MB::Sound::MIDI::ReplyWait::Timeout, %r{\Athe unit's preset read back stopped after 10 messages \(the last: "\.name 'line 8'"\): nothing more for 0\.25 s\z})
+    end
+
+    it 'fails after the first-line wait when nothing answers' do
+      @surface.dump_silent = true
+      expect { @profile.read_preset(@link) }.to raise_error(MB::Sound::MIDI::ReplyWait::Timeout, "no answer to the unit's preset read back in 0.5 s")
+    end
   end
 
   it 'stops an upload at a line the unit refuses, saying which, why, what the unit holds, and the way back' do

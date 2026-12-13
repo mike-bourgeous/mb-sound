@@ -17,8 +17,11 @@ module MB
         # Seconds `sysex.dump` waits for a device by default.
         DUMP_TIMEOUT = 60
 
-        # Seconds `sysex.request` waits for the answer by default.
-        REQUEST_TIMEOUT = 10
+        # Seconds `sysex.request` waits in all by default: nil, a backstop by
+        # what is asked (MIDI::ReplyWait.backstop_for: 60 s, 600 s for
+        # :all), the answer being waited for message by message
+        # (MIDI::ReplyWait: the first within 2 s, each next within 1 s).
+        REQUEST_TIMEOUT = nil
 
         # What `sysex` prints before anything happened: the lines to type
         # first.
@@ -66,14 +69,17 @@ module MB
           end
           raise ArgumentError, 'sysex.capture: request: needs to: (the MIDI destination to send it to)' if request && to.nil?
 
+          asked = request
           request = MIDI::SysEx.request(to, request) if request.is_a?(Symbol) || request.is_a?(Integer)
-          @capture = MIDI::SysExCapture.start(from, api: api, timeout: timeout, count: count, path: path, dir: dir)
+          backstop = MIDI::ReplyWait.backstop_for(asked)
+          @capture = MIDI::SysExCapture.start(from, api: api, timeout: timeout || (request && backstop), count: count, path: path, dir: dir)
           names = @capture.sources
           shown = names.length > 6 ? names.first(6) + ["... (#{names.length - 6} more)"] : names
           puts announce ? format(announce, shown.join(', ')) : "sysex: listening on #{shown.join(', ')}"
           if request
             # (the answer may come within a cycle: listen on a live link first)
             puts 'sysex: the capture input did not connect in time; asking anyway' unless @capture.wait_connected
+            @capture.expect_reply("the answer to #{asked.is_a?(Symbol) || asked.is_a?(Integer) ? asked.inspect : 'the request'}", backstop: timeout || backstop)
             transmit(request, to: to, api: api)
           end
           self
@@ -152,6 +158,7 @@ module MB
         #     sysex.request SQ80::SysEx.request(:program), to: 'USB'
         def request(what, to:, from: nil, timeout: REQUEST_TIMEOUT, count: 1, path: nil, api: nil, kind: nil, **options)
           bytes = what.is_a?(Symbol) || what.is_a?(Integer) ? MIDI::SysEx.request(kind || to, what, **options) : what
+          timeout ||= MIDI::ReplyWait.backstop_for(what)
           capture(from || to, timeout: timeout, count: count, path: path, api: api, request: bytes, to: to,
                   announce: "sysex: asked #{to} for #{what.is_a?(Symbol) || what.is_a?(Integer) ? what.inspect : 'a dump'}; listening on %s")
           finish_wait(timeout, count)
