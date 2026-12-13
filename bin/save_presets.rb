@@ -11,7 +11,9 @@
 # named racks from bin/songs/rack_demo.rb, saved with their knobs), then
 # the wave voices (bin/synths/wave_voices.rb, protos-1: the research-sq80
 # prototype patches, grit a param), the library voices, and Kez Volta's
-# "N109" sounds (bin/synths/halftime.rb); each
+# "N109" sounds (bin/synths/halftime.rb), and instruments from songs
+# (bin/synths/song_voices.rb: converted songs and the persona panel's
+# later rounds); each
 # document's description says what it sounds like (the scripts'
 # <script>_description) and its metadata where it came from (`meta: {
 # origin: }`, the scripts' <script>_origin; fixes-21: library listings
@@ -39,6 +41,7 @@ require_relative 'synths/electric_pianos'
 require_relative 'synths/init_voice'
 require_relative 'synths/library_voices'
 require_relative 'synths/halftime'
+require_relative 'synths/song_voices'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -124,9 +127,11 @@ module MB::Sound
     ambient_rainstick: 5.7,
     ambient_rin: -2.2,
     bowed_glass: -2.9,
+    braam: 0.5,
     breath_vowel: -0.2,
     cheby_bass: -0.8,
     clack_kit: 4.8,
+    clean_reese: -4.2,
     digibrass: -3.0,
     dnb_boom: 3.5,
     dnb_drums: -1.4,
@@ -136,6 +141,7 @@ module MB::Sound
     dnb_reese: 1.0,
     dnb_sub: -5.3,
     fm_bass: -0.4,
+    fm_bell_piano: -4.8,
     fm_ep: 1.5,
     funk_bass: 5.4,
     funk_choir: 1.5,
@@ -145,6 +151,7 @@ module MB::Sound
     funk_perc: 5.9,
     funk_talkbox: -1.7,
     ghost_voice: -7.7,
+    gong_hit: -0.7,
     grain_pad: -0.4,
     init: -5.0,
     jungle_breaks: 0.9,
@@ -155,11 +162,14 @@ module MB::Sound
     jungle_reese: 6.2,
     jungle_sub: 4.4,
     ladder_lead: 0.2,
+    membrane_thud: 10.6,
     noise_bands: 5.5,
     notch_reese: 0.8,
     nylon_pluck: 5.3,
     organ_reso: 0.2,
     partial_keys: -0.7,
+    plain_strings: 9.1,
+    pulse_bass: 11.5,
     pwm_strings: -0.3,
     reed_piano: -0.9,
     ring_mod_bell: 0.7,
@@ -171,6 +181,7 @@ module MB::Sound
     sq80_prime_bass: -2.7,
     sq80_vox_lead: -2.5,
     square_bass: -2.3,
+    square_pluck: 6.4,
     supersaw: 3.0,
     sync_lead: -1.1,
     talking_sub: -3.1,
@@ -283,9 +294,23 @@ module MB::Sound
   # every knob is a param (`variant` on the ones with two versions).
   LIBRARY_PRESET_HALFTIME = HALFTIME_PATCHES.keys.freeze
 
+  # Instruments that first played in songs (bin/synths/song_voices.rb,
+  # library-additions-1, 2026-12-12), saved in this process like the
+  # halftime sounds.
+  LIBRARY_PRESET_SONG_VOICES = SONG_VOICES.keys.freeze
+
+  # The patch tables saved in this process with their tags in the header
+  # and every knob a param: [table, builder, script, description, origin]
+  # (the builder takes the MIDI and the patch name, the description and
+  # origin the patch name).
+  LIBRARY_PATCH_TABLES = [
+    [HALFTIME_PATCHES, :halftime_patch, 'bin/synths/halftime.rb', :halftime_description, :halftime_origin],
+    [SONG_VOICES, :song_voice, 'bin/synths/song_voices.rb', :song_voices_description, :song_voices_origin],
+  ].freeze
+
   def self.library_preset_names
-    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_EFFECTS.keys + LIBRARY_PRESET_RACKS.keys +
-      LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
+    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_EFFECTS.keys +
+      LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
   end
 
   # Saves library preset +name+ into +dir+ (presets/ by default), returning
@@ -352,16 +377,17 @@ module MB::Sound
           )
         end
       end
-    elsif LIBRARY_PRESET_HALFTIME.include?(name)
-      s = HALFTIME_PATCHES.fetch(name)
+    elsif (table = LIBRARY_PATCH_TABLES.find { |t, *| t.key?(name) })
+      patches, builder, script, description, origin = table
+      s = patches.fetch(name)
       MB::Sound.with_seed(0) do
         Dir.chdir(root) do
           midi = Notes.new(LIBRARY_PRESET_MIDI)
-          params = s[:knobs].to_h { |k, (value, range, description)| [k, { value: value, range: range, description: description }] }
+          params = s[:knobs].to_h { |k, (value, range, about)| [k, { value: value, range: range, description: about }] }
           GraphIO.save(
-            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(halftime_patch(midi, name), name),
-            inputs: { midi: midi }, params: params, options: { patch: name }, from: 'bin/synths/halftime.rb', kind: :synth,
-            meta: { description: halftime_description(name), origin: halftime_origin(name), tags: s[:tags] }
+            File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(public_send(builder, midi, name), name),
+            inputs: { midi: midi }, params: params, options: { patch: name }, from: script, kind: :synth,
+            meta: { description: public_send(description, name), origin: public_send(origin, name), tags: s[:tags] }
           )
         end
       end
@@ -474,7 +500,7 @@ module MB::Sound
         names.each do |n|
           src = LIBRARY_PRESET_PATCHES[n]&.then { |s, w, *| "#{s} -p #{w}" } ||
                 (LIBRARY_PRESET_VOICES.include?(n) ? "bin/synths/library_voices.rb -p #{n}" : nil) ||
-                (LIBRARY_PRESET_HALFTIME.include?(n) ? "bin/synths/halftime.rb #{n}" : nil) ||
+                LIBRARY_PATCH_TABLES.find { |t, *| t.key?(n) }&.then { |_, _, script, *| "#{script} #{n}" } ||
                 LIBRARY_PRESET_RACKS[n]&.then { |s, m, *| "#{s} #{m} (rack)" } ||
                 LIBRARY_PRESET_SETS[n]&.then { |s, m, *| "#{s} #{m} (set)" } ||
                 LIBRARY_PRESET_FITS[n]&.then { 'reverb_match fit (effect)' } ||
