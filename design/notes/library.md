@@ -486,6 +486,26 @@ Tests, as he asked: the song has smoke rows only (half a bar of each version); t
 
 Left for the larger preset-variations idea (his 2026-11-11 "D and C": knob snapshots stored with the preset, the shelf's git history as versions): variants are positions of one param, so a stored snapshot is `{ variant: 1 }`; nothing stores, names, or links snapshots yet, and entries without a variant param have nothing to snapshot beyond their knobs.
 
+## Instruments from songs (library-additions-1, 2026-12-12)
+
+The maintainer, before tuning presets by hand: the synth sounds that came out of converting his old song projects, "plus any persona song instruments that aren't in the library yet", into the library as starting points.  `bin/synths/song_voices.rb` holds them as one method each plus a table (`SONG_VOICES`: about, tags, knobs as `[default, range, description]`, origin group, build), saved in process by bin/save_presets.rb like the halftime sounds (`LIBRARY_PATCH_TABLES`: both tables share one save path; tags in the header, every knob a param, origins in `meta: { origin: }` naming no song of his).  Each plays as its song played it: spec/bin/synths/song_voices_spec.rb keeps the songs' code as test oracles and compares on clips (bit for bit, or within -120 dB where a knob became a named Constant).
+
+| entry | from | knobs |
+|---|---|---|
+| clean_reese | the first converted song's bass (his Bench pick of 2026-11-14, played by the converter from then on; his verdict on the later conversion: "a basically 100% correct recreation of the original reese") | cutoff (the mod wheel's bottom), sweep (octaves the wheel opens), volume (gain into its compressor), echo |
+| square_pluck | that song's lead (his note: "should be more square wave sounding"): the init voice as two squares, its ping-pong echo | the init knobs, echo, feedback |
+| plain_strings | a third converted song's string line: the init voice as two plain saws | the init knobs |
+| braam, gong_hit | Odile Farrant's trailer sketch, panel round 2 | cutoff sweep space; dive decay ring crack space |
+| pulse_bass | Munro's house track, panel round 2 | cutoff fenv reso |
+| membrane_thud | Kaede Rowntree's ambient piece, panel round 2 | tune burst decay |
+| fm_bell_piano | Nev Ashdown's long jungle piece, panel round 3 | index octave decay release |
+
+- clean_reese is the song's voice line with its controller curves turned into knobs: the 2-pole lowpass's cutoff is `cutoff * 2 ** (sweep * wheel)`, the wheel being CC 1 (0..1, starting at raw 64 until the controller moves, so a clip without controllers hears about 580 Hz); the song drove it with its CC 1 envelope mapped 83 Hz to 3.9 kHz (the defaults, sweep 5.554) and its CC 7 envelope squared as the gain into the compressor (`volume`).  Measured: given the song's notes, curves (`cutoff:` the tween, `sweep: 0`, `volume:` the tween squared) and synth seed, the entry renders the whole song bit for bit like the conversion's voice; the conversion's own era of mb-sound and today's render that voice bit for bit alike.  The entry's seed (`CLEAN_REESE_SEED`) differs from the song's, so its six saws start in other phases: a +3 dB residual (uncorrelated beating), 1/3-octave band levels over the whole song within 0.005 dB.  It plays notes as given; the song sent its notes two octaves up and transposed them down.
+- membrane_thud's noise burst never sounded in its song (`trig.adsr(...)` multiplies the trigger's one-sample impulses by the envelope); `burst` is 0 by default, as heard, and 1.4 gives the 90 ms burst the song meant (`adsr(..., trigger: trig)`).
+- A knob named `open` saves but never loads (`open` is forbidden in graph documents): the braam's first draft showed up only in `Index#problems` (the entry was missing from `L.inst`); its knob is `sweep`.
+- Levels: the library level (-12 LUFS on the louder Bench phrase), trims in LIBRARY_LEVELS.  The Bench set library-additions-1-2026-12-12 (private) plays each on its role's phrases at -20 LUFS, plus the converted Reese beside its source render.
+- Not added (questions in the branch report): plain sine subs, a sine thump, a triangle pulse, square beeps (one-liners close to dnb_sub and init), textures (rain, river, sea), sounds built on samples that don't ship (CC0 shelf instruments, SoundFont organs and pianos, a metal impact), a resampled wavetable growl (documents can't hold sample-made wavetables), a bounced and crushed 808 played by a sampler, the panel's sketches, and anything fitted to the maintainer's recordings.
+
 ## Not built (phase 3 and later)
 
 - Instrument params as block keywords (`instrument :reese do |midi, cutoff: 2400.hz|`, the draft's long form): rack blocks take ports as keywords, so params would need a value port type, and saving such a rack as a rack document a new `inputs` entry (a format change): library racks use `knob` lines inside for now.
