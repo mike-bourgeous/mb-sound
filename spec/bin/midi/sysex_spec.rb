@@ -94,17 +94,16 @@ RSpec.describe('bin/midi/sysex.rb', :aggregate_failures) do
       expect(err.lines.first).to eq("sysex.rb needs a command: to send #{preset}, type: sysex.rb send -t BCF2000 #{preset}\n")
     end
 
+    # (in forks: five refusals, each a line on stderr and nothing on stdout,
+    # so the combined output is that line; the examples around run the
+    # script as real processes)
     it 'ends every refusal with the corrected command line built from what was typed' do
-      _, err, = run3('capture', '-F', 'BCF2000', 'a.syx', 'b.syx')
-      expect(err).to eq("sysex.rb capture: capture takes one FILE (later dumps go to FILE-2.syx, ...), or --dir for a folder: sysex.rb capture -F BCF2000 a.syx\n")
-      _, err, = run3('send', '-F', 'BCF2000', preset)
-      expect(err).to eq("sysex.rb send: needs --to (sysex.rb ports lists the destinations): sysex.rb send -t BCF2000 #{preset}\n")
-      _, err, = run3('capture', '-F', 'BCF2000', '-r', 'preset')
-      expect(err).to eq("sysex.rb capture: --request needs --to (the device to ask): sysex.rb capture -F BCF2000 -t BCF2000 -r preset\n")
-      _, err, = run3('diff', preset)
-      expect(err).to eq("sysex.rb diff: give two files: sysex.rb diff #{preset} A.syx\n")
-      _, err, = run3('show', '--bcl')
-      expect(err).to eq("sysex.rb show: give a .syx file: sysex.rb show --bcl FILE.syx\n")
+      refuse = ->(*args) { fork_script(script, *args, env: env).first }
+      expect(refuse.('capture', '-F', 'BCF2000', 'a.syx', 'b.syx')).to eq("sysex.rb capture: capture takes one FILE (later dumps go to FILE-2.syx, ...), or --dir for a folder: sysex.rb capture -F BCF2000 a.syx\n")
+      expect(refuse.('send', '-F', 'BCF2000', preset)).to eq("sysex.rb send: needs --to (sysex.rb ports lists the destinations): sysex.rb send -t BCF2000 #{preset}\n")
+      expect(refuse.('capture', '-F', 'BCF2000', '-r', 'preset')).to eq("sysex.rb capture: --request needs --to (the device to ask): sysex.rb capture -F BCF2000 -t BCF2000 -r preset\n")
+      expect(refuse.('diff', preset)).to eq("sysex.rb diff: give two files: sysex.rb diff #{preset} A.syx\n")
+      expect(refuse.('show', '--bcl')).to eq("sysex.rb show: give a .syx file: sysex.rb show --bcl FILE.syx\n")
     end
   end
 
