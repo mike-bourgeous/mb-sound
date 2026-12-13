@@ -44,7 +44,20 @@
 # script; --forward-to connects that source to a destination by part of
 # its name.  Ctrl-C quits.
 #
-# Usage: $0 [options] [part_of_a_midi_source_name_or_midi_filename]
+# --save FILE.jsonl also writes what arrives to a MIDI event log for people,
+# scripts, and agents to analyze (MB::Sound::MIDI::EventLog): a header line,
+# then one JSON object per line: each raw event with its exact time in
+# seconds (and JACK frame on JACK), the bytes in hex (a SysEx message
+# whole), and the row's fields (channel from 1, kind, number, value, name);
+# each decoded parameter marked "derived" with the lines it came from;
+# each notice.  Realtime messages are written with --realtime.  The header
+# holds the MIDI sources' names (they can be private: --no-names leaves
+# them out).  A file of that name is never replaced (FILE-2.jsonl instead),
+# and a log cut by Ctrl-C is valid up to its last line.  Give the log
+# instead of a source to replay it with the same bytes at the same times
+# (--fast: without waiting).
+#
+# Usage: $0 [options] [part_of_a_midi_source_name_or_midi_filename_or_log.jsonl]
 #
 # Examples:
 #     $0                                       # a port to connect a source to
@@ -52,6 +65,8 @@
 #     $0 spec/test_data/midi.mid               # a file, in real time
 #     $0 --forward-to Synth Arturia            # a monitor between a controller and a synth
 #     $0 Arturia | tee faders.txt              # every column, no colors
+#     $0 --save faders.jsonl Arturia           # also a log to analyze
+#     $0 --fast faders.jsonl                   # the log replayed at once
 
 require 'bundler/setup'
 
@@ -64,25 +79,38 @@ MB::Sound.script(
   realtime: [false, 'Print every clock, active sensing, and MIDI time code message (default: a note when they start or stop)'],
   color: [true, 'Color the lines on a terminal (--no-color: plain; also NO_COLOR, or a pipe)'],
   param_ccs: [true, 'Print the controllers that make up RPNs, NRPNs, and 14-bit pairs as well as their decoded value (--no-param-ccs: the decoded value only)'],
+  save: [nil, String, 'Also write the events to this MIDI event log (.jsonl; never replaces a file)'],
+  names: [true, 'Write the MIDI sources\' names in a --save log (--no-names: leave them out)'],
+  fast: [false, 'Read a file or log as fast as possible instead of in real time'],
 ) { |(input), p|
   out = $stdout
   out.sync = true # (each line as it arrives, also through a pipe: `| tee`)
   color = p.color && MB::Sound::ColorPolicy.color?(out)
   fmt = MB::Sound::MIDI::EventFormat.new(width: out.tty? ? MB::U.width : nil)
   show = ->(row) { out.puts fmt.ansi(row, color: color) }
-  note = ->(text, time, role = :dim) { show.(fmt.notice(text, time: time, role: role)) }
+  log = nil
+  # (+logged+: the notice's text in a --save log; nil leaves it out)
+  note = lambda { |text, time, role = :dim, logged: text|
+    show.(fmt.notice(text, time: time, role: role))
+    log&.notice(logged, time) if logged
+  }
 
   # (live input prints its own lines: where to connect, the sources, and
   # "Reading live MIDI ..."; MIDI::Input.open_live)
-  midi_in = MB::Sound::MIDI::RealtimeReader.new(input, color: color)
+  midi_in = MB::Sound::MIDI::RealtimeReader.new(input, color: color, fast: p.fast)
   out.puts MB::Sound::MIDI::Input.reading_text(nil, file: input) if midi_in.file?
+  if p.save
+    log = midi_in.log_to(p.save, script: File.basename($PROGRAM_NAME), names: p.names)
+    note.("saving events to #{log.path}", 0, :warn, logged: nil)
+  end
 
   if p.forward || p.forward_to
     # (:raw: forwarded as they arrived; the default restrikes overlapping
     # notes on one key)
     midi_out = MB::Sound::MIDI::Output.new(connect: p.forward_to, same_key: :raw)
     to = midi_out.connections.join(', ')
-    note.("forwarding to #{to.empty? ? midi_out.port : to} (#{midi_out.api})", 0, :warn)
+    text = "forwarding to #{to.empty? ? midi_out.port : to} (#{midi_out.api})"
+    note.(text, 0, :warn, logged: p.names ? text : 'forwarding')
   end
   sent = 0
   failed = 0
@@ -107,6 +135,13 @@ MB::Sound.script(
         bytes = e.bytes&.bytes
         last = e.time.to_f
         timing = bytes && summary.feed(bytes[0], e.time) { |n| note.(n, e.time) }
+        if log
+          if e.type == :param && e.param
+            log.derived(e)
+          elsif e.bytes && (p.realtime || !timing)
+            log.event(e, frame: midi_in.frame_of(e))
+          end
+        end
         if hider && e.type == :cc
           hider.expire(e.time)
           hidden = hider.reads?(e) && hider.feed(e)
@@ -133,6 +168,7 @@ MB::Sound.script(
     nil
   ensure
     midi_in.close
+    log&.close
     if midi_out
       midi_out.drain # (JACK sends queued messages next cycle: the file's last ones too)
       note.("forwarded #{sent} message#{sent == 1 ? '' : 's'}#{failed > 0 ? ", #{failed} failed" : ''}", midi_in.elapsed, failed > 0 ? :bad : :warn)

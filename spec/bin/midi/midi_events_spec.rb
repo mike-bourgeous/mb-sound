@@ -1,3 +1,4 @@
+require 'json'
 require 'open3'
 require 'pty'
 require_relative '../../support/midi_writer'
@@ -112,6 +113,50 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
     expect(text).not_to include('NRPN MSB', 'Data Entry')
   end
 
+  # (midi-port-list-1: --save writes a MIDI event log; the log given back
+  # replays the same rows)
+  describe 'event logs' do
+    # The event rows of the monitor's output: every line after the header
+    # row except notices ("-- ...").
+    def rows(out) = out.lines.map(&:chomp).drop_while { |l| !l.match?(/time +since ch/) }.drop(1).grep_v(/^ +\d+\.\d{3} +-- /)
+
+    it 'saves a log through a pipe that replays to the same rows, also --fast, never replacing a file' do
+      path = MidiWriter.write(tmp_path('nrpn.mid'), tracks: [{ channel: 0, cc: [[96, 99, 1], [96, 98, 23], [100, 6, 64], [100, 38, 0], [400, 7, 100]], notes: [[200, 300, 60, 90]] }])
+      log = tmp_path('nrpn.jsonl')
+      out, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, '--save', log, path)
+      expect(status).to be_success, err
+      expect(out).to include("-- saving events to #{log}")
+      lines = File.readlines(log).map { |l| JSON.parse(l) }
+      expect(lines[0]).to include('type' => 'header', 'script' => 'midi_events.rb', 'timing' => 'file', 'sources' => ['nrpn.mid'])
+      expect(lines.find { |h| h['derived'] }).to include('kind' => 'nrpn', 'number' => 151, 'value' => 8192, 'from' => [1, 2, 3, 4])
+      expect(lines.last).to include('notice' => 'end of nrpn.mid: 8 events in 0.208 s')
+
+      replay, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, log)
+      expect(status).to be_success, err
+      expect(replay.lines.first.chomp).to eq("Reading MIDI from #{log}")
+      expect(rows(replay)).to eq(rows(out))
+      fast, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, '--fast', log)
+      expect(status).to be_success, err
+      expect(rows(fast)).to eq(rows(out))
+
+      again, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, '--fast', '--save', log, path)
+      expect(status).to be_success, err
+      expect(again).to include("-- saving events to #{log.sub(/\.jsonl\z/, '-2.jsonl')}")
+      expect(File.read(log.sub(/\.jsonl\z/, '-2.jsonl')).lines.drop(1).map { |l| JSON.parse(l) }).to eq(lines.drop(1))
+    end
+
+    it 'says where it saves in a terminal' do
+      path = MidiWriter.write(tmp_path('short.mid'), tracks: [{ channel: 0, cc: [[96, 7, 100]] }])
+      log = tmp_path('pty.jsonl')
+      status = pty_script(script, '--save', log, path, rows: 24, cols: 80) do |text, _w, wait|
+        expect(wait.('-- end of short.mid')).to eq(true), text.call
+        expect(text.call).to include('-- saving events to ')
+      end
+      expect(status).to be_success
+      expect(File.readlines(log).length).to eq(3) # (header, the CC, the end)
+    end
+  end
+
   context 'with a JACK server' do
     before(:context) { @jack_error = JackDummy.start }
     after(:context) { JackDummy.stop }
@@ -190,6 +235,51 @@ RSpec.describe('bin/midi/midi_events.rb', :aggregate_failures) do
       # (Ctrl-C ends the event loop; one landing before it starts ends Ruby
       # by the signal)
       expect($?.success? || $?.termsig == Signal.list['INT']).to eq(true), $?.inspect
+    end
+
+    it 'saves live events with their JACK frames, the whole SysEx, and decoded parameters, and replays them to the same rows' do
+      ENV['JACK_CLIENT_NAME'] = 'mbspec_logsrc'
+      out = track(MB::Sound::MIDI::Output.new) # (mbspec_logsrc:midi_out)
+      log = tmp_path('live.jsonl')
+      lines = Queue.new
+      printed = []
+      Open3.popen3({ 'OUTPUT_TYPE' => 'null', 'JACK_CLIENT_NAME' => 'mbspec_logmon' }, script, '--save', log, 'mbspec_logsrc:midi_out') do |stdin, stdout, stderr, thr|
+        stdin.close
+        reader = Thread.new { stdout.each_line { |l| lines << l.chomp } }
+        take = lambda { |re, seconds = 20|
+          deadline = MB::U.clock_now + seconds
+          until printed.any? { |l| l.match?(re) } || MB::U.clock_now > deadline
+            begin
+              printed << lines.pop(timeout: 0.1)
+            rescue ThreadError
+              nil
+            end
+            printed.compact!
+          end
+          printed.any? { |l| l.match?(re) }
+        }
+        expect(take.(/time +since ch/)).to eq(true), printed.join("\n")
+        sleep 0.3 # (connected once the header is out; a moment for JACK's connection)
+        [[0x90, 60, 100], [0xB0, 99, 1], [0xB0, 98, 23], [0xB0, 6, 64], [0xB0, 38, 0], [0x80, 60, 0]].each { |m| out.write(m) }
+        out.write([0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7])
+        expect(take.(/ sysex .*F0 7E 7F 06 01 F7$/)).to eq(true), printed.join("\n")
+        Process.kill(:INT, thr.pid)
+        expect(thr.value).to be_success, stderr.read
+        reader.join(5)
+        printed.concat(Array.new(lines.size) { lines.pop })
+      end
+
+      rows = File.readlines(log).map { |l| JSON.parse(l) }
+      expect(rows[0]).to include('timing' => 'exact', 'sources' => ['mbspec_logsrc:midi_out'], 'rate' => MB::Sound::Jack.info[:sample_rate])
+      events = rows.select { |h| h['bytes'] }
+      expect(events.map { |h| h['bytes'] }).to eq(['90 3C 64', 'B0 63 01', 'B0 62 17', 'B0 06 40', 'B0 26 00', '80 3C 00', 'F0 7E 7F 06 01 F7'])
+      expect(events.map { |h| h['frame'] }).to all(be_a(Integer))
+      expect(rows.find { |h| h['derived'] }).to include('kind' => 'nrpn', 'number' => 151, 'value' => 8192, 'from' => [2, 3, 4, 5])
+
+      replay, err, status = Open3.capture3({ 'OUTPUT_TYPE' => 'null' }, script, '--fast', log)
+      expect(status).to be_success, err
+      event_rows = ->(text) { text.drop_while { |l| !l.match?(/time +since ch/) }.drop(1).grep_v(/^ +\d+\.\d{3} +-- /) }
+      expect(event_rows.(replay.lines.map(&:chomp))).to eq(event_rows.(printed))
     end
 
     it 'forwards every event to a destination as it arrived and says so' do
