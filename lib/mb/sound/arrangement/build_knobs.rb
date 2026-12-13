@@ -83,6 +83,9 @@ module MB
                 first ||= c&.time || resolve(tr.q || @quant, tr, point)
                 entries << c
               end
+              # (armed tracks' monitors too, while the knobs read their new
+              # values: Recording#sync_monitors can't tell a knob's turn)
+              sync_monitors(tracks, force: true)
             ensure
               pairs.each_key { |k| k.build_value = nil }
             end

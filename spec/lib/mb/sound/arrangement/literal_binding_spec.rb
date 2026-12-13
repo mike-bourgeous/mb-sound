@@ -190,6 +190,31 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     expect(MB::Sound::GraphIO.dump(doc.session.arrangement, name: 'bound').lines.reject { |l| l.include?('saved:') }).to eq(text.lines.reject { |l| l.include?('saved:') })
   end
 
+  # arm-monitor-fx-1: an armed track's monitor (the keyboard through the
+  # patch) kept the patch from before the bind.  (The monitor's build
+  # doesn't read the knob yet: a LiveClip's `synth` isn't a recorded call,
+  # so the bound call's key, [:top, :synth, 0, :lp4, 0], isn't the
+  # monitor's [:top, :lp4, 0]; a question in the branch's report.)
+  it "rebuilds an armed track's monitor from the bound patch, and undo puts the old monitor back" do
+    old = nil
+    s, = play(->(s) {
+      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
+      MB::Sound.arm(:lead)
+      s.process_buffer
+      old = s.ui_graphs[:'lead/live']
+      MB::Sound.bind(:lead, lp4: :resonance)
+    }, buffers: 4)
+    bound = s.ui_graphs[:'lead/live']
+    expect(bound).not_to equal(old)
+    expect(s.arrangement.monitor_problems).to be_empty
+    MB::Sound::Session.with_context(session: s) { MB::Sound.undo(on: :now) }
+    4.times { s.process_buffer }
+    expect(s.ui_graphs[:'lead/live']).not_to equal(bound)
+    expect(s.arrangement.tracks[:lead].patch).not_to respond_to(:literal_bindings)
+    expect(s.arrangement.monitor_problems).to be_empty
+    MB::Sound::Session.with_context(session: s) { MB::Sound.disarm(:lead) }
+  end
+
   it 'says why a param can\'t be bound' do
     s, = play(nil, buffers: 2)
     MB::Sound::Session.with_context(session: s) do

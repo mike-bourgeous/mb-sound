@@ -575,6 +575,41 @@ module MB
         }
       end
 
+      # The graph (a GraphNodeInput) that plays as +name+ once the changes
+      # waiting in the change queue have landed (see #playing_after_queue?),
+      # and the time of the last of them that starts or puts back a graph
+      # (nil if none waits): [input, time].  The input is nil when nothing
+      # will play, and :unknown when an undo's :restore puts a player back
+      # (its graph is in its snapshot, not its change).  For
+      # Arrangement::Recording#sync_monitors.
+      def graph_after_queue(name)
+        @render_lock.synchronize {
+          input, stopped = @mutex.synchronize {
+            # (the stopped player #resume brings back: see #resume)
+            [@players.each_value.find { |p| p.name == name && p.current? }&.input, (@stopped[name] || ringing_player(name) || fading_player(name))&.input]
+          }
+          time = nil
+          @changes.each do |c|
+            next unless c.subject == name
+            if c.kind == :stop
+              input = nil
+            elsif c.kind == :restore
+              input = c.starts.nil? ? nil : :unknown
+              time = c.time
+            elsif c.kind == :resume
+              input = stopped || :unknown
+              time = c.time
+            elsif START_KINDS.include?(c.kind)
+              # (a carrying rebuild only replaces a playing graph, or is dropped)
+              next if c.split && input.nil?
+              input = c.graph || :unknown
+              time = c.time
+            end
+          end
+          [input, time]
+        }
+      end
+
       # The Sequence::TimelineNodes in +sound+ (a graph, an Array of them,
       # or a bundle), as #add finds them.
       def timeline_nodes_in(sound)

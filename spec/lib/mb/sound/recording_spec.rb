@@ -387,6 +387,43 @@ RSpec.describe(MB::Sound::RecordMethods) do
       expect(s.players.keys).to eq([:'lead/live'])
     end
 
+    # (arm-monitor-fx-1: the undo put the old patch back on the track but
+    # left the monitor on the new one)
+    it 'puts the old patch back in the monitor when a redefinition is undone' do
+      s = new_session
+      s.midi_in.input = keyboard([60, 0.5r, 0.75r], [62, 2.5r, 2.75r], [64, 4.5r, 4.75r])
+      setup_lead(s)
+      redefine = 'track(:lead, q: 1) { |c| c.number * c.gate * 2 }'
+      d = perform(s, { 0 => ['arm :lead'], 40 => [redefine], 180 => ['undo on: :now'] }, 96000 * 3)
+      expect([d[24000], d[120000], d[216000]]).to eq([60, 124, 64])
+      expect(s.arrangement.monitor_problems).to be_empty
+    end
+
+    # arm-monitor-fx-1 (the maintainer, 2026-12-13: "modifying an armed
+    # track's FX doesn't update the monitor copy the keyboard uses"): the
+    # monitor kept the effects it was armed with until a re-arm.  Keys at
+    # x.5 s; the playing track's clip plays note 1 for 1/64 of each bar,
+    # silent there.
+    [false, true].each do |playing|
+      it "rebuilds the monitor when an armed track's effects change, and undo and redo put them back (#{playing ? 'playing' : 'stopped'})" do
+        s = new_session
+        s.midi_in.input = keyboard(*[60, 62, 64, 65, 67, 69].each_with_index.map { |n, i| [n, i * 2 + 0.5r, i * 2 + 0.75r] })
+        setup_lead(s)
+        lines = {
+          0 => ['arm :lead', *('bg :lead, events([0r, 1/64r, 1, 1.0], length: 1r, loop: true)' if playing)],
+          60 => ['fx :lead, ->(sig) { sig * 2 }'], # (1 s)
+          180 => ['fx :lead, :off'], # (3 s)
+          300 => ['fx :lead, [->(sig) { sig * 3 }]'], # (5 s)
+          420 => ['undo on: :now'], # (7 s: no effect again)
+          540 => ['redo! on: :now'], # (9 s: times 3)
+        }
+        d = perform(s, lines, 96000 * 6)
+        expect([0, 1, 2, 3, 4, 5].map { |i| d[((i * 2 + 0.5r) * 48000).to_i + 400] }).to eq([60, 124, 64, 195, 67, 207])
+        expect(s.arrangement.arm_problems).to be_empty
+        expect(s.undo_steps.map(&:label).grep(/fx/).length).to eq(3)
+      end
+    end
+
     it 'starts no monitor when redefining a track armed without one, or a disarmed track' do
       s = new_session
       s.midi_in.input = keyboard([60, 0.005r, 0.01r])

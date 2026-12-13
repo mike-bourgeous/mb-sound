@@ -42,9 +42,24 @@ module MB
       # see #track's +lead_max:+).  Maintainer-approved 2026-10-11.
       ATTACK_LEAD_MAX = 1
 
-      Track = Struct.new(:name, :patch, :graph, :q, :fade, :clip, :lead, :nudge, :ahead, :lead_max, :capped, :clock, :clocked, :trigger, :fx, keyword_init: true) do
+      # +build_rev+ names what #build builds from (the patch and the
+      # effect insert): every Track and every change of +patch+ or +fx+
+      # takes a new one (Track::BuildRevision), and undo puts the old one
+      # back with them (#restore_build).  A graph built from the track
+      # (an armed track's monitor) remembers it, so a copy built from an
+      # older patch or effect is found and built again
+      # (Recording#sync_monitors; arm-monitor-fx-1).
+      Track = Struct.new(:name, :patch, :graph, :q, :fade, :clip, :lead, :nudge, :ahead, :lead_max, :capped, :clock, :clocked, :trigger, :fx, :build_rev, keyword_init: true) do
         def patch?
           !patch.nil?
+        end
+
+        # Puts back +patch+, +fx+, and their +build_rev+ together (undo
+        # and redo; see Arrangement#restore_undo_state): no new revision.
+        def restore_build(patch, fx, build_rev)
+          self[:patch] = patch
+          self[:fx] = fx
+          self[:build_rev] = build_rev if build_rev
         end
 
         # The track's graph for +clip+: its patch, through its effect
@@ -60,6 +75,35 @@ module MB
           (self.clocked ||= {}.compare_by_identity)[clip] ||= clip.clocked(clock)
         end
       end
+
+      # A new build revision for every Track and every change of a track's
+      # +patch+ or +fx+ (see Track's +build_rev+): the one place they
+      # change, so no writer can leave a copy built from the old ones
+      # unnoticed.
+      module Track::BuildRevision
+        @lock = Mutex.new
+        @last = 0
+
+        # The next build revision (an Integer, never reused in a process).
+        def self.next
+          @lock.synchronize { @last += 1 }
+        end
+
+        def initialize(**kw)
+          super(**kw, build_rev: kw[:build_rev] || Track::BuildRevision.next)
+        end
+
+        def patch=(patch)
+          self[:build_rev] = Track::BuildRevision.next
+          super
+        end
+
+        def fx=(fx)
+          self[:build_rev] = Track::BuildRevision.next
+          super
+        end
+      end
+      Track.prepend(Track::BuildRevision)
 
       # A scene: what each track plays (+values+: a Clip or Kit, :on, :off
       # or nil, :cut, or :keep), its launch quantization +q+, a +fade+ for
@@ -104,6 +148,8 @@ module MB
         @sections = {}
         @playback = nil
         @arms = {} # (Recording: name => Arm)
+        @monitor_revs = ObjectSpace::WeakKeyMap.new # (Recording#sync_monitors: a monitor's graph input => the track's build revision it was built from)
+        @monitor_failed = {} # (Recording#sync_monitors: track name => the build revision its monitor failed to build from)
         @patch_checked = nil # (PatchCheck: patch => clips checked)
         @failed_tracks = {} # track name => why its last definition failed (see #track, #scene)
         @last_patch_error = nil # (PatchCheck#report_patch_error)
@@ -474,7 +520,8 @@ module MB
                                          fx: kept)
         }
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
-        refresh_monitor(tr)
+        # (an armed track's monitor is rebuilt by the command below:
+        # Recording#sync_monitors)
         # (the strip's level and pan: Session::Faders, as the commands set them)
         @session.level(name, level) unless level.nil?
         @session.pan(name, pan) unless pan.nil?
@@ -1028,17 +1075,23 @@ module MB
       # The Set state for undo (see Session#note_undo_extra).
       def undo_state
         @mutex.synchronize {
-          { clips: @tracks.transform_values(&:clip), patches: @tracks.transform_values(&:patch), fx: @tracks.transform_values(&:fx), scene: @current_scene, arms: (@arms || {}).dup }
+          { clips: @tracks.transform_values(&:clip), patches: @tracks.transform_values(&:patch), fx: @tracks.transform_values(&:fx), revs: @tracks.transform_values(&:build_rev),
+            scene: @current_scene, arms: (@arms || {}).dup }
         }
       end
 
-      # Puts the Set state back (called by Session undo and redo).
+      # Puts the Set state back (called by Session undo and redo).  Each
+      # track's patch and effect insert come back with their build revision
+      # (Track#restore_build), so an armed track's monitor that undo puts
+      # back is known to match (Recording#sync_monitors).
       def restore_undo_state(state)
         @mutex.synchronize {
           state[:clips].each { |n, c| @tracks[n].clip = c if @tracks[n] }
-          # (a bound literal's undo: the patch before it; see LiteralBinding)
-          state[:patches]&.each { |n, pt| @tracks[n].patch = pt if @tracks[n] && pt }
-          state[:fx]&.each { |n, f| @tracks[n].fx = f if @tracks[n] }
+          state[:fx]&.each do |n, f|
+            tr = @tracks[n] or next
+            # (a bound literal's undo: the patch before it; see LiteralBinding)
+            tr.restore_build(state[:patches]&.[](n) || tr.patch, f, state[:revs]&.[](n))
+          end
           @current_scene = state[:scene]
           @arms = state[:arms].dup if state[:arms]
         }
