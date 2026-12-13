@@ -44,7 +44,7 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
   let(:mapper) do
     r = restyler
     MB::Sound::Surface::Mapper.new(model, side, track: :bass, worker: false, clock: clock,
-                                   rings_out: ->(k, why) { r.want(k, why) }, ring_table: -> { table })
+                                   rings_out: ->(k, why, aligned) { r.want(k, why, aligned) }, ring_table: -> { table })
   end
 
   def at(t)
@@ -78,18 +78,65 @@ RSpec.describe(MB::Sound::Surface::Restyler) do
     mapper.page = 1 # (the same page again: the styles are there already)
     expect(profile.chains.length).to eq(1)
 
-    mapper.focus = :perform # (a focus change: its first page's kinds, generic)
+    mapper.focus = :perform # (a focus change: its encoders' kinds across its pages: macros, a send, pan differ)
     expect(profile.chains.last).to eq({ 2 => ['12dot', 0.5], 3 => ['12dot', 0.5], 4 => ['12dot', 0.5] })
+    expect(restyler.kinds[1]).to eq(%i[generic pages_differ])
 
     mapper.page = 3 # (PERFORM's pan page: encoders only, the faders stay)
     expect(profile.chains.length).to eq(2)
-    expect(restyler.kinds[1]).to eq(%i[pan param])
     expect(restyler.status).to eq('rings: :design (on DESIGN page changes (the faders move then anyway) and on focus changes); ' \
                                   '4 partial uploads (each engages the motors)') # (two of them the in-flight check's)
 
-    mapper.focus = :mix # (MIX starts on its pan page: a focus change takes its styles)
-    expect(profile.chains.last.keys).to eq((1..7).to_a)
-    expect(profile.chains.last.values.map(&:first).uniq).to eq(['pan'])
+    mapper.focus = :mix # (MIX starts on its pan page, but its pages differ: generic, never the pan page's style)
+    expect(profile.chains.length).to eq(2)
+    expect(restyler.kinds[1]).to eq(%i[generic pages_differ])
+  end
+
+  # (the maintainer, 2026-12-13: "Try to assign encoders such that they
+  # don't have to change styles across pages; otherwise generic")
+  context 'in a track focus whose pages agree' do
+    let(:mapper) do
+      r = restyler
+      focuses = MB::Sound::Surface::Mappings.parse(<<~RUBY) + MB::Sound::Surface::Mappings.defaults
+        focus :levels, kind: :tracks do
+          encoders :send_a
+          encoders :key
+          encoders :pan
+        end
+      RUBY
+      MB::Sound::Surface::Mapper.new(model, side, focuses: focuses, track: :bass, worker: false, clock: clock,
+                                     rings_out: ->(k, why, aligned) { r.want(k, why, aligned) }, ring_table: -> { table })
+    end
+
+    before do
+      side.ring_kinds.merge!(side.tracks.to_h { |t| [:"#{t}>verb", :level] }).merge!(side.tracks.to_h { |t| [:"#{t}/key", :level] })
+    end
+
+    it 'gives an encoder the kind all its pages agree on once, on entering the focus; generic where they differ' do
+      mapper
+      expect(restyler.kinds[1]).to eq(%i[generic pages_differ]) # (pan on page 3)
+      table.merge!(side.tracks.to_h { |t| [t, { pan: :level }] }) # (a set that wants a bar on its pans too)
+      mapper.focus = :mix
+      mapper.focus = :levels
+      expect(restyler.kinds[1]).to eq(%i[level param])
+      expect(profile.chains.last.values.map(&:first).uniq).to eq(['bar'])
+      n = profile.chains.length
+      mapper.page = 1
+      mapper.page = 2
+      expect(profile.chains.length).to eq(n) # (no change on its page changes)
+      expect(restyler.status).not_to include('failed')
+    end
+
+    context 'with ring_styles :pages' do
+      let(:setting) { :pages }
+
+      it 'follows each page instead' do
+        mapper.page = 2
+        expect(profile.chains.last.values.map(&:first).uniq).to eq(['pan'])
+        mapper.page = 0
+        expect(profile.chains.last.values.map(&:first).uniq).to eq(['bar'])
+      end
+    end
   end
 
   context 'with ring_styles :pages' do

@@ -162,7 +162,7 @@ module MB
           restyler = @restyler
           @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: focuses, track: track,
                                         out: ->(t) { Internal.console_puts(t) },
-                                        rings_out: ->(kinds, why) { restyler&.want(kinds, why) }, ring_table: -> { current_rings })
+                                        rings_out: ->(kinds, why, aligned) { restyler&.want(kinds, why, aligned) }, ring_table: -> { current_rings })
           @mapper.focus = i if i > 0
           @mapper.on_focus { |f| follow_focus(f) }
           follow_focus(@mapper.focus)
@@ -448,7 +448,9 @@ module MB
 
           pr = @link.profile
           unit = pr.unit_rings
-          rows = @mapper.ring_kinds.map do |n, (kind, source)|
+          shown = @restyler&.kinds
+          shown = @mapper.ring_kinds if shown.nil? || shown.empty?
+          rows = shown.map do |n, (kind, source)|
             b = @mapper.encoder_binding(n)
             label = n == 8 && source == :frame ? 'master' : b&.label
             style = pr.ring_style(kind)
