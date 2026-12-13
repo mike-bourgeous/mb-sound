@@ -3,19 +3,19 @@
 <!-- summary -->
 `lib/mb/sound/midi/` is pull-based (only live input reads a clock): Sources (`FileSource`, `ClipSource`, `LiveSource`) make `MIDI::Event`s, `MIDI::Stream`s share them and make transform views (`echo`, `arp`, `chord`, `lock`, ...), `Notes` (`v`) turns them into signal nodes, `Synth` allocates voices through `MIDI::Allocator` lanes.
 `MIDI::Param`s are read once per decision; `MIDI::Lock` maps keys into scales; `midi_clip`/`midi_kit` import MIDI files as exact clips; `save_midi` exports.
-Live MIDI uses JACK ports when a server answers, else RtMidi; specs use synthetic MIDI files.
-MIDI out: `track :kronos, midi_out('KRONOS', channel: 1)` plays a synth or program; `MIDI::Ports` finds ports by name (`midi_ports`).
-Channels and programs count from 1 for people (`MIDI::Channel`); Events stay 0-based.
+Live MIDI uses JACK ports when a server answers, else RtMidi, or a bridged device (`MIDI::Bridge`); specs use synthetic MIDI files.
+MIDI out: `track :k, midi_out('KRONOS', channel: 1)` plays a synth; `MIDI::Ports` finds ports by name (`midi_ports`).
+Channels and programs count from 1 (`MIDI::Channel`); Events stay 0-based.
 RPNs, NRPNs, 14-bit pairs decode into `:param` Events (`MIDI::ParamDecoder`).
 <!-- /summary -->
 
 ## Quick reference
 
 - Notes (`v`): `gate`, `trigger` (`legato:`), `number`, `velocity`, `freq`, channel-wide controllers (`bend`, `pressure`, `cc(n)`, GM-named `mod`, ...; smoothed), envelopes with GM2 scaling, `v.hz` (`.glide`, `.vibrato`, `.bend_range`), `v.key_trigger`, `v.cutoff`, `v.reso`, `v.lfo`, `v.mod_sum`/`mod_scale`, `poly_pressure`, `aftertouch`.
-- `Synth.new(source, voices:, spares:, retrigger:, skip_idle:, exact_lanes:) { |v, i| }` (more options below; `retrigger:` presets `:string` and `:ring`); `same_key: :restrike` for real-time input, `:count` for files and clips.
+- `Synth.new(source, voices:, spares:, retrigger:, skip_idle:, exact_lanes:) { |v, i| }`; `same_key: :restrike` for real-time input, `:count` for files and clips.
 - Moving parameters: `cc(1, 0.5..0.7)`, knobs, `knob(:x).choose(...)`, tempo LFOs (`4.bars.lfo.at(0.5..0.66)`), clips (`transpose(seq(0, 5).n1.loop)`), arithmetic.
 - Session key and locks: `key :d, :dorian`, `mode :lydian`; streams `degrees(layout: :flow | :fit, black: :passing | :silent | :lower)`, `snap(:chord, from:, extend:, avoid:, bass:)`, `stream.lock(:play)`; styles `lock :mash | :play | :along | :chord | :off` (console `lock :play` locks the Session input); demo `bin/midi/key_lock.rb`; help topics `:key`, `:lock`, `:params`.
-- MIDI out: `midi_ports`, `MIDI::Ports.find(name, :out)`; `track :x, midi_out('KRONOS', channel: 1, program: 12)`; `dest.panic(:all)`.  SysEx: `sysex.dump`, `.capture`, `.device('BCF')`, bin/midi/sysex.rb.  Parameters: `ParamDecoder`, knob `cc: { nrpn: [1, 23] }`, `learn :cut, bits: 14`.
+- MIDI out: `midi_ports`, `MIDI::Ports.find(name, :out)`; `track :x, midi_out('KRONOS', channel: 1, program: 12)`; `dest.panic(:all)`.  SysEx: `sysex.dump`, `.capture`, `.device('BCF')`, bin/midi/sysex.rb.  Parameters: `ParamDecoder`, knob `cc: { nrpn: [1, 23] }`, `learn :cut, bits: 14`.  Bridge: `bridge:NAME` (bin/midi/midi_bridge.rb; rules below).
 - Console: `midi` (Notes on the Session's `MidiInput`), `midi_file(path)`; files as clips: `midi_tracks(path)`, `midi_clip(path, track:, channel:, bars:, from:, loop: true, slides:, cc: :steps | :fit | false, timing: :score | :performed, sustain:)`, `midi_kit(path)` (`:midi_files`; `.to_grid`); documents save `events(...)` / `grid(row: events(...))` rows, not the file.  Export: `save_midi`, below.
 
 Detailed notes moved from CLAUDE.md (2026-10-10); the summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
@@ -298,3 +298,65 @@ Sources: the MIDI 1.0 Detailed Specification 4.2 as reprinted in The Complete MI
 - Timing: no timing requirement between the halves was found in the controller or parameter sections; the specification asks for the MSB first.  The window is this library's.
 
 Not built (each its own step): sending RPN/NRPN from `midi_out` (a destination method writing the four messages, the null after, and a knob following a destination parameter); MPE (its configuration message is RPN 6, which the decoder already decodes; zones and per-note channels are a project); high-resolution velocity (CC 88 before a note-on: a prefix the note-on event would carry); a per-device profile database (which pairs and parameters a device sends, saved by name).
+
+## MIDI bridge (midi-bridge-1, 2026-12-12)
+
+The maintainer (2026-12-12): "Could we build or find some kind of MIDI proxy that will let me wire just the BCF into the container for developing this integration?", "Could run over TCP or even a pipe", then "Yes, build it as a branch, pipe first.  Agreed on firm rules: no touching the firmware upgrade interface or any sysex messages not explicitly allowed, etc."  The containers have no MIDI hardware; his control surface is plugged into the desktop's host.  The bridge brings that one device in, and nothing else.
+
+### Rules for agents (proposed wording, for his review)
+
+- The bridge runs only when he starts it, from his own checkout where the device is plugged in.  Agents never start the host half, never look for another way to reach his hardware, and never try to get around a refusal (no `hex:` prefixes, no other routes).
+- Never the firmware interface: no flag allows firmware messages, and agents never ask for one.
+- SysEx is denied by default, in the host half: what the container can send is what he allowed when he started it.  Reading (identity, data, global setup, preset names, snapshots) is always allowed.  Uploading to the working preset needs his `--allow upload`; storing, recalling, global settings, selecting presets, and program changes need his word and their own flags.
+- Say before a test moves motors ("keep hands off the faders") and keep motor tests gentle (a few dozen full moves, pauses).
+
+### How it works
+
+- Two halves speak one line protocol over any byte stream (a pipe now; TCP or `socat`/`ssh` later need nothing new: the host without a COMMAND speaks on its own stdin and stdout).  The protocol is the MIDI event log's (`MIDI::EventLog` version 1): the host's first line is an event log header with a `"bridge"` object (protocol version 1, role, API, the device's in and out port names, its clock: `CLOCK_MONOTONIC` seconds at its origin, the flags it allows); every message from the device is an event-log line (`time` since the origin, `bytes` in hex, the convenience fields; `"complete": false` for a cut-off SysEx dump).  The bridge's own lines carry `"bridge"` and no `"bytes"`, so a saved link (`--hub --save LINK.jsonl`) replays with `EventLogSource` as what the device sent: `hello` (hub to host), `ok`/`refused` (`id`, `class`, `reason`), `clients` (`count`), `bye` (`reason`), and the log's `notice` lines.  Sends are event-log lines with an `id`.  `EventLog.header` gives writers of their own (the host) the header's fields.
+- Host (`MIDI::Bridge::Host`, `lib/mb/sound/midi/bridge_host.rb`): opens only PORT's two ports (`Ports.find`, so an ambiguous name lists its candidates and nothing opens; `--out` names the destination when it differs), stamps what the device sends (`Bridge::Stamper`: the first message at the read that found it, the next ones by the input's own deltas or JACK frames, never later than their read, moved later when a read's last message would precede the read before), joins SysEx pieces (`SysEx::Assembler`), polls the device every millisecond, and checks every message from the link with its `Policy` before sending.  A status line on a terminal (`hub up`, clients, counts each way, refusals); Ctrl-C ends it with a bye, closes the ports, prints a summary (refusals by class with their reasons).  Its COMMAND runs in a process group of its own (`Starter.spawn(pgroup: true)`), so Ctrl-C reaches only the host, which ends the link; the hub then ends by itself.
+- Hub (`MIDI::Bridge::Hub`, `bridge_hub.rb`; `--hub`): one `IO.select` loop; a Unix socket and an info file (`NAME.sock`, `NAME.json`: pid, socket, ports, API) in `Bridge.dir` (`MB_SOUND_BRIDGE_DIR`, else `mb-sound-bridge-UID` in `XDG_RUNTIME_DIR` or the temporary folder; the specs set their own in spec_helper).  Clients say `{"bridge":"client","wants":"in"|"out"}` and get the host's header; readers get every message line (the text as it came), writers only their answers (the hub renumbers ids and routes answers back).  A client that stops reading is dropped at 8 MiB queued.  The hub's stdout is the link, so the script points its own stdout at stderr.  It removes its socket and info file when it ends (host bye, link closed, TERM, Ctrl-C) and tells its clients `bye`.
+- Here the device is an ordinary port: `MIDI::Input.apis` gains `:bridge` while a hub runs, `Ports.list` (no API given) adds `bridge:NAME` rows (their own group, `bridge`), and `Input`/`Output`/`Ports.find` find them by name after the default API's ports (`--api bridge` or `MIDI_API=bridge` for them alone).  `Bridge::ClientInput` gives `#read_raw` RtMidi-style deltas, the differences of the host's stamps (the device's own spacing exactly; `LiveSource` places them as it does RtMidi's).  `Bridge::ClientOutput#send_bytes` checks that it is one whole message (else `ArgumentError`), and for a checked one (`Bridge.checked?`: SysEx, program changes, system messages) waits for the host's answer (`VERDICT_TIMEOUT` 2 s): `Bridge::Refused` carries the host's reason ("refused by the bridge: storing into memory needs --allow upload,store on the host"), `Bridge::Closed` says the bridge ended.  `SysExSend` prints a bridge error's message as it is, so `sysex.rb send` and `sysex.transmit` fail loudly naming the flag.
+- `Bridge::ClockMap` maps the host's stamps onto this clock: the offset is the smallest arrival delay over the last 30 s (1 s buckets; zero plus the transport's least delay when host and container share a kernel), the rest the transport's jitter; arrivals are stamped after the read, so a pause between the two never makes a delay negative (a first version stamped before reading, and a garbage-collection pause showed messages arriving 3 ms before the host read them).
+
+### The policy (`Bridge::Policy`, `bridge_policy.rb`)
+
+Checked in the host, so nothing in the container gets around it.  The class of a message comes from the device's SysEx reader (`SysEx.register(classify:)`, called with the bytes and a Hash the policy keeps per reader; `SysEx.classify`; `:identity` for the universal identity request is the library's), so another device brings its own classes; `BControl.classify` knows the B-Control commands and the sections of a BCL chain being sent.
+
+| class | what | default | flag |
+|---|---|---|---|
+| channel | notes, controllers, pressure, bends | pass | |
+| identity | the universal identity request | pass | |
+| read | B-Control identity $01, data $40, global setup $41, preset names $42, snapshot $43 | pass | |
+| upload | BCL lines ($20) into the working preset | refused | `upload` |
+| store | a `$store` line | refused | `upload,store` |
+| recall | a `$recall` line | refused | `upload,recall` |
+| global | `$global` and the lines of its section | refused | `upload,global` |
+| select | select preset ($22) | refused | `select` |
+| program | program changes (they can select presets when the unit's receive channel is on) | refused | `select` |
+| system | system common and real-time messages | refused | `system` |
+| other | a reader's messages no rule names (B-Control replies, identity answers, text $78, unknown commands, other Behringer devices) | refused | `hex:PREFIX` |
+| unknown | SysEx no reader knows (other manufacturers, other universal messages) | refused | `hex:PREFIX` |
+| firmware | B-Control $34 and $35, whatever the model byte | never | none |
+| malformed | not one whole MIDI message | never | none |
+
+A `hex:` prefix starts with F0 and at least the manufacturer's ID (all three bytes of an extended one); it allows only `other` and `unknown` messages starting with it, never a class with a flag of its own, never firmware.  `all`, `everything`, `any`, `sysex`, and `firmware` are refused as flags; a misspelled flag gets a did-you-mean.  Once a line of a chain (`SysEx.chain_kind`) is refused, the rest of that chain is refused until the next chain starts (`$rev`, index 0), so the unit never gets the end of a chain whose middle was refused.  Refusals print on the host's terminal, go back to the sender as `refused`, and are counted in the host's summary.
+
+### Measured (2026-12-12, the Linux desktop's container, load 4-5 from other sessions, everything under `nice -n 10`)
+
+The device a JACK port in the measuring process, host and hub separate processes over pipes, the client in the measuring process polling every 0.2 ms, 500 messages each way, against the same paths over JACK directly (the measuring script stays with the round's private results):
+
+| path (ms) | period | median | p90 | p99 |
+|---|---|---|---|---|
+| device to client, JACK directly | 64 | 0.79 | 1.30 | 1.55 |
+| device to client, bridged | 64 | 1.55 | 2.14 | 2.59 |
+| client to device, JACK directly | 64 | 2.05 | 2.56 | 2.81 |
+| client to device, bridged | 64 | 2.31 | 2.82 | 3.60 |
+| device to client, JACK directly | 256 | 3.37 | 5.06 | 5.50 |
+| device to client, bridged | 256 | 4.04 | 5.68 | 6.40 |
+| client to device, bridged | 256 | 8.77 | 10.45 | 10.91 |
+
+So the bridge adds about 0.7 ms one way from the device (most of it the host's 1 ms poll) and about 0.3 ms to it, p99 about 1 ms more.  The arrival delay after the host's stamp: median 0.8 ms, p99 2.2 ms (64-frame run); after the offset (the jitter a reader's constant latency absorbs) median 0.7 ms, p99 2.0 ms; single outliers of 17-37 ms in both runs, the measuring process's own pauses (it allocates in a busy loop).  A checked write (SysEx) waits for the host's `ok`: median 0.15 ms, p99 0.9 ms.  A 468-line preset upload with a reply per line takes 2.3 s through the bridge on a 64-frame dummy server (two JACK cycles per line; the unit's own reply time sets the pace on hardware).
+
+### Not tested here (no hardware)
+
+The host on his machine (`--api alsa` through RtMidi's ALSA sequencer: its deltas and SysEx joining), `podman exec -i` as the link (startup time, how it passes EOF and signals), the B-Control's answers through the bridge, and whether a store or global chain over the bridge behaves as over a cable.  TCP is not built: the host's stdin/stdout mode carries it with `socat` or `ssh` (the hub on the far end), and a `--listen`/`--connect` pair would be a small step on the same LineIO.
