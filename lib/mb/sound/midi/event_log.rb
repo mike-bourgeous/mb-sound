@@ -208,7 +208,8 @@ module MB
             f = t.to_f
             h = { 'time' => f }
             # (the decimal written reads back as that Rational, or exact says it)
-            h['exact'] = t.denominator == 1 ? t.numerator.to_s : "#{t.numerator}/#{t.denominator}" if Rational(f.to_s) != t
+            # (Rational#to_s: "958027/3000000", data for JSON readers, not Ruby)
+            h['exact'] = t.to_s if Rational(f.to_s) != t
             h
           end
 
