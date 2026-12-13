@@ -158,6 +158,9 @@ size_t mb_jack_cycles_repeated(void);
 // For specs: sleep +microseconds+ at the start of every +every+-th process
 // callback (0 microseconds stops; +every+ must be at least 1).
 void mb_jack_stall(unsigned microseconds, unsigned every);
+// For specs: sleep +microseconds+ in the shutdown callback after each
+// attached unit's shutdown call (0 stops; opening a client clears it).
+void mb_jack_stall_shutdown(unsigned microseconds);
 // For specs: mb_jack_frame_log_start clears the log and starts recording,
 // for each process callback (up to MB_JACK_FRAME_LOG_MAX), the frame time it
 // read at its start and the one after its units ran; mb_jack_frame_log_stop

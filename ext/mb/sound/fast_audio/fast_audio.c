@@ -430,6 +430,26 @@ static VALUE ruby_jack_stall(VALUE self, VALUE microseconds, VALUE every)
 }
 
 /*
+ * call-seq: MB::Sound::FastAudio.jack_stall_shutdown(microseconds) -> nil
+ *
+ * For specs: makes the shared JACK client's shutdown callback (the server
+ * went away) sleep for +microseconds+ after it tells each attached output,
+ * input, or MIDI port, like a notification thread the system didn't
+ * schedule, so a close on a Ruby thread can run in between (0 stops;
+ * opening the client clears it).
+ */
+static VALUE ruby_jack_stall_shutdown(VALUE self, VALUE microseconds)
+{
+	(void)self;
+	unsigned us = NUM2UINT(microseconds);
+	if (us > 1000000) {
+		rb_raise(rb_eArgError, "Stalls are up to a second");
+	}
+	mb_jack_stall_shutdown(us);
+	return Qnil;
+}
+
+/*
  * call-seq: MB::Sound::FastAudio.jack_frame_log(true) -> nil
  *           MB::Sound::FastAudio.jack_frame_log(false) -> [[start, end], ...]
  *
@@ -4673,6 +4693,7 @@ void Init_fast_audio(void)
 	rb_define_module_function(fast_audio, "jack_remembered", ruby_jack_remembered, 0);
 	rb_define_module_function(fast_audio, "jack_forget", ruby_jack_forget, -1);
 	rb_define_module_function(fast_audio, "jack_stall", ruby_jack_stall, 2);
+	rb_define_module_function(fast_audio, "jack_stall_shutdown", ruby_jack_stall_shutdown, 1);
 	rb_define_module_function(fast_audio, "jack_frame_log", ruby_jack_frame_log, 1);
 	rb_define_module_function(fast_audio, "jack_ports", ruby_jack_ports, 3);
 	rb_define_module_function(fast_audio, "jack_connect", ruby_jack_connect, 2);

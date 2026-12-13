@@ -125,6 +125,18 @@ static uint32_t frame_log[MB_JACK_FRAME_LOG_MAX][2];
 static _Atomic size_t frame_log_len;
 static _Atomic int frame_log_on;
 
+// Shutdown callbacks reading the unit list right now (on_shutdown, on a JACK
+// notification thread): a list swapped out of +active+ is freed only once
+// none is (retire_list), since a Ruby thread may detach a unit or close the
+// client meanwhile; the unit's own shutdown wakes the writer that goes on to
+// do it (segv-hunt-2: before, a detach after the loss freed the list at
+// once, under the callback's loop).
+static _Atomic int shutdown_readers;
+
+// mb_jack_stall_shutdown (specs): sleep this long after each unit's
+// shutdown call, like a notification thread the system didn't schedule.
+static _Atomic unsigned shutdown_stall_us;
+
 static pthread_mutex_t change_lock = PTHREAD_MUTEX_INITIALIZER;
 
 // Released ports, kept registered for reuse (see mb_jack.h: libjack can't
@@ -466,15 +478,40 @@ static int process(jack_nframes_t nframes, void *arg)
 	return 0;
 }
 
-// Tells every attached unit that the client is gone
-static void notify_shutdown(struct unit_list *list)
+// Tells every attached unit that the client is gone (+stall+: the shutdown
+// callback, which sleeps after each unit if a spec asked).
+static void notify_shutdown(struct unit_list *list, int stall)
 {
 	if (list != NULL) {
 		for (int i = 0; i < list->count; i++) {
 			if (list->units[i]->shutdown) {
 				list->units[i]->shutdown(list->units[i]);
 			}
+			unsigned us = stall ? atomic_load(&shutdown_stall_us) : 0;
+			if (us != 0) {
+				struct timespec ts = { us / 1000000, (us % 1000000) * 1000L };
+				nanosleep(&ts, NULL);
+			}
 		}
+	}
+}
+
+// Frees a unit list swapped out of +active+ once no shutdown callback reads
+// it (up to two seconds; a callback stuck longer leaves the list unfreed
+// rather than freed under it).  The callback counts itself before it loads
+// +active+ and the swap stores before this loads the count (both
+// sequentially consistent), so a callback holding the old list is seen.
+static void retire_list(struct unit_list *old)
+{
+	if (old == NULL) {
+		return;
+	}
+	for (int i = 0; i < 4000 && atomic_load(&shutdown_readers) > 0; i++) {
+		struct timespec ts = { 0, 500000 };
+		nanosleep(&ts, NULL);
+	}
+	if (atomic_load(&shutdown_readers) == 0) {
+		free(old);
 	}
 }
 
@@ -599,7 +636,10 @@ static void on_shutdown(void *arg)
 
 	atomic_store(&server_dropped, 1);
 	atomic_store(&client_lost, 1);
-	notify_shutdown(atomic_load(&active));
+	// (counted while it reads the list: see retire_list)
+	atomic_fetch_add(&shutdown_readers, 1);
+	notify_shutdown(atomic_load(&active), 1);
+	atomic_fetch_sub(&shutdown_readers, 1);
 	graph_changed();
 }
 
@@ -653,6 +693,7 @@ static jack_client_t *open_attempt(const char *name, const char **error)
 	atomic_store(&cycles_repeated, 0);
 	have_prev_frame = 0; // no process thread yet
 	atomic_store(&stall_us, 0); // a new client starts unstalled
+	atomic_store(&shutdown_stall_us, 0);
 	stall_count = 0;
 	atomic_store(&frame_log_on, 0); // and unlogged
 	atomic_store(&frame_log_len, 0);
@@ -788,7 +829,7 @@ static void change_units(struct mb_jack_unit *add, struct mb_jack_unit *remove)
 		if (!atomic_load(&client_lost)) {
 			wait_for_cycles();
 		}
-		free(old);
+		retire_list(old);
 	}
 }
 
@@ -814,13 +855,13 @@ void mb_jack_close(void)
 	}
 	forget_spares();
 	struct unit_list *list = atomic_exchange(&active, NULL);
-	notify_shutdown(list);
+	notify_shutdown(list, 0);
 	if (list != NULL) {
 		for (int i = 0; i < list->count; i++) {
 			list->units[i]->attached = 0;
 			list->units[i]->port_count = 0;
 		}
-		free(list);
+		retire_list(list);
 	}
 	pthread_mutex_unlock(&change_lock);
 }
@@ -866,6 +907,11 @@ void mb_jack_stall(unsigned microseconds, unsigned every)
 {
 	atomic_store(&stall_every, every);
 	atomic_store(&stall_us, microseconds);
+}
+
+void mb_jack_stall_shutdown(unsigned microseconds)
+{
+	atomic_store(&shutdown_stall_us, microseconds);
 }
 
 void mb_jack_frame_log_start(void)
