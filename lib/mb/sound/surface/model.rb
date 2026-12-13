@@ -229,12 +229,12 @@ module MB
           shift = @shift_id ? @pressed.key?(@shift_id) : false
           case type
           when :value
-            return [] unless c
+            return nil unless c
             snap = @snapshot_until && now <= @snapshot_until
             # (a snapshot reports stored values, not a hand: never guarded)
             if c.motor && !snap && (g = @guard_until[id]) && now < g
               @counts[:guarded] += 1
-              return []
+              return nil
             end
             @values[id] = value.to_f.clamp(0.0, 1.0)
             @shown[id] = @values[id]
@@ -242,21 +242,21 @@ module MB
             @quiet_until[id] = now + @quiet
             if snap
               @snapshot_values += 1
-              return []
+              return nil
             end
-            [Event.new(type: :move, control: c, value: @values[id], raw: raw, time: now, shift: shift)]
+            Event.new(type: :move, control: c, value: @values[id], raw: raw, time: now, shift: shift)
           when :step
-            return [] unless c
+            return nil unless c
             @quiet_until[id] = now + @quiet
-            [Event.new(type: :step, control: c, value: value, raw: raw, time: now, shift: shift)]
+            Event.new(type: :step, control: c, value: value, raw: raw, time: now, shift: shift)
           when :press
-            return [] unless c
+            return nil unless c
             @pressed[id] = now
             @last_input[id] = now
             @holds[id] = 0
-            [Event.new(type: :press, control: c, raw: raw, time: now, shift: id == @shift_id ? false : shift)]
+            Event.new(type: :press, control: c, raw: raw, time: now, shift: id == @shift_id ? false : shift)
           when :release
-            return [] unless c
+            return nil unless c
             held = @pressed.delete(id)
             @holds.delete(id)
             # (the device cleared its own light: the intended state again)
@@ -265,11 +265,11 @@ module MB
               @led_lit[id] = [lit, now]
               @sink&.call(c, :led, lit)
             end
-            [Event.new(type: :release, control: c, raw: raw, time: now, shift: shift, duration: held && (now - held).round(3))]
+            Event.new(type: :release, control: c, raw: raw, time: now, shift: shift, duration: held && (now - held).round(3))
           when :hello
-            [Event.new(type: :hello, time: now)]
+            Event.new(type: :hello, time: now)
           when :stray
-            [Event.new(type: :stray, value: value, raw: raw, time: now)]
+            Event.new(type: :stray, value: value, raw: raw, time: now)
           else
             raise ArgumentError, "input types are :value, :step, :press, :release, :hello, :stray (got #{type.inspect})"
           end
@@ -330,19 +330,32 @@ module MB
         # allocates but the events themselves; listeners are replaced, never
         # changed in place, so the list read under the lock stays whole)
         def dispatch(events)
+          return if events.nil?
+
+          if events.is_a?(Event) # (one event, the usual case: no Array)
+            listeners = @lock.synchronize do
+              note(events)
+              @listeners
+            end
+            listeners.each { |l| l.call(events) }
+            return
+          end
           return if events.empty?
 
           listeners = @lock.synchronize do
-            events.each do |e|
-              @counts[e.type] += 1
-              next if e.type == :stray && @recent.last&.type == :stray
-
-              @recent << e
-              @recent.shift if @recent.length > 32
-            end
+            events.each { |e| note(e) }
             @listeners
           end
           events.each { |e| listeners.each { |l| l.call(e) } }
+        end
+
+        # (under the lock) Counts +e+ and keeps it among the recent ones.
+        def note(e)
+          @counts[e.type] += 1
+          return if e.type == :stray && @recent.last&.type == :stray
+
+          @recent << e
+          @recent.shift if @recent.length > 32
         end
       end
     end
