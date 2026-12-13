@@ -174,6 +174,10 @@ bg :mine, preset(:fat_bass).until(2.bars)
   true` saves `:fat_bass_v2`.
 - `save :fat_bass, g, tags: %i[bass dark], about: 'a thick saw bass'`
   helps `find`.
+- A track playing a library instrument saves as you tuned it: `save
+  :warm_reese, :bass` keeps its knobs as the new preset's values (the
+  track plays it from then on), and `save! :clean_reese, :bass` saves
+  over the one it plays, on your shelf (the built-in one stays).
 - Saves go to your own shelf of presets, which keeps every version (it is
   a git repository).  When you work in a song folder with its own
   `presets/` folder, they go there instead.
