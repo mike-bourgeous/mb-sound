@@ -234,10 +234,9 @@ module MB
 
           def control(id, channel: 1, **kind)
             raise ArgumentError, "control #{id.inspect} takes one of #{KINDS.map { |k| "#{k}:" }.join(', ')} (got #{kind.keys.inspect})" unless kind.length == 1 && KINDS.include?(kind.keys.first)
-            raise ArgumentError, "channels are 1..16 (got #{channel.inspect})" unless channel.is_a?(Integer) && channel.between?(1, 16)
-
+            ch = MIDI::Channel.of(channel)
             k, n = kind.first
-            @map[[k, channel - 1, k == :bend ? nil : n]] = id
+            @map[[k, ch, k == :bend ? nil : n]] = id
           end
         end
 

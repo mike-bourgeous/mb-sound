@@ -215,6 +215,7 @@ RSpec.describe('MIDI channels and programs count from 1 (guard)', :aggregate_fai
       'MB::Sound::MidiViewer#initialize(channel)' => ->(n) { MB::Sound::MidiViewer.new(nil, chart: :ccs, channel: n) },
       'MB::Sound::MIDI::Destination#initialize(channel)' => ->(n) { MB::Sound::MIDI::Destination.new(channel: n, log: true) },
       'MB::Sound::MIDI::Destination#initialize(program)' => ->(n) { MB::Sound::MIDI::Destination.new(program: n, log: true) },
+      'MB::Sound::Surface::Generic::Builder#control(channel)' => ->(n) { MB::Sound::Surface::Generic::Builder.new.control(:fader1, cc: 7, channel: n) },
       'MB::Sound::MIDI::Feedback#nrpn(channel)' => ->(n) { MB::Sound::MIDI::Feedback.new(OneBasedGuard::NULL_OUT).nrpn(n, 1, 1) },
       'MB::Sound::MIDI::Feedback#cc14(channel)' => ->(n) { MB::Sound::MIDI::Feedback.new(OneBasedGuard::NULL_OUT).cc14(n, 1, 1) },
       'MB::Sound::MIDI::Feedback#cc(channel)' => ->(n) { MB::Sound::MIDI::Feedback.new(OneBasedGuard::NULL_OUT).cc(n, 1, 1) },

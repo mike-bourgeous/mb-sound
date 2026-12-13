@@ -99,7 +99,7 @@ RSpec.describe(MB::Sound::Surface::Generic) do
     expect(back.map).to eq(profile.map)
     expect(back.name).to eq('synthetic controller')
     expect(described_class.parse("controller 'x', echo: true\ncontrol :fader1, cc14: 3\n").map).to eq([:cc, 0, 3] => :fader1)
-    expect { described_class.parse("control :fader1, cc: 7, channel: 17\n") }.to raise_error(MB::Term::DataFile::LoadError, /channels are 1..16/)
+    expect { described_class.parse("control :fader1, cc: 7, channel: 17\n") }.to raise_error(MB::Term::DataFile::LoadError, /MIDI channels are 1 to 16/)
     expect { described_class.parse("control :fader1, sysex: 7\n") }.to raise_error(MB::Term::DataFile::LoadError, /takes one of cc:/)
     expect { described_class.parse("system 'true'\n") }.to raise_error(MB::Term::DataFile::LoadError, /system/)
     expect { profile.bind(:fader9, [:cc, 0, 1]) }.to raise_error(ArgumentError, /no control :fader9/)
