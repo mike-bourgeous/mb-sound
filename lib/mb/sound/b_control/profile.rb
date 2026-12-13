@@ -318,6 +318,9 @@ module MB
           line
         end
 
+        # `surface.reload`: the base preset again (see #upload).
+        def reload(link) = upload(link)
+
         # Sends the base preset to the working preset through +link+
         # (Surface::Link) with the reply handshake.  Returns the status line.
         def upload(link, preset = base_preset)

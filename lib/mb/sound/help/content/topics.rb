@@ -2260,7 +2260,13 @@ module MB
         and the latest events; `surface.reload` sends the base preset
         again (after an accidental LEARN or EDIT on the unit);
         `surface.off` disconnects.  Behind PipeWire's JACK on Linux use
-        `api: :alsa` (its JACK route loses SysEx).
+        `api: :alsa` (its JACK route loses SysEx).  Any other controller:
+        `surface 'nano', profile: :generic`, then `surface.learn` (move or
+        press each control as asked; `surface.learn :skip` for one it
+        lacks, `:done` to stop), `surface.save_learned :nano`, and next
+        time `surface 'nano', profile: :generic, learned: :nano`: no
+        motors (faders jump the value to where the hand puts them), no
+        lights.
         DESIGN, the first focus: the track `design :bass` shows (or
         `surface.focus :design, track: :bass`) on the controls, one
         inspector section a page (page keys 1-4: SOURCE FILTER AMP MOD,

@@ -13,6 +13,7 @@ end
 require_relative 'surface/control'
 require_relative 'surface/ring_style'
 require_relative 'surface/profile'
+require_relative 'surface/generic'
 require_relative 'surface/model'
 require_relative 'surface/link'
 require_relative 'surface/focus'

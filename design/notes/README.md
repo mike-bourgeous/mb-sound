@@ -258,8 +258,8 @@ Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, 
 ### [Control surfaces (`MB::Sound::Surface`, `BControl::Profile`, `surface`)](control_surface.md)
 
 A control surface is four layers: a device profile at the edge (`Surface::Profile`; `BControl::Profile` for the BCF2000: controls, its generated base preset, decoding, feedback, quirks), the device-independent surface model (`Surface::Model`: values, gestures, quiet periods, motor guard, LEDs), the mapping (`Surface::Mapper`: focuses and pages as Ruby data, DESIGN first), and the session side through `Surface::SessionSide` (knob turns, the library).
-`Surface::Link` connects a profile to a device by port name (the MIDI bridge too); `MIDI::Feedback` sends NRPNs, pairs, CCs, and LED note-ons coalesced and rate-limited.
-Console: `surface 'BCF2000'`, `ui.show :surface`.
+`Surface::Link` connects a profile to a device by port name (the MIDI bridge too); `MIDI::Feedback` sends NRPNs, pairs, CCs, and LED note-ons coalesced and rate-limited; `Surface::Generic` learns any other controller from what it sends.
+Console: `surface 'BCF2000'`, `surface 'nano', profile: :generic` + `surface.learn`, `ui.show :surface`.
 
 ### [Scripts](scripts.md)
 

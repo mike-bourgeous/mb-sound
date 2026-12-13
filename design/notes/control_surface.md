@@ -2,15 +2,15 @@
 
 <!-- summary -->
 A control surface is four layers: a device profile at the edge (`Surface::Profile`; `BControl::Profile` for the BCF2000: controls, its generated base preset, decoding, feedback, quirks), the device-independent surface model (`Surface::Model`: values, gestures, quiet periods, motor guard, LEDs), the mapping (`Surface::Mapper`: focuses and pages as Ruby data, DESIGN first), and the session side through `Surface::SessionSide` (knob turns, the library).
-`Surface::Link` connects a profile to a device by port name (the MIDI bridge too); `MIDI::Feedback` sends NRPNs, pairs, CCs, and LED note-ons coalesced and rate-limited.
-Console: `surface 'BCF2000'`, `ui.show :surface`.
+`Surface::Link` connects a profile to a device by port name (the MIDI bridge too); `MIDI::Feedback` sends NRPNs, pairs, CCs, and LED note-ons coalesced and rate-limited; `Surface::Generic` learns any other controller from what it sends.
+Console: `surface 'BCF2000'`, `surface 'nano', profile: :generic` + `surface.learn`, `ui.show :surface`.
 <!-- /summary -->
 
 ## Quick reference
 
-- `surface 'BCF2000'` (`api: :bridge` for a unit bridged in) connects and sets the unit up: global setup read (dead time, interval; never written), base preset uploaded into the working preset (never a slot), values read; `surface` status, `surface.reload`, `surface.off`, `surface.model` (`set`, `led`, `on_event`, `snapshot`).
+- `surface 'BCF2000'` (`api: :bridge` for a unit bridged in) connects and sets the unit up: global setup read (dead time, interval; never written), base preset uploaded into the working preset (never a slot), values read; `surface` status, `surface.reload`, `surface.off`, `surface.model` (`set`, `led`, `on_event`, `snapshot`); any other controller: `surface 'nano', profile: :generic`, `surface.learn` (`:skip`, `:done`), `surface.save_learned :nano`, `learned: :nano` (`Surface::Generic`: `LEARN_ORDER`, `bind`, `to_ruby`, `.parse`, `echo:`).
 - `BControl::Profile.new.base_preset` (`.to_bcl`), `#differences(preset)`, `#upload(link)`, `#read_global`, `#read_preset`; `BControl::Preset.blank`, `#learn_output=`, NOTE buttons (`#note=`).
-- `Surface::Link.new(profile, 'name', api:)`; `Surface::Model` (`HOLD_TIMES`, quiet, guard, motors, `expect_snapshot`, `resync`); `Surface::RingStyle.kind(param)`.
+- `Surface::Link.new(profile, 'name', api:)` (`#warm`); `Surface::Model` (`HOLD_TIMES`, quiet, guard, motors, `expect_snapshot`, `resync`, STILL/BURST for unrequested snapshots); `Surface::RingStyle.kind(param)`.
 - Mapping: `surface.focus :design, track:`, `surface.mapping` (Ruby; `Surface::Mappings.parse/load/build`, `DESIGN`), `surface.save_mapping :name` / `surface.load_mapping :name` (beside the UI layouts, in surface/), `surface.follow_ui = true` (a focus change shows its layout and the :surface pane), `Surface::Mapper` (`ACTIONS`, GAP, FOLLOW, HANDS, PREVIEW, `on_focus`), `Surface::SessionSide` (sections, preview, commit, TrackSound).
 - `MIDI::Feedback.new(output, rates:)` (`nrpn`, `cc14`, `cc`, `note`, `flush`, `start`); `midi_out(...).feedback`.
 - Specs: `spec/support/fake_surface.rb` (a pretend unit on the JACK dummy: answers BCL lines, global setup, snapshots; keeps NRPN values, LEDs, the uploaded preset; sends its hello); never a real unit.
@@ -98,6 +98,24 @@ Which waits are the surface's: the hook times every pass of the link's thread an
 ### The bridge's host, harnessed (surface-4)
 
 `Bridge::Host.new(..., device: [input, output])` takes objects with MIDI::Input's and MIDI::Output's methods instead of opening a port; `spec/lib/mb/sound/midi/bridge_host_spec.rb` drives it with an RtMidi-style device (deltas): a device sending before the hub's hello, which comes 1.5 s late (podman exec); an idle device that starts later, over a link delivering one byte at a time with block-buffered writers; the hub ending with a bye, and dying without one; a device whose in and out ports share one name (ALSA).  All pass: no host-side cause for the night's one-way bridge was found this way.
+
+## A learned controller, and adding a device (surface-5, 2026-12-13)
+
+`Surface::Generic` is a profile built from what any controller sends: `surface 'nano', profile: :generic`, `surface.learn` (LEARN_ORDER: faders 1-8, encoders 1-8, upper, lower, pushes, page keys, user keys; each new message binds the next control; the control just learned still moving, releases, a bound message, and the low half of a bound controller are passed over; `surface.learn :skip`, `:done`, or a control id to start from; learning sends nothing to the model), `surface.save_learned :nano` (Ruby data beside the saved mappings, surface/learned/; `Generic.parse` reads it with `MB::Term::DataFile`, never run), `surface 'nano', profile: :generic, learned: :nano`.  A control is bound to one message as the link's decoder gives it: a 7-bit controller, an NRPN or RPN (14 bits), a note, the pitch bend; keys press at a note-on with velocity, at controller values of 64 or more.  No motors: faders jump (his rule); soft takeover (a fader acts once it passes the value) is not built.  `echo: true` sends host values and lights back in each control's own form (a device that takes them: rings, lights, motor faders); without it nothing is sent.  The three default focuses run on it unchanged (spec: DESIGN, PERFORM, MIX on a controller without motors or lights).
+
+### Adding a device
+
+1. A profile: a subclass of `Surface::Profile` in the device's own code (its format names stay there), with the methods its class comment lists: `controls` (the ids the mapping uses: `:fader1`-`:fader8`, `:encoder1`-`:encoder8`, `:push1`-`:push8`, `:upper1`-`:upper8`, `:lower1`-`:lower8`, `:page1`-`:page4`, `:user1`-`:user4`; fewer is fine, the mapping skips what is missing), `decode`, `transmit`, the timing, `setup`/`reload`/`sync`/`status`, and `decode_raw` only if its messages are busy enough to need the fast path.
+2. A row in `SurfaceMethods.profiles` (`name: [Regexp of its port names, -> { Profile.new }]`), so `surface 'port'` finds it by name.
+3. Specs on a synthetic device: the profile's decoding and sending, then the model and a mapper on it (`spec/lib/mb/sound/surface/generic_spec.rb` is the pattern; `FakeSurface` is a JACK port pair for a link).
+4. If the device cannot be described with a profile alone, that is a layering finding: write down what and why before changing the model, the mapping, or the session side.
+
+What the generic profile found (nothing in the model, the mapping, or the session side was changed for it):
+
+- `Model#led` raises for a control without a light, and the mapper lights the keys of every control it knows.  A device without lights therefore declares lights it does not have (kept on the host; nothing sent).  Cleaner: the mapper skips lights a control lacks, or the model ignores them.
+- The mapper reads `:move` events only; `:step` events (relative encoders, Data Increment) do nothing.  Relative encoders need either the mapper to take steps or the profile to keep a position per encoder (fed by `transmit`, which sees every host value).  Not built.
+- The link's `MIDI::ParamDecoder` runs with pair detection off and skips what the decoder `reads?`; a 14-bit controller pair is therefore read by its high half (7 bits).  14-bit pairs need the link to skip only what the decoder `claims?` and to tell the profile when a pair was detected.  Not built.
+- `surface.reload` called the B-Control profile's upload directly; it now calls `Profile#reload` (the setup again by default).
 
 ## The first upload (defensive)
 
