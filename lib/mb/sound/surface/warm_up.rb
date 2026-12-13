@@ -62,6 +62,14 @@ module MB
                 rounds.times { |r| round(session, model, mapper, now, r) }
               end
             end
+            mapper.close
+            session.close
+            mapper = session = nil
+            # (its garbage, ~260 000 objects, collected now when nothing
+            # plays: left for later, it brought minor and major collections
+            # beside the song, measured; while a song plays, left to Ruby)
+            live = Session.existing
+            GC.start if live.nil? || live.idle?
             MB::U.clock_now - t0
           ensure
             mapper&.close
