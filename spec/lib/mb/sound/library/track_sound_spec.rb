@@ -101,6 +101,25 @@ RSpec.describe MB::Sound::Library::TrackSound do
     expect(File.read(MB::Sound::GraphIO.library_presets_dir + '/clean_reese.mbg.rb')).to eq(shipped)
   end
 
+  # (surface-3: a control surface's "save as new" key; plain bump: true
+  # puts a first save under a shipped preset's own name on the save shelf,
+  # shadowing it)
+  it 'saves as new with bump: :always, never under a name any entry has, a shipped one included' do
+    s, = session(MB::Sound::L.inst.clean_reese, cutoff: 150.0)
+    run(s, 2)
+    MB::Sound::Session.with_context(session: s) do
+      p1 = nil
+      quietly { p1 = described_class.save(:bass, bump: :always) }
+      expect(File.basename(p1)).to eq('clean_reese_v2.mbg.rb')
+      expect(MB::Sound::L.inst.clean_reese.location).to start_with(MB::Sound::GraphIO.library_presets_dir) # (still the shipped one)
+      MB::Sound.turn(:bass, cutoff: 300.0)
+      run(s, 2)
+      p2 = nil
+      quietly { p2 = described_class.save(:bass, bump: :always) }
+      expect(File.basename(p2)).to eq('clean_reese_v3.mbg.rb')
+    end
+  end
+
   it 'plays the saved entry back as the tuned track played, bit for bit' do
     tuned, = session(MB::Sound::L.inst.clean_reese, cutoff: 260.0, sweep: 2.0, glide: 0.07)
     path = nil

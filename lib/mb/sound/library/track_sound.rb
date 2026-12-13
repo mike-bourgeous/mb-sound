@@ -139,7 +139,9 @@ module MB
         # the entry's own name, so +replace+ saves over it and +bump+ saves
         # its next version) on the save shelf (Library.save_shelf), then
         # plays it on the track (#play_saved), with Saving's rules: never replaces unless +replace+ (save!), +bump+
-        # picks the next free version, a shipped preset is never written (a
+        # picks the next free version (+bump: :always+ a name no entry has,
+        # a shipped one included: "save as new" never shadows a shipped
+        # preset), a shipped preset is never written (a
         # save under its name goes to the save shelf and shadows it), the
         # user shelf commits, a take replay writes nothing.  Prints what
         # happened; returns the path or nil.

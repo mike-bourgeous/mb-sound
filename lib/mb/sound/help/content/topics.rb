@@ -1540,9 +1540,11 @@ module MB
         tempo ends a ramp from where it is, and a new base moves a ramp
         that started from it.  A seek reads the tempo there: into a ramp,
         the ramp plays on from that point.  Bars, launches, clips, delays,
-        and LFOs all follow.
+        and LFOs all follow.  `tap_tempo` on each beat sets the tempo from
+        the fourth tap (the average of the last eight; a two-second pause
+        starts again).
       TEXT
-      commands :bpm, :tempo, :accel, :rit, :meter, :rewind, :seek, :bar, :transport, :tuning
+      commands :bpm, :tempo, :tap_tempo, :accel, :rit, :meter, :rewind, :seek, :bar, :transport, :tuning
       note :tempo_sync, :numbers_lengths_phases
       see :schedule, :clocks, :knobs
       example 'a tempo-locked wobble' do
@@ -2270,6 +2272,18 @@ module MB
         new preset (SHIFT: over the loaded one).  Column 8: fader the
         listening level, encoder the phones, lower key DIM.  A move is
         one console line (one undo step) when the control stops.
+        PERFORM and MIX/CUE (the focus keys 49 and 50 cycle DESIGN,
+        PERFORM, MIX; both held: PERFORM; their lights on/off, off/on,
+        on/on): the bank's seven tracks on the columns, faders their
+        levels, encoders the page's (PERFORM: two macros, send A, pan;
+        MIX: pan, send A, send B, key level), upper keys select (hold:
+        cue; again: launch; MIX: cue), lower keys mute (SHIFT: solo), SHIFT
+        + upper the bank's scenes, SHIFT + page keys the banks.  Every
+        focus: PLAY (51) starts, pauses, unpauses (SHIFT: panic), SHIFT +
+        focus keys undo and redo, 40 watches (faders show what is heard;
+        moving one by hand takes it out of watch), SHIFT + 40 motors on or
+        off, SHIFT + encoder 8 the tempo (its push: `tap_tempo`).  The
+        surface comes back by itself when its port does.
         `surface.mapping` prints the mapping as Ruby; `surface.focus
         :design, mapping: text` uses another.  The unit's own keys
         (STORE, LEARN, EDIT, EXIT, PRESET) stay its own; the fourth user
