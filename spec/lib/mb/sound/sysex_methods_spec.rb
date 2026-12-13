@@ -13,6 +13,8 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
     end
 
     def close = nil
+    def wait_connected(*) = true
+    def connected_to = 'USB MIDI:Port 2 24:1'
   end
 
   let(:sq80) { MB::Sound::SQ80 }
@@ -63,7 +65,7 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
   end
 
   it 'sends a dump request once listening' do
-    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'USB MIDI:Port 2 24:1', close: nil, drain: true)
+    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'USB MIDI:Port 2 24:1', close: nil, drain: true, wait_connected: true)
     written = []
     allow(out).to receive(:write) { |b| written << b }
     allow(MB::Sound::MIDI::Output).to receive(:new).and_return(out)
@@ -87,7 +89,7 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
     dump = MB::Sound.sysex.load(path)
     expect(dump.programs.map(&:name)).to eq(['REESE '])
 
-    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'SQ', close: nil, drain: true)
+    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'SQ', close: nil, drain: true, wait_connected: true)
     written = []
     allow(out).to receive(:write) { |b| written << b }
     allow(MB::Sound::MIDI::Output).to receive(:new).and_return(out)
@@ -107,7 +109,7 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
   end
 
   it 'sends a bank in the background, paced, with a status line' do
-    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'SQ', close: nil, drain: true)
+    out = instance_double(MB::Sound::MIDI::Output, closed?: false, connected_to: 'SQ', close: nil, drain: true, wait_connected: true)
     written = []
     allow(out).to receive(:write) { |b| written << b }
     allow(MB::Sound::MIDI::Output).to receive(:new).and_return(out)
@@ -163,26 +165,36 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
     class FakeBCFOutput
       attr_reader :written
 
-      def initialize(input, errors: {})
+      attr_accessor :api, :connected_to
+
+      # +silent+: a route that reaches nothing (the unit never answers)
+      def initialize(input, errors: {}, silent: false, api: :alsa, connected_to: 'BCF2000:BCF2000 MIDI 1 20:0')
         @input = input
         @errors = errors
+        @silent = silent
+        @api = api
+        @connected_to = connected_to
         @written = []
       end
 
       def write(bytes)
         @written << bytes
+        return if @silent
+
         b = bytes.bytes
         if (l = MB::Sound::BControl.line(b))
           @input.feed([0xF0, 0, 0x20, 0x32, 0, 0x14, 0x21, l.index >> 7, l.index & 0x7F, @errors.fetch(l.index, 0), 0xF7].pack('C*'))
         elsif b[6] == 0x40
           MB::Sound::MIDI::SysEx.messages(File.binread('spec/test_data/bcf_preset.syx')).each { |m| @input.feed(m.bytes) }
+        elsif b[6] == 0x01
+          @input.feed([0xF0, 0, 0x20, 0x32, 0, 0x14, 0x02, *'BCF2000 1.10'.bytes, 0xF7].pack('C*'))
         end
       end
 
       def closed? = false
-      def connected_to = 'BCF2000:BCF2000 MIDI 1 20:0'
       def port = 'mb:midi_out'
       def close = nil
+      def wait_connected(*) = true
     end
 
     let(:port) { MB::Sound::MIDI::Ports::Port.new(api: :alsa, name: 'BCF2000:BCF2000 MIDI 1 20:0', client: 'BCF2000', port: 'BCF2000 MIDI 1 20:0', direction: :in, connections: [], physical: false, own: false, index: 2) }
@@ -240,6 +252,53 @@ RSpec.describe(MB::Sound::SysExMethods, :aggregate_failures) do
       expect { MB::Sound.sysex.transmit('spec/test_data/bcf_preset.syx', to: 'BCF', gap: 0.001).wait(5) }
         .to output("sysex: no MIDI source matches \"BCF\", so the B-Control replies can't be checked; sending with gaps instead (from: names the source)\n" \
                    "sysex: sent 46 messages (1196 bytes) to BCF2000:BCF2000 MIDI 1 20:0\n").to_stdout_from_any_process
+    end
+
+    # The first hardware send (2026-12-12): through PipeWire's Midi-Bridge
+    # on JACK nothing reached the unit, through ALSA it worked
+    it 'names the ALSA route and a probe when not even the first message is answered on JACK' do
+      bridge = 'Midi-Bridge:BCF2000 1 (playback_0) BCF2000 MIDI 1'
+      silent = FakeBCFOutput.new(input, silent: true, api: :jack, connected_to: bridge)
+      allow(MB::Sound::MIDI::Output).to receive(:new).and_return(silent)
+      allow_any_instance_of(MB::Sound::SysExMethods::Console).to receive(:alsa_available?).and_return(true)
+      expect { MB::Sound.sysex.transmit('spec/test_data/bcf_preset.syx', to: 'BCF', reply_timeout: 0.05).wait(5) }
+        .to output("sysex: failed after 1 of 46 messages to #{bridge}: no reply to message 1 (line 0: $rev F1) within 0.05 s " \
+                   "(nothing came back, so the message may not have reached the device.  Try the ALSA route: --api alsa, or api: :alsa in the console " \
+                   "(Midi-Bridge is PipeWire's bridge to hardware); sysex.rb probe --to \"BCF\" (asks the device who it is); sysex.rb ports (the names); " \
+                   "--no-replies (replies: false) to send without waiting)\n").to_stdout_from_any_process
+      expect(silent.written.length).to eq(1)
+    end
+
+    it 'says only "is the MIDI out connected" when the device stops answering later, and leaves ALSA out on ALSA' do
+      quits = FakeBCFOutput.new(input, api: :alsa)
+      allow(MB::Sound::MIDI::Output).to receive(:new).and_return(quits)
+      allow(quits).to receive(:write).and_wrap_original { |m, b| quits.written.length < 3 ? m.call(b) : quits.written << b }
+      expect { MB::Sound.sysex.transmit('spec/test_data/bcf_preset.syx', to: 'BCF', reply_timeout: 0.05).wait(5) }
+        .to output(/failed after 4 of 46 messages .*within 0\.05 s \(is the device's MIDI out connected\?\)\n\z/).to_stdout_from_any_process
+    end
+
+    it 'refuses to send when the output never connects' do
+      never = FakeBCFOutput.new(input)
+      allow(never).to receive(:wait_connected).and_return(false)
+      allow(MB::Sound::MIDI::Output).to receive(:new).and_return(never)
+      expect { MB::Sound.sysex.transmit('spec/test_data/bcf_preset.syx', to: 'BCF') }
+        .to raise_error(ArgumentError, /the MIDI output to BCF2000:BCF2000 MIDI 1 20:0 did not connect within 2\.0 s/)
+      expect(never.written).to eq([])
+    end
+
+    it 'probes the device: its identity requests, and what came back' do
+      got = nil
+      expect { got = MB::Sound.sysex.probe(to: 'BCF2000', timeout: 0.1) }
+        .to output(/\Asysex: probe: asking "BCF2000" who it is \(\w+\); listening on BCF2000:BCF2000 MIDI 1 20:0 for 0\.1 s\n.*sysex: probe: 1 answer through \w+: the route works both ways\n\z/m).to_stdout_from_any_process
+      expect(got.map(&:description)).to eq(['Behringer B-Control identity "BCF2000 1.10"'])
+      expect(unit.written.map(&:bytes)).to eq([[0xF0, 0, 0x20, 0x32, 0x7F, 0x7F, 0x01, 0xF7, 0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7]].map { |a| a }.flat_map { |a| [a[0, 8], a[8..]] })
+    end
+
+    it 'says what to try when a probe gets no answer' do
+      allow(MB::Sound::MIDI::Output).to receive(:new).and_return(FakeBCFOutput.new(input, silent: true, api: :jack, connected_to: 'Midi-Bridge:x'))
+      allow_any_instance_of(MB::Sound::SysExMethods::Console).to receive(:alsa_available?).and_return(true)
+      expect { expect(MB::Sound.sysex.probe(to: 'BCF2000', timeout: 0.05)).to eq([]) }
+        .to output(/sysex: probe: no answer within 0\.05 s\.  The request may not have reached the device, or it doesn't answer identity requests\.  Try the ALSA route: --api alsa/).to_stdout_from_any_process
     end
   end
 end

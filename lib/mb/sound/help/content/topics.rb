@@ -2235,7 +2235,10 @@ module MB
         naming the line; `sysex.transmit 'bank.syx', to: 'USB', gap: 0.1,
         rate: 3125` paces an old instrument (seconds between messages,
         bytes per second).  Long sends run in the background.
-        From a shell: bin/midi/sysex.rb capture, send, show, diff, ports.
+        No reply from a device?  `sysex.probe to: 'BCF'` asks it who it
+        is; on Linux try the ALSA route (`api: :alsa`, `--api alsa`).
+        From a shell: bin/midi/sysex.rb capture, send, show, diff, ports,
+        probe.
       TEXT
       commands :sysex
       note :midi

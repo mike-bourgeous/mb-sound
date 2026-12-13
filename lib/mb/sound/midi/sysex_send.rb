@@ -67,8 +67,10 @@ module MB
         # (Internal.console_puts by default).  +thread+ false sends in the
         # calling thread at once (#run; short sends and specs); +clock+ gives
         # seconds and +sleeper+ sleeps (specs use a virtual clock).
+        # +no_reply_hint+ replaces the failure's last words when not even
+        # the first reply came (what to try: another route, a probe).
         def initialize(messages, output:, to: nil, gap: nil, rate: nil, handshake: nil, input: nil,
-                       reply_timeout: DEFAULT_REPLY_TIMEOUT, out: nil, thread: true, clock: nil, sleeper: nil)
+                       reply_timeout: DEFAULT_REPLY_TIMEOUT, out: nil, thread: true, clock: nil, sleeper: nil, no_reply_hint: nil)
           @messages = SysEx.messages(messages)
           raise ArgumentError, 'Nothing to send: no SysEx messages (F0 ... F7)' if @messages.empty?
           raise ArgumentError, "gap: is seconds (got #{gap.inspect})" unless gap.nil? || (gap.is_a?(Numeric) && gap >= 0)
@@ -82,6 +84,7 @@ module MB
           @gap = gap || (@handshake ? 0 : DEFAULT_GAP)
           @rate = rate
           @reply_timeout = reply_timeout
+          @no_reply_hint = no_reply_hint
           @out = out || Internal.method(:console_puts)
           @clock = clock || -> { MB::U.clock_now }
           @sleeper = sleeper || ->(s) { sleep(s) }
@@ -242,7 +245,8 @@ module MB
               end
             end
             if @clock.call >= deadline
-              @lock.synchronize { finish(:error, "no reply to message #{i + 1}#{label(sent)} within #{@reply_timeout} s (is the device's MIDI out connected?)") }
+              hint = @replies == 0 && @no_reply_hint ? @no_reply_hint : "is the device's MIDI out connected?"
+              @lock.synchronize { finish(:error, "no reply to message #{i + 1}#{label(sent)} within #{@reply_timeout} s (#{hint})") }
               return
             end
             @sleeper.call(POLL)

@@ -71,8 +71,58 @@ module MB
           names = @capture.sources
           shown = names.length > 6 ? names.first(6) + ["... (#{names.length - 6} more)"] : names
           puts announce ? format(announce, shown.join(', ')) : "sysex: listening on #{shown.join(', ')}"
-          transmit(request, to: to, api: api) if request
+          if request
+            # (the answer may come within a cycle: listen on a live link first)
+            puts 'sysex: the capture input did not connect in time; asking anyway' unless @capture.wait_connected
+            transmit(request, to: to, api: api)
+          end
           self
+        end
+
+        # The request every MIDI device that implements the Universal
+        # Identity Request answers (F0 7E 7F 06 01 F7: any device ID).
+        IDENTITY_REQUEST = [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7].freeze
+
+        # Asks the device behind +to+ who it is and listens on +from+
+        # (default: the same name) for +timeout+ seconds: the Universal
+        # Identity Request, plus the identity request of the device's
+        # registered reader (a B-Control unit answers its own, not the
+        # universal one).  Checks the route both ways without changing
+        # anything on the device.  Prints what came back, or what to try;
+        # returns the answers (MIDI::SysEx::Messages; [] for none).
+        #
+        #     sysex.probe to: 'BCF2000'
+        #     sysex.probe to: 'BCF2000', api: :alsa
+        def probe(to:, from: nil, api: nil, timeout: 2)
+          bytes = IDENTITY_REQUEST.dup
+          reader = MIDI::SysEx.reader_for_port(to)
+          if reader&.request
+            begin
+              bytes = reader.request.call(:identity) + bytes
+            rescue ArgumentError
+              nil
+            end
+          end
+          if @capture&.listening?
+            puts @capture.status.sub('sysex: listening', 'sysex: a capture is listening; sysex.stop first. It listens')
+            return []
+          end
+
+          @capture = MIDI::SysExCapture.start(from || to, api: api, timeout: timeout, save: false)
+          route = MIDI::Input.singleton_class::API_NAMES.fetch(api || MIDI::Input.api(nil), api.to_s)
+          puts "sysex: probe: asking #{to.inspect} who it is (#{route}); listening on #{@capture.sources.join(', ')} for #{timeout} s"
+          @capture.wait_connected
+          transmit(bytes, to: to, api: api, replies: false)
+          out = @outputs[[to, api]]
+          @capture.wait(timeout + 1)
+          got = @capture.messages
+          if got.empty?
+            hint = out ? "  #{no_reply_hint(out, from || to, probe: false).sub(/\Anothing came back, so the message may not have reached the device\.  /, '')}" : ''
+            puts "sysex: probe: no answer within #{timeout} s.  The request may not have reached the device, or it doesn't answer identity requests.#{hint}"
+          else
+            puts "sysex: probe: #{got.length} answer#{'s' unless got.length == 1} through #{route}: the route works both ways"
+          end
+          got
         end
 
         # Waits for one dump from a device, at the prompt, and returns it
@@ -236,11 +286,15 @@ module MB
 
           out = midi_output(to, api)
           handshake, input = replies ? replies_for(list, from || to, api) : nil
+          if input && !input.wait_connected
+            input.close
+            raise ArgumentError, "sysex.transmit: the reply input from #{input.connected_to} did not connect within #{MIDI::ConnectionWait::CONNECT_TIMEOUT} s (replies: false sends without waiting for them)"
+          end
           gap ||= handshake ? 0 : MIDI::SysExSend::DEFAULT_GAP
           background = !handshake.nil? || MIDI::SysExSend.pacing_time(list, gap: gap, rate: rate) > FOREGROUND_LIMIT
           @send = MIDI::SysExSend.new(list, output: out, to: out.connected_to || out.port, gap: gap, rate: rate,
                                       handshake: handshake, input: input, reply_timeout: reply_timeout,
-                                      thread: background)
+                                      thread: background, no_reply_hint: (no_reply_hint(out, from || to) if handshake))
           @send.run unless background
           @send
         end
@@ -271,12 +325,48 @@ module MB
 
         private
 
-        # The MIDI output for +to+ (kept open for the next send).
+        # The MIDI output for +to+ (kept open for the next send), its
+        # connection live before anything is written (ConnectionWait).
         def midi_output(to, api)
           key = [to, api]
           out = @outputs[key]
-          out = @outputs[key] = MIDI::Output.new(connect: to, api: api, same_key: :raw) if out.nil? || out.closed?
-          out
+          return out if out && !out.closed?
+
+          out = MIDI::Output.new(connect: to, api: api, same_key: :raw)
+          unless out.wait_connected
+            out.close
+            raise ArgumentError, "sysex.transmit: the MIDI output to #{out.connected_to} did not connect within #{MIDI::ConnectionWait::CONNECT_TIMEOUT} s"
+          end
+          @outputs[key] = out
+        end
+
+        # What to try when a device never answers the first message sent
+        # through +out+ (replies expected from the source +from+): the
+        # other route on Linux when this one is JACK (PipeWire's Midi-Bridge
+        # carries JACK programs' MIDI to hardware through UMP; a BCF2000
+        # took a preset through ALSA while the JACK route reached nothing,
+        # 2026-12-12), a probe, and sending without replies.
+        def no_reply_hint(out, from, probe: true)
+          tries = []
+          if out.api == :jack && alsa_available?
+            bridge = out.connected_to.to_s.include?('Midi-Bridge') ? " (#{out.connected_to.to_s.split(':').first} is PipeWire's bridge to hardware)" : ''
+            tries << "the ALSA route: --api alsa, or api: :alsa in the console#{bridge}"
+          end
+          tries << "sysex.rb probe --to #{from.to_s.inspect} (asks the device who it is)" if probe
+          tries << 'sysex.rb ports (the names)'
+          tries << '--no-replies (replies: false) to send without waiting' if probe
+          "nothing came back, so the message may not have reached the device.  Try #{tries.join('; ')}"
+        end
+
+        # True if RtMidi's ALSA sequencer answers here (Linux with
+        # /dev/snd/seq).
+        def alsa_available?
+          return false unless MIDI::Input.respond_to?(:apis) && MIDI::Input.apis.include?(:alsa)
+
+          MIDI::Input.port_names(:alsa, :output)
+          true
+        rescue FastMIDI::Error, StandardError
+          false
         end
 
         # [handshake, input] when a registered reader says the device
