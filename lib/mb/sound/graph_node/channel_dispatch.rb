@@ -100,6 +100,7 @@ module MB
           *ConvolveMethods.public_instance_methods(false), # (one convolver: true stereo crosses the sides)
           *StereoDelayMethods.public_instance_methods(false), # (stereo in, stereo out)
           :blend, # (the effect gets the whole bundle)
+          :shifted, :frequency_shifted, # (the effect gets the whole bundle; the shifters run per channel)
           :slot, # (the content gets the whole bundle)
           :bounce, # (one Sample as wide as the bundle; fixes-21)
           :inertia, # (:hardware mode reads neighboring channels)

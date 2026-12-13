@@ -1,13 +1,14 @@
-# Modulation effects (flanger, rotary speaker)
+# Modulation effects (flanger, rotary speaker, frequency shifter)
 
 <!-- summary -->
-`sig.flanger(:sweep | :jet | :sheen | :steel | :orbit | :tape_flange | rate, delay:, range:, depth:, feedback:, mix:, spread:, shape:, phase:, law:, through_zero:, sweep:, noise:)` (`GraphNode::Flanger`, library family `:flanger`) is a short delay swept by an LFO with signed feedback, built from `#delay`'s node-time DelayLine and feedback loop (no delay engine of its own); settings share names and meanings with `phaser` (rate in Hz or bars, linear mix, spread in cycles).  `sig.rotary(:cabinet | :whirl | :chorale, speed:, ...)` (`GraphNode::Rotary`, family `:rotary`) is a two-rotor rotary speaker (Doppler delays, tremolo, two microphones, rotors gliding between speeds).  Same output at any buffer size.
+`sig.flanger(:sweep | :jet | :sheen | :steel | :orbit | :tape_flange | rate, ...)` (`GraphNode::Flanger`, family `:flanger`) is a short delay swept by an LFO with signed feedback, built from `#delay`'s DelayLine and feedback loop; settings share names and meanings with `phaser`.  `sig.rotary(:cabinet | :whirl | :chorale, speed:, ...)` (`GraphNode::Rotary`, family `:rotary`) is a two-rotor rotary speaker (Doppler delays, tremolo, two microphones, gliding rotors).  `sig.freq_shift(hz, output: :up | :down | :both, mix:)` (`GraphNode::FrequencyShifter`, kernel `FastFilter.freq_shift`) is a single-sideband shifter on `Filter::HilbertIIR`'s network (hz a number or node, through zero); `sig.shifted(hz) { |s| fx }` runs an effect between a shift up and back down.  Same output at any buffer size.
 <!-- /summary -->
 
 ## Quick reference
 
 - `sig.flanger` (`:sweep`), `sig.flanger(:jet)` (hiss in the loop at 0.1 since effects-4), `sig.flanger(:jet, noise: nil)` (without it), `sig.flanger(2.bars, feedback: -0.7, spread: 0.25)`, `sig.flanger(:steel, range: 0.3.ms..3.ms)`, `sig.flanger(sweep: env * 2 - 1)`; presets `L.fx.flanger`.
 - `sig.rotary`, `sig.rotary(:whirl)`, `sig.rotary(speed: knob(:spin))` (turn :spin 0/1), `rotary(crossover: 1200, spread: 0.5, doppler: 0.5)`; presets `L.fx.rotary`.
+- `sig.freq_shift(-150)` (down 150 Hz), `sig.freq_shift(0.5, mix: 0.5)` (barber-pole phasing), `sig.freq_shift(0.05.hz.lfo.at(-40..40))` (through zero), `freq_shift(4, output: :both)` (up left, down right), `stereo.freq_shift(channels(3, -3))`; `sig.shifted(300) { |s| s.phaser(:barberpole) }`, `sig.shifted(knob(:f, 300, range: 50..1000)) { |s| s.flanger(:steel) }`.  Code `lib/mb/sound/graph_node/frequency_shifter.rb`, `freq_shift_methods.rb`, kernel `ruby_freq_shift` in `ext/mb/sound/fast_filter/fast_filter.c`; spec `spec/lib/mb/sound/graph_node/frequency_shifter_spec.rb`; the measurement script beside the private freq-shift-1 measurements (`measure.rb`).
 - Code `lib/mb/sound/graph_node/flanger.rb` (`Flanger.build`), `rotary.rb` (`Rotary.build`), `modulation_methods.rb`, the shared LFO `modulation_lfo.rb` (`ModulationLfo.tone`); specs `spec/lib/mb/sound/graph_node/flanger_spec.rb`, `rotary_spec.rb`; help `help :effects`.
 
 Built in effects-2 (2026-11-09; the maintainer's "Add effects to the plan including phaser, if time permits", the overnight plan in the workbench's `briefs/overnight-2026-11-08.md`, brief `briefs/effects-2.md`).  phaser-1 built `phaser` in parallel; the two share their settings' names and meanings.
@@ -74,3 +75,31 @@ Cost (Mac container, YJIT, thread CPU per sample after a `110.hz.saw` source, wh
 **"Doesn't change speed until the very end" (effects-3, 2026-11-14)**: the effects-2 Bench panel's speed node was `16.bars.lfo.square.with_phase(0.5).at(0..1)`, a 16-bar cycle (8 bars slow, then 8 fast) in a 9-bar (18 s) clip, so the switch came at 16 s, with the horn at full speed at 17 s.  The rotor glide was right (traced: horn 0.8 Hz until 16 s, 6.7 Hz a second later); the panel meant an 8-bar cycle (slow 4 bars, fast 4).  A musical length on an LFO is its whole cycle, so a square's halves are half of it; the doc comment now shows `8.bars.lfo.square.with_phase(0.5).at(0..1)`, `rotary_spec.rb` pins the switch on bar 5 (rotor speed and the horn's level swing in the output), and the graph sweep has a tempo-synced speed.
 
 Presets: `:cabinet` (slow, the defaults), `:whirl` (fast), `:chorale` (horn 0.9, doppler 0.6, tremolo 0.5, spread 0.4, mix 0.8: gentle and wide).  Not modeled (questions): the horn's directivity filtering (a brighter sound pointing at the microphone), cabinet resonances, the amplifier's overdrive (a `softclip` before it does that), the brake; a stereo input kept per side.
+
+## Frequency shifter (freq-shift-1, 2026-12-13)
+
+The maintainer (2026-12-13): "Do we have a frequency shifter?  Should be buildable if not.  I'm seeing some cool effects demoed that we could replicate and build upon by wrapping the barberpole phaser in a pair of up and down frequency shifters".  There was none: `hilbert_iir` gave the analytic signal and complex Tones a quadrature oscillator, but the shift itself had to be composed by hand (439 ns per sample at 128 frames and 85 objects per buffer, measured).
+
+**The shifter** (`GraphNode::FrequencyShifter`, DSL `freq_shift`, long alias `frequency_shift`, printed as `freq_shift`): the input runs through `Filter::HilbertIIR`'s two chains of six first-order allpasses (the CSound/Hutchins pole sets scaled by 2.25; the coefficients come from the filter itself, `HilbertIIR#allpass_coefficients`, so there is one network), giving I and Q 90 degrees apart; the output is I cos(2 pi phase) - Q sin(2 pi phase), the upper sideband (the analytic signal times e^(j 2 pi phase), real part).  The phase in cycles integrates `sign * hz / rate` per sample in double and wraps to 0...1, so `hz` may be a node that passes through zero (the shift turns around without a jump; spec'd as the largest sample step of a 1 kHz sine under a 2 Hz LFO of -100..100 Hz).  `output: :down` is the shift by -hz (`direction: :down` on the node, a sign in the kernel, so a node needs no negation), `output: :both` a stereo bundle of two shifters (up left; each runs its own network: a question whether one node with two outputs is worth it).  `mix:` (number or node, 0..1) crossfades linearly from the input to the shifted signal, the input not delayed (as on analog shifters: a small shift mixed half and half beats every frequency at hz, the barber-pole phasing).  Frequencies shifted past Nyquist fold back down and below 0 Hz fold back up.  Runs per channel (`channels(3, -3)` per side).
+
+**Kernel** `FastFilter.freq_shift(out, x, hz, sign, mix, coeffs, state, rate)` in fast_filter (no new source or header: the memcheck map's structure is unchanged): the allpass sections in double from section to section (`y = b (y1 - u) + x1`, the network's Biquad(-b, 1, 0, -b, 0)), libm's sin and cos, the flush grid (`MB_FLUSH_GRID`) on the 24 allpass states, state `4 M + 2` doubles (sections, phase, flush count).  Ruby mirror `FrequencyShifter.process_ruby` (`Kernels.register :freq_shift`), the same operations; specs compare within 1e-6 because a compiler may merge sin and cos into one sincos call (on the Linux container the two were equal bit for bit).  `node_traits memory: :short, carry: :adopt` (the state, phase included, moves to a rebuilt shifter); `sample_rate=` rebuilds the coefficients.  A plan boundary (one C call per buffer).  Params `PARAMS` (hz -2000..2000 Hz, mix 0..1) through `params`/`param_info`, as Crusher.
+
+**Measured** (Mac container, i9-9880H, under the maintainer's Ruby build, so CPU numbers are high-side; `measure.rb` beside the private freq-shift-1 measurements):
+
+| input Hz | other sideband, shift +100 | shift -100 | shift +1000 |
+|---:|---:|---:|---:|
+| 50 | -63.0 dB | -63.0 | -63.0 |
+| 70 | -58.2 | -58.2 | -58.2 |
+| 100 | -67.0 | -71.8 | -71.8 |
+| 200 | -67.5 | -67.5 | -67.5 |
+| 500 | -55.9 | -55.9 | -55.9 |
+| 1000 | -55.9 | -55.9 | -54.3 |
+| 2000 | -56.0 | -56.0 | -56.0 |
+| 3000 | -99.2 | -99.2 | -99.2 |
+| 5000 | -59.8 | -59.8 | -59.8 |
+| 10000 | -94.2 | -94.2 | -94.2 |
+| 15000 | -63.5 | -63.5 | -63.5 |
+
+The network's own phase error sets it (the analysis from `cosine_response`/`sine_response` agrees: -24 dB at 20 Hz and 20 kHz, where the difference is 83 degrees, -40 dB at 30 Hz, -42 dB at 18 kHz); the wanted sideband is at 0.00 dB.  The shifted path's group delay is the cosine chain's, dispersive: 253 samples (5.3 ms) at 50 Hz, 145 at 100 Hz, 33 at 500, 16.8 at 1 kHz, 3.4 at 5 kHz, 1.8 at 15 kHz; an impulse peaks 3 samples late.  So the shifter reports no `latency` (it is not a delay), and `shifted` delays low frequencies by twice that.  CPU (thread CPU after a `110.hz.saw`, YJIT, best of 3 x 2 s): `freq_shift(100)` 38 / 35 ns per sample at 128 / 512 frames (0.18% / 0.17% of realtime), a moving hz and mix 53 / 42; `shifted(300) { |s| s.phaser(:barberpole) }` 649 / 431 against the bare barber pole's 539 / 387; 0 objects per buffer.
+
+**`shifted(hz) { |s| effect }`** (alias `frequency_shifted`; a build block in `Recipe::BUILD_BLOCKS`; `ChannelDispatch::EXCLUDED`, the block gets a bundle whole, as `blend`): `effect(sig.freq_shift(hz)).freq_shift(hz, output: :down)`.  The effect works on the signal hz higher, so what it puts at fixed frequencies (a phaser's notches, a comb, a resonance) lands hz lower on the input: a notch at 2000 Hz inside `shifted(500)` notches 1500 Hz (spec'd, 30 dB down) and passes 2000.  A phaser's notches, spaced by ratios, all move by the same Hz, so their spacing in pitch changes along the spectrum, and moving hz slides them where the bare phaser's sweep can't.  Whatever the effect adds (distortion's harmonics) comes back inharmonic.  Name and the build-block form are questions.

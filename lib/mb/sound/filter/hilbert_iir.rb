@@ -129,6 +129,21 @@ module MB
           @sine.response(w)
         end
 
+        # The network's first-order allpass coefficients as one DFloat: the
+        # cosine chain's b values, then the sine chain's (each section is
+        # Biquad(-b, 1, 0, -b, 0): y = b (y1 - x) + x1).  For kernels that
+        # run the network themselves (GraphNode::FrequencyShifter); both
+        # chains have the same number of sections unless +:skip+ removed
+        # some from one.
+        def allpass_coefficients
+          Numo::DFloat.cast(@cosine.filters.map { |f| -f.b0 } + @sine.filters.map { |f| -f.b0 })
+        end
+
+        # The number of allpass sections in the cosine and sine chains.
+        def section_counts
+          [@cosine.filters.length, @sine.filters.length]
+        end
+
         # Resets filters' internal states to act as if they have received +v+
         # for a very long time.
         def reset(v)
