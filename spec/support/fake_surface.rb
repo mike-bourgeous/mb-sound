@@ -17,6 +17,12 @@
 # #dump_lines), one every #dump_pace seconds, stopping after
 # #dump_stop_after lines (a stall) or not at all with #dump_silent.
 #
+# A chain without a `$preset` section is a partial upload (#partial_uploads
+# counts them): its element sections replace those of the working preset,
+# and each fader or encoder it defines again shows its `.default` (0
+# without one), as the unit did (hw3-hw5, 2026-12-13: a re-sent encoder
+# section resets the encoder; #redefinitions lists them).
+#
 #     surface = FakeSurface.new('mbspec_surface')
 #     surface.send_cc(7, 100)
 #     surface.received   # => [[time, bytes], ...]
@@ -30,6 +36,13 @@ class FakeSurface
   # How it answers a preset request (see the class comment).
   attr_accessor :dump_lines, :dump_pace, :dump_stop_after, :dump_silent
 
+  # Whole presets and partial chains received.
+  def uploads = @lock.synchronize { @uploads }
+  def partial_uploads = @lock.synchronize { @partial_uploads }
+
+  # [[kind, number, value it shows], ...] of partial uploads, in order.
+  def redefinitions = @lock.synchronize { @redefinitions.dup }
+
   def initialize(name = 'surface', dead_time: 100)
     @name = name
     @out = MB::Sound::MIDI::Output.new(port_name: "#{name}_out", api: :jack, same_key: :raw)
@@ -42,6 +55,10 @@ class FakeSurface
     @selected = {}
     @leds = {}
     @lines = []
+    @working = []
+    @uploads = 0
+    @partial_uploads = 0
+    @redefinitions = []
     @uploaded = nil
     @dump_lines = nil
     @dump_pace = 0.0
@@ -113,7 +130,7 @@ class FakeSurface
 
   # Answers a preset request on a thread of its own (paced lines).
   def dump_preset
-    lines = @dump_lines || @lock.synchronize { @lines.dup }
+    lines = @dump_lines || @lock.synchronize { @working.dup }
     return if lines.empty?
 
     lines = lines.first(@dump_stop_after) if @dump_stop_after
@@ -126,6 +143,48 @@ class FakeSurface
         sleep @dump_pace if @dump_pace > 0 # (the device's own pace, not a wait in a spec)
       end
     end
+  end
+
+  # (under the lock) A whole chain arrived: a preset, or a partial upload.
+  def take_chain
+    if @lines.any? { |t| t.strip == '$preset' }
+      @uploads += 1
+      @working = @lines.dup
+    else
+      @partial_uploads += 1
+      sections(@lines).each do |head, rows|
+        at = @working.index { |t| t.strip == head }
+        if at
+          stop = ((at + 1)...@working.length).find { |j| @working[j].lstrip.start_with?('$') } || @working.length
+          @working[at...stop] = [head, *rows]
+        else
+          @working.insert(@working.rindex { |t| t.strip == '$end' } || @working.length, head, *rows)
+        end
+        kind, n = head.delete('$').split
+        next unless %w[encoder fader].include?(kind)
+
+        e = MB::Sound::BControl::Preset.parse("$rev F1\n#{head}\n#{rows.join("\n")}\n$end\n").element(kind.to_sym, n.to_i)
+        value = e[:default].to_i
+        @nrpn[[e.channel, e.nrpn]] = value if e.nrpn
+        @redefinitions << [kind.to_sym, n.to_i, value]
+      end
+    end
+    @uploaded = (MB::Sound::BControl::Preset.parse(@working.join("\n")) rescue nil)
+  end
+
+  # [[section head, [rows]], ...] of a chain's element sections.
+  def sections(lines)
+    out = []
+    lines.each do |t|
+      if t.strip.match?(/\A\$(encoder|button|fader)\s+\d+/)
+        out << [t.strip, []]
+      elsif t.lstrip.start_with?('$')
+        out << nil
+      elsif out.last
+        out.last[1] << t
+      end
+    end
+    out.compact
   end
 
   def run
@@ -163,7 +222,7 @@ class FakeSurface
         @lock.synchronize do
           @lines = [] if l.index == 0
           @lines << l.text
-          @uploaded = (MB::Sound::BControl::Preset.parse(@lines.join("\n")) rescue nil) if l.text.strip == '$end'
+          take_chain if l.text.strip == '$end'
         end
         @out.write([0xF0, *MB::Sound::BControl::BEHRINGER, 0, 0x14, MB::Sound::BControl::REPLY, l.index >> 7, l.index & 127, code, 0xF7])
       end

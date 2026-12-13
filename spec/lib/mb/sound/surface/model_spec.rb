@@ -107,6 +107,25 @@ RSpec.describe(MB::Sound::Surface::Model) do
     expect(model.snapshot[:recent].length).to eq(2)
     expect { model.input(:fader1, :wiggle) }.to raise_error(ArgumentError, /input types/)
   end
+
+  it 'tells a control under a hand, and sends the host value again after a redefinition that showed another' do
+    model.set(:encoder1, 0.5)
+    sent.clear
+    expect(model.quiet?(:encoder1)).to eq(false)
+    model.input(:encoder1, :value, 0.25)
+    expect(model.quiet?(:encoder1)).to eq(true)
+    at(0.5)
+    expect(model.quiet?(:encoder1)).to eq(false)
+    model.redefined(:encoder1, 0.25) # (shows what the host holds: nothing to send)
+    expect(sent).to eq([])
+    model.redefined(:encoder1, 0.0)
+    expect(sent).to eq([[0.5, :encoder1, :value, 0.25]])
+
+    model.guard_motors # (a partial upload: the motors' echoes are guarded)
+    model.input(:fader1, :value, 0.7)
+    expect(model.value(:fader1)).to be_nil
+    expect(model.counts[:guarded]).to eq(1)
+  end
 end
 
 RSpec.describe(MB::Sound::Surface::Model, 'an unrequested snapshot') do
