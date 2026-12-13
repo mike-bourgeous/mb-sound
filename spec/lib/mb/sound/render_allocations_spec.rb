@@ -61,6 +61,13 @@ RSpec.describe('render-path allocations') do
   end
 
   it 'records no graph recipe calls while sampling (swaps and seeks included)' do
+    # (kernel check mode snapshots and restores each envelope's state around
+    # its mirror comparison, through the same methods the spy records)
+    k = MB::Sound::Kernels
+    if k.mode == :check || k.overrides.value?(:check)
+      skip 'with MB_SOUND_KERNELS=check its envelope state snapshots (state_layout, restore_state) are recorded as recipe calls'
+    end
+
     start_song
     render(50)
 
