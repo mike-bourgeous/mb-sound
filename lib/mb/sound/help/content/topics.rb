@@ -1658,6 +1658,13 @@ module MB
         notes playing on and the old effect's tail ringing out (one undo
         step); `fx :keys, :off` takes it out, `fx :keys` prints it as Ruby
         (`[:juno1, ->(sig) { sig.lp4(900) }]`), and `tracks` lists it.
+        A library effect's params are the track's knobs, starting where
+        the preset plays: `fx :pad, [L.fx.vintage, L.fx.sweep]` makes
+        `:"pad/fx/rate"`, `:"pad/fx/mix"`, and `:"pad/fx/mix2"` for the
+        second effect's mix (`turn :"pad/fx/mix", 0.8`; `knobs` lists
+        them).  Some turn live; the rest rebuild the track where they
+        land (a hall's room_size, a phaser's stages, a choice like its
+        shape, by number).
         `track :pad, :tape_pad, level: -11.6.db, pan: -0.3` sets its fader
         and pan as it is defined (saved sets write them there).  Defined
         again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
