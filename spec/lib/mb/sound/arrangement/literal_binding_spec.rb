@@ -692,7 +692,10 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
       MB::Sound.track(:bass) { |c| c.synth { |v| v.hz.saw * v.env(0.002, 0.3, 0.25, 0.04) } }
     end
     4.times { s.process_buffer }
-    MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"bass/sustain", 1.0, on: :now) }
+    # (the new patch dropped the entry's knobs; one of the name made again,
+    # read by nothing, as an earlier patch's left knob was before that)
+    expect(s.knobs[:"bass/sustain"]).to be_nil
+    MB::Sound::Session.with_context(session: s) { MB::Sound.knob(:"bass/sustain", 1.0) }
     4.times { s.process_buffer }
 
     roots = MB::Sound::UI::Inspect.roots(s.ui_graphs[:bass])

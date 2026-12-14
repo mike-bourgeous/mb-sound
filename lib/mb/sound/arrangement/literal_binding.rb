@@ -670,6 +670,18 @@ module MB
           [Session::Name.param(track, :"#{t.call_name}_#{t.param}").to_sym, true]
         end
 
+        # The Session's knobs (+session+'s) less those track +tr+'s patch
+        # binds already (#wrap's #literal_bindings: a bind whose rebuild
+        # hasn't landed yet is the literal's knob, not another's; a control
+        # surface's next touch turns it), for #knob_name's +knobs:+.
+        def other_knobs(session, tr)
+          knobs = session.knobs
+          patch = tr&.patch
+          return knobs unless patch.respond_to?(:literal_bindings)
+          bound = patch.literal_bindings.map { |b| b.is_a?(Array) ? b.last : b }
+          knobs.reject { |n, _| bound.include?(n) }
+        end
+
         # True if +knobs+ ({ name => knob }, or nil) has knob +name+ at
         # another value than Target +t+'s literal would start it at (see
         # #knob_name; bind_literal's "give as: another name" test).
@@ -927,7 +939,7 @@ module MB
           end
 
         # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
-        kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots, knobs: @session.knobs).first)).to_sym
+        kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots, knobs: LiteralBinding.other_knobs(@session, tr)).first)).to_sym
         default = LiteralBinding.knob_default(t.param, t.value, range || LiteralBinding.kit_range(t))
         k = @session.knobs[kname]
         if k && !follow && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max

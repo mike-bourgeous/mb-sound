@@ -375,7 +375,7 @@ RSpec.describe('MIDI clip operations on streams', :midi_transforms, :aggregate_f
       g = gen.ghost_chords(1, 4, 7, 6, scale: s.scale(:minor, :a), tie: :down)
       expect(g.length).to eq(gen.length)
       repeated = nil
-      expect { repeated = gen.repeat(4) }.to output(/finite/).to_stderr
+      expect { repeated = gen.repeat(4) }.not_to output.to_stderr # (bg and swap say it stops; take-friction-2)
       unrolled = repeated.ghost_chords(1, 4, 7, 6, scale: s.scale(:minor, :a), tie: :down)
       expect((0..3).flat_map { |c| nums(g.events_for(c)) }).to eq(nums(unrolled.events))
       expect(nums(g.events_for(17))).not_to eq(nums(gen.events_for(17))) # not just cycle 0

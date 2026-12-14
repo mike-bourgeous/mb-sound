@@ -378,7 +378,7 @@ module MB
               all = tr&.patch? ? (entry[:all] ||= lb.nodes(entry[:roots])) : nil
               insert = entry[:nodes][sel]&.section == :track_fx
               # (the Session's knobs: one of a literal's name at another value is taken; LiteralBinding.knob_name)
-              knobs = tr&.patch? && session.respond_to?(:knobs) ? session.knobs : nil
+              knobs = tr&.patch? && session.respond_to?(:knobs) ? lb.other_knobs(session, tr) : nil
               Inspect.snapshot(n).values.each_with_object({}) { |(name, v), h|
                 next if v.label.is_a?(Symbol) || !v.value.is_a?(Numeric)
                 h[name] =
