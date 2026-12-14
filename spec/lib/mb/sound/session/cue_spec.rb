@@ -290,6 +290,56 @@ RSpec.describe(MB::Sound::Session::Cue, :aggregate_failures) do
       expect(cue[-1]).to eq(0)
     end
 
+    # arm-monitor-fx-1 (the maintainer, 2026-12-13: CUE copies follow the
+    # track's build like armed monitors): `fx` left a cued track's copy, and
+    # MAIN after its launch, on the old effects
+    [false, true].each do |playing|
+      it "rebuilds a cued track's copy when its effects change, at once, and undo puts it back (#{playing ? 'playing on MAIN' : 'cued only'})" do
+        g = MB::Sound::G3.number * 0.001
+        a = MB::Sound.seq(MB::Sound::C3).n4.loop
+        b = MB::Sound.seq(MB::Sound::G3).n4.loop
+        MB::Sound.track(:t, q: 1) { |c| c.gate * c.number * 0.001 }
+        MB::Sound.bg :t, a if playing
+        run(s, 800)
+        MB::Sound.cue :t, b
+        _, _, cue, = run(s, 24000) # (to the next note: a cue starting mid-note waits for one)
+        expect(cue[-1]).to be_within(1e-6).of(g)
+        MB::Sound.fx :t, ->(sig) { sig * 2 }
+        _, _, cue, = run(s, 4800)
+        expect(cue[-1]).to be_within(1e-6).of(g * 2)
+        expect(s.arrangement.copy_problems).to be_empty
+
+        # (undo brings the old copy back as undo brings back any graph: its
+        # note sounds again from the next note-on, as on MAIN)
+        MB::Sound.undo(on: :now)
+        _, _, cue, = run(s, 24000)
+        expect(cue[-1]).to be_within(1e-6).of(g)
+        expect(s.arrangement.copy_problems).to be_empty
+
+        # Effects again, then the launch: MAIN plays the copy with them
+        MB::Sound.fx :t, ->(sig) { sig * 3 }
+        MB::Sound.launch :t
+        main, _, cue, = run(s, CUE_SPEC_BAR)
+        expect(main[-1]).to be_within(1e-6).of(g * 3)
+        expect(cue[-1]).to eq(0)
+        expect(s.arrangement.copy_problems).to be_empty
+      end
+    end
+
+    it "plays new effects on MAIN when they come between a cued track's launch and its landing" do
+      g = MB::Sound::G3.number * 0.001
+      MB::Sound.track(:t, q: 1) { |c| c.gate * c.number * 0.001 }
+      run(s, 800)
+      MB::Sound.cue :t, MB::Sound.seq(MB::Sound::G3).n4.loop
+      run(s, 24000)
+      MB::Sound.launch :t
+      MB::Sound.fx :t, ->(sig) { sig * 2 }
+      expect(s.arrangement.copy_problems).to be_empty
+      main, _, cue, = run(s, CUE_SPEC_BAR)
+      expect(main[-1]).to be_within(1e-6).of(g * 2)
+      expect(cue[-1]).to eq(0)
+    end
+
     it 'keeps launch :track, ref for clip slots, and raises for nothing cued' do
       expect { MB::Sound.launch :nothing }.to raise_error(ArgumentError, /Nothing cued/)
       expect(MB::Sound.method(:launch).super_method.owner).to eq(MB::Sound::ArrangementMethods)

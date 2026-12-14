@@ -585,6 +585,51 @@ module MB
         }
       end
 
+      # The graph (a GraphNodeInput) that plays as +name+ once the changes
+      # waiting in the change queue have landed (see #playing_after_queue?),
+      # and the time of the last of them that starts or puts back a graph
+      # (nil if none waits): [input, time].  The input is nil when nothing
+      # will play, and :unknown when an undo's :restore puts a player back
+      # (its graph is in its snapshot, not its change).  For
+      # Arrangement::BuildCopies#sync_copies.
+      def graph_after_queue(name)
+        graphs_after_queue([name])[name]
+      end
+
+      # #graph_after_queue for each of +names+, in one pass over the
+      # players and the queue under the locks: { name => [input, time] }
+      # ([nil, nil] for a name nothing plays or waits for).
+      def graphs_after_queue(names)
+        wanted = names.to_h { |n| [n, true] }
+        @render_lock.synchronize {
+          after = Hash.new { |h, n| h[n] = [nil, nil] }
+          @mutex.synchronize {
+            @players.each_value { |p| after[p.name][0] = p.input if p.current? && wanted.key?(p.name) }
+          }
+          @changes.each do |c|
+            next unless wanted.key?(c.subject)
+            entry = after[c.subject]
+            if c.kind == :stop
+              entry[0] = nil
+            elsif c.kind == :restore
+              entry[0] = c.starts.nil? ? nil : :unknown
+              entry[1] = c.time
+            elsif c.kind == :resume
+              # (the stopped player #resume brings back: see #resume)
+              n = c.subject
+              entry[0] = @mutex.synchronize { (@stopped[n] || ringing_player(n) || fading_player(n))&.input } || :unknown
+              entry[1] = c.time
+            elsif START_KINDS.include?(c.kind)
+              # (a carrying rebuild only replaces a playing graph, or is dropped)
+              next if c.split && entry[0].nil?
+              entry[0] = c.graph || :unknown
+              entry[1] = c.time
+            end
+          end
+          names.to_h { |n| [n, after.fetch(n, [nil, nil])] }
+        }
+      end
+
       # The Sequence::TimelineNodes in +sound+ (a graph, an Array of them,
       # or a bundle), as #add finds them.
       def timeline_nodes_in(sound)

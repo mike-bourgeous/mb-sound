@@ -492,18 +492,15 @@ module MB
           clip.public_send(method, arg, **(options || {}))
         end
 
-        # Rebuilds armed track +tr+'s monitor from its patch if the monitor
-        # plays (called when #track redefines an armed track, so the
-        # performer hears the patch that `capture` and `rec` will play;
-        # ui-noise-1, 2026-10-17: the old monitor kept playing the first
-        # patch, and a capture then played a very different one).
-        def refresh_monitor(tr)
-          return unless tr.patch?
-          arm = arms[tr.name]
-          return unless arm&.monitoring? && @session.playing_after_queue?(Session::Name.monitor(tr.name))
-          # (a patch that fails to build leaves the old monitor playing)
-          started = start_monitor(tr, arm.input, wire: arm.wire)
-          arm_event(tr.name, :redefine) if started && !started.is_a?(MonitorFailure)
+        # Rebuilds armed track +tr+'s monitor (+arm+ its Arm) from its
+        # patch and effect insert, now or at +time+ (see
+        # BuildCopies#sync_copies).  A patch that fails to build leaves the
+        # old monitor playing.  True if it was rebuilt.
+        def refresh_monitor(tr, arm, time = nil)
+          started = start_monitor(tr, arm.input, wire: arm.wire, time: time)
+          return false unless started && !started.is_a?(MonitorFailure)
+          arm_event(tr.name, :redefine)
+          true
         end
 
         # What #start_monitor returns when the track's patch can't build on
@@ -511,8 +508,10 @@ module MB
         MonitorFailure = Data.define(:message)
 
         # Starts the player that monitors armed track +tr+ (see #arm), now
-        # or at +time+ (a wire's launch point).
+        # or at +time+ (a wire's launch point, or a change queued for the
+        # monitor: see BuildCopies#sync_copies), noting the build it plays.
         def start_monitor(tr, input, wire: nil, time: nil)
+          rev = tr.build_rev
           live = Session::MidiInput::LiveClip.new(@session.midi_in(input))
           graph = begin
                     GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(live) }
@@ -530,11 +529,14 @@ module MB
           description = "#{tr.name}: live monitor (#{what})"
           # (the warm-up's copy plays notes: see #monitor_warm_clip)
           warm = -> { GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(Recording.monitor_warm_input) } }
-          if time
-            @session.add(graph, name: name, start_time: time, fade: 0, description: description, warm: warm)
-          else
-            @session.add(graph, name: name, on: :now, fade: 0, description: description, warm: warm)
-          end
+          added =
+            if time
+              @session.add(graph, name: name, start_time: time, fade: 0, description: description, warm: warm)
+            else
+              @session.add(graph, name: name, on: :now, fade: 0, description: description, warm: warm)
+            end
+          note_copy_build(name, rev) if added # (for BuildCopies#sync_copies)
+          added
         end
 
         # What a monitor's warm-up (Session::Warming) plays its copy of the

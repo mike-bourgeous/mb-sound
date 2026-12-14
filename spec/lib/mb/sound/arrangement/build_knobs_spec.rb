@@ -19,8 +19,8 @@ RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
     4.times { @session.process_buffer }
   end
 
-  def synced
-    MB::Sound::UI::Inspect.roots(@session.ui_graphs[:lead]).flat_map(&:graph).count { |n| n.is_a?(MB::Sound::Tone) && n.sync_source }
+  def synced(name = :lead)
+    MB::Sound::UI::Inspect.roots(@session.ui_graphs[name]).flat_map(&:graph).count { |n| n.is_a?(MB::Sound::Tone) && n.sync_source }
   end
 
   it 'rebuilds the track on its launch point when the knob turns, and undo brings the old graph back' do
@@ -42,6 +42,46 @@ RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
     4.times { @session.process_buffer }
     expect(synced).to eq(0)
     expect(@session.knobs[:"lead/sync"].value).to eq(0)
+  end
+
+  # arm-monitor-fx-1: an armed track's monitor (the keyboard through the
+  # patch) kept the value it was built with
+  it "rebuilds an armed track's monitor with the new value at once, and undo puts the old monitor back" do
+    start
+    @session.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
+    run { arm :lead }
+    @session.process_buffer
+    expect(synced(:'lead/live')).to eq(0)
+
+    run { turn :"lead/sync", 1 }
+    @session.process_buffer
+    expect(synced(:'lead/live')).to be > 0 # (the track waits for its launch point)
+    expect(synced).to eq(0)
+    expect(@session.arrangement.copy_problems).to be_empty
+
+    run { undo(on: :now) }
+    4.times { @session.process_buffer }
+    expect(synced(:'lead/live')).to eq(0)
+    expect(@session.arrangement.copy_problems).to be_empty
+    run { disarm :lead }
+  end
+
+  it "rebuilds a cued track's copy with the new value at once, and undo puts the old copy back" do
+    start
+    run { cue :lead, seq(MB::Sound::E3).n4.loop }
+    @session.process_buffer
+    expect(synced(:'lead/cue')).to eq(0)
+
+    run { turn :"lead/sync", 1 }
+    @session.process_buffer
+    expect(synced(:'lead/cue')).to be > 0 # (the track waits for its launch point)
+    expect(synced).to eq(0)
+    expect(@session.arrangement.copy_problems).to be_empty
+
+    run { undo(on: :now) }
+    4.times { @session.process_buffer }
+    expect(synced(:'lead/cue')).to eq(0)
+    expect(@session.arrangement.copy_problems).to be_empty
   end
 
   it 'refuses ramps and follows of a build knob, naming the plain turn' do
