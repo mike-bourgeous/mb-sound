@@ -196,6 +196,39 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
     end
   end
 
+  # (check-mode-fixes-1: a rebuilt Convolver's #carry_adopt handed its
+  # engine's swap_state the check-mode wrapper of the other engine instead
+  # of the same half's engine.  Every node the sweep builds whose traits
+  # adopt state (NodeTraits carry: :adopt) adopts a twin's here, in check
+  # mode, between two sampled buffers: Kernels.unwrap gives each half its
+  # own object.)
+  it 'adopts running state between rebuilt nodes in check mode (every carry: :adopt node the sweep builds)' do
+    nodes_of = ->(g) { (g.respond_to?(:graph) ? [g] : g.to_a).flat_map { |n| n.respond_to?(:graph) ? n.graph : [] }.uniq }
+    adopted = Hash.new(0)
+    MB::Sound::Plan.enabled = false
+    GraphSweep.factories.each do |name, factory|
+      MB::Sound::Kernels.with(:check) do
+        MB::Sound.seed(1)
+        old = factory.call(GraphSweep::Context.new)
+        MB::Sound.seed(1)
+        new = factory.call(GraphSweep::Context.new)
+        GraphSweep.run(old, 128, 1)
+        GraphSweep.run(new, 128, 1)
+        nodes_of.(old).zip(nodes_of.(new)).each do |o, n|
+          next unless o && n && o.class == n.class && !o.equal?(n) && MB::Sound::NodeTraits.of(n).adopt?
+          next if n.respond_to?(:carry_fits?) && !n.carry_fits?(o)
+
+          n.carry_adopt(o)
+          adopted[n.class] += 1
+        end
+        GraphSweep.run(new, 128, 1)
+      rescue => e
+        raise e.class, "#{name}: #{e.message}", e.backtrace
+      end
+    end
+    expect(adopted.keys).to include(MB::Sound::GraphNode::Convolver, MB::Sound::GraphNode::Reverb)
+  end
+
   KernelCheckExtras::SCENES.each do |name, scene|
     it "matches the C kernels' Ruby mirrors for #{name}" do
       MB::Sound.seed(1)

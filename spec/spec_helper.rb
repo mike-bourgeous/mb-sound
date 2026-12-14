@@ -74,6 +74,14 @@ end
 # paths under Valgrind) are left out.
 SPEC_MEMCHECK = ENV['MB_SOUND_MEMCHECK'] == '1'
 
+# True when every kernel runs in check mode (MB_SOUND_KERNELS=check, as
+# `rake spec:check` sets): each kernel runs its Ruby mirror beside C, so
+# realtime and timing examples (live demos, terminal UIs played in real
+# time, the GC-off soak's memory slope) can't hold; examples tagged
+# check_skip: 'reason' are left out then (check-mode-fixes-1), never given
+# looser budgets.
+SPEC_CHECK = ENV['MB_SOUND_KERNELS'].to_s.split(',').map(&:strip).include?('check')
+
 # True when the slow tier runs too (SLOW=1, as `rake spec:full`, the
 # post-merge tests, and CI set; always under memcheck).  Examples tagged
 # :slow (exactness sweeps and long renders guarding rare regressions; each
@@ -205,6 +213,10 @@ RSpec.configure do |config|
   # Under Valgrind, leave out examples whose C paths other examples cover
   # (see SPEC_MEMCHECK).
   config.filter_run_excluding memcheck_skip: ->(reason) { SPEC_MEMCHECK && reason } if SPEC_MEMCHECK
+
+  # Under check mode, leave out realtime and timing examples (see
+  # SPEC_CHECK).
+  config.filter_run_excluding check_skip: ->(reason) { SPEC_CHECK && reason } if SPEC_CHECK
 
   # Each example gets new outputs from MB::Sound.output.  A cached
   # NullOutput paces writes to real time, so an example that stubs sleep

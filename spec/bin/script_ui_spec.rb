@@ -58,7 +58,7 @@ RSpec.describe('bin/ scripts with --ui', :aggregate_failures) do
     expect(status).to be_success
   end
 
-  it 'steps bars with Right and Left and quits a song screen with Esc (ux-r3 items 42, 43)' do
+  it 'steps bars with Right and Left and quits a song screen with Esc (ux-r3 items 42, 43)', check_skip: 'a terminal UI played in real time: with every kernel run twice the song outruns the keystrokes' do
     status = in_pty('bin/songs/tempo_song.rb', '--ui', '-b', '8') do |text, w, wait|
       expect(wait.(' PLAY ')).to eq(true), text.call
       w.write("\e[C")
