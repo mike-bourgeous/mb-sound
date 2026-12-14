@@ -191,14 +191,100 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
     s, = run(->(_s) { MB::Sound.track(:keys, :funk_keys, fx: [:juno1, { reverb: :plate }]) }, buffers: 1)
     text = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s }
     expect(text).to include("track :keys, :funk_keys, fx: [:juno1, { reverb: :plate }]\n")
-    MB::Sound::Session.with_context(session: s) {
-      MB::Sound.track(:bass, :dnb_sub, fx: ->(sig) { sig * 0.5 })
-      expect { MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s }.to raise_error(MB::Sound::GraphIO::DumpError, /track :bass: its fx: has a block/)
-    }
     s2 = MB::Sound::Session.new(realtime: false)
     @sessions << s2
     MB::Sound::Session.with_context(session: s2) { MB::Sound::GraphIO.load(text, session: s2) }
     expect(s2.arrangement.tracks[:keys].fx).to eq([MB::Sound::L.fx.chorus.juno1, MB::Sound::L.fx.reverb.plate])
+    # (format 26 and older documents load as before)
+    s3 = MB::Sound::Session.new(realtime: false)
+    @sessions << s3
+    MB::Sound::Session.with_context(session: s3) { MB::Sound::GraphIO.load(text.sub(/^graph \d+,/, 'graph 26,'), session: s3) }
+    expect(s3.arrangement.tracks[:keys].fx).to eq([MB::Sound::L.fx.chorus.juno1, MB::Sound::L.fx.reverb.plate])
+  end
+
+  # fx-recipes-1, the maintainer's "Print as Ruby" and "Labels in tracks":
+  # `fx :pad` gave an Array of Procs (`.source` a NoMethodError), labels
+  # said "a block", and sets with effect blocks couldn't be saved
+  describe 'effect blocks as Ruby' do
+    def setup_blocks
+      MB::Sound.track(:keys, KEYS_RIFF, :funk_keys, fx: [:juno1, ->(sig) { sig.lp4(900, resonance: 0.2) }])
+      MB::Sound.track(:pad, KEYS_RIFF, fx: -> { it.softclip(0.5, 0.9).delay(0.25, feedback: 0.3) }) { |c| c.synth(voices: 2) { |v| v.hz.saw.at(-12.db) * v.env(0.01, 0.1, 0.5, 0.1) } }
+      MB::Sound.bg(:keys, KEYS_RIFF)
+      MB::Sound.bg(:pad, KEYS_RIFF)
+    end
+
+    it 'prints a track\'s effects as Ruby from fx, ruby, and tracks, blocks built on a stand-in input' do
+      s, = run(->(_s) { setup_blocks }, buffers: 1)
+      MB::Sound::Session.with_context(session: s) {
+        chain = MB::Sound.fx(:keys)
+        expect(chain).to eq(s.arrangement.tracks[:keys].fx)
+        expect(chain.inspect).to eq('[:juno1, ->(sig) { sig.lp4(900, resonance: 0.2) }]')
+        expect(chain.source).to eq(chain.inspect)
+        expect(MB::Sound.fx(:pad).inspect).to eq('-> { it.softclip(0.5, 0.9).delay(0.25, feedback: 0.3) }')
+        expect(MB::Sound.fx(:pad).to_a).to be_an_instance_of(Array)
+        expect(MB::Sound::GraphIO::SetWriter.new(s.arrangement).piece(:pad)).to include(
+          "track(:pad, riff, fx: -> { it.softclip(0.5, 0.9).delay(0.25, feedback: 0.3) }) { |c|\n"
+        ).or include('fx: -> { it.softclip(0.5, 0.9).delay(0.25, feedback: 0.3) }) { |c|')
+        expect(MB::Sound.tracks[:keys]).to match(%r{L\.inst\.funk_keys fx: L\.fx\.juno1 \+ a block at spec/lib/mb/sound/arrangement/fx_spec\.rb:\d+\z})
+        expect(MB::Sound.tracks[:pad]).to match(%r{fx: a block at spec/lib/mb/sound/arrangement/fx_spec\.rb:\d+\z})
+      }
+    end
+
+    it 'saves effect blocks in set documents, which load to play bit for bit and save the same text again' do
+      s, a = run(->(_s) { setup_blocks }, buffers: 80)
+      text = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s }
+      expect(text).to include('fx: [:juno1, ->(sig) { sig.lp4(900, resonance: 0.2) }]')
+      expect(text).to include('fx: -> { it.softclip(0.5, 0.9).delay(0.25, feedback: 0.3) }')
+      expect(text).to start_with("# mb-sound set document").and include("graph #{MB::Sound::GraphIO::FORMAT}, kind: :set")
+      loaded = nil
+      _, b = run(->(s2) {
+        MB::Sound::GraphIO.load(text, session: s2)
+        loaded = s2
+        MB::Sound.bg(:keys, s2.arrangement.tracks[:keys].clip)
+        MB::Sound.bg(:pad, s2.arrangement.tracks[:pad].clip)
+      }, buffers: 80)
+      expect(a.abs.max).to be > 0.01
+      expect(b).to eq(a)
+      again = MB::Sound::Session.with_context(session: loaded) { MB::Sound::GraphIO::SetWriter.new(loaded.arrangement).to_s }
+      expect(again.sub(/saved: "[^"]*"/, '')).to eq(text.sub(/saved: "[^"]*"/, ''))
+      MB::Sound::Session.with_context(session: loaded) { expect(MB::Sound.tracks[:pad]).to end_with('fx: a block from a document') }
+    end
+
+    # The sweep of block forms: each printed into a set document, loaded,
+    # played bit for bit like the original, and printed the same again
+    {
+      'a named parameter' => [->(sig) { sig.lp4(900) }, '->(sig) { sig.lp4(900) }'],
+      'it' => [-> { it.softclip(0.5, 0.9) }, '-> { it.softclip(0.5, 0.9) }'],
+      '_1' => [-> { _1 * 0.5 }, '-> { _1 * 0.5 }'],
+      'locals over lines' => [->(sig) { wet = sig.delay(0.2, feedback: 0.4); sig + wet * 0.3 }, "->(sig) {\n  wet = sig.delay(0.2, feedback: 0.4)\n  sig + wet * 0.3\n}"],
+      'a knob' => [->(sig) { sig.lp4(MB::Sound.knob(:cut)) }, '->(sig) { sig.lp4(cut) }'],
+      'channels' => [->(sig) { MB::Sound.stereo(sig.left, sig.right * 0.5) }, '->(sig) { stereo(sig[0], sig[1] * 0.5) }'],
+      'a list with entries' => [[:juno1, -> { it.mono.pan(-0.3) }], '[:juno1, -> { it.mono.pan(-0.3) }]'],
+    }.each do |what, (insert, printed)|
+      it "saves and loads an effect block with #{what}" do
+        riff = MB::Sound.seq(MB::Sound::A3, MB::Sound::E4).n8.loop # (KEYS_RIFF's name depends on the examples before)
+        setup = ->(_s) { MB::Sound.knob(:cut, 1200, range: 100..8000); MB::Sound.track(:keys, riff, :funk_keys, fx: insert); MB::Sound.bg(:keys, riff) }
+        s, a = run(setup, buffers: 30)
+        text = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s }
+        line = text.lines.find_index { |l| l.start_with?('track :keys') }
+        expect(text.lines[line..].join).to start_with("track :keys, keys, :funk_keys, fx: #{printed}\n")
+        loaded = nil
+        _, b = run(->(s2) { MB::Sound::GraphIO.load(text, session: s2); loaded = s2; MB::Sound.bg(:keys, s2.arrangement.tracks[:keys].clip) }, buffers: 30)
+        expect(a.abs.max).to be > 0.01
+        expect(b).to eq(a)
+        again = MB::Sound::Session.with_context(session: loaded) { MB::Sound::GraphIO::SetWriter.new(loaded.arrangement).to_s }
+        expect(again.sub(/saved: "[^"]*"/, '')).to eq(text.sub(/saved: "[^"]*"/, ''))
+      end
+    end
+
+    it "labels a block that can't be printed with where it was written, and refuses to save it, naming it" do
+      data = MB::Sound::ArrayInput.new(data: [Numo::SFloat.zeros(10)])
+      s, = run(->(_s) { MB::Sound.track(:bass, KEYS_RIFF, :funk_keys, fx: ->(sig) { sig + data }) }, buffers: 1)
+      MB::Sound::Session.with_context(session: s) {
+        expect(MB::Sound.fx(:bass).inspect).to match(%r{\A#<fx :bass: a block at spec/lib/mb/sound/arrangement/fx_spec\.rb:\d+ \(can't print :bass's effects yet: .*\)>\z})
+        expect { MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s }.to raise_error(MB::Sound::GraphIO::DumpError, /track :bass's fx:/)
+      }
+    end
   end
 
   # (surface-design-params-1: the inspector and a control surface's DESIGN
@@ -207,7 +293,7 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
   context 'in the inspector' do
     def rows(info) = info.nodes.reject { |n| n.section == :plumbing }.map { |n| [n.section, n.label, n.link, n.params.values[:cutoff]&.value] }
 
-    it 'builds a track that is not playing through its insert, shown as TRACK FX by effect number, read-only, and again after a change' do
+    it 'builds a track that is not playing through its insert, shown as TRACK FX by effect number, its literals bindable, and again after a change' do
       s = MB::Sound::Session.new(realtime: false)
       @sessions << s
       MB::Sound::Session.with_context(session: s) do
@@ -220,8 +306,10 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
       expect(rows(info)).to include([:filter, 'lowpass1p', nil, 1200], [:track_fx, 'lowpass1p', 1, 3000], [:track_fx, 'lowpass1p', 2, 5000],
                                     [:track_fx, 'highpass1p', 2, 40])
       i = info.nodes.index { |n| n.link == 1 }
-      expect(g.node_binds(s, :pad, i)[:cutoff].reason).to eq(MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)
-      expect(g.node_binds(s, :pad, i)[:cutoff].line).to be_nil
+      # (a block's literal binds like the patch's, to a knob under the
+      # insert: fx-recipes-1)
+      expect(g.node_binds(s, :pad, i)[:cutoff].line).to eq('bind :pad, lp1: :cutoff, nth: 1')
+      expect(g.node_binds(s, :pad, i)[:cutoff].knob).to eq(:"pad/fx/cutoff")
       j = info.nodes.index { |n| n.section == :filter }
       expect(g.node_binds(s, :pad, j)[:cutoff].line).to eq('bind :pad, lp1: :cutoff') # (the patch's own: bound as before)
 

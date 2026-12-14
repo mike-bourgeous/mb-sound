@@ -126,7 +126,10 @@ module MB
       # instrument's notes carrying on and the old effect's tail ringing
       # out: journaled, one undo step; returns the journal entry.  A
       # stopped track plays it from its next launch.  With only a name,
-      # returns the track's insert (an Array; empty for none).
+      # returns the track's insert, an Array that prints as Ruby (empty for
+      # none): `fx :keys` shows `[:juno1, ->(sig) { sig.lp4(900) }]`, its
+      # blocks built on a stand-in input as set documents save them
+      # (Arrangement::Fx::Chain; `.source` gives the text).
       #
       #     fx :keys, L.fx.reverb.hall
       #     fx :keys, [:juno1, :hall], on: :bar
@@ -152,7 +155,7 @@ module MB
         arrangement = Session.current.arrangement
         if effects.equal?(Arrangement::KEEP_FX)
           tr = arrangement.tracks[name] or raise ArgumentError, "fx #{name.inspect}: no track #{name.inspect}#{GraphIO.suggest(name, arrangement.tracks.keys)}"
-          return tr.fx || []
+          return Arrangement::Fx::Chain.new(tr.fx || [], arrangement: arrangement, track: name)
         end
         point = LaunchPoint.of(binding) or return nil
         result = arrangement.fx(name, effects, point)
@@ -340,6 +343,15 @@ module MB
       #
       #     bind :pad, filter: :quality           # quality: 0.7071 (the default) as knob :"pad/quality"
       #     bind :pad, lfo: :frequency            # 4.8.hz.lfo: :"pad/frequency", turn rebuilds
+      #
+      # A literal in a block of the track's effect insert (`fx :pad,
+      # ->(sig) { sig.lp4(900) }`) binds the same way, to a knob under
+      # the insert (fx-recipes-1): :"pad/fx/cutoff", then :"pad/fx/cutoff2"
+      # for another; the stored block is rewritten (`fx :pad` prints
+      # `->(sig) { sig.lp4(knob(:"pad/fx/cutoff")) }`), one undo step;
+      # `nth:` counts the patch's own calls of that name first.
+      #
+      #     bind :pad, lp4: :cutoff               # the insert's lp4: :"pad/fx/cutoff"
       #
       # A track playing a graph document already has its params as knobs
       # (:"bass/cutoff"; Arrangement::TrackKnobs), so `bind :bass, :cutoff`

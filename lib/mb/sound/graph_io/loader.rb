@@ -120,7 +120,6 @@ module MB
           'MatchWriteNode' => 'regular expressions',
           'PreExecutionNode' => 'BEGIN { }',
           'PostExecutionNode' => 'END { }',
-          'ItLocalVariableReadNode' => 'implicit block parameters (it); name the parameter',
           'NumberedReferenceReadNode' => 'regular expression matches',
           'SourceFileNode' => '__FILE__',
           'SourceLineNode' => '__LINE__',
@@ -196,6 +195,7 @@ module MB
           @limits = GraphIO::LIMITS.merge(limits)
           @base_dir = base_dir || (path && File.dirname(File.expand_path(path)))
           @parse_result = nil # (#parse)
+          @fx_lambdas = nil # (#set_command: a track line's effect blocks)
           @header_offsets = nil # (#header_args: where the graph line's keys sit)
           @note_comments = nil # (#load: GraphIO::Comments, nil without comments)
           @comment_notes = true # (#read_header: false for documents before format 11)
@@ -510,6 +510,7 @@ module MB
           when Prism::ParenthesesNode then run_runtime(node.body, scope)
           when Prism::LocalVariableWriteNode then scope.vars[node.name] = run_runtime(node.value, scope)
           when Prism::LocalVariableReadNode then scope.vars[node.name]
+          when Prism::ItLocalVariableReadNode then scope[:it]
           when Prism::ConstantReadNode, Prism::ConstantPathNode
             Registry::RUNTIME_CONSTANTS.fetch(node.slice) { Registry::VALUE_CONSTANTS.fetch(node.slice) }
           when Prism::ArrayNode then node.elements.map { |e| run_runtime(e, scope) }
@@ -860,7 +861,12 @@ module MB
         # Runs set command +node+ (see SET_COMMANDS) on the set's Session.
         def set_command(node, scope)
           name = node.name
-          args, kwargs = call_args(node, scope)
+          @fx_lambdas = name == :track ? fx_lambdas(node) : nil
+          begin
+            args, kwargs = call_args(node, scope)
+          ensure
+            @fx_lambdas = nil
+          end
           check_limits(node, MB::Sound, name, args, kwargs)
           b = node.block
           if b && !b.is_a?(Prism::BlockNode)
@@ -918,6 +924,19 @@ module MB
           rescue StandardError => e
             raise error(node, "#{name} raised #{e.class}: #{e.message}")
           end
+        end
+
+        # The lambda literals a track line gives as its effect insert
+        # (`fx: ->(sig) { sig.lp4(900) }`, alone or in a list; format 27,
+        # fx-recipes-1): they build graphs on the track's signal like a
+        # patch block (#build_proc), where other lambdas are runtime blocks
+        # in the safe subset.  A Set of the LambdaNodes (by identity).
+        def fx_lambdas(node)
+          kw = (node.arguments&.arguments || []).grep(Prism::KeywordHashNode).last or return nil
+          el = kw.elements.find { |e| e.is_a?(Prism::AssocNode) && e.key.is_a?(Prism::SymbolNode) && e.key.unescaped == 'fx' } or return nil
+          list = el.value.is_a?(Prism::ArrayNode) ? el.value.elements : [el.value]
+          found = list.grep(Prism::LambdaNode)
+          found.empty? ? nil : Set.new(found).compare_by_identity
         end
 
         # Scene and section values of a document before format 9, whose
@@ -1060,7 +1079,8 @@ module MB
         # A pick block's `p.option(weight) { sections }` lines.
         def walk_options(body, param, opts, builder, scope)
           (body&.body || []).each do |s|
-            ok = s.is_a?(Prism::CallNode) && s.name == :option && s.receiver.is_a?(Prism::LocalVariableReadNode) && s.receiver.name == param
+            ok = s.is_a?(Prism::CallNode) && s.name == :option &&
+              (s.receiver.is_a?(Prism::LocalVariableReadNode) && s.receiver.name == param || s.receiver.is_a?(Prism::ItLocalVariableReadNode) && param == :it)
             raise error(s, "a pick block holds #{param}.option(weight) { sections } lines") unless ok
             args, kwargs = call_args(s, scope)
             b = s.block
@@ -1129,6 +1149,10 @@ module MB
             s = scope.up(node.depth)
             raise error(node, "#{node.name} is used before it is assigned") unless s.vars.key?(node.name)
             s.vars[node.name]
+          when Prism::ItLocalVariableReadNode
+            # (the innermost block written with `it` binds it)
+            raise error(node, 'it is used outside a block') unless scope.key?(:it)
+            scope[:it]
           when Prism::ConstantReadNode, Prism::ConstantPathNode
             constant(node)
           when Prism::CallNode
@@ -1139,7 +1163,8 @@ module MB
             end
             v
           when Prism::LambdaNode
-            runtime_proc(node, scope, lambda: true)
+            # (a track's effect blocks build graphs: #fx_lambdas)
+            @fx_lambdas&.include?(node) ? build_proc(node, scope, lambda: true) : runtime_proc(node, scope, lambda: true)
           else
             raise error(node, "#{node.class.name.split('::').last.delete_suffix('Node')} isn't allowed in graph documents")
           end
@@ -1492,14 +1517,25 @@ module MB
           end
         end
 
+        # Proc#parameters for a loaded block's positional +names+ (see
+        # #block_params), as Ruby gives them for the written block: a block
+        # written with `it` has one unnamed parameter ([[:opt]]), so it
+        # prints back as `it` (RubyWriter#block_params).
+        def self.proc_params(names, type)
+          return [[type]] if names == [:it]
+          names.map { |n| [type, n] }
+        end
+
         # Block parameter names (required, optional without defaults
         # aren't allowed, a rest parameter is).
         def block_params(b, keywords: false)
           params = b.parameters
           return [[], nil, []] if params.nil?
-          if params.is_a?(Prism::NumberedParametersNode) || params.is_a?(Prism::ItParametersNode)
-            raise error(b, 'implicit block parameters (_1, it) aren\'t allowed; name them')
-          end
+          # Implicit parameters (fx-recipes-1, the maintainer's "as
+          # written"): `it` binds :it (read by ItLocalVariableReadNode),
+          # `_1`, `_2` bind :_1, :_2 (plain local reads)
+          return [[:it], nil, []] if params.is_a?(Prism::ItParametersNode)
+          return [(1..params.maximum).map { |i| :"_#{i}" }, nil, []] if params.is_a?(Prism::NumberedParametersNode)
           list = params.is_a?(Prism::BlockParametersNode) ? params.parameters : params
           return [[], nil, []] if list.nil?
           unless list.optionals.empty? && list.posts.empty? && (keywords || list.keywords.empty?) && list.keyword_rest.nil? && list.block.nil?
@@ -1519,7 +1555,11 @@ module MB
         # with its parameters bound in a new scope.  It answers arity,
         # parameters, and lambda? like the literal block, and gives the
         # recorder its locals (GraphNode::Recipe.trace_locals).
-        def build_proc(b, outer)
+        #
+        # With +lambda+ (a track's effect block, #fx_lambdas), the proc
+        # answers lambda? and Proc#parameters as the written lambda does
+        # (required parameters), so it saves again as a lambda.
+        def build_proc(b, outer, lambda: false)
           names, rest, kws = block_params(b, keywords: true)
           loader = self
           count = names.length
@@ -1556,13 +1596,13 @@ module MB
               loader.walk_block(b.body, scope)
             end
           end
-          params = names.map { |n| [:opt, n] }
+          params = Loader.proc_params(names, lambda ? :req : :opt)
           params << [:rest, rest] if rest
           kws.each { |k, default| params << [default ? :key : :keyreq, k] }
           arity = rest ? -(count + 1) : count
           pr.define_singleton_method(:arity) { arity }
           pr.define_singleton_method(:parameters) { |**| params }
-          pr.define_singleton_method(:lambda?) { false }
+          pr.define_singleton_method(:lambda?) { lambda }
           source = b.slice
           pr.define_singleton_method(:graph_io_source) { source }
           pr.define_singleton_method(:graph_io_locals) { last ? last.vars.reject { |k, _| names.include?(k) || k == rest || kws.any? { |kk, _| kk == k } } : {} }
@@ -1596,7 +1636,7 @@ module MB
             loader.run_runtime(body, scope)
           }
           pr = lambda ? ->(*args) { run.(args) } : proc { |*args| run.(args) }
-          params = names.map { |n| [lambda ? :req : :opt, n] }
+          params = Loader.proc_params(names, lambda ? :req : :opt)
           params << [:rest, rest] if rest
           arity = rest ? -(count + 1) : count
           pr.define_singleton_method(:arity) { arity }
@@ -1622,6 +1662,7 @@ module MB
               locals << n.name
             when Prism::LocalVariableReadNode
               return [n, "reads #{n.name} from the code around it"] if n.depth > 0
+            when Prism::ItLocalVariableReadNode
             when Prism::ConstantReadNode, Prism::ConstantPathNode
               return [n, "names #{n.slice}"] unless Registry::RUNTIME_CONSTANTS.key?(n.slice) || Registry::VALUE_CONSTANTS.key?(n.slice)
               next

@@ -51,7 +51,7 @@ module MB
           return graph if chain.nil? || chain.empty?
 
           mark_link(graph, 0)
-          chain.each_with_index.reduce(graph) { |g, (f, i)| mark_link(f.call(g), i + 1) }
+          chain.each_with_index.reduce(graph) { |g, (f, i)| mark_link(call_link(f, g, i), i + 1) } # (blocks keyed apart: #call_link)
         end
 
         # Marks +out+ (a node or a channel bundle's nodes) as coming out of
@@ -137,39 +137,128 @@ module MB
 
         # +graph+ through +chain+ (see #chain), in order: each link is
         # called with the graph so far (Entries, Racks, Procs, and a
-        # Library::Composed's own Steps, whose #call is this too).
+        # Library::Composed's own Steps, whose #call is this too), blocks
+        # through #call_link.
         def apply(chain, graph)
           return graph if chain.nil? || chain.empty?
-          chain.reduce(graph) { |g, f| f.call(g) }
+          chain.each_with_index.reduce(graph) { |g, (f, i)| call_link(f, g, i) }
+        end
+
+        # The name of the recorded scope a track's effect block builds in
+        # (#call_link): its calls are keyed [:top, :track_fx, index, ...].
+        LINK_CALL = :track_fx
+
+        # +graph+ through +f+, link +index+ of a track's chain (0 for the
+        # first).  A block (#block?) builds in a recorded scope of its own
+        # (GraphNode::Recipe.in_scope, LINK_CALL with ordinal +index+), so
+        # its calls are keyed apart from the patch's and from other
+        # links' (fx-recipes-1): a literal in it can be bound
+        # (LiteralBinding; `bind :pad, lp4: :cutoff` rewrites the block),
+        # while it prints and plays as before.
+        def call_link(f, graph, index)
+          return f.call(graph) unless block?(f)
+          GraphNode::Recipe.in_scope(LINK_CALL, index, [graph]) { f.call(graph) }
+        end
+
+        # The chain index of the effect block a recorded call key
+        # (GraphNode::Recipe.key_of) was made in (see #call_link), or nil
+        # for a key of the patch's own.
+        def link_of_key(key)
+          key.is_a?(Array) && key[1] == LINK_CALL && key[2].is_a?(Integer) ? key[2] : nil
         end
 
         # A short label for +chain+ ("L.fx.hall", "L.fx.juno1 + L.fx.hall",
-        # "off"), for journal entries and listings.
-        def label(chain)
+        # "off"), for journal entries and messages.  With +where+, a block
+        # says where it was written ("L.fx.hall + a block at (pry):12"; the
+        # track listing, fx-recipes-1: the maintainer couldn't see his
+        # effects).
+        def label(chain, where: false)
           return 'off' if chain.nil? || chain.empty?
           chain.map { |f|
             case f
             when Library::Entry, Library::Composed then f.head_path
             when Rack then f.name ? "rack(#{f.name.inspect})" : "an #{f.constructor}"
-            else 'a block'
+            else where && (at = block_location(f)) ? "a block #{at}" : 'a block'
             end
           }.join(' + ')
+        end
+
+        # Where effect block +f+ was written ("at (pry):12", "at
+        # bin/x.rb:4"), "from a document" for one a set document loaded,
+        # or nil.
+        def block_location(f)
+          return 'from a document' if f.respond_to?(:graph_io_source)
+          file, line = f.source_location
+          file && "at #{Internal.relative_to_pwd(file)}:#{line}"
+        rescue StandardError
+          nil
+        end
+
+        # True for a link that is code (a Proc or Method taking the
+        # signal), which set documents print by building it (see
+        # GraphIO::SetWriter#fx_value).
+        def block?(f)
+          f.is_a?(Proc) || f.is_a?(Method)
         end
 
         # +chain+ as the value a set document's track line prints (Symbols,
         # or { family: :name } where a Symbol names another effect too; a
         # named rack by its name; a composed effect as itself, which prints
         # as written: L.fx.room_smash.limit), or nil if a Proc or an
-        # anonymous rack is in it (set documents can't save code there).
+        # anonymous rack is in it (GraphIO::SetWriter#fx_value prints
+        # blocks by building them).
         def set_value(chain)
-          return nil if chain.nil? || chain.empty? || chain.any? { |f| !(f.is_a?(Library::Entry) || f.is_a?(Library::Composed) || f.is_a?(Rack) && f.name) }
-          vals = chain.map { |e|
-            next e if e.is_a?(Library::Composed)
-            family = e.is_a?(Rack) ? :preset : e.family
-            hits = Library.index.entries(kind: :effect).select { |x| x.name == e.name }
-            hits.length <= 1 ? e.name : { family => e.name }
-          }
+          return nil if chain.nil? || chain.empty?
+          vals = chain.map { |e| link_value(e) }
+          return nil if vals.any?(&:nil?)
           vals.length == 1 ? vals.first : vals
+        end
+
+        # One link of a chain as set_value prints it, or nil for a block or
+        # an anonymous rack.
+        def link_value(e)
+          return e if e.is_a?(Library::Composed)
+          return nil unless e.is_a?(Library::Entry) || e.is_a?(Rack) && e.name
+          family = e.is_a?(Rack) ? :preset : e.family
+          hits = Library.index.entries(kind: :effect).select { |x| x.name == e.name }
+          hits.length <= 1 ? e.name : { family => e.name }
+        end
+
+        # A track's effect insert as `fx :x` returns it (fx-recipes-1): the
+        # chain's Array (its links, in order; == a plain Array of them)
+        # that prints as Ruby: `[:juno1, ->(sig) { sig.lp4(900) }]` (its
+        # blocks built on a stand-in input, as set documents save them:
+        # GraphIO::SetWriter#fx_text), or its labels with where each block
+        # was written if a block can't be printed.  #source and #to_ruby
+        # give the same text (the maintainer tried `fx(:pad).source`).
+        class Chain < Array
+          def initialize(list, arrangement:, track:)
+            super(list)
+            @arrangement = arrangement
+            @track = track
+          end
+
+          # The chain as Ruby (see the class description); raises
+          # GraphIO::DumpError naming what can't print.
+          def to_ruby
+            return '[]' if empty?
+            GraphIO::SetWriter.new(@arrangement).fx_text(@track)
+          end
+          alias to_rb to_ruby
+
+          # #to_ruby, else the labels (Fx.label with where: true).
+          def inspect
+            to_ruby
+          rescue StandardError => e
+            "#<fx #{@track.inspect}: #{Fx.label(self, where: true)} (#{e.message.lines.first.to_s.chomp})>"
+          end
+          alias source inspect
+          alias to_s inspect
+
+          # A plain Array of the links (for Array methods returning copies).
+          def to_a = Array.new(self)
+
+          def pretty_print(q) = q.text(inspect)
         end
 
         def a_kind(entry)

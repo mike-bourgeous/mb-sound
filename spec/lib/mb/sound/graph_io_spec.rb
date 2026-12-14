@@ -118,6 +118,19 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       expect(g.to_ruby).to include('base = v.hz.glide(100.ms).transpose(per_voice(-0.1..0.1))')
       expect(render(g, buffers: 100).map { |c| c.abs.max }.max).to be > 0.01
     end
+
+    it 'prints build blocks written with it and _1 as written, and loads them back' do
+      notes = MB::Sound::Notes.new(midi_path)
+      g = notes.synth(voices: 2) { it.hz.saw.at(-6.db) * it.amp_env(0.01, 0.1, 0.5, 0.1) }.feedback { _2 + _1.delay(5.ms) * 0.5 }
+      code = g.to_ruby(inputs: { midi: notes })
+      expect(code).to include("midi.synth(voices: 2) {\n  it.hz.saw.at(-6.db) * it.amp_env(0.01, 0.1, 0.5, 0.1)\n}")
+      expect(code).to include(".feedback {\n  _2 + _1.delay(5.ms) * 0.5\n}")
+      notes2 = MB::Sound::Notes.new(midi_path)
+      g2 = io.load(code, inputs: { midi: notes2 })
+      expect(g2.to_ruby(inputs: { midi: notes2 })).to eq(code)
+      want = MB::Sound::Notes.new(midi_path).synth(voices: 2) { |v| v.hz.saw.at(-6.db) * v.amp_env(0.01, 0.1, 0.5, 0.1) }.feedback { |fb, i| i + fb.delay(5.ms) * 0.5 }
+      expect(render(g2, buffers: 40)).to eq(render(want, buffers: 40))
+    end
   end
 
   describe 'graph sweep round trips' do
@@ -437,6 +450,17 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       io.procs.delete(:graph_io_spec_fold)
     end
 
+    it 'loads runtime blocks written with it or _1 and prints them as written' do
+      [
+        ['220.hz.saw.proc { it * 0.5 }', 220.hz.saw.proc { it * 0.5 }],
+        ['220.hz.saw.proc { _1 * 0.5 }', 220.hz.saw.proc { _1 * 0.5 }],
+      ].each do |code, want|
+        g = io.load(code)
+        expect(g.to_ruby).to eq(code)
+        expect(render(g)).to eq(render(want))
+      end
+    end
+
     it 'loads lambda values in the subset' do
       g = io.load('220.hz.saw.proc { |b| b * 0.5 } * 2')
       expect(render(g)).to eq(render(220.hz.saw.proc { |b| b * 0.5 } * 2))
@@ -497,8 +521,8 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       'Marshal' => ["Marshal.load('x')", 1, /`load` is never allowed/],
       'Marshal constant' => ["Marshal", 1, /unknown constant Marshal/],
       'ObjectSpace' => ['ObjectSpace.each_object', 1, /unknown constant ObjectSpace/],
-      'it parameter' => ['220.hz.saw.proc { it * 2 }', 1, /implicit block parameters/],
-      'numbered parameter' => ['220.hz.saw.proc { _1 * 2 }', 1, /implicit block parameters/],
+      'it outside a block' => ['220.hz.saw * it', 1, /undefined name it/],
+      'a numbered parameter outside a block' => ['_1 * 2', 1, /undefined name _1/],
       'unsafe lambda' => ["x = ->(b) { system('ls') }", 1, /`system` is never allowed/],
       'iteration' => ['stereo(220.hz.saw, 330.hz.saw).map { |c| c }', 1, /map isn't a graph method/],
     }.each do |what, (text, line, message)|

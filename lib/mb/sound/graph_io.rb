@@ -152,6 +152,17 @@ module MB
       # to 7 bits (`cc: 1, bits: 7`; a controller 0..31 otherwise follows
       # its pair once detected), which older mb-sound refuses; nothing
       # older changes.
+      # Format 27 (fx-recipes-1, 2026-12-13; the maintainer's "Print as
+      # Ruby" for a track's effects): a track's effect blocks save as
+      # lambdas built on a stand-in input (`fx: ->(sig) { sig.lp4(900) }`,
+      # alone or in a list beside effect names; GraphIO::SetWriter
+      # #fx_value), which the loader builds like patch blocks
+      # (Loader#fx_lambdas); blocks written with `it` or `_1` print as
+      # written (`-> { it.lp4(900) }`, `track(:pad) { it.synth { ... } }`).
+      # Older mb-sound refuses those (a lambda calling DSL methods is
+      # outside its runtime subset; `it` was refused); older documents had
+      # no effect blocks (a set holding one couldn't be saved), so nothing
+      # older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -182,6 +193,7 @@ module MB
         24 => :sample_release,
         25 => :seq_literals,
         26 => :midi_params,
+        27 => :fx_blocks,
       }.freeze
       FORMAT = FORMATS.keys.max
 

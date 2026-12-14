@@ -371,6 +371,34 @@ module MB
       # The number of output channels.  Mono graphs play on every channel.
       attr_reader :channels
 
+      # A graph has more channels than stereo and the mix (see
+      # #wide_graph_message).
+      class WideGraph < ArgumentError; end
+
+      # True for a graph of +count+ channels this Session refuses: wider
+      # than the mix and than stereo.  Mono and stereo convert (the
+      # maintainer, 2026-12-13: "Stereo and mono should be handled
+      # differently and upconvert automatically in most cases"): a mono
+      # graph plays on every channel, a stereo one into a mono mix mixes
+      # down ((L + R) / 2, Channels#mono; #add).
+      def wide_graph?(count)
+        count > @channels && count > 2
+      end
+
+      # The message for a graph of +count+ channels (#wide_graph?) given
+      # to a mix of #channels channels (+what+ names it: a player, "track
+      # :pad").  The mix (and every bus and CUE) reads channel c of a
+      # graph for mix channel c, so the channels past the mix's were never
+      # heard; the maintainer (fx-recipes-1, 2026-12-13): "Live error,
+      # until we have multichannel well defined" (take-channel-counts-1
+      # found a track playing 12 channels into stereo, half of its sound
+      # silent).  +graph+ says what has them ("its patch builds").
+      def wide_graph_message(what, count, graph: 'the graph has')
+        "#{what ? "#{what}: #{graph}" : graph.capitalize} #{count} channels, more than stereo, and the mix #{@channels}, so only the first #{@channels} would be heard " \
+          "(mono and stereo convert; wider graphs wait for multichannel output); fit it to the mix first: .mono (a mixdown), .mono.stereo, " \
+          "or .matrix(rows) (#{@channels} row#{'s' unless @channels == 1} of #{count} gains)"
+      end
+
       # Creates a session.  If +:output+ is nil, a new (unshared) output from
       # MB::Sound.output is opened when the first graph is added.
       #
@@ -709,6 +737,14 @@ module MB
         # audible: nobody hears a trigger track; see Buses#route)
         sound = Playable::Graph.new(nodes: sound.outputs, description: sound.to_s, ends: nil, note: nil) if sound.is_a?(Envelope) && name && trigger_track?(name)
         playable = Playable.graph(sound, sample_rate: sample_rate)
+        # (mono and stereo convert: a mono graph plays on every channel, a
+        # stereo one into a mono mix mixes down; wider graphs are an error
+        # until multichannel output is defined, not a silent drop of the
+        # extra channels: #wide_graph_message)
+        if wide_graph?(playable.nodes.length)
+          return MB::Sound.live_error(WideGraph.new(wide_graph_message(name && "player #{name.inspect}", playable.nodes.length)))
+        end
+        playable = playable.with(nodes: [GraphNode::Channels.new(playable.nodes).mono]) if playable.nodes.length > @channels
         nodes = match_rate(playable.nodes)
         @mastering_capture&.saw(nodes) # (a targeted render's passes; see Mastering::Targeting)
         # The graph's nodes, from one walk (each output's graph, as the

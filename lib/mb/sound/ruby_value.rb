@@ -30,6 +30,15 @@ module MB
       # A value with no Ruby spelling here.
       class Unprintable < ArgumentError; end
 
+      # Ruby code a writer has already printed (a track's effect block as
+      # `->(sig) { sig.lp4(900) }`, GraphIO::SetWriter), passed as a value
+      # so it prints as itself inside a list or a call's keywords.
+      Code = Struct.new(:text) do
+        include MB::Sound::OneLinePrint
+
+        def inspect = text
+      end
+
       # Class names that print without their MB::Sound:: prefix (documents,
       # takes, and the console all resolve them inside MB::Sound).
       PREFIX = 'MB::Sound::'
@@ -49,6 +58,7 @@ module MB
         case v
         when Integer, Float, Rational, Complex, MB::Sound::Decibels then number(v, gains: gains)
         when nil, true, false, Symbol, String then v.inspect
+        when Code then v.text
         when Range then range(v, &nested)
         when Array then "[#{v.map { |x| nested.call(x) }.join(', ')}]"
         when Hash then hash(v, &nested)

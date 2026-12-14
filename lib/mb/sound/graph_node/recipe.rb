@@ -560,6 +560,24 @@ module MB
             wrap_block(block, call)
           end
 
+          # Runs the block in a recorded scope of its own: an Invocation
+          # (of +args+) of a Call named +name+ with ordinal +ordinal+, kept
+          # nowhere, so the calls made inside are counted apart and keyed
+          # under it ([:top, name, ordinal, :lp4, 0]; .key_of), while they
+          # print as they always do.  A track's effect blocks build this
+          # way (Arrangement::Fx.call_link), so a literal in one is told
+          # from the patch's own (fx-recipes-1).
+          def in_scope(name, ordinal, args)
+            call = Call.new(MB::Sound, name, [], {}, nil, nil, nil, nil, 0, nil, nil, nil, nil, ordinal)
+            scopes = state.scopes
+            scopes.push(Invocation.new(args, nil, {}, false, nil, call, nil, nil))
+            begin
+              yield
+            ensure
+              scopes.pop
+            end
+          end
+
           # Wraps a build block so each call of it runs at depth 0 and records
           # an Invocation on +call+.
           def wrap_block(block, call)

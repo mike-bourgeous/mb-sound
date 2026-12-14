@@ -305,6 +305,45 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     end
   end
 
+  # The same settings in a track's effect block (fx-recipes-1): each bound
+  # to :"fx/fx/<setting>", live ones as knobs, fixed ones as build knobs
+  INSERT_SWEEP = {
+    'reverb(:hall, ...)' => ->(o) { ->(sig) { sig.reverb(:hall, **o) } },
+    'reverb(room_size:, decay:)' => ->(o) { ->(sig) { sig.reverb(**{ room_size: 0.5, decay: 2.0, damping: 0.4 }.merge(o)) } },
+    'delay' => ->(o) { ->(sig) { sig.delay(0.3, **o) } },
+    'ping_pong' => ->(o) { ->(sig) { sig.ping_pong(0.25, **o) } },
+    'multitap with feedback' => ->(o) { ->(sig) { sig.multitap(0.2, 0.3, **o) } },
+    'tape_echo(:dub, ...)' => ->(o) { ->(sig) { sig.tape_echo(:dub, **o) } },
+    'chorus(:juno2, ...)' => ->(o) { ->(sig) { sig.chorus(:juno2, **o) } },
+    'compress' => ->(o) { ->(sig) { sig.compress(**o) } },
+    'lp4' => ->(o) { ->(sig) { sig.lp4(1000, **o) } },
+  }.freeze
+
+  it 'binds every effect setting inside a track\'s effect block the same way (sweep)' do
+    plain = ->(c) { c.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.1) } }
+    INSERT_SWEEP.each do |label, block|
+      _, method, live, fixed = BIND_SWEEP.fetch(label)
+      live.merge(fixed).each do |setting, value|
+        insert = block.({ setting => value })
+        s, _, result = play(->(_) {
+          begin
+            MB::Sound.fx(:fx, insert, on: :now)
+            MB::Sound.bind(:fx, method => setting)
+          rescue described_class::Error => e
+            e
+          end
+        }, track: :fx, patch: plain, buffers: 2)
+        what = "#{label} #{setting}"
+        expect(result).not_to be_a(Exception), "#{what}: #{result.inspect}"
+        knobs = s.knobs.keys.grep(%r{\Afx/fx/})
+        expect(knobs).not_to be_empty, what
+        expect(knobs.any? { |k| s.arrangement.build_knob?(k) }).to eq(!live.key?(setting)), what
+        s.close
+        @sessions.delete(s)
+      end
+    end
+  end
+
   # (delays-2, 2026-10-31: the maintainer's "Mix should just be a gain
   # control that can be adjusted with a knob, no rebuild needed")
   it 'binds a reverb\'s mix: the same samples at its starting value, then turning moves them without a rebuild' do
@@ -641,5 +680,118 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
   ensure
     s&.close
     MB::Sound.rewind
+  end
+
+  # fx-recipes-1, the maintainer's "like presets": numbers in a track's
+  # effect blocks become knobs the way a patch's do (:"pad/fx/cutoff"),
+  # the stored chain rewritten
+  describe 'literals in a track\'s effect insert' do
+    PLAIN = ->(c) { c.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.05, 0.2, 0.5, 0.3) } }
+    INSERT = [->(sig) { sig.lp4(900, resonance: 0.2) }, -> { it.lp4(2400) }].freeze
+
+    def play_fx(act = nil, fx: INSERT, buffers: 200, patch: PLAIN)
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false)
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::E3, MB::Sound::G3).n4.loop, fx: fx, &patch)
+        MB::Sound.bg(:lead, MB::Sound.seq(MB::Sound::E3, MB::Sound::G3).n4.loop)
+      end
+      4.times { s.process_buffer }
+      result = act && MB::Sound::Session.with_context(session: s) { act.call(s) }
+      buffers.times { s.process_buffer }
+      [s, Numo::DFloat.cast(out.captured[0]), result]
+    end
+
+    it 'binds a literal of an effect block to :"lead/fx/<param>": the same samples, then turning moves them; one undo step' do
+      s, bound, entry = play_fx(->(_) { MB::Sound.bind(:lead, lp4: :cutoff) })
+      _, ref, = play_fx(REBUILD)
+      expect(entry.to_s).to eq('bg :lead lands 2:1 (queued)')
+      expect(s.knobs[:"lead/fx/cutoff"].value).to be_within(1e-9).of(900)
+      expect(s.knobs).not_to include(:"lead/cutoff")
+      expect((bound - ref).abs.max).to eq(0.0)
+      expect(bound.abs.max).to be > 0.01
+      MB::Sound::Session.with_context(session: s) {
+        expect(MB::Sound.fx(:lead).inspect).to eq('[->(sig) { sig.lp4(knob(:"lead/fx/cutoff"), resonance: 0.2) }, -> { it.lp4(2400) }]')
+        # (the second block's lp4 is the graph's second: nth: 1; its knob
+        # gets an index, the label a control surface shows)
+        MB::Sound.bind(:lead, lp4: :cutoff, nth: 1)
+        expect(s.knobs[:"lead/fx/cutoff2"].value).to be_within(1e-9).of(2400)
+      }
+      # Turning moves the sound (against the same binds left alone)
+      s2, = play_fx(->(_) { MB::Sound.bind(:lead, lp4: :cutoff); MB::Sound.bind(:lead, lp4: :cutoff, nth: 1) })
+      MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"lead/fx/cutoff", 300) }
+      len = bound.length
+      100.times { s.process_buffer; s2.process_buffer }
+      turned = Numo::DFloat.cast(s.output.captured[0])
+      alone = Numo::DFloat.cast(s2.output.captured[0])
+      expect((turned[0...len] - alone[0...len]).abs.max).to eq(0.0)
+      expect((turned[len..] - alone[len..]).abs.max).to be > 0.01
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.undo(on: :now) # (the turn)
+        MB::Sound.undo(on: :now)
+        expect(MB::Sound.fx(:lead).inspect).to eq('[->(sig) { sig.lp4(knob(:"lead/fx/cutoff"), resonance: 0.2) }, -> { it.lp4(2400) }]')
+        MB::Sound.undo(on: :now)
+        expect(MB::Sound.fx(:lead).inspect).to eq('[->(sig) { sig.lp4(900, resonance: 0.2) }, -> { it.lp4(2400) }]')
+      }
+    end
+
+    it "tells the patch's literal from the insert's, keeps a bound block's knobs when the chain moves, and saves them in set documents" do
+      both = ->(c) { PLAIN.(c).lp4(1500) }
+      s, = play_fx(->(_) { MB::Sound.bind(:lead, lp4: :cutoff); MB::Sound.bind(:lead, lp4: :cutoff, nth: 1) }, patch: both, buffers: 4)
+      expect(s.knobs.keys.grep(/lead/)).to include(:"lead/cutoff", :"lead/fx/cutoff")
+      expect(s.knobs[:"lead/cutoff"].value).to be_within(1e-9).of(1500)
+      expect(s.knobs[:"lead/fx/cutoff"].value).to be_within(1e-9).of(900)
+      MB::Sound::Session.with_context(session: s) {
+        bound = s.arrangement.tracks[:lead].fx[0]
+        MB::Sound.fx(:lead, [:juno1, bound], on: :now) # (behind a stereo chorus: per-channel calls)
+        expect(MB::Sound.fx(:lead).inspect).to eq('[:juno1, ->(sig) { sig.lp4(knob(:"lead/fx/cutoff"), resonance: 0.2) }]')
+      }
+      4.times { s.process_buffer }
+      expect(s.arrangement.send(:reads_knob?, MB::Sound::UI::Inspect.roots(s.ui_graphs[:lead]), :"lead/fx/cutoff")).to eq(true)
+      text = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s }
+      expect(text).to include('knob :"lead/fx/cutoff", (20.hz..20000.hz).at(900.hz)')
+      expect(text).to include('fx: [:juno1, ->(sig) { sig.lp4(knob(:"lead/fx/cutoff"), resonance: 0.2) }]')
+      s2 = MB::Sound::Session.new(realtime: false)
+      @sessions << s2
+      MB::Sound::Session.with_context(session: s2) { MB::Sound::GraphIO.load(text, session: s2) }
+      expect(s2.knobs[:"lead/fx/cutoff"].value).to be_within(1e-9).of(900)
+    end
+
+    it "rebuilds an armed track's monitor and a cued track's copy reading the insert's new knob" do
+      reads = ->(s, name) { s.ui_graphs[name] && s.arrangement.send(:reads_knob?, MB::Sound::UI::Inspect.roots(s.ui_graphs[name]), :"lead/fx/resonance") }
+      s, = play_fx(->(s) {
+        s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new)
+        MB::Sound.arm(:lead)
+        MB::Sound.cue(:lead, MB::Sound.seq(MB::Sound::A3).n4.loop)
+        s.process_buffer
+        expect(reads.(s, :"lead/live")).to eq(false)
+        MB::Sound.bind(:lead, lp4: :resonance)
+      }, buffers: 2)
+      expect(reads.(s, :"lead/live")).to eq(true)
+      expect(reads.(s, :"lead/cue")).to eq(true)
+      expect(s.arrangement.copy_problems).to be_empty
+      MB::Sound::Session.with_context(session: s) { MB::Sound.undo(on: :now) }
+      4.times { s.process_buffer }
+      expect(reads.(s, :"lead/live")).to eq(false)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.disarm(:lead) }
+    end
+
+    it "gives the inspector's and a control surface's bind parts for an insert literal, and says why a library effect's can't bind" do
+      s, = play_fx(nil, fx: [->(sig) { sig.lp4(900) }, :juno1], buffers: 2)
+      lb = described_class
+      roots = MB::Sound::UI::Inspect.roots(s.ui_graphs[:lead])
+      lp4 = lb.nodes(roots).find { |n| n.is_a?(MB::Sound::GraphNode::FourPole) }
+      line, knob, default = lb.insert_bind(s, :lead, roots, lp4, :cutoff)
+      expect([line, knob]).to eq(['bind :lead, lp4: :cutoff', :"lead/fx/cutoff"])
+      expect(MB::Sound::Param.magnitude(default.default)).to be_within(1e-9).of(900)
+      chorus = lb.nodes(roots).find { |n| n.class.name.include?('Chorus') && n.respond_to?(:param_info) && !n.param_info.empty? }
+      param = chorus && chorus.param_info.keys.first
+      expect { lb.insert_bind(s, :lead, roots, chorus, param) }.to raise_error(lb::Error) if chorus
+      MB::Sound::Session.with_context(session: s) { MB::Sound.bind(:lead, lp4: :cutoff) }
+      expect(s.knobs).to include(knob)
+    end
   end
 end

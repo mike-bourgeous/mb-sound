@@ -154,6 +154,12 @@ module MB
             @clocks_used = Set.new
             @rack_defs = @shared_rack_defs || {}
             @commented = Set.new.compare_by_identity
+            # Build blocks printed with implicit parameters (`it`, `_1`):
+            # the block depth naming each such parameter, and the depths
+            # whose parameter a deeper block referred to (see #block_text)
+            @block_depth = 0
+            @implicit_at = {}.compare_by_identity
+            @shadow_hits = Set.new
             @used.merge(@knobs.keys)
             @used.merge(@knob_nodes.values)
           end
@@ -451,7 +457,13 @@ module MB
 
           # [text, precedence] of +o+ without its comment notes (see #expr_p).
           def expr_raw(o, indent: '', arith: false)
-            return [@names[o], ATOM] if @names.key?(o)
+            if @names.key?(o)
+              # (an implicit parameter named from a deeper block would name
+              # that block's own, or be a syntax error: see #block_text)
+              d = @implicit_at[o]
+              @shadow_hits << d if d && d != @block_depth
+              return [@names[o], ATOM]
+            end
             if (k = knob_for(o))
               @knobs_used << k
               return [k, ATOM]
@@ -693,6 +705,9 @@ module MB
           CLOCK_CALLS = Set[:clocked].freeze
 
           def call_text(recv, c, indent, obj: nil)
+            if c.name == LAMBDA && recv.nil? && c.receiver.equal?(MB::Sound) && c.block_kind == :build && c.invocations && !c.invocations.empty?
+              return block_text(c, indent, lambda: true)
+            end
             if c.name == :events && recv.nil? && c.receiver.equal?(MB::Sound) && c.block.nil?
               return events_text(c.args, c.kwargs, indent)
             end
@@ -953,20 +968,84 @@ module MB
 
           ### Blocks
 
+          # The parameter names of +c+'s block, as the body names them: a
+          # block written with `it` has one unnamed parameter (Ruby gives
+          # [[:opt]], or [[:req]] for a lambda) and prints as `it`; one
+          # written with `_1`, `_2` names them so (fx-recipes-1: both
+          # printed as invalid Ruby before, `{ || .synth }` and `|_1|`).
           def block_params(c)
-            (c.block&.parameters || []).map { |type, n|
+            ps = c.block&.parameters || []
+            ps.map { |type, n|
               case type
               when :rest then "*#{n}"
               when :keyrest then "**#{n}"
               when :block then "&#{n}"
-              else n.to_s
+              else n.nil? && ps.length == 1 ? 'it' : n.to_s
               end
             }
           end
 
-          # The build block of +c+, printed from its invocations.
-          def block_text(c, indent)
+          # True if +params+ (see #block_params) are a block's implicit
+          # parameters (`it`, or `_1`, `_2`, ...), which print without a
+          # parameter list.
+          def implicit_params?(params)
+            params == ['it'] || (!params.empty? && params.each_with_index.all? { |p, i| p == "_#{i + 1}" })
+          end
+
+          # The build block of +c+, printed from its invocations.  A block
+          # written with `it` or `_1` prints so, unless a block inside it
+          # refers to that parameter (`{ c = it; it.synth { it.hz * c.x } }`,
+          # where `it` in the inner block is the inner block's own, and
+          # `_1` there a syntax error): then it prints again with the
+          # parameter named (`{ |clip| ... }`).
+          #
+          # With +lambda+ (a call named LAMBDA, see #call_text), the block
+          # prints as a lambda literal: `->(sig) { sig.lp4(900) }`, on one
+          # line when its body is one short line.
+          def block_text(c, indent, lambda: false)
             params = block_params(c)
+            return block_text_with(c, params, indent, lambda: lambda) unless implicit_params?(params)
+
+            snap = writer_state
+            depth = @block_depth + 1
+            text = block_text_with(c, params, indent, lambda: lambda)
+            return text unless @shadow_hits.delete?(depth)
+
+            restore_writer_state(snap)
+            block_text_with(c, explicit_params(c, params), indent, lambda: lambda)
+          end
+
+          # Names for implicit +params+ (see #block_text): the roles of
+          # the first invocation's arguments (clip, voice, sig).
+          def explicit_params(c, params)
+            args = c.invocations&.first&.args || []
+            taken = Set.new
+            params.each_with_index.map { |_, i|
+              base = Recipe.graph_object?(args[i]) ? base_name(args[i]) : 'v'
+              n = base
+              k = 2
+              while @used.include?(n) || taken.include?(n)
+                n = "#{base}#{k}"
+                k += 1
+              end
+              taken << n
+              n
+            }
+          end
+
+          # What printing a block changes in the writer, to print it again
+          # (see #block_text).
+          def writer_state
+            [@names.dup, @used.dup, @inputs.dup, @problems.dup, @warnings.dup, @fixmes.dup, @template&.dup, @seed_warning,
+             @output_owner.dup, @knobs_used.dup, @clocks_used.dup, @rack_defs.dup, @commented.dup]
+          end
+
+          def restore_writer_state(s)
+            @names, @used, @inputs, @problems, @warnings, @fixmes, @template, @seed_warning,
+              @output_owner, @knobs_used, @clocks_used, @rack_defs, @commented = s
+          end
+
+          def block_text_with(c, params, indent, lambda: false)
             inner = indent + '  '
             invs = c.invocations
             body =
@@ -975,9 +1054,24 @@ module MB
               else
                 lane_bodies(c, invs, params, inner)
               end
-            plist = params.empty? ? '' : " |#{params.join(', ')}|"
+            implicit = params.empty? || implicit_params?(params)
+            if lambda
+              head = implicit ? '->' : "->(#{params.join(', ')})"
+              line = body.strip
+              return "#{head} { #{line} }" if !line.include?("\n") && indent.length + head.length + line.length <= LAMBDA_LINE
+              return "#{head} {\n#{body}\n#{indent}}"
+            end
+            plist = implicit ? '' : " |#{params.join(', ')}|"
             " {#{plist}\n#{body}\n#{indent}}"
           end
+
+          # A recorded call of this name on MB::Sound with a build block
+          # prints as a lambda literal (a track's effect block, built on a
+          # stand-in input by GraphIO::SetWriter#fx_block_code).
+          LAMBDA = :lambda
+
+          # The longest one-line lambda body (see #block_text_with).
+          LAMBDA_LINE = 72
 
           # Prints several invocations (synth lanes, unison layers) once:
           # values that differ become per_voice(...).
@@ -1036,12 +1130,19 @@ module MB
 
           # The lines of one invocation's body.
           def block_body(c, inv, params, indent)
-            saved = [@names.dup, @used.dup, @locals, @scope]
+            saved = [@names.dup, @used.dup, @locals, @scope, @block_depth, @implicit_at.dup]
             @scope = inv
+            @block_depth += 1
+            implicit = implicit_params?(params)
             inv.args.each_with_index do |a, i|
               next unless Recipe.graph_object?(a) && params[i]
               @names[a] = params[i].delete_prefix('*').delete_prefix('&')
               @used << @names[a]
+              if implicit
+                @implicit_at[a] = @block_depth
+              else
+                @implicit_at.delete(a)
+              end
             end
             @used.merge(params)
             @locals = {}.compare_by_identity
@@ -1064,7 +1165,7 @@ module MB
             end
             lines.join("\n")
           ensure
-            @names, @used, @locals, @scope = saved
+            @names, @used, @locals, @scope, @block_depth, @implicit_at = saved
             # Free inputs found inside keep their names everywhere
             @inputs.each { |n, obj| @names[obj] = n; @used << n }
           end

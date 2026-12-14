@@ -63,6 +63,10 @@ module MB
         # A literal that can't be bound, with the reason.
         class Error < ArgumentError; end
 
+        # A setting of a library effect in a track's effect insert: its
+        # declared params are what turns (.insert_bind).
+        class LibraryEffect < Error; end
+
         # Values that count as literals: numbers, pitches, fixed lengths in
         # seconds or samples (not Durations: they follow the tempo).
         def self.literal?(v)
@@ -672,7 +676,17 @@ module MB
         #
         # +hits+ (an Array) collects the Targets whose stand-in the build
         # was given (bind_probe: a build binding's knob is read only then).
-        def wrap(patch, t, kname, knob: nil, hits: nil)
+        #
+        # With +link+ (a track's name: a block of its effect insert,
+        # Fx.call_link),
+        # the keys count from wherever the block builds (.scope_prefix: a
+        # track build's [:top, :track_fx, index], a set document's print
+        # [:top]), so a bound block keeps its knobs when its place in the
+        # chain changes or when it prints.  A block with a build binding
+        # builds as track +link+'s patch does (TrackKnobs.building: its
+        # build knobs are noted, so turning one rebuilds the track), since
+        # a track's effects otherwise build outside the patch's build.
+        def wrap(patch, t, kname, knob: nil, hits: nil, link: nil)
           bindings = (patch.respond_to?(:literal_bindings) ? patch.literal_bindings : []) + [[t, kname]]
           stand_in = ->(kn) { knob && kn == kname ? knob : nil }
           base = patch.respond_to?(:unbound_patch) ? patch.unbound_patch : patch
@@ -690,15 +704,21 @@ module MB
                 hits << tt if hits && k.equal?(knob)
                 tt.build? ? build_literal(tt.value, GraphNode.build_value(k)) : k
               }
-              subs[tt.key] = Rule.new(subs[tt.key], tt.slot, value) # (two literals of one call: both)
+              key = link ? relative_key(tt.key) : tt.key
+              subs[key] = Rule.new(subs[key], tt.slot, value) # (two literals of one call: both)
             end
           end
           subs.freeze
           docs.freeze
+          here = link ? ->() { LiteralBinding.scoped_subs(subs) } : ->() { subs }
+          building = link && bindings.any? { |tt, _| tt.kind == :call && tt.build? }
           wrapped = proc do |*a, **kw, &b|
-            LiteralBinding.with_documents(docs) {
-              GraphNode::Recipe.substituting(subs) { kw.empty? ? base.call(*a, &b) : base.call(*a, **kw, &b) }
+            run = -> {
+              LiteralBinding.with_documents(docs) {
+                GraphNode::Recipe.substituting(here.()) { kw.empty? ? base.call(*a, &b) : base.call(*a, **kw, &b) }
+              }
             }
+            building && Session.current ? TrackKnobs.building(link, Session.current, &run) : run.()
           end
           wrapped.define_singleton_method(:arity) { base.arity }
           wrapped.define_singleton_method(:parameters) { |**k| base.parameters(**k) }
@@ -708,8 +728,75 @@ module MB
           wrapped.define_singleton_method(:literal_bindings) { bindings }
           wrapped.define_singleton_method(:unbound_patch) { base }
           wrapped.define_singleton_method(:patch_block) { base.respond_to?(:patch_block) ? base.patch_block : base }
-          wrapped.define_singleton_method(:patch_context) { |&blk| LiteralBinding.with_documents(docs) { GraphNode::Recipe.substituting(subs, &blk) } }
+          wrapped.define_singleton_method(:patch_context) { |&blk| LiteralBinding.with_documents(docs) { GraphNode::Recipe.substituting(here.(), &blk) } }
+          wrapped.define_singleton_method(:insert_link?) { !link.nil? }
           wrapped
+        end
+
+        # Call key +key+ of an effect block's call (Fx.call_link:
+        # [:top, :track_fx, index, :lp4, 0]) without where the block built
+        # ([:lp4, 0]; see .wrap's +link+).
+        def relative_key(key)
+          Fx.link_of_key(key) ? key.drop(3).freeze : key.drop(1).freeze
+        end
+
+        # The key prefix of calls made in the current recorded scope:
+        # [:top, :track_fx, 2] inside a track's third effect block,
+        # [:top] at the top level or in a set document's print.
+        def scope_prefix
+          probe = GraphNode::Recipe::Call.new(nil, :x, [], {}, nil, nil, nil, GraphNode::Recipe.state.scopes.last, 0, nil, nil, nil, nil, 0)
+          GraphNode::Recipe.key_of(probe)&.[](0...-2) || [:top]
+        end
+
+        # +subs+ (keys relative to an effect block, .relative_key) keyed
+        # where the block builds now (.scope_prefix).
+        def scoped_subs(subs)
+          prefix = scope_prefix
+          subs.transform_keys { |k| (prefix + k).freeze }
+        end
+
+        # The chain index of the effect block Target +t+ is in (a call of
+        # a track's effect insert: Fx.call_link), or nil for the patch's.
+        def link_of(t)
+          t.kind == :call ? Fx.link_of_key(t.key) : nil
+        end
+
+        # The knob a binding of Target +t+ in track +track+'s effect insert
+        # makes (fx-recipes-1, the maintainer's "like presets"):
+        # :"pad/fx/cutoff" (Session::Name.insert_param), then
+        # :"pad/fx/cutoff2", ... while +session+ has a knob of that name
+        # (another effect's cutoff), so a control surface's label, the
+        # name's last part, tells them apart.
+        def insert_knob_name(track, t, session)
+          name = Session::Name.insert_param(track, t.param)
+          n = 1
+          while session.knobs.key?(name)
+            n += 1
+            name = Session::Name.insert_param(track, :"#{Param.full_name(t.param)}#{n}")
+          end
+          name
+        end
+
+        # What a control surface or the inspector needs to bind param
+        # +param+ of node +node+ of track +track+'s effect insert (graph
+        # +roots+, +all+ = .nodes(roots) if known): [console line, knob
+        # name, the knob's ranged default], or raises Error saying why it
+        # can't be bound (a library effect's setting, a count, ...).  The
+        # line is the one `bind` takes for a patch literal (the call and
+        # its nth among the graph's calls of that name); bind_literal
+        # finds the literal in the insert by its call's key.
+        #
+        # +link+ is the effect's number in the chain (1 for the first; the
+        # gatherer's NodeInfo#link) when known: a library effect's node is
+        # refused at once (LibraryEffect), its calls having no keys.
+        def insert_bind(session, track, roots, node, param, all: nil, link: nil)
+          if link
+            f = (session.arrangement.tracks[track]&.fx || [])[link - 1]
+            raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" if f && !Fx.block?(f)
+          end
+          t = target(roots, node, param, all: all)
+          raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" unless link_of(t)
+          [line(track, t), insert_knob_name(track, t, session), knob_default(t.param, t.value, kit_range(t))]
         end
 
         # Runs the block with graph documents' params bound to knob names
@@ -811,7 +898,8 @@ module MB
             return MB::Sound.live_error(e)
           end
 
-        kname = (follow || as || LiteralBinding.knob_name(name, t, roots).first).to_sym
+        # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
+        kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots).first)).to_sym
         default = LiteralBinding.knob_default(t.param, t.value, range || LiteralBinding.kit_range(t))
         k = @session.knobs[kname]
         if k && !follow && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
@@ -830,7 +918,7 @@ module MB
         entry = nil
         @session.command("bind #{name.inspect} #{t.param} -> #{follow ? 'follows ' : ''}knob #{kname.inspect}") {
           before = undo_state
-          @mutex.synchronize { tr.patch = LiteralBinding.wrap(tr.patch, t, kname) }
+          @mutex.synchronize { bind_into(tr, t, kname) }
           entry = rebuild_track(tr, point, fade, carry: true) if playing
           @session.note_undo_extra(self, before, undo_state)
         }
@@ -870,7 +958,7 @@ module MB
         begin
           built = MB::Sound.keeping_random_state {
             Session.with_context(session: @session) {
-              GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { LiteralBinding.wrap(tr.patch, t, kname, knob: probe, hits: hits).call(tr.clip || PatchCheck.probe) }
+              GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { bound_build(tr, t, kname, probe, hits) }
             }
           }
         rescue ScriptError, StandardError
@@ -889,6 +977,43 @@ module MB
         broots = built.is_a?(GraphNode::Channels) ? built.to_a : [built]
         return t if !t.build? && LiteralBinding.nodes(broots).any? { |n| GraphNode.climb_tee_tree(n).equal?(probe) || (n.is_a?(GraphNode::Knob::Reader) && n.knob.equal?(probe)) }
         LiteralBinding::Error.new(LiteralBinding.fixed_message(name, t))
+      end
+
+      # Track +tr+ given Target +t+ bound to knob +kname+: its patch
+      # wrapped (LiteralBinding.wrap), or for a literal of its effect
+      # insert, the block holding it (LiteralBinding.link_of; fx-recipes-1:
+      # the stored chain is what is rewritten, so the track's build, its
+      # copies, undo, and set documents all see the knob).  Under @mutex.
+      def bind_into(tr, t, kname)
+        if LiteralBinding.link_of(t)
+          tr.fx = bound_chain(tr, t, kname)
+        else
+          tr.patch = LiteralBinding.wrap(tr.patch, t, kname)
+        end
+      end
+
+      # Track +tr+'s effect chain with the block holding Target +t+
+      # wrapped to read knob +kname+ (+opts+: .wrap's knob: and hits:).
+      def bound_chain(tr, t, kname, **opts)
+        i = LiteralBinding.link_of(t)
+        f = (tr.fx || [])[i]
+        unless f && Fx.block?(f)
+          raise LiteralBinding::Error, "#{t.arg} of #{t.call_name} is in #{tr.name}'s fx, which changed since (fx #{tr.name.inspect} shows it now)"
+        end
+        chain = tr.fx.dup
+        chain[i] = LiteralBinding.wrap(f, t, kname, link: tr.name, **opts)
+        chain.freeze
+      end
+
+      # Track +tr+'s graph with Target +t+ given stand-in knob +knob+ (a
+      # bind's test build, #probe_build; +hits+ collects the Targets
+      # given it): its patch wrapped, or its patch through its effect
+      # chain with the block holding +t+ wrapped.
+      def bound_build(tr, t, kname, knob, hits)
+        clip = tr.clip || PatchCheck.probe
+        return LiteralBinding.wrap(tr.patch, t, kname, knob: knob, hits: hits).call(clip) unless LiteralBinding.link_of(t)
+
+        Fx.apply(bound_chain(tr, t, kname, knob: knob, hits: hits), tr.patch.call(clip))
       end
 
       # True if graph +roots+ read Session knob +kname+.

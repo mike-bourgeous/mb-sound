@@ -1656,7 +1656,8 @@ module MB
         :tine_piano, fx: L.fx.reverb.hall` (or a chain, `fx: [:juno1,
         :hall]`).  `fx :keys, L.fx.dub` swaps it at the launch point, the
         notes playing on and the old effect's tail ringing out (one undo
-        step); `fx :keys, :off` takes it out, `fx :keys` says what it is.
+        step); `fx :keys, :off` takes it out, `fx :keys` prints it as Ruby
+        (`[:juno1, ->(sig) { sig.lp4(900) }]`), and `tracks` lists it.
         `track :pad, :tape_pad, level: -11.6.db, pan: -0.3` sets its fader
         and pan as it is defined (saved sets write them there).  Defined
         again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
@@ -1667,7 +1668,13 @@ module MB
         knobs, buses, master chain; tempo and key stay), one undo step;
         a `demo` does it first.
         A track's insert is its `master { }`: a Proc takes the track's signal,
-        `fx :drums, -> { it.softclip(0.1, 0.9).limiter(ceiling: -6.db) }`.
+        `fx :drums, -> { it.softclip(0.1, 0.9).limiter(ceiling: -6.db) }`;
+        saved sets keep it as written, and its numbers bind like a
+        patch's: with `fx :pad, ->(sig) { sig.lp4(900) }`, `bind :pad, lp4:
+        :cutoff` makes the knob `:"pad/fx/cutoff"` (`nth:` counts the
+        patch's own calls of that name first).  Mono and stereo convert (a stereo
+        graph into a mono mix mixes down); a graph wider than stereo (four
+        channels) is refused: `.mono` or `.matrix(rows)` first.
         In `ui :sound` the library picker's Enter on an effect does this
         for the inspected track.
 
