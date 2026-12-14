@@ -158,6 +158,19 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     expect((moved[30 * 800..] - plain[30 * 800..]).abs.max).to be > 0.01
   end
 
+  # (the take's line before it: `track :bass do it.synth(&L.inst.house_bass) end`
+  # said only "wrong number of arguments (given 2, expected 0..1)")
+  it 'names the forms that play an instrument given as a synth\'s voice block' do
+    s, = run(->(_s) {}, buffers: 0)
+    MB::Sound::Session.with_context(session: s) do
+      expect { MB::Sound.track(:bass) { |c| c.synth(&MB::Sound::L.inst.house_bass) } }.to raise_error(
+        MB::Sound::Arrangement::PatchError, /L\.inst\.house_bass plays its own voices, so it isn't a synth's voice block: give it the track's clip, track :bass do L\.inst\.house_bass\(it\) end, or track :bass, L\.inst\.house_bass/
+      )
+    end
+    # (a signal or a clip still calls it)
+    expect(MB::Sound::L.inst.house_bass.to_proc.call(BASS_RIFF)).to be_a(MB::Sound::GraphNode)
+  end
+
   # The sweep of that rule: every shipped instrument of an ENTRY_PARAMS
   # family with knob params, called in a patch block, makes the knobs the entry alone makes
   # and plays the same samples (the first of each family in the everyday
