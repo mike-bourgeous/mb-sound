@@ -79,6 +79,17 @@ module MB
         # so a light touch changes nothing: four steps are a real move).
         GRAB = 0.004
 
+        # Seconds between motor moves of one fader following a value the
+        # session changed by itself (the inspector's arrow keys, console
+        # turns, undo): while it keeps changing the fader goes there at most
+        # this often, the latest value each time, and once it stops the
+        # last move lands within this long (surface-hands-on-2, the
+        # maintainer's "Holding a key on the keyboard caused the fader to
+        # jump suddenly to the new increment set by the keyboard, at the key
+        # repeat rate": a move every poll, 10 a second; full travel takes
+        # the unit's motor about 150 ms).
+        MOTOR_EVERY = 0.25
+
         # Tempo on SHIFT + encoder 8: BPM per encoder unit (0.1 BPM per 51
         # units: a slow full turn, 2048 units, is ~4 BPM), and the center
         # the encoder goes back to after a turn.
@@ -315,6 +326,7 @@ module MB
           @binding = {} # (bind knob name => the latest move while its bind runs)
           @fixed_said = {}
           @texts = EMPTY_TEXTS
+          @motor_at = {}
           @rings_out = rings_out
           @ring_table = ring_table
           @lock = Mutex.new
@@ -1260,7 +1272,13 @@ module MB
             next if settling?(x.knob, now)
 
             v = @side.position(x.knob)
-            @model.set(FADER_IDS[n], v) if v && ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
+            next unless v && ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
+            # (the motor at most every MOTOR_EVERY; the ring and the pane
+            # follow at every poll)
+            next if (t = @motor_at[n]) && now - t < MOTOR_EVERY
+
+            @motor_at[n] = now
+            @model.set(FADER_IDS[n], v)
           end
           b[:encoders].each do |n, x|
             next if settling?(x.knob, now)

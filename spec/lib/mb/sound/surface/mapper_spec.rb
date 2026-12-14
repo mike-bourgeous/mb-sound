@@ -187,6 +187,55 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     at(11.5)
     expect(model.value(:encoder6)).to eq(0.3)
   end
+  # (surface-hands-on-2, the maintainer: "Holding a key on the keyboard
+  # caused the fader to jump suddenly to the new increment set by the
+  # keyboard, at the key repeat rate"; before, every poll moved the motor:
+  # 10 moves in the second of keys)
+  it 'follows a knob the keyboard turns with a few motor moves, the ring at every poll, never its own echo as a hand, and never under a hand' do
+    mapper
+    t = 11.0
+    at(t)
+    sent.clear
+    pos = 0.3
+    keys = lambda do |presses|
+      presses.times do
+        pos += 0.02
+        side.positions[:"bass/p2"] = pos # (one key repeat: the inspector turns the knob)
+        8.times do
+          t += 1.0 / 240
+          at(t)
+          # (the motor's own travel reported back right after a move)
+          model.input(:fader2, :value, sent.last[2]) if sent.last && sent.last[0] == :fader2 && model.counts[:guarded] < 50
+        end
+      end
+    end
+    keys.(30) # (one second of key repeat at 30 a second)
+    fader = sent.select { |id, w, _| id == :fader2 && w == :value }
+    ring = sent.select { |id, w, _| id == :encoder2 && w == :value }
+    expect(fader.length).to be <= 5
+    expect(ring.length).to be >= 9
+    expect(side.calls.none? { |c| c[0] == :preview }).to eq(true) # (the echoes were no gesture)
+    while t < 12.5
+      t += 0.01
+      at(t)
+    end
+    expect(sent.select { |id, w, _| id == :fader2 && w == :value }.last[2]).to be_within(1e-9).of(pos) # (the last value lands exactly)
+
+    # (a hand on the fader: the keys move the ring, not the motor, until it has let go)
+    model.input(:fader2, :value, 0.5)
+    pos = 0.5
+    side.positions[:"bass/p2"] = pos
+    sent.clear
+    hand = t
+    keys.(10)
+    expect(sent.select { |id, w, _| id == :fader2 && w == :value }).to eq([])
+    while t < hand + MB::Sound::Surface::Model::HELD + 0.4
+      t += 0.01
+      at(t)
+    end
+    expect(sent.select { |id, w, _| id == :fader2 && w == :value }.last&.at(2)).to be_within(1e-9).of(pos)
+  end
+
   # (surface-hands-on-2: a ring kind that raised after the faders moved left
   # the rings and the diff lights of the page before)
   it 'sends nothing of a page whose refresh fails, says why once, and shows the page whole once it works' do
