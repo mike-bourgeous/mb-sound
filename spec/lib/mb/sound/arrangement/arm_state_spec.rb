@@ -135,9 +135,9 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
 
     # Random walks over the commands that touch armed tracks and their
     # monitors, checking the invariants (armed and monitoring <=> the
-    # monitor plays or is queued; a monitor plays its track's patch and
-    # effects, Recording#monitor_problems, arm-monitor-fx-1) after every
-    # command and buffer.
+    # monitor plays or is queued; a track's copies, its monitor and its
+    # cue copy, play its patch and effects: BuildCopies#copy_problems,
+    # arm-monitor-fx-1) after every command and buffer.
     COMMANDS = [
       'arm :y', 'arm :z', 'arm :y, monitor: false', 'disarm :y', 'disarm', 'panic',
       'stop :"y/live", fade: 0', 'stop :"z/live", on: :bar', 'stop :y, fade: 0', 'stop :all, fade: 0',
@@ -145,6 +145,7 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
       'go :both', 'go :none', 'bg :y, seq(C4).n4.loop', 'resume :"y/live"',
       'track(:y, q: 1) { |c| c.number * c.gate * 2 }',
       'fx :y, ->(sig) { sig * 3 }', 'fx :y, :off', 'fx :z, [->(sig) { sig * 2 }]', 'fx :z, :off, on: :now',
+      'cue :y, seq(G4).n4.loop', 'cue :z, seq(A4).n8.loop', 'launch :y', 'launch :z, on: :now', 'uncue',
     ].freeze
 
     # (seeds that found bugs, walked every run: 9509, a scene's queued swap
@@ -177,7 +178,7 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
           ensure
             $stderr = old_err
           end
-          problems = s.arrangement.arm_problems + s.arrangement.monitor_problems
+          problems = s.arrangement.arm_problems + s.arrangement.copy_problems
           expect(problems).to be_empty, "after #{log.inspect}: #{problems.inspect}"
           rng.rand(3).times do
             begin
@@ -185,7 +186,7 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
             rescue StandardError => e
               raise e.class, "#{e.message}\nafter #{log.inspect} (walk #{walk})", e.backtrace
             end
-            problems = s.arrangement.arm_problems + s.arrangement.monitor_problems
+            problems = s.arrangement.arm_problems + s.arrangement.copy_problems
             expect(problems).to be_empty, "after #{log.inspect} and buffers: #{problems.inspect}"
           end
         end
