@@ -162,6 +162,43 @@ module MB
               Filter::SampleWrapper::PLAN_BIQUAD_IVARS.each_with_index { |v, i| @cookbook.instance_variable_set(v, values[i]) }
             end
           end
+
+          # A single-sideband frequency shifter
+          # (GraphNode::FrequencyShifter, freq-shift-2) on a real value: the
+          # node's own kernel step (mb_freq_shift.h) one sample at a time,
+          # its state (allpass sections, the oscillator's phase, the flush
+          # count) the node's own state DFloat.  +hz+ and +mix+ are Values
+          # or Consts (a Const keeps its double value, as
+          # FastFilter.freq_shift reads a Numeric).
+          #
+          # Latency compensation counts the shifter as a wire: its group
+          # delay is the cosine chain's, dispersive (17 samples at 1 kHz,
+          # 145 at 100 Hz, more toward DC), so no one number is right for
+          # what goes around the loop, and at an echo loop's 1 / T (a few
+          # Hz) the network's phase would put repeats far off.  A shifter on
+          # the loop counts as a harmonic risk for sustain (#uneven_filters?:
+          # it moves energy off the pitch; no boosts, flat cuts still).
+          class FreqShift < Plan::Op::Base
+            attr_reader :a, :shifter, :hz, :mix
+
+            def initialize(dst, node, a, shifter, hz:, mix:)
+              super(dst, node)
+              @a = a
+              @shifter = shifter
+              @hz = hz
+              @mix = mix
+            end
+
+            def operands
+              [@a, @hz, @mix].grep(Plan::Value)
+            end
+
+            def expression
+              "freq_shift_#{@shifter.direction}(#{@a}, hz: #{@hz}, mix: #{@mix})"
+            end
+
+            def opcode = :freq_shift
+          end
         end
 
         # A Filter::Delay node inside a loop: its delay line (the node's own
@@ -254,7 +291,7 @@ module MB
                 elsif node.is_a?(Plan::Describable) && (why = node.plan_unsupported_reason).nil?
                   node.plan_describe(self)
                 else
-                  raise Unsupported.new(node, why || "#{Plan.class_label(node)} has no loop ops (a feedback loop runs arithmetic, shapers, delays, SVF and biquad filters, and lp4/diode ladders per sample)")
+                  raise Unsupported.new(node, why || "#{Plan.class_label(node)} has no loop ops (a feedback loop runs arithmetic, shapers, delays, SVF and biquad filters, frequency shifters, and lp4/diode ladders per sample)")
                 end
             v = const(v) if v.is_a?(Numeric)
             v = fill(v) if v.is_a?(Plan::Const)
@@ -311,6 +348,16 @@ module MB
 
             gain = Filter::SVF.from_cookbook(cookbook).gain || 1.0
             emit(Op::Biquad.new(value(:real), node, a, cookbook, cutoff: self[cutoff], quality: self[quality], gain: const(gain)))
+          end
+
+          # A frequency shifter (see Op::FreqShift): +shifter+ (the
+          # GraphNode::FrequencyShifter) on +a+, +hz+ and +mix+ numbers or
+          # Values.
+          def freq_shift(shifter, a, hz:, mix:)
+            a = self[a]
+            raise Unsupported.new(node, 'a complex input') if a.complex?
+
+            emit(Op::FreqShift.new(value(:real), node, a, shifter, hz: self[hz], mix: self[mix]))
           end
 
           # A value FeedbackLoop sets every block (see Op::SustainParam).
@@ -372,7 +419,7 @@ module MB
           OPCODES = {
             end: 0, fill: 1, mul: 2, muls: 3, add: 4, adds: 5, div: 6, divs: 7, pow: 8, max: 9, copy: 10,
             shape: 11, svf: 12, dread: 13, dwrite: 14, hread: 15, hwrite: 16, muladd: 17, mulsadd: 18,
-            biquad: 19, four_pole: 20,
+            biquad: 19, four_pole: 20, freq_shift: 21,
           }.freeze
 
           # Sinc reads closer than the kernel's reach blend into cubic over
@@ -582,6 +629,12 @@ module MB
                 params = [op.cutoff, op.resonance].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.parts[0].to_f) : reg.(v) }
                 drive = op.drive.is_a?(Plan::Value) ? reg.(op.drive) : -1 # (a live drive; a Const is in the settings)
                 body << [OPCODES[:four_pole], reg.(op.dst), reg.(op.a), objects.length - 1, *params, sc.(*op.settings), drive]
+              when Op::FreqShift
+                sign, coeffs, state, rate = op.shifter.loop_kernel_args
+                objects << state
+                params = [op.hz, op.mix].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
+                body << [OPCODES[:freq_shift], reg.(op.dst), reg.(op.a), objects.length - 1, *params,
+                         sc.(sign, rate, coeffs.length / 2, *coeffs.to_a)]
               when Op::Svf
                 objects << op.filter.instance_variable_get(:@state)
                 params = [op.cutoff, op.quality, op.gain].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
@@ -1127,7 +1180,9 @@ module MB
             return @uneven_filters unless @uneven_filters.nil?
 
             sets = []
-            uneven = false
+            # (a frequency shifter moves what goes around off the pitch's
+            # harmonics: no boosts; see Op::FreqShift)
+            uneven = @ops.any?(Op::FreqShift)
             list.each_with_index do |e, k|
               sets[k] = case e[0]
                         when :one_a, :one_b then []
@@ -1212,6 +1267,8 @@ module MB
                       else
                         x && emit.call([:svf, nil, x, op])
                       end
+                    when Op::FreqShift
+                      build.call(op.a) # (a wire: see Op::FreqShift)
                     when Plan::Op::FourPole
                       x = build.call(op.a)
                       if @echo && ECHO_WIRE_MODES.include?(op.filter.mode)
@@ -1354,6 +1411,12 @@ module MB
               val = ->(v) { v.is_a?(Plan::Const) ? v.parts[0] : Numo::SFloat[regs[@reg[v]]] }
               drive = op.drive.nil? ? op.filter.drive : val.(op.drive)
               op.filter.dynamic_process(Numo::SFloat[regs[@reg[op.a]]], cutoff: val.(op.cutoff), resonance: val.(op.resonance), drive: drive)[0]
+            when Op::FreqShift
+              # (the node's kernel on one sample, its state in place)
+              val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : regs[@reg[v]] }
+              sign, coeffs, state, rate = op.shifter.loop_kernel_args
+              out = Numo::SFloat.zeros(1)
+              MB::Sound::Kernels.freq_shift(out, Numo::SFloat[regs[@reg[op.a]]], val.(op.hz), sign, val.(op.mix), coeffs, state, rate)[0]
             when Op::Svf
               val = ->(v) { v.is_a?(Plan::Const) ? v.value.to_f : regs[@reg[v]] }
               f = op.filter
@@ -1463,6 +1526,8 @@ module MB
                   svf_latency(op, ma, values)
                 when Plan::Op::FourPole
                   four_pole_latency(op, moments(op.a, values, memo), values)
+                when Op::FreqShift
+                  moments(op.a, values, memo) # (a wire: see Op::FreqShift)
                 else
                   ZERO
                 end

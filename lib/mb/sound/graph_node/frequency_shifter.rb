@@ -99,6 +99,23 @@ module MB
           Kernels.freq_shift(@out, x, f, @sign, m, @coeffs, @state, @sample_rate)
         end
 
+        # Feedback loops (GraphNode::FeedbackLoop, Plan::Loop; freq-shift-2):
+        # the shifter runs one sample at a time inside a loop
+        # (Plan::Loop::Op::FreqShift, the same kernel step as #sample, on
+        # this node's state), so `fb.delay(0.25).freq_shift(30)` shifts each
+        # repeat once more.  Outside loops the shifter stays a plan
+        # boundary.
+        def loop_describe(p)
+          p.freq_shift(self, p[@input], hz: p[@hz], mix: p[@mix])
+        end
+
+        # The kernel's settings and state for loop programs: [sign,
+        # coefficients (DFloat), state (DFloat, stepped in place), sample
+        # rate].
+        def loop_kernel_args
+          [@sign, @coeffs, @state, @sample_rate]
+        end
+
         # Takes over shifter +old+'s allpass states and phase (Session::Carry's
         # adoption, NodeTraits' +carry+ :adopt), so a rebuilt shifter goes on
         # without a click.
