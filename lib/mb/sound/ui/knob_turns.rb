@@ -50,10 +50,17 @@ module MB
         # their negatives) gives a knob at +value+ with Knob::Spec +spec+:
         # +step+ along the knob's curve (so a cutoff moves evenly in pitch),
         # within the range; stepped knobs (Integer ranges) move one step.
+        # Times and frequencies (Param.ratio_kind?) step by a ratio of
+        # their value instead (Param.key_step: a semitone a press, a tenth
+        # of one fine; live-params-1, his "tune within 50ms or better at
+        # 750ms": a position step along 0.1 ms..10 s was 26% of the value).
         def self.turned(spec, value, step)
           param = spec.respond_to?(:param) ? spec.param : nil
           if param.respond_to?(:stepped?) && param.stepped?
             return (value.to_f.round + (step <=> 0)).clamp(spec.range.begin, spec.range.end).to_f
+          end
+          if Param.ratio_kind?(param, spec, spec.respond_to?(:name) ? spec.name : nil) && (to = Param.key_step(value, step / STEP))
+            return Float(TurnGesture.number(spec.clamp(to)))
           end
           Float(TurnGesture.number(spec.clamp(spec.value((spec.position(value) + step).clamp(0.0, 1.0)))))
         end

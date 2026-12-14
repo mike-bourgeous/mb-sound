@@ -283,7 +283,8 @@ RSpec.describe(MB::Sound::Take::Output) do
       lines.fetch(i, []).each { |c| MB::Sound::Session.with_context(session: session) { t.line(c, binding_) } }
       session.process_buffer
     end
-    text = t.to_ruby(note: 'golden').gsub(MB::Sound::Internal.checkout_dir.to_s, '<checkout>').sub(/^  rng: .*\n/, '')
+    text = t.to_ruby(note: 'golden').gsub(MB::Sound::Internal.checkout_dir.to_s, '<checkout>').sub(/^  rng: .*\n/, '').sub(/^  versions: .*\n/, '')
+    # (versions: differs per checkout; take/versions_spec.rb checks it)
     # (made by master-ai's take.rb at eafe92cd4, before take output)
     expect(text).to eq(<<~'GOLDEN')
       #!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 ruby

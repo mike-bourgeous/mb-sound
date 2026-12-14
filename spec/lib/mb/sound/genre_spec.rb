@@ -493,6 +493,7 @@ RSpec.describe(MB::Sound::Genre, :aggregate_failures) do
       path = tmp_path('roller.flac')
       MB::Sound.render(path, bars: 1, tail: false) do
         MB::Sound.bpm 132
+        MB::Sound.key(t.key[1], t.key[0]) # (as setup does: the clip is written in the template's key)
         MB::Sound.bg :bass, MB::Sound::Genre::Patches.roller(t.clips[:bass]), fade: 0
       end
       l, r = MB::Sound.read(path)

@@ -1419,9 +1419,15 @@ module MB
         the result prints as `seq(...)` when its notes fit one (else
         `events(...)` with note names) to edit by hand (the clip editor's
         lines, `ui.edit :bass`).
+        A seq of notes is written in the session key's root when made
+        and plays moved by the nearest interval when the key changes
+        (`key :d` plays a riff written in F 3 semitones down); `seq(...,
+        key: :f)` or `riff.key(:f)` says its key, `riff.key(:f, :major)`
+        also maps its degrees into the session mode, `riff.key(nil)` makes
+        it atonal (never moved), and bare `riff.key` reads it (`help :key`).
       TEXT
       commands :seq, :grid, :events, :rest, :euclid, :melody, :acid, :chord, :arp, :strum, :echo, :scale
-      dsl :loop, :n8, :n16, :transpose, :within, :swing, :humanize, :chance, :every, :reverse, :rotate, :shift, :halftime, :doubletime, :synth, :tone, :amp_env, :swap
+      dsl :loop, :n8, :n16, :transpose, :within, :swing, :humanize, :chance, :every, :reverse, :rotate, :shift, :halftime, :doubletime, :synth, :tone, :amp_env, :swap, :key
       note :sequences
       see :tempo, :sets
       example 'a looping arpeggio' do
@@ -1891,8 +1897,9 @@ module MB
       about <<~TEXT
         `genre :dnb` is a template of a genre: tempo, form, drum grids and
         fills, track roles with suggested presets, scenes, mix targets, and
-        tips.  `genre(:dnb).short.play` plays it, `.setup` makes its tracks,
-        buses, and scenes to play by hand, `.to_ruby` prints it, and a block
+        tips.  `genre(:dnb).short.play` plays it, `.setup` sets its key and
+        makes its tracks, buses, and scenes to play by hand (its seqs are
+        written in its key, so `key :g` later moves them), `.to_ruby` prints it, and a block
         or keywords change any part (:dnb, :jungle, :ambient, :funk, :house,
         :techno).  Templates route roles into buses (`bus :hall, [:reverb,
         :hall, { mix: 1 }]`, `role :pad, ..., send: { hall: -12.db }`, `to:`)
@@ -2544,9 +2551,22 @@ module MB
         cycle a `key :a, at: bar(9)` lands on; `help :generative`).  `mode knob(:dark)` walks the modes from Lydian to
         Locrian, one note at a time (`modes(:dorian..:phrygian, by:
         knob(:dark))` for part of the walk).
+        Clips follow too: a seq of notes is written in the key's root
+        when made (`riff.key` reads it) and plays moved by the nearest
+        interval into the key in effect at each note-on (F to D is 3
+        down, F to A 4 up), so `key :d` moves a riff written in F.
+        `seq(..., key: :f)` or `riff.key(:f)` says the key it is written
+        in; `riff.key(:f, :major)` (or `key: [:f, :major]`) also maps its
+        degrees into the session's mode; `riff.key(nil)` keeps it as
+        written (drum lines, offsets).  Notes held across a change keep
+        their pitch.  Grids, kit clips, chops, events(...), imported MIDI,
+        and generators stay as written; a clip through `lock`, `degrees`,
+        or `snap` gives the lock its keys as written.  Genre templates'
+        seqs are written in the template's key, which `.setup` sets.
+        Printed and saved seqs say their key (`seq(C4, E4, key: :c)`).
       TEXT
       commands :key, :mode, :modes, :scale
-      dsl :degrees, :snap, :lock
+      dsl :degrees, :snap, :lock, :key
       note :midi
       see :lock, :params, :sequences
       example 'a riff that follows the key' do
@@ -2554,6 +2574,12 @@ module MB
         riff = seq(C4, D4, E4, G4, A4, G4, E4, D4).n8.loop
         bg :try, riff.stream.lock(:play).synth(voices: 4) { |v| v.hz.triangle * v.env(0.005, 0.2, 0.3, 0.2) }.at(-14.db)
         mode :lydian, on: 2
+      end
+      example 'a riff written in F, moved by key changes' do
+        riff = seq(F3, A3, C4, A3, key: :f).n8.loop
+        bg :try, riff.synth { |v| v.hz.saw.lp4(1200) * v.env(0.005, 0.2, 0.3, 0.2) }.at(-16.db)
+        key :d, on: 2
+        key :a, on: 4
       end
     end
 

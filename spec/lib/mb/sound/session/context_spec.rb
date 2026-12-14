@@ -17,6 +17,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
   # key => what it holds
   keys = {
     mb_sound_context: 'Session::Context: who issued the commands running on this thread, and when',
+    mb_implied_key: 'Sequence::Keyed.implying: the key clips made without one are written in while a document loads (GraphIO::Loader) or a genre template builds',
     mb_sound_midi_zero_based: 'MIDI::Channel.zero_based: channel arguments read 0-based while an old take\'s line replays',
     mb_sound_span: 'the span a Session renders on this thread (Session.span; render path)',
     mb_sound_plan_deferral: 'the plan rebuild deferral of the render (render path)',
@@ -52,6 +53,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_mastering: 'Mastering.building: trims and captured presets',
     mb_sound_knob_landings: 'Arrangement::TrackKnobs.deferring: knob values an instrument change turns at its launch point',
     mb_sound_knob_reset: 'Arrangement::TrackKnobs.resetting: a new instrument starts every reused knob at its own value',
+    mb_sound_knobs_made: 'Arrangement::TrackKnobs.collecting: the knobs a track\'s new patch makes or reuses while it builds (kept by the drop of unread knobs)',
     mb_sound_insert_reset: 'Arrangement::TrackKnobs.insert_resetting: the insert knob names an effect new in its place starts at its values',
     mb_sound_fx_track: 'Arrangement::Fx.for_track: [track, Session, its insert links] while a track\'s effect chain builds',
     mb_sound_generator_homes: 'Library::Generators.with_homes: the defaults of the generator params moving params steer, while an entry builds (motifs density home)',

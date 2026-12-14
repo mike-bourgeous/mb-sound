@@ -50,6 +50,11 @@ module MB
         # The controller of a spill-over's choke (see #ring_out).
         ALL_SOUND_OFF = 120
 
+        # Whether a keyed clip's notes move into the session key
+        # (Sequence::Keyed; true unless a bake reads the clip, or a lock
+        # reads its keys, MIDI::Stream#lock).
+        attr_accessor :follow_key
+
         # The MIDI channel given to the clip's events: 0-based, as on the
         # wire (Event#channel); Clip#stream takes it 1-based.
         attr_reader :channel
@@ -63,9 +68,15 @@ module MB
         end
         self.quiet_reads = true
 
-        def initialize(clip, channel: 0, transport: nil)
+        # +follow_key+ false plays a keyed clip's notes as written (a bake
+        # reading it on its own transport; see #key_notes).
+        def initialize(clip, channel: 0, transport: nil, follow_key: true)
           raise ArgumentError, "Expected a Clip (got #{clip.class})" unless clip.is_a?(Sequence::Clip)
           @clip = clip
+          @follow_key = follow_key
+          @key_chains = nil # (see #key_note_on)
+          @key_clip = nil # (see #clip_written_key)
+          @written_key = nil
           @param_nodes = clip.param_nodes.freeze
           @channel = channel
           @transport = transport
@@ -431,9 +442,63 @@ module MB
           @content_from.nil? || pos - since >= @content_from
         end
 
-        # A note-on Event for the clip +event+ at stream +time+, or nil.
+        # A note-on Event for the clip +event+ at stream +time+, or nil (its
+        # note in the session key at the current position for a keyed clip:
+        # chased and first notes, see #key_note).
         def note_event(event, time)
-          event && Event.note_on(event.value, event.velocity, channel: @channel, time: time, pitch: event.pitch, flam: event.flam, reverse: event.reverse)
+          event && Event.note_on(key_note(event.value, key_position_now), event.velocity, channel: @channel, time: time, pitch: event.pitch, flam: event.flam, reverse: event.reverse)
+        end
+
+        # The timeline position of the current clip position.
+        def key_position_now
+          return nil unless @follow_key && clip_written_key
+          @clock ? transport.position : @clip_position + @origin
+        end
+
+        # The key the playing clip is written in (Sequence::Keyed.key_of),
+        # read once per clip: never through Clip#key, which the recipe
+        # recorder would record as a DSL call on every read.
+        def clip_written_key
+          c = @clip
+          return @written_key if c.equal?(@key_clip)
+          @key_clip = c
+          @written_key = Sequence::Keyed.key_of(c)
+        end
+
+        # Note +value+ of the playing clip as it sounds at timeline position
+        # +pos+ (seq-key-1): moved from the key the clip is written in
+        # (Sequence::Keyed) into the session key there, read as generators
+        # read it (Generative::KeyFollow.key_at: the key map, with key
+        # changes queued to land by then); as written for atonal clips,
+        # without a position, or with +follow_key+ false.
+        def key_note(value, pos)
+          wk = clip_written_key
+          return value if wk.nil? || pos.nil? || !@follow_key || !value.is_a?(Numeric)
+          k = Generative::KeyFollow.key_at(pos, transport)
+          return value if wk.same?(k)
+          wk.note_in(value, k, pos: pos, transport: transport)
+        end
+
+        # The note a note-on of clip note +value+ plays at timeline
+        # position +pos+ (see #key_note), remembered for its note-off when
+        # it moves (#key_note_off; one queue per written note, first in
+        # first out, as Source#balance and Transform::NoteMap pair them),
+        # so a note held across a key change ends where it started.
+        def key_note_on(value, pos)
+          n = key_note(value, pos)
+          chains = @key_chains
+          q = chains && chains[value]
+          if !n.equal?(value) && n != value || (q && !q.empty?)
+            chains = @key_chains ||= {}
+            (chains[value] ||= []) << n
+          end
+          n
+        end
+
+        # The note a note-off of clip note +value+ ends (see #key_note_on).
+        def key_note_off(value)
+          q = @key_chains&.[](value)
+          q && !q.empty? ? q.shift : value
         end
 
         # Seeks to +time+ seconds into the clip at the current tempo.
@@ -466,6 +531,9 @@ module MB
           # note-offs, or a later jump's, end them)
           s = old.instance_variable_get(:@sounding)
           @carried_sounding = s ? s.dup : {}
+          # (and the key moves of those notes, for their note-offs)
+          chains = old.instance_variable_get(:@key_chains)
+          @key_chains = chains&.transform_values(&:dup)
         end
 
         # Called by Session before a carried source's first start when the
@@ -590,6 +658,9 @@ module MB
         end
 
         def read_events(from, to)
+          # (a jump at this read's start ends every note in progress: their
+          # key moves are forgotten, unless a carried start keeps its notes)
+          @key_chains&.each_value(&:clear) if @jump_pending && @carried_sounding.nil?
           return held_events(from) if @hold_state
 
           # Quiet reads: a read ending at or before the frame of the next
@@ -685,6 +756,7 @@ module MB
         # +split+), on its clock if it has one.
         def apply_swap(clip, swap_time, split)
           @clip = clip
+          @key_chains&.each_value(&:clear) # (the swap's Jump ends every note)
           note_param_nodes(clip)
           @swap_anchor = clip.launch_aligned? ? swap_time : nil
           if clip.clocking
@@ -748,7 +820,8 @@ module MB
               seconds = event.flam.is_a?(Numeric) && event.flam > 0 ? event.flam.to_f : @flam_lead
               lead = MB::M.max((seconds * @flam_rate).round, 1) / @flam_rate
               step = from + Sequence::TempoMap.seconds_for(time - wn_from, wnps)
-              e = Event.note_on(event.value, event.velocity, channel: @channel, time: MB::M.max(step - lead, from), pitch: event.pitch, flam: event.flam, reverse: event.reverse)
+              note = @follow_key && clip_written_key ? key_note_on(event.value, time + @origin) : event.value
+              e = Event.note_on(note, event.velocity, channel: @channel, time: MB::M.max(step - lead, from), pitch: event.pitch, flam: event.flam, reverse: event.reverse)
               @flam_queue << [e, step]
             end
             @flam_queue = @flam_queue.each_with_index.sort_by { |(e, _step), i| [e.time, i] }.map(&:first)
@@ -971,6 +1044,7 @@ module MB
                     @clip.edges(wn_from, wn_to, early: early, fills: fills)
                   end
           arm_quiet(to, wn_to, wnps) if @flam_lead.nil? && @clock.nil? && self.class.quiet_reads
+          keyed = @follow_key && clip_written_key
           out = found.empty? ? Stream::NO_EVENTS : found.filter_map { |time, type, event, cycle|
             t = from + Sequence::TempoMap.seconds_for(time - wn_from, wnps)
             if type == :on
@@ -978,9 +1052,10 @@ module MB
               # The note's length from here (its note-on may have moved to
               # a read start), in whole notes so it follows the tempo
               hint = Sequence::Duration.new(MB::M.max(cycle * @clip.length + event.start + event.length - time, 0r))
-              Event.note_on(event.value, event.velocity, channel: @channel, time: t, pitch: event.pitch, flam: event.flam, length_hint: hint, reverse: event.reverse)
+              note = keyed ? key_note_on(event.value, @clock ? clock_timeline(t) : time + @origin) : event.value
+              Event.note_on(note, event.velocity, channel: @channel, time: t, pitch: event.pitch, flam: event.flam, length_hint: hint, reverse: event.reverse)
             else
-              Event.note_off(event.value, channel: @channel, time: t)
+              Event.note_off(keyed || @key_chains ? key_note_off(event.value) : event.value, channel: @channel, time: t)
             end
           }
           out = with_controls(out, from, wn_from, wn_to, wnps, early) if @clip.controls?

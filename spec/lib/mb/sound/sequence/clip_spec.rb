@@ -74,11 +74,23 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
       expect { c4.n8 * 1.5 }.to raise_error(ArgumentError)
     end
 
-    it 'warns that a repeated looping clip stops looping' do
+    # (take-friction-2: the note moved from #repeat to bg and swap, so the
+    # repeats inside seq(...) say nothing)
+    it 'marks a repeated looping clip, which bg and swap say stops, and says nothing inside seq(...)' do
       clip = (c4.n8 | e4.n8).loop
-      expect(clip).to receive(:warn).with(/stop looping/).twice
-      expect(clip.repeat(2)).not_to be_looping
+      expect { expect(clip.repeat(2)).not_to be_looping }.not_to output.to_stderr
       expect(clip * 2).not_to be_looping
+      expect(described_class.finite_note(clip * 2)).to match(/plays 2 times and stops: repeat made a finite clip of a loop; call \.loop on it to keep looping/)
+      expect(described_class.finite_note((clip * 2).loop)).to be_nil
+      expect { MB::Sound.seq(clip.repeat(4), clip * 2).loop }.not_to output.to_stderr
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      MB::Sound::Session.with_context(session: s) do
+        expect { MB::Sound.bg(:x, (clip * 2).synth { |v| v.hz.sine * v.gate }) }.not_to output.to_stderr # (a graph: no clip given)
+        expect { MB::Sound.bg(:y, clip * 2) }.to output(/plays 2 times and stops/).to_stderr
+      end
+    ensure
+      s&.close
+      MB::Sound.rewind
     end
 
     it 'does not warn for non-looping clips or when splitting voices' do
@@ -212,6 +224,24 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
 
     it 'rejects empty clips' do
       expect { MB::Sound::Sequence::Clip.new([]).loop }.to raise_error(ArgumentError, /positive length/)
+    end
+
+    # take-friction-2 (the maintainer's "Wasn't a loop with a count
+    # supposed to loop that many times?", typing `seq(c1.loop(4), ...)`;
+    # his answer, 2026-12-14: "Mean repeat(n)"): a count plays it that many
+    # times, then ends, as #repeat does, with no note about it ending
+    it 'plays a clip or Seq a number of times when given a count, as repeat does' do
+      clip = (c4.n8 | e4.n8).loop.humanize
+      four = clip.loop(4)
+      expect(four).not_to be_looping
+      expect(four.length).to eq(clip.length * 4)
+      expect(four.events.map { |e| [e.start, e.value] }).to eq(clip.repeat(4).events.map { |e| [e.start, e.value] })
+      expect(four.repeated_loop).to be_nil
+      expect(clip.repeat(4).repeated_loop).to eq(4)
+      line = MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.loop
+      expect(line.loop(2)).to be_a(MB::Sound::Sequence::Seq).and(satisfy { |x| !x.looping? && x.length == 1/2r })
+      expect(MB::Sound.seq(line.loop(2), clip.loop(3)).loop.length).to eq(1/2r + 3 * clip.length)
+      expect { clip.loop(0) }.to raise_error(ArgumentError, /positive Integer/)
     end
 
     it 'aligns to the timeline by default, or to the launch with align: :launch' do

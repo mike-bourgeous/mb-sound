@@ -111,9 +111,10 @@ module MB
           # Recorded methods that classes get from mixins rather than
           # define themselves (own_surface doesn't see them): the clock
           # modules' canonical #clocked (their aliases and prepositions
-          # call it unrecorded, so graphs print `clocked`).
+          # call it unrecorded, so graphs print `clocked`), and Sequence::
+          # Keyed's #key (the key a clip is written in).
           MIXIN_SURFACE = {
-            'MB::Sound::Sequence::Clip' => [:clocked],
+            'MB::Sound::Sequence::Clip' => [:clocked, :key],
             'MB::Sound::Sample' => [:clocked],
           }.freeze
 

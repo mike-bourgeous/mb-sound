@@ -121,9 +121,9 @@ module MB
           bar = s.seq(R).n1
           kit = s.grid(16, kick: 'x...x...x...x...', snare: '....x.......x...', closed_hat: 'x.xxx.xxx.xxx.xx')
           beat = Sequence::Kit.new(kit.rows.transform_values { |c| once(c, 1) })
-          bass = s.seq(A1, R, A1, A2, R, A1, C2, R, A1, R, G1, R, E1, R, G1, A1).n16 | bar | bar | bar
+          bass = s.seq(A1, R, A1, A2, R, A1, C2, R, A1, R, G1, R, E1, R, G1, A1, key: nil).n16 | bar | bar | bar
           pluck = bar | arp_clip | bar | bar
-          pad = bar | bar | s.seq([A2, E3, A3, C4, E4], R.n8).n2.dotted.legato(1.0) | bar
+          pad = bar | bar | s.seq([A2, E3, A3, C4, E4], R.n8, key: nil).n2.dotted.legato(1.0) | bar
           g = MIX_GAINS
           s.tr909(beat) * g[:beat] + s.preset(:funk_bass, midi: bass) * g[:bass] + pluck_graph(pluck) * g[:pluck] + pad_graph(pad) * g[:pad]
         end

@@ -122,6 +122,144 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     end
   end
 
+  # take-friction-2 (the maintainer's take of 2026-12-13: "I'm not hearing
+  # any of the changes to the bass"): `track :bass do it.synth {
+  # L.inst.house_bass(it) } end` after `track :bass, L.inst.house_bass`
+  # built the instrument with plain numbers, so the knobs the first form
+  # made stayed in `knobs` and turned with nothing reading them.  A
+  # library instrument called inside a track's patch block gets the
+  # track's knobs for the params the call doesn't give, as the entry
+  # given alone does (and `preset` inside a block does).
+  it 'gives a library instrument called inside a track\'s patch block the track\'s knobs, as the entry alone' do
+    entry = MB::Sound::L.inst.house_bass
+    names = MB::Sound::Genre::PATCH_KNOBS[:house_bass].keys.map { |k| MB::Sound::Session::Name.param(:t, k) }
+    _, *ref = run(->(_s) { MB::Sound.track(:t, entry); MB::Sound.bg(:t, BASS_RIFF) }, buffers: 40)
+    s, *got = run(->(_s) { MB::Sound.track(:t) { |c| entry.(c) }; MB::Sound.bg(:t, BASS_RIFF) }, buffers: 40)
+    expect(s.knobs.keys).to eq(names)
+    expect(got).to eq(ref)
+
+    # A setting the call gives is no knob
+    s, = run(->(_s) { MB::Sound.track(:t) { |c| entry.(c, cutoff: 300) }; MB::Sound.bg(:t, BASS_RIFF) }, buffers: 2)
+    expect(s.knobs.keys).to eq(names - [:"t/cutoff"])
+
+    # The take's lines: the entry, then a block calling it in each voice;
+    # turning the cutoff is heard
+    turned = ->(turn) {
+      run(->(_s) {
+        MB::Sound.track(:t, entry)
+        MB::Sound.bg(:t, BASS_RIFF)
+        MB::Sound.track(:t) { |c| c.synth { |v| entry.(v) } }
+      }, buffers: 80, acts: turn ? { 20 => ->(_s) { MB::Sound.turn(:"t/cutoff", 2000, on: :now) } } : {})
+    }
+    _, plain = turned.(false)
+    s, moved = turned.(true)
+    expect(s.knobs.keys).to eq(names)
+    expect(plain[0...20 * 800]).to eq(moved[0...20 * 800])
+    expect((moved[30 * 800..] - plain[30 * 800..]).abs.max).to be > 0.01
+  end
+
+  # (the take's line before it: `track :bass do it.synth(&L.inst.house_bass) end`
+  # said only "wrong number of arguments (given 2, expected 0..1)")
+  it 'names the forms that play an instrument given as a synth\'s voice block' do
+    s, = run(->(_s) {}, buffers: 0)
+    MB::Sound::Session.with_context(session: s) do
+      expect { MB::Sound.track(:bass) { |c| c.synth(&MB::Sound::L.inst.house_bass) } }.to raise_error(
+        MB::Sound::Arrangement::PatchError, /L\.inst\.house_bass plays its own voices, so it isn't a synth's voice block: give it the track's clip, track :bass do L\.inst\.house_bass\(it\) end, or track :bass, L\.inst\.house_bass/
+      )
+    end
+    # (a signal or a clip still calls it)
+    expect(MB::Sound::L.inst.house_bass.to_proc.call(BASS_RIFF)).to be_a(MB::Sound::GraphNode)
+  end
+
+  # take-friction-2 (the maintainer, 2026-12-14: "New patch drops them"):
+  # a track's new patch drops the knobs named under the track that it
+  # doesn't read, in the redefinition's undo step
+  [false, true].each do |playing|
+    it "drops a redefined track's knobs its new patch doesn't read, and undo brings them back (#{playing ? 'playing' : 'stopped'})" do
+      entry = MB::Sound::L.inst.house_bass
+      names = MB::Sound::Genre::PATCH_KNOBS[:house_bass].keys.map { |k| MB::Sound::Session::Name.param(:t, k) }
+      s, = run(->(_s) {
+        MB::Sound.track(:t, entry)
+        MB::Sound.bg(:t, BASS_RIFF) if playing
+        MB::Sound.knob(:"t/mine", 0.5) # (a knob of the track's name a scene gives a value: kept)
+        MB::Sound.scene(:a, "t/mine": 0.25)
+        MB::Sound.turn(:"t/cutoff", 900, on: :now)
+      }, buffers: 4)
+      turned = s.knobs[:"t/cutoff"]
+      expect(s.knobs.keys).to include(*names)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:t) { |c| c.synth { |v| v.hz.saw * v.env(0.002, 0.3, 0.25, 0.04) } }
+      end
+      4.times { s.process_buffer }
+      expect(s.knobs.keys & names).to eq([])
+      expect(s.knobs.keys).to include(:"t/mine")
+      expect { MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"t/cutoff", 300) } }.to raise_error(ArgumentError, /No knob/)
+
+      MB::Sound::Session.with_context(session: s) { MB::Sound.undo(on: :now) }
+      4.times { s.process_buffer }
+      expect(s.knobs.keys).to include(*names)
+      expect(s.knobs[:"t/cutoff"]).to equal(turned)
+      expect(turned.value).to be_within(1e-9).of(900)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.redo!(on: :now) }
+      4.times { s.process_buffer }
+      expect(s.knobs.keys & names).to eq([])
+    end
+  end
+
+  it 'keeps the knobs a redefined track reads: the same instrument, or a block calling it' do
+    entry = MB::Sound::L.inst.house_bass
+    s, = run(->(_s) { MB::Sound.track(:t, entry); MB::Sound.bg(:t, BASS_RIFF) }, buffers: 2)
+    before = s.knobs.keys
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:t, entry)
+      MB::Sound.track(:t) { |c| entry.(c) }
+      MB::Sound.track(:t) { |c| c.synth { |v| entry.(v) } }
+    end
+    4.times { s.process_buffer }
+    expect(s.knobs.keys).to eq(before)
+  end
+
+  # The sweep of the drop: every shipped instrument and kit given to a
+  # playing track again, and called from a block, drops none of its knobs
+  # (a few in the everyday tier, every one under SLOW=1)
+  DROP_ENTRIES = (MB::Sound::Library.index.entries(kind: :instrument) + MB::Sound::Library.index.entries(kind: :kit))
+    .select { |e| e.shelf.shipped? && !e.name.to_s.start_with?('sq80') }.map { |e| [e.kind, e.family, e.name] }
+  FIRST_DROP = %i[dnb_reese bell acid tr909].freeze
+  DROP_BEAT = MB::Sound.seq(*(35..81).to_a).n16.loop # (every GM drum note: any kit's voices)
+  [*DROP_ENTRIES.select { |_, _, n| FIRST_DROP.include?(n) }, *SlowTier.slow_tier(DROP_ENTRIES.reject { |_, _, n| FIRST_DROP.include?(n) }, keep: 0)].uniq.each do |kind, family, n|
+    it "keeps every knob of #{family} #{n} given again and called from a block" do
+      entry = MB::Sound::Library.index.entries(kind: kind).find { |e| e.family == family && e.name == n }
+      clip = kind == :kit || n.to_s.match?(/drum|beat|perc|kit/) ? DROP_BEAT : BASS_RIFF
+      s, = run(->(_s) { MB::Sound.track(:t, entry); MB::Sound.bg(:t, clip) }, buffers: 2)
+      before = s.knobs.keys
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:t, entry)
+        MB::Sound.track(:t) { |c| entry.(c) } unless kind == :kit # (kits by kind and machines build from their entry's line; kit-tune-1)
+      end
+      2.times { s.process_buffer }
+      expect(before - s.knobs.keys).to eq([])
+    end
+  end
+
+  # The sweep of that rule: every shipped instrument of an ENTRY_PARAMS
+  # family with knob params, called in a patch block, makes the knobs the entry alone makes
+  # and plays the same samples (the first of each family in the everyday
+  # tier, every one under SLOW=1).
+  MB::Sound::Arrangement::TrackKnobs::ENTRY_PARAMS.keys.each do |family|
+    entries = MB::Sound::Library.index.entries.select { |e| e.family == family && e.kind == :instrument && e.shelf.shipped? && !MB::Sound::Arrangement::TrackKnobs.entry_params(e).empty? }.map(&:name)
+    SlowTier.slow_tier(entries).each do |n|
+      it "gives #{family} #{n} called in a patch block the knobs it has alone" do
+        entry = MB::Sound::Library.index.entries.find { |e| e.family == family && e.name == n }
+        clip = n == :breaks ? MB::Sound.seq(MB::Sound::C2, MB::Sound::D2).n8.loop : BASS_RIFF
+        alone, *ref = run(->(_s) { MB::Sound.track(:t, entry); MB::Sound.bg(:t, clip) }, buffers: 12)
+        block, *got = run(->(_s) { MB::Sound.track(:t) { |c| entry.(c) }; MB::Sound.bg(:t, clip) }, buffers: 12)
+        expect(alone.knobs.keys).not_to be_empty
+        expect(block.knobs.keys).to eq(alone.knobs.keys)
+        expect(got).to eq(ref)
+      end
+    end
+  end
+
   it 'gives genre roles\' patches their settings as knobs, except those the role gives' do
     bpm = MB::Sound.transport.bpm
     s, = begin
@@ -342,7 +480,9 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     end
     live = SpecBuffers.join(out)
     expect(live.abs.max).to be > 0.05
-    expect(session.knobs[:"bass/cutoff"].value).to eq(300.0)
+    # (jungle_sub has no cutoff: its patch drops the knob, take-friction-2)
+    expect(session.knobs[:"bass/cutoff"]).to be_nil
+    expect(session.knobs.keys).to include(:"bass/release")
     MB::Sound.seed(5)
     data = []
     t.replay.render(MB::Sound::NullOutput.new(channels: 2, sleep: false), buffer_sizes: [800], tail: 0) { |mix| data << mix[0].dup }

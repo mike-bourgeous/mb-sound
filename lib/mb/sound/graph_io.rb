@@ -170,6 +170,17 @@ module MB
       # `L.kit.tr909.tune(-6)` still saves as :tr909); older mb-sound
       # refuses L.kit in documents, and older documents had no such
       # entries, so nothing older changes.
+      # Format 29 (seq-key-1, 2026-12-14; the maintainer: "seq(...) takes
+      # the current session key ... seq(..., key: :f) is in key F", and for
+      # documents "Use consistent behavior, no special cases for sets
+      # here"): clips carry the key they are written in (Sequence::Keyed)
+      # and play transposed into the session key.  A seq of notes without
+      # key: is written in the key where it is read, in a document as in
+      # the console, so a seq of notes always prints its key
+      # (`seq(F3, A3, key: :f)`, `key: :c`, `key: nil` for an atonal one,
+      # `events(..., key: :f)`, `.key(:f, :major)`).  Older documents read
+      # the same way (no special case), so they play as they did in the key
+      # they are loaded in.  Older mb-sound refuses key:.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -202,6 +213,7 @@ module MB
         26 => :midi_params,
         27 => :fx_blocks,
         28 => :kit_entries,
+        29 => :clip_keys,
       }.freeze
       FORMAT = FORMATS.keys.max
 

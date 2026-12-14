@@ -426,7 +426,7 @@ module MB
         # Used by #bake.
         def self.bake_notes(clip, apply, transport, start: 0r, counters: nil)
           wnps = transport.whole_notes_per_second
-          stream = MIDI::Stream.new(MIDI::ClipSource.new(clip, transport: transport))
+          stream = MIDI::Stream.new(MIDI::ClipSource.new(clip, transport: transport, follow_key: false)) # (the bake keeps the clip's key)
           out = apply.call(stream)
           out = MIDI::Stream.for(out)
           [out, *out.graph].grep(TimelineNode).uniq.each { |n|

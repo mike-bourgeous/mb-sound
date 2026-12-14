@@ -28,11 +28,11 @@ RSpec.describe(MB::Sound::GraphNode::Inspect) do
 
   it 'joins multi-line code onto one line' do
     s = MB::Sound.seq(MB::Sound::C4).n8.synth { |v| v.tone.saw * v.env }
-    expect(s.inspect).to eq('#<Synth seq(C4).n8.synth { |v| v.hz.saw * v.env }>')
+    expect(s.inspect).to eq('#<Synth seq(C4, key: :c).n8.synth { |v| v.hz.saw * v.env }>')
   end
 
   it 'summarizes Notes and Sessions' do
-    expect(MB::Sound.seq(MB::Sound::C4).notes.inspect).to eq('#<Notes seq(C4).notes>')
+    expect(MB::Sound.seq(MB::Sound::C4).notes.inspect).to eq('#<Notes seq(C4, key: :c).notes>')
     session = MB::Sound::Session.new(realtime: false)
     expect(session.inspect).to match(/\A#<Session render, 0 players, 120 bpm>\z/)
   ensure

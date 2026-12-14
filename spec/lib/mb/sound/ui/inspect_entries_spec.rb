@@ -1,0 +1,219 @@
+require_relative '../../../../support/ui_helpers'
+
+# The gatherer view (live-params-1): every setting of a track's rows as
+# UI::Inspect::Entry records (kind, state, range, relevance, touched),
+# defaults the code left out included, labels short and unique per
+# section, names unique per track, and one write path (UI::Inspect.write:
+# journaled console lines, so takes record them).
+RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
+  let(:inspect) { MB::Sound::UI::Inspect }
+
+  before { @sessions = [] }
+  after do
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  # A Session with instrument +inst+ on track :x (playing +clip+ when
+  # given, else idle) and the track's entries.
+  def setup(inst, clip: nil)
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+    @sessions << s
+    MB::Sound::Session.with_context(session: s) do
+      inst.is_a?(Proc) ? MB::Sound.track(:x, &inst) : MB::Sound.track(:x, inst)
+      MB::Sound.bg(:x, clip) if clip
+    end
+    4.times { s.process_buffer } if clip
+    g = inspect::Gatherer.new
+    [s, g, g.entries(s, :x)]
+  end
+
+  def sections(g, s, entries)
+    info = g.call(s, { track: :x })
+    entries.group_by { |e| [info.nodes[e.row].section, info.nodes[e.row].voice] }
+  end
+
+  it "lists an instrument's knobs, literals, defaults, and counts, each with a stable id, a range, and a short unique label" do
+    s, g, es = setup(:clean_reese)
+    expect(es.map(&:kind).uniq).to contain_exactly(:declared, :written, :default, :structural)
+    expect(es.map(&:id).uniq.length).to eq(es.length)
+    named = es.filter_map(&:name)
+    expect(named.uniq.length).to eq(named.length) # (the lowpass's and highpass's quality are two knobs)
+    sections(g, s, es).each_value { |l| expect(l.map(&:label).uniq.length).to eq(l.length), l.map(&:label).inspect }
+
+    by = es.to_h { |e| [e.label, e] }
+    expect(by['cutoff'] || by['lowpass cutoff']).to have_attributes(kind: :declared, state: :live, name: :"x/cutoff")
+    expect(by['attack']).to have_attributes(kind: :written, state: :bind, name: :"x/attack", relevance: 1, range_from: :names)
+    expect(by['attack'].line).to eq('bind :x, env: :attack')
+    expect(by['count']).to have_attributes(kind: :structural, state: :fixed)
+    expect(es.find { |e| e.label.end_with?('phase') }).to have_attributes(kind: :default, state: :rebuild, relevance: 3) # (a saw's phase the code left out)
+    es.reject { |e| e.kind == :structural }.each do |e|
+      expect(e.param).to be_a(MB::Sound::Param), "#{e.label}: #{e.param.inspect}"
+      expect(e.range_from).not_to eq(:guess), e.label
+    end
+    expect(Ractor.shareable?(es)).to eq(true)
+
+    # (the same Entries again while nothing changed)
+    expect(g.entries(s, :x)).to eq(es)
+  end
+
+  it 'reads defaults a node does not show from its DSL method (a compressor\'s knee), with ranges' do
+    _s, _g, es = setup(->(c) { c.synth(voices: 1) { |v| v.hz.saw * v.amp_env(0.01, 0.1, 0.5, 0.2) }.compress(threshold: -20.db) })
+    knee = es.find { |e| e.label.end_with?('knee') }
+    expect(knee).to have_attributes(kind: :default, state: :rebuild, value: 6.0, range_from: :setting)
+    expect(MB::Sound::Param.magnitude(knee.param.range.end).to_f).to eq(24.0)
+    expect(knee.line).to match(/\Abind :x, compress: :knee/)
+  end
+
+  it "puts a kit voice's tune, decay, and level first, labeled without the voice's name" do
+    _s, _g, es = setup(:funk_kit)
+    kick = es.select { |e| e.name.to_s.start_with?('x/kick_') }
+    expect(kick.map(&:label)).to include('tune', 'decay', 'level')
+    expect(kick.select { |e| %w[tune decay level].include?(e.label) }.map(&:relevance).uniq).to eq([1])
+    expect(kick.reject { |e| %w[tune decay level].include?(e.label) }.map(&:relevance).uniq).not_to include(1)
+  end
+
+  it 'writes through one journaled line: a literal binds and turns, then is a live knob, marked touched' do
+    s, g, es = setup(:clean_reese, clip: MB::Sound.seq(MB::Sound::C3).n4.loop)
+    attack = es.find { |e| e.label == 'attack' }
+    take = MB::Sound::Take.new(session: s)
+    before = MB::Sound::Take.active
+    MB::Sound::Take.instance_variable_set(:@current, take)
+    begin
+      MB::Sound::Session.with_context(session: s) { inspect.write(s, attack, 0.02) }
+    ensure
+      MB::Sound::Take.instance_variable_set(:@current, before)
+    end
+    expect(take.lines.map(&:code)).to eq(['bind :x, env: :attack, on: :now; turn :"x/attack", 0.02'])
+    4.times { s.process_buffer }
+    expect(s.knob_named(:"x/attack").value).to be_within(1e-12).of(0.02)
+
+    after = g.entries(s, :x).find { |e| e.name == :"x/attack" }
+    expect(after).to have_attributes(kind: :written, state: :live, touched: true, value: 0.02, id: [:knob, :"x/attack"])
+    expect(g.entries(s, :x).reject { |e| e.name == :"x/attack" }.map(&:touched).uniq).to eq([false])
+
+    # (a knob turns with one turn line)
+    MB::Sound::Session.with_context(session: s) { inspect.write(s, after, 0.03) }
+    4.times { s.process_buffer }
+    expect(s.knob_named(:"x/attack").value).to be_within(1e-12).of(0.03)
+
+    fixed = g.entries(s, :x).find { |e| e.state == :fixed }
+    expect { inspect.write(s, fixed, 1) }.to raise_error(ArgumentError, /is fixed/)
+  end
+
+  # (surface-hands-on-2's sweep: braam's and sine_sub's graph documents
+  # have a param named like their `saw` call; `bind :t, saw: :phase` read
+  # as the param :saw following a knob :phase)
+  it "binds a call named like a graph document's param (braam's saw phase)" do
+    s, _g, es = setup(:braam)
+    phase = es.find { |e| e.line == 'bind :x, saw: :phase' }
+    expect(phase).not_to be_nil
+    MB::Sound::Session.with_context(session: s) { inspect.write(s, phase, 0.25) }
+    s.process_buffer
+    expect(s.knob_named(phase.name).value).to be_within(1e-12).of(0.25)
+    expect(s.knob_named(:phase)).to be_nil # (no knob :phase was made to follow)
+  end
+
+  # (the maintainer, 2026-12-14, for tempo knobs: "Stepped musical values:
+  # 1/64 to 1 bar, straight, dotted, triplet; one value per detent")
+  it 'gives a tempo length its musical lengths as choices, one per detent' do
+    s = MB::Sound
+    ranged, from = s::Param.value_range(:time, 3.n16)
+    expect(from).to eq(:musical)
+    list = ranged.range
+    expect(list.first).to eq(1.n64)
+    expect(list.last).to eq(1.n1)
+    expect(list).to include(1.n16, 3.n32, 1.n12, 3.n16, 1.n6, 2.n3)
+    expect(list.map { |d| s::Param.magnitude(d) }).to eq(list.map { |d| s::Param.magnitude(d) }.sort)
+    param = s::Param.new(name: :time, default: ranged)
+    i = list.index(3.n16)
+    step = 1.0 / (list.length - 1)
+    expect(param.value(param.position(3.n16) + step)).to eq(list[i + 1])
+    expect(param.value(param.position(3.n16) - step)).to eq(list[i - 1])
+    expect(s::Param.for_value(:time, 5.n16).range).to include(5.n16) # (a length off the list joins it)
+  end
+
+  # (his note: "tune within 50ms or better at 750ms"; a position step was
+  # +194 ms on a 0.1 ms..10 s attack and 40 ms on a linear 0.01..2 s decay)
+  it 'steps arrow keys on times and frequencies by a ratio of the value, under 50 ms a press at 750 ms' do
+    turned = MB::Sound::UI::KnobTurns.method(:turned)
+    step = MB::Sound::UI::KnobTurns::STEP
+    {
+      :"x/attack" => MB::Sound::Param.for_value(:attack, 0.75),
+      :"x/release" => MB::Sound::Param.for_value(:release, 0.75),
+      :"x/filter_decay" => (0.01..2.0).at(0.75), # (a preset's declared linear time)
+    }.each do |name, default|
+      spec = MB::Sound::GraphNode::Knob::Spec.new(name: name, default: default)
+      up = turned.(spec, 0.75, step)
+      down = turned.(spec, 0.75, -step)
+      expect(up - 0.75).to be_between(0.001, 0.05), name.to_s
+      expect(0.75 - down).to be_between(0.001, 0.05), name.to_s
+      expect(up / 0.75).to be_within(1e-3).of(2**(1 / 24.0)), name.to_s
+      fine = turned.(spec, 0.75, -MB::Sound::UI::KnobTurns::FINE)
+      expect(0.75 / fine).to be_within(1e-3).of(2**(1 / 240.0)), name.to_s
+    end
+    cut = MB::Sound::GraphNode::Knob::Spec.new(name: :"x/cutoff", default: (20.0..20000.0).at(1000.0))
+    expect(turned.(cut, 1000.0, step) / 1000.0).to be_within(1e-3).of(2**(1 / 24.0))
+    spec = MB::Sound::GraphNode::Knob::Spec.new(name: :"x/attack", default: MB::Sound::Param.for_value(:attack, 0.75))
+    # (a plain 0..1 knob still steps its position)
+    mix = MB::Sound::GraphNode::Knob::Spec.new(name: :"x/mix", default: (0.0..1.0).at(0.5))
+    expect(MB::Sound::UI::KnobTurns.turned(mix, 0.5, MB::Sound::UI::KnobTurns::STEP)).to be_within(1e-9).of(0.52)
+    # (a time at zero steps its position, a ratio can't leave zero)
+    expect(MB::Sound::UI::KnobTurns.turned(spec, 0.0, MB::Sound::UI::KnobTurns::STEP)).to be > 0
+  end
+end
+
+# The entries sweep (live-params-1): every shipped instrument's entries
+# (the first ones and the kits always; the rest in the slow tier) have
+# unique ids and names, labels unique within a section and drum voice, a
+# Param on every setting that turns, and a range that isn't a guess except
+# for the listed internals.  A new DSL setting without a range, a label
+# clash, or an error while gathering (the gatherer leaves a track without
+# entries then) fails here.
+RSpec.describe('Inspector entries sweep (live-params-1)', :aggregate_failures) do
+  ALL_INSTRUMENTS = MB::Sound::Library.index.entries(kind: :instrument).map(&:name)
+  KITS = %i[funk_kit clack_kit jungle_perc dnb_drums].freeze
+  # Instruments whose idle graph doesn't build (nothing to list), with why.
+  NO_ENTRIES = { funk_perc: 'its patch does not build from a test note (an idle track shows an error)' }.freeze
+  # Entry labels whose range is a guess, with why.
+  GUESSED = {
+    'constant' => "Notes#lfo's offset: an internal of the voice lfo (inspect_editability_spec's KNOWN)",
+    'lfo constant' => 'the same, labeled with its row', 'lfo2 constant' => 'the same, a second lfo row',
+  }.freeze
+
+  after { MB::Sound.rewind }
+
+  (ALL_INSTRUMENTS.first(8) | KITS | SlowTier.slow_tier(ALL_INSTRUMENTS, keep: 0)).each do |inst|
+    next if NO_ENTRIES.key?(inst)
+
+    it "gathers #{inst}'s entries" do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      begin
+        MB::Sound::Session.with_context(session: s) { MB::Sound.track(:x, inst) }
+        g = MB::Sound::UI::Inspect::Gatherer.new
+        info = g.call(s, { track: :x })
+        expect(info.error).to be_nil
+        es = info.nodes.flat_map(&:entries)
+        expect(es).not_to be_empty
+        expect(es.map(&:id).uniq.length).to eq(es.length)
+        named = es.filter_map(&:name)
+        expect(named.uniq.length).to eq(named.length), named.tally.select { |_, v| v > 1 }.inspect
+        es.group_by { |e| [info.nodes[e.row].section, info.nodes[e.row].voice] }.each do |key, l|
+          clash = l.map(&:label).tally.select { |_, v| v > 1 }
+          expect(clash).to be_empty, "#{key.inspect}: #{clash.keys.join(', ')}"
+        end
+        es.each do |e|
+          next if e.kind == :structural || !e.value.is_a?(Numeric)
+
+          expect(e.param).not_to be_nil, "#{e.label} (#{e.kind}, #{e.state}) has no Param"
+          expect(e.range_from == :guess && !GUESSED.key?(e.label)).to eq(false), "#{e.label}: its range is a guess (Param::Settings has no entry)"
+        end
+        expect(es.reject { |e| Ractor.shareable?(e) }.map(&:label)).to eq([])
+      ensure
+        s.close
+      end
+    end
+  end
+end

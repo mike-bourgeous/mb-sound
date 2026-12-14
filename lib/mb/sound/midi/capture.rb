@@ -116,6 +116,9 @@ module MB
           }
           lanes = cc ? Sequence::ControlLane.from_events(events, start, stop, cc: cc, sustain: sustain, channel: channel, length: length) { |p| (phase ? p : p - from) % length } : []
           clip = Sequence::Clip.new(seq_events, length: length, loop: loop, align: loop ? align : :timeline, performed: true, controls: lanes)
+          # (notes played are written in the session key where the window
+          # starts, as a seq typed then would be; Sequence::Keyed)
+          clip = Sequence::Keyed.written(clip, Sequence::Keyed.implied(from)) if Sequence::Keyed.tonal?(seq_events)
           cc == :fit ? clip.fit_controls : clip
         end
       end

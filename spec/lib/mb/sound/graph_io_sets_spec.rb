@@ -98,7 +98,7 @@ RSpec.describe('set documents', :aggregate_failures) do
 
       bpm 132
       master_gain 1.0
-      bass_a = acid(A1, Rest, !A1, ~C2, Rest, G1, E1, Rest).loop.named(:bass_a)
+      bass_a = acid(A1, Rest, !A1, ~C2, Rest, G1, E1, Rest, key: :c).loop.named(:bass_a)
       bass_b = bass_a.transpose(5).named(:bass_b)
       lead_1 = events([0r, 1/8r, 69, 0.8], [3/8r, 1/8r, 72, 0.6], length: 1/2r, loop: true).named(:lead_1)
       beat = grid(16, kick: "x...x...x...x...", hat: "..x...x...x...x.").loop.named(:beat)
@@ -557,7 +557,7 @@ RSpec.describe('set documents', :aggregate_failures) do
       2.times { a.process_buffer }
     }
     text = io.dump(a.arrangement, name: 'pump')
-    expect(text).to include("pump = seq(C4, Rest).n8.loop\ntrack(:pump, pump, trigger: true) { |c|\n  c.trigger\n}\n")
+    expect(text).to include("pump = seq(C4, Rest, key: :c).n8.loop\ntrack(:pump, pump, trigger: true) { |c|\n  c.trigger\n}\n")
 
     b = session
     io.load(text, session: b)
@@ -572,7 +572,7 @@ RSpec.describe('set documents', :aggregate_failures) do
       'track(:lead, q: 1) { |c| c.number * c.gate * 0.001 }',
       'track(:keys, q: 1) { |c| c.number * c.gate * 0.001 }',
       'track(:pad, q: 1) { |c| c.number * c.gate * 0.001 }',
-      'riff = seq(C4, E4, G4, nil).n4.loop.named(:riff)',
+      'riff = seq(C4, E4, G4, nil, key: :c).n4.loop.named(:riff)',
       'wire :lead, riff.stream.echo(1.n8, 2, pitch: 7.st).transpose(2)',
       'wire :keys, MB::Sound::Session.current.midi_in.stream.arp(:up, 16)',
       "wire :pad, midi_file(#{MidiWriter.reese_song(tmp_path('reese.mid')).inspect}, loop: true).transpose(-12)",
@@ -582,7 +582,7 @@ RSpec.describe('set documents', :aggregate_failures) do
     within(a) { lines.each { |l| b.eval(l) } }
     text = nil
     expect { text = io.dump(a.arrangement, name: 'wired') }.to output(/track :keys's wire \(live MIDI arp\(:up, n16\)\) is a live stream/).to_stderr
-    expect(text).to include("riff = seq(C4, E4, G4, nil).n4.loop.named(:riff)\n")
+    expect(text).to include("riff = seq(C4, E4, G4, nil, key: :c).n4.loop.named(:riff)\n")
     expect(text).to include("\nwire :lead, riff.stream.echo(1.n8, 2, pitch: 7.st).transpose(2)\n")
     expect(text).to match(/^# wire :keys, \.\.\. \(live MIDI arp\(:up, n16\): a live stream, not saved; takes replay it\)$/)
     expect(text).to include("# WARNING(graph-io): track :keys's wire (live MIDI arp(:up, n16)) is a live stream; set documents don't save it")
@@ -604,7 +604,7 @@ RSpec.describe('set documents', :aggregate_failures) do
     lines = [
       'track(:lead, q: 1) { |c| c.number * c.gate * 0.001 }',
       'track(:keys, q: 1) { |c| c.number * c.gate * 0.001 }',
-      'riff = seq(C4, E4, G4, nil).n4.loop.named(:riff)',
+      'riff = seq(C4, E4, G4, nil, key: :c).n4.loop.named(:riff)',
       'wire :lead, riff.stream(channel: 2).channel(2).rechannel(10).chance(cc(1, channel: 3, default: 127))',
       'wire :keys, riff.stream.channel([1, 3]).to_channel(1)',
     ]

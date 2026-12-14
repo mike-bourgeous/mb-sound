@@ -375,7 +375,7 @@ RSpec.describe('MIDI clip operations on streams', :midi_transforms, :aggregate_f
       g = gen.ghost_chords(1, 4, 7, 6, scale: s.scale(:minor, :a), tie: :down)
       expect(g.length).to eq(gen.length)
       repeated = nil
-      expect { repeated = gen.repeat(4) }.to output(/finite/).to_stderr
+      expect { repeated = gen.repeat(4) }.not_to output.to_stderr # (bg and swap say it stops; take-friction-2)
       unrolled = repeated.ghost_chords(1, 4, 7, 6, scale: s.scale(:minor, :a), tie: :down)
       expect((0..3).flat_map { |c| nums(g.events_for(c)) }).to eq(nums(unrolled.events))
       expect(nums(g.events_for(17))).not_to eq(nums(gen.events_for(17))) # not just cycle 0
@@ -411,7 +411,7 @@ RSpec.describe('MIDI clip operations on streams', :midi_transforms, :aggregate_f
 
     it 'round-trips clip operations through recipes and graph documents' do
       c = s.seq(s::C4, s::E4).n8.loop.transpose(2, scale: s.scale(:minor, :a)).shift(1.n16).ratchet(2, rate: 1.n32).legato(1.n32)
-      expect(c.to_ruby).to eq('seq(C4, E4).n8.loop.transpose(2, scale: scale(:minor, A4)).shift(1.n16).ratchet(2, rate: 1.n32).legato(1.n32)')
+      expect(c.to_ruby).to eq('seq(C4, E4, key: :c).n8.loop.transpose(2, scale: scale(:minor, A4)).shift(1.n16).ratchet(2, rate: 1.n32).legato(1.n32)')
       text = "graph 3\nseq(C4, E4).n8.loop.bake(echo(1.n8, 1).swing(0.6).ratchet(2, rate: 1.n32).ghost_chords(1, 4)).synth { |v| v.hz.saw }\n"
       g = MB::Sound::GraphIO.load(text)
       expect(g.to_ruby).to include('bake(echo(1.n8, 1).swing(0.6).ratchet(2, rate: 1.n32).ghost_chords(1, 4))')
