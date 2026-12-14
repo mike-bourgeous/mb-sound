@@ -48,16 +48,15 @@ module MB
         VOICES = 16
 
         # The kits' one setting (ux-friction-4, the maintainer's take of
-        # 2026-11-21: `L.kit.jazz.tune(-3)` and `.transpose(-3)`, to pitch
-        # the kit down without changing which drum a key plays): every
-        # drum's pitch in semitones (fractions are cents), the sampler
-        # voices' +transpose:+.  A track playing the kit gets it as the
-        # knob :"drums/tune" (Arrangement::TrackKnobs; read while the kit
-        # builds, so a turn rebuilds the track).  The fallback drum
-        # machines keep their pitch (their voices have tune knobs of their
-        # own, in Hz).
-        TUNE = Param.declare(:tune, 0.0, range: -24.0..24.0, unit: 'semitones',
-                             description: 'Pitch of every drum in semitones (which drum each key plays stays)')
+        # 2026-11-21: `L.kit.jazz.tune(-3)`, to pitch the kit down without
+        # changing which drum a key plays): every drum's pitch in semitones
+        # (fractions are cents), the sampler voices' +transpose:+ (or a
+        # fallback machine's +tune:+).  A track playing the kit gets it as
+        # the knob :"drums/tune" (Arrangement::TrackKnobs; read while the
+        # kit builds, so a turn rebuilds the track); `L.kit.jazz.tune(-3)`
+        # on the creation line is its start value (kit-tune-1).  The drum
+        # machines share it (Drums::KitSettings::TUNE).
+        TUNE = KitSettings::TUNE
 
         class << self
           # Whether #notice, #tune_notice, and #missing_notice print (once
@@ -99,17 +98,18 @@ module MB
 
         # The kit +kind+ playing +source+ (a clip, MIDI source): the
         # SoundFont kit's sampler, else the fallback machine, printing the
-        # notice once (see #notice).  +tune+ (semitones: a number, or a
-        # param or knob read now; see TUNE) pitches every drum of a
-        # SoundFont kit; the machines play at their own pitch, saying so
-        # once in the console (#tune_notice).
+        # notice once (see #notice).  +tune+ (semitones: a number, an
+        # Interval, or a param or knob read now; see TUNE and
+        # Drums.kit_tune) pitches every drum, the SoundFont's samples
+        # through the sampler's +transpose:+, a fallback machine through
+        # its own +tune:+ (kit-tune-1; before, the machines kept their
+        # pitch with a line saying so).
         def play(kind, source, tune: 0)
-          tune = GraphNode.build_value(tune).to_f
+          tune = Drums.kit_tune(tune)
           inst = instrument(kind)
           if inst.is_a?(Symbol)
             notice(kind)
-            tune_notice(kind, inst) unless tune.zero?
-            return MB::Sound.public_send(inst, source)
+            return tune.zero? ? MB::Sound.public_send(inst, source) : MB::Sound.public_send(inst, source, tune: tune)
           end
           missing_notice(kind, inst, source)
           tune.zero? ? inst.sampler(source, voices: VOICES) : inst.sampler(source, voices: VOICES, transpose: tune)
@@ -159,20 +159,6 @@ module MB
           v = RubyValue.text(t == t.round ? t.round : t)
           "; tuned: track :drums, L.kit.#{kind}, then turn :\"drums/tune\", #{v} (the kit's tune knob), " \
             "or in a patch track(:drums) { |c| L.kit.#{kind}.(c, tune: #{v}) }"
-        end
-
-        # The line saying the fallback +machine+ playing +kind+ keeps its
-        # pitch, printed once per kind and process (as #notice).  Returns
-        # the message printed, or nil.
-        def tune_notice(kind, machine)
-          return nil unless enabled
-          key = [kind.to_sym, :tune]
-          first = LOCK.synchronize { (@noticed ||= {}).key?(key) ? false : (@noticed[key] = true) }
-          return nil unless first
-          msg = "kit(#{kind.to_sym.inspect}): tune pitches SoundFont kits; the #{machine} playing instead keeps its pitch " \
-                "(its voices have tune knobs in Hz: #{machine}(clip, kick: { tune: 50 }))"
-          warn msg
-          msg
         end
 
         # The line saying +kind+ has no installed font: the package to

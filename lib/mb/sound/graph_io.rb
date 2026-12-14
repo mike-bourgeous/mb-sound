@@ -163,6 +163,13 @@ module MB
       # outside its runtime subset; `it` was refused); older documents had
       # no effect blocks (a set holding one couldn't be saved), so nothing
       # older changes.
+      # Format 28 (kit-tune-1, 2026-12-13): a track playing a kit entry
+      # given settings its knobs don't hold saves the entry as Ruby
+      # (`track :drums, drums, L.kit.tr909.transpose(2)`; the tune and
+      # voice settings save as the track's knob lines, so a plain
+      # `L.kit.tr909.tune(-6)` still saves as :tr909); older mb-sound
+      # refuses L.kit in documents, and older documents had no such
+      # entries, so nothing older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -194,6 +201,7 @@ module MB
         25 => :seq_literals,
         26 => :midi_params,
         27 => :fx_blocks,
+        28 => :kit_entries,
       }.freeze
       FORMAT = FORMATS.keys.max
 

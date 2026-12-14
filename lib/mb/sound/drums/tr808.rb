@@ -231,7 +231,14 @@ module MB
         # MB::Sound.seed).  Each voice's noise derives from it (voice i is
         # built in MB::Sound.with_seed(seed + 1 + i), i in VOICES order;
         # 2026-10-10), so one seed repeats the whole kit.
-        def kit(source, accent: DEFAULT_ACCENT, velocity_curve: nil, only: nil, map: {}, more_cowbell: nil, skip_idle: true, outputs: :mix, seed: nil, **settings)
+        #
+        # +tune:+ is the whole kit's tune in semitones (kit-tune-1; a number,
+        # an Interval, or a param or knob read while the kit builds; see
+        # Drums.kit_tune): every voice's tune (all in Hz) moves by 2 **
+        # (semitones / 12), the hats and cymbal still sharing a bank.  At 0
+        # (the default) the voices build exactly as before.
+        def kit(source, accent: DEFAULT_ACCENT, velocity_curve: nil, only: nil, map: {}, more_cowbell: nil, skip_idle: true, outputs: :mix, seed: nil, tune: 0,
+                **settings)
           unless OUTPUTS.include?(outputs)
             raise ArgumentError, "Unknown outputs: #{outputs.inspect} (outputs: #{OUTPUTS.map(&:inspect).join(', ')})"
           end
@@ -242,6 +249,15 @@ module MB
             [key, k]
           }
           settings[:cowbell] = TR808.more_cowbell(settings[:cowbell] || {}, more_cowbell) if more_cowbell
+          ratio = Drums.tune_ratio(Drums.kit_tune(tune))
+          unless ratio == 1
+            settings = VOICES.to_h { |v, defaults|
+              k = settings.fetch(v, {})
+              next [v, k] unless defaults.key?(:tune)
+              t = Drums.hz(k.fetch(:tune, defaults[:tune]))
+              [v, k.merge(tune: t * ratio)]
+            }.reject { |_, k| k.empty? }
+          end
 
           sources = voice_sources(source, only: only, map: map, early_flam: Drums.flams?(source) ? Machine::DEFAULT_FLAM : nil)
           raise SourceMismatch, "Nothing in #{source} plays a TR-808 voice" if sources.empty?
@@ -341,7 +357,12 @@ module MB
             VOICES.each do |name, defaults|
               aliases = ALIASES.select { |_, v| v == name }.keys
               b.voice(name, **defaults, gm: GM_MAP[name], as: aliases) do |h|
-                knobs = PITCHED.include?(name) ? h.knobs.merge(tune: h.pitched(h.knobs[:tune])) : h.knobs
+                # (the whole kit's tune moves every voice with a tune, the
+                # hits' pitch marks only the pinged ones; Hit#retuned)
+                knobs = if PITCHED.include?(name) then h.knobs.merge(tune: h.pitched(h.knobs[:tune]))
+                        elsif h.knobs.key?(:tune) && h.kit_tune != 0 then h.knobs.merge(tune: h.retuned(h.knobs[:tune]))
+                        else h.knobs
+                        end
                 Build.public_send(name, h.trigger, **knobs, level: 1.0)
               end
             end

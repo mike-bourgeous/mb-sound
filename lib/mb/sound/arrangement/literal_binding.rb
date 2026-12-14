@@ -343,14 +343,8 @@ module MB
         def kit_range(t)
           return nil unless t.kind == :call && t.slot[0] == :kw && t.slot[2]&.length == 1 && t.param.to_s.end_with?("_#{t.slot[2][0]}")
           return t.range if t.range
-          setting = t.slot[2][0]
-          v = Param.magnitude(t.value).to_f rescue (return nil)
-          case setting
-          when :tone, :snappy, :punch, :drive, :attack, :sigh then 0.0..1.0
-          when :level then 0.0..2.0
-          when :tune then v.abs < 30 ? -24.0..24.0 : 20.0..2000.0
-          when :decay then Param.name_entry(:decay)&.dig(:range)
-          end
+          # (one rule with a track's kit knobs: Drums::KitSettings.range)
+          Drums::KitSettings.range(t.slot[2][0], t.value)
         end
 
         # [slot, value] for a setting +param+ of +node+ that +call+ (the

@@ -1,0 +1,195 @@
+module MB
+  module Sound
+    module Library
+      # Kit entries given settings ahead (kit-tune-1, 2026-12-13; the
+      # maintainer: "I want a kick drum or a drum kit on a track, and I want
+      # to tune the kit or the kick on the line where I create it"; his
+      # guesses `L.kit.tr909.tune(-6)`, `L.kit.tr909.call(kick: { tune: 50
+      # })`, `L.kit.fit909_kick.transpose(-4)`, `.call.tune(-4)`).  A kit
+      # entry (L.kit: drum machines, fitted designs, kits by kind) takes:
+      #
+      # - `.tune(semitones)`: the whole kit's tune (Drums::KitSettings::TUNE:
+      #   every drum's pitch; a number, fractions are cents, or an Interval);
+      # - `.transpose(step)`: moves the notes coming in by +step+ keys, so
+      #   each rhythm plays the drum that far away ("Transposing a kit is
+      #   sometimes done intentionally to move rhythms to different drums";
+      #   Clip#transpose, Sequence::Kit#transpose, MIDI::Stream#transpose);
+      # - `.(kick: { decay: 0.8 }, shuffle: 2)` without a clip: settings for
+      #   when it plays (partial application).
+      #
+      # Each returns the entry with those settings given (Entry#given), so
+      # they chain in any order (`L.kit.tr909.tune(-6).transpose(2)`) and a
+      # track plays it: `track :drums, L.kit.tr909.tune(-6)`.  Calling it
+      # with a source builds the kit with the given settings first, then the
+      # call's own (`L.kit.tr909.tune(-6).(clip, kick: { decay: 0.8 })`).
+      # On a track, the given numbers are where the track's knobs start
+      # (:"drums/tune", :"drums/kick/decay"; Entry#params,
+      # Arrangement::TrackKnobs).
+      module KitEntry
+        # Settings a kit entry keeps as given that aren't the kit's own
+        # keywords: :transpose (applied to the source; see .source_for).
+        OWN = %i[transpose].freeze
+
+        module_function
+
+        # +entry+ with the whole kit's tune +semitones+ (see the module).
+        def tune(entry, semitones = (no_value = true))
+          if no_value
+            raise ArgumentError, "#{text(entry)}.tune takes semitones: #{entry.head_path}.tune(-6) (fractions are cents; 35.cents works too)"
+          end
+          MB::Sound::Drums.kit_tune(semitones) # (checks it)
+          v = semitones.is_a?(MB::Sound::Interval) ? semitones.semitones : semitones
+          with(entry, tune: v)
+        end
+
+        # +entry+ with its source's notes moved by +step+ (added to any step
+        # given before; see the module).
+        def transpose(entry, step = (no_value = true))
+          if no_value
+            raise ArgumentError, "#{text(entry)}.transpose takes a step: #{entry.head_path}.transpose(2) " \
+                                 '(moves each rhythm 2 keys up, onto another drum; .tune(2) pitches the drums instead)'
+          end
+          step = step.semitones if step.is_a?(MB::Sound::Interval)
+          unless step.is_a?(Numeric) && step.real?
+            raise ArgumentError, "#{text(entry)}.transpose takes a number of keys (got #{step.inspect}): #{entry.head_path}.transpose(2)"
+          end
+          before = entry.given[:transpose] || 0
+          total = before + step
+          total = total.to_i if total.is_a?(Float) && total == total.round && !step.is_a?(Float)
+          with(entry, transpose: total)
+        end
+
+        # What Entry#call does for kit +entry+: without arguments (or with
+        # settings only), the entry with those settings given; with a
+        # source, the kit built with the given settings, then +kwargs+.
+        def call(entry, args, kwargs, &block)
+          return with(entry, kwargs) if args.empty? && block.nil?
+
+          source, *rest = args
+          merged = merge(MB::Sound::Drums::KitSettings.nest(entry.given.except(*OWN)), MB::Sound::Drums::KitSettings.nest(kwargs))
+          [source_for(entry, source), *rest, merged]
+        end
+
+        # +source+ with +entry+'s given transpose applied (the notes go to
+        # the drums that many keys away), else +source+.
+        def source_for(entry, source)
+          step = entry.given[:transpose]
+          return source if step.nil? || step == 0 || source.nil?
+
+          case source
+          when Sequence::Kit
+            # (unnamed rows, as a drum machine's shuffle leaves them: a swap
+            # makes the transform again from the new kit's rows)
+            Sequence::Kit.new(source.transposed_rows(step), row_names: false)
+          when Sequence::Clip, MIDI::Stream then source.transpose(step)
+          else
+            stream = MIDI::Stream.for(source) rescue nil
+            unless stream
+              raise ArgumentError, "#{text(entry)} moves notes, and #{source.class.name.split('::').last} has none to move " \
+                                   '(give a clip, a grid, or a MIDI source)'
+            end
+            stream.transpose(step)
+          end
+        end
+
+        # +entry+ with +settings+ given on top of those it has (voice
+        # Hashes merged setting by setting; voice aliases read as their
+        # voices: `bd:` is the kick), checked against the kit's voices and
+        # settings where the entry knows them.
+        def with(entry, settings)
+          return entry if settings.empty?
+
+          settings = normalize(entry, settings)
+          entry.with(given: Library.deep_freeze(merge(entry.given, settings)))
+        end
+
+        # The entry's knob params with given numbers as their defaults (see
+        # Entry#params): a given setting that isn't a number (a node, an
+        # LFO) is no knob (it plays as given), and a range widens to hold a
+        # given number outside it.
+        def params(entry, params)
+          given = MB::Sound::Drums::KitSettings.flatten(entry.given.except(*OWN))
+          return params if given.empty?
+
+          params.each_with_object({}) do |(name, prm), out|
+            next out[name] = prm unless given.key?(name)
+
+            v = given[name]
+            v = v.semitones if v.is_a?(MB::Sound::Interval)
+            next unless v.is_a?(Numeric) && v.real?
+
+            r = prm.range
+            if r && prm.bounded?
+              lo = [MB::Sound::Param.magnitude(r.begin).to_f, v.to_f].min
+              hi = [MB::Sound::Param.magnitude(r.end).to_f, v.to_f].max
+              r = lo..hi
+            end
+            out[name] = MB::Sound::Param.new(name: name, default: v.to_f, range: r, curve: prm.curve, unit: prm.unit, description: prm.description)
+          end
+        end
+
+        # Ruby for +entry+ with its given settings: `L.kit.tr909.tune(-6)`,
+        # `L.kit.tr909.transpose(2).(kick: { decay: 0.8 })`.
+        def text(entry, given = entry.given)
+          out = +entry.head_path
+          out << ".tune(#{RubyValue.text(given[:tune])})" if given.key?(:tune)
+          out << ".transpose(#{RubyValue.text(given[:transpose])})" if given.key?(:transpose)
+          rest = given.except(:tune, :transpose)
+          out << ".(#{RubyValue.kwargs(rest) { |x| RubyValue.text(x) || x.inspect }})" unless rest.empty?
+          out
+        end
+
+        # Ruby for +entry+ in a set document: the settings given that its
+        # track's knobs don't hold (a transpose, a shuffle; the tune and the
+        # voices' numeric settings are knobs, saved as knob lines), or nil
+        # when the knobs hold them all.  Raises RubyValue::Unprintable for a
+        # setting without Ruby (a node).
+        def saved_text(entry)
+          knobs = entry.with(given: {}).params.keys
+          left = MB::Sound::Drums::KitSettings.flatten(entry.given).reject { |k, v| knobs.include?(k) && v.is_a?(Numeric) }
+          return nil if left.empty?
+          left.each_value { |v| RubyValue.to_ruby(v) }
+          text(entry, MB::Sound::Drums::KitSettings.nest(left))
+        end
+
+        # +a+ and +b+ (settings Hashes) merged, voice Hashes setting by
+        # setting.
+        def merge(a, b)
+          a.merge(b) { |_, x, y| x.is_a?(Hash) && y.is_a?(Hash) ? x.merge(y) : y }
+        end
+
+        # +settings+ with voice keys (and :"voice/setting" keys) as the
+        # design's voice names, checked: unknown voices and settings raise
+        # with the ones there are.  Kits by kind take tune: only.
+        def normalize(entry, settings)
+          settings = MB::Sound::Drums::KitSettings.nest(settings)
+          if entry.family == :installed
+            extra = settings.keys - %i[tune transpose]
+            unless extra.empty?
+              raise ArgumentError, "#{entry.head_path} takes tune: only (got #{extra.map { |k| "#{k}:" }.join(', ')}; " \
+                                   "#{entry.head_path}.tune(-3) pitches every drum)#{Library.suggest(extra.first, [:tune])}"
+            end
+            return settings
+          end
+
+          machine = (MB::Sound::Drums.design(entry) rescue nil) or return settings
+          settings.to_h { |k, v|
+            next [k, v] unless v.is_a?(Hash)
+
+            voice = machine.voice_name(k)
+            unless voice
+              raise ArgumentError, "#{entry.head_path} has no #{k.inspect} voice (voices: #{machine.names.join(', ')})#{Library.suggest(k, machine.names)}"
+            end
+            known = machine.voices[voice].defaults.keys + MB::Sound::Drums::Machine::COMMON_KNOBS
+            bad = v.keys - known
+            unless bad.empty?
+              raise ArgumentError, "The #{entry.head_path} #{voice.to_s.tr('_', ' ')} has no #{bad.first.inspect} setting " \
+                                   "(settings: #{known.join(', ')})#{Library.suggest(bad.first, known)}"
+            end
+            [voice, v]
+          }
+        end
+      end
+    end
+  end
+end

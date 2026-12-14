@@ -156,9 +156,11 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
       MB::Sound.live = true
       expect { kits.play(:acoustic, clip) }.to output(/#{get}/).to_stderr
       expect { kits.play(:acoustic, clip) }.not_to output.to_stderr # (once)
-      # (a tune on the fallback machine: it keeps its pitch, said once)
-      expect { kits.play(:acoustic, clip, tune: -3) }.to output(/kit\(:acoustic\): tune pitches SoundFont kits; the tr909 playing instead keeps its pitch/).to_stderr
-      expect { kits.play(:acoustic, clip, tune: -3) }.not_to output.to_stderr
+      # (a tune on the fallback machine tunes it, silently, as tr909(clip,
+      # tune: -3) does; kit-tune-1: it kept its pitch with a line before)
+      tuned = nil
+      expect { tuned = kits.play(:acoustic, clip, tune: -3) }.not_to output.to_stderr
+      expect(tuned).to be_a(MB::Sound::Drums::Kit)
     ensure
       MB::Sound.live = false
       kits.enabled = false
@@ -270,8 +272,13 @@ RSpec.describe 'SoundFont kits by name and role', :aggregate_failures do
     expect(sine_hz(plain[2400..])).to be_within(5).of(1000)
     expect(sine_hz(low[2400..])).to be_within(5).of(1000 * 2**(-3 / 12.0)) # (the same key's sample, 3 semitones down)
     expect { e.(clip, tun: -3) }.to raise_error(ArgumentError, /takes tune: only \(got tun:\).*tune/m)
-    expect { e.(tune: -3) }.to raise_error(ArgumentError, /turn :"drums\/tune", -3/)
-    expect { MB::Sound.kit(:jazz, tune: -3) }.to raise_error(ArgumentError, /takes no settings.*turn :"drums\/tune", -3/)
+    # (without a clip: the entry with its tune given, the knob's start on a
+    # track; kit(:jazz, tune: -3) is the same; kit-tune-1)
+    expect(e.(tune: -3)).to eq(e.tune(-3))
+    expect(e.tune(-3).given).to eq(tune: -3)
+    expect(MB::Sound.kit(:jazz, tune: -3)).to eq(e.tune(-3))
+    expect(e.tune(-3).params[:tune].default).to eq(-3.0)
+    expect(e.tune(-3).(clip).sample(9600)).to eq(low)
 
     MB::Sound.rewind
     out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)

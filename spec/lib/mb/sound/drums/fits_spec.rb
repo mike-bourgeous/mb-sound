@@ -58,10 +58,13 @@ RSpec.describe(MB::Sound::Drums::Fits, :aggregate_failures) do
     expect(entry.location).to match(%r{\Alib/mb/sound/drums/fits\.rb:\d+\z})
 
     params = entry.params
-    expect(params.keys).to eq(%i[kick_tune kick_decay kick_punch kick_drop kick_drive kick_attack kick_tick])
-    expect(params[:kick_tune].default).to eq(51.328155)
-    expect(params[:kick_tune].range).to eq(30.0..110.0)
-    expect(params[:kick_decay].default).to eq(0.468972)
+    # (the whole kit's tune, then the kick's settings as a track's knobs
+    # name them, :"drums/kick/decay"; kit-tune-1)
+    expect(params.keys).to eq(%i[tune kick/tune kick/decay kick/punch kick/drop kick/drive kick/attack kick/tick kick/level])
+    expect(params[:tune]).to equal(MB::Sound::Drums::KitSettings::TUNE)
+    expect(params[:"kick/tune"].default).to eq(51.328155)
+    expect(params[:"kick/tune"].range).to eq(30.0..110.0)
+    expect(params[:"kick/decay"].default).to eq(0.468972)
     params.each_value { |prm| expect(prm.range).to cover(prm.default), prm.name.inspect }
 
     # The knobs read as on the tr909's kick: the fitted numbers through its

@@ -78,12 +78,10 @@ module MB
       #     bg :drums, L.gen.beat.rock
       def kit(source = nil, name: :kit, **settings, &block)
         if source.is_a?(Symbol) && block.nil?
-          unless settings.empty?
-            hint = Drums::InstalledKits::KINDS.key?(source) ? Drums::InstalledKits.tune_hint(source, settings[:tune]) : ''
-            raise ArgumentError, "kit(#{source.inspect}) takes no settings (got #{settings.keys.map { |k| "#{k}:" }.join(', ')})#{hint}"
-          end
           Drums::InstalledKits.kind(source)
-          return Library.index.lookup(:installed, source)
+          # (`kit(:jazz, tune: -3)` is `L.kit.jazz.tune(-3)`: the entry with
+          # its tune given; kit-tune-1)
+          return Library.index.lookup(:installed, source).call(**settings)
         end
         raise ArgumentError, 'kit needs a block defining its voices (or a kind of kit: kit(:acoustic))' unless block
         machine = Drums::Machine.new(name, &block)
@@ -112,6 +110,9 @@ module MB
     }.each do |name, (tags, about)|
       Library.index.register(Library::Entry.new(
         name: name, kind: :kit, family: :machine, tags: tags, about: about, location: "lib/mb/sound/drum_methods.rb:#{DrumMethods.instance_method(name).source_location[1]}",
+        # (the whole kit's tune and each voice's settings, as a track's
+        # knobs: Drums::KitSettings, Arrangement::TrackKnobs; kit-tune-1)
+        params: -> { Drums::KitSettings.params(name) },
         builder: ->(source = nil, **kw) { MB::Sound.public_send(name, source, **kw) }
       ))
     end
