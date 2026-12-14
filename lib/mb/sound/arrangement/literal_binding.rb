@@ -769,6 +769,7 @@ module MB
           bindings = bindings.freeze
           wrapped.define_singleton_method(:literal_bindings) { bindings }
           wrapped.define_singleton_method(:unbound_patch) { base }
+          wrapped.define_singleton_method(:knob_owner) { base.respond_to?(:knob_owner) ? base.knob_owner : nil }
           wrapped.define_singleton_method(:patch_block) { base.respond_to?(:patch_block) ? base.patch_block : base }
           wrapped.define_singleton_method(:patch_context) { |&blk| LiteralBinding.with_documents(docs) { GraphNode::Recipe.substituting(here.(), &blk) } }
           wrapped.define_singleton_method(:insert_link?) { !link.nil? }
@@ -1059,7 +1060,9 @@ module MB
         clip = tr.clip || PatchCheck.probe
         return LiteralBinding.wrap(tr.patch, t, kname, knob: knob, hits: hits).call(clip) unless LiteralBinding.link_of(t)
 
-        Fx.apply(bound_chain(tr, t, kname, knob: knob, hits: hits), tr.patch.call(clip))
+        chain = bound_chain(tr, t, kname, knob: knob, hits: hits)
+        graph = tr.patch.call(clip)
+        Fx.for_track(tr.name, @session, chain) { Fx.apply(chain, graph) }
       end
 
       # True if graph +roots+ read Session knob +kname+.
