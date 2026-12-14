@@ -20,7 +20,8 @@ module MB
       # noise), :monitor_lost and :monitor_found (the Session's players
       # disagree with the state; see Recording#sync_arms, run after every
       # Session command, undo, redo, and seek), :redefine (the track's
-      # patch changed; a playing monitor was rebuilt).
+      # patch or effect insert changed, or a build knob turned; a playing
+      # monitor was rebuilt: BuildCopies#sync_copies).
       #
       # Invariant (checked by Recording#arm_problems): a track is
       # :monitoring exactly when its monitor player is playing or queued

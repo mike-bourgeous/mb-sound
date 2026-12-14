@@ -145,8 +145,11 @@ module MB
       # out).  On a playing track the change rebuilds it at +point+ (its
       # launch point by default), carrying the instrument's state and
       # spilling the old effect's tail: one command, one undo step; a
-      # stopped track plays it from its next launch.  Returns the journal
-      # entry, or the track's name when nothing was playing.
+      # stopped track plays it from its next launch (also one undo step,
+      # as a stopped track's redefinition is).  An armed track's monitor
+      # and a cued track's copy take the new effects at once
+      # (BuildCopies#sync_copies, at the end of the command).  Returns the journal entry, or the track's name
+      # when nothing was playing.
       def fx(name, value, point = LaunchPoint::NONE)
         tr = tracks[name] or raise ArgumentError, "fx #{name.inspect}: no track #{name.inspect}#{GraphIO.suggest(name, tracks.keys)}"
         raise Fx::Error, Fx.graph_track_message("fx #{name.inspect}", name, tr.graph) unless tr.patch?
@@ -155,19 +158,17 @@ module MB
         end
         chain = Fx.chain(value, track: name)
         chain = nil if chain.empty?
+        return name if (tr.fx || []) == (chain || []) # (the same effects: nothing changes)
+
         playing = tr.clip && @session.playing_after_queue?(name)
-        unless playing && (tr.fx || []) != (chain || []) # (stopped, or the same effects: nothing to rebuild)
-          @mutex.synchronize { tr.fx = chain }
-          return name
-        end
         entry = nil
         @session.command("fx #{name.inspect} -> #{Fx.label(chain)}") {
           before = undo_state
           @mutex.synchronize { tr.fx = chain }
-          entry = rebuild_track(tr, point, nil, carry: true, spill: true)
+          entry = rebuild_track(tr, point, nil, carry: true, spill: true) if playing
           @session.note_undo_extra(self, before, undo_state)
         }
-        entry && @session.journal[entry.seq]
+        playing ? entry && @session.journal[entry.seq] : name
       end
     end
   end
