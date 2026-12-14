@@ -40,7 +40,12 @@ module MB
             raise ArgumentError, "A clip is played by an instrument, slices, a sample, or a drum machine (got #{instrument.class})"
           end
 
-          dup.tap { |c| c.send(:instrument!, instrument) }
+          dup.tap { |c|
+            c.send(:instrument!, instrument)
+            # (a drum machine's notes are its voices and a slice keymap's
+            # its slices: they never move with the session key; Keyed)
+            c.send(:key!, nil) if c.is_a?(Clip) && (instrument.respond_to?(:kit) || instrument.is_a?(Sample::Slices))
+          }
         end
 
         private

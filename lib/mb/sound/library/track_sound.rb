@@ -128,7 +128,7 @@ module MB
           types = doc.respond_to?(:input_types) ? doc.input_types : {}
           stub = doc.inputs.to_h { |i|
             notes = (types[i] || (i == :midi ? :notes : :audio)) == :notes
-            [i, notes ? MB::Sound.seq(MB::Sound::C2.n4).loop : ArrayInput.new(data: [Numo::SFloat.zeros(1)])] # (C2: GM's kick, for kits)
+            [i, notes ? MB::Sound.seq(MB::Sound::C2.n4, key: nil).loop : ArrayInput.new(data: [Numo::SFloat.zeros(1)])] # (C2: GM's kick, for kits)
           }
           GraphIO.load(text, inputs: stub, base_dir: base_dir)
           true

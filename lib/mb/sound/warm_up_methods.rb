@@ -121,7 +121,7 @@ module MB
         env = osc * adsr(0.01, 0.1, 0.5, 0.2, hold: 1000)
         shaped = (env.softclip + env.clip(-0.5, 0.5) + env.abs * 0.1 + env.quantize(0.01)) * lfo
         # Clip-driven voices, as in songs
-        notes = seq(Note.new(48), Note.new(55), nil, Note.new(60)).n16.loop
+        notes = seq(Note.new(48), Note.new(55), nil, Note.new(60), key: nil).n16.loop
         voice = notes.tone.ramp.at(0.5).filter(:lowpass, cutoff: 150 + 1200 * notes.env(0.001, 0.1, 0.1, 0.05), quality: 4) *
           notes.env(0.003, 0.15, 0.6, 0.08)
 
@@ -192,7 +192,7 @@ module MB
       def warm_up_plans(buffer)
         return unless Plan.enabled
 
-        trig = Notes.new(seq(Note.new(48), Note.new(55)).n16.loop).trigger
+        trig = Notes.new(seq(Note.new(48), Note.new(55), key: nil).n16.loop).trigger
         lfo = 0.2.hz.triangle.lfo.at(-20..-6)
         graph = (220.hz.complex_sine.pm(110.hz.sine.reset(trig) * 0.7.hz.lfo.at(0..0.32)).real * (10 ** (lfo / 20)) +
           330.hz.ramp.reset(trig).at(0.2) - 0.5.constant * 165.hz.square.pwm(0.3)) * 0.5
@@ -235,7 +235,7 @@ module MB
                         transport: Sequence::Transport.new)
         Session.with_context(session: s) do
           GraphNode::Recipe.quietly do
-            notes = seq(Note.new(48), Note.new(55), nil, Note.new(60)).n16.loop
+            notes = seq(Note.new(48), Note.new(55), nil, Note.new(60), key: nil).n16.loop
             voice = ->(shape) { ->(n) { n.synth(voices: 2) { |v| v.hz.send(shape) * v.amp_env(0.002, 0.05, 0.6, 0.05) * 0.2 } } }
             fx = [->(x) { x.lp4(900).delay(0.01, feedback: 0.3) }, ->(x) { x.softclip(0.3, 0.6) }]
             s.add(notes.synth(voices: 2) { |v| v.hz.ramp * v.amp_env(0.002, 0.05, 0.6, 0.05) * 0.2 }.slot(:fx, &fx[0]), name: :warm_fx, start_time: 0r)

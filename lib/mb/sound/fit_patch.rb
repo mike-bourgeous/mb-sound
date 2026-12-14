@@ -583,7 +583,7 @@ module MB
       # Loads document +text+ with a clip of CHECK_NOTES and reads a block
       # of it; raises Error (with the text) if it doesn't load or play.
       def check(name, text)
-        clip = MB::Sound.seq(CHECK_NOTES).n4
+        clip = MB::Sound.seq(CHECK_NOTES, key: nil).n4
         g = MB::Sound.keeping_random_state { GraphIO.load(text, inputs: { midi: clip }) }
         g = g.first if g.is_a?(Array)
         g = g.to_a.first if g.respond_to?(:to_a) && !g.respond_to?(:sample)

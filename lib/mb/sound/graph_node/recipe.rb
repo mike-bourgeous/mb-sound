@@ -476,6 +476,17 @@ module MB
             st.drawn = nil
           end
 
+          # Called by a recorded method that took keyword +kwarg+'s +value+
+          # from elsewhere (seq's key: from the session key; seq-key-1): the
+          # call being recorded, if it is one of +names+ and wasn't given
+          # +kwarg+, prints with it, so the graph rebuilds the same anywhere.
+          def implied(names, kwarg, value)
+            return unless @enabled
+            c = state.current
+            return unless c && names.include?(c.name) && !c.kwargs.key?(kwarg)
+            c.kwargs = c.kwargs.merge(kwarg => value)
+          end
+
           # Called by MB::Sound.next_seed: remembers the seed on the call
           # being recorded, and marks the build block invocation that drew it.
           def drew_seed(seed)

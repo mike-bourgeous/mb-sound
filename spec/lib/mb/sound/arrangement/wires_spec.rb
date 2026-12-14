@@ -208,7 +208,7 @@ RSpec.describe(MB::Sound::Arrangement::Wires) do
       perform(s, { 0 => [*setup_lines, 'track(:lead2) { |c| c.number * c.gate }', 'bg :lead, riff, on: :now'] }, 800, binding: b)
       MB::Sound::Session.with_context(session: s) do
         # (the clip as Ruby: its recipe, or its name)
-        layer = /to layer :lead2 on :lead's notes, give it the same clip: bg :lead2, (riff|seq\(C4, E4, G4, nil\)\.n4\.loop\.named\(:riff\)) \(/
+        layer = /to layer :lead2 on :lead's notes, give it the same clip: bg :lead2, (riff|seq\(C4, E4, G4, nil, key: :c\)\.n4\.loop\.named\(:riff\)) \(/
         e = (b.eval('wire :lead, :lead2') rescue $!)
         expect(e).to be_a(ArgumentError)
         expect(e.message).to start_with('wire :lead, :lead2: wire plays a MIDI stream into a track, and :lead2 is a track; ').and match(layer)
