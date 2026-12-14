@@ -39,7 +39,7 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     link = Struct.new(:profile, :model, :received, :feedback) { def ended? = false }.new(profile, model, 12, Struct.new(:sent).new(34))
     allow(MB::Sound::SurfaceMethods).to receive(:console).and_return(Struct.new(:link, :mapper).new(link, mapper))
     MB::Sound::Session.with_context(session: s) do
-      [1, 2].each { |n| now[0] += 1; model.tick(now[0]); mapper.tick(now[0]); model.input(:"fader#{n}", :value, 0.4) } # (first touches: level, tune)
+      [2, 3].each { |n| now[0] += 1; model.tick(now[0]); mapper.tick(now[0]); model.input(:"fader#{n}", :value, 0.4) } # (the kick's level and tune turned)
       now[0] += 3
       model.tick(now[0])
       mapper.tick(now[0])
@@ -49,8 +49,10 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     expect(wide[0]).to start_with('B-Control BCF2000  motors on  in 12 out 34')
     expect(wide[1]).to eq('DESIGN  SOURCE columns (kick, not playing)')
     enc = wide.index { |l| l.start_with?('encoders') }
-    expect(wide[enc]).to match(/\Aencoders  level +tune +decay\* +punch\* +drop\* +drive\* +attack\* +phones +│ +\[2 FILTER\]|\Aencoders  level +tune +decay\*/)
-    expect(wide[enc..enc + 6].join("\n")).not_to include('kick_') # (the shared prefix dropped)
+    # (the kit's own tune and its kick's, kit-tune-1: different labels on
+    # one page, the kick's from its knob's name, :"kick/kick/tune")
+    expect(wide[enc]).to match(/\Aencoders  tune +level +kic tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
+    expect(wide[enc..enc + 6].join("\n")).not_to include('kick_', 'kick/') # (the knob names' shared parts dropped)
     values = wide[enc + 1]
     expect(values).to include('469ms').or include('0.469') # (decay: its value under its name)
     expect(wide.join("\n")).to include('page [●1 SOURCE]', 'user [●FOCUS left]')

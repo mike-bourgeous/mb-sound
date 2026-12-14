@@ -65,8 +65,9 @@ module MB
           cols = mapper.columns.to_h { |n, f, e| [n, [f, e]] }
           texts = mapper.texts
           eight = mapper.page&.eight
-          flabels = labels((1..8).map { |n| cols[n]&.first }, cell - 1)
-          elabels = labels((1..8).map { |n| cols[n]&.last }, cell - 1)
+          knobs = mapper.respond_to?(:column_knobs) ? mapper.column_knobs.to_h { |n, f, e| [n, [f, e]] } : {}
+          flabels = labels((1..8).map { |n| cols[n]&.first }, cell - 1, (1..8).map { |n| knobs[n]&.first })
+          elabels = labels((1..8).map { |n| cols[n]&.last }, cell - 1, (1..8).map { |n| knobs[n]&.last })
 
           grid = []
           grid << [[''.ljust(NAME), :dim], *(1..8).map { |n| [n.to_s.ljust(cell), :dim] }]
@@ -123,10 +124,46 @@ module MB
         # The columns' labels as shown (+names+, nil where nothing is
         # bound) in +fit+ characters: a prefix two or more of them share
         # dropped ("kick_level", "kick_tune" show as level, tune), the words
-        # of one that doesn't fit shortened ("hp cut"), marks kept.  The one
-        # place labels are made short, so it can take the library's own
-        # short labels later.
-        def labels(names, fit = CELL - 1)
+        # of one that doesn't fit shortened ("hp cut"), marks kept, and
+        # every label different from the others (see #distinct; +knobs+ the
+        # columns' knob names).  The one place labels are made short, so it
+        # can take the library's own short labels later (they stay the
+        # fallback).
+        def labels(names, fit = CELL - 1, knobs = [])
+          distinct(shorten(names, fit), knobs, fit)
+        end
+
+        # Labels that repeat on a page made different (surface-hands-on-2,
+        # train 82: a kit's whole "tune" beside its kick's "tune"): each one
+        # whose knob sits under a part of the track's name space takes that
+        # part before it, shortened to fit ("kick/kick/tune" as "kic tune"
+        # beside "kick/tune"'s plain "tune"); any still alike take their
+        # column's number ("3 tune").
+        def distinct(labels, knobs, fit)
+          bare = labels.map { |l| l&.delete_suffix(Mapper::UNBOUND)&.delete_suffix(Mapper::FIXED) }
+          dups = bare.compact.tally.select { |_, c| c > 1 }.keys
+          return labels if dups.empty?
+
+          out = labels.each_with_index.map do |l, i|
+            next l unless l && dups.include?(bare[i])
+
+            mark = l[bare[i].length..]
+            parts = knobs[i] ? (Session::Name[knobs[i]].parts rescue []) : []
+            q = parts.length > 2 ? parts[-2] : nil
+            next l unless q
+
+            room = fit - bare[i].length - mark.length - 1
+            room >= 1 ? "#{q[0, room]} #{bare[i]}#{mark}" : l
+          end
+          again = out.map { |l| l&.delete_suffix(Mapper::UNBOUND)&.delete_suffix(Mapper::FIXED) }
+          left = again.compact.tally.select { |_, c| c > 1 }.keys
+          return out if left.empty?
+
+          out.each_with_index.map { |l, i| l && left.include?(again[i]) ? "#{i + 1} #{l}" : l }
+        end
+
+        # (see #labels: prefixes and long words)
+        def shorten(names, fit)
           words = names.map { |l| l&.delete_suffix(Mapper::UNBOUND)&.delete_suffix(Mapper::FIXED) }
           prefixed = words.compact.filter_map { |w| w[/\A[a-z0-9]+_/] }
           common = prefixed.tally.select { |_, c| c > 1 }.max_by { |_, c| c }&.first

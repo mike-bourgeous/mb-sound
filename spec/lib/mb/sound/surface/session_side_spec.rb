@@ -520,16 +520,21 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
   # within 1.5 s of his hand on them, the first 0.45 s into a pause, sending
   # fader 2 from the top back to where his hand had been when a bind's
   # rebuild landed.)
+  #
+  # Kit voices became knobs since (kit-tune-1), and live-params-1 makes
+  # every literal a knob: first touches that bind will be gone.  The rule
+  # is tested through paths that stay: the Model's sweep in mapper_spec.rb
+  # (HELD_PATHS: page, regather, read-back, revert, preset, compare, follow,
+  # resync, focus, WATCH), and here on real Sessions the second example
+  # (knob turns on other faders, a page change and back, console turns)
+  # stays meaningful after live-params-1; the first (binds and their
+  # rebuilds) holds while unbound literals exist.
   context 'with a hand on a fader' do
-    it 'never moves a fader the hand is on while first touches bind the kit voice\'s params one after another and their rebuilds land' do
-      MB::Sound.rewind
-      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800))
-      @sessions << s
-      MB::Sound::Session.with_context(session: s) do
-        MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
-        MB::Sound.bg(:kick, MB::Sound.grid(kick: '6...5...6...7.2.').loop)
-      end
-      run(s, 4)
+    # Runs +s+ with a mapper on +track+ from 100 s to +until_t+: +moves+
+    # ([[time, fader, position]]) as hands, +acts+ ({ time => Proc }) at
+    # their times; renders in step.  Returns [sends to a fader within HELD
+    # of its own hand, what the mapper said].
+    def hand_run(s, track, moves, acts = {}, until_t: 108.0, page: 0)
       now = [100.0]
       sent = []
       model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, quiet: 0.45, guard: 0.25, clock: -> { now[0] },
@@ -537,30 +542,25 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       side = described_class.new(s)
       said = []
       mapper = MB::Sound::Session.with_context(session: s) do
-        MB::Sound::Surface::Mapper.new(model, side, track: :kick, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
+        MB::Sound::Surface::Mapper.new(model, side, track: track, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
       end
-      expect(mapper.columns.first(7).map { _2 }).to eq(%w[level* tune* decay* punch* drop* drive* attack*])
+      MB::Sound::Session.with_context(session: s) { mapper.page = page }
+      yield mapper if block_given?
       sent.clear
-      # (the hand on fader 2 for 6 s, moving every 40 ms with a 0.5 s pause
-      # each second; first touches on the other faders, 0.3 s each, one a second)
       hand = {}
-      moves = []
-      600.times do |i|
-        t = 100.5 + i * 0.01
-        moves << [t, 2, 0.3 + 0.4 * (i / 600.0)] if i % 4 == 0 && (i % 100) < 50
-      end
-      [1, 3, 4, 5, 6, 7].each_with_index { |n, j| (0..7).each { |k| moves << [101.0 + j + k * 0.04, n, 0.3 + 0.02 * k] } }
-      moves.sort_by!(&:first)
+      moves = moves.sort_by(&:first)
+      acts = acts.sort_by(&:first)
       rendered = 0.0
       under = []
       MB::Sound::Session.with_context(session: s) do
-        while now[0] < 108.0
+        while now[0] < until_t
           now[0] = (now[0] + 0.002).round(6)
           while (m = moves.first) && m[0] <= now[0]
             moves.shift
             model.input(:"fader#{m[1]}", :value, m[2])
             hand[m[1]] = now[0]
           end
+          acts.shift[1].call(mapper) while (a = acts.first) && a[0] <= now[0]
           n0 = sent.length
           model.tick(now[0])
           mapper.tick(now[0])
@@ -571,7 +571,51 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
           end
         end
       end
-      expect(said.grep(/is knob :"kick\/kick_/).length).to eq(7) # (every first touch bound its param)
+      [under, said]
+    end
+
+    # (a hand on +fader+ for 6 s, moving every 40 ms with a 0.5 s pause each second)
+    def held_moves(fader)
+      (0...600).filter_map { |i| [100.5 + i * 0.01, fader, 0.3 + 0.4 * (i / 600.0)] if i % 4 == 0 && (i % 100) < 50 }
+    end
+
+    def playing_session(track, entry, clip)
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800))
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(track, entry)
+        MB::Sound.bg(track, clip)
+      end
+      run(s, 4)
+      s
+    end
+
+    it 'never moves a fader the hand is on while first touches bind params one after another and their rebuilds land' do
+      s = playing_session(:pad, MB::Sound::L.inst.clean_reese, MB::Sound.seq(MB::Sound::F1.n4).loop)
+      # (SOURCE: phase* spread* mix* detune* glide count#; the hand on glide,
+      # first touches on the four unbound ones, 0.3 s each, one a second)
+      moves = held_moves(5)
+      [1, 2, 3, 4].each_with_index { |n, j| (0..7).each { |k| moves << [101.0 + j + k * 0.04, n, 0.3 + 0.02 * k] } }
+      under, said = hand_run(s, :pad, moves) { |m| expect(m.columns.first(6).map { _2 }).to eq(%w[phase* spread* mix* detune* glide count#]) }
+      expect(said.grep(/is knob :"pad\//).length).to eq(4) # (every first touch bound its param)
+      expect(said.grep(/Error/)).to eq([])
+      expect(under).to eq([])
+    end
+
+    it "never moves a fader the hand is on while a kit voice's knobs turn on others, the page changes and back, and the console turns knobs" do
+      s = playing_session(:kick, MB::Sound::L.kit.fit909_kick, MB::Sound.grid(kick: '6...5...6...7.2.').loop)
+      # (SOURCE: the kit's tune, then the kick's knobs: level, tune, decay,
+      # punch, drop, drive; the hand on the kick's tune)
+      moves = held_moves(3)
+      [2, 4, 5, 6].each_with_index { |n, j| (0..7).each { |k| moves << [101.0 + j + k * 0.04, n, 0.3 + 0.02 * k] } }
+      acts = {
+        102.6 => ->(m) { m.page = 1 }, # (FILTER, then SOURCE again: a refresh of every fader)
+        102.9 => ->(m) { m.page = 0 },
+        104.2 => ->(_) { MB::Sound.turn(:"kick/kick/tune", 90) }, # (the console turns the held fader's knob)
+        105.3 => ->(_) { MB::Sound.turn(:"kick/kick/decay", 0.8) },
+      }
+      under, said = hand_run(s, :kick, moves, acts) { |m| expect(m.columns.first(7).map { _2 }).to eq(%w[tune level tune decay punch drop drive]) }
       expect(said.grep(/Error/)).to eq([])
       expect(under).to eq([])
     end

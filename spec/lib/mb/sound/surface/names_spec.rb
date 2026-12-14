@@ -65,6 +65,21 @@ RSpec.describe('Surface control names and the panel map') do
     expect(mix).to include('[●2 SEND A]', 'cue mix')
   end
 
+  # (surface-hands-on-2, train 82: a kit's own tune beside its kick's on
+  # one page, both "tune")
+  it 'makes every label on a page different, from the knobs\' names, then by column' do
+    pm = MB::Sound::Surface::PanelMap
+    kit = %w[tune level tune decay punch drop drive]
+    knobs = [:"kick/tune", *%w[level tune decay punch drop drive].map { |p| :"kick/kick/#{p}" }]
+    expect(pm.labels(kit, 8, knobs)).to eq(['tune', 'level', 'kic tune', 'decay', 'punch', 'drop', 'drive'])
+    expect(pm.labels(kit, 9, knobs)[2]).to eq('kick tune')
+    # (patch params alike: unbound ones keep their marks; two knobs with
+    # the same part before the name take their columns)
+    expect(pm.labels(['q*', 'q*', 'cutoff'], 8, [:"pad/hp/q", :"pad/lp/q", :"pad/cutoff"])).to eq(['hp q*', 'lp q*', 'cutoff'])
+    expect(pm.labels(%w[mix mix], 8, [:"pad/fx/mix", :"pad/fx/mix2"])).to eq(['1 fx mix', '2 fx mix'])
+    expect(pm.labels(%w[mix mix], 8, [nil, nil])).to eq(['1 mix', '2 mix'])
+  end
+
   it 'keeps device numbers out of what people read: help :surface, the actions, the maps, the spoken names, and the mapping errors' do
     texts = [MB::Sound::Help::TOPICS[:surface].about, *MB::Sound::Surface::Mapper::ACTIONS.values, *MB::Sound::Surface::Mapper::ROLES.values]
     %i[design perform mix].each do |f|

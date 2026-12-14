@@ -442,6 +442,15 @@ module MB
           (1..8).map { |n| [n, shown_label(b[:faders][n]), shown_label(b[:encoders][n])] }
         end
 
+        # The knob each column's param is or would be (a bound knob, else
+        # the knob a first touch makes), for labels: [[column, fader knob,
+        # encoder knob]] (nil where there is none).
+        def column_knobs
+          b = @lock.synchronize { @bindings }
+          k = ->(x) { x && (x.knob || (x.respond_to?(:bind_knob) ? x.bind_knob : nil)) }
+          (1..8).map { |n| [n, k.(b[:faders][n]), k.(b[:encoders][n])] }
+        end
+
         # True while DESIGN shows track +name+ (UI::Design.designing?: a
         # rebuild there lands on the next beat).
         def designing?(name) = !@focus.tracks? && !name.nil? && @track == name.to_sym
