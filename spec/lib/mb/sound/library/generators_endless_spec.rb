@@ -37,7 +37,7 @@ RSpec.describe MB::Sound::Library::Generators, 'generators keep playing', :aggre
       # (an output that can't change in place: since ux-friction-10 latency
       # and use_output keep the set otherwise)
       four = MB::Sound::NullOutput.new(channels: 4, sleep: :virtual)
-      expect { MB::Sound.use_output(four) }.to output(/use_output started a new session \(the output couldn't change in place: .*\) without the set: 1 track \(:drums\) dropped/).to_stderr
+      expect { MB::Sound.use_output(four) }.to output(/use_output started a new session \(the output couldn't change in place: .*\) without the set: 1 track \(:drums\)( and \d+ knobs \(.*\))? dropped/).to_stderr
     }.to output(//).to_stdout
     expect(MB::Sound::Session.default.arrangement.tracks).to be_empty
     expect(MB::Sound::Session.left_behind).to eq([:drums])

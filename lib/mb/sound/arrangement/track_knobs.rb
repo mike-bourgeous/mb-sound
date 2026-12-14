@@ -44,6 +44,12 @@ module MB
           # (kits by kind: the SoundFont kit's tune, read while the kit
           # builds, so a turn rebuilds the track; ux-friction-4)
           installed: ->(_entry) { %i[tune] },
+          # (drum machines and fitted kits: the whole kit's tune and each
+          # voice's settings, :"drums/tune" and :"drums/kick/decay"; the
+          # voices read them live, the tune while the kit builds; values
+          # given on the creation line, L.kit.tr909.tune(-6), are where they
+          # start: Library::KitEntry.params; kit-tune-1)
+          machine: ->(entry) { entry.params.keys },
         }.freeze
 
         # Params a family's effect presets don't give that are read as

@@ -73,7 +73,7 @@ module MB
         elsif console && (hint = word_guess(e.name))
           # (bare words and calls alike: `devices`, `unarm :ride`)
           suggestions.replace([hint.call(*(e.is_a?(NoMethodError) ? e.args.first(1) : []))])
-        elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || master_guess(e) || sample_guess(e) || value_guess(e))
+        elsif e.is_a?(NoMethodError) && (hint = node_guess(e) || entry_guess(e) || master_guess(e) || sample_guess(e) || grid_tune_guess(e) || value_guess(e))
           suggestions.replace([hint])
         elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e) || command_keyword_guess(e))
           suggestions.replace([hint])
@@ -414,29 +414,39 @@ module MB
 
       # Methods people call on a kit entry to pitch it (ux-friction-4, the
       # maintainer's take of 2026-11-21: `track :drums,
-      # L.kit.jazz.transpose(-3)`, then `.tune(-3)`).
-      KIT_TUNE = %i[tune transpose pitch detune retune semitones shift].freeze
+      # L.kit.jazz.transpose(-3)`, then `.tune(-3)`; since kit-tune-1 kit
+      # entries take .tune and .transpose themselves: Library::KitEntry).
+      KIT_TUNE = %i[pitch detune retune semitones shift].freeze
 
       # How to pitch kit entry +entry+ (NoMethodError +e+ named a KIT_TUNE
-      # method), with the value given: the tune knob of a kit by kind
-      # (Drums::InstalledKits::TUNE), the per-voice tune knobs of a drum
-      # machine; nil for other kits.
+      # method), with the value given: .tune (every drum, in semitones),
+      # and .transpose for moving the rhythms onto other drums.
       def kit_tune_guess(entry, e)
         v = e.args.first
         v = v.semitones if v.is_a?(Interval)
         v = v.is_a?(Numeric) ? v : -3
         text = RubyValue.text(v.is_a?(Float) && v == v.round ? v.round : v)
-        moves = e.name == :transpose ? '; transpose would move the notes, which on a kit changes which drum plays' : ''
-        case entry.family
-        when :installed
-          "track :drums, #{entry.head_path}, then turn :\"drums/tune\", #{text} (the kit's tune knob: every drum #{text} semitones, " \
-            "each key still the same drum#{moves}); in a patch: track(:drums) { |c| #{entry.head_path}.(c, tune: #{text}) }"
-        when :machine
-          # (fixes-21: the maintainer found "did you mean tr808's voices
-          # have tune knobs" awkward; the spelling comes first now)
-          "#{entry.head_path}.(clip, kick: { tune: 50 }, snare: { tune: 200 }) (a drum machine tunes each drum by itself, in Hz; " \
-            "to move a whole kit by semitones, use a kit by kind such as L.kit.acoustic: turn :\"drums/tune\", #{text})"
-        end
+        "track :drums, #{entry.head_path}.tune(#{text}) (every drum #{text} semitones, each key still the same drum; on the track, " \
+          "the knob :\"drums/tune\"); #{entry.head_path}.transpose(#{text}) moves the rhythms #{text} keys instead, onto other drums"
+      end
+
+      # Methods people call on a drum grid or clip to pitch its drums
+      # (kit-tune-1: the maintainer's `grid(kick: 'x...x...').loop.tune(-6)`):
+      # a grid has notes, not pitch; the kit has the tune.
+      GRID_TUNE = %i[tune pitch detune retune semitones].freeze
+
+      # How to tune the drums a grid or drum clip plays (NoMethodError +e+
+      # on a Sequence::Kit or Clip named a GRID_TUNE method), or nil.
+      def grid_tune_guess(e)
+        r = e.receiver
+        return nil unless GRID_TUNE.include?(e.name) && (r.is_a?(Sequence::Kit) || r.is_a?(Sequence::Clip))
+        v = e.args.first
+        v = v.semitones if v.is_a?(Interval)
+        text = v.is_a?(Numeric) ? RubyValue.text(v.is_a?(Float) && v == v.round ? v.round : v) : '-6'
+        "track :drums, L.kit.tr909.tune(#{text}) (the kit pitches its drums, #{text} semitones; any kit: L.kit.tr808.tune(#{text}), " \
+          "kit(:acoustic, tune: #{text})), then bg :drums, your grid; .transpose(#{text}) on a grid moves its rhythms onto other drums"
+      rescue StandardError
+        nil
       end
 
       # A clip method (transpose, echo, ...) on a generator or clip entry

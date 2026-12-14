@@ -412,7 +412,10 @@ RSpec.describe('UI round 4 feed') do
         expect { MB::Sound.tweak(:bass, :revers) }.to raise_error(ArgumentError, /did you mean reverse/)
         expect { MB::Sound.tweak(:bass, :reverse, transpose: 1) }.to raise_error(ArgumentError, /one transform/)
         expect { MB::Sound.tweak(:bass, transpose: 0.5) }.to raise_error(ArgumentError, /integer/)
-        expect { MB::Sound.tweak(:drums, transpose: 2) }.to raise_error(ArgumentError, /kit can't transpose/)
+        # (a grid moves its rhythms onto the drums 2 keys up since kit-tune-1,
+        # Sequence::Kit#transpose: "Transposing a kit is sometimes done
+        # intentionally to move rhythms to different drums")
+        expect { MB::Sound.tweak(:drums, transpose: 2) }.not_to raise_error
       end
     end
 

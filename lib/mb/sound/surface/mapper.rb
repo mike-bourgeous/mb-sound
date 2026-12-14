@@ -79,6 +79,38 @@ module MB
         # so a light touch changes nothing: four steps are a real move).
         GRAB = 0.004
 
+        # How motor faders follow values the session changed by itself:
+        # :smooth (a MotorFollower gliding at its rate, 50 positions a
+        # second unless a number gives another), or :stepped (at most one
+        # move every MOTOR_EVERY).  Page and focus changes move faders
+        # directly either way.
+        attr_reader :motor_follow
+
+        def motor_follow=(setting)
+          MotorFollower.check(setting)
+          @follower = case setting
+                      when :smooth then MotorFollower.new(@model)
+                      when :stepped then nil
+                      else MotorFollower.new(@model, rate: setting)
+                      end
+          @motor_follow = setting.is_a?(Numeric) ? :smooth : setting
+        end
+
+        # The positions a second a smooth follow sends per fader (nil when
+        # :stepped).
+        def motor_rate = @follower&.rate
+
+        # Seconds between motor moves of one fader following a value the
+        # session changed by itself (the inspector's arrow keys, console
+        # turns, undo): while it keeps changing the fader goes there at most
+        # this often, the latest value each time, and once it stops the
+        # last move lands within this long (surface-hands-on-2, the
+        # maintainer's "Holding a key on the keyboard caused the fader to
+        # jump suddenly to the new increment set by the keyboard, at the key
+        # repeat rate": a move every poll, 10 a second; full travel takes
+        # the unit's motor about 150 ms).
+        MOTOR_EVERY = 0.25
+
         # Tempo on SHIFT + encoder 8: BPM per encoder unit (0.1 BPM per 51
         # units: a slow full turn, 2048 units, is ~4 BPM), and the center
         # the encoder goes back to after a turn.
@@ -267,8 +299,12 @@ module MB
         # once (specs); +out+ is called with messages for the console.
         # +rings_out+ and +ring_table+: see #on_rings and #ring_table (given
         # here, the first refresh's report goes out too).
-        def initialize(model, side, focuses: Mappings.defaults, track: nil, clock: nil, worker: true, out: nil, rings_out: nil, ring_table: nil)
+        def initialize(model, side, focuses: Mappings.defaults, track: nil, clock: nil, worker: true, out: nil, rings_out: nil, ring_table: nil,
+                       motor_follow: :smooth)
           @model = model
+          @motor_follow = :smooth
+          @follower = nil
+          self.motor_follow = motor_follow
           @side = side
           @focuses = focuses
           @focus = focuses.first
@@ -313,7 +349,9 @@ module MB
           @focus_hooks = [].freeze
           @idle_track = false
           @binding = {} # (bind knob name => the latest move while its bind runs)
-          @fixed_said = nil
+          @fixed_said = {}
+          @texts = EMPTY_TEXTS
+          @motor_at = {}
           @rings_out = rings_out
           @ring_table = ring_table
           @lock = Mutex.new
@@ -357,6 +395,7 @@ module MB
         # Runs timed work (from the link thread): gesture ends, polls.
         def tick(now = @clock.call)
           flush_previews(now) unless @pending.empty?
+          @follower&.tick(now)
           # (the earliest a gesture can end: nothing is looked at, or
           # allocated, before it; a move only makes it later)
           if now >= @gesture_due
@@ -403,6 +442,15 @@ module MB
           (1..8).map { |n| [n, shown_label(b[:faders][n]), shown_label(b[:encoders][n])] }
         end
 
+        # The knob each column's param is or would be (a bound knob, else
+        # the knob a first touch makes), for labels: [[column, fader knob,
+        # encoder knob]] (nil where there is none).
+        def column_knobs
+          b = @lock.synchronize { @bindings }
+          k = ->(x) { x && (x.knob || (x.respond_to?(:bind_knob) ? x.bind_knob : nil)) }
+          (1..8).map { |n| [n, k.(b[:faders][n]), k.(b[:encoders][n])] }
+        end
+
         # True while DESIGN shows track +name+ (UI::Design.designing?: a
         # rebuild there lands on the next beat).
         def designing?(name) = !@focus.tracks? && !name.nil? && @track == name.to_sym
@@ -415,6 +463,18 @@ module MB
 
           "#{b.label}#{b.bind ? UNBOUND : FIXED}"
         end
+
+        # The value texts of the columns (see #texts) before any.
+        EMPTY_TEXTS = { faders: {}.freeze, encoders: {}.freeze }.freeze
+
+        # The columns' values as text in their units, { faders: { column =>
+        # "63.9 Hz" }, encoders: { ... } } (frozen; worked out on the
+        # mapper's side at each refresh and poll, so a pane reads it without
+        # touching the session).
+        attr_reader :texts
+
+        # Characters a refusal on the pane's message line keeps.
+        NOTE_CHARS = 60
 
         # Marks on labels (see #shown_label; the panel map's legend).
         UNBOUND = '*'
@@ -466,6 +526,34 @@ module MB
           say("#{e.class == ArgumentError ? '' : "#{e.class}: "}#{e.message}")
         end
 
+        # +text+ on the pane's message line only (not the console).
+        def note(text)
+          @message = text
+          @messages << text
+          @messages.shift if @messages.length > 20
+        end
+
+        # Why fixed param +b+ can't turn, in at most NOTE_CHARS characters:
+        # its label and the reason's first clause ("cutoff: set inside the
+        # fit909_kick kick's code").
+        def short_refusal(b)
+          why = b.fixed.to_s.split(/[;(]/).first.to_s.strip
+          why = why.delete_prefix("#{b.label}:").delete_prefix("#{b.label} is").strip
+          why = why.delete_prefix("#{b.label.split.last}:").strip # (a reason naming the param again: "quality: set inside ...")
+          t = "#{b.label}: #{why}"
+          t.length > NOTE_CHARS ? "#{t[0, NOTE_CHARS - 1]}…" : t
+        end
+
+        # Keeps the columns' value texts (see #texts).
+        def publish_texts(faders, encoders, level_text = nil)
+          return unless @side.respond_to?(:binding_text)
+
+          f = faders.transform_values { |b| @side.binding_text(b) }
+          f[8] = level_text if level_text && !faders.key?(8)
+          e = encoders.transform_values { |b| @side.binding_text(b) }
+          @texts = { faders: f.freeze, encoders: e.freeze }.freeze
+        end
+
         def say(text)
           @message = text
           @messages << text
@@ -504,24 +592,39 @@ module MB
           end
           faders.compact!
           encoders.compact!
-          @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
-          (1..8).each do |n|
-            next if n == 8 && !(p&.eight)
-
-            fb = faders[n]
-            @model.set(FADER_IDS[n], (fb && place(fb)) || 0.0, jump: true)
-            eb = encoders[n]
-            @model.set(ENCODER_IDS[n], (eb && place(eb)) || 0.0)
-          end
+          # (everything read from the session or worked out from it comes
+          # first: a read that fails leaves the frame showing as it was,
+          # never half of a new one; surface-hands-on-2, where a ring kind
+          # that raised after the faders moved left the rings and the diff
+          # lights of the page before)
+          cols = p&.eight ? 8 : 7
+          fpos = (1..cols).map { |n| (fb = faders[n]) && place(fb) }
+          epos = (1..cols).map { |n| (eb = encoders[n]) && place(eb) }
           unless p&.eight
-            @model.set(:fader8, @side.level_position, jump: true)
-            @enc8 = @side.position(:phones) || 0.0
+            level = @side.level_position
+            level_text = @side.level_text if @side.respond_to?(:level_text)
+            enc8 = @side.position(:phones) || 0.0
+          end
+          rings = @rings_out && ring_kinds(encoders, p)
+          @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
+          (1..cols).each do |n|
+            # (a param without a position stays where it is, never at 0;
+            # an empty column goes to 0)
+            @follower&.cancel(FADER_IDS[n]) # (a page change moves faders directly)
+            @model.set(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true) if fpos[n - 1] || !faders[n]
+            @model.set(ENCODER_IDS[n], epos[n - 1] || 0.0) if epos[n - 1] || !encoders[n]
+          end
+          @fixed_said = {} # (a refusal again on the page's next visit)
+          publish_texts(faders, encoders, level_text)
+          unless p&.eight
+            @model.set(:fader8, level, jump: true)
+            @enc8 = enc8
             @model.set(:encoder8, @enc8)
           end
           page_lights
           @diffs = {}
           # (before the diff's lights: a failing read must not keep the rings)
-          report_rings(reason || :page)
+          @rings_out.call(rings, reason || :page, aligned_ring_kinds) if rings
           poll_diff
         end
 
@@ -602,6 +705,7 @@ module MB
           (1..7).each do |n|
             fb = faders[n]
             pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
+            @follower&.cancel(FADER_IDS[n])
             @model.set(FADER_IDS[n], pos || 0.0, jump: true)
             eb = encoders[n]
             @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
@@ -689,8 +793,13 @@ module MB
         # control went last; a fixed param says why once.
         def touch_unbound(b, v)
           unless b.bind
-            say("#{b.label} is #{b.fixed}") unless @fixed_said.equal?(b)
-            @fixed_said = b
+            # (once per control a page visit, on the pane's message line
+            # only, short: the maintainer's "This is what I am talking about
+            # (status line)", a long refusal at every touch)
+            unless @fixed_said.key?(b.label)
+              @fixed_said[b.label] = true
+              note(short_refusal(b))
+            end
             return
           end
           first = @lock.synchronize do
@@ -1041,7 +1150,9 @@ module MB
 
             v = @side.heard_position(x.label.to_sym) or next
             @watched_at[n] = v
-            @model.set(FADER_IDS[n], v) if ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
+            next unless ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
+
+            @model.set(FADER_IDS[n], v) unless motor_to(n, v, now)
           end
           b[:encoders].each do |n, x|
             next if settling?(x.knob, now)
@@ -1057,8 +1168,15 @@ module MB
         def page_entries(section)
           list = @sections.fetch(section, [])
           after = PAGE_FOLLOWS[section]
-          after && @sections.key?(after) ? list + @sections[after] : list
+          list = list + @sections[after] if after && @sections.key?(after)
+          # (params that turn first, in their order, then fixed ones)
+          return list if list.none? { |b| fixed_binding?(b) }
+
+          list.each_with_index.sort_by { |b, i| [fixed_binding?(b) ? 1 : 0, i] }.map(&:first)
         end
+
+        # True for a param that can't turn (no knob, no bind line).
+        def fixed_binding?(b) = b.knob.nil? && b.respond_to?(:bind) && b.bind.nil?
 
         def choose_page(i)
           return if i >= @focus.pages.length
@@ -1156,6 +1274,15 @@ module MB
           @side.commit(knob)
         end
 
+        # Hands column +n+'s fader target +v+ to the smooth follower;
+        # false when following is :stepped (the caller moves it).
+        def motor_to(n, v, _now)
+          return false unless @follower
+
+          @follower.target(FADER_IDS[n], v)
+          true
+        end
+
         # Moves a fader to its encoder's value once the encoder is still,
         # unless a hand moved the fader lately (see FOLLOW, HANDS).
         def follow_faders(now)
@@ -1174,7 +1301,7 @@ module MB
             last = @model.last_input(FADER_IDS[n])
             next if last && now - last < HANDS
 
-            @model.set(FADER_IDS[n], v)
+            @model.set(FADER_IDS[n], v) unless motor_to(n, v, now)
           end
         end
 
@@ -1193,7 +1320,15 @@ module MB
             next if settling?(x.knob, now)
 
             v = @side.position(x.knob)
-            @model.set(FADER_IDS[n], v) if v && ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
+            next unless v && ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
+            next if motor_to(n, v, now)
+
+            # (:stepped: the motor at most every MOTOR_EVERY; the ring and
+            # the pane follow at every poll)
+            next if (t = @motor_at[n]) && now - t < MOTOR_EVERY
+
+            @motor_at[n] = now
+            @model.set(FADER_IDS[n], v)
           end
           b[:encoders].each do |n, x|
             next if settling?(x.knob, now)
@@ -1201,6 +1336,7 @@ module MB
             v = @side.position(x.knob)
             @model.set(ENCODER_IDS[n], v) if v && ((@model.value(ENCODER_IDS[n]) || -1) - v).abs > 0.5 / 16_384
           end
+          publish_texts(b[:faders], b[:encoders], (@side.level_text if !page&.eight && @side.respond_to?(:level_text)))
         end
 
         # The upper keys' lights: on for a column whose param differs from

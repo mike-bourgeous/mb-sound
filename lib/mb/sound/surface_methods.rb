@@ -40,6 +40,31 @@ module MB
           @setup_failed = nil
           @ring_styles = :design
           @rings = nil
+          @motor_follow = :smooth
+        end
+
+        # How motor faders follow values the session changes by itself (the
+        # inspector's arrow keys, a console `turn`, undo, WATCH): :smooth
+        # (the default) glides them, 50 positions a second (a number gives
+        # another rate: `surface.motor_follow = 25`); :stepped moves them at
+        # most every 0.25 s.  Page and focus changes move faders directly.
+        #
+        #     surface.motor_follow = :stepped
+        attr_reader :motor_follow
+
+        def motor_follow=(setting)
+          @motor_follow = Surface::MotorFollower.check(setting)
+          @mapper.motor_follow = setting if @mapper
+          motor_rate!
+        end
+
+        # (the link's motor rate limit keeps up with a smooth follow's rate)
+        def motor_rate!
+          return unless @link
+
+          base = @link.profile.rates[:motor]
+          rate = @mapper&.motor_rate
+          @link.feedback.set_rate(:motor, rate && base ? [rate, base].max : base)
         end
 
         # When encoders change ring styles to suit their params
@@ -164,7 +189,9 @@ module MB
           restyler = @restyler
           @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: focuses, track: track,
                                         out: ->(t) { Internal.console_puts(t) },
-                                        rings_out: ->(kinds, why, aligned) { restyler&.want(kinds, why, aligned) }, ring_table: -> { current_rings })
+                                        rings_out: ->(kinds, why, aligned) { restyler&.want(kinds, why, aligned) }, ring_table: -> { current_rings },
+                                        motor_follow: @motor_follow)
+          motor_rate!
           @mapper.focus = i if i > 0
           @mapper.on_focus { |f| follow_focus(f) }
           follow_focus(@mapper.focus)

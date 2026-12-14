@@ -20,6 +20,59 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     expect { MB::Sound.surface('x', profile: :xyz) }.to raise_error(ArgumentError, /surface profiles are :bcf/)
   end
 
+  # (surface-hands-on-2, the maintainer's note: "1. The surface UI panel is
+  # not laid out like the hardware or like surface.map.  2. I want to see
+  # the actual parameters in a UI panel like surface.map": his pane read
+  # "params  kick0.55 kick0.20 ..." with an empty encoders row)
+  it "draws surface.map's picture in the pane, live: names without their shared prefix, values in units, keys lit, groups at the side or below" do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(realtime: false)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
+      MB::Sound.track(:bass) { |c| c.synth { |v| v.hz.saw.lp4(1200.hz) * v.amp_env } }
+    end
+    now = [100.0]
+    profile = MB::Sound::BControl::Profile.new
+    model = MB::Sound::Surface::Model.new(profile.controls, shift: :user4, clock: -> { now[0] })
+    side = MB::Sound::Surface::SessionSide.new(s)
+    mapper = MB::Sound::Session.with_context(session: s) { MB::Sound::Surface::Mapper.new(model, side, track: :kick, worker: false, clock: -> { now[0] }) }
+    link = Struct.new(:profile, :model, :received, :feedback) { def ended? = false }.new(profile, model, 12, Struct.new(:sent).new(34))
+    allow(MB::Sound::SurfaceMethods).to receive(:console).and_return(Struct.new(:link, :mapper).new(link, mapper))
+    MB::Sound::Session.with_context(session: s) do
+      [2, 3].each { |n| now[0] += 1; model.tick(now[0]); mapper.tick(now[0]); model.input(:"fader#{n}", :value, 0.4) } # (the kick's level and tune turned)
+      now[0] += 3
+      model.tick(now[0])
+      mapper.tick(now[0])
+    end
+
+    wide = draw(118, 24)
+    expect(wide[0]).to start_with('B-Control BCF2000  motors on  in 12 out 34')
+    expect(wide[1]).to eq('DESIGN  SOURCE columns (kick, not playing)')
+    enc = wide.index { |l| l.start_with?('encoders') }
+    # (the kit's own tune and its kick's, kit-tune-1: different labels on
+    # one page, the kick's from its knob's name, :"kick/kick/tune")
+    expect(wide[enc]).to match(/\Aencoders  tune +level +kic tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
+    expect(wide[enc..enc + 6].join("\n")).not_to include('kick_', 'kick/') # (the knob names' shared parts dropped)
+    values = wide[enc + 1]
+    expect(values).to include('469ms').or include('0.469') # (decay: its value under its name)
+    expect(wide.join("\n")).to include('page [●1 SOURCE]', 'user [●FOCUS left]')
+    expect(wide.find { |l| l.start_with?('faders') }).to include('│ user')
+    narrow = draw(80, 30)
+    expect(narrow.join("\n")).to include('page keys [●1 SOURCE]')
+    expect(narrow.max_by(&:length).length).to be <= 80
+    # (the same rows as surface.map)
+    expect(MB::Sound::Surface::PanelMap.text(mapper, width: 118).lines.map(&:rstrip)).to eq(wide[1, MB::Sound::Surface::PanelMap.rows(mapper, width: 118).length])
+
+    MB::Sound::Session.with_context(session: s) { mapper.page = 1 } # (FILTER: settings fixed in the kit's code)
+    filt = draw(118, 24)
+    f = filt.index { |l| l.start_with?('faders') }
+    expect(filt[f]).to include('hp cut#')
+    expect(filt[f + 1]).to match(/\d+ Hz/) # (their values, never 0.00)
+  ensure
+    s&.close
+    MB::Sound.rewind
+  end
+
   context 'with a JACK server' do
     before(:context) { @jack_error = JackDummy.start(period: 64) }
     after(:context) { JackDummy.stop }
@@ -52,8 +105,19 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       @surface.send_nrpn(257, 16_383)
       @surface.send_note(57, true)
       wait_until!('the press', poll: 0.005) { s.model.pressed?(:page1) }
-      text = draw.join("\n")
-      expect(text).to include('B-Control BCF2000', 'encoder 1:1.000', 'page    ■1', 'press page key 1')
+      # (the motors keep up with a smooth follow's rate: surface-hands-on-2)
+      expect(s.motor_follow).to eq(:smooth)
+      expect(s.link.feedback.rates[:motor]).to eq(50)
+      s.motor_follow = :stepped
+      expect(s.link.feedback.rates[:motor]).to eq(20) # (the profile's)
+      s.motor_follow = 25
+      expect([s.mapper.motor_follow, s.mapper.motor_rate, s.link.feedback.rates[:motor]]).to eq([:smooth, 25.0, 25.0])
+      expect { s.motor_follow = :fast }.to raise_error(ArgumentError, /:smooth, :stepped, or a rate/)
+      s.motor_follow = :smooth
+
+      # (a mapping: the pane draws surface.map's picture, the held key marked)
+      text = draw(100, 24).join("\n")
+      expect(text).to include('B-Control BCF2000', '[■1 SOURCE]', 'press page key 1')
 
       n = @surface.received.length
       s.reload

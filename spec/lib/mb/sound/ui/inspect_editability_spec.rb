@@ -110,7 +110,8 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
 
   # Test-builds bind +line+ on track :t, returning nil or the error.
   def probe(session, line)
-    m = line.match(/\Abind :t, (?:(\w+): :(\w+)|:(\w+))(?:, nth: (\d+))?(?:, as: :"([^"]+)")?\z/) or return "unparsed: #{line}"
+    # (a call named like one of bind's options in braces: `{ at: :frequency }`)
+    m = line.match(/\Abind :t, (?:\{ )?(?:(\w+): :(\w+)|:(\w+))(?: \})?(?:, nth: (\d+))?(?:, as: :"([^"]+)")?\z/) or return "unparsed: #{line}"
     roots = inspect.roots(session.ui_graphs[:t])
     t = m[3] ? lb.find_document(roots, m[3].to_sym) : lb.find(roots, m[1].to_sym, m[2].to_sym, m[4].to_i)
     kname = m[5] ? m[5].to_sym : lb.knob_name(:t, t, roots).first
@@ -240,7 +241,15 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
       refused = []
       kit.voices.each do |vname, voice|
         voice.param_info.each_key do |setting|
-          next unless lb.literal?(voice.knobs[setting])
+          v = voice.knobs[setting]
+          if v.is_a?(MB::Sound::GraphNode::Knob) && v.name == :"t/#{vname}/#{setting}"
+            # (a drum machine entry's track has a live knob per setting
+            # already, :"t/kick/decay"; kit-tune-1)
+            checked += 1
+            refused << [vname, setting, 'a build knob'] if session.arrangement.build_knob?(v.name)
+            next
+          end
+          next unless lb.literal?(v)
           t = lb.target(roots, kit, :"#{vname}_#{setting}", all: all)
           knob = lb.knob_name(:t, t, roots, all: all).first
           got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, knob, MB::Sound::Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name))

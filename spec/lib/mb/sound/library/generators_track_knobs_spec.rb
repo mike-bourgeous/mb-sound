@@ -192,7 +192,8 @@ RSpec.describe MB::Sound::Library::Generators, 'track knobs', :aggregate_failure
     expect(e.params.keys).to eq(%i[seed energy hold])
     expect(gens.knob_params(e)).to eq(%i[energy]) # (hold is read as a number while building: no knob that turns nothing)
     s, got = run(:t, -> { MB::Sound.track(:t, e) }, buffers: 120)
-    expect(s.knobs.keys.grep(%r{\At/})).to eq(%i[t/energy])
+    # (besides the tr909's own knobs, :"t/tune" and :"t/kick/decay", ...: kit-tune-1)
+    expect(s.knobs.keys.grep(%r{\At/[^/]*\z}) - %i[t/tune]).to eq(%i[t/energy])
     _, ref = run(:t, -> { MB::Sound.track(:t, e.call(energy: 0.4)) }, buffers: 120)
     expect(got.abs.max).to be > 0.01
     expect(got).to eq(ref)
