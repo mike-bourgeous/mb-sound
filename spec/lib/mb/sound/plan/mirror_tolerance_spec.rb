@@ -74,6 +74,29 @@ RSpec.describe(MB::Sound::Plan::Program) do
     expect(r.kernel_tolerance).to eq(0)
   end
 
+  # (the :osc kernel, one shape value in double: plot_waveforms failed in
+  # check mode on a triangle (phi * 2.0 / pi and % against C's M_2_PI and
+  # mb_wrap) and a complex square (C's complex functions against CMath))
+  it 'gives real shapes bit for bit from the :osc kernel and its mirror, and complex ones within its per-call 1e-15 (Linux)', skip: LINUX_ONLY do
+    rng = Random.new(11)
+    phis = Array.new(3000) { rng.rand(-40.0..40.0) }
+    MB::Sound::Tone::WAVE_TYPES.each do |w|
+      worst = phis.map { |p| (Complex(MB::FastSound.osc(w, p)) - Complex(MB::Sound::Tone.radians_value_ruby(w, p))).abs }.max
+      if w.to_s.start_with?('complex')
+        expect(worst).to be <= 1e-15, w.inspect
+      else
+        expect(worst).to eq(0), w.inspect
+      end
+    end
+    expect(MB::Sound::Kernels.entries[:osc].tolerance.call(:complex_square, 1.0)).to eq(1e-15)
+    expect(MB::Sound::Kernels.entries[:osc].tolerance.call(:triangle, 1.0)).to eq(0)
+  end
+
+  it 'compares complex scalars within a tolerance part by part' do
+    expect(MB::Sound::Kernels.send(:scalar_diff, Complex(1, 2.0), Complex(1, 2.0 + 4e-16), 1e-15, '')).to be_nil
+    expect(MB::Sound::Kernels.send(:scalar_diff, Complex(1, 2.0), Complex(1, 2.1), 1e-15, '')).to match(/tolerance/)
+  end
+
   it 'composes tolerances from kernel names, refusing per-receiver ones' do
     k = MB::Sound::Kernels
     expect(k.composed_tolerance([])).to eq(0)

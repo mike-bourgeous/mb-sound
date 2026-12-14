@@ -132,7 +132,8 @@ module MB
         # - covers: C functions this entry stands for ("FastSynth.blit");
         #   a function's own c: is added;
         # - tolerance: 0 or a Float (largest absolute difference in check
-        #   mode), or for methods a method name on the receiver giving it;
+        #   mode), or for methods a method name on the receiver giving it,
+        #   or for functions a Proc of the call's arguments giving it;
         # - check: true, or a String: why check mode runs only C;
         # - state: the receiver's instance variables holding its state
         #   (%i[@x1 @y1], deep-copied), or [save, restore] method names on
@@ -309,6 +310,7 @@ module MB
                      end
             chk = if e.check != true then 'C only in check mode'
                   elsif e.tolerance.is_a?(Symbol) then "within ##{e.tolerance}"
+                  elsif e.tolerance.respond_to?(:call) then 'within a per-call tolerance'
                   elsif e.tolerance.zero? then 'exact'
                   else "within #{e.tolerance}"
                   end
@@ -343,6 +345,7 @@ module MB
           names.map { |n|
             e = @entries.fetch(n) { raise ArgumentError, "Unknown kernel #{n.inspect}" }
             raise ArgumentError, "Kernel #{n} has a per-receiver tolerance (#{e.tolerance}): compose it by its receiver" if e.tolerance.is_a?(Symbol)
+            raise ArgumentError, "Kernel #{n} has a per-call tolerance: compose it by its arguments" if e.tolerance.respond_to?(:call)
             e.tolerance
           }.max || 0
         end
@@ -369,7 +372,8 @@ module MB
             @declined[entry.name] += 1
             return c
           end
-          compare(entry, args, kw, r_args, r_kw, c, r)
+          tolerance = entry.tolerance.respond_to?(:call) ? entry.tolerance.call(*r_args, **r_kw) : entry.tolerance
+          compare(entry, args, kw, r_args, r_kw, c, r, tolerance)
           @checked[entry.name] += 1
           c
         end
@@ -547,8 +551,10 @@ module MB
 
         def scalar_diff(a, b, tolerance, path)
           return nil if a == b || (a.is_a?(Float) && b.is_a?(Float) && a.nan? && b.nan?)
-          return "#{at(path)}#{a.inspect} vs #{b.inspect}" if tolerance.zero? || !a.real? || !b.real?
-          return nil if (a - b).abs <= tolerance
+          return "#{at(path)}#{a.inspect} vs #{b.inspect}" if tolerance.zero? || !a.is_a?(Numeric) || !b.is_a?(Numeric)
+          # (complex values within the tolerance of each part, as complex
+          # NArrays compare: plan-check-tolerance-1, the :osc kernel's)
+          return nil if (a.real - b.real).abs <= tolerance && (a.imag - b.imag).abs <= tolerance
 
           "#{at(path)}#{a.inspect} vs #{b.inspect} (tolerance #{tolerance})"
         end
