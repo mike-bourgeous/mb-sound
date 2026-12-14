@@ -328,6 +328,52 @@ RSpec.describe('set documents', :aggregate_failures) do
     expect(RecipeHelpers.max_diff(x, y)).to eq(0)
   end
 
+  # fx-recipes-1, the maintainer's "as written": blocks written with `it` or
+  # `_1` printed as `{ || .synth }` and `{ |_1| ... }`, so such sets didn't
+  # load.
+  it 'saves patch, master, and bus blocks written with it and _1 as written, loading them to play like the original' do
+    build = -> {
+      MB::Sound.instance_exec do
+        clip = seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3, nil).n8.loop.named(:riff)
+        master { it.softclip(0.5, 0.97) }
+        bus(:verb) { it.lp4(1200) * 0.5 }
+        track(:pad, clip, send: { verb: 0.5 }) { it.synth(voices: 2) { it.hz.saw.at(-12.db) * it.amp_env(0.01, 0.1, 0.5, 0.1) } }
+        track(:bass, clip) { _1.synth(voices: 1) { |v| v.hz.transpose(-12).triangle * v.amp_env } }
+        bg :pad, clip
+        bg :bass, clip
+      end
+    }
+    a = session
+    within(a, &build)
+    text = io.dump(a.arrangement, name: 'implicit')
+    expect(text).to include("master {\n  it.softclip(0.5, 0.97)\n}")
+    expect(text).to include("bus(:verb) {\n  it.lp4(1200) * 0.5\n}")
+    expect(text).to include("{\n  it.synth(voices: 2) {\n    it.hz.saw.at(-12.db) * it.amp_env(0.01, 0.1, 0.5, 0.1)\n  }\n}")
+    expect(text).to include("{\n  _1.synth(voices: 1) { |v|\n")
+    b = session
+    io.load(text, session: b)
+    expect(stable(io.dump(b.arrangement, name: 'implicit'))).to eq(stable(text))
+    within(b) { MB::Sound.bg(:pad, b.arrangement.tracks[:pad].clip); MB::Sound.bg(:bass, b.arrangement.tracks[:bass].clip) }
+    x = Array.new(60) { a.process_buffer.map(&:dup) }.transpose.map { |c| SpecBuffers.join(c) }
+    y = Array.new(60) { b.process_buffer.map(&:dup) }.transpose.map { |c| SpecBuffers.join(c) }
+    expect(x[0].abs.max).to be > 0.01
+    expect(RecipeHelpers.max_diff(x, y)).to eq(0)
+  end
+
+  it 'names an it parameter that a block inside it refers to (that block has an it of its own)' do
+    a = session
+    within(a) {
+      MB::Sound.instance_exec do
+        track(:pad, seq(MB::Sound::A2, MB::Sound::C3).n8.loop) { c = it; it.synth(voices: 1) { it.hz.saw * c.velocity } }
+      end
+    }
+    text = io.dump(a.arrangement, name: 'shadow')
+    expect(text).to include("{ |clip|\n  clip.synth(voices: 1) {\n    it.hz.saw * clip.velocity\n  }\n}")
+    b = session
+    io.load(text, session: b)
+    expect(stable(io.dump(b.arrangement, name: 'shadow'))).to eq(stable(text))
+  end
+
   it 'prints Rationals as 3/4r and whole ones as 3r, which load again as Rationals (printers-1)' do
     a = session
     within(a) {

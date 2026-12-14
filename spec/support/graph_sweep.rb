@@ -215,6 +215,13 @@ module GraphSweep
       ['unison', ->(c) { 220.hz.unison(5, detune: c.mod(0.05, 0.3, 1)) { |p, _i| p.saw } }],
       ['unison spread stereo', ->(c) { 220.hz.unison(4, spread: 1) { |p, _i| p.square } }],
       ['unison blockless', ->(c) { 220.hz.unison(3) * 1 }],
+      # Build blocks written with implicit parameters print as written
+      # (fx-recipes-1: `{ || .saw }` was invalid Ruby)
+      ['implicit block params (it, _1, _2)', ->(c) {
+        220.hz.unison(3) { it.saw.at(0.3) } +
+          c.clip.synth(voices: 2) { it.hz.triangle * it.amp_env(0.01, 0.1, 0.5, 0.1) } +
+          c.sig.feedback { _2 + _1.delay(40.samples) * 0.4 }
+      }],
       ['unison blockless shape stereo', ->(c) { 220.hz.unison(4, spread: 1).square.pwm(0.3).filter(:lowpass, cutoff: 2000) }],
       ['tone unison', ->(c) { 220.hz.triangle.at(0.5).unison(3, detune: c.mod(0.05, 0.3, 1)) }],
       ['swarm', ->(c) { c.notes.hz.swarm(4, scatter: 1.oct) { |p, _i| p.saw } }],
