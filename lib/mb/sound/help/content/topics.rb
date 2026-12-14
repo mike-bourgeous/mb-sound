@@ -447,8 +447,8 @@ module MB
         to every frequency, so harmonics go out of tune: a few Hz beat
         like a slow chorus (`mix: 0.5` makes a barber-pole phaser),
         hundreds turn tones metallic and bell-like; a negative hz shifts
-        down, a node sweeps through zero, `output: :both` puts up and down
-        on the two sides.  `shifted(hz) { |s| effect }` runs an effect
+        down, a node sweeps through zero, `output: channels(:up, :down)`
+        (or `channels(4, -4)`) puts up and down on the two sides.  `shifted(hz) { |s| effect }` runs an effect
         between a shift up and the same shift back down, so its notches
         and resonances land hz lower on the sound and moving hz slides
         them.

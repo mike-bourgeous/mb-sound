@@ -61,16 +61,31 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
       end
     end
 
-    it 'shifts down with a negative hz or output: :down, and both ways with output: :both' do
+    it 'shifts down with a negative hz or output: :down, and both ways with per-channel values' do
       neg = collect(1000.hz.sine.freq_shift(-200), 48000)[24000..]
       down = collect(1000.hz.sine.freq_shift(200, output: :down), 48000)[24000..]
       expect(amplitude(neg, 800)).to be_within(0.01).of(1)
       expect(down).to eq(neg)
 
-      up, dn = collect_stereo(1000.hz.sine.freq_shift(200, output: :both), 48000)
+      # A mono input becomes stereo, up left and down right, either way
+      up, dn = collect_stereo(1000.hz.sine.freq_shift(200, output: MB::Sound.channels(:up, :down)), 48000)
       expect(amplitude(up[24000..], 1200)).to be_within(0.01).of(1)
       expect(amplitude(dn[24000..], 800)).to be_within(0.01).of(1)
+      expect(up).to eq(collect(1000.hz.sine.freq_shift(200), 48000))
       expect(dn).to eq(collect(1000.hz.sine.freq_shift(-200), 48000))
+      expect(collect_stereo(1000.hz.sine.freq_shift(MB::Sound.channels(200, -200)), 48000)).to eq([up, dn])
+    end
+
+    it 'reads one sweeping hz node in both shifters of output: channels(:up, :down), and prints it back' do
+      lfo = 0.5.hz.lfo.at(-40..40)
+      both = 1000.hz.sine.freq_shift(lfo, output: MB::Sound.channels(:up, :down))
+      up, dn = collect_stereo(both, 24000)
+      expect(up).to eq(collect(1000.hz.sine.freq_shift(0.5.hz.lfo.at(-40..40)), 24000))
+      expect(dn).to eq(collect(1000.hz.sine.freq_shift(0.5.hz.lfo.at(-40..40), output: :down), 24000))
+
+      code = 1000.hz.sine.freq_shift(4, output: MB::Sound.channels(:up, :down)).to_ruby
+      expect(code).to eq('1000.hz.sine.freq_shift(4, output: per_channel(:up, :down))')
+      expect(MB::Sound.instance_eval(code).to_ruby).to eq(code)
     end
 
     it 'takes a Pitch as its frequency (not as a sine)' do
@@ -110,7 +125,8 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
     end
 
     it 'raises for bad settings' do
-      expect { 100.hz.sine.freq_shift(10, output: :sideways) }.to raise_error(ArgumentError, /output: is :up, :down, :both/)
+      expect { 100.hz.sine.freq_shift(10, output: :sideways) }.to raise_error(ArgumentError, /output: is :up, :down \(got :sideways\)/)
+      expect { 100.hz.sine.freq_shift(10, output: :both) }.to raise_error(ArgumentError, /output: channels\(:up, :down\).*channels\(4, -4\)/)
       expect { 100.hz.sine.freq_shift(10, mix: 2) }.to raise_error(ArgumentError, /mix is 0..1/)
       expect { 100.hz.sine.freq_shift(Float::NAN) }.to raise_error(ArgumentError, /hz must be a finite number or a node/)
       expect { klass.new(100.hz.sine, 10, direction: :left) }.to raise_error(ArgumentError, /direction is :up or :down/)
