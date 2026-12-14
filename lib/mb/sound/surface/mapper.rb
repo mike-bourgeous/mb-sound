@@ -504,24 +504,33 @@ module MB
           end
           faders.compact!
           encoders.compact!
+          # (everything read from the session or worked out from it comes
+          # first: a read that fails leaves the frame showing as it was,
+          # never half of a new one; surface-hands-on-2, where a ring kind
+          # that raised after the faders moved left the rings and the diff
+          # lights of the page before)
+          cols = p&.eight ? 8 : 7
+          fpos = (1..cols).map { |n| (fb = faders[n]) && place(fb) }
+          epos = (1..cols).map { |n| (eb = encoders[n]) && place(eb) }
+          unless p&.eight
+            level = @side.level_position
+            enc8 = @side.position(:phones) || 0.0
+          end
+          rings = @rings_out && ring_kinds(encoders, p)
           @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
-          (1..8).each do |n|
-            next if n == 8 && !(p&.eight)
-
-            fb = faders[n]
-            @model.set(FADER_IDS[n], (fb && place(fb)) || 0.0, jump: true)
-            eb = encoders[n]
-            @model.set(ENCODER_IDS[n], (eb && place(eb)) || 0.0)
+          (1..cols).each do |n|
+            @model.set(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true)
+            @model.set(ENCODER_IDS[n], epos[n - 1] || 0.0)
           end
           unless p&.eight
-            @model.set(:fader8, @side.level_position, jump: true)
-            @enc8 = @side.position(:phones) || 0.0
+            @model.set(:fader8, level, jump: true)
+            @enc8 = enc8
             @model.set(:encoder8, @enc8)
           end
           page_lights
           @diffs = {}
           # (before the diff's lights: a failing read must not keep the rings)
-          report_rings(reason || :page)
+          @rings_out.call(rings, reason || :page, aligned_ring_kinds) if rings
           poll_diff
         end
 

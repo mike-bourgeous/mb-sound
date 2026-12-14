@@ -1,3 +1,5 @@
+require_relative '../../../../support/surface_first_touch'
+
 # The DESIGN mapping on a real (non-realtime) Session: a track playing a
 # library instrument, its params by inspector section, live moves that
 # become one journaled line, differences from the saved sound, revert, and
@@ -566,6 +568,30 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(said.grep(/is knob :"kick\/kick_/).length).to eq(7) # (every first touch bound its param)
       expect(said.grep(/Error/)).to eq([])
       expect(under).to eq([])
+    end
+  end
+
+  # (surface-hands-on-2: after every first touch on a kit kick the surface
+  # printed "NoMethodError: undefined method 'choices?' for an instance of
+  # MB::Sound::Param::Ranged": an unbound param's ring kind read its
+  # would-be knob's Param::Ranged as a Param.  The instrument sweep before
+  # ran without rings.  Every shipped kit and instrument, each DESIGN page:
+  # gathered, refreshed with rings, the first unbound param bound by a first
+  # touch, refreshed again; no error, and the bound knob maps the control's
+  # position to the value the unbound display did.)
+  context 'every shipped kit and instrument' do
+    include SurfaceFirstTouch
+
+    it 'binds a first touch on every DESIGN page of every shipped kit, with no error and the same mapping' do
+      kits = MB::Sound::Library.index.entries(kind: :kit)
+      expect(kits.length).to be >= 7
+      expect(kits.to_h { |e| [e.head_path, first_touches(e)] }.reject { |_, v| v.empty? }).to eq({})
+    end
+
+    it 'binds a first touch on every DESIGN page of the first shipped instruments, with no error and the same mapping' do
+      # (the first 8 here; the rest in first_touch_sweep_slow_spec.rb)
+      insts = MB::Sound::Library.index.entries(kind: :instrument).first(8)
+      expect(insts.to_h { |e| [e.head_path, first_touches(e)] }.reject { |_, v| v.empty? }).to eq({})
     end
   end
 end

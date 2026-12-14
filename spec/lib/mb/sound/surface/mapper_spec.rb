@@ -187,6 +187,27 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     at(11.5)
     expect(model.value(:encoder6)).to eq(0.3)
   end
+  # (surface-hands-on-2: a ring kind that raised after the faders moved left
+  # the rings and the diff lights of the page before)
+  it 'sends nothing of a page whose refresh fails, says why once, and shows the page whole once it works' do
+    kinds = []
+    m = described_class.new(model, side, track: :bass, worker: false, clock: clock, out: ->(t) { out << t }, rings_out: ->(k, _r, _a) { kinds << k })
+    m.page = 1
+    at(11.0)
+    sent.clear
+    kinds.clear
+    broken = true
+    side.define_singleton_method(:ring_kind) { |k, filter: nil| broken ? raise(NoMethodError, 'a ring kind that fails') : :generic }
+    m.page = 0
+    expect(sent).to eq([])
+    expect(kinds).to eq([])
+    expect(out.last).to eq('surface: NoMethodError: a ring kind that fails')
+    broken = false
+    m.page = 0
+    expect(sent.map(&:first)).to include(:fader2, :page1) # (the page whole: its faders and its light)
+    expect(kinds.length).to eq(1)
+  end
+
   # (surface-hands-on-2, the maintainer's notes: "The fader #2 moved under my
   # hand ..." and "Fader 3 just moved under my hand as well".  Every path that
   # puts a value on a fader, while a hand moves fader 2 with pauses past the
