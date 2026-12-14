@@ -2345,7 +2345,11 @@ module MB
         encoder's style and where it came from; a song gives its own after
         its tracks, `surface.rings bass: { cutoff: :highpass }` (kept with
         its set and in saved mappings), and `surface.ring 3, :pan` sets the
-        one under encoder 3.  The unit's own keys
+        one under encoder 3.  Faders glide to values the session changes
+        by itself (arrow keys in the inspector, `turn`, undo, WATCH),
+        positions sent at 50 Hz: `surface.motor_follow = 25` for another
+        rate, `:stepped` for one move every 0.25 s; a fader a hand moved
+        in the last 1.5 s is never moved.  The unit's own keys
         (STORE, LEARN, EDIT, EXIT, PRESET) stay its own (EDIT + PRESET >
         sends its values: taken as a sync); user bottom-right is SHIFT,
         and holding it stops the motors.

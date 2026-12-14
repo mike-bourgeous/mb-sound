@@ -78,6 +78,16 @@ module MB
         # the hand left the fader isn't worth moving the motor for.
         GRIT_STEPS = 4
 
+        # How far (0..1) outside its last move (from where it stood to the
+        # position last sent) a guarded fader may report and still be the
+        # motor's own travel: a value beyond it is a hand, which wins at
+        # once even while the host drives the fader continuously
+        # (MotorFollower: a hand holding a gliding fader still falls behind
+        # the latest positions by more than this within a step or two; an
+        # estimate, about 20 steps of a 10-bit fader, not measured on the
+        # unit).
+        TRACK = 0.02
+
         # Seconds an LED stays on and off when blinking (slow 1.5 Hz, fast 5 Hz).
         BLINK = { slow: 1 / 3.0, fast: 0.1 }.freeze
 
@@ -109,6 +119,7 @@ module MB
           @last_input = {}
           @guard_until = {}
           @moved_at = {}
+          @span = {}
           @deferred = {}
           @listeners = []
           @motors = true
@@ -334,8 +345,16 @@ module MB
             snap = @snapshot_until && now <= @snapshot_until
             # (a snapshot reports stored values, not a hand: never guarded)
             if c.motor && !snap && (g = @guard_until[id]) && now < g
-              @counts[:guarded] += 1
-              return nil
+              # (inside the positions it was sent: the motor's travel; beyond
+              # them: a hand, the guard ends)
+              lo, hi = @span[id]
+              if lo.nil? || value.to_f.between?(lo - TRACK, hi + TRACK)
+                @counts[:guarded] += 1
+                return nil
+              end
+
+              @counts[:guard_hands] += 1
+              @guard_until.delete(id)
             end
             if snap && @unrequested && @burst_ids.key?(id)
               # (a second value from one of the burst's controls: a hand after
@@ -498,9 +517,17 @@ module MB
           @values[c.id] = v
           return if c.motor && !@motors && !jump
 
+          if c.motor
+            # (its last move, from where it stood to where it was sent:
+            # what the fader may report as its own travel)
+            from = @shown[c.id] || v
+            span = (@span[c.id] ||= [0.0, 0.0])
+            span[0] = from < v ? from : v
+            span[1] = from < v ? v : from
+            @guard_until[c.id] = now + @guard
+          end
           @shown[c.id] = v
 
-          @guard_until[c.id] = now + @guard if c.motor
           @sink&.call(c, :value, v)
         end
 

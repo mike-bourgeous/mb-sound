@@ -103,6 +103,16 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       @surface.send_nrpn(257, 16_383)
       @surface.send_note(57, true)
       wait_until!('the press', poll: 0.005) { s.model.pressed?(:page1) }
+      # (the motors keep up with a smooth follow's rate: surface-hands-on-2)
+      expect(s.motor_follow).to eq(:smooth)
+      expect(s.link.feedback.rates[:motor]).to eq(50)
+      s.motor_follow = :stepped
+      expect(s.link.feedback.rates[:motor]).to eq(20) # (the profile's)
+      s.motor_follow = 25
+      expect([s.mapper.motor_follow, s.mapper.motor_rate, s.link.feedback.rates[:motor]]).to eq([:smooth, 25.0, 25.0])
+      expect { s.motor_follow = :fast }.to raise_error(ArgumentError, /:smooth, :stepped, or a rate/)
+      s.motor_follow = :smooth
+
       # (a mapping: the pane draws surface.map's picture, the held key marked)
       text = draw(100, 24).join("\n")
       expect(text).to include('B-Control BCF2000', '[■1 SOURCE]', 'press page key 1')

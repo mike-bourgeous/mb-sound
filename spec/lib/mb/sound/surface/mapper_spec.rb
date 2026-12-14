@@ -85,7 +85,10 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     at(11.1)
     expect(sent.select { |id, _, _| id == :fader3 }).to eq([])
     at(11.4)
-    expect(sent.select { |id, _, _| id == :fader3 }).to eq([[:fader3, :value, 0.7]])
+    t = 11.4
+    (t += 0.005; at(t)) while t < 12.0 # (the fader glides there: MotorFollower)
+    expect(sent.select { |id, _, _| id == :fader3 }.first[2]).to be < 0.7
+    expect(sent.select { |id, _, _| id == :fader3 }.last).to eq([:fader3, :value, 0.7])
 
     model.input(:fader4, :value, 0.2)
     at(12.5)
@@ -191,8 +194,8 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
   # caused the fader to jump suddenly to the new increment set by the
   # keyboard, at the key repeat rate"; before, every poll moved the motor:
   # 10 moves in the second of keys)
-  it 'follows a knob the keyboard turns with a few motor moves, the ring at every poll, never its own echo as a hand, and never under a hand' do
-    mapper
+  it 'follows a knob the keyboard turns with a few motor moves when stepped, the ring at every poll, never its own echo as a hand, and never under a hand' do
+    mapper.motor_follow = :stepped
     t = 11.0
     at(t)
     sent.clear
@@ -234,6 +237,121 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
       at(t)
     end
     expect(sent.select { |id, w, _| id == :fader2 && w == :value }.last&.at(2)).to be_within(1e-9).of(pos)
+  end
+
+  # (surface-hands-on-2, the maintainer: "As an alternative to delaying
+  # fader moves from keyboard, you could smooth the fader moves and send
+  # updates once per buffer or at a fixed frame rate like 50Hz, so fader
+  # movements are smoother")
+  describe 'smooth motor follow' do
+    def follow_run(rate: 50, seconds: 2.0)
+      mapper.motor_follow = rate
+      t = [now[0], 11.0].max
+      until_t = t + seconds
+      at(t)
+      sent.clear
+      yield(->(dt) { t += dt; at(t) }, -> { t }) if block_given?
+      (t += 0.002; at(t)) while t < until_t
+      sent.select { |id, w, _| id == :fader2 && w == :value }.map(&:last)
+    end
+
+    def travel(start, values) = ([start] + values).each_cons(2).sum { |a, b| (b - a).abs }
+
+    it 'glides a knob the keyboard turns at its rate, lands exactly, and adds no travel to the direct move' do
+      start = 0.3
+      side.positions[:"bass/p2"] = start
+      mapper
+      at(10.5)
+      pos = start
+      f = follow_run do |step, _now|
+        30.times do # (a second of key repeat, 30 a second, 0.02 a press)
+          pos += 0.02
+          side.positions[:"bass/p2"] = pos
+          8.times { step.(1.0 / 240) }
+        end
+      end
+      expect(f.last).to be_within(1e-12).of(pos) # (exact)
+      per_second = f.length / 1.1
+      expect(per_second).to be_between(35, 55) # (50 a second while it differs, then none)
+      expect(travel(start, f)).to be_within(1e-9).of(pos - start) # (no added travel)
+      expect(f.each_cons(2).all? { |a, b| b >= a }).to eq(true)
+
+      # (a jump the session made by itself: glides, ~90 ms to within the grit, no travel added)
+      sent.clear
+      side.positions[:"bass/p2"] = 0.2
+      g = follow_run(seconds: 1.0)
+      expect(g.last).to eq(0.2)
+      expect(g.length).to be_between(4, 12)
+      expect(travel(pos, g)).to be_within(1e-9).of(pos - 0.2)
+    end
+
+    it 'sends at 25 a second when set so, and :stepped moves at most every 0.25 s' do
+      side.positions[:"bass/p2"] = 0.2
+      mapper
+      at(10.5)
+      side.positions[:"bass/p2"] = 0.9
+      f25 = follow_run(rate: 25)
+      expect(f25.last).to eq(0.9)
+      expect(mapper.motor_rate).to eq(25.0)
+      expect { mapper.motor_follow = :smoth }.to raise_error(ArgumentError, /:smooth, :stepped, or a rate/)
+    end
+
+    # (what the unit's input takes: each position an NRPN of four
+    # controller messages, 12 bytes; BUDGET caps all faders together)
+    it 'sends about 600 bytes a second for one gliding fader and stays under 1300 for eight' do
+      profile = MB::Sound::BControl::Profile.new
+      bytes = []
+      fb = nil
+      clk = -> { now[0] }
+      out = Object.new
+      clock_now = now
+      out.define_singleton_method(:write) { |m| bytes << [clock_now[0], m.length] }
+      fb = MB::Sound::MIDI::Feedback.new(out, rates: profile.rates.merge(motor: 50), clock: clk)
+      m8 = MB::Sound::Surface::Model.new(profile.controls, shift: :user4, quiet: 0.5, guard: 0.25, clock: clk, sink: ->(c, w, v) { profile.transmit(fb, c, w, v) })
+      follower = MB::Sound::Surface::MotorFollower.new(m8)
+      rate = lambda do |ids|
+        bytes.clear
+        t = now[0]
+        ids.each { |id| m8.set(id, 0.0, jump: true) }
+        fb.flush
+        bytes.clear
+        t0 = t
+        while t < t0 + 1.0 # (a target that keeps moving: a held key, a slow scene fade)
+          t += 0.002
+          now[0] = t
+          ids.each { |id| follower.target(id, (t - t0) * 0.6) }
+          follower.tick(t)
+          fb.flush
+        end
+        bytes.sum(&:last)
+      end
+      one = rate.([:fader1])
+      eight = rate.((1..8).map { |i| :"fader#{i}" })
+      expect(one).to be_between(500, 620)
+      expect(eight).to be_between(1000, 1300)
+    end
+
+    it 'lets a hand grabbing the fader mid-glide win at once, and follows nothing there while it holds' do
+      side.positions[:"bass/p2"] = 0.1
+      mapper
+      at(10.5)
+      side.positions[:"bass/p2"] = 0.9
+      grabbed = nil
+      f = follow_run(seconds: 2.5) do |step, now|
+        30.times { step.(0.01) } # (gliding up)
+        # (his hand holding it where it was a few steps ago: behind the
+        # glide's last move, which no motor travel explains)
+        grabbed = model.value(:fader2) - 0.1
+        model.input(:fader2, :value, grabbed)
+        expect(model.counts[:guard_hands]).to eq(1)
+        expect(side.calls.last).to eq([:preview, :"bass/p2", grabbed.round(3)]) # (a move: the hand's value turns the knob)
+        n = sent.length
+        step.(0.3)
+        expect(sent.length).to eq(n) # (nothing to the held fader)
+        now.()
+      end
+      expect(f.last).to eq(grabbed) # (the knob is where the hand put it; nothing more was sent)
+    end
   end
 
   # (surface-hands-on-2: a ring kind that raised after the faders moved left

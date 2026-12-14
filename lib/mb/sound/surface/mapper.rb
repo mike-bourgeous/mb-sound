@@ -79,6 +79,27 @@ module MB
         # so a light touch changes nothing: four steps are a real move).
         GRAB = 0.004
 
+        # How motor faders follow values the session changed by itself:
+        # :smooth (a MotorFollower gliding at its rate, 50 positions a
+        # second unless a number gives another), or :stepped (at most one
+        # move every MOTOR_EVERY).  Page and focus changes move faders
+        # directly either way.
+        attr_reader :motor_follow
+
+        def motor_follow=(setting)
+          MotorFollower.check(setting)
+          @follower = case setting
+                      when :smooth then MotorFollower.new(@model)
+                      when :stepped then nil
+                      else MotorFollower.new(@model, rate: setting)
+                      end
+          @motor_follow = setting.is_a?(Numeric) ? :smooth : setting
+        end
+
+        # The positions a second a smooth follow sends per fader (nil when
+        # :stepped).
+        def motor_rate = @follower&.rate
+
         # Seconds between motor moves of one fader following a value the
         # session changed by itself (the inspector's arrow keys, console
         # turns, undo): while it keeps changing the fader goes there at most
@@ -278,8 +299,12 @@ module MB
         # once (specs); +out+ is called with messages for the console.
         # +rings_out+ and +ring_table+: see #on_rings and #ring_table (given
         # here, the first refresh's report goes out too).
-        def initialize(model, side, focuses: Mappings.defaults, track: nil, clock: nil, worker: true, out: nil, rings_out: nil, ring_table: nil)
+        def initialize(model, side, focuses: Mappings.defaults, track: nil, clock: nil, worker: true, out: nil, rings_out: nil, ring_table: nil,
+                       motor_follow: :smooth)
           @model = model
+          @motor_follow = :smooth
+          @follower = nil
+          self.motor_follow = motor_follow
           @side = side
           @focuses = focuses
           @focus = focuses.first
@@ -370,6 +395,7 @@ module MB
         # Runs timed work (from the link thread): gesture ends, polls.
         def tick(now = @clock.call)
           flush_previews(now) unless @pending.empty?
+          @follower&.tick(now)
           # (the earliest a gesture can end: nothing is looked at, or
           # allocated, before it; a move only makes it later)
           if now >= @gesture_due
@@ -575,6 +601,7 @@ module MB
           (1..cols).each do |n|
             # (a param without a position stays where it is, never at 0;
             # an empty column goes to 0)
+            @follower&.cancel(FADER_IDS[n]) # (a page change moves faders directly)
             @model.set(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true) if fpos[n - 1] || !faders[n]
             @model.set(ENCODER_IDS[n], epos[n - 1] || 0.0) if epos[n - 1] || !encoders[n]
           end
@@ -669,6 +696,7 @@ module MB
           (1..7).each do |n|
             fb = faders[n]
             pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
+            @follower&.cancel(FADER_IDS[n])
             @model.set(FADER_IDS[n], pos || 0.0, jump: true)
             eb = encoders[n]
             @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
@@ -1113,7 +1141,9 @@ module MB
 
             v = @side.heard_position(x.label.to_sym) or next
             @watched_at[n] = v
-            @model.set(FADER_IDS[n], v) if ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
+            next unless ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
+
+            @model.set(FADER_IDS[n], v) unless motor_to(n, v, now)
           end
           b[:encoders].each do |n, x|
             next if settling?(x.knob, now)
@@ -1235,6 +1265,15 @@ module MB
           @side.commit(knob)
         end
 
+        # Hands column +n+'s fader target +v+ to the smooth follower;
+        # false when following is :stepped (the caller moves it).
+        def motor_to(n, v, _now)
+          return false unless @follower
+
+          @follower.target(FADER_IDS[n], v)
+          true
+        end
+
         # Moves a fader to its encoder's value once the encoder is still,
         # unless a hand moved the fader lately (see FOLLOW, HANDS).
         def follow_faders(now)
@@ -1253,7 +1292,7 @@ module MB
             last = @model.last_input(FADER_IDS[n])
             next if last && now - last < HANDS
 
-            @model.set(FADER_IDS[n], v)
+            @model.set(FADER_IDS[n], v) unless motor_to(n, v, now)
           end
         end
 
@@ -1273,8 +1312,10 @@ module MB
 
             v = @side.position(x.knob)
             next unless v && ((@model.value(FADER_IDS[n]) || -1) - v).abs > 0.5 / 1024
-            # (the motor at most every MOTOR_EVERY; the ring and the pane
-            # follow at every poll)
+            next if motor_to(n, v, now)
+
+            # (:stepped: the motor at most every MOTOR_EVERY; the ring and
+            # the pane follow at every poll)
             next if (t = @motor_at[n]) && now - t < MOTOR_EVERY
 
             @motor_at[n] = now
