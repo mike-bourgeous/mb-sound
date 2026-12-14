@@ -146,7 +146,7 @@ module MB
         # roots), written in +target+; +clip+ itself when nothing moves (an
         # atonal clip, or the same key).
         def self.moved_into(clip, target)
-          k = clip.key
+          k = Keyed.key_of(clip)
           return clip if k.nil? || target.nil? || k == target
           move = k.move_to(target.root)
           return written(clip, target) if move == 0
@@ -157,7 +157,7 @@ module MB
         # without recording a call (a clip made with a key it took from
         # elsewhere: captures, rhythms; their own calls print it).
         def self.written(clip, key)
-          return clip if clip.key == key
+          return clip if Keyed.key_of(clip) == key
           clip.dup.tap { |d| d.send(:key!, key) }
         end
 
@@ -203,12 +203,20 @@ module MB
             mod.module_eval <<~RUBY, __FILE__, __LINE__ + 1
               def #{n}(...)
                 r = super
-                return r if @key.nil? || r.equal?(self) || !r.is_a?(Clip) || !r.key.nil?
+                return r if @key.nil? || r.equal?(self) || !r.is_a?(Clip) || !Keyed.key_of(r).nil?
                 r.dup.tap { |d| d.send(:key!, @key) }
               end
             RUBY
           end
           klass.prepend(mod)
+        end
+
+        # The key +clip+ is written in (a WrittenKey or nil), read without
+        # calling #key: render paths (MIDI::ClipSource) and other library
+        # code read it here, so the recipe recorder never sees a DSL call
+        # (Clip#key is recorded) and nothing allocates.
+        def self.key_of(clip)
+          clip.instance_variable_get(:@key)
         end
 
         # The key a clip made now is written in when none is given: the

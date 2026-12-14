@@ -1437,7 +1437,8 @@ module MB
             kwargs[:align] = clip.align unless clip.align == :timeline
             kwargs[:performed] = true if clip.performed?
             kwargs[:controls] = clip.controls.to_h { |l| [l.name, l.to_spec] } if clip.controls?
-            kwargs[:key] = KeyValue.new(clip.key.to_ruby) if clip.key
+            ck = MB::Sound::Sequence::Keyed.key_of(clip)
+            kwargs[:key] = KeyValue.new(ck.to_ruby) if ck
             text = events_text(rows, kwargs, indent)
             text += ".named(#{clip.name.inspect})" if clip.named?
             text
@@ -1454,7 +1455,7 @@ module MB
           # (Sequence::Keyed; seq-key-1), so one that has a key, or is
           # atonal, says so (`key: :f`, `key: nil`).
           def literal_key?(clip)
-            !clip.key.nil? || MB::Sound::Sequence::Keyed.tonal?(clip.events)
+            !MB::Sound::Sequence::Keyed.key_of(clip).nil? || MB::Sound::Sequence::Keyed.tonal?(clip.events)
           end
 
           # seq(...) of +clip+ (a clip without a recipe) when its notes fit
@@ -1472,7 +1473,7 @@ module MB
               base + it.calls.map { |name, *args| ".#{name}#{args.empty? ? '' : "(#{args.map { |a| value(a, indent) }.join(', ')})"}" }.join
             }
             items << "seed: #{plan.seed}" unless plan.seed == 0
-            items << "key: #{clip.key&.to_ruby || 'nil'}" if literal_key?(clip)
+            items << "key: #{MB::Sound::Sequence::Keyed.key_of(clip)&.to_ruby || 'nil'}" if literal_key?(clip)
             text = "seq(#{items.join(', ')})"
             # (one line, as the recipe of a typed seq prints: a loaded
             # literal prints the same text again)
