@@ -845,7 +845,9 @@ module MB
     Help.topic :sampler, 'Sampler: bounce, slice, chop', group: :sound do
       about <<~TEXT
         Samples are sounds in memory: `Sample['kick.flac']`, `bounce(graph,
-        2.bars, bpm:)` (any graph, offline, at its own tempo),
+        2.bars, bpm:)` (any graph, offline, at its own tempo, as wide as
+        the graph: a stereo graph gives a stereo Sample, and
+        `channels: 1` mixes it down),
         `capture_audio(4.bars)` (the master bus or a node, live), or
         `breakbeat(:jungle)` (a synthesized break that ships with mb-sound,
         two bars at 138.75 BPM).  `play rec` plays one, `play
