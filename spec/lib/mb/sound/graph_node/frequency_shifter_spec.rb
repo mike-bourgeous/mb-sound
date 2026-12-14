@@ -253,12 +253,49 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
       out = 1000.hz.sine.shifted(sweep) { |s| s }
       y = collect(out, 48000)[24000..]
       expect(amplitude(y, 1000)).to be_within(0.02).of(1)
-      expect(out.to_ruby).to eq("1000.hz.sine.shifted(0.5.hz.lfo.at(100..400)) { |s|\n  s\n}")
+      expect(out.to_ruby).to eq("1000.hz.sine.freq_shift(0.5.hz.lfo.at(100..400)) { |s|\n  s\n}")
     end
 
-    it 'raises without a block or with a block that returns no effect' do
-      expect { 100.hz.sine.shifted(10) }.to raise_error(ArgumentError, /needs a block/)
+    it 'is freq_shift with a block, sample for sample' do
+      a = collect(1000.hz.sine.shifted(300) { |s| s.lp1(2000) }, 9600)
+      b = collect(1000.hz.sine.freq_shift(300) { |s| s.lp1(2000) }, 9600)
+      expect(a).to eq(b)
+    end
+
+    it 'shifts back by back: when given, leaving the difference' do
+      y = collect(1000.hz.sine.freq_shift(300, back: 250) { |s| s }, 48000)[24000..]
+      expect(amplitude(y, 1050)).to be_within(0.01).of(1)
+      expect(amplitude(y, 1000)).to be < 0.01
+      expect { 100.hz.sine.freq_shift(10, back: 5) }.to raise_error(ArgumentError, /back: is the shift back after a block/)
+    end
+
+    it 'takes per-channel hz and back: values, each channel shifted back by its own' do
+      out = 1000.hz.sine.freq_shift(MB::Sound.channels(300, 310), back: MB::Sound.channels(250, 330)) { |s| s }
+      l, r = collect_stereo(out, 48000)
+      expect(amplitude(l[24000..], 1050)).to be_within(0.01).of(1)
+      expect(amplitude(r[24000..], 980)).to be_within(0.01).of(1)
+
+      got = nil
+      sp = 1000.hz.sine.stereo.freq_shift(MB::Sound.spread(200..400)) { |s| got = s; s }
+      expect(got).to be_a(MB::Sound::GraphNode::Channels)
+      l, r = collect_stereo(sp, 48000)
+      expect(amplitude(l[24000..], 1000)).to be_within(0.01).of(1)
+      expect(amplitude(r[24000..], 1000)).to be_within(0.01).of(1)
+    end
+
+    it 'prints the block form back as Ruby that rebuilds it' do
+      build = -> { 1000.hz.sine.stereo.freq_shift(MB::Sound.channels(300, 310), back: 250) { |s| s.swap } }
+      code = build.().to_ruby
+      expect(code).to eq("1000.hz.sine.stereo.freq_shift(per_channel(300, 310), back: 250) { |s|\n  s.swap\n}")
+      again = MB::Sound.instance_eval(code)
+      expect(again.to_ruby).to eq(code)
+      expect(collect_stereo(again, 4800)).to eq(collect_stereo(build.(), 4800))
+    end
+
+    it 'raises with a block that returns no effect, or settings the block form lacks' do
       expect { 100.hz.sine.shifted(10) { 5 } }.to raise_error(ArgumentError, /must return the effect/)
+      expect { 100.hz.sine.freq_shift(10, mix: 0.5) { |s| s } }.to raise_error(ArgumentError, /no mix:/)
+      expect { 100.hz.sine.freq_shift(10, output: MB::Sound.channels(:up, :down)) { |s| s } }.to raise_error(ArgumentError, /shifts by hz first/)
     end
   end
 end

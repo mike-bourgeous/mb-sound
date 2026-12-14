@@ -448,10 +448,12 @@ module MB
         like a slow chorus (`mix: 0.5` makes a barber-pole phaser),
         hundreds turn tones metallic and bell-like; a negative hz shifts
         down, a node sweeps through zero, `output: channels(:up, :down)`
-        (or `channels(4, -4)`) puts up and down on the two sides.  `shifted(hz) { |s| effect }` runs an effect
-        between a shift up and the same shift back down, so its notches
-        and resonances land hz lower on the sound and moving hz slides
-        them.
+        (or `channels(4, -4)`) puts up and down on the two sides.  With a
+        block, `freq_shift(hz) { |s| effect }` runs an effect between a
+        shift up and the same shift back down, so its notches and
+        resonances land hz lower on the sound and moving hz slides them;
+        `back: 250` shifts back by another amount, `channels(300, 310)`
+        shifts each side by its own.
 
         `tremolo` swings the level along an LFO shape or a drawn cycle
         (`shape: [[0, 1], [0.25, -1], [1, -1]]`), tempo-synced or in Hz,
@@ -467,7 +469,7 @@ module MB
         (`crush(bits: 4, rate: 6000, mix: 0.5)`, alias `bitcrush`; its
         halves are `aquantize(4.bits)` and `decimate(6000)`).
       TEXT
-      dsl :delay, :multitap, :ping_pong, :dual_delay, :haas, :tape_echo, :feedback, :reverb, :convolve, :chorus, :phaser, :flanger, :rotary, :tremolo, :freq_shift, :shifted, :softclip, :clip, :shape_db, :chebyshev, :inertia, :decimate, :crush, :quantize, :ease, :oversample, :ring
+      dsl :delay, :multitap, :ping_pong, :dual_delay, :haas, :tape_echo, :feedback, :reverb, :convolve, :chorus, :phaser, :flanger, :rotary, :tremolo, :freq_shift, :softclip, :clip, :shape_db, :chebyshev, :inertia, :decimate, :crush, :quantize, :ease, :oversample, :ring
       note :delays, :feedback_loops, :reverbs, :chorus, :phaser, :modulation
       see :dynamics, :mixing
       example 'a dotted-eighth echo' do
@@ -501,7 +503,7 @@ module MB
         bg :try, (110.hz.saw + 165.hz.saw).at(-20.db).freq_shift(-150)
       end
       example 'a barber-pole phaser between two frequency shifters, the shift sweeping' do
-        bg :try, (110.hz.saw + 165.hz.saw).at(-20.db).shifted(0.05.hz.lfo.at(100..600)) { |s| s.phaser(:barberpole) }
+        bg :try, (110.hz.saw + 165.hz.saw).at(-20.db).freq_shift(0.05.hz.lfo.at(100..600)) { |s| s.phaser(:barberpole) }
       end
       example 'a fuzz drawn in dB' do
         bass = seq(A1, A1, C2, G1).n8.loop

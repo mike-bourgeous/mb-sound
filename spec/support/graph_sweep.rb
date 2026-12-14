@@ -679,6 +679,7 @@ module GraphSweep
           c.sig.freq_shift(c.mod(-20, 20, 2), output: MB::Sound.channels(:up, :down)).mixdown + c.stereo_sig.freq_shift(MB::Sound.channels(3, -7)).mixdown +
           c.sig.freq_shift(c.notes.freq / 8) +
           c.sig.shifted(300) { |s| s.phaser(:barberpole, rate: 3) } +
+          c.sig.freq_shift(MB::Sound.channels(200, 260), back: c.mod(150, 250, 2)) { |s| s.lp1(3000) }.mixdown +
           c.stereo_sig.shifted(c.mod(50, 400, 2)) { |s| s.flanger(:steel) }.mixdown
       }],
 

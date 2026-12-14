@@ -2,10 +2,10 @@ module MB
   module Sound
     module GraphNode
       # Frequency shifting (freq-shift-1): #freq_shift, a single-sideband
-      # frequency shifter (GraphNode::FrequencyShifter), and #shifted, which
-      # runs any effect between a shift up and the same shift back down.
-      # Included in GraphNode and Channels; #freq_shift runs per channel,
-      # #shifted hands a bundle to its block whole (ChannelDispatch::EXCLUDED).
+      # frequency shifter (GraphNode::FrequencyShifter), which with a block
+      # runs any effect between a shift up and a shift back down (#shifted).
+      # Included in GraphNode and Channels; the shifters run per channel
+      # (ChannelDispatch.call), a block gets a bundle whole.
       module FreqShiftMethods
         # What #freq_shift returns: the upper sideband or the lower.  Both
         # at once is per-channel values (ChannelDispatch):
@@ -35,6 +35,23 @@ module MB
         #          with a small shift make a barber-pole phaser: the notches
         #          of the sum glide one way forever, +hz+ times a second.
         #
+        # With a block, runs the block's effect between a shift up by +hz+
+        # and a shift back down by +back:+ (default +hz+; a negative +hz+,
+        # or `output: :down`, shifts down first).  The effect works on
+        # frequencies +hz+ higher than the input's: a phaser's notches, a
+        # flanger's comb, a filter's resonance, a reverb's modes land +hz+
+        # lower on the input after the shift back, and moving +hz+ slides
+        # them across it in a way the bare effect can't (a phaser's notches,
+        # spaced by ratios, all move by the same Hz, so their spacing in
+        # pitch changes across the spectrum).  Whatever the effect adds
+        # (distortion's harmonics, a resonance) comes back shifted, so it is
+        # inharmonic to the input.  A +back:+ different from +hz+ leaves the
+        # whole result shifted by the difference.  The block gets the
+        # shifted signal (a bundle whole) and returns the effect (a node or
+        # bundle); +hz+ and +back:+ may be nodes (read by both shifters) and
+        # per-channel values (`channels(300, 310)`, `spread(200..400)`),
+        # each channel shifted back by its own value.  #shifted is an alias.
+        #
         # Frequencies shifted past Nyquist (24 kHz at 48 kHz) fold back
         # down, and below 0 Hz fold back up, as on analog shifters.  See
         # GraphNode::FrequencyShifter.
@@ -45,55 +62,59 @@ module MB
         #     bg :pad, 110.hz.saw.at(-12.db).freq_shift(0.05.hz.lfo.at(-40..40))  # through zero
         #     bg :pad, 110.hz.saw.at(-12.db).freq_shift(4, output: channels(:up, :down))  # up left, down right
         #     bg :pad, 110.hz.saw.at(-12.db).freq_shift(channels(4, -4))       # the same
-        def freq_shift(hz, output: :up, mix: 1.0)
-          case output
-          when :up, :down
-            FrequencyShifter.new(self, hz, direction: output, mix: mix)
-          when :both
-            raise ArgumentError, 'freq_shift output: :both is gone: use per-channel values, ' \
-              'freq_shift(4, output: channels(:up, :down)) (a node hz too) or freq_shift(channels(4, -4))'
-          else
-            raise ArgumentError, "freq_shift output: is #{OUTPUTS.map(&:inspect).join(', ')} (got #{output.inspect})"
+        #     bg :pad, pad.freq_shift(300) { |s| s.phaser(:barberpole) }      # an effect between shifts
+        #     bg :pad, pad.freq_shift(0.1.hz.lfo.at(50..500)) { |s| s.flanger(:steel) }
+        #     bg :pad, pad.freq_shift(300, back: 250) { |s| s.phaser }      # ends 50 Hz up
+        #     bg :pad, pad.freq_shift(channels(300, 310)) { |s| s.flanger }  # per side
+        #     bg :beat, beat.freq_shift(-200) { |s| s.softclip(0.2) }        # distortion's harmonics, inharmonic
+        def freq_shift(hz, output: :up, mix: 1.0, back: nil, &block)
+          return shift_around(hz, back, output, mix, block) if block
+
+          unless back.nil?
+            raise ArgumentError, 'freq_shift back: is the shift back after a block\'s effect: sig.freq_shift(300, back: 250) { |s| s.phaser }'
+          end
+
+          ChannelDispatch.call(self, :freq_shift, [hz], { output: output, mix: mix }, nil) do
+            case output
+            when :up, :down
+              FrequencyShifter.new(self, hz, direction: output, mix: mix)
+            when :both
+              raise ArgumentError, 'freq_shift output: :both is gone: use per-channel values, ' \
+                'freq_shift(4, output: channels(:up, :down)) (a node hz too) or freq_shift(channels(4, -4))'
+            else
+              raise ArgumentError, "freq_shift output: is #{OUTPUTS.map(&:inspect).join(', ')} (got #{output.inspect})"
+            end
           end
         end
         alias frequency_shift freq_shift
 
-        # Runs the block's effect between a shift up by +hz+ and the same
-        # shift back down.
-        #
-        # The effect works on frequencies +hz+ higher than the input's:
-        # a phaser's notches, a flanger's comb, a filter's resonance, a
-        # reverb's modes sit at fixed places in the shifted spectrum, so
-        # after the shift back they land +hz+ lower on the input, and moving
-        # +hz+ slides them across it in a way the bare effect can't (a
-        # comb's teeth stay evenly spaced in Hz but move as a whole; a
-        # phaser's notches, spaced by ratios, all move down by the same Hz,
-        # so their spacing in pitch changes across the spectrum).  Whatever
-        # the effect adds (distortion's harmonics, a resonance) comes back
-        # shifted, so it is inharmonic to the input.  A negative +hz+ shifts
-        # down first.
-        #
-        # +hz+ is a number (a Pitch is its frequency) or a node of Hz, read
-        # by both shifters.  The block gets the shifted signal (a bundle
-        # whole) and returns the effect (a node or bundle; each channel is
-        # shifted back).
-        #
-        # Examples (bin/sound.rb):
-        #     bg :pad, pad.shifted(300) { |s| s.phaser(:barberpole) }
-        #     bg :pad, pad.shifted(0.1.hz.lfo.at(50..500)) { |s| s.flanger(:steel) }
-        #     bg :beat, beat.shifted(-200) { |s| s.softclip(0.2) }        # distortion's harmonics, inharmonic
-        def shifted(hz, &block)
-          raise ArgumentError, 'shifted needs a block making the effect: sig.shifted(300) { |s| s.phaser(:barberpole) }' unless block
+        # #freq_shift with a block (one implementation, printed as
+        # freq_shift).
+        alias shifted freq_shift
+        alias frequency_shifted freq_shift
+
+        private
+
+        # #freq_shift with a block: the shift up (per channel), the block's
+        # effect on the whole result, then each channel shifted back by its
+        # own +back+ (default +hz+).
+        def shift_around(hz, back, output, mix, block)
+          unless output == :up || output == :down
+            raise ArgumentError, "freq_shift with a block shifts by hz first (output: :up) or by -hz (:down), not #{output.inspect}"
+          end
+          unless mix == 1.0
+            raise ArgumentError, 'freq_shift with a block has no mix: (blend the result: sig.blend(0.5) { |s| s.freq_shift(300) { |x| fx } })'
+          end
 
           hz = hz.frequency if hz.is_a?(MB::Sound::Pitch)
-          up = freq_shift(hz)
-          wet = block.call(up)
+          back = back.nil? ? hz : back
+          back = back.frequency if back.is_a?(MB::Sound::Pitch)
+          wet = block.call(freq_shift(hz, output: output))
           unless wet.respond_to?(:sample) || wet.is_a?(Channels)
-            raise ArgumentError, "shifted's block must return the effect (a graph node or bundle; got #{wet.class})"
+            raise ArgumentError, "freq_shift's block must return the effect (a graph node or bundle; got #{wet.class})"
           end
-          wet.freq_shift(hz, output: :down)
+          wet.freq_shift(back, output: output == :up ? :down : :up)
         end
-        alias frequency_shifted shifted
       end
     end
   end
