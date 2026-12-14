@@ -1184,6 +1184,17 @@ module SessionFuzz
       fx = s.pick(['->(sig) { sig.lp4(1500) }', '-> { it.softclip(0.3, 0.9) }', '-> { _1 * 0.7 }', '[:juno1, -> { it.lp1(3000) }]'])
       "fx :#{t}, #{fx}#{s.on}; fx(:#{t}).to_ruby"
     },
+    ->(s) {
+      # (seq-key-1) the session key changes under clips written in keys:
+      # a seq written in another key (key:, or with a mode, mapping its
+      # degrees), one taking the session key where it is made, and an
+      # atonal one (.key(nil)), started with the change at the same launch
+      # point; notes held across it keep their pitch
+      clip = s.pick(['seq(F3, A3, C4, A3, key: :f).n8.loop', 'seq(D3, F3, A3.n4, key: [:d, :dorian]).n8.loop',
+                     'seq(C3, G3, As3, Ds4).n16.loop.key(nil)', 'seq(E3.n2, B3.n4, G3.n4).loop'])
+      k = s.pick([':d', ':a, :minor', ':fs', ':bb, :lydian'])
+      "bg :#{s.bg_name}, #{clip}.synth(voices: 2) { |v| v.hz.triangle * v.amp_env(0.002, 0.05, 0.6, 0.02) } * 0.2#{s.on}; key #{k}#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 
