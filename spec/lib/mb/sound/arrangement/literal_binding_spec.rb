@@ -706,6 +706,15 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     # (a knob of the name at the literal's value is the same setting: kept)
     expect(described_class.knob_name(:bass, t, roots)).to eq([:"bass/sustain", false])
 
+    # (take-friction-3: a literal Param.for_value can't range has no knob
+    # of its own to compare; a broken call raises instead of reading as
+    # "not taken", as the removed knob_default's NoMethodError would have)
+    allow(MB::Sound::Param).to receive(:for_value).and_raise(MB::Sound::Param::Error, 'no range')
+    expect(described_class.knob_name(:bass, t, roots, knobs: s.knobs)).to eq([:"bass/sustain", false])
+    allow(MB::Sound::Param).to receive(:for_value).and_raise(NoMethodError, "undefined method 'knob_default'")
+    expect { described_class.knob_name(:bass, t, roots, knobs: s.knobs) }.to raise_error(NoMethodError, /knob_default/)
+    allow(MB::Sound::Param).to receive(:for_value).and_call_original
+
     MB::Sound::Session.with_context(session: s) { MB::Sound.bind(:bass, env: :sustain, on: :now) }
     20.times { s.process_buffer }
     expect(s.knobs[:"bass/env_sustain"].value).to eq(0.25)

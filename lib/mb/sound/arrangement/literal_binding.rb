@@ -731,7 +731,10 @@ module MB
           k = knobs&.[](name) or return false
           start = Param.magnitude(Param.for_value(t.param, t.value, kit_range(t), method: t.call_name).default).to_f
           (k.value - start).abs > 1e-9 * [1.0, k.value.abs].max
-        rescue StandardError
+        rescue ArgumentError, TypeError, RangeError
+          # (a literal Param.for_value can't range, Param::Error, or a value
+          # with no magnitude: no knob of its own to compare; a broken call,
+          # a NoMethodError, raises: take-friction-3)
           false
         end
 
