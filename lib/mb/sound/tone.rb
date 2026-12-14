@@ -314,17 +314,19 @@ module MB
           s = CMath.exp(1i * (phi - Math::PI / 2))
 
         when :triangle
-          phi %= TWOPI
+          # (C's operations: mb_wrap, and phi times 2 / pi (M_2_PI);
+          # plan-check-tolerance-1: % and phi * 2.0 / pi rounded differently)
+          phi = wrap_radians(phi)
 
           if phi < 0.5 * Math::PI
             # Initial rise from 0..1 in 0..pi/2
-            s = phi * 2.0 / Math::PI
+            s = phi * (2.0 / Math::PI)
           elsif phi < 1.5 * Math::PI
             # Fall from 1..-1 in pi/2..3pi/2
-            s = 2.0 - phi * 2.0 / Math::PI
+            s = 2.0 - phi * (2.0 / Math::PI)
           else
             # Final rise from -1..0 in 3pi/2..2pi
-            s = phi * 2.0 / Math::PI - 4.0
+            s = phi * (2.0 / Math::PI) - 4.0
           end
 
         when :complex_triangle
@@ -340,7 +342,7 @@ module MB
           s = MB::M.csc_int_int(phi + Math::PI / 2) * 1i / 2.46740110027234
 
         when :square
-          phi = snap_edge_ruby(phi % TWOPI, true)
+          phi = snap_edge_ruby(wrap_radians(phi), true)
 
           if phi < Math::PI
             s = 1.0
@@ -361,7 +363,7 @@ module MB
           s = Complex(s.real, 3.8) if s.imag > 3.8
 
         when :ramp
-          phi = snap_edge_ruby(phi % TWOPI, false)
+          phi = snap_edge_ruby(wrap_radians(phi), false)
 
           if phi < Math::PI
             # Initial rise from 0..1 in 0..pi
@@ -379,7 +381,7 @@ module MB
           s = Complex(s.real, 3.5) if s.imag > 3.5
 
         when :gauss
-          phi = snap_edge_ruby(phi % TWOPI, false)
+          phi = snap_edge_ruby(wrap_radians(phi), false)
 
           # Sideways Gaussian attempt 2
           # This has an approximately Gaussian distribution, but the crest
@@ -400,12 +402,14 @@ module MB
           s = 3 if s > 3
 
         when :parabola
-          phi %= TWOPI
+          phi = wrap_radians(phi)
 
           if phi < Math::PI
-            s = 1.0 - (1.0 - phi * 2.0 / Math::PI) ** 2
+            x = 1.0 - phi * (2.0 / Math::PI)
+            s = 1.0 - x * x
           else
-            s = (phi * 2.0 / Math::PI - 3.0) ** 2 - 1.0
+            x = phi * (2.0 / Math::PI) - 3.0
+            s = x * x - 1.0
           end
 
         else
@@ -443,8 +447,13 @@ module MB
           Numo::NMath.sin(radians)
 
         when :complex_sine
-          # exp(i * (phi - pi / 2)) = sin(phi) - i * cos(phi)
-          Numo::NMath.sin(radians) - Numo::NMath.cos(radians) * 1i
+          # exp(i * (phi - pi / 2)) as C's cexp computes it for a pure
+          # imaginary argument: cos and sin of phi - pi / 2 (since
+          # plan-check-tolerance-1; sin(phi) - i cos(phi), the same
+          # function, differed from C by an ulp: 0 against 6.1e-17 at
+          # phase 0)
+          shifted = radians - Math::PI / 2
+          Numo::NMath.cos(shifted) + Numo::NMath.sin(shifted) * 1i
 
         when :triangle
           phi = wrap_radians(radians)
@@ -3482,8 +3491,12 @@ module MB
       end
 
       # The check tolerance of this tone's kernel: exact for real shapes;
-      # complex shapes' C and Ruby formulas round differently (C's sin and
-      # cos of the phase, Ruby's complex exponential), within 1e-15.
+      # complex shapes within 1e-15, because libm's cexp against cos and
+      # sin (which a compiler may merge into sincos) can differ by an ulp
+      # across platforms.  Since plan-check-tolerance-1 the mirror computes
+      # C's form (cos and sin of phi - pi / 2), bit for bit on glibc 2.41
+      # with gcc 14 (368736 values per complex shape, 2026-12-14); macOS
+      # not measured, so the tolerance stays.
       def kernel_tolerance
         @wave_type.to_s.start_with?('complex') ? 1e-15 : 0
       end
@@ -3498,7 +3511,15 @@ module MB
         buf
       end
 
-      Kernels.register :osc, c: MB::FastSound.method(:osc), ruby: Tone.method(:radians_value_ruby)
+      # (one value of a shape in double; complex shapes within 1e-15, as the
+      # :tone kernel's: C's complex functions (cexp, the csc and cot
+      # integrals' clog and catanh) against Ruby's CMath and MB::M differ
+      # by an ulp or two, 0.9999999999999994-2.7862700534487597i vs
+      # ...606i in a complex square, found by plot_waveforms in check mode;
+      # plan-check-tolerance-1)
+      OSC_TOLERANCE = ->(wave_type, _phi) { wave_type.to_s.start_with?('complex') ? 1e-15 : 0 }
+
+      Kernels.register :osc, c: MB::FastSound.method(:osc), ruby: Tone.method(:radians_value_ruby), tolerance: OSC_TOLERANCE
       Kernels.register :noise_skip, c: MB::Sound::FastTexture.method(:noise_skip), ruby: Tone.method(:noise_skip_ruby)
       Kernels.register :fast_shape, c: MB::FastSound.method(:shape), ruby: Tone.method(:shape_kernel_ruby),
         check: 'edges land on either side of a rounding (tone_phasor_spec compares within 1e-4 away from jumps)'

@@ -105,6 +105,10 @@ module MB
 
       HALF = :mb_sound_kernel_half
 
+      # Thread-local Array of the kernels called in a check's Ruby half while
+      # .probe runs (see .probe).
+      PROBE = :mb_sound_kernel_probe
+
       class << self
         # Entries by name.
         attr_reader :entries
@@ -128,7 +132,8 @@ module MB
         # - covers: C functions this entry stands for ("FastSynth.blit");
         #   a function's own c: is added;
         # - tolerance: 0 or a Float (largest absolute difference in check
-        #   mode), or for methods a method name on the receiver giving it;
+        #   mode), or for methods a method name on the receiver giving it,
+        #   or for functions a Proc of the call's arguments giving it;
         # - check: true, or a String: why check mode runs only C;
         # - state: the receiver's instance variables holding its state
         #   (%i[@x1 @y1], deep-copied), or [save, restore] method names on
@@ -305,11 +310,44 @@ module MB
                      end
             chk = if e.check != true then 'C only in check mode'
                   elsif e.tolerance.is_a?(Symbol) then "within ##{e.tolerance}"
+                  elsif e.tolerance.respond_to?(:call) then 'within a per-call tolerance'
                   elsif e.tolerance.zero? then 'exact'
                   else "within #{e.tolerance}"
                   end
             format('%-24s %-9s %-16s %s (%s)', e.name, e.kind, e.group, mirror, chk)
           end
+        end
+
+        # Runs the block, returning the names of the kernels called inside
+        # the Ruby half of a check while it ran (each once, in order of first
+        # call): which registered kernels a composed kernel's mirror calls,
+        # for the composed kernel's tolerance (see .composed_tolerance and
+        # Plan::Op::Base#mirror_kernels).  Only check mode's Ruby halves are
+        # seen: kernels called directly, or in a C half, are not.
+        def probe
+          outer = Thread.current[PROBE]
+          names = []
+          Thread.current[PROBE] = names
+          yield
+          names.uniq
+        ensure
+          Thread.current[PROBE] = outer
+          outer&.concat(names)
+        end
+
+        # The tolerance of a composed kernel whose Ruby half calls the
+        # kernels named +names+ (Symbols): the largest of their numeric
+        # tolerances, 0 if all are exact.  A kernel whose tolerance is a
+        # method (it depends on the receiver) raises: compose it by its
+        # receiver instead.  The rule: a composed kernel compares within
+        # what its parts' mirrors are allowed to differ by.
+        def composed_tolerance(names)
+          names.map { |n|
+            e = @entries.fetch(n) { raise ArgumentError, "Unknown kernel #{n.inspect}" }
+            raise ArgumentError, "Kernel #{n} has a per-receiver tolerance (#{e.tolerance}): compose it by its receiver" if e.tolerance.is_a?(Symbol)
+            raise ArgumentError, "Kernel #{n} has a per-call tolerance: compose it by its arguments" if e.tolerance.respond_to?(:call)
+            e.tolerance
+          }.max || 0
         end
 
         # For check mode (generated dispatchers): runs a function entry's
@@ -318,6 +356,7 @@ module MB
           half = Thread.current[HALF]
           if half
             @nested[entry.name] += 1
+            (probe = Thread.current[PROBE]) && half == :ruby && probe << entry.name
             return call_half(entry, half, args, kw, block)
           end
           return call_half(entry, :c, args, kw, block) unless entry.check == true
@@ -333,7 +372,8 @@ module MB
             @declined[entry.name] += 1
             return c
           end
-          compare(entry, args, kw, r_args, r_kw, c, r)
+          tolerance = entry.tolerance.respond_to?(:call) ? entry.tolerance.call(*r_args, **r_kw) : entry.tolerance
+          compare(entry, args, kw, r_args, r_kw, c, r, tolerance)
           @checked[entry.name] += 1
           c
         end
@@ -342,7 +382,10 @@ module MB
         # +recv+ (saving and restoring its state) and compares them.
         def check_method(entry, recv, *args, **kw, &block)
           half = Thread.current[HALF]
-          @nested[entry.name] += 1 if half
+          if half
+            @nested[entry.name] += 1
+            (probe = Thread.current[PROBE]) && half == :ruby && probe << entry.name
+          end
           if half || entry.check != true || (entry.check_if && !recv.__send__(entry.check_if))
             name = (half || :c) == :ruby ? entry.ruby : entry.c
             return in_half(half || :c) { recv.__send__(name, *args, **kw, &block) }
@@ -508,8 +551,10 @@ module MB
 
         def scalar_diff(a, b, tolerance, path)
           return nil if a == b || (a.is_a?(Float) && b.is_a?(Float) && a.nan? && b.nan?)
-          return "#{at(path)}#{a.inspect} vs #{b.inspect}" if tolerance.zero? || !a.real? || !b.real?
-          return nil if (a - b).abs <= tolerance
+          return "#{at(path)}#{a.inspect} vs #{b.inspect}" if tolerance.zero? || !a.is_a?(Numeric) || !b.is_a?(Numeric)
+          # (complex values within the tolerance of each part, as complex
+          # NArrays compare: plan-check-tolerance-1, the :osc kernel's)
+          return nil if (a.real - b.real).abs <= tolerance && (a.imag - b.imag).abs <= tolerance
 
           "#{at(path)}#{a.inspect} vs #{b.inspect} (tolerance #{tolerance})"
         end
