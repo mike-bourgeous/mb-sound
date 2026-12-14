@@ -319,13 +319,16 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound::Session.with_context(session: s) do
         mapper = MB::Sound::Surface::Mapper.new(model, side, track: :pad, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
       end
-      expect(mapper.columns.first(6).map { _2 }).to eq(%w[phase* spread* mix* count# detune* glide])
+      # (params that turn first, then fixed ones: surface-hands-on-2)
+      expect(mapper.columns.first(6).map { _2 }).to eq(%w[phase* spread* mix* detune* glide count#])
       expect(MB::Sound::Surface::PanelMap.text(mapper)).to include('* no knob yet: the first touch binds it')
       expect(model.value(:fader2)).to be_within(1e-6).of(side.binding_position(spread))
 
       tick.(101.0)
-      model.input(:fader4, :value, 0.9) # (a count: says why, binds nothing)
-      expect(said.last).to start_with('surface: count is count of unison is a count')
+      model.input(:fader6, :value, 0.9) # (a count: says why on the pane, once, binds nothing)
+      expect(mapper.message).to start_with('count: count of unison is a count')
+      expect(mapper.message.length).to be <= 60
+      expect(said).to eq([]) # (never in the console)
       MB::Sound::Session.with_context(session: s) { model.input(:fader2, :value, 0.8) }
       expect(said.last(2)).to eq(['surface: binding spread: bind :pad, unison: :spread',
                                   "surface: spread is knob :\"pad/spread\" (0 ms; its next launch plays it)"])
@@ -420,21 +423,24 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       now = [100.0]
       said = []
       model, mapper = fx_mapper(s, side, said, now)
-      expect(mapper.columns.first(7).map { _2 }).to eq(['time*', 'feedback*', 'frequency#', 'phase#', '1 quality#', 'tone', 'space'])
+      # (params that turn first, then fixed ones: surface-hands-on-2)
+      expect(mapper.columns.first(7).map { _2 }).to eq(['time*', 'feedback*', 'tone', 'space', '2 cutoff*', '3 cutoff*', 'frequency#'])
       MB::Sound::Session.with_context(session: s) do
         now[0] = 101.0
         model.tick(101.0)
-        model.input(:fader5, :value, 0.9) # (1 quality: read-only, says why)
+        model.input(:fader7, :value, 0.9) # (frequency: read-only, says why on the pane)
       end
-      expect(said.last).to eq("surface: 1 quality is #{MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND}")
+      expect(mapper.message).to start_with("frequency: a library effect's own setting")
+      expect(mapper.message.length).to be <= 60
+      expect(said).to eq([])
       expect(s.arrangement.tracks[:pad].fx.length).to eq(3) # (nothing changed)
 
       # (the effect's declared knobs turn)
       tone = s.knob_named(:"dub_echo/tone")
       space = s.knob_named(:"dub_echo/space")
       MB::Sound::Session.with_context(session: s) do
-        model.input(:fader6, :value, 0.25)
-        model.input(:fader7, :value, 0.75)
+        model.input(:fader3, :value, 0.25)
+        model.input(:fader4, :value, 0.75)
       end
       MB::Sound::Session.with_context(session: s) { 3.times { |i| now[0] = 101.5 + i; model.tick(now[0]); mapper.tick(now[0]) } }
       expect(tone.latest_value).to be_within(0.01).of(tone.spec.value(0.25).to_f) # (the landed turn is rounded for its line)

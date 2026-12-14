@@ -24,10 +24,11 @@ module MB
         # knob's Param, +value+ the param's number: the control shows it
         # before the first touch binds it), or +fixed+, why it can't be (a
         # count read once while the patch builds).
-        Binding = Data.define(:knob, :label, :param, :filter, :bind, :bind_knob, :default, :value, :fixed) do
+        # +unit+: the unit an unbound or fixed param's +value+ shows in.
+        Binding = Data.define(:knob, :label, :param, :filter, :bind, :bind_knob, :default, :value, :fixed, :unit) do
           include OneLinePrint
 
-          def initialize(knob:, label:, param:, filter: nil, bind: nil, bind_knob: nil, default: nil, value: nil, fixed: nil)
+          def initialize(knob:, label:, param:, filter: nil, bind: nil, bind_knob: nil, default: nil, value: nil, fixed: nil, unit: nil)
             super
           end
 
@@ -129,7 +130,8 @@ module MB
                 value = n.params.values[pname]&.value
                 value = Param.magnitude(b.default.default).to_f if !value.is_a?(Numeric) && b.default
                 out[n.section] << [Binding.new(knob: nil, label: pname.to_s, param: nil, filter: filter_of(n), bind: b.line, bind_knob: b.knob,
-                                               default: b.default, value: value, fixed: b.line ? nil : b.reason), n.label, n.link]
+                                               default: b.default, value: value, fixed: b.line ? nil : b.reason,
+                                               unit: n.params.values[pname]&.unit), n.label, n.link]
               end
             end
           end
@@ -184,11 +186,37 @@ module MB
         # touch binds it), or nil (a fixed param).
         def binding_position(binding)
           return position(binding.knob) if binding.knob
-          return nil unless binding.default && binding.value.is_a?(Numeric)
+          return nil unless binding.value.is_a?(Numeric)
 
-          GraphNode::Knob::Spec.new(name: (binding.bind_knob || :param).to_sym, default: binding.default).position(binding.value).to_f.clamp(0.0, 1.0)
+          # (a fixed param shows where its value sits in the range a knob of
+          # its name would have: never at 0 for a value that isn't 0;
+          # surface-hands-on-2, the maintainer's FILTER page of seven 0.00s)
+          default = binding.default || Arrangement::LiteralBinding.knob_default(binding.label.split.last.to_sym, binding.value)
+          GraphNode::Knob::Spec.new(name: (binding.bind_knob || :param).to_sym, default: default).position(binding.value).to_f.clamp(0.0, 1.0)
         rescue StandardError
           nil
+        end
+
+        # +binding+'s value as text in its unit ("63.9 Hz", "469ms"): its
+        # knob's latest value, else the gathered number; nil when it has no
+        # number to show.
+        def binding_text(binding)
+          if binding.knob
+            k = session.knob_named(binding.knob) or return nil
+            leaf = (Session::Name[binding.knob].leaf.to_s rescue binding.label)
+            return UI::Panes.with_unit(k.latest_value, UI::Panes.unit_of(k.spec, leaf))
+          end
+          # (a unit only where the graph says one: a kit voice's "attack" is
+          # an amount, not a time, so names alone don't decide it)
+          UI::Panes.with_unit(binding.value, binding.unit)
+        rescue StandardError
+          nil
+        end
+
+        # The listening level as text ("-6.0 dB", "-inf dB").
+        def level_text
+          g = Session.monitor_gain.to_f
+          "#{UI::Panes.db(g > 0 ? 20 * Math.log10(g) : -Float::INFINITY)} dB"
         end
 
         # Makes +binding+'s param a knob (its bind line, run as the

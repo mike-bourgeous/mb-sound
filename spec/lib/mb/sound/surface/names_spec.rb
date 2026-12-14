@@ -46,25 +46,23 @@ RSpec.describe('Surface control names and the panel map') do
   end
 
   it 'draws the map for DESIGN, PERFORM, and MIX' do
+    # (the same picture as the pane: the page and user keys at the side,
+    # as on the unit, lit ones marked; surface-hands-on-2)
     expect(map_of(:design, 1).lines.map(&:rstrip)).to eq(<<~TEXT.lines.map(&:rstrip))
       DESIGN  FILTER columns (bass)
 
-                1         2         3         4         5         6         7         8
-      encoders  p1        p2        p3        p4        p5        p6        p7        phones
-      upper row REVERT    REVERT    REVERT    REVERT    REVERT    REVERT    REVERT    WATCH
-      lower row PREV      NEXT      COMPARE   AUDITION  REV ALL   A/B       hold SAVE DIM
-      faders    p1        p2        p3        p4        p5        p6        p7        level
-
-      page keys [1 SOURCE]                    [2 FILTER]
-                [3 AMP]                       [4 MOD]
-      user keys [top-left: FOCUS left]        [top-right: FOCUS right]
-                [bottom-left: PLAY]           [bottom-right: SHIFT]
+                1        2        3        4        5        6        7        8         │ page [1 SOURCE]    [●2 FILTER]
+      encoders  p1       p2       p3       p4       p5       p6       p7       phones    │      [3 AMP]       [4 MOD]
+      upper row REVERT   REVERT   REVERT   REVERT   REVERT   REVERT   REVERT   WATCH
+      lower row PREV     NEXT     COMPARE  AUDITION REV ALL  A/B      hold SAV DIM       │ user [●FOCUS left] [FOCUS right]
+      faders    p1       p2       p3       p4       p5       p6       p7       level     │      [PLAY]        [SHIFT]
       SHIFT + page key 4: FX
     TEXT
+    expect(MB::Sound::Surface::PanelMap.text(mapper, width: 80)).to include("page keys [1 SOURCE]    [●2 FILTER]\n          [3 AMP]       [4 MOD]")
     perform = map_of(:perform)
-    expect(perform).to include('page keys [1 MACRO A]', 'lower row MUTE', 'encoders  drums')
+    expect(perform).to include('page [●1 MACRO A]', 'lower row MUTE', 'encoders  drums')
     mix = map_of(:mix, 1)
-    expect(mix).to include('[2 SEND A]', 'cue mix')
+    expect(mix).to include('[●2 SEND A]', 'cue mix')
   end
 
   it 'keeps device numbers out of what people read: help :surface, the actions, the maps, the spoken names, and the mapping errors' do
