@@ -1437,6 +1437,7 @@ module MB
             kwargs[:align] = clip.align unless clip.align == :timeline
             kwargs[:performed] = true if clip.performed?
             kwargs[:controls] = clip.controls.to_h { |l| [l.name, l.to_spec] } if clip.controls?
+            kwargs[:key] = KeyValue.new(clip.key.to_ruby) if clip.key
             text = events_text(rows, kwargs, indent)
             text += ".named(#{clip.name.inspect})" if clip.named?
             text
@@ -1444,6 +1445,16 @@ module MB
 
           # A note number's name in an events row (C3), printed as is.
           NoteName = Struct.new(:text)
+
+          # A clip's written key as events(key: ...) prints it, as is.
+          KeyValue = Struct.new(:text)
+
+          # The key a seq(...) literal of +clip+'s events is written in when
+          # it prints without key: (documents read a missing key as C for
+          # notes, Sequence::Keyed; seq-key-1).
+          def literal_key(clip)
+            MB::Sound::Sequence::Keyed.tonal?(clip.events) ? MB::Sound::Sequence::WrittenKey.new(root: 0) : nil
+          end
 
           # seq(...) of +clip+ (a clip without a recipe) when its notes fit
           # one (Sequence::SeqLiteral.plan), else nil: each step a note's
@@ -1460,6 +1471,7 @@ module MB
               base + it.calls.map { |name, *args| ".#{name}#{args.empty? ? '' : "(#{args.map { |a| value(a, indent) }.join(', ')})"}" }.join
             }
             items << "seed: #{plan.seed}" unless plan.seed == 0
+            items << "key: #{clip.key&.to_ruby || 'nil'}" unless clip.key == literal_key(clip)
             text = "seq(#{items.join(', ')})"
             # (one line, as the recipe of a typed seq prints: a loaded
             # literal prints the same text again)
@@ -1480,7 +1492,7 @@ module MB
           # events(rows..., kwargs) with one event per line.
           def events_text(rows, kwargs, indent)
             row_texts = rows.map { |r| event_row_text(r, indent) }
-            kw = kwargs.map { |k, v| "#{key_text(k)} #{k == :length ? event_number(v) : (k == :controls ? controls_text(v, indent) : value(v, indent))}" }
+            kw = kwargs.map { |k, v| "#{key_text(k)} #{k == :length ? event_number(v) : (k == :controls ? controls_text(v, indent) : v.is_a?(KeyValue) ? v.text : value(v, indent))}" }
             parts = row_texts + (kw.empty? ? [] : [kw.join(', ')])
             return "events(#{parts.join(', ')})" if row_texts.length <= 2 && parts.join(', ').length < 80
 

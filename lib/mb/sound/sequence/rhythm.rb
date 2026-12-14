@@ -77,8 +77,9 @@ module MB
         # hit silent, Tie to repeat the pitch before, or a Clip or Seq whose
         # notes (chords grouped by start) are taken in order.  Lengths,
         # velocities (or +velocity:+ for all), accents, and slides come from
-        # the hits.
-        def notes(*pitches, velocity: nil)
+        # the hits.  The clip is written in the session key (or +key+; see
+        # MB::Sound#seq and Sequence::Keyed).
+        def notes(*pitches, velocity: nil, key: Keyed::UNSET)
           list = Rhythm.pitch_list(pitches)
           raise ArgumentError, 'Rhythm#notes needs pitches (Notes, numbers, Arrays for chords, nil for rests)' if list.empty?
           raise ArgumentError, "velocity: is from 0 to 1 (got #{velocity.inspect})" unless velocity.nil? || (velocity.is_a?(Numeric) && velocity.between?(0, 1))
@@ -92,23 +93,32 @@ module MB
               Event.new(start: h.start, length: h.length, value: n, velocity: velocity || h.velocity, accented: h.accented || nil, slid: h.slid || nil)
             }
           }
-          Clip.new(events, length: @length, loop: @loop)
+          clip = Clip.new(events, length: @length, loop: @loop)
+          # (notes poured in now are written in the session key, as a seq
+          # typed now, or in +key+; Sequence::Keyed and MB::Sound#seq)
+          k = Keyed.for(events, key) or return clip
+          GraphNode::Recipe.implied(RHYTHM_KEY_CALLS, :key, k.args.length == 1 ? k.args[0] : k.args) if key.equal?(Keyed::UNSET) && !(k.root == 0 && k.mode.nil?)
+          Keyed.written(clip, k)
         end
+
+        # Recorded calls whose implied key: prints with them (see #notes).
+        RHYTHM_KEY_CALLS = [:notes, :pitches].freeze
 
         # A Clip playing scale degrees (counted from 0, Integers; Arrays
         # for chords, nil for rests) of +scale+ (a Scale or anything
         # MB::Sound#scale takes; the session key's scale by default) on the
         # hits in turn, cycling (see #notes).
-        def pitches(*degrees, scale: nil, velocity: nil)
+        def pitches(*degrees, scale: nil, velocity: nil, key: Keyed::UNSET)
           raise ArgumentError, 'Rhythm#pitches needs scale degrees (Integers, Arrays for chords, nil for rests)' if degrees.empty?
           s = scale.is_a?(MB::Sound::Scale) ? scale : (scale.nil? ? MB::Sound.scale : MB::Sound.scale(scale))
-          notes(*degrees.map { |d| Rhythm.degree_pitch(d, s) }, velocity: velocity)
+          notes(*degrees.map { |d| Rhythm.degree_pitch(d, s) }, velocity: velocity, key: key)
         end
 
         # A Clip with every hit on +note+ (middle C by default; 36 for a
         # kick).
         def to_clip(note = 60)
-          notes(note)
+          # (one note on every hit, a drum's: atonal; Sequence::Keyed)
+          Keyed.written(notes(note), nil)
         end
 
         # The rhythm as a step string on a +division+ grid ('X' accented, 'x'

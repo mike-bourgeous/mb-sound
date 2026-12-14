@@ -575,7 +575,7 @@ module MB
             notes = chords[n] ||= SKETCH_CHORDS[chords.length % SKETCH_CHORDS.length].map { |x| MB::Sound::Note.new(x) }
             notes.map(&:n1).reduce(:&)
           }
-          clip = MB::Sound.seq(*steps)
+          clip = MB::Sound.seq(*steps, key: nil)
           lengths = names.map { |n| b = bars[n]; b ? "#{n} #{MB::Sound::RubyValue.to_ruby(b)}" : n.to_s }
           g = Playable.graph(clip)
           genre = entry.settings[:genre]

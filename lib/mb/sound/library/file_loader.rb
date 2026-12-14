@@ -140,6 +140,8 @@ module MB
           @document = GraphIO::Document.new(path: @path)
           @shelf = shelf
           @pins = []
+          # (library clips without key: play as written: Sequence::Keyed)
+          @implied_key = nil
           fresh_limits!
           scope = Scope.new
           @assigns = {}

@@ -97,10 +97,12 @@ module MB
 
         # The session key at timeline position +pos+: the rendering (or
         # current) Session's, counting key changes queued to land by then,
-        # else +transport+'s (or the current transport's).
+        # else +transport+'s (or the current transport's).  A +transport+
+        # that isn't the Session's is read on its own (a clip source on a
+        # transport of its own; seq-key-1).
         def key_at(pos, transport = nil)
           session = Session.span&.session || Session.existing
-          return session.planned_key_at(pos) if session
+          return session.planned_key_at(pos) if session && (transport.nil? || session.transport.equal?(transport))
           (transport || Sequence.current_transport).key_at(pos)
         end
 

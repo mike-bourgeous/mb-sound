@@ -163,6 +163,16 @@ module MB
       # outside its runtime subset; `it` was refused); older documents had
       # no effect blocks (a set holding one couldn't be saved), so nothing
       # older changes.
+      # Format 29 (seq-key-1, 2026-12-14; the maintainer: "seq(...) takes
+      # the current session key ... seq(..., key: :f) is in key F"): clips
+      # carry the key they are written in (Sequence::Keyed) and play
+      # transposed into the session key.  A seq of notes made in a key
+      # other than C prints it (`seq(F3, A3, key: :f)`, `events(...,
+      # key: :f)`, `.key(:f, :major)`, `.key(nil)` for an atonal seq of
+      # notes), and the loader reads a seq of notes without key: as written
+      # in C; older documents' clips load atonal (key nil), as they played
+      # then (format 28 too, whatever else it
+      # changed).  Older mb-sound refuses key:.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -194,6 +204,8 @@ module MB
         25 => :seq_literals,
         26 => :midi_params,
         27 => :fx_blocks,
+        # (28: kit-tune-1's, landing separately)
+        29 => :clip_keys,
       }.freeze
       FORMAT = FORMATS.keys.max
 

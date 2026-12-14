@@ -22,6 +22,8 @@ module MB
         include Named
         include PlayedBy
         include Clocked
+        include Keyed
+        prepend Keyed::Operands
 
         # Velocity for events that don't specify one (roughly MIDI velocity 96).
         DEFAULT_VELOCITY = 0.75
@@ -118,6 +120,7 @@ module MB
         def initialize(events, length: nil, loop: false, seed: 0, align: :timeline, variations: [], performed: false, values: nil, controls: nil)
           @instrument = nil # (see PlayedBy)
           @clock = nil # (see Clocked)
+          @key = nil # (see Keyed: the key it is written in)
           @carried_meta = nil # (Meta::Carrier, through Named)
           @provenance = nil # (Provenance::Readers, through Named: an importer's)
           # (set later, all nil until used, so every clip keeps one object

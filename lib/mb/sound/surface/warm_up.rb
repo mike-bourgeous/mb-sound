@@ -53,7 +53,7 @@ module MB
               Session.with_context(session: session) do
                 %i[a b].each do |t|
                   MB::Sound.track(t, MB::Sound::L.inst.clean_reese)
-                  MB::Sound.bg(t, MB::Sound.seq(MB::Sound::F1.n4).loop)
+                  MB::Sound.bg(t, MB::Sound.seq(MB::Sound::F1.n4, key: nil).loop)
                 end
                 4.times { session.process_buffer }
                 now = [0.0]

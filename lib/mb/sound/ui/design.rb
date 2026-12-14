@@ -165,7 +165,7 @@ module MB
           def default_clip(name, instrument)
             row = PatchRender.role_of("#{name} #{instrument_name(instrument)}")
             note = Note.new(row[:note])
-            [MB::Sound.seq(note).n2.loop, note.name]
+            [MB::Sound.seq(note, key: nil).n2.loop, note.name]
           end
 
           # [default_clip's clip, the text saying so].

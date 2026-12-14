@@ -39,7 +39,7 @@ module MB::Sound
       # with note names)
       'Clip.new events' => [
         -> { Sequence::Clip.new([MB::Sound::Sequence::Event.new(start: 0r, length: 1/8r, value: 60, velocity: 0.787), MB::Sound::Sequence::Event.new(start: 1/4r, length: 1/8r, value: 64, velocity: 1.0, accented: true, probability: 0.5)], length: 1/2r).loop.tone },
-        'seq(C4.n8.vel(0.787), Rest, !E4.chance(0.5), Rest).n8.loop',
+        'seq(C4.n8.vel(0.787), Rest, !E4.chance(0.5), Rest, key: nil).n8.loop', # (Clip.new is atonal; Sequence::Keyed)
       ],
       'Clip.new events, overlapping' => [
         -> { Sequence::Clip.new([MB::Sound::Sequence::Event.new(start: 0r, length: 3/8r, value: 60, velocity: 0.787), MB::Sound::Sequence::Event.new(start: 1/4r, length: 1/8r, value: 64, velocity: 1.0, accented: true, probability: 0.5)], length: 1/2r).loop.tone },
@@ -115,7 +115,7 @@ RSpec.describe('graph documents with clips', :aggregate_failures) do
         [0r, 1/8r, C4, 0.7874015748031497],
         [1/4r, 1/8r, G4, 0.5],
         [1/2r, 31/64r, E4, 0.5],
-        length: 1r, loop: true, performed: true
+        length: 1r, loop: true, performed: true, key: :c
       ).named(:lead_1).hz.saw
     RUBY
     loaded = io.load(doc)

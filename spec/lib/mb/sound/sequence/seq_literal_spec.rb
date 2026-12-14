@@ -34,7 +34,7 @@ RSpec.describe(MB::Sound::Sequence::SeqLiteral) do
 
   it 'writes lengths as divisions, dotted, triplet, double dotted, or len on a 128th or 96th grid' do
     expect(text_of(lit([0r, 3/16r, 48, 0.75], [3/16r, 1/16r, 52, 0.75], [1/4r, 1/12r, 55, 0.75], [1/3r, 7/32r, 57, 0.75], [9/16r, 5/16r, 59, 0.75], length: 1r)))
-      .to eq('seq(C3.n8.d, E3, G3.n8.t, A3.n8.dd, Rest.n64.t, B3.len(5/16r), Rest.n8).n16') # (A3 ends at 53/96; the default: the shortest of the most common)
+      .to eq('seq(C3.n8.d, E3, G3.n8.t, A3.n8.dd, Rest.n64.t, B3.len(5/16r), Rest.n8, key: nil).n16') # (A3 ends at 53/96; the default: the shortest of the most common; key: nil: events(...) clips are atonal, a seq of notes without key: written in C, Sequence::Keyed)
     expect(described_class.length_calls(1/3r)).to eq([[:n2], [:t]])
     expect(described_class.length_calls(1/5r)).to eq([[:n5]])
     expect(described_class.length_calls(5/16r)).to eq([[:len, 5/16r]])
@@ -67,7 +67,7 @@ RSpec.describe(MB::Sound::Sequence::SeqLiteral) do
     back = MB::Sound::GraphIO.load(old)
     expect(back.events.map(&:value)).to eq([48, 52])
     expect(back.to_ruby).to eq('events([0r, 1/8r, 48, 0.75], [1/8r, 1/8r, 52, 0.75], length: 1/2r, loop: true)') # (a typed call prints as typed)
-    expect(back.edit(velocity: 0.9, notes: 1).to_ruby).to eq('seq(C3, E3.n8.vel(0.9), Rest.n4).n8.loop')
+    expect(back.edit(velocity: 0.9, notes: 1).to_ruby).to eq('seq(C3, E3.n8.vel(0.9), Rest.n4, key: nil).n8.loop') # (atonal, as the events were)
     expect(MB::Sound::GraphIO.since?(MB::Sound::GraphIO::FORMAT, :seq_literals)).to eq(true)
   end
 end

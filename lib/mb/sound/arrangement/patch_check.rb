@@ -40,7 +40,7 @@ module MB
 
         # What a patch is built from when nothing better is known.
         def self.probe
-          @probe ||= MB::Sound.seq(MB::Sound::C2).n4.loop.named(:patch_check)
+          @probe ||= MB::Sound.seq(MB::Sound::C2, key: nil).n4.loop.named(:patch_check)
         end
 
         # Builds +patch+ for track +name+ from +source+ (a clip, kit, or

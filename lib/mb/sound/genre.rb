@@ -744,7 +744,10 @@ module MB
         # +base+ (a Template) if given.
         def self.build(name, title = nil, base: nil, &block)
           b = new(name, title, base)
-          b.instance_exec(&block) if block
+          # (a template's clips play as written: its material is in the
+          # template's own key, which setup doesn't set as the session's,
+          # so clips taking the session key would move; Sequence::Keyed)
+          Sequence::Keyed.implying(nil) { b.instance_exec(&block) } if block
           b.__template__
         end
 
