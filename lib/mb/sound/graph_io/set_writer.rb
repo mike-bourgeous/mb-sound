@@ -370,9 +370,11 @@ module MB
               # A trigger track (SidechainMethods#sidechain): its patch as a block
               block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}")
             elsif tr.patch && (sym = instrument_symbol(tr.patch))
-              # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch)
+              # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch),
+              # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
               opts[:trigger] = true if tr.trigger
-              ["track #{[name.inspect, *clip_text, sym.inspect, *opts.map { |k, v| "#{k}: #{lit(v)}" }].join(', ')}"]
+              sym = sym.is_a?(Symbol) ? sym.inspect : sym
+              ["track #{[name.inspect, *clip_text, sym, *opts.map { |k, v| "#{k}: #{lit(v)}" }].join(', ')}"]
             elsif tr.patch && !tr.patch.respond_to?(:literal_bindings) && (voice = Arrangement::InstrumentPatch.voice_of(tr.patch))
               # A sampler instrument playing the track's clips (`track
               # :drums, sf2(...)`; InstrumentPatch.voice?): printed as given,
@@ -479,10 +481,19 @@ module MB
         # The Symbol naming the library instrument +patch+ plays (see
         # Arrangement::InstrumentPatch), if it names it back; nil for patch
         # blocks and bound literals (printed as their blocks).
+        # A kit entry given settings that the track's knobs don't hold (a
+        # transpose, a shuffle) gives its Ruby instead (a String:
+        # `L.kit.tr909.transpose(2)`; Library::KitEntry.saved_text), or nil
+        # with a problem when a setting has no Ruby (a node).
         def instrument_symbol(patch)
           return nil if patch.respond_to?(:literal_bindings)
           entry = Arrangement::InstrumentPatch.entry_of(patch) or return nil
-          Arrangement::InstrumentPatch.symbol_for(entry)
+          sym = Arrangement::InstrumentPatch.symbol_for(entry) or return nil
+          return sym if entry.given.empty?
+          Library::KitEntry.saved_text(entry) || sym
+        rescue RubyValue::Unprintable => e
+          @problems << "#{entry.head_path}: a setting given to the kit has no Ruby (#{e.message}); give it as a number"
+          nil
         end
 
         # Track +tr+'s own clip (a Clip or Kit, the one before a track

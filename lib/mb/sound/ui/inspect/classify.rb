@@ -322,6 +322,9 @@ module MB
                 # (a library generator's clip steered by the track's knobs:
                 # a row of its params, density, energy, ...; gen-knobs-1)
                 elsif sc == 'MIDI::ClipSource' && !generator_knobs(n).empty? then [:source, 'notes']
+                # (a kit whose whole tune a track's knob gave, :"drums/tune": a
+                # row of its own before the voices'; kit-tune-1)
+                elsif sc == 'Drums::Kit' && !(n.param_info rescue {}).empty? then [:source, 'kit']
                 elsif sc == 'Drums::Repeats' then [:amp, 'bursts']
                 elsif sc == 'Drums::ChokeGate' then [:amp, 'choke']
                 elsif lfo?(n) && sc == 'GraphNode::Multiplier' then [:mod, 'lfo']
