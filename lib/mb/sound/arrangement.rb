@@ -150,6 +150,7 @@ module MB
         @arms = {} # (Recording: name => Arm)
         @copy_revs = ObjectSpace::WeakKeyMap.new # (BuildCopies: a copy's graph input => the track's build revision it was built from)
         @copy_failed = {} # (BuildCopies: a copy's player name => the build revision its rebuild failed at)
+        @copy_players = {} # (BuildCopies: player names a copy was noted for => true)
         @patch_checked = nil # (PatchCheck: patch => clips checked)
         @failed_tracks = {} # track name => why its last definition failed (see #track, #scene)
         @last_patch_error = nil # (PatchCheck#report_patch_error)

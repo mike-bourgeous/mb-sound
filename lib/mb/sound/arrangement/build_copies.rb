@@ -25,7 +25,11 @@ module MB
         # revision +rev+.
         def note_copy_build(player, rev)
           built, = @session.graph_after_queue(player)
-          @mutex.synchronize { @copy_revs[built] = rev } if built.is_a?(GraphNodeInput)
+          return unless built.is_a?(GraphNodeInput)
+          @mutex.synchronize {
+            @copy_revs[built] = rev
+            @copy_players[player] = true
+          }
         end
 
         # Rebuilds each copy of the tracks +names+ (else every track) that
@@ -76,11 +80,17 @@ module MB
         # time of a change queued for it) for each copy of a patch track
         # (+names+, else all) that plays once the queue lands and has a
         # noted revision.
+        # (Only player names a copy was ever noted for are looked at, so a
+        # set with nothing armed or cued pays one Hash read per command.)
         def each_copy(names)
-          trs = @mutex.synchronize { @tracks.values.select(&:patch?) }
-          trs.select! { |tr| names.include?(tr.name) } if names
-          return if trs.empty?
-          players = trs.flat_map { |tr| KINDS.map { |kind, of| [kind, tr, of.(tr.name)] } }
+          players = @mutex.synchronize {
+            next [] if @copy_players.empty?
+            @tracks.values.flat_map { |tr|
+              next [] unless tr.patch? && (names.nil? || names.include?(tr.name))
+              KINDS.filter_map { |kind, of| (player = of.(tr.name)) && @copy_players.key?(player) ? [kind, tr, player] : nil }
+            }
+          }
+          return if players.empty?
           after = @session.graphs_after_queue(players.map(&:last))
           players.each do |kind, tr, player|
             input, time = after[player]

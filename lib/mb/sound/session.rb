@@ -586,25 +586,28 @@ module MB
         graphs_after_queue([name])[name]
       end
 
-      # #graph_after_queue for each of +names+, in one pass under the
-      # locks: { name => [input, time] }.
+      # #graph_after_queue for each of +names+, in one pass over the
+      # players and the queue under the locks: { name => [input, time] }
+      # ([nil, nil] for a name nothing plays or waits for).
       def graphs_after_queue(names)
+        wanted = names.to_h { |n| [n, true] }
         @render_lock.synchronize {
-          after = @mutex.synchronize {
-            names.to_h { |name|
-              # (the stopped player #resume brings back: see #resume)
-              [name, [@players.each_value.find { |p| p.name == name && p.current? }&.input, nil, (@stopped[name] || ringing_player(name) || fading_player(name))&.input]]
-            }
+          after = Hash.new { |h, n| h[n] = [nil, nil] }
+          @mutex.synchronize {
+            @players.each_value { |p| after[p.name][0] = p.input if p.current? && wanted.key?(p.name) }
           }
           @changes.each do |c|
-            entry = after[c.subject] or next
+            next unless wanted.key?(c.subject)
+            entry = after[c.subject]
             if c.kind == :stop
               entry[0] = nil
             elsif c.kind == :restore
               entry[0] = c.starts.nil? ? nil : :unknown
               entry[1] = c.time
             elsif c.kind == :resume
-              entry[0] = entry[2] || :unknown
+              # (the stopped player #resume brings back: see #resume)
+              n = c.subject
+              entry[0] = @mutex.synchronize { (@stopped[n] || ringing_player(n) || fading_player(n))&.input } || :unknown
               entry[1] = c.time
             elsif START_KINDS.include?(c.kind)
               # (a carrying rebuild only replaces a playing graph, or is dropped)
@@ -613,7 +616,7 @@ module MB
               entry[1] = c.time
             end
           end
-          after.transform_values { |input, time, _| [input, time] }
+          names.to_h { |n| [n, after.fetch(n, [nil, nil])] }
         }
       end
 
