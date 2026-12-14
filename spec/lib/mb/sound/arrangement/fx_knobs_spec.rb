@@ -61,8 +61,23 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     _, ref = run(pad(->(sig) { lib.fx.hall.(sig) }))
     s, got = run(pad(lib.fx.hall))
     expect(got).to eq(ref)
-    expect(fx_knobs(s)).to match_array(%i[pad/fx/room_size pad/fx/decay pad/fx/damping pad/fx/mix])
-    expect(tk.insert_specs(lib.fx.hall).map { [_1.name, _1.mode] }).to eq([[:room_size, :moved], [:decay, :moved], [:damping, :moved], [:mix, :moved]])
+    # (reverb-shift-1's frequency shifts are knobs too, off at their 0)
+    expect(fx_knobs(s)).to match_array(%i[pad/fx/room_size pad/fx/decay pad/fx/damping pad/fx/mix pad/fx/shift pad/fx/diffusion_shift])
+    expect(tk.insert_specs(lib.fx.hall).map { [_1.name, _1.mode] }).to eq(
+      [[:room_size, :moved], [:decay, :moved], [:damping, :moved], [:mix, :moved], [:shift, :moved], [:diffusion_shift, :moved]]
+    )
+  end
+
+  it "engages a reverb's frequency shift when its knob turns from 0, and plays a hall bit for bit until then (reverb-shift-1)" do
+    _, ref = run(pad(->(sig) { lib.fx.hall.(sig) }), buffers: 60)
+    _, turned = run(pad(lib.fx.hall, q: 1/16r), buffers: 60, acts: { 4 => ->(_s) { MB::Sound.turn(:"pad/fx/shift", 2) } })
+    expect(turned[0...3200]).to eq(ref[0...3200])
+    expect((turned - ref).abs.max).to be > 0.001
+    # (a preset with a shift passes its knob's node from the start: 0.7 Hz
+    # read as float32, so within -96 dB of the preset's Float)
+    _, spin_ref = run(pad(->(sig) { lib.fx.spin.(sig) }), buffers: 20)
+    _, spin = run(pad(lib.fx.spin), buffers: 20)
+    expect(10 * Math.log10(((spin - spin_ref)**2).sum / (spin_ref**2).sum + 1e-300)).to be < -96
   end
 
   it 'numbers a repeated param by its place in the chain, and gives each track its own (dub_echo too)' do
