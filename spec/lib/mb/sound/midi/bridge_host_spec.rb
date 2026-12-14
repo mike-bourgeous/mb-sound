@@ -319,17 +319,18 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'when its device goes away') do
     expect(dev.written.length).to eq(n + 1)
   end
 
-  # (it failed twice under load waiting 3 s for the input to hear it,
-  # after `t.join(5)`, which returns quietly when the upload is still
-  # running: the spec then read the input on its own thread while the
-  # upload's thread read it too, and the input's line reading is not made
-  # for two threads.  Now it waits on states in order: the host has it
-  # gone, the upload has ended, then the input says so; the host's watch
-  # looks at once instead of at its next poll)
+  # (it failed under load waiting 3 s for "the input to hear it": the
+  # input was the upload's reply input, which SysExSend closes when it
+  # ends; when the output learned of it first (its refusal ends the upload
+  # at once) the input closed before reading the hub's line and never
+  # said so.  A listener of its own hears it now, and the spec waits on
+  # states in order: the host has it gone, the upload has ended, the
+  # listener says so; the host's watch looks at once)
   it 'fails an upload in flight at once with the reason, not after a reply timeout' do
     dev = BridgeHostSpec::Device.new
     pr = bridge(dev)
     i = open_input
+    listener = open_input
     o = open_output
     text = "$rev F1\n$preset\n" + (1..466).map { |k| "  .name 'line #{k}'" }.join("\n") + "\n$end\n"
     chain = MB::Sound::BControl::Chain.parse(text)
@@ -346,7 +347,7 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'when its device goes away') do
       pr[:host].look_now!
       wait_until!('the host to see it', timeout: 3, poll: 0.002) { pr[:host].device_gone }
       wait_until!('the upload to end', timeout: 10, poll: 0.005) { !t.alive? }
-      wait_until!('the input to hear it', timeout: 3, poll: 0.005) { i.read_raw; i.device_gone }
+      wait_until!('a listening input to hear it', timeout: 3, poll: 0.005) { listener.read_raw; listener.device_gone }
     end.to output(/the bridge's host says #{Regexp.escape(gone)}/).to_stderr
     expect(MB::U.clock_now - unplugged).to be < MB::Sound::MIDI::Bridge::VERDICT_TIMEOUT
     expect(send.status).to match(/failed after \d+ of 469 messages .*(refused by the bridge: |no reply: the bridge's host says )#{Regexp.escape(gone)}/)
