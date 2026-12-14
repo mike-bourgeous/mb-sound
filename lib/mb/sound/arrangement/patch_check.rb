@@ -230,12 +230,12 @@ module MB
         class NotASignal < ArgumentError; end
 
         # A PatchError if +graph+ (what track +name+'s patch built, through
-        # its effect insert +fx+) has more channels than the mix
+        # its effect insert +fx+) is too wide for the mix (Session#wide_graph?)
         # (Session#wide_graph_message), else nil: checked where the patch
         # is stored, so `track` and `fx` change nothing (fx-recipes-1).
         def wide_error(name, graph, fx, what)
           count = graph.respond_to?(:outputs) ? graph.outputs.length : 1
-          return nil unless count > @session.channels
+          return nil unless @session.wide_graph?(count)
 
           built = fx && !fx.empty? ? "its patch through its effect insert (#{Fx.label(fx)})" : 'its patch'
           PatchError.new("#{@session.wide_graph_message(what, count, graph: "#{built} builds")}; nothing was changed", track: name)

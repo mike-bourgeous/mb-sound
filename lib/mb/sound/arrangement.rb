@@ -478,7 +478,7 @@ module MB
         graph = Sequence::Clocked.apply(graph, clock) if graph && clock
         # (a graph wider than the mix: Session#wide_graph_message; a patch's
         # build is checked below, PatchCheck#wide_error)
-        if graph.respond_to?(:outputs) && graph.outputs.length > @session.channels
+        if graph.respond_to?(:outputs) && @session.wide_graph?(graph.outputs.length)
           return MB::Sound.live_error(Session::WideGraph.new(@session.wide_graph_message("track #{name.inspect}", graph.outputs.length) + '; nothing was changed'))
         end
         patch = Arrangement.counted(patch, track: name, session: @session) if patch

@@ -821,12 +821,15 @@ RSpec.describe(MB::Sound::Session) do
 
   # fx-recipes-1, the maintainer's "Live error, until we have multichannel
   # well defined": the mix read channel c of a graph for its channel c, so
-  # a 12-channel graph in a stereo mix played its first two, silently
-  it 'refuses a graph wider than the mix: raising in scripts, warning and playing nothing live' do
+  # a 12-channel graph in a stereo mix played its first two, silently.
+  # Mono and stereo convert ("Stereo and mono should be handled differently
+  # and upconvert automatically in most cases"); wider graphs are refused.
+  it 'refuses a graph wider than stereo and the mix: raising in scripts, warning and playing nothing live' do
     wide = [1.constant, 2.constant, 3.constant]
     expect { session.add(wide, name: :w) }.to raise_error(
       MB::Sound::Session::WideGraph,
-      'player :w: the graph has 3 channels and the mix 2, so only the first 2 would be heard; ' \
+      'player :w: the graph has 3 channels, more than stereo, and the mix 2, so only the first 2 would be heard ' \
+      '(mono and stereo convert; wider graphs wait for multichannel output); ' \
       'fit it to the mix first: .mono (a mixdown), .mono.stereo, or .matrix(rows) (2 rows of 3 gains)'
     )
     old = MB::Sound.live?
@@ -838,13 +841,39 @@ RSpec.describe(MB::Sound::Session) do
     ensure
       $stderr = STDERR
     end
-    expect(err.string).to match(/WideGraph: player :w: the graph has 3 channels .* \(live mode: ignored\)/)
+    expect(err.string).to match(/WideGraph: player :w: the graph has 3 channels, more than stereo, .* \(live mode: ignored\)/)
     MB::Sound.live = old
     expect(session.players).to be_empty
     session.add(MB::Sound::GraphNode::Channels.new(wide.map { |c| c.dup }).mono.stereo, name: :w)
     expect(session.process_buffer.map { |c| c[0] }).to eq([2, 2])
   ensure
     MB::Sound.live = old unless old.nil?
+  end
+
+  it 'plays a mono graph on both sides of a stereo mix' do
+    session.add(220.hz.sine, name: :m)
+    l, r = session.process_buffer.map(&:dup)
+    expect(l.abs.max).to be > 0.1
+    expect(r).to eq(l)
+  end
+
+  it 'mixes a stereo graph down into a mono mix ((L + R) / 2, as .mono does), and refuses three channels there' do
+    mono = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: transport,
+                                  buffer_size: 800, realtime: false, raise_errors: true)
+    ref = MB::Sound::Session.new(master_gain: 1, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: transport,
+                                 buffer_size: 800, realtime: false, raise_errors: true)
+    mono.add([1.constant, 3.constant], name: :s)
+    expect(mono.process_buffer.map { |c| c[0] }).to eq([2])
+    mono.add(MB::Sound.stereo(220.hz.sine, 330.hz.saw), name: :t)
+    ref.add([1.constant, 3.constant], name: :s)
+    ref.add(MB::Sound.stereo(220.hz.sine, 330.hz.saw).mono, name: :t)
+    got = Array.new(4) { mono.process_buffer[0].dup }
+    want = Array.new(4) { ref.process_buffer[0].dup }
+    expect(got).to eq(want)
+    expect { mono.add([1.constant, 2.constant, 3.constant], name: :w) }.to raise_error(MB::Sound::Session::WideGraph, /3 channels, more than stereo, and the mix 1/)
+  ensure
+    mono&.close
+    ref&.close
   end
 
   it 'pauses a realtime render thread (silence written, frames held) and refuses to pause a render' do
