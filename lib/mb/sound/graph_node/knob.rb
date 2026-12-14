@@ -310,12 +310,26 @@ module MB
             @knob = knob
             @frame = nil
             @node_type_name = 'Knob'
+            @held = nil
           end
 
           def sample(count)
             return nil if count == 0
             v = @knob.read(next_frame_for(count), count)
-            v.is_a?(Numo::NArray) ? v : @knob.steady_buffer(count, v)
+            if v.is_a?(Numo::NArray)
+              @held = nil
+              v
+            else
+              @held = v.to_f
+              @knob.steady_buffer(count, v)
+            end
+          end
+
+          # The number the knob held for the whole of the last buffer read
+          # (#sample), or nil while it moved (GraphNode::Held: nodes with a
+          # number path read a holding knob as that number, exactly).
+          def held_value
+            @held
           end
 
           # Moves past +count+ samples without reading them (a Synth lane
@@ -695,6 +709,12 @@ module MB
 
         def plan_param(count)
           (@self_reader ||= Reader.new(self)).plan_param(count)
+        end
+
+        # The number held for the last buffer read as a node (see
+        # Reader#held_value), or nil.
+        def held_value
+          @self_reader&.held_value
         end
 
         def plan_complex?

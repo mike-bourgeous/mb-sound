@@ -335,6 +335,16 @@ module MB
             @tee.catch_up(self)
           end
 
+          # The number the Tee's source held for the buffer this branch last
+          # read (GraphNode::Held), or nil: the source moved, isn't a
+          # settable value, or this branch's last buffer isn't the source's
+          # last (resampled, replayed, buffered, or another frame).
+          def held_value
+            return nil if @rate && @rate != @tee.sample_rate
+
+            @tee.held_value_for(self)
+          end
+
           # For internal use by RateReader.
           def internal_raw_sample(count)
             @tee.internal_sample(self, count)
@@ -480,6 +490,17 @@ module MB
         # for +branch+ (fewer, or nil, once the source ends): the shared
         # buffer in lockstep, otherwise from the CircularBuffer (see the class
         # description).
+        # For internal use by Branch#held_value: the source's held number
+        # when +branch+'s last read was the source's last buffer (one
+        # branch, or every branch in lockstep on the current frame).
+        def held_value_for(branch)
+          return nil unless @source.respond_to?(:held_value)
+          return @source.held_value if @branches.count == 1
+          return nil if @buffered || !Tee.shared || branch.frame != @frame || branch.reader.overflowed?
+
+          @source.held_value
+        end
+
         def internal_sample(branch, count)
           return @source.sample(count) if @branches.count == 1
           return buffered_sample(branch, count) if @buffered || !Tee.shared || branch.reader.overflowed?

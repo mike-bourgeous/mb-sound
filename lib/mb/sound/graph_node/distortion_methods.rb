@@ -152,8 +152,14 @@ module MB
         #
         # A numeric +increment+ is antialiased (see MB::Sound::Shaper; #aquantize
         # is the plain bitcrusher).  The +increment+ may be another GraphNode to
-        # apply a time-varying quantization amount (not antialiased).
+        # apply a time-varying quantization amount (not antialiased).  A knob
+        # or Constant (a setting: a track's knob, a param) is read as its
+        # number while the graph builds, antialiased like the number it
+        # holds (live-params-2: a knob in a number's place plays the same;
+        # on a track, turning it rebuilds the track).
         def quantize(increment)
+          setting = increment.is_a?(Constant) || increment.is_a?(Knob) || increment.is_a?(Knob::Reader)
+          increment = GraphNode.build_value(increment) if setting
           if increment.is_a?(Numeric) && increment != 0 && increment.to_f.finite?
             Shaper.new(self, mode: :quantize, p1: increment.abs)
           else
