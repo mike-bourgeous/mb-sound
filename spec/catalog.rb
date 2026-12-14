@@ -52,7 +52,8 @@ module Catalog
   # maintainer, as before)
   # 19 700 on freq-shift-1: freq_shift and shifted, about 230 bytes (a
   # question for the maintainer, as before)
-  BUDGET = 19_700
+  # 20 000 on freq-shift-channels-1 (maintainer, 2026-12-13: "Raise to 20k")
+  BUDGET = 20_000
 
   # Characters for a description, and bytes for a whole line
   DESCRIPTION_MAX = 80
