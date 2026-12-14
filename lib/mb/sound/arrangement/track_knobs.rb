@@ -518,6 +518,7 @@ module MB
         # something else.
         def knob_for(session, track, param)
           kname = knob_name(track, param.name) or return nil
+          Thread.current[:mb_sound_knobs_made]&.<<(kname) # (.collecting)
           default = knob_default(param)
           opts = { curve: curve_of(param), description: param.description, clamp: param.clamp }
           spec = GraphNode::Knob::Spec.new(name: kname, default: default, **opts)
@@ -551,6 +552,16 @@ module MB
         def knob_name(track, pname)
           link = insert_link
           link ? link.names[pname] : Session::Name.param(track, pname)
+        end
+
+        # Runs the block collecting into +list+ (an Array, returned) the
+        # names of the knobs .knob_for makes or reuses in it: a track's
+        # patch's own knobs, read or not by the graph it builds (a drum
+        # machine's per-drum knobs for drums its clip doesn't play yet;
+        # Arrangement#unread_track_knobs keeps them).
+        def collecting(list = [])
+          Internal.with_local(:mb_sound_knobs_made, list) { yield }
+          list
         end
 
         # Runs the block with every reused knob .knob_for gives taking the

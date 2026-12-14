@@ -424,6 +424,49 @@ module MB
           slots.each { |s| @names.release(s.path) if s.path && @names.kind(s.path) == :slot } # (racks R3; see Slots)
         end
 
+        # Takes knobs +names+ out of the Session (their names freed) in the
+        # running command, so undo puts the same knobs back, with their
+        # values, specs, and learned controllers, and redo takes them out
+        # again (KnobDrop; take-friction-2: a track's new patch drops the
+        # knobs it doesn't read, Arrangement#unread_track_knobs).  Graphs
+        # still reading one keep it until they go.  Returns { name => knob }
+        # of those dropped.
+        def drop_knobs(names)
+          dropped = {}
+          names.each do |n|
+            k = @knob_lock.synchronize { @knobs.delete(n) } or next
+            @names.release(n)
+            dropped[n] = k
+          end
+          note_undo_extra(KnobDrop.new(self), dropped, dropped.transform_values { nil }) unless dropped.empty?
+          dropped
+        end
+
+        # The undo participant of #drop_knobs: puts each knob of a state ({
+        # name => knob or nil }) back, or takes it out (nil).
+        class KnobDrop
+          def initialize(session)
+            @session = session
+          end
+
+          def restore_undo_state(state)
+            state.each { |n, k| @session.send(:restore_dropped_knob, n, k) }
+          end
+        end
+
+        # (KnobDrop's step for one knob)
+        def restore_dropped_knob(name, k)
+          if k
+            return if @knob_lock.synchronize { @knobs.key?(name) }
+            @names.claim(name, :knob) or return
+            @knob_lock.synchronize { @knobs[name] = k }
+          else
+            removed = @knob_lock.synchronize { @knobs.delete(name) }
+            @names.release(name) if removed
+          end
+        end
+        private :restore_dropped_knob
+
         # True if player +name+ is playing, stopped for #resume, waiting to
         # start in the change queue, or an arrangement track.
         def player_around?(name)
