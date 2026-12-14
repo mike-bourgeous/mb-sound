@@ -105,6 +105,9 @@ module MB
           def designing?(name)
             return false if name.nil?
             return true if @open && @last == name
+            # (a control surface's DESIGN focus on the track: its binds land
+            # on the next beat too, not the next bar)
+            return true if defined?(SurfaceMethods) && SurfaceMethods.current_console&.mapper&.designing?(name)
 
             t = UI.tiles
             target = Inspect.target

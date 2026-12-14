@@ -282,4 +282,99 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(info.nodes.map(&:label)).to include(a_string_matching(/sine|tone/i))
     end
   end
+
+  # (the maintainer's note on his first minutes with the surface: DESIGN
+  # offered one control where the inspector offered every param)
+  context 'with every editable param' do
+    def bare_session
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800))
+      @sessions << s
+      s
+    end
+
+    def labels(side, track) = side.sections(track).transform_values { |v| v.map { |b| b.bound? ? b.label : "#{b.label}#{b.bind ? '*' : '#'}" } }
+
+    it 'puts every param the inspector offers on the pages, unbound ones placed at their value, and binds one on its first touch' do
+      s = bare_session
+      side = described_class.new(s)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese) }
+      expect(labels(side, :pad)).to eq(
+        source: %w[phase* spread* mix* count# detune* glide],
+        amp: %w[attack* decay* sustain* release*],
+        fx: ['cutoff', 'lowpass quality*', 'sweep', 'highpass cutoff*', 'highpass quality*', 'amount*']
+      )
+      spread = side.sections(:pad)[:source][1]
+      expect(spread.bind).to eq('bind :pad, unison: :spread')
+      expect(side.binding_position(spread)).to be_within(1e-6).of(spread.default.then { |d| MB::Sound::GraphNode::Knob::Spec.new(name: :x, default: d).position(0.5).to_f })
+      expect(side.sections(:pad)[:source][3].fixed).to start_with('count of unison is a count')
+
+      now = [100.0]
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      said = []
+      mapper = nil
+      tick = ->(t) { now[0] = t; MB::Sound::Session.with_context(session: s) { model.tick(t); mapper.tick(t) } }
+      MB::Sound::Session.with_context(session: s) do
+        mapper = MB::Sound::Surface::Mapper.new(model, side, track: :pad, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
+      end
+      expect(mapper.columns.first(6).map { _2 }).to eq(%w[phase* spread* mix* count# detune* glide])
+      expect(MB::Sound::Surface::PanelMap.text(mapper)).to include('* no knob yet: the first touch binds it')
+      expect(model.value(:fader2)).to be_within(1e-6).of(side.binding_position(spread))
+
+      tick.(101.0)
+      model.input(:fader4, :value, 0.9) # (a count: says why, binds nothing)
+      expect(said.last).to start_with('surface: count is count of unison is a count')
+      MB::Sound::Session.with_context(session: s) { model.input(:fader2, :value, 0.8) }
+      expect(said.last(2)).to eq(['surface: binding spread: bind :pad, unison: :spread',
+                                  "surface: spread is knob :\"pad/spread\" (0 ms; its next launch plays it)"])
+      expect(mapper.columns[1][1]).to eq('spread')
+      tick.(101.7)
+      tick.(104.0)
+      expect(model.value(:fader2)).to be_within(1e-3).of(0.8)
+      expect(s.knob_named(:"pad/spread").latest_value).to be_within(1e-6).of(MB::Sound::GraphNode::Knob::Spec.new(name: :x, default: spread.default).value(0.8).to_f)
+      expect(s.journal.entries.map(&:to_s).grep(/turn :"pad\/spread" landed/).length).to eq(1)
+
+      MB::Sound::Session.with_context(session: s) { MB::Sound.bg(:pad, MB::Sound.seq(MB::Sound::F1.n4).loop) }
+      run(s, 4) # (it plays: the bound patch, reading the knob)
+      expect(labels(side, :pad)[:source]).to include('spread')
+      expect(s.knob_named(:"pad/spread").value).to be_within(1e-6).of(s.knob_named(:"pad/spread").latest_value)
+    end
+
+    it 'binds a param of a playing track on its first touch: the track rebuilds at its launch point, the surface follows' do
+      s = bare_session
+      side = described_class.new(s)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese)
+        MB::Sound.bg(:pad, MB::Sound.seq(MB::Sound::F1.n4).loop)
+      end
+      run(s, 4)
+      now = [100.0]
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      said = []
+      mapper = nil
+      MB::Sound::Session.with_context(session: s) do
+        mapper = MB::Sound::Surface::Mapper.new(model, side, track: :pad, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
+        now[0] = 101.0
+        model.tick(101.0)
+        model.input(:fader3, :value, 0.25) # (mix)
+      end
+      expect(said.last).to match(/\Asurface: mix is knob :"pad\/mix" \(\d+ ms; the track rebuilds at its launch point\)\z/)
+      expect(mapper.designing?(:pad)).to eq(true) # (DESIGN on the track: its rebuilds land on the next beat)
+      run(s, 40) # (past the beat)
+      expect(side.sections_changed?(:pad)).to eq(true)
+      expect(labels(side, :pad)[:source]).to include('mix')
+    end
+
+    it 'binds a literal of a track that is not playing from the console, as the inspector and the surface do' do
+      s = bare_session
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese)
+        expect(MB::Sound.bind(:pad, unison: :spread)).to eq("bind :pad: spread is knob :\"pad/spread\" (pad isn't playing: its next launch plays it)")
+        expect(s.arrangement.tracks[:pad].patch.literal_bindings.map(&:last)).to eq([:"pad/spread"])
+        expect(s.players).to be_empty
+        MB::Sound.undo
+        expect(s.arrangement.tracks[:pad].patch.respond_to?(:literal_bindings) && s.arrangement.tracks[:pad].patch.literal_bindings.to_a).to be_falsey.or eq([])
+      end
+    end
+  end
 end

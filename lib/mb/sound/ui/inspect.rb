@@ -76,8 +76,15 @@ module MB
         # How a param no knob drives can be made one (live literals,
         # Arrangement::LiteralBinding): the console +line+ that binds it
         # (`bind :bass, lp4: :resonance`) and the +knob+ it makes, or nil
-        # and the +reason+ it can't (not a number, a graph track, ...).
-        Bind = Data.define(:line, :knob, :reason)
+        # and the +reason+ it can't (not a number, a graph track, ...);
+        # +default+ the knob's Param it would make (its range and curve: a
+        # control surface places the value before binding; nil without a
+        # line).
+        Bind = Data.define(:line, :knob, :reason, :default) do
+          def initialize(line:, knob:, reason:, default: nil)
+            super
+          end
+        end
 
         # What the inspector shows of one track: +track+ (the player name,
         # nil when nothing plays), +tracks+ (players with graphs, in the
@@ -225,6 +232,15 @@ module MB
             info
           end
 
+          # { param => Bind } for node +index+ of the InspectInfo this
+          # gatherer gave last for track +track+ (see #binds_of): a control
+          # surface's DESIGN pages offer the same binds as the inspector.
+          def node_binds(session, track, index)
+            entry = @cache[track] or return {}
+            n = entry[:objects][index] or return {}
+            binds_of(session, track, entry, index, n)
+          end
+
           # Track +track+'s clip (Arrangement), or nil.
           def clip_of(session, track)
             arr = session.respond_to?(:arrangement) ? session.arrangement : nil
@@ -332,7 +348,8 @@ module MB
                     begin
                       t = lb.target(entry[:roots], n, name, all: all)
                       kname, qualified = lb.knob_name(track, t, entry[:roots], all: all)
-                      Bind.new(line: lb.line(track, t, as: qualified ? kname : nil).freeze, knob: kname, reason: nil)
+                      default = (Ractor.make_shareable(lb.knob_default(t.param, t.value, lb.kit_range(t))) rescue nil) # (InspectInfo is shareable)
+                      Bind.new(line: lb.line(track, t, as: qualified ? kname : nil).freeze, knob: kname, reason: nil, default: default)
                     rescue StandardError => e
                       Bind.new(line: nil, knob: nil, reason: (e.is_a?(lb::Error) ? e.message : "#{e.class}: #{e.message}").dup.freeze)
                     end

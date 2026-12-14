@@ -764,9 +764,14 @@ module MB
         unless tr.patch?
           return MB::Sound.live_error(LiteralBinding::Error.new("#{name} plays a graph, not a patch: nothing to rebuild (track #{name.inspect} { |clip| ... } makes one)"))
         end
-        input = @session.playing_after_queue?(name) && @session.ui_graphs[name]
+        # (a track that isn't playing binds in the graph it will play, as
+        # the inspector and a control surface show it: Arrangement#idle_graph;
+        # its next launch plays the bound patch, nothing starts now)
+        playing = @session.playing_after_queue?(name)
+        input = (playing && @session.ui_graphs[name]) || (!playing && idle_graph(name))
         unless input
-          return MB::Sound.live_error(LiteralBinding::Error.new("#{name} isn't playing: bind finds its literals in the graph it plays (bg #{name.inspect}, clip)"))
+          why = playing ? "#{name} is about to start: bind it once it plays" : "#{name}'s patch doesn't build from its clip or a test note"
+          return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}: #{why}"))
         end
         roots = UI::Inspect.roots(input)
         doc = LiteralBinding.document(roots)
@@ -826,10 +831,12 @@ module MB
         @session.command("bind #{name.inspect} #{t.param} -> #{follow ? 'follows ' : ''}knob #{kname.inspect}") {
           before = undo_state
           @mutex.synchronize { tr.patch = LiteralBinding.wrap(tr.patch, t, kname) }
-          entry = rebuild_track(tr, point, fade, carry: true)
+          entry = rebuild_track(tr, point, fade, carry: true) if playing
           @session.note_undo_extra(self, before, undo_state)
         }
-        entry && @session.journal[entry.seq]
+        return entry && @session.journal[entry.seq] if playing
+
+        "bind #{name.inspect}: #{t.param} is knob #{kname.inspect} (#{name} isn't playing: its next launch plays it)"
       end
 
       # The test build before a bind (see #bind_literal): track +name+
@@ -863,7 +870,7 @@ module MB
         begin
           built = MB::Sound.keeping_random_state {
             Session.with_context(session: @session) {
-              GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { LiteralBinding.wrap(tr.patch, t, kname, knob: probe, hits: hits).call(tr.clip) }
+              GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { LiteralBinding.wrap(tr.patch, t, kname, knob: probe, hits: hits).call(tr.clip || PatchCheck.probe) }
             }
           }
         rescue ScriptError, StandardError

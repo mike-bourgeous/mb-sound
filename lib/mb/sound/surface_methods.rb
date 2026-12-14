@@ -537,6 +537,9 @@ module MB
           @console ||= Console.new
         end
 
+        # The Console if one was made, else nil (asking makes none).
+        def current_console = @console
+
         # Disconnects and forgets the console (specs).
         def reset
           @console&.off

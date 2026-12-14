@@ -17,14 +17,24 @@ module MB
         # name on the track's library entry, for revert; nil when it is not
         # an entry param), +filter+ (the type of the filter the param
         # belongs to, when known: :lowpass, :highpass, ...; a ring's kind).
-        Binding = Data.define(:knob, :label, :param, :filter) do
+        #
+        # A param no knob drives yet (the inspector's literals) has +knob+
+        # nil and either +bind+, the line that makes it one (`bind :pad,
+        # unison: :spread`; +bind_knob+ the knob it makes, +default+ that
+        # knob's Param, +value+ the param's number: the control shows it
+        # before the first touch binds it), or +fixed+, why it can't be (a
+        # count read once while the patch builds).
+        Binding = Data.define(:knob, :label, :param, :filter, :bind, :bind_knob, :default, :value, :fixed) do
           include OneLinePrint
 
-          def initialize(knob:, label:, param:, filter: nil)
+          def initialize(knob:, label:, param:, filter: nil, bind: nil, bind_knob: nil, default: nil, value: nil, fixed: nil)
             super
           end
 
-          def inspect = "#<Surface::Binding #{knob}>"
+          # True when a knob drives it.
+          def bound? = !knob.nil?
+
+          def inspect = "#<Surface::Binding #{knob || "#{label} (#{bind ? 'unbound' : 'fixed'})"}>"
         end
 
         # Listening level positions: 0 is silence, else -48 dB..0 dB evenly
@@ -55,11 +65,14 @@ module MB
           # song; the graph is what the session plays, read under its mutex)
           # (a track that is not playing: what it will play, the same
           # gatherer on Arrangement#idle_graph)
+          # (and until its patch changes: a bind's knob is the param's from
+          # the bind on, before its rebuild lands)
           graph = session.ui_graphs[track] || session.arrangement.idle_graph(track)
+          patch = session.arrangement.tracks[track]&.patch
           hit = @sections[track]
-          return hit[1] if hit && hit[0].equal?(graph)
+          return hit[1] if hit && hit[0].equal?(graph) && hit[2].equal?(patch)
 
-          @sections[track] = [graph, gather_sections(track)]
+          @sections[track] = [graph, gather_sections(track), patch]
           @sections[track][1]
         end
 
@@ -86,20 +99,82 @@ module MB
           end
           out = Hash.new { |h, k| h[k] = [] }
           seen = {}
-          info.nodes.each do |n|
+          # (knobs a bind made whose rebuild hasn't landed: their param is
+          # the knob already)
+          tr = session.arrangement.tracks[track]
+          bound = tr&.patch.respond_to?(:literal_bindings) ? tr.patch.literal_bindings.map(&:last) : []
+          info.nodes.each_with_index do |n, i|
             next unless n.section && UI::Inspect::SECTIONS.include?(n.section)
 
-            n.params.values.each_key do |pname|
-              kn = n.knob_of(pname) or next
-              next if seen[kn]
+            # (every editable param, as the inspector offers it: knobs, and
+            # literals by their bind lines, one mechanism with the inspector's)
+            binds = @gatherer.node_binds(session, track, i)
+            names = n.params.values.keys | binds.keys
+            names.each do |pname|
+              kn = n.knob_of(pname)
+              b = binds[pname]
+              kn ||= b.knob if b&.knob && bound.include?(b.knob)
+              if kn
+                next if seen[kn]
 
-              seen[kn] = true
-              leaf = (Session::Name[kn].leaf rescue nil) || kn
-              out[n.section] << Binding.new(knob: kn, label: leaf.to_s, param: entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil,
-                                            filter: filter_of(n))
+                seen[kn] = true
+                leaf = (Session::Name[kn].leaf rescue nil) || kn
+                out[n.section] << [Binding.new(knob: kn, label: leaf.to_s, param: entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil,
+                                               filter: filter_of(n)), n.label]
+              elsif b
+                key = [i, pname]
+                next if seen[key]
+
+                seen[key] = true
+                value = n.params.values[pname]&.value
+                value = Param.magnitude(b.default.default).to_f if !value.is_a?(Numeric) && b.default
+                out[n.section] << [Binding.new(knob: nil, label: pname.to_s, param: nil, filter: filter_of(n), bind: b.line, bind_knob: b.knob,
+                                               default: b.default, value: value, fixed: b.line ? nil : b.reason), n.label]
+              end
             end
           end
+          # (one param name twice in a section, two filters' quality: the
+          # node's name before an unbound one's: "highpass quality")
+          out.each_value do |list|
+            dups = list.map { |x, _| x.label }.tally.select { |_, c| c > 1 }.keys
+            list.map! { |x, node| dups.include?(x.label) && !x.bound? ? x.with(label: "#{node} #{x.label}") : x }
+          end
           UI::Inspect::SECTIONS.to_h { |s| [s, out[s].freeze] }.reject { |_, v| v.empty? }
+        end
+
+        # Where +binding+'s control shows (0..1): its knob's position, an
+        # unbound param's number in the knob a bind would make (the first
+        # touch binds it), or nil (a fixed param).
+        def binding_position(binding)
+          return position(binding.knob) if binding.knob
+          return nil unless binding.default && binding.value.is_a?(Numeric)
+
+          GraphNode::Knob::Spec.new(name: (binding.bind_knob || :param).to_sym, default: binding.default).position(binding.value).to_f.clamp(0.0, 1.0)
+        rescue StandardError
+          nil
+        end
+
+        # Makes +binding+'s param a knob (its bind line, run as the
+        # inspector runs it: journaled, one undo step; a playing track
+        # rebuilds at its launch point, one that isn't takes it at its next
+        # launch).  Returns [knob name or nil, the line's result as text].
+        def bind(binding)
+          raise ArgumentError, "#{binding.label} is #{binding.fixed}" unless binding.bind
+
+          out = Session.with_context(session: session) { UI.run_line(binding.bind, session) }
+          kn = binding.bind_knob
+          [session.knob_named(kn) ? kn : nil, out.to_s]
+        end
+
+        # True when track +track+'s graph changed since its sections were
+        # gathered (a bind's rebuild landed, a new instrument): DESIGN
+        # gathers its pages again.
+        def sections_changed?(track)
+          hit = @sections[track] or return false
+          return true unless hit[2].equal?(session.arrangement.tracks[track]&.patch)
+
+          graph = session.ui_graphs[track] || session.arrangement.idle_graph(track)
+          !hit[0].equal?(graph)
         end
 
         # Knob +name+'s position 0..1, or nil (no such knob).
