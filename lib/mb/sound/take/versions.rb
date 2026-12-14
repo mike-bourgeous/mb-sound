@@ -1,0 +1,107 @@
+module MB
+  module Sound
+    class Take
+      # The versions a take was saved with, kept in its replay script
+      # (`versions: { commit: 'e525fc34e', dirty: false, ... }` in the
+      # Replay.new header), so a replay on other code says so (maintainer,
+      # 2026-12-14: "Record the code and save format version in future
+      # takes and warn if they differ, but accept changed behavior").  A
+      # replay never changes what it does because of them: it warns once
+      # and plays on today's code.
+      #
+      # +commit+ is the checkout's HEAD (read from git's files, never by
+      # starting git; nil for an installed gem), +dirty+ whether the
+      # checkout had uncommitted changes to tracked files when the take
+      # was first saved (nil when unknown), +mb_sound+ the gem version,
+      # +graph_format+ GraphIO::FORMAT, +library_format+ Library::FORMAT.
+      module Versions
+        # The keys that decide whether a replay warns (+dirty+ is shown,
+        # not compared: the same commit dirty may or may not match).
+        COMPARED = %i[commit mb_sound graph_format library_format].freeze
+
+        # How long the one `git status` for +dirty+ may take, in seconds.
+        STATUS_TIMEOUT = 10
+
+        LOCK = Mutex.new
+
+        class << self
+          # The running code's versions as a Hash (see Versions).  +dirty:
+          # false+ skips the uncommitted-changes check (nil in the Hash),
+          # which starts git once per process through Starter (never a fork
+          # of the console); #prefetch runs it in the background.
+          def current(dirty: true)
+            v = {
+              commit: commit,
+              dirty: nil,
+              mb_sound: MB::Sound::VERSION,
+              graph_format: GraphIO::FORMAT,
+              library_format: Library::FORMAT,
+            }
+            v[:dirty] = self.dirty if dirty
+            v
+          end
+
+          # The checkout's HEAD commit (9 hex digits), or nil.
+          def commit
+            dir = Internal.checkout_dir
+            dir && Internal.git_head(dir, length: 9)
+          end
+
+          # Whether the checkout has uncommitted changes to tracked files
+          # (looked up once per process: the loaded code does not change),
+          # or nil for an installed gem or when git could not tell.
+          def dirty
+            LOCK.synchronize do
+              return @dirty if defined?(@dirty)
+              @dirty = lookup_dirty
+            end
+          end
+
+          # Looks up #dirty in a background thread (the console's take
+          # calls this when it starts autosaving, so the first save does
+          # not wait for git).
+          def prefetch
+            return if defined?(@dirty)
+            t = Thread.new { dirty }
+            t.name = 'take versions'
+            t.report_on_exception = false
+            t
+          end
+
+          # The differences between +saved+ (a take's versions Hash) and
+          # +now+, as [key, saved value, current value] rows; empty when
+          # they match.
+          def differences(saved, now = current(dirty: false))
+            COMPARED.filter_map { |k| [k, saved[k], now[k]] if saved[k] != now[k] }
+          end
+
+          # The one-line warning for a replay of a take saved with +saved+
+          # versions, or nil when they match.  Takes saved before versions
+          # were kept (+saved+ nil) get a notice.
+          def warning(saved, now = current(dirty: false))
+            return 'this take was recorded before takes kept versions; it replays on the code running now, and may sound different' if saved.nil?
+            diffs = differences(saved, now)
+            return nil if diffs.empty?
+            text = diffs.map { |k, was, is| "#{k} #{show(was)}#{k == :commit && saved[:dirty] ? ' (dirty)' : ''} -> #{show(is)}" }.join(', ')
+            "this take was recorded with other versions (#{text}); it replays on the code running now, and its behavior may differ"
+          end
+
+          private
+
+          def show(v)
+            v.nil? ? 'unknown' : v.to_s
+          end
+
+          def lookup_dirty
+            dir = Internal.checkout_dir
+            return nil unless dir
+            out, _err, status = Starter.capture('git', '-C', dir, 'status', '--porcelain', '--untracked-files=no', timeout: STATUS_TIMEOUT)
+            status&.success? ? !out.strip.empty? : nil
+          rescue StandardError
+            nil
+          end
+        end
+      end
+    end
+  end
+end
