@@ -118,6 +118,8 @@ RSpec.describe(MB::Sound::UI::Layout, :aggregate_failures) do
     expect { ui.layout_named(:mine) }.to raise_error(ArgumentError,
       /No layout :mine \(did you mean :mini\?\) \(layouts: .*\); saved layouts load from #{Regexp.escape(dir)} \(ui\.save writes there; .*MB_SOUND_UI_DIR points both at one\)\z/)
     expect { ui.layout_named(:track) }.to raise_error(ArgumentError, /\); :tracks is a pane: ui\.show :tracks puts it on the screen; saved layouts load from/)
+    # (take-friction-2: the maintainer's `ui :design`; design is the command that opens the :sound screen)
+    expect { ui.layout_named(:design) }.to raise_error(ArgumentError, /\); design is a command: design :bass opens the sound-design screen on a track \(ui :sound\); saved layouts load from/)
   ensure
     ENV['MB_SOUND_UI_DIR'] = old
   end
