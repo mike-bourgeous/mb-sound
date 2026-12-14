@@ -74,6 +74,20 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     expect(g2.to_ruby).to include('lp4(1200.hz, resonance: 0.5)')
   end
 
+  # (surface-hands-on-2: the instrument sweep's first touch on a `.at(...)`
+  # amplitude ran `bind :t, at: :frequency, nth: 1`, whose at: is bind's
+  # launch point: "Unknown launch point :frequency")
+  it 'writes a call named like one of bind\'s options in braces, and that line binds it' do
+    patch = ->(c) { c.synth(voices: 2) { |v| v.hz.saw * v.amp_env(0.05, 0.2, 0.5, 0.3) }.at(0.5) }
+    s, = play(->(_s) { MB::Sound.bind(:lead, { at: :amplitude }) }, patch: patch, buffers: 4)
+    expect(s.knob_named(:"lead/amplitude")&.latest_value).to eq(0.5) # (no "Unknown launch point")
+    roots = MB::Sound::UI::Inspect.roots(s.ui_graphs[:lead])
+    t = described_class::Target.new(kind: :call, call_name: :at, nth: 0, key: nil, slot: nil, param: :amplitude, value: 0.5, document: nil, arg: :amplitude, mode: nil, range: nil)
+    expect(described_class.line(:lead, t)).to eq('bind :lead, { at: :amplitude }')
+    expect(described_class::BIND_OPTIONS).to eq(MB::Sound::ArrangementMethods.instance_method(:bind).parameters.filter_map { |k, n| n if k == :key })
+    expect(roots).not_to be_empty
+  end
+
   it 'binds a literal to a new knob: the same samples at its starting value, then turning moves them' do
     [
       [{ lp4: :resonance }, :"lead/resonance", 0.25, 'resonance: knob(:"lead/resonance")'],
@@ -614,9 +628,10 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     st = { title_in_rule: true, mode: true, snap: snap, view: :sections }
     st[:pick] = pane.send(:pick_list, st, info).index { |e| e[0] == :param && e[1] == :t2 }
     run = pane.key_action(:turn, st, ui::KnobTurns::STEP)
-    expect(run.code).to match(/\Abind :lead, env: :t2, on: :now; turn :"lead\/t2", 0\.3\d+\z/)
+    # (a time steps by a ratio of its value: 0.3 s times 2 ** (1 / 24.0) a press; Param::KEY_RATIO)
+    expect(run.code).to match(/\Abind :lead, env: :t2, on: :now; turn :"lead\/t2", 0\.30\d+\z/)
     again = pane.key_action(:turn, st, ui::KnobTurns::STEP)
-    expect(again.code).to match(/\Aturn :"lead\/t2", 0\.4\d+\z/) # (the knob it made, a step on, until the inspector shows it)
+    expect(again.code).to match(/\Aturn :"lead\/t2", 0\.31\d+\z/) # (the knob it made, a step on, until the inspector shows it)
     ui.run_line(run.code, s)
     4.times { s.process_buffer }
     expect(code_of(s)).to include('knob(:"lead/t2")')
@@ -661,6 +676,42 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     name, qualified = described_class.knob_name(:growl, t, roots)
     expect([name, qualified]).to eq([:"growl/filter_env_sustain", true])
     expect(described_class.line(:growl, t, as: name)).to eq('bind :growl, filter_env: :sustain, as: :"growl/filter_env_sustain"')
+  end
+
+  # take-friction-2 (the maintainer's note of 2026-12-13: "this said it
+  # created a knob but nothing is moving"): a knob of the param's name the
+  # graph doesn't read (one an earlier patch of the track made, turned
+  # since) was offered as the literal's knob, bind refused it ("give as:
+  # another name"), and the inspector's `; turn` after the bind moved that
+  # knob, which nothing read.
+  it 'names a literal\'s knob after its call when a knob of the param\'s name is taken at another value, read or not' do
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+    @sessions << s
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:bass, MB::Sound::L.inst.house_bass)
+      MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::E2, MB::Sound::G2).n4.loop)
+      MB::Sound.track(:bass) { |c| c.synth { |v| v.hz.saw * v.env(0.002, 0.3, 0.25, 0.04) } }
+    end
+    4.times { s.process_buffer }
+    # (the new patch dropped the entry's knobs; one of the name made again,
+    # read by nothing, as an earlier patch's left knob was before that)
+    expect(s.knobs[:"bass/sustain"]).to be_nil
+    MB::Sound::Session.with_context(session: s) { MB::Sound.knob(:"bass/sustain", 1.0) }
+    4.times { s.process_buffer }
+
+    roots = MB::Sound::UI::Inspect.roots(s.ui_graphs[:bass])
+    env = described_class.nodes(roots).find { |n| n.is_a?(MB::Sound::Envelope) && (described_class.target(roots, n, :sustain) rescue nil) }
+    t = described_class.target(roots, env, :sustain)
+    expect(described_class.knob_name(:bass, t, roots, knobs: s.knobs)).to eq([:"bass/env_sustain", true])
+    # (a knob of the name at the literal's value is the same setting: kept)
+    expect(described_class.knob_name(:bass, t, roots)).to eq([:"bass/sustain", false])
+
+    MB::Sound::Session.with_context(session: s) { MB::Sound.bind(:bass, env: :sustain, on: :now) }
+    20.times { s.process_buffer }
+    expect(s.knobs[:"bass/env_sustain"].value).to eq(0.25)
+    expect(s.knobs[:"bass/sustain"].value).to eq(1.0)
+    readers = described_class.nodes(MB::Sound::UI::Inspect.roots(s.ui_graphs[:bass])).grep(MB::Sound::GraphNode::Knob::Reader).map { |r| r.knob.name }
+    expect(readers).to include(:"bass/env_sustain")
   end
 
   # sd-ux-fixes-1 (the review's #9, the wording part): a per_harmonic width

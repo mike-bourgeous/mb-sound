@@ -68,6 +68,14 @@ module MB
           end
         end
 
+        # Makes the next #poll look at once, whenever the last one was (a
+        # caller with news the port may be gone; a spec instead of waiting
+        # out EVERY on the wall clock).
+        def look!
+          @next = -Float::INFINITY
+          nil
+        end
+
         # Marks the port gone now (a write the API refused): the next look
         # that finds it listed says :back.  Returns true if it changed.
         def gone!

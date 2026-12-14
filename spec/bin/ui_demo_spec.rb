@@ -1,7 +1,8 @@
 require 'shellwords'
 
 RSpec.describe('bin/ui_demo.rb') do
-  it 'plays the song with the band drawn to /dev/null and prints the wake delays' do
+  it 'plays the song with the band drawn to /dev/null and prints the wake delays',
+     check_skip: 'plays live and measures wake delays; check mode runs every kernel twice (late scheduled blocks)' do
     cap = File.dirname(tmp_path('cap/x'))
     notes = File.dirname(tmp_path('notes/x'))
     text = `OUTPUT_TYPE=null MB_SOUND_UI_NOTES=#{notes.shellescape} bin/ui_demo.rb -s 2.5 --compare -q --notes 1 --capture #{cap.shellescape} 2>&1`

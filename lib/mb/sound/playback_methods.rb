@@ -193,6 +193,7 @@ module MB
           ))
         end
         name, sound = sound.nil? ? [nil, name_or_sound] : [name_or_sound, sound]
+        (note = Sequence::Clip.finite_note(sound)) && warn(note) # (a repeated loop stops; take-friction-2)
         # (a sampler instrument given to a track: `track` changes the
         # track's instrument; ux-friction-4)
         if (e = Internal.voice_for_track_error('bg', name, sound))
@@ -966,6 +967,7 @@ module MB
           return MB::Sound.live_error(e)
         end
         raise ArgumentError, 'Pass a new clip or old => new pairs, not both' if clips && !pairs.empty?
+        (note = Sequence::Clip.finite_note(clips)) && warn(note) # (a repeated loop stops; take-friction-2)
         clips ||= pairs
         raise ArgumentError, 'Pass a new clip or old => new pairs to swap' if clips.is_a?(Hash) && clips.empty?
         if clips.is_a?(Library::Entry) && clips.kind != :clip && clips.kind != :generator

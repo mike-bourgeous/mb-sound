@@ -1,3 +1,5 @@
+require_relative 'per_session'
+
 module MB
   module Sound
     class Session
@@ -20,6 +22,27 @@ module MB
         # one).
         KnobSubject = Data.define(:name)
         Undo.subject KnobSubject, snapshot: :knob_snapshot, restore: :restore_knob_change
+
+        # Knob names turned this session (#turn), per Session: the patch
+        # inspector's entries mark them touched (UI::Inspect::Entry#touched;
+        # live-params-1), so a surface's focused view can show them.
+        TOUCHED = PerSession.new(:touched_knobs)
+
+        # The knob names turned in this session (a frozen Set).
+        def touched_knobs
+          TOUCHED[self] || EMPTY_TOUCHED
+        end
+
+        # Notes knob +name+ as turned (#turn, UI::Inspect.write).
+        def note_touched(name)
+          set = TOUCHED[self]
+          return if set&.include?(name)
+
+          TOUCHED[self] = (set || EMPTY_TOUCHED).dup.add(name).freeze
+        end
+
+        # (no knob turned yet)
+        EMPTY_TOUCHED = Set.new.freeze
         Undo.claim :knob_undo_subject, order: 40
 
         # A knob's state around a change, for undo (see Knob#state_at).
@@ -424,6 +447,49 @@ module MB
           slots.each { |s| @names.release(s.path) if s.path && @names.kind(s.path) == :slot } # (racks R3; see Slots)
         end
 
+        # Takes knobs +names+ out of the Session (their names freed) in the
+        # running command, so undo puts the same knobs back, with their
+        # values, specs, and learned controllers, and redo takes them out
+        # again (KnobDrop; take-friction-2: a track's new patch drops the
+        # knobs it doesn't read, Arrangement#unread_track_knobs).  Graphs
+        # still reading one keep it until they go.  Returns { name => knob }
+        # of those dropped.
+        def drop_knobs(names)
+          dropped = {}
+          names.each do |n|
+            k = @knob_lock.synchronize { @knobs.delete(n) } or next
+            @names.release(n)
+            dropped[n] = k
+          end
+          note_undo_extra(KnobDrop.new(self), dropped, dropped.transform_values { nil }) unless dropped.empty?
+          dropped
+        end
+
+        # The undo participant of #drop_knobs: puts each knob of a state ({
+        # name => knob or nil }) back, or takes it out (nil).
+        class KnobDrop
+          def initialize(session)
+            @session = session
+          end
+
+          def restore_undo_state(state)
+            state.each { |n, k| @session.send(:restore_dropped_knob, n, k) }
+          end
+        end
+
+        # (KnobDrop's step for one knob)
+        def restore_dropped_knob(name, k)
+          if k
+            return if @knob_lock.synchronize { @knobs.key?(name) }
+            @names.claim(name, :knob) or return
+            @knob_lock.synchronize { @knobs[name] = k }
+          else
+            removed = @knob_lock.synchronize { @knobs.delete(name) }
+            @names.release(name) if removed
+          end
+        end
+        private :restore_dropped_knob
+
         # True if player +name+ is playing, stopped for #resume, waiting to
         # start in the change queue, or an arrangement track.
         def player_around?(name)
@@ -505,6 +571,7 @@ module MB
           check_turn_keywords(keys)
           point = LaunchPoint.of(binding) or return nil
           k = knob!(name)
+          note_touched(k.name) if k
           if value.nil? && keys.empty? && follow.nil? && over.nil? && from.nil?
             # (ux-friction-1 round 2: the maintainer's `turn :'a/envelope'`
             # with no value, after `turn :'a/drive'` said only "got nil")

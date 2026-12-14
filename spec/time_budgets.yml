@@ -40,6 +40,10 @@ files:
     file: 40
     example: 12
     reason: each example plays a Session in a child process through PipeWire's libjack (Ruby with mb-sound loads in about 1 s here, 2.3 s in the Mac container) while the spec restarts a private PipeWire daemon and makes sound card sinks again late, under other names, or not at all; the waits are for the reconnect itself (the daemon's restart, the route grace shortened to 0.3 s, a give-up shortened to 1.5 s); 7 examples took 15.5 s, the longest 4.0 s, alone on an idle 7950X container (reconnect-3, 2026-12-06)
+  spec/lib/mb/sound/surface/first_touch_sweep_slow_spec.rb:
+    file: 40
+    example: 12
+    reason: the slow tier of the surface's first-touch sweep (tagged :slow, SLOW=1 only), its own file so session_side_spec keeps its budget; 93 shipped instruments, each built as a track and every DESIGN page gathered, refreshed with rings, one first touch bound (a rebuild) and refreshed again; 21.5 s for the file, examples up to 5.9 s, alone at load about 2 on the 7950X container (surface-hands-on-2, 2026-12-13)
   spec/lib/mb/sound/midi/destination_jack_slow_spec.rb:
     file: 90
     example: 90
@@ -134,8 +138,8 @@ files:
     example: 110
     reason: the slow tier turns every knob of every shipped effect (84 presets, 686 knobs) toward both ends as a track insert, rendering the effect once per turn; one example per family, the torn woofer family's 139 knobs the longest (73.9 s); 81.4 s for the file alone with SLOW=1 and 87.2 s in the SLOW suite at PARALLEL=12 on the 7950X container (example 78.9 s) against the defaults of 20 and 8; the everyday run turns one preset per family (about 14 s on the Mac) (merge train 80, 2026-12-13)
   spec/lib/mb/sound/arrangement/track_knobs_spec.rb:
-    file: 32
-    reason: the slow tier plays every shipped instrument preset (41) and genre patch twice, with its params as numbers and as track knobs, building each patch twice per run (about 0.2 s a build for an SQ-80 or FM preset); 47.7-57.8 s in the Mac container's spec:full at PARALLEL=8 in the 2026-10-31 and 2026-11-01 batches since library-2's preset and genre knobs, up to 28.6 reference seconds at the idle calibration x2.02 (fix-batch-1101); the everyday run keeps 5
+    file: 64
+    reason: the slow tier plays every shipped instrument preset (41) and genre patch twice, with its params as numbers and as track knobs, building each patch twice per run (about 0.2 s a build for an SQ-80 or FM preset); 47.7-57.8 s in the Mac container's spec:full at PARALLEL=8 in the 2026-10-31 and 2026-11-01 batches since library-2's preset and genre knobs, up to 28.6 reference seconds at the idle calibration x2.02 (fix-batch-1101); take-friction-2's slow-tier sweep keeping every shipped instrument's and kit's knobs "given again and called from a block" grew it to 46.6 s alone with SLOW=1 at load about 4 (287 examples) and 51.6 s in the SLOW suite under 2.61 cores of other work on the 7950X container, against the old 32 (merge train 85, 2026-12-14); the everyday run keeps 5
   spec/bin/songs/generative_steer_spec.rb:
     example: 10
     reason: the density gesture needs the piece's 9-bar intro rendered (4.6 s alone, 6.2 s to FLAC) plus 5 bars without steering; 15.2-17.3 s at PARALLEL=8 in the Mac container over the 2026-10-30 to 2026-11-01 batches, up to 8.6 reference seconds at the idle calibration x2.02 (fix-batch-1101)

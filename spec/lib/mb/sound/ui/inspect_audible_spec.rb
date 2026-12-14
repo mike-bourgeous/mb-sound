@@ -60,7 +60,7 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
     end
     b = n.binds[name]
     return nil unless b&.line && v.value.is_a?(Numeric)
-    spec = MB::Sound::GraphNode::Knob::Spec.new(name: b.knob, default: MB::Sound::Arrangement::LiteralBinding.knob_default(name, v.value))
+    spec = MB::Sound::GraphNode::Knob::Spec.new(name: b.knob, default: MB::Sound::Param.for_value(name, v.value))
     pos = spec.position(v.value.to_f).to_f
     "#{b.line}, on: :now; turn #{b.knob.inspect}, #{spec.value(pos > 0.7 ? pos - 0.3 : pos + 0.3).to_f}"
   end

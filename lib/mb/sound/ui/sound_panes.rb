@@ -185,7 +185,7 @@ module MB
               to = KnobTurns.turned(spec, last || spec.default, step)
               return set(state, kn, to)
             end
-            spec = GraphNode::Knob::Spec.new(name: kn, default: Arrangement::LiteralBinding.knob_default(name, v.value))
+            spec = GraphNode::Knob::Spec.new(name: kn, default: Param.for_value(name, v.value))
             bound[kn] = spec
             to = KnobTurns.turned(spec, v.value.to_f, step)
             (state[:pending] ||= {})[kn] = [to, self.class.clock.call]
@@ -596,15 +596,7 @@ module MB
           # +value+ (of ParamValue +v+) as text with its +unit+ (v's by
           # default; seconds as ms below 1 s), or nil.
           def value_text(v, value = v.value, unit: v.unit)
-            return nil unless value.is_a?(Numeric)
-            unit = unit.strip if unit && (unit.start_with?(' ') || unit.end_with?(' '))
-            if unit == 's'
-              value.abs < 1 ? "#{Panes.fmt(value * 1000)}ms" : "#{Panes.fmt(value)}s"
-            elsif unit && !unit.empty? && unit != 'Q'
-              "#{Panes.fmt(value)} #{unit}"
-            else
-              Panes.fmt(value)
-            end
+            Panes.with_unit(value, unit)
           end
 
           # A knob's value +value+ as param row +v+ (named +name+) shows it

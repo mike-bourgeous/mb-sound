@@ -224,6 +224,12 @@ module MB
             other.send(:restore_pitch_state, mine)
             @pc_have = nil
             other.instance_variable_set(:@pc_have, nil)
+            # (the mirror's latency memo too, so both kernels re-evaluate:
+            # until check-mode-fixes-1 only the C's cache was reset, and the
+            # Ruby mirror held stale values a block after an adoption, where
+            # C ramped to the re-evaluated ones)
+            @lat_key = nil
+            other.instance_variable_set(:@lat_key, nil)
             self
           end
 

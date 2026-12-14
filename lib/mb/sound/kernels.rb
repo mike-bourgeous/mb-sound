@@ -105,6 +105,10 @@ module MB
 
       HALF = :mb_sound_kernel_half
 
+      # Thread-local Array of the kernels called in a check's Ruby half while
+      # .probe runs (see .probe).
+      PROBE = :mb_sound_kernel_probe
+
       class << self
         # Entries by name.
         attr_reader :entries
@@ -128,7 +132,8 @@ module MB
         # - covers: C functions this entry stands for ("FastSynth.blit");
         #   a function's own c: is added;
         # - tolerance: 0 or a Float (largest absolute difference in check
-        #   mode), or for methods a method name on the receiver giving it;
+        #   mode), or for methods a method name on the receiver giving it,
+        #   or for functions a Proc of the call's arguments giving it;
         # - check: true, or a String: why check mode runs only C;
         # - state: the receiver's instance variables holding its state
         #   (%i[@x1 @y1], deep-copied), or [save, restore] method names on
@@ -305,11 +310,68 @@ module MB
                      end
             chk = if e.check != true then 'C only in check mode'
                   elsif e.tolerance.is_a?(Symbol) then "within ##{e.tolerance}"
+                  elsif e.tolerance.respond_to?(:call) then 'within a per-call tolerance'
                   elsif e.tolerance.zero? then 'exact'
                   else "within #{e.tolerance}"
                   end
             format('%-24s %-9s %-16s %s (%s)', e.name, e.kind, e.group, mirror, chk)
           end
+        end
+
+        # +args+ (an Array of arguments or a Hash of keywords) with every
+        # check-mode class instance (a check_class wrapper, which runs a C
+        # and a mirror object side by side) replaced by its +half+'s object
+        # (:c or :ruby), so a method taking another instance of a kernel
+        # class (Convolution engines swapping state) gets the same half's
+        # object (check-mode-fixes-1: RubyEngine#swap_state got the wrapper).
+        def unwrap(args, half)
+          return args unless args.is_a?(Hash) ? args.each_value.any? { |x| x.respond_to?(:kernel_check_pair?) } : args.any? { |x| x.respond_to?(:kernel_check_pair?) }
+
+          pick = ->(x) { x.respond_to?(:kernel_check_pair?) ? (half == :ruby ? x.kernel_ruby : x.kernel_c) : x }
+          args.is_a?(Hash) ? args.transform_values(&pick) : args.map(&pick)
+        end
+
+        # Runs the block (check mode's own work: the mirror's half, deep
+        # copies, state saves and restores, compares) out of the recipe
+        # recorder's sight, so check mode records what :c mode records: the
+        # C half runs as in :c mode, everything else is plumbing (graph
+        # documents saved after a check-mode render printed the check's
+        # restore_state calls on envelope nodes; check-mode-fixes-1).
+        def harness(&block)
+          recipe = defined?(MB::Sound::GraphNode::Recipe) ? MB::Sound::GraphNode::Recipe : nil
+          recipe ? recipe.quietly(&block) : yield
+        end
+
+        # Runs the block, returning the names of the kernels called inside
+        # the Ruby half of a check while it ran (each once, in order of first
+        # call): which registered kernels a composed kernel's mirror calls,
+        # for the composed kernel's tolerance (see .composed_tolerance and
+        # Plan::Op::Base#mirror_kernels).  Only check mode's Ruby halves are
+        # seen: kernels called directly, or in a C half, are not.
+        def probe
+          outer = Thread.current[PROBE]
+          names = []
+          Thread.current[PROBE] = names
+          yield
+          names.uniq
+        ensure
+          Thread.current[PROBE] = outer
+          outer&.concat(names)
+        end
+
+        # The tolerance of a composed kernel whose Ruby half calls the
+        # kernels named +names+ (Symbols): the largest of their numeric
+        # tolerances, 0 if all are exact.  A kernel whose tolerance is a
+        # method (it depends on the receiver) raises: compose it by its
+        # receiver instead.  The rule: a composed kernel compares within
+        # what its parts' mirrors are allowed to differ by.
+        def composed_tolerance(names)
+          names.map { |n|
+            e = @entries.fetch(n) { raise ArgumentError, "Unknown kernel #{n.inspect}" }
+            raise ArgumentError, "Kernel #{n} has a per-receiver tolerance (#{e.tolerance}): compose it by its receiver" if e.tolerance.is_a?(Symbol)
+            raise ArgumentError, "Kernel #{n} has a per-call tolerance: compose it by its arguments" if e.tolerance.respond_to?(:call)
+            e.tolerance
+          }.max || 0
         end
 
         # For check mode (generated dispatchers): runs a function entry's
@@ -318,14 +380,18 @@ module MB
           half = Thread.current[HALF]
           if half
             @nested[entry.name] += 1
+            (probe = Thread.current[PROBE]) && half == :ruby && probe << entry.name
             return call_half(entry, half, args, kw, block)
           end
           return call_half(entry, :c, args, kw, block) unless entry.check == true
 
-          r_args = deep_copy(args)
-          r_kw = deep_copy(kw)
-          r = in_half(:ruby) { __send__(:"#{entry.name}__ruby", *r_args, **r_kw, &block) }
-          r = deep_copy(r)
+          r_args = r_kw = r = nil
+          harness do
+            r_args = deep_copy(args)
+            r_kw = deep_copy(kw)
+            r = in_half(:ruby) { __send__(:"#{entry.name}__ruby", *r_args, **r_kw, &block) }
+            r = deep_copy(r)
+          end
           c = in_half(:c) { __send__(:"#{entry.name}__c", *args, **kw, &block) }
           if c.nil? && entry.declines
             # (the C kernel declined these arguments: the caller's Ruby
@@ -333,7 +399,8 @@ module MB
             @declined[entry.name] += 1
             return c
           end
-          compare(entry, args, kw, r_args, r_kw, c, r)
+          tolerance = entry.tolerance.respond_to?(:call) ? entry.tolerance.call(*r_args, **r_kw) : entry.tolerance
+          compare(entry, args, kw, r_args, r_kw, c, r, tolerance)
           @checked[entry.name] += 1
           c
         end
@@ -342,27 +409,35 @@ module MB
         # +recv+ (saving and restoring its state) and compares them.
         def check_method(entry, recv, *args, **kw, &block)
           half = Thread.current[HALF]
-          @nested[entry.name] += 1 if half
+          if half
+            @nested[entry.name] += 1
+            (probe = Thread.current[PROBE]) && half == :ruby && probe << entry.name
+          end
           if half || entry.check != true || (entry.check_if && !recv.__send__(entry.check_if))
             name = (half || :c) == :ruby ? entry.ruby : entry.c
             return in_half(half || :c) { recv.__send__(name, *args, **kw, &block) }
           end
 
           save = !entry.state.nil?
-          s0 = save_state(entry, recv) if save
-          r_args = deep_copy(args)
-          r_kw = deep_copy(kw)
-          r = in_half(:ruby) { recv.__send__(entry.ruby, *r_args, **r_kw, &block) }
-          r = deep_copy(r)
-          s_ruby = save_state(entry, recv) if save
-          restore_state(entry, recv, s0) if save
+          r_args = r_kw = r = s0 = s_ruby = nil
+          harness do
+            s0 = save_state(entry, recv) if save
+            r_args = deep_copy(args)
+            r_kw = deep_copy(kw)
+            r = in_half(:ruby) { recv.__send__(entry.ruby, *r_args, **r_kw, &block) }
+            r = deep_copy(r)
+            s_ruby = save_state(entry, recv) if save
+            restore_state(entry, recv, s0) if save
+          end
           c = in_half(:c) { recv.__send__(entry.c, *args, **kw, &block) }
-          tolerance = entry.tolerance.is_a?(Symbol) ? recv.__send__(entry.tolerance) : entry.tolerance
-          compare(entry, args, kw, r_args, r_kw, c, r, tolerance)
-          if save
-            s_c = save_state(entry, recv)
-            d = diff(s_c, s_ruby, tolerance)
-            raise Mismatch, "kernel #{entry.name}: the state differs after C and Ruby: #{d}" if d
+          harness do
+            tolerance = entry.tolerance.is_a?(Symbol) ? recv.__send__(entry.tolerance) : entry.tolerance
+            compare(entry, args, kw, r_args, r_kw, c, r, tolerance)
+            if save
+              s_c = save_state(entry, recv)
+              d = diff(s_c, s_ruby, tolerance)
+              raise Mismatch, "kernel #{entry.name}: the state differs after C and Ruby: #{d}" if d
+            end
           end
           @checked[entry.name] += 1
           c
@@ -419,6 +494,13 @@ module MB
 
           case x
           when Numo::NArray
+            # (a frozen buffer can't change during a check, so the mirror
+            # shares it, as strings: a copy hid its identity from caches
+            # keyed on frozen buffers (FrozenView generations), and the
+            # loop_pitch mirror re-evaluated every block where C held its
+            # values; check-mode-fixes-1)
+            return seen[x] = x if x.frozen?
+
             c = begin
               x.dup
             rescue RuntimeError
@@ -508,8 +590,10 @@ module MB
 
         def scalar_diff(a, b, tolerance, path)
           return nil if a == b || (a.is_a?(Float) && b.is_a?(Float) && a.nan? && b.nan?)
-          return "#{at(path)}#{a.inspect} vs #{b.inspect}" if tolerance.zero? || !a.real? || !b.real?
-          return nil if (a - b).abs <= tolerance
+          return "#{at(path)}#{a.inspect} vs #{b.inspect}" if tolerance.zero? || !a.is_a?(Numeric) || !b.is_a?(Numeric)
+          # (complex values within the tolerance of each part, as complex
+          # NArrays compare: plan-check-tolerance-1, the :osc kernel's)
+          return nil if (a.real - b.real).abs <= tolerance && (a.imag - b.imag).abs <= tolerance
 
           "#{at(path)}#{a.inspect} vs #{b.inspect} (tolerance #{tolerance})"
         end
@@ -733,27 +817,35 @@ module MB
             define_singleton_method(:name) { "#{e.c.name}+#{e.ruby.name}" }
             define_singleton_method(:to_s) { name }
             define_method(:initialize) do |*a, **k, &b|
-              r_a = Kernels.deep_copy(a)
-              r_k = Kernels.deep_copy(k)
-              @kernel_ruby = Kernels.send(:in_half, :ruby) { e.ruby.new(*r_a, **r_k, &b) }
-              @kernel_c = Kernels.send(:in_half, :c) { e.c.new(*a, **k, &b) }
+              Kernels.harness do
+                r_a = Kernels.unwrap(Kernels.deep_copy(a), :ruby)
+                r_k = Kernels.unwrap(Kernels.deep_copy(k), :ruby)
+                @kernel_ruby = Kernels.send(:in_half, :ruby) { e.ruby.new(*r_a, **r_k, &b) }
+              end
+              @kernel_c = Kernels.send(:in_half, :c) { e.c.new(*Kernels.unwrap(a, :c), **Kernels.unwrap(k, :c), &b) }
             end
 
             attr_reader :kernel_c, :kernel_ruby
+
+            # (marks the check-mode pair for Kernels.unwrap)
+            def kernel_check_pair? = true
 
             (e.c.public_instance_methods(true) - Object.public_instance_methods).each do |m|
               define_method(m) do |*a, **k, &b|
                 if e.check != true || Thread.current[HALF]
                   half = Thread.current[HALF] || :c
                   obj = half == :ruby ? @kernel_ruby : @kernel_c
-                  next Kernels.send(:in_half, half) { obj.public_send(m, *a, **k, &b) }
+                  next Kernels.send(:in_half, half) { obj.public_send(m, *Kernels.unwrap(a, half), **Kernels.unwrap(k, half), &b) }
                 end
 
-                r_a = Kernels.deep_copy(a)
-                r_k = Kernels.deep_copy(k)
-                r = Kernels.deep_copy(Kernels.send(:in_half, :ruby) { @kernel_ruby.public_send(m, *r_a, **r_k, &b) })
-                c = Kernels.send(:in_half, :c) { @kernel_c.public_send(m, *a, **k, &b) }
-                Kernels.send(:compare, e, a, k, r_a, r_k, c, r)
+                r_a = r_k = r = nil
+                Kernels.harness do
+                  r_a = Kernels.unwrap(Kernels.deep_copy(a), :ruby)
+                  r_k = Kernels.unwrap(Kernels.deep_copy(k), :ruby)
+                  r = Kernels.deep_copy(Kernels.send(:in_half, :ruby) { @kernel_ruby.public_send(m, *r_a, **r_k, &b) })
+                end
+                c = Kernels.send(:in_half, :c) { @kernel_c.public_send(m, *Kernels.unwrap(a, :c), **Kernels.unwrap(k, :c), &b) }
+                Kernels.harness { Kernels.send(:compare, e, a, k, r_a, r_k, c, r) }
                 Kernels.checked[e.name] += 1
                 c.equal?(@kernel_c) ? self : c
               end

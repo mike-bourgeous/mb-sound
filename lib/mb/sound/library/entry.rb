@@ -158,6 +158,9 @@ module MB
                                  "(which settings an effect takes: help #{head_path}; any effect mixed in: sig.blend(0.5) { it.then(&#{head_path}) })"
           end
           Library.index.note_use(self)
+          # (called inside a track's patch block: the track's knobs for
+          # its params, as the entry given to the track alone)
+          kwargs = MB::Sound::Arrangement::TrackKnobs.call_kwargs(self, kwargs)
           begin
             builder.call(*args, **kwargs, &block)
           rescue ArgumentError => e
@@ -281,9 +284,21 @@ module MB
           (kind == :kit && KIT_METHODS.include?(name)) || Composing.composable?(self, name) || super
         end
 
-        # A Proc calling the entry (`sig.then(&L.fx.hall)`).
+        # A Proc calling the entry (`sig.then(&L.fx.hall)`).  An
+        # instrument given as a synth's voice block (`it.synth(&L.inst.house_bass)`,
+        # the maintainer's take of 2026-12-13: Ruby's "wrong number of
+        # arguments (given 2, expected 0..1)" from the voice and its lane
+        # number) raises naming the forms that play it (take-friction-2).
         def to_proc
-          method(:call).to_proc
+          return method(:call).to_proc unless kind == :instrument
+          entry = self
+          lambda do |*args, **kwargs, &block|
+            if args.length == 2 && args[0].is_a?(MB::Sound::Notes) && args[1].is_a?(Integer) && kwargs.empty?
+              raise ArgumentError, "#{entry.head_path} plays its own voices, so it isn't a synth's voice block: " \
+                                   "give it the track's clip, track :bass do #{entry.head_path}(it) end, or track :bass, #{entry.head_path}"
+            end
+            entry.call(*args, **kwargs, &block)
+          end
         end
 
         # Strikes a resonator once (a resonator effect or a struck

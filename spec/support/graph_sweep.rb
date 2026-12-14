@@ -272,6 +272,14 @@ module GraphSweep
         (m ** c.mod(0.5, 1).until(0.0021)) + (m / c.mod(1, 3).until(0.0013)) + m
       }],
       ['complex parts', ->(c) { c.sig.real + 200.hz.complex_sine.imag + 200.hz.complex_sine.arg }],
+      # (plan-check-tolerance-1: a complex sine's real part from phase 0,
+      # where the Tone's Ruby mirror once gave 0 and C 6.1e-17, and logs of
+      # a signal with many distinct values, where C's logf and Numo's log
+      # differ by an ulp on about 1% of inputs: the plan kernels' check mode
+      # met neither in the sweep before)
+      ['complex sine real parts and logs of a varied signal', ->(c) {
+        200.hz.complex_sine.real + 333.hz.complex_sine.with_phase(0.25).real + (c.s.noise(seed: 3).aabs + 0.01).log + (c.s.noise(seed: 4).aabs + 0.5).log2 + (c.s.noise(seed: 5).aabs + 1).log10
+      }],
       ['constant smooth', ->(c) { 0.5.constant(smoothing: 0.01) + c.sig }],
       ['smooth (B-spline, curve, adaptive, reset)', ->(c) {
         c.mod(0, 1).smooth(0.002) + c.sig.smooth(0.004, curve: :back, from: 0) + c.mod(-1, 1).smooth(1.ms..5.ms) +
