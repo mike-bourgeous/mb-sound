@@ -696,12 +696,43 @@ module MB
         # the maintainer's "Pressing enter on filter env attack did not
         # give me a way to adjust it ... the displayed time did not
         # change").  Returns [name, qualified?].
-        def knob_name(track, t, roots, all: nil)
+        #
+        # With +knobs+ (the Session's, { name => knob }), a knob of the
+        # plain name at another value than the literal's is taken too, read
+        # or not (take-friction-2: a knob an earlier patch of the track
+        # made, turned since, was offered, refused by bind with "give as:
+        # another name", and then turned by the inspector's `; turn` with
+        # nothing reading it: "this said it created a knob but nothing is
+        # moving"); one at the literal's value is that setting's knob.
+        def knob_name(track, t, roots, all: nil, knobs: nil)
           plain = Session::Name.param(track, t.param).to_sym
           return [plain, false] if t.kind == :document
           read = (all || nodes(roots)).any? { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.name == plain }
-          return [plain, false] unless read
+          return [plain, false] unless read || other_value?(knobs, plain, t)
           [Session::Name.param(track, :"#{t.call_name}_#{t.param}").to_sym, true]
+        end
+
+        # The Session's knobs (+session+'s) less those track +tr+'s patch
+        # binds already (#wrap's #literal_bindings: a bind whose rebuild
+        # hasn't landed yet is the literal's knob, not another's; a control
+        # surface's next touch turns it), for #knob_name's +knobs:+.
+        def other_knobs(session, tr)
+          knobs = session.knobs
+          patch = tr&.patch
+          return knobs unless patch.respond_to?(:literal_bindings)
+          bound = patch.literal_bindings.map { |b| b.is_a?(Array) ? b.last : b }
+          knobs.reject { |n, _| bound.include?(n) }
+        end
+
+        # True if +knobs+ ({ name => knob }, or nil) has knob +name+ at
+        # another value than Target +t+'s literal would start it at (see
+        # #knob_name; bind_literal's "give as: another name" test).
+        def other_value?(knobs, name, t)
+          k = knobs&.[](name) or return false
+          start = Param.magnitude(Param.for_value(t.param, t.value, kit_range(t), method: t.call_name).default).to_f
+          (k.value - start).abs > 1e-9 * [1.0, k.value.abs].max
+        rescue StandardError
+          false
         end
 
         # The one-line refusal for Target +t+ of track +track+ whose
@@ -954,7 +985,7 @@ module MB
           end
 
         # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
-        kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots).first)).to_sym
+        kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots, knobs: LiteralBinding.other_knobs(@session, tr)).first)).to_sym
         default = Param.for_value(t.param, t.value, range || LiteralBinding.kit_range(t), method: t.call_name)
         k = @session.knobs[kname]
         if k && !follow && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max

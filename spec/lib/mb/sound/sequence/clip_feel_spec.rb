@@ -219,7 +219,7 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
       t = c.transpose(12)
       expect(t.events_for(2).map(&:value)).to eq(c.events_for(2).map { |e| e.value + 12 })
       r = nil
-      expect { r = c.repeat(2) }.to output(/repeat makes a finite clip.*call \.loop on the result/).to_stderr
+      expect { r = c.repeat(2) }.not_to output.to_stderr # (bg and swap say it stops; take-friction-2)
       expect(r.events.map(&:value)).to eq(c.events_for(0).map(&:value) + c.events_for(1).map(&:value))
     end
 
@@ -285,7 +285,7 @@ RSpec.describe(MB::Sound::Sequence::Clip, :midi_transforms) do
       b = c.bake(->(s) { s }, cycles: 2)
       expect(b.events.map { |e| [e.value, e.start] }).to eq([[60, 0r], [60, 1/2r], [64, 3/4r]])
       r = nil
-      expect { r = c.repeat(2) }.to output(/repeat makes a finite clip/).to_stderr
+      expect { r = c.repeat(2) }.not_to output.to_stderr # (bg and swap say it stops; take-friction-2)
       expect(r.events.map { |e| [e.value, e.start] }).to eq([[60, 0r], [60, 1/2r], [64, 3/4r]])
     end
 
