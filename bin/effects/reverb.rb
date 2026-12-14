@@ -22,6 +22,14 @@
 #     $0 -p hall --mod lush --shimmer 0.5 sounds/piano0.flac    # shimmering hall
 #     $0 --decay 6 --drive 4 --drive-mode fold sounds/drums.flac  # gritty decay
 #     $0 -p plate sounds/drums.flac
+#     $0 -p spin sounds/drums.flac       # a subtle frequency shift breaks up ringing
+#     $0 -p rise sounds/piano0.flac      # an endless tail that climbs 20 Hz a pass
+#
+# Try in bin/sound.rb (frequency shifters inside the reverb):
+#     play 220.hz.saw.at(0.2).adsr(0.3, 0.3, 0.8, 1.5, hold: 2).reverb(:hall, shift: 2, mix: 0.5)
+#     play 220.hz.saw.at(0.2).adsr(0.3, 0.3, 0.8, 1.5, hold: 2).reverb(:hall, shift: 30, shift_direction: :up, mix: 0.5)
+#     play 220.hz.saw.at(0.2).adsr(0.3, 0.3, 0.8, 1.5, hold: 2).reverb(:hall, shift: 0.1.hz.lfo.at(-8..8), mix: 0.5)
+#     play tr808(grid(16, kick: 'x...x...', snare: '....x...').loop).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 1, mix: 0.4)
 
 require 'bundler/setup'
 require 'mb-sound'
