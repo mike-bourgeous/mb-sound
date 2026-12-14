@@ -187,6 +187,8 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
       expect(rows(got.to_clip)).to eq(rows(kit.to_clip.transpose(step))), "#{step} of #{kit}"
       got.each do |name, row|
         note = row.values.first
+        next if note.nil? # (an empty row plays no drum, so it keeps its name)
+
         expect(name).to eq(MB::Sound::Sequence::Grid::GM_DRUMS.key(note) || MB::Sound::Sequence::Grid::EXTENDED_DRUMS.key(note) || note).or(match(/_to_/)), "#{name} plays #{note}"
       end
     end
