@@ -31,6 +31,14 @@ module MB
       # backwards; a voice without a #sample plays them as a swell
       # (MIDI::Transform::Swell; see Machine#build_voice).
       #
+      # The whole kit's tune (kit-tune-1, 2026-12-13: `L.kit.tr909.tune(-6)`,
+      # the track knob :"drums/tune"; #kit_tune, semitones) moves the same
+      # layers by the same rule, on top of each voice's own tune: #body,
+      # #fm, and #boom multiply their Hz by 2 ** (semitones / 12), #sample
+      # adds the semitones, and #metal (an 808 hat's bank) multiplies its
+      # Hz too (#retuned); #noise and #click keep theirs.  At 0 the layers
+      # are built exactly as before.
+      #
       # Layers are graph nodes, so they mix with + and scale with *, and
       # every other DSL method works on them too:
       #
@@ -48,7 +56,7 @@ module MB
         # Layer and helper names, which knobs may not use.
         METHODS = [
           :trigger, :t, :velocity, :env, :sweep, :body, :ping, :noise, :click, :metal, :sample, :fm, :bursts, :repeats, :mix, :boom,
-          :knobs, :name, :machine, :hz, :pitch_mark, :pitched, :sampled?,
+          :knobs, :name, :machine, :hz, :pitch_mark, :pitched, :sampled?, :kit_tune, :retuned,
         ].freeze
 
         # The voice name.
@@ -66,8 +74,13 @@ module MB
         # are the hits' pitch marks (semitones) and reverse marks (0 or 1),
         # held from each hit: Taps the Voice fills from its Notes
         # (Notes#pitch_mark, #reverse_mark), like the trigger.
-        def initialize(trigger, knobs:, name:, machine:, pitch: nil, reverse: nil)
+        #
+        # +kit_tune+ is the whole kit's tune in semitones (a number; see
+        # Machine#kit's +tune:+).
+        def initialize(trigger, knobs:, name:, machine:, pitch: nil, reverse: nil, kit_tune: 0)
           @trigger = trigger
+          @kit_tune = Drums.kit_tune(kit_tune)
+          @kit_ratio = Drums.tune_ratio(@kit_tune)
           @knobs = knobs.dup.freeze
           @name = name
           @machine = machine
@@ -94,10 +107,25 @@ module MB
         # +freq+ (Hz, a Pitch, or a node) raised by each hit's #pitch_mark: a
         # tonal layer of your own following the marks (#body and #fm do).
         def pitched(freq)
-          f = Drums.hz(freq)
+          f = retuned(freq)
           return f unless @pitch
           @ratio ||= Drums.exp2(pitch_mark * (1 / 12.0))
           f * @ratio
+        end
+
+        # The whole kit's tune in semitones (0 unless the kit was tuned:
+        # Machine#kit's +tune:+), for layers of your own.
+        def kit_tune
+          @kit_tune
+        end
+
+        # +freq+ (Hz, a Pitch, or a node) moved by the whole kit's tune
+        # (#kit_tune; 2 ** (semitones / 12)), not by the hits' pitch marks:
+        # for layers that follow the kit but not each hit (#metal does).
+        # +freq+ itself (as Hz) at a kit tune of 0.
+        def retuned(freq)
+          f = Drums.hz(freq)
+          @kit_ratio == 1 ? f : f * @kit_ratio
         end
 
         # True if the voice's layers read the hits' pitch marks (#pitch_mark;
@@ -192,7 +220,7 @@ module MB
         # others at the ratios of +freqs+, mixed to about 1.  Free running
         # (not reset by hits): filter it and multiply by an #env.
         def metal(tune = TR808::METAL[0], freqs: TR808::METAL)
-          TR808.metal(tune, freqs: freqs)
+          TR808.metal(retuned(tune), freqs: freqs)
         end
 
         # Plays +sample+ (a MB::Sound::Sample; a Sampler::Instrument plays
@@ -206,6 +234,7 @@ module MB
           @sampled = true
           inst = sample.is_a?(MB::Sound::Sampler::Instrument) ? sample : sample.to_instrument(keytrack: 0)
           tune = (tune.is_a?(MB::Sound::Interval) ? tune.semitones : tune) + pitch_mark if @pitch
+          tune = (tune.is_a?(MB::Sound::Interval) ? tune.semitones : tune) + @kit_tune unless @kit_tune == 0
           root = inst.regions.first&.root || inst.regions.first&.sample&.root || 60
           options = { trigger: @trigger, number: root, interpolation: interpolation }
           options[:mips] = mips unless mips.nil?

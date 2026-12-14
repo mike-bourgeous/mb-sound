@@ -1185,6 +1185,13 @@ module SessionFuzz
       "fx :#{t}, #{fx}#{s.on}; fx(:#{t}).to_ruby"
     },
     ->(s) {
+      # (kit-tune-1) a drum machine entry tuned as a whole and given a
+      # voice's setting on its line, played by one of the drum clips; its
+      # tonal layers move at any buffer size like the untuned kit's
+      kit = s.pick(['L.kit.tr808.tune(-3)', 'L.kit.tr909.tune(4).(kick: { decay: 0.4 })', 'L.kit.tr808.(snare: { tone: 0.8 }).tune(35.cents)'])
+      "bg :#{s.bg_name}, #{kit}.(#{s.pick(DRUMS)}) * 0.5#{s.on}"
+    },
+    ->(s) {
       # (seq-key-1) the session key changes under clips written in keys:
       # a seq written in another key (key:, or with a mode, mapping its
       # degrees), one taking the session key where it is made, and an

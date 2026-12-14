@@ -328,6 +328,7 @@ end
 
 require_relative 'library/entry'
 require_relative 'library/composed'
+require_relative 'library/kit_entry'
 require_relative 'library/index'
 require_relative 'library/presettable'
 require_relative 'library/saving'

@@ -163,6 +163,13 @@ module MB
       # outside its runtime subset; `it` was refused); older documents had
       # no effect blocks (a set holding one couldn't be saved), so nothing
       # older changes.
+      # Format 28 (kit-tune-1, 2026-12-13): a track playing a kit entry
+      # given settings its knobs don't hold saves the entry as Ruby
+      # (`track :drums, drums, L.kit.tr909.transpose(2)`; the tune and
+      # voice settings save as the track's knob lines, so a plain
+      # `L.kit.tr909.tune(-6)` still saves as :tr909); older mb-sound
+      # refuses L.kit in documents, and older documents had no such
+      # entries, so nothing older changes.
       # Format 29 (seq-key-1, 2026-12-14; the maintainer: "seq(...) takes
       # the current session key ... seq(..., key: :f) is in key F", and for
       # documents "Use consistent behavior, no special cases for sets
@@ -205,7 +212,7 @@ module MB
         25 => :seq_literals,
         26 => :midi_params,
         27 => :fx_blocks,
-        # (28: kit-tune-1's, landing separately)
+        28 => :kit_entries,
         29 => :clip_keys,
       }.freeze
       FORMAT = FORMATS.keys.max

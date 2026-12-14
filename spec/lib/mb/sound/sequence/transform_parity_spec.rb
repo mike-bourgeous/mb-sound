@@ -155,7 +155,10 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
       ],
       'stream transforms returning a MIDI::Stream (per row they would make one stream per row)' => %i[arp chord degrees echo lock snap strum through],
       'clocks (kits play on their player\'s clock: track ..., clock:)' => %i[% at clock clocked clocked_at clocking over],
-      'pitch moves: a kit row is a drum voice, so moving its note moves it to another voice' => %i[transpose ghost_chords within],
+      # (Kit#transpose moves rows onto other drums on purpose since kit-tune-1:
+      # "Transposing a kit is sometimes done intentionally to move rhythms to
+      # different drums"; its rows are renamed, so it has its own example below)
+      'pitch moves: a kit row is a drum voice, so moving its note moves it to another voice' => %i[ghost_chords within],
       'written keys: a kit row is a drum voice, never moved with the session key (Sequence::Keyed)' => %i[key],
       'combining and resizing clips (kits combine with Kit#fill, rows by name)' => %i[& | * repeat truncate bake roll],
       'note lengths: drum voices ignore them (Kit#legato is there for gated kits)' => %i[d dd dotted double_dotted t triplet note_length staccato],
@@ -169,8 +172,27 @@ RSpec.describe('Clip and Kit transform parity', :aggregate_failures) do
     expect(missing.sort).to eq([]), "Clip methods missing from Kit (add them to Kit and #transforms, or to #kit_exempt with a reason): #{missing.sort.join(' ')}"
     swept = transforms.map { |_, code, _| code[/\A\w+/].to_sym }.uniq
     mirrored = kit_class.public_instance_methods(false) & clip_methods
-    unswept = mirrored - swept - %i[each show to_grid loop stretch halftime half_time doubletime double_time legato fill nofill groove maybe shuffle retrograde]
+    unswept = mirrored - swept - %i[each show to_grid loop stretch halftime half_time doubletime double_time legato fill nofill groove maybe shuffle retrograde transpose]
     expect(unswept.sort).to eq([]), "Kit transforms the parity sweep doesn't run: #{unswept.sort.join(' ')}"
+  end
+
+  # (kit-tune-1: Kit#transpose moves each row's notes like Clip#transpose,
+  # each row named for the drum it plays now)
+  it 'transposes like the stacked clip, rows renamed for their new drums' do
+    rng = Random.new(RSpec.configuration.seed + 5)
+    12.times do
+      kit = random_kit(rng)
+      step = [2, -1, 5][rng.rand(3)]
+      got = kit.transpose(step)
+      expect(got).to be_a(kit_class)
+      expect(rows(got.to_clip)).to eq(rows(kit.to_clip.transpose(step))), "#{step} of #{kit}"
+      got.each do |name, row|
+        note = row.values.first
+        next if note.nil? # (an empty row plays no drum, so it keeps its name)
+
+        expect(name).to eq(MB::Sound::Sequence::Grid::GM_DRUMS.key(note) || MB::Sound::Sequence::Grid::EXTENDED_DRUMS.key(note) || note).or(match(/_to_/)), "#{name} plays #{note}"
+      end
+    end
   end
 
   it 'shows random kits as grid rows that parse back to the same rows' do

@@ -104,7 +104,8 @@ RSpec.describe('API guesses from the 2026-10-27 take', :aggregate_failures) do
     # answered: a chord's length, fractions as loop points, a drum machine's tune
     expect(MB::Sound::ErrorFormat.summary(error_of('[C5, Eb5].n2'))).to include('seq([C5, Ds5]).n2')
     expect(error_of("#{rec}.looped(0.35..0.95)").message).to include('Floats seconds', '0.100 s, 4800 samples')
-    expect(MB::Sound::ErrorFormat.summary(error_of('L.kit.tr808.tune(-3)'))).to include('did you mean L.kit.tr808.(clip, kick: { tune: 50 }')
+    # (a drum machine tunes as a whole since kit-tune-1: L.kit.tr808.tune(-3) works; other pitch words name it)
+    expect(MB::Sound::ErrorFormat.summary(error_of('L.kit.tr808.pitch(-3)'))).to include('did you mean track :drums, L.kit.tr808.tune(-3)')
     expect(error_of("#{rec}.lofi([1])").message).to include('lofi(rate: 18_900, bits: 12)')
   end
 end

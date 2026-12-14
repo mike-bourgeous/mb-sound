@@ -661,10 +661,18 @@ module MB
         plus `half_open_hat`, `hat_swish`, `ride_shank`, `crash3`, chokes,
         and tom rims, each kit playing what it has for them (a 909's open
         hat for a half-open one; the acoustic kits' rack tom for GM's high
-        tom).  Tune one in semitones on its track with its knob (`track
-        :drums, kit(:jazz)`, then `turn :"drums/tune", -3`: every drum
-        lower, each key the same drum); the machines' voices have tune
-        knobs of their own, in Hz (`tr909(clip, kick: { tune: 50 })`).
+        tom).
+
+        Tune any kit on the line that makes it: `track :drums,
+        L.kit.tr909.tune(-6)` (semitones; every drum lower, each key still
+        the same drum; also `kit(:jazz, tune: -3)`, `tr808(clip, tune:
+        -6)`), a drum's own settings without a clip: `L.kit.tr909.(kick: {
+        tune: 45, decay: 0.8 })`; they chain (`.tune(-6).(kick: { decay:
+        0.8 })`).  `.transpose(2)` moves the notes instead, so each rhythm
+        plays the drum 2 keys away (as `grid(...).transpose(2)` does).  On
+        a track these are where its knobs start: `turn :"drums/tune", -3`
+        for the whole kit, `turn :"drums/kick/decay", 1.2` for one drum
+        (every voice's settings: tune, decay, tone, level, ...).
       TEXT
       commands :tr808, :tr909, :kit, :drum_kit, :grid, :euclid
       note :drums
@@ -683,6 +691,12 @@ module MB
       end
       example 'a swung beat back as grids (print the to_grid alone to see them)' do
         bg :try, tr808(grid(16, kick: 'x.....x...x.....', snare: '....x..x....x.x.', hat: 'x' * 16).swing(0.6).loop.to_grid.kit).at(-14.db)
+      end
+      example 'a 909 tuned down, its kick longer, on a track with knobs per drum' do
+        track :try_drums, L.kit.tr909.tune(-6).(kick: { decay: 0.9 }), q: 1
+        level :try_drums, -16.db
+        bg :try_drums, grid(16, kick: 'X...x...x...x...', clap: '....X.......X...', hat: 'x.x.x.x.x.x.x.x.').loop
+        turn :"try_drums/kick/decay", 0.3, over: 4.bars
       end
       example 'the 909 with the fitted kick' do
         bg :try, kit(grid(16, kick: 'X...X...X...X...', clap: '....X.......X...', hat: '..x...x...x...x.').loop) { borrow :fit909_kick; tr909 except: :kick }.at(-16.db)
@@ -848,7 +862,9 @@ module MB
     Help.topic :sampler, 'Sampler: bounce, slice, chop', group: :sound do
       about <<~TEXT
         Samples are sounds in memory: `Sample['kick.flac']`, `bounce(graph,
-        2.bars, bpm:)` (any graph, offline, at its own tempo),
+        2.bars, bpm:)` (any graph, offline, at its own tempo, as wide as
+        the graph: a stereo graph gives a stereo Sample, and
+        `channels: 1` mixes it down),
         `capture_audio(4.bars)` (the master bus or a node, live), or
         `breakbeat(:jungle)` (a synthesized break that ships with mb-sound,
         two bars at 138.75 BPM).  `play rec` plays one, `play

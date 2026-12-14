@@ -371,6 +371,12 @@ module MB
       # The number of output channels.  Mono graphs play on every channel.
       attr_reader :channels
 
+      # The most channels any graph #add played had (0 before the first),
+      # read before a stereo graph mixes down into a mono mix: how wide
+      # what this Session played was (a default #bounce keeps that many
+      # channels; SamplerMethods#bounce).
+      attr_reader :widest_graph
+
       # A graph has more channels than stereo and the mix (see
       # #wide_graph_message).
       class WideGraph < ArgumentError; end
@@ -503,6 +509,7 @@ module MB
         @mastering_trim = nil
         @mastering_tilt = nil
         @mastering_capture = nil
+        @widest_graph = 0
         @master_playing = nil
         @markers = nil
         @epoch = nil
@@ -744,6 +751,7 @@ module MB
         if wide_graph?(playable.nodes.length)
           return MB::Sound.live_error(WideGraph.new(wide_graph_message(name && "player #{name.inspect}", playable.nodes.length)))
         end
+        @widest_graph = playable.nodes.length if playable.nodes.length > @widest_graph
         playable = playable.with(nodes: [GraphNode::Channels.new(playable.nodes).mono]) if playable.nodes.length > @channels
         nodes = match_rate(playable.nodes)
         @mastering_capture&.saw(nodes) # (a targeted render's passes; see Mastering::Targeting)

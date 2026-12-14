@@ -41,14 +41,6 @@ module MB
 
         # The fitted designs by name (Drums.designs).
         DESIGNS = { fit909_kick: -> { Fits.fit909_kick } }.freeze
-
-        # The library entries' params: each voice's ranged knobs, named as
-        # `bind :drums, kit: :kick_decay` names them.
-        def params(name)
-          DESIGNS.fetch(name).call.voices.flat_map { |v, spec|
-            spec.params.map { |k, prm| n = :"#{v}_#{k}"; [n, MB::Sound::Param.new(name: n, default: prm.default, range: prm.range)] }
-          }.to_h
-        end
       end
 
       # The fitted 909 kick in the library (family :machine; the
@@ -62,7 +54,9 @@ module MB
         about: 'A 909 kick fitted to a recorded TR-909 house beat (CC BY-SA, measured only): the tr909 kick with its constants freed, fitted by CMA-ES to an ear loss',
         location: "lib/mb/sound/drums/fits.rb:#{Fits.method(:fit909_kick).source_location[1]}",
         settings: { voices: %i[kick] },
-        params: -> { Fits.params(:fit909_kick) },
+        # (the kit's tune and the kick's ranged settings, as :"kick/decay":
+        # a track's knobs; Drums::KitSettings, kit-tune-1)
+        params: -> { KitSettings.params(:fit909_kick) },
         builder: ->(source = nil, **kw) { MB::Sound.kit(source, name: :fit909_kick, **kw) { borrow :fit909_kick } }
       ))
     end
