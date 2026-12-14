@@ -674,11 +674,12 @@ module GraphSweep
           c.sig.phaser(:barberpole, rate: 300) +
           c.sig.phaser(stages: 8, feedback: -1.15, oscillate: 1, pitch: c.notes.freq, depth: 0, level: c.notes.amp_env(0.002, 0.01, 0.5, 0.01))
       }],
-      ['freq_shift and shifted (FrequencyShifter: up, down, both, through zero, live mix, an effect between shifts)', ->(c) {
+      ['freq_shift and shifted (FrequencyShifter: up, down, per-channel outputs, through zero, live mix, an effect between shifts)', ->(c) {
         c.sig.freq_shift(120) + c.sig.freq_shift(c.mod(-300, 300, 3), mix: c.mod(0, 1, 2)) + c.sig.freq_shift(40, output: :down) +
-          c.sig.freq_shift(5, output: :both).mixdown + c.stereo_sig.freq_shift(MB::Sound.channels(3, -7)).mixdown +
+          c.sig.freq_shift(c.mod(-20, 20, 2), output: MB::Sound.channels(:up, :down)).mixdown + c.stereo_sig.freq_shift(MB::Sound.channels(3, -7)).mixdown +
           c.sig.freq_shift(c.notes.freq / 8) +
           c.sig.shifted(300) { |s| s.phaser(:barberpole, rate: 3) } +
+          c.sig.freq_shift(MB::Sound.channels(200, 260), back: c.mod(150, 250, 2), mix: c.mod(0, 1, 3)) { |s| s.lp1(3000) }.mixdown +
           c.stereo_sig.shifted(c.mod(50, 400, 2)) { |s| s.flanger(:steel) }.mixdown
       }],
 
