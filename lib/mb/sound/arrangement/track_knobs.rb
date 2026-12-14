@@ -53,7 +53,10 @@ module MB
         # samples, and turning it changes them; fx-knobs-2, 2026-12-13).
         INSERT_LIVE = {
           shape_db: %i[mix],
-          torn_woofer: %i[cone cap wind screech fs q drive stiffen intermod],
+          flanger: %i[phase],
+          phaser: %i[phase],
+          torn_woofer: %i[cone flaps cap wind chuffs port rub screech pops damage fs q drive stiffen xmax intermod tear hole misalign winding
+                          rub_tone screech_rate screech_tone pop_start pop_tone port_tone box],
         }.freeze
 
         # Start values of params whose preset value isn't a number on the
