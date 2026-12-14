@@ -102,6 +102,21 @@ module KernelCheckExtras
     },
   }.freeze
 
+  # What each plan op kind's mirror called in the planned passes (see
+  # Plan::Program.record_mirror_kernels), merged over the factories, for
+  # the mirror-kernels guard.
+  MIRRORS = {}
+
+  # Runs the block, merging what the plan ops' mirrors called into MIRRORS.
+  def recording_mirrors(&block)
+    seen = MB::Sound::Plan::Program.record_mirror_kernels(&block)
+    seen.each do |klass, rec|
+      m = (MIRRORS[klass] ||= { called: [], undeclared: [] })
+      m[:called] |= rec[:called]
+      m[:undeclared] |= rec[:undeclared]
+    end
+  end
+
   # The kernel names each factory and scene reached in check mode in this
   # process, by [:factory or :scene, name] (see .reaching), for the
   # coverage example, which reuses them instead of running the sweep a
@@ -165,7 +180,9 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
             graph = MB::Sound::Kernels.with(:check) { factory.call(GraphSweep::Context.new) }
             MB::Sound::Plan.install(graph) if planned
             begin
-              MB::Sound::Kernels.with(:check, **(planned ? {} : ONCE)) { GraphSweep.run(graph, size, buffers) }
+              KernelCheckExtras.recording_mirrors do
+                MB::Sound::Kernels.with(:check, **(planned ? {} : ONCE)) { GraphSweep.run(graph, size, buffers) }
+              end
             rescue => e
               raise e.class, "#{name} (#{planned ? 'planned' : 'unplanned'}, #{size}-sample buffers): #{e.message}", e.backtrace
             end
@@ -201,7 +218,7 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
             MB::Sound.seed(1)
             graph = MB::Sound::Kernels.with(:check) { factory.call(GraphSweep::Context.new) }
             MB::Sound::Plan.install(graph) if planned
-            MB::Sound::Kernels.with(:check) { GraphSweep.run(graph, 128, 1) }
+            KernelCheckExtras.recording_mirrors { MB::Sound::Kernels.with(:check) { GraphSweep.run(graph, 128, 1) } }
           end
         end
       end
@@ -214,6 +231,33 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
 
       # (an entry listed as compared elsewhere that the sweep now reaches is
       # fine: the list says where else it is compared)
+    end
+
+    # (plan-check-tolerance-1: the plan kernels compared their programs
+    # exactly while ops' mirrors called the Tone's complex shapes, within
+    # 1e-15, and the narray_log kernels, within 1e-5, so nine plan specs
+    # failed in check mode for six weeks unseen.  A plan program now
+    # compares within its ops' declared kernels' tolerances; this fails for
+    # an op kind whose mirror reached a toleranced kernel it doesn't
+    # declare.  It sees what the sweep's planned check-mode runs reach: an
+    # op kind or function the sweep never plans, or a kernel called only
+    # outside check mode's Ruby half, goes unseen.)
+    it 'finds every toleranced kernel a plan op mirror calls declared by its op (Op::Base#mirror_kernels)' do
+      unless KernelCheckExtras::MIRRORS.any?
+        # (run alone: the planned sweep, one 128-sample buffer each)
+        GraphSweep.factories.each do |_name, factory|
+          MB::Sound::Plan.enabled = true
+          MB::Sound.seed(1)
+          graph = MB::Sound::Kernels.with(:check) { factory.call(GraphSweep::Context.new) }
+          MB::Sound::Plan.install(graph)
+          KernelCheckExtras.recording_mirrors { MB::Sound::Kernels.with(:check) { GraphSweep.run(graph, 128, 1) } }
+        end
+      end
+      mirrors = KernelCheckExtras::MIRRORS
+      expect(mirrors.keys).to include(MB::Sound::Plan::Op::Tone, MB::Sound::Plan::Op::Unary)
+      expect(mirrors[MB::Sound::Plan::Op::Unary][:called]).to include(:narray_log, :narray_log2, :narray_log10)
+      undeclared = mirrors.select { |_, rec| rec[:undeclared].any? }.map { |k, rec| "#{k.name}: #{rec[:undeclared].join(', ')}" }
+      expect(undeclared).to eq([]), "plan op mirrors calling toleranced kernels they don't declare: #{undeclared.join('; ')}"
     end
   end
 end
