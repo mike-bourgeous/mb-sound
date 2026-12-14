@@ -494,6 +494,13 @@ module MB
 
           case x
           when Numo::NArray
+            # (a frozen buffer can't change during a check, so the mirror
+            # shares it, as strings: a copy hid its identity from caches
+            # keyed on frozen buffers (FrozenView generations), and the
+            # loop_pitch mirror re-evaluated every block where C held its
+            # values; check-mode-fixes-1)
+            return seen[x] = x if x.frozen?
+
             c = begin
               x.dup
             rescue RuntimeError
