@@ -65,6 +65,59 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     expect(tk.insert_specs(lib.fx.hall).map { [_1.name, _1.mode] }).to eq([[:room_size, :moved], [:decay, :moved], [:damping, :moved], [:mix, :moved]])
   end
 
+  # (reverb-mix-1; the maintainer: "Derive initial mix from wet/dry and vice
+  # versa depending on which was specified, so knobs bound to either don't
+  # jump": until then a reverb preset's mix knob started at the family's
+  # 0.5, and its first turn dropped the output about 6 dB)
+  describe 'a mix knob on a wet/dry preset' do
+    it 'inverts the mix laws: levels and mix_of round trip' do
+      bm = MB::Sound::GraphNode::BlendMethods
+      [[1.0, 0.1], [1.0, 0.5], [0.3, 1.0], [0.0, 0.7], [0.4, 0.0], [1.0, 1.0]].each do |d, w|
+        %i[linear power balance].each do |law|
+          m, sc = bm.mix_of(d, w, law)
+          got = bm.levels(m, sc, law)
+          expect(got[0]).to be_within(1e-12).of(d), "#{law} #{d} #{w}"
+          expect(got[1]).to be_within(1e-12).of(w), "#{law} #{d} #{w}"
+          expect(m).to be_between(0.0, 1.0)
+        end
+      end
+      expect(bm.mix_of(0, 0, :linear)).to eq([0.5, 0.0])
+    end
+
+    it "starts every reverb preset's mix knob at the mix its wet and dry give, and turns it into wet: and dry: along the law" do
+      MB::Sound::Library.index.entries(kind: :effect, family: :reverb).each do |e|
+        sp = tk.insert_specs(e).find { _1.name == :mix }
+        dry, wet = MB::Sound::GraphNode::Reverb.preset_levels(e.settings)
+        m0, scale = MB::Sound::GraphNode::BlendMethods.mix_of(dry, wet, :linear)
+        expect(sp.mode).to eq(:moved)
+        expect(sp.start).to be_within(1e-12).of(m0), e.name.inspect
+        v = sp.convert.call(m0)
+        expect(v.values[:dry]).to be_within(1e-12).of(dry)
+        expect(v.values[:wet]).to be_within(1e-12).of(wet)
+        expect(sp.convert.call(1.0).values).to eq(dry: 0.0, wet: scale)
+      end
+    end
+
+    it 'keeps a preset that gives mix: at that mix (the mix it gives is what plays)' do
+      q = MB::Sound::GraphNode::Reverb.preset_params[:mix]
+      sp = tk.insert_spec(:reverb, :mix, q, { wet: -20.db, dry: 1, mix: 0.3 })
+      expect(sp.start).to eq(0.3)
+      expect(sp.convert).to be_nil
+    end
+
+    it "doesn't step the output when the mix knob first moves (hall and plate as inserts, rendered)" do
+      [lib.fx.reverb.hall, lib.fx.reverb.plate].each do |fx|
+        start = tk.insert_specs(fx).find { _1.name == :mix }.start
+        _, ref = run(pad(fx), buffers: 80)
+        _, moved = run(pad(fx, q: 1/16r), buffers: 80, acts: { 4 => ->(_s) { MB::Sound.turn(:"pad/fx/mix", start + 0.002) } })
+        rms = ->(x) { Math.sqrt((x[48_000..]**2).mean) }
+        step = 20 * Math.log10(rms.(moved) / rms.(ref))
+        expect(step.abs).to be < 0.1, "#{fx.name}: #{step.round(3)} dB"
+        expect((moved - ref).abs.max).to be > 0 # (the turn did reach the effect)
+      end
+    end
+  end
+
   it 'numbers a repeated param by its place in the chain, and gives each track its own (dub_echo too)' do
     s, = run(->(_s) {
       pad([lib.fx.vintage, lib.fx.sweep]).call(nil)

@@ -72,6 +72,26 @@ module MB
           phaser: { direction: ->(v) { { up: 1.0, down: -1.0 }.fetch(v, 1.0) } },
         }.freeze
 
+        # Families whose presets give wet:/dry: levels and whose mix: param
+        # applies a mix law on them ({ family => [law, ->(settings) { [dry,
+        # wet] }] }; reverb-mix-1, the maintainer: "Derive initial mix from
+        # wet/dry and vice versa depending on which was specified, so knobs
+        # bound to either don't jump").  On a preset without mix:, the mix
+        # knob starts at the mix that plays its wet/dry balance on the law
+        # (BlendMethods.mix_of: the mix and a scale), and a turn gives the
+        # effect wet: and dry: along the law times that scale instead of
+        # mix: (BlendMethods.levels), so the first move steps the balance by
+        # the move, not to the law's middle (a classic hall's first turn
+        # dropped the output about 6 dB).  A preset that gives mix: keeps
+        # its knob at that mix, as before.
+        INSERT_MIX = {
+          reverb: [GraphNode::Reverb::MIX_LAW, ->(set) { GraphNode::Reverb.preset_levels(set) }],
+        }.freeze
+
+        # What a moved knob's convert gives in place of its own setting
+        # (other settings by name: a mix knob's wet: and dry:; INSERT_MIX).
+        Settings = Data.define(:values)
+
         # The value a moved knob of a count gives its effect ({ family => {
         # param => ->(number) { value } } }); other counts (Integer
         # defaults or settings) round.
@@ -211,6 +231,15 @@ module MB
                                                description: "#{q.description || n} (whole notes)")
             return InsertParam.new(name: n, param: kp, mode: :moved, start: wn, convert: ->(x) { Sequence::Duration.new(x) })
           end
+          if n == :mix && !given && (law, levels = INSERT_MIX[family])
+            dry, wet = levels.call(set)
+            m0, scale = GraphNode::BlendMethods.mix_of(dry, wet, law)
+            kp = MB::Sound::Param.declare(n, m0, range: q.bounded? ? q.range : nil, unit: q.unit, description: q.description)
+            return InsertParam.new(name: n, param: kp, mode: :moved, start: m0, convert: ->(x) {
+              d, w = GraphNode::BlendMethods.levels(x, scale, law)
+              Settings.new(values: { dry: d, wet: w })
+            })
+          end
           start = INSERT_START.dig(family, n)&.call(v)
           start ||= v if given && !v.is_a?(Symbol)
           start = q.default if start.nil?
@@ -271,7 +300,8 @@ module MB
             else
               x = GraphNode.build_value(k).to_f
               next if (x - sp.start).abs <= 1e-9 * [sp.start.abs, 1.0].max
-              out[n] = sp.convert ? sp.convert.call(x) : sp.param.typed(x)
+              v = sp.convert ? sp.convert.call(x) : sp.param.typed(x)
+              v.is_a?(Settings) ? out.merge!(v.values) : out[n] = v
               moved << n
             end
           end
