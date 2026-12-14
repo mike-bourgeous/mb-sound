@@ -177,6 +177,13 @@ static inline int fade_step(struct rev_fade *f, double hz, long fade, long hold)
 	return 1;
 }
 
+// True when +f+ is off and +sig+ is a constant 0 (or NaN): fade_step
+// would return 0 for every sample of the block, so callers skip it.
+static inline int fade_idle(const struct rev_fade *f, const struct mb_signal *sig)
+{
+	return !f->running && sig->ptr == NULL && (sig->scalar == 0 || isnan(sig->scalar));
+}
+
 // The crossfade from +v+ to +shifted+ at fade position +a+ (0..1).
 static inline double fade_mix(double v, double shifted, double a)
 {
@@ -995,7 +1002,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 	// line by line below, so the fade is stepped once here)
 	long sts = 4 * r->sh_sections + 2;
 	int dshift = 0;
-	if (stages > 0) {
+	if (stages > 0 && !fade_idle(&r->dfade, &par[P_DIFF_SHIFT])) {
 		for (long i = 0; i < count; i++) {
 			int m = fade_step(&r->dfade, mb_signal_at(&par[P_DIFF_SHIFT], i), r->sh_fade, r->sh_hold);
 			r->dmode[i] = (signed char)m;
@@ -1130,9 +1137,11 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 		}
 	}
 
-	// The feedback lines' frequency shifters, opened for the block
+	// The feedback lines' frequency shifters, opened for the block (none of
+	// this runs while the shift is a number 0 and they are off)
+	int shift_idle = fade_idle(&r->fade, &par[P_SHIFT]);
 	struct mb_freq_shift *fsh = ALLOCA_N(struct mb_freq_shift, n);
-	for (long j = 0; j < n; j++) {
+	for (long j = 0; !shift_idle && j < n; j++) {
 		mb_freq_shift_open(&fsh[j], r->sh_coeffs, r->sh_state + j * sts, r->sh_sections, 1.0, fs);
 	}
 
@@ -1140,9 +1149,13 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 	for (long i = 0; i < count; i++) {
 		uint64_t pos = pos0 + i;
 
-		double shift_hz = mb_signal_at(&par[P_SHIFT], i);
-		int shift = fade_step(&r->fade, shift_hz, r->sh_fade, r->sh_hold);
-		double shift_a = (double)r->fade.k / (double)r->sh_fade;
+		double shift_hz = 0, shift_a = 0;
+		int shift = 0;
+		if (!shift_idle) {
+			shift_hz = mb_signal_at(&par[P_SHIFT], i);
+			shift = fade_step(&r->fade, shift_hz, r->sh_fade, r->sh_hold);
+			shift_a = (double)r->fade.k / (double)r->sh_fade;
+		}
 		if (shift == 2) {
 			// (the shifters start from cleared allpasses, so the samples
 			// don't depend on when they last ran)
@@ -1330,7 +1343,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			}
 		}
 	}
-	for (long j = 0; j < n; j++) {
+	for (long j = 0; !shift_idle && j < n; j++) {
 		mb_freq_shift_close(&fsh[j]);
 	}
 
