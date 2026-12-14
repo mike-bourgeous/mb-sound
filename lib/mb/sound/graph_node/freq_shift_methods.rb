@@ -50,7 +50,10 @@ module MB
         # shifted signal (a bundle whole) and returns the effect (a node or
         # bundle); +hz+ and +back:+ may be nodes (read by both shifters) and
         # per-channel values (`channels(300, 310)`, `spread(200..400)`),
-        # each channel shifted back by its own value.  #shifted is an alias.
+        # each channel shifted back by its own value.  +mix:+ crossfades the
+        # input (0) with the whole round trip (1), linearly, the input
+        # delayed by any latency the effect reports (as #blend does); a
+        # number, node, or per-channel values.  #shifted is an alias.
         #
         # Frequencies shifted past Nyquist (24 kHz at 48 kHz) fold back
         # down, and below 0 Hz fold back up, as on analog shifters.  See
@@ -102,9 +105,6 @@ module MB
           unless output == :up || output == :down
             raise ArgumentError, "freq_shift with a block shifts by hz first (output: :up) or by -hz (:down), not #{output.inspect}"
           end
-          unless mix == 1.0
-            raise ArgumentError, 'freq_shift with a block has no mix: (blend the result: sig.blend(0.5) { |s| s.freq_shift(300) { |x| fx } })'
-          end
 
           hz = hz.frequency if hz.is_a?(MB::Sound::Pitch)
           back = back.nil? ? hz : back
@@ -113,7 +113,35 @@ module MB
           unless wet.respond_to?(:sample) || wet.is_a?(Channels)
             raise ArgumentError, "freq_shift's block must return the effect (a graph node or bundle; got #{wet.class})"
           end
-          wet.freq_shift(back, output: output == :up ? :down : :up)
+          wet = wet.freq_shift(back, output: output == :up ? :down : :up)
+          mix == 1.0 ? wet : crossfade_round_trip(wet, mix)
+        end
+
+        # Crossfades this node (0) with +wet+, the whole shift-effect-shift
+        # round trip (1), linearly like the plain form's mix:, per channel
+        # (+mix+ a number, a node, or per-channel values).  The dry path is
+        # delayed by any latency the effect reports, as #blend aligns it
+        # (the shifters themselves add none).
+        def crossfade_round_trip(wet, mix)
+          count = ChannelDispatch.channel_count(wet, [mix], {})
+          lag = BlendMethods.latency_of(wet, self)
+          dry = lag > 0 ? delay(lag.samples) : self
+          dry_outs = dry.outputs
+          wet_outs = wet.outputs
+          results = Array.new(count) { |i|
+            m = ChannelDispatch.pick(mix, i, count)
+            if m.is_a?(Numeric)
+              raise ArgumentError, "freq_shift mix is 0..1 (0 the input, 1 the round trip; got #{m})" unless m.real? && (0..1).cover?(m)
+              m = m.to_f
+            elsif !m.respond_to?(:sample)
+              raise ArgumentError, "freq_shift mix is a number or a node (got #{m.inspect})"
+            end
+            dry_gain, wet_gain = BlendMethods.gains(m, :linear)
+            d = dry_outs.length == 1 ? dry_outs[0] : dry_outs[i]
+            w = wet_outs.length == 1 ? wet_outs[0] : wet_outs[i]
+            d * dry_gain + w * wet_gain
+          }
+          count == 1 && !wet.is_a?(Channels) ? results[0] : Channels.new(results)
         end
       end
     end

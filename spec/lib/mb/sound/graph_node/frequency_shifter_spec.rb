@@ -292,9 +292,50 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
       expect(collect_stereo(again, 4800)).to eq(collect_stereo(build.(), 4800))
     end
 
+    it 'crossfades the input with the whole round trip by mix:, linearly' do
+      fx = ->(s) { s.lp1(2000) }
+      dry = collect(1000.hz.sine, 9600)
+      wet = collect(1000.hz.sine.freq_shift(300) { |s| fx.(s) }, 9600)
+      y = collect(1000.hz.sine.freq_shift(300, mix: 0.25) { |s| fx.(s) }, 9600)
+      expect((y - (dry * 0.75 + wet * 0.25)).abs.max).to be < 1e-5
+      expect(collect(1000.hz.sine.freq_shift(300, mix: 0) { |s| fx.(s) }, 9600)).to eq(dry)
+    end
+
+    it 'takes a node mix and per-channel mixes, on mono and stereo inputs' do
+      dry = collect(1000.hz.sine, 9600)
+      wet = collect(1000.hz.sine.freq_shift(300, back: 250) { |s| s }, 9600)
+      node = collect(1000.hz.sine.freq_shift(300, back: 250, mix: 0.2.hz.ramp.at(0..1)) { |s| s }, 9600)
+      m = collect(0.2.hz.ramp.at(0..1), 9600)
+      expect((node - (dry * (1 - m) + wet * m)).abs.max).to be < 1e-5
+
+      l, r = collect_stereo(1000.hz.sine.freq_shift(300, back: 250, mix: MB::Sound.channels(0, 1)) { |s| s }, 9600)
+      expect(l).to eq(dry)
+      expect((r - wet).abs.max).to be < 1e-6
+
+      sl, sr = collect_stereo(1000.hz.sine.stereo.freq_shift(300, back: 250, mix: MB::Sound.spread(0..1)) { |s| s }, 9600)
+      expect(sl).to eq(dry)
+      expect((sr - wet).abs.max).to be < 1e-6
+    end
+
+    it 'delays the input by the latency the effect reports, as blend does' do
+      out = 1000.hz.sine.freq_shift(300, mix: 0.5) { |s| s.limit(ceiling: -6.db, lookahead: 0.005) }
+      src = 1000.hz.sine
+      wet = src.freq_shift(300) { |s| s.limit(ceiling: -6.db, lookahead: 0.005) }
+      expect(MB::Sound::GraphNode::BlendMethods.latency_of(wet, src)).to be >= 240 # (so the alignment is exercised)
+      ref = 1000.hz.sine.blend(0.5) { |s| s.freq_shift(300) { |x| x.limit(ceiling: -6.db, lookahead: 0.005) } }
+      expect(collect(out, 9600)).to eq(collect(ref, 9600))
+    end
+
+    it 'prints a block form with mix: back as Ruby that rebuilds it' do
+      build = -> { 1000.hz.sine.freq_shift(300, mix: MB::Sound.channels(0.25, 0.75)) { |s| s.lp1(2000) } }
+      code = build.().to_ruby
+      expect(code).to eq("1000.hz.sine.freq_shift(300, mix: per_channel(0.25, 0.75)) { |s|\n  s.lp1(2000)\n}")
+      expect(collect_stereo(MB::Sound.instance_eval(code), 4800)).to eq(collect_stereo(build.(), 4800))
+    end
+
     it 'raises with a block that returns no effect, or settings the block form lacks' do
       expect { 100.hz.sine.shifted(10) { 5 } }.to raise_error(ArgumentError, /must return the effect/)
-      expect { 100.hz.sine.freq_shift(10, mix: 0.5) { |s| s } }.to raise_error(ArgumentError, /no mix:/)
+      expect { 100.hz.sine.freq_shift(10, mix: 2) { |s| s } }.to raise_error(ArgumentError, /freq_shift mix is 0..1/)
       expect { 100.hz.sine.freq_shift(10, output: MB::Sound.channels(:up, :down)) { |s| s } }.to raise_error(ArgumentError, /shifts by hz first/)
     end
   end

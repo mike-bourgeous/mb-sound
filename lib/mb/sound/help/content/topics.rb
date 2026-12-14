@@ -453,7 +453,8 @@ module MB
         shift up and the same shift back down, so its notches and
         resonances land hz lower on the sound and moving hz slides them;
         `back: 250` shifts back by another amount, `channels(300, 310)`
-        shifts each side by its own.
+        shifts each side by its own, and `mix: 0.5` crossfades the sound
+        with the whole round trip.
 
         `tremolo` swings the level along an LFO shape or a drawn cycle
         (`shape: [[0, 1], [0.25, -1], [1, -1]]`), tempo-synced or in Hz,
