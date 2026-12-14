@@ -443,8 +443,13 @@ module MB
           Numo::NMath.sin(radians)
 
         when :complex_sine
-          # exp(i * (phi - pi / 2)) = sin(phi) - i * cos(phi)
-          Numo::NMath.sin(radians) - Numo::NMath.cos(radians) * 1i
+          # exp(i * (phi - pi / 2)) as C's cexp computes it for a pure
+          # imaginary argument: cos and sin of phi - pi / 2 (since
+          # plan-check-tolerance-1; sin(phi) - i cos(phi), the same
+          # function, differed from C by an ulp: 0 against 6.1e-17 at
+          # phase 0)
+          shifted = radians - Math::PI / 2
+          Numo::NMath.cos(shifted) + Numo::NMath.sin(shifted) * 1i
 
         when :triangle
           phi = wrap_radians(radians)
@@ -3481,13 +3486,6 @@ module MB
         @sync_reset = saved[1]
       end
 
-      # The check tolerance of this tone's kernel: exact for real shapes;
-      # complex shapes' C and Ruby formulas round differently (C's sin and
-      # cos of the phase, Ruby's complex exponential), within 1e-15.
-      def kernel_tolerance
-        @wave_type.to_s.start_with?('complex') ? 1e-15 : 0
-      end
-
       # FastSound.shape's arguments for .shape_ruby (the shaper half of the
       # naive kernel; Tone uses FastSound.oscillate, the fused loop).
       def self.shape_kernel_ruby(buf, wave_type, phases, increments, phase_mod, gain, offset)
@@ -3503,7 +3501,7 @@ module MB
       Kernels.register :fast_shape, c: MB::FastSound.method(:shape), ruby: Tone.method(:shape_kernel_ruby),
         check: 'edges land on either side of a rounding (tone_phasor_spec compares within 1e-4 away from jumps)'
       Kernels.register :tone, on: Tone, as: :run_kernel, c: :kernel_c, ruby: :kernel_ruby, group: :tone,
-        state: %i[kernel_state restore_kernel_state], check_if: :kernel_checkable?, tolerance: :kernel_tolerance,
+        state: %i[kernel_state restore_kernel_state], check_if: :kernel_checkable?,
         covers: %w[
           FastSynth.feedback_sine FastSynth.oscillate_sync FastSynth.blit FastSynth.oscillate_bl
           FastSound.phasor FastSound.oscillate
