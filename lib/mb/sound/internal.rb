@@ -600,8 +600,9 @@ module MB
       def device_note(text)
         s = defined?(UI) && UI.respond_to?(:screen) ? UI.screen : nil
         if s && !UI.repl_thread?
-          UI.messages.add(text, severity: :note)
-          $stderr.puts(text) unless UI.owns_terminal?
+          owns = UI.owns_terminal?
+          UI.messages.add(text, severity: :note, printed: !owns)
+          $stderr.puts(text) unless owns
           return nil
         end
         warn text

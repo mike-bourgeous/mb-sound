@@ -335,7 +335,7 @@ module MB
         def to_prompt(text)
           $stdout.puts "\e[31m#{text}\e[0m"
           $stdout.flush
-          MB::Sound::UI.messages.add(text, severity: :error) if defined?(MB::Sound::UI) && MB::Sound::UI.respond_to?(:screen) && MB::Sound::UI.screen
+          MB::Sound::UI.messages.add(text, severity: :error, printed: true) if defined?(MB::Sound::UI) && MB::Sound::UI.respond_to?(:screen) && MB::Sound::UI.screen
           nil
         end
       end
