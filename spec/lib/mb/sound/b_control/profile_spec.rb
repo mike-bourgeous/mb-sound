@@ -87,4 +87,11 @@ RSpec.describe(MB::Sound::BControl::Profile) do
     expect(described_class::RING_STYLES.values.uniq.length).to eq(8)
     expect(described_class.new(rings: { 3 => 'pan' }).base_preset.encoder(3)[:mode]).to eq('pan')
   end
+
+  it 'keeps the base preset\'s encoder rows for restyles (building the preset took ~50 ms of Ruby on every DESIGN page change)' do
+    pr = described_class.new
+    expect(pr.encoder_rows(3)).to eq(pr.base_preset.section_rows(:encoder, 3).map(&:to_s))
+    expect(pr).not_to receive(:base_preset)
+    expect(pr.encoder_rows(5)).to include('  .mode 12dot')
+  end
 end

@@ -51,9 +51,11 @@ module MB
         # +notes+ (frozen Strings): the node's commentary (`meta.notes`,
         # Meta::Carrier#note), shown quoted as text (metadata-2).
         NodeInfo = Data.define(:key, :label, :role, :count, :params, :preview, :knobs, :live, :binds, :section, :what, :dest, :voice, :channels, :param_knobs,
-                               :recipe_key, :masked, :param_feeds, :notes) do
+                               :recipe_key, :masked, :param_feeds, :notes, :link) do
+          # (+link+: for a TRACK FX row, the number of the insert's effect
+          # it belongs to, 1 for the first; Arrangement::Fx.insert_nodes)
           def initialize(key:, label:, role:, count:, params:, preview:, knobs:, live: nil, binds: {}.freeze, section: nil, what: nil, dest: [].freeze,
-                         voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze)
+                         voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze, link: nil)
             super
           end
 
@@ -69,15 +71,25 @@ module MB
         # 2026-10-29: "Fewer, envelopes inside", the Minimoog way), their
         # titles and jump keys (chosen around the inspector's own keys: m
         # learns, so MOD is o).
-        SECTIONS = %i[source filter amp mod fx].freeze
-        SECTION_TITLES = { source: 'SOURCE', filter: 'FILTER', amp: 'AMP', mod: 'MOD', fx: 'FX', plumbing: 'PLUMBING' }.freeze
+        # (:track_fx: the track's own effect insert, `fx :pad, ...`, apart
+        # from the instrument's effects: Arrangement::Fx.insert_nodes; no
+        # jump key of its own)
+        SECTIONS = %i[source filter amp mod fx track_fx].freeze
+        SECTION_TITLES = { source: 'SOURCE', filter: 'FILTER', amp: 'AMP', mod: 'MOD', fx: 'FX', track_fx: 'TRACK FX', plumbing: 'PLUMBING' }.freeze
         SECTION_KEYS = { source: 's', filter: 'f', amp: 'a', mod: 'o', fx: 'x' }.freeze
 
         # How a param no knob drives can be made one (live literals,
         # Arrangement::LiteralBinding): the console +line+ that binds it
         # (`bind :bass, lp4: :resonance`) and the +knob+ it makes, or nil
-        # and the +reason+ it can't (not a number, a graph track, ...).
-        Bind = Data.define(:line, :knob, :reason)
+        # and the +reason+ it can't (not a number, a graph track, ...);
+        # +default+ the knob's Param it would make (its range and curve: a
+        # control surface places the value before binding; nil without a
+        # line).
+        Bind = Data.define(:line, :knob, :reason, :default) do
+          def initialize(line:, knob:, reason:, default: nil)
+            super
+          end
+        end
 
         # What the inspector shows of one track: +track+ (the player name,
         # nil when nothing plays), +tracks+ (players with graphs, in the
@@ -106,12 +118,15 @@ module MB
         # +idle+ is true when the track is not playing: the info is of
         # what it will play (Arrangement#idle_graph).
         InspectInfo = Data.define(:track, :tracks, :knobs, :nodes, :node, :code, :error, :loose, :hidden, :voices, :voice, :unfit, :document, :voice_knobs,
-                                  :build_knobs, :instrument, :idle) do
+                                  :build_knobs, :instrument, :idle, :insert_knobs) do
+          # (+insert_knobs+: { knob name => effect number } for the +loose+
+          # knobs a track's effect insert reads, TRACK FX's, such as a
+          # delay's feedback amount read through arithmetic)
           def initialize(track:, tracks:, knobs:, nodes:, node:, code:, error:, loose: nil, hidden: {}.freeze, voices: [].freeze, voice: nil, unfit: 0, document: nil,
-                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false)
+                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false, insert_knobs: {}.freeze)
             super(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: node, code: code, error: error, loose: loose || knobs,
                   hidden: hidden, voices: voices, voice: voice, unfit: unfit, document: document, voice_knobs: voice_knobs, build_knobs: build_knobs,
-                  instrument: instrument, idle: idle)
+                  instrument: instrument, idle: idle, insert_knobs: insert_knobs)
           end
 
           # The selected NodeInfo, or nil.
@@ -218,11 +233,20 @@ module MB
             InspectInfo.new(track: track, tracks: tracks, knobs: entry[:knobs], nodes: nodes, node: sel, code: entry[:code], error: nil,
                             loose: entry[:loose], hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
                             voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
-                            idle: idle)
+                            idle: idle, insert_knobs: entry[:insert_knobs])
           rescue StandardError => e
             info = InspectInfo.new(track: track, tracks: tracks || [].freeze, knobs: entry&.[](:knobs) || [].freeze, nodes: entry&.[](:nodes) || [].freeze,
                                    node: nil, code: entry&.[](:code), error: "#{e.class}: #{e.message}".freeze)
             info
+          end
+
+          # { param => Bind } for node +index+ of the InspectInfo this
+          # gatherer gave last for track +track+ (see #binds_of): a control
+          # surface's DESIGN pages offer the same binds as the inspector.
+          def node_binds(session, track, index)
+            entry = @cache[track] or return {}
+            n = entry[:objects][index] or return {}
+            binds_of(session, track, entry, index, n)
           end
 
           # Track +track+'s clip (Arrangement), or nil.
@@ -323,22 +347,40 @@ module MB
               lb = Arrangement::LiteralBinding
               tr = session.respond_to?(:arrangement) ? session.arrangement.tracks[track] : nil
               all = tr&.patch? ? (entry[:all] ||= lb.nodes(entry[:roots])) : nil
+              insert = entry[:nodes][sel]&.section == :track_fx
               Inspect.snapshot(n).values.each_with_object({}) { |(name, v), h|
                 next if v.label.is_a?(Symbol) || !v.value.is_a?(Numeric)
                 h[name] =
-                  if !tr&.patch?
+                  if insert
+                    insert_bind(session, track, entry, sel, n, name)
+                  elsif !tr&.patch?
                     Bind.new(line: nil, knob: nil, reason: "#{track} plays a graph, not a patch: nothing to rebuild".freeze)
                   else
                     begin
                       t = lb.target(entry[:roots], n, name, all: all)
                       kname, qualified = lb.knob_name(track, t, entry[:roots], all: all)
-                      Bind.new(line: lb.line(track, t, as: qualified ? kname : nil).freeze, knob: kname, reason: nil)
+                      default = (Ractor.make_shareable(lb.knob_default(t.param, t.value, lb.kit_range(t))) rescue nil) # (InspectInfo is shareable)
+                      Bind.new(line: lb.line(track, t, as: qualified ? kname : nil).freeze, knob: kname, reason: nil, default: default)
                     rescue StandardError => e
                       Bind.new(line: nil, knob: nil, reason: (e.is_a?(lb::Error) ? e.message : "#{e.class}: #{e.message}").dup.freeze)
                     end
                   end
               }.freeze
             end
+          end
+
+          # Why a literal of a track's effect insert (a TRACK FX row) can't
+          # be bound yet (read after "cutoff is ").
+          INSERT_UNBOUND = "read-only in a track's fx for now (binding inside fx blocks arrives with fx-recipes-1)"
+
+          # The Bind for literal param +name+ of node +n+ (row +sel+ of
+          # gatherer cache +entry+), a node of track +track+'s effect insert
+          # (Arrangement::Fx.insert_nodes): read-only for now (no line, the
+          # reason INSERT_UNBOUND).  The seam where binding inside an insert
+          # hands out its line: a Bind with a line here and a control
+          # surface's first touch runs it as it does a patch literal's.
+          def insert_bind(_session, _track, _entry, _sel, _n, _name)
+            Bind.new(line: nil, knob: nil, reason: INSERT_UNBOUND)
           end
 
           # { param => knob name } for the params of +binds+ (see #binds_of)
@@ -501,6 +543,11 @@ module MB
             rows << [n, info, list.freeze, [].freeze]
           end
 
+          # (a track's effect insert is its own section, after the patch's)
+          insert = Arrangement::Fx.insert_nodes(roots)
+          unless insert.empty?
+            rows = rows.map { |n, info, list, ex| [n, insert.key?(n) && info.section != :plumbing ? info.with(section: :track_fx, link: insert[n]) : info, list, ex] }
+          end
           nodes = rows.each_with_index.map { |(_, info, _, _), i| info.with(key: i) }.freeze
           shown = {}
           nodes.each do |info|
@@ -516,6 +563,7 @@ module MB
           {
             nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map(&:last).freeze,
             knobs: knobs.freeze, loose: knobs.reject { |k| shown[k] }.freeze, hidden: cls.hidden, voices: voices, unfit: cls.unfit.length,
+            insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,
             code: code.empty? ? nil : code, capped: capped, voice_knobs: cls.voice_knobs, build_knobs: build_knobs.freeze,
             document: (Arrangement::LiteralBinding.document(roots) rescue nil)&.name&.then { |n| "#{n}".freeze }, # (a new String: a name from document text carries GraphIO::FileGuard's mark)
           }

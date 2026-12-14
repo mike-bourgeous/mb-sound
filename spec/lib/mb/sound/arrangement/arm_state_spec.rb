@@ -106,6 +106,41 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
       end
     end
 
+    # (surface-design-params-1: a control surface binds a literal of a track
+    # that isn't playing on its first touch; the maintainer plays with the
+    # track armed, so its monitor must follow: the bind is a build change)
+    it 'moves an idle armed track\'s monitor onto the patch a surface\'s first touch binds, and back on undo' do
+      s = new_session
+      in_session(s) do
+        MB::Sound.track(:y, q: 1) { |c| (c.number * c.gate).lp1(1200) }
+        MB::Sound.arm(:y)
+        s.process_buffer(800)
+        now = [100.0]
+        model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+        side = MB::Sound::Surface::SessionSide.new(s)
+        mapper = MB::Sound::Surface::Mapper.new(model, side, track: :y, worker: false, clock: -> { now[0] })
+        mapper.page = mapper.focus.pages.index { |pg| pg.section == :filter }
+        col = mapper.columns.index { |_, f, _| f == 'cutoff*' } + 1
+        knob = side.sections(:y)[:filter].first.bind_knob
+        reads = -> { s.arrangement.send(:reads_knob?, MB::Sound::UI::Inspect.roots(s.ui_graphs[:'y/live']), knob) }
+        expect(reads.()).to eq(false)
+
+        now[0] = 101.0
+        model.tick(101.0)
+        model.input(:"fader#{col}", :value, 0.6) # (the first touch: the bind, as a console bind line)
+        expect(s.knob_named(knob)).not_to be_nil
+        s.process_buffer(800)
+        expect(s.arrangement.copy_problems).to be_empty
+        expect(reads.()).to eq(true) # (the monitor plays the bound patch)
+
+        MB::Sound.undo(on: :now)
+        s.process_buffer(800)
+        expect(s.arrangement.copy_problems).to be_empty
+        expect(reads.()).to eq(false) # (and the unbound one again)
+        mapper.close
+      end
+    end
+
     it 'is silent with monitor: false' do
       s = new_session
       in_session(s) do

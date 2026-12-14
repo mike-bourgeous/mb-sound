@@ -38,6 +38,11 @@ module MB
           if model.controls.key?(:user1)
             lines.concat(pair_group('user keys', mapper, (1..4).map { |i| :"user#{i}" }) { |i| user_label(mapper, i) })
           end
+          marks = cols.values.flatten.compact
+          if marks.any? { |l| l.end_with?(Mapper::UNBOUND) } || marks.any? { |l| l.end_with?(Mapper::FIXED) }
+            lines << "#{Mapper::UNBOUND} no knob yet: the first touch binds it (a rebuild at the track's launch point)  " \
+                     "#{Mapper::FIXED} fixed when the patch builds"
+          end
           shifted = mapper.focus.pages[4]
           lines << "SHIFT + page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}" if shifted
           lines.join("\n")

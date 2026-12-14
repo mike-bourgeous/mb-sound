@@ -136,6 +136,7 @@ module MB
           @uploaded = nil
           @unit_rings = {}
           @partial_uploads = 0
+          @encoder_rows = nil
           @sysex_lock = Mutex.new
           @controls = nil
           @by_nrpn = {}
@@ -259,6 +260,18 @@ module MB
         # The base preset's styles by encoder number.
         def base_rings = @rings.dup
 
+        # Encoder +n+'s section rows in the base preset (kept: building the
+        # base preset takes ~50 ms of Ruby, which a restyle on every DESIGN
+        # page change held the GVL for, beside the song: the render thread
+        # waited 10 ms at a time, measured with the dropout probe).
+        def encoder_rows(n)
+          @encoder_rows ||= begin
+            base = base_preset
+            (1..8).to_h { |i| [i, base.section_rows(:encoder, i).map(&:to_s).freeze] }.freeze
+          end
+          @encoder_rows.fetch(n)
+        end
+
         # The unit's display name of `.mode` style +style+ ("2d", "Bar").
         def ring_style_name(style) = RING_STYLE_NAMES[style]&.first || style.to_s
 
@@ -279,11 +292,10 @@ module MB
         # encoder, and the motors engage.  On success #unit_rings follows;
         # otherwise it stays as it was.  Returns the status line.
         def send_rings(link, changes)
-          base = base_preset
           rows = changes.sort.flat_map do |n, (style, value)|
             raise ArgumentError, "unknown ring style #{style.inspect} (#{RING_STYLE_NAMES.keys.join(', ')})" unless RING_STYLE_NAMES.key?(style)
 
-            base.section_rows(:encoder, n).map do |r|
+            encoder_rows(n).map do |r|
               case r.strip.split(/\s+/, 2).first
               when '.mode' then "  .mode #{style}"
               when '.default' then "  .default #{(value.to_f.clamp(0.0, 1.0) * 16_383).round}"

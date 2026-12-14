@@ -1,4 +1,5 @@
 require_relative 'fast_sampler'
+MB::Sound::StaleExtension.guard(MB::Sound::FastSampler) if defined?(MB::Sound::StaleExtension) # (a stale build: a clear load error)
 
 module MB
   module Sound

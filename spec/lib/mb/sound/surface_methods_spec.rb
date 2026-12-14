@@ -63,6 +63,24 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       expect(s.status).to start_with('surface: none connected')
     end
 
+    it 'says on the console when the setup fails, and why, runs no mapping until a setup works, and says when it does' do
+      said = []
+      allow(MB::Sound::Internal).to receive(:console_puts) { |t| said << t }
+      @surface.errors[0] = 3 # (the unit refuses the preset's first line)
+      s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf)
+      wait_until!('the setup', timeout: 10, poll: 0.01) { said.any? { |t| t.include?('setup FAILED') } }
+      expect(said.grep(/setup FAILED/).first).to match(/\Asurface: setup FAILED on .*mbspec_unit_out: sysex: failed after 1 of 235 .*surface.reload to try again\.  No mapping runs: the unit's preset is not known to be mb-sound's\.\z/)
+      expect(s.status.lines.first).to include('setup FAILED: sysex: failed after 1 of 235', 'no mapping runs; surface.reload tries again')
+      expect(s.mapper).to be_nil
+
+      @surface.errors.clear
+      s.reload
+      wait_until!('the second setup', timeout: 10, poll: 0.01) { said.any? { |t| t.include?(' is set up: ') } }
+      expect(said.grep(/ is set up: /).first).to match(/\Asurface: .*mbspec_unit_out is set up: B-Control BCF2000, channel 16, dead time 100 ms, interval 1 ms; sysex: sent 235 messages/)
+      wait_until!('the mapping', timeout: 5, poll: 0.01) { s.mapper }
+      expect(s.status.lines.first).not_to include('FAILED')
+    end
+
     # Waits for the mapper's worker to finish what it was given.
     def drain(s)
       done = false

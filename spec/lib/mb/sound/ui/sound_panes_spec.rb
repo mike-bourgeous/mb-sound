@@ -57,6 +57,23 @@ RSpec.describe('UI sound-design screen', :aggregate_failures) do
   end
 
   describe 'the panes with fake data' do
+    # (surface-design-params-1: a track's effect insert, `fx :bass, ...`)
+    it "draws a track's effect insert as TRACK FX after the patch's FX, in the sections and the panel" do
+      info = snap.inspector
+      hp = info.nodes[1]
+      insert = hp.with(key: info.nodes.length, label: 'lowpass1p', what: nil, section: :track_fx, link: 1)
+      s = snap.with(slow: snap.slow.with(inspector: info.with(nodes: [*info.nodes, insert].freeze, node: 0)))
+      lines = draw(:inspector, s, { title_in_rule: true, mode: true }, w: 60, h: 30)
+      fx = lines.index { |l| l.match?(/\A[ ▸]FX  x/) }
+      track_fx = lines.index { |l| l.match?(/\A[ ▸]TRACK FX(?! +\w\b)/) }
+      expect(fx).not_to be_nil
+      expect(track_fx).to be > fx
+      expect(lines[track_fx..].join("\n")).to include('lowpass1p')
+      expect(lines[0]).to include('s f a o x') # (no key of its own)
+      panel = draw(:inspector, s, { title_in_rule: true, view: :panel }, w: 100, h: 30).join("\n")
+      expect(panel).to include('TRACK FX')
+    end
+
     it 'draws the track\'s voice in sections, the picked row open with its params, knobs on the params they drive (sound-design-nav-1)' do
       lp4 = snap.with(slow: snap.slow.with(inspector: snap.inspector.with(node: 0)))
       lines = draw(:inspector, lp4, { title_in_rule: true, mode: true }, w: 60, h: 14)

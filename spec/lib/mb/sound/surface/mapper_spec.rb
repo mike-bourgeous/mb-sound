@@ -66,6 +66,17 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(mapper.title).to eq('DESIGN  FILTER columns (bass, not playing)')
   end
 
+  it 'gathers its pages again when the track\'s graph or patch changed (a bind, a new instrument): a bind before showed nothing new' do
+    mapper.page = 1
+    expect(mapper.columns[2][1]).to eq('p3')
+    side.params = 2 # (the patch changed: two params on FILTER now)
+    at(11.0)
+    expect(mapper.columns[2][1]).to eq('p3') # (nothing said it changed)
+    side.changed = true
+    at(11.0 + described_class::DIFF_POLL + 0.01)
+    expect(mapper.columns[2][1]).to be_nil
+  end
+
   it 'moves a fader to its encoder once the encoder is still, never while a hand was just on the fader' do
     mapper
     at(11.0)

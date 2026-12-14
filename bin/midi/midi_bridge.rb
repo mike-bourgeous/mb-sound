@@ -15,6 +15,16 @@
 #   bin/midi/midi_bridge.rb --api alsa BCF2000 -- podman exec -i -w /app CONTAINER bin/midi/midi_bridge.rb --hub
 #   bin/midi/midi_bridge.rb --api alsa --container auto BCF2000
 #
+# With --container, the hub runs from a checkout on the container's own
+# disk when there is one (/claude/worktrees/bridge-hub: it
+# starts at once and uses its own builds), else from /app (a note says it
+# starts slowly over the shared tree and uses /app's builds); --workdir
+# names another.  Inside the container, make or refresh it at master-ai
+# (a detached worktree of /app's repository, compiled there; never a
+# compile in /app):
+#
+#   bin/midi/midi_bridge.rb --hub-checkout
+#
 # The host opens only PORT's two ports (part of the device's name, as
 # bin/midi's other scripts take it; no match lists the ports), stamps what
 # the device sends, and passes it all to the hub; the hub offers the device
@@ -55,7 +65,8 @@ BRIDGE_PARAMS = {
   allow: [nil, String, 'host: more to allow (a comma list): upload, store, recall, global, select, system, hex:F0...'],
   container: [nil, String, "host: run the hub in this container (\"auto\": dock.sh's name)"],
   engine: [nil, String, 'host: podman or docker for --container (default: podman if installed)'],
-  workdir: ['/app', String, 'host: the mb-sound checkout inside the container (--container)'],
+  workdir: [nil, String, "host: the mb-sound checkout inside the container (--container; default: /claude/worktrees/bridge-hub when it's there, else /app)"],
+  hub_checkout: [false, "in the container: make or refresh /claude/worktrees/bridge-hub (or --workdir) at master-ai and compile it there"],
   save: [nil, String, 'hub: also keep the link in this event log (.jsonl)'],
   status: [true, 'host: a table of counts by kind of message on a terminal (--no-status: none)'],
   color: [true, 'host: color the table (--no-color: plain; also NO_COLOR)'],
@@ -145,7 +156,11 @@ end
 
 MB::Sound.script(args: 0..1, **BRIDGE_PARAMS) { |(port), p|
   status = begin
-    if p.hub
+    if p.hub_checkout
+      raise ArgumentError, '--hub-checkout takes no PORT' if port
+
+      MB::Sound::MIDI::Bridge::Container.checkout(p.workdir || MB::Sound::MIDI::Bridge::Container::HUB_CHECKOUT, repo: File.expand_path('../..', __dir__))
+    elsif p.hub
       raise ArgumentError, '--hub takes no PORT (the host names the device)' if port
       raise ArgumentError, "--hub runs as the host's command: nothing goes after --" if BRIDGE_COMMAND
 
@@ -157,7 +172,9 @@ MB::Sound.script(args: 0..1, **BRIDGE_PARAMS) { |(port), p|
       if p.container
         raise ArgumentError, '--container or a COMMAND after --, not both' if command
 
-        command = [bridge_engine(p.engine), 'exec', '-i', '-w', p.workdir, bridge_container(p.container), 'bin/midi/midi_bridge.rb', '--hub']
+        engine = bridge_engine(p.engine)
+        name = bridge_container(p.container)
+        command = [engine, 'exec', '-i', '-w', MB::Sound::MIDI::Bridge::Container.workdir(engine, name, p.workdir), name, 'bin/midi/midi_bridge.rb', '--hub']
       end
       raise ArgumentError, 'nothing after --: give the COMMAND that runs the hub' if command&.empty?
 

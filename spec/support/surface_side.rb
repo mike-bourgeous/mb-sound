@@ -4,7 +4,7 @@ module MapperSpec
   # Records what the mapper asks of the session.
   class Side
     attr_reader :calls, :positions
-    attr_accessor :diffs, :refuse, :level, :playing
+    attr_accessor :diffs, :refuse, :level, :playing, :params, :changed
 
     def initialize(params = 10)
       @params = params
@@ -14,6 +14,7 @@ module MapperSpec
       @level = 0.8
       @refuse = nil
       @ring_kinds = {}
+      @changed = false
       @playing = nil # (nil: the stand-in doesn't say; true/false: #playing? and #playing_now?)
     end
 
@@ -23,6 +24,9 @@ module MapperSpec
     def inspected_track = nil
     def binding(i) = MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p#{i}", label: "p#{i}", param: :"p#{i}")
     def sections(_t) = { source: [binding(1)], filter: (1..@params).map { |i| binding(i) } }
+
+    # (a graph change, a bind's rebuild: the mapper gathers its pages again)
+    def sections_changed?(_t) = (c = @changed; @changed = false; c)
     def position(k) = k == :phones ? nil : @positions[k]
 
     # Ring kinds by knob (else what the knob's last name part says).
