@@ -335,8 +335,20 @@ module MB
         #   #rotate).
         #
         #     bg :ball, bounce_hits(3.beats).loop(align: :launch).synth { |v| ... }
-        def loop(seed: @seed, align: @align)
+        #
+        # A count (`clip.loop(4)`, the maintainer's guess for "4 times")
+        # raises with the spelling that repeats (Clip.loop_count_error).
+        def loop(count = nil, seed: @seed, align: @align)
+          raise Clip.loop_count_error('clip', count) unless count.nil?
           Clip.new(@events, length: @length, loop: true, seed: seed, align: align, variations: @variations, performed: @performed, values: @values, controls: @controls)
+        end
+
+        # The error for a count given to #loop (take-friction-2): +what+
+        # names the receiver in the hint ('clip', 'seq').
+        def self.loop_count_error(what, count)
+          n = count.is_a?(Integer) && count > 0 ? count : 4
+          ArgumentError.new("loop takes no count: #{what}.repeat(#{n}) (or #{what} * #{n}) plays it #{n} times, then ends; " \
+                            "a looping line of parts: seq(a.repeat(4), b.repeat(2)).loop")
         end
 
         # Returns a non-looping clip that plays this clip followed by +other+

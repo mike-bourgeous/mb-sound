@@ -289,7 +289,8 @@ module MB
         # Returns a looping copy of this Seq (see Clip#loop), still a Seq, so
         # step transforms (#acid, #accent, #len, #permute, ...) keep working
         # on loops: `line.loop.acc`.
-        def loop(seed: @seed, align: @align)
+        def loop(count = nil, seed: @seed, align: @align)
+          raise Clip.loop_count_error('seq', count) unless count.nil?
           Seq.new(@steps, seed: seed, loop: true, align: align)
         end
 

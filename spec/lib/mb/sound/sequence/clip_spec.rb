@@ -214,6 +214,15 @@ RSpec.describe(MB::Sound::Sequence::Clip) do
       expect { MB::Sound::Sequence::Clip.new([]).loop }.to raise_error(ArgumentError, /positive length/)
     end
 
+    # take-friction-2 (the maintainer's "Wasn't a loop with a count
+    # supposed to loop that many times?", typing `seq(c1.loop(4), ...)`):
+    # a count names the spelling that repeats
+    it 'says how to play a clip or Seq a number of times when given a count' do
+      clip = c4.n8.loop.humanize
+      expect { clip.loop(4) }.to raise_error(ArgumentError, /loop takes no count: clip\.repeat\(4\) \(or clip \* 4\) plays it 4 times.*seq\(a\.repeat\(4\), b\.repeat\(2\)\)\.loop/)
+      expect { MB::Sound.seq(MB::Sound::C4).n8.loop(2) }.to raise_error(ArgumentError, /loop takes no count: seq\.repeat\(2\) \(or seq \* 2\)/)
+    end
+
     it 'aligns to the timeline by default, or to the launch with align: :launch' do
       expect(c4.n8.loop.align).to eq(:timeline)
       expect(c4.n8.loop).not_to be_launch_aligned
