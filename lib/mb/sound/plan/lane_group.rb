@@ -390,6 +390,12 @@ module MB
           end
         end
 
+        # The :plan_lanes kernel's check tolerance: the largest of its
+        # members' (Region#kernel_tolerance).
+        def kernel_tolerance
+          @members.map(&:kernel_tolerance).max || 0
+        end
+
         # The members' node states, for the :plan_lanes kernel's check mode.
         def kernel_state
           @members.map(&:kernel_state)
@@ -572,7 +578,7 @@ module MB
       end
 
       Kernels.register :plan_lanes, on: LaneGroup, as: :run_lanes, c: :run_lanes_c, ruby: :run_lanes_ruby,
-        state: %i[kernel_state restore_kernel_state], covers: %w[FastPlan.run_lanes]
+        state: %i[kernel_state restore_kernel_state], tolerance: :kernel_tolerance, covers: %w[FastPlan.run_lanes]
     end
   end
 end

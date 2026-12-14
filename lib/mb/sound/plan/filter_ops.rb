@@ -86,6 +86,13 @@ module MB
 
           def opcode = :biquad
 
+          # (its mirror runs the Cookbook's Ruby kernels, within 1e-9 and
+          # 1e-6 of C's coefficients and dynamic loop; found by the guard in
+          # kernels_check_spec.rb, plan-check-tolerance-1)
+          def mirror_kernels = MIRROR_KERNELS
+
+          MIRROR_KERNELS = %i[cookbook cookbook_dynamic].freeze
+
           def type_id
             Filter::Cookbook::FILTER_TYPE_IDS.fetch(@filter.filter_type)
           end

@@ -105,6 +105,10 @@ module MB
 
       HALF = :mb_sound_kernel_half
 
+      # Thread-local Array of the kernels called in a check's Ruby half while
+      # .probe runs (see .probe).
+      PROBE = :mb_sound_kernel_probe
+
       class << self
         # Entries by name.
         attr_reader :entries
@@ -312,12 +316,44 @@ module MB
           end
         end
 
+        # Runs the block, returning the names of the kernels called inside
+        # the Ruby half of a check while it ran (each once, in order of first
+        # call): which registered kernels a composed kernel's mirror calls,
+        # for the composed kernel's tolerance (see .composed_tolerance and
+        # Plan::Op::Base#mirror_kernels).  Only check mode's Ruby halves are
+        # seen: kernels called directly, or in a C half, are not.
+        def probe
+          outer = Thread.current[PROBE]
+          names = []
+          Thread.current[PROBE] = names
+          yield
+          names.uniq
+        ensure
+          Thread.current[PROBE] = outer
+          outer&.concat(names)
+        end
+
+        # The tolerance of a composed kernel whose Ruby half calls the
+        # kernels named +names+ (Symbols): the largest of their numeric
+        # tolerances, 0 if all are exact.  A kernel whose tolerance is a
+        # method (it depends on the receiver) raises: compose it by its
+        # receiver instead.  The rule: a composed kernel compares within
+        # what its parts' mirrors are allowed to differ by.
+        def composed_tolerance(names)
+          names.map { |n|
+            e = @entries.fetch(n) { raise ArgumentError, "Unknown kernel #{n.inspect}" }
+            raise ArgumentError, "Kernel #{n} has a per-receiver tolerance (#{e.tolerance}): compose it by its receiver" if e.tolerance.is_a?(Symbol)
+            e.tolerance
+          }.max || 0
+        end
+
         # For check mode (generated dispatchers): runs a function entry's
         # mirror and C kernel and compares them.
         def check_function(entry, *args, **kw, &block)
           half = Thread.current[HALF]
           if half
             @nested[entry.name] += 1
+            (probe = Thread.current[PROBE]) && half == :ruby && probe << entry.name
             return call_half(entry, half, args, kw, block)
           end
           return call_half(entry, :c, args, kw, block) unless entry.check == true
@@ -342,7 +378,10 @@ module MB
         # +recv+ (saving and restoring its state) and compares them.
         def check_method(entry, recv, *args, **kw, &block)
           half = Thread.current[HALF]
-          @nested[entry.name] += 1 if half
+          if half
+            @nested[entry.name] += 1
+            (probe = Thread.current[PROBE]) && half == :ruby && probe << entry.name
+          end
           if half || entry.check != true || (entry.check_if && !recv.__send__(entry.check_if))
             name = (half || :c) == :ruby ? entry.ruby : entry.c
             return in_half(half || :c) { recv.__send__(name, *args, **kw, &block) }

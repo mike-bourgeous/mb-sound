@@ -35,6 +35,7 @@ module MB
           @taps = nil
           @signature = nil
           @scale_core = nil
+          @mirror_tolerance = nil
         end
 
         # ScaleMatch.core of this program (kept: LaneGroups#refresh asks
@@ -153,10 +154,54 @@ module MB
                 env[op.dst] = v.length > count ? v[0...count] : v
               end
             else
-              op.run_ruby(env, count)
+              if (seen = Thread.current[MIRROR_PROBE])
+                Program.note_mirror_kernels(seen, op, MB::Sound::Kernels.probe { op.run_ruby(env, count) })
+              else
+                op.run_ruby(env, count)
+              end
             end
           end
           env.fetch(@output)
+        end
+
+        # Thread-local Hash for .record_mirror_kernels.
+        MIRROR_PROBE = :mb_sound_plan_mirror_probe
+
+        # Runs the block, returning { op class => { called: [kernel names],
+        # undeclared: [kernel names] } }: the registered kernels each kind of
+        # op's mirror called inside check mode's Ruby halves (Kernels.probe),
+        # and those with a tolerance (a number above 0, or a per-receiver
+        # method) that the op didn't list in Op::Base#mirror_kernels.  For
+        # the guard in kernels_check_spec.rb.
+        def self.record_mirror_kernels
+          outer = Thread.current[MIRROR_PROBE]
+          seen = {}
+          Thread.current[MIRROR_PROBE] = seen
+          yield
+          seen
+        ensure
+          Thread.current[MIRROR_PROBE] = outer
+        end
+
+        # Adds the kernels +names+ that +op+'s mirror called to +seen+ (see
+        # .record_mirror_kernels).
+        def self.note_mirror_kernels(seen, op, names)
+          rec = (seen[op.class] ||= { called: [], undeclared: [] })
+          rec[:called].concat(names).uniq!
+          names.each do |n|
+            t = MB::Sound::Kernels.entries.fetch(n).tolerance
+            next if t == 0 || op.mirror_kernels.include?(n)
+
+            rec[:undeclared] << n unless rec[:undeclared].include?(n)
+          end
+        end
+
+        # The tolerance of this program's check (the :plan and :plan_lanes
+        # kernels): the largest tolerance of the registered kernels its ops'
+        # mirrors call (Op::Base#mirror_kernels; Kernels.composed_tolerance),
+        # 0 when every op is exact.
+        def mirror_tolerance
+          @mirror_tolerance ||= MB::Sound::Kernels.composed_tolerance(@ops.flat_map(&:mirror_kernels).uniq)
         end
 
         # Builds the lowered form (see Program#lower).
