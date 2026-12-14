@@ -85,10 +85,34 @@ module MB
 
         # +graph+ through +chain+ (see #chain), in order: each link is
         # called with the graph so far (Entries, Racks, Procs, and a
-        # Library::Composed's own Steps, whose #call is this too).
+        # Library::Composed's own Steps, whose #call is this too), blocks
+        # through #call_link.
         def apply(chain, graph)
           return graph if chain.nil? || chain.empty?
-          chain.reduce(graph) { |g, f| f.call(g) }
+          chain.each_with_index.reduce(graph) { |g, (f, i)| call_link(f, g, i) }
+        end
+
+        # The name of the recorded scope a track's effect block builds in
+        # (#call_link): its calls are keyed [:top, :track_fx, index, ...].
+        LINK_CALL = :track_fx
+
+        # +graph+ through +f+, link +index+ of a track's chain (0 for the
+        # first).  A block (#block?) builds in a recorded scope of its own
+        # (GraphNode::Recipe.in_scope, LINK_CALL with ordinal +index+), so
+        # its calls are keyed apart from the patch's and from other
+        # links' (fx-recipes-1): a literal in it can be bound
+        # (LiteralBinding; `bind :pad, lp4: :cutoff` rewrites the block),
+        # while it prints and plays as before.
+        def call_link(f, graph, index)
+          return f.call(graph) unless block?(f)
+          GraphNode::Recipe.in_scope(LINK_CALL, index, [graph]) { f.call(graph) }
+        end
+
+        # The chain index of the effect block a recorded call key
+        # (GraphNode::Recipe.key_of) was made in (see #call_link), or nil
+        # for a key of the patch's own.
+        def link_of_key(key)
+          key.is_a?(Array) && key[1] == LINK_CALL && key[2].is_a?(Integer) ? key[2] : nil
         end
 
         # A short label for +chain+ ("L.fx.hall", "L.fx.juno1 + L.fx.hall",

@@ -202,9 +202,9 @@ module MB
         # each noted in +link+ (an Array) while it builds, so an error can
         # name the link that raised.
         def apply_checked(fx, graph, link)
-          (fx || []).reduce(graph) { |g, f|
+          (fx || []).each_with_index.reduce(graph) { |g, (f, i)|
             link[0] = f
-            Fx.apply([f], g).tap { |out| check_fx_result(out) }
+            Fx.call_link(f, g, i).tap { |out| check_fx_result(out) }
           }
         end
 
