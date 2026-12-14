@@ -135,9 +135,15 @@ module MB
             stage = :fx
             apply_checked(fx, g, link)
           }
+          if (wide = wide_error(name, graph, fx, what))
+            Internal.restore_rng(start[0], start[1])
+            stage = :built # (its report raises in scripts: not the build's error)
+            return report_patch_error(wide)
+          end
           @checked_build = CheckedBuild.new(patch: patch, source: source, fx: fx, start: start, graph: graph, after: Internal.root_rng.dup, after_seed: Internal.root_seed)
           true
         rescue ScriptError, StandardError => e
+          raise if stage == :built
           Internal.restore_rng(start[0], start[1]) if start
           report_patch_error(stage == :fx ? fx_error(name, source, link[0], e, what, hint) : patch_error(name, patch, source, e, what))
         end
@@ -174,7 +180,7 @@ module MB
         def build_checked(name, patch, source, probe, what, fx = nil, hint = nil)
           stage = :patch
           link = []
-          MB::Sound.keeping_random_state do
+          graph = MB::Sound.keeping_random_state do
             Session.with_context(session: @session) do
               GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
                 g = patch.call(source)
@@ -183,8 +189,10 @@ module MB
               }
             end
           end
-          true
+          stage = :built # (its report raises in scripts: not the build's error)
+          (wide = wide_error(name, graph, fx, what)) ? report_patch_error(wide) : true
         rescue ScriptError, StandardError => e
+          raise if stage == :built
           return report_patch_error(fx_error(name, source, link[0], e, what, hint)) if stage == :fx
           return true if probe && source_mismatch?(e, source)
           report_patch_error(patch_error(name, patch, source, e, what))
@@ -219,6 +227,18 @@ module MB
         # An insert link returned something that isn't a signal (see
         # #check_fx_result).
         class NotASignal < ArgumentError; end
+
+        # A PatchError if +graph+ (what track +name+'s patch built, through
+        # its effect insert +fx+) has more channels than the mix
+        # (Session#wide_graph_message), else nil: checked where the patch
+        # is stored, so `track` and `fx` change nothing (fx-recipes-1).
+        def wide_error(name, graph, fx, what)
+          count = graph.respond_to?(:outputs) ? graph.outputs.length : 1
+          return nil unless count > @session.channels
+
+          built = fx && !fx.empty? ? "its patch through its effect insert (#{Fx.label(fx)})" : 'its patch'
+          PatchError.new("#{@session.wide_graph_message(what, count, graph: "#{built} builds")}; nothing was changed", track: name)
+        end
 
         # A PatchError for +error+ raised by a track's effect insert on the
         # patch built from +source+ (+link+, the link that raised):

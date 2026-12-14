@@ -1,6 +1,6 @@
 RSpec.describe(MB::Sound::DemoMethods) do
   # (its own transport: the set sets the tempo and meter of the Session's transport)
-  let(:session) { MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: MB::Sound::Sequence::Transport.new(bpm: 120)) }
+  let(:session) { MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, transport: MB::Sound::Sequence::Transport.new(bpm: 120)) }
 
   after { session.close }
 

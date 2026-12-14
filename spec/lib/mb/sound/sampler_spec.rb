@@ -348,7 +348,10 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
       expect(rec.length).to eq(12000)
       ref = MB::Sound.bounce(2.n16, bpm: 120, channels: 2) { make.() }
       expect(rec.data).to eq(ref.data)
-      expect(make.().bounce(2.n16, bpm: 120, channels: 1).channel_count).to eq(1)
+      # (a stereo graph mixed down for a one-channel bounce: a graph wider
+      # than the mix is refused, fx-recipes-1)
+      expect(make.().mono.bounce(2.n16, bpm: 120, channels: 1).channel_count).to eq(1)
+      expect { make.().bounce(2.n16, bpm: 120, channels: 1) }.to raise_error(MB::Sound::Session::WideGraph, /2 channels and the mix 1/)
     end
 
     # alloc-2: the capture output's #channels returned everything captured

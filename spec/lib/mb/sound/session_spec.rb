@@ -819,6 +819,34 @@ RSpec.describe(MB::Sound::Session) do
     expect([mix[0][0], mix[1][0]]).to eq([5, 6])
   end
 
+  # fx-recipes-1, the maintainer's "Live error, until we have multichannel
+  # well defined": the mix read channel c of a graph for its channel c, so
+  # a 12-channel graph in a stereo mix played its first two, silently
+  it 'refuses a graph wider than the mix: raising in scripts, warning and playing nothing live' do
+    wide = [1.constant, 2.constant, 3.constant]
+    expect { session.add(wide, name: :w) }.to raise_error(
+      MB::Sound::Session::WideGraph,
+      'player :w: the graph has 3 channels and the mix 2, so only the first 2 would be heard; ' \
+      'fit it to the mix first: .mono (a mixdown), .mono.stereo, or .matrix(rows) (2 rows of 3 gains)'
+    )
+    old = MB::Sound.live?
+    MB::Sound.live = true
+    err = StringIO.new
+    begin
+      $stderr = err # (this file's `output` is the session's NullOutput)
+      expect(session.add(wide, name: :w)).to be_nil
+    ensure
+      $stderr = STDERR
+    end
+    expect(err.string).to match(/WideGraph: player :w: the graph has 3 channels .* \(live mode: ignored\)/)
+    MB::Sound.live = old
+    expect(session.players).to be_empty
+    session.add(MB::Sound::GraphNode::Channels.new(wide.map { |c| c.dup }).mono.stereo, name: :w)
+    expect(session.process_buffer.map { |c| c[0] }).to eq([2, 2])
+  ensure
+    MB::Sound.live = old unless old.nil?
+  end
+
   it 'pauses a realtime render thread (silence written, frames held) and refuses to pause a render' do
     out = MB::Sound::NullOutput.new(channels: 2, buffer_size: 256)
     s = MB::Sound::Session.new(output: out, realtime: true, transport: MB::Sound::Sequence::Transport.new(bpm: 120))

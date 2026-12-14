@@ -422,7 +422,7 @@ module MB
           list = master_nodes(result)
           list *= @channels if list.length == 1
           unless list.length == @channels
-            raise ArgumentError, "The master block returned #{list.length} channels for a #{@channels}-channel session"
+            raise ArgumentError, "The #{label == 'master' ? 'master block' : "bus(#{label.to_sym.inspect}) block"} returned #{list.length} channels for a #{@channels}-channel session"
           end
           chain.nodes = list
           # Nodes that read ahead of their output (resamplers) find written

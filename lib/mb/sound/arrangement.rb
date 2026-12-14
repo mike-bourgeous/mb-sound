@@ -476,6 +476,11 @@ module MB
         clock = Sequence::Clocked.check_name(clock) if clock.is_a?(Symbol)
         clock = MB::Sound::Clock.coerce(clock) unless clock.nil? || clock.is_a?(Symbol)
         graph = Sequence::Clocked.apply(graph, clock) if graph && clock
+        # (a graph wider than the mix: Session#wide_graph_message; a patch's
+        # build is checked below, PatchCheck#wide_error)
+        if graph.respond_to?(:outputs) && graph.outputs.length > @session.channels
+          return MB::Sound.live_error(Session::WideGraph.new(@session.wide_graph_message("track #{name.inspect}", graph.outputs.length) + '; nothing was changed'))
+        end
         patch = Arrangement.counted(patch, track: name, session: @session) if patch
         # (a playing track given a new instrument: the knobs its params
         # reuse take their new values at its launch point; TrackKnobs)

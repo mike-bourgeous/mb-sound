@@ -7,8 +7,8 @@ RSpec.describe(MB::Sound::Arrangement::PatchCheck) do
   after { sessions.each(&:close) }
 
   def new_session
-    out = MB::Sound::NullOutput.new(channels: 1, sleep: false)
-    MB::Sound::Session.new(master_gain: 1, output: out, transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 1, buffer_size: 800, realtime: false, raise_errors: true).tap { |s| sessions << s }
+    out = MB::Sound::NullOutput.new(channels: 2, sleep: false)
+    MB::Sound::Session.new(master_gain: 1, output: out, transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 2, buffer_size: 800, realtime: false, raise_errors: true).tap { |s| sessions << s }
   end
 
   def in_session(s, &block)
@@ -204,6 +204,32 @@ RSpec.describe(MB::Sound::Arrangement::PatchCheck) do
         }.to raise_error(error, /\Afx :y: its effect insert \(a block\) returned an Array of 4, not a signal \(Channels#map gives an Array, and Array#\+ joins lists\); return a node or a bundle \(channels\(a, b\) makes one\) \(at .*patch_check_spec\.rb:\d+, on the patch built from a test clip\); nothing was changed\z/)
         expect(s.arrangement.tracks[:y].fx).to be_nil
       end
+    end
+
+    # fx-recipes-1: a graph wider than the mix played only its first
+    # channels (take-channel-counts-1: 12 into stereo)
+    it 'refuses patches, inserts, and graphs wider than the mix, changing nothing' do
+      s = new_session
+      three = ->(sig) { MB::Sound::GraphNode::Channels.new([sig.mono, sig.mono * 0.5, sig.mono * 0.25]) }
+      in_session(s) do
+        expect { MB::Sound.track(:p) { |c| three.(c.hz.saw * c.env) } }.to raise_error(
+          error, /\Atrack :p: its patch builds 3 channels and the mix 2, so only the first 2 would be heard; fit it to the mix first: .*; nothing was changed\z/
+        )
+        expect(s.arrangement.tracks).not_to include(:p)
+        MB::Sound.track(:y) { |c| (c.hz.saw * c.env).stereo }
+        expect { MB::Sound.fx(:y, three) }.to raise_error(error, /\Afx :y: its patch through its effect insert \(a block\) builds 3 channels and the mix 2, .*; nothing was changed\z/)
+        expect(s.arrangement.tracks[:y].fx).to be_nil
+        expect { MB::Sound.track(:g, MB::Sound::GraphNode::Channels.new([0.1.constant, 0.2.constant, 0.3.constant])) }.to raise_error(
+          MB::Sound::Session::WideGraph, /\Atrack :g: the graph has 3 channels and the mix 2, .*; nothing was changed\z/
+        )
+        expect(s.arrangement.tracks).not_to include(:g)
+      end
+      live do
+        expect {
+          expect(in_session(s) { MB::Sound.fx(:y, three) }).to be_nil
+        }.to output(/PatchError: fx :y: its patch through its effect insert \(a block\) builds 3 channels/).to_stdout
+      end
+      expect(s.arrangement.tracks[:y].fx).to be_nil
     end
 
     it 'prints the refusal at the prompt in live mode, returning nil' do
