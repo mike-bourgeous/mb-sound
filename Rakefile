@@ -545,7 +545,7 @@ namespace :spec do
   # (check-mode-fixes-1: the first whole-suite check-mode run found
   # mismatches and check-harness bugs the trains' near-the-change check
   # runs never met)
-  desc 'The whole suite with every kernel in check mode (MB_SOUND_KERNELS=check: each C kernel beside its Ruby mirror; check_skip examples left out, time budgets reported; ~1.5 h at PARALLEL=6), then the count of mirror mismatches'
+  desc 'The whole suite with every kernel in check mode (MB_SOUND_KERNELS=check: each C kernel beside its Ruby mirror; check_skip examples left out, time budgets reported; ~1.5 h at PARALLEL=6, 45 min at 12), then the count of mirror mismatches'
   task check: :compile do
     require_relative 'spec/parallel_specs'
     ENV['MB_SOUND_KERNELS'] = 'check'
