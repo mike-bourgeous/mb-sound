@@ -25,10 +25,10 @@ module MB
         LOCK = Mutex.new
 
         class << self
-          # The running code's versions as a Hash (see Versions).  +dirty:
-          # false+ skips the uncommitted-changes check (nil in the Hash),
-          # which starts git once per process through Starter (never a fork
-          # of the console); #prefetch runs it in the background.
+          # The running code's versions as a Hash (see Versions).  Never
+          # waits: +dirty+ is #prefetch's answer when it has one, else nil
+          # (unknown; a save, an autosave while playing included, never
+          # starts or joins the `git status`).  +dirty: false+ leaves it nil.
           def current(dirty: true)
             v = {
               commit: commit,
@@ -37,7 +37,7 @@ module MB
               graph_format: GraphIO::FORMAT,
               library_format: Library::FORMAT,
             }
-            v[:dirty] = self.dirty if dirty
+            v[:dirty] = known_dirty if dirty
             v
           end
 
@@ -52,17 +52,25 @@ module MB
           # or nil for an installed gem or when git could not tell.
           def dirty
             LOCK.synchronize do
-              return @dirty if defined?(@dirty)
+              return @dirty if @dirty_known
               @dirty = lookup_dirty
+              @dirty_known = true
+              @dirty
             end
+          end
+
+          # #dirty's answer if the lookup has finished, else nil (never
+          # waits; read without the lock the lookup holds).
+          def known_dirty
+            @dirty_known ? @dirty : nil
           end
 
           # Looks up #dirty in a background thread (the console's take
           # calls this when it starts autosaving, so the first save does
           # not wait for git).
           def prefetch
-            return if defined?(@dirty)
-            t = Thread.new { dirty }
+            return if @dirty_known || @prefetch&.alive?
+            t = @prefetch = Thread.new { dirty }
             t.name = 'take versions'
             t.report_on_exception = false
             t
