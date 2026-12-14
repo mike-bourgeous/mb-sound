@@ -67,6 +67,23 @@ module MB
           end
         end
 
+        # The keywords library instrument Entry +entry+ is called with
+        # (Entry#call): +kwargs+, plus the track's knobs for its
+        # ENTRY_PARAMS the call doesn't give, when it is called while a
+        # track's patch builds (take-friction-2: `track :bass do
+        # L.inst.house_bass(it) end`, or inside a synth's voices, reads
+        # :"bass/cutoff" as `track :bass, L.inst.house_bass` does; before,
+        # the block's call built plain numbers, and knobs an earlier form
+        # of the track made turned unheard).  +kwargs+ unchanged outside a
+        # track's build and for other kinds (generators' knobs are read by
+        # their clips; kits by kind through Instrument.patch).
+        def call_kwargs(entry, kwargs)
+          return kwargs unless entry.kind == :instrument && current
+          names = entry_params(entry) or return kwargs
+          free = names.reject { |n| kwargs.key?(n) }
+          free.empty? ? kwargs : entry_knobs(entry, free).merge(kwargs)
+        end
+
         # Runs the block as track +name+'s patch build in +session+ (see
         # .current).
         def building(name, session, &block)

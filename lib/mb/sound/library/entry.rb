@@ -142,6 +142,9 @@ module MB
                                  "(which settings an effect takes: help #{head_path}; any effect mixed in: sig.blend(0.5) { it.then(&#{head_path}) })"
           end
           Library.index.note_use(self)
+          # (called inside a track's patch block: the track's knobs for
+          # its params, as the entry given to the track alone)
+          kwargs = MB::Sound::Arrangement::TrackKnobs.call_kwargs(self, kwargs)
           builder.call(*args, **kwargs, &block)
         end
         alias_method :[], :call
