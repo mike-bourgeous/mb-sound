@@ -459,6 +459,7 @@ module MB
         # touch binds it), a fixed one's in FIXED.
         def shown_label(b)
           return nil unless b
+          return "#{b.label}#{REBUILD}" if b.knob && b.respond_to?(:rebuild) && b.rebuild
           return b.label if b.knob || !b.respond_to?(:bind)
 
           "#{b.label}#{b.bind ? UNBOUND : FIXED}"
@@ -479,6 +480,10 @@ module MB
         # Marks on labels (see #shown_label; the panel map's legend).
         UNBOUND = '*'
         FIXED = '#'
+        # (a knob each turn of which rebuilds the track, carried: a build
+        # knob, a structural setting; surface-entries-1)
+        REBUILD = '~'
+        MARKS = [UNBOUND, FIXED, REBUILD].freeze
 
         # "DESIGN  FILTER columns (bass)" for the pane and status.
         def title
@@ -816,7 +821,8 @@ module MB
         # (on the worker) The bind, then the latest move.
         def finish_bind(b)
           t0 = @clock.call
-          knob, out = @side.bind(b)
+          first = @lock.synchronize { @binding[b.bind_knob] }
+          knob, out = @side.bind(b, first)
           v = @lock.synchronize { @binding.delete(b.bind_knob) }
           unless knob
             say("#{b.label}: #{out}")
@@ -859,11 +865,34 @@ module MB
             b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[c.index] }
             from = (b && @side.position(b.knob)) || @model.value(c.id) || CENTER
           end
-          v = (from + e.value.to_f * size).clamp(0.0, 1.0)
+          b ||= @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[c.index] }
+          # (a stepped param or a list of choices, musical lengths: one step
+          # a click, a detent)
+          v = detent(b, from, e.value.to_i) || (from + e.value.to_f * size).clamp(0.0, 1.0)
           @rel[c.id] = v
           @rel_at[c.id] = e.time || @clock.call
           @model.set(c.id, v) if c.ring # (the ring shows where it went)
           move(Event.new(type: :move, control: c, value: v, raw: e.raw, time: e.time, shift: e.shift))
+        end
+
+        # The position +clicks+ steps of a stepped param or a list of
+        # choices away from position +from+ along binding +b+'s Param (one
+        # value a click), or nil for continuous params.
+        def detent(b, from, clicks)
+          pr = b.respond_to?(:default) ? b.default : nil
+          return nil unless pr.respond_to?(:choices?) && (pr.choices? || pr.stepped?)
+          return nil if clicks.zero?
+
+          if pr.choices?
+            n = pr.range.length
+            return nil if n < 2
+
+            i = ((from * (n - 1)).round + clicks).clamp(0, n - 1)
+            return i.to_f / (n - 1)
+          end
+          pr.position(pr.value(from) + clicks).to_f.clamp(0.0, 1.0)
+        rescue StandardError
+          nil
         end
 
         # A live move of +knob+ to +v+, at most every PREVIEW seconds per

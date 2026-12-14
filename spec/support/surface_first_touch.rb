@@ -40,9 +40,13 @@ module SurfaceFirstTouch
         mapper.tick(now[0])
         k = s.knob_named(b.bind_knob)
         if k
-          would = MB::Sound::GraphNode::Knob::Spec.new(name: b.bind_knob, default: b.default)
+          # (the unbound column maps through its entry's Param: the bound
+          # knob must map the same; surface-entries-1)
+          would = b.default
           [0.1, 0.5, 0.9].each do |x|
-            problems << "#{pg.section} #{b.label}: the bind changed the mapping (#{x} -> #{would.value(x)} unbound, #{k.spec.value(x)} bound)" unless (would.value(x).to_f - k.spec.value(x).to_f).abs <= 1e-9 * [1, would.value(x).to_f.abs].max
+            u = MB::Sound::Param.magnitude(would.value(x)).to_f
+            v = MB::Sound::Param.magnitude(k.spec.value(x)).to_f
+            problems << "#{pg.section} #{b.label}: the bind changed the mapping (#{x} -> #{u} unbound, #{v} bound)" unless (u - v).abs <= 1e-9 * [1, u.abs].max
           end
         elsif !KNOWN_BINDS.key?(b.label) && !said.last.to_s.include?('fixed when the patch builds')
           problems << "#{pg.section} #{b.label}: no knob after its first touch: #{said.last}"
