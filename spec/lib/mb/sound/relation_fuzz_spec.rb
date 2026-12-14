@@ -79,6 +79,48 @@ RSpec.describe('relation fuzzing', :check_shared) do
     expect(RelationFuzz.check(:recipe, 'RelationFuzz.sweep("drums with held knob settings (a bound kit)")')).to be_nil
   end
 
+  # fuzz-meta-roundtrip-1: seed 811782 gave equal metadata to a sum and to
+  # a limiter channel output that `.mono` prints as a whole (no code of its
+  # own); the :meta check found both `.with_meta` calls by the sum's one
+  # printed call and reported the round trip as losing one.  Equal calls
+  # now count by occurrence, and a real loss still shows.
+  describe ':meta with equal metadata on two nodes' do
+    let(:code) { 'RelationFuzz.sweep("limit (true peak, unlinked) after squeeze") + 110.hz.saw' }
+
+    def given_for(nodes)
+      nodes.map { |n| n.with_meta({ options: false }); [n, n.meta, '.with_meta({ options: false })'] }
+    end
+
+    it 'matches when only one of two equal calls has code to print in' do
+      g = RelationFuzz.build(code)
+      channel = g.graph.find { |n| n.is_a?(MB::Sound::GraphNode::Dynamics::Output) }
+      expect(channel).not_to be_nil
+      given = given_for([g, channel])
+      text = g.to_ruby
+      expect(text.scan('.with_meta({ options: false })').length).to eq(1)
+
+      back = RelationFuzz.metas_of(RecipeHelpers.eval_recipe(text))
+      expect(back).to eq(['{ options: false }'])
+      expect(RelationFuzz.printed_metas_match?(given, text, back)).to be(true)
+      expect(RelationFuzz.printed_metas_match?(given, text, [])).to be(false)
+      expect(RelationFuzz.printed_metas_match?(given, text, back * 2)).to be(false)
+    ensure
+      MB::Sound.rewind
+    end
+
+    it 'still needs both when both print' do
+      g = RelationFuzz.build('110.hz.saw + 165.hz.saw')
+      given = given_for(g.graph.select { |n| n.is_a?(MB::Sound::Tone) })
+      text = g.to_ruby
+      expect(text.scan('.with_meta({ options: false })').length).to eq(2)
+      back = RelationFuzz.metas_of(RecipeHelpers.eval_recipe(text))
+      expect(RelationFuzz.printed_metas_match?(given, text, back)).to be(true)
+      expect(RelationFuzz.printed_metas_match?(given, text, back.first(1))).to be(false)
+    ensure
+      MB::Sound.rewind
+    end
+  end
+
   it 'shrinks a failing graph to the parts that fail' do
     big = RelationFuzz::Expr.new(:add, [], [
       RelationFuzz::Expr.new(:softclip, [], [RelationFuzz::Expr.new(:tone, [220, :square, nil], [])]),

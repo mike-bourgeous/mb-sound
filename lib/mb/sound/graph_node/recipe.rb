@@ -98,7 +98,7 @@ module MB
           :synth, :feedback, :fb, :delay, :feedback_delay, :unison, :swarm, :oversample, :new, :map_notes, :bands, :multiband,
           :fill, # Kit#fill { grid(...) }
           :blend, # sig.blend(0.3) { |s| fx }
-          :shifted, :frequency_shifted, # sig.shifted(300) { |s| fx } (between two frequency shifters)
+          :freq_shift, :frequency_shift, :shifted, :frequency_shifted, # sig.freq_shift(300) { |s| fx } (between two frequency shifters)
           :slot, # sig.slot(:color) { |s| fx } (racks R3)
           :sampler, # clip.sampler(brk) { |v, s| ... }, Instrument#sampler, MB::Sound.sampler
           :on, :on_event, # sig.on(:peak) { |e| voice } (signal events: a synth lane block)

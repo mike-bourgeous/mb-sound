@@ -61,16 +61,31 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
       end
     end
 
-    it 'shifts down with a negative hz or output: :down, and both ways with output: :both' do
+    it 'shifts down with a negative hz or output: :down, and both ways with per-channel values' do
       neg = collect(1000.hz.sine.freq_shift(-200), 48000)[24000..]
       down = collect(1000.hz.sine.freq_shift(200, output: :down), 48000)[24000..]
       expect(amplitude(neg, 800)).to be_within(0.01).of(1)
       expect(down).to eq(neg)
 
-      up, dn = collect_stereo(1000.hz.sine.freq_shift(200, output: :both), 48000)
+      # A mono input becomes stereo, up left and down right, either way
+      up, dn = collect_stereo(1000.hz.sine.freq_shift(200, output: MB::Sound.channels(:up, :down)), 48000)
       expect(amplitude(up[24000..], 1200)).to be_within(0.01).of(1)
       expect(amplitude(dn[24000..], 800)).to be_within(0.01).of(1)
+      expect(up).to eq(collect(1000.hz.sine.freq_shift(200), 48000))
       expect(dn).to eq(collect(1000.hz.sine.freq_shift(-200), 48000))
+      expect(collect_stereo(1000.hz.sine.freq_shift(MB::Sound.channels(200, -200)), 48000)).to eq([up, dn])
+    end
+
+    it 'reads one sweeping hz node in both shifters of output: channels(:up, :down), and prints it back' do
+      lfo = 0.5.hz.lfo.at(-40..40)
+      both = 1000.hz.sine.freq_shift(lfo, output: MB::Sound.channels(:up, :down))
+      up, dn = collect_stereo(both, 24000)
+      expect(up).to eq(collect(1000.hz.sine.freq_shift(0.5.hz.lfo.at(-40..40)), 24000))
+      expect(dn).to eq(collect(1000.hz.sine.freq_shift(0.5.hz.lfo.at(-40..40), output: :down), 24000))
+
+      code = 1000.hz.sine.freq_shift(4, output: MB::Sound.channels(:up, :down)).to_ruby
+      expect(code).to eq('1000.hz.sine.freq_shift(4, output: per_channel(:up, :down))')
+      expect(MB::Sound.instance_eval(code).to_ruby).to eq(code)
     end
 
     it 'takes a Pitch as its frequency (not as a sine)' do
@@ -110,7 +125,8 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
     end
 
     it 'raises for bad settings' do
-      expect { 100.hz.sine.freq_shift(10, output: :sideways) }.to raise_error(ArgumentError, /output: is :up, :down, :both/)
+      expect { 100.hz.sine.freq_shift(10, output: :sideways) }.to raise_error(ArgumentError, /output: is :up, :down \(got :sideways\)/)
+      expect { 100.hz.sine.freq_shift(10, output: :both) }.to raise_error(ArgumentError, /output: channels\(:up, :down\).*channels\(4, -4\)/)
       expect { 100.hz.sine.freq_shift(10, mix: 2) }.to raise_error(ArgumentError, /mix is 0..1/)
       expect { 100.hz.sine.freq_shift(Float::NAN) }.to raise_error(ArgumentError, /hz must be a finite number or a node/)
       expect { klass.new(100.hz.sine, 10, direction: :left) }.to raise_error(ArgumentError, /direction is :up or :down/)
@@ -237,12 +253,90 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
       out = 1000.hz.sine.shifted(sweep) { |s| s }
       y = collect(out, 48000)[24000..]
       expect(amplitude(y, 1000)).to be_within(0.02).of(1)
-      expect(out.to_ruby).to eq("1000.hz.sine.shifted(0.5.hz.lfo.at(100..400)) { |s|\n  s\n}")
+      expect(out.to_ruby).to eq("1000.hz.sine.freq_shift(0.5.hz.lfo.at(100..400)) { |s|\n  s\n}")
     end
 
-    it 'raises without a block or with a block that returns no effect' do
-      expect { 100.hz.sine.shifted(10) }.to raise_error(ArgumentError, /needs a block/)
+    it 'is freq_shift with a block, sample for sample' do
+      a = collect(1000.hz.sine.shifted(300) { |s| s.lp1(2000) }, 9600)
+      b = collect(1000.hz.sine.freq_shift(300) { |s| s.lp1(2000) }, 9600)
+      expect(a).to eq(b)
+    end
+
+    it 'shifts back by back: when given, leaving the difference' do
+      y = collect(1000.hz.sine.freq_shift(300, back: 250) { |s| s }, 48000)[24000..]
+      expect(amplitude(y, 1050)).to be_within(0.01).of(1)
+      expect(amplitude(y, 1000)).to be < 0.01
+      expect { 100.hz.sine.freq_shift(10, back: 5) }.to raise_error(ArgumentError, /back: is the shift back after a block/)
+    end
+
+    it 'takes per-channel hz and back: values, each channel shifted back by its own' do
+      out = 1000.hz.sine.freq_shift(MB::Sound.channels(300, 310), back: MB::Sound.channels(250, 330)) { |s| s }
+      l, r = collect_stereo(out, 48000)
+      expect(amplitude(l[24000..], 1050)).to be_within(0.01).of(1)
+      expect(amplitude(r[24000..], 980)).to be_within(0.01).of(1)
+
+      got = nil
+      sp = 1000.hz.sine.stereo.freq_shift(MB::Sound.spread(200..400)) { |s| got = s; s }
+      expect(got).to be_a(MB::Sound::GraphNode::Channels)
+      l, r = collect_stereo(sp, 48000)
+      expect(amplitude(l[24000..], 1000)).to be_within(0.01).of(1)
+      expect(amplitude(r[24000..], 1000)).to be_within(0.01).of(1)
+    end
+
+    it 'prints the block form back as Ruby that rebuilds it' do
+      build = -> { 1000.hz.sine.stereo.freq_shift(MB::Sound.channels(300, 310), back: 250) { |s| s.swap } }
+      code = build.().to_ruby
+      expect(code).to eq("1000.hz.sine.stereo.freq_shift(per_channel(300, 310), back: 250) { |s|\n  s.swap\n}")
+      again = MB::Sound.instance_eval(code)
+      expect(again.to_ruby).to eq(code)
+      expect(collect_stereo(again, 4800)).to eq(collect_stereo(build.(), 4800))
+    end
+
+    it 'crossfades the input with the whole round trip by mix:, linearly' do
+      fx = ->(s) { s.lp1(2000) }
+      dry = collect(1000.hz.sine, 9600)
+      wet = collect(1000.hz.sine.freq_shift(300) { |s| fx.(s) }, 9600)
+      y = collect(1000.hz.sine.freq_shift(300, mix: 0.25) { |s| fx.(s) }, 9600)
+      expect((y - (dry * 0.75 + wet * 0.25)).abs.max).to be < 1e-5
+      expect(collect(1000.hz.sine.freq_shift(300, mix: 0) { |s| fx.(s) }, 9600)).to eq(dry)
+    end
+
+    it 'takes a node mix and per-channel mixes, on mono and stereo inputs' do
+      dry = collect(1000.hz.sine, 9600)
+      wet = collect(1000.hz.sine.freq_shift(300, back: 250) { |s| s }, 9600)
+      node = collect(1000.hz.sine.freq_shift(300, back: 250, mix: 0.2.hz.ramp.at(0..1)) { |s| s }, 9600)
+      m = collect(0.2.hz.ramp.at(0..1), 9600)
+      expect((node - (dry * (1 - m) + wet * m)).abs.max).to be < 1e-5
+
+      l, r = collect_stereo(1000.hz.sine.freq_shift(300, back: 250, mix: MB::Sound.channels(0, 1)) { |s| s }, 9600)
+      expect(l).to eq(dry)
+      expect((r - wet).abs.max).to be < 1e-6
+
+      sl, sr = collect_stereo(1000.hz.sine.stereo.freq_shift(300, back: 250, mix: MB::Sound.spread(0..1)) { |s| s }, 9600)
+      expect(sl).to eq(dry)
+      expect((sr - wet).abs.max).to be < 1e-6
+    end
+
+    it 'delays the input by the latency the effect reports, as blend does' do
+      out = 1000.hz.sine.freq_shift(300, mix: 0.5) { |s| s.limit(ceiling: -6.db, lookahead: 0.005) }
+      src = 1000.hz.sine
+      wet = src.freq_shift(300) { |s| s.limit(ceiling: -6.db, lookahead: 0.005) }
+      expect(MB::Sound::GraphNode::BlendMethods.latency_of(wet, src)).to be >= 240 # (so the alignment is exercised)
+      ref = 1000.hz.sine.blend(0.5) { |s| s.freq_shift(300) { |x| x.limit(ceiling: -6.db, lookahead: 0.005) } }
+      expect(collect(out, 9600)).to eq(collect(ref, 9600))
+    end
+
+    it 'prints a block form with mix: back as Ruby that rebuilds it' do
+      build = -> { 1000.hz.sine.freq_shift(300, mix: MB::Sound.channels(0.25, 0.75)) { |s| s.lp1(2000) } }
+      code = build.().to_ruby
+      expect(code).to eq("1000.hz.sine.freq_shift(300, mix: per_channel(0.25, 0.75)) { |s|\n  s.lp1(2000)\n}")
+      expect(collect_stereo(MB::Sound.instance_eval(code), 4800)).to eq(collect_stereo(build.(), 4800))
+    end
+
+    it 'raises with a block that returns no effect, or settings the block form lacks' do
       expect { 100.hz.sine.shifted(10) { 5 } }.to raise_error(ArgumentError, /must return the effect/)
+      expect { 100.hz.sine.freq_shift(10, mix: 2) { |s| s } }.to raise_error(ArgumentError, /freq_shift mix is 0..1/)
+      expect { 100.hz.sine.freq_shift(10, output: MB::Sound.channels(:up, :down)) { |s| s } }.to raise_error(ArgumentError, /shifts by hz first/)
     end
   end
 end

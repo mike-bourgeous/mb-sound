@@ -96,8 +96,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `flanger(preset_or_rate, ...)` A flanger: a short swept delay with feedback
 - `rotary/rotary_speaker(preset, ...)` A rotary speaker: spinning horn and drum
 - `tremolo/amplitude_modulation/trem(rate, depth:, shape:, ...)` Tremolo: swings this signal's level down by depth: along an LFO
-- `freq_shift/frequency_shift(hz, output:, mix:)` Moves every frequency of this signal by hz (a frequency shifter)
-- `shifted/frequency_shifted(hz, &block)` Runs the block's effect between a shift up by hz and the same shift back down
+- `freq_shift/frequency_shift/frequency_shifted/shifted(hz, output:, mix:, ..., &block)` Moves every frequency of this signal by hz (a frequency shifter)
 - `feedback/fb(*args, compensate:, sustain:, &block)` Builds a feedback loop on this node from the block (a FeedbackLoop)
 
 ### Dynamics, loudness, mastering

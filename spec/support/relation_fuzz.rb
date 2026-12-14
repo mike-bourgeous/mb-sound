@@ -55,6 +55,12 @@ module RelationFuzz
     # product's two channels ran, and the regrouped channels computed
     # their block again (LaneGroup#hand_off_block)
     '((110.hz.saw.at(0.5).until(0.011) + 110.hz.triangle.at(0.2)) * (110.hz.saw.at(0.5) * 110.hz.saw.at(0.5).pan(-0.107)))',
+    # fuzz-meta-roundtrip-1, seed 811782 (:meta): the metadata this code
+    # draws puts { options: false } on the sum and on a limiter channel
+    # output that `.mono` prints as a whole; the check found both calls
+    # by the sum's one printed call (printed_metas_match? counts calls)
+    '(331.hz.square.pwm(0.434).at(0.5) * (RelationFuzz.sweep("limit (true peak, unlinked) after squeeze") + ' \
+    'RelationFuzz.sweep("filter(:highpass) modulated")).filter(:highpass, cutoff: 3.hz.lfo.at(752.442..3094.592), quality: 2.32))',
   ].freeze
 
   Expr = Struct.new(:kind, :args, :kids) do
@@ -493,6 +499,36 @@ module RelationFuzz
     given.select { |_, _, call| text.include?(call) }.map { |_, m, _| m.to_ruby }.sort
   end
 
+  # Whether +back+ (metas_of the graph +text+ loads as) is the metadata of
+  # +given+ that +text+ prints.  A call is found by its text, so equal
+  # calls given to several nodes count by occurrence: when more nodes got
+  # a call than +text+ prints it (the others have no code of their own,
+  # like a bundle's channels read as a whole), any of them may be the
+  # printed one (fuzz seed 811782: equal Hashes on a sum and on a
+  # limiter's channel output, which `.mono` prints as a whole).
+  def printed_metas_match?(given, text, back)
+    rest = back.dup
+    given.group_by { |_, _, call| call }.each do |call, group|
+      count = text.scan(call).length
+      next if count == 0
+
+      metas = group.map { |_, m, _| m.to_ruby }
+      take = [count, metas.length].min
+      if take == metas.length
+        metas.each { |m| (i = rest.index(m)) ? rest.delete_at(i) : (return false) }
+      else
+        # (metas differing only by their notes: the printed ones are any
+        # +take+ of them)
+        take.times do
+          i = rest.index { |m| metas.include?(m) } or return false
+          metas.delete_at(metas.index(rest[i]))
+          rest.delete_at(i)
+        end
+      end
+    end
+    rest.empty?
+  end
+
   # The metadata the nodes of +graph+ carry, as sorted Ruby text.
   def metas_of(graph)
     nodes = graph.respond_to?(:graph) ? graph.graph : [graph]
@@ -531,7 +567,7 @@ module RelationFuzz
     unless text.include?('FIXME') || text.start_with?('# inputs')
       MB::Sound.rewind
       back = metas_of(RecipeHelpers.eval_recipe(text))
-      return "to_ruby lost or changed metadata:\n  given #{want.inspect}\n  back  #{back.inspect}\n#{text}" unless back == want
+      return "to_ruby lost or changed metadata:\n  given #{want.inspect}\n  back  #{back.inspect}\n#{text}" unless printed_metas_match?(given, text, back)
     end
     begin
       doc = MB::Sound::GraphIO.dump(g)
@@ -541,7 +577,7 @@ module RelationFuzz
     MB::Sound.rewind
     want = printed_metas(given, doc)
     back = metas_of(MB::Sound::GraphIO.load(doc))
-    back == want ? nil : "a graph document lost or changed metadata:\n  given #{want.inspect}\n  back  #{back.inspect}"
+    printed_metas_match?(given, doc, back) ? nil : "a graph document lost or changed metadata:\n  given #{want.inspect}\n  back  #{back.inspect}"
   ensure
     MB::Sound.rewind
   end
