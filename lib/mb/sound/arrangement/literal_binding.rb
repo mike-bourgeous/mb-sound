@@ -633,8 +633,16 @@ module MB
         # knob's name, when it isn't the param's own; see #knob_name).
         def line(track, t, as: nil)
           return "bind #{track.inspect}, #{t.param.inspect}" if t.kind == :document
-          "bind #{track.inspect}, #{t.call_name}: #{t.arg.inspect}#{", nth: #{t.nth}" if t.nth > 0}#{", as: #{as.inspect}" if as}"
+          pair = "#{t.call_name}: #{t.arg.inspect}"
+          # (a call named like one of bind's own options, `.at(...)`, goes
+          # in braces: `bind :t, at: :frequency` read :frequency as a launch
+          # point; surface-hands-on-2's instrument sweep)
+          pair = "{ #{pair} }" if BIND_OPTIONS.include?(t.call_name.to_sym)
+          "bind #{track.inspect}, #{pair}#{", nth: #{t.nth}" if t.nth > 0}#{", as: #{as.inspect}" if as}"
         end
+
+        # The keywords of the console's `bind` (ArrangementMethods#bind).
+        BIND_OPTIONS = %i[nth as range at on in fade].freeze
 
         # The knob a binding of Target +t+ on track +track+ makes: the
         # param's name (`:"lead/attack"`), unless the graph +roots+ already
