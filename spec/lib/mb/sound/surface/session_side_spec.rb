@@ -437,6 +437,26 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(space.latest_value).to be_within(0.01).of(space.spec.value(0.75).to_f)
     end
 
+    # (a guard over the shipped effects: an insert never moves the patch's
+    # own params, and every knob it reads turns on the FX page)
+    it 'shows every shipped effect as an insert: the patch pages unchanged, every knob the insert reads on TRACK FX' do
+      plain = nil
+      problems = MB::Sound::Library.index.entries(kind: :effect).filter_map do |e|
+        s = insert_session(e)
+        side = described_class.new(s)
+        secs = side.sections(:pad)
+        plain ||= secs.except(:track_fx).transform_values { |v| v.map(&:label) }
+        info = MB::Sound::UI::Inspect::Gatherer.new.call(s, { track: :pad })
+        missing = info.knobs - secs.fetch(:track_fx, []).filter_map(&:knob)
+        moved = secs.except(:track_fx).transform_values { |v| v.map(&:label) } != plain
+        "#{e.head_path}: #{"knobs not on TRACK FX #{missing.inspect} " unless missing.empty?}#{'moved patch params' if moved}" if moved || !missing.empty?
+      ensure
+        s&.close
+        @sessions.delete(s)
+      end
+      expect(problems).to eq([])
+    end
+
     it 'binds an insert literal on its first touch once the gatherer hands out its line, with no surface change' do
       s = insert_session([->(g) { g.lp1(3000) }, ->(g) { g.lp1(5000) }])
       line = 'knob :"pad/fx/cutoff", (200.hz..8000.hz).at(3000.hz)'
