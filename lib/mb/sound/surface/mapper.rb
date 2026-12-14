@@ -69,6 +69,11 @@ module MB
         # Listening level drop of DIM (dB).
         DIM_DB = 20.0
 
+        # Sections a DESIGN page shows after its own: the FX page goes on
+        # into the track's effect insert (TRACK FX, after the patch's own
+        # effects; surface-design-params-1).
+        PAGE_FOLLOWS = { fx: :track_fx }.freeze
+
         # A watched fader counts as grabbed only after it moved this much
         # (0..1; his unit's faders step ~1/1000 and stick after a motor move,
         # so a light touch changes nothing: four steps are a real move).
@@ -174,7 +179,11 @@ module MB
               next [n, [k, :set]]
             end
 
-            k = @side.ring_kind(eb.knob, filter: eb.filter)
+            k = if eb.knob || !eb.respond_to?(:default) || eb.default.nil?
+                  @side.ring_kind(eb.knob, filter: eb.filter)
+                else
+                  RingStyle.kind(eb.default, filter: eb.filter, name: eb.label.split.last) # (an unbound param: the knob it would make)
+                end
             [n, [k, k == :generic ? :generic : :param]]
           end
         end
@@ -303,6 +312,8 @@ module MB
           @out = out
           @focus_hooks = [].freeze
           @idle_track = false
+          @binding = {} # (bind knob name => the latest move while its bind runs)
+          @fixed_said = nil
           @rings_out = rings_out
           @ring_table = ring_table
           @lock = Mutex.new
@@ -380,6 +391,8 @@ module MB
             @last_diff = now
             enqueue { poll_diff }
             enqueue { refresh } if !@fixed_track && @side.inspected_track && @side.inspected_track != @track
+            # (a bind's rebuild landed, a new instrument: the pages again)
+            enqueue { refresh if @track && @side.respond_to?(:sections_changed?) && @side.sections_changed?(@track) }
           end
         end
 
@@ -387,8 +400,25 @@ module MB
         # (labels nil where nothing is bound).
         def columns
           b = @lock.synchronize { @bindings.transform_values(&:dup) }
-          (1..8).map { |n| [n, b[:faders][n]&.label, b[:encoders][n]&.label] }
+          (1..8).map { |n| [n, shown_label(b[:faders][n]), shown_label(b[:encoders][n])] }
         end
+
+        # True while DESIGN shows track +name+ (UI::Design.designing?: a
+        # rebuild there lands on the next beat).
+        def designing?(name) = !@focus.tracks? && !name.nil? && @track == name.to_sym
+
+        # A column's label: an unbound param's ends in UNBOUND (its first
+        # touch binds it), a fixed one's in FIXED.
+        def shown_label(b)
+          return nil unless b
+          return b.label if b.knob || !b.respond_to?(:bind)
+
+          "#{b.label}#{b.bind ? UNBOUND : FIXED}"
+        end
+
+        # Marks on labels (see #shown_label; the panel map's legend).
+        UNBOUND = '*'
+        FIXED = '#'
 
         # "DESIGN  FILTER columns (bass)" for the pane and status.
         def title
@@ -400,7 +430,7 @@ module MB
           end
           return "#{@focus.name.to_s.upcase}  #{name}  (no track: design :name, or surface.focus :design, track: :name)" unless @track
 
-          view = p&.kind == :section && @sections.fetch(p.section, []).length <= 7 ? 'fits' : @view.to_s
+          view = p&.kind == :section && page_entries(p.section).length <= 7 ? 'fits' : @view.to_s
           "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})"
         end
 
@@ -458,7 +488,7 @@ module MB
           if p && @track
             if p.kind == :section
               @sections = @side.sections(@track)
-              list = @sections.fetch(p.section, [])
+              list = page_entries(p.section)
               cols = p.eight ? 8 : 7
               if @view == :wide
                 (1..cols).each { |n| faders[n] = list[@offset + n - 1] }
@@ -479,9 +509,9 @@ module MB
             next if n == 8 && !(p&.eight)
 
             fb = faders[n]
-            @model.set(FADER_IDS[n], (fb && @side.position(fb.knob)) || 0.0, jump: true)
+            @model.set(FADER_IDS[n], (fb && place(fb)) || 0.0, jump: true)
             eb = encoders[n]
-            @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
+            @model.set(ENCODER_IDS[n], (eb && place(eb)) || 0.0)
           end
           unless p&.eight
             @model.set(:fader8, @side.level_position, jump: true)
@@ -625,6 +655,7 @@ module MB
             return
           end
           b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[n] } or return
+          return touch_unbound(b, e.value) unless b.knob
           if c.fader? && @focus.tracks? && watching? && !@latched[@focus.name][n]
             # (a watched fader: a grab after a real move latches it out of watch)
             last = @watched_at[n]
@@ -649,6 +680,59 @@ module MB
               @lock.synchronize { @follow[n] = [t, e.value] }
             end
           end
+        end
+
+        # A move of a param no knob drives yet (SessionSide::Binding#bind):
+        # the first touch binds it (the inspector's bind line: a playing
+        # track rebuilds at its launch point, one that isn't takes it at its
+        # next launch) on the worker, then turns the new knob to where the
+        # control went last; a fixed param says why once.
+        def touch_unbound(b, v)
+          unless b.bind
+            say("#{b.label} is #{b.fixed}") unless @fixed_said.equal?(b)
+            @fixed_said = b
+            return
+          end
+          first = @lock.synchronize do
+            f = !@binding.key?(b.bind_knob)
+            @binding[b.bind_knob] = v
+            f
+          end
+          return unless first
+
+          say("binding #{b.label}: #{b.bind}")
+          enqueue { finish_bind(b) }
+        end
+
+        # (on the worker) The bind, then the latest move.
+        def finish_bind(b)
+          t0 = @clock.call
+          knob, out = @side.bind(b)
+          v = @lock.synchronize { @binding.delete(b.bind_knob) }
+          unless knob
+            say("#{b.label}: #{out}")
+            return
+          end
+          bound = b.with(knob: knob, bind: nil)
+          @lock.synchronize do
+            @bindings = @bindings.transform_values { |h| h.transform_values { |x| x.equal?(b) ? bound : x } }
+          end
+          now = @clock.call
+          preview(knob, v, now) if v
+          @lock.synchronize do
+            @gestures[knob] = now
+            @gesture_due = now + GAP if now + GAP < @gesture_due
+            @touched[knob] = now
+          end
+          say("#{b.label} is knob #{knob.inspect} (#{((now - t0) * 1000).round} ms; #{out.to_s.include?('next launch') ? 'its next launch plays it' : 'the track rebuilds at its launch point'})")
+        rescue StandardError => e
+          @lock.synchronize { @binding.delete(b.bind_knob) }
+          say("#{b.label}: #{e.message}")
+        end
+
+        # Where a binding's control shows (see SessionSide#binding_position).
+        def place(b)
+          @side.respond_to?(:binding_position) ? @side.binding_position(b) : @side.position(b.knob)
         end
 
         # A relative control's steps (an encoder sending increments and
@@ -967,12 +1051,21 @@ module MB
           end
         end
 
+        # The gathered params a DESIGN page of +section+ shows: the
+        # section's, then those of the section following it there
+        # (PAGE_FOLLOWS).
+        def page_entries(section)
+          list = @sections.fetch(section, [])
+          after = PAGE_FOLLOWS[section]
+          after && @sections.key?(after) ? list + @sections[after] : list
+        end
+
         def choose_page(i)
           return if i >= @focus.pages.length
           return say('no track to design: design :name (or surface.focus :design, track: :name)') unless @track || i != @page_index
 
           if i == @page_index && page&.kind == :section
-            n = @sections.fetch(page.section, []).length
+            n = page_entries(page.section).length
             if n <= 7
               say("#{page.name.to_s.upcase} fits (#{n} params)")
               return

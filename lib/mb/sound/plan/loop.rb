@@ -1,4 +1,5 @@
 require_relative '../fast_loop'
+MB::Sound::StaleExtension.guard(MB::Sound::FastLoop) if defined?(MB::Sound::StaleExtension) # (a stale build: a clear load error)
 
 module MB
   module Sound

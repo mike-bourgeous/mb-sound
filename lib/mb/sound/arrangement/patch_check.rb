@@ -76,7 +76,7 @@ module MB
         # for it (the params, sections, and knobs of what it will play).
         # A patch track's patch is built from its clip (else PROBE) as a
         # check builds it, with the random state kept, once per patch and
-        # clip, and never played; a graph track gives its graph.  Nil for
+        # clip (its effect insert too), and never played; a graph track gives its graph.  Nil for
         # no such track, or a patch that doesn't build from what it has.
         def idle_graph(name)
           tr = @mutex.synchronize { @tracks[name] } or return nil
@@ -85,24 +85,25 @@ module MB
           clip = tr.clip
           @idle_lock.synchronize do
             hit = @idle_graphs[name]
-            return hit[2] if hit && hit[0].equal?(tr.patch) && hit[1].equal?(clip)
+            return hit[3] if hit && hit[0].equal?(tr.patch) && hit[1].equal?(clip) && hit[2].equal?(tr.fx)
 
-            graph = idle_build(tr.patch, clip)
+            graph = idle_build(tr, clip)
             names = @mutex.synchronize { @tracks.keys }
             @idle_graphs.select! { |n, _| names.include?(n) }
-            @idle_graphs[name] = [tr.patch, clip, graph] if graph
+            @idle_graphs[name] = [tr.patch, clip, tr.fx, graph] if graph
             graph
           end
         end
 
-        # (see #idle_graph) +patch+ built from +clip+, else PROBE; nil when
-        # neither builds.
-        def idle_build(patch, clip)
+        # (see #idle_graph) track +tr+'s build (its patch through its effect
+        # insert, as Track#build plays it: the insert's nodes marked apart,
+        # Fx.insert_nodes) from +clip+, else PROBE; nil when neither builds.
+        def idle_build(tr, clip)
           [clip, PatchCheck.probe].compact.uniq.each do |source|
             g = begin
               MB::Sound.keeping_random_state do
                 Session.with_context(session: @session) do
-                  GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { patch.call(source) }
+                  GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(source) }
                 end
               end
             rescue ScriptError, StandardError

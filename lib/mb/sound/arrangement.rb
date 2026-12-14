@@ -65,7 +65,7 @@ module MB
         # The track's graph for +clip+: its patch, through its effect
         # insert (+fx+, see Arrangement::Fx).
         def build(clip)
-          Fx.apply(fx, patch.call(clip))
+          Fx.apply_marked(fx, patch.call(clip)) # (marked: the inspector shows the insert apart)
         end
 
         # +clip+ on the track's clock (the same clocked copy each time, so

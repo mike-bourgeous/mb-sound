@@ -37,6 +37,7 @@ module MB
           @gone = false
           @follow_ui = false
           @restyler = nil
+          @setup_failed = nil
           @ring_styles = :design
           @rings = nil
         end
@@ -131,6 +132,7 @@ module MB
           @link = Surface::Link.new(pr, name, api: api)
           start_restyler
           @args = { name: name, api: api, profile: learned ? pr : profile, track: track }
+          @setup_failed = nil
           @gone = false
           @hello = @link.model.on_event { |e| @link.model.resync if e.type == :hello }
           @setup_line = setup ? 'setting the device up...' : nil
@@ -302,7 +304,8 @@ module MB
           return 'surface: none connected (surface "BCF2000" connects one; help :surface)' unless @link
 
           m = @link.model.snapshot
-          lines = ["surface: #{@link.profile.name} on #{@link.name}#{' (gone: the port or bridge ended)' if @link.ended?}"]
+          lines = ["surface: #{@link.profile.name} on #{@link.name}#{' (gone: the port or bridge ended)' if @link.ended?}" \
+                   "#{"; setup FAILED: #{@setup_failed[0, 160]} (no mapping runs; surface.reload tries again)" if @setup_failed}"]
           lines.concat(@link.profile.status.map { |l| "  #{l}" })
           lines << "  #{@setup_line}" if @setup_line
           lines << "  focus #{@mapper.title}#{"; #{@mapper.message}" if @mapper.message}" if @mapper
@@ -472,6 +475,21 @@ module MB
           Surface::RingView.new(setting: setting, rows: rows)
         end
 
+        # (a profile without a setup to do says nothing: a learned controller)
+        def setup_ok?(line) = line.nil? || line.to_s.start_with?('sysex: sent')
+
+        # Says once, on the console, that the setup failed and why, with the
+        # line to type when the route loses SysEx (PipeWire's JACK bridge of
+        # ALSA MIDI); no mapping runs until a setup works (surface.reload).
+        def setup_failed(link, why)
+          @setup_failed = why.to_s
+          hint = if link.input.api == :jack && link.name.to_s.include?('Midi-Bridge')
+                   "; PipeWire's JACK route loses SysEx: surface #{@args[:name].to_s.inspect}, api: :alsa"
+                 end
+          Internal.console_puts("surface: setup FAILED on #{link.name}: #{why.to_s.sub(/[.\s]+\z/, '')}#{hint}.  " \
+                                "No mapping runs: the unit's preset is not known to be mb-sound's.")
+        end
+
         def need_link
           raise ArgumentError, 'no surface connected (surface "BCF2000" connects one)' unless @link
         end
@@ -498,9 +516,16 @@ module MB
               line = full ? link.profile.setup(link) : link.profile.reload(link)
               link.model.resync
               @setup_line = line
-              focus(:design, track: then_focus) if full && @link.equal?(link) && @mapper.nil?
+              if setup_ok?(line)
+                @setup_failed = nil
+                Internal.console_puts("surface: #{link.name} is set up: #{link.profile.status.first}; #{line}")
+                focus(:design, track: then_focus) if @link.equal?(link) && @mapper.nil?
+              else
+                setup_failed(link, line)
+              end
             rescue StandardError => e
               @setup_line = "setup failed: #{e.message}"
+              setup_failed(link, e.message)
             end
           end
         end
@@ -511,6 +536,9 @@ module MB
         def console
           @console ||= Console.new
         end
+
+        # The Console if one was made, else nil (asking makes none).
+        def current_console = @console
 
         # Disconnects and forgets the console (specs).
         def reset
