@@ -1,7 +1,7 @@
 RSpec.describe(MB::Sound::FastReverb::Network) do
   # A small random network config (lines, stages) with every feature
   # optionally switched on.
-  def config(lines: 4, stages: 2, feedback: true, diff_mod: false, fdn_mod: false, damp: false, seed: 3, extra: 0, diff_shape: 3, fdn_shape: 0, drive_mode: 0, dynamics: false)
+  def config(lines: 4, stages: 2, feedback: true, diff_mod: false, fdn_mod: false, damp: false, seed: 3, extra: 0, diff_shape: 3, fdn_shape: 0, drive_mode: 0, dynamics: false, drain: 5.0, fade: 24, hold: 48, top: true)
     rng = Random.new(seed)
     sn = lines * stages
     taps = Array.new(lines) { rng.rand(20..60) }
@@ -38,6 +38,14 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       fdn_phase: Array.new(lines) { rng.rand },
       shimmer_phase: Array.new(lines) { |i| i.to_f / lines },
       dynamics: dynamics,
+      shift_coeffs: MB::Sound::Filter::HilbertIIR.new(sample_rate: 48000).allpass_coefficients.to_a,
+      shift_scale: Array.new(lines) { |i| (i.even? ? 1.0 : -1.0) * (1 + 0.1 * i) },
+      diff_shift_scale: Array.new(sn) { |i| (i.even? ? -1.0 : 1.0) * (1 + 0.05 * i) },
+      shift_drain: drain,
+      shift_top: top ? MB::Sound::Filter::Cookbook.new(:lowpass, 48000, 22000, quality: Math.sqrt(0.5)).then { |f| [f.b0, f.b1, f.b2, f.a1, f.a2] } : [],
+      shift_fade: fade,
+      shift_guard: 0.02,
+      shift_hold: hold,
     }
   end
 
@@ -45,7 +53,7 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
   def params(**over)
     p = {
       diffusion_depth: 0, diffusion_rate: 0, depth: 0, rate: 0, lowpass: 0, highpass: 0,
-      drive: 0, shimmer: 0, shimmer_ratio: 2.0, freeze: 0, stretch: 1.0, crush: 0, duck: 0, gate: 0, threshold: 0.1,
+      drive: 0, shimmer: 0, shimmer_ratio: 2.0, freeze: 0, stretch: 1.0, crush: 0, duck: 0, gate: 0, threshold: 0.1, shift: 0, diffusion_shift: 0,
     }.merge(over)
     MB::Sound::GraphNode::Reverb::Network::PARAMS.map { |name, _| p.fetch(name) }
   end
@@ -118,6 +126,56 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     compare(config(dynamics: true), par)
   end
 
+  it 'matches the Ruby mirror with frequency shifts (reverb-shift-1)' do
+    compare(config(lines: 8), params(shift: 300.5))
+    compare(config, params(diffusion_shift: 1200))
+    compare(config(drain: 0, top: false), params(shift: -900, diffusion_shift: 40))
+    compare(config(stages: 0), params(shift: 2000))
+    compare(config(feedback: false), params(diffusion_shift: 700))
+    compare(config(fdn_mod: true), params(shift: 500, depth: 2, rate: 50, lowpass: 3000, highpass: 120, drive: 3, shimmer: 0.6, crush: 6, freeze: 0.5))
+  end
+
+  it 'fades shifts in and out by value and matches the mirror (reverb-shift-1)' do
+    # A knob at 0, moving away, briefly back, away, and back for longer than
+    # the hold and fade
+    pattern = ->(t) { t < 50 || t >= 140 && t < 200 || t >= 260 ? 0.0 : (t < 100 ? 800.0 : (t < 120 ? 0 : -500.0)) }
+    par_for = -> {
+      clock = 0
+      ->(count) {
+        v = Numo::SFloat.cast(Array.new(count) { |i| pattern.(clock + i) })
+        clock += count
+        params(shift: v, diffusion_shift: v * 0.5)
+      }
+    }
+    blocks = [37, 64, 1, 200, 16, 100]
+    cfg = config
+    Numo::NArray.srand(5)
+    c = run(described_class, cfg, blocks, par_for.(), cfg[:lines])
+    Numo::NArray.srand(5)
+    r = run(MB::Sound::GraphNode::Reverb::Network::RubyKernel, cfg, blocks, par_for.(), cfg[:lines])
+    expect(c.map(&:to_a)).to eq(r.map(&:to_a))
+    Numo::NArray.srand(5)
+    plain = run(described_class, cfg, blocks, params, cfg[:lines])
+    # Before the knob moves, the samples are those of no shift at all
+    expect(c.map { |v| v[0...50].to_a }).to eq(plain.map { |v| v[0...50].to_a })
+    expect(c.map { |v| v[60..].to_a }).not_to eq(plain.map { |v| v[60..].to_a })
+  end
+
+  it 'runs no shifter while a shift is 0, a number or a buffer of zeros (reverb-shift-1)' do
+    cfg = config(fdn_mod: true, lines: 8)
+    Numo::NArray.srand(5)
+    a = run(described_class, cfg, [400, 77], params(depth: 2, rate: 50, lowpass: 3000, drive: 2), 8)
+    Numo::NArray.srand(5)
+    b = run(described_class, cfg, [400, 77], ->(count) { params(depth: 2, rate: 50, lowpass: 3000, drive: 2, shift: Numo::SFloat.zeros(count), diffusion_shift: -0.0) }, 8)
+    expect(a.map(&:to_a)).to eq(b.map(&:to_a))
+
+    # A shift elsewhere in the network's life leaves no trace once it has
+    # faded out and the lines have emptied: the shifters restart cleared
+    Numo::NArray.srand(5)
+    c = run(described_class, cfg, [400, 77], ->(count) { params(depth: 2, rate: 50, lowpass: 3000, drive: 2, shift: count == 77 ? 0 : 0.0) }, 8)
+    expect(c.map(&:to_a)).to eq(a.map(&:to_a))
+  end
+
   it 'gives the same samples at every block size' do
     cfg = config(diff_mod: true, fdn_mod: true, lines: 8)
     par = params(diffusion_depth: 2, diffusion_rate: 400, depth: 5, rate: 333, lowpass: 4000, drive: 2, shimmer: 0.3)
@@ -130,6 +188,19 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     expect(ref[0].abs.max).to be > 0
   end
 
+  it 'gives the same samples at every block size with shifts fading in and out (reverb-shift-1)' do
+    cfg = config(fdn_mod: true, lines: 8)
+    shift = Numo::SFloat.cast(Array.new(2000) { |t| t < 300 || t >= 1000 ? 0.0 : 700.0 })
+    [[1] * 300 + [1700], [7] * 285 + [5], [16] * 125, [1999, 1], [333, 667, 1000]].each do |blocks|
+      done = 0
+      par = ->(count) { p = params(depth: 3, rate: 200, shift: shift[done...(done + count)].dup, diffusion_shift: shift[done...(done + count)] * -2); done += count; p }
+      split = run_split(cfg, par, blocks, 8)
+      done = 0
+      whole = run_split(cfg, par, [2000], 8)
+      expect(split).to eq(whole)
+    end
+  end
+
   def run_split(cfg, par, blocks, lines)
     total = blocks.sum
     rng = Random.new(9)
@@ -138,7 +209,7 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     done = 0
     blocks.flat_map { |count|
       outs = Array.new(lines) { Numo::SFloat.zeros(count) }
-      net.process(input.map { |c| c[done...(done + count)].dup }, outs, par, count)
+      net.process(input.map { |c| c[done...(done + count)].dup }, outs, par.respond_to?(:call) ? par.call(count) : par, count)
       done += count
       [outs.map(&:dup)]
     }.then { |list| list.transpose.map { |c| c[0].concatenate(*c[1..]) } }
@@ -177,7 +248,32 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     expect(energy[2]).to be_within(energy[0] * 0.01).of(energy[0])
   end
 
+  it 'keeps a frozen network bounded with a frequency shift (the drains and power guard; reverb-shift-1)' do
+    [30, 300].each do |hz|
+      cfg = config(lines: 4, stages: 1)
+      net = described_class.new(cfg)
+      Numo::NArray.srand(1)
+      imp = Numo::SFloat.new(2000).rand(-1, 1)
+      outs = Array.new(4) { Numo::SFloat.zeros(2000) }
+      net.process([imp, 0, 0, 0], outs, params(shift: hz), 2000)
+
+      # (without the top drain and the guard, the leftover sidebands added
+      # up and this frozen network of 0.4-1.2 ms loops grew without bound:
+      # millions of times the energy in 2 s at 300 Hz)
+      energy = Array.new(8) {
+        outs = Array.new(4) { Numo::SFloat.zeros(4800) }
+        net.process([1, 1, 1, 1], outs, params(freeze: 1, shift: hz), 4800)
+        outs.sum { |o| (Numo::DFloat.cast(o) ** 2).sum }
+      }
+      expect(energy[0]).to be > 1e-6
+      energy.each_cons(2) { |a, b| expect(b).to be <= a * 1.01 }
+    end
+  end
+
   it 'refuses bad configs' do
+    expect { described_class.new(config.merge(shift_coeffs: [0.5] * 3)) }.to raise_error(ArgumentError, /shift_coeffs/)
+    expect { described_class.new(config.merge(shift_scale: [1.0])) }.to raise_error(ArgumentError, /shift_scale/)
+    expect { described_class.new(config.merge(shift_fade: 0)) }.to raise_error(ArgumentError, /fade/)
     expect { described_class.new(config.merge(lines: 3)) }.to raise_error(ArgumentError, /power of two/)
     expect { described_class.new(config.merge(diff_order: [9] * 8)) }.to raise_error(ArgumentError, /out of range/)
     expect { described_class.new(config.reject { |k, _| k == :gain }) }.to raise_error(ArgumentError, /gain/)

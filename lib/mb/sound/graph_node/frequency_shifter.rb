@@ -247,75 +247,80 @@ module MB
           hs = signal_values(hz, n)
           ms = signal_values(mix, n)
           cb = coeffs.to_a
-          bc = cb[0, sections]
-          bs = cb[sections, sections]
           st = state.to_a
-          cx = st[0, sections]
-          cy = st[sections, sections]
-          sx = st[2 * sections, sections]
-          sy = st[3 * sections, sections]
-
-          phase = st[4 * sections]
-          phase = 0.0 unless phase >= 0.0 && phase < 1.0
+          st[4 * sections] = 0.0 unless st[4 * sections] >= 0.0 && st[4 * sections] < 1.0
           fk = st[4 * sections + 1]
-          fk = fk >= 0 && fk < Filter::SVF::FLUSH_GRID ? fk.to_i : 0
-          flush = Filter::SVF::FLUSH
+          st[4 * sections + 1] = fk >= 0 && fk < Filter::SVF::FLUSH_GRID ? fk.to_i : 0
 
           step = sign.to_f / rate
-          two_pi = 2.0 * Math::PI
           i = 0
           while i < n
-            xi = value_at(xs, i)
-
-            u = xi
-            j = 0
-            while j < sections
-              y = bc[j] * (cy[j] - u) + cx[j]
-              cx[j] = u
-              cy[j] = y
-              u = y
-              j += 1
-            end
-            re = u
-
-            u = xi
-            j = 0
-            while j < sections
-              y = bs[j] * (sy[j] - u) + sx[j]
-              sx[j] = u
-              sy[j] = y
-              u = y
-              j += 1
-            end
-            im = u
-
-            angle = two_pi * phase
-            w = re * Math.cos(angle) - im * Math.sin(angle)
-            m = value_at(ms, i)
-            out[i] = (1.0 - m) * xi + m * w
-
-            f = value_at(hs, i)
-            f = 0.0 if f.nan?
-            phase = phase + f * step
-            phase = phase - phase.floor
-            phase = 0.0 unless phase >= 0.0 && phase < 1.0
-
-            fk += 1
-            if fk >= Filter::SVF::FLUSH_GRID
-              fk = 0
-              [cx, cy, sx, sy].each do |a|
-                a.length.times { |k| v = a[k]; a[k] = 0.0 if !v.finite? || v.abs < flush }
-              end
-            end
+            out[i] = step_ruby(st, cb, sections, value_at(xs, i), value_at(hs, i), value_at(ms, i), step)
             i += 1
           end
 
-          state[0...sections] = cx
-          state[sections...(2 * sections)] = cy
-          state[(2 * sections)...(3 * sections)] = sx
-          state[(3 * sections)...(4 * sections)] = sy
-          state[4 * sections] = phase
-          state[4 * sections + 1] = fk.to_f
+          state[0...(4 * sections + 1)] = st[0...(4 * sections + 1)]
+          state[4 * sections + 1] = st[4 * sections + 1].to_f
+          out
+        end
+
+        # One sample of the shifter (mb_freq_shift_step in
+        # ext/mb/sound/include/mb_freq_shift.h, the same double operations):
+        # +st+ is the state as a Ruby Array (4 * +sections+ allpass values,
+        # the phase in cycles, the flush grid count as an Integer), changed
+        # in place; +cb+ the coefficients (the cosine chain's, then the sine
+        # chain's), +xi+ the input, +f+ the shift in Hz (NaN reads as 0), +m+
+        # the mix, +step+ the direction over the sample rate.  Returns the
+        # output in double.  Shared by .process_ruby and the reverb's mirror
+        # (Reverb::Network::RubyKernel).
+        def self.step_ruby(st, cb, sections, xi, f, m, step)
+          u = xi
+          j = 0
+          while j < sections
+            y = cb[j] * (st[sections + j] - u) + st[j]
+            st[j] = u
+            st[sections + j] = y
+            u = y
+            j += 1
+          end
+          re = u
+
+          u = xi
+          s0 = 2 * sections
+          s1 = 3 * sections
+          j = 0
+          while j < sections
+            y = cb[sections + j] * (st[s1 + j] - u) + st[s0 + j]
+            st[s0 + j] = u
+            st[s1 + j] = y
+            u = y
+            j += 1
+          end
+          im = u
+
+          phase = st[4 * sections]
+          angle = 2.0 * Math::PI * phase
+          w = re * Math.cos(angle) - im * Math.sin(angle)
+          out = (1.0 - m) * xi + m * w
+
+          f = 0.0 if f.nan?
+          phase = phase + f * step
+          phase = phase - phase.floor
+          phase = 0.0 unless phase >= 0.0 && phase < 1.0
+          st[4 * sections] = phase
+
+          fk = st[4 * sections + 1] + 1
+          if fk >= Filter::SVF::FLUSH_GRID
+            fk = 0
+            flush = Filter::SVF::FLUSH
+            k = 0
+            while k < 4 * sections
+              v = st[k]
+              st[k] = 0.0 if !v.finite? || v.abs < flush
+              k += 1
+            end
+          end
+          st[4 * sections + 1] = fk
           out
         end
 
