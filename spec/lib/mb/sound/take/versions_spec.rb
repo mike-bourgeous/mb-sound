@@ -9,6 +9,7 @@ RSpec.describe(MB::Sound::Take::Versions) do
   end
 
   it 'gives the running code and format versions' do
+    described_class.dirty # (the lookup #prefetch runs; #current never waits for it)
     v = described_class.current
     expect(v.keys).to eq(%i[commit dirty mb_sound graph_format library_format])
     expect(v[:mb_sound]).to eq(MB::Sound::VERSION)
@@ -19,6 +20,29 @@ RSpec.describe(MB::Sound::Take::Versions) do
       expect(v[:dirty]).to eq(true).or eq(false)
     end
     expect(described_class.current(dirty: false)[:dirty]).to eq(nil)
+  end
+
+  it 'never waits for the uncommitted-changes lookup when a take saves (dirty: nil until it is done)' do
+    vs = described_class
+    known, value, thread = %i[@dirty_known @dirty @prefetch].map { |k| vs.instance_variable_get(k) }
+    gate = Queue.new
+    vs.instance_variable_set(:@dirty_known, false)
+    vs.instance_variable_set(:@prefetch, nil)
+    allow(vs).to receive(:lookup_dirty) { gate.pop(timeout: 3); true } # (a slow git status)
+    prefetch = vs.prefetch
+    t = MB::Sound::Take.new(session: session)
+    started = MB::U.clock_now
+    text = t.to_ruby
+    expect(MB::U.clock_now - started).to be < 2
+    expect(text[/^  versions: .*$/]).to include('dirty: nil')
+    expect(vs.prefetch).to eq(nil) # (one lookup at a time)
+    gate << :go
+    prefetch.join(5)
+    expect(t.to_ruby[/^  versions: .*$/]).to include('dirty: true')
+  ensure
+    gate << :go
+    prefetch&.join(5)
+    { :@dirty_known => known, :@dirty => value, :@prefetch => thread }.each { |k, v| vs.instance_variable_set(k, v) }
   end
 
   it 'writes the versions into the take header as Ruby that reads back as the same Hash' do
