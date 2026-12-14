@@ -9,8 +9,10 @@ module MB
       # have loop ops: arithmetic (Mixer, Multiplier, Constant, / and **),
       # shapers (softclip, clip, abs, quantize, antialiased or not), delays
       # (`fb.delay(t)`, any interpolation; constant, moving, or tempo-synced
-      # times), and SVF filters (`filter(:lowpass, cutoff:, quality:)`, any
-      # type; cutoff, quality, and gain may move).  Nodes that don't depend
+      # times), SVF filters (`filter(:lowpass, cutoff:, quality:)`, any
+      # type; cutoff, quality, and gain may move), biquads, lp4/diode
+      # ladders, and frequency shifters (`freq_shift(hz)`, each repeat
+      # shifted once more).  Nodes that don't depend
       # on +fb+ (the input, LFOs, envelopes, MIDI controls, delay times,
       # cutoffs) can be anything: the graph computes them a block at a time
       # and the loop reads them per sample.
@@ -378,7 +380,7 @@ module MB
         end
 
         # What runs inside a feedback loop, for messages.
-        LOOP_OPS = 'delays, arithmetic, shapers, SVF and biquad filters, and lp4/diode ladders run inside loops'
+        LOOP_OPS = 'delays, arithmetic, shapers, SVF and biquad filters, frequency shifters, and lp4/diode ladders run inside loops'
 
         # The message for a loop that can't run one sample at a time
         # because of +e+ (a Plan::Unsupported): names the DSL method and
@@ -554,12 +556,12 @@ module MB
         # loop would count in both parts.  That is the complex loop exactly
         # for loops of delays, real gains, sums, and filters (linear with
         # real coefficients) on complex signals; antialiased shapers,
-        # biquads, and four-poles raise.  Once an input has been complex the
+        # biquads, four-poles, and frequency shifters raise.  Once an input has been complex the
         # loop stays complex (an imaginary tail rings on; a real input then
         # gives an imaginary part of 0).
         def run_complex(n, ring_start)
           unless @imag_state
-            bad = @program.ops.find { |op| op.is_a?(Plan::Op::Shape) || op.is_a?(Plan::Loop::Op::Biquad) || op.is_a?(Plan::Op::FourPole) }
+            bad = @program.ops.find { |op| op.is_a?(Plan::Op::Shape) || op.is_a?(Plan::Loop::Op::Biquad) || op.is_a?(Plan::Op::FourPole) || op.is_a?(Plan::Loop::Op::FreqShift) }
             raise ArgumentError, "Feedback loops take complex signals only through delays, gains, sums, and SVF filters (not #{Plan.node_label(bad.node)})" if bad
 
             @imag_state = initial_imag_state
@@ -760,6 +762,7 @@ module MB
             when Plan::Op::Shape then op.shaper.plan_state.dup
             when Plan::Loop::Op::Biquad then op.loop_snapshot
             when Plan::Op::FourPole then [op.filter.instance_variable_get(:@state).dup, op.filter.instance_variable_get(:@cutoff), op.filter.instance_variable_get(:@resonance)]
+            when Plan::Loop::Op::FreqShift then op.shifter.loop_kernel_args[2].dup
             when Plan::Loop::Op::Svf then op.filter.instance_variable_get(:@state).dup
             when Plan::Loop::Op::LoopHistory then op.state.dup
             end
@@ -790,6 +793,10 @@ module MB
               op.filter.instance_variable_get(:@state).replace(st)
               op.filter.instance_variable_set(:@cutoff, fc)
               op.filter.instance_variable_set(:@resonance, res)
+              k += 1
+              next
+            when Plan::Loop::Op::FreqShift
+              op.shifter.loop_kernel_args[2][true] = states[k]
               k += 1
               next
             end

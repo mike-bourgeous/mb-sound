@@ -339,4 +339,62 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
       expect { 100.hz.sine.freq_shift(10, output: MB::Sound.channels(:up, :down)) { |s| s } }.to raise_error(ArgumentError, /shifts by hz first/)
     end
   end
+
+  # freq-shift-2: the shifter is a loop op (Plan::Loop::Op::FreqShift,
+  # OP_FREQ_SHIFT in fast_loop), so each repeat of a feedback delay is
+  # shifted once more (a spiral)
+  describe 'inside feedback loops' do
+    let(:period) { 2000 }
+    let(:burst) { -> { 1000.hz.sine.at(0.5).until(0.02).and_then(0.constant) } }
+
+    it 'equals the written-out echoes, each shifted once more' do
+      loop = burst.().feedback(compensate: false) { |fb, x| x + fb.delay(period.samples, smoothing: false).freq_shift(30) * 0.7 }
+      terms = [burst.()]
+      (1..6).each do |k|
+        s = burst.()
+        k.times { s = s.delay(period.samples, smoothing: false).freq_shift(30) }
+        terms << s * 0.7**k
+      end
+      written = terms.reduce(:+)
+
+      n = 7 * period
+      a = collect(loop, n)
+      b = collect(written, n)
+      expect(a.length).to eq(n)
+      expect(db((a - b).abs.max / b.abs.max)).to be < -100
+
+      # (the fourth echo 120 Hz up)
+      seg = a[(4 * period)...(4 * period + 960)]
+      expect(amplitude(seg, 1120)).to be > 10 * amplitude(seg, 1000)
+    end
+
+    it 'runs in the delay insert form' do
+      ins = collect(burst.().delay(period.samples, feedback: 0.7, dry: 1) { |d| d.freq_shift(-40) }, 4 * period)
+      seg = ins[(3 * period)...(3 * period + 960)]
+      expect(amplitude(seg, 880)).to be > 10 * amplitude(seg, 1000)
+    end
+
+    it 'gives the same samples at any buffer size, in C and in the Ruby mirror' do
+      build = -> {
+        burst.().feedback { |fb, x| (x + fb.delay(0.01).freq_shift(3.hz.lfo.at(-60..90), mix: 0.5.hz.lfo.at(0.5..1)) * 0.8).filter(:lowpass, cutoff: 3000, quality: 0.7) }
+      }
+      ref = collect(build.(), 6000)
+      expect(collect(build.(), 6000, [367, 1, 128])).to eq(ref)
+      expect(MB::Sound::Kernels.with(:ruby) { collect(build.(), 6000, 300) }).to eq(ref)
+      expect(MB::Sound::Kernels.with(:check) { collect(build.(), 6000, 500) }).to eq(ref)
+    end
+
+    it 'boosts no sustain with a shifter on the loop (flat cuts only)' do
+      l = 110.hz.saw.until(0.01).and_then(0.constant).feedback { |fb, x|
+        x + fb.delay(110.hz.period).filter(:lowpass, cutoff: 220, quality: 0.7).freq_shift(5) * 0.9
+      }
+      collect(l, 4800)
+      expect(l.sustain_ratio).to be <= 1.0
+    end
+
+    it 'raises for complex loop signals' do
+      c = 1000.hz.sine.until(0.01).hilbert_iir.feedback { |fb, x| x + fb.delay(0.01).freq_shift(10) * 0.5 }
+      expect { c.sample(800) }.to raise_error(ArgumentError, /complex signals only through .*FrequencyShifter/)
+    end
+  end
 end

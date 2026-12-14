@@ -99,15 +99,32 @@ module MB
           Kernels.freq_shift(@out, x, f, @sign, m, @coeffs, @state, @sample_rate)
         end
 
-        # Takes over shifter +old+'s allpass states and phase (Session::Carry's
-        # adoption, NodeTraits' +carry+ :adopt), so a rebuilt shifter goes on
-        # without a click.
-        def carry_adopt(old)
-          return unless old.state_size == @state.length
-          NodeTraits.swap_ivars(self, old, ADOPT_IVARS)
+        # Feedback loops (GraphNode::FeedbackLoop, Plan::Loop; freq-shift-2):
+        # the shifter runs one sample at a time inside a loop
+        # (Plan::Loop::Op::FreqShift, the same kernel step as #sample, on
+        # this node's state), so `fb.delay(0.25).freq_shift(30)` shifts each
+        # repeat once more.  Outside loops the shifter stays a plan
+        # boundary.
+        def loop_describe(p)
+          p.freq_shift(self, p[@input], hz: p[@hz], mix: p[@mix])
         end
 
-        ADOPT_IVARS = %i[@state].freeze
+        # The kernel's settings and state for loop programs: [sign,
+        # coefficients (DFloat), state (DFloat, stepped in place), sample
+        # rate].
+        def loop_kernel_args
+          [@sign, @coeffs, @state, @sample_rate]
+        end
+
+        # Takes over shifter +old+'s allpass states and phase (Session::Carry's
+        # adoption, NodeTraits' +carry+ :adopt), so a rebuilt shifter goes on
+        # without a click.  The contents change hands and each state DFloat
+        # stays with its node, since a feedback loop's lowered program holds
+        # this node's state object (freq-shift-2).
+        def carry_adopt(old)
+          return unless old.state_size == @state.length
+          NodeTraits.swap_contents(@state, old.loop_kernel_args[2])
+        end
 
         # The length of the kernel state (for #carry_adopt).
         def state_size

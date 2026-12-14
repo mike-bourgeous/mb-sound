@@ -48,6 +48,7 @@
  *            history: [value (Float)]
  *            shaper:  its state Array [x1, ap_x1, ap_y1, primed]
  *            SVF:     its state Array [ic1, ic2]
+ *            shifter: its state DFloat (mb_freq_shift.h), stepped in place
  *   inputs:  Array of SFloat NArrays (at least +count+ samples) for the
  *            boundary inputs
  *   params:  Array of Numerics or SFloat NArrays (Constant values)
@@ -70,6 +71,7 @@
 #include "mb_delay_interp.h"
 #include "mb_biquad.h"
 #include "mb_four_pole.h"
+#include "mb_freq_shift.h"
 
 #include "loop_pitch.h"
 
@@ -104,6 +106,7 @@ enum {
 	OP_MULSADD,   // dst, a, b, sc         dst = a + (float)c * b (as OP_MULS then OP_ADD)
 	OP_BIQUAD,    // dst, a, obj, fc, q, type, sc   dst = Filter::Cookbook (direct form biquad) on a, coefficients per sample as its dynamic kernel (mb_biquad.h; obj: the Cookbook; fc, q: a register or -1 - scalar index; sc: sample rate, dB gain or NaN)
 	OP_FOUR_POLE, // dst, a, obj, fc, res, sc, drv  dst = Filter::FourPole (four-pole or diode ladder) on a (mb_four_pole.h; obj: the Filter::FourPole; fc, res: a register or -1 - scalar index; sc: 14 settings as fast_plan's OP_FOUR_POLE; drv: a live drive register or -1)
+	OP_FREQ_SHIFT, // dst, a, obj, hz, mix, sc  dst = GraphNode::FrequencyShifter on a (mb_freq_shift.h; obj: the node's state DFloat, read and written in place; hz, mix: a register or -1 - scalar index; sc: sign, sample rate, M, then the 2 M allpass coefficients)
 	OP_COUNT,
 
 	// Internal ops made by the decode-time rewriter (never in words)
@@ -117,6 +120,7 @@ static const int op_words[OP_COUNT] = {
 	[OP_DIV] = 3, [OP_DIVS] = 3, [OP_POW] = 3, [OP_MAX] = 3, [OP_COPY] = 2, [OP_SHAPE] = 4,
 	[OP_SVF] = 8, [OP_DREAD] = 2, [OP_DWRITE] = 2, [OP_HREAD] = 2, [OP_HWRITE] = 2,
 	[OP_MULADD] = 4, [OP_MULSADD] = 4, [OP_BIQUAD] = 7, [OP_FOUR_POLE] = 7,
+	[OP_FREQ_SHIFT] = 6,
 };
 
 // Sinc reads at delays shorter than the kernel's reach (taps newer than the
@@ -696,7 +700,7 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 	}
 
 	// Decode the ops (validating operands) and count state ops
-	size_t nops = 0, nshape = 0, nsvf = 0, nbiquad = 0, nfourpole = 0;
+	size_t nops = 0, nshape = 0, nsvf = 0, nbiquad = 0, nfourpole = 0, nshift = 0;
 	for (size_t q = pc;;) {
 		if (q >= nwords) rb_raise(rb_eArgError, "Loop body has no end");
 		int op = w[q];
@@ -707,6 +711,7 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 		if (op == OP_SVF) nsvf++;
 		if (op == OP_BIQUAD) nbiquad++;
 		if (op == OP_FOUR_POLE) nfourpole++;
+		if (op == OP_FREQ_SHIFT) nshift++;
 		q += 1 + op_words[op];
 	}
 
@@ -715,6 +720,7 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 	struct svf_state *svfs = ALLOCA_N(struct svf_state, nsvf + 1);
 	struct biquad_state *biquads = ALLOCA_N(struct biquad_state, nbiquad + 1);
 	struct four_pole_state *fourpoles = ALLOCA_N(struct four_pole_state, nfourpole + 1);
+	struct mb_freq_shift *shifts = ALLOCA_N(struct mb_freq_shift, nshift + 1);
 	if (nbiquad > 0 || nfourpole > 0) {
 		loop_filter_ids();
 	}
@@ -730,6 +736,7 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 		[OP_HREAD] = &&L_OP_HREAD, [OP_HWRITE] = &&L_OP_HWRITE, [OP_MULADD] = &&L_OP_MULADD,
 		[OP_MULSADD] = &&L_OP_MULSADD, [OP_DREAD_INT] = &&L_OP_DREAD_INT,
 		[OP_BIQUAD] = &&L_OP_BIQUAD, [OP_FOUR_POLE] = &&L_OP_FOUR_POLE,
+		[OP_FREQ_SHIFT] = &&L_OP_FREQ_SHIFT,
 	};
 #endif
 
@@ -737,7 +744,7 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 #define SCALAR(x) do { if ((x) < 0 || (x) >= nscalars) rb_raise(rb_eArgError, "Bad loop scalar %d at word %zu", (int)(x), q); } while (0)
 #define OBJECT(x) do { if ((x) < 0 || (x) >= nobjects) rb_raise(rb_eArgError, "Bad loop object %d at word %zu", (int)(x), q); } while (0)
 
-	size_t ishape = 0, isvf = 0, ibiquad = 0, ifourpole = 0;
+	size_t ishape = 0, isvf = 0, ibiquad = 0, ifourpole = 0, ishift = 0;
 	for (size_t j = 0, q = pc; j < nops; j++) {
 		const int32_t *o = w + q;
 		struct ins *p = &code[j];
@@ -868,6 +875,39 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 				}
 				break;
 			}
+			case OP_FREQ_SHIFT: {
+				REG(o[1]); REG(o[2]); OBJECT(o[3]);
+				p->dst = o[1]; p->a = o[2];
+				for (int m = 0; m < 2; m++) {
+					int r = o[4 + m];
+					if (r >= 0) {
+						REG(r);
+						p->kreg[m] = r;
+					} else {
+						SCALAR(-1 - r);
+						p->kreg[m] = -1;
+						p->kd[m] = sc[-1 - r];
+					}
+				}
+				p->kreg[2] = -1;
+				if (o[6] < 0 || o[6] + 3 > nscalars) rb_raise(rb_eArgError, "Bad loop frequency shifter scalars at word %zu", q);
+				const double *k = sc + o[6];
+				long sections = (long)k[2];
+				if (!(k[2] >= 1 && k[2] <= MB_FREQ_SHIFT_MAX_SECTIONS) || (double)sections != k[2] || o[6] + 3 + 2 * sections > nscalars) {
+					rb_raise(rb_eArgError, "Bad loop frequency shifter sections at word %zu", q);
+				}
+				if (!(k[1] > 0) || !isfinite(k[1])) rb_raise(rb_eArgError, "Bad loop frequency shifter sample rate");
+				VALUE state = rb_ary_entry(objects, o[3]);
+				if (CLASS_OF(state) != numo_cDFloat || RNARRAY_NDIM(state) != 1 ||
+						RNARRAY_SHAPE(state)[0] != (size_t)(4 * sections + 2) || !RTEST(nary_check_contiguous(state))) {
+					rb_raise(rb_eArgError, "Loop frequency shifter state must be a contiguous DFloat of %ld values", 4 * sections + 2);
+				}
+				rb_check_frozen(state);
+				double *st = (double *)(nary_get_pointer_for_write(state) + nary_get_offset(state));
+				p->st = (int)ishift;
+				mb_freq_shift_open(&shifts[ishift++], k + 3, st, sections, k[0], k[1]);
+				break;
+			}
 			case OP_DREAD:
 				REG(o[1]);
 				if (o[2] < 0 || o[2] >= nrings) rb_raise(rb_eArgError, "Bad loop ring at word %zu", q);
@@ -916,7 +956,7 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 			switch (p->op) {
 				case OP_END: case OP_FILL: case OP_DREAD: case OP_HREAD:
 					break;
-				case OP_SVF: case OP_BIQUAD: case OP_FOUR_POLE:
+				case OP_SVF: case OP_BIQUAD: case OP_FOUR_POLE: case OP_FREQ_SHIFT:
 					p->a = alias[p->a];
 					for (int m = 0; m < 3; m++) {
 						if (p->kreg[m] >= 0) {
@@ -1062,6 +1102,12 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 			R[p->dst] = (float)four_pole_step(&fourpoles[p->st], fc, res, R[p->a]);
 			NEXT;
 		}
+		OPCASE(OP_FREQ_SHIFT) {
+			double f = p->kreg[0] >= 0 ? R[p->kreg[0]] : p->kd[0];
+			double m = p->kreg[1] >= 0 ? R[p->kreg[1]] : p->kd[1];
+			R[p->dst] = (float)mb_freq_shift_step(&shifts[p->st], R[p->a], f, m);
+			NEXT;
+		}
 		OPCASE(OP_DREAD) {
 			struct ring_state *g = &rings[p->st];
 			double d = g->dd ? g->dd[i] : (g->df ? (double)g->df[i] : g->dconst);
@@ -1133,6 +1179,9 @@ sample_done:
 	for (size_t k = 0; k < nfourpole; k++) {
 		four_pole_write(&fourpoles[k]);
 	}
+	for (size_t k = 0; k < nshift; k++) {
+		mb_freq_shift_close(&shifts[k]);
+	}
 	for (int k = 0; k < nrings; k++) {
 		struct ring_state *g = &rings[k];
 		rb_ary_store(g->obj, 1, LONG2NUM(g->w));
@@ -1185,6 +1234,7 @@ static VALUE ruby_constants(VALUE self)
 	rb_hash_aset(h, ID2SYM(rb_intern("mulsadd")), INT2NUM(OP_MULSADD));
 	rb_hash_aset(h, ID2SYM(rb_intern("biquad")), INT2NUM(OP_BIQUAD));
 	rb_hash_aset(h, ID2SYM(rb_intern("four_pole")), INT2NUM(OP_FOUR_POLE));
+	rb_hash_aset(h, ID2SYM(rb_intern("freq_shift")), INT2NUM(OP_FREQ_SHIFT));
 	rb_hash_aset(h, ID2SYM(rb_intern("sinc_blend")), DBL2NUM(LOOP_SINC_BLEND));
 	rb_hash_aset(h, ID2SYM(rb_intern("svf_flush")), DBL2NUM(LOOP_SVF_FLUSH));
 #if MB_LOOP_GOTO

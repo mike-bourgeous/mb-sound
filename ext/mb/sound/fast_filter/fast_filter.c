@@ -61,6 +61,7 @@
 #include "mb_svf.h"
 #include "mb_four_pole.h"
 #include "mb_filter_bank.h"
+#include "mb_freq_shift.h"
 
 /*
  * Filters +buffer+ (SFloat, modified in place if marked inplace):
@@ -1120,17 +1121,15 @@ static VALUE ruby_phaser_osc(int argc, VALUE *argv, VALUE self)
  * same operations; libm's sin and cos, which a compiler may merge into one
  * sincos call, so specs compare within a tolerance).
  */
-#define FREQ_SHIFT_MAX_SECTIONS 16
-
 static VALUE ruby_freq_shift(VALUE self, VALUE out, VALUE x, VALUE hz, VALUE sign_v, VALUE mix, VALUE coeffs, VALUE state, VALUE rate_v)
 {
 	if (CLASS_OF(out) != numo_cSFloat || RNARRAY_NDIM(out) != 1 || !RTEST(nary_check_contiguous(out))) {
 		rb_raise(rb_eArgError, "The output must be a contiguous 1D SFloat");
 	}
 	if (CLASS_OF(coeffs) != numo_cDFloat || RNARRAY_NDIM(coeffs) != 1 ||
-			RNARRAY_SHAPE(coeffs)[0] < 2 || RNARRAY_SHAPE(coeffs)[0] > 2 * FREQ_SHIFT_MAX_SECTIONS ||
+			RNARRAY_SHAPE(coeffs)[0] < 2 || RNARRAY_SHAPE(coeffs)[0] > 2 * MB_FREQ_SHIFT_MAX_SECTIONS ||
 			RNARRAY_SHAPE(coeffs)[0] % 2 != 0 || !RTEST(nary_check_contiguous(coeffs))) {
-		rb_raise(rb_eArgError, "The coefficients must be a contiguous DFloat of 2 to %d values (two chains of equal length)", 2 * FREQ_SHIFT_MAX_SECTIONS);
+		rb_raise(rb_eArgError, "The coefficients must be a contiguous DFloat of 2 to %d values (two chains of equal length)", 2 * MB_FREQ_SHIFT_MAX_SECTIONS);
 	}
 	long sections = (long)RNARRAY_SHAPE(coeffs)[0] / 2;
 	if (CLASS_OF(state) != numo_cDFloat || RNARRAY_NDIM(state) != 1 ||
@@ -1156,73 +1155,14 @@ static VALUE ruby_freq_shift(VALUE self, VALUE out, VALUE x, VALUE hz, VALUE sig
 	double *st = (double *)(nary_get_pointer_for_write(state) + nary_get_offset(state));
 	float *op = mb_sfloat_ptr(out);
 
-	// state layout: [I x1 (M), I y1 (M), Q x1 (M), Q y1 (M), phase, flush count]
-	double *cx = st;
-	double *cy = st + sections;
-	double *sx = st + 2 * sections;
-	double *sy = st + 3 * sections;
-	const double *bc = cb;
-	const double *bs = cb + sections;
-
-	double phase = st[4 * sections];
-	if (!(phase >= 0.0 && phase < 1.0)) {
-		phase = 0.0;
-	}
-	long fk = 0;
-	double fkd = st[4 * sections + 1];
-	if (fkd >= 0 && fkd < MB_FLUSH_GRID) {
-		fk = (long)fkd;
-	}
-
-	double step = sign / rate;
-	double two_pi = 2.0 * M_PI;
+	// (the step is shared with feedback loops' OP_FREQ_SHIFT: mb_freq_shift.h)
+	struct mb_freq_shift fs;
+	mb_freq_shift_open(&fs, cb, st, sections, sign, rate);
 	for (size_t i = 0; i < length; i++) {
 		double xi = mb_signal_at(&xs, i);
-
-		double u = xi;
-		for (long j = 0; j < sections; j++) {
-			double y = bc[j] * (cy[j] - u) + cx[j];
-			cx[j] = u;
-			cy[j] = y;
-			u = y;
-		}
-		double re = u;
-
-		u = xi;
-		for (long j = 0; j < sections; j++) {
-			double y = bs[j] * (sy[j] - u) + sx[j];
-			sx[j] = u;
-			sy[j] = y;
-			u = y;
-		}
-		double im = u;
-
-		double angle = two_pi * phase;
-		double w = re * cos(angle) - im * sin(angle);
-		double m = mb_signal_at(&ms, i);
-		op[i] = (float)((1.0 - m) * xi + m * w);
-
-		double f = mb_signal_at(&hs, i);
-		if (isnan(f)) {
-			f = 0.0;
-		}
-		phase = phase + f * step;
-		phase = phase - floor(phase);
-		if (!(phase >= 0.0 && phase < 1.0)) {
-			// (phase - floor(phase) rounds to 1.0 just below an integer;
-			// an infinite frequency gives NaN)
-			phase = 0.0;
-		}
-
-		if (++fk >= MB_FLUSH_GRID) {
-			fk = 0;
-			for (long j = 0; j < 4 * sections; j++) {
-				mb_flush_value(&st[j]);
-			}
-		}
+		op[i] = (float)mb_freq_shift_step(&fs, xi, mb_signal_at(&hs, i), mb_signal_at(&ms, i));
 	}
-	st[4 * sections] = phase;
-	st[4 * sections + 1] = (double)fk;
+	mb_freq_shift_close(&fs);
 
 	RB_GC_GUARD(x);
 	RB_GC_GUARD(hz);

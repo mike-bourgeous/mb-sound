@@ -227,6 +227,18 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
     end
   end
 
+  # (freq-shift-2: a feedback loop's lowered program holds its shifter's
+  # state DFloat, so the shifter's adoption swaps the contents, not the
+  # objects)
+  it "carries a frequency shifter spiral's loop bit for bit" do
+    patch = ->(c) { CARRY_LEAD.(c).feedback { |fb, x| x + fb.delay(0.05).freq_shift(30) * 0.6 } }
+    plain, = play(patch: patch, frames: 100_000)
+    carried, plan = play(->(s) { CARRY_REBUILD.(s) }, patch: patch, frames: 100_000)
+    expect(plan).to be_full
+    expect(plan.adopts.map { |_, n| n.class }).to include(MB::Sound::GraphNode::FrequencyShifter)
+    expect(carried).to eq(plain)
+  end
+
   # (fix-batch-1101, SessionFuzz seed 768044: the rebuilt Synth took the
   # old one's lane frame count but not its output's, so its end, found in
   # the first, cut the second 96000 frames late: the track's player stayed
