@@ -234,6 +234,9 @@ module MB::Sound
   # MEMORY_CARD_DRUMS (+drums+ overrides): hi-fi, not the default
   # (maintainer, omnibus9 Bench).
   def self.memory_card(drive: 5.0, ceiling: -1.0, vinyl: false, drums: nil)
+    # (the song's key, before its clips are made: its seqs are written in it,
+    # Sequence::Keyed, so `key` changes later move them; seq-key-2)
+    key :d, :minor
     drums ||= vinyl ? MEMORY_CARD_DRUMS : { snare: 1, breaks: 1, perc: 1 }
     map = memory_card_break.instrument # (the record bounces at its own tempo)
     chops = memory_card_chops(snare: drums[:snare])

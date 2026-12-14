@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 29,
+graph 30,
   name: "night_bus",
   kind: :set,
-  saved: "2026-12-14T06:55:43Z",
-  mb_sound: "0.12.0.usegit (0763896)",
+  saved: "2026-12-14T20:00:43Z",
+  mb_sound: "0.12.0.usegit (f783f22)",
   from: "bin/songs/night_bus_flow.rb",
   description: "Set :night_bus (\"Night Bus: Last Stop\", tech house at 126 BPM in A minor): drums, sub, bass, hooks, plucks, pad, riser; scenes intro..outro; knobs :cut, :space, :echo, :air, :morph; its flow (play_form doc.form).  `demo` loads it.",
   meta: { origin: "From bin/songs/night_bus_flow.rb (arrangement phase 2)." }
@@ -15,14 +15,15 @@ knob :air, (20.hz..400.hz).at(20.hz)
 knob :morph, 0.0
 
 bpm 126
-hook = seq(Rest, Rest, E5, Rest, C5, Rest, Rest, A4, Rest, Rest, B4, Rest, C5, Rest, A4, Rest, Rest, Rest, F5, Rest, D5, Rest, Rest, A4, Rest, Rest, C5, Rest, D5, Rest, A4, Rest, Rest, Rest, D5, Rest, B4, Rest, Rest, G4, Rest, Rest, A4, Rest, B4, Rest, G4, Rest, Rest, Rest, F5, Rest, C5, Rest, Rest, A4, Rest, Rest, B4, Rest, C5, Rest, A4, Rest, key: :c).n16.loop(align: :launch).named(:hook)
+key :a, :minor
+hook = seq(Rest, Rest, E5, Rest, C5, Rest, Rest, A4, Rest, Rest, B4, Rest, C5, Rest, A4, Rest, Rest, Rest, F5, Rest, D5, Rest, Rest, A4, Rest, Rest, C5, Rest, D5, Rest, A4, Rest, Rest, Rest, D5, Rest, B4, Rest, Rest, G4, Rest, Rest, A4, Rest, B4, Rest, G4, Rest, Rest, Rest, F5, Rest, C5, Rest, Rest, A4, Rest, Rest, B4, Rest, C5, Rest, A4, Rest, key: :a).n16.loop(align: :launch).named(:hook)
 hook_hi = hook.transpose(12).named(:hook_hi)
-sub = seq(Rest, A1, Rest, A1, Rest, A1, Rest, A1, key: :c).n8.loop(align: :launch).named(:sub)
-roll = seq(Rest, Rest, !A1, A1, Rest, Rest, A1, Rest, Rest, Rest, !A1, A1, Rest, C2, Rest, G1, key: :c).n16.swing(0.54).loop(align: :launch).named(:roll)
-root_hook = seq(Rest, Rest, !A1, Rest, A1, Rest, Rest, A2, Rest, Rest, A1, Rest, A1, Rest, A2, Rest, key: :c).n16.loop(align: :launch).named(:root_hook)
-tension = seq(E5, Tie, Tie, Tie, Tie, Tie, Tie, Tie, key: :c).n1.loop(align: :launch).named(:tension)
-arp = seq(A5, C6, E6, B5, key: :c).n16.loop(align: :launch).named(:arp)
-pad = seq(A2, A2, A2, G2, key: :c).n1.legato(0.98).loop(align: :launch).named(:pad)
+sub = seq(Rest, A1, Rest, A1, Rest, A1, Rest, A1, key: :a).n8.loop(align: :launch).named(:sub)
+roll = seq(Rest, Rest, !A1, A1, Rest, Rest, A1, Rest, Rest, Rest, !A1, A1, Rest, C2, Rest, G1, key: :a).n16.swing(0.54).loop(align: :launch).named(:roll)
+root_hook = seq(Rest, Rest, !A1, Rest, A1, Rest, Rest, A2, Rest, Rest, A1, Rest, A1, Rest, A2, Rest, key: :a).n16.loop(align: :launch).named(:root_hook)
+tension = seq(E5, Tie, Tie, Tie, Tie, Tie, Tie, Tie, key: :a).n1.loop(align: :launch).named(:tension)
+arp = seq(A5, C6, E6, B5, key: :a).n16.loop(align: :launch).named(:arp)
+pad = seq(A2, A2, A2, G2, key: :a).n1.legato(0.98).loop(align: :launch).named(:pad)
 bar = seq(Rest).n1.loop.named(:bar)
 kit = grid(16, kick: "X...x...X...x...", clap: "....X.......X...", hat: "..x...x...x...x.", open_hat: "................", shaker: "3735373537353735", ride: "................", crash: "................", low_tom: "................")
 kit_intro = Sequence::Kit.new({ kick: kit[:kick], clap: kit[:clap], hat: kit[:hat].swing(0.54), open_hat: kit[:open_hat], shaker: kit[:shaker].swing(0.54), ride: kit[:ride].swing(0.54), crash: kit[:crash].every(8), low_tom: kit[:low_tom] }).nofill(:clap, :open_hat, name: :turn).fill(:turn, clap: grid(16, "....X...x.x.xXXX", value: 39)).fill(:toms, low_tom: grid(16, "..........x..x.x", value: 45)).loop(align: :launch).named(:kit_intro)

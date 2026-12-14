@@ -306,7 +306,7 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
 
     it 'loads documents in their keys whatever the session key, and seqs without key: in the key where read, old documents too' do
       io = MB::Sound::GraphIO
-      expect(io::FORMATS[io::FORMAT]).to eq(:clip_keys)
+      expect(io::FORMATS.key(:clip_keys)).to eq(29)
       clip_of = ->(graph) { graph.graph.filter_map { |n| n.instance_variable_get(:@clip) }.grep(MB::Sound::Sequence::Clip).first }
       [riff, riff.key(:f), riff.key(:f, :major), riff.key(nil), MB::Sound.seq(0, 7, key: :e)].each do |c|
         doc = io.dump(c.number * 0.001)
@@ -326,6 +326,32 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
         MB::Sound::Sequence.current_transport.reset_key
       end
     end
+    it 'saves the key a set starts in and loads it back (format 30), leaving out C major' do
+      io = MB::Sound::GraphIO
+      expect(io::FORMATS.key(:set_keys)).to eq(30)
+      texts = [[:a, :minor], nil].map do |k|
+        s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+        begin
+          MB::Sound::Session.with_context(session: s) {
+            MB::Sound.key(*k) if k
+            MB::Sound.track(:lead) { |c| c.number * 0.001 }
+            MB::Sound.scene(:a, lead: MB::Sound.seq(MB::Sound::A3, MB::Sound::C4).n8.loop)
+          }
+          io.dump(s.arrangement, name: 'keys')
+        ensure
+          s.close
+        end
+      end
+      expect(texts[0]).to include("bpm 120\nkey :a, :minor\n")
+      expect(texts[0]).to include('seq(A3, C4, key: :a)')
+      expect(texts[1]).not_to match(/^key /)
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      MB::Sound::Session.with_context(session: s) { io.load(texts[0], session: s) }
+      expect(s.transport.key.to_s).to eq('A minor')
+    ensure
+      s&.close
+    end
+
   end
 
 
@@ -382,6 +408,8 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
       # (night_bus every day; the longer sets in the slow tier)
       it "#{name} says the key of every seq of notes and plays as written (as before written keys)", slow: name != 'night_bus' do
         text = File.read(file)
+        # (seq-key-2: the songs set their real keys, which the sets say)
+        expect(text).to match(/^key :[a-g]s?, :[a-z_]+$/), "#{name} says its key"
         text.scan(/seq\((?:[^()]|\([^()]*\))*\)/).each do |call|
           next unless call.match?(/\b[A-G]s?\d\b/)
           expect(call).to include('key:'), "#{name}: #{call[0, 80]}"

@@ -149,12 +149,13 @@ module MB::Sound
     F1, T, T, T, T, T, R, F1, T, R, Ab1, T, F1, T, R, R,
     F1, T, T, T, T, T, R, C2, T, R, Bb1, T, Ab1, T, Eb1, T,
   ].freeze
-  TV_RIFF = seq(*TV_RIFF_STEPS).n16.loop(align: :launch)
+  # (made when the script loads, before #tunnel_vision sets the key: written in F)
+  TV_RIFF = seq(*TV_RIFF_STEPS, key: :f).n16.loop(align: :launch)
 
   # The neuro version: the same notes chopped into 16th stabs.
   TV_NEURO = seq(
     F1, R, F1, F1, R, F1, R, F1, T, R, Ab1, R, F1, F1, R, Eb1,
-    F1, R, F1, F1, R, F1, R, C2, T, R, Bb1, Ab1, R, Ab1, Eb1, T,
+    F1, R, F1, F1, R, F1, R, C2, T, R, Bb1, Ab1, R, Ab1, Eb1, T, key: :f,
   ).n16.loop(align: :launch)
 
   # The kit: every row present (empty rows rest), so scenes swap kits
@@ -237,6 +238,9 @@ module MB::Sound
   # quarter of the bars; :loudest on the loudest 16 bars; :integrated on
   # the whole song).  +air+ is the club preset's air stage.
   def self.tunnel_vision(drive: TV_DRIVE, ceiling: TV_CEILING, buses: true, hall: TV_HALL, lift: TV_LIFT, master: TV_MASTER, lufs: TV_LUFS, air: :static, measure: TV_MEASURE, energy: TV_ENERGY, clip: TV_CLIP)
+    # (the song's key, before its clips are made: its seqs are written in it,
+    # Sequence::Keyed, so `key` changes later move them; seq-key-2)
+    key :f, :minor
     c = tv_clips
     k = tv_kits
     bpm 174
