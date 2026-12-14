@@ -593,13 +593,13 @@ module MB
         end
 
         # A ranged default for +param+: its own range at its value (typed as
-        # declared), else LiteralBinding's range for its name around the
+        # declared), else Param.for_value's range for its name around the
         # value.
         def knob_default(param)
           if param.range && param.bounded?
             param.range.at(param.default)
           else
-            LiteralBinding.knob_default(param.name, param.default)
+            Param.for_value(param.name, param.default)
           end
         end
       end

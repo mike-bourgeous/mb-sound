@@ -115,7 +115,7 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     roots = inspect.roots(session.ui_graphs[:t])
     t = m[3] ? lb.find_document(roots, m[3].to_sym) : lb.find(roots, m[1].to_sym, m[2].to_sym, m[4].to_i)
     kname = m[5] ? m[5].to_sym : lb.knob_name(:t, t, roots).first
-    got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, kname, lb.knob_default(t.param, t.value, lb.kit_range(t)))
+    got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, kname, MB::Sound::Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name))
     got.is_a?(Exception) ? "#{line}: #{got.message}" : nil
   end
 
@@ -252,7 +252,7 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
           next unless lb.literal?(v)
           t = lb.target(roots, kit, :"#{vname}_#{setting}", all: all)
           knob = lb.knob_name(:t, t, roots, all: all).first
-          got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, knob, lb.knob_default(t.param, t.value, lb.kit_range(t)))
+          got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, knob, MB::Sound::Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name))
           checked += 1
           refused << [vname, setting, got.is_a?(Exception) ? got.message : 'a build knob'] if got.is_a?(Exception) || got.build?
         end

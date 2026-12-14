@@ -32,7 +32,7 @@ RSpec.describe('time knob ranges', :aggregate_failures) do
   it "gives the inspector's bind a musical range for each, around a short or a long value" do
     time_parameters.map { |_, pn, _, _| pn }.uniq.each do |pn|
       [0.004, 2.5].each do |v|
-        r = MB::Sound::Arrangement::LiteralBinding.knob_default(pn, v)
+        r = MB::Sound::Param.for_value(pn, v)
         lo, hi = seconds(r.range)
         expect(lo).to be <= 0.0001, "#{pn} at #{v}: #{r.range}"
         expect(hi).to be >= 10.0, "#{pn} at #{v}: #{r.range}"

@@ -628,9 +628,10 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     st = { title_in_rule: true, mode: true, snap: snap, view: :sections }
     st[:pick] = pane.send(:pick_list, st, info).index { |e| e[0] == :param && e[1] == :t2 }
     run = pane.key_action(:turn, st, ui::KnobTurns::STEP)
-    expect(run.code).to match(/\Abind :lead, env: :t2, on: :now; turn :"lead\/t2", 0\.3\d+\z/)
+    # (a time steps by a ratio of its value: 0.3 s times 2 ** (1 / 24.0) a press; Param::KEY_RATIO)
+    expect(run.code).to match(/\Abind :lead, env: :t2, on: :now; turn :"lead\/t2", 0\.30\d+\z/)
     again = pane.key_action(:turn, st, ui::KnobTurns::STEP)
-    expect(again.code).to match(/\Aturn :"lead\/t2", 0\.4\d+\z/) # (the knob it made, a step on, until the inspector shows it)
+    expect(again.code).to match(/\Aturn :"lead\/t2", 0\.31\d+\z/) # (the knob it made, a step on, until the inspector shows it)
     ui.run_line(run.code, s)
     4.times { s.process_buffer }
     expect(code_of(s)).to include('knob(:"lead/t2")')
