@@ -138,7 +138,9 @@ RSpec.describe(MB::Sound::GraphNode::Tee, aggregate_failures: true) do
     expect(trace).to be_a(String).and be_frozen
     lines = trace.lines(chomp: true)
     expect(lines.grep(/tee_spec\.rb:#{line}\z/).length).to eq(1)
-    expect(lines.grep(/tee\.rb|ivar_preset|recipe/)).to be_empty # (plumbing left out)
+    # (plumbing left out; file names only: a checkout's path may hold
+    # these words, as a worktree named fx-recipes-1 did)
+    expect(lines.map { |l| File.basename(l) }.grep(/\Atee\.rb|ivar_preset|recipe/)).to be_empty
     expect(lines.length).to be <= 4 + 1 + 5
   end
 
