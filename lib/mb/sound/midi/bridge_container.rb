@@ -18,8 +18,9 @@ module MB
           # The checkout inside +container+ (run with +engine+: podman or
           # docker) the hub runs from: +workdir+, else HUB_CHECKOUT when the
           # container has it, else /app.  Says which on +out+.  +runner+
-          # runs a command and returns true when it succeeded (Kernel#system).
-          def workdir(engine, container, workdir, out: $stderr, runner: ->(*cmd) { system(*cmd, out: File::NULL, err: File::NULL) })
+          # runs a command and returns true when it succeeded (through
+          # MB::Sound::Starter, as every process start in lib/).
+          def workdir(engine, container, workdir, out: $stderr, runner: ->(*cmd) { Starter.capture(*cmd, err: :null, timeout: 30)[2]&.success? })
             return workdir if workdir
 
             if runner.(engine, 'exec', container, 'test', '-x', File.join(HUB_CHECKOUT, 'bin/midi/midi_bridge.rb'))
@@ -50,7 +51,12 @@ module MB
 
           # Runs #checkout_steps (each in +path+ once it exists), saying each
           # on +out+.  Returns 0, or the failing step's exit status.
-          def checkout(path, repo:, out: $stdout, runner: ->(*cmd, chdir:) { system(*cmd, chdir: chdir) })
+          def checkout(path, repo:, out: $stdout, runner: nil)
+            runner ||= lambda { |*cmd, chdir:|
+              text, _, st = Starter.capture(*cmd, err: :out, chdir: chdir)
+              out.print(text) unless st&.success?
+              st&.success?
+            }
             checkout_steps(path, repo: repo).each do |cmd|
               out.puts "midi_bridge.rb --hub-checkout: #{cmd.join(' ')}"
               return 1 unless runner.(*cmd, chdir: File.directory?(path) ? path : repo)
