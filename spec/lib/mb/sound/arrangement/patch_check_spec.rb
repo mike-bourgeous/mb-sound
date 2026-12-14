@@ -293,6 +293,7 @@ RSpec.describe(MB::Sound::Arrangement::PatchCheck) do
       exempt = {
         put_track: "untrack's undo puts back the Track it took out (tuner-fixes-1)",
         restore_undo_state: 'undo and redo put back effects that played before',
+        bind_into: "bind_literal's test build (bind_probe) builds the patch through the rewritten chain first, and a bind changes no channel count",
       }
       unchecked = stores.reject(&:last).reject { |_, m, _| exempt.key?(m) }
       expect(unchecked).to be_empty, "these store patches without check_patch: #{unchecked.inspect}"

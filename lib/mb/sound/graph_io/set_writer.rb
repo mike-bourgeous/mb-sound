@@ -432,11 +432,15 @@ module MB
           error = nil
           [@session.channels, 1].uniq.each do |width|
             call = GraphNode::Recipe::Call.new(MB::Sound, GraphNode::Recipe::RubyWriter::LAMBDA, [], {}, nil, :build, nil, nil, 0, nil, nil)
-            call.block = f
-            wrapped = GraphNode::Recipe.wrap_block(f, call)
+            # (a block with bound literals: its own block, built with its
+            # knobs given, as #block_statement builds a bound patch)
+            inner = f.respond_to?(:patch_block) ? f.patch_block : f
+            call.block = inner
+            wrapped = GraphNode::Recipe.wrap_block(inner, call)
             outs = GraphNode::MixSource.new(channels: width, sample_rate: 48000).outputs
+            input = width == 1 ? outs[0] : GraphNode::Channels.new(outs)
             begin
-              wrapped.call(width == 1 ? outs[0] : GraphNode::Channels.new(outs))
+              f.respond_to?(:patch_context) ? f.patch_context { wrapped.call(input) } : wrapped.call(input)
             rescue StandardError => e
               error = e
               next

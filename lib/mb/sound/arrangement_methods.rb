@@ -344,6 +344,15 @@ module MB
       #     bind :pad, filter: :quality           # quality: 0.7071 (the default) as knob :"pad/quality"
       #     bind :pad, lfo: :frequency            # 4.8.hz.lfo: :"pad/frequency", turn rebuilds
       #
+      # A literal in a block of the track's effect insert (`fx :pad,
+      # ->(sig) { sig.lp4(900) }`) binds the same way, to a knob under
+      # the insert (fx-recipes-1): :"pad/fx/cutoff", then :"pad/fx/cutoff2"
+      # for another; the stored block is rewritten (`fx :pad` prints
+      # `->(sig) { sig.lp4(knob(:"pad/fx/cutoff")) }`), one undo step;
+      # `nth:` counts the patch's own calls of that name first.
+      #
+      #     bind :pad, lp4: :cutoff               # the insert's lp4: :"pad/fx/cutoff"
+      #
       # A track playing a graph document already has its params as knobs
       # (:"bass/cutoff"; Arrangement::TrackKnobs), so `bind :bass, :cutoff`
       # names that knob; `bind :bass, cutoff: :cut` makes the param follow

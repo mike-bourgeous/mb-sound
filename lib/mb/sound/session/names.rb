@@ -214,6 +214,16 @@ module MB
             join(track, RESERVED_LEAVES.include?(leaf) ? "patch_#{leaf}" : leaf)
           end
 
+          # The leaf group of a track's effect insert knobs (#insert_param).
+          INSERT = 'fx'
+
+          # Track +track+'s knob for param +param+ of its effect insert
+          # (:"pad/fx/cutoff"; fx-recipes-1): named like a patch param
+          # (#param) under the insert, so it never meets the instrument's.
+          def insert_param(track, param)
+            join(join(track, INSERT), MB::Sound::Param.full_name(param.to_sym).to_s)
+          end
+
           # The full knob name a short one stands for (:"bass/resonance"
           # for :"bass/reso": the leaf through Param::NAME_ALIASES), or nil
           # when +name+'s leaf is no alias (or +name+ is plain or not a
