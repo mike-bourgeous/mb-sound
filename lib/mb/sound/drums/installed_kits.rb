@@ -151,16 +151,6 @@ module MB
           msg
         end
 
-        # How to tune kit +kind+ by +tune+ semitones on a track, as words
-        # to add to a message ("; tuned: ..."), or '' for a zero tune.
-        def tune_hint(kind, tune)
-          t = (Float(tune) rescue 0.0)
-          return '' if t.zero?
-          v = RubyValue.text(t == t.round ? t.round : t)
-          "; tuned: track :drums, L.kit.#{kind}, then turn :\"drums/tune\", #{v} (the kit's tune knob), " \
-            "or in a patch track(:drums) { |c| L.kit.#{kind}.(c, tune: #{v}) }"
-        end
-
         # The line saying +kind+ has no installed font: the package to
         # install and, on a Mac, where to put copied files.
         def message(kind)
@@ -203,7 +193,7 @@ module MB
         location: "lib/mb/sound/drums/installed_kits.rb:#{__LINE__}",
         builder: ->(source = nil, tune: 0, **kw) {
           if source.nil?
-            raise ArgumentError, "kit(#{name.inspect}) plays a clip or MIDI source (track :drums, kit(#{name.inspect}))#{Drums::InstalledKits.tune_hint(name, tune)}"
+            raise ArgumentError, "kit(#{name.inspect}) plays a clip or MIDI source (track :drums, kit(#{name.inspect})); tuned: track :drums, L.kit.#{name}.tune(-3)"
           end
           unless kw.empty?
             raise ArgumentError, "kit(#{name.inspect}) takes tune: only (got #{kw.keys.map { |key| "#{key}:" }.join(', ')})#{Library.suggest(kw.keys.first, [:tune])}"

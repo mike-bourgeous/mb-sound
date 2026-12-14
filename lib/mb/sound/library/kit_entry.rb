@@ -152,6 +152,16 @@ module MB
           text(entry, MB::Sound::Drums::KitSettings.nest(left))
         end
 
+        # The message for error +e+ from building transposed kit +entry+:
+        # the transpose moved notes to keys the kit has no drum for (the
+        # maintainer's `L.kit.fit909_kick.transpose(-4)`, meaning a lower
+        # kick), so name .tune.
+        def transposed_away(entry, e)
+          step = entry.given[:transpose]
+          "#{e.message} (#{text(entry)} moved the notes #{RubyValue.text(step)} keys, onto drums the kit may not have; " \
+            "#{entry.head_path}.tune(#{RubyValue.text(step)}) pitches its drums instead)"
+        end
+
         # +a+ and +b+ (settings Hashes) merged, voice Hashes setting by
         # setting.
         def merge(a, b)

@@ -42,7 +42,7 @@ promote :dark_hall, to: :user
 
 ## Entries (`lib/mb/sound/library/entry.rb`)
 
-`Entry = Data(name, kind, family, tags, facets, about, params, shelf, location, settings, builder, source)`:
+`Entry = Data(name, kind, family, tags, facets, about, params, shelf, location, settings, builder, source, meta, given)`:
 - `kind` is the scale (`Library::KINDS`: instrument, effect, note_fx, listener, modulator, kit, clip, master, set, envelope, sample_edit); each has a head (`Library::HEADS`).
 - `family` is the namespace of the name and the verb that builds it: the Presettable families (reverb, chorus, resonator, envelope, env_curve, lofi, squeeze, smash (`GraphNode::RoomSmash`), mastering, sq80), `machine` (tr808, tr909, and kit designs: the fitted `fit909_kick`), `genre_patch` (Genre::Patches), `clip`, and `preset` for everything `preset :x` loads (graph documents, rack documents, library-file instruments and chains, the Session's named racks).  Names are unique per family and shelf.
 - Shipped instrument and kit names are unique across families too (library-2; maintainer, 2026-10-31: "Struck glass wins"): `L.inst.glass` is the struck wine glass, and the SQ-80 patches answer under their graph documents' `sq80_` names (`L.inst.sq80_glass`, whose params become track knobs).  A family may name the shipped document standing for each shipped preset (`preset_family ..., document: ->(name) { :"sq80_#{name}" }`, `Family#document`); listings across families (`Index#entries` without `family:`: heads, find, a track's Symbol, the picker) leave those class presets out, while the family's own lookups (`sq80(:glass)`, `SQ80.patch(:glass)`, `Library.index.lookup(:sq80, :glass)`, `bench 'sq80.glass'`) still read them.  The guard example in `library_spec.rb` fails on a shipped name two families share.
@@ -51,6 +51,7 @@ promote :dark_hall, to: :user
 - `builder` makes the thing: `entry.(sig)`, `entry.(midi)`, `entry.(input: mic)`; `to_proc` for `then(&entry)`; `to_ruby` the family's code form.
 - `source` is a library-file statement's text (after the top-level locals it reads): what collect and promote copy.
 - `meta` (metadata-2; metadata.md) is the entry's description, a `Meta::Value`: a library line's `meta: { ... }`, a graph document's descriptive metadata (`Document#meta`); `Entry#with_meta`/`#note` return copies.  Never searched or resolved: `tags` and `about` are the index (a document's `tags:` and `description:` stay structural header keys for that reason).
+- `given` (kit-tune-1, 2026-12-13) holds settings given ahead, which `#call` passes first: kit entries only, through `Library::KitEntry` (`L.kit.tr909.tune(-6)`, `.transpose(2)`, `.(kick: { decay: 0.8 })` without a source; `Entry::KIT_METHODS` in `#method_missing`); `#params` then has the given numbers as defaults (a track's knobs start there), `#to_s` ends with the Ruby (`KitEntry.text`).  Empty for every entry the library lists (drums.md, Tuning kits and knobs per drum).
 - Frozen, deep-frozen settings, no setters (the JavaBeans lesson: values, not bags).
 
 ## Effects with DSL methods (fx-entries-1, 2026-12-09)

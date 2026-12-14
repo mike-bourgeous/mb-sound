@@ -297,6 +297,12 @@ module MB
           method = call.written || call.name
           name = :"#{voice.name}_#{setting}"
           value = voice.knobs[setting]
+          if value.is_a?(GraphNode::Knob) && value.name
+            # (a drum machine entry's track has a knob per drum setting
+            # already, :"drums/kick/decay"; kit-tune-1)
+            raise Error, "#{name} of #{method} is the track's knob #{value.name.inspect} already: turn #{value.name.inspect}, " \
+                         "#{RubyValue.text(value.value) || value.value}, or learn #{value.name.inspect}"
+          end
           raise not_a_number(name, method, value, nil) unless literal?(value)
           kw = call.kwargs.keys.find { |k| kit_voice_name(kit, call, k) == voice.name } || voice.name
           nth = keys_of(roots, method, all: all).index(key) or raise Error, "#{method} isn't in the track's graph"

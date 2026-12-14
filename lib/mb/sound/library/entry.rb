@@ -158,7 +158,14 @@ module MB
                                  "(which settings an effect takes: help #{head_path}; any effect mixed in: sig.blend(0.5) { it.then(&#{head_path}) })"
           end
           Library.index.note_use(self)
-          builder.call(*args, **kwargs, &block)
+          begin
+            builder.call(*args, **kwargs, &block)
+          rescue ArgumentError => e
+            # (a transpose that moved every note off the kit's drums: say so,
+            # and that .tune pitches them)
+            raise unless kind == :kit && given[:transpose]
+            raise e.class, KitEntry.transposed_away(self, e), e.backtrace
+          end
         end
         alias_method :[], :call
 
