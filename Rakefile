@@ -541,6 +541,25 @@ namespace :spec do
     ENV['SLOW'] = '1'
     Rake::Task['spec:parallel'].invoke
   end
+
+  # (check-mode-fixes-1: the first whole-suite check-mode run found
+  # mismatches and check-harness bugs the trains' near-the-change check
+  # runs never met)
+  desc 'The whole suite with every kernel in check mode (MB_SOUND_KERNELS=check: each C kernel beside its Ruby mirror; check_skip examples left out, time budgets reported; ~1.5 h at PARALLEL=6), then the count of mirror mismatches'
+  task check: :compile do
+    require_relative 'spec/parallel_specs'
+    ENV['MB_SOUND_KERNELS'] = 'check'
+    ENV['MB_SOUND_SPEC_BUDGET'] = 'report' # (every kernel runs twice: budgets measure nothing here)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ok = ParallelSpecs.run_default(patterns: ENV['SPECS'].to_s.split)
+    since = Time.now - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started)
+    logs = Dir[File.join(__dir__, 'tmp', 'parallel', '*.log')].select { |f| File.mtime(f) >= since }
+    kernels = logs.flat_map { |f| File.read(f).scan(/kernel (\w+): (?:the (?:result|state) differs|argument \d+ differs)/).flatten }.tally
+    puts format('spec:check: %d mirror mismatch%s%s in %.1f min', kernels.values.sum, kernels.values.sum == 1 ? '' : 'es',
+                kernels.empty? ? '' : " (#{kernels.map { |k, n| "#{k} #{n}" }.join(', ')})",
+                (Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) / 60.0)
+    abort 'spec:check: failures' unless ok && kernels.empty?
+  end
 end
 
 # The merge train (spec/merge_gate.rb; the maintainer's choice, 2026-10-30):
