@@ -255,6 +255,118 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
     end
   end
 
+  describe 'frequency shifters (reverb-shift-1)' do
+    # Energy per second (dB) of a wet render of +secs+ seconds.
+    def energy_per_second(rev, secs)
+      Array.new(secs) {
+        e = 0.0
+        60.times { b = rev.sample(800); e += (Numo::DFloat.cast(b)**2).sum }
+        10 * Math.log10(e + 1e-30)
+      }
+    end
+
+    it 'is off at 0: a number, a node held at 0, or no shift give the same samples for every preset' do
+      described_class.preset_names.reject { |p| described_class.preset_settings(p)[:shift] }.each do |preset|
+        ref = impulse(preset, total: 6000, outputs: 2)
+        expect(impulse(preset, total: 6000, outputs: 2, shift: 0, diffusion_shift: 0)).to eq(ref), preset.inspect
+        expect(impulse(preset, total: 6000, outputs: 2, shift: 0.constant, diffusion_shift: 0.constant, block: 333)).to eq(ref), preset.inspect
+      end
+    end
+
+    it 'gives identical samples at every buffer size with shifts moving through 0' do
+      build = -> { { shift: 7.hz.lfo.at(-300..300), diffusion_shift: 0.0.constant.until(0.05).and_then(400.constant), mod: :lush } }
+      ref = impulse(:room, block: 800, total: 9000, outputs: 2, **build.())
+      expect(ref[0].abs.max).to be > 0.0001
+      [1, 367, 9000].each do |block|
+        expect(impulse(:room, block: block, total: 9000, outputs: 2, **build.())).to eq(ref), "buffer size #{block} differs"
+      end
+    end
+
+    it 'sounds the same in C and in the Ruby mirror' do
+      params = { room_size: 0.1, decay: 0.2, channels: 4, stages: 2, shift: 0.0.constant.until(0.005).and_then(90.constant), diffusion_shift: 40, shift_direction: :down, freeze: 0.3 }
+      c = impulse(total: 1200, outputs: 2, **params)
+      params[:shift] = 0.0.constant.until(0.005).and_then(90.constant)
+      r = MB::Sound::Kernels.with(reverb_network: :ruby) { impulse(total: 1200, outputs: 2, **params) }
+      expect(r).to eq(c)
+    end
+
+    it 'keeps the decay time within 10% and decays with shifts from 0.5 to 40 Hz' do
+      plain = rt60(impulse(room_size: 0.4, decay: 1.0, total: 72000, outputs: 2))
+      [0.5, 2, 40].each do |hz|
+        t = rt60(impulse(room_size: 0.4, decay: 1.0, total: 72000, outputs: 2, shift: hz))
+        expect(t).to be_within(plain * 0.1).of(plain), "#{hz} Hz: #{t} vs #{plain}"
+      end
+    end
+
+    it 'breaks up the ringing modes of a small metallic room' do
+      ring = ->(hz) {
+        MB::Sound::Analysis::ImpulseResponse.new(impulse(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: hz, total: 4 * 48000, outputs: 2)).tail_flatness
+      }
+      plain = ring.(0)
+      shifted = ring.(2)
+      expect(shifted[0]).to be > 5 * plain[0]
+      expect(shifted[1]).to be > 5 * plain[1]
+    end
+
+    it 'stays bounded for 30 s, frozen too' do
+      [[:hall, { shift: 2 }], [:hall, { shift: 40, shift_direction: :up }], [nil, { room_size: 0.1, decay: 1, shift: 300 }]].each do |preset, opts|
+        src = MB::Sound.noise(seed: 3).at(0.5).until(0.5)
+        frozen = src.reverb(preset, dry: 0, wet: 1, extra_time: 40, freeze: 0.constant.until(1.0).and_then(1.constant), **opts)
+        e = energy_per_second(frozen, 30)
+        # (2 s in: the input has gone; each later second within 0.1 dB of
+        # the one before or lower; before the drains and guard a frozen
+        # :hall at 2 Hz grew 50 dB in 30 s)
+        e[2..].each_cons(2) { |a, b| expect(b).to be <= a + 0.1, "#{preset.inspect} #{opts}: #{e.map { |v| v.round(1) }}" }
+      end
+    end
+
+    it 'moves energy up and down with :rise and :fall' do
+      centroid = ->(preset) {
+        tone = 440.hz.at(0.5).until(0.3).and_then(MB::Sound.silence(4))
+        rev = tone.reverb(preset, dry: 0, wet: 1, extra_time: 0)
+        x = Array.new(240) { rev.sample(800).dup }[120..].reduce(&:concatenate)
+        s = MB::Sound.real_fft(x).abs**2
+        f = Numo::DFloat.new(s.length).seq * 48000.0 / x.length
+        (s * f).sum / s.sum
+      }
+      plain = centroid.(:hall)
+      expect(centroid.(:rise)).to be > plain
+      expect(centroid.(:fall)).to be < centroid.(:rise)
+    end
+
+    it 'spreads the lines in +/- pairs (sum 0, mean magnitude 1) or one way' do
+      scales = ->(**o) { 0.constant.reverb(:hall, shift: 1, **o).network.config[:shift_scale] }
+      both = scales.()
+      expect(both.sum).to eq(0)
+      expect(both.map(&:abs).sum / both.length).to be_within(1e-12).of(1)
+      expect(both.map(&:abs).minmax).to eq([0.7, 1.3])
+      expect(scales.(shift_direction: :up)).to all(be > 0)
+      expect(scales.(shift_direction: :down)).to all(be < 0)
+      expect(scales.(shift_spread: 0).uniq.sort).to eq([-1.0, 1.0])
+      expect(scales.()).to eq(both)
+    end
+
+    it 'takes the DC drain as true, a cutoff, or false' do
+      drain = ->(v) { 0.constant.reverb(:hall, shift: 1, shift_dc_block: v).network.config[:shift_drain] }
+      expect(drain.(true)).to eq(MB::Sound::GraphNode::FrequencyShifter::DC_CUTOFF)
+      expect(drain.(20)).to eq(20.0)
+      expect(drain.(false)).to eq(0.0)
+    end
+
+    it 'raises for bad shift settings' do
+      expect { 0.constant.reverb(:hall, shift: 1, shift_direction: :sideways) }.to raise_error(ArgumentError, /shift_direction.*sideways/)
+      expect { 0.constant.reverb(:hall, shift: 1, shift_spread: 2) }.to raise_error(ArgumentError, /shift_spread/)
+      expect { 0.constant.reverb(:hall, shift: 'fast') }.to raise_error(ArgumentError, /shift/)
+      expect { 0.constant.reverb(:hall, shift: 1, shift_dc_block: -3) }.to raise_error(ArgumentError, /dc_block/)
+    end
+
+    it 'lists shift nodes as sources' do
+      lfo = 0.2.hz.lfo.at(0..3)
+      rev = 0.constant.reverb(:hall, shift: lfo)
+      expect(rev.sources.keys).to include(:shift)
+    end
+  end
+
   describe 'ducking and gate' do
     # A 50 ms noise burst at 0.5, then silence; wet output RMS per 10 ms.
     def burst_rms(**params)
@@ -378,7 +490,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
     end
 
     it 'has room-size presets' do
-      [:plate, :shimmer, :grit, :lofi, :gated, :drone].each do |preset|
+      [:plate, :shimmer, :grit, :lofi, :gated, :drone, :spin, :rise, :fall].each do |preset|
         out = impulse(preset, total: 4800, outputs: 2)
         expect(out.map { |c| c.abs.max }.max).to be > 1e-4
         expect(out.all? { |c| c.isfinite.all? }).to be true

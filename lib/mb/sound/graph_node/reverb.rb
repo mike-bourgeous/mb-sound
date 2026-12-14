@@ -82,6 +82,13 @@ module MB
           seasick: { depth: 0.002, rate: 0.4, shape: :smooth, spread: 0.5 },
         }.freeze
 
+        # The default per-line spread of the frequency shifts (see
+        # #initialize's +:shift_spread:+), as the modulation rates'.
+        SHIFT_SPREAD = 0.3
+
+        # Directions of the frequency shifts (+:shift_direction:+).
+        SHIFT_DIRECTIONS = %i[both up down].freeze
+
         # The largest modulation depth (seconds) the lines are sized for
         # when a depth is a node (pass +max_depth:+ in the modulation Hash
         # for more).
@@ -142,7 +149,7 @@ module MB
           extra_time channels stages diffusion_range feedback_range feedback_gain feedback_enabled
           predelay wet dry mix level seed loop_extra tuned_loop_extra decay room_size damping damping_design lowpass highpass drive drive_mode
           crush shimmer shimmer_pitch shimmer_window freeze stretch max_stretch modulation diffusion_modulation duck gate threshold
-          diffusion_delays feedback_delays
+          diffusion_delays feedback_delays shift diffusion_shift shift_spread shift_direction shift_dc_block
         ].freeze
 
         # The reverb's presets (Presettable: `sig.reverb(:hall)`,
@@ -173,6 +180,8 @@ module MB
         param :decay, 2.0, range: 0.1..60.0, curve: :exp, unit: 's', description: 'Decay time (RT60) in seconds'
         param :damping, 0.6, range: 0.0..1.0, description: 'High-frequency damping'
         param :mix, 0.5, description: 'Dry/wet mix'
+        param :shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the feedback lines (Hz, spread up and down; 0 off)'
+        param :diffusion_shift, 0.0, range: 0.0..100.0, unit: 'Hz', description: 'Frequency shift in the diffusion lines (Hz, spread up and down; 0 off)'
 
         preset :room, about: 'Subtle in-room reverb', tags: %i[small subtle],
           channels: 8,
@@ -294,6 +303,34 @@ module MB
           modulation: :lush,
           diffusion_modulation: :subtle,
           seed: 6
+
+        preset :spin, about: 'A warm hall whose modes never settle: a subtle frequency shift breaks up ringing', tags: %i[big smooth shift],
+          room_size: 0.7,
+          decay: 4,
+          damping: 0.5,
+          shift: 0.7,
+          modulation: false,
+          seed: 8
+
+        preset :rise, about: 'An endless tail that climbs: every pass is shifted up 20 Hz', tags: %i[endless shift dreamy],
+          room_size: 0.8,
+          decay: 8,
+          damping: 0.6,
+          highpass: 60,
+          shift: 20,
+          shift_direction: :up,
+          modulation: :subtle,
+          seed: 9
+
+        preset :fall, about: 'An endless tail that sinks: every pass is shifted down 20 Hz', tags: %i[endless shift dark],
+          room_size: 0.8,
+          decay: 8,
+          damping: 0.35,
+          highpass: 80,
+          shift: 20,
+          shift_direction: :down,
+          modulation: :subtle,
+          seed: 10
 
         preset :default, tags: %i[classic],
           channels: 8,
@@ -703,10 +740,36 @@ module MB
         # +:stretch:+ - scales the feedback delays live (1 = as built; the
         #               lines are sized for +:max_stretch:+, default 2 for a
         #               node, else the number).
+        #
+        # Frequency shifters (reverb-shift-1):
+        # +:shift:+ - Hz (a number, Pitch, or node, read every sample) by
+        #             which each feedback line's loop is shifted per pass:
+        #             under a few Hz the modes never settle (smoother tails,
+        #             less ringing), tens of Hz make the tail climb or sink
+        #             endlessly.  0 (or a node at 0) is off: no shifter runs
+        #             and the samples are those without shifters; leaving
+        #             0 fades the shifters in over 10 ms, and 50 ms back at
+        #             0 fades them out.
+        # +:diffusion_shift:+ - the same for every diffusion line (a
+        #             spread of shifted copies of the input: beating,
+        #             tremolo-like smears at small values).
+        # +:shift_spread:+ - 0..1 (default SHIFT_SPREAD): each line's shift
+        #             is the amount times a scale from 1 - spread to 1 +
+        #             spread (shuffled from the seed).
+        # +:shift_direction:+ - :both (default: lines in +/- pairs, summing
+        #             to 0, so the sound doesn't drift), :up, or :down
+        #             (every line the same way: rising or sinking tails).
+        # +:shift_dc_block:+ - true (default; 5 Hz), a cutoff in Hz, or
+        #             false: the DC drain in every feedback line while a
+        #             shift runs (energy shifted down otherwise collects
+        #             below the shift's Hz).  A lowpass near Nyquist and a
+        #             power guard also run with a shift, so loops (frozen
+        #             ones too) can't grow (see fast_reverb.c).
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
-                       duck: nil, gate: nil, threshold: -30.db)
+                       duck: nil, gate: nil, threshold: -30.db,
+                       shift: nil, diffusion_shift: nil, shift_spread: SHIFT_SPREAD, shift_direction: :both, shift_dc_block: true)
           @random = Random.new(seed)
           @seed = seed
 
@@ -879,6 +942,8 @@ module MB
               duck: duck_db(duck),
               gate: gate.is_a?(GraphNode) ? gate : MB::Sound::Length.seconds(gate || 0, sample_rate: @sample_rate).to_f,
               threshold: threshold,
+              shift: shift_hz(shift, 'shift'),
+              diffusion_shift: shift_hz(diffusion_shift, 'diffusion_shift'),
               **modulation_params(modulation, MODULATION, ''),
               **modulation_params(diffusion_modulation, DIFFUSION_MODULATION, 'diffusion_'),
             },
@@ -889,6 +954,7 @@ module MB
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
             dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
+            shift: shift_settings(shift_spread, shift_direction, shift_dc_block),
           )
 
           @parameters = {
@@ -1358,6 +1424,52 @@ module MB
           instance_variable_set(ivar, Network::Modulation.new(shape: shape, rate_scales: scales, phases: phases, max_depth: max_depth))
 
           { :"#{prefix}depth" => depth, :"#{prefix}rate" => rate }
+        end
+
+        # A frequency shift (Hz number, Pitch, or node) for the kernel, 0 if
+        # nil or false.
+        def shift_hz(v, name)
+          v = 0 if v.nil? || v == false
+          v = hz(v)
+          v = GraphNode.build_setting(v) unless v.respond_to?(:sample)
+          return v.to_f if v.is_a?(Numeric) && v.real? && v.finite?
+          return v if v.respond_to?(:sample)
+
+          raise ArgumentError, "Reverb #{name}: is a frequency shift in Hz, a Pitch, or a node (got #{v.inspect})"
+        end
+
+        # The frequency shifters' per-line scales and DC drain (see
+        # #initialize's +:shift:+): with +direction+ :both, +/- pairs of
+        # magnitudes spread evenly over 1 +/- +spread+ (so they sum to 0 and
+        # their mean magnitude is 1), shuffled from the reverb's seed; with
+        # :up or :down every line one way.  Diffusion lines get the same law
+        # stage by stage.
+        def shift_settings(spread, direction, dc_block)
+          spread = Float(spread)
+          raise ArgumentError, "Reverb shift_spread: is 0..1 (got #{spread})" unless spread.between?(0, 1)
+          unless SHIFT_DIRECTIONS.include?(direction)
+            raise ArgumentError, "Reverb shift_direction: is #{SHIFT_DIRECTIONS.map(&:inspect).join(', ')} (got #{direction.inspect})"
+          end
+
+          rng = Random.new((@seed || 0) * 7919 + 303)
+          scales = ->(count) {
+            if direction == :both && count >= 2
+              half = count / 2
+              mags = Array.new(half) { |i| 1.0 + spread * (half == 1 ? 0 : (2.0 * i / (half - 1) - 1)) }
+              list = mags.flat_map { |m| [m, -m] }
+              list << 1.0 if count.odd?
+            else
+              sign = direction == :down ? -1.0 : 1.0
+              list = Array.new(count) { |i| sign * (1.0 + spread * (count == 1 ? 0 : (2.0 * i / (count - 1) - 1))) }
+            end
+            list.shuffle(random: rng)
+          }
+
+          Network::Shift.new(
+            scales: scales.(@channels),
+            diffusion_scales: Array.new(@stages) { scales.(@channels) }.flatten,
+            drain: FrequencyShifter.dc_cutoff(dc_block) || 0
+          )
         end
 
         # Draws the network's delays, polarities, shuffles, and Householder
