@@ -34,6 +34,8 @@ module MB
       # `->(sig) { sig.lp4(900) }`, GraphIO::SetWriter), passed as a value
       # so it prints as itself inside a list or a call's keywords.
       Code = Struct.new(:text) do
+        include MB::Sound::OneLinePrint
+
         def inspect = text
       end
 
