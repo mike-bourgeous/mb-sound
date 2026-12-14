@@ -144,6 +144,11 @@ module MB
           # failure), or nil while it is there.
           def device_gone = @gone
 
+          # The device watch looks at the host's next pass instead of at
+          # its next second (PortWatch#look!; from any thread).  A write
+          # the device's port refuses marks it gone at once without it.
+          def look_now! = @watch.look!
+
           # Runs until the link ends, the hub says bye, or #stop (or an
           # Interrupt: the caller's).  Returns the reason it ended.
           def run

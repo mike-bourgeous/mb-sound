@@ -24,10 +24,11 @@ module MB
         # knob's Param, +value+ the param's number: the control shows it
         # before the first touch binds it), or +fixed+, why it can't be (a
         # count read once while the patch builds).
-        Binding = Data.define(:knob, :label, :param, :filter, :bind, :bind_knob, :default, :value, :fixed) do
+        # +unit+: the unit an unbound or fixed param's +value+ shows in.
+        Binding = Data.define(:knob, :label, :param, :filter, :bind, :bind_knob, :default, :value, :fixed, :unit) do
           include OneLinePrint
 
-          def initialize(knob:, label:, param:, filter: nil, bind: nil, bind_knob: nil, default: nil, value: nil, fixed: nil)
+          def initialize(knob:, label:, param:, filter: nil, bind: nil, bind_knob: nil, default: nil, value: nil, fixed: nil, unit: nil)
             super
           end
 
@@ -129,7 +130,8 @@ module MB
                 value = n.params.values[pname]&.value
                 value = Param.magnitude(b.default.default).to_f if !value.is_a?(Numeric) && b.default
                 out[n.section] << [Binding.new(knob: nil, label: pname.to_s, param: nil, filter: filter_of(n), bind: b.line, bind_knob: b.knob,
-                                               default: b.default, value: value, fixed: b.line ? nil : b.reason), n.label, n.link]
+                                               default: b.default, value: value, fixed: b.line ? nil : b.reason,
+                                               unit: n.params.values[pname]&.unit), n.label, n.link]
               end
             end
           end
@@ -144,19 +146,24 @@ module MB
             leaf = (Session::Name[kn].leaf rescue nil) || kn
             list.insert(at ? at + 1 : 0, [Binding.new(knob: kn, label: leaf.to_s, param: nil), 'knob', link])
           end
-          distinct_labels(out)
+          # (TRACK FX in chain order, each effect's rows as gathered)
+          out[:track_fx] = out[:track_fx].each_with_index.sort_by { |(_, _, link), i| [link || 0, i] }.map(&:first) if out.key?(:track_fx)
+          distinct_labels(out, tr&.fx)
           UI::Inspect::SECTIONS.to_h { |s| [s, out[s].map(&:first).freeze] }.reject { |_, v| v.empty? }
         end
 
         # Gathered +out+ ({ section => [[Binding, node label, effect
         # number], ...] }) with labels that repeat on a page made distinct:
-        # one param name twice in a section (two filters' quality) puts the
-        # node's name before an unbound one's ("highpass quality"); a track
-        # effect insert's params (TRACK FX, shown on the FX page after the
-        # patch's: Mapper::PAGE_FOLLOWS) put their effect's number before
-        # any that repeats there ("2 cutoff": a chain repeating an effect
-        # stays apart in a few characters).
-        def distinct_labels(out)
+        # one param name twice among the patch's rows (two filters'
+        # quality) puts the node's name before an unbound one's ("highpass
+        # quality"); a track effect insert's params (TRACK FX, shown on the
+        # FX page after the patch's: Mapper::PAGE_FOLLOWS) put their
+        # effect's name before any label that repeats on the page when it
+        # fits SHORT_LABEL ("hall mix"), else its number ("2 cutoff": a
+        # chain repeating an effect stays apart in a few characters).  An
+        # insert never renames the patch's own params (fx-knobs-2).
+        # +chain+ is the track's effect insert (Arrangement::Fx).
+        def distinct_labels(out, chain = nil)
           pages = UI::Inspect::SECTIONS.map { |sec| [sec] }
           Mapper::PAGE_FOLLOWS.each { |sec, after| pages.delete([after]) && pages.find { |p| p[0] == sec }&.push(after) }
           pages.each do |secs|
@@ -164,14 +171,15 @@ module MB
             dups = all.map { |x, _, _| x.label }.tally.select { |_, c| c > 1 }.keys
             next if dups.empty?
 
+            own = all.reject { |_, _, link| link }.map { |x, _, _| x.label }.tally.select { |_, c| c > 1 }.keys
             secs.each do |sec|
               next unless out.key?(sec)
 
               out[sec] = out[sec].map { |x, node, link|
                 next [x, node, link] unless dups.include?(x.label)
 
-                if link then [x.with(label: "#{link} #{x.label}"), node, link]
-                elsif !x.bound? then [x.with(label: "#{node} #{x.label}"), node, link]
+                if link then [x.with(label: insert_label(x.label, link, chain)), node, link]
+                elsif !x.bound? && own.include?(x.label) then [x.with(label: "#{node} #{x.label}"), node, link]
                 else [x, node, link]
                 end
               }
@@ -179,16 +187,55 @@ module MB
           end
         end
 
+        # The longest label an insert's param takes its effect's name in
+        # (a control surface's scribble strip, about nine characters).
+        SHORT_LABEL = 9
+
+        # +label+ of effect +link+ (1 for the first) of +chain+ made
+        # distinct (see #distinct_labels): "hall mix", else "2 mix".
+        def insert_label(label, link, chain)
+          f = chain && chain[link - 1]
+          f = f.entry if f.is_a?(Library::Composed)
+          named = f.is_a?(Library::Entry) ? "#{f.name} #{label}" : nil
+          named && named.length <= SHORT_LABEL ? named : "#{link} #{label}"
+        end
+
         # Where +binding+'s control shows (0..1): its knob's position, an
         # unbound param's number in the knob a bind would make (the first
         # touch binds it), or nil (a fixed param).
         def binding_position(binding)
           return position(binding.knob) if binding.knob
-          return nil unless binding.default && binding.value.is_a?(Numeric)
+          return nil unless binding.value.is_a?(Numeric)
 
-          GraphNode::Knob::Spec.new(name: (binding.bind_knob || :param).to_sym, default: binding.default).position(binding.value).to_f.clamp(0.0, 1.0)
+          # (a fixed param shows where its value sits in the range a knob of
+          # its name would have: never at 0 for a value that isn't 0;
+          # surface-hands-on-2, the maintainer's FILTER page of seven 0.00s)
+          default = binding.default || Arrangement::LiteralBinding.knob_default(binding.label.split.last.to_sym, binding.value)
+          GraphNode::Knob::Spec.new(name: (binding.bind_knob || :param).to_sym, default: default).position(binding.value).to_f.clamp(0.0, 1.0)
         rescue StandardError
           nil
+        end
+
+        # +binding+'s value as text in its unit ("63.9 Hz", "469ms"): its
+        # knob's latest value, else the gathered number; nil when it has no
+        # number to show.
+        def binding_text(binding)
+          if binding.knob
+            k = session.knob_named(binding.knob) or return nil
+            leaf = (Session::Name[binding.knob].leaf.to_s rescue binding.label)
+            return UI::Panes.with_unit(k.latest_value, UI::Panes.unit_of(k.spec, leaf))
+          end
+          # (a unit only where the graph says one: a kit voice's "attack" is
+          # an amount, not a time, so names alone don't decide it)
+          UI::Panes.with_unit(binding.value, binding.unit)
+        rescue StandardError
+          nil
+        end
+
+        # The listening level as text ("-6.0 dB", "-inf dB").
+        def level_text
+          g = Session.monitor_gain.to_f
+          "#{UI::Panes.db(g > 0 ? 20 * Math.log10(g) : -Float::INFINITY)} dB"
         end
 
         # Makes +binding+'s param a knob (its bind line, run as the

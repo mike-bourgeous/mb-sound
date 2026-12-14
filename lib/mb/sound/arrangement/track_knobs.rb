@@ -44,7 +44,85 @@ module MB
           # (kits by kind: the SoundFont kit's tune, read while the kit
           # builds, so a turn rebuilds the track; ux-friction-4)
           installed: ->(_entry) { %i[tune] },
+          # (drum machines and fitted kits: the whole kit's tune and each
+          # voice's settings, :"drums/tune" and :"drums/kick/decay"; the
+          # voices read them live, the tune while the kit builds; values
+          # given on the creation line, L.kit.tr909.tune(-6), are where they
+          # start: Library::KitEntry.params; kit-tune-1)
+          machine: ->(entry) { entry.params.keys },
         }.freeze
+
+        # Params a family's effect presets don't give that are read as
+        # knobs from the start on a track's insert (.insert_specs, mode
+        # :pass): the declared default is what every shipped preset of the
+        # family plays (measured: the knob at that value plays the preset's
+        # samples, and turning it changes them; fx-knobs-2, 2026-12-13).
+        INSERT_LIVE = {
+          shape_db: %i[mix],
+          flanger: %i[phase],
+          phaser: %i[phase],
+          torn_woofer: %i[cone flaps cap wind chuffs port rub screech pops damage fs q drive stiffen xmax intermod tear hole misalign winding
+                          rub_tone screech_rate screech_tone pop_start pop_tone port_tone box],
+        }.freeze
+
+        # Start values of params whose preset value isn't a number on the
+        # knob's scale ({ family => { param => ->(preset value) { number } } }):
+        # a barber pole's :up and :down.
+        INSERT_START = {
+          phaser: { direction: ->(v) { { up: 1.0, down: -1.0 }.fetch(v, 1.0) } },
+        }.freeze
+
+        # The value a moved knob of a count gives its effect ({ family => {
+        # param => ->(number) { value } } }); other counts (Integer
+        # defaults or settings) round.
+        INSERT_COERCE = {
+          phaser: { stages: ->(x) { (x / 2.0).round.clamp(1, 16) * 2 }, lanes: ->(x) { x.round.clamp(1, 8) } },
+        }.freeze
+
+        # What a moved knob's setting needs beside it ({ family => { param
+        # => rules } }), so a turn builds instead of raising: +with+ gives
+        # other params too, at their knobs' values (a phaser's whistle
+        # level needs oscillate:); +clear+ gives others nil, taking back
+        # the preset's own (a barber pole's direction: goes when lanes:
+        # turn); +drop+ leaves others' knobs out (a phaser's center: when
+        # the whistle's pitch: sets it); +numbers+ gives others as numbers read while it builds
+        # instead of live knobs (a flanger's :linear law takes fixed
+        # delay: and range:); +unless_zero+ leaves it out while that
+        # param's knob is at 0 (a flanger's noise rides its feedback).
+        INSERT_RULES = {
+          phaser: {
+            level: { with: %i[oscillate] },
+            pitch: { with: %i[oscillate], drop: %i[center] },
+            lanes: { clear: %i[direction] },
+            lean: { clear: %i[direction] },
+            direction: { clear: %i[lanes lean] },
+          },
+          flanger: { law: { numbers: %i[delay range] }, noise: { unless_zero: :feedback } },
+        }.freeze
+
+        # Params that get no knob on a preset that sets one of the listed
+        # settings, which the effect refuses beside them ({ family => {
+        # param => [settings] } }): a reverb's damping beside the lofi's
+        # lowpass.
+        INSERT_CONFLICTS = {
+          reverb: { damping: %i[lowpass] },
+        }.freeze
+
+        # How an effect's param is a knob on a track's insert (.insert_specs):
+        # +name+, the knob's +param+ (a Param at the +start+ value), +mode+
+        # (:pass gives the knob to the effect, which reads it live or while
+        # it builds; :moved gives nothing while the knob is at +start+, so
+        # the preset plays as it is, and the knob's value, read while the
+        # effect builds, once it was turned: a turn rebuilds the track),
+        # and +convert+ (a Proc making a moved knob's number the effect's
+        # value: a choice, a musical length, a count; nil for the number).
+        InsertParam = Data.define(:name, :param, :mode, :start, :convert)
+
+        # One link of a track's effect insert building (Fx.call_link): the
+        # library effect +entry+, the knob names its params take (+names+:
+        # { param => knob name }, .insert_names), and their InsertParams
+        # (+specs+: { param => InsertParam }).
+        InsertLink = Data.define(:entry, :names, :specs)
 
         module_function
 
@@ -52,6 +130,237 @@ module MB
         # as knobs (ENTRY_PARAMS), or nil for families without.
         def entry_params(entry)
           ENTRY_PARAMS[entry.family]&.call(entry)
+        end
+
+        # How each declared param of library effect +entry+ (an Entry, or a
+        # composed effect's entry) is a knob when it is a link of a track's
+        # effect insert (InsertParams, in declaration order; fx-knobs-2, the
+        # maintainer, 2026-12-13: "numbers in a track's fx chain become
+        # knobs the way an instrument preset's params do", then "Really
+        # things should be fully tunable"): every one, starting where the
+        # preset plays, so the insert sounds the same until a knob turns.
+        # - A graph or rack document's params and knob lines: :pass (the
+        #   knob reads at the document's value), as a track's instrument
+        #   documents give theirs.
+        # - A family preset's (L.fx.vintage) numeric params its settings
+        #   give as numbers, and the family's INSERT_LIVE: :pass, at the
+        #   preset's value.
+        # - Every other one (a family default the preset may not play: a
+        #   classic hall's mix and room_size; a musical length, 3.n16; a
+        #   Symbol, :up; a count; a choice, :sine): :moved, its knob at the
+        #   preset's value where it has one (a choice's index, a length in
+        #   whole notes), else the declared default (INSERT_START).
+        # A session rack's entry has the params of the library rack
+        # document of its name that it was placed from (`fx :pad,
+        # :dub_echo` places the dub_echo rack in the Session, whose entry
+        # then answers to the name), else none: a rack the session defined
+        # keeps its knobs, :"glue/drive", as `rack(:glue)` gives them.
+        def insert_specs(entry)
+          entry = entry.entry if entry.is_a?(Library::Composed)
+          return [] unless entry.is_a?(Library::Entry) && entry.kind == :effect
+          if entry.shelf&.name == :session
+            return insert_spec_cache[entry] ||= (placed = placed_entry(entry)) ? insert_specs(placed) : [].freeze
+          end
+          # (kept per entry: every build of a track's chain names its knobs)
+          insert_spec_cache[entry] ||= specs_of(entry).freeze
+        end
+
+        # Each entry's InsertParams (.insert_specs), weak by entry.
+        def insert_spec_cache
+          @insert_spec_cache ||= ObjectSpace::WeakKeyMap.new
+        end
+
+        # .insert_specs, made.
+        def specs_of(entry)
+          ps = entry.params
+          if entry.family == :preset
+            return ps.filter_map { |n, q| InsertParam.new(name: n, param: q, mode: :pass, start: q.default, convert: nil) if q.numeric? }
+          end
+          set = entry.settings || {}
+          conflicts = INSERT_CONFLICTS.fetch(entry.family, {})
+          ps.filter_map { |n, q| insert_spec(entry.family, n, q, set) unless conflicts.fetch(n, []).any? { |c| set.key?(c) } }
+        end
+
+        # The names of .insert_specs.
+        def insert_params(entry)
+          insert_specs(entry).map(&:name)
+        end
+
+        # The InsertParam of param +n+ (declared +q+) of a +family+ preset
+        # with settings +set+, or nil when no knob can stand for it.
+        def insert_spec(family, n, q, set)
+          given = set.key?(n)
+          v = set[n]
+          if q.choices?
+            i = q.range.index(given ? v : q.default) or return nil
+            choices = q.range.dup.freeze
+            kp = MB::Sound::Param.declare(n, i, range: 0..(choices.length - 1), description: "#{q.description || n} (#{choices.join(', ')})")
+            return InsertParam.new(name: n, param: kp, mode: :moved, start: i, convert: ->(x) { choices[x.round.clamp(0, choices.length - 1)] })
+          end
+          return nil unless q.numeric?
+
+          count = INSERT_COERCE.dig(family, n) || (q.stepped? ? ->(x) { x.round } : nil)
+          plain = given && !v.is_a?(Sequence::Duration) && !v.is_a?(Symbol) && same_value?(v, q.default)
+          if count.nil? && (plain || (!given && INSERT_LIVE.fetch(family, []).include?(n)))
+            return InsertParam.new(name: n, param: q, mode: :pass, start: q.default, convert: nil)
+          end
+
+          if v.is_a?(Sequence::Duration)
+            wn = v.whole_notes.to_f
+            kp = MB::Sound::Param.declare(n, wn, range: [1 / 64.0, wn].min..[4.0, wn].max, curve: :exp,
+                                               description: "#{q.description || n} (whole notes)")
+            return InsertParam.new(name: n, param: kp, mode: :moved, start: wn, convert: ->(x) { Sequence::Duration.new(x) })
+          end
+          start = INSERT_START.dig(family, n)&.call(v)
+          start ||= v if given && !v.is_a?(Symbol)
+          start = q.default if start.nil?
+          start = default_start(q) if start.nil?
+          return nil if start.nil?
+          kp = begin
+            MB::Sound::Param.declare(n, start, range: q.bounded? ? q.range : nil, curve: q.curve == q.default_curve ? nil : q.curve, unit: q.unit,
+                                               description: q.description)
+          rescue ArgumentError, MB::Sound::Param::Error
+            return nil
+          end
+          InsertParam.new(name: n, param: kp, mode: :moved, start: MB::Sound::Param.magnitude(kp.default).to_f, convert: count)
+        end
+
+        # True if +a+ and +b+ are the same value (as numbers in their
+        # base units).
+        def same_value?(a, b)
+          return false if a.nil? || b.nil?
+          MB::Sound::Param.magnitude(a).to_f == MB::Sound::Param.magnitude(b).to_f
+        rescue StandardError
+          false
+        end
+
+        # A start for declared param +q+ without a default: 0 when its
+        # range holds it, else the range's start (nil without a range).
+        def default_start(q)
+          return nil unless q.bounded?
+          r = q.magnitude_range
+          r.cover?(0.0) ? q.typed(0.0) : q.range.begin
+        end
+
+        # The library rack document a session rack's +entry+ was placed
+        # from (an Entry of the same name on another shelf), or nil.
+        def placed_entry(entry)
+          Library.index.entries(kind: :effect, family: :preset, shadowed: true).find { |e| e.name == entry.name && e.shelf&.name != :session }
+        end
+
+        # { param => knob or value } for link +link+ (an InsertLink) of a
+        # track's insert building (.inserting) of a family preset: :pass
+        # params' knobs, and :moved params' values once their knobs left
+        # their start (read while the effect builds: GraphNode.build_value,
+        # so a turn rebuilds the track).
+        def insert_values(link)
+          track, session = current
+          return {} unless track && session
+          knobs = link.specs.to_h { |n, sp| [n, knob_for(session, track, sp.param)] }
+          number = ->(m) {
+            w = link.specs[m]
+            x = GraphNode.build_value(knobs[m]).to_f
+            w.mode == :moved && (x - w.start).abs <= 1e-9 * [w.start.abs, 1.0].max ? nil : (w.convert ? w.convert.call(x) : w.param.typed(x))
+          }
+          out = {}
+          moved = []
+          link.specs.each do |n, sp|
+            k = knobs[n] or next
+            if sp.mode == :pass
+              out[n] = k
+            else
+              x = GraphNode.build_value(k).to_f
+              next if (x - sp.start).abs <= 1e-9 * [sp.start.abs, 1.0].max
+              out[n] = sp.convert ? sp.convert.call(x) : sp.param.typed(x)
+              moved << n
+            end
+          end
+          rules = INSERT_RULES.fetch(link.entry.family, {})
+          moved.each do |n|
+            r = rules[n] or next
+            if (z = r[:unless_zero]) && knobs[z] && GraphNode.build_value(knobs[z]).to_f == 0
+              out.delete(n)
+              next
+            end
+            Array(r[:with]).each { |m| out[m] = link.specs[m].mode == :pass ? knobs[m] : (number.(m) || link.specs[m].param.typed(link.specs[m].start)) if knobs[m] && !moved.include?(m) }
+            Array(r[:numbers]).each { |m| out[m] = link.specs[m].param.typed(GraphNode.build_value(knobs[m]).to_f) if knobs[m] && link.specs[m].mode == :pass }
+            Array(r[:clear]).each { |m| out[m] = nil unless moved.include?(m) }
+            Array(r[:drop]).each { |m| out.delete(m) unless moved.include?(m) }
+          end
+          out
+        end
+
+        # The knob names of each link of effect chain +chain+ on track
+        # +track+ (an Array by link: an InsertLink for a library effect with
+        # params, nil for others): :"pad/fx/mix" (Session::Name.insert_param),
+        # then :"pad/fx/mix2", ... for the next link with a param of that
+        # name, skipping names the chain's bound blocks use (fx-recipes-1's
+        # LiteralBinding.insert_knob_name), so each build names them alike.
+        def insert_names(track, chain)
+          used = {}
+          (chain || []).each { |f| f.literal_bindings.each { |_, kn| used[kn] = true } if f.respond_to?(:literal_bindings) }
+          (chain || []).map { |f|
+            specs = insert_specs(f)
+            next nil if specs.empty?
+            names = specs.to_h { |sp|
+              n = sp.name
+              kn = Session::Name.insert_param(track, n)
+              i = 1
+              while used.key?(kn)
+                i += 1
+                kn = Session::Name.insert_param(track, :"#{MB::Sound::Param.full_name(n)}#{i}")
+              end
+              used[kn] = true
+              [n, kn]
+            }
+            InsertLink.new(entry: f.is_a?(Library::Composed) ? f.entry : f, names: names.freeze, specs: specs.to_h { [_1.name, _1] }.freeze)
+          }
+        end
+
+        # Runs the block as link +link+ (an InsertLink) of track +track+'s
+        # effect insert building in +session+: library entries and the
+        # documents they load make their params the knobs +link+ names
+        # (.knob_for), and settings read while it builds are the track's
+        # build knobs (GraphNode.build_value: turning one rebuilds the
+        # track).  Reused knobs reset only when .insert_resetting names
+        # them (a new effect in that place), never for a new instrument.
+        def inserting(track, session, link, &block)
+          reset = Thread.current[:mb_sound_insert_reset]
+          Internal.with_local(:mb_sound_knob_reset, nil) {
+            Session.with_context_fields(patch_track: [track, session, link, reset], &block)
+          }
+        end
+
+        # The InsertLink of the effect insert link building on this
+        # thread (.inserting), or nil.
+        def insert_link
+          Session.context&.patch_track&.[](2)
+        end
+
+        # Runs the block with the insert knobs in +names+ (knob names)
+        # taking their params' values when reused (a new effect in that
+        # place of a track's chain: Arrangement#fx).
+        def insert_resetting(names)
+          Internal.with_local(:mb_sound_insert_reset, names) { yield }
+        end
+
+        # The insert knob names of +new_chain+ on track +track+ whose link
+        # isn't the same effect in +old_chain+ (see .insert_resetting).
+        def insert_resets(track, old_chain, new_chain)
+          was = insert_names(track, old_chain).compact.flat_map { |l| l.names.values.map { |kn| [kn, l.entry] } }.to_h
+          insert_names(track, new_chain).compact.flat_map { |l| l.names.values.reject { |kn| was[kn] == l.entry } }
+        end
+
+        # The Session knob for knob +name+ of rack +rack+ (a knob line of
+        # a rack document) while +rack+ is the library effect a track's
+        # effect insert link applies (.inserting): the link's knob for that
+        # param (.knob_for), or nil (the rack names its knob as usual).
+        def rack_knob(rack, name)
+          link = insert_link or return nil
+          return nil unless rack.name && rack.name == link.entry.name && link.names.key?(name)
+          param = link.specs[name]&.param or return nil
+          track, session = current
+          knob_for(session, track, param)
         end
 
         # { param => GraphNode::Knob } for the +names+ params of library
@@ -208,7 +517,7 @@ module MB
         # old instrument plays on until then).  Nil if the name is taken by
         # something else.
         def knob_for(session, track, param)
-          kname = Session::Name.param(track, param.name)
+          kname = knob_name(track, param.name) or return nil
           default = knob_default(param)
           opts = { curve: curve_of(param), description: param.description, clamp: param.clamp }
           spec = GraphNode::Knob::Spec.new(name: kname, default: default, **opts)
@@ -220,7 +529,8 @@ module MB
           end
 
           pending = Thread.current[:mb_sound_knob_landings]
-          carry = !Thread.current[:mb_sound_knob_reset] && !pending&.key?(existing) && !untouched?(existing) && existing.value.is_a?(Numeric) &&
+          reset = Thread.current[:mb_sound_knob_reset] || Session.context&.patch_track&.[](3)&.include?(kname)
+          carry = !reset && !pending&.key?(existing) && !untouched?(existing) && existing.value.is_a?(Numeric) &&
                   spec.range.cover?(existing.value)
           same = existing.spec.range == spec.range && existing.spec.curve == spec.curve
           k = same ? existing : (session.knob(kname, default, range: nil, **opts) or return nil) # (range: nil: the default's range replaces the old one)
@@ -233,6 +543,14 @@ module MB
             preset_values[k] = spec.default
           end
           k
+        end
+
+        # The knob name of param +pname+ for track +track+: an insert link's
+        # (.inserting: :"pad/fx/mix2", nil for a param it doesn't name), else
+        # the patch's (:"pad/mix", Session::Name.param).
+        def knob_name(track, pname)
+          link = insert_link
+          link ? link.names[pname] : Session::Name.param(track, pname)
         end
 
         # Runs the block with every reused knob .knob_for gives taking the

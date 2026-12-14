@@ -297,6 +297,12 @@ module MB
           method = call.written || call.name
           name = :"#{voice.name}_#{setting}"
           value = voice.knobs[setting]
+          if value.is_a?(GraphNode::Knob) && value.name
+            # (a drum machine entry's track has a knob per drum setting
+            # already, :"drums/kick/decay"; kit-tune-1)
+            raise Error, "#{name} of #{method} is the track's knob #{value.name.inspect} already: turn #{value.name.inspect}, " \
+                         "#{RubyValue.text(value.value) || value.value}, or learn #{value.name.inspect}"
+          end
           raise not_a_number(name, method, value, nil) unless literal?(value)
           kw = call.kwargs.keys.find { |k| kit_voice_name(kit, call, k) == voice.name } || voice.name
           nth = keys_of(roots, method, all: all).index(key) or raise Error, "#{method} isn't in the track's graph"
@@ -343,14 +349,8 @@ module MB
         def kit_range(t)
           return nil unless t.kind == :call && t.slot[0] == :kw && t.slot[2]&.length == 1 && t.param.to_s.end_with?("_#{t.slot[2][0]}")
           return t.range if t.range
-          setting = t.slot[2][0]
-          v = Param.magnitude(t.value).to_f rescue (return nil)
-          case setting
-          when :tone, :snappy, :punch, :drive, :attack, :sigh then 0.0..1.0
-          when :level then 0.0..2.0
-          when :tune then v.abs < 30 ? -24.0..24.0 : 20.0..2000.0
-          when :decay then Param.name_entry(:decay)&.dig(:range)
-          end
+          # (one rule with a track's kit knobs: Drums::KitSettings.range)
+          Drums::KitSettings.range(t.slot[2][0], t.value)
         end
 
         # [slot, value] for a setting +param+ of +node+ that +call+ (the
@@ -633,8 +633,16 @@ module MB
         # knob's name, when it isn't the param's own; see #knob_name).
         def line(track, t, as: nil)
           return "bind #{track.inspect}, #{t.param.inspect}" if t.kind == :document
-          "bind #{track.inspect}, #{t.call_name}: #{t.arg.inspect}#{", nth: #{t.nth}" if t.nth > 0}#{", as: #{as.inspect}" if as}"
+          pair = "#{t.call_name}: #{t.arg.inspect}"
+          # (a call named like one of bind's own options, `.at(...)`, goes
+          # in braces: `bind :t, at: :frequency` read :frequency as a launch
+          # point; surface-hands-on-2's instrument sweep)
+          pair = "{ #{pair} }" if BIND_OPTIONS.include?(t.call_name.to_sym)
+          "bind #{track.inspect}, #{pair}#{", nth: #{t.nth}" if t.nth > 0}#{", as: #{as.inspect}" if as}"
         end
+
+        # The keywords of the console's `bind` (ArrangementMethods#bind).
+        BIND_OPTIONS = %i[nth as range at on in fade].freeze
 
         # The knob a binding of Target +t+ on track +track+ makes: the
         # param's name (`:"lead/attack"`), unless the graph +roots+ already
@@ -746,6 +754,7 @@ module MB
           bindings = bindings.freeze
           wrapped.define_singleton_method(:literal_bindings) { bindings }
           wrapped.define_singleton_method(:unbound_patch) { base }
+          wrapped.define_singleton_method(:knob_owner) { base.respond_to?(:knob_owner) ? base.knob_owner : nil }
           wrapped.define_singleton_method(:patch_block) { base.respond_to?(:patch_block) ? base.patch_block : base }
           wrapped.define_singleton_method(:patch_context) { |&blk| LiteralBinding.with_documents(docs) { GraphNode::Recipe.substituting(here.(), &blk) } }
           wrapped.define_singleton_method(:insert_link?) { !link.nil? }
@@ -1032,7 +1041,9 @@ module MB
         clip = tr.clip || PatchCheck.probe
         return LiteralBinding.wrap(tr.patch, t, kname, knob: knob, hits: hits).call(clip) unless LiteralBinding.link_of(t)
 
-        Fx.apply(bound_chain(tr, t, kname, knob: knob, hits: hits), tr.patch.call(clip))
+        chain = bound_chain(tr, t, kname, knob: knob, hits: hits)
+        graph = tr.patch.call(clip)
+        Fx.for_track(tr.name, @session, chain) { Fx.apply(chain, graph) }
       end
 
       # True if graph +roots+ read Session knob +kname+.

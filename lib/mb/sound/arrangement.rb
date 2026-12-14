@@ -65,7 +65,10 @@ module MB
         # The track's graph for +clip+: its patch, through its effect
         # insert (+fx+, see Arrangement::Fx).
         def build(clip)
-          Fx.apply_marked(fx, patch.call(clip)) # (marked: the inspector shows the insert apart)
+          # (marked: the inspector shows the insert apart; built as the
+          # track's insert, so library effects' params are its knobs)
+          owner = patch.respond_to?(:knob_owner) ? patch.knob_owner : nil
+          Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
         end
 
         # +clip+ on the track's clock (the same clocked copy each time, so
@@ -490,7 +493,9 @@ module MB
         # maintainer, 2026-10-30: "Always reset")
         had = @mutex.synchronize { @tracks[name] }
         prior = InstrumentPatch.entry_of(had&.patch)
-        reset = entry && had && !InstrumentPatch.same_instrument?(prior, entry)
+        # (the same kit given other settings on its line, L.kit.tr909.tune(-2)
+        # after .tune(-6): they are where its knobs start again; kit-tune-1)
+        reset = entry && had && (!InstrumentPatch.same_instrument?(prior, entry) || prior.given != entry.given)
         defer0 = playing ? ->(&b) { TrackKnobs.deferring(landings) { b.call } } : ->(&b) { b.call }
         defer = reset ? ->(&b) { TrackKnobs.resetting { defer0.call(&b) } } : defer0
         # Built once now, so a broken patch fails here (see PatchCheck); a
@@ -731,6 +736,9 @@ module MB
         # document's, run it in #patch_context)
         wrapped.define_singleton_method(:patch_block) { patch }
         wrapped.define_singleton_method(:patch_context) { |&blk| build.(&blk) }
+        # (the track and Session it builds for: Track#build builds its
+        # effect insert as theirs, Fx.for_track)
+        wrapped.define_singleton_method(:knob_owner) { track && [track, session] }
         wrapped
       end
 
@@ -2043,7 +2051,12 @@ module MB
       # play clip +value+ by a swap (a node with #plays_clip?, e.g. a drum
       # kit built for another clip's notes or velocity curve; see
       # Drums::Kit#plays_clip?), so the patch is built again for it.
+      #
+      # A track playing a kit entry given a transpose (L.kit.tr909.transpose(2),
+      # Library::KitEntry) builds its patch again for every clip: the kit
+      # was built for the moved notes.
       def swappable?(tr, value)
+        return false if InstrumentPatch.entry_of(tr.patch)&.given&.key?(:transpose)
         graph = @mutex.synchronize { @built&.[](tr.name) }
         return true if graph.nil? || !value.is_a?(Sequence::Clip)
 

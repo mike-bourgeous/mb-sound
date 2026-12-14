@@ -661,10 +661,18 @@ module MB
         plus `half_open_hat`, `hat_swish`, `ride_shank`, `crash3`, chokes,
         and tom rims, each kit playing what it has for them (a 909's open
         hat for a half-open one; the acoustic kits' rack tom for GM's high
-        tom).  Tune one in semitones on its track with its knob (`track
-        :drums, kit(:jazz)`, then `turn :"drums/tune", -3`: every drum
-        lower, each key the same drum); the machines' voices have tune
-        knobs of their own, in Hz (`tr909(clip, kick: { tune: 50 })`).
+        tom).
+
+        Tune any kit on the line that makes it: `track :drums,
+        L.kit.tr909.tune(-6)` (semitones; every drum lower, each key still
+        the same drum; also `kit(:jazz, tune: -3)`, `tr808(clip, tune:
+        -6)`), a drum's own settings without a clip: `L.kit.tr909.(kick: {
+        tune: 45, decay: 0.8 })`; they chain (`.tune(-6).(kick: { decay:
+        0.8 })`).  `.transpose(2)` moves the notes instead, so each rhythm
+        plays the drum 2 keys away (as `grid(...).transpose(2)` does).  On
+        a track these are where its knobs start: `turn :"drums/tune", -3`
+        for the whole kit, `turn :"drums/kick/decay", 1.2` for one drum
+        (every voice's settings: tune, decay, tone, level, ...).
       TEXT
       commands :tr808, :tr909, :kit, :drum_kit, :grid, :euclid
       note :drums
@@ -683,6 +691,12 @@ module MB
       end
       example 'a swung beat back as grids (print the to_grid alone to see them)' do
         bg :try, tr808(grid(16, kick: 'x.....x...x.....', snare: '....x..x....x.x.', hat: 'x' * 16).swing(0.6).loop.to_grid.kit).at(-14.db)
+      end
+      example 'a 909 tuned down, its kick longer, on a track with knobs per drum' do
+        track :try_drums, L.kit.tr909.tune(-6).(kick: { decay: 0.9 }), q: 1
+        level :try_drums, -16.db
+        bg :try_drums, grid(16, kick: 'X...x...x...x...', clap: '....X.......X...', hat: 'x.x.x.x.x.x.x.x.').loop
+        turn :"try_drums/kick/decay", 0.3, over: 4.bars
       end
       example 'the 909 with the fitted kick' do
         bg :try, kit(grid(16, kick: 'X...X...X...X...', clap: '....X.......X...', hat: '..x...x...x...x.').loop) { borrow :fit909_kick; tr909 except: :kick }.at(-16.db)
@@ -848,7 +862,9 @@ module MB
     Help.topic :sampler, 'Sampler: bounce, slice, chop', group: :sound do
       about <<~TEXT
         Samples are sounds in memory: `Sample['kick.flac']`, `bounce(graph,
-        2.bars, bpm:)` (any graph, offline, at its own tempo),
+        2.bars, bpm:)` (any graph, offline, at its own tempo, as wide as
+        the graph: a stereo graph gives a stereo Sample, and
+        `channels: 1` mixes it down),
         `capture_audio(4.bars)` (the master bus or a node, live), or
         `breakbeat(:jungle)` (a synthesized break that ships with mb-sound,
         two bars at 138.75 BPM).  `play rec` plays one, `play
@@ -1661,6 +1677,13 @@ module MB
         notes playing on and the old effect's tail ringing out (one undo
         step); `fx :keys, :off` takes it out, `fx :keys` prints it as Ruby
         (`[:juno1, ->(sig) { sig.lp4(900) }]`), and `tracks` lists it.
+        A library effect's params are the track's knobs, starting where
+        the preset plays: `fx :pad, [L.fx.vintage, L.fx.sweep]` makes
+        `:"pad/fx/rate"`, `:"pad/fx/mix"`, and `:"pad/fx/mix2"` for the
+        second effect's mix (`turn :"pad/fx/mix", 0.8`; `knobs` lists
+        them).  Some turn live; the rest rebuild the track where they
+        land (a hall's room_size, a phaser's stages, a choice like its
+        shape, by number).
         `track :pad, :tape_pad, level: -11.6.db, pan: -0.3` sets its fader
         and pan as it is defined (saved sets write them there).  Defined
         again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
@@ -2345,7 +2368,11 @@ module MB
         encoder's style and where it came from; a song gives its own after
         its tracks, `surface.rings bass: { cutoff: :highpass }` (kept with
         its set and in saved mappings), and `surface.ring 3, :pan` sets the
-        one under encoder 3.  The unit's own keys
+        one under encoder 3.  Faders glide to values the session changes
+        by itself (arrow keys in the inspector, `turn`, undo, WATCH),
+        positions sent at 50 Hz: `surface.motor_follow = 25` for another
+        rate, `:stepped` for one move every 0.25 s; a fader a hand moved
+        in the last 1.5 s is never moved.  The unit's own keys
         (STORE, LEARN, EDIT, EXIT, PRESET) stay its own (EDIT + PRESET >
         sends its values: taken as a sync); user bottom-right is SHIFT,
         and holding it stops the motors.

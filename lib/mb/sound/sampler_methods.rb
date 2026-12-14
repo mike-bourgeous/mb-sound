@@ -10,14 +10,19 @@ module MB
       # or a plain number of bars) at +bpm+ (by default the current tempo:
       # the rendering or scheduling session's, including a tempo a scheduled
       # block just queued; see Sequence.current_transport) on a private Transport, so the session's tempo never
-      # changes.  The Sample is +channels+ wide (1, mono, by default), at
+      # changes.  The Sample is as wide as the graph (bounce-width-1, the
+      # maintainer's pick, 2026-12-13: "bounce follows the graph"): a mono
+      # graph gives a mono Sample, a stereo one a stereo Sample, a
+      # 4-channel one four channels; +channels+ sets the width instead
+      # (`channels: 1` mixes a stereo graph down, (L + R) / 2, as a mono
+      # Session does; `channels: 2` puts a mono graph on both).  It is at
       # 0 dB master gain, exactly +length+ long, with +root+ (a Note; C4)
       # and the tempo kept for Durations (`rec.at(7.n16)`).  Also
       # GraphNode#bounce.
       #
       #     rec = bounce(2.bars, bpm: 138.75) { tr808(grid(16, kick: 'X.....x...X.....', snare: '....X.......X...')) }
       #     bass = reese.bounce(1.bar, root: F1)
-      def bounce(*graphs, bpm: nil, channels: 1, root: 60, gain: 1.0, name: nil, &block)
+      def bounce(*graphs, bpm: nil, channels: nil, root: 60, gain: 1.0, name: nil, &block)
         # (ux-friction-12: the maintainer's `bounce :a` and `bounce :a,
         # 4.bars` for track :a, read as a preset name)
         if (n = graphs.find { |g| g.is_a?(Symbol) }) && Session.existing&.arrangement&.tracks&.key?(n)
@@ -36,18 +41,51 @@ module MB
         frames = Length.samples(length, sample_rate: 48000, transport: transport).round
         raise ArgumentError, "A bounce needs a positive length (got #{length.inspect})" unless frames > 0
 
-        out = Sampler::CaptureOutput.new(channels: channels)
+        width = channels || bounce_width(graphs)
+        out = Sampler::CaptureOutput.new(channels: width)
+        session = nil
         if block
-          render(out, seconds: Rational(frames, 48000), bpm: bpm, channels: channels, gain: gain) {
+          render(out, seconds: Rational(frames, 48000), bpm: bpm, channels: width, gain: gain) {
+            session = Session.current
             g = block.call
             Session.current.add(g, on: :now) if g.respond_to?(:sample) || g.is_a?(GraphNode::MultiOutput)
           }
         else
-          render(out, *graphs, seconds: Rational(frames, 48000), bpm: bpm, channels: channels, gain: gain)
+          # (the block only names the render's Session; loudness: false
+          # keeps the one pass a graph-only render has)
+          render(out, *graphs, seconds: Rational(frames, 48000), bpm: bpm, channels: width, gain: gain, loudness: false) { session = Session.current }
         end
-        Sample.new(out.captured(frames), root: root, bpm: bpm, name: name || 'bounce')
+        data = out.captured(frames)
+        data = bounce_keep(data, session.widest_graph) if channels.nil?
+        Sample.new(data, root: root, bpm: bpm, name: name || 'bounce')
       end
       alias resample_to_sample bounce
+
+      # The channels a default #bounce renders: stereo, or as many as the
+      # widest graph given (read as Session#add reads it, Playable.graph),
+      # so a 4-channel graph renders all four.  The Session then says how
+      # wide what played was (#bounce_keep).
+      private def bounce_width(graphs)
+        widths = graphs.map { |g|
+          case g
+          when GraphNode, GraphNode::MultiOutput, Sample then Playable.graph(g).nodes.length
+          when Array then g.all?(GraphNode) ? g.length : 1
+          else 1
+          end
+        }
+        MB::M.max(2, widths.max || 1)
+      end
+
+      # The channels of a default #bounce's +data+ to keep: as many as the
+      # widest graph the render's Session played (Session#widest_graph), so
+      # a stereo graph bounces to a stereo Sample and a mono one to a mono
+      # Sample (a mono graph plays the same on every channel).  Mono graphs
+      # whose channels still came out different (a stereo bus or master
+      # effect in a bounce's block) keep them all.
+      private def bounce_keep(data, widest)
+        return data.first(widest) if widest >= 2
+        data.all? { |c| c == data[0] } ? data.first(1) : data
+      end
 
       # Lists the loop files in +dir+ (recursively) with their tempo,
       # beats, and key from ACID chunks, tags, and file and folder names,

@@ -76,13 +76,18 @@ module MB
       #   library line it came from (Meta::Carrier: #with_meta and #note
       #   return a copy).  The library never searches or builds from it:
       #   +tags+ and +about+ are what searches read.
+      # - +given+ (a frozen Hash) holds settings given ahead, which #call
+      #   passes first (kit entries: `L.kit.tr909.tune(-6)`, `.transpose(2)`,
+      #   `.(kick: { decay: 0.8 })`; Library::KitEntry); empty for the
+      #   entries the library lists.
       # Params of entries made when first read (see Entry#params).
       LAZY_PARAMS = ObjectSpace::WeakKeyMap.new
 
-      Entry = Data.define(:name, :kind, :family, :tags, :facets, :about, :params, :shelf, :location, :settings, :builder, :source, :meta) do
+      Entry = Data.define(:name, :kind, :family, :tags, :facets, :about, :params, :shelf, :location, :settings, :builder, :source, :meta, :given) do
         include MB::Sound::Meta::Carrier
 
-        def initialize(name:, kind:, family:, tags: [], facets: {}, about: nil, params: {}, shelf: nil, location: nil, settings: nil, builder: nil, source: nil, meta: nil)
+        def initialize(name:, kind:, family:, tags: [], facets: {}, about: nil, params: {}, shelf: nil, location: nil, settings: nil, builder: nil, source: nil, meta: nil,
+                       given: {})
           raise ArgumentError, "Entry names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
           raise ArgumentError, "Unknown entry kind #{kind.inspect} (#{KINDS.join(', ')})" unless KINDS.include?(kind)
           raise ArgumentError, "Entry families are Symbols (got #{family.inspect})" unless family.is_a?(Symbol)
@@ -92,6 +97,7 @@ module MB
           }.uniq.freeze
           raise ArgumentError, "#{name}: facets: is a Hash (got #{facets.inspect})" unless facets.is_a?(Hash)
           raise ArgumentError, "#{name}: about: is a String (got #{about.inspect})" unless about.nil? || about.is_a?(String)
+          raise ArgumentError, "#{name}: given: is a Hash (got #{given.inspect})" unless given.is_a?(Hash)
           unless params.respond_to?(:call) || (params.is_a?(Hash) && params.all? { |k, v| k.is_a?(Symbol) && v.is_a?(MB::Sound::Param) })
             raise ArgumentError, "#{name}: params: is { name => MB::Sound::Param } (or a Proc making one when first read)"
           end
@@ -99,7 +105,7 @@ module MB
             name: name, kind: kind, family: family, tags: tags, facets: facets.dup.freeze, about: about&.dup&.freeze,
             params: params.respond_to?(:call) ? params : params.dup.freeze, shelf: shelf || Library.builtin_shelf, location: location&.to_s&.freeze,
             settings: settings && Library.deep_freeze(settings), builder: builder, source: source&.dup&.freeze,
-            meta: MB::Sound::Meta::Value.of(meta)
+            meta: MB::Sound::Meta::Value.of(meta), given: given.frozen? ? given : Library.deep_freeze(given)
           )
         end
 
@@ -114,12 +120,16 @@ module MB
 
         # The params ({ name => MB::Sound::Param }; made when first read for
         # class presets, whose declarations may name units that load after
-        # them).
+        # them).  An entry with settings #given has them as the params'
+        # defaults (Library::KitEntry.params: where a track's knobs start).
         alias_method :raw_params, :params
         def params
           p = raw_params
-          return p unless p.respond_to?(:call)
-          LAZY_PARAMS[self] ||= p.call.freeze
+          return p if !p.respond_to?(:call) && given.empty?
+          LAZY_PARAMS[self] ||= begin
+            p = p.call.freeze if p.respond_to?(:call)
+            given.empty? ? p : KitEntry.params(self, p).freeze
+          end
         end
 
         # Makes the thing the entry names: a family preset applied to its
@@ -128,6 +138,12 @@ module MB
         # entries without a builder.
         def call(*args, **kwargs, &block)
           raise ArgumentError, "#{label} holds data only (nothing to build)" unless builder
+          if kind == :kit
+            # (settings given ahead, a clipless call, a transpose: KitEntry)
+            built = KitEntry.call(self, args, kwargs, &block)
+            return built if built.is_a?(Entry)
+            *args, kwargs = built
+          end
           if (args.first.is_a?(Entry) || args.first.is_a?(Composed)) && kind == :effect
             # (ux-friction-1: the maintainer's L.fx.cabinet.call(L.fx.asymmetric))
             raise ArgumentError, "#{head_path}.call takes a signal, not #{args.first.head_path}: #{Entry.chain_hint(head_path, args.first.head_path)}"
@@ -145,7 +161,14 @@ module MB
           # (called inside a track's patch block: the track's knobs for
           # its params, as the entry given to the track alone)
           kwargs = MB::Sound::Arrangement::TrackKnobs.call_kwargs(self, kwargs)
-          builder.call(*args, **kwargs, &block)
+          begin
+            builder.call(*args, **kwargs, &block)
+          rescue ArgumentError => e
+            # (a transpose that moved every note off the kit's drums: say so,
+            # and that .tune pitches them)
+            raise unless kind == :kit && given[:transpose]
+            raise e.class, KitEntry.transposed_away(self, e), e.backtrace
+          end
         end
         alias_method :[], :call
 
@@ -228,7 +251,13 @@ module MB
           repeat rhythm tween
         ].freeze
 
+        # Methods kit entries take (kit-tune-1; Library::KitEntry): .tune
+        # pitches every drum, .transpose moves the notes onto other drums.
+        KIT_METHODS = %i[tune transpose].freeze
+
         # Methods an entry takes beyond its own, by kind (one path):
+        # - kit entries take KIT_METHODS, each giving the entry with that
+        #   setting given (Library::KitEntry);
         # - generator and clip entries take CLIP_FORWARDS as their clip does
         #   (see there), respond_to? staying false for them on purpose: code
         #   that asks an object whether it is a clip must not take an entry
@@ -241,7 +270,9 @@ module MB
         # an effect with a did-you-mean), whose console guesses
         # (ErrorFormat#entry_guess) name the working form.
         def method_missing(name, *args, **kwargs, &block)
-          if %i[generator clip].include?(kind)
+          if kind == :kit && KIT_METHODS.include?(name) && kwargs.empty? && block.nil?
+            return KitEntry.public_send(name, self, *args)
+          elsif %i[generator clip].include?(kind)
             return call.public_send(name, *args, **kwargs, &block) if CLIP_FORWARDS.include?(name) && Sequence::Clip.method_defined?(name)
           elsif Composing.effect?(self)
             return Composing.missing(self, name, args, kwargs, block) { super }
@@ -250,7 +281,7 @@ module MB
         end
 
         def respond_to_missing?(name, include_private = false)
-          Composing.composable?(self, name) || super
+          (kind == :kit && KIT_METHODS.include?(name)) || Composing.composable?(self, name) || super
         end
 
         # A Proc calling the entry (`sig.then(&L.fx.hall)`).  An
@@ -335,7 +366,8 @@ module MB
 
         def to_s
           extra = tags.empty? ? '' : " [#{tags.join(', ')}]"
-          "#{name} (#{kind}, #{family})#{extra} #{shelf.name}"
+          set = given.empty? ? '' : ": #{KitEntry.text(self)}"
+          "#{name} (#{kind}, #{family})#{extra} #{shelf.name}#{set}"
         end
 
         include MB::Sound::OneLinePrint # (pp prints the inspect below: Pry results in one line)

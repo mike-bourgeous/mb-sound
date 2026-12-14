@@ -26,6 +26,21 @@ module MB
           end
         end
 
+        # +value+ as text with +unit+ (seconds as ms below 1 s; a quality
+        # without its "Q"), or nil for a value that isn't a number: the
+        # inspector's params and a control surface's columns (one rule).
+        def with_unit(value, unit)
+          return nil unless value.is_a?(Numeric)
+          unit = unit.strip if unit && (unit.start_with?(' ') || unit.end_with?(' '))
+          if unit == 's'
+            value.abs < 1 ? "#{fmt(value * 1000)}ms" : "#{fmt(value)}s"
+          elsif unit && !unit.empty? && unit != 'Q'
+            "#{fmt(value)} #{unit}"
+          else
+            fmt(value)
+          end
+        end
+
         # Formatted values kept (.fmt, .db), at most MEMO_MAX each.
         FMT_MEMO = {}
         DB_MEMO = {}
