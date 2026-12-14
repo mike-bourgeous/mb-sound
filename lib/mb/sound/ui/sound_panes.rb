@@ -222,7 +222,7 @@ module MB
           end
 
           # The section keys ("s f a o x") and the views' header hints.
-          SECTION_KEY_LIST = Inspect::SECTIONS.map { |sec| Inspect::SECTION_KEYS[sec] }.join(' ').freeze
+          SECTION_KEY_LIST = Inspect::SECTIONS.filter_map { |sec| Inspect::SECTION_KEYS[sec] }.join(' ').freeze
           SECTIONS_HINT = "#{SECTION_KEY_LIST}  n N rows  P panel".freeze
           PANEL_HINT = "#{SECTION_KEY_LIST}  P sections".freeze
           PANEL_HINT_HIDE = "#{PANEL_HINT}  F hide numbers".freeze
@@ -434,7 +434,7 @@ module MB
           end
 
           # Section heading roles (the theme's section colors).
-          SECTION_ROLES = { source: :band_source, filter: :band_filter, amp: :band_amp, mod: :band_mod, fx: :band_fx }.freeze
+          SECTION_ROLES = { source: :band_source, filter: :band_filter, amp: :band_amp, mod: :band_mod, fx: :band_fx, track_fx: :band_fx }.freeze
 
           # A section heading (inspector-headers-1, the maintainer's
           # 2026-11-02 note: "I'd like the inspector to use foreground

@@ -200,4 +200,49 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
     MB::Sound::Session.with_context(session: s2) { MB::Sound::GraphIO.load(text, session: s2) }
     expect(s2.arrangement.tracks[:keys].fx).to eq([MB::Sound::L.fx.chorus.juno1, MB::Sound::L.fx.reverb.plate])
   end
+
+  # (surface-design-params-1: the inspector and a control surface's DESIGN
+  # pages show a track's insert apart from its instrument's own effects, as
+  # it will play when the track is idle)
+  context 'in the inspector' do
+    def rows(info) = info.nodes.reject { |n| n.section == :plumbing }.map { |n| [n.section, n.label, n.link, n.params.values[:cutoff]&.value] }
+
+    it 'builds a track that is not playing through its insert, shown as TRACK FX by effect number, read-only, and again after a change' do
+      s = MB::Sound::Session.new(realtime: false)
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:pad) { |c| c.synth { |v| v.hz.saw.lp1(1200) * v.amp_env } }
+        MB::Sound.fx(:pad, [->(g) { g.lp1(3000) }, ->(g) { g.lp1(5000).hp1(40) }])
+      end
+      g = MB::Sound::UI::Inspect::Gatherer.new
+      info = g.call(s, { track: :pad })
+      expect(info.idle).to eq(true)
+      expect(rows(info)).to include([:filter, 'lowpass1p', nil, 1200], [:track_fx, 'lowpass1p', 1, 3000], [:track_fx, 'lowpass1p', 2, 5000],
+                                    [:track_fx, 'highpass1p', 2, 40])
+      i = info.nodes.index { |n| n.link == 1 }
+      expect(g.node_binds(s, :pad, i)[:cutoff].reason).to eq(MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)
+      expect(g.node_binds(s, :pad, i)[:cutoff].line).to be_nil
+      j = info.nodes.index { |n| n.section == :filter }
+      expect(g.node_binds(s, :pad, j)[:cutoff].line).to eq('bind :pad, lp1: :cutoff') # (the patch's own: bound as before)
+
+      graph = s.arrangement.idle_graph(:pad)
+      expect(s.arrangement.idle_graph(:pad)).to equal(graph)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.fx(:pad, :off) }
+      expect(s.arrangement.idle_graph(:pad)).not_to equal(graph)
+      expect(rows(g.call(s, { track: :pad })).map(&:first)).not_to include(:track_fx)
+    end
+
+    it "shows a playing track's insert as TRACK FX" do
+      s, = run(->(_s) {
+        MB::Sound.track(:pad) { |c| c.synth { |v| v.hz.saw.lp1(1200) * v.amp_env } }
+        MB::Sound.fx(:pad, [MB::Sound::L.fx.dub_echo, ->(g) { g.lp1(3000) }])
+        MB::Sound.bg(:pad, KEYS_RIFF)
+      }, buffers: 4)
+      info = MB::Sound::UI::Inspect::Gatherer.new.call(s, { track: :pad })
+      expect(info.idle).to eq(false)
+      expect(rows(info)).to include([:filter, 'lowpass1p', nil, 1200], [:track_fx, 'lowpass1p', 2, 3000])
+      expect(info.nodes.select { |n| n.link == 1 }.map(&:label)).to include('lowpass', 'delay')
+      expect(described_class.insert_nodes(MB::Sound::UI::Inspect.roots(s.ui_graphs[:pad])).values.uniq.sort).to eq([1, 2])
+    end
+  end
 end

@@ -51,9 +51,11 @@ module MB
         # +notes+ (frozen Strings): the node's commentary (`meta.notes`,
         # Meta::Carrier#note), shown quoted as text (metadata-2).
         NodeInfo = Data.define(:key, :label, :role, :count, :params, :preview, :knobs, :live, :binds, :section, :what, :dest, :voice, :channels, :param_knobs,
-                               :recipe_key, :masked, :param_feeds, :notes) do
+                               :recipe_key, :masked, :param_feeds, :notes, :link) do
+          # (+link+: for a TRACK FX row, the number of the insert's effect
+          # it belongs to, 1 for the first; Arrangement::Fx.insert_nodes)
           def initialize(key:, label:, role:, count:, params:, preview:, knobs:, live: nil, binds: {}.freeze, section: nil, what: nil, dest: [].freeze,
-                         voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze)
+                         voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze, link: nil)
             super
           end
 
@@ -69,8 +71,11 @@ module MB
         # 2026-10-29: "Fewer, envelopes inside", the Minimoog way), their
         # titles and jump keys (chosen around the inspector's own keys: m
         # learns, so MOD is o).
-        SECTIONS = %i[source filter amp mod fx].freeze
-        SECTION_TITLES = { source: 'SOURCE', filter: 'FILTER', amp: 'AMP', mod: 'MOD', fx: 'FX', plumbing: 'PLUMBING' }.freeze
+        # (:track_fx: the track's own effect insert, `fx :pad, ...`, apart
+        # from the instrument's effects: Arrangement::Fx.insert_nodes; no
+        # jump key of its own)
+        SECTIONS = %i[source filter amp mod fx track_fx].freeze
+        SECTION_TITLES = { source: 'SOURCE', filter: 'FILTER', amp: 'AMP', mod: 'MOD', fx: 'FX', track_fx: 'TRACK FX', plumbing: 'PLUMBING' }.freeze
         SECTION_KEYS = { source: 's', filter: 'f', amp: 'a', mod: 'o', fx: 'x' }.freeze
 
         # How a param no knob drives can be made one (live literals,
@@ -339,10 +344,13 @@ module MB
               lb = Arrangement::LiteralBinding
               tr = session.respond_to?(:arrangement) ? session.arrangement.tracks[track] : nil
               all = tr&.patch? ? (entry[:all] ||= lb.nodes(entry[:roots])) : nil
+              insert = entry[:nodes][sel]&.section == :track_fx
               Inspect.snapshot(n).values.each_with_object({}) { |(name, v), h|
                 next if v.label.is_a?(Symbol) || !v.value.is_a?(Numeric)
                 h[name] =
-                  if !tr&.patch?
+                  if insert
+                    insert_bind(session, track, entry, sel, n, name)
+                  elsif !tr&.patch?
                     Bind.new(line: nil, knob: nil, reason: "#{track} plays a graph, not a patch: nothing to rebuild".freeze)
                   else
                     begin
@@ -356,6 +364,20 @@ module MB
                   end
               }.freeze
             end
+          end
+
+          # Why a literal of a track's effect insert (a TRACK FX row) can't
+          # be bound yet (read after "cutoff is ").
+          INSERT_UNBOUND = "read-only in a track's fx for now (binding inside fx blocks arrives with fx-recipes-1)"
+
+          # The Bind for literal param +name+ of node +n+ (row +sel+ of
+          # gatherer cache +entry+), a node of track +track+'s effect insert
+          # (Arrangement::Fx.insert_nodes): read-only for now (no line, the
+          # reason INSERT_UNBOUND).  The seam where binding inside an insert
+          # hands out its line: a Bind with a line here and a control
+          # surface's first touch runs it as it does a patch literal's.
+          def insert_bind(_session, _track, _entry, _sel, _n, _name)
+            Bind.new(line: nil, knob: nil, reason: INSERT_UNBOUND)
           end
 
           # { param => knob name } for the params of +binds+ (see #binds_of)
@@ -518,6 +540,11 @@ module MB
             rows << [n, info, list.freeze, [].freeze]
           end
 
+          # (a track's effect insert is its own section, after the patch's)
+          insert = Arrangement::Fx.insert_nodes(roots)
+          unless insert.empty?
+            rows = rows.map { |n, info, list, ex| [n, insert.key?(n) && info.section != :plumbing ? info.with(section: :track_fx, link: insert[n]) : info, list, ex] }
+          end
           nodes = rows.each_with_index.map { |(_, info, _, _), i| info.with(key: i) }.freeze
           shown = {}
           nodes.each do |info|

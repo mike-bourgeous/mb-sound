@@ -33,7 +33,59 @@ module MB
         # The values that take a track's insert out.
         OFF = [nil, false, :off, :none].freeze
 
+        # The outputs of a track's build (Track#build) by the place they
+        # come out of: 0 for the patch's own output, n for the insert's nth
+        # effect.  Weak both ways (a node is the key, its place the value):
+        # the inspector's gatherer tells the track's insert from the
+        # patch's own nodes by them, and which effect a node belongs to
+        # (#insert_nodes; surface-design-params-1).
+        LINKS = ObjectSpace::WeakMap.new
+
         module_function
+
+        # +graph+ (a patch's output) through +chain+ as #apply does, with
+        # +graph+ and each effect's output marked by place in LINKS, so the
+        # inspector shows the insert apart (#insert_nodes).  Track#build
+        # plays a track through it.
+        def apply_marked(chain, graph)
+          return graph if chain.nil? || chain.empty?
+
+          mark_link(graph, 0)
+          chain.each_with_index.reduce(graph) { |g, (f, i)| mark_link(f.call(g), i + 1) }
+        end
+
+        # Marks +out+ (a node or a channel bundle's nodes) as coming out of
+        # place +place+ of a track's build (LINKS).  Returns +out+.
+        def mark_link(out, place)
+          (out.is_a?(GraphNode::Channels) ? out.to_a : [out]).each { |n| LINKS[n] = place if n.is_a?(GraphNode) }
+          out
+        end
+
+        # { node => effect number (1 for the insert's first effect) } for
+        # the nodes of graph +roots+ (Arrays of nodes, as UI::Inspect.roots
+        # gives) that a track's effect insert made: reached from the roots
+        # but not from the patch's own output (marked by #apply_marked).
+        # Empty (by node identity) for a graph without a marked patch
+        # output: no insert.
+        def insert_nodes(roots)
+          all = LiteralBinding.nodes(roots)
+          outs = all.select { |n| LINKS.key?(n) }.group_by { |n| LINKS[n] }
+          found = {}.compare_by_identity
+          return found unless outs.key?(0)
+
+          seen = LiteralBinding.nodes(outs[0]).to_h { |n| [n, true] }.compare_by_identity
+          outs.keys.sort.each do |place|
+            next if place == 0
+
+            LiteralBinding.nodes(outs[place]).each do |n|
+              next if seen.key?(n)
+
+              seen[n] = true
+              found[n] = place
+            end
+          end
+          found
+        end
 
         # +value+ as an insert chain: a frozen Array of library Entries,
         # composed effects, effect Racks, and Procs (empty for OFF values).  Raises Error for anything else,
