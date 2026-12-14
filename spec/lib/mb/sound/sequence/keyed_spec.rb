@@ -245,6 +245,26 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
       end
     end
 
+    it 'plays a bounce and a warm-up sandbox in the session key (seq-key-2: n109 bounced its voice in C)' do
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.key(:d)
+        clip = MB::Sound.seq(MB::Sound::D4, key: :d).n2
+        b = MB::Sound.bounce(1.n4) { clip.tone.sine }
+        data = b.data(0).dup
+        spec = MB::Sound.real_fft(data).abs
+        hz = (spec[1..].max_index + 1) * 48000.0 / data.length
+        expect(hz).to be_within(4).of(MB::Sound::D4.frequency) # (in C it moved down a whole step)
+        box = s.warm_sandbox
+        expect(box.transport.key).to eq(s.transport.key)
+        box.close
+      ensure
+        MB::Sound::Sequence.current_transport.reset_key
+      end
+    ensure
+      s&.close
+    end
+
     it 'swaps a keyed clip in at a key change on the same bar' do
       d_riff = MB::Sound.seq(MB::Sound::D3, MB::Sound::E3, key: :d).n4.loop
       out = render(riff.key(:f).loop, bars: 3) {

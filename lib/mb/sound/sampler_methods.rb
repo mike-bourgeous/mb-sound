@@ -35,6 +35,9 @@ module MB
         raise ArgumentError, 'Give bounce a graph or a block' if graphs.empty? && block.nil?
 
         current = Sequence.current_transport
+        # (the key in effect plays on in the bounce, as the tempo does, so a
+        # clip written in a key sounds as it does here; Sequence::Keyed)
+        key = Generative::KeyFollow.key_at(Session.existing&.now || current.position)
         bpm = (bpm || current.bpm).to_f
         transport = Sequence::Transport.new(bpm: bpm, bar_length: current.bar_length)
         length = length.bars if length.is_a?(Numeric)
@@ -47,13 +50,17 @@ module MB
         if block
           render(out, seconds: Rational(frames, 48000), bpm: bpm, channels: width, gain: gain) {
             session = Session.current
+            session.transport.reset_key(key)
             g = block.call
             Session.current.add(g, on: :now) if g.respond_to?(:sample) || g.is_a?(GraphNode::MultiOutput)
           }
         else
           # (the block only names the render's Session; loudness: false
           # keeps the one pass a graph-only render has)
-          render(out, *graphs, seconds: Rational(frames, 48000), bpm: bpm, channels: width, gain: gain, loudness: false) { session = Session.current }
+          render(out, *graphs, seconds: Rational(frames, 48000), bpm: bpm, channels: width, gain: gain, loudness: false) {
+            session = Session.current
+            session.transport.reset_key(key)
+          }
         end
         data = out.captured(frames)
         data = bounce_keep(data, session.widest_graph) if channels.nil?

@@ -401,6 +401,13 @@ module MB
           @keys
         end
 
+        # Replaces the key map with +list+ (KeyEntry rows from another
+        # transport's #keys: a warm-up sandbox's copy, Session::Warming).
+        def keys=(list)
+          raise ArgumentError, 'A key map is a non-empty list of KeyEntry rows' unless list.is_a?(Array) && !list.empty? && list.all?(KeyEntry)
+          @keys = list.dup.freeze
+        end
+
         # Changes the key to +key+ (a MusicalKey) from timeline position +at+
         # (now by default), forgetting key changes at or after it (like
         # #meter).  The Session's `key`/`mode` commands call this when their
