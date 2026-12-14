@@ -44,17 +44,31 @@ module MB
         end
 
         # Builds +patch+ for track +name+ from +source+ (a clip, kit, or
-        # live clip; PROBE if nil) and throws the graph away.  Returns true
+        # live clip; PROBE if nil), through the effect insert +fx+ (a chain,
+        # see Fx; nil for none) it will play through, and throws the graph
+        # away.  Returns true
         # if it built (or can't be checked without the right kind of
         # source), else reports the error (see #report_patch_error) and
         # returns nil: raised in scripts and specs, printed at the prompt
         # in live mode.  +what+ says what stored the patch, for the message
-        # (e.g. "track :y", "scene :drop").
-        def check_patch(name, patch, source = nil, what: "track #{name.inspect}")
+        # (e.g. "track :y", "scene :drop"); +hint+ is added to an insert's
+        # error (see #fx_error).
+        def check_patch(name, patch, source = nil, what: "track #{name.inspect}", fx: nil, hint: nil)
           return true if patch.nil?
           probe = source.nil?
           source ||= PatchCheck.probe
-          build_checked(name, patch, source, probe, what)
+          build_checked(name, patch, source, probe, what, fx, hint)
+        end
+
+        # Checks effect insert +chain+ (see Fx.chain; nil or empty for
+        # none) on track +tr+'s patch before #fx stores it, as #check_patch
+        # does: the patch built from the clip the track plays (else PROBE)
+        # through +chain+ (take-channel-counts-1: an insert that can't
+        # process what the patch makes used to fail in the rebuild, after
+        # the track had stored it).  True for no change or no effects.
+        def check_fx(tr, chain, what:)
+          return true if chain.nil? || chain.empty? || (tr.fx || []) == chain
+          check_patch(tr.name, tr.patch, tr.clip, what: what, fx: chain)
         end
 
         # Track +name+'s sound as a graph to look at while it is not
@@ -107,31 +121,41 @@ module MB
         # root generator as the rebuild would, kept for #build_patch to
         # take (#take_checked_build), so the instrument builds once instead
         # of twice (load-lag-1: a digibrass or SQ-80 build is ~100-200 ms).
-        # A build #build_patch doesn't take puts the generator back
+        # The build goes through the effect insert +fx+ the track will
+        # have, as #build_patch would put it on, so the insert is checked
+        # too.  A build #build_patch doesn't take puts the generator back
         # (#drop_checked_build: as #check_patch keeps it).  Returns as
         # #check_patch does.
-        def check_build(name, patch, source, what: "track #{name.inspect}")
+        def check_build(name, patch, source, what: "track #{name.inspect}", fx: nil, hint: nil)
           start = [Internal.root_rng.dup, Internal.root_seed]
-          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { patch.call(source) }
-          @checked_build = CheckedBuild.new(patch: patch, source: source, start: start, graph: graph, after: Internal.root_rng.dup, after_seed: Internal.root_seed)
+          stage = :patch
+          link = []
+          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
+            g = patch.call(source)
+            stage = :fx
+            apply_checked(fx, g, link)
+          }
+          @checked_build = CheckedBuild.new(patch: patch, source: source, fx: fx, start: start, graph: graph, after: Internal.root_rng.dup, after_seed: Internal.root_seed)
           true
         rescue ScriptError, StandardError => e
           Internal.restore_rng(start[0], start[1]) if start
-          report_patch_error(patch_error(name, patch, source, e, what))
+          report_patch_error(stage == :fx ? fx_error(name, source, link[0], e, what, hint) : patch_error(name, patch, source, e, what))
         end
 
         # A build made by #check_build: the +patch+ and +source+ it was
-        # built from, the root generator's state it +start+ed from ([rng,
-        # seed]), the +graph+, and the generator's state +after+ it.
-        CheckedBuild = Data.define(:patch, :source, :start, :graph, :after, :after_seed)
+        # built from, through the effect insert +fx+ (the +graph+ is its
+        # output), the root generator's state it +start+ed from ([rng,
+        # seed]), and the generator's state +after+ it.
+        CheckedBuild = Data.define(:patch, :source, :fx, :start, :graph, :after, :after_seed)
 
         # The build #check_build kept, if it was of track +tr+'s patch for
-        # +clip+ and the root generator is where it left it (nothing drew
-        # since), else nil; either way it is taken.
+        # +clip+ through its effect insert and the root generator is where
+        # it left it (nothing drew since), else nil; either way it is
+        # taken.
         def take_checked_build(tr, clip)
           cb = @checked_build
           @checked_build = nil
-          return nil unless cb && cb.patch.equal?(tr.patch) && cb.source.equal?(clip)
+          return nil unless cb && cb.patch.equal?(tr.patch) && cb.source.equal?(clip) && (cb.fx || []) == (tr.fx || [])
           return nil unless Internal.root_rng == cb.after && Internal.root_seed == cb.after_seed
           cb
         end
@@ -146,17 +170,68 @@ module MB
         end
 
         # The build of #check_patch (separate, so only the patch's own
-        # errors are rescued).
-        def build_checked(name, patch, source, probe, what)
+        # errors, and its effect insert's, are rescued).
+        def build_checked(name, patch, source, probe, what, fx = nil, hint = nil)
+          stage = :patch
+          link = []
           MB::Sound.keeping_random_state do
             Session.with_context(session: @session) do
-              GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { patch.call(source) }
+              GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
+                g = patch.call(source)
+                stage = :fx
+                apply_checked(fx, g, link)
+              }
             end
           end
           true
         rescue ScriptError, StandardError => e
+          return report_patch_error(fx_error(name, source, link[0], e, what, hint)) if stage == :fx
           return true if probe && source_mismatch?(e, source)
           report_patch_error(patch_error(name, patch, source, e, what))
+        end
+
+        # +graph+ through effect chain +fx+ (Fx.apply), one link at a time,
+        # each noted in +link+ (an Array) while it builds, so an error can
+        # name the link that raised.
+        def apply_checked(fx, graph, link)
+          (fx || []).reduce(graph) { |g, f|
+            link[0] = f
+            Fx.apply([f], g).tap { |out| check_fx_result(out) }
+          }
+        end
+
+        # Raises for an insert link's result that isn't a signal: an Array
+        # (take-channel-counts-1: the maintainer's `it.stereo.map(&:stereo)
+        # + it.freq_shift(...)` returned an Array of 10 nodes and bundles,
+        # since Channels#map gives an Array and Array#+ joins lists; the
+        # track played it as 12 channels into the stereo mix, which hears
+        # only the first two, so the shifted parts were silent and the
+        # sides identical).
+        def check_fx_result(out)
+          return if out.is_a?(GraphNode) || out.is_a?(GraphNode::Channels)
+          if out.is_a?(Array)
+            raise NotASignal, "returned an Array of #{out.length}, not a signal (Channels#map gives an Array, and Array#+ joins lists); " \
+                                 "return a node or a bundle (channels(a, b) makes one)"
+          end
+          raise NotASignal, "returned #{out.class.name.rpartition('::').last}, not a signal (a node or a bundle)"
+        end
+
+        # An insert link returned something that isn't a signal (see
+        # #check_fx_result).
+        class NotASignal < ArgumentError; end
+
+        # A PatchError for +error+ raised by a track's effect insert on the
+        # patch built from +source+ (+link+, the link that raised):
+        # "fx :pad: its effect insert (a block) raised ... (at (pry):3, on
+        # the patch built from chords); nothing was changed", and +hint+.
+        def fx_error(name, source, link, error, what, hint)
+          where = link.respond_to?(:source_location) ? patch_line(link, error) : nil
+          from = source.equal?(PatchCheck.probe) ? 'a test clip' : (source.is_a?(Session::MidiInput::LiveClip) ? 'live MIDI' : name_of(source))
+          PatchError.new(
+            "#{what}: its effect insert (#{link ? Fx.label([link]) : 'its effects'}) #{error.is_a?(NotASignal) ? error.message : "raised #{error.class}: #{error.message.lines.first.to_s.chomp}"} " \
+            "(#{where ? "at #{where}, " : ''}on the patch built from #{from}); nothing was changed#{"; #{hint}" if hint}",
+            track: name, original: error
+          ).tap { |pe| pe.set_backtrace(error.backtrace || []) }
         end
 
         # True if +error+ (or an error that caused it) says the patch needs
@@ -260,7 +335,7 @@ module MB
         def to_prompt(text)
           $stdout.puts "\e[31m#{text}\e[0m"
           $stdout.flush
-          MB::Sound::UI.messages.add(text, severity: :error) if defined?(MB::Sound::UI) && MB::Sound::UI.respond_to?(:screen) && MB::Sound::UI.screen
+          MB::Sound::UI.messages.add(text, severity: :error, printed: true) if defined?(MB::Sound::UI) && MB::Sound::UI.respond_to?(:screen) && MB::Sound::UI.screen
           nil
         end
       end

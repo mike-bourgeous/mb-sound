@@ -121,6 +121,26 @@ RSpec.describe(MB::Sound::Take::Output) do
     expect(texts).to eq(['careful', 'a message pane line'])
   end
 
+  # take-channel-counts-1: a monitor's failure printed at the prompt and
+  # added to the UI's messages showed twice in the maintainer's take
+  it 'keeps a line printed at the prompt and added to the UI messages once' do
+    allow(MB::Sound::UI).to receive(:screen).and_return(Object.new)
+    console_line('nil', result: false) do
+      old = $stdout
+      $stdout = out
+      begin
+        session.arrangement.send(:to_prompt, 'Track :pad cannot monitor live MIDI (an example)')
+      ensure
+        $stdout = old
+      end
+      MB::Sound::UI.messages.add('a message pane line')
+    end
+    expect(texts).to eq(['Track :pad cannot monitor live MIDI (an example)', 'a message pane line'])
+    expect(MB::Sound::UI.messages.total).to eq(2)
+  ensure
+    MB::Sound::UI.messages.clear
+  end
+
   it 'hooks an IO again after IO#reopen drops its singleton class (the tiles adopting the console)' do
     other = File.open(tmp_path('pty.txt'), 'w')
     out.reopen(other)

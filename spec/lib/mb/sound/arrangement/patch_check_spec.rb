@@ -107,6 +107,117 @@ RSpec.describe(MB::Sound::Arrangement::PatchCheck) do
     end
   end
 
+  # The effect insert is checked with the patch it will process
+  # (take-channel-counts-1: a take's `track :pad, L.inst.clean_reese`, a
+  # stereo instrument under a kept `fx :pad, -> { it + it.freq_shift(...)
+  # }` written for a mono patch, raised "Can't combine 2 and 4 channels"
+  # from the rebuild after the track had stored the instrument: `tracks`
+  # named the new instrument while the old one played on).
+  describe 'fx' do
+    # Fine on a mono patch, a mono-only method on a stereo one
+    let(:mono_fx) { ->(sig) { sig + sig.multitap(0.01, 0.02) } }
+    let(:clip) { MB::Sound.seq(MB::Sound::C3).n8.loop.named(:bass_a) }
+
+    def play(s, buffers = 4) = buffers.times { s.process_buffer }
+
+    it "refuses a new patch its kept effect insert can't process, saying so, and changes nothing" do
+      s = new_session
+      in_session(s) do
+        MB::Sound.track(:y) { |c| c.hz.saw * c.env }
+        MB::Sound.fx(:y, mono_fx)
+        old = s.arrangement.tracks[:y]
+        expect {
+          MB::Sound.track(:y) { |c| (c.hz.saw * c.env).stereo }
+        }.to raise_error(error, /\Atrack :y: its effect insert \(a block\) raised NoMethodError: .*'multitap'.* \(at .*patch_check_spec\.rb:\d+, on the patch built from a test clip\); nothing was changed; its effects stay through a new patch: give fx: with it \(fx: :off\) or change them first \(fx :y, \.\.\.\)/)
+        expect(s.arrangement.tracks[:y]).to equal(old)
+        expect(s.arrangement.tracks[:y].fx).to eq([mono_fx])
+
+        # With fx: given, that chain is the one checked
+        MB::Sound.track(:y, fx: :off) { |c| (c.hz.saw * c.env).stereo }
+        expect(s.arrangement.tracks[:y].fx).to be_nil
+      end
+    end
+
+    it 'refuses a playing track a new instrument its kept insert fails on, the old graph playing on, with no undo step' do
+      s = new_session
+      in_session(s) do
+        MB::Sound.track(:y) { |c| c.hz.saw * c.env }
+        MB::Sound.fx(:y, mono_fx)
+        MB::Sound.bg(:y, clip)
+        play(s)
+        graph = s.player_graph(:y)
+        steps = s.undo_steps.length
+        expect {
+          MB::Sound.track(:y, :clean_reese)
+        }.to raise_error(error, /\Atrack :y: its effect insert \(a block\) raised NoMethodError: .*built from bass_a\); nothing was changed/)
+        play(s)
+        expect(s.player_graph(:y)).to eq(graph)
+        expect(s.arrangement.instrument_label(s.arrangement.tracks[:y])).to be_nil
+        expect(s.undo_steps.length).to eq(steps)
+      end
+    end
+
+    it "builds a playing track's new instrument and its kept insert once, for the check and the rebuild" do
+      s = new_session
+      calls = 0
+      counting = ->(sig) { calls += 1; sig * 0.5 }
+      in_session(s) do
+        MB::Sound.track(:y, :clean_reese, fx: counting)
+        MB::Sound.bg(:y, clip)
+        play(s)
+        calls = 0
+        MB::Sound.track(:y, :dnb_reese)
+        play(s, 200)
+      end
+      expect(calls).to eq(1)
+    end
+
+    it 'refuses an insert that fails on the patch, on stopped and playing tracks, leaving the effects as they were' do
+      s = new_session
+      in_session(s) do
+        MB::Sound.track(:y) { |c| (c.hz.saw * c.env).stereo }
+        expect { MB::Sound.fx(:y, mono_fx) }.to raise_error(error, /\Afx :y: its effect insert \(a block\) raised NoMethodError: .*built from a test clip\); nothing was changed\z/)
+        expect(s.arrangement.tracks[:y].fx).to be_nil
+
+        MB::Sound.fx(:y, [:hall])
+        MB::Sound.bg(:y, clip)
+        play(s)
+        graph = s.player_graph(:y)
+        steps = s.undo_steps.length
+        expect { MB::Sound.fx(:y, [:hall, mono_fx]) }.to raise_error(error, /\Afx :y: its effect insert \(a block\) raised NoMethodError: .*built from bass_a\); nothing was changed/)
+        play(s)
+        expect(s.arrangement.tracks[:y].fx).to eq([MB::Sound::L.fx.hall])
+        expect(s.player_graph(:y)).to eq(graph)
+        expect(s.undo_steps.length).to eq(steps)
+      end
+    end
+
+    # (his next guess, `it.stereo.map(&:stereo) + it.freq_shift(...)`,
+    # was an Array of nodes and bundles: the stereo mix heard its first
+    # two, both the left channel)
+    it 'refuses an insert that returns an Array instead of a signal, saying why' do
+      s = new_session
+      in_session(s) do
+        MB::Sound.track(:y) { |c| (c.hz.saw * c.env).stereo }
+        expect {
+          MB::Sound.fx(:y, ->(sig) { sig.map(&:stereo) + (sig * 0.5).to_a })
+        }.to raise_error(error, /\Afx :y: its effect insert \(a block\) returned an Array of 4, not a signal \(Channels#map gives an Array, and Array#\+ joins lists\); return a node or a bundle \(channels\(a, b\) makes one\) \(at .*patch_check_spec\.rb:\d+, on the patch built from a test clip\); nothing was changed\z/)
+        expect(s.arrangement.tracks[:y].fx).to be_nil
+      end
+    end
+
+    it 'prints the refusal at the prompt in live mode, returning nil' do
+      s = new_session
+      in_session(s) { MB::Sound.track(:y) { |c| (c.hz.saw * c.env).stereo } }
+      live do
+        expect {
+          expect(in_session(s) { MB::Sound.fx(:y, mono_fx) }).to be_nil
+        }.to output(/\A\e\[31mPatchError: fx :y: its effect insert \(a block\) raised NoMethodError: .*nothing was changed\e\[0m\n\z/).to_stdout
+      end
+      expect(s.arrangement.tracks[:y].fx).to be_nil
+    end
+  end
+
   describe 'arm' do
     it "prints a monitor that can't play live MIDI at the prompt in live mode, with the patch's line" do
       s = new_session
@@ -123,12 +234,14 @@ RSpec.describe(MB::Sound::Arrangement::PatchCheck) do
     end
   end
 
-  # Guard: every method that stores a Track or Scene checks its patch
-  # (pattern F; ux-r3 item 6).  Walks the arrangement's source with Prism.
+  # Guard: every method that stores a Track or Scene, or a track's effect
+  # insert, checks its patch (pattern F; ux-r3 item 6; the insert with it
+  # since take-channel-counts-1).  Walks the arrangement's source with
+  # Prism.
   describe 'guard' do
     files = ['lib/mb/sound/arrangement.rb', *Dir['lib/mb/sound/arrangement/*.rb']]
 
-    it 'finds every method that stores a Track or Scene calling check_patch' do
+    it 'finds every method that stores a Track, a Scene, or an effect insert calling check_patch' do
       stores = []
       files.each do |f|
         Prism.parse_file(f).value.accept(Class.new(Prism::Visitor) {
@@ -142,15 +255,19 @@ RSpec.describe(MB::Sound::Arrangement::PatchCheck) do
               stack.concat(n.compact_child_nodes)
             end
             stored = calls.any? { |c| c.name == :new && %w[Track Scene].include?(c.receiver&.slice) } ||
-              calls.any? { |c| c.name == :[]= && %w[@tracks @scenes].include?(c.receiver&.slice) }
-            @out << [@file, node.name, calls.any? { |c| c.name == :check_patch }] if stored
+              calls.any? { |c| c.name == :[]= && %w[@tracks @scenes].include?(c.receiver&.slice) } ||
+              calls.any? { |c| c.name == :fx= }
+            @out << [@file, node.name, calls.any? { |c| %i[check_patch check_fx].include?(c.name) }] if stored
             super(node)
           }
         }.new(stores, f))
       end
-      expect(stores.map { |_, m, _| m }).to include(:track, :scene)
+      expect(stores.map { |_, m, _| m }).to include(:track, :scene, :fx)
       # (methods that only put back a Track #track stored and checked)
-      exempt = { put_track: "untrack's undo puts back the Track it took out (tuner-fixes-1)" }
+      exempt = {
+        put_track: "untrack's undo puts back the Track it took out (tuner-fixes-1)",
+        restore_undo_state: 'undo and redo put back effects that played before',
+      }
       unchecked = stores.reject(&:last).reject { |_, m, _| exempt.key?(m) }
       expect(unchecked).to be_empty, "these store patches without check_patch: #{unchecked.inspect}"
     end
