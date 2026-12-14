@@ -369,18 +369,30 @@ module MB
             end
           end
 
-          # Why a literal of a track's effect insert (a TRACK FX row) can't
-          # be bound yet (read after "cutoff is ").
-          INSERT_UNBOUND = "read-only in a track's fx for now (binding inside fx blocks arrives with fx-recipes-1)"
+          # Why a literal of a library effect in a track's effect insert (a
+          # TRACK FX row) can't be bound (read after "cutoff is "): its
+          # declared params are what turns.
+          INSERT_UNBOUND = "a library effect's own setting in the track's fx: read-only (its declared params turn)"
 
           # The Bind for literal param +name+ of node +n+ (row +sel+ of
           # gatherer cache +entry+), a node of track +track+'s effect insert
-          # (Arrangement::Fx.insert_nodes): read-only for now (no line, the
-          # reason INSERT_UNBOUND).  The seam where binding inside an insert
-          # hands out its line: a Bind with a line here and a control
-          # surface's first touch runs it as it does a patch literal's.
-          def insert_bind(_session, _track, _entry, _sel, _n, _name)
-            Bind.new(line: nil, knob: nil, reason: INSERT_UNBOUND)
+          # (Arrangement::Fx.insert_nodes): a literal in one of its blocks
+          # binds like a patch's (fx-recipes-1: the line `bind :pad, lp4:
+          # :cutoff`, the knob :"pad/fx/cutoff"; LiteralBinding.insert_bind),
+          # so a control surface's first touch runs that line; a library
+          # effect's setting is read-only (INSERT_UNBOUND).
+          def insert_bind(session, track, entry, sel, n, name)
+            lb = Arrangement::LiteralBinding
+            begin
+              line, knob, default = lb.insert_bind(session, track, entry[:roots], n, name, all: entry[:all] ||= lb.nodes(entry[:roots]),
+                                                   link: entry[:nodes][sel]&.link)
+              default = (Ractor.make_shareable(default) rescue nil) # (InspectInfo is shareable)
+              Bind.new(line: line.freeze, knob: knob, reason: nil, default: default)
+            rescue lb::LibraryEffect
+              Bind.new(line: nil, knob: nil, reason: INSERT_UNBOUND)
+            rescue StandardError => e
+              Bind.new(line: nil, knob: nil, reason: (e.is_a?(lb::Error) ? e.message : "#{e.class}: #{e.message}").dup.freeze)
+            end
           end
 
           # { param => knob name } for the params of +binds+ (see #binds_of)

@@ -63,6 +63,10 @@ module MB
         # A literal that can't be bound, with the reason.
         class Error < ArgumentError; end
 
+        # A setting of a library effect in a track's effect insert: its
+        # declared params are what turns (.insert_bind).
+        class LibraryEffect < Error; end
+
         # Values that count as literals: numbers, pitches, fixed lengths in
         # seconds or samples (not Durations: they follow the tempo).
         def self.literal?(v)
@@ -781,11 +785,17 @@ module MB
         # line is the one `bind` takes for a patch literal (the call and
         # its nth among the graph's calls of that name); bind_literal
         # finds the literal in the insert by its call's key.
-        def insert_bind(session, track, roots, node, param, all: nil)
-          t = target(roots, node, param, all: all)
-          unless link_of(t)
-            raise Error, "#{param} is a setting of a library effect in the track's fx: its params are what turns (#{t.param} isn't one)"
+        #
+        # +link+ is the effect's number in the chain (1 for the first; the
+        # gatherer's NodeInfo#link) when known: a library effect's node is
+        # refused at once (LibraryEffect), its calls having no keys.
+        def insert_bind(session, track, roots, node, param, all: nil, link: nil)
+          if link
+            f = (session.arrangement.tracks[track]&.fx || [])[link - 1]
+            raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" if f && !Fx.block?(f)
           end
+          t = target(roots, node, param, all: all)
+          raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" unless link_of(t)
           [line(track, t), insert_knob_name(track, t, session), knob_default(t.param, t.value, kit_range(t))]
         end
 

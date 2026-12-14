@@ -293,7 +293,7 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
   context 'in the inspector' do
     def rows(info) = info.nodes.reject { |n| n.section == :plumbing }.map { |n| [n.section, n.label, n.link, n.params.values[:cutoff]&.value] }
 
-    it 'builds a track that is not playing through its insert, shown as TRACK FX by effect number, read-only, and again after a change' do
+    it 'builds a track that is not playing through its insert, shown as TRACK FX by effect number, its literals bindable, and again after a change' do
       s = MB::Sound::Session.new(realtime: false)
       @sessions << s
       MB::Sound::Session.with_context(session: s) do
@@ -306,8 +306,10 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
       expect(rows(info)).to include([:filter, 'lowpass1p', nil, 1200], [:track_fx, 'lowpass1p', 1, 3000], [:track_fx, 'lowpass1p', 2, 5000],
                                     [:track_fx, 'highpass1p', 2, 40])
       i = info.nodes.index { |n| n.link == 1 }
-      expect(g.node_binds(s, :pad, i)[:cutoff].reason).to eq(MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)
-      expect(g.node_binds(s, :pad, i)[:cutoff].line).to be_nil
+      # (a block's literal binds like the patch's, to a knob under the
+      # insert: fx-recipes-1)
+      expect(g.node_binds(s, :pad, i)[:cutoff].line).to eq('bind :pad, lp1: :cutoff, nth: 1')
+      expect(g.node_binds(s, :pad, i)[:cutoff].knob).to eq(:"pad/fx/cutoff")
       j = info.nodes.index { |n| n.section == :filter }
       expect(g.node_binds(s, :pad, j)[:cutoff].line).to eq('bind :pad, lp1: :cutoff') # (the patch's own: bound as before)
 
