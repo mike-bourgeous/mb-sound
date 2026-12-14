@@ -45,7 +45,13 @@ module MB
       # by default (GraphIO::FORMATS :sf2_dc); older files' `sf2(...)`
       # calls with a preset and without `dc:` load with `dc: :keep`, and
       # statements copied out of them gain it (FileLoader.upgrade).
-      FORMAT = 4
+      # Format 5 (seq-key-1, 2026-12-14; the maintainer on library clips:
+      # "Key them"): clips carry the key they are written in
+      # (Sequence::Keyed, GraphIO::FORMATS :clip_keys): saved clips print
+      # it (`clip :walk, seq(A2, C3, key: :a).n8.loop`), and a seq without
+      # key: is written in the key where the shelf is read, in older files
+      # too (no special case: "Use consistent behavior").
+      FORMAT = 5
 
       # Words of graph document names that become tags (the genre prefix of
       # the persona panel's presets: dnb_reese is tagged dnb).

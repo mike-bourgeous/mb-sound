@@ -312,7 +312,7 @@ RSpec.describe(MB::Sound::MIDI::Transform::Echo, :midi_transforms) do
       c = clip.echo(1.n8, 2, pitch: 2)
       expect(c).to be_a(MB::Sound::Sequence::Clip)
       expect(c.events.map { |e| [e.value.to_i, e.start] }).to eq([[60, 0r], [62, 1/8r], [64, 1/4r]])
-      expect(c.to_ruby).to eq('seq(C4).n4.echo(1.n8, 2, pitch: 2)')
+      expect(c.to_ruby).to eq('seq(C4, key: :c).n4.echo(1.n8, 2, pitch: 2)')
 
       s = clip.stream.echo(1.n8, 2, pitch: 2, transport: transport)
       expect(s).to be_a(MB::Sound::MIDI::Stream)
@@ -339,9 +339,9 @@ RSpec.describe(MB::Sound::MIDI::Transform::Echo, :midi_transforms) do
       clip = MB::Sound.seq(MB::Sound::C4).n4
       swapped = clip.echo(3, 1.n32, pitch: 10)
       expect(swapped.events).to eq(clip.echo(1.n32, 3, pitch: 10).events)
-      expect(swapped.to_ruby).to eq('seq(C4).n4.echo(1.n32, 3, pitch: 10)')
-      expect(clip.echo(2, [3.n32, 1.n16]).to_ruby).to eq('seq(C4).n4.echo([3.n32, 1.n16], 2)')
-      expect(clip.echo(2, 0.25.seconds).to_ruby).to eq('seq(C4).n4.echo(250.ms, 2)')
+      expect(swapped.to_ruby).to eq('seq(C4, key: :c).n4.echo(1.n32, 3, pitch: 10)')
+      expect(clip.echo(2, [3.n32, 1.n16]).to_ruby).to eq('seq(C4, key: :c).n4.echo([3.n32, 1.n16], 2)')
+      expect(clip.echo(2, 0.25.seconds).to_ruby).to eq('seq(C4, key: :c).n4.echo(250.ms, 2)')
       expect(MB::Sound.echo(3, 1.n16).steps.first[1]).to eq([1.n16, 3])
 
       # Generator clips (each cycle baked through the transform)
@@ -351,7 +351,7 @@ RSpec.describe(MB::Sound::MIDI::Transform::Echo, :midi_transforms) do
 
       # Plain numbers keep their order (seconds, then the count); what
       # can't be told apart is refused with the spelling
-      expect(clip.echo(0.25, 2).to_ruby).to eq('seq(C4).n4.echo(0.25, 2)')
+      expect(clip.echo(0.25, 2).to_ruby).to eq('seq(C4, key: :c).n4.echo(0.25, 2)')
       expect { clip.echo(3, 0.25) }.to raise_error(ArgumentError, /two plain numbers go in order.*echo\(0\.25, 3\).*echo\(3, 0\.25\.seconds\)/)
       expect { clip.echo(1.n8, 1.n16) }.to raise_error(ArgumentError, /two delays.*echo\(\[1\.n8, 1\.n16\], 3\)/)
     end

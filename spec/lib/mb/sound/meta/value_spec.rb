@@ -112,7 +112,7 @@ RSpec.describe(MB::Sound::Meta::Value, :aggregate_failures) do
       clip = MB::Sound.seq(MB::Sound::A1, MB::Sound::A2).n8.loop.named(:bass).note('from the old demo')
       expect(clip.meta.notes).to eq(['from the old demo'])
       expect(clip.name).to eq(:bass)
-      expect(clip.to_ruby).to eq('seq(A1, A2).n8.loop.named(:bass).note("from the old demo")')
+      expect(clip.to_ruby).to eq('seq(A1, A2, key: :c).n8.loop.named(:bass).note("from the old demo")')
       expect(clip.transpose(12).meta).to equal(MB::Sound::Meta::EMPTY) # (a new clip is a new object, as with names)
 
       kit = MB::Sound.grid(4, kick: 'x...').with_meta(author: 'mb')

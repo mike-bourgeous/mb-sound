@@ -24,12 +24,12 @@ RSpec.describe(MB::Sound::Sequence::SeqLiteral) do
   def lit(*rows, **opts) = MB::Sound::GraphNode::Recipe.quietly { s.events(*rows, **opts) }
 
   it 'prints edited one-note-at-a-time clips as seq(...): default lengths, rests, marks, velocities, loops' do
-    expect(text_of(riff.edit(velocity: 0.9, notes: 2))).to eq('seq(C3, E3, G3.n8.vel(0.9), B3, C4, B3, G3, E3).n8.loop')
-    expect(text_of(riff.edit(lengthen: -1/16r, notes: 3))).to eq('seq(C3, E3, G3, B3.n16, Rest.n16, C4, B3, G3, E3).n8.loop')
-    expect(text_of(riff.edit(:delete, notes: 0).edit(accent: true, notes: 0))).to eq('seq(Rest, !E3, G3, B3, C4, B3, G3, E3).n8.loop')
-    expect(text_of(riff.edit(slide: true, notes: 4))).to eq('seq(C3, E3, G3, B3, ~C4, B3, G3, E3).n8.loop')
-    expect(text_of(riff.edit(velocity: 0.5))).to eq('seq(C3, E3, G3, B3, C4, B3, G3, E3).n8.vel(0.5).loop')
-    expect(text_of(riff.edit(flam: true, notes: 1).named(:riff_v2))).to eq('seq(C3, E3.flam, G3, B3, C4, B3, G3, E3).n8.loop.named(:riff_v2)')
+    expect(text_of(riff.edit(velocity: 0.9, notes: 2))).to eq('seq(C3, E3, G3.n8.vel(0.9), B3, C4, B3, G3, E3, key: :c).n8.loop')
+    expect(text_of(riff.edit(lengthen: -1/16r, notes: 3))).to eq('seq(C3, E3, G3, B3.n16, Rest.n16, C4, B3, G3, E3, key: :c).n8.loop')
+    expect(text_of(riff.edit(:delete, notes: 0).edit(accent: true, notes: 0))).to eq('seq(Rest, !E3, G3, B3, C4, B3, G3, E3, key: :c).n8.loop')
+    expect(text_of(riff.edit(slide: true, notes: 4))).to eq('seq(C3, E3, G3, B3, ~C4, B3, G3, E3, key: :c).n8.loop')
+    expect(text_of(riff.edit(velocity: 0.5))).to eq('seq(C3, E3, G3, B3, C4, B3, G3, E3, key: :c).n8.vel(0.5).loop')
+    expect(text_of(riff.edit(flam: true, notes: 1).named(:riff_v2))).to eq('seq(C3, E3.flam, G3, B3, C4, B3, G3, E3, key: :c).n8.loop.named(:riff_v2)')
   end
 
   it 'writes lengths as divisions, dotted, triplet, double dotted, or len on a 128th or 96th grid' do
@@ -44,7 +44,7 @@ RSpec.describe(MB::Sound::Sequence::SeqLiteral) do
   it 'keeps slides (into a rest too), probabilities, conditions, fills, pitch marks, seeds, and launch alignment' do
     c = s.seq(s::C3, (~s::E3), s::G3.chance(0.5), s::A3.every(2, from: 2), s::B3.fill(:big).pitch(2), s::C4.slide(3/2r), s::D4, s::Rest, s::E4.slide, s::Rest).n8
     expect(text_of(c.loop(seed: 3, align: :launch).edit(transpose: 12, notes: 0)))
-      .to eq('seq(C4, ~E3, G3.chance(0.5), A3.every(2, from: 2), B3.fill(:big).pitch(2.0), C4.slide(3/2r), D4, Rest, ~E4, Rest, seed: 3).n8.loop(align: :launch)')
+      .to eq('seq(C4, ~E3, G3.chance(0.5), A3.every(2, from: 2), B3.fill(:big).pitch(2.0), C4.slide(3/2r), D4, Rest, ~E4, Rest, seed: 3, key: :c).n8.loop(align: :launch)')
   end
 
   it 'prints events(...) with note names when the notes overlap, start early, or stack, or values are not notes' do

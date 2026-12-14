@@ -164,15 +164,16 @@ module MB
       # no effect blocks (a set holding one couldn't be saved), so nothing
       # older changes.
       # Format 29 (seq-key-1, 2026-12-14; the maintainer: "seq(...) takes
-      # the current session key ... seq(..., key: :f) is in key F"): clips
-      # carry the key they are written in (Sequence::Keyed) and play
-      # transposed into the session key.  A seq of notes made in a key
-      # other than C prints it (`seq(F3, A3, key: :f)`, `events(...,
-      # key: :f)`, `.key(:f, :major)`, `.key(nil)` for an atonal seq of
-      # notes), and the loader reads a seq of notes without key: as written
-      # in C; older documents' clips load atonal (key nil), as they played
-      # then (format 28 too, whatever else it
-      # changed).  Older mb-sound refuses key:.
+      # the current session key ... seq(..., key: :f) is in key F", and for
+      # documents "Use consistent behavior, no special cases for sets
+      # here"): clips carry the key they are written in (Sequence::Keyed)
+      # and play transposed into the session key.  A seq of notes without
+      # key: is written in the key where it is read, in a document as in
+      # the console, so a seq of notes always prints its key
+      # (`seq(F3, A3, key: :f)`, `key: :c`, `key: nil` for an atonal one,
+      # `events(..., key: :f)`, `.key(:f, :major)`).  Older documents read
+      # the same way (no special case), so they play as they did in the key
+      # they are loaded in.  Older mb-sound refuses key:.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this

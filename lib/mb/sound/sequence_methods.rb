@@ -39,9 +39,9 @@ module MB
         if items.any? { |i| i.is_a?(Sequence::Clip) && i.key && i.key != k }
           s = Sequence::Seq.new(items.map { |i| i.is_a?(Sequence::Clip) ? Sequence::Keyed.moved_into(i, k) : i }, seed: seed)
         end
-        # (an implied key other than C prints with the call, so the graph
-        # rebuilds in it anywhere; documents read a missing key: as C)
-        GraphNode::Recipe.implied(SEQ_KEY_CALLS, :key, k.args.length == 1 ? k.args[0] : k.args) if key.equal?(Sequence::Keyed::UNSET) && !(k.root == 0 && k.mode.nil?)
+        # (the implied key prints with the call, so the graph rebuilds in
+        # it whatever the key where it is read)
+        GraphNode::Recipe.implied(SEQ_KEY_CALLS, :key, k.args.length == 1 ? k.args[0] : k.args) if key.equal?(Sequence::Keyed::UNSET)
         Sequence::Keyed.written(s, k)
       end
 

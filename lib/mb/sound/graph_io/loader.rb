@@ -187,9 +187,6 @@ module MB
           # note to its end (documents before format 24, when it had no
           # release; see #old_release_arguments)
           @old_release = false
-          # The key clips made without one are written in (Sequence::Keyed;
-          # format 29 on: C, read in #read_header)
-          @implied_key = Sequence::WrittenKey.new(root: 0)
           @path = path
           @label = path || '(graph document)'
           @given_inputs = inputs.transform_keys(&:to_sym)
@@ -599,9 +596,6 @@ module MB
               @old_ends = !GraphIO.since?(version, :voice_ends)
               @old_dc = !GraphIO.since?(version, :sf2_dc)
               @old_release = !GraphIO.since?(version, :sample_release)
-              # (clips made without a key: written in C since format 29,
-              # atonal before, as they played then; Sequence::Keyed)
-              @implied_key = GraphIO.since?(version, :clip_keys) ? Sequence::WrittenKey.new(root: 0) : nil
               @comment_notes = GraphIO.since?(version, :metadata)
               @document.read_graph_line(kwargs, offsets: @header_offsets || {})
             when :inputs
@@ -1008,7 +1002,7 @@ module MB
             name = @old_tempo && st.name == :bpm ? :tempo : st.name # (format 9: a scene's tempo is a change)
             check_limits(st, MB::Sound, name, args, kwargs)
             begin
-              Sequence::Keyed.implying(@implied_key) { MB::Sound.public_send(name, *args, **kwargs) }
+              MB::Sound.public_send(name, *args, **kwargs)
             rescue GraphIO::LoadError
               raise
             rescue StandardError => e
@@ -1313,15 +1307,11 @@ module MB
             # doesn't warn
             result = Decibels.quietly do
               GraphNode::DelayMethods.quiet_seconds do
-                # (clips made without a key are written in the document's
-                # implied key, not the session's)
-                Sequence::Keyed.implying(@implied_key) do
-                  if drawn
-                    # Recorded as drawn, so saving the graph again marks it again
-                    GraphNode::Recipe.given_drawn_seed(drawn.seed) { receiver.public_send(name, *args, **kwargs, &block) }
-                  else
-                    receiver.public_send(name, *args, **kwargs, &block)
-                  end
+                if drawn
+                  # Recorded as drawn, so saving the graph again marks it again
+                  GraphNode::Recipe.given_drawn_seed(drawn.seed) { receiver.public_send(name, *args, **kwargs, &block) }
+                else
+                  receiver.public_send(name, *args, **kwargs, &block)
                 end
               end
             end

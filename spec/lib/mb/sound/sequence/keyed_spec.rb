@@ -259,10 +259,11 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
   end
 
   describe 'printing and documents' do
-    it 'prints keys that are not C, and an implied C as nothing' do
-      expect(riff.to_ruby).to eq('seq(F3, A3, C4, A3).n8')
-      expect(riff.key(:f).to_ruby).to eq('seq(F3, A3, C4, A3).n8.key(:f)')
-      expect(riff.key(:f, :major).to_ruby).to eq('seq(F3, A3, C4, A3).n8.key(:f, :major)')
+    it 'prints the key of every seq of notes (a seq without key: is written in the key where it is read)' do
+      expect(riff.to_ruby).to eq('seq(F3, A3, C4, A3, key: :c).n8')
+      expect(riff.key(:f).to_ruby).to eq('seq(F3, A3, C4, A3, key: :c).n8.key(:f)')
+      expect(riff.key(:f, :major).to_ruby).to eq('seq(F3, A3, C4, A3, key: :c).n8.key(:f, :major)')
+      expect(MB::Sound.seq(0, 7, 12).to_ruby).to eq('seq(0, 7, 12)')
       expect(MB::Sound.seq(MB::Sound::F3, key: [:f, :major]).to_ruby).to eq('seq(F3, key: [:f, :major])')
       MB::Sound::Sequence.current_transport.key_change(key_of(:bb))
       expect(MB::Sound.seq(MB::Sound::Bb2).n4.to_ruby).to eq('seq(As2, key: :bb).n4')
@@ -277,13 +278,13 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
       w = ->(c) { MB::Sound::GraphNode::Recipe::RubyWriter.new(c.number).to_s }
       quiet = ->(k) { MB::Sound::GraphNode::Recipe.quietly { lit.key(k) } }
       expect(w.(lit)).to include('seq(F3, A3, C4, A3, key: nil).n8')
-      expect(w.(quiet.(:c))).to include('seq(F3, A3, C4, A3).n8')
+      expect(w.(quiet.(:c))).to include('seq(F3, A3, C4, A3, key: :c).n8')
       expect(w.(quiet.(:f))).to include('seq(F3, A3, C4, A3, key: :f).n8')
       expect(w.(MB::Sound::GraphNode::Recipe.quietly { MB::Sound::Sequence::Clip.new([*ev, MB::Sound::Sequence::Event.new(start: 1/16r, length: 3/16r, value: 61, velocity: 0.75)], length: 1).key(:f, :major) }))
         .to match(/\Aevents\(.*key: \[:f, :major\]\n\)/m)
     end
 
-    it 'loads documents in their keys whatever the session key, and older ones atonal' do
+    it 'loads documents in their keys whatever the session key, and seqs without key: in the key where read, old documents too' do
       io = MB::Sound::GraphIO
       expect(io::FORMATS[io::FORMAT]).to eq(:clip_keys)
       clip_of = ->(graph) { graph.graph.filter_map { |n| n.instance_variable_get(:@clip) }.grep(MB::Sound::Sequence::Clip).first }
@@ -295,9 +296,94 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
         expect(loaded.key).to eq(c.key), doc
       end
       body = "seq(F3, A3).n8.number * 0.001\n"
-      # (28 is kit-tune-1's format, older than clip keys)
-      [27, 28].each { |v| expect(clip_of.(io.load("graph #{v}\n#{body}")).key).to be_nil }
-      expect(clip_of.(io.load("graph #{io::FORMAT}\n#{body}")).key).to eq(WK.of(:c))
+      # (the maintainer, 2026-12-14: "Use consistent behavior, no special
+      # cases": a document reads a seq as the console does; 28 is
+      # kit-tune-1's format)
+      [21, 27, 28, io::FORMAT].each do |v|
+        expect(clip_of.(io.load("graph #{v}\n#{body}")).key).to eq(WK.of(:c)), "format #{v}"
+        MB::Sound::Sequence.current_transport.key_change(key_of(:d))
+        expect(clip_of.(io.load("graph #{v}\n#{body}")).key).to eq(WK.of(:d)), "format #{v} in D"
+        MB::Sound::Sequence.current_transport.reset_key
+      end
+    end
+  end
+
+
+  describe 'genre templates and library clips' do
+    it "writes a template's seqs in its root and sets the session key in setup" do
+      t = MB::Sound.genre(:dnb)
+      expect(t.clips[:riff].key).to eq(WK.of(:f))
+      expect(t.clips[:pump].key).to be_nil # (a grid)
+      expect(MB::Sound.genre(:ambient).clips[:bowl_a].key).to be_nil # (events rows)
+      expect(MB::Sound.genre(:ambient).clips[:motif].key).to be_nil # (a generator: it follows the key itself)
+      # (whatever the session key while it builds)
+      MB::Sound::Sequence.current_transport.key_change(key_of(:d))
+      g = MB::Sound.genre(:dnb) { key :minor, :g; clip :x, seq(MB::Sound::G2, MB::Sound::As2) }
+      expect(g.clips[:x].key).to eq(WK.of(:g))
+      expect(g.clips[:riff].key).to eq(WK.of(:f))
+      MB::Sound::Sequence.current_transport.reset_key
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.key(:d)
+        t.setup
+        expect(MB::Sound.key.root).to eq(WK.of(:f).root)
+        expect(MB::Sound.key.mode).to eq(:minor)
+      }
+    ensure
+      MB::Sound::Sequence.current_transport.reset_key
+      s&.close
+    end
+
+    it 'reads library clips in the key where the shelf is read, and keeps keys given' do
+      path = tmp_path('walk.rb')
+      File.write(path, "library #{MB::Sound::Library::FORMAT}\nclip :walk_a, seq(A2, C3, E3, G3, key: :a).n8.loop\nclip :walk_b, seq(A2, C3).n8.loop\n")
+      read = -> { MB::Sound::Library::FileLoader.load(path, shelf: nil).to_h { |e| [e.name, e.builder.call] } }
+      c = read.()
+      expect(c[:walk_a].key).to eq(WK.of(:a))
+      expect(c[:walk_b].key).to eq(WK.of(:c))
+      expect(c[:walk_b].to_ruby).to include('seq(A2, C3, key: :c)')
+      MB::Sound::Sequence.current_transport.key_change(key_of(:d))
+      expect(read.()[:walk_b].key).to eq(WK.of(:d))
+      expect(MB::Sound::Library::FORMAT).to eq(5)
+    ensure
+      MB::Sound::Sequence.current_transport.reset_key
+    end
+  end
+  describe 'shipped documents' do
+    io = MB::Sound::GraphIO
+    sets = Dir[File.expand_path('../../../../../presets/{*.mbg.rb,*.mbg/*.mbg.rb}', __dir__)].select { |f| File.read(f).match?(/kind: :set/) && File.read(f).include?('seq(') }.sort
+
+    it 'covers the preset set documents with seqs' do
+      expect(sets.map { |f| File.basename(f, '.mbg.rb') }).to include('night_bus', 'tunnel_vision', 'memory_card', 'n109')
+    end
+
+    sets.each do |file|
+      name = File.basename(file, '.mbg.rb')
+      # (night_bus every day; the longer sets in the slow tier)
+      it "#{name} says the key of every seq of notes and plays as written (as before written keys)", slow: name != 'night_bus' do
+        text = File.read(file)
+        text.scan(/seq\((?:[^()]|\([^()]*\))*\)/).each do |call|
+          next unless call.match?(/\b[A-G]s?\d\b/)
+          expect(call).to include('key:'), "#{name}: #{call[0, 80]}"
+        end
+
+        render = -> {
+          # (stereo: n109's dub bus is a ping-pong)
+          s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+          begin
+            MB::Sound.seed(3)
+            f = MB::Sound::Session.with_context(session: s) { io.load(file, session: s).form }
+            MB::Sound::Session.with_context(session: s) { MB::Sound.play_form(f, warm_up: false) }
+            SpecBuffers.join((0...(96000 * 4 / 800)).map { s.process_buffer(800)[0].dup })
+          ensure
+            s.close
+          end
+        }
+        played = render.()
+        allow_any_instance_of(MB::Sound::MIDI::ClipSource).to receive(:key_note) { |_src, value, _pos| value }
+        expect(render.()).to eq(played)
+        expect(played.abs.max).to be > 0.001
+      end
     end
   end
 end

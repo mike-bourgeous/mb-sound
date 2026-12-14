@@ -236,6 +236,12 @@ module MB
           Thread.current[:mb_implied_key] = prev
         end
 
+        # Inside a .implying block, writes clips made from here on in +key+
+        # (a template's key line; Genre::Builder#key); nothing outside one.
+        def self.imply!(key)
+          Thread.current[:mb_implied_key] = [key].freeze if Thread.current[:mb_implied_key]
+        end
+
         # The written key a new clip of +events+ takes for +given+ (a
         # key: argument, or UNSET): +given+ as WrittenKey.of reads it; when
         # unset, the implied key (.implied) if the clip is tonal (.tonal?),

@@ -97,7 +97,7 @@ module MB
           # (notes poured in now are written in the session key, as a seq
           # typed now, or in +key+; Sequence::Keyed and MB::Sound#seq)
           k = Keyed.for(events, key) or return clip
-          GraphNode::Recipe.implied(RHYTHM_KEY_CALLS, :key, k.args.length == 1 ? k.args[0] : k.args) if key.equal?(Keyed::UNSET) && !(k.root == 0 && k.mode.nil?)
+          GraphNode::Recipe.implied(RHYTHM_KEY_CALLS, :key, k.args.length == 1 ? k.args[0] : k.args) if key.equal?(Keyed::UNSET)
           Keyed.written(clip, k)
         end
 
