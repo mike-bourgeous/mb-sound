@@ -348,6 +348,8 @@ module MB
               tr = session.respond_to?(:arrangement) ? session.arrangement.tracks[track] : nil
               all = tr&.patch? ? (entry[:all] ||= lb.nodes(entry[:roots])) : nil
               insert = entry[:nodes][sel]&.section == :track_fx
+              # (the Session's knobs: one of a literal's name at another value is taken; LiteralBinding.knob_name)
+              knobs = tr&.patch? && session.respond_to?(:knobs) ? session.knobs : nil
               Inspect.snapshot(n).values.each_with_object({}) { |(name, v), h|
                 next if v.label.is_a?(Symbol) || !v.value.is_a?(Numeric)
                 h[name] =
@@ -358,7 +360,7 @@ module MB
                   else
                     begin
                       t = lb.target(entry[:roots], n, name, all: all)
-                      kname, qualified = lb.knob_name(track, t, entry[:roots], all: all)
+                      kname, qualified = lb.knob_name(track, t, entry[:roots], all: all, knobs: knobs)
                       default = (Ractor.make_shareable(lb.knob_default(t.param, t.value, lb.kit_range(t))) rescue nil) # (InspectInfo is shareable)
                       Bind.new(line: lb.line(track, t, as: qualified ? kname : nil).freeze, knob: kname, reason: nil, default: default)
                     rescue StandardError => e
