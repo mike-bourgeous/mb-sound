@@ -210,7 +210,7 @@ module MB
           # (a fixed param shows where its value sits in the range a knob of
           # its name would have: never at 0 for a value that isn't 0;
           # surface-hands-on-2, the maintainer's FILTER page of seven 0.00s)
-          default = binding.default || Arrangement::LiteralBinding.knob_default(binding.label.split.last.to_sym, binding.value)
+          default = binding.default || Param.for_value(binding.label.split.last.to_sym, binding.value)
           GraphNode::Knob::Spec.new(name: (binding.bind_knob || :param).to_sym, default: default).position(binding.value).to_f.clamp(0.0, 1.0)
         rescue StandardError
           nil

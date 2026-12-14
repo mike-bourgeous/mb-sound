@@ -116,6 +116,25 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(s.knob_named(:phase)).to be_nil # (no knob :phase was made to follow)
   end
 
+  # (the maintainer, 2026-12-14, for tempo knobs: "Stepped musical values:
+  # 1/64 to 1 bar, straight, dotted, triplet; one value per detent")
+  it 'gives a tempo length its musical lengths as choices, one per detent' do
+    s = MB::Sound
+    ranged, from = s::Param.value_range(:time, 3.n16)
+    expect(from).to eq(:musical)
+    list = ranged.range
+    expect(list.first).to eq(1.n64)
+    expect(list.last).to eq(1.n1)
+    expect(list).to include(1.n16, 3.n32, 1.n12, 3.n16, 1.n6, 2.n3)
+    expect(list.map { |d| s::Param.magnitude(d) }).to eq(list.map { |d| s::Param.magnitude(d) }.sort)
+    param = s::Param.new(name: :time, default: ranged)
+    i = list.index(3.n16)
+    step = 1.0 / (list.length - 1)
+    expect(param.value(param.position(3.n16) + step)).to eq(list[i + 1])
+    expect(param.value(param.position(3.n16) - step)).to eq(list[i - 1])
+    expect(s::Param.for_value(:time, 5.n16).range).to include(5.n16) # (a length off the list joins it)
+  end
+
   # (his note: "tune within 50ms or better at 750ms"; a position step was
   # +194 ms on a 0.1 ms..10 s attack and 40 ms on a linear 0.01..2 s decay)
   it 'steps arrow keys on times and frequencies by a ratio of the value, under 50 ms a press at 750 ms' do

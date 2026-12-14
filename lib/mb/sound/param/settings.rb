@@ -102,7 +102,8 @@ module MB
 
         # A setting named +name+ at +value+ (a number, Pitch, or Length) as
         # a ranged default, `(lo..hi).at(value)`, and where its range came
-        # from: [Param::Ranged, from], +from+ :declared (+range+ given),
+        # from: [Param::Ranged, from], +from+ :musical (a tempo length:
+        # .musical_lengths' choices), :declared (+range+ given),
         # :names (the names table), :setting (SETTINGS, for +method+'s
         # setting or the name), :envelope (an envelope point), :time (named
         # as a time), or :guess (0..4x the value).  The range is widened to
@@ -110,6 +111,8 @@ module MB
         # (bind's knob, the inspector's entries; moved from
         # Arrangement::LiteralBinding.knob_default).
         def value_range(name, value, range = nil, method: nil)
+          return [Ranged.new(range: musical_lengths(value), default: value), :musical] if range.nil? && value.is_a?(Sequence::Duration)
+
           v = value.is_a?(Pitch) ? value.frequency.to_f.hz : value
           v = v.to_f if v.is_a?(Length::Samples) || (v.is_a?(Numeric) && !v.is_a?(Length) && !v.is_a?(Decibels))
           from = :declared if range
@@ -145,6 +148,23 @@ module MB
           r = (m < lo ? retype(r.begin, m) : r.begin)..(m > hi ? retype(r.end, m) : r.end) if m < lo || m > hi
           r = r.begin.to_f..r.end.to_f if r.begin.is_a?(Integer) && v.is_a?(Float)
           [r.at(v), from]
+        end
+
+        # The musical lengths a tempo-synced setting steps through, one per
+        # detent (the maintainer, 2026-12-14: "Stepped musical values: 1/64
+        # to 1 bar, straight, dotted, triplet; one value per detent"):
+        # straight, dotted, and triplet notes from 1/64 to a whole note (a
+        # 4/4 bar), in order, with +value+ (a Sequence::Duration) added
+        # where it isn't one of them.  A list of choices: .value_range's
+        # :musical kind.
+        def musical_lengths(value = nil)
+          @musical_lengths ||= [1, 2, 4, 8, 16, 32, 64].flat_map { |d|
+            r = Rational(1, d)
+            [r, r * 3 / 2, r * 2 / 3]
+          }.select { |x| x >= Rational(1, 64) && x <= 1 }.uniq.sort.map { |x| Sequence::Duration.new(x) }.freeze
+          return @musical_lengths if value.nil? || @musical_lengths.include?(value)
+
+          (@musical_lengths + [value]).sort_by { |d| Param.magnitude(d) }
         end
 
         # The ranged default of .value_range alone.
