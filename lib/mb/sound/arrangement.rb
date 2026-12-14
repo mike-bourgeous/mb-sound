@@ -65,7 +65,10 @@ module MB
         # The track's graph for +clip+: its patch, through its effect
         # insert (+fx+, see Arrangement::Fx).
         def build(clip)
-          Fx.apply_marked(fx, patch.call(clip)) # (marked: the inspector shows the insert apart)
+          # (marked: the inspector shows the insert apart; built as the
+          # track's insert, so library effects' params are its knobs)
+          owner = patch.respond_to?(:knob_owner) ? patch.knob_owner : nil
+          Fx.apply_marked(fx, patch.call(clip), track: owner && name, session: owner&.last)
         end
 
         # +clip+ on the track's clock (the same clocked copy each time, so
@@ -731,6 +734,9 @@ module MB
         # document's, run it in #patch_context)
         wrapped.define_singleton_method(:patch_block) { patch }
         wrapped.define_singleton_method(:patch_context) { |&blk| build.(&blk) }
+        # (the track and Session it builds for: Track#build builds its
+        # effect insert as theirs, Fx.for_track)
+        wrapped.define_singleton_method(:knob_owner) { track && [track, session] }
         wrapped
       end
 

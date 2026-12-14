@@ -47,11 +47,13 @@ module MB
         # +graph+ and each effect's output marked by place in LINKS, so the
         # inspector shows the insert apart (#insert_nodes).  Track#build
         # plays a track through it.
-        def apply_marked(chain, graph)
+        def apply_marked(chain, graph, track: nil, session: nil)
           return graph if chain.nil? || chain.empty?
 
           mark_link(graph, 0)
-          chain.each_with_index.reduce(graph) { |g, (f, i)| mark_link(call_link(f, g, i), i + 1) } # (blocks keyed apart: #call_link)
+          for_track(track, session, chain) {
+            chain.each_with_index.reduce(graph) { |g, (f, i)| mark_link(call_link(f, g, i), i + 1) } # (blocks keyed apart: #call_link)
+          }
         end
 
         # Marks +out+ (a node or a channel bundle's nodes) as coming out of
@@ -155,9 +157,42 @@ module MB
         # links' (fx-recipes-1): a literal in it can be bound
         # (LiteralBinding; `bind :pad, lp4: :cutoff` rewrites the block),
         # while it prints and plays as before.
+        #
+        # Inside #for_track, a library effect with params (an Entry or a
+        # composed effect) builds as an insert link of that track
+        # (TrackKnobs.inserting): its params become the track's knobs
+        # (:"pad/fx/mix"; fx-knobs-2), as an instrument preset's do.
         def call_link(f, graph, index)
+          if (on = Thread.current[:mb_sound_fx_track])
+            # (the links of a composed effect, inside its own link, are its)
+            return Internal.with_local(:mb_sound_fx_track, nil) {
+              link = on[2][index]
+              link ? TrackKnobs.inserting(on[0], on[1], link) { call_link(f, graph, index) } : call_link(f, graph, index)
+            }
+          end
+          return apply_entry(f, graph) if f.is_a?(Library::Entry)
           return f.call(graph) unless block?(f)
           GraphNode::Recipe.in_scope(LINK_CALL, index, [graph]) { f.call(graph) }
+        end
+
+        # +graph+ through library effect +entry+: a family preset building
+        # as an insert link (TrackKnobs.inserting) is given its params'
+        # knobs and turned values (TrackKnobs.insert_values; documents make
+        # theirs as they load, TrackKnobs.params_for and .rack_knob).
+        def apply_entry(entry, graph)
+          link = TrackKnobs.insert_link
+          return entry.call(graph) unless link && link.entry == entry && entry.family != :preset
+          given = TrackKnobs.insert_values(link)
+          given.empty? ? entry.call(graph) : entry.call(graph, **given)
+        end
+
+        # Runs the block with the links of +chain+ that Fx.call_link builds
+        # being track +track+'s effect insert in +session+ (see #call_link;
+        # TrackKnobs.insert_names): Track#build, a patch check's build, a
+        # bind's test build.  Without a track or session, plain.
+        def for_track(track, session, chain, &block)
+          return yield if track.nil? || session.nil? || chain.nil? || chain.empty?
+          Internal.with_local(:mb_sound_fx_track, [track, session, TrackKnobs.insert_names(track, chain)], &block)
         end
 
         # The chain index of the effect block a recorded call key
@@ -298,18 +333,30 @@ module MB
           raise Fx::Error, Fx.midi_track_message("fx #{name.inspect}", name)
         end
         chain = Fx.chain(value, track: name)
+        return name if (tr.fx || []) == chain # (the same effects: nothing changes)
+
+        # (an effect new in its place starts its knobs at its params'
+        # values; one that stays keeps them, turned or not: TrackKnobs.
+        # On a playing track, reused knobs take their new values at its
+        # launch point, as a new instrument's do)
+        playing = tr.clip && @session.playing_after_queue?(name)
+        landings = {}
+        resets = TrackKnobs.insert_resets(name, tr.fx, chain)
+        defer = ->(&b) { TrackKnobs.insert_resetting(resets) { playing ? TrackKnobs.deferring(landings) { b.call } : b.call } }
         # (built on the track's patch first, so an insert that fails on
         # what it plays changes nothing: PatchCheck#check_fx)
-        check_fx(tr, chain, what: "fx #{name.inspect}") or return nil
+        defer.() { check_fx(tr, chain, what: "fx #{name.inspect}") } or return nil
         chain = nil if chain.empty?
-        return name if (tr.fx || []) == (chain || []) # (the same effects: nothing changes)
 
-        playing = tr.clip && @session.playing_after_queue?(name)
         entry = nil
         @session.command("fx #{name.inspect} -> #{Fx.label(chain)}") {
           before = undo_state
           @mutex.synchronize { tr.fx = chain }
-          entry = rebuild_track(tr, point, nil, carry: true, spill: true) if playing
+          if playing
+            entry = defer.() { rebuild_track(tr, point, nil, carry: true, spill: true) }
+            time = entry&.time || resolve(tr.q || @quant, tr, point)
+            TrackKnobs.land(@session, landings, time)
+          end
           @session.note_undo_extra(self, before, undo_state)
         }
         playing ? entry && @session.journal[entry.seq] : name
