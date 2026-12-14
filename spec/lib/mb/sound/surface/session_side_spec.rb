@@ -505,4 +505,67 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(MB::Sound::Session.with_context(session: s) { MB::Sound.fx(:pad) }.inspect).to eq('[->(g) { g.lp1(knob(:"pad/fx/cutoff")) }, ->(g) { g.lp1(5000) }]')
     end
   end
+
+  # (surface-hands-on-2, the maintainer's notes on a kit kick: "The fader #2
+  # moved under my hand ..." and "Fader 3 just moved under my hand as well".
+  # Replayed from his take before the fix: 10 host values reached faders
+  # within 1.5 s of his hand on them, the first 0.45 s into a pause, sending
+  # fader 2 from the top back to where his hand had been when a bind's
+  # rebuild landed.)
+  context 'with a hand on a fader' do
+    it 'never moves a fader the hand is on while first touches bind the kit voice\'s params one after another and their rebuilds land' do
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800))
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
+        MB::Sound.bg(:kick, MB::Sound.grid(kick: '6...5...6...7.2.').loop)
+      end
+      run(s, 4)
+      now = [100.0]
+      sent = []
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, quiet: 0.45, guard: 0.25, clock: -> { now[0] },
+                                            sink: ->(c, w, v) { sent << [now[0], c.id, v] if w == :value && c.fader? })
+      side = described_class.new(s)
+      said = []
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, side, track: :kick, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
+      end
+      expect(mapper.columns.first(7).map { _2 }).to eq(%w[level* tune* decay* punch* drop* drive* attack*])
+      sent.clear
+      # (the hand on fader 2 for 6 s, moving every 40 ms with a 0.5 s pause
+      # each second; first touches on the other faders, 0.3 s each, one a second)
+      hand = {}
+      moves = []
+      600.times do |i|
+        t = 100.5 + i * 0.01
+        moves << [t, 2, 0.3 + 0.4 * (i / 600.0)] if i % 4 == 0 && (i % 100) < 50
+      end
+      [1, 3, 4, 5, 6, 7].each_with_index { |n, j| (0..7).each { |k| moves << [101.0 + j + k * 0.04, n, 0.3 + 0.02 * k] } }
+      moves.sort_by!(&:first)
+      rendered = 0.0
+      under = []
+      MB::Sound::Session.with_context(session: s) do
+        while now[0] < 108.0
+          now[0] = (now[0] + 0.002).round(6)
+          while (m = moves.first) && m[0] <= now[0]
+            moves.shift
+            model.input(:"fader#{m[1]}", :value, m[2])
+            hand[m[1]] = now[0]
+          end
+          n0 = sent.length
+          model.tick(now[0])
+          mapper.tick(now[0])
+          sent[n0..].each { |t, id, _| (h = hand[id.to_s.delete_prefix('fader').to_i]) && t - h < MB::Sound::Surface::Model::HELD && under << [t, id, t - h] }
+          while rendered < now[0] - 100.0
+            s.process_buffer
+            rendered += 800 / 48000.0
+          end
+        end
+      end
+      expect(said.grep(/is knob :"kick\/kick_/).length).to eq(7) # (every first touch bound its param)
+      expect(said.grep(/Error/)).to eq([])
+      expect(under).to eq([])
+    end
+  end
 end

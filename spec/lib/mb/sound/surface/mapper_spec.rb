@@ -187,6 +187,49 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     at(11.5)
     expect(model.value(:encoder6)).to eq(0.3)
   end
+  # (surface-hands-on-2, the maintainer's notes: "The fader #2 moved under my
+  # hand ..." and "Fader 3 just moved under my hand as well".  Every path that
+  # puts a value on a fader, while a hand moves fader 2 with pauses past the
+  # unit's dead time: none moves it until the hand has been still HELD, and
+  # then only by more than the grit.)
+  HELD_PATHS = {
+    page: ->(m, _side, _model) { m.page = 0; m.page = 1 },
+    regather: ->(_m, side, _model) { side.changed = true }, # (a bind's rebuild landed)
+    read_back: ->(_m, side, _model) { side.positions[:"bass/p2"] = 0.9 }, # (a console turn, an undo)
+    revert: ->(_m, _side, model) { model.input(:upper2, :press); model.input(:upper2, :release) },
+    preset_step: ->(_m, _side, model) { model.input(:lower2, :press); model.input(:lower2, :release) },
+    compare: ->(_m, _side, model) { model.input(:lower3, :press) },
+    follow: ->(_m, _side, model) { model.input(:encoder2, :value, 0.9) },
+    resync: ->(_m, _side, model) { model.resync },
+    focus: ->(m, _side, _model) { m.focus = :mix; m.focus = :design },
+    watch: ->(m, side, model) { m.focus = :perform; model.input(:upper8, :press); model.input(:upper8, :release); side.heard[:bass] = 0.1 },
+  }.freeze
+
+  HELD_PATHS.each do |name, path|
+    it "never moves a fader a hand is on: #{name}" do
+      side = TracksMapperSpec::Side.new
+      m = described_class.new(model, side, track: :bass, worker: false, clock: clock, out: ->(t) { out << t })
+      m.page = 1
+      at(11.0)
+      sent.clear
+      hand = 0.2
+      t = 11.0
+      # (his gestures: moves every 20-60 ms, pauses up to 0.58 s)
+      [0.02, 0.04, 0.5, 0.03, 0.55, 0.02, 0.3, 0.04].each_with_index do |dt, i|
+        t += dt
+        at(t)
+        hand += 0.01
+        model.input(:fader2, :value, hand)
+        path.(m, side, model) if i == 2
+      end
+      last = t
+      while t < last + MB::Sound::Surface::Model::HELD - 0.02
+        t += 0.01
+        at(t)
+      end
+      expect(sent.select { |id, w, _| id == :fader2 && w == :value }).to eq([]), "#{name}: a motor move under the hand"
+    end
+  end
 end
 
 RSpec.describe(MB::Sound::Surface::Mapper, 'free pages') do
@@ -261,4 +304,5 @@ RSpec.describe(MB::Sound::Surface::Mapper, 'relative controls') do
     m.tick(now[0])
     expect(side.calls.select { |c| c[0] == :preview }.last).to eq([:preview, :"bass/p1", 0.0])
   end
+
 end
