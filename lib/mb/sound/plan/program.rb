@@ -198,11 +198,11 @@ module MB
         end
 
         # The tolerance of this program's check (the :plan and :plan_lanes
-        # kernels): the largest tolerance of the registered kernels its ops'
-        # mirrors call (Op::Base#mirror_kernels; Kernels.composed_tolerance),
-        # 0 when every op is exact.
+        # kernels): the largest of its ops' (Op::Base#mirror_tolerance: the
+        # registered tolerances of the kernels each op's mirror calls,
+        # #mirror_kernels), 0 when every op is exact.
         def mirror_tolerance
-          @mirror_tolerance ||= MB::Sound::Kernels.composed_tolerance(@ops.flat_map(&:mirror_kernels).uniq)
+          @mirror_tolerance ||= @ops.map(&:mirror_tolerance).max || 0
         end
 
         # Builds the lowered form (see Program#lower).

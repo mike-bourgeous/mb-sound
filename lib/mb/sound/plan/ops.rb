@@ -71,6 +71,13 @@ module MB
 
           NO_KERNELS = [].freeze
 
+          # This op's part of its program's check tolerance: the largest
+          # registered tolerance of #mirror_kernels (an op whose kernel's
+          # tolerance depends on the receiver, as the Tone's, overrides this).
+          def mirror_tolerance
+            MB::Sound::Kernels.composed_tolerance(mirror_kernels)
+          end
+
           # The toleranced kernels this op's mirror calls that it is exact
           # despite, as { kernel name => reason } (the second form of the
           # rule: the compare stays exact, and a spec proves the exactness

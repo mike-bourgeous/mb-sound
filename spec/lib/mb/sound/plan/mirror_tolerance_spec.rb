@@ -10,10 +10,32 @@ RSpec.describe(MB::Sound::Plan::Program) do
     inst.regions.first
   end
 
+  # (the measurements behind the mirrors' exactness are on Linux with
+  # glibc; other platforms' libm may differ by an ulp, which the registered
+  # tolerances allow for)
+  LINUX_ONLY = RUBY_PLATFORM.include?('linux') ? nil : 'measured on Linux with glibc; other platforms\' libm may differ by an ulp (their kernels keep registered tolerances)'
+
   it 'is exact for a program of exact ops' do
-    r = region_of(220.hz.complex_sine.real * 0.5 + 0.1)
+    r = region_of(220.hz.sine.at(0.5) + 0.1)
     expect(r.program.mirror_tolerance).to eq(0)
     expect(r.kernel_tolerance).to eq(0)
+  end
+
+  it "takes a complex tone's 1e-15 (the Tone kernel's tolerance across platforms)" do
+    r = region_of(220.hz.complex_sine.real * 0.5 + 0.1)
+    expect(r.kernel_tolerance).to eq(1e-15)
+  end
+
+  it 'gives complex shapes bit for bit in C and the Ruby mirror on Linux (glibc), from phase edges', skip: LINUX_ONLY do
+    phases = [0, 0.25, 0.5, 0.75].flat_map { |e| [e, (e + 1e-9) % 1, (e - 1e-9) % 1] }
+    %i[complex_sine complex_triangle complex_square complex_ramp].each do |shape|
+      [0, 100, 440.3, 12000].each do |f|
+        phases.each do |ph|
+          run = ->(k) { MB::Sound::Kernels.with(tone: k) { t = MB::Sound::Tone.new(frequency: f).public_send(shape).with_phase(ph); Array.new(2) { t.sample(97).dup } } }
+          expect(run.(:c)).to eq(run.(:ruby)), "#{shape} #{f} Hz from phase #{ph}"
+        end
+      end
+    end
   end
 
   it "takes the narray_log kernels' tolerance for a program with a log op" do
@@ -34,7 +56,7 @@ RSpec.describe(MB::Sound::Plan::Program) do
   # kernels are registered within 1e-9 and 1e-6, but compute the same
   # double operations in C and Ruby; measured over 3 x 24000 samples per
   # type with all 9 types, 6000 coefficient sets each, 0 differences)
-  it "keeps a biquad program exact: the Cookbook's C and Ruby kernels agree bit for bit over every filter type" do
+  it "keeps a biquad program exact: the Cookbook's C and Ruby kernels agree bit for bit over every filter type (Linux)", skip: LINUX_ONLY do
     cb = MB::Sound::Filter::Cookbook
     rng = Random.new(7)
     n = 4800

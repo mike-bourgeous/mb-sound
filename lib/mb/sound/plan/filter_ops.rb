@@ -93,9 +93,13 @@ module MB
           # kernels_check_spec.rb, plan-check-tolerance-1)
           def mirror_exact_despite = EXACT_DESPITE
 
+          # (measured on Linux, gcc 14 and glibc 2.41; on a platform where the
+          # Cookbook's C and Ruby kernels differ, this op should inherit
+          # their tolerances through #mirror_kernels instead; the exact
+          # compare is the trunk's status quo either way)
           EXACT_DESPITE = {
-            cookbook: 'the same double operations as mb_biquad.h\'s cookbook (bit for bit over every filter type: mirror_tolerance_spec.rb)',
-            cookbook_dynamic: 'the same loop and biquad step (bit for bit over every filter type with moving cutoffs and qualities: mirror_tolerance_spec.rb)',
+            cookbook: 'the same double operations as mb_biquad.h\'s cookbook (bit for bit over every filter type on Linux: mirror_tolerance_spec.rb)',
+            cookbook_dynamic: 'the same loop and biquad step (bit for bit over every filter type with moving cutoffs and qualities on Linux: mirror_tolerance_spec.rb)',
           }.freeze
 
           def type_id

@@ -3486,6 +3486,17 @@ module MB
         @sync_reset = saved[1]
       end
 
+      # The check tolerance of this tone's kernel: exact for real shapes;
+      # complex shapes within 1e-15, because libm's cexp against cos and
+      # sin (which a compiler may merge into sincos) can differ by an ulp
+      # across platforms.  Since plan-check-tolerance-1 the mirror computes
+      # C's form (cos and sin of phi - pi / 2), bit for bit on glibc 2.41
+      # with gcc 14 (368736 values per complex shape, 2026-12-14); macOS
+      # not measured, so the tolerance stays.
+      def kernel_tolerance
+        @wave_type.to_s.start_with?('complex') ? 1e-15 : 0
+      end
+
       # FastSound.shape's arguments for .shape_ruby (the shaper half of the
       # naive kernel; Tone uses FastSound.oscillate, the fused loop).
       def self.shape_kernel_ruby(buf, wave_type, phases, increments, phase_mod, gain, offset)
@@ -3501,7 +3512,7 @@ module MB
       Kernels.register :fast_shape, c: MB::FastSound.method(:shape), ruby: Tone.method(:shape_kernel_ruby),
         check: 'edges land on either side of a rounding (tone_phasor_spec compares within 1e-4 away from jumps)'
       Kernels.register :tone, on: Tone, as: :run_kernel, c: :kernel_c, ruby: :kernel_ruby, group: :tone,
-        state: %i[kernel_state restore_kernel_state], check_if: :kernel_checkable?,
+        state: %i[kernel_state restore_kernel_state], check_if: :kernel_checkable?, tolerance: :kernel_tolerance,
         covers: %w[
           FastSynth.feedback_sine FastSynth.oscillate_sync FastSynth.blit FastSynth.oscillate_bl
           FastSound.phasor FastSound.oscillate
