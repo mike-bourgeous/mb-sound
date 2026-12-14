@@ -34,7 +34,7 @@ Guards: `meta_guard_spec.rb` (raw facts only in interpreters, description and pr
 
 ### [Feedback loops](feedback_loops.md)
 
-`sig.feedback { |fb, input| input + fb.delay(5.ms) * 0.8 }` (alias `fb`; `GraphNode::FeedbackLoop`) runs a loop's nodes one sample at a time as plan ops in C (`fast_loop`, exact Ruby mirror), the same output at any block size; `sig.delay(t, feedback: g) { |d| d.fb { ... }; d.wet { ... } }` is the tape-echo insert form.  Loop ops: arithmetic, shapers, delays, SVFs, biquads, lp4/diode ladders; other nodes on the loop go through `MB::Sound.live_error`.  Latency compensation (`compensate:` `:pitch` default, `:echo`, `:dc`, `false`) keeps periods and echo times exact; a hidden high shelf sustains loops with gentle lowpasses.
+`sig.feedback { |fb, input| input + fb.delay(5.ms) * 0.8 }` (alias `fb`; `GraphNode::FeedbackLoop`) runs a loop's nodes one sample at a time as plan ops in C (`fast_loop`, exact Ruby mirror), the same output at any block size; `sig.delay(t, feedback: g) { |d| d.fb { ... }; d.wet { ... } }` is the tape-echo insert form.  Loop ops: arithmetic, shapers, delays, SVFs, biquads, lp4/diode ladders, frequency shifters (`fb.delay(t).freq_shift(hz)`: spirals); other nodes on the loop go through `MB::Sound.live_error`.  Latency compensation (`compensate:` `:pitch` default, `:echo`, `:dc`, `false`) keeps periods and echo times exact; a hidden high shelf sustains loops with gentle lowpasses.
 
 ### [C Extensions (compiled via rake-compiler)](c_extensions.md)
 
@@ -106,7 +106,7 @@ Every node has `outputs`/`channel_count`; `GraphNode::Channels` is the bundle (`
 
 ### [Modulation effects (flanger, rotary speaker, frequency shifter)](modulation.md)
 
-`sig.flanger(:sweep | :jet | :sheen | :steel | :orbit | :tape_flange | rate, ...)` (`GraphNode::Flanger`, family `:flanger`) is a short delay swept by an LFO with signed feedback, built from `#delay`'s DelayLine and feedback loop; settings share names and meanings with `phaser`.  `sig.rotary(:cabinet | :whirl | :chorale, speed:, ...)` (`GraphNode::Rotary`, family `:rotary`) is a two-rotor rotary speaker (Doppler delays, tremolo, two microphones, gliding rotors).  `sig.freq_shift(hz, output: :up | :down, mix:)` (`GraphNode::FrequencyShifter`, kernel `FastFilter.freq_shift`) is a single-sideband shifter on `Filter::HilbertIIR`'s network (hz a number or node, through zero; both ways at once: `output: channels(:up, :down)`); with a block, `sig.freq_shift(hz, back:) { |s| fx }` runs an effect between a shift up and back down.  Same output at any buffer size.
+`sig.flanger(:sweep | :jet | :sheen | :steel | :orbit | :tape_flange | rate, ...)` (`GraphNode::Flanger`, family `:flanger`) is a short delay swept by an LFO with signed feedback, built from `#delay`'s DelayLine and feedback loop; settings share names and meanings with `phaser`.  `sig.rotary(:cabinet | :whirl | :chorale, speed:, ...)` (`GraphNode::Rotary`, family `:rotary`) is a two-rotor rotary speaker (Doppler delays, tremolo, two microphones, gliding rotors).  `sig.freq_shift(hz, output: :up | :down, mix:)` (`GraphNode::FrequencyShifter`, kernel `FastFilter.freq_shift`) is a single-sideband shifter on `Filter::HilbertIIR`'s network (hz a number or node, through zero; both ways at once: `output: channels(:up, :down)`); with a block, `sig.freq_shift(hz, back:) { |s| fx }` runs an effect between a shift up and back down.  Same output at any buffer size; spirals inside feedback loops.
 
 ### [Reverbs](reverbs.md)
 

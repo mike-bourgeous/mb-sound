@@ -109,8 +109,9 @@ module GraphSweep
     }
   end
 
-  # Biquads, lp4 modes, and the diode ladder inside feedback loops
-  # (delay-fx-1's loop ops), constant and modulated.
+  # Biquads, lp4 modes, the diode ladder, and frequency shifters inside
+  # feedback loops (delay-fx-1's and freq-shift-2's loop ops), constant and
+  # modulated.
   def self.loop_filter_factories
     biquads = MB::Sound::Filter::Cookbook::FILTER_TYPES.map { |t|
       gain = MB::Sound::Filter::SVF::GAIN_TYPES.include?(t)
@@ -127,7 +128,15 @@ module GraphSweep
     ladders << ['feedback lp4 and diode live drive (delays-2)', ->(c) {
       c.sig.feedback { |fb, input| input + (fb.delay(40.samples).lp4(1500, resonance: 0.5, drive: c.mod(0, 3)) + fb.delay(31.samples).diode(1200, resonance: 0.4, drive: c.mod(0.5, 2), drive_mode: :feedback)) * 0.4 }
     }]
-    biquads + ladders
+    # (freq-shift-2: the frequency shifter as a loop op, a moving shift
+    # through zero and a moving mix, and the insert form)
+    shifters = [
+      ['feedback freq_shift (spiral: moving shift and mix, a lowpass)', ->(c) {
+        c.sig.feedback { |fb, input| input + fb.delay(40.samples).freq_shift(c.mod(-200, 300), mix: c.mod(0.5, 1, 2)).filter(:lowpass, cutoff: 3000, quality: 0.7) * 0.6 }
+      }],
+      ['delay insert freq_shift', ->(c) { c.sig.delay(0.002, feedback: 0.6) { |d| d.freq_shift(-45) } }],
+    ]
+    biquads + ladders + shifters
   end
 
   def self.four_pole_factories

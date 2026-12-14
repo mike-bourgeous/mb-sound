@@ -456,6 +456,10 @@ module MB
         shifts each side by its own, and `mix: 0.5` crossfades the sound
         with the whole round trip.
 
+        Inside a feedback loop the shifter shifts every repeat once more:
+        `delay(0.25, feedback: 0.6, dry: 1) { |d| d.freq_shift(30) }`
+        spirals each echo 30 Hz higher than the one before.
+
         `tremolo` swings the level along an LFO shape or a drawn cycle
         (`shape: [[0, 1], [0.25, -1], [1, -1]]`), tempo-synced or in Hz,
         with its depth in dB; `stereo_phase: 0.5` makes it an auto-pan.
@@ -505,6 +509,11 @@ module MB
       end
       example 'a barber-pole phaser between two frequency shifters, the shift sweeping' do
         bg :try, (110.hz.saw + 165.hz.saw).at(-20.db).freq_shift(0.05.hz.lfo.at(100..600)) { |s| s.phaser(:barberpole) }
+      end
+      example 'a spiral: each echo shifted 40 Hz lower than the last' do
+        clip = seq(E4, rest, rest, B4, rest, rest, rest, rest).n8.loop
+        notes = clip.tone.triangle.at(-14.db) * clip.amp_env
+        bg :try, notes.delay(0.3, feedback: 0.65, dry: 1) { |d| d.freq_shift(-40) }
       end
       example 'a fuzz drawn in dB' do
         bass = seq(A1, A1, C2, G1).n8.loop
