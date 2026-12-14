@@ -462,7 +462,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     it 'binds an insert literal on its first touch once the gatherer hands out its line, with no surface change' do
       s = insert_session([->(g) { g.lp1(3000) }, ->(g) { g.lp1(5000) }])
       line = 'knob :"pad/fx/cutoff", (200.hz..8000.hz).at(3000.hz)'
-      default = MB::Sound::Arrangement::LiteralBinding.knob_default(:cutoff, 3000, nil)
+      default = MB::Sound::Param.for_value(:cutoff, 3000, nil)
       allow_any_instance_of(MB::Sound::UI::Inspect::Gatherer).to receive(:insert_bind) { |*, name|
         name == :cutoff ? MB::Sound::UI::Inspect::Bind.new(line: line, knob: :"pad/fx/cutoff", reason: nil, default: default) :
                           MB::Sound::UI::Inspect::Bind.new(line: nil, knob: nil, reason: MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)

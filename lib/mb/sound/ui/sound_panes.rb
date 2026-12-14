@@ -185,7 +185,7 @@ module MB
               to = KnobTurns.turned(spec, last || spec.default, step)
               return set(state, kn, to)
             end
-            spec = GraphNode::Knob::Spec.new(name: kn, default: Arrangement::LiteralBinding.knob_default(name, v.value))
+            spec = GraphNode::Knob::Spec.new(name: kn, default: Param.for_value(name, v.value))
             bound[kn] = spec
             to = KnobTurns.turned(spec, v.value.to_f, step)
             (state[:pending] ||= {})[kn] = [to, self.class.clock.call]

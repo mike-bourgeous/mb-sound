@@ -359,7 +359,7 @@ module MB
                     begin
                       t = lb.target(entry[:roots], n, name, all: all)
                       kname, qualified = lb.knob_name(track, t, entry[:roots], all: all)
-                      default = (Ractor.make_shareable(lb.knob_default(t.param, t.value, lb.kit_range(t))) rescue nil) # (InspectInfo is shareable)
+                      default = (Ractor.make_shareable(Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name)) rescue nil) # (InspectInfo is shareable)
                       Bind.new(line: lb.line(track, t, as: qualified ? kname : nil).freeze, knob: kname, reason: nil, default: default)
                     rescue StandardError => e
                       Bind.new(line: nil, knob: nil, reason: (e.is_a?(lb::Error) ? e.message : "#{e.class}: #{e.message}").dup.freeze)
