@@ -705,6 +705,9 @@ module MB
           CLOCK_CALLS = Set[:clocked].freeze
 
           def call_text(recv, c, indent, obj: nil)
+            if c.name == LAMBDA && recv.nil? && c.receiver.equal?(MB::Sound) && c.block_kind == :build && c.invocations && !c.invocations.empty?
+              return block_text(c, indent, lambda: true)
+            end
             if c.name == :events && recv.nil? && c.receiver.equal?(MB::Sound) && c.block.nil?
               return events_text(c.args, c.kwargs, indent)
             end
@@ -995,17 +998,21 @@ module MB
           # where `it` in the inner block is the inner block's own, and
           # `_1` there a syntax error): then it prints again with the
           # parameter named (`{ |clip| ... }`).
-          def block_text(c, indent)
+          #
+          # With +lambda+ (a call named LAMBDA, see #call_text), the block
+          # prints as a lambda literal: `->(sig) { sig.lp4(900) }`, on one
+          # line when its body is one short line.
+          def block_text(c, indent, lambda: false)
             params = block_params(c)
-            return block_text_with(c, params, indent) unless implicit_params?(params)
+            return block_text_with(c, params, indent, lambda: lambda) unless implicit_params?(params)
 
             snap = writer_state
             depth = @block_depth + 1
-            text = block_text_with(c, params, indent)
+            text = block_text_with(c, params, indent, lambda: lambda)
             return text unless @shadow_hits.delete?(depth)
 
             restore_writer_state(snap)
-            block_text_with(c, explicit_params(c, params), indent)
+            block_text_with(c, explicit_params(c, params), indent, lambda: lambda)
           end
 
           # Names for implicit +params+ (see #block_text): the roles of
@@ -1038,7 +1045,7 @@ module MB
               @output_owner, @knobs_used, @clocks_used, @rack_defs, @commented = s
           end
 
-          def block_text_with(c, params, indent)
+          def block_text_with(c, params, indent, lambda: false)
             inner = indent + '  '
             invs = c.invocations
             body =
@@ -1047,9 +1054,24 @@ module MB
               else
                 lane_bodies(c, invs, params, inner)
               end
-            plist = params.empty? || implicit_params?(params) ? '' : " |#{params.join(', ')}|"
+            implicit = params.empty? || implicit_params?(params)
+            if lambda
+              head = implicit ? '->' : "->(#{params.join(', ')})"
+              line = body.strip
+              return "#{head} { #{line} }" if !line.include?("\n") && indent.length + head.length + line.length <= LAMBDA_LINE
+              return "#{head} {\n#{body}\n#{indent}}"
+            end
+            plist = implicit ? '' : " |#{params.join(', ')}|"
             " {#{plist}\n#{body}\n#{indent}}"
           end
+
+          # A recorded call of this name on MB::Sound with a build block
+          # prints as a lambda literal (a track's effect block, built on a
+          # stand-in input by GraphIO::SetWriter#fx_block_code).
+          LAMBDA = :lambda
+
+          # The longest one-line lambda body (see #block_text_with).
+          LAMBDA_LINE = 72
 
           # Prints several invocations (synth lanes, unison layers) once:
           # values that differ become per_voice(...).

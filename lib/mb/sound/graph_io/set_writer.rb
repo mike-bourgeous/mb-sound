@@ -77,6 +77,24 @@ module MB
           building { piece_text(name.to_sym) }
         end
 
+        # Track +name+'s effect insert as Ruby, the value its track line's
+        # fx: prints (`[:juno1, ->(sig) { sig.lp4(900) }]`, after any
+        # variable lines its blocks need), for `fx :name`
+        # (Arrangement::Fx::Chain).  Raises DumpError for a block that
+        # can't be printed, ArgumentError for no such track.
+        def fx_text(name)
+          building {
+            start_text
+            clips
+            tr = @arrangement.tracks[name] or raise ArgumentError, "no track #{name.inspect}"
+            value, vars = fx_value(tr)
+            unless @problems.empty?
+              raise DumpError.new("can't print #{name.inspect}'s effects yet: #{@problems.uniq.join('; ')}", problems: @problems.uniq, code: vars.join("\n"))
+            end
+            (vars + [lit(value)]).join("\n")
+          }
+        end
+
         private
 
         # Runs the block (a build of the document's text) in the set's
@@ -337,11 +355,10 @@ module MB
             opts[:lead_max] = tr.lead_max if tr.lead_max
             opts[:nudge] = tr.nudge if tr.nudge
             opts[:clock] = tr.clock if tr.clock
-            if tr.fx
-              # (the effect insert: library effects by name; Arrangement::Fx)
-              fxv = Arrangement::Fx.set_value(tr.fx)
-              fxv.nil? ? @problems << "track #{name.inspect}: its fx: has a block (set documents save library effects: fx: :hall)" : opts[:fx] = fxv
-            end
+            # (the effect insert: library effects by name, blocks built on a
+            # stand-in input, #fx_value; Arrangement::Fx)
+            fxv, fx_vars = fx_value(tr)
+            opts[:fx] = fxv if fxv
             opts.merge!(route_options(name, routes))
             opts.merge!(strip_options(name))
             # (the track's own clip, by its name in the clips above:
@@ -349,7 +366,7 @@ module MB
             # play it, so a trigger track with a clip is a track(..., trigger: true))
             own = track_clip(tr)
             clip_text = own ? [@clip_names[own]] : []
-            if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
+            fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
               # A trigger track (SidechainMethods#sidechain): its patch as a block
               block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}")
             elsif tr.patch && (sym = instrument_symbol(tr.patch))
@@ -371,6 +388,69 @@ module MB
               graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" })
             end
           }
+        end
+
+        # Track +tr+'s effect insert as its line's fx: value and the
+        # variable lines its blocks need first: [value, lines], value nil
+        # for none (or a problem).  Library effects print by name
+        # (Arrangement::Fx.set_value), blocks as lambdas built on a
+        # stand-in input (#fx_block_code; fx-recipes-1, the maintainer's
+        # "Print as Ruby": `fx: [:juno1, ->(sig) { sig.lp4(900) }]`), an
+        # anonymous effect rack is a problem.
+        def fx_value(tr)
+          chain = tr.fx
+          return [nil, []] if chain.nil? || chain.empty?
+
+          vars = []
+          vals = chain.map { |f|
+            v = Arrangement::Fx.link_value(f)
+            next v if v
+
+            if Arrangement::Fx.block?(f)
+              code, lines = fx_block_code(tr, f)
+              vars.concat(lines)
+              code
+            else
+              @problems << "track #{tr.name.inspect}: its fx: has #{Arrangement::Fx.label([f])}, an effect rack without a name (give it one to save it: arack(:name) { |sig| ... })"
+              nil
+            end
+          }
+          return [nil, vars] if vals.any?(&:nil?)
+          [vals.length == 1 ? vals.first : vals, vars]
+        end
+
+        # Effect block +f+ of track +tr+ as Ruby: built once on a stand-in
+        # input as a recorded build block (a Call named
+        # RubyWriter::LAMBDA, printed `->(sig) { ... }`), exactly as the
+        # master's and buses' blocks print (#block_statement), so its
+        # literals, locals, and knobs print as the recorder saw them.  The
+        # stand-in is a mix input as wide as the Session's mix (else
+        # mono, for a block that only takes one channel).  Returns
+        # [RubyValue::Code, variable lines], or [nil, []] with a problem
+        # naming where the block was written.
+        def fx_block_code(tr, f)
+          error = nil
+          [@session.channels, 1].uniq.each do |width|
+            call = GraphNode::Recipe::Call.new(MB::Sound, GraphNode::Recipe::RubyWriter::LAMBDA, [], {}, nil, :build, nil, nil, 0, nil, nil)
+            call.block = f
+            wrapped = GraphNode::Recipe.wrap_block(f, call)
+            outs = GraphNode::MixSource.new(channels: width, sample_rate: 48000).outputs
+            begin
+              wrapped.call(width == 1 ? outs[0] : GraphNode::Channels.new(outs))
+            rescue StandardError => e
+              error = e
+              next
+            end
+            holder = Sequence::Clip.new([])
+            holder.instance_variable_set(:@graph_recipe, GraphNode::Recipe::Record.new(holder, call))
+            writer = writer_for(holder, {})
+            vars, expr = writer.parts
+            collect(writer, "track #{tr.name.inspect}'s fx:")
+            return [MB::Sound::RubyValue::Code.new(expr.join("\n")), vars]
+          end
+          @problems << "track #{tr.name.inspect}: its effect insert (#{Arrangement::Fx.label([f], where: true)}) couldn't be built on a stand-in input " \
+                       "to save it (#{error.class}: #{error.message.lines.first.to_s.chomp})"
+          [nil, []]
         end
 
         # `wire :lead, riff.stream.echo(1.n8, 3)` for each wired track whose

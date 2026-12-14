@@ -1000,7 +1000,9 @@ module MB
 
       # A listing of the tracks: name => "q:1 bass_a (playing)", ending
       # with the instrument a track plays when it is known (see
-      # #instrument_label): "q:1 bar (playing) sf2 Harpsichord".  Given
+      # #instrument_label): "q:1 bar (playing) sf2 Harpsichord", and its
+      # effect insert (Fx.label): "... L.inst.bar fx: L.fx.hall + a block
+      # at (pry):12".  Given
       # +query+ (a String, Symbol, or Regexp; desktop-notes-5), only the
       # tracks whose name or line matches it, ignoring case for words:
       # `tracks('harpsichord')`.
@@ -1036,6 +1038,9 @@ module MB
           lead = tr.ahead && !tr.ahead.zero? ? " #{tr.ahead > 0 ? 'ahead' : 'behind'} #{MB::M.sigfigs((@session.transport.seconds_of(tr.ahead.abs) * 1000).to_f, 3)} ms" : ''
           lead += ' (attack capped)' if tr.capped
           inst = instrument_label(tr)
+          # (its effect insert, blocks with where they were written:
+          # fx-recipes-1)
+          inst = [inst, "fx: #{Fx.label(tr.fx, where: true)}"].compact.join(' ') if tr.fx && !tr.fx.empty?
           "#{pair(:q, (tr.q || @quant).inspect)} #{what}#{lead} (#{state})#{" #{inst}" if inst}"
         }
         match ? info.select { |name, line| match.(name.to_s) || match.(line) } : info

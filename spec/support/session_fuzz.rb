@@ -1172,6 +1172,18 @@ module SessionFuzz
             "[0, 4, 7].first(dice.int(0..3, :n)).map { |i| [0r, 1/64r, r + i, 0.5] } }"
       "swap :#{t}, #{gen}.#{fx}#{s.on}"
     },
+    ->(s) {
+      # (fx-recipes-1) an instrument track's effect block, written with a
+      # named parameter, `it`, or `_1`, alone or after a library effect,
+      # swapped at the launch point; then printed as set documents save it
+      # (`fx :x` returns the chain, whose #to_ruby builds each block on a
+      # stand-in input), so a block form the printer can't build fails here
+      next unless s.instruments
+
+      t = s.pick(s.instruments)
+      fx = s.pick(['->(sig) { sig.lp4(1500) }', '-> { it.softclip(0.3, 0.9) }', '-> { _1 * 0.7 }', '[:juno1, -> { it.lp1(3000) }]'])
+      "fx :#{t}, #{fx}#{s.on}; fx(:#{t}).to_ruby"
+    },
     # (new commands go here, at the end)
   ].freeze
 
