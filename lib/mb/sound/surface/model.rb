@@ -183,7 +183,7 @@ module MB
           v = value.to_f.clamp(0.0, 1.0)
           now = @clock.call
           @lock.synchronize do
-            if (q = wait_until(c, now)) && now < q
+            if (q = free_at(c, now)) && now < q
               @deferred[id] = [v, jump]
               @counts[:deferred] += 1
               next
@@ -420,7 +420,7 @@ module MB
 
         # Until when control +c+ takes no host value: its quiet period, and
         # for a motor fader the hand's last move plus +held+; nil when free.
-        def wait_until(c, now)
+        def free_at(c, now)
           q = @quiet_until[c.id]
           if c.motor && (m = @moved_at[c.id]) && now - m < @held
             h = m + @held
@@ -452,7 +452,7 @@ module MB
           end
           (@deferred.empty? ? NO_EVENTS : @deferred.keys).each do |id|
             c = @controls[id]
-            next if (q = wait_until(c, now)) && now < q
+            next if (q = free_at(c, now)) && now < q
 
             v, jump = @deferred.delete(id)
             old = @values[id]
