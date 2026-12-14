@@ -50,11 +50,14 @@ module MB
         end
 
         # Records +text+ (ANSI escapes and surrounding space removed;
-        # repeats count).  Returns the Entry.
-        def add(text, severity: :warn, now: Process.clock_gettime(Process::CLOCK_MONOTONIC))
+        # repeats count).  +printed+: the caller printed it to $stdout or
+        # $stderr too, so a console take has it already (take-channel-counts-1:
+        # a monitor's failure printed at the prompt and added here was kept
+        # twice, and the take showed it twice).  Returns the Entry.
+        def add(text, severity: :warn, now: Process.clock_gettime(Process::CLOCK_MONOTONIC), printed: false)
           t = text.to_s.gsub(/\e\[[0-9;]*[A-Za-z]/, '').strip.gsub(/\s*\n\s*/, ' / ')
           return nil if t.empty?
-          Take::Output.note(t) # (a console take keeps it: messages aren't printed while a screen owns the terminal)
+          Take::Output.note(t) unless printed # (a console take keeps it: messages aren't printed while a screen owns the terminal)
 
           @lock.synchronize do
             @seq += 1
@@ -160,8 +163,10 @@ module MB
             if UI.screen
               # (the REPL's own command: in its output, as in a console)
               return super if UI.repl_thread?
-              UI.messages.add(msg, severity: Messages.severity_of(msg, category))
-              return nil if UI.owns_terminal?
+              owns = UI.owns_terminal?
+              # (printed below when no screen owns the terminal: a take keeps it there)
+              UI.messages.add(msg, severity: Messages.severity_of(msg, category), printed: !owns)
+              return nil if owns
             end
             super
           end

@@ -135,6 +135,7 @@ RSpec.describe(MB::Sound::Library::Composed, :aggregate_failures) do
     entries = MB::Sound::Library.index.entries(kind: :effect) + MB::Sound::Library.index.entries(kind: :master)
     expect(entries.length).to be > 40
     failures = []
+    plays = [] # (the composed effects that build on a plain signal)
     # (in a Session of its own: rack entries define their racks there)
     sweep = MB::Sound::Session.new(realtime: false)
     @sessions << sweep
@@ -143,23 +144,27 @@ RSpec.describe(MB::Sound::Library::Composed, :aggregate_failures) do
     rescue StandardError => e
       "#{e.class}: #{e.message}"
     end
-    composed = MB::Sound::Session.with_context(session: sweep) {
-      entries.map { |entry|
+    MB::Sound::Session.with_context(session: sweep) {
+      entries.each { |entry|
         c = entry.lp1(5000)
         # (an entry that needs more than a signal, as master :match needs a
         # reference, raises the same either way)
         want = outcome.() { render(->(sig) { entry.(sig).lp1(5000) }, buffers: 1) }
         got = outcome.() { render(->(sig) { c.(sig) }, buffers: 1) }
         failures << "#{c.to_ruby}: #{got.is_a?(String) || want.is_a?(String) ? [want, got].inspect[0, 200] : (got - want).abs.max}" unless got == want
-        c
+        plays << c unless want.is_a?(String)
       }
     }
     expect(failures).to eq([])
+    expect(plays.length).to be > 40
 
-    text = "graph #{MB::Sound::GraphIO::FORMAT}, kind: :set\n\ntrack :t, :funk_keys, fx: [#{composed.map(&:to_ruby).join(', ')}]\n"
+    # (a track's insert is built with its patch when the set loads, so the
+    # chain holds the effects that play on a plain signal: master :match
+    # needs a reference; take-channel-counts-1)
+    text = "graph #{MB::Sound::GraphIO::FORMAT}, kind: :set\n\ntrack :t, :funk_keys, fx: [#{plays.map(&:to_ruby).join(', ')}]\n"
     s = MB::Sound::Session.new(realtime: false)
     @sessions << s
     MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.load(text, session: s) }
-    expect(s.arrangement.tracks[:t].fx).to eq(composed)
+    expect(s.arrangement.tracks[:t].fx).to eq(plays)
   end
 end

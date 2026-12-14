@@ -495,8 +495,14 @@ module MB
         # (or the clip a play inside #building_for gives it next: `design`)
         ahead = @build_for if patch && !playing && @build_for&.first == name
         source = ahead[1] if ahead
+        # (the effect insert stays through a new instrument or patch unless
+        # fx: is given; checked with it: PatchCheck)
+        kept = fx.equal?(KEEP_FX) ? (patch && !voice.is_a?(MIDI::Destination) ? had&.fx : nil) : fx
+        hint = "its effects stay through a new #{entry || voice ? 'instrument' : 'patch'}: give fx: with it (fx: :off) or change them first (fx #{name.inspect}, ...)" if fx.equal?(KEEP_FX) && kept
         begin
-          ok = defer.call { (playing || ahead) && source ? check_build(name, patch, source) : check_patch(name, patch, source) }
+          ok = defer.call {
+            (playing || ahead) && source ? check_build(name, patch, source, fx: kept, hint: hint) : check_patch(name, patch, source, fx: kept, hint: hint)
+          }
         rescue PatchCheck::PatchError => e
           note_failed_track(name, e)
           raise
@@ -515,8 +521,6 @@ module MB
         before = (entry || patch) && undo_state
         @mutex.synchronize {
           old = @tracks[name]
-          # (the effect insert stays through a new instrument or patch unless fx: is given)
-          kept = fx.equal?(KEEP_FX) ? (patch && !voice.is_a?(MIDI::Destination) ? old&.fx : nil) : fx
           tr = @tracks[name] = Track.new(name: name, patch: patch, graph: graph, q: q, fade: fade, clip: clip || old&.clip, lead: lead, nudge: nudge, ahead: 0r, lead_max: lead_max, capped: false, clock: clock, clocked: nil, trigger: !!trigger,
                                          fx: kept)
         }
@@ -1986,11 +1990,10 @@ module MB
           }
         end
         if (checked = take_checked_build(tr, clip))
-          # (#track's check built the patch for this rebuild, drawing what
-          # this build would have: its effect insert goes on, then)
-          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { Fx.apply(tr.fx, checked.graph) }
+          # (#track's check built the patch for this rebuild through its
+          # effect insert, drawing what this build would have)
           @mutex.synchronize { @build_rngs[tr.name] = checked.start }
-          return graph
+          return checked.graph
         end
         start = [Internal.root_rng.dup, Internal.root_seed]
         graph = build.call
