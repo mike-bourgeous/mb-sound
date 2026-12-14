@@ -55,7 +55,7 @@ module MB
               next unless value.is_a?(Numeric)
               range = declared&.range || range(setting, value) or next
               range = numeric_range(range)
-              name = :"#{spec.name}/#{setting}"
+              name = Session::Name.join(spec.name, setting)
               out[name] = MB::Sound::Param.new(name: name, default: value.to_f, range: range, curve: curve(setting, value), unit: unit(setting, value))
             end
           end

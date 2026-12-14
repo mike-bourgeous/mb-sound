@@ -445,6 +445,8 @@ module MB
         text = v.is_a?(Numeric) ? RubyValue.text(v.is_a?(Float) && v == v.round ? v.round : v) : '-6'
         "track :drums, L.kit.tr909.tune(#{text}) (the kit pitches its drums, #{text} semitones; any kit: L.kit.tr808.tune(#{text}), " \
           "kit(:acoustic, tune: #{text})), then bg :drums, your grid; .transpose(#{text}) on a grid moves its rhythms onto other drums"
+      rescue StandardError
+        nil
       end
 
       # A clip method (transpose, echo, ...) on a generator or clip entry
