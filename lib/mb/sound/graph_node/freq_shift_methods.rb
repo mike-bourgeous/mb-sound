@@ -34,6 +34,15 @@ module MB
         #          signal (1, the default); a number or node.  Equal parts
         #          with a small shift make a barber-pole phaser: the notches
         #          of the sum glide one way forever, +hz+ times a second.
+        # +dc_block:+ - false (default), true, or a cutoff in Hz: highpasses
+        #               the input first (a one-pole highpass, 5 Hz for
+        #               true), so a DC offset doesn't come out as a tone at
+        #               +hz+ (0.1 of DC through freq_shift(100): a -17 dBFS
+        #               100 Hz tone), nor climb through a feedback spiral
+        #               (`fb.delay(0.25).freq_shift(30, dc_block: true)`).
+        #               The dry part of +mix:+ is the blocked input too.
+        #               With a block, both shifters block DC (an effect's
+        #               own offset would otherwise become a tone at -+hz+).
         #
         # With a block, runs the block's effect between a shift up by +hz+
         # and a shift back down by +back:+ (default +hz+; a negative +hz+,
@@ -70,17 +79,20 @@ module MB
         #     bg :pad, pad.freq_shift(300, back: 250) { |s| s.phaser }      # ends 50 Hz up
         #     bg :pad, pad.freq_shift(channels(300, 310)) { |s| s.flanger }  # per side
         #     bg :beat, beat.freq_shift(-200) { |s| s.softclip(0.2) }        # distortion's harmonics, inharmonic
-        def freq_shift(hz, output: :up, mix: 1.0, back: nil, &block)
-          return shift_around(hz, back, output, mix, block) if block
+        #     bg :pad, (pad + 0.1).freq_shift(100, dc_block: true)           # no 100 Hz tone from the offset
+        def freq_shift(hz, output: :up, mix: 1.0, back: nil, dc_block: false, &block)
+          return shift_around(hz, back, output, mix, dc_block, block) if block
 
           unless back.nil?
             raise ArgumentError, 'freq_shift back: is the shift back after a block\'s effect: sig.freq_shift(300, back: 250) { |s| s.phaser }'
           end
 
-          ChannelDispatch.call(self, :freq_shift, [hz], { output: output, mix: mix }, nil) do
+          opts = { output: output, mix: mix }
+          opts[:dc_block] = dc_block if dc_block
+          ChannelDispatch.call(self, :freq_shift, [hz], opts, nil) do
             case output
             when :up, :down
-              FrequencyShifter.new(self, hz, direction: output, mix: mix)
+              FrequencyShifter.new(self, hz, direction: output, mix: mix, dc_block: dc_block)
             when :both
               raise ArgumentError, 'freq_shift output: :both is gone: use per-channel values, ' \
                 'freq_shift(4, output: channels(:up, :down)) (a node hz too) or freq_shift(channels(4, -4))'
@@ -101,7 +113,7 @@ module MB
         # #freq_shift with a block: the shift up (per channel), the block's
         # effect on the whole result, then each channel shifted back by its
         # own +back+ (default +hz+).
-        def shift_around(hz, back, output, mix, block)
+        def shift_around(hz, back, output, mix, dc_block, block)
           unless output == :up || output == :down
             raise ArgumentError, "freq_shift with a block shifts by hz first (output: :up) or by -hz (:down), not #{output.inspect}"
           end
@@ -109,11 +121,11 @@ module MB
           hz = hz.frequency if hz.is_a?(MB::Sound::Pitch)
           back = back.nil? ? hz : back
           back = back.frequency if back.is_a?(MB::Sound::Pitch)
-          wet = block.call(freq_shift(hz, output: output))
+          wet = block.call(freq_shift(hz, output: output, dc_block: dc_block))
           unless wet.respond_to?(:sample) || wet.is_a?(Channels)
             raise ArgumentError, "freq_shift's block must return the effect (a graph node or bundle; got #{wet.class})"
           end
-          wet = wet.freq_shift(back, output: output == :up ? :down : :up)
+          wet = wet.freq_shift(back, output: output == :up ? :down : :up, dc_block: dc_block)
           mix == 1.0 ? wet : crossfade_round_trip(wet, mix)
         end
 

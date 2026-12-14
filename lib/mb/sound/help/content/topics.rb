@@ -458,7 +458,10 @@ module MB
 
         Inside a feedback loop the shifter shifts every repeat once more:
         `delay(0.25, feedback: 0.6, dry: 1) { |d| d.freq_shift(30) }`
-        spirals each echo 30 Hz higher than the one before.
+        spirals each echo 30 Hz higher than the one before.  A DC offset
+        comes out of a shifter as a tone at hz (and around a spiral at
+        hz, 2 hz, ...): `freq_shift(30, dc_block: true)` highpasses the
+        sound at 5 Hz first (`dc_block: 20` at 20 Hz).
 
         `tremolo` swings the level along an LFO shape or a drawn cycle
         (`shape: [[0, 1], [0.25, -1], [1, -1]]`), tempo-synced or in Hz,

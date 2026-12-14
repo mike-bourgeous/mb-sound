@@ -392,9 +392,98 @@ RSpec.describe(MB::Sound::GraphNode::FrequencyShifter, :aggregate_failures) do
       expect(l.sustain_ratio).to be <= 1.0
     end
 
+    # freq-shift-dc-1: the DC blocker runs as an SVF loop op before the
+    # shifter's, so a spiral with an offset stays free of its tones
+    it 'blocks DC inside a loop, as the written-out echoes through hp1 do' do
+      src = -> { burst.() + 0.1 }
+      loop = src.().feedback(compensate: false) { |fb, x| x + fb.delay(period.samples, smoothing: false).freq_shift(30, dc_block: true) * 0.7 }
+      terms = [src.()]
+      (1..6).each do |k|
+        s = src.()
+        k.times { s = s.delay(period.samples, smoothing: false).hp1(5).freq_shift(30) }
+        terms << s * 0.7**k
+      end
+      written = terms.reduce(:+)
+      n = 7 * period
+      a = collect(loop, n)
+      b = collect(written, n)
+      expect(db((a - b).abs.max / b.abs.max)).to be < -100
+    end
+
+    it 'leaves no spiral of tones from a DC offset with dc_block: on' do
+      build = ->(dc) { 0.1.constant.feedback { |fb, x| x + fb.delay(0.25).freq_shift(30, dc_block: dc) * 0.7 } }
+      off = collect(build.(false), 3 * 48000)[48000..]
+      on = collect(build.(true), 3 * 48000)[48000..]
+      [30, 60, 90].each do |f|
+        expect(amplitude(off, f)).to be > 0.03
+        expect(amplitude(on, f)).to be < 0.0003
+      end
+    end
+
+    it 'gives the same samples with dc_block: at any buffer size, in C and in the Ruby mirror' do
+      build = -> {
+        (burst.() + 0.05).feedback { |fb, x| x + fb.delay(0.01).freq_shift(3.hz.lfo.at(-60..90), dc_block: 20) * 0.8 }
+      }
+      ref = collect(build.(), 6000)
+      expect(collect(build.(), 6000, [367, 1, 128])).to eq(ref)
+      expect(MB::Sound::Kernels.with(:ruby) { collect(build.(), 6000, 300) }).to eq(ref)
+      expect(MB::Sound::Kernels.with(:check) { collect(build.(), 6000, 500) }).to eq(ref)
+    end
+
     it 'raises for complex loop signals' do
       c = 1000.hz.sine.until(0.01).hilbert_iir.feedback { |fb, x| x + fb.delay(0.01).freq_shift(10) * 0.5 }
       expect { c.sample(800) }.to raise_error(ArgumentError, /complex signals only through .*FrequencyShifter/)
+    end
+  end
+
+  # freq-shift-dc-1: DC comes out of the shifter as a tone at the shift
+  # unless dc_block: highpasses the input first
+  describe 'dc_block:' do
+    it 'turns 0.1 of DC into a 100 Hz tone without it, and blocks it with it' do
+      off = collect(0.1.constant.freq_shift(100), 96000)[48000..]
+      on = collect(0.1.constant.freq_shift(100, dc_block: true), 96000)[48000..]
+      expect(db(amplitude(off, 100))).to be_within(0.5).of(-17)
+      expect(db(amplitude(on, 100))).to be < -100
+    end
+
+    it 'keeps the shifted tone of 20, 50, and 100 Hz inputs within 0.3 dB' do
+      [20, 50, 100].each do |f|
+        on = collect(f.hz.sine.at(0.5).freq_shift(100, dc_block: true), 96000)[48000..]
+        expect(db(amplitude(on, f + 100) / 0.5)).to be_within(0.3).of(0)
+      end
+    end
+
+    it 'is bit for bit the same as an hp1 before the shifter, and off by default' do
+      a = collect(110.hz.saw.at(0.3).freq_shift(70, dc_block: 12), 4000)
+      b = collect(110.hz.saw.at(0.3).hp1(12).freq_shift(70), 4000)
+      expect(a).to eq(b)
+      expect(klass.new(110.hz.saw, 70).dc_block).to be_nil
+      expect(klass.new(110.hz.saw, 70, dc_block: true).dc_block).to eq(5.0)
+    end
+
+    it 'gives the same samples at any buffer size and in the Ruby mirror' do
+      build = -> { (110.hz.saw.at(0.3) + 0.2).freq_shift(-40, dc_block: true, mix: 0.7) }
+      ref = collect(build.(), 4000)
+      expect(collect(build.(), 4000, [367, 1, 128])).to eq(ref)
+      expect(MB::Sound::Kernels.with(:ruby) { collect(build.(), 4000, 300) }).to eq(ref)
+    end
+
+    it 'blocks DC in both shifters of the block form' do
+      out = collect(110.hz.sine.at(0.3).freq_shift(200, dc_block: true) { |s| s + 0.1 }, 96000)[48000..]
+      expect(amplitude(out, 200)).to be < 1e-4
+      plain = collect(110.hz.sine.at(0.3).freq_shift(200) { |s| s + 0.1 }, 96000)[48000..]
+      expect(amplitude(plain, 200)).to be > 0.05
+    end
+
+    it 'prints and rebuilds as Ruby with the option' do
+      node = 110.hz.saw.freq_shift(100, dc_block: true)
+      expect(node.to_ruby).to include('dc_block: true')
+      expect(node.to_s).to include('DC block 5')
+    end
+
+    it 'raises for other values' do
+      expect { 110.hz.saw.freq_shift(10, dc_block: :yes) }.to raise_error(ArgumentError, /dc_block: is true/)
+      expect { 110.hz.saw.freq_shift(10, dc_block: -5) }.to raise_error(ArgumentError, /positive cutoff/)
     end
   end
 end

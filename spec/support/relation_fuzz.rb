@@ -265,7 +265,12 @@ module RelationFuzz
                when 1 then ".filter(:lowpass, cutoff: 3000, quality: 0.7, structure: :biquad)"
                when 2 then '.lp4(2500, resonance: 0.3)'
                when 3 then '.diode(2000, resonance: 0.2)'
-               else a[0] % 8 == 4 ? '.freq_shift(-23)' : ''
+               else
+                 case a[0] % 16
+                 when 4, 12 then '.freq_shift(-23)'
+                 when 8 then '.freq_shift(17, dc_block: true)' # (freq-shift-dc-1)
+                 else ''
+                 end
                end
       "#{k[0]}.feedback { |fb, input| input + fb.delay(#{a[0]}.samples)#{insert} * #{a[1]} }"
     when :ease then "#{k[0]}.ease(#{a[0].inspect})"

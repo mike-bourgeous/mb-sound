@@ -239,6 +239,15 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
     expect(carried).to eq(plain)
   end
 
+  # (freq-shift-dc-1: the DC blocker's SVF state moves with the shifter's)
+  it "carries a DC-blocking frequency shifter spiral bit for bit" do
+    patch = ->(c) { (CARRY_LEAD.(c) + 0.05).feedback { |fb, x| x + fb.delay(0.05).freq_shift(30, dc_block: true) * 0.6 } }
+    plain, = play(patch: patch, frames: 100_000)
+    carried, plan = play(->(s) { CARRY_REBUILD.(s) }, patch: patch, frames: 100_000)
+    expect(plan).to be_full
+    expect(carried).to eq(plain)
+  end
+
   # (fix-batch-1101, SessionFuzz seed 768044: the rebuilt Synth took the
   # old one's lane frame count but not its output's, so its end, found in
   # the first, cut the second 96000 frames late: the track's player stayed
