@@ -51,11 +51,16 @@ module MB
         # +notes+ (frozen Strings): the node's commentary (`meta.notes`,
         # Meta::Carrier#note), shown quoted as text (metadata-2).
         NodeInfo = Data.define(:key, :label, :role, :count, :params, :preview, :knobs, :live, :binds, :section, :what, :dest, :voice, :channels, :param_knobs,
-                               :recipe_key, :masked, :param_feeds, :notes, :link) do
+                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries) do
           # (+link+: for a TRACK FX row, the number of the insert's effect
           # it belongs to, 1 for the first; Arrangement::Fx.insert_nodes)
+          # (+entries+: the row's settings as Entry records, in the
+          # inspector's order, defaults included: live-params-1's gatherer
+          # view for sound design screens and control surfaces; empty for
+          # plumbing rows)
           def initialize(key:, label:, role:, count:, params:, preview:, knobs:, live: nil, binds: {}.freeze, section: nil, what: nil, dest: [].freeze,
-                         voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze, link: nil)
+                         voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze, link: nil,
+                         entries: [].freeze)
             super
           end
 
@@ -230,6 +235,7 @@ module MB
               nodes[sel] = nodes[sel].with(masked: Inspect.masked_of(nodes, sel, n, clip: clip_of(session, track), knobs: session.knobs))
               nodes.freeze
             end
+            nodes = with_entries(session, track, entry, nodes)
             InspectInfo.new(track: track, tracks: tracks, knobs: entry[:knobs], nodes: nodes, node: sel, code: entry[:code], error: nil,
                             loose: entry[:loose], hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
                             voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
@@ -247,6 +253,16 @@ module MB
             entry = @cache[track] or return {}
             n = entry[:objects][index] or return {}
             binds_of(session, track, entry, index, n)
+          end
+
+          # Every Entry of track +track+'s rows in sections, in the
+          # inspector's order (live-params-1: the view a control surface's
+          # pages and zoom levels draw from), or [] without the track.
+          def entries(session, track)
+            info = call(session, { track: track })
+            return [].freeze unless info&.track == track
+
+            info.nodes.flat_map(&:entries).freeze
           end
 
           # Track +track+'s clip (Arrangement), or nil.
@@ -339,6 +355,215 @@ module MB
             nil
           end
 
+          # +nodes+ (frozen NodeInfos of +entry+'s graph) with their
+          # entries (see #entries_of), the knobs' values and the touched
+          # marks read again.
+          def with_entries(session, track, entry, nodes)
+            list = entries_of(session, track, entry, nodes)
+            touched = Inspect.touched(session)
+            knobs = session.respond_to?(:knob_named)
+            fresh = list.map { |e|
+              k = knobs && e.name && session.knob_named(e.name)
+              v = k ? k.value : e.value
+              t = touched.include?(e.name)
+              v == e.value && t == e.touched ? e : Inspect::Entries.shareable(e.with(value: v, touched: t))
+            }
+            by_row = fresh.group_by(&:row)
+            nodes.each_with_index.map { |n, i| (l = by_row[i]) ? n.with(entries: l.freeze) : n }.freeze
+          rescue ScriptError, StandardError
+            # (the inspector keeps working without entries; the entries
+            # sweep in inspect_entries_spec finds a track left without)
+            nodes
+          end
+
+          # The Entries of +entry+'s rows (UI::Inspect::Entry), kept per
+          # graph and patch (a bind changes the patch before its rebuild
+          # lands): each row's params as the inspector and DESIGN pages
+          # offer them (knobs, then literals by their bind lines), the
+          # literal choices and flags its call wrote (structural), and the
+          # settings its DSL call left at their defaults
+          # (LiteralBinding.dsl_defaults), labeled by Entries.labels.
+          def entries_of(session, track, entry, nodes)
+            arr = session.respond_to?(:arrangement) ? session.arrangement : nil
+            tr = arr&.tracks&.[](track)
+            patch = tr&.patch
+            hit = entry[:entries]
+            return hit[1] if hit && hit[0].equal?(patch)
+
+            lb = Arrangement::LiteralBinding
+            bound = patch.respond_to?(:literal_bindings) ? patch.literal_bindings.to_h { |t, kn| [kn, t] } : {}
+            all = tr&.patch? ? (entry[:all] ||= lb.nodes(entry[:roots])) : nil
+            rows = []
+            seen = {}
+            nodes.each_with_index do |n, i|
+              next unless n.section && SECTIONS.include?(n.section)
+
+              obj = entry[:objects][i]
+              binds = binds_of(session, track, entry, i, obj)
+              # (the call that made the row's node, or the bundle's call for
+              # a multi-output node's row: a compressor)
+              call = (lb.call_of(obj) rescue nil)
+              cnode = obj
+              if call.nil? && obj.respond_to?(:outputs) && (out = (begin; obj.outputs.to_a.first; rescue NotImplementedError, StandardError; nil; end))
+                call = (lb.call_of(out) rescue nil)
+                cnode = out
+              end
+              written = (lb.literals(cnode).to_h rescue {})
+              shown = n.params.values
+              add = ->(e) { rows << [n.section, n.label, n.voice, n.link, e.with(row: i, relevance: Inspect::Entries.relevance(e.label, e.kind, call, n.voice))] }
+              (shown.keys | binds.keys).each do |name|
+                b = binds[name]
+                kn = n.knob_of(name)
+                kn ||= b.knob if b&.knob && bound.key?(b.knob)
+                if kn
+                  next if seen[kn]
+
+                  seen[kn] = true
+                  t = bound[kn]
+                  k = session.respond_to?(:knob_named) ? session.knob_named(kn) : nil
+                  kind = t ? (written.key?(t.arg) ? :written : :default) : :declared
+                  label = t ? name : ((Session::Name[kn].leaf rescue nil) || kn)
+                  add.(Entry.new(id: [:knob, kn].freeze, name: kn, label: label.to_s, kind: kind,
+                                 state: arr.respond_to?(:build_knob?) && arr.build_knob?(kn) ? :rebuild : :live,
+                                 value: k&.value || shown[name]&.value, param: k&.spec&.param, range_from: :declared, relevance: 1))
+                  next
+                end
+                next unless b
+
+                v = shown[name]&.value
+                t = entry[:targets]&.[]([i, name])
+                key = seen[[t.key, t.slot]] if t
+                next if key
+
+                seen[[t.key, t.slot]] = true if t
+                id = (t ? [t.key, t.slot] : [n.label, name]).freeze
+                (entry[:entry_targets] ||= {})[id] = t if t
+                if b.line
+                  kind = written.key?(t&.arg || name) ? :written : :default
+                  _, from = Param.value_range(name, t ? t.value : v, lb.kit_range(t), method: t&.call_name) rescue [nil, :guess]
+                  add.(Entry.new(id: id, name: b.knob, label: name.to_s, kind: kind, state: t&.build? ? :rebuild : :bind, value: v,
+                                 param: b.default && Inspect::Entries.param_for(name, b.default), range_from: from, relevance: 2, line: b.line))
+                elsif v.is_a?(Integer) && lb.count?(name, v)
+                  param, from = Inspect::Entries.count_param(name, v)
+                  add.(Entry.new(id: id, name: nil, label: name.to_s, kind: :structural, state: :fixed, value: v, param: param, range_from: from,
+                                 relevance: 3, reason: b.reason))
+                else
+                  ranged, from = (Param.value_range(name, v) rescue [nil, :guess]) if v.is_a?(Numeric)
+                  add.(Entry.new(id: id, name: nil, label: name.to_s, kind: written.key?(name) ? :written : :default, state: :fixed, value: v,
+                                 param: ranged && Inspect::Entries.param_for(name, ranged), range_from: from || :guess, relevance: 2, reason: b.reason))
+                end
+              end
+              next unless call && n.voice.nil? && tr&.patch?
+
+              # (choices and flags the code wrote, and settings left at
+              # their defaults: entries a later slice makes turnable live)
+              taken = shown.keys | binds.keys
+              written.each do |name, v|
+                next unless name.is_a?(Symbol) && !taken.include?(name)
+
+                if v.is_a?(Symbol) || v.equal?(true) || v.equal?(false) || (v.is_a?(Integer) && lb.count?(name, v))
+                  add.(structural_entry(n, name, v, :written, call))
+                elsif lb.literal?(v) && !v.is_a?(Notes::NotePitch)
+                  # (a number the code wrote that the row's node doesn't
+                  # show: a compressor's threshold, kept by its outputs)
+                  e = default_entry(track, entry, cnode, n, name, v, all, call, kind: :written)
+                  next if seen[e.id]
+
+                  seen[e.id] = true
+                  add.(e)
+                end
+              end
+              lb.dsl_defaults(call).each do |name, v|
+                next if taken.include?(name) || written.key?(name) || call.kwargs.key?(name)
+
+                if v.is_a?(Symbol) || v.equal?(true) || v.equal?(false) || (v.is_a?(Integer) && lb.count?(name, v))
+                  add.(structural_entry(n, name, v, :default, call))
+                  next
+                end
+                e = default_entry(track, entry, cnode, n, name, v, all, call)
+                next if seen[e.id]
+
+                seen[e.id] = true
+                add.(e)
+              end
+            end
+            list = unique_names(track, entry, Inspect::Entries.labels(rows))
+            # (a setting without a recorded call is named by its row's label:
+            # two rows of one label number theirs, in the inspector's order)
+            ids = Hash.new(0)
+            list = list.map { |e|
+              n = (ids[e.id] += 1)
+              n == 1 ? e : e.with(id: [*e.id, n])
+            }.map { |e| Inspect::Entries.shareable(e) }.freeze
+            entry[:entries] = [patch, list]
+            list
+          end
+
+          # +list+ (Entries) with names unique: bind's rule names a literal
+          # after its setting unless the graph reads that knob already, so
+          # two unbound settings of one name (a lowpass's and a highpass's
+          # quality) would make one knob; the later ones are named after
+          # their call (`:"x/filter_quality"`, then `:"x/filter2_quality"`)
+          # and their bind lines say so (as:).
+          def unique_names(track, entry, list)
+            taken = {}
+            list.each { |e| taken[e.name] = true if e.name && e.line.nil? }
+            lb = Arrangement::LiteralBinding
+            list.map { |e|
+              next e unless e.name && e.line
+              next e.tap { taken[e.name] = true } unless taken[e.name]
+
+              t = entry[:entry_targets]&.[](e.id) or next e
+              k = 1
+              name = nil
+              loop do
+                k += 1
+                leaf = k == 2 ? :"#{t.call_name}_#{t.param}" : :"#{t.call_name}#{k - 1}_#{t.param}"
+                name = Session::Name.param(track, leaf).to_sym
+                break unless taken[name]
+              end
+              taken[name] = true
+              e.with(name: name, line: lb.line(track, t, as: name).freeze)
+            }
+          end
+
+          # A :structural Entry for choice, flag, or count +v+ of setting
+          # +name+ on row +n+ (read while the patch builds: rebuild knobs
+          # for them are a later slice).
+          def structural_entry(n, name, v, kind, call)
+            param, from = v.is_a?(Integer) ? Inspect::Entries.count_param(name, v) : [flag_param(name, v), v.is_a?(Symbol) ? :guess : :declared]
+            Entry.new(id: [n.label, name].freeze, name: nil, label: name.to_s, kind: :structural, state: :fixed, value: v, param: param, range_from: from,
+                      relevance: 3, reason: "#{name} is #{v.is_a?(Integer) ? 'a count' : 'a choice'} (#{v.inspect}) read while the patch builds; turning it is a later step".freeze)
+          end
+
+          # A two-way Param for flag +v+, else nil (a Symbol's other choices
+          # aren't known).
+          def flag_param(name, v)
+            return nil unless v.equal?(true) || v.equal?(false)
+
+            Ractor.make_shareable(Param.new(name: name.to_sym, default: v, range: [false, true]))
+          rescue StandardError
+            nil
+          end
+
+          # A :default Entry for numeric default +v+ of setting +name+ on
+          # row +n+ (node +obj+): bound while building (each turn rebuilds
+          # the track, its state carried) through LiteralBinding's unwritten
+          # slot, or :fixed with the reason it can't be.
+          def default_entry(track, entry, obj, n, name, v, all, call, kind: :default)
+            lb = Arrangement::LiteralBinding
+            ranged, from = Param.value_range(name, v, method: call.written || call.name)
+            param = Inspect::Entries.param_for(name, ranged)
+            t = lb.target(entry[:roots], obj, name, all: all)
+            (entry[:entry_targets] ||= {})[[t.key, t.slot].freeze] = t
+            kname, qualified = lb.knob_name(track, t, entry[:roots], all: all)
+            Entry.new(id: [t.key, t.slot].freeze, name: kname, label: name.to_s, kind: kind, state: t.build? ? :rebuild : :bind, value: Param.magnitude(v).to_f,
+                      param: param, range_from: from, relevance: 2, line: lb.line(track, t, as: qualified ? kname : nil).freeze)
+          rescue StandardError => e
+            Entry.new(id: [n.label, name].freeze, name: nil, label: name.to_s, kind: kind, state: :fixed, value: (Param.magnitude(v).to_f rescue nil),
+                      param: param, range_from: from || :guess, relevance: 2, reason: (e.is_a?(lb::Error) ? e.message : "#{e.class}: #{e.message}").dup.freeze)
+          end
+
           # The Binds of node +n+ (index +sel+ of +entry+'s graph) of track
           # +track+ (kept per graph: literals change only when it is built
           # again): every param with a number and no knob.
@@ -358,6 +583,7 @@ module MB
                   else
                     begin
                       t = lb.target(entry[:roots], n, name, all: all)
+                      (entry[:targets] ||= {})[[sel, name]] = t
                       kname, qualified = lb.knob_name(track, t, entry[:roots], all: all)
                       default = (Ractor.make_shareable(Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name)) rescue nil) # (InspectInfo is shareable)
                       Bind.new(line: lb.line(track, t, as: qualified ? kname : nil).freeze, knob: kname, reason: nil, default: default)
@@ -939,3 +1165,4 @@ module MB
 end
 
 require_relative 'inspect/classify'
+require_relative 'inspect/entries'

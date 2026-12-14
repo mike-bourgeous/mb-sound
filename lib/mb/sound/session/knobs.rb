@@ -1,3 +1,5 @@
+require_relative 'per_session'
+
 module MB
   module Sound
     class Session
@@ -20,6 +22,27 @@ module MB
         # one).
         KnobSubject = Data.define(:name)
         Undo.subject KnobSubject, snapshot: :knob_snapshot, restore: :restore_knob_change
+
+        # Knob names turned this session (#turn), per Session: the patch
+        # inspector's entries mark them touched (UI::Inspect::Entry#touched;
+        # live-params-1), so a surface's focused view can show them.
+        TOUCHED = PerSession.new(:touched_knobs)
+
+        # The knob names turned in this session (a frozen Set).
+        def touched_knobs
+          TOUCHED[self] || EMPTY_TOUCHED
+        end
+
+        # Notes knob +name+ as turned (#turn, UI::Inspect.write).
+        def note_touched(name)
+          set = TOUCHED[self]
+          return if set&.include?(name)
+
+          TOUCHED[self] = (set || EMPTY_TOUCHED).dup.add(name).freeze
+        end
+
+        # (no knob turned yet)
+        EMPTY_TOUCHED = Set.new.freeze
         Undo.claim :knob_undo_subject, order: 40
 
         # A knob's state around a change, for undo (see Knob#state_at).
@@ -505,6 +528,7 @@ module MB
           check_turn_keywords(keys)
           point = LaunchPoint.of(binding) or return nil
           k = knob!(name)
+          note_touched(k.name) if k
           if value.nil? && keys.empty? && follow.nil? && over.nil? && from.nil?
             # (ux-friction-1 round 2: the maintainer's `turn :'a/envelope'`
             # with no value, after `turn :'a/drive'` said only "got nil")
