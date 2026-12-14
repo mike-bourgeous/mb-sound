@@ -1881,8 +1881,9 @@ module MB
       about <<~TEXT
         `genre :dnb` is a template of a genre: tempo, form, drum grids and
         fills, track roles with suggested presets, scenes, mix targets, and
-        tips.  `genre(:dnb).short.play` plays it, `.setup` makes its tracks,
-        buses, and scenes to play by hand, `.to_ruby` prints it, and a block
+        tips.  `genre(:dnb).short.play` plays it, `.setup` sets its key and
+        makes its tracks, buses, and scenes to play by hand (its seqs are
+        written in its key, so `key :g` later moves them), `.to_ruby` prints it, and a block
         or keywords change any part (:dnb, :jungle, :ambient, :funk, :house,
         :techno).  Templates route roles into buses (`bus :hall, [:reverb,
         :hall, { mix: 1 }]`, `role :pad, ..., send: { hall: -12.db }`, `to:`)
@@ -2540,7 +2541,9 @@ module MB
         written (drum lines, offsets).  Notes held across a change keep
         their pitch.  Grids, kit clips, chops, events(...), imported MIDI,
         and generators stay as written; a clip through `lock`, `degrees`,
-        or `snap` gives the lock its keys as written.
+        or `snap` gives the lock its keys as written.  Genre templates'
+        seqs are written in the template's key, which `.setup` sets.
+        Printed and saved seqs say their key (`seq(C4, E4, key: :c)`).
       TEXT
       commands :key, :mode, :modes, :scale
       dsl :degrees, :snap, :lock, :key
