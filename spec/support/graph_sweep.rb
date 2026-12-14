@@ -400,6 +400,15 @@ module GraphSweep
         c.clip.synth(voices: 2) { |v, _i| inst.play(v) * 0.5 + st.play(v, transpose: 3)[0] * 0.25 } +
           brk.chop(0, [1, 3], brk[2].rev, MB::Sound::Rest).loop.sampler(brk) * 0.5 + smp[0...400].node
       }],
+      # A stereo graph's default bounce is a stereo Sample (bounce-width-1:
+      # "bounce follows the graph"), played on a clip's keys through both
+      # of its sampler's outputs, and a mono graph's stays mono
+      ['sampler stereo bounce (bounce follows the graph)', ->(c) {
+        st = MB::Sound.bounce(200.hz.saw.at(0.3).adsr(0.001, 0.02, 0.3, 0.01).haas(0.002), 2000.samples)
+        mo = MB::Sound.bounce(300.hz.triangle.at(0.3), 1500.samples)
+        raise "stereo bounce gave #{st.channel_count} channels" unless st.channel_count == 2 && mo.channel_count == 1
+        c.clip.sampler(st) * 0.5 + c.clip.sampler(mo.looped(200...1400)).stereo * 0.3
+      }],
       # Playback levels by pitch reach (sampler-reach-2): tables built for
       # the regions' keys plus headroom, a frequency swept far past them
       # (the kernel stops and the voice grows its tables inside a buffer),
