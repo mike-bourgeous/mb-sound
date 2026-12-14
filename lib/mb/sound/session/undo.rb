@@ -156,13 +156,13 @@ module MB
         # and where it lands), or nil if there is nothing to undo.
         def undo(count = 1, at: nil, on: nil, in: nil, start_time: nil)
           point = LaunchPoint.of(binding) or return nil
-          shift_steps(@undo_stack, @redo_stack, 'undo', count, point, start_time).tap { @arrangement&.sync_monitors; @arrangement&.sync_arms }
+          shift_steps(@undo_stack, @redo_stack, 'undo', count, point, start_time).tap { @arrangement&.sync_copies; @arrangement&.sync_arms }
         end
 
         # Redoes the last undone step (or the last +count+).  See #undo.
         def redo(count = 1, at: nil, on: nil, in: nil, start_time: nil)
           point = LaunchPoint.of(binding) or return nil
-          shift_steps(@redo_stack, @undo_stack, 'redo', count, point, start_time).tap { @arrangement&.sync_monitors; @arrangement&.sync_arms }
+          shift_steps(@redo_stack, @undo_stack, 'redo', count, point, start_time).tap { @arrangement&.sync_copies; @arrangement&.sync_arms }
         end
 
         # Runs the block as one undoable command labeled +label+: every
@@ -170,15 +170,16 @@ module MB
         # one undo step.  Nested commands join the outer one.  Returns the
         # block's value and the changes made, as [value, changes].
         #
-        # Armed tracks' monitors are rebuilt at the end, inside the step,
-        # when the command changed what their tracks build from
-        # (Arrangement::Recording#sync_monitors).
+        # Copies of tracks (armed monitors, cue copies) are rebuilt at the
+        # end, inside the step, when the command changed what their tracks
+        # build from
+        # (Arrangement::BuildCopies#sync_copies).
         def command(label)
           group = Session.context&.command
           return [yield, nil] if group && group.session.equal?(self)
 
           group = CommandGroup.new(self)
-          value = Session.with_context_fields(command: group) { yield.tap { @arrangement&.sync_monitors } }
+          value = Session.with_context_fields(command: group) { yield.tap { @arrangement&.sync_copies } }
 
           unless group.changes.empty? && group.extras.empty? && group.cancelled.empty?
             push_step(label, group.changes, group.extras, cancelled: group.cancelled.empty? ? nil : group.cancelled)

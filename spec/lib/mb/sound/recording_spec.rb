@@ -396,7 +396,7 @@ RSpec.describe(MB::Sound::RecordMethods) do
       redefine = 'track(:lead, q: 1) { |c| c.number * c.gate * 2 }'
       d = perform(s, { 0 => ['arm :lead'], 40 => [redefine], 180 => ['undo on: :now'] }, 96000 * 3)
       expect([d[24000], d[120000], d[216000]]).to eq([60, 124, 64])
-      expect(s.arrangement.monitor_problems).to be_empty
+      expect(s.arrangement.copy_problems).to be_empty
     end
 
     # arm-monitor-fx-1 (the maintainer, 2026-12-13: "modifying an armed

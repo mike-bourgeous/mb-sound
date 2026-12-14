@@ -57,13 +57,31 @@ RSpec.describe(MB::Sound::Arrangement::BuildKnobs, :aggregate_failures) do
     @session.process_buffer
     expect(synced(:'lead/live')).to be > 0 # (the track waits for its launch point)
     expect(synced).to eq(0)
-    expect(@session.arrangement.monitor_problems).to be_empty
+    expect(@session.arrangement.copy_problems).to be_empty
 
     run { undo(on: :now) }
     4.times { @session.process_buffer }
     expect(synced(:'lead/live')).to eq(0)
-    expect(@session.arrangement.monitor_problems).to be_empty
+    expect(@session.arrangement.copy_problems).to be_empty
     run { disarm :lead }
+  end
+
+  it "rebuilds a cued track's copy with the new value at once, and undo puts the old copy back" do
+    start
+    run { cue :lead, seq(MB::Sound::E3).n4.loop }
+    @session.process_buffer
+    expect(synced(:'lead/cue')).to eq(0)
+
+    run { turn :"lead/sync", 1 }
+    @session.process_buffer
+    expect(synced(:'lead/cue')).to be > 0 # (the track waits for its launch point)
+    expect(synced).to eq(0)
+    expect(@session.arrangement.copy_problems).to be_empty
+
+    run { undo(on: :now) }
+    4.times { @session.process_buffer }
+    expect(synced(:'lead/cue')).to eq(0)
+    expect(@session.arrangement.copy_problems).to be_empty
   end
 
   it 'refuses ramps and follows of a build knob, naming the plain turn' do

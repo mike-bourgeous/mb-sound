@@ -46,9 +46,9 @@ module MB
       # effect insert): every Track and every change of +patch+ or +fx+
       # takes a new one (Track::BuildRevision), and undo puts the old one
       # back with them (#restore_build).  A graph built from the track
-      # (an armed track's monitor) remembers it, so a copy built from an
-      # older patch or effect is found and built again
-      # (Recording#sync_monitors; arm-monitor-fx-1).
+      # (an armed track's monitor, a cued track's copy) remembers it, so a
+      # copy built from an older patch or effect is found and built again
+      # (BuildCopies#sync_copies; arm-monitor-fx-1).
       Track = Struct.new(:name, :patch, :graph, :q, :fade, :clip, :lead, :nudge, :ahead, :lead_max, :capped, :clock, :clocked, :trigger, :fx, :build_rev, keyword_init: true) do
         def patch?
           !patch.nil?
@@ -148,8 +148,8 @@ module MB
         @sections = {}
         @playback = nil
         @arms = {} # (Recording: name => Arm)
-        @monitor_revs = ObjectSpace::WeakKeyMap.new # (Recording#sync_monitors: a monitor's graph input => the track's build revision it was built from)
-        @monitor_failed = {} # (Recording#sync_monitors: track name => the build revision its monitor failed to build from)
+        @copy_revs = ObjectSpace::WeakKeyMap.new # (BuildCopies: a copy's graph input => the track's build revision it was built from)
+        @copy_failed = {} # (BuildCopies: a copy's player name => the build revision its rebuild failed at)
         @patch_checked = nil # (PatchCheck: patch => clips checked)
         @failed_tracks = {} # track name => why its last definition failed (see #track, #scene)
         @last_patch_error = nil # (PatchCheck#report_patch_error)
@@ -520,8 +520,8 @@ module MB
                                          fx: kept)
         }
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
-        # (an armed track's monitor is rebuilt by the command below:
-        # Recording#sync_monitors)
+        # (an armed track's monitor and a cued track's copy are rebuilt by
+        # the command below: BuildCopies#sync_copies)
         # (the strip's level and pan: Session::Faders, as the commands set them)
         @session.level(name, level) unless level.nil?
         @session.pan(name, pan) unless pan.nil?
@@ -1083,7 +1083,7 @@ module MB
       # Puts the Set state back (called by Session undo and redo).  Each
       # track's patch and effect insert come back with their build revision
       # (Track#restore_build), so an armed track's monitor that undo puts
-      # back is known to match (Recording#sync_monitors).
+      # back is known to match (BuildCopies#sync_copies).
       def restore_undo_state(state)
         @mutex.synchronize {
           state[:clips].each { |n, c| @tracks[n].clip = c if @tracks[n] }

@@ -581,32 +581,39 @@ module MB
       # (nil if none waits): [input, time].  The input is nil when nothing
       # will play, and :unknown when an undo's :restore puts a player back
       # (its graph is in its snapshot, not its change).  For
-      # Arrangement::Recording#sync_monitors.
+      # Arrangement::BuildCopies#sync_copies.
       def graph_after_queue(name)
+        graphs_after_queue([name])[name]
+      end
+
+      # #graph_after_queue for each of +names+, in one pass under the
+      # locks: { name => [input, time] }.
+      def graphs_after_queue(names)
         @render_lock.synchronize {
-          input, stopped = @mutex.synchronize {
-            # (the stopped player #resume brings back: see #resume)
-            [@players.each_value.find { |p| p.name == name && p.current? }&.input, (@stopped[name] || ringing_player(name) || fading_player(name))&.input]
+          after = @mutex.synchronize {
+            names.to_h { |name|
+              # (the stopped player #resume brings back: see #resume)
+              [name, [@players.each_value.find { |p| p.name == name && p.current? }&.input, nil, (@stopped[name] || ringing_player(name) || fading_player(name))&.input]]
+            }
           }
-          time = nil
           @changes.each do |c|
-            next unless c.subject == name
+            entry = after[c.subject] or next
             if c.kind == :stop
-              input = nil
+              entry[0] = nil
             elsif c.kind == :restore
-              input = c.starts.nil? ? nil : :unknown
-              time = c.time
+              entry[0] = c.starts.nil? ? nil : :unknown
+              entry[1] = c.time
             elsif c.kind == :resume
-              input = stopped || :unknown
-              time = c.time
+              entry[0] = entry[2] || :unknown
+              entry[1] = c.time
             elsif START_KINDS.include?(c.kind)
               # (a carrying rebuild only replaces a playing graph, or is dropped)
-              next if c.split && input.nil?
-              input = c.graph || :unknown
-              time = c.time
+              next if c.split && entry[0].nil?
+              entry[0] = c.graph || :unknown
+              entry[1] = c.time
             end
           end
-          [input, time]
+          after.transform_values { |input, time, _| [input, time] }
         }
       end
 

@@ -83,60 +83,6 @@ module MB
           nil
         end
 
-        # Rebuilds the monitor of each armed track (+names+, else every
-        # one) whose monitor was built from another patch or effect insert
-        # than the track has now (Track's +build_rev+), so the performer
-        # hears what `capture` and `rec` will play.  Session#command runs
-        # this at the end of every command, inside it (the monitor's change
-        # is part of the command's undo step, so undo puts the old monitor
-        # back with the old patch or effect), and undo and redo after they
-        # are issued; whatever changed the track (`track` again, `fx`,
-        # `bind`, undo of any of them) needs no call of its own.  +force+
-        # rebuilds them anyway (a build knob's turn, read while building:
-        # BuildKnobs#turn_build_knobs, inside its build values).
-        #
-        # The new monitor plays at once, as a `track` redefinition's always
-        # did, or right after a change already queued for it.  A monitor an
-        # undo is putting back (its graph is in the undo's snapshot), one
-        # given by name (`bg :"lead/live", ...`), and one whose build failed
-        # for the same revision are left as they are.  ui-noise-1,
-        # 2026-10-17: a redefined track's monitor kept the first patch, and
-        # a capture then played a very different one; arm-monitor-fx-1,
-        # 2026-12-13: `fx` on an armed track left its monitor (the
-        # maintainer's keyboard) on the old effects until a re-arm.
-        def sync_monitors(names = nil, force: false)
-          arms.each do |name, arm|
-            next if names && !names.include?(name)
-            # (any arm state: a monitor resumed by name plays for a silent
-            # arm, which #sync_arms makes :monitoring after the command)
-            tr = @mutex.synchronize { @tracks[name] }
-            next unless tr&.patch?
-            input, time = @session.graph_after_queue(Session::Name.monitor(name))
-            next unless input.is_a?(GraphNodeInput)
-            rev, failed = @mutex.synchronize { [@monitor_revs[input], @monitor_failed[name]] }
-            next if rev.nil?
-            next if !force && (rev == tr.build_rev || failed == tr.build_rev)
-            refresh_monitor(tr, arm, time)
-          end
-          nil
-        end
-
-        # Broken invariants between the armed tracks' monitors and their
-        # tracks' builds (see #sync_monitors), as Strings: an armed track
-        # whose monitor (once the queued changes land) was built from an
-        # older patch or effect insert.  For specs and sweeps.
-        def monitor_problems
-          arms.filter_map { |name, _arm|
-            tr = @mutex.synchronize { @tracks[name] }
-            next unless tr&.patch?
-            input, = @session.graph_after_queue(Session::Name.monitor(name))
-            next unless input.is_a?(GraphNodeInput)
-            rev, failed = @mutex.synchronize { [@monitor_revs[input], @monitor_failed[name]] }
-            next if rev.nil? || rev == tr.build_rev || failed == tr.build_rev
-            "#{name.inspect}'s monitor plays build #{rev}, but the track is at build #{tr.build_rev}"
-          }
-        end
-
         # Broken invariants between the arm states and the players, as
         # Strings (empty when all is well): a :monitoring track whose
         # monitor isn't playing or queued, a :silent one whose monitor is,
@@ -547,16 +493,14 @@ module MB
         end
 
         # Rebuilds armed track +tr+'s monitor (+arm+ its Arm) from its
-        # patch and effect insert, now or at +time+ (see #sync_monitors).
-        # A patch that fails to build leaves the old monitor playing.
+        # patch and effect insert, now or at +time+ (see
+        # BuildCopies#sync_copies).  A patch that fails to build leaves the
+        # old monitor playing.  True if it was rebuilt.
         def refresh_monitor(tr, arm, time = nil)
           started = start_monitor(tr, arm.input, wire: arm.wire, time: time)
-          if started && !started.is_a?(MonitorFailure)
-            @mutex.synchronize { @monitor_failed.delete(tr.name) }
-            arm_event(tr.name, :redefine)
-          else
-            @mutex.synchronize { @monitor_failed[tr.name] = tr.build_rev }
-          end
+          return false unless started && !started.is_a?(MonitorFailure)
+          arm_event(tr.name, :redefine)
+          true
         end
 
         # What #start_monitor returns when the track's patch can't build on
@@ -565,7 +509,7 @@ module MB
 
         # Starts the player that monitors armed track +tr+ (see #arm), now
         # or at +time+ (a wire's launch point, or a change queued for the
-        # monitor: see #sync_monitors), noting the build it plays.
+        # monitor: see BuildCopies#sync_copies), noting the build it plays.
         def start_monitor(tr, input, wire: nil, time: nil)
           rev = tr.build_rev
           live = Session::MidiInput::LiveClip.new(@session.midi_in(input))
@@ -591,11 +535,7 @@ module MB
             else
               @session.add(graph, name: name, on: :now, fade: 0, description: description, warm: warm)
             end
-          # (the build it plays, for #sync_monitors: the graph input #add made)
-          if added
-            built, = @session.graph_after_queue(name)
-            @mutex.synchronize { @monitor_revs[built] = rev } if built.is_a?(GraphNodeInput)
-          end
+          note_copy_build(name, rev) if added # (for BuildCopies#sync_copies)
           added
         end
 

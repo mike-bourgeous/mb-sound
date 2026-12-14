@@ -21,7 +21,7 @@ module MB
       # disagree with the state; see Recording#sync_arms, run after every
       # Session command, undo, redo, and seek), :redefine (the track's
       # patch or effect insert changed, or a build knob turned; a playing
-      # monitor was rebuilt: Recording#sync_monitors).
+      # monitor was rebuilt: BuildCopies#sync_copies).
       #
       # Invariant (checked by Recording#arm_problems): a track is
       # :monitoring exactly when its monitor player is playing or queued

@@ -206,13 +206,29 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     }, buffers: 4)
     bound = s.ui_graphs[:'lead/live']
     expect(bound).not_to equal(old)
-    expect(s.arrangement.monitor_problems).to be_empty
+    expect(s.arrangement.copy_problems).to be_empty
     MB::Sound::Session.with_context(session: s) { MB::Sound.undo(on: :now) }
     4.times { s.process_buffer }
     expect(s.ui_graphs[:'lead/live']).not_to equal(bound)
     expect(s.arrangement.tracks[:lead].patch).not_to respond_to(:literal_bindings)
-    expect(s.arrangement.monitor_problems).to be_empty
+    expect(s.arrangement.copy_problems).to be_empty
     MB::Sound::Session.with_context(session: s) { MB::Sound.disarm(:lead) }
+  end
+
+  it "rebuilds a cued track's copy reading the new knob, at once, and undo puts the literal back" do
+    reads = ->(s) { s.arrangement.send(:reads_knob?, MB::Sound::UI::Inspect.roots(s.ui_graphs[:'lead/cue']), :"lead/resonance") }
+    s, = play(->(s) {
+      MB::Sound.cue(:lead, MB::Sound.seq(MB::Sound::A3).n4.loop)
+      s.process_buffer
+      expect(reads.(s)).to eq(false)
+      MB::Sound.bind(:lead, lp4: :resonance)
+    }, buffers: 2)
+    expect(reads.(s)).to eq(true)
+    expect(s.arrangement.copy_problems).to be_empty
+    MB::Sound::Session.with_context(session: s) { MB::Sound.undo(on: :now) }
+    4.times { s.process_buffer }
+    expect(reads.(s)).to eq(false)
+    expect(s.arrangement.copy_problems).to be_empty
   end
 
   it 'says why a param can\'t be bound' do

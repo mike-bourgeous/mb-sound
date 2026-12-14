@@ -147,8 +147,8 @@ module MB
       # spilling the old effect's tail: one command, one undo step; a
       # stopped track plays it from its next launch (also one undo step,
       # as a stopped track's redefinition is).  An armed track's monitor
-      # takes the new effects at once (Recording#sync_monitors, at the end
-      # of the command).  Returns the journal entry, or the track's name
+      # and a cued track's copy take the new effects at once
+      # (BuildCopies#sync_copies, at the end of the command).  Returns the journal entry, or the track's name
       # when nothing was playing.
       def fx(name, value, point = LaunchPoint::NONE)
         tr = tracks[name] or raise ArgumentError, "fx #{name.inspect}: no track #{name.inspect}#{GraphIO.suggest(name, tracks.keys)}"

@@ -22,9 +22,21 @@ module MB
           clip ||= tr.clip
           raise ArgumentError, "Track #{name.inspect} has no clip yet; cue it with one (`cue #{name.inspect}, clip`)" if clip.nil?
           check_clip(tr, clip)
-          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(clip) }
-          @session.note_cue_clip(name, clip)
-          @session.cue_player(name, graph, at: at, fade: fade, description: "#{name}: #{name_of(clip)}")
+          start_cue_copy(tr, clip, at: at, fade: fade)
+        end
+
+        # Builds track +tr+'s cue copy on +clip+ again from its patch and
+        # effect insert (see BuildCopies#sync_copies), now or at +time+,
+        # carrying the old copy's running state so its notes play on.
+        # False (the old copy plays on) if the patch fails to build.
+        def refresh_cue(tr, time = nil)
+          clip = @session.cued_clip(tr.name) or return nil
+          options = time ? { start_time: time } : {} # (else now: Session#cue_player)
+          start_cue_copy(tr, clip, carry: true, spill: true, **options)
+          true
+        rescue StandardError => e
+          notice_patch_problem("Track #{tr.name.inspect}'s cue copy can't build (#{e.class}: #{e.message.to_s.lines.first.to_s.strip}); the old one plays on")
+          false
         end
 
         # Launches the cue of track +name+ to MAIN at the track's launch
@@ -65,6 +77,18 @@ module MB
         end
 
         private
+
+        # Plays track +tr+'s patch and effect insert on +clip+ on CUE (the
+        # options are Session#cue_player's), noting the build it plays
+        # (BuildCopies).  Returns the cue player's name.
+        def start_cue_copy(tr, clip, **options)
+          rev = tr.build_rev
+          graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(clip) }
+          @session.note_cue_clip(tr.name, clip)
+          @session.cue_player(tr.name, graph, description: "#{tr.name}: #{name_of(clip)}", **options).tap { |added|
+            note_copy_build(Session::Name.cue(tr.name), rev) if added
+          }
+        end
 
         # [track, clip] pairs scene +sc+ would give new clips.
         def scene_cues(sc)
