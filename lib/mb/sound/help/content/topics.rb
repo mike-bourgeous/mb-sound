@@ -1660,7 +1660,10 @@ module MB
         a `demo` does it first.
         A track's insert is its `master { }`: a Proc takes the track's signal,
         `fx :drums, -> { it.softclip(0.1, 0.9).limiter(ceiling: -6.db) }`;
-        saved sets keep it as written.  A graph wider than the mix (four
+        saved sets keep it as written, and its numbers bind like a
+        patch's: with `fx :pad, ->(sig) { sig.lp4(900) }`, `bind :pad, lp4:
+        :cutoff` makes the knob `:"pad/fx/cutoff"` (`nth:` counts the
+        patch's own calls of that name first).  A graph wider than the mix (four
         channels into stereo) is refused: `.mono` or `.matrix(rows)` first.
         In `ui :sound` the library picker's Enter on an effect does this
         for the inspected track.
