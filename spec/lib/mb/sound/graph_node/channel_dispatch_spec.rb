@@ -41,6 +41,19 @@ RSpec.describe(MB::Sound::GraphNode::ChannelDispatch) do
       three = MB::Sound.channels(1.constant, 2.constant, 3.constant)
       expect { three + bundle }.to raise_error(ArgumentError, /Can't combine 3 and 2 channels/)
     end
+
+    # take-channel-counts-1: the maintainer's `it + it.freq_shift(0.5,
+    # output: :both)` on a stereo instrument said only "Can't combine 2 and
+    # 4 channels", and he guessed his way from there
+    it 'names which term has which count, as the call that made it' do
+      four = MB::Sound.channels(*Array.new(4) { 1.constant })
+      sig = bundle.lp4(800)
+      expect { sig + four * 0.5 }.to raise_error(ArgumentError,
+        "Can't combine 2 and 4 channels in +: the left side (.lp4(800)) has 2, the right side (... * 0.5) has 4; convert one first (e.g. .mono or .stereo)")
+      expect { sig.lp4(MB::Sound.channels(300, 600, 900)) }.to raise_error(ArgumentError,
+        "Can't combine 2 and 3 channels in .lp4: the signal (.lp4(800)) has 2, argument 1 (channels(300, 600, 900)) has 3; convert one first (e.g. .mono or .stereo)")
+      expect { sig.delay(0.1, feedback: MB::Sound.channels(0.1, 0.2, 0.3)) }.to raise_error(ArgumentError, /in \.delay: the signal \(\.lp4\(800\)\) has 2, feedback: \(channels\(0\.1, 0\.2, 0\.3\)\) has 3;/)
+    end
   end
 
   describe 'per-channel arguments' do

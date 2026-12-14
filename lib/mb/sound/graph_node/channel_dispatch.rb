@@ -132,7 +132,7 @@ module MB
         # Runs +name+ per channel if +receiver+ or the arguments are
         # multichannel, or yields to run it normally otherwise.
         def self.call(receiver, name, args, kwargs, block)
-          count = channel_count(receiver, args, kwargs)
+          count = channel_count(receiver, args, kwargs, name)
           if count == 1 && !receiver.is_a?(Channels) && receiver.channel_count == 1
             return yield
           end
@@ -186,17 +186,63 @@ module MB
         end
 
         # Returns the channel count for running a method on +receiver+ with
-        # +args+ and +kwargs+ (see the module description).
-        def self.channel_count(receiver, args, kwargs)
+        # +args+ and +kwargs+ (see the module description); +name+, the
+        # method, is for the error message.
+        def self.channel_count(receiver, args, kwargs, name = nil)
           sizes = [receiver.channel_count] + (args + kwargs.values).filter_map { |v| size_of(v) }
           counts = sizes.uniq - [1]
-          raise ArgumentError, "Can't combine #{counts.join(' and ')} channels; convert one first (e.g. .mono or .stereo)" if counts.length > 1
+          raise ArgumentError, mismatch_message(counts, receiver, args, kwargs, name) if counts.length > 1
 
           count = counts.first || 1
           if count == 1 && (args + kwargs.values).any?(ChannelSpread)
             raise ArgumentError, 'spread(...) needs a multichannel signal to spread over (e.g. call .stereo first)'
           end
           count
+        end
+
+        # Arithmetic operators, whose sides the mismatch message names.
+        OPERATORS = %i[+ - * / ** % <=> == != < > <= >=].freeze
+
+        # The error for channel counts +counts+ that don't combine in
+        # +name+ (take-channel-counts-1: the maintainer's `it + it.freq_shift(0.5,
+        # output: :both)` on a stereo instrument said only "Can't combine 2
+        # and 4 channels", and he guessed his way to a fix): says which
+        # term has how many, each as the call that made it ("the left side
+        # (.stereo) has 2, the right side (.freq_shift(0.5, output: :both))
+        # has 4").
+        def self.mismatch_message(counts, receiver, args, kwargs, name)
+          op = OPERATORS.include?(name)
+          terms = [[op ? 'the left side' : 'the signal', receiver, receiver.channel_count]]
+          args.each_with_index { |a, i| (n = size_of(a)) && terms << [op ? 'the right side' : "argument #{i + 1}", a, n] }
+          kwargs.each { |k, v| (n = size_of(v)) && terms << ["#{k}:", v, n] }
+          parts = terms.reject { |_, _, n| n == 1 }.map { |what, v, n| "#{what} (#{term_text(v)}) has #{n}" }
+          where = name ? " in #{op ? name : ".#{name}"}" : ''
+          "Can't combine #{counts.join(' and ')} channels#{where}: #{parts.join(', ')}; convert one first (e.g. .mono or .stereo)"
+        end
+
+        # A short description of +value+, a term of a channel mismatch: the
+        # recorded call that made it (".freq_shift(0.5, output: :both)",
+        # "... * 0.5"), else #describe.
+        def self.term_text(value)
+          return "channels(#{value.values.map { |v| arg_text(v) }.join(', ')})" if value.is_a?(ChannelValues)
+          call = value.is_a?(GraphNode) || value.is_a?(Channels) ? Recipe.record_of(value)&.call : nil
+          return describe(value) unless call
+
+          args = call.args.map { |a| arg_text(a) } + call.kwargs.map { |k, v| "#{k}: #{arg_text(v)}" }
+          if OPERATORS.include?(call.name)
+            "... #{call.name} #{args.join(', ')}"
+          else
+            recv = call.receiver.is_a?(Numeric) ? RubyValue.text(call.receiver).to_s : ''
+            "#{recv}.#{call.name}#{"(#{args.join(', ')})" unless args.empty?}"
+          end
+        rescue StandardError
+          describe(value)
+        end
+
+        # An argument in #term_text: plain values as Ruby, nodes as "...".
+        def self.arg_text(v)
+          return '...' if v.is_a?(GraphNode) || v.is_a?(Channels)
+          RubyValue.text(v) || v.class.name.rpartition('::').last
         end
 
         # The channel count of a per-channel argument, or nil.
