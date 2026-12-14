@@ -377,4 +377,81 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       end
     end
   end
+
+  # (surface-design-params-1: a track's effect insert, `fx :pad, ...`, on the
+  # FX page after the instrument's own effects)
+  context 'with a track effect insert' do
+    def insert_session
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800))
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:pad) { |c| c.synth { |v| v.hz.saw.lp1(1200) * v.amp_env }.delay(0.1, feedback: 0.3) }
+        MB::Sound.fx(:pad, [MB::Sound::L.fx.dub_echo, ->(g) { g.lp1(3000) }, ->(g) { g.lp1(5000) }])
+      end
+      s
+    end
+
+    def labels(side, track) = side.sections(track).transform_values { |v| v.map { |b| b.bound? ? b.label : "#{b.label}#{b.bind ? '*' : '#'}" } }
+
+    def fx_mapper(s, side, said, now)
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, side, track: :pad, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
+      end
+      MB::Sound::Session.with_context(session: s) { mapper.page = mapper.focus.pages.index { |pg| pg.section == :fx } }
+      [model, mapper]
+    end
+
+    it "shows the insert after the patch's effects, apart by effect number, its literals read-only and a library effect's knob turning" do
+      s = insert_session
+      side = described_class.new(s)
+      got = labels(side, :pad)
+      expect(got[:fx]).to eq(%w[time* feedback*])
+      expect(got[:track_fx]).to eq(['frequency#', 'phase#', '1 quality#', 'tone', '2 cutoff#', '2 quality#', '3 cutoff#', '3 quality#'])
+      expect(side.sections(:pad)[:track_fx][4].fixed).to eq(MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)
+
+      now = [100.0]
+      said = []
+      model, mapper = fx_mapper(s, side, said, now)
+      expect(mapper.columns.first(7).map { _2 }).to eq(['time*', 'feedback*', 'frequency#', 'phase#', '1 quality#', 'tone', '2 cutoff#'])
+      MB::Sound::Session.with_context(session: s) do
+        now[0] = 101.0
+        model.tick(101.0)
+        model.input(:fader7, :value, 0.9) # (2 cutoff: read-only, says why)
+      end
+      expect(said.last).to eq("surface: 2 cutoff is #{MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND}")
+      expect(s.arrangement.tracks[:pad].fx.length).to eq(3) # (nothing changed)
+
+      tone = s.knob_named(:"dub_echo/tone")
+      MB::Sound::Session.with_context(session: s) { model.input(:fader6, :value, 0.25) } # (tone: the effect's declared knob turns)
+      MB::Sound::Session.with_context(session: s) { 3.times { |i| now[0] = 101.5 + i; model.tick(now[0]); mapper.tick(now[0]) } }
+      expect(tone.latest_value).to be_within(0.01).of(tone.spec.value(0.25).to_f) # (the landed turn is rounded for its line)
+    end
+
+    it 'binds an insert literal on its first touch once the gatherer hands out its line, with no surface change' do
+      s = insert_session
+      line = 'knob :"pad/fx/cutoff", (200.hz..8000.hz).at(3000.hz)'
+      default = MB::Sound::Arrangement::LiteralBinding.knob_default(:cutoff, 3000, nil)
+      allow_any_instance_of(MB::Sound::UI::Inspect::Gatherer).to receive(:insert_bind) { |*, name|
+        name == :cutoff ? MB::Sound::UI::Inspect::Bind.new(line: line, knob: :"pad/fx/cutoff", reason: nil, default: default) :
+                          MB::Sound::UI::Inspect::Bind.new(line: nil, knob: nil, reason: MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)
+      }
+      side = described_class.new(s)
+      expect(labels(side, :pad)[:track_fx]).to include('2 cutoff*', '3 cutoff*')
+
+      now = [100.0]
+      said = []
+      model, mapper = fx_mapper(s, side, said, now)
+      MB::Sound::Session.with_context(session: s) do
+        now[0] = 101.0
+        model.tick(101.0)
+        model.input(:fader7, :value, 0.8)
+      end
+      expect(said.first).to eq("surface: binding 2 cutoff: #{line}")
+      expect(said.last).to start_with('surface: 2 cutoff is knob :"pad/fx/cutoff" (')
+      expect(mapper.columns[6][1]).to eq('2 cutoff')
+      expect(s.knob_named(:"pad/fx/cutoff").latest_value).to be_within(1e-6).of(s.knob_named(:"pad/fx/cutoff").spec.value(0.8).to_f)
+    end
+  end
 end

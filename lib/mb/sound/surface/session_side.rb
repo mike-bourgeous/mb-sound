@@ -120,7 +120,7 @@ module MB
                 seen[kn] = true
                 leaf = (Session::Name[kn].leaf rescue nil) || kn
                 out[n.section] << [Binding.new(knob: kn, label: leaf.to_s, param: entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil,
-                                               filter: filter_of(n)), n.label]
+                                               filter: filter_of(n)), n.label, n.link]
               elsif b
                 key = [i, pname]
                 next if seen[key]
@@ -129,17 +129,43 @@ module MB
                 value = n.params.values[pname]&.value
                 value = Param.magnitude(b.default.default).to_f if !value.is_a?(Numeric) && b.default
                 out[n.section] << [Binding.new(knob: nil, label: pname.to_s, param: nil, filter: filter_of(n), bind: b.line, bind_knob: b.knob,
-                                               default: b.default, value: value, fixed: b.line ? nil : b.reason), n.label]
+                                               default: b.default, value: value, fixed: b.line ? nil : b.reason), n.label, n.link]
               end
             end
           end
-          # (one param name twice in a section, two filters' quality: the
-          # node's name before an unbound one's: "highpass quality")
-          out.each_value do |list|
-            dups = list.map { |x, _| x.label }.tally.select { |_, c| c > 1 }.keys
-            list.map! { |x, node| dups.include?(x.label) && !x.bound? ? x.with(label: "#{node} #{x.label}") : x }
+          distinct_labels(out)
+          UI::Inspect::SECTIONS.to_h { |s| [s, out[s].map(&:first).freeze] }.reject { |_, v| v.empty? }
+        end
+
+        # Gathered +out+ ({ section => [[Binding, node label, effect
+        # number], ...] }) with labels that repeat on a page made distinct:
+        # one param name twice in a section (two filters' quality) puts the
+        # node's name before an unbound one's ("highpass quality"); a track
+        # effect insert's params (TRACK FX, shown on the FX page after the
+        # patch's: Mapper::PAGE_FOLLOWS) put their effect's number before
+        # any that repeats there ("2 cutoff": a chain repeating an effect
+        # stays apart in a few characters).
+        def distinct_labels(out)
+          pages = UI::Inspect::SECTIONS.map { |sec| [sec] }
+          Mapper::PAGE_FOLLOWS.each { |sec, after| pages.delete([after]) && pages.find { |p| p[0] == sec }&.push(after) }
+          pages.each do |secs|
+            all = secs.flat_map { |sec| out.fetch(sec, []) }
+            dups = all.map { |x, _, _| x.label }.tally.select { |_, c| c > 1 }.keys
+            next if dups.empty?
+
+            secs.each do |sec|
+              next unless out.key?(sec)
+
+              out[sec] = out[sec].map { |x, node, link|
+                next [x, node, link] unless dups.include?(x.label)
+
+                if link then [x.with(label: "#{link} #{x.label}"), node, link]
+                elsif !x.bound? then [x.with(label: "#{node} #{x.label}"), node, link]
+                else [x, node, link]
+                end
+              }
+            end
           end
-          UI::Inspect::SECTIONS.to_h { |s| [s, out[s].freeze] }.reject { |_, v| v.empty? }
         end
 
         # Where +binding+'s control shows (0..1): its knob's position, an

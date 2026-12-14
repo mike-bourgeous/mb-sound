@@ -69,6 +69,11 @@ module MB
         # Listening level drop of DIM (dB).
         DIM_DB = 20.0
 
+        # Sections a DESIGN page shows after its own: the FX page goes on
+        # into the track's effect insert (TRACK FX, after the patch's own
+        # effects; surface-design-params-1).
+        PAGE_FOLLOWS = { fx: :track_fx }.freeze
+
         # A watched fader counts as grabbed only after it moved this much
         # (0..1; his unit's faders step ~1/1000 and stick after a motor move,
         # so a light touch changes nothing: four steps are a real move).
@@ -425,7 +430,7 @@ module MB
           end
           return "#{@focus.name.to_s.upcase}  #{name}  (no track: design :name, or surface.focus :design, track: :name)" unless @track
 
-          view = p&.kind == :section && @sections.fetch(p.section, []).length <= 7 ? 'fits' : @view.to_s
+          view = p&.kind == :section && page_entries(p.section).length <= 7 ? 'fits' : @view.to_s
           "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})"
         end
 
@@ -483,7 +488,7 @@ module MB
           if p && @track
             if p.kind == :section
               @sections = @side.sections(@track)
-              list = @sections.fetch(p.section, [])
+              list = page_entries(p.section)
               cols = p.eight ? 8 : 7
               if @view == :wide
                 (1..cols).each { |n| faders[n] = list[@offset + n - 1] }
@@ -1046,12 +1051,21 @@ module MB
           end
         end
 
+        # The gathered params a DESIGN page of +section+ shows: the
+        # section's, then those of the section following it there
+        # (PAGE_FOLLOWS).
+        def page_entries(section)
+          list = @sections.fetch(section, [])
+          after = PAGE_FOLLOWS[section]
+          after && @sections.key?(after) ? list + @sections[after] : list
+        end
+
         def choose_page(i)
           return if i >= @focus.pages.length
           return say('no track to design: design :name (or surface.focus :design, track: :name)') unless @track || i != @page_index
 
           if i == @page_index && page&.kind == :section
-            n = @sections.fetch(page.section, []).length
+            n = page_entries(page.section).length
             if n <= 7
               say("#{page.name.to_s.upcase} fits (#{n} params)")
               return
