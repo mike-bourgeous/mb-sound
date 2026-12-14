@@ -118,13 +118,13 @@ module MB
 
         # Takes over shifter +old+'s allpass states and phase (Session::Carry's
         # adoption, NodeTraits' +carry+ :adopt), so a rebuilt shifter goes on
-        # without a click.
+        # without a click.  The contents change hands and each state DFloat
+        # stays with its node, since a feedback loop's lowered program holds
+        # this node's state object (freq-shift-2).
         def carry_adopt(old)
           return unless old.state_size == @state.length
-          NodeTraits.swap_ivars(self, old, ADOPT_IVARS)
+          NodeTraits.swap_contents(@state, old.loop_kernel_args[2])
         end
-
-        ADOPT_IVARS = %i[@state].freeze
 
         # The length of the kernel state (for #carry_adopt).
         def state_size
