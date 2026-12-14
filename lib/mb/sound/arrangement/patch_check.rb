@@ -196,9 +196,29 @@ module MB
         def apply_checked(fx, graph, link)
           (fx || []).reduce(graph) { |g, f|
             link[0] = f
-            Fx.apply([f], g)
+            Fx.apply([f], g).tap { |out| check_fx_result(out) }
           }
         end
+
+        # Raises for an insert link's result that isn't a signal: an Array
+        # (take-channel-counts-1: the maintainer's `it.stereo.map(&:stereo)
+        # + it.freq_shift(...)` returned an Array of 10 nodes and bundles,
+        # since Channels#map gives an Array and Array#+ joins lists; the
+        # track played it as 12 channels into the stereo mix, which hears
+        # only the first two, so the shifted parts were silent and the
+        # sides identical).
+        def check_fx_result(out)
+          return if out.is_a?(GraphNode) || out.is_a?(GraphNode::Channels)
+          if out.is_a?(Array)
+            raise NotASignal, "returned an Array of #{out.length}, not a signal (Channels#map gives an Array, and Array#+ joins lists); " \
+                                 "return a node or a bundle (channels(a, b) makes one)"
+          end
+          raise NotASignal, "returned #{out.class.name.rpartition('::').last}, not a signal (a node or a bundle)"
+        end
+
+        # An insert link returned something that isn't a signal (see
+        # #check_fx_result).
+        class NotASignal < ArgumentError; end
 
         # A PatchError for +error+ raised by a track's effect insert on the
         # patch built from +source+ (+link+, the link that raised):
@@ -208,7 +228,7 @@ module MB
           where = link.respond_to?(:source_location) ? patch_line(link, error) : nil
           from = source.equal?(PatchCheck.probe) ? 'a test clip' : (source.is_a?(Session::MidiInput::LiveClip) ? 'live MIDI' : name_of(source))
           PatchError.new(
-            "#{what}: its effect insert (#{link ? Fx.label([link]) : 'its effects'}) raised #{error.class}: #{error.message.lines.first.to_s.chomp} " \
+            "#{what}: its effect insert (#{link ? Fx.label([link]) : 'its effects'}) #{error.is_a?(NotASignal) ? error.message : "raised #{error.class}: #{error.message.lines.first.to_s.chomp}"} " \
             "(#{where ? "at #{where}, " : ''}on the patch built from #{from}); nothing was changed#{"; #{hint}" if hint}",
             track: name, original: error
           ).tap { |pe| pe.set_backtrace(error.backtrace || []) }

@@ -192,6 +192,20 @@ RSpec.describe(MB::Sound::Arrangement::PatchCheck) do
       end
     end
 
+    # (his next guess, `it.stereo.map(&:stereo) + it.freq_shift(...)`,
+    # was an Array of nodes and bundles: the stereo mix heard its first
+    # two, both the left channel)
+    it 'refuses an insert that returns an Array instead of a signal, saying why' do
+      s = new_session
+      in_session(s) do
+        MB::Sound.track(:y) { |c| (c.hz.saw * c.env).stereo }
+        expect {
+          MB::Sound.fx(:y, ->(sig) { sig.map(&:stereo) + (sig * 0.5).to_a })
+        }.to raise_error(error, /\Afx :y: its effect insert \(a block\) returned an Array of 4, not a signal \(Channels#map gives an Array, and Array#\+ joins lists\); return a node or a bundle \(channels\(a, b\) makes one\) \(at .*patch_check_spec\.rb:\d+, on the patch built from a test clip\); nothing was changed\z/)
+        expect(s.arrangement.tracks[:y].fx).to be_nil
+      end
+    end
+
     it 'prints the refusal at the prompt in live mode, returning nil' do
       s = new_session
       in_session(s) { MB::Sound.track(:y) { |c| (c.hz.saw * c.env).stereo } }
