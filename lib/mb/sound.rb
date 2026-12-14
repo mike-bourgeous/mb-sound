@@ -42,6 +42,10 @@ require_relative 'sound/fast_midi'
 require_relative 'sound/fast_recipe'
 require_relative 'sound/fast_latency'
 require_relative 'sound/process_stats'
+# (a C extension older than its sources: a clear load error, not a
+# NameError deep in a kernel registration)
+require_relative 'sound/stale_extension'
+MB::Sound::StaleExtension.guard(*MB::Sound::StaleExtension.modules)
 # The kernel registry and its one switch (MB::Sound.kernels)
 require_relative 'sound/kernels'
 
