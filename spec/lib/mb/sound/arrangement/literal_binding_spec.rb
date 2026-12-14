@@ -610,6 +610,51 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     end
   end
 
+  # take-friction-3 (the maintainer's "tempo values should be knobs that
+  # quantize to tempo values", then "Stepped musical values"): a tempo
+  # length (house_bass's dotted eighth decay) binds as a build knob of
+  # musical lengths, each turn rebuilding the track, and the inspector's
+  # arrows step one length a press
+  it 'binds a tempo length to a knob of musical lengths that rebuilds on each turn, the arrows stepping one length a press' do
+    house = ->(c) { MB::Sound::L.inst.house_bass(c) }
+    clip = MB::Sound.seq(MB::Sound::D2, MB::Sound::R, MB::Sound::R, MB::Sound::D3).n16.loop
+    _, plain, = play(nil, track: :bass, patch: house, clip: clip, buffers: 240)
+    s, bound, = play(->(_) { MB::Sound.bind(:bass, env: :decay, nth: 1, on: :now) }, track: :bass, patch: house, clip: clip, buffers: 240)
+    k = s.knobs[:"bass/decay"]
+    expect(k.spec.to_ruby).to eq('knob :"bass/decay", (1.n64..1.n1).at(3.n16)')
+    expect(s.arrangement.build_knobs_of(:bass)).to include(:"bass/decay")
+    expect((bound - plain).abs.max).to be < 1e-6 # (the dotted eighth it was given)
+
+    s, turned, = play(->(_) { MB::Sound.bind(:bass, env: :decay, nth: 1, on: :now); MB::Sound.turn(:"bass/decay", 1.n2, on: :now) },
+                      track: :bass, patch: house, clip: clip, buffers: 240)
+    expect(s.knobs[:"bass/decay"].value).to eq(0.5)
+    expect((turned[120_000..] - plain[120_000..]).abs.max).to be > 0.01 # (a half note's decay: the notes ring longer)
+
+    # One musical length a press, either way and fine alike, written as a length
+    ui = MB::Sound::UI
+    spec = k.spec
+    expect(ui::KnobTurns.turned(spec, 0.1875, ui::KnobTurns::STEP)).to eq(0.25)
+    expect(ui::KnobTurns.turned(spec, 0.1875, -ui::KnobTurns::FINE)).to eq(1 / 6.0)
+    expect(ui::KnobTurns.turned(spec, 1.0, ui::KnobTurns::STEP)).to eq(1.0)
+    expect(ui::KnobTurns.value_text(spec, 0.25)).to eq('1.n4')
+    expect(ui::KnobTurns.value_text(spec, 0.1875)).to eq('3.n16')
+
+    # The inspector offers it, and its first press binds it and steps it
+    s, = play(nil, track: :bass, patch: house, clip: clip, buffers: 2)
+    g = ui::Inspect::Gatherer.new
+    info = g.call(s, { track: :bass, node: nil })
+    i = info.shown.find { |n| (x = g.call(s, { track: :bass, node: n }).nodes[n]) && x.label.to_s == 'env' && x.binds&.[](:decay)&.line.to_s.include?('nth: 1') }
+    info = g.call(s, { track: :bass, node: i })
+    expect(info.selected.binds[:decay].line).to eq('bind :bass, env: :decay, nth: 1')
+    snap = ui_fake_snapshot
+    snap = snap.with(slow: snap.slow.with(inspector: info), knobs: [].freeze)
+    pane = ui.panes.fetch(:inspector)
+    st = { title_in_rule: true, mode: true, snap: snap, view: :sections }
+    st[:pick] = pane.send(:pick_list, st, info).index { |e| e[0] == :param && e[1] == :decay && e[3] == info.node }
+    expect(pane.key_action(:turn, st, ui::KnobTurns::STEP).code).to eq('bind :bass, env: :decay, nth: 1, on: :now; turn :"bass/decay", 1.n4')
+    expect(pane.key_action(:turn, st, ui::KnobTurns::STEP).code).to eq('turn :"bass/decay", 1.n3')
+  end
+
   it 'turns an envelope point with the inspector\'s arrows: the first press binds it now, and the preview marks it' do
     ui = MB::Sound::UI
     s, = play(nil, patch: POINTS, buffers: 2)

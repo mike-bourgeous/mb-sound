@@ -183,13 +183,17 @@ module MB
             if (spec = bound[kn])
               last, = state[:pending]&.[](kn)
               to = KnobTurns.turned(spec, last || spec.default, step)
-              return set(state, kn, to)
+              return set(state, kn, to, spec)
             end
-            spec = GraphNode::Knob::Spec.new(name: kn, default: Param.for_value(name, v.value))
+            # (the Bind's ranged default is the knob bind makes: a tempo
+            # length's is in whole notes over the musical lengths, where the
+            # shown value is seconds; take-friction-3)
+            default = b.default || Param.for_value(name, v.value)
+            spec = GraphNode::Knob::Spec.new(name: kn, default: default)
             bound[kn] = spec
-            to = KnobTurns.turned(spec, v.value.to_f, step)
+            to = KnobTurns.turned(spec, Param.magnitude(default.default).to_f, step)
             (state[:pending] ||= {})[kn] = [to, self.class.clock.call]
-            PaneKeys::Run["#{b.line}, on: :now; turn #{kn.inspect}, #{TurnGesture.number(to)}", "#{name} -> knob #{kn}"]
+            PaneKeys::Run["#{b.line}, on: :now; turn #{kn.inspect}, #{KnobTurns.value_text(spec, to)}", "#{name} -> knob #{kn}"]
           end
 
           def draw_body(c, s, state)
