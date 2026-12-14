@@ -256,7 +256,9 @@ RSpec.describe(MB::Sound::Session::MasterRack, :aggregate_failures) do
       out = render(a, 24000)
       expect(out[0].abs.max).to be > 0.01
       expect(a.arrangement.tracks[:keys].fx.map(&:name)).to eq([:glue])
-      expect(a.knobs.keys).to include(:"glue/cut", :"glue/turned")
+      # (a saved rack's knob lines are the track's insert knobs; fx-knobs-2)
+      expect(a.knobs.keys).to include(:"keys/fx/cut", :"keys/fx/turned")
+      expect(a.knobs.keys).not_to include(:"glue/cut", :"glue/turned")
 
       b = session_for
       within(b) {

@@ -230,10 +230,15 @@ module MB
               nodes[sel] = nodes[sel].with(masked: Inspect.masked_of(nodes, sel, n, clip: clip_of(session, track), knobs: session.knobs))
               nodes.freeze
             end
-            InspectInfo.new(track: track, tracks: tracks, knobs: entry[:knobs], nodes: nodes, node: sel, code: entry[:code], error: nil,
-                            loose: entry[:loose], hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
+            # (an insert's declared knobs no node reads, a reverb's decay read
+            # while it built: after their effect, as loose insert knobs)
+            unread = unread_insert_knobs(session, track, entry)
+            knobs, loose, ins = unread.empty? ? [entry[:knobs], entry[:loose], entry[:insert_knobs]] :
+                                  [(entry[:knobs] + unread.keys).freeze, (entry[:loose] + unread.keys).freeze, entry[:insert_knobs].merge(unread).freeze]
+            InspectInfo.new(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: sel, code: entry[:code], error: nil,
+                            loose: loose, hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
                             voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
-                            idle: idle, insert_knobs: entry[:insert_knobs])
+                            idle: idle, insert_knobs: ins)
           rescue StandardError => e
             info = InspectInfo.new(track: track, tracks: tracks || [].freeze, knobs: entry&.[](:knobs) || [].freeze, nodes: entry&.[](:nodes) || [].freeze,
                                    node: nil, code: entry&.[](:code), error: "#{e.class}: #{e.message}".freeze)
@@ -327,6 +332,30 @@ module MB
             return found unless arr.respond_to?(:build_knobs_of)
             noted = arr.build_knobs_of(track)
             noted.all? { |k| found.include?(k) } ? found : (found | noted).freeze
+          end
+
+          # { knob name => effect number } for the knobs track +track+'s
+          # effect insert declares (its library effects' params:
+          # Arrangement::TrackKnobs.insert_names) that the Session has and
+          # graph +entry+ doesn't read (settings read while it built: a
+          # reverb's decay, a flanger's feedback; turning one rebuilds the
+          # track), so they show and turn on TRACK FX (fx-knobs-2).
+          def unread_insert_knobs(session, track, entry)
+            arr = session.respond_to?(:arrangement) ? session.arrangement : nil
+            chain = arr&.tracks&.[](track)&.fx
+            return {}.freeze if chain.nil? || chain.empty?
+            hit = entry[:insert_names]
+            links = hit && hit[0].equal?(chain) ? hit[1] : (entry[:insert_names] = [chain, Arrangement::TrackKnobs.insert_names(track, chain)])[1]
+            read = entry[:knobs]
+            have = session.knobs
+            out = {}
+            links.each_with_index do |link, i|
+              next unless link
+              link.names.each_value { |kn| out[kn] = i + 1 if !read.include?(kn) && have.key?(kn) }
+            end
+            out
+          rescue StandardError
+            {}.freeze
           end
 
           # The name of the library instrument track +track+ plays (a
@@ -507,18 +536,24 @@ module MB
           # inside its frequency; sound-design-2: the init voice's tune2 and
           # fm) join the first row reading them as knob params
           kept = cls.rows.first(MAX_NODES)
-          unseen = kept.map { |r| unshown_knobs(r.nodes.first, r.knobs) }
-          seen = kept.each_with_index.flat_map { |r, i| Inspect.knobs_read(r.nodes.first) - unseen[i] + r.knobs.map { |_, rd| rd.knob.name } }.uniq
+          # (a track's effect insert: knobs its hidden arithmetic reads
+          # never join a row of the patch's, e.g. an effect document's
+          # `input * drive` beside the patch's last row: they show after
+          # their effect, as InspectInfo#insert_knobs; fx-knobs-2)
+          insert = Arrangement::Fx.insert_nodes(roots)
+          own = kept.map { |r| insert.empty? || insert.key?(r.nodes.first) ? r.knobs : r.knobs.reject { |_, rd| insert.key?(rd) } }
+          unseen = kept.each_with_index.map { |r, i| unshown_knobs(r.nodes.first, own[i]) }
+          seen = kept.each_with_index.flat_map { |r, i| Inspect.knobs_read(r.nodes.first) - unseen[i] + own[i].map { |_, rd| rd.knob.name } }.uniq
           claimed = seen.to_h { |kn| [kn, true] }
           rows = kept.each_with_index.map { |r, i|
             n = r.nodes.first
             label = r.label
             pk = Inspect.param_knobs(n)
             pf = Inspect.param_feeds(n)
-            extras = r.knobs
+            extras = own[i]
             mine = unseen[i].reject { |kn| claimed[kn] }
             unless mine.empty?
-              extras = r.knobs + mine.filter_map { |kn| readers[kn] && [Session::Name[kn].leaf, readers[kn]] }
+              extras = own[i] + mine.filter_map { |kn| readers[kn] && [Session::Name[kn].leaf, readers[kn]] }
               mine.each { |kn| claimed[kn] = true }
             end
             snap = Inspect.snapshot(n, extras)
@@ -556,7 +591,6 @@ module MB
           end
 
           # (a track's effect insert is its own section, after the patch's)
-          insert = Arrangement::Fx.insert_nodes(roots)
           unless insert.empty?
             rows = rows.map { |n, info, list, ex| [n, insert.key?(n) && info.section != :plumbing ? info.with(section: :track_fx, link: insert[n]) : info, list, ex] }
           end

@@ -142,6 +142,12 @@ module MB
       private def rack_knob(app, name, default = nil, share: false, follow: nil, description: nil, **spec)
         raise ArgumentError, "Knob names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
 
+        # (a library rack document as a link of a track's effect insert:
+        # its knob lines are the track's knobs, :"pad/fx/space"; fx-knobs-2)
+        if !share && follow.nil? && (k = Arrangement::TrackKnobs.rack_knob(app.rack, name))
+          return app.knobs[name] = k
+        end
+
         existing = app.knobs[name]
         return existing if existing && default.nil? && spec.empty? && !share && follow.nil?
         if existing

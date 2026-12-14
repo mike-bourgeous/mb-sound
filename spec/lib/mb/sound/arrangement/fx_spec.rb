@@ -74,7 +74,10 @@ RSpec.describe(MB::Sound::Arrangement::Fx, :aggregate_failures) do
     _, base = run(plain, buffers: 200)
     s, got = run(plain, buffers: 200, acts: { 20 => ->(_s) { @entry = MB::Sound.fx(:keys, :dub) } })
     expect(@entry.to_s).to eq('bg :keys lands 2:1 (queued)')
-    expect(s.journal.entries.last.to_s).to include('bg :keys')
+    # (the rebuild, then the insert knobs the dub reuses, :"keys/fx/mix",
+    # turned to the dub's values where it lands; fx-knobs-2)
+    expect(s.journal.entries.last(3).map(&:to_s).join("\n")).to include('bg :keys')
+    expect(s.journal.entries.last.to_s).to include('turn :"keys/fx/mix" landed 2:1')
     land = 96_000 # (bar 2 at 120 BPM)
     expect(got[0...land]).to eq(base[0...land])
     expect((got[land..] - base[land..]).abs.max).to be > 0.01

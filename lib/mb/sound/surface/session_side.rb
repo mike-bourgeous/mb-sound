@@ -144,19 +144,24 @@ module MB
             leaf = (Session::Name[kn].leaf rescue nil) || kn
             list.insert(at ? at + 1 : 0, [Binding.new(knob: kn, label: leaf.to_s, param: nil), 'knob', link])
           end
-          distinct_labels(out)
+          # (TRACK FX in chain order, each effect's rows as gathered)
+          out[:track_fx] = out[:track_fx].each_with_index.sort_by { |(_, _, link), i| [link || 0, i] }.map(&:first) if out.key?(:track_fx)
+          distinct_labels(out, tr&.fx)
           UI::Inspect::SECTIONS.to_h { |s| [s, out[s].map(&:first).freeze] }.reject { |_, v| v.empty? }
         end
 
         # Gathered +out+ ({ section => [[Binding, node label, effect
         # number], ...] }) with labels that repeat on a page made distinct:
-        # one param name twice in a section (two filters' quality) puts the
-        # node's name before an unbound one's ("highpass quality"); a track
-        # effect insert's params (TRACK FX, shown on the FX page after the
-        # patch's: Mapper::PAGE_FOLLOWS) put their effect's number before
-        # any that repeats there ("2 cutoff": a chain repeating an effect
-        # stays apart in a few characters).
-        def distinct_labels(out)
+        # one param name twice among the patch's rows (two filters'
+        # quality) puts the node's name before an unbound one's ("highpass
+        # quality"); a track effect insert's params (TRACK FX, shown on the
+        # FX page after the patch's: Mapper::PAGE_FOLLOWS) put their
+        # effect's name before any label that repeats on the page when it
+        # fits SHORT_LABEL ("hall mix"), else its number ("2 cutoff": a
+        # chain repeating an effect stays apart in a few characters).  An
+        # insert never renames the patch's own params (fx-knobs-2).
+        # +chain+ is the track's effect insert (Arrangement::Fx).
+        def distinct_labels(out, chain = nil)
           pages = UI::Inspect::SECTIONS.map { |sec| [sec] }
           Mapper::PAGE_FOLLOWS.each { |sec, after| pages.delete([after]) && pages.find { |p| p[0] == sec }&.push(after) }
           pages.each do |secs|
@@ -164,19 +169,33 @@ module MB
             dups = all.map { |x, _, _| x.label }.tally.select { |_, c| c > 1 }.keys
             next if dups.empty?
 
+            own = all.reject { |_, _, link| link }.map { |x, _, _| x.label }.tally.select { |_, c| c > 1 }.keys
             secs.each do |sec|
               next unless out.key?(sec)
 
               out[sec] = out[sec].map { |x, node, link|
                 next [x, node, link] unless dups.include?(x.label)
 
-                if link then [x.with(label: "#{link} #{x.label}"), node, link]
-                elsif !x.bound? then [x.with(label: "#{node} #{x.label}"), node, link]
+                if link then [x.with(label: insert_label(x.label, link, chain)), node, link]
+                elsif !x.bound? && own.include?(x.label) then [x.with(label: "#{node} #{x.label}"), node, link]
                 else [x, node, link]
                 end
               }
             end
           end
+        end
+
+        # The longest label an insert's param takes its effect's name in
+        # (a control surface's scribble strip, about nine characters).
+        SHORT_LABEL = 9
+
+        # +label+ of effect +link+ (1 for the first) of +chain+ made
+        # distinct (see #distinct_labels): "hall mix", else "2 mix".
+        def insert_label(label, link, chain)
+          f = chain && chain[link - 1]
+          f = f.entry if f.is_a?(Library::Composed)
+          named = f.is_a?(Library::Entry) ? "#{f.name} #{label}" : nil
+          named && named.length <= SHORT_LABEL ? named : "#{link} #{label}"
         end
 
         # Where +binding+'s control shows (0..1): its knob's position, an
