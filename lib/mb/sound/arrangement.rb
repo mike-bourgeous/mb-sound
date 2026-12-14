@@ -735,8 +735,9 @@ module MB
       # its patch reads while building), knobs +clip+ reads (a steered
       # generator's), knobs other players read (not the track's own copies
       # on CUE or an armed monitor, which are rebuilt from the new patch),
-      # the track's strip knobs (level, pan, key, auto), and knobs a scene
-      # names.  Nothing when the build is unknown (a probe build that
+      # the track's strip knobs (level, pan, key, auto), knobs a scene
+      # names, knobs following a MIDI controller (#controlled?), and knobs
+      # the loading document's knob lines made (TrackKnobs.owning).  Nothing when the build is unknown (a probe build that
       # didn't fit the patch).
       def unread_track_knobs(name, graph, clip)
         return [] unless graph
@@ -748,7 +749,17 @@ module MB
         read += knob_names_in(clip.param_nodes) if clip.respond_to?(:param_nodes)
         read += @session.knob_readers.reject { |p, _| p == name || p.to_s.start_with?(prefix) }.values.flatten
         read += scene_knob_names
-        own - read
+        # (the user's: a set document's knob lines while it loads, and
+        # knobs that follow a MIDI controller, learned, bound, or waiting
+        # to learn; take-friction-3)
+        own.reject { |kn| read.include?(kn) || TrackKnobs.owned?(kn) || controlled?(kn) }
+      end
+
+      # True if Session knob +name+ follows a MIDI controller (learned,
+      # bound, or declared) or is waiting to learn one.
+      def controlled?(name)
+        k = @session.knob_named(name) or return false
+        !k.cc.nil? || k.learning?
       end
 
       # The names of the Session knobs read by +nodes+ and the graphs
@@ -781,7 +792,10 @@ module MB
         return if names.empty?
         dropped = @session.drop_knobs(names)
         return if dropped.empty?
-        $stdout.puts "\e[2mtrack #{name.inspect}: its new patch doesn't read #{dropped.keys.map(&:inspect).join(', ')}: dropped (undo brings them back)\e[0m" if MB::Sound.live?
+        # (said in scripts and set loads too, take-friction-3: a load's
+        # drops went unnoticed)
+        line = "track #{name.inspect}: its new patch doesn't read #{dropped.keys.map(&:inspect).join(', ')}: dropped (undo brings them back)"
+        $stdout.puts(MB::Sound.live? ? "\e[2m#{line}\e[0m" : line)
       end
 
       # +patch+ (a track's patch block) counting its top-level recorded

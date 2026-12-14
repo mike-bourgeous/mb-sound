@@ -172,6 +172,45 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
   end
 
   # take-friction-2 (the maintainer, 2026-12-14: "New patch drops them"):
+  # take-friction-3 (train 85's set-load check): a set document's knob
+  # lines are the user's while it loads, so a second track line doesn't
+  # drop them and an instrument change doesn't move them to its own
+  # values; what a load drops it says, outside live mode too
+  SET_TEXT = <<~SET
+    graph #{MB::Sound::GraphIO::FORMAT}, kind: :set
+    knob :"bass/cutoff", (40.0..2000.0).at(300.0), curve: :exp
+    knob :"bass/sustain", (0.0..1.0).at(0.6)
+    knob :"bass/mine", 0.25
+    bass = seq(D1, Rest, Rest, D2).n16.loop
+    track :bass, bass, :house_bass
+    scene :a, bass: { env: 0.5 }
+  SET
+
+  it 'keeps a set document\'s own knobs, at its values, through its track lines and over a playing track' do
+    s, = run(->(s) { expect { MB::Sound::GraphIO.load(SET_TEXT + "track :bass, bass, :sine_sub\n", session: s) }.not_to output(/mine|cutoff/).to_stdout }, buffers: 4)
+    expect(s.knobs.transform_values(&:value)).to include("bass/cutoff": 300.0, "bass/sustain": 0.6, "bass/mine": 0.25)
+
+    s, = run(->(s) {
+      MB::Sound.track(:bass, :sine_sub)
+      MB::Sound.bg(:bass, BASS_RIFF)
+      MB::Sound.turn(:"bass/sustain", 0.9, on: :now)
+    }, buffers: 4)
+    expect { MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.load(SET_TEXT, session: s) } }.to output(
+      /track :bass: its new patch doesn't read :"bass\/attack", :"bass\/decay", :"bass\/release", .*: dropped \(undo brings them back\)/
+    ).to_stdout
+    200.times { s.process_buffer }
+    expect(s.knobs.transform_values(&:value)).to include("bass/cutoff": 300.0, "bass/sustain": 0.6, "bass/mine": 0.25)
+    expect(s.knobs.keys).not_to include(:"bass/attack")
+  end
+
+  it 'keeps a knob that follows a MIDI controller through a new patch' do
+    s, = run(->(s) { MB::Sound.track(:t, MB::Sound::L.inst.house_bass); s.bind_cc(:"t/cutoff", 74) }, buffers: 2)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.track(:t) { |c| c.synth { |v| v.hz.saw * v.gate } } }
+    2.times { s.process_buffer }
+    expect(s.knobs.keys).to include(:"t/cutoff")
+    expect(s.knobs.keys).not_to include(:"t/body")
+  end
+
   # a track's new patch drops the knobs named under the track that it
   # doesn't read, in the redefinition's undo step
   [false, true].each do |playing|

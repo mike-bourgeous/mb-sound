@@ -1202,6 +1202,19 @@ module SessionFuzz
       k = s.pick([':d', ':a, :minor', ':fs', ':bb, :lydian'])
       "bg :#{s.bg_name}, #{clip}.synth(voices: 2) { |v| v.hz.triangle * v.amp_env(0.002, 0.05, 0.6, 0.02) } * 0.2#{s.on}; key #{k}#{s.on}"
     },
+    ->(s) {
+      # (take-friction-3, train 85's set-load check) a set document whose
+      # knob line names a knob under an instrument track, then gives the
+      # track two instruments: the line's knob is the user's while the set
+      # loads, so neither patch drops it (raises here if one did)
+      next unless s.instruments
+
+      t = s.pick(s.instruments)
+      a = s.pick([':dnb_sub', ':jungle_sub'])
+      b = s.pick([':jungle_sub', ':sine_sub'])
+      set = "graph \#{GraphIO::FORMAT}, kind: :set\\nknob :\"#{t}/mine\", 0.3\\ntrack :#{t}, #{a}\\ntrack :#{t}, #{b}\\n"
+      "GraphIO.load(%(#{set}), session: Session.current); raise 'the set dropped its own knob' unless Session.current.knobs[:\"#{t}/mine\"]"
+    },
     # (new commands go here, at the end)
   ].freeze
 

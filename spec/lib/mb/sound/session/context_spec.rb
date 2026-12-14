@@ -53,6 +53,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_mastering: 'Mastering.building: trims and captured presets',
     mb_sound_knob_landings: 'Arrangement::TrackKnobs.deferring: knob values an instrument change turns at its launch point',
     mb_sound_knob_reset: 'Arrangement::TrackKnobs.resetting: a new instrument starts every reused knob at its own value',
+    mb_sound_owned_knobs: 'Arrangement::TrackKnobs.owning: the knobs a loading set document\'s knob lines made, the user\'s while it loads (never dropped or reset by its track lines)',
     mb_sound_knobs_made: 'Arrangement::TrackKnobs.collecting: the knobs a track\'s new patch makes or reuses while it builds (kept by the drop of unread knobs)',
     mb_sound_insert_reset: 'Arrangement::TrackKnobs.insert_resetting: the insert knob names an effect new in its place starts at its values',
     mb_sound_fx_track: 'Arrangement::Fx.for_track: [track, Session, its insert links] while a track\'s effect chain builds',
