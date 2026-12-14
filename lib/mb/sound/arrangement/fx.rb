@@ -154,6 +154,9 @@ module MB
           raise Fx::Error, Fx.midi_track_message("fx #{name.inspect}", name)
         end
         chain = Fx.chain(value, track: name)
+        # (built on the track's patch first, so an insert that fails on
+        # what it plays changes nothing: PatchCheck#check_fx)
+        check_fx(tr, chain, what: "fx #{name.inspect}") or return nil
         chain = nil if chain.empty?
         playing = tr.clip && @session.playing_after_queue?(name)
         unless playing && (tr.fx || []) != (chain || []) # (stopped, or the same effects: nothing to rebuild)
