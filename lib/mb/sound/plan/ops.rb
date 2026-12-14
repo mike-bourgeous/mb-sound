@@ -71,6 +71,19 @@ module MB
 
           NO_KERNELS = [].freeze
 
+          # The toleranced kernels this op's mirror calls that it is exact
+          # despite, as { kernel name => reason } (the second form of the
+          # rule: the compare stays exact, and a spec proves the exactness
+          # over a sweep, named in the reason).  The guard accepts a
+          # toleranced kernel listed here or in #mirror_kernels; an op
+          # whose exact compare holds today keeps it rather than loosening
+          # it (plan-check-tolerance-1).
+          def mirror_exact_despite
+            NO_EXCEPTIONS
+          end
+
+          NO_EXCEPTIONS = {}.freeze
+
           private
 
           # A new NArray for this op's result.

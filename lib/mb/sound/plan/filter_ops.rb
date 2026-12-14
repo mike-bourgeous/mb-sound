@@ -86,12 +86,17 @@ module MB
 
           def opcode = :biquad
 
-          # (its mirror runs the Cookbook's Ruby kernels, within 1e-9 and
-          # 1e-6 of C's coefficients and dynamic loop; found by the guard in
+          # (its mirror runs the Cookbook's Ruby kernels, registered within
+          # 1e-9 and 1e-6 of C's coefficients and dynamic loop, but the same
+          # double operations: bit for bit over every filter type with
+          # moving cutoffs and qualities; found by the guard in
           # kernels_check_spec.rb, plan-check-tolerance-1)
-          def mirror_kernels = MIRROR_KERNELS
+          def mirror_exact_despite = EXACT_DESPITE
 
-          MIRROR_KERNELS = %i[cookbook cookbook_dynamic].freeze
+          EXACT_DESPITE = {
+            cookbook: 'the same double operations as mb_biquad.h\'s cookbook (bit for bit over every filter type: mirror_tolerance_spec.rb)',
+            cookbook_dynamic: 'the same loop and biquad step (bit for bit over every filter type with moving cutoffs and qualities: mirror_tolerance_spec.rb)',
+          }.freeze
 
           def type_id
             Filter::Cookbook::FILTER_TYPE_IDS.fetch(@filter.filter_type)

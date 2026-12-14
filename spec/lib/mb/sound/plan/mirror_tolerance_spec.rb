@@ -30,6 +30,28 @@ RSpec.describe(MB::Sound::Plan::Program) do
     expect { MB::Sound::Kernels.with(:check) { 8.times { g.sample(128) } } }.not_to raise_error
   end
 
+  # (the proof behind Op::FilterBiquad#mirror_exact_despite: the Cookbook
+  # kernels are registered within 1e-9 and 1e-6, but compute the same
+  # double operations in C and Ruby; measured over 3 x 24000 samples per
+  # type with all 9 types, 6000 coefficient sets each, 0 differences)
+  it "keeps a biquad program exact: the Cookbook's C and Ruby kernels agree bit for bit over every filter type" do
+    cb = MB::Sound::Filter::Cookbook
+    rng = Random.new(7)
+    n = 4800
+    x = Numo::SFloat.cast(Array.new(n) { rng.rand(-1.0..1.0) })
+    cut = Numo::SFloat.cast(Array.new(n) { |i| 20 * 1000**((Math.sin(i * 0.003) + 1) / 2) })
+    q = Numo::SFloat.cast(Array.new(n) { |i| 0.3 + 9.7 * (Math.cos(i * 0.005) + 1) / 2 })
+    cb::FILTER_TYPES.each do |t|
+      run = ->(k) {
+        MB::Sound::Kernels.with(cookbook_dynamic: k, cookbook: k) { cb.new(t, 48000, 1000, quality: 0.7, db_gain: 6).dynamic_process(x.dup, cutoff: cut, quality: q) }
+      }
+      expect(run.(:c)).to eq(run.(:ruby)), t.inspect
+    end
+    r = region_of(MB::Sound.noise(seed: 3).filter(:lowpass, cutoff: 300.hz.lfo.at(200..4000), quality: 2.constant, structure: :biquad) * 1)
+    expect(r.program.ops.map(&:class)).to include(MB::Sound::Plan::Op::FilterBiquad)
+    expect(r.kernel_tolerance).to eq(0)
+  end
+
   it 'composes tolerances from kernel names, refusing per-receiver ones' do
     k = MB::Sound::Kernels
     expect(k.composed_tolerance([])).to eq(0)

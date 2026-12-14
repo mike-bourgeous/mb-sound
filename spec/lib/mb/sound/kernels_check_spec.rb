@@ -107,6 +107,9 @@ module KernelCheckExtras
   # the mirror-kernels guard.
   MIRRORS = {}
 
+  # The factories whose planned passes MIRRORS holds.
+  MIRRORED = Set.new
+
   # Runs the block, merging what the plan ops' mirrors called into MIRRORS.
   def recording_mirrors(&block)
     seen = MB::Sound::Plan::Program.record_mirror_kernels(&block)
@@ -183,6 +186,7 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
               KernelCheckExtras.recording_mirrors do
                 MB::Sound::Kernels.with(:check, **(planned ? {} : ONCE)) { GraphSweep.run(graph, size, buffers) }
               end
+              KernelCheckExtras::MIRRORED << name if planned
             rescue => e
               raise e.class, "#{name} (#{planned ? 'planned' : 'unplanned'}, #{size}-sample buffers): #{e.message}", e.backtrace
             end
@@ -237,25 +241,29 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
     # exactly while ops' mirrors called the Tone's complex shapes, within
     # 1e-15, and the narray_log kernels, within 1e-5, so nine plan specs
     # failed in check mode for six weeks unseen.  A plan program now
-    # compares within its ops' declared kernels' tolerances; this fails for
-    # an op kind whose mirror reached a toleranced kernel it doesn't
-    # declare.  It sees what the sweep's planned check-mode runs reach: an
+    # compares within its ops' declared kernels' tolerances, or exactly
+    # where an op declares it is exact despite a toleranced kernel (with a
+    # spec proving it); this fails for an op kind whose mirror reached a
+    # toleranced kernel it declares neither way.  It sees what the sweep's planned check-mode runs reach: an
     # op kind or function the sweep never plans, or a kernel called only
     # outside check mode's Ruby half, goes unseen.)
-    it 'finds every toleranced kernel a plan op mirror calls declared by its op (Op::Base#mirror_kernels)' do
-      unless KernelCheckExtras::MIRRORS.any?
-        # (run alone: the planned sweep, one 128-sample buffer each)
-        GraphSweep.factories.each do |_name, factory|
-          MB::Sound::Plan.enabled = true
-          MB::Sound.seed(1)
-          graph = MB::Sound::Kernels.with(:check) { factory.call(GraphSweep::Context.new) }
-          MB::Sound::Plan.install(graph)
-          KernelCheckExtras.recording_mirrors { MB::Sound::Kernels.with(:check) { GraphSweep.run(graph, 128, 1) } }
-        end
+    it 'finds every toleranced kernel a plan op mirror calls declared by its op (Op::Base#mirror_kernels or #mirror_exact_despite)' do
+      # (factories the examples above didn't run in this process: planned,
+      # one 128-sample buffer each)
+      GraphSweep.factories.each do |name, factory|
+        next if KernelCheckExtras::MIRRORED.include?(name)
+
+        MB::Sound::Plan.enabled = true
+        MB::Sound.seed(1)
+        graph = MB::Sound::Kernels.with(:check) { factory.call(GraphSweep::Context.new) }
+        MB::Sound::Plan.install(graph)
+        KernelCheckExtras.recording_mirrors { MB::Sound::Kernels.with(:check) { GraphSweep.run(graph, 128, 1) } }
+        KernelCheckExtras::MIRRORED << name
       end
       mirrors = KernelCheckExtras::MIRRORS
       expect(mirrors.keys).to include(MB::Sound::Plan::Op::Tone, MB::Sound::Plan::Op::Unary)
       expect(mirrors[MB::Sound::Plan::Op::Unary][:called]).to include(:narray_log, :narray_log2, :narray_log10)
+      expect(mirrors[MB::Sound::Plan::Op::FilterBiquad][:called]).to include(:cookbook_dynamic)
       undeclared = mirrors.select { |_, rec| rec[:undeclared].any? }.map { |k, rec| "#{k.name}: #{rec[:undeclared].join(', ')}" }
       expect(undeclared).to eq([]), "plan op mirrors calling toleranced kernels they don't declare: #{undeclared.join('; ')}"
     end

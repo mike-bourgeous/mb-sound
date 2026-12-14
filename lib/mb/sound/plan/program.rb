@@ -171,7 +171,8 @@ module MB
         # undeclared: [kernel names] } }: the registered kernels each kind of
         # op's mirror called inside check mode's Ruby halves (Kernels.probe),
         # and those with a tolerance (a number above 0, or a per-receiver
-        # method) that the op didn't list in Op::Base#mirror_kernels.  For
+        # method) that the op lists neither in Op::Base#mirror_kernels nor in
+        # #mirror_exact_despite.  For
         # the guard in kernels_check_spec.rb.
         def self.record_mirror_kernels
           outer = Thread.current[MIRROR_PROBE]
@@ -190,7 +191,7 @@ module MB
           rec[:called].concat(names).uniq!
           names.each do |n|
             t = MB::Sound::Kernels.entries.fetch(n).tolerance
-            next if t == 0 || op.mirror_kernels.include?(n)
+            next if t == 0 || op.mirror_kernels.include?(n) || op.mirror_exact_despite.key?(n)
 
             rec[:undeclared] << n unless rec[:undeclared].include?(n)
           end
