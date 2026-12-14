@@ -241,7 +241,15 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
       refused = []
       kit.voices.each do |vname, voice|
         voice.param_info.each_key do |setting|
-          next unless lb.literal?(voice.knobs[setting])
+          v = voice.knobs[setting]
+          if v.is_a?(MB::Sound::GraphNode::Knob) && v.name == :"t/#{vname}/#{setting}"
+            # (a drum machine entry's track has a live knob per setting
+            # already, :"t/kick/decay"; kit-tune-1)
+            checked += 1
+            refused << [vname, setting, 'a build knob'] if session.arrangement.build_knob?(v.name)
+            next
+          end
+          next unless lb.literal?(v)
           t = lb.target(roots, kit, :"#{vname}_#{setting}", all: all)
           knob = lb.knob_name(:t, t, roots, all: all).first
           got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, knob, lb.knob_default(t.param, t.value, lb.kit_range(t)))

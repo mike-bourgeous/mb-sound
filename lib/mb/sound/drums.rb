@@ -223,6 +223,25 @@ module MB
         2.0 ** x
       end
 
+      # A whole kit's tune (kit-tune-1; the +tune:+ of Machine#kit,
+      # TR808.kit, and the kits by kind) as a Float of semitones: a number
+      # (fractions are cents), an Interval (`-6.st`, `35.cents`), or a
+      # param or knob, read now (GraphNode.build_value: a track's knob
+      # :"drums/tune" rebuilds the kit when turned).
+      def kit_tune(value)
+        v = value.is_a?(MB::Sound::Interval) ? value.semitones : (GraphNode.build_value(value) rescue nil)
+        unless v.is_a?(Numeric) && v.real? && v.finite?
+          raise ArgumentError, "A kit's tune is in semitones: a number or an Interval (tune: -6, tune: 35.cents; got #{value.inspect})"
+        end
+        v.to_f
+      end
+
+      # The frequency ratio of +semitones+ (a number): 2 ** (semitones /
+      # 12), exactly 1 at 0.
+      def tune_ratio(semitones)
+        semitones == 0 ? 1 : 2.0**(semitones / 12.0)
+      end
+
       # Checks +knobs+ against a voice's +defaults+ and returns them merged.
       def knobs(voice, defaults, knobs)
         extra = knobs.keys - defaults.keys
@@ -244,4 +263,5 @@ require_relative 'drums/hit'
 require_relative 'drums/machine'
 require_relative 'drums/tr909'
 require_relative 'drums/fits'
+require_relative 'drums/kit_settings'
 require_relative 'drums/installed_kits'

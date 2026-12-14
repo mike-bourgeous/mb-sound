@@ -1184,6 +1184,13 @@ module SessionFuzz
       fx = s.pick(['->(sig) { sig.lp4(1500) }', '-> { it.softclip(0.3, 0.9) }', '-> { _1 * 0.7 }', '[:juno1, -> { it.lp1(3000) }]'])
       "fx :#{t}, #{fx}#{s.on}; fx(:#{t}).to_ruby"
     },
+    ->(s) {
+      # (kit-tune-1) a drum machine entry tuned as a whole and given a
+      # voice's setting on its line, played by one of the drum clips; its
+      # tonal layers move at any buffer size like the untuned kit's
+      kit = s.pick(['L.kit.tr808.tune(-3)', 'L.kit.tr909.tune(4).(kick: { decay: 0.4 })', 'L.kit.tr808.(snare: { tone: 0.8 }).tune(35.cents)'])
+      "bg :#{s.bg_name}, #{kit}.(#{s.pick(DRUMS)}) * 0.5#{s.on}"
+    },
     # (new commands go here, at the end)
   ].freeze
 

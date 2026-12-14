@@ -297,6 +297,12 @@ module MB
           method = call.written || call.name
           name = :"#{voice.name}_#{setting}"
           value = voice.knobs[setting]
+          if value.is_a?(GraphNode::Knob) && value.name
+            # (a drum machine entry's track has a knob per drum setting
+            # already, :"drums/kick/decay"; kit-tune-1)
+            raise Error, "#{name} of #{method} is the track's knob #{value.name.inspect} already: turn #{value.name.inspect}, " \
+                         "#{RubyValue.text(value.value) || value.value}, or learn #{value.name.inspect}"
+          end
           raise not_a_number(name, method, value, nil) unless literal?(value)
           kw = call.kwargs.keys.find { |k| kit_voice_name(kit, call, k) == voice.name } || voice.name
           nth = keys_of(roots, method, all: all).index(key) or raise Error, "#{method} isn't in the track's graph"
@@ -343,14 +349,8 @@ module MB
         def kit_range(t)
           return nil unless t.kind == :call && t.slot[0] == :kw && t.slot[2]&.length == 1 && t.param.to_s.end_with?("_#{t.slot[2][0]}")
           return t.range if t.range
-          setting = t.slot[2][0]
-          v = Param.magnitude(t.value).to_f rescue (return nil)
-          case setting
-          when :tone, :snappy, :punch, :drive, :attack, :sigh then 0.0..1.0
-          when :level then 0.0..2.0
-          when :tune then v.abs < 30 ? -24.0..24.0 : 20.0..2000.0
-          when :decay then Param.name_entry(:decay)&.dig(:range)
-          end
+          # (one rule with a track's kit knobs: Drums::KitSettings.range)
+          Drums::KitSettings.range(t.slot[2][0], t.value)
         end
 
         # [slot, value] for a setting +param+ of +node+ that +call+ (the

@@ -118,7 +118,7 @@ One compander core (`GraphNode::Dynamics`, `fast_dynamics`, exact mirrors): a dB
 
 ### [Drum machines](drums.md)
 
-`tr808(source, **knobs)` and `tr909(source, **knobs)` (`lib/mb/sound/drums.rb`, `drums/`) are `Drums::Kit`s of resonator, metal-bank, noise, and sample voices, played by a grid `Sequence::Kit` or any MIDI source, with per-voice knob Hashes, accents, chokes, flams, and `outputs: :separate`.  The kit builder (`kit { voice :kick do |h| ... end; choke ... }`, `Drums::Machine`/`Builder`/`Hit`) makes custom kits that tracks, recording, and swaps treat like an 808.  Idle voices sleep on the 800-sample `Synth::SKIP_GRID`, wake on the exact hit, end on exact frames, and catch their noise up, so output is the same at any buffer size (delay-sleep-1).  Voice settings bind as live knobs (`bind :drums, tr909: :kick_decay`; kit-live-1).  Hits follow pitch and reverse marks (`Hit#pitch_mark`).  Kits borrow shipped designs: `borrow :fit909_kick`, the fitted 909 kick (`L.kit.fit909_kick`).
+`tr808(source, **knobs)`, `tr909(source, **knobs)`, and kit builder designs (`kit { voice :kick do |h| ... end }`, `Drums::Machine`/`Hit`) are `Drums::Kit`s of resonator, metal, noise, and sample voices played by grids or MIDI, with per-voice knob Hashes, accents, chokes, flams, `outputs: :separate`; idle voices sleep on the 800-sample grid (same output at any buffer size).  Any kit tunes as a whole on its creation line (`track :drums, L.kit.tr909.tune(-6)`), takes voice settings without a clip (`L.kit.tr909.(kick: { decay: 0.8 })`), and `.transpose(2)` moves rhythms onto other drums; drum machine tracks get `:"drums/tune"` and per-drum knobs (`:"drums/kick/decay"`).  Fitted voices: `L.kit.fit909_kick`.
 
 ### [Sampler](sampler.md)
 

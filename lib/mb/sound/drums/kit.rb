@@ -32,7 +32,13 @@ module MB
         # +:design_voices+ names every voice the kit's design has, also those
         # this kit wasn't built with because its source doesn't play them
         # (see #design_voice?).
-        def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, pitched: false, reversed: false, silent: [], design_voices: nil, sample_rate: 48000)
+        #
+        # +tune+ is what the kit's whole tune was built from (a number, or
+        # the track's knob :"drums/tune"; see Machine#kit): a knob shows as
+        # the kit's param (#param_info), so the inspector and a control
+        # surface's DESIGN page list it with the voices' settings.
+        def initialize(voices, machine:, clip_notes: nil, velocity_curve: nil, flams: false, pitched: false, reversed: false, silent: [], design_voices: nil, sample_rate: 48000,
+                       tune: 0)
           raise ArgumentError, 'A drum kit needs at least one voice' if voices.empty?
 
           @clip_notes = clip_notes&.uniq&.freeze
@@ -52,6 +58,15 @@ module MB
           @buf = nil
           @copier = nil
           @node_type_name = "#{machine} kit"
+          @tune = tune
+        end
+
+        # The kit's own settings for the inspector: its whole tune when a
+        # knob gave it (a track's :"drums/tune", read while the kit built;
+        # kit-tune-1), else none (each voice lists its own settings).
+        def param_info
+          return {}.freeze unless @tune.is_a?(GraphNode)
+          { tune: GraphNode::Traversable.describe_param(@tune) }.freeze
         end
 
         # A Proc building this kit again from another source (+source+,
