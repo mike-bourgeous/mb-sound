@@ -118,12 +118,15 @@ module MB
         # +idle+ is true when the track is not playing: the info is of
         # what it will play (Arrangement#idle_graph).
         InspectInfo = Data.define(:track, :tracks, :knobs, :nodes, :node, :code, :error, :loose, :hidden, :voices, :voice, :unfit, :document, :voice_knobs,
-                                  :build_knobs, :instrument, :idle) do
+                                  :build_knobs, :instrument, :idle, :insert_knobs) do
+          # (+insert_knobs+: { knob name => effect number } for the +loose+
+          # knobs a track's effect insert reads, TRACK FX's, such as a
+          # delay's feedback amount read through arithmetic)
           def initialize(track:, tracks:, knobs:, nodes:, node:, code:, error:, loose: nil, hidden: {}.freeze, voices: [].freeze, voice: nil, unfit: 0, document: nil,
-                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false)
+                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false, insert_knobs: {}.freeze)
             super(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: node, code: code, error: error, loose: loose || knobs,
                   hidden: hidden, voices: voices, voice: voice, unfit: unfit, document: document, voice_knobs: voice_knobs, build_knobs: build_knobs,
-                  instrument: instrument, idle: idle)
+                  instrument: instrument, idle: idle, insert_knobs: insert_knobs)
           end
 
           # The selected NodeInfo, or nil.
@@ -230,7 +233,7 @@ module MB
             InspectInfo.new(track: track, tracks: tracks, knobs: entry[:knobs], nodes: nodes, node: sel, code: entry[:code], error: nil,
                             loose: entry[:loose], hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
                             voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
-                            idle: idle)
+                            idle: idle, insert_knobs: entry[:insert_knobs])
           rescue StandardError => e
             info = InspectInfo.new(track: track, tracks: tracks || [].freeze, knobs: entry&.[](:knobs) || [].freeze, nodes: entry&.[](:nodes) || [].freeze,
                                    node: nil, code: entry&.[](:code), error: "#{e.class}: #{e.message}".freeze)
@@ -560,6 +563,7 @@ module MB
           {
             nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map(&:last).freeze,
             knobs: knobs.freeze, loose: knobs.reject { |k| shown[k] }.freeze, hidden: cls.hidden, voices: voices, unfit: cls.unfit.length,
+            insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,
             code: code.empty? ? nil : code, capped: capped, voice_knobs: cls.voice_knobs, build_knobs: build_knobs.freeze,
             document: (Arrangement::LiteralBinding.document(roots) rescue nil)&.name&.then { |n| "#{n}".freeze }, # (a new String: a name from document text carries GraphIO::FileGuard's mark)
           }

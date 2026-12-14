@@ -133,6 +133,17 @@ module MB
               end
             end
           end
+          # (knobs the insert reads that no row shows, a delay's feedback
+          # amount through arithmetic: after their effect's params)
+          info.insert_knobs.each do |kn, link|
+            next if seen[kn]
+
+            seen[kn] = true
+            list = out[:track_fx]
+            at = list.rindex { |_, _, l| l && l <= link }
+            leaf = (Session::Name[kn].leaf rescue nil) || kn
+            list.insert(at ? at + 1 : 0, [Binding.new(knob: kn, label: leaf.to_s, param: nil), 'knob', link])
+          end
           distinct_labels(out)
           UI::Inspect::SECTIONS.to_h { |s| [s, out[s].map(&:first).freeze] }.reject { |_, v| v.empty? }
         end
