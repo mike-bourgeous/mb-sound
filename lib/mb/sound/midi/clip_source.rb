@@ -75,6 +75,8 @@ module MB
           @clip = clip
           @follow_key = follow_key
           @key_chains = nil # (see #key_note_on)
+          @key_clip = nil # (see #clip_written_key)
+          @written_key = nil
           @param_nodes = clip.param_nodes.freeze
           @channel = channel
           @transport = transport
@@ -449,8 +451,18 @@ module MB
 
         # The timeline position of the current clip position.
         def key_position_now
-          return nil unless @follow_key && @clip.key
+          return nil unless @follow_key && clip_written_key
           @clock ? transport.position : @clip_position + @origin
+        end
+
+        # The key the playing clip is written in (Sequence::Keyed.key_of),
+        # read once per clip: never through Clip#key, which the recipe
+        # recorder would record as a DSL call on every read.
+        def clip_written_key
+          c = @clip
+          return @written_key if c.equal?(@key_clip)
+          @key_clip = c
+          @written_key = Sequence::Keyed.key_of(c)
         end
 
         # Note +value+ of the playing clip as it sounds at timeline position
@@ -460,7 +472,7 @@ module MB
         # changes queued to land by then); as written for atonal clips,
         # without a position, or with +follow_key+ false.
         def key_note(value, pos)
-          wk = @clip.key
+          wk = clip_written_key
           return value if wk.nil? || pos.nil? || !@follow_key || !value.is_a?(Numeric)
           k = Generative::KeyFollow.key_at(pos, transport)
           return value if wk.same?(k)
@@ -808,7 +820,7 @@ module MB
               seconds = event.flam.is_a?(Numeric) && event.flam > 0 ? event.flam.to_f : @flam_lead
               lead = MB::M.max((seconds * @flam_rate).round, 1) / @flam_rate
               step = from + Sequence::TempoMap.seconds_for(time - wn_from, wnps)
-              note = @follow_key && @clip.key ? key_note_on(event.value, time + @origin) : event.value
+              note = @follow_key && clip_written_key ? key_note_on(event.value, time + @origin) : event.value
               e = Event.note_on(note, event.velocity, channel: @channel, time: MB::M.max(step - lead, from), pitch: event.pitch, flam: event.flam, reverse: event.reverse)
               @flam_queue << [e, step]
             end
@@ -1032,7 +1044,7 @@ module MB
                     @clip.edges(wn_from, wn_to, early: early, fills: fills)
                   end
           arm_quiet(to, wn_to, wnps) if @flam_lead.nil? && @clock.nil? && self.class.quiet_reads
-          keyed = @follow_key && @clip.key
+          keyed = @follow_key && clip_written_key
           out = found.empty? ? Stream::NO_EVENTS : found.filter_map { |time, type, event, cycle|
             t = from + Sequence::TempoMap.seconds_for(time - wn_from, wnps)
             if type == :on

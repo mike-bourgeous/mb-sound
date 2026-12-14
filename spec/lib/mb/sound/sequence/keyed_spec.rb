@@ -245,6 +245,21 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
       end
     end
 
+    it 'reads the written key on the render path without recording recipe calls (train 84: Clip#key is a recorded DSL method)' do
+      recipe = MB::Sound::GraphNode::Recipe
+      calls = []
+      sampling = false
+      allow(recipe).to receive(:call).and_wrap_original { |m, *args, **kwargs, &block|
+        calls << [args[0].class, args[1]] if sampling
+        m.call(*args, **kwargs, &block)
+      }
+      render(riff.key(:f).loop, bars: 2) {
+        MB::Sound.key(:d, at: MB::Sound.bar(2))
+        sampling = true
+      }
+      expect(calls.tally).to eq({})
+    end
+
     it 'swaps a keyed clip in at a key change on the same bar' do
       d_riff = MB::Sound.seq(MB::Sound::D3, MB::Sound::E3, key: :d).n4.loop
       out = render(riff.key(:f).loop, bars: 3) {

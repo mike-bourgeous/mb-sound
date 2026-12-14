@@ -36,7 +36,7 @@ module MB
         k = Sequence::Keyed.for(s.events, key)
         return s if k.nil?
 
-        if items.any? { |i| i.is_a?(Sequence::Clip) && i.key && i.key != k }
+        if items.any? { |i| i.is_a?(Sequence::Clip) && (ik = Sequence::Keyed.key_of(i)) && ik != k }
           s = Sequence::Seq.new(items.map { |i| i.is_a?(Sequence::Clip) ? Sequence::Keyed.moved_into(i, k) : i }, seed: seed)
         end
         # (the implied key prints with the call, so the graph rebuilds in
