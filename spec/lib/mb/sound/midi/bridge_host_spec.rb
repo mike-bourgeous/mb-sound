@@ -16,6 +16,9 @@ module BridgeHostSpec
     # False while it is "unplugged" (the host's watch asks).
     attr_accessor :present
 
+    # True while its port refuses writes (an API's error), listed or not.
+    attr_accessor :refusing
+
     def initialize
       @queue = Queue.new
       @written = []
@@ -44,6 +47,8 @@ module BridgeHostSpec
 
     # (the output side; an unplugged device answers nothing)
     def write(bytes)
+      raise IOError, 'the port refused the write (synthetic)' if @refusing
+
       b = bytes.is_a?(String) ? bytes.bytes : bytes.to_a
       @written << b
       return unless @present
@@ -274,14 +279,18 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'when its device goes away') do
     MB::Sound::MIDI::Input.new(connect: 'surface', api: :bridge).tap { |i| @clients << i }
   end
 
+  # (the host's watch looks at its next pass, not its next second:
+  # PortWatch#look!, so no wait races a 1 s poll on the wall clock)
   def unplug(dev, pr)
     dev.present = false
+    pr[:host].look_now!
     wait_until!('the hub to hear it', timeout: 3, poll: 0.005) { b.gone?('synthetic:surface 20:0') }
     expect(pr[:host].device_gone).to eq(gone)
   end
 
-  def plug(dev)
+  def plug(dev, pr = @pairs.last)
     dev.present = true
+    pr[:host].look_now!
     wait_until!('the hub to hear it', timeout: 3, poll: 0.005) { !b.gone?('synthetic:surface 20:0') && !b.port_names(:input).empty? }
   end
 
@@ -310,9 +319,16 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'when its device goes away') do
     expect(dev.written.length).to eq(n + 1)
   end
 
+  # (it failed twice under load waiting 3 s for the input to hear it,
+  # after `t.join(5)`, which returns quietly when the upload is still
+  # running: the spec then read the input on its own thread while the
+  # upload's thread read it too, and the input's line reading is not made
+  # for two threads.  Now it waits on states in order: the host has it
+  # gone, the upload has ended, then the input says so; the host's watch
+  # looks at once instead of at its next poll)
   it 'fails an upload in flight at once with the reason, not after a reply timeout' do
     dev = BridgeHostSpec::Device.new
-    bridge(dev)
+    pr = bridge(dev)
     i = open_input
     o = open_output
     text = "$rev F1\n$preset\n" + (1..466).map { |k| "  .name 'line #{k}'" }.join("\n") + "\n$end\n"
@@ -325,9 +341,30 @@ RSpec.describe(MB::Sound::MIDI::Bridge::Host, 'when its device goes away') do
     t = Thread.new { send.run }
     wait_until!('some lines', timeout: 5, poll: 0.002) { dev.written.length >= 20 }
     unplugged = MB::U.clock_now
-    expect { dev.present = false; t.join(5); wait_until!('the input to hear it', timeout: 3, poll: 0.005) { i.read_raw; i.device_gone } }.to output(/the bridge's host says #{Regexp.escape(gone)}/).to_stderr
+    expect do
+      dev.present = false
+      pr[:host].look_now!
+      wait_until!('the host to see it', timeout: 3, poll: 0.002) { pr[:host].device_gone }
+      wait_until!('the upload to end', timeout: 10, poll: 0.005) { !t.alive? }
+      wait_until!('the input to hear it', timeout: 3, poll: 0.005) { i.read_raw; i.device_gone }
+    end.to output(/the bridge's host says #{Regexp.escape(gone)}/).to_stderr
     expect(MB::U.clock_now - unplugged).to be < MB::Sound::MIDI::Bridge::VERDICT_TIMEOUT
     expect(send.status).to match(/failed after \d+ of 469 messages .*(refused by the bridge: |no reply: the bridge's host says )#{Regexp.escape(gone)}/)
+  end
+
+  it 'marks the device gone at the first write its port refuses, without waiting for the watch' do
+    dev = BridgeHostSpec::Device.new
+    pr = bridge(dev)
+    o = open_output
+    o.write([0x90, 60, 100])
+    dev.refusing = true # (still listed: only the failed write can tell)
+    o.write([0x90, 61, 100]) # (refused on the host's side)
+    wait_until!('the host to mark it', timeout: 3, poll: 0.002) { pr[:host].device_gone }
+    expect(dev.present).to eq(true) # (the watch saw it listed: only the failed write told)
+    expect(pr[:host].device_gone).to include('its port refused a write: the port refused the write (synthetic)')
+    expect(pr[:host_err].string).to include('its port refused a write')
+    wait_until!('the hub to hear it', timeout: 3, poll: 0.005) { b.gone?('synthetic:surface 20:0') }
+    expect { o.write([0x90, 62, 100]) }.to raise_error(b::DeviceGone, /its port refused a write/)
   end
 
   it 'tells a client that only listens, and two clients alike' do
