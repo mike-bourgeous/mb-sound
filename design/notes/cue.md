@@ -3,12 +3,14 @@
 <!-- summary -->
 `cue :acid, sound` (console `CueMethods`, `Session::Cue`, `Arrangement::Cue`) plays a part on CUE (headphones) only, as player `:"acid/cue"`, in time with the set; `launch :acid` renames that same Player to `:acid` on its exact landing frame, ramping MAIN in and CUE out over `fade:`; `cue :drums` pre-listens a playing part (PFL), `cue :drop` cues a scene's changed tracks; `uncue`, `cues`.
 CUE is dry (pre-bus, pre-master) and never reaches renders, stems, or taps; phones blend with knobs `:phones`/`:cue_mix`, and `cue_output` puts CUE on channels 3-4, split left/right, or off.
+A track's cue copy follows its patch and `fx` at once (`Arrangement::BuildCopies`, the check armed monitors use), so `launch` brings the current sound.
 <!-- /summary -->
 
 ## Quick reference
 
 - `cue :acid, sound` (CUE only), `cue :drums` (pre-listen), `cue :drop` (a scene's changed tracks), `launch :acid` (to MAIN at the launch point), `uncue`, `cues`.
 - Phones: knobs `:phones` and `:cue_mix` (`cue_mix 0.3, save: true`); `cue_output :split` and the other outputs below.
+- A track's copy `:"x/cue"` is rebuilt (carrying its notes) when `fx`, `track`, `bind`, a build knob, or undo changes its build: `BuildCopies#sync_copies`, `#copy_problems`.
 - CUE never reaches renders, stems, or taps.  Spec `spec/lib/mb/sound/session/cue_spec.rb`; help `help :cue`.
 
 Branch cue-1 (2026-10-18).  The maintainer picked "CUE/MAIN staging now" from the never-asked terminal UI study questions (`research-terminal-ui`, README "Staging: CUE and MAIN"): a DJ-style cue path, so a part can be heard in the headphones, in time with the set, before the audience hears it.  The summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
@@ -58,6 +60,8 @@ Scenes (`Arrangement::Cue#cue_scene`, `#launch_cued_scene`): `cue :drop` cues ea
 For tracks the Arrangement adopts the cued clip as the track's clip (`Arrangement::Cue#adopt_cue`), so scenes and listings know what the track plays.  `launch` with nothing cued raises (live: `live_error`).
 
 PFL: `cue :x` on a playing player ramps its CUE gain to 1 (declick), MAIN unchanged; `uncue :x` back to 0.  A graph replacing `:x` keeps the PFL (it belongs to the name, like mutes).
+
+A cued track's copy follows the track's build (arm-monitor-fx-1, 2026-12-13; the maintainer: "Add to this branch"): `fx`, a redefinition, `bind`, a build knob's turn, and undo or redo of any of them rebuild `:"x/cue"` at once, carrying its running state so its notes play on, and a launch then takes the rebuilt copy to MAIN.  Before, the copy (and MAIN after the launch) kept the effects and patch it was cued with.  The check is the one armed monitors use, `Arrangement::BuildCopies#sync_copies` (arrangement.md, "Copies follow the track's build"): the copy's graph remembers the track's build revision (`Cue#start_cue_copy`), and a copy with an older one is rebuilt by `Cue#refresh_cue`; a cue given a graph (`cue :acid, sound`) has no revision and is left alone.  Undo brings the old copy back as undo brings back any graph: its held note sounds again from the next note-on.  Spec: cue_spec ("rebuilds a cued track's copy ..."); arm_state_spec's walk cues, launches, and uncues.
 
 ## Undo, takes, exactness
 
