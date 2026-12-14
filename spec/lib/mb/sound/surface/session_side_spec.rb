@@ -428,8 +428,8 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(s.arrangement.tracks[:pad].fx.length).to eq(3) # (nothing changed)
 
       # (the effect's declared knobs turn)
-      tone = s.knob_named(:"dub_echo/tone")
-      space = s.knob_named(:"dub_echo/space")
+      tone = s.knob_named(:"pad/fx/tone")
+      space = s.knob_named(:"pad/fx/space")
       MB::Sound::Session.with_context(session: s) do
         model.input(:fader6, :value, 0.25)
         model.input(:fader7, :value, 0.75)

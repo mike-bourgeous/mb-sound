@@ -135,6 +135,10 @@ module GraphSweep
         c.sig.feedback { |fb, input| input + fb.delay(40.samples).freq_shift(c.mod(-200, 300), mix: c.mod(0.5, 1, 2)).filter(:lowpass, cutoff: 3000, quality: 0.7) * 0.6 }
       }],
       ['delay insert freq_shift', ->(c) { c.sig.delay(0.002, feedback: 0.6) { |d| d.freq_shift(-45) } }],
+      # (freq-shift-dc-1: the DC blocker's SVF op before the shifter's)
+      ['feedback freq_shift dc_block (an offset on the loop)', ->(c) {
+        c.sig.feedback { |fb, input| input + 0.1 + fb.delay(40.samples).freq_shift(c.mod(-200, 300), dc_block: 20) * 0.6 }
+      }],
     ]
     biquads + ladders + shifters
   end
@@ -694,6 +698,7 @@ module GraphSweep
         c.sig.freq_shift(120) + c.sig.freq_shift(c.mod(-300, 300, 3), mix: c.mod(0, 1, 2)) + c.sig.freq_shift(40, output: :down) +
           c.sig.freq_shift(c.mod(-20, 20, 2), output: MB::Sound.channels(:up, :down)).mixdown + c.stereo_sig.freq_shift(MB::Sound.channels(3, -7)).mixdown +
           c.sig.freq_shift(c.notes.freq / 8) +
+          (c.sig + 0.2).freq_shift(c.mod(-90, 90, 2), dc_block: true, mix: c.mod(0, 1, 3)) +
           c.sig.shifted(300) { |s| s.phaser(:barberpole, rate: 3) } +
           c.sig.freq_shift(MB::Sound.channels(200, 260), back: c.mod(150, 250, 2), mix: c.mod(0, 1, 3)) { |s| s.lp1(3000) }.mixdown +
           c.stereo_sig.shifted(c.mod(50, 400, 2)) { |s| s.flanger(:steel) }.mixdown

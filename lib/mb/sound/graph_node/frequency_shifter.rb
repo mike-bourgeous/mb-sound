@@ -27,6 +27,14 @@ module MB
       # (1, the default).  Frequencies shifted past Nyquist fold back down;
       # frequencies shifted below 0 Hz fold back up (as on analog shifters).
       #
+      # +dc_block+ (freq-shift-dc-1; default false) highpasses the input
+      # before the network: a constant offset would otherwise come out as
+      # a tone at the shift (0.1 of DC through a 100 Hz shift: a -17 dBFS
+      # 100 Hz tone), and inside feedback loops it would climb each pass.
+      # true blocks below DC_CUTOFF (5 Hz, the one-pole highpass #hp1 and
+      # #chebyshev use), a number below that many Hz.  The dry part of
+      # +mix+ is the blocked input too (one filter, in and out of loops).
+      #
       # The kernel is MB::Sound::FastFilter.freq_shift (Ruby mirror
       # .process_ruby); the output is the same at any buffer size.  Ends
       # when the input or a node setting ends.  A plan boundary.
@@ -39,6 +47,10 @@ module MB
         # (the allpass states and the oscillator's phase move to a rebuilt
         # shifter: #carry_adopt)
         node_traits memory: :short, carry: :adopt
+
+        # The cutoff (Hz) of `dc_block: true`: a one-pole highpass
+        # (Filter::SVF :highpass1p), as GraphNode::Chebyshev's DC blocker.
+        DC_CUTOFF = Chebyshev::DC_CUTOFF
 
         # Shift directions: :up adds +hz+, :down subtracts it.
         DIRECTIONS = %i[up down].freeze
@@ -56,9 +68,13 @@ module MB
         # :up or :down.
         attr_reader :direction
 
+        # The DC blocker's cutoff in Hz, or nil when off (see the class
+        # description).
+        attr_reader :dc_block
+
         # Creates a shifter moving +input+'s frequencies by +hz+ (see the
         # class description; a Pitch is its frequency).
-        def initialize(input, hz, direction: :up, mix: 1.0, sample_rate: nil)
+        def initialize(input, hz, direction: :up, mix: 1.0, dc_block: false, sample_rate: nil)
           raise ArgumentError, "Frequency shifter input must be a graph node (got #{input.inspect})" unless input.respond_to?(:sample)
           unless DIRECTIONS.include?(direction)
             raise ArgumentError, "Frequency shifter direction is #{DIRECTIONS.map(&:inspect).join(' or ')} (got #{direction.inspect})"
@@ -71,6 +87,10 @@ module MB
           @hz = setting(hz, 'hz')
           @mix = setting(mix, 'mix')
           raise ArgumentError, "Frequency shifter mix is 0..1 (got #{@mix})" if @mix.is_a?(Float) && !(0..1).cover?(@mix)
+
+          @dc_block = self.class.dc_cutoff(dc_block)
+          @dc_filter = @dc_block && MB::Sound::Filter::SVF.new(:highpass1p, @sample_rate, @dc_block)
+          @dc_buf = nil
 
           @hilbert = MB::Sound::Filter::HilbertIIR.new(sample_rate: @sample_rate)
           @coeffs = @hilbert.allpass_coefficients
@@ -95,6 +115,7 @@ module MB
           f = trimmed(f, n)
           m = trimmed(m, n)
 
+          x = block_dc(x) if @dc_filter
           @out = Numo::SFloat.zeros(n) if @out.nil? || @out.length != n
           Kernels.freq_shift(@out, x, f, @sign, m, @coeffs, @state, @sample_rate)
         end
@@ -106,7 +127,12 @@ module MB
         # repeat once more.  Outside loops the shifter stays a plan
         # boundary.
         def loop_describe(p)
-          p.freq_shift(self, p[@input], hz: p[@hz], mix: p[@mix])
+          a = p[@input]
+          if @dc_filter
+            f = @dc_filter
+            a = p.svf(f, a, cutoff: p[f.cutoff], quality: p[f.quality], gain: p[f.gain || 1.0])
+          end
+          p.freq_shift(self, a, hz: p[@hz], mix: p[@mix])
         end
 
         # The kernel's settings and state for loop programs: [sign,
@@ -124,6 +150,25 @@ module MB
         def carry_adopt(old)
           return unless old.state_size == @state.length
           NodeTraits.swap_contents(@state, old.loop_kernel_args[2])
+          old_dc = old.instance_variable_get(:@dc_filter)
+          if @dc_filter && old_dc
+            NodeTraits.swap_contents(@dc_filter.instance_variable_get(:@state), old_dc.instance_variable_get(:@state))
+          end
+        end
+
+        # The DC blocker's cutoff in Hz for +value+ (false or nil: off,
+        # true: DC_CUTOFF, or a positive number of Hz), or nil when off.
+        def self.dc_cutoff(value)
+          case value
+          when nil, false then nil
+          when true then DC_CUTOFF
+          when Numeric
+            hz = value.to_f
+            return hz if value.real? && hz.finite? && hz > 0
+            raise ArgumentError, "freq_shift dc_block: is true or a positive cutoff in Hz (got #{value.inspect})"
+          else
+            raise ArgumentError, "freq_shift dc_block: is true (#{DC_CUTOFF} Hz) or a cutoff in Hz, e.g. dc_block: 20 (got #{value.inspect})"
+          end
         end
 
         # The length of the kernel state (for #carry_adopt).
@@ -136,6 +181,7 @@ module MB
           super
           @hilbert.sample_rate = @sample_rate
           @coeffs = @hilbert.allpass_coefficients
+          @dc_filter&.sample_rate = @sample_rate
           self
         end
 
@@ -168,13 +214,15 @@ module MB
         # Clears the network's states and restarts the oscillator at phase 0.
         def reset
           @state.fill(0)
+          @dc_filter&.reset
           self
         end
 
         def to_s
           hz = @hz.is_a?(Float) ? "#{MB::M.sigfigs(@hz, 4)} Hz" : 'node Hz'
           mix = @mix.is_a?(Float) ? (@mix == 1 ? '' : ", mix #{MB::M.sigfigs(@mix, 3)}") : ', mix node'
-          "FrequencyShifter #{@direction} #{hz}#{mix}"
+          dc = @dc_block ? ", DC block #{MB::M.sigfigs(@dc_block, 3)} Hz" : ''
+          "FrequencyShifter #{@direction} #{hz}#{mix}#{dc}"
         end
 
         # The Ruby mirror of MB::Sound::FastFilter.freq_shift (same
@@ -302,6 +350,16 @@ module MB
           return value.to_f if value.is_a?(Numeric) && value.real? && value.finite?
           return value.get_sampler if value.respond_to?(:sample)
           raise ArgumentError, "Frequency shifter #{name} must be a finite number or a node (got #{value.inspect})"
+        end
+
+        # +x+ highpassed by the DC blocker, in a buffer of this node's own
+        # (the input's buffer may be shared and frozen).
+        def block_dc(x)
+          n = x.length
+          @dc_buf = Numo::SFloat.zeros(n) if @dc_buf.nil? || @dc_buf.length != n
+          Kernels.copy(@dc_buf, x.is_a?(Numo::SComplex) || x.is_a?(Numo::DComplex) ? x.real : x)
+          @dc_filter.process(@dc_buf.inplace!)
+          @dc_buf.not_inplace!
         end
 
         def ended_input?(v)

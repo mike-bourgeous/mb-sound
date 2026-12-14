@@ -134,7 +134,7 @@ module MB
           graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
             g = patch.call(source)
             stage = :fx
-            apply_checked(fx, g, link)
+            apply_checked(fx, g, link, name)
           }
           if (wide = wide_error(name, graph, fx, what))
             Internal.restore_rng(start[0], start[1])
@@ -186,7 +186,7 @@ module MB
               GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) {
                 g = patch.call(source)
                 stage = :fx
-                apply_checked(fx, g, link)
+                apply_checked(fx, g, link, name)
               }
             end
           end
@@ -201,11 +201,15 @@ module MB
 
         # +graph+ through effect chain +fx+ (Fx.apply), one link at a time,
         # each noted in +link+ (an Array) while it builds, so an error can
-        # name the link that raised.
-        def apply_checked(fx, graph, link)
-          (fx || []).each_with_index.reduce(graph) { |g, (f, i)|
-            link[0] = f
-            Fx.call_link(f, g, i).tap { |out| check_fx_result(out) }
+        # name the link that raised; built as track +name+'s insert, as
+        # Track#build builds it (Fx.for_track: library effects' params are
+        # its knobs).
+        def apply_checked(fx, graph, link, name)
+          Fx.for_track(name, @session, fx) {
+            (fx || []).each_with_index.reduce(graph) { |g, (f, i)|
+              link[0] = f
+              Fx.call_link(f, g, i).tap { |out| check_fx_result(out) }
+            }
           }
         end
 

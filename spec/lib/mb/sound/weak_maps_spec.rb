@@ -37,6 +37,7 @@ RSpec.describe('weak maps in lib/') do
     'library/entry.rb LAZY_PARAMS' => "an entry's Params (names, ranges, defaults)",
     'arrangement/track_knobs.rb @player_documents' => 'per Session, track names to document paths (strings)',
     'arrangement/track_knobs.rb @preset_values' => "a knob's preset default (a number)",
+    'arrangement/track_knobs.rb @insert_spec_cache' => "an effect entry's InsertParams: Params and Procs made from its settings, never the entry",
     'arrangement.rb @copy_revs' => "per Arrangement, a track copy's graph input (an armed monitor, a cue copy) to the track's build revision (an Integer)",
     'sampler/sf2.rb @owners' => 'the Font that an instrument copy keeps cached; the Font caches the uncopied instrument, never the copy (SF2.keep)',
   }.freeze
