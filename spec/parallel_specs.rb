@@ -4,9 +4,10 @@
 #
 # Files are split by their last measured times (tmp/spec_file_times.json,
 # written after every parallel run; file sizes stand in for files without
-# a time), longest first into the least loaded process.  Each process
-# writes progress to tmp/parallel/N.log and per-example JSON to
-# tmp/parallel/N.json.  Spec processes already work side by side (per-process
+# a time), longest first into the least loaded process.  Each run gets its
+# own folder, tmp/parallel/<date>-<time>-<pid>/ (tmp/parallel/latest points
+# at the newest; the last RunDirs::KEEP are kept), where each process writes
+# progress to N.log and per-example JSON to N.json.  Spec processes already work side by side (per-process
 # temp dirs and coverage files; JACK specs take turns through a lock file).
 require 'json'
 require 'yaml'
@@ -14,6 +15,7 @@ require 'fileutils'
 require 'etc'
 require 'rbconfig'
 require_relative 'support/source_watch'
+require_relative 'run_dirs'
 
 module ParallelSpecs
   ROOT = File.expand_path('..', __dir__)
@@ -201,18 +203,17 @@ module ParallelSpecs
     sources_before = SourceWatch.snapshot
     files = spec_files(patterns)
     groups = partition(files, count)
-    FileUtils.rm_rf(OUT_DIR)
-    FileUtils.mkdir_p(OUT_DIR)
+    out_dir = RunDirs.fresh(OUT_DIR)
     scale, why = budget_scale(count)
     puts "spec:parallel: #{why}" if why
 
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    puts "spec:parallel: #{files.length} files in #{groups.length} processes (expected #{groups.map { |_, l| l.round }.join(', ')} s; logs in #{OUT_DIR.delete_prefix("#{ROOT}/")})"
+    puts "spec:parallel: #{files.length} files in #{groups.length} processes (expected #{groups.map { |_, l| l.round }.join(', ')} s; logs in #{out_dir.delete_prefix("#{ROOT}/")})"
     pids = groups.each_with_index.map do |(group, _), i|
-      log = File.join(OUT_DIR, "#{i}.log")
-      json = File.join(OUT_DIR, "#{i}.json")
-      env = { 'MB_SOUND_WARNINGS_REPORT' => File.join(OUT_DIR, "#{i}.warnings.json"), 'MB_SOUND_RSS_REPORT' => File.join(OUT_DIR, "#{i}.rss.json"),
-              'MB_SOUND_TRANSPORT_REPORT' => File.join(OUT_DIR, "#{i}.transport.json") }
+      log = File.join(out_dir, "#{i}.log")
+      json = File.join(out_dir, "#{i}.json")
+      env = { 'MB_SOUND_WARNINGS_REPORT' => File.join(out_dir, "#{i}.warnings.json"), 'MB_SOUND_RSS_REPORT' => File.join(out_dir, "#{i}.rss.json"),
+              'MB_SOUND_TRANSPORT_REPORT' => File.join(out_dir, "#{i}.transport.json") }
       # (SafeJsonFormatter: a non-UTF-8 string can't lose the report)
       Process.spawn(env, 'bundle', 'exec', 'rspec', '--require', './spec/support/safe_json_formatter.rb',
                     '--format', 'progress', '--format', 'SafeJsonFormatter', '--out', json, *extra_args, *group,
@@ -221,7 +222,7 @@ module ParallelSpecs
     statuses = pids.map { |pid| Process.wait2(pid).last }
     wall = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 
-    ok = report(groups.map(&:first), statuses, wall, budget_scale: scale, load: LoadWatch.between(load_before, LoadWatch.snapshot))
+    ok = report(groups.map(&:first), statuses, wall, out_dir: out_dir, budget_scale: scale, load: LoadWatch.between(load_before, LoadWatch.snapshot))
     edits = SourceWatch.message(SourceWatch.changed(sources_before))
     edits.each { |l| puts l }
     $stdout.flush
