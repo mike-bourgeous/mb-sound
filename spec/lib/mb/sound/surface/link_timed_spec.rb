@@ -1,6 +1,6 @@
 require_relative '../../../../support/fake_surface'
 
-# A surface's feedback on JACK goes timed (MIDI::Feedback, #write_at): a
+# A surface's feedback on JACK goes timed (MIDI::Feedback, #write_group_at): a
 # motor follow's positions reach the unit spaced as they were made instead
 # of in one burst at the start of each cycle (the maintainer's choice,
 # 2026-12-14), at a 1024-frame period, where plain writes gave ~47 bursts
@@ -41,7 +41,7 @@ RSpec.describe(MB::Sound::Surface::Link, 'on JACK at a 1024-frame period') do
     follower = MB::Sound::Surface::MotorFollower.new(@link.model)
     written = []
     out = @link.feedback.output
-    allow(out).to receive(:write_at).and_wrap_original { |m, *a| written << a.first if a[2] == 99; m.call(*a) }
+    allow(out).to receive(:write_group_at).and_wrap_original { |m, f, msgs| written << f if msgs[0][1] == 99; m.call(f, msgs) }
 
     t0 = nil
     done = false
@@ -55,32 +55,36 @@ RSpec.describe(MB::Sound::Surface::Link, 'on JACK at a 1024-frame period') do
       follower.tick(t)
       done = true if t - t0 > 1.0
     end
-    expect(wait_until(timeout: 10) { done && positions.length >= 100 && positions.length == written.length }).to eq(true)
+    # (every NRPN whole: the unit's input is read a cycle at a time, and
+    # the last one may be on its way)
+    expect(wait_until(timeout: 10) { done && (ps = positions).length >= 100 && ps.length == written.length && ps.last.length == 4 }).to eq(true)
 
     groups = positions
     expect(groups.map { |g| g.map { |_, b| b[1] } }.uniq).to eq([[99, 98, 6, 38]])
-    # (an NRPN's four are written for one frame; when the flush runs later
-    # than the lead, as under a loaded suite, JACK's thread can place the
-    # first ones in this cycle and the rest at the next one's start: still
-    # in order, which is all a receiver needs; train 96 saw [1, 2] at load)
-    spans = groups.map { |g| delta(g.first[0], g.last[0]) }
-    expect(spans.min).to be >= 0
-    expect(spans.max).to be <= 1024
-    expect(spans.count(&:zero?)).to be >= groups.length * 0.9
+    # (an NRPN's four are one group: on one frame, also when the flush ran
+    # later than the lead and the group left late; written one by one, a
+    # loaded suite split them over two cycles, train 96, and once read a
+    # group's first three before its last, train 100)
+    expect(groups.map { |g| g.map(&:first).uniq.length }.uniq).to eq([1])
 
     # (where each arrived: the frame it was written for, less the loopback's
     # own delay inside this client, 0 or a period)
-    lag = delta(written[0], groups[0][0][0])
+    lag = groups.zip(written).map { |g, f| delta(f, g[0][0]) }.min
     expect([0, 1024]).to include(lag)
-    expect(groups.map { |g| delta(lag, g[0][0]) & 0xffff_ffff }).to eq(written.map { |f| f & 0xffff_ffff })
     stats = @link.output.stats
+    # (on its frame, or later at a cycle's start when it was written late:
+    # counted, all four of it)
+    late = groups.zip(written).map { |g, f| delta(f, (g[0][0] - lag) & 0xffff_ffff) }
+    expect(late.min).to eq(0)
+    expect(late.count(&:positive?)).to eq(stats[:timed_late] / 4)
     expect(stats[:timed_dropped]).to eq(0)
     expect(@link.feedback.untimed).to eq(0)
 
     # (spread: no two positions on one frame, most cycles holding several
     # at their own offsets; plain writes put every one at offset 0)
     gaps = groups.each_cons(2).map { |a, b| delta(a[0][0], b[0][0]) }
-    expect(gaps.min).to be > 0
+    expect(gaps.min).to be >= 0
+    expect(gaps.count(&:zero?)).to be <= late.count(&:positive?) # (only late ones share a cycle's start)
     offsets = groups.map { |g| delta(groups[0][0][0], g[0][0]) % 1024 }
     expect(offsets.uniq.length).to be > groups.length / 2
     expect(gaps.sort[gaps.length / 2]).to be_between(48_000 / rate, 3 * 48_000 / rate) # (5 ms or a little more: the link's passes)

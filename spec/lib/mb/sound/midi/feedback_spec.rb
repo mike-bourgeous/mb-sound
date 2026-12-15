@@ -81,13 +81,15 @@ end
 module FeedbackSpec
   class TimedOutput < Output
     attr_reader :timed
-    attr_accessor :refuse_after
+    attr_accessor :refuse
+
+    # (as the C queue: a group goes all or none)
 
     def initialize(clock, period: 1024)
       super(clock)
       @timed = []
       @period = period
-      @refuse_after = nil
+      @refuse = false
     end
 
     def timed? = true
@@ -95,10 +97,10 @@ module FeedbackSpec
     def frame_rate = 48_000
     def period = @period
 
-    def write_at(frame, *bytes)
-      return false if @refuse_after && @timed.length >= @refuse_after
+    def write_group_at(frame, msgs)
+      return false if @refuse
 
-      @timed << [frame, bytes]
+      msgs.each { |m| @timed << [frame, m.dup] }
       true
     end
   end
@@ -140,12 +142,21 @@ RSpec.describe(MB::Sound::MIDI::Feedback, 'on a timed output (JACK)') do
     expect(frames).to eq([frame(10.0), frame(10.005), frame(10.0101)])
   end
 
-  it 'writes a control plainly when the timed queue refuses one of its messages' do
-    out.refuse_after = 2
+  it 'keeps a value the full timed queue refused for the next flush, whole, unless a newer one came' do
+    out.refuse = true
     fb.nrpn(16, 129, 5, kind: :motor)
-    expect(out.timed.length).to eq(2) # (99 and 98 queued at their frame)
-    expect(out.messages.map(&:last).map { |m| m[1] }).to eq([99, 98, 6, 38])
-    expect(fb.untimed).to eq(1)
+    fb.nrpn(16, 130, 7, kind: :motor)
+    expect([out.timed, out.messages, fb.refused, fb.untimed]).to eq([[], [], 2, 0])
+    expect(fb.pending?).to eq(true)
+    now[0] = 10.002
+    fb.nrpn(16, 130, 8, kind: :motor) # (a newer value for the second fader: it replaces the refused one)
+    out.refuse = false
+    now[0] = 10.006
+    expect(fb.flush).to eq(8)
+    values = out.timed.each_slice(4).map { |g| [g[1][1][2], (g[2][1][2] << 7) | g[3][1][2]] }
+    expect(values).to contain_exactly([1, 5], [2, 8])
+    expect(out.timed.each_slice(4).map { |g| g.map { |_, b| b[1] } }.uniq).to eq([[99, 98, 6, 38]])
+    expect(out.messages).to eq([])
   end
 
   it 'writes plainly while JACK has no clock (the client closed)' do

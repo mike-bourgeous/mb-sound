@@ -27,13 +27,18 @@ module MB
       # at the start of the next JACK cycle, so values sent within one cycle
       # would reach the device together (a motor follow at 200 positions a
       # second became ~47 bursts a second at a 1024-frame period).  There
-      # each value goes with #write_at on the JACK frame of the moment it
-      # was due (when it was queued, or when its rate let it go) plus LEAD
-      # periods: the device gets them spaced as they were made, one period
-      # later, at any period.  An NRPN's four messages share one frame and
-      # keep their order (the timed queue is stable for equal frames).  If
-      # the timed queue refuses one (full) or the client is gone, that
-      # control's messages go with a plain write instead, as before.
+      # each value goes with #write_group_at on the JACK frame of the moment
+      # it was due (when it was queued, or when its rate let it go) plus
+      # LEAD periods: the device gets them spaced as they were made, one
+      # period later, at any period.  A control's messages (an NRPN's four)
+      # are one group in the timed queue: queued all or none, they leave
+      # together and in order, never split by another control's messages,
+      # even when JACK's thread places them late or a cycle's buffer fills
+      # (surface-jack-timed-2: written one by one, an NRPN written late
+      # could leave in two cycles, and another control's earlier-framed
+      # NRPN could land between its halves).  A value the full queue
+      # refuses waits for the next flush (#refused counts them); without a
+      # JACK clock (the client closed) values go with a plain write.
       class Feedback
         # Default updates a second per control, by kind.
         RATES = { ring: 30, motor: 20, cc: 50 }.freeze
@@ -53,13 +58,15 @@ module MB
         # Values replaced by a later one before they went out.
         attr_reader :coalesced
 
-        # Values sent with a plain write on a timed output because the timed
-        # queue refused one of their messages or had no clock (see the class
-        # description).
+        # Values sent with a plain write on a timed output because JACK had
+        # no clock (see the class description).
         attr_reader :untimed
 
+        # Values the full timed queue refused, kept for the next flush.
+        attr_reader :refused
+
         # +output+: anything with #write(bytes) (a MIDI::Output); one that
-        # is #timed? also needs #write_at, #frame_time, #frame_rate, and
+        # is #timed? also needs #write_group_at, #frame_time, #frame_rate, and
         # #period (see the class description).  +rates+: updates a second
         # by kind (merged over RATES); +clock+ gives seconds (on a timed
         # output the monotonic clock JACK's frame time runs beside).
@@ -67,6 +74,7 @@ module MB
           @output = output
           @timed = output.respond_to?(:timed?) && output.timed? ? true : false
           @untimed = 0
+          @refused = 0
           @rates = RATES.merge(rates)
           @clock = clock || -> { MB::U.clock_now }
           @lock = Mutex.new
@@ -152,16 +160,25 @@ module MB
           end
           timed = @timed && timed_base
           n = 0
-          due.each_value do |entry|
+          due.each do |key, entry|
             msgs = entry[1]
             # (one control's messages together: an NRPN's four never interleave)
             @lock.synchronize do
-              unless timed && write_timed(msgs, (@base_frame + ((entry[2] - now) * @base_rate).round + @base_lead) & 0xffff_ffff)
+              if timed
+                if @output.write_group_at((@base_frame + ((entry[2] - now) * @base_rate).round + @base_lead) & 0xffff_ffff, msgs)
+                  n += msgs.length
+                else
+                  # (the timed queue is full: none of it went; it waits for
+                  # the next flush unless a newer value took its place)
+                  @refused += 1
+                  @pending[key] = entry unless @pending.key?(key)
+                end
+              else
                 @untimed += 1 if @timed
                 msgs.each { |m| @output.write(m) }
+                n += msgs.length
               end
             end
-            n += msgs.length
           end
           @lock.synchronize { @sent += n }
           n
@@ -240,21 +257,6 @@ module MB
           @base_frame = f
           @base_rate = rate
           @base_lead = LEAD * period
-          true
-        end
-
-        # Queues one control's messages on JACK +frame+ (stable for equal
-        # frames: they leave in this order).  False if the timed queue
-        # refused one (then the caller writes them all plainly; a message
-        # queued before the refusal still goes at its frame, a lone
-        # controller the device's next complete NRPN supersedes).
-        def write_timed(msgs, frame)
-          i = 0
-          while i < msgs.length
-            m = msgs[i]
-            return false unless @output.write_at(frame, m[0], m[1], m[2])
-            i += 1
-          end
           true
         end
 

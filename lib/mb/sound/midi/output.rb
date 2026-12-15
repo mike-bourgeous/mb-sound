@@ -171,6 +171,22 @@ module MB
           false
         end
 
+        # Queues +messages+ (an Array of [status, data1, data2] short
+        # messages, at most 16; a 14-bit NRPN's four) as one group on JACK
+        # frame time +frame+: they leave in this order with nothing between
+        # them, queued all or none (FastAudio::JackMIDIOutput
+        # #write_group_at).  Without allocating.  JACK outputs only.
+        # Returns false if the queue couldn't take them all.
+        def write_group_at(frame, messages)
+          raise ArgumentError, "#{@api} MIDI outputs can't send on exact frames (JACK only)" unless @api == :jack
+          ok = @output.write_group_at(frame, messages)
+          @timed_count += messages.length
+          ok
+        rescue FastAudio::Error
+          lost_server
+          false
+        end
+
         # JACK's estimate of the current frame time (FastAudio.jack_frame_time:
         # 32 bits, wrapping; the clock #write_at counts in), or nil when the
         # shared client isn't open or this isn't a JACK output.

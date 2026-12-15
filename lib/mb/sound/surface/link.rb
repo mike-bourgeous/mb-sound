@@ -390,6 +390,10 @@ module MB
             @lock.synchronize { @output.write_at(frame, status, data1, data2) }
           end
 
+          def write_group_at(frame, messages)
+            @lock.synchronize { @output.write_group_at(frame, messages) }
+          end
+
           def frame_time = @output.frame_time
           def frame_rate = @output.frame_rate
           def period = @output.period
