@@ -308,8 +308,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(labels(side, :pad)).to eq(
         source: ['mix~', 'detune*', 'glide', 'spread*', 'saw phase~', 'count#', 'layout#', 'unison phase#', 'normalize#', 'detune_mode#'],
         amp: %w[attack* decay* sustain* release* gm#],
-        fx: ['lowpass cutoff', 'lowpass quality*', 'sweep', 'highpass cutoff*', 'highpass quality*', 'amount*', 'lowpass filter_or_type#',
-             'lowpass in_place#', 'highpass filter_or_type#', 'highpass in_place#']
+        # (live-params-2: filter types and in-place switches are plumbing,
+        # no longer entries)
+        fx: ['lowpass cutoff', 'lowpass quality*', 'sweep', 'highpass cutoff*', 'highpass quality*', 'amount*']
       )
       spread = side.sections(:pad)[:source][3]
       expect(spread.bind).to eq('bind :pad, unison: :spread')
@@ -429,7 +430,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       # arithmetic, a loose knob, after its effect's params)
       # (the blocks' literals bind on a touch, fx-recipes-1; the library
       # effect's own settings are read-only; TRACK FX by effect)
-      expect(got[:track_fx]).to eq(['frequency#', '1 quality#', 'tone', 'space', 'phase#', 'filter_or_type#', 'in_place#', '2 cutoff*', '2 quality#', '3 cutoff*', '3 quality#'])
+      # (live-params-2: a filter call's type and in-place switch are
+      # plumbing, no longer entries)
+      expect(got[:track_fx]).to eq(['frequency#', '1 quality#', 'tone', 'space', 'phase#', '2 cutoff*', '2 quality#', '3 cutoff*', '3 quality#'])
       expect(side.sections(:pad)[:track_fx][1].fixed).to eq(MB::Sound::UI::Inspect::Gatherer::INSERT_UNBOUND)
 
       now = [100.0]
@@ -629,7 +632,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
         104.2 => ->(_) { MB::Sound.turn(:"kick/kick/tune", 90) }, # (the console turns the held fader's knob)
         105.3 => ->(_) { MB::Sound.turn(:"kick/kick/decay", 0.8) },
       }
-      under, said = hand_run(s, :kick, moves, acts) { |m| expect(m.columns.first(7).map { _2 }).to eq(%w[tune~ level tune decay punch drop drive]) }
+      # (live-params-2: the kit's own tune is "kit tune" beside the kick's
+      # "tune": the library's labels are unique on a kit page)
+      under, said = hand_run(s, :kick, moves, acts) { |m| expect(m.columns.first(7).map { _2 }).to eq(['kit tune~', *%w[level tune decay punch drop drive]]) }
       expect(said.grep(/Error/)).to eq([])
       expect(under).to eq([])
     end

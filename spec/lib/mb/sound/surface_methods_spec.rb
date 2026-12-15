@@ -54,7 +54,10 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     # (surface-entries-1: the entries' labels, unique within a section and
     # a drum voice, give the kit's and the kick's both "tune"; the page's
     # fallback makes them different; ~: turning the kit's tune rebuilds it)
-    expect(wide[enc]).to match(/\Aencoders  tune~ +level +kic tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
+    # (live-params-2: the library's labels are unique on a kit page now:
+    # the kit's own tune reads "kit tune", the kick's "tune"; the picture's
+    # column has no room for the ~ after "kit tune")
+    expect(wide[enc]).to match(/\Aencoders  kit tune~? +level +tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
     expect(wide[enc..enc + 6].join("\n")).not_to include('kick_', 'kick/') # (the knob names' shared parts dropped)
     values = wide[enc + 1]
     expect(values).to include('469ms').or include('0.469') # (decay: its value under its name)
