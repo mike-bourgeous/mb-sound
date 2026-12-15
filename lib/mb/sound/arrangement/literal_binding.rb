@@ -78,6 +78,36 @@ module MB
           v.is_a?(Numeric) || v.is_a?(Pitch)
         end
 
+        # Settings whose Decibels mean a reduction ({ method => [params] }:
+        # `tremolo(depth: 12.db)` and -12.db are both 12 dB down; a node
+        # there gives the trough's linear gain), so a knob in their place
+        # holds that gain (.normal_value; live-params-2: the knob held 3.98,
+        # 12.db's gain, and the trough went up instead of down).
+        REDUCTIONS = { tremolo: %i[depth], trem: %i[depth], amplitude_modulation: %i[depth], duck: %i[amount], sidechain_duck: %i[amount] }.freeze
+
+        # +value+ of setting +param+ of DSL method +method+ as a knob in its
+        # place holds it: a reduction's Decibels as the trough's gain
+        # (-12.db for 12.db of reduction; REDUCTIONS), else +value+.
+        def self.normal_value(method, param, value)
+          return value unless value.is_a?(Decibels) && REDUCTIONS[method.to_sym]&.include?(param.to_sym)
+
+          (-Decibels.reduction_db(value, param.to_s)).db
+        end
+
+        # Knob node +node+ in the unit of literal +literal+, as the setting
+        # reads it: a length in samples marked as samples, a length in
+        # seconds as seconds (a rate given as a length is its period, a
+        # Dust's or a Drift's), else +node+ (Hz for a Pitch, a gain for
+        # Decibels: what a plain node means there).  live-params-2: a plain
+        # knob for `delay(40.samples)` was read as 40 seconds.
+        def self.signal_of(literal, node)
+          case literal
+          when Length::Samples then node.samples
+          when Length::Seconds then node.seconds
+          else node
+          end
+        end
+
         # Param names that count things (voices, copies, taps, ...): read
         # once while a patch builds, so an Integer given to one is shown
         # read-only, never bound (the maintainer, 2026-10-27).
@@ -262,6 +292,7 @@ module MB
           tempo = value.is_a?(Sequence::Duration)
           mode = :build if tempo
           raise not_a_number(param, method, value, call) unless tempo || LiteralBinding.literal?(value)
+          value = LiteralBinding.normal_value(method, arg, value)
           if LiteralBinding.count?(arg, value)
             raise Error, "#{param} of #{method} is a count (#{value}; read once while the patch builds): shown read-only, no knob"
           end
@@ -812,7 +843,7 @@ module MB
               value = ->() {
                 k = stand_in.(kn) || Session.current.knob(kn)
                 hits << tt if hits && k.equal?(knob)
-                tt.build? ? build_literal(tt.value, GraphNode.build_value(k)) : k
+                tt.build? ? build_literal(tt.value, GraphNode.build_value(k)) : LiteralBinding.signal_of(tt.value, k)
               }
               key = link ? relative_key(tt.key) : tt.key
               subs[key] = Rule.new(subs[key], tt.slot, value) # (two literals of one call: both)

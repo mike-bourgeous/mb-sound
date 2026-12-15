@@ -136,6 +136,20 @@ module MB
           2.0 / Math.sqrt(inputs * outputs)
         end
 
+        # The law +:mix:+ follows on the wet and dry levels (wet x mix, dry x
+        # (1 - mix): BlendMethods.gains' :linear), for knobs that stand for
+        # it (Arrangement::TrackKnobs::INSERT_MIX; reverb-mix-1).
+        MIX_LAW = :linear
+
+        # [dry, wet] linear levels a preset's +settings+ play (a Hash as
+        # Reverb.preset_settings gives; the room-size form's defaults where
+        # it sets none, else #initialize's 1 and 1), before +:mix:+ and
+        # +:level:+, for the mix knob's start (BlendMethods.mix_of).
+        def self.preset_levels(settings)
+          s = settings.key?(:room_size) ? ROOM_DEFAULTS.merge(settings) : settings
+          [(s[:dry] || 1).to_f, (s[:wet] || 1).to_f]
+        end
+
         # Keyword arguments of #reverb and Reverb.reverb besides +preset+
         # and +input+ (all nil by default, meaning the preset's value).
         OPTIONS = %i[

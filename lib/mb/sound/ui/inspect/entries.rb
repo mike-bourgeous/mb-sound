@@ -33,8 +33,14 @@ module MB
         # - +line+: the console line a first write runs before its turn (the
         #   bind), or nil.
         # - +row+: the node row's index in InspectInfo#nodes.
-        Entry = Data.define(:id, :name, :label, :kind, :state, :value, :param, :range_from, :relevance, :touched, :reason, :line, :row) do
-          def initialize(id:, name:, label:, kind:, state:, value:, param:, range_from:, relevance:, touched: false, reason: nil, line: nil, row: nil)
+        # - +voice+: the drum voice the setting belongs to (a kit's :kick),
+        #   or nil (the whole kit's, or not a kit).
+        # - +focus+: true for the short list a focused zoom level shows
+        #   (Entries.focus?: an instrument's own knobs, its primary
+        #   controls, a drum voice's tune, decay, and level).
+        Entry = Data.define(:id, :name, :label, :kind, :state, :value, :param, :range_from, :relevance, :touched, :reason, :line, :row, :voice, :focus) do
+          def initialize(id:, name:, label:, kind:, state:, value:, param:, range_from:, relevance:, touched: false, reason: nil, line: nil, row: nil,
+                         voice: nil, focus: false)
             super
           end
 
@@ -119,7 +125,29 @@ module MB
                 list.each_with_index { |i, k| out[i] = k == 0 ? out[i] : "#{rows[i][1]}#{k + 1} #{base[i]}" }
               end
             end
-            rows.each_with_index.map { |r, i| r[4].with(label: out[i].dup.freeze) }
+            # (a kit page shows the whole kit's settings beside one voice's:
+            # a voice-less label that a voice's repeats gets its row's
+            # label, `kit tune` beside the kick's `tune`)
+            voiced = Hash.new { |h, k| h[k] = {} }
+            rows.each_index { |i| voiced[rows[i][0]][out[i]] = true if rows[i][2] }
+            rows.each_index do |i|
+              next if rows[i][2] || !voiced[rows[i][0]][out[i]]
+
+              out[i] = "#{rows[i][1]} #{out[i]}"
+            end
+            rows.each_with_index.map { |r, i| r[4].with(label: out[i].dup.freeze, voice: r[2]) }
+          end
+
+          # True for the short list of a focused zoom level: an instrument's
+          # declared knobs (its preset params), a drum voice's tune, decay,
+          # and level, and the primary controls (relevance 1) of a row
+          # without a drum voice that the instrument didn't declare knobs
+          # for (a patch block's).
+          def focus?(e, declared_any)
+            return KIT_FIRST.include?(e.label.to_s) if e.voice
+            return e.kind == :declared if declared_any
+
+            e.relevance == 1
           end
 
           # +e+ with only shareable parts (InspectInfo crosses threads, and

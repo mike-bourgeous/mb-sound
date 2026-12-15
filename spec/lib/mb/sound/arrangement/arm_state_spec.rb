@@ -133,6 +133,10 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
         expect(s.arrangement.copy_problems).to be_empty
         expect(reads.()).to eq(true) # (the monitor plays the bound patch)
 
+        # (two undo steps since surface-entries-1: the first touch writes
+        # through UI::Inspect.write, `bind ..., on: :now; turn ...`, the
+        # turn and the bind each a step)
+        MB::Sound.undo(on: :now)
         MB::Sound.undo(on: :now)
         s.process_buffer(800)
         expect(s.arrangement.copy_problems).to be_empty

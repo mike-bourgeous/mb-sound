@@ -70,6 +70,42 @@ module MB
           [dry.aclip(0, 1) ** 0.5, amount.aclip(0, 1) ** 0.5]
         end
 
+        # The mix law's inverse (reverb-mix-1; the maintainer, 2026-12-14:
+        # "Derive initial mix from wet/dry and vice versa depending on which
+        # was specified, so knobs bound to either don't jump"): [mix, scale]
+        # with .gains(mix, +curve+) times scale = [+dry+, +wet+] (linear
+        # gains, 0 or more), so a mix knob starting at mix and a fixed scale
+        # play a wet/dry preset exactly, and turning the knob moves the
+        # balance along the law from there.  Every wet/dry pair has one: the
+        # scale is the level the law can't hold by itself (linear: dry +
+        # wet; :power: the root of the squares' sum; :balance: the larger).
+        # Both 0 gives [0.5, 0.0].
+        def self.mix_of(dry, wet, curve)
+          dry = dry.to_f
+          wet = wet.to_f
+          raise ArgumentError, "mix_of needs levels of 0 or more (got dry #{dry}, wet #{wet})" unless dry >= 0 && wet >= 0
+
+          case curve
+          when :linear
+            s = dry + wet
+            s == 0 ? [0.5, 0.0] : [wet / s, s]
+          when :balance
+            s = [dry, wet].max
+            return [0.5, 0.0] if s == 0
+            [wet >= dry ? 1.0 - dry / (2.0 * s) : wet / (2.0 * s), s]
+          else
+            s = Math.sqrt(dry * dry + wet * wet)
+            s == 0 ? [0.5, 0.0] : [(wet / s)**2, s]
+          end
+        end
+
+        # [dry, wet] that +mix+ gives on the law +curve+ times +scale+ (the
+        # inverse of .mix_of: .levels(*.mix_of(d, w, c), c) == [d, w]).
+        def self.levels(mix, scale, curve)
+          dg, wg = gains(mix.to_f.clamp(0.0, 1.0), curve)
+          [dg * scale, wg * scale]
+        end
+
         # Samples of latency the effect +wet+ reports between +dry+ and its
         # output: the latencies of its nodes (outside +dry+'s own graph)
         # that report one, summed (the right total for a chain of them).

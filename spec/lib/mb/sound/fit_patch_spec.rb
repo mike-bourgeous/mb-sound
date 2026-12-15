@@ -350,9 +350,12 @@ RSpec.describe(MB::Sound::FitPatch, :aggregate_failures) do
       code = 'synth(CLIP) { |v| v.hz.saw.quantize(0.0123).proc { |buf| buf * 0.4321 } * 0.6789.constant }'
       params = MB::Sound::FitPatch.declare(step: (0.001..0.1).at(0.0123), g: (0.0..1.0).at(0.4321), lvl: (0.0..1.0).at(0.6789))
       _, sites, missing, skipped = MB::Sound::FitPatch.document(code, params, name: :x)
-      expect(sites).to eq([])
-      expect(missing).to eq(%i[step g lvl])
-      expect(skipped[:step]).to match(/0\.0123 is at a setting that takes only numbers \(quantize\(0\): a node increment plays the plain live bitcrusher/)
+      # (live-params-2: quantize reads a knob or param as its number while
+      # the graph builds, so its increment takes a param now: a site, no
+      # longer a number-only setting; the constant's receiver still is one)
+      expect(sites.map(&:name)).to eq([:step])
+      expect(missing).to eq(%i[g lvl])
+      expect(skipped[:step]).to be_nil
       expect(skipped[:g]).to eq("0.4321 is inside a proc block (runs while playing; params can't go there)")
       expect(skipped[:lvl]).to match(/at a setting that takes only numbers \(constant\(receiver\)/)
     end

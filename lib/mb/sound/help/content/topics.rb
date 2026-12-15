@@ -2345,7 +2345,11 @@ module MB
         compare (held), audition, revert all, A/B, hold 1 s to save as a
         new preset (SHIFT: over the loaded one).  Column 8: fader the
         listening level, encoder the phones, lower key DIM.  A move is
-        one console line (one undo step) when the control stops.
+        one console line (one undo step) when the control stops.  A page
+        is the inspector's settings for that section, most used first; the
+        FX page goes on into TRACK FX.  Marks: `*` no knob yet (the first
+        touch makes one), `#` fixed (a touch says why), `~` each turn
+        rebuilds the track.
         PERFORM and MIX/CUE (the FOCUS keys, user top-left and top-right, cycle DESIGN,
         PERFORM, MIX; both held: PERFORM; their lights on/off, off/on,
         on/on): the bank's seven tracks on the columns, faders their
@@ -3198,7 +3202,8 @@ module MB
         knob; `design off` puts the screen back).  The inspector shows the
         voice in sections, the way a synth's panel is laid out: SOURCE
         (oscillators, samples, glide), FILTER, AMP (drive, the amp
-        envelope), MOD (LFOs), FX, each envelope in the section it shapes.
+        envelope), MOD (LFOs), FX, each envelope in the section it shapes,
+        then TRACK FX: the track's effect insert (`fx :bass, L.fx.hall`).
         s f a o x jump to a section (again: its next row), n/N step rows,
         Up/Down step every param in screen order (into the next row and
         section, wrapping at the ends), Left/Right turn the knob a

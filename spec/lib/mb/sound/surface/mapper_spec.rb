@@ -493,4 +493,28 @@ RSpec.describe(MB::Sound::Surface::Mapper, 'relative controls') do
     expect(side.calls.select { |c| c[0] == :preview }.last).to eq([:preview, :"bass/p1", 0.0])
   end
 
+  # (surface-entries-1: a stepped Param, the 19 musical lengths live-params-1
+  # gives a tempo length, one value an encoder click)
+  it 'steps a param of choices one value a click, bursts too, clamped at the ends' do
+    now = [10.0]
+    ctl = MB::Sound::Surface::Control.new(id: :encoder1, role: :encoder, index: 1, kind: :encoder, bits: 7, relative: true)
+    others = MB::Sound::BControl::Profile.new.controls.reject { |c| c.id == :encoder1 }
+    model = MB::Sound::Surface::Model.new([ctl, *others], shift: :user4, guard: 0, quiet: 0.05, clock: -> { now[0] })
+    lengths = MB::Sound::Param.musical_lengths
+    param = MB::Sound::Param.new(name: :time, range: lengths, default: lengths[9])
+    side = MapperSpec::Side.new
+    b = MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/time", label: 'time', param: nil, default: param)
+    side.define_singleton_method(:sections) { |_t| { filter: [b] } }
+    m = MB::Sound::Surface::Mapper.new(model, side, track: :bass, worker: false, clock: -> { now[0] })
+    m.page = 1
+    side.positions[:"bass/time"] = param.position(lengths[9])
+    [1, 3, -20].each_with_index do |n, i|
+      now[0] = 11.0 + i * 0.05
+      model.input(:encoder1, :step, n, time: now[0])
+      m.tick(now[0])
+    end
+    previews = side.calls.select { |c| c[0] == :preview }.map(&:last)
+    steps = previews.map { |pos| param.value(pos) }
+    expect(steps.map(&:to_s)).to eq([lengths[10], lengths[13], lengths[0]].map(&:to_s)) # (one length a click; the burst of 20 stops at n64)
+  end
 end
