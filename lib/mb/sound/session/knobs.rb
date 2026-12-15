@@ -136,7 +136,11 @@ module MB
           time = Session.context&.time_for(self)
           knob_change(k, time, { value: value }) { |kn, frame, _t|
             knob(name, default, **spec)
-            kn.set(value, frame: frame) if kn.target != value
+            # (against where the knob is headed, its queued segments
+            # included: a turn landing on the same frame first left #target
+            # at the old value, so a set's knob line equal to it was skipped
+            # and the turn won; take-friction-3, train 90's set-load check)
+            kn.set(value, frame: frame) if kn.queued_state != [:hold, value]
           }
           k
         end

@@ -549,6 +549,11 @@ module MB
         def knob_for(session, track, param)
           kname = knob_name(track, param.name) or return nil
           Thread.current[:mb_sound_knobs_made]&.<<(kname) # (.collecting)
+          # (a knob the loading document's knob line made keeps its line's
+          # value and spec: .owning)
+          if owned?(kname) && (mine = session.knobs[kname])
+            return mine
+          end
           default = knob_default(param)
           opts = { curve: curve_of(param), description: param.description, clamp: param.clamp }
           spec = GraphNode::Knob::Spec.new(name: kname, default: default, **opts)
@@ -582,6 +587,24 @@ module MB
         def knob_name(track, pname)
           link = insert_link
           link ? link.names[pname] : Session::Name.param(track, pname)
+        end
+
+        # Runs the block with knobs +names+ owned by the user (a set
+        # document's knob lines, while it loads; take-friction-3, after the
+        # set-load check of train 85 found its own knobs dropped by a
+        # second track line, and its turned cutoff moved to an instrument's
+        # default): .knob_for gives such a knob as it is, value and spec
+        # untouched, and a track's new patch never drops one
+        # (Arrangement#unread_track_knobs).  Nested loads add their names.
+        def owning(names)
+          outer = Thread.current[:mb_sound_owned_knobs]
+          Internal.with_local(:mb_sound_owned_knobs, ((outer || []) + names).uniq.freeze) { yield }
+        end
+
+        # True if knob +name+ is owned by the user in the running load
+        # (.owning).
+        def owned?(name)
+          Thread.current[:mb_sound_owned_knobs]&.include?(name) || false
         end
 
         # Runs the block collecting into +list+ (an Array, returned) the
