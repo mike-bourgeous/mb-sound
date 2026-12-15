@@ -285,7 +285,13 @@ module MB
           else
             raise Error, "#{param} isn't an argument of #{method}(...) (a setting a chained call gave without a name)"
           end
-          raise not_a_number(param, method, value, call) unless LiteralBinding.literal?(value)
+          # (a tempo length binds as a build knob of the musical lengths: the
+          # patch is given the length while it builds, so each turn
+          # rebuilds; take-friction-3, the maintainer's "Stepped musical
+          # values" for tempo knobs)
+          tempo = value.is_a?(Sequence::Duration)
+          mode = :build if tempo
+          raise not_a_number(param, method, value, call) unless tempo || LiteralBinding.literal?(value)
           value = LiteralBinding.normal_value(method, arg, value)
           if LiteralBinding.count?(arg, value)
             raise Error, "#{param} of #{method} is a count (#{value}; read once while the patch builds): shown read-only, no knob"
@@ -755,14 +761,37 @@ module MB
           knobs.reject { |n, _| bound.include?(n) }
         end
 
+        # The ranged default of the knob a binding of Target +t+ makes
+        # (+range+: a range the caller gives, else the kit's): Param.for_value,
+        # except that a tempo length (a Sequence::Duration, house_bass's
+        # `1.n8.dotted` decay) gets a typed knob over the musical lengths'
+        # span, 1/64 to a bar (`(1.n64..1.n1).at(3.n16)`, held in whole
+        # notes, :exp), widened to hold the value: knobs hold numbers, and
+        # Param.for_value's list of lengths is what the inspector's keys
+        # step through (UI::KnobTurns.turned; take-friction-3, the
+        # maintainer's "Stepped musical values").
+        def knob_ranged(t, range = nil)
+          v = t.value
+          if range.nil? && v.is_a?(Sequence::Duration)
+            lengths = Param.musical_lengths
+            lo = [lengths.first, v].min_by(&:whole_notes)
+            hi = [lengths.last, v].max_by(&:whole_notes)
+            return Param::Ranged.new(range: lo..hi, default: v)
+          end
+          Param.for_value(t.param, v, range || kit_range(t), method: t.call_name)
+        end
+
         # True if +knobs+ ({ name => knob }, or nil) has knob +name+ at
         # another value than Target +t+'s literal would start it at (see
         # #knob_name; bind_literal's "give as: another name" test).
         def other_value?(knobs, name, t)
           k = knobs&.[](name) or return false
-          start = Param.magnitude(Param.for_value(t.param, t.value, kit_range(t), method: t.call_name).default).to_f
+          start = Param.magnitude(knob_ranged(t).default).to_f
           (k.value - start).abs > 1e-9 * [1.0, k.value.abs].max
-        rescue StandardError
+        rescue ArgumentError, TypeError, RangeError
+          # (a literal Param.for_value can't range, Param::Error, or a value
+          # with no magnitude: no knob of its own to compare; a broken call,
+          # a NoMethodError, raises: take-friction-3)
           false
         end
 
@@ -909,7 +938,7 @@ module MB
           end
           t = target(roots, node, param, all: all)
           raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" unless link_of(t)
-          [line(track, t), insert_knob_name(track, t, session), Param.for_value(t.param, t.value, kit_range(t), method: t.call_name)]
+          [line(track, t), insert_knob_name(track, t, session), knob_ranged(t)]
         end
 
         # Runs the block with graph documents' params bound to knob names
@@ -1017,7 +1046,7 @@ module MB
 
         # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
         kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots, knobs: LiteralBinding.other_knobs(@session, tr)).first)).to_sym
-        default = Param.for_value(t.param, t.value, range || LiteralBinding.kit_range(t), method: t.call_name)
+        default = LiteralBinding.knob_ranged(t, range)
         k = @session.knobs[kname]
         if k && !follow && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
           return MB::Sound.live_error(LiteralBinding::Error.new("knob #{kname.inspect} is at #{k.value}, not #{name}'s #{t.param} (#{Param.literal(default.default)}): give as: another name"))

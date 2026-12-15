@@ -78,6 +78,12 @@ module MB
           # Settings that read as rare (relevance 3) by name.
           RARE = /\A(phase|stereo_phase|seed|jitter|interpolation)\z|_curve\z|\Anormalize\z/
 
+          # An effect's main amount (relevance 1, on its first page): how
+          # much of it is heard (wet, dry, mix, level) and how hard it works
+          # (feedback, depth, amount); mix, feedback, and depth are names-table
+          # controls already (a reverb's wet sat 8th on its FX page).
+          MAIN_AMOUNTS = %w[mix wet dry level feedback depth amount].freeze
+
           # A drum voice's settings shown first (relevance 1).
           KIT_FIRST = %w[tune decay level].freeze
 
@@ -85,14 +91,15 @@ module MB
 
           # Relevance of setting +name+ of +kind+ on a node made by DSL
           # call +call+ (or nil): 1 a knob, a primary control by name (the
-          # names table or a time), or a positional argument of the method;
+          # names table, a time, or an effect's main amount, MAIN_AMOUNTS),
+          # or a positional argument of the method;
           # 3 structural or rare (phases, seeds, curves); else 2.
           def relevance(name, kind, call, voice = nil)
             return 1 if kind == :declared && voice.nil?
             # (a kit voice's tune, decay, and level first: a kit has many)
             return KIT_FIRST.include?(name.to_s.delete_prefix("#{voice}_")) ? 1 : 2 if voice
             return 3 if kind == :structural || name.to_s.match?(RARE)
-            return 1 if Param.name_entry(name) || Param.time_entry(name)
+            return 1 if Param.name_entry(name) || Param.time_entry(name) || MAIN_AMOUNTS.include?(name.to_s)
             return 1 if call && Arrangement::LiteralBinding.positional_names(call)&.include?(name)
 
             2

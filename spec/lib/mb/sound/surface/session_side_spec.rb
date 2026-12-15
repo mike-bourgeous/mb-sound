@@ -425,7 +425,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       got = labels(side, :pad)
       # (surface-entries-1: the entries, defaults included, by relevance;
       # ~ a knob each turn of which rebuilds the track)
-      expect(got[:fx]).to eq(%w[time* feedback* max_delay~ wet~ ring_out#])
+      expect(got[:fx]).to eq(%w[time* feedback* wet~ max_delay~ ring_out#]) # (wet: an effect's main amount, relevance 1)
       # (space: the effect's knob read only through its delay's feedback
       # arithmetic, a loose knob, after its effect's params)
       # (the blocks' literals bind on a touch, fx-recipes-1; the library
@@ -439,7 +439,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       said = []
       model, mapper = fx_mapper(s, side, said, now)
       # (params that turn first, then fixed ones: surface-hands-on-2)
-      expect(mapper.columns.first(7).map { _2 }).to eq(['time*', 'feedback*', 'max_delay~', 'wet~', 'tone', 'space', '2 cutoff*'])
+      expect(mapper.columns.first(7).map { _2 }).to eq(['time*', 'feedback*', 'wet~', 'max_delay~', 'tone', 'space', '2 cutoff*'])
       now[0] = 101.0
       model.tick(101.0)
       expect(s.arrangement.tracks[:pad].fx.length).to eq(3)
