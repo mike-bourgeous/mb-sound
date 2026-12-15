@@ -55,16 +55,25 @@ module MB
           # (build knobs moved during a gesture: knob => the last value;
           # #preview on the link's thread, #commit on the mapper's worker)
           @build_moves = {}
+          # (build knobs' turns waiting for their launch point: knob =>
+          # [the value it lands on, the value before, when]; #position)
+          @build_pending = {}
           @build_lock = Mutex.new
         end
 
         def session = @session || Session.current
 
-        # The track the inspector shows (its target), or nil.
-        def inspected_track
-          t = UI::Inspect.target
-          t && t[:track]
-        end
+        # The track the inspector shows, or nil without tracks: its
+        # target's while that track is there, else the clip matrix's
+        # selected one, else the first (UI::Inspect.shown_track).  Before
+        # surface-friction-3 this read the target alone, so after `design
+        # :kick` and `untrack :kick` DESIGN kept showing the gone track,
+        # blank, while the inspector had moved on to the next one.
+        def inspected_track = UI::Inspect.shown_track(session)
+
+        # True while track +name+ is in the set or playing (one the
+        # inspector can show).
+        def track?(name) = UI::Inspect.track_names(session).include?(name&.to_sym)
 
         # { section => [Binding, ...] } of track +track+'s params the
         # inspector shows, in its order (sections in signal order: source,
@@ -352,10 +361,39 @@ module MB
         # the last rendered value would be pulled back), or nil.
         def position(name)
           k = session.knob_named(name) or return nil
-          v = k.latest_value
+          v = pending_value(k) || k.latest_value
           return nil unless v.is_a?(Numeric)
 
           k.spec.position(v.to_f).to_f.clamp(0.0, 1.0)
+        end
+
+        # Seconds a build knob's turn may wait for its launch point before
+        # #position gives up on it (a turn undone before it landed).
+        PENDING_LIMIT = 60.0
+
+        # The value build knob +k+'s committed turn lands on while it waits
+        # for the track's launch point, or nil (surface-friction-3).  The
+        # knob keeps its old value until the rebuild: read as it was, the
+        # mapper's poll moved the fader the hand had just left back to the
+        # old value 1.5 s after the gesture, then to the new one when the
+        # turn landed ("these track rebuild knobs are engaging the fader
+        # motors when they land").  Forgotten once it lands, once the knob
+        # changes to something else, or after PENDING_LIMIT.
+        def pending_value(k)
+          return nil if @build_pending.empty?
+
+          @build_lock.synchronize do
+            to, before, at = @build_pending[k.name]
+            next nil unless to
+
+            now = k.latest_value
+            if now == before && MB::U.clock_now - at < PENDING_LIMIT
+              to
+            else
+              @build_pending.delete(k.name)
+              nil
+            end
+          end
         end
 
         # Knob +name+'s value as text ("2400 Hz"), or nil.
@@ -396,12 +434,19 @@ module MB
         # line, or nil when there was no gesture.  A build knob's gesture
         # (see #preview) is one plain turn to its last value.
         def commit(name)
-          full = session.knob_named(name)&.name || name
+          k = session.knob_named(name)
+          full = k&.name || name
           v = @build_lock.synchronize { @build_moves.delete(full) }
           code = v.nil? ? session.gesture_line(name) : "turn #{full.inspect}, #{UI::TurnGesture.number(v)}"
           return nil unless code
 
+          before = k&.latest_value
           UI.run_line(code, session)
+          # (a build knob's turn waits for the launch point: #pending_value)
+          if v && k && k.latest_value == before
+            to = Float(UI::TurnGesture.number(v))
+            @build_lock.synchronize { @build_pending[full] = [to, before, MB::U.clock_now] } unless to == before
+          end
           code
         end
 
@@ -494,13 +539,18 @@ module MB
         def soloed?(track) = session.soloed?(track)
         def cued?(track) = session.cued?(track)
 
-        # :playing, :paused, or :stopped.
+        # :playing, :paused, or :stopped.  Paused is the transport's pause
+        # (`pause`, Session#transport_paused?) or the old freeze
+        # (`suspend`, Session#paused?): reading the freeze alone, the PLAY
+        # key sent `pause` again on a paused transport (its toggle played
+        # on, saying "pause" twice) and its light never blinked.
         def transport_state
-          return :paused if session.paused?
+          s = session
+          return :paused if s.paused? || (s.respond_to?(:transport_paused?) && s.transport_paused?)
 
           # (Session#idle?: one look under the render lock, never #players,
           # which describes every player)
-          session.idle? ? :stopped : :playing
+          s.idle? ? :stopped : :playing
         rescue StandardError
           :stopped
         end
@@ -580,6 +630,29 @@ module MB
 
         def restore(values)
           values.each { |n, v| session.preview_turn(n, v) if v.is_a?(Numeric) }
+        end
+
+        # Actions of DESIGN's keys that have nothing to act on for track
+        # +track+, and why: [[action, ...], "why"], or nil when every key
+        # acts (surface-friction-3; the maintainer at COMPARE: "what do you
+        # mean there is nothing to compare?").  Saved values exist only for
+        # a graph document preset (Library::TrackSound): without one,
+        # REVERT, RESET, REV ALL, COMPARE, A/B, and SAVE have nothing to act
+        # on; without a library entry, PREV and NEXT neither, nor AUDITION
+        # on a playing track (one that isn't playing plays as `design`
+        # plays it).
+        def idle_actions(track)
+          return nil if track.nil? || diff(track)
+
+          baseline = %i[revert reset revert_all compare ab save save_over]
+          if (e = entry(track))
+            [baseline, "#{track} plays #{e.name} (#{e.kind}), which keeps no saved values"]
+          else
+            playing = session.playing_after_queue?(track)
+            [baseline + %i[prev next] + (playing ? %i[audition] : []), "#{track} plays its own patch, not a library preset"]
+          end
+        rescue StandardError
+          nil
         end
 
         # The saved values of track +track+'s entry params as knob values

@@ -127,6 +127,146 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     expect(side.sections(:bass)).not_to be(first)
   end
 
+  # (surface-friction-3: the maintainer's PLAY key said "pause" twice on a
+  # paused transport, and its light never blinked: the state read the old
+  # freeze, Session#paused?, never the transport's pause)
+  it 'reads a paused transport as paused, so PLAY sends unpause and blinks' do
+    s = session do
+      MB::Sound.track(:bass, MB::Sound::L.inst.clean_reese)
+      MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::F1.n4).loop)
+    end
+    side = described_class.new(s)
+    expect(side.transport_state).to eq(:playing)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.pause }
+    run(s)
+    expect(s.transport_paused?).to eq(true)
+    expect(side.transport_state).to eq(:paused)
+
+    lines = []
+    side.define_singleton_method(:run) { |code| lines << code }
+    model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { 100.0 })
+    mapper = MB::Sound::Surface::Mapper.new(model, side, track: :bass, worker: false, clock: -> { 100.0 })
+    mapper.focus = :perform
+    expect(model.led_state(:user3)).to eq(:slow)
+    model.input(:user3, :press)
+    model.input(:user3, :release)
+    expect(lines).to eq(['unpause'])
+    MB::Sound::Session.with_context(session: s) { MB::Sound.unpause }
+    run(s)
+    expect(side.transport_state).to eq(:playing)
+  end
+
+  # (surface-friction-3, the maintainer's take: `design :kick`, then
+  # `untrack :kick`, `track :bass, L.inst.acid`, `bg :bass, ...`: "The
+  # inspector had already switched to the bass track but the surface was
+  # still blank until I typed design :bass")
+  context 'following what is designed and played' do
+    around do |ex|
+      old = MB::Sound::UI::Inspect.target
+      ex.run
+    ensure
+      MB::Sound::UI::Inspect.target = old
+    end
+
+    def follow_mapper(s, now, track: nil)
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      side = described_class.new(s)
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, side, track: track, worker: false, clock: -> { now[0] })
+      end
+      [model, mapper]
+    end
+
+    def poll(s, model, mapper, now)
+      MB::Sound::Session.with_context(session: s) do
+        now[0] += MB::Sound::Surface::Mapper::DIFF_POLL + 0.01
+        model.tick(now[0])
+        mapper.tick(now[0])
+      end
+    end
+
+    it "shows the inspector's track after the designed one is untracked, and a track on connecting before any design" do
+      MB::Sound::UI::Inspect.target = nil # (nothing designed yet)
+      s = session do
+        MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
+        MB::Sound.bg(:kick, MB::Sound.grid(kick: 'x...x...').loop, on: :now)
+      end
+      now = [100.0]
+      model, mapper = follow_mapper(s, now)
+      expect(mapper.track).to eq(:kick) # (connected before any `design`: the track the inspector shows)
+      expect(mapper.columns.first[1]).not_to be_nil
+
+      MB::Sound::UI::Inspect.target = { track: :kick, node: nil }.freeze # (`design :kick`)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.untrack(:kick)
+        MB::Sound.track(:bass, MB::Sound::L.inst.acid)
+        MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
+      end
+      run(s, 80) # (untrack stops on the next beat)
+      expect(MB::Sound::UI::Inspect.target[:track]).to eq(:kick) # (the target still names the gone track)
+      expect(MB::Sound::UI::Inspect.shown_track(s)).to eq(:bass) # (what the inspector shows)
+      poll(s, model, mapper, now)
+      expect(mapper.track).to eq(:bass)
+      expect(mapper.title).to start_with('DESIGN  SOURCE')
+      expect(mapper.title).to include('(bass)')
+      expect(mapper.columns.first[1]).not_to be_nil
+    end
+
+    it 'lets go of a track given to show once it is gone, and shows no track when none is left' do
+      MB::Sound::UI::Inspect.target = nil
+      s = session do
+        MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
+        MB::Sound.track(:bass, MB::Sound::L.inst.acid)
+      end
+      now = [100.0]
+      model, mapper = follow_mapper(s, now, track: :kick) # (`surface.focus :design, track: :kick`)
+      expect(mapper.fixed_track).to eq(:kick)
+      # (a name no track ever had stays: a free page's mapping may name
+      # knobs under it)
+      other_model, other = follow_mapper(s, now, track: :t1)
+      poll(s, other_model, other, now)
+      expect(other.fixed_track).to eq(:t1)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.untrack(:kick) }
+      run(s, 80)
+      poll(s, model, mapper, now)
+      expect(mapper.fixed_track).to be_nil
+      expect(mapper.track).to eq(:bass)
+      expect(mapper.message).to eq("kick is gone: DESIGN follows the inspector's track")
+
+      MB::Sound::Session.with_context(session: s) { MB::Sound.untrack(:bass) }
+      run(s, 80)
+      poll(s, model, mapper, now)
+      expect(mapper.track).to be_nil
+      expect(mapper.title).to include('(no track: design :name')
+    end
+
+    # (one mechanism: whatever was made, designed, launched, or untracked,
+    # DESIGN shows the track the inspector's gatherer shows)
+    it "shows the inspector's track through a walk of tracks made, designed, played, and untracked" do
+      MB::Sound::UI::Inspect.target = nil
+      s = session {}
+      now = [100.0]
+      model, mapper = follow_mapper(s, now)
+      kit = MB::Sound::L.kit.fit909_kick
+      steps = [
+        -> { MB::Sound.track(:kick, kit) }, -> { MB::Sound.track(:bass, MB::Sound::L.inst.acid) },
+        -> { MB::Sound::UI::Inspect.target = { track: :bass, node: nil }.freeze }, -> { MB::Sound.bg(:kick, MB::Sound.grid(kick: 'x...').loop, on: :now) },
+        -> { MB::Sound.untrack(:bass) }, -> { MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese) },
+        -> { MB::Sound::UI::Inspect.target = { track: :pad, node: nil }.freeze }, -> { MB::Sound.untrack(:pad) },
+        -> { MB::Sound.untrack(:kick) }, -> { MB::Sound.track(:bass, MB::Sound::L.inst.acid) },
+      ]
+      seen = steps.map do |st|
+        MB::Sound::Session.with_context(session: s) { st.call }
+        run(s, 40)
+        poll(s, model, mapper, now)
+        shown = MB::Sound::UI::Inspect::Gatherer.new.call(s).track
+        expect(mapper.track).to eq(shown)
+        shown
+      end
+      expect(seen).to eq(%i[kick kick bass bass kick kick pad kick] + [nil, :bass])
+    end
+  end
+
   it 'reads and sets the listening level as a position' do
     old = MB::Sound::Session.monitor_gain
     side = described_class.new(session {})
@@ -648,6 +788,78 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     end
   end
 
+  # (surface-friction-3, the maintainer at COMPARE on a track he had tuned
+  # a lot: "what do you mean there is nothing to compare?"; and REVERT on a
+  # kit kick saying "kit tune is not a saved param of kick's preset" nine
+  # times.  Saved values exist only for a graph document preset; whether
+  # other tracks keep a baseline is his decision.  Until then the keys that
+  # have nothing to act on are dim on the pane with one line saying why,
+  # their lights off, and a press says that line once.)
+  context 'keys with nothing to act on' do
+    def keys_mapper(s, track, said)
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { 100.0 })
+      side = described_class.new(s)
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, side, track: track, worker: false, clock: -> { 100.0 }, out: ->(t) { said << t })
+      end
+      [model, side, mapper]
+    end
+
+    def press(s, model, id)
+      MB::Sound::Session.with_context(session: s) do
+        model.input(id, :press)
+        model.input(id, :release)
+      end
+    end
+
+    it "dims what can't act on a track playing its own patch or a kit, says why once, and lights COMPARE while a preset differs" do
+      s = session do
+        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
+        MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
+        MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese)
+        MB::Sound.bg(:pad, MB::Sound.seq(MB::Sound::F1.n4).loop, on: :now)
+      end
+      run(s, 4)
+      said = []
+
+      model, _side, mapper = keys_mapper(s, :bass, said)
+      note = 'REVERT PREV NEXT COMPARE AUDITION REV ALL A/B SAVE: nothing to act on (bass plays its own patch, not a library preset)'
+      expect(mapper.keys_note).to eq(note)
+      expect(%i[upper1 upper7 lower1 lower2 lower3 lower4 lower5 lower6 lower7].map { |id| mapper.idle_key?(id) }.uniq).to eq([true])
+      expect(mapper.idle_key?(:lower8)).to eq(false) # (DIM always acts)
+      rows = MB::Sound::Surface::PanelMap.rows(mapper)
+      expect(rows.map { |r| r.map(&:first).join }).to include(note)
+      lower = rows.find { |r| r.first.first.start_with?('lower row') }
+      expect([lower[3][0].strip, lower[3][1]]).to eq(['COMPARE', :dim])
+      3.times { press(s, model, :lower3) }
+      3.times { press(s, model, :upper1) }
+      expect(said).to eq(["surface: #{note}"])
+      expect(mapper.message).to eq(note)
+      expect(%i[lower3 lower5 lower6].map { |id| model.led_state(id) }).to eq(%i[off off off])
+
+      # (a kit: an entry to step from, no saved values)
+      _, _, kit = keys_mapper(s, :kick, [])
+      expect(kit.keys_note).to eq('REVERT COMPARE REV ALL A/B SAVE: nothing to act on (kick plays fit909_kick (kit), which keeps no saved values)')
+      expect(kit.idle_key?(:lower2)).to eq(false)
+
+      # (a graph document preset: every key acts; COMPARE, REV ALL, and A/B
+      # light while it differs from its saved sound, as the REVERT keys do)
+      pmodel, _, pad = keys_mapper(s, :pad, [])
+      expect(pad.keys_note).to be_nil
+      expect(pad.idle_key?(:lower3)).to eq(false)
+      expect(pmodel.led_state(:lower3)).to eq(:off)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"pad/glide", 0.3) }
+      run(s)
+      pad.send(:poll_diff)
+      expect(%i[lower3 lower5 lower6].map { |id| pmodel.led_state(id) }).to eq(%i[on on on])
+      MB::Sound::Session.with_context(session: s) { described_class.new(s).revert(:pad) }
+      run(s)
+      pad.send(:poll_diff)
+      expect(%i[lower3 lower5 lower6].map { |id| pmodel.led_state(id) }).to eq(%i[off off off])
+    end
+  end
+
   # (surface-friction-2, the maintainer's take at the unit: a house bass's
   # SOURCE page showed its two oscillator phases as knobs that did not
   # exist, "No knob :"bass/phase"" at every gesture ("it is not working");
@@ -716,6 +928,55 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(k.value).to be_within(1e-3).of(k.spec.value(0.7).to_f)
       expect(s.knob_gestures).to be_empty # (no live gesture, whose line would be a ramp)
       expect(said.grep(/Error|No knob|plain values/)).to eq([])
+    end
+
+    # (surface-friction-3, the maintainer at the unit: "these track rebuild
+    # knobs are engaging the fader motors when they land".  Measured before
+    # the fix with this example's moves: when the sine phase's rebuild
+    # landed, the re-gathered page sent fader 2 0.3996, the saw phase's
+    # turn line value, where the hand had left it at 0.39962: a motor move
+    # under one step; and encoder 1 its value again)
+    it "moves no motor when a rebuild knob's turn lands at the launch point" do
+      s = session do
+        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
+      end
+      run(s, 4)
+      now = [100.0]
+      sent = []
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, quiet: 0.45, guard: 0.25, clock: -> { now[0] },
+                                            sink: ->(c, w, v) { sent << [c.id, v] if w == :value })
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, described_class.new(s), track: :bass, worker: false, clock: -> { now[0] })
+      end
+      rendered = [0.0]
+      step = lambda do |dt|
+        MB::Sound::Session.with_context(session: s) do
+          stop = now[0] + dt
+          while now[0] < stop
+            now[0] = (now[0] + 0.002).round(6)
+            model.tick(now[0])
+            mapper.tick(now[0])
+            (s.process_buffer; rendered[0] += 800 / 48_000.0) while rendered[0] < now[0] - 100.0
+          end
+        end
+      end
+      gesture = lambda do |fader, raws|
+        raws.each do |raw|
+          MB::Sound::Session.with_context(session: s) { model.input(:"fader#{fader}", :value, raw / 16_383.0) }
+          step.(0.05)
+        end
+        step.(4.0) # (the gesture's line, then its launch point)
+      end
+      gesture.(1, [4915]) # (first touches: both phases bound, rebuilt)
+      gesture.(2, [9830])
+      gesture.(2, [6547]) # (the saw phase left at 0.39962 by the hand; its knob 0.3996)
+      expect(s.knob_named(:"bass/saw_phase").value).to eq(0.3996)
+      sent.clear
+      gesture.(1, [6554, 7537, 8547]) # (the sine phase: its rebuild lands within the 4 s)
+      expect(s.knob_named(:"bass/phase").value).to eq(0.5217)
+      expect(sent.select { |id, _| id.to_s.start_with?('fader') }).to eq([])
+      expect(sent.map(&:first).uniq).to eq([:encoder1]) # (only the ring following the hand's fader)
     end
 
     it "keeps a kit's fixed params off the controls, skips its pages with nothing that turns, lists them, and turns the kit's tune" do

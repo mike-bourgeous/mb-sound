@@ -135,6 +135,7 @@ module MB
             Reline.input = @slave
             Reline.output = @slave
           end
+          AboveLine.install! # (#print_above: Reline's thread prints above its line)
           @reader = Thread.new { read_loop }
           start_pry if @mode == :thread
           self
@@ -222,6 +223,11 @@ module MB
         # as a terminal would).
         def print_above(text)
           return unless @slave
+          # (Reline in this process reading a line: its own thread prints the
+          # text above the line, however many rows the line takes;
+          # AboveLine)
+          return if @mode != :command && AboveLine.queue(text.to_s)
+
           body = text.to_s.gsub(/\r?\n/, "\r\n")
           body += "\r\n" unless body.end_with?("\r\n")
           @slave.write("\r\e[J#{body}")

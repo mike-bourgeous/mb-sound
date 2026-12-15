@@ -214,9 +214,8 @@ module MB
             target ||= {}
             graphs = session.respond_to?(:ui_graphs) ? session.ui_graphs : {}
             arr = session.respond_to?(:arrangement) ? session.arrangement : nil
-            idle_names = arr ? arr.tracks.keys - graphs.keys : []
-            tracks = (graphs.keys + idle_names).reject { |n| Session::Name.monitored(n) }.freeze
-            track = pick_track(target[:track], tracks)
+            tracks = Inspect.track_names(session, graphs)
+            track = Inspect.pick_track(target[:track], tracks)
             return InspectInfo.new(track: nil, tracks: tracks, knobs: [].freeze, nodes: [].freeze, node: nil, code: nil, error: nil) unless track
 
             idle = !graphs.key?(track)
@@ -717,15 +716,36 @@ module MB
             end
           end
 
-          def pick_track(want, tracks)
-            return want if want && tracks.include?(want)
-            sel = Panes::Clips.selected&.first if defined?(Panes::Clips)
-            return sel if sel && tracks.include?(sel)
-            tracks.first
-          end
         end
 
         module_function
+
+        # The tracks the inspector can show in +session+: the playing ones
+        # first (+graphs+, Session#ui_graphs), then the set's others, never
+        # a monitored input's.
+        def track_names(session, graphs = session.respond_to?(:ui_graphs) ? session.ui_graphs : {})
+          arr = session.respond_to?(:arrangement) ? session.arrangement : nil
+          idle_names = arr ? arr.tracks.keys - graphs.keys : []
+          (graphs.keys + idle_names).reject { |n| Session::Name.monitored(n) }.freeze
+        end
+
+        # The track the inspector shows of +tracks+ when +want+ (the
+        # target's track) asked for one: +want+ while it is there, else
+        # the clip matrix's selected track, else the first (a track
+        # designed and then untracked leaves the target naming it).
+        def pick_track(want, tracks)
+          return want if want && tracks.include?(want)
+          sel = Panes::Clips.selected&.first if defined?(Panes::Clips)
+          return sel if sel && tracks.include?(sel)
+          tracks.first
+        end
+
+        # The track the inspector shows in +session+ for +target+ (see
+        # .target): the one Gatherer#call gathers, or nil without tracks.
+        # The control surface's DESIGN follows it (surface-friction-3).
+        def shown_track(session, target = Inspect.target)
+          pick_track(target.is_a?(Hash) ? target[:track] : nil, track_names(session))
+        end
 
         # The graphs a player's input renders: through Tees to the nodes
         # themselves, and from a multi-output node's outputs to the node

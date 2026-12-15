@@ -204,6 +204,34 @@ module MB
           nil
         end
 
+        # Puts fader or encoder +id+ at +value+ as #set does, unless the
+        # unit already shows it there: within half a step of the control's
+        # resolution of what it shows (its last report, or the last value
+        # sent).  Then nothing goes out, and a value waiting for the
+        # control (a #set under a hand) is dropped: the latest wish is
+        # where it is.  A refresh that gathers the same params again puts
+        # them with this (surface-friction-3: a rebuild knob's turn landing
+        # at the launch point re-gathered the page, and every fader whose
+        # knob held the gesture's rounded value, 0.3996 where the hand left
+        # 0.39963, went out again: a motor engaged for no move).
+        def place(id, value, jump: false)
+          c = control(id)
+          raise ArgumentError, "#{c.label} has no value to set (a button: use #led)" if c.button?
+
+          v = value.to_f.clamp(0.0, 1.0)
+          there = @lock.synchronize do
+            s = @shown[id]
+            next false unless s && (v - s).abs <= 0.5 / ((1 << (c.bits || 7)) - 1)
+
+            @deferred.delete(id)
+            @values[id] = v
+            @counts[:placed] += 1
+            true
+          end
+          set(id, v, jump: jump) unless there
+          nil
+        end
+
         # True while motor fader +id+ is held: a hand moved it in the last
         # +held+ seconds (see the class comment).
         def held?(id)

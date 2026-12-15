@@ -154,6 +154,17 @@ module MB
         # True while the current focus watches (faders show what is heard).
         def watching? = !!@watch[@focus.name]
 
+        # True while focus key +id+ has nothing to act on for the DESIGN
+        # track: no saved sound to compare, revert to, or save over, no
+        # library entry to step from (SessionSide#idle_actions, read twice
+        # a second).  The pane draws its role dim; #keys_note says why.
+        def idle_key?(id) = !@focus.tracks? && @idle_keys.key?(id)
+
+        # The line saying which keys have nothing to act on and why
+        # ("REVERT COMPARE REV ALL A/B SAVE: nothing to act on (bass plays
+        # its own patch, not a library preset)"), or nil.
+        def keys_note = @focus.tracks? ? nil : @keys_note
+
         # Puts focus +name+ (or index) on the surface.
         def focus=(name)
           i = name.is_a?(Integer) ? name : @focuses.index { |f| f.name == name.to_sym }
@@ -316,6 +327,7 @@ module MB
           @offset = 0
           @track = track
           @fixed_track = !track.nil?
+          @fixed_seen = false # (the fixed track was seen in the set: #follow_track)
           @bindings = { faders: {}, encoders: {} }
           @sections = {}
           @clock = clock || -> { MB::U.clock_now }
@@ -354,6 +366,9 @@ module MB
           @binding = {} # (bind knob name => the latest move while its bind runs)
           @fixed_said = {}
           @said_errors = {}
+          @said_context = {}
+          @idle_keys = NO_IDLE_KEYS
+          @keys_note = nil
           @left_off = nil
           @refreshed_track = nil
           @texts = EMPTY_TEXTS
@@ -393,6 +408,7 @@ module MB
         # Shows track +track+ (nil: the inspector's again).
         def track=(track)
           @fixed_track = !track.nil?
+          @fixed_seen = false
           @track = track&.to_sym
           enqueue { refresh }
         end
@@ -448,7 +464,7 @@ module MB
           if !@focus.tracks? && now - @last_diff >= DIFF_POLL
             @last_diff = now
             enqueue { poll_diff }
-            enqueue { refresh } if !@fixed_track && @side.inspected_track && @side.inspected_track != @track
+            enqueue { follow_track }
             # (a bind's rebuild landed, a new instrument: the pages again)
             enqueue { refresh if @track && @side.respond_to?(:sections_changed?) && @side.sections_changed?(@track) }
           end
@@ -595,7 +611,7 @@ module MB
               begin
                 job.call
               rescue StandardError => e
-                say("#{e.class == ArgumentError ? '' : "#{e.class}: "}#{e.message}")
+                refuse(:job, e)
               end
             end
           end
@@ -608,7 +624,7 @@ module MB
         def run_now(block)
           block.call
         rescue StandardError => e
-          say("#{e.class == ArgumentError ? '' : "#{e.class}: "}#{e.message}")
+          refuse(:job, e)
         end
 
         # +text+ on the pane's message line only (not the console).
@@ -640,16 +656,44 @@ module MB
         end
 
         # Says error +e+ (an exception or a line) from a move of +key+'s
-        # param (a knob name, or a label) once per param and cause until the
-        # next refresh (a page, track, or focus change, a bind landing):
-        # surface-friction-2, where every gesture on a param that couldn't
-        # turn printed the same three lines in the console again.
-        def say_error(key, e)
+        # param (a knob name, or a label) once per param and cause until
+        # something changes (see #refuse; repeats say nothing, the pane
+        # too: a move fails at every step): surface-friction-2, where every
+        # gesture on a param that couldn't turn printed the same three
+        # lines in the console again.
+        def say_error(key, e) = refuse(key, e, pane: false)
+
+        # Says why a key or a move did nothing (+e+ an exception or a line;
+        # +key+ what it was about: a knob name, a label, an action) on the
+        # pane's message line every time (+pane+ false: the first time
+        # only), and on the console once per key and cause until something
+        # changes: another track, focus, page, or view, the track's pages
+        # or what differs from its saved sound (#context_changed).
+        # surface-friction-3: the maintainer's console had "kit tune is not
+        # a saved param of kick's preset" nine times, a REVERT press each,
+        # and COMPARE's "nothing to compare" six: the keys' refusals went
+        # past surface-friction-2's rule, which covered moves.
+        def refuse(key, e, pane: true)
           text = e.is_a?(String) ? e : "#{e.class == ArgumentError ? '' : "#{e.class}: "}#{e.message}"
           cause = text.lines.first.to_s.strip
-          return unless @lock.synchronize { @said_errors.key?([key, cause]) ? false : (@said_errors[[key, cause]] = true) }
+          first = @lock.synchronize { @said_errors.key?([key, cause]) ? false : (@said_errors[[key, cause]] = true) }
+          if first
+            say(text)
+          elsif pane
+            note(text)
+          end
+          nil
+        end
 
-          say(text)
+        # Forgets what #refuse said (each is said once again) when +context+
+        # (what the frame shows, or what differs from the saved sound:
+        # +what+ names which) differs from the last one given for +what+.
+        def context_changed(what, context)
+          return if @said_context[what] == context
+
+          @said_context[what] = context
+          @fixed_said = {} # (a fixed param's refusal again, on the pane)
+          @lock.synchronize { @said_errors.clear }
         end
 
         def say(text)
@@ -666,6 +710,7 @@ module MB
           return refresh_tracks(reason || :encoders) if @focus.tracks?
 
           @track = (@selected || @side.inspected_track) unless @fixed_track
+          @fixed_seen ||= @fixed_track && @side.respond_to?(:track?) && @side.track?(@track)
           # (another track: the message about the last one goes; his drums
           # pane kept saying "No knob :"bass/phase"")
           @message = nil unless @track == @refreshed_track
@@ -720,24 +765,59 @@ module MB
           (1..cols).each do |n|
             # (a param without a position stays where it is, never at 0;
             # an empty column goes to 0)
+            # (a control the unit already shows there stays: a regather
+            # after a rebuild landed put a fader's rounded value back out,
+            # engaging its motor for no move; Model#place)
             @follower&.cancel(FADER_IDS[n]) # (a page change moves faders directly)
-            @model.set(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true) if fpos[n - 1] || !faders[n]
-            @model.set(ENCODER_IDS[n], epos[n - 1] || 0.0) if epos[n - 1] || !encoders[n]
+            @model.place(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true) if fpos[n - 1] || !faders[n]
+            @model.place(ENCODER_IDS[n], epos[n - 1] || 0.0) if epos[n - 1] || !encoders[n]
           end
-          @fixed_said = {} # (a refusal again on the page's next visit)
-          @lock.synchronize { @said_errors.clear } # (an error again on the page's next visit: #say_error)
+          # (a refusal or an error again once the frame shows something
+          # else: another track, page, or view, or the track's pages
+          # changed; a refresh that gathers the same again, the 2/s
+          # regather, a poll, keeps them said: #refuse)
+          context_changed(:frame, [@focus.name, @track, @page_index, @view, @offset, @voice, @across, @sections])
           @left_off = left_off_line(p)
           publish_texts(faders, encoders, level_text)
           unless p&.eight
-            @model.set(:fader8, level, jump: true)
+            @model.place(:fader8, level, jump: true)
             @enc8 = enc8
-            @model.set(:encoder8, @enc8)
+            @model.place(:encoder8, @enc8)
           end
           page_lights
           @diffs = {}
           # (before the diff's lights: a failing read must not keep the rings)
           @rings_out.call(rings, reason || :page, aligned_ring_kinds) if rings
           poll_diff
+        end
+
+        # (on the worker, every DIFF_POLL) DESIGN follows the track the
+        # inspector shows (SessionSide#inspected_track: the track designed
+        # while it is there, else the clip matrix's selected one, else the
+        # first), or PERFORM's selected track.  A track given to show
+        # (`surface.focus :design, track:`) or selected that is gone
+        # (untracked, another set loaded) is let go, so the surface follows
+        # again instead of showing a blank page (surface-friction-3: "the
+        # surface stayed blank until I typed design :bass").
+        def follow_track
+          gone = ->(t) { t && @side.respond_to?(:track?) && !@side.track?(t) }
+          @selected = nil if gone.(@selected)
+          # (only a track that was there: a free page's mapping may name
+          # knobs of a name no track has)
+          let_go = nil
+          if @fixed_track && !@fixed_seen && @side.respond_to?(:track?)
+            @fixed_seen = @side.track?(@track)
+          elsif @fixed_track && gone.(@track)
+            let_go = @track
+            @fixed_track = false
+            @fixed_seen = false
+          end
+          return if @fixed_track
+
+          want = @selected || @side.inspected_track
+          refresh if want != @track && (want || gone.(@track))
+          # (after the refresh, which clears the last track's message)
+          note("#{let_go} is gone: DESIGN follows the inspector's track") if let_go
         end
 
         def report_rings(reason)
@@ -819,13 +899,13 @@ module MB
             fb = faders[n]
             pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
             @follower&.cancel(FADER_IDS[n])
-            @model.set(FADER_IDS[n], pos || 0.0, jump: true)
+            @model.place(FADER_IDS[n], pos || 0.0, jump: true) # (as DESIGN's refresh: Model#place)
             eb = encoders[n]
-            @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
+            @model.place(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
           end
-          @model.set(:fader8, @side.level_position, jump: true)
+          @model.place(:fader8, @side.level_position, jump: true)
           @enc8 = master_encoder_position || 0.0
-          @model.set(:encoder8, @enc8)
+          @model.place(:encoder8, @enc8)
           page_lights
           report_rings(reason)
           poll_state
@@ -1095,7 +1175,7 @@ module MB
           bpm = (base + raw * TEMPO_PER_UNIT).round(1).clamp(20.0, 400.0)
           @tempo_from = e.value
           @tempo = [bpm, e.time || @clock.call]
-          say(format('tempo %.1f BPM (lands when the encoder stops)', bpm))
+          note(format('tempo %.1f BPM (lands when the encoder stops)', bpm)) # (each step: the pane; the console once it lands)
         end
 
         def tempo_commit(now)
@@ -1117,7 +1197,7 @@ module MB
         def tap(e)
           t = (e.time || @clock.call).to_f
           bpm = MB::Sound::TapTempo.tap(@taps, t)
-          return say("tap (#{@taps.length})") unless bpm
+          return note("tap (#{@taps.length})") unless bpm
 
           enqueue { @side.run("bpm #{RubyValue.to_ruby(bpm)}") }
           say(format('tapped %.1f BPM (%d taps)', bpm, @taps.length))
@@ -1130,8 +1210,11 @@ module MB
           if (m = id.to_s.match(/\Apage(\d)\z/))
             i = m[1].to_i - 1
             if e.shift && @focus.tracks?
+              same = @bank == i
               @bank = i
-              say("bank #{i + 1}: tracks #{i * 7 + 1}-#{i * 7 + 7}")
+              # (the bank showing chosen again changes nothing: the pane)
+              t = "bank #{i + 1}: tracks #{i * 7 + 1}-#{i * 7 + 7}"
+              same ? note(t) : say(t)
               enqueue { refresh }
               return
             end
@@ -1250,12 +1333,12 @@ module MB
           when :upper
             if e.shift
               scene = @side.scene_names[@bank * 7 + c.index - 1]
-              return say("no scene #{@bank * 7 + c.index}") unless scene
+              return refuse(:key, "no scene #{@bank * 7 + c.index}") unless scene
 
               enqueue { @side.run("go #{RubyValue.to_ruby(scene)}"); say("scene #{scene.inspect}") }
               return
             end
-            return say("no track on column #{c.index}") unless t
+            return refuse(:key, "no track on column #{c.index}") unless t
 
             if @focus.name == :mix
               enqueue { @side.run("#{@side.cued?(t) ? 'uncue' : 'cue'} #{RubyValue.to_ruby(t)}"); poll_state }
@@ -1265,7 +1348,7 @@ module MB
               poll_state
             end
           when :lower
-            return say("no track on column #{c.index}") unless t
+            return refuse(:key, "no track on column #{c.index}") unless t
 
             if e.shift
               enqueue { @side.run("#{@side.soloed?(t) ? 'unsolo' : 'solo'} #{RubyValue.to_ruby(t)}"); poll_state }
@@ -1408,12 +1491,12 @@ module MB
 
         def choose_page(i)
           return if i >= @focus.pages.length
-          return say('no track to design: design :name (or surface.focus :design, track: :name)') unless @track || i != @page_index
+          return refuse(:key, NO_TRACK) unless @track || i != @page_index
 
           if i == @page_index && page&.kind == :section
             n = page_entries(page.section).length
             if n <= 7
-              say("#{page.name.to_s.upcase} fits (#{n} params)")
+              refuse(:key, "#{page.name.to_s.upcase} fits (#{n} params)")
               return
             end
             if @view == :columns
@@ -1452,42 +1535,65 @@ module MB
           @model.set(:fader8, @side.level_position, jump: true) unless page&.eight
         end
 
+        # A focus key's action on the DESIGN track.  What does nothing (no
+        # track, no saved param on the column, a refusal from the session
+        # side) is said through #refuse: on the pane at every press, on the
+        # console once per cause until something changes.
         def act(action, control)
           track = @track
-          unless track
-            say('no track to design: design :name (or surface.focus :design, track: :name)')
-            return
-          end
+          return refuse(:key, NO_TRACK) unless track
+          # (a key with nothing to act on says why: no saved sound, no
+          # library entry; its role is dim on the pane, see #idle_key?)
+          return refuse(:key, @keys_note) if @keys_note && @idle_keys[control&.id]
+
           case action
           when :revert, :reset
             b = @lock.synchronize { (action == :reset ? @bindings[:encoders] : @bindings[:faders])[control.index] }
-            return say('nothing on that column') unless b
-            return say("#{b.label} is not a saved param of #{track}'s preset") unless b.param
+            return refuse(:key, 'nothing on that column') unless b
+            return refuse(:key, "#{b.label} is not a saved param of #{track}'s preset") unless b.param
 
-            enqueue { @side.revert(track, b.param); say("#{b.label} back to the saved value"); refresh }
-          when :revert_all then enqueue { @side.revert(track); say("#{track} back to the saved sound"); refresh }
+            act_job(action) { @side.revert(track, b.param); say("#{b.label} back to the saved value"); refresh }
+          when :revert_all then act_job(action) { @side.revert(track); say("#{track} back to the saved sound"); refresh }
           when :prev, :next
-            enqueue do
+            act_job(action) do
               e = @side.step(track, action == :next ? 1 : -1)
               say("#{track} plays #{e&.name.inspect}")
               refresh
             end
-          when :audition then enqueue { say(@side.audition(track)) }
+          when :audition then act_job(action) { say(@side.audition(track)) }
           when :compare then start_compare(track)
           when :ab then @compare ? end_compare : start_compare(track, latched: true)
           when :save, :save_over
-            enqueue do
+            act_job(action) do
               path = @side.save(track, replace: action == :save_over)
               say(path ? "saved #{track}'s sound: #{path}" : "#{track}: nothing saved")
             end
           else
-            say("no action #{action.inspect} (#{ACTIONS.keys.map(&:inspect).join(', ')})")
+            refuse(:action, "no action #{action.inspect} (#{ACTIONS.keys.map(&:inspect).join(', ')})")
+          end
+        end
+
+        # What a key with no track to act on says.
+        NO_TRACK = 'no track to design: design :name (or surface.focus :design, track: :name)'
+
+        # (no focus key idle: see #idle_key?)
+        NO_IDLE_KEYS = {}.freeze
+
+        # Runs an action's slow part on the worker; a refusal it raises
+        # (ArgumentError: "plays no library instrument to step from") is
+        # said through #refuse (keys' refusals: once per cause, whichever
+        # key said it: PREV and NEXT say the same).
+        def act_job(action, &block)
+          enqueue do
+            block.call
+          rescue StandardError => e
+            refuse(:key, e)
           end
         end
 
         def start_compare(track, latched: false)
           saved = @side.saved_values(track)
-          return say("#{track} plays as saved: nothing to compare") if saved.empty?
+          return refuse(:key, "#{track} plays as saved: nothing to compare") if saved.empty?
 
           @compare = @side.values(saved.keys)
           @side.restore(saved)
@@ -1501,8 +1607,11 @@ module MB
 
           @side.restore(@compare)
           @compare = nil
-          @model.led(:lower3, :off) if @model.controls.key?(:lower3)
-          @model.led(:lower6, :off) if @model.controls.key?(:lower6)
+          # (back to what they show outside a compare: lit while the track
+          # differs from its saved sound; #poll_diff)
+          lit = @diffs.empty? ? :off : :on
+          @model.led(:lower3, @focus.keys[:lower3] && DIFF_LIT.include?(@focus.keys[:lower3]) ? lit : :off) if @model.controls.key?(:lower3)
+          @model.led(:lower6, @focus.keys[:lower6] && DIFF_LIT.include?(@focus.keys[:lower6]) ? lit : :off) if @model.controls.key?(:lower6)
           say('A: the tuned sound')
         end
 
@@ -1583,18 +1692,58 @@ module MB
         # The upper keys' lights: on for a column whose param differs from
         # the saved preset.
         def poll_diff
-          return unless @track
+          unless @track
+            publish_idle(nil)
+            return
+          end
 
-          d = @side.diff(@track) || {}
+          raw = @side.diff(@track)
+          # (what differs from the saved sound changed, or a saved sound
+          # came or went: COMPARE's and REVERT's refusals may be said again)
+          context_changed(:saved, [@track, raw&.keys&.sort])
+          d = raw || {}
           @diffs = d
+          publish_idle(@side.respond_to?(:idle_actions) ? @side.idle_actions(@track) : nil)
           b = @lock.synchronize { @bindings[:faders] }
           (1..7).each do |n|
-            id = :"upper#{n}"
+            id = UPPER_IDS[n]
             next unless @model.controls.key?(id) && @focus.keys[id] == :revert
 
             x = b[n]
             @model.led(id, x&.param && d.key?(x.param) ? :on : :off)
           end
+          # (the keys acting on the whole saved sound light while there is
+          # a difference to act on, as the REVERT keys do per column; off
+          # with nothing to compare, or no saved sound at all.  While a
+          # compare runs its own lights stay.)
+          return if @compare
+
+          @focus.keys.each do |id, action|
+            next unless DIFF_LIT.include?(action) && @model.controls.key?(id)
+
+            @model.led(id, d.empty? ? :off : :on)
+          end
+        end
+
+        # Focus key actions lit while the track differs from its saved
+        # sound (see #poll_diff).
+        DIFF_LIT = %i[compare revert_all ab].freeze
+
+        # Keeps which focus keys have nothing to act on (#idle_key?) and
+        # the line saying why (#keys_note), from +idle+
+        # (SessionSide#idle_actions: [actions, why], or nil).
+        def publish_idle(idle)
+          if idle.nil? || @focus.tracks?
+            @idle_keys = NO_IDLE_KEYS
+            @keys_note = nil
+            return
+          end
+          actions, why = idle
+          ids = [*@focus.keys, *@focus.holds.transform_values(&:last), *@focus.shift_keys, *@focus.shift_holds.transform_values(&:last)]
+                .select { |_, a| actions.include?(a) }.map(&:first).uniq
+          @idle_keys = ids.to_h { |id| [id, true] }.freeze
+          roles = ids.filter_map { |id| ROLES[@focus.keys[id]] || (h = @focus.holds[id]) && ROLES[h[1]] }.uniq
+          @keys_note = (roles.empty? ? nil : "#{roles.join(' ')}: nothing to act on (#{why})").freeze
         end
       end
     end
