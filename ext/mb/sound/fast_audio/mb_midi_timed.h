@@ -23,6 +23,14 @@
  * events never depend on when the producer happened to run, only on their
  * frames.
  *
+ * Groups (mb_midi_timed_put_group: a 14-bit NRPN's four controllers) are
+ * published together, staged together or not at all, and never split by
+ * another record: a group that a full port buffer cut short keeps the front
+ * of the stage (pinned) until its rest is written, so a record staged later
+ * with an earlier frame cannot land between its messages.  Nothing is
+ * dropped once queued: when the stage is full, records wait in the ring (a
+ * full ring refuses the producer, who can try again).
+ *
  * Frames are JACK frame times (32 bits, wrapping): compared as signed
  * differences from the cycle's start, so events within 2**31 frames (12
  * hours at 48 kHz) of now sort correctly.  Ring frames are the low 32 bits
@@ -46,6 +54,7 @@ struct mb_midi_timed_record {
 	uint8_t ring;
 	uint8_t size;
 	uint8_t bytes[3];
+	uint8_t more; // the next record belongs to the same group
 };
 
 // The consumer's conversion of a ring record: sets *frame to the JACK
@@ -63,6 +72,7 @@ struct mb_midi_timed {
 	// The consumer's (JACK thread's) sorted staging array
 	struct mb_midi_timed_record stage[MB_MIDI_TIMED_STAGE];
 	size_t stage_count;
+	size_t pinned; // leading stage records: the unwritten rest of a group
 
 	// The consumer's ring records waiting for their audio (any order)
 	struct mb_midi_timed_record pend[MB_MIDI_TIMED_PEND];
@@ -71,7 +81,7 @@ struct mb_midi_timed {
 
 	_Atomic size_t sent; // records written to the port
 	_Atomic size_t late; // ... of which after their frame (sent at offset 0)
-	_Atomic size_t dropped; // records that found the ring or the stage full
+	_Atomic size_t dropped; // records refused because the ring was full
 	_Atomic int32_t max_late; // the latest any record was sent, in frames
 
 	// Producer's request to drop everything queued before ring position
@@ -115,8 +125,40 @@ static inline int mb_midi_timed_put(struct mb_midi_timed *t, uint32_t frame, con
 	r->source = 0;
 	r->ring = 0;
 	r->size = (uint8_t)size;
+	r->more = 0;
 	memcpy(r->bytes, bytes, size);
 	atomic_store_explicit(&t->write_pos, wp + 1, memory_order_release);
+	return 0;
+}
+
+// Producer: queues +count+ short messages (+bytes+[i], +sizes+[i] bytes
+// each) as one group for JACK frame time +frame+: they leave in this order,
+// one after another, with nothing between them (see the file comment).
+// Returns 0, or -1 if the ring can't take all of them (none is queued;
+// all are counted as dropped).
+static inline int mb_midi_timed_put_group(struct mb_midi_timed *t, uint32_t frame, const uint8_t (*bytes)[3],
+		const int *sizes, int count)
+{
+	if (count <= 0) {
+		return 0;
+	}
+	size_t wp = atomic_load_explicit(&t->write_pos, memory_order_relaxed);
+	size_t rp = atomic_load_explicit(&t->read_pos, memory_order_acquire);
+	if (wp - rp + (size_t)count > MB_MIDI_TIMED_RING || (size_t)count > MB_MIDI_TIMED_STAGE) {
+		atomic_fetch_add_explicit(&t->dropped, (size_t)count, memory_order_relaxed);
+		return -1;
+	}
+	for (int i = 0; i < count; i++) {
+		struct mb_midi_timed_record *r = &t->ring[(wp + i) & (MB_MIDI_TIMED_RING - 1)];
+		r->frame = frame;
+		r->offset = 0;
+		r->source = 0;
+		r->ring = 0;
+		r->size = (uint8_t)sizes[i];
+		r->more = i < count - 1;
+		memcpy(r->bytes, bytes[i], sizes[i]);
+	}
+	atomic_store_explicit(&t->write_pos, wp + count, memory_order_release);
 	return 0;
 }
 
@@ -138,6 +180,7 @@ static inline int mb_midi_timed_put_ring(struct mb_midi_timed *t, uint32_t ring_
 	r->source = source;
 	r->ring = 1;
 	r->size = (uint8_t)size;
+	r->more = 0;
 	memcpy(r->bytes, bytes, size);
 	atomic_store_explicit(&t->write_pos, wp + 1, memory_order_release);
 	return 0;
@@ -166,17 +209,15 @@ static inline void mb_midi_timed_discard(struct mb_midi_timed *t)
 }
 
 // Consumer: puts +r+ into the sorted stage (after the last staged record
-// with a frame at or before its own; usually the end, since writers append
-// in time order), or drops and counts it if the stage is full.
+// with a frame at or before its own, and after a pinned group's rest;
+// usually the end, since writers append in time order).  The caller makes
+// sure there is room.  A group's records, inserted one after another with
+// one frame, stay together: nothing else has a frame between them.
 static inline void mb_midi_timed_insert(struct mb_midi_timed *t, const struct mb_midi_timed_record *r, uint32_t now)
 {
-	if (t->stage_count >= MB_MIDI_TIMED_STAGE) {
-		atomic_fetch_add_explicit(&t->dropped, 1, memory_order_relaxed);
-		return;
-	}
 	int32_t key = (int32_t)(r->frame - now);
-	size_t lo = 0, hi = t->stage_count;
-	if (hi == 0 || (int32_t)(t->stage[hi - 1].frame - now) <= key) {
+	size_t lo = t->pinned, hi = t->stage_count;
+	if (hi == lo || (int32_t)(t->stage[hi - 1].frame - now) <= key) {
 		lo = hi;
 	} else {
 		while (lo < hi) {
@@ -204,6 +245,7 @@ static inline void mb_midi_timed_stage(struct mb_midi_timed *t, uint32_t now)
 	if (discard != t->discard_seen) {
 		t->discard_seen = discard;
 		t->stage_count = 0;
+		t->pinned = 0;
 		t->pend_count = 0;
 		if (discard - rp <= wp - rp) {
 			rp = discard;
@@ -212,13 +254,25 @@ static inline void mb_midi_timed_stage(struct mb_midi_timed *t, uint32_t now)
 
 	while (rp != wp) {
 		struct mb_midi_timed_record r = t->ring[rp & (MB_MIDI_TIMED_RING - 1)];
-		rp++;
 		if (!r.ring) {
-			mb_midi_timed_insert(t, &r, now);
+			// (a group whole or not yet: the producer published it at once)
+			size_t n = 1;
+			while (t->ring[(rp + n - 1) & (MB_MIDI_TIMED_RING - 1)].more && rp + n != wp) {
+				n++;
+			}
+			if (t->stage_count + n > MB_MIDI_TIMED_STAGE) {
+				break; // (the stage is full: the rest waits in the ring)
+			}
+			for (size_t i = 0; i < n; i++) {
+				struct mb_midi_timed_record g = t->ring[(rp + i) & (MB_MIDI_TIMED_RING - 1)];
+				mb_midi_timed_insert(t, &g, now);
+			}
+			rp += n;
 		} else if (t->pend_count < MB_MIDI_TIMED_PEND) {
 			t->pend[t->pend_count++] = r;
+			rp++;
 		} else {
-			atomic_fetch_add_explicit(&t->dropped, 1, memory_order_relaxed);
+			break; // (the pending list is full: the rest waits in the ring)
 		}
 	}
 
@@ -235,6 +289,10 @@ static inline void mb_midi_timed_convert(struct mb_midi_timed *t, uint32_t now, 
 	size_t kept = 0;
 	for (size_t i = 0; i < t->pend_count; i++) {
 		struct mb_midi_timed_record r = t->pend[i];
+		if (t->stage_count >= MB_MIDI_TIMED_STAGE) {
+			t->pend[kept++] = r; // (no room: placed in a later cycle)
+			continue;
+		}
 		uint32_t frame;
 		int done = convert(ctx, &r, now, nframes, &frame);
 		if (done == 0) {
@@ -261,10 +319,11 @@ static inline void mb_midi_timed_emit(struct mb_midi_timed *t, void *buffer, uin
 		int (*write)(void *, uint32_t, const uint8_t *, size_t))
 {
 	size_t n = 0;
+	size_t pinned = t->pinned;
 	while (n < t->stage_count) {
 		struct mb_midi_timed_record *r = &t->stage[n];
 		int32_t key = (int32_t)(r->frame - now);
-		if (key >= (int32_t)nframes) {
+		if (key >= (int32_t)nframes && n >= pinned) {
 			break;
 		}
 		uint32_t offset = key < 0 ? 0 : (uint32_t)key;
@@ -279,11 +338,21 @@ static inline void mb_midi_timed_emit(struct mb_midi_timed *t, void *buffer, uin
 		}
 		n++;
 	}
+	// (a group cut short by a full port buffer: its rest stays first)
+	size_t rest = pinned > n ? pinned - n : 0;
+	if (rest == 0 && n > 0 && t->stage[n - 1].more) {
+		size_t k = n;
+		while (k < t->stage_count && t->stage[k].more) {
+			k++;
+		}
+		rest = (k < t->stage_count ? k + 1 : k) - n;
+	}
 	if (n > 0) {
 		memmove(&t->stage[0], &t->stage[n], (t->stage_count - n) * sizeof(t->stage[0]));
 		t->stage_count -= n;
 		atomic_fetch_add_explicit(&t->sent, n, memory_order_relaxed);
 	}
+	t->pinned = rest;
 }
 
 #endif

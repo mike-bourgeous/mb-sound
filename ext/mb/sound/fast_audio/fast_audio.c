@@ -4699,6 +4699,154 @@ static VALUE jack_midi_write_at(VALUE self, VALUE frame, VALUE status, VALUE dat
 	return mb_midi_timed_put(m->timed, (uint32_t)NUM2ULL(frame), bytes, size) == 0 ? Qtrue : Qfalse;
 }
 
+// For FastAudio.timed_midi_probe: a pretend port buffer that takes +room+
+// more messages, appending [frame, bytes] pairs to +out+.
+struct timed_midi_probe_port {
+	VALUE out;
+	size_t room;
+	uint32_t now;
+};
+
+static int timed_midi_probe_write(void *buffer, uint32_t offset, const uint8_t *bytes, size_t size)
+{
+	struct timed_midi_probe_port *p = buffer;
+	if (p->room == 0) {
+		return -1;
+	}
+	p->room--;
+	rb_ary_push(p->out, rb_assoc_new(UINT2NUM(p->now + offset), rb_str_new((const char *)bytes, (long)size)));
+	return 0;
+}
+
+static int timed_midi_probe_convert(void *ctx, const struct mb_midi_timed_record *r, uint32_t now, uint32_t nframes,
+		uint32_t *frame)
+{
+	(void)ctx; (void)r; (void)now; (void)nframes; (void)frame;
+	return 0; // (the probe queues no ring records)
+}
+
+/*
+ * call-seq: MB::Sound::FastAudio.timed_midi_probe(operations) -> Hash
+ *
+ * For specs: runs a timed MIDI queue (mb_midi_timed.h, as a JackMIDIOutput's)
+ * without JACK, so its producer and its cycles interleave exactly as given.
+ * +operations+ is an Array of:
+ *
+ * - [:put, frame, status, data1, data2] (#write_at's queueing)
+ * - [:group, frame, [[status, data1, data2], ...]] (#write_group_at's)
+ * - [:cycle, now, nframes, room] (one process cycle starting at frame +now+
+ *   whose port buffer takes +room+ more messages)
+ * - [:discard] (#discard_timed)
+ *
+ * Returns { emitted: [[frame, bytes], ...], results: [true or false for
+ * each put and group], sent:, late:, dropped:, pending: (records in the
+ * ring), staged: }.
+ */
+static VALUE ruby_timed_midi_probe(VALUE self, VALUE operations)
+{
+	(void)self;
+	Check_Type(operations, T_ARRAY);
+	VALUE holder = rb_str_new(NULL, (long)sizeof(struct mb_midi_timed));
+	struct mb_midi_timed *t = (struct mb_midi_timed *)RSTRING_PTR(holder);
+	memset(t, 0, sizeof(*t));
+	struct timed_midi_probe_port port = { .out = rb_ary_new(), .room = 0, .now = 0 };
+	VALUE results = rb_ary_new();
+
+	for (long i = 0; i < RARRAY_LEN(operations); i++) {
+		VALUE op = rb_ary_entry(operations, i);
+		Check_Type(op, T_ARRAY);
+		ID kind = SYM2ID(rb_ary_entry(op, 0));
+		if (kind == rb_intern("put")) {
+			uint8_t bytes[3] = {
+				NUM2UINT(rb_ary_entry(op, 2)) & 0xff, NUM2UINT(rb_ary_entry(op, 3)) & 0x7f, NUM2UINT(rb_ary_entry(op, 4)) & 0x7f
+			};
+			int size = mb_midi_timed_size(bytes[0]);
+			rb_ary_push(results, mb_midi_timed_put(t, (uint32_t)NUM2ULL(rb_ary_entry(op, 1)), bytes, size) == 0 ? Qtrue : Qfalse);
+		} else if (kind == rb_intern("group")) {
+			VALUE msgs = rb_ary_entry(op, 2);
+			Check_Type(msgs, T_ARRAY);
+			long count = RARRAY_LEN(msgs);
+			if (count > 16) {
+				rb_raise(rb_eArgError, "groups are up to 16 messages");
+			}
+			uint8_t bytes[16][3];
+			int sizes[16];
+			for (long j = 0; j < count; j++) {
+				VALUE m = rb_ary_entry(msgs, j);
+				bytes[j][0] = NUM2UINT(rb_ary_entry(m, 0)) & 0xff;
+				bytes[j][1] = NUM2UINT(rb_ary_entry(m, 1)) & 0x7f;
+				bytes[j][2] = NUM2UINT(rb_ary_entry(m, 2)) & 0x7f;
+				sizes[j] = mb_midi_timed_size(bytes[j][0]);
+			}
+			int r = mb_midi_timed_put_group(t, (uint32_t)NUM2ULL(rb_ary_entry(op, 1)), (const uint8_t (*)[3])bytes, sizes, (int)count);
+			rb_ary_push(results, r == 0 ? Qtrue : Qfalse);
+		} else if (kind == rb_intern("cycle")) {
+			uint32_t now = (uint32_t)NUM2ULL(rb_ary_entry(op, 1));
+			uint32_t nframes = NUM2UINT(rb_ary_entry(op, 2));
+			port.room = NUM2SIZET(rb_ary_entry(op, 3));
+			port.now = now;
+			mb_midi_timed_stage(t, now);
+			mb_midi_timed_convert(t, now, nframes, timed_midi_probe_convert, NULL);
+			mb_midi_timed_emit(t, &port, now, nframes, timed_midi_probe_write);
+		} else if (kind == rb_intern("discard")) {
+			mb_midi_timed_discard(t);
+		} else {
+			rb_raise(rb_eArgError, "unknown probe operation %"PRIsVALUE, rb_ary_entry(op, 0));
+		}
+	}
+
+	VALUE h = rb_hash_new();
+	rb_hash_aset(h, ID2SYM(rb_intern("emitted")), port.out);
+	rb_hash_aset(h, ID2SYM(rb_intern("results")), results);
+	rb_hash_aset(h, ID2SYM(rb_intern("sent")), SIZET2NUM(atomic_load(&t->sent)));
+	rb_hash_aset(h, ID2SYM(rb_intern("late")), SIZET2NUM(atomic_load(&t->late)));
+	rb_hash_aset(h, ID2SYM(rb_intern("dropped")), SIZET2NUM(atomic_load(&t->dropped)));
+	rb_hash_aset(h, ID2SYM(rb_intern("pending")), SIZET2NUM(mb_midi_timed_pending(t)));
+	rb_hash_aset(h, ID2SYM(rb_intern("staged")), SIZET2NUM(t->stage_count));
+	RB_GC_GUARD(holder);
+	return h;
+}
+
+/*
+ * call-seq:
+ *   output.write_group_at(frame, messages) -> true or false
+ *
+ * Queues +messages+ (an Array of up to 16 short messages, each an Array of
+ * a status byte and its data bytes, as #write_at takes them) as one group
+ * on JACK frame time +frame+: they leave in this order with nothing between
+ * them, in one cycle unless the port's buffer fills (then the rest first
+ * in the next), and are queued all or none.  For a 14-bit NRPN's four
+ * controllers (MIDI::Feedback).  Allocates nothing.  False if the queue
+ * can't take them all (none is queued; all are counted in #stats).
+ */
+static VALUE jack_midi_write_group_at(VALUE self, VALUE frame, VALUE messages)
+{
+	struct jack_midi *m = get_jack_midi_output(self);
+	Check_Type(messages, T_ARRAY);
+	long count = RARRAY_LEN(messages);
+	if (count > 16) {
+		rb_raise(rb_eArgError, "write_group_at takes at most 16 messages (got %ld)", count);
+	}
+	uint8_t bytes[16][3];
+	int sizes[16];
+	for (long i = 0; i < count; i++) {
+		VALUE msg = rb_ary_entry(messages, i);
+		Check_Type(msg, T_ARRAY);
+		long n = RARRAY_LEN(msg);
+		if (n < 1) {
+			rb_raise(rb_eArgError, "write_group_at's messages need a status byte");
+		}
+		bytes[i][0] = NUM2UINT(rb_ary_entry(msg, 0)) & 0xff;
+		bytes[i][1] = n > 1 ? NUM2UINT(rb_ary_entry(msg, 1)) & 0x7f : 0;
+		bytes[i][2] = n > 2 ? NUM2UINT(rb_ary_entry(msg, 2)) & 0x7f : 0;
+		sizes[i] = mb_midi_timed_size(bytes[i][0]);
+		if (sizes[i] == 0) {
+			rb_raise(rb_eArgError, "write_group_at takes channel and one-byte system messages (status 0x%02x); use write for SysEx", bytes[i][0]);
+		}
+	}
+	return mb_midi_timed_put_group(m->timed, (uint32_t)NUM2ULL(frame), (const uint8_t (*)[3])bytes, sizes, (int)count) == 0 ? Qtrue : Qfalse;
+}
+
 /*
  * call-seq:
  *   output.write_after(playback, ahead, offset, status, data1, data2) -> true, false, or nil
@@ -4837,6 +4985,7 @@ static void init_jack_midi(VALUE fast_audio)
 	rb_define_method(output, "port_name", jack_midi_port_name, 0);
 	rb_define_method(output, "stats", jack_midi_stats, 0);
 	rb_define_method(output, "write_at", jack_midi_write_at, 4);
+	rb_define_method(output, "write_group_at", jack_midi_write_group_at, 2);
 	rb_define_method(output, "write_after", jack_midi_write_after, 6);
 	rb_define_method(output, "discard_timed", jack_midi_discard_timed, 0);
 	rb_define_method(output, "max_message", jack_midi_max_message, 0);
@@ -4872,6 +5021,7 @@ void Init_fast_audio(void)
 	rb_define_module_function(fast_audio, "jack_forget", ruby_jack_forget, -1);
 	rb_define_module_function(fast_audio, "jack_stall", ruby_jack_stall, 2);
 	rb_define_module_function(fast_audio, "jack_stall_shutdown", ruby_jack_stall_shutdown, 1);
+	rb_define_module_function(fast_audio, "timed_midi_probe", ruby_timed_midi_probe, 1);
 	rb_define_module_function(fast_audio, "jack_frame_log", ruby_jack_frame_log, 1);
 	rb_define_module_function(fast_audio, "jack_ports", ruby_jack_ports, 3);
 	rb_define_module_function(fast_audio, "jack_connect", ruby_jack_connect, 2);
