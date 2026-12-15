@@ -51,6 +51,35 @@ RSpec.describe(MB::Sound::UI::Design, :aggregate_failures) do
     expect(@session.playing_after_queue?(:bass)).to eq(true)
   end
 
+  # (surface-friction-2, the maintainer after `design :drums` with his
+  # surface pane up: "This closed my surface panel; design should have a
+  # surface panel if there is a surface")
+  it "keeps a connected surface's pane on the screen design shows and on the one design off puts back" do
+    tiles = Struct.new(:layout_name, :panes, :placed) do
+      def active? = true
+      def layout = self
+      def show(name, at: nil) = (panes << name; placed << [name, at])
+    end.new(:studio, %i[tracks repl surface], [])
+    allow(ui).to receive(:tiles).and_return(tiles)
+    allow(ui).to receive(:show) { |name = nil, **| @shown << name; tiles.layout_name = name; tiles.panes.replace(%i[tracks inspector repl]); nil }
+    console = MB::Sound::SurfaceMethods::Console.new
+    allow(MB::Sound::SurfaceMethods).to receive(:current_console).and_return(console)
+
+    run { design :drums, MB::Sound::L.kit.fit909_kick }
+    expect(@shown).to eq([:sound])
+    expect(tiles.panes).not_to include(:surface) # (no surface connected: the screen as it comes)
+
+    console.instance_variable_set(:@link, Object.new) # (connected)
+    run { design :drums }
+    expect(tiles.panes).to eq(%i[tracks inspector repl surface])
+    expect(tiles.placed).to eq([[:surface, :repl]]) # (beside the REPL, as `ui.show :surface` puts it)
+
+    run { design :off } # (back to the screen before: :studio)
+    expect(@shown.last).to eq(:studio)
+    expect(tiles.panes).to eq(%i[tracks inspector repl surface])
+    expect(tiles.placed.length).to eq(2)
+  end
+
   it 'makes the track with an instrument, plays its clip on MAIN, and opens ui :sound on its filter' do
     riff = MB::Sound.seq(MB::Sound::E1, MB::Sound::G1).n8.loop.named(:riff)
     r = run { design :bass, :dnb_reese, riff }

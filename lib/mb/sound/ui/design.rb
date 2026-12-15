@@ -122,7 +122,9 @@ module MB
             @before = nil
             kind, name = was
             case kind
-            when :tiles, :band then UI.show(name)
+            when :tiles, :band
+              UI.show(name)
+              keep_surface_pane
             else UI.off
             end
             playing = @last ? "; #{@last.inspect} plays on (stop #{@last.inspect})" : ''
@@ -195,6 +197,14 @@ module MB
             false
           end
 
+          # A connected control surface's pane on the screen design shows
+          # (SurfaceMethods::Console#show_pane).
+          def keep_surface_pane
+            SurfaceMethods.current_console&.show_pane if defined?(SurfaceMethods)
+          rescue StandardError => e
+            Internal.console_puts("design: the surface pane: #{e.message}")
+          end
+
           # ui :sound, remembering the screen before the first design, with
           # the inspector focused and its keys live.
           def show_screen
@@ -209,6 +219,11 @@ module MB
               end
             @before = now unless (now[0] == :tiles && SOUND_LAYOUTS.include?(now[1])) || @before
             screen = UI.show(TunerScreen.design_layout)
+            # (a connected control surface keeps its pane: the maintainer,
+            # 2026-12-14, "design should have a surface panel if there is a
+            # surface"; before the inspector takes the focus, so the pane
+            # goes beside the REPL)
+            keep_surface_pane
             screen.enter(:inspector) if screen.respond_to?(:enter) && screen.respond_to?(:tiler) && screen.tiler.layout.panes.include?(:inspector)
             screen
           end

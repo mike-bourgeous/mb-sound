@@ -303,12 +303,12 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     it "shows each focus's layout with the :surface pane when asked to (follow_ui), only while a tiled screen is up" do
       tiles = Struct.new(:layout_name, :panes, :active) do
         def active? = active
-        def pane_object(name) = panes.include?(name) ? name : nil
-        def show(name) = panes << name
-      end.new(:tiles, [], true)
+        def layout = self
+        def show(name, at: nil) = panes << name
+      end.new(:tiles, [:repl], true)
       shown = []
       allow(ui).to receive(:tiles).and_return(tiles)
-      allow(ui).to receive(:show) { |name| shown << name; tiles.layout_name = name; tiles.panes.clear }
+      allow(ui).to receive(:show) { |name| shown << name; tiles.layout_name = name; tiles.panes.replace([:repl]) }
 
       s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf, setup: false)
       s.focus(:design)
@@ -319,9 +319,9 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
 
       s.follow_ui = true
       expect(shown).to eq([:studio])
-      expect(tiles.panes).to eq([:surface])
+      expect(tiles.panes).to eq(%i[repl surface])
       s.focus(:mix)
-      wait_until!('the layout', poll: 0.005) { shown.length == 2 && tiles.panes == [:surface] }
+      wait_until!('the layout', poll: 0.005) { shown.length == 2 && tiles.panes == %i[repl surface] }
       expect(shown).to eq(%i[studio mixer])
       s.focus(:mix) # (the same focus: nothing again)
       s.mapper.focus = :mix # (from the device: the layout is up already)
