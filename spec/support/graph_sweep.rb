@@ -668,7 +668,9 @@ module GraphSweep
       }],
       ['reverb frequency shifts (reverb-shift-1)', ->(c) {
         c.sig.reverb(room_size: 0.2, decay: 0.4, shift: c.mod(-30, 30), diffusion_shift: c.mod(0, 5), freeze: c.mod(0, 1)) +
-          c.stereo_sig.reverb(:room, shift: 12, shift_direction: :up, shift_dc_block: 20).mixdown
+          c.stereo_sig.reverb(:room, shift: 12, shift_direction: :up, shift_dc_block: 20).mixdown +
+          # (frozen half the time: the hold and limiter; another bass cut; reverb-shift-2)
+          c.sig.reverb(:room, shift: 3, freeze: c.mod(0.5, 1.5), shift_low_cut: 200)
       }],
       ['reverb gain nodes (live mix, wet, dry, level, predelay; delays-2)', ->(c) {
         c.stereo_sig.reverb(:room, mix: c.mod(0, 1), level: c.mod(0.5, 1), predelay: c.mod(0.0005, 0.002)).mixdown + c.sig.reverb(:room, wet: c.mod(0, 1), dry: c.mod(0.2, 1))
