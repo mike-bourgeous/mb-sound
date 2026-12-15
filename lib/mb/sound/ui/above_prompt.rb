@@ -13,21 +13,16 @@ module MB
       # How: while Reline reads a line (LineEditor#set_signal_handlers until
       # #finalize, on the console's thread), writes to $stdout and $stderr
       # and Ruby warnings from any other thread are kept instead of
-      # written.  Reline's own thread prints them: its read loop calls
-      # LineEditor#handle_signal every 10 ms while no key arrives, where the
-      # input lines drawn so far are erased, the kept text written, and the
-      # prompt and line rendered again below it, as Reline does after a
-      # terminal resize.  What is still kept when the line ends is written
-      # after it.  With a screen up (the band or the tiles), outside a
-      # terminal, or on a dumb terminal, writes go out as before.
+      # written, and Reline's own thread prints them above its line
+      # (MB::Term::Input::AboveLine, which the tiles' REPL host uses too:
+      # one way to print above a line being typed).  With a screen up (the
+      # band or the tiles), outside a terminal, or on a dumb terminal,
+      # writes go out as before.
       #
       # Take::Output still keeps every such line for the take: when this
       # IO hook is outside its hook (prepended later), it hands the text on;
       # warnings pass every hook on Warning's singleton class first.
       module AbovePrompt
-        @lock = Mutex.new
-        @pending = +''
-        @reader = nil
         @installed = false
 
         # Prepended to the singleton classes of $stdout and $stderr.
@@ -57,52 +52,15 @@ module MB
           end
         end
 
-        # Prepended to Reline::LineEditor.
-        module Editor
-          def set_signal_handlers
-            AbovePrompt.reading(Thread.current)
-            super
-          end
-
-          def handle_signal
-            super
-            text = AbovePrompt.take_pending
-            print_above(text) if text
-          end
-
-          def finalize
-            super
-          ensure
-            AbovePrompt.reading(nil)
-            text = AbovePrompt.take_pending
-            if text
-              text += "\n" unless text.end_with?("\n")
-              $stdout.write(text)
-              $stdout.flush
-            end
-          end
-
-          # Erases the input drawn so far, writes +text+ there, and renders
-          # the prompt and line again below it.
-          def print_above(text)
-            body = text.gsub(/\r?\n/, "\r\n")
-            body += "\r\n" unless body.end_with?("\r\n")
-            Reline::IOGate.move_cursor_up(@rendered_screen.cursor_y)
-            Reline::IOGate.move_cursor_column(0)
-            Reline::IOGate.write("\e[J#{body}")
-            @rendered_screen.base_y = Reline::IOGate.cursor_pos.y
-            clear_rendered_screen_cache
-            render
-          end
-        end
-
         class << self
           # Hooks $stdout, $stderr, the Warning module, and Reline's line editor.
           # Idempotent; bin/sound.rb calls it.
           def install!
-            return unless defined?(::Reline::LineEditor)
+            return unless MB::Term::Input::AboveLine.install!
 
-            ::Reline::LineEditor.prepend(Editor) unless ::Reline::LineEditor.ancestors.include?(Editor)
+            # (the hooked IOs are checked whenever a line is read, since
+            # IO#reopen, the tiles, drops their singleton classes)
+            MB::Term::Input::AboveLine.on_reading { hook_ios } unless @installed
             ::Warning.prepend(WarningCapture) unless ::Warning.ancestors.include?(WarningCapture)
             hook_ios
             @installed = true
@@ -112,17 +70,9 @@ module MB
           # True once .install! ran.
           def installed? = @installed
 
-          # Sets the thread reading a line (nil when none reads).  The
-          # hooked IOs are checked here, since IO#reopen (the tiles) drops
-          # their singleton classes.
-          def reading(thread)
-            hook_ios if thread
-            @lock.synchronize { @reader = thread }
-          end
-
           # True if a write on this thread waits for Reline to print it.
           def defer?
-            r = @reader
+            r = MB::Term::Input::AboveLine.reader
             return false if r.nil? || r.equal?(Thread.current) || !r.alive?
             return false if UI.screen
             terminal?
@@ -136,8 +86,7 @@ module MB
           # hook first (WarningCapture sits below it).
           def keep(text, take_after: false)
             Take::Output.wrote([text]) if take_after
-            @lock.synchronize { @pending << text }
-            nil
+            MB::Term::Input::AboveLine.keep(text)
           end
 
           # True if Take::Output's IO hook comes after Capture in +klass+'s
@@ -150,14 +99,7 @@ module MB
           end
 
           # The text kept since the last call, or nil.
-          def take_pending
-            @lock.synchronize {
-              next nil if @pending.empty?
-              t = @pending
-              @pending = +''
-              t
-            }
-          end
+          def take_pending = MB::Term::Input::AboveLine.take_pending
 
           private
 

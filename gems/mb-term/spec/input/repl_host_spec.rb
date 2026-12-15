@@ -31,6 +31,36 @@ RSpec.describe(MB::Term::Input::ReplHost, :aggregate_failures) do
     holder.join
   end
 
+  # (mb-sound surface-friction-3: a control surface's messages while a
+  # long line was typed in the console's pane: "the repl scrolls but just
+  # repeats the command line".  The host wrote each message at the
+  # cursor's row only; with the line wrapped to two rows, Reline's redraw
+  # went over the message and left the line's first row behind.)
+  it 'prints text above a typed line however many rows the line wraps to, and keeps the line' do
+    prompt = Pry::Prompt.new('host-spec', 'host spec', [proc { 'h> ' }, proc { 'h* ' }])
+    @host = described_class.new(rows: 12, cols: 40, mode: :thread, pry: { prompt: prompt, color: false, pager: false })
+    @host.start
+    wait = lambda do |what, &cond|
+      d = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+      sleep 0.01 until cond.call || Process.clock_gettime(Process::CLOCK_MONOTONIC) > d
+      cond.call or raise "timed out waiting for #{what}:\n#{@host.vt.text}"
+    end
+    wait.('the prompt') { @host.vt.text.include?('h> ') }
+    typed = "'#{'x' * 50}'"
+    @host.write(typed)
+    rows = ->(text) { text.lines.map(&:rstrip) }
+    wait.('the typed line on two rows') { rows.(@host.vt.text).include?("h> '#{'x' * 36}") && @host.vt.text.include?("#{'x' * 14}'") }
+    %w[first second third].each { |w| @host.print_above("a #{w} message") }
+    wait.('the messages above the line') { rows.(@host.vt.text).include?('a third message') }
+    @host.sync_output
+    lines = rows.(@host.vt.text).reject(&:empty?)
+    expect(lines.last(5)).to eq(['a first message', 'a second message', 'a third message', "h> '#{'x' * 36}", "#{'x' * 14}'"])
+    expect(lines.count { |l| l.start_with?('h> ') }).to eq(1) # (the line's first row once, not once a message)
+
+    @host.write("\r")
+    wait.('the result') { @host.vt.text.include?('=> "xxx') }
+  end
+
   it 'returns false from #sync_output when not hosting' do
     @host = described_class.new(rows: 8, cols: 60, mode: :thread)
     expect(@host.sync_output).to eq(false)
