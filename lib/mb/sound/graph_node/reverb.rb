@@ -89,9 +89,12 @@ module MB
         # Directions of the frequency shifts (+:shift_direction:+).
         SHIFT_DIRECTIONS = %i[both up down].freeze
 
-        # The default bass cut of the frequency shifts (see #initialize's
-        # +:shift_low_cut:+).
-        SHIFT_LOW_CUT = 150.0
+        # A bass cut for the frequency shifts when one is asked for without
+        # a frequency (+shift_low_cut: true+; see #initialize's
+        # +:shift_low_cut:+).  Off unless asked for (the maintainer,
+        # 2026-12-14: "Bass cut useful, should be an option"; he picked 100
+        # Hz for the ringing room).
+        SHIFT_LOW_CUT = 100.0
 
         # The largest modulation depth (seconds) the lines are sized for
         # when a depth is a node (pass +max_depth:+ in the modulation Hash
@@ -785,18 +788,19 @@ module MB
         #             ones too) can't grow (see fast_reverb.c); frozen, a
         #             makeup gain and a soft limiter hold the loop's level
         #             (frozen shifted tails sustain).
-        # +:shift_low_cut:+ - Hz (default SHIFT_LOW_CUT), or false: while
-        #             a shift runs, the feedback lines are cut below it (a
-        #             12 dB/octave highpass before the shifters, faded in
-        #             with them), so a kick's tail doesn't beat and cancel
-        #             against itself and energy shifted down leaves the
-        #             loop there instead of folding into rumble at 0-30 Hz.
+        # +:shift_low_cut:+ - Hz, true (SHIFT_LOW_CUT, 100 Hz), or false
+        #             (default): while a shift runs, the feedback lines are
+        #             cut below it (a 12 dB/octave highpass before the
+        #             shifters, faded in with them), so a kick's tail
+        #             doesn't beat and cancel against itself and energy
+        #             shifted down leaves the loop there instead of folding
+        #             into rumble at 0-30 Hz.
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
                        duck: nil, gate: nil, threshold: -30.db,
                        shift: nil, diffusion_shift: nil, shift_spread: SHIFT_SPREAD, shift_direction: :both, shift_dc_block: true,
-                       shift_low_cut: SHIFT_LOW_CUT)
+                       shift_low_cut: false)
           @random = Random.new(seed)
           @seed = seed
 
@@ -1471,8 +1475,9 @@ module MB
         # their mean magnitude is 1), shuffled from the reverb's seed; with
         # :up or :down every line one way.  Diffusion lines get the same law
         # stage by stage.
-        def shift_settings(spread, direction, dc_block, low_cut = SHIFT_LOW_CUT)
+        def shift_settings(spread, direction, dc_block, low_cut = false)
           low_cut = 0 if low_cut.nil? || low_cut == false
+          low_cut = SHIFT_LOW_CUT if low_cut == true
           low_cut = hz(low_cut)
           unless low_cut.is_a?(Numeric) && low_cut.real? && low_cut.finite? && low_cut >= 0
             raise ArgumentError, "Reverb shift_low_cut: is Hz (a number or Pitch) or false (got #{low_cut.inspect})"

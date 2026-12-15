@@ -331,7 +331,7 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       end
     end
 
-    it 'cuts the bass while shifting: no kick cancelling itself, no rumble from :down (reverb-shift-2)' do
+    it 'cuts the bass while shifting when asked: no kick cancelling itself, no rumble from :down (reverb-shift-2/-3)' do
       # (120 bpm: a kick every 0.5 s)
       kick = -> { MB::Sound.tr808(MB::Sound.grid(16, kick: 'x...x...x...x...').loop).until(2.bars) }
       # The kick's 30-120 Hz level in the 200 ms after each beat, through
@@ -345,19 +345,21 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
         lv = (1...8).map { |k| band_db(x[(k * 24000)...(k * 24000 + 9600)], 30, 120) }
         lv.max - lv.min
       }
-      expect(spread.(shift_low_cut: false)).to be > 5
-      expect(spread.()).to be < 2.5
+      expect(spread.()).to be > 5
+      expect(spread.(shift_low_cut: 150)).to be < 2.5
 
       # Shifted down 30 Hz, energy below 0 Hz folds back up and stays
       # between 0 and 30 Hz: without the cut 83% of the wet tail was 10-40
-      # Hz rumble
+      # Hz rumble (here, 10-40 Hz against everything above 10 Hz: above
+      # -3 dB without the cut, -5.2 dB at 100 Hz, under -8 dB at 150 Hz)
       rumble = ->(**opts) {
         rev = kick.().reverb(:hall, shift: 30, shift_direction: :down, dry: 0, wet: 1, **opts)
         x = Numo::DFloat.cast(SpecBuffers.join(Array.new(240) { rev.sample(800).dup }))
         band_db(x, 10, 40) - band_db(x, 10, 24000)
       }
-      expect(rumble.(shift_low_cut: false)).to be > -3
-      expect(rumble.()).to be < -8
+      expect(rumble.()).to be > -3
+      expect(rumble.(shift_low_cut: true)).to be < -4
+      expect(rumble.(shift_low_cut: 150)).to be < -8
     end
 
     it 'moves energy up and down with :rise and :fall' do
@@ -402,9 +404,11 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect { 0.constant.reverb(:hall, shift: 1, shift_low_cut: 'deep') }.to raise_error(ArgumentError, /shift_low_cut/)
     end
 
-    it 'takes the bass cut in Hz or as a Pitch, or none (reverb-shift-2)' do
+    it 'takes the bass cut in Hz, as a Pitch, or true, and has none by default (reverb-shift-2/-3)' do
       low = ->(v) { 0.constant.reverb(:hall, shift: 1, shift_low_cut: v).network.config[:shift_low] }
-      expect(0.constant.reverb(:hall, shift: 1).network.config[:shift_low]).to eq(low.(150))
+      # (opt-in since reverb-shift-3; true is 100 Hz)
+      expect(0.constant.reverb(:hall, shift: 1).network.config[:shift_low]).to eq([])
+      expect(low.(true)).to eq(low.(100))
       expect(low.(false)).to eq([])
       expect(low.(0)).to eq([])
       expect(low.(110.hz)).to eq(low.(110))
