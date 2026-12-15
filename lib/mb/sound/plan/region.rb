@@ -97,6 +97,8 @@ module MB
           @folds = nil
           @inputs = nil
           @params = nil
+          @param_states = nil # (see #gather_params)
+          @param_todo = nil
           @ended = nil
           @read = nil
           @want = nil
@@ -213,6 +215,10 @@ module MB
           @frame_list = @multi ? Array.new(@extras.length + 1) : nil
           @inputs = Array.new(@input_ops.length)
           @params = Array.new(@param_ops.length)
+          # (the params' C-readable states: a holding knob's or Constant's
+          # value is read in C each block, no Ruby call; #gather_params)
+          @param_states = @param_ops.map { |op| !op.dst.complex? && op.constant.respond_to?(:plan_param_state) ? op.constant.plan_param_state : nil }
+          @param_todo = Numo::Int32.zeros(@param_ops.length)
           @ended = Array.new(@input_ops.length, false)
           @read = Array.new(@input_ops.length) { [] }
           @want = @input_ops.map { |op| op.dst.complex? ? Numo::SComplex : Numo::SFloat }
@@ -710,8 +716,13 @@ module MB
 
           params = @params
           pops = @param_ops
-          k = 0
-          while k < pops.length
+          # (holding knobs and Constants in C, live-params-4; the rest, and
+          # anything moving, through #plan_param)
+          todo = @param_todo
+          n = gather_params(@param_states, params, todo)
+          j = 0
+          while j < n
+            k = todo[j]
             op = pops[k]
             c = op.constant
             if c.plan_complex? && !op.dst.complex?
@@ -720,11 +731,38 @@ module MB
               return :mismatch
             end
             params[k] = c.plan_param(count) # as its readers would sample it
-            k += 1
+            j += 1
           end
 
           min
         end
+
+        public
+
+        # The :plan_params kernel (FastPlan.gather_params, or this mirror):
+        # each held state's value into +params+, the other params' indices
+        # into +todo+; returns how many went into +todo+.
+        def gather_params_ruby(states, params, todo)
+          n = 0
+          k = 0
+          while k < states.length
+            st = states[k]
+            if st.is_a?(Numo::DFloat) && st[0] == 1
+              params[k] = st[1]
+            else
+              todo[n] = k
+              n += 1
+            end
+            k += 1
+          end
+          n
+        end
+
+        def gather_params_c(states, params, todo)
+          MB::Sound::FastPlan.gather_params(states, params, todo)
+        end
+
+        private
 
         public
 
@@ -910,6 +948,8 @@ module MB
         end
       end
 
+      Kernels.register :plan_params, on: Region, as: :gather_params, c: :gather_params_c, ruby: :gather_params_ruby,
+        covers: %w[FastPlan.gather_params], about: "a region's held knob and Constant params for a block, read without a Ruby call"
       Kernels.register :plan, on: Region, as: :run_program, c: :run_program_c, ruby: :run_program_ruby,
         state: %i[kernel_state restore_kernel_state], tolerance: :kernel_tolerance, covers: %w[FastPlan.run], about: "a fused region's op list (Plan::Program)"
     end

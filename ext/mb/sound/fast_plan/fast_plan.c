@@ -1783,6 +1783,45 @@ static void run_op(const int32_t *op, size_t pc, const struct regs *R, long nreg
 	}
 }
 
+/*
+ * FastPlan.gather_params(states, params, todo) -> count
+ *
+ * A region's params for one block without a Ruby call for those that hold
+ * (live-params-4: knobs everywhere): +states+ is an Array of each param's
+ * state (a contiguous DFloat [held, value], Constant#plan_param_state and
+ * Knob#plan_param_state, or nil); a held one's value goes into +params+ (a
+ * Float, as #plan_param would give it), and the indices of the others go
+ * into +todo+ (an Int32 NArray at least as long), in order.  Returns how
+ * many went into +todo+ (the region calls their #plan_param).  The Ruby
+ * mirror is Plan::Region#gather_params_ruby.
+ */
+static VALUE ruby_gather_params(VALUE self, VALUE states, VALUE params, VALUE todo)
+{
+	Check_Type(states, T_ARRAY);
+	Check_Type(params, T_ARRAY);
+	long np = RARRAY_LEN(states);
+	if (RARRAY_LEN(params) < np) rb_raise(rb_eArgError, "Plan params (%ld) fewer than their states (%ld)", RARRAY_LEN(params), np);
+	if (CLASS_OF(todo) != numo_cInt32 || RNARRAY_NDIM(todo) != 1 || RNARRAY_SHAPE(todo)[0] < (size_t)np || !RTEST(nary_check_contiguous(todo))) {
+		rb_raise(rb_eArgError, "Plan param todo list must be a contiguous Int32 NArray of at least %ld", np);
+	}
+	int32_t *t = (int32_t *)(nary_get_pointer_for_write(todo) + nary_get_offset(todo));
+	long n = 0;
+	for (long k = 0; k < np; k++) {
+		VALUE st = rb_ary_entry(states, k);
+		if (!NIL_P(st) && CLASS_OF(st) == numo_cDFloat && RNARRAY_NDIM(st) == 1 && RNARRAY_SHAPE(st)[0] >= 2 && RTEST(nary_check_contiguous(st))) {
+			const double *d = (const double *)(nary_get_pointer_for_read(st) + nary_get_offset(st));
+			if (d[0] == 1.0) {
+				rb_ary_store(params, k, DBL2NUM(d[1]));
+				continue;
+			}
+		}
+		t[n++] = (int32_t)k;
+	}
+	RB_GC_GUARD(states);
+	RB_GC_GUARD(todo);
+	return LONG2NUM(n);
+}
+
 static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VALUE inputs, VALUE params,
 		VALUE scratch, VALUE out, VALUE count_v)
 {
@@ -2086,6 +2125,7 @@ void Init_fast_plan(void)
 	id_plan_draw = rb_intern("plan_draw");
 	id_settings = rb_intern("@settings");
 
+	rb_define_module_function(fast_plan, "gather_params", ruby_gather_params, 3);
 	rb_define_module_function(fast_plan, "run", ruby_run, 8);
 	rb_define_module_function(fast_plan, "run_lanes", ruby_run_lanes, 8);
 	rb_define_module_function(fast_plan, "enums", ruby_enums, 0);

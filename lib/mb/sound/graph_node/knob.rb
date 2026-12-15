@@ -394,6 +394,11 @@ module MB
             @knob.read(next_frame_for(count), count)
           end
 
+          # The knob's (see Knob#plan_param_state).
+          def plan_param_state
+            @knob.plan_param_state
+          end
+
           def plan_complex?
             false
           end
@@ -402,12 +407,16 @@ module MB
             @knob.value_string
           end
 
+          # The reader's own frame count, or nil for a Session's knob: its
+          # readers take their frames from the Session (#clock_frame), and a
+          # plan reading a holding knob in C skips the call that counts them
+          # (Knob#plan_param_state; live-params-4).
           def plan_snapshot
-            [@frame, @clock]
+            @knob.session ? nil : [@frame, @clock]
           end
 
           def plan_restore(snapshot)
-            @frame, @clock = snapshot
+            @frame, @clock = snapshot if snapshot
           end
 
           # Reads +knob+ from now on instead (a graph document's knob
@@ -517,6 +526,8 @@ module MB
           @span_frame = nil
           @span_count = 0
           @span_out = nil
+          # (see #plan_param_state)
+          @param_state = Numo::DFloat[0, 0]
           @steady = nil
           @steady_value = nil
           # Reused render buffers (two, alternating), their frozen views,
@@ -602,6 +613,7 @@ module MB
             @span_frame = nil
             @span_count = 0
             @span_out = nil
+            @param_state[0] = 0
             @session = session
             @sample_rate = sample_rate.to_f
           }
@@ -709,6 +721,17 @@ module MB
 
         def plan_param(count)
           (@self_reader ||= Reader.new(self)).plan_param(count)
+        end
+
+        # The state a plan reads this knob's value from in C without a Ruby
+        # call (Plan::Region#gather, FastPlan.gather_params; live-params-4):
+        # [1, value] while a Session's knob holds for the span its players
+        # are rendering (set as the Session advances it, #read), else
+        # [0, ...] (the region calls the reader's #plan_param).  Readers in
+        # a Session take their frames from it (#clock_frame), so one that
+        # skips its call keeps time.
+        def plan_param_state
+          @param_state
         end
 
         # The number held for the last buffer read as a node (see
@@ -1035,6 +1058,14 @@ module MB
               @span_frame = frame
               @span_count = count
               @span_out = out
+              # (a Session's knob holding for the span its players render:
+              # plans read it in C, #plan_param_state)
+              if @session && !out.is_a?(Numo::NArray)
+                @param_state[1] = out.to_f
+                @param_state[0] = 1
+              else
+                @param_state[0] = 0
+              end
               return out
             end
 
