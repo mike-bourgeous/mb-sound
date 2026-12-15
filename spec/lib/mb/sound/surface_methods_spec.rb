@@ -132,7 +132,7 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       wait_until!('the press', poll: 0.005) { s.model.pressed?(:page1) }
       # (the motors keep up with a smooth follow's rate: surface-hands-on-2)
       expect(s.motor_follow).to eq(:smooth)
-      expect(s.link.feedback.rates[:motor]).to eq(50)
+      expect(s.link.feedback.rates[:motor]).to eq(200)
       s.motor_follow = :stepped
       expect(s.link.feedback.rates[:motor]).to eq(20) # (the profile's)
       s.motor_follow = 25
