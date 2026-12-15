@@ -42,9 +42,9 @@ RSpec.describe(MB::Sound::Surface::Link) do
     check = @link.busy_while { busy }
     count = lambda do
       passes.clear
-      wait_until(timeout: 5) { passes.length >= 2 }
+      wait_until!('two passes', timeout: 5) { passes.length >= 2 }
       first = passes.last
-      wait_until(timeout: 5) { passes.last - first >= 0.3 }
+      wait_until!('0.3 s of passes', timeout: 5) { passes.last - first >= 0.3 }
       passes.count { |t| t >= first } - 1
     end
     idle = count.call
