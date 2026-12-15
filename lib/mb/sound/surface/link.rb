@@ -64,6 +64,7 @@ module MB
           @started = @origin
           @received = 0
           @tickers = []
+          @busy_checks = []
           @moves = {}
           @move_slots = {}
           @raw_state = {}
@@ -181,7 +182,7 @@ module MB
         # parameter's other half, feedback held back by its rates); the
         # model's and the mapper's timers (holds at 0.5 s, quiet periods,
         # blinks, 20 ms previews, 0.1 s polls) keep to IDLE's grain.
-        def busy? = !@moves.empty? || @decoder.pending? || @feedback.pending?
+        def busy? = !@moves.empty? || @decoder.pending? || @feedback.pending? || @busy_checks.any?(&:call)
 
         # Calls the block with the time at every pass of the reading
         # thread (a Mapper's timers).  Returns the block.
@@ -191,6 +192,17 @@ module MB
         end
 
         def off_tick(block) = @tickers.delete(block)
+
+        # Keeps the thread passing every POLL instead of IDLE while the block
+        # returns true: timers that need a finer grain than IDLE's (a motor
+        # follow's 200 positions a second ticks on these passes; at IDLE it
+        # sent 50).  Returns the block (for #off_busy).
+        def busy_while(&check)
+          @busy_checks << check
+          check
+        end
+
+        def off_busy(check) = @busy_checks.delete(check)
 
         # Messages received so far.
         def received = @received
@@ -343,16 +355,44 @@ module MB
         end
 
         # A MIDI output whose writes take a lock (feedback and SysEx share it).
+        #
+        # On JACK the feedback's values go timed (MIDI::Feedback, #write_at:
+        # up to a period or two ahead), while #write (SysEx: uploads, ring
+        # styles, requests) leaves at the start of the next cycle, so a SysEx
+        # written right after a value could reach the device before it (a
+        # snapshot request answered with the faders' old positions while
+        # the new ones are still on their way).  So #write first waits until
+        # the timed messages written before it have left
+        # (MIDI::Output#wait_timed: at most WAIT; then it goes anyway), and
+        # the device gets everything in the order it was written.  Values
+        # written meanwhile take their own turn.
         class LockedOutput
+          # Seconds #write waits at most for timed messages to leave (a
+          # value is due a period or two after it was written: 43 ms at a
+          # 1024-frame period).
+          WAIT = 0.25
+
           def initialize(output, lock)
             @output = output
             @lock = lock
+            @timed = output.respond_to?(:timed?) && output.timed? ? true : false
           end
 
           def write(m)
+            @output.wait_timed(timeout: WAIT) if @timed
             @lock.synchronize { @output.write(m) }
           end
           alias << write
+
+          def timed? = @timed
+
+          def write_at(frame, status, data1, data2)
+            @lock.synchronize { @output.write_at(frame, status, data1, data2) }
+          end
+
+          def frame_time = @output.frame_time
+          def frame_rate = @output.frame_rate
+          def period = @output.period
 
           def connected_to = @output.connected_to
           def port = @output.port

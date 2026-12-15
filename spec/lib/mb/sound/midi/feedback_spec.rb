@@ -75,3 +75,89 @@ RSpec.describe(MB::Sound::MIDI::Feedback) do
     expect { fb.note(1, 60, 128) }.to raise_error(ArgumentError, /Velocities/)
   end
 end
+
+# A timed output (as MIDI::Output on JACK) whose frame clock runs with the
+# spec's virtual clock at 48 kHz.
+module FeedbackSpec
+  class TimedOutput < Output
+    attr_reader :timed
+    attr_accessor :refuse_after
+
+    def initialize(clock, period: 1024)
+      super(clock)
+      @timed = []
+      @period = period
+      @refuse_after = nil
+    end
+
+    def timed? = true
+    def frame_time = (@clock.call * 48_000).round & 0xffff_ffff
+    def frame_rate = 48_000
+    def period = @period
+
+    def write_at(frame, *bytes)
+      return false if @refuse_after && @timed.length >= @refuse_after
+
+      @timed << [frame, bytes]
+      true
+    end
+  end
+end
+
+RSpec.describe(MB::Sound::MIDI::Feedback, 'on a timed output (JACK)') do
+  let(:now) { [10.0] }
+  let(:clock) { -> { now[0] } }
+  let(:out) { FeedbackSpec::TimedOutput.new(clock) }
+  let(:fb) { described_class.new(out, rates: { motor: 200 }, clock: clock) }
+
+  def frame(t) = (t * 48_000).round
+
+  it 'sends each value on the frame of the moment it was due plus one period, an NRPN on one frame in order' do
+    # (a follow at 200 a second: a value every 5 ms, each flushed as queued)
+    8.times do |i|
+      now[0] = 10.0 + i * 0.005
+      fb.nrpn(16, 129, 1000 + i, kind: :motor)
+    end
+    expect(out.messages).to eq([])
+    expect(out.timed.length).to eq(32)
+    groups = out.timed.each_slice(4).to_a
+    expect(groups.map { |g| g.map(&:first).uniq.length }).to all(eq(1))
+    expect(groups.map { |g| g.map { |_, b| b[1] } }).to all(eq([99, 98, 6, 38]))
+    expect(groups.map { |g| g[0][0] }).to eq(8.times.map { |i| frame(10.0 + i * 0.005) + 1024 })
+    expect(groups.map { |g| (g[2][1][2] << 7) | g[3][1][2] }).to eq((1000..1007).to_a)
+    expect(fb.untimed).to eq(0)
+  end
+
+  it 'keeps the spacing of values held back by their rate, whenever the flush runs' do
+    fb.nrpn(16, 129, 1, kind: :motor) # (out at 10.0)
+    now[0] = 10.001
+    fb.nrpn(16, 129, 2, kind: :motor) # (due at 10.005)
+    now[0] = 10.0073 # (a late pass)
+    expect(fb.flush).to eq(4)
+    now[0] = 10.0101
+    fb.nrpn(16, 129, 3, kind: :motor) # (due at 10.0101: 5.1 ms after the last went)
+    frames = out.timed.each_slice(4).map { |g| g[0][0] - 1024 }
+    expect(frames).to eq([frame(10.0), frame(10.005), frame(10.0101)])
+  end
+
+  it 'writes a control plainly when the timed queue refuses one of its messages' do
+    out.refuse_after = 2
+    fb.nrpn(16, 129, 5, kind: :motor)
+    expect(out.timed.length).to eq(2) # (99 and 98 queued at their frame)
+    expect(out.messages.map(&:last).map { |m| m[1] }).to eq([99, 98, 6, 38])
+    expect(fb.untimed).to eq(1)
+  end
+
+  it 'writes plainly while JACK has no clock (the client closed)' do
+    out.define_singleton_method(:frame_time) { nil }
+    fb.note(16, 33, true)
+    expect(out.timed).to eq([])
+    expect(out.messages.map(&:last)).to eq([[0x9F, 33, 127]])
+  end
+
+  it 'counts the lead in periods of the server (LEAD)' do
+    out256 = FeedbackSpec::TimedOutput.new(clock, period: 256)
+    described_class.new(out256, clock: clock).cc(1, 7, 100)
+    expect(out256.timed).to eq([[frame(10.0) + 256 * described_class::LEAD, [0xB0, 7, 100]]])
+  end
+end

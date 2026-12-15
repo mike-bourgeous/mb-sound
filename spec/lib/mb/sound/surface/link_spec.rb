@@ -35,6 +35,27 @@ RSpec.describe(MB::Sound::Surface::Link) do
     expect(@surface.received).to eq([])
   end
 
+  it 'passes every POLL instead of IDLE while a busy_while block says so (a motor follow ticks on its passes)' do
+    passes = []
+    tick = @link.on_tick { |t| passes << t }
+    busy = false
+    check = @link.busy_while { busy }
+    count = lambda do
+      passes.clear
+      wait_until!('two passes', timeout: 5) { passes.length >= 2 }
+      first = passes.last
+      wait_until!('0.3 s of passes', timeout: 5) { passes.last - first >= 0.3 }
+      passes.count { |t| t >= first } - 1
+    end
+    idle = count.call
+    busy = true
+    fast = count.call
+    @link.off_busy(check)
+    @link.off_tick(tick)
+    expect(idle).to be <= 20 # (IDLE: 20 ms, 15 passes in 0.3 s)
+    expect(fast).to be >= 50 # (POLL: 2 ms plus the pass; a motor follow sent 50 positions a second at IDLE)
+  end
+
   it 'sets a fake unit up: global setup read, base preset uploaded line by line, values asked for' do
     line = @profile.setup(@link)
     expect(line).to match(/\Asysex: sent 235 messages .* every one acknowledged\z/)

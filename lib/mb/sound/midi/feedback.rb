@@ -22,9 +22,28 @@ module MB
       # 1/rate seconds after its last one went out, and only the latest
       # waiting value goes.  #flush sends what is due; #start runs a thread
       # that does (the console's surface does it from its own thread).
+      #
+      # On a timed output (MIDI::Output#timed?: JACK) a plain write leaves
+      # at the start of the next JACK cycle, so values sent within one cycle
+      # would reach the device together (a motor follow at 200 positions a
+      # second became ~47 bursts a second at a 1024-frame period).  There
+      # each value goes with #write_at on the JACK frame of the moment it
+      # was due (when it was queued, or when its rate let it go) plus LEAD
+      # periods: the device gets them spaced as they were made, one period
+      # later, at any period.  An NRPN's four messages share one frame and
+      # keep their order (the timed queue is stable for equal frames).  If
+      # the timed queue refuses one (full) or the client is gone, that
+      # control's messages go with a plain write instead, as before.
       class Feedback
         # Default updates a second per control, by kind.
         RATES = { ring: 30, motor: 20, cc: 50 }.freeze
+
+        # JACK periods between the moment a value was due and the frame it
+        # leaves on, on a timed output: one period, so a value written in
+        # any part of a cycle still finds its frame ahead (the maintainer's
+        # choice, 2026-12-14: spacing kept at any period for one period of
+        # delay).
+        LEAD = 1
 
         attr_reader :output, :rates
 
@@ -34,11 +53,20 @@ module MB
         # Values replaced by a later one before they went out.
         attr_reader :coalesced
 
-        # +output+: anything with #write(bytes) (a MIDI::Output); +rates+:
-        # updates a second by kind (merged over RATES); +clock+ gives
-        # seconds.
+        # Values sent with a plain write on a timed output because the timed
+        # queue refused one of their messages or had no clock (see the class
+        # description).
+        attr_reader :untimed
+
+        # +output+: anything with #write(bytes) (a MIDI::Output); one that
+        # is #timed? also needs #write_at, #frame_time, #frame_rate, and
+        # #period (see the class description).  +rates+: updates a second
+        # by kind (merged over RATES); +clock+ gives seconds (on a timed
+        # output the monotonic clock JACK's frame time runs beside).
         def initialize(output, rates: {}, clock: nil)
           @output = output
+          @timed = output.respond_to?(:timed?) && output.timed? ? true : false
+          @untimed = 0
           @rates = RATES.merge(rates)
           @clock = clock || -> { MB::U.clock_now }
           @lock = Mutex.new
@@ -49,6 +77,9 @@ module MB
           @thread = nil
           @stop = false
           @wake = ConditionVariable.new
+          @base_frame = nil # (a timed flush's JACK frame for its clock reading, rate, and lead: #timed_base)
+          @base_rate = nil
+          @base_lead = nil
         end
 
         # Sets +kind+'s limit to +rate+ updates a second per control (nil:
@@ -103,16 +134,33 @@ module MB
           now = @clock.call
           due = @lock.synchronize do
             list = @pending.select { |key, (k, _)| due?(key, k, now) }
-            list.each_key do |key|
+            list.each do |key, entry|
               @pending.delete(key)
-              @last[key] = now
+              if @timed
+                # (the moment it was due: queued, or let go by its rate; the
+                # device sees it then, a lead later)
+                last = @last[key]
+                at = entry[2]
+                at = last + interval(entry[0]) if last && last + interval(entry[0]) > at
+                entry[2] = at
+                @last[key] = at
+              else
+                @last[key] = now
+              end
             end
             list
           end
+          timed = @timed && timed_base
           n = 0
-          due.each_value do |(_, msgs)|
+          due.each_value do |entry|
+            msgs = entry[1]
             # (one control's messages together: an NRPN's four never interleave)
-            @lock.synchronize { msgs.each { |m| @output.write(m) } }
+            @lock.synchronize do
+              unless timed && write_timed(msgs, (@base_frame + ((entry[2] - now) * @base_rate).round + @base_lead) & 0xffff_ffff)
+                @untimed += 1 if @timed
+                msgs.each { |m| @output.write(m) }
+              end
+            end
             n += msgs.length
           end
           @lock.synchronize { @sent += n }
@@ -180,10 +228,40 @@ module MB
           raise ArgumentError, "#{what} are 0..#{max} (got #{v.inspect})" unless v.is_a?(Integer) && v.between?(0, max)
         end
 
+        # JACK's frame time now, its rate, and the lead in frames for a
+        # timed flush (in ivars: nothing allocated), or false without a
+        # clock (the client closed: plain writes, as before).
+        def timed_base
+          f = @output.frame_time
+          rate = f && @output.frame_rate
+          period = rate && @output.period
+          return false unless period
+
+          @base_frame = f
+          @base_rate = rate
+          @base_lead = LEAD * period
+          true
+        end
+
+        # Queues one control's messages on JACK +frame+ (stable for equal
+        # frames: they leave in this order).  False if the timed queue
+        # refused one (then the caller writes them all plainly; a message
+        # queued before the refusal still goes at its frame, a lone
+        # controller the device's next complete NRPN supersedes).
+        def write_timed(msgs, frame)
+          i = 0
+          while i < msgs.length
+            m = msgs[i]
+            return false unless @output.write_at(frame, m[0], m[1], m[2])
+            i += 1
+          end
+          true
+        end
+
         def queue(key, kind, msgs)
           @lock.synchronize do
             @coalesced += 1 if @pending.key?(key)
-            @pending[key] = [kind, msgs]
+            @pending[key] = [kind, msgs, @clock.call]
             @wake.signal if @thread
           end
           flush unless @thread
@@ -197,7 +275,8 @@ module MB
 
         def due?(key, kind, now)
           last = @last[key]
-          last.nil? || now - last >= interval(kind)
+          # (within a nanosecond: 10.015 - 10.01 is under 0.005 in Floats)
+          last.nil? || now - last >= interval(kind) - 1e-9
         end
       end
     end
