@@ -42,7 +42,7 @@ module MB
             group 'Inspector'
             on [:up, 'k'], :pick, -1, help: 'previous param or knob (past the first: the row above)', label: 'Up Down'
             on [:down, 'j'], :pick, 1, help: 'next param or knob', label: 'Up Down'
-            on '/', :only, help: 'find: only the settings whose name has it (shared with surface.only; Esc clears)'
+            on '/', :only, help: 'find settings by name (as surface.only; Esc clears)'
             on [:right, 'l'], :turn, KnobTurns::STEP, help: 'turn the knob up (held: a live sweep, one turn line)', label: 'Left Right'
             on [:left, 'h'], :turn, -KnobTurns::STEP, help: 'turn the knob down (held: a live sweep, one turn line)', label: 'Left Right'
             on [:right, :shift], :turn, KnobTurns::FINE, help: 'turn up, fine'
