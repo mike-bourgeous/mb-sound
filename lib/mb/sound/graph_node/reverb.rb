@@ -170,7 +170,7 @@ module MB
           extra_time channels stages diffusion_range feedback_range feedback_gain feedback_enabled
           predelay wet dry mix level seed loop_extra tuned_loop_extra decay room_size damping damping_design lowpass highpass drive drive_mode
           crush shimmer shimmer_pitch shimmer_window freeze stretch max_stretch modulation diffusion_modulation duck gate threshold
-          diffusion_delays feedback_delays shift diffusion_shift shift_spread shift_direction shift_dc_block shift_low_cut
+          diffusion_delays feedback_delays shift diffusion_shift shift_spread shift_direction shift_dc_block shift_low_cut low_cut
         ].freeze
 
         # The reverb's presets (Presettable: `sig.reverb(:hall)`,
@@ -795,12 +795,20 @@ module MB
         #             doesn't beat and cancel against itself and energy
         #             shifted down leaves the loop there instead of folding
         #             into rumble at 0-30 Hz.
+        # +:low_cut:+ - Hz, true (100 Hz), or false (default): the same
+        #             12 dB/octave cut in every feedback line in every pass,
+        #             shifting or not (kept in freeze, like +:highpass:+): a
+        #             delay modulation (+:modulation:+ :lush, :chorus,
+        #             :seasick) sweeps the low modes across sustained bass
+        #             (an 808 kick, a pad's root), and they swell; the cut
+        #             stops them ringing.  Steeper than +:highpass:+ (6
+        #             dB/octave), so the low mids keep their decay.
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
                        duck: nil, gate: nil, threshold: -30.db,
                        shift: nil, diffusion_shift: nil, shift_spread: SHIFT_SPREAD, shift_direction: :both, shift_dc_block: true,
-                       shift_low_cut: false)
+                       shift_low_cut: false, low_cut: false)
           @random = Random.new(seed)
           @seed = seed
 
@@ -985,7 +993,7 @@ module MB
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
             dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
-            shift: shift_settings(shift_spread, shift_direction, shift_dc_block, shift_low_cut),
+            shift: shift_settings(shift_spread, shift_direction, shift_dc_block, shift_low_cut, low_cut),
           )
 
           @parameters = {
@@ -1475,13 +1483,23 @@ module MB
         # their mean magnitude is 1), shuffled from the reverb's seed; with
         # :up or :down every line one way.  Diffusion lines get the same law
         # stage by stage.
-        def shift_settings(spread, direction, dc_block, low_cut = false)
-          low_cut = 0 if low_cut.nil? || low_cut == false
-          low_cut = SHIFT_LOW_CUT if low_cut == true
-          low_cut = hz(low_cut)
-          unless low_cut.is_a?(Numeric) && low_cut.real? && low_cut.finite? && low_cut >= 0
-            raise ArgumentError, "Reverb shift_low_cut: is Hz (a number or Pitch) or false (got #{low_cut.inspect})"
+        def shift_settings(spread, direction, dc_block, shift_low_cut = false, always_low_cut = false)
+          cut_hz = ->(v, name) {
+            v = 0 if v.nil? || v == false
+            v = SHIFT_LOW_CUT if v == true
+            v = hz(v)
+            unless v.is_a?(Numeric) && v.real? && v.finite? && v >= 0
+              raise ArgumentError, "Reverb #{name}: is Hz (a number or Pitch), true (#{SHIFT_LOW_CUT.round} Hz), or false (got #{v.inspect})"
+            end
+            v
+          }
+          shift_low_cut = cut_hz.(shift_low_cut, 'shift_low_cut')
+          always_low_cut = cut_hz.(always_low_cut, 'low_cut')
+          if shift_low_cut > 0 && always_low_cut > 0
+            raise ArgumentError, 'Reverb low_cut: already cuts while shifting too; give it or shift_low_cut:, not both'
           end
+          low_always = always_low_cut > 0
+          low_cut = low_always ? always_low_cut : shift_low_cut
           spread = Float(spread)
           raise ArgumentError, "Reverb shift_spread: is 0..1 (got #{spread})" unless spread.between?(0, 1)
           unless SHIFT_DIRECTIONS.include?(direction)
@@ -1506,7 +1524,8 @@ module MB
             scales: scales.(@channels),
             diffusion_scales: Array.new(@stages) { scales.(@channels) }.flatten,
             drain: FrequencyShifter.dc_cutoff(dc_block) || 0,
-            low_cut: low_cut.to_f
+            low_cut: low_cut.to_f,
+            low_always: low_always
           )
         end
 

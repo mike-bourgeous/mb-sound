@@ -404,6 +404,21 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect { 0.constant.reverb(:hall, shift: 1, shift_low_cut: 'deep') }.to raise_error(ArgumentError, /shift_low_cut/)
     end
 
+    it 'cuts the lows in every pass with low_cut:, so a modulated room stops swelling on a bass tone (reverb-shift-3)' do
+      # A 52 Hz sine into the small undamped room with mod: :lush: the slow
+      # random LFOs sweep the low modes across the tone, and the 30-120 Hz
+      # level swells 8 dB over 1-8 s (unmodulated it holds within 0.3 dB);
+      # a 12 dB/octave low cut in the loop holds it within about 3 dB
+      swing = ->(**opts) {
+        rev = 52.hz.at(0.3).until(8).reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: :lush, dry: 0, wet: 1, **opts)
+        x = Numo::DFloat.cast(SpecBuffers.join(Array.new(480) { rev.sample(800).dup }))
+        lv = (4...32).map { |k| band_db(x[(k * 12000)...((k + 1) * 12000)], 30, 120) }
+        lv.max - lv.min
+      }
+      expect(swing.()).to be > 7
+      expect(swing.(low_cut: true)).to be < 4
+    end
+
     it 'takes the bass cut in Hz, as a Pitch, or true, and has none by default (reverb-shift-2/-3)' do
       low = ->(v) { 0.constant.reverb(:hall, shift: 1, shift_low_cut: v).network.config[:shift_low] }
       # (opt-in since reverb-shift-3; true is 100 Hz)
@@ -413,6 +428,12 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(low.(0)).to eq([])
       expect(low.(110.hz)).to eq(low.(110))
       expect(low.(110)).not_to eq(low.(150))
+      cfg = ->(**o) { 0.constant.reverb(:hall, **o).network.config.values_at(:shift_low, :low_always) }
+      expect(cfg.()).to eq([[], false])
+      expect(cfg.(low_cut: true)).to eq([low.(100), true])
+      expect(cfg.(low_cut: 80.hz)).to eq([low.(80), true])
+      expect { cfg.(low_cut: 80, shift_low_cut: 100) }.to raise_error(ArgumentError, /not both/)
+      expect { cfg.(low_cut: -1) }.to raise_error(ArgumentError, /low_cut/)
     end
 
     it 'lists shift nodes as sources' do

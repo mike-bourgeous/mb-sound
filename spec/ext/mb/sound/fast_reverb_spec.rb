@@ -1,7 +1,7 @@
 RSpec.describe(MB::Sound::FastReverb::Network) do
   # A small random network config (lines, stages) with every feature
   # optionally switched on.
-  def config(lines: 4, stages: 2, feedback: true, diff_mod: false, fdn_mod: false, damp: false, seed: 3, extra: 0, diff_shape: 3, fdn_shape: 0, drive_mode: 0, dynamics: false, drain: 5.0, fade: 24, hold: 48, top: true, low: nil, hold_boost: 1.12, hold_limit: 1.0, hold_rate: 0.001, hold_wait: 480)
+  def config(lines: 4, stages: 2, feedback: true, diff_mod: false, fdn_mod: false, damp: false, seed: 3, extra: 0, diff_shape: 3, fdn_shape: 0, drive_mode: 0, dynamics: false, drain: 5.0, fade: 24, hold: 48, top: true, low: nil, low_always: false, hold_boost: 1.12, hold_limit: 1.0, hold_rate: 0.001, hold_wait: 480)
     rng = Random.new(seed)
     sn = lines * stages
     taps = Array.new(lines) { rng.rand(20..60) }
@@ -44,6 +44,7 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       shift_drain: drain,
       shift_top: top ? MB::Sound::Filter::Cookbook.new(:lowpass, 48000, 22000, quality: Math.sqrt(0.5)).then { |f| [f.b0, f.b1, f.b2, f.a1, f.a2] } : [],
       shift_low: low ? MB::Sound::Filter::Cookbook.new(:highpass, 48000, low, quality: Math.sqrt(0.5)).then { |f| [f.b0, f.b1, f.b2, f.a1, f.a2] } : [],
+      low_always: low_always,
       shift_hold_boost: hold_boost,
       shift_hold_limit: hold_limit,
       shift_hold_rate: hold_rate,
@@ -138,6 +139,25 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     compare(config(stages: 0), params(shift: 2000))
     compare(config(feedback: false), params(diffusion_shift: 700))
     compare(config(fdn_mod: true), params(shift: 500, depth: 2, rate: 50, lowpass: 3000, highpass: 120, drive: 3, shimmer: 0.6, crush: 6, freeze: 0.5))
+  end
+
+  it 'matches the Ruby mirror with the always-on low cut, shifting or not (reverb-shift-3)' do
+    compare(config(lines: 8, low: 90, low_always: true), params)
+    compare(config(low: 200, low_always: true, fdn_mod: true), params(depth: 3, rate: 40, freeze: 0.4, highpass: 60))
+    compare(config(low: 150, low_always: true), params(shift: 300.5, diffusion_shift: 40))
+    # (a knob leaving 0 and coming back: the cut keeps running through it)
+    pattern = ->(t) { t < 50 || t >= 140 ? 0.0 : 800.0 }
+    par_for = -> {
+      clock = 0
+      ->(count) { v = Numo::SFloat.cast(Array.new(count) { |i| pattern.(clock + i) }); clock += count; params(shift: v) }
+    }
+    cfg = config(low: 150, low_always: true)
+    blocks = [37, 64, 1, 200, 16, 100]
+    Numo::NArray.srand(5)
+    c = run(described_class, cfg, blocks, par_for.(), cfg[:lines])
+    Numo::NArray.srand(5)
+    r = run(MB::Sound::GraphNode::Reverb::Network::RubyKernel, cfg, blocks, par_for.(), cfg[:lines])
+    expect(c.map(&:to_a)).to eq(r.map(&:to_a))
   end
 
   it 'matches the Ruby mirror with the bass cut and the frozen hold and limiter (reverb-shift-2)' do

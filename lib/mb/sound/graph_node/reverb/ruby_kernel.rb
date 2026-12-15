@@ -108,6 +108,7 @@ module MB
               raise ArgumentError, 'Reverb config :shift_low needs 5 biquad coefficients (b0, b1, b2, a1, a2) or none' unless [0, 5].include?(low.length)
               @low_c = low.empty? ? nil : low.map { |v| Float(v) }
               @low_st = Array.new(@n) { [0.0, 0.0, 0.0, 0.0] }
+              @low_always = !!c.fetch(:low_always)
               @hold_boost = Float(c.fetch(:shift_hold_boost))
               @hold_limit = Float(c.fetch(:shift_hold_limit))
               @hold_rate = Float(c.fetch(:shift_hold_rate))
@@ -222,7 +223,7 @@ module MB
                       clear_shifter(@sh_state[j])
                       @drain[j] = 0.0
                       @top_st[j] = [0.0, 0.0, 0.0, 0.0]
-                      @low_st[j] = [0.0, 0.0, 0.0, 0.0]
+                      @low_st[j] = [0.0, 0.0, 0.0, 0.0] unless @low_always
                       @guard[j] = [0.0, 0.0]
                     end
                   end
@@ -293,19 +294,23 @@ module MB
                     end
 
                     pw = @guard[j]
+                    # (see the bass cut in fast_reverb.c)
+                    cut = @low_c && (shift != 0 || @low_always)
+                    hi = v
+                    lo = 0.0
+                    if cut
+                      hi = biquad(@low_c, @low_st[j], v)
+                      lo = v - hi
+                    end
                     if shift != 0
-                      hi = v
-                      lo = 0.0
-                      if @low_c
-                        hi = biquad(@low_c, @low_st[j], v)
-                        lo = v - hi
-                      end
                       sv = FrequencyShifter.step_ruby(@sh_state[j], @sh_coeffs, @sh_sections, hi, shift_hz * @sh_scale[j], 1.0, 1.0 / @rate)
                       w = fade_mix(hi, sv, shift_a)
-                      w = lo * (1.0 - shift_a) + w if @low_c
+                      w = lo * (@low_always ? freeze : 1.0 - shift_a) + w if @low_c
                       pw[0] = onepole(pw[0], @guard_c, v * v)
                       pw[1] = po = onepole(pw[1], @guard_c, w * w)
                       v = po > pw[0] ? w * Math.sqrt(pw[0] / po) : w
+                    elsif cut
+                      v = hi + lo * freeze
                     end
 
                     c = @damp_a ? @damp_a[j] : @damp_c

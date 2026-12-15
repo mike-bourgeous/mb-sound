@@ -80,7 +80,9 @@ module MB
           # (+:diffusion_scales:+, stage by stage), the DC drain's cutoff
           # in Hz (+:drain:+, 0 for none), and the bass cut in Hz
           # (+:low_cut:+, 0 or nil for none: everything shifts).
-          Shift = Struct.new(:scales, :diffusion_scales, :drain, :low_cut, keyword_init: true)
+          # +:low_always+ true runs the cut in every pass, shifting or not
+          # (Reverb#initialize's +:low_cut:+).
+          Shift = Struct.new(:scales, :diffusion_scales, :drain, :low_cut, :low_always, keyword_init: true)
 
           # The shifters' top drain (fast_reverb.c's shift_top): a cookbook
           # lowpass at SHIFT_TOP Hz (at most SHIFT_TOP_RATIO of the sample
@@ -223,6 +225,7 @@ module MB
               shift_drain: @shift.drain.to_f,
               shift_top: shift_top(rate),
               shift_low: shift_low(rate),
+              low_always: !!@shift.low_always,
               shift_hold_boost: SHIFT_HOLD_BOOST,
               shift_hold_limit: SHIFT_HOLD_LIMIT,
               shift_hold_rate: [0.5 * loops.sum / loops.length / rate / SHIFT_HOLD_TIME, SHIFT_HOLD_RATE_MAX].min,

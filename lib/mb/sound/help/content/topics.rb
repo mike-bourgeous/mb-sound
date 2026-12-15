@@ -412,7 +412,8 @@ module MB
         (`reverb(:hall, shift: 2)` smooths ringing tails, `shift: 30,
         shift_direction: :up` climbs forever, `diffusion_shift:`, a bass
         cut while shifting, `shift_low_cut: 100`, frozen shifted tails that
-        hold; presets :spin, :rise, :fall); convolution
+        hold; presets :spin, :rise, :fall; `low_cut: 100` stops a
+        modulated reverb's lows swelling); convolution
         with impulse responses (`sig.ir('hall.wav')`, alias of `convolve`, zero
         latency, wet -10 dB; `reverb_match('hall.wav')` fits the FDN to one).
 

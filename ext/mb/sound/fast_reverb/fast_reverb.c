@@ -48,7 +48,10 @@
  * highpass(v)) fades out with the shift's fade: the lows of a +/- pair
  * can't beat against each other (a kick's tail cancelling itself), and
  * energy shifted down leaves the loop there instead of folding at 0 Hz
- * into rumble.  (Keeping the lows unshifted instead failed: the shifter's
+ * into rumble.  With low_always (Reverb's low_cut:, reverb-shift-3) the
+ * same highpass runs in every pass, shifting or not, and the lows are cut
+ * (kept in freeze, like the in-loop highpass), so delay modulation can't
+ * sweep low modes across a bass tone into a swell.  (Keeping the lows unshifted instead failed: the shifter's
  * output is its Hilbert network's allpass of its input, so lo + shifted
  * no longer sums to the line; the sum swelled near the crossover and,
  * guarded, turned whole lines down: mid-band T60 2.5 -> 0.3 s.)
@@ -300,6 +303,7 @@ struct rev_net {
 	double top_c[5]; // its b0, b1, b2, a1, a2
 	double *top_st; // n * 4: x1, x2, y1, y2
 	int low; // the bass cut is on
+	int low_always; // ... in every pass, not only while shifting (low_cut:)
 	double low_c[5]; // its highpass's b0, b1, b2, a1, a2
 	double *low_st; // n * 4: x1, x2, y1, y2
 	double hold_boost; // frozen: the largest makeup gain (either way)
@@ -861,6 +865,7 @@ static VALUE rev_initialize(VALUE self, VALUE config)
 		}
 	}
 	r->low_st = rev_calloc((size_t)n * 4, sizeof(double));
+	r->low_always = RTEST(cfg(config, "low_always"));
 	r->hold_boost = NUM2DBL(cfg(config, "shift_hold_boost"));
 	r->hold_limit = NUM2DBL(cfg(config, "shift_hold_limit"));
 	r->hold_rate = NUM2DBL(cfg(config, "shift_hold_rate"));
@@ -1228,7 +1233,9 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 				memset(r->sh_state + j * sts, 0, 4 * r->sh_sections * sizeof(double));
 				r->drain[j] = 0;
 				memset(r->top_st + j * 4, 0, 4 * sizeof(double));
-				memset(r->low_st + j * 4, 0, 4 * sizeof(double));
+				if (!r->low_always) {
+					memset(r->low_st + j * 4, 0, 4 * sizeof(double));
+				}
 				memset(r->guard + j * 2, 0, 2 * sizeof(double));
 			}
 		}
@@ -1339,29 +1346,34 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			}
 
 			double *pw = r->guard + 2 * j;
+			// The bass cut: while shifting (shift_low_cut:) only the part
+			// above it is shifted, and the rest fades out with the shift
+			// (hi + lo is v exactly, so the fade starts from v); always on
+			// (low_cut:) the rest is cut in every pass, kept in freeze
+			// like the other in-loop filters
+			int cut = r->low && (shift || r->low_always);
+			double hi = v, lo = 0;
+			if (cut) {
+				double *t = r->low_st + j * 4;
+				const double *k = r->low_c;
+				hi = biquad_filter(k[0], k[1], k[2], k[3], k[4], v, t[0], t[1], t[2], t[3]);
+				t[1] = t[0];
+				t[0] = v;
+				t[3] = t[2];
+				t[2] = hi;
+				lo = v - hi;
+			}
 			if (shift) {
-				// The bass cut: only the part above it is shifted, and the
-				// rest fades out with the shift (hi + lo is v exactly, so
-				// the fade starts from v)
-				double hi = v, lo = 0;
-				if (r->low) {
-					double *t = r->low_st + j * 4;
-					const double *k = r->low_c;
-					hi = biquad_filter(k[0], k[1], k[2], k[3], k[4], v, t[0], t[1], t[2], t[3]);
-					t[1] = t[0];
-					t[0] = v;
-					t[3] = t[2];
-					t[2] = hi;
-					lo = v - hi;
-				}
 				double sv = mb_freq_shift_step(&fsh[j], hi, shift_hz * r->sh_scale[j], 1.0);
 				double w = fade_mix(hi, sv, shift_a);
 				if (r->low) {
-					w = lo * (1.0 - shift_a) + w;
+					w = lo * (r->low_always ? freeze : 1.0 - shift_a) + w;
 				}
 				onepole_lp(&pw[0], r->guard_c, v * v);
 				double po = onepole_lp(&pw[1], r->guard_c, w * w);
 				v = po > pw[0] ? w * sqrt(pw[0] / po) : w;
+			} else if (cut) {
+				v = hi + lo * freeze;
 			}
 
 			double c = r->damp_a ? r->damp_a[j] : r->damp_c;
