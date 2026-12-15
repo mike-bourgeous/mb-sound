@@ -154,6 +154,17 @@ module MB
         # True while the current focus watches (faders show what is heard).
         def watching? = !!@watch[@focus.name]
 
+        # True while focus key +id+ has nothing to act on for the DESIGN
+        # track: no saved sound to compare, revert to, or save over, no
+        # library entry to step from (SessionSide#idle_actions, read twice
+        # a second).  The pane draws its role dim; #keys_note says why.
+        def idle_key?(id) = !@focus.tracks? && @idle_keys.key?(id)
+
+        # The line saying which keys have nothing to act on and why
+        # ("REVERT COMPARE REV ALL A/B SAVE: nothing to act on (bass plays
+        # its own patch, not a library preset)"), or nil.
+        def keys_note = @focus.tracks? ? nil : @keys_note
+
         # Puts focus +name+ (or index) on the surface.
         def focus=(name)
           i = name.is_a?(Integer) ? name : @focuses.index { |f| f.name == name.to_sym }
@@ -356,6 +367,8 @@ module MB
           @fixed_said = {}
           @said_errors = {}
           @said_context = {}
+          @idle_keys = NO_IDLE_KEYS
+          @keys_note = nil
           @left_off = nil
           @refreshed_track = nil
           @texts = EMPTY_TEXTS
@@ -1529,6 +1542,9 @@ module MB
         def act(action, control)
           track = @track
           return refuse(:key, NO_TRACK) unless track
+          # (a key with nothing to act on says why: no saved sound, no
+          # library entry; its role is dim on the pane, see #idle_key?)
+          return refuse(:key, @keys_note) if @keys_note && @idle_keys[control&.id]
 
           case action
           when :revert, :reset
@@ -1560,6 +1576,9 @@ module MB
         # What a key with no track to act on says.
         NO_TRACK = 'no track to design: design :name (or surface.focus :design, track: :name)'
 
+        # (no focus key idle: see #idle_key?)
+        NO_IDLE_KEYS = {}.freeze
+
         # Runs an action's slow part on the worker; a refusal it raises
         # (ArgumentError: "plays no library instrument to step from") is
         # said through #refuse (keys' refusals: once per cause, whichever
@@ -1588,8 +1607,11 @@ module MB
 
           @side.restore(@compare)
           @compare = nil
-          @model.led(:lower3, :off) if @model.controls.key?(:lower3)
-          @model.led(:lower6, :off) if @model.controls.key?(:lower6)
+          # (back to what they show outside a compare: lit while the track
+          # differs from its saved sound; #poll_diff)
+          lit = @diffs.empty? ? :off : :on
+          @model.led(:lower3, @focus.keys[:lower3] && DIFF_LIT.include?(@focus.keys[:lower3]) ? lit : :off) if @model.controls.key?(:lower3)
+          @model.led(:lower6, @focus.keys[:lower6] && DIFF_LIT.include?(@focus.keys[:lower6]) ? lit : :off) if @model.controls.key?(:lower6)
           say('A: the tuned sound')
         end
 
@@ -1670,7 +1692,10 @@ module MB
         # The upper keys' lights: on for a column whose param differs from
         # the saved preset.
         def poll_diff
-          return unless @track
+          unless @track
+            publish_idle(nil)
+            return
+          end
 
           raw = @side.diff(@track)
           # (what differs from the saved sound changed, or a saved sound
@@ -1678,14 +1703,47 @@ module MB
           context_changed(:saved, [@track, raw&.keys&.sort])
           d = raw || {}
           @diffs = d
+          publish_idle(@side.respond_to?(:idle_actions) ? @side.idle_actions(@track) : nil)
           b = @lock.synchronize { @bindings[:faders] }
           (1..7).each do |n|
-            id = :"upper#{n}"
+            id = UPPER_IDS[n]
             next unless @model.controls.key?(id) && @focus.keys[id] == :revert
 
             x = b[n]
             @model.led(id, x&.param && d.key?(x.param) ? :on : :off)
           end
+          # (the keys acting on the whole saved sound light while there is
+          # a difference to act on, as the REVERT keys do per column; off
+          # with nothing to compare, or no saved sound at all.  While a
+          # compare runs its own lights stay.)
+          return if @compare
+
+          @focus.keys.each do |id, action|
+            next unless DIFF_LIT.include?(action) && @model.controls.key?(id)
+
+            @model.led(id, d.empty? ? :off : :on)
+          end
+        end
+
+        # Focus key actions lit while the track differs from its saved
+        # sound (see #poll_diff).
+        DIFF_LIT = %i[compare revert_all ab].freeze
+
+        # Keeps which focus keys have nothing to act on (#idle_key?) and
+        # the line saying why (#keys_note), from +idle+
+        # (SessionSide#idle_actions: [actions, why], or nil).
+        def publish_idle(idle)
+          if idle.nil? || @focus.tracks?
+            @idle_keys = NO_IDLE_KEYS
+            @keys_note = nil
+            return
+          end
+          actions, why = idle
+          ids = [*@focus.keys, *@focus.holds.transform_values(&:last), *@focus.shift_keys, *@focus.shift_holds.transform_values(&:last)]
+                .select { |_, a| actions.include?(a) }.map(&:first).uniq
+          @idle_keys = ids.to_h { |id| [id, true] }.freeze
+          roles = ids.filter_map { |id| ROLES[@focus.keys[id]] || (h = @focus.holds[id]) && ROLES[h[1]] }.uniq
+          @keys_note = (roles.empty? ? nil : "#{roles.join(' ')}: nothing to act on (#{why})").freeze
         end
       end
     end

@@ -788,6 +788,78 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     end
   end
 
+  # (surface-friction-3, the maintainer at COMPARE on a track he had tuned
+  # a lot: "what do you mean there is nothing to compare?"; and REVERT on a
+  # kit kick saying "kit tune is not a saved param of kick's preset" nine
+  # times.  Saved values exist only for a graph document preset; whether
+  # other tracks keep a baseline is his decision.  Until then the keys that
+  # have nothing to act on are dim on the pane with one line saying why,
+  # their lights off, and a press says that line once.)
+  context 'keys with nothing to act on' do
+    def keys_mapper(s, track, said)
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { 100.0 })
+      side = described_class.new(s)
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, side, track: track, worker: false, clock: -> { 100.0 }, out: ->(t) { said << t })
+      end
+      [model, side, mapper]
+    end
+
+    def press(s, model, id)
+      MB::Sound::Session.with_context(session: s) do
+        model.input(id, :press)
+        model.input(id, :release)
+      end
+    end
+
+    it "dims what can't act on a track playing its own patch or a kit, says why once, and lights COMPARE while a preset differs" do
+      s = session do
+        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
+        MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
+        MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese)
+        MB::Sound.bg(:pad, MB::Sound.seq(MB::Sound::F1.n4).loop, on: :now)
+      end
+      run(s, 4)
+      said = []
+
+      model, _side, mapper = keys_mapper(s, :bass, said)
+      note = 'REVERT PREV NEXT COMPARE AUDITION REV ALL A/B SAVE: nothing to act on (bass plays its own patch, not a library preset)'
+      expect(mapper.keys_note).to eq(note)
+      expect(%i[upper1 upper7 lower1 lower2 lower3 lower4 lower5 lower6 lower7].map { |id| mapper.idle_key?(id) }.uniq).to eq([true])
+      expect(mapper.idle_key?(:lower8)).to eq(false) # (DIM always acts)
+      rows = MB::Sound::Surface::PanelMap.rows(mapper)
+      expect(rows.map { |r| r.map(&:first).join }).to include(note)
+      lower = rows.find { |r| r.first.first.start_with?('lower row') }
+      expect([lower[3][0].strip, lower[3][1]]).to eq(['COMPARE', :dim])
+      3.times { press(s, model, :lower3) }
+      3.times { press(s, model, :upper1) }
+      expect(said).to eq(["surface: #{note}"])
+      expect(mapper.message).to eq(note)
+      expect(%i[lower3 lower5 lower6].map { |id| model.led_state(id) }).to eq(%i[off off off])
+
+      # (a kit: an entry to step from, no saved values)
+      _, _, kit = keys_mapper(s, :kick, [])
+      expect(kit.keys_note).to eq('REVERT COMPARE REV ALL A/B SAVE: nothing to act on (kick plays fit909_kick (kit), which keeps no saved values)')
+      expect(kit.idle_key?(:lower2)).to eq(false)
+
+      # (a graph document preset: every key acts; COMPARE, REV ALL, and A/B
+      # light while it differs from its saved sound, as the REVERT keys do)
+      pmodel, _, pad = keys_mapper(s, :pad, [])
+      expect(pad.keys_note).to be_nil
+      expect(pad.idle_key?(:lower3)).to eq(false)
+      expect(pmodel.led_state(:lower3)).to eq(:off)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"pad/glide", 0.3) }
+      run(s)
+      pad.send(:poll_diff)
+      expect(%i[lower3 lower5 lower6].map { |id| pmodel.led_state(id) }).to eq(%i[on on on])
+      MB::Sound::Session.with_context(session: s) { described_class.new(s).revert(:pad) }
+      run(s)
+      pad.send(:poll_diff)
+      expect(%i[lower3 lower5 lower6].map { |id| pmodel.led_state(id) }).to eq(%i[off off off])
+    end
+  end
+
   # (surface-friction-2, the maintainer's take at the unit: a house bass's
   # SOURCE page showed its two oscillator phases as knobs that did not
   # exist, "No knob :"bass/phase"" at every gesture ("it is not working");

@@ -632,6 +632,29 @@ module MB
           values.each { |n, v| session.preview_turn(n, v) if v.is_a?(Numeric) }
         end
 
+        # Actions of DESIGN's keys that have nothing to act on for track
+        # +track+, and why: [[action, ...], "why"], or nil when every key
+        # acts (surface-friction-3; the maintainer at COMPARE: "what do you
+        # mean there is nothing to compare?").  Saved values exist only for
+        # a graph document preset (Library::TrackSound): without one,
+        # REVERT, RESET, REV ALL, COMPARE, A/B, and SAVE have nothing to act
+        # on; without a library entry, PREV and NEXT neither, nor AUDITION
+        # on a playing track (one that isn't playing plays as `design`
+        # plays it).
+        def idle_actions(track)
+          return nil if track.nil? || diff(track)
+
+          baseline = %i[revert reset revert_all compare ab save save_over]
+          if (e = entry(track))
+            [baseline, "#{track} plays #{e.name} (#{e.kind}), which keeps no saved values"]
+          else
+            playing = session.playing_after_queue?(track)
+            [baseline + %i[prev next] + (playing ? %i[audition] : []), "#{track} plays its own patch, not a library preset"]
+          end
+        rescue StandardError
+          nil
+        end
+
         # The saved values of track +track+'s entry params as knob values
         # ({ knob => value }), for compare.
         def saved_values(track)

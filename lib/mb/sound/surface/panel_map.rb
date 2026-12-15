@@ -113,6 +113,10 @@ module MB
           # having nothing that turns; surface-friction-2)
           left = mapper.respond_to?(:left_off) ? mapper.left_off : nil
           out << [[left, :dim]] if left
+          # (the keys with nothing to act on, drawn dim above, and why:
+          # surface-friction-3)
+          keys = mapper.respond_to?(:keys_note) ? mapper.keys_note : nil
+          out << [[keys, :dim]] if keys
           shifted = mapper.focus.pages[4]
           out << [["SHIFT + page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}", :dim]] if shifted
           out
@@ -211,10 +215,12 @@ module MB
           [[''.ljust(NAME), :dim], *cells.map { |c| [c.to_s[0, cell - 1].ljust(cell), :text] }]
         end
 
-        # (a key's role, marked when lit)
+        # (a key's role, marked when lit; dim when it has nothing to act
+        # on, Mapper#idle_key?)
         def key_cell(mapper, id, leds, cell)
           role = mapper.role(id)
           return ['-'.ljust(cell), :dim] unless role
+          return [role[0, cell - 1].ljust(cell), :dim] if mapper.respond_to?(:idle_key?) && mapper.idle_key?(id)
 
           mark = LIT[leds[id]]
           ["#{mark}#{role}"[0, cell - 1].ljust(cell), mark ? :warn : :name]
