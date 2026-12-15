@@ -210,6 +210,92 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(out.last).to eq('surface: save: track :bass plays its own patch, not a library instrument')
   end
 
+  # (surface-friction-3, the maintainer's take: "kit tune is not a saved
+  # param of kick's preset" nine times in his console, a REVERT press each,
+  # and "every time I press COMPARE the repl scrolls")
+  it "says a key's refusal on the console once per cause until something changes, on the pane at every press" do
+    plain = Class.new(MapperSpec::Side) do
+      def binding(i) = i == 1 ? MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p1", label: 'kit tune', param: nil) : super
+      def saved_values(_t) = {}
+    end
+    s = plain.new
+    m = described_class.new(model, s, track: :bass, worker: false, clock: clock, out: ->(t) { out << t })
+    m.page = 1
+    tick = ->(t) { now[0] = t; model.tick(t); m.tick(t) } # (#at would make the example's other mapper)
+    5.times { press(:upper1) } # (REVERT on column 1)
+    5.times { press(:lower3) } # (COMPARE)
+    expect(out).to eq(["surface: kit tune is not a saved param of bass's preset", 'surface: bass plays as saved: nothing to compare'])
+    expect(m.message).to eq('bass plays as saved: nothing to compare') # (the pane says it at every press)
+    press(:upper1)
+    expect(m.message).to eq("kit tune is not a saved param of bass's preset")
+
+    # (the same page gathered again, a poll, the 2/s regather: still said)
+    s.changed = true
+    tick.(10.0 + described_class::DIFF_POLL + 0.01)
+    press(:upper1)
+    expect(out.length).to eq(2)
+
+    # (something changed: what differs from the saved sound)
+    s.diffs = { p2: [0.1, 0.4] }
+    tick.(10.0 + 2 * described_class::DIFF_POLL + 0.02)
+    press(:upper1)
+    press(:upper1)
+    expect(out.length).to eq(3)
+
+    # (another page and back: said once again)
+    m.page = 0
+    m.page = 1
+    press(:upper1)
+    press(:upper1)
+    expect(out.length).to eq(4)
+  end
+
+  # (surface-friction-3: every focus key and hold of every default focus,
+  # pressed again and again on a track where each refuses, says each
+  # refusal on the console once; a key added later that says its refusal
+  # at every press fails here)
+  it 'says no refusal twice on the console for any key or hold of any focus pressed again and again' do
+    refusing = Class.new(TracksMapperSpec::Side) do
+      def binding(i) = MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p#{i}", label: "p#{i}", param: nil)
+      def saved_values(_t) = {}
+      def step(_t, _by) = raise(ArgumentError, 'track :bass plays no library instrument to step from')
+      def audition(_t) = raise(ArgumentError, 'track :bass plays no library instrument to audition')
+      def save(_t, replace: false) = raise(ArgumentError, 'save: track :bass plays its own patch, not a library instrument')
+      def revert(*) = raise(ArgumentError, 'revert: nothing saved')
+    end
+    s = refusing.new
+    s.tracks = []
+    s.scenes = []
+    m = described_class.new(model, s, track: :bass, worker: false, clock: clock, out: ->(t) { out << t })
+    tick = ->(x) { now[0] = x; model.tick(x); m.tick(x) } # (#at would make the example's other mapper)
+    t = 11.0
+    by_focus = {}
+    MB::Sound::Surface::Mappings.defaults.each do |f|
+      m.focus = f.name
+      out.clear
+      ids = (f.keys.keys + f.holds.keys + f.shift_keys.keys + f.shift_holds.keys + %i[upper1 upper3 lower1 lower5 page1]).uniq
+      ids.each do |id|
+        [false, true].each do |shift|
+          next if id == :user4 || (shift && %i[user1 user2 user3].include?(id)) # (SHIFT itself; undo, redo, panic do something)
+
+          3.times do
+            model.input(:user4, :press) if shift
+            model.input(id, :press)
+            tick.(t += 1.1) # (past every hold time)
+            model.input(id, :release)
+            model.input(:user4, :release) if shift
+            tick.(t += 0.1)
+          end
+        end
+      end
+      by_focus[f.name] = out.dup
+    end
+    # (within a focus: a focus change is a change, so it may be said again)
+    expect(by_focus.transform_values { |l| l.tally.select { |_, c| c > 1 } }).to eq(design: {}, perform: {}, mix: {})
+    expect(by_focus[:design]).to include('surface: track :bass plays no library instrument to step from', "surface: p1 is not a saved param of bass's preset")
+    expect(by_focus[:perform]).to include('surface: no track on column 1', 'surface: no scene 1')
+  end
+
   it 'dims the listening level on 48 and back' do
     mapper
     press(:lower8)
