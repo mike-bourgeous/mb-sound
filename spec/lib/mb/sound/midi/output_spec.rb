@@ -80,6 +80,27 @@ RSpec.describe(MB::Sound::MIDI::Output, :aggregate_failures) do
       expect(out.drain).to eq(true) # (closed: nothing to wait for)
     end
 
+    it "states JACK's clock, and waits for timed messages written before a plain one (surface-jack-timed)" do
+      ENV['JACK_CLIENT_NAME'] = 'mbspec_timedwait'
+      input = track(MB::Sound::MIDI::Input.new)
+      out = track(MB::Sound::MIDI::Output.new(connect: 'mbspec_timedwait:midi_in', same_key: :raw))
+      expect(out.frame_rate).to eq(48_000)
+      expect(out.period).to eq(JackDummy.period)
+      expect(out.frame_time).to be_a(Integer)
+      expect(out.wait_timed).to eq(true) # (none queued)
+
+      # (a value two periods ahead, then a plain message: without the wait
+      # the plain one leaves first, at the start of the next cycle)
+      out.write_at((out.frame_time + 2 * out.period) & 0xffff_ffff, 0xB0, 7, 1)
+      expect(out.wait_timed(timeout: 2)).to eq(true)
+      out.write([0xB0, 7, 2])
+      expect(wait_for(input, 2)).to eq([[0xB0, 7, 1], [0xB0, 7, 2]])
+
+      # (a value queued far ahead: the wait gives up at its timeout)
+      out.write_at((out.frame_time + 48_000) & 0xffff_ffff, 0xB0, 7, 3)
+      expect(out.wait_timed(timeout: 0.05)).to eq(false)
+    end
+
     it 'sends from a midi_out port on the script-named JACK client' do
       ENV['JACK_CLIENT_NAME'] = 'mbspec_seq'
       out = track(MB::Sound::MIDI::Output.new)

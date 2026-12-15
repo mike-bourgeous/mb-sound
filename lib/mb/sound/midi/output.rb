@@ -103,6 +103,11 @@ module MB
 
           @queue_bytes = queue_bytes
           @jack_generation = nil
+          @timed_count = 0 # (timed messages handed to the port: #wait_timed)
+          @frame_rate = nil # (the server's rate and period, read again when either may have changed: #timing)
+          @period = nil
+          @timing_key = nil
+          @timing_generation = nil
           if @api == :jack
             @port_name = port_name || Jack.port_names('midi_out', 1, numbered: false).first
             @output = FastAudio::JackMIDIOutput.new(client, @port_name, queue_bytes)
@@ -158,10 +163,52 @@ module MB
         # Returns false if the queue was full.
         def write_at(frame, status, data1 = 0, data2 = 0)
           raise ArgumentError, "#{@api} MIDI outputs can't send on exact frames (JACK only)" unless @api == :jack
-          @output.write_at(frame, status, data1, data2)
+          ok = @output.write_at(frame, status, data1, data2)
+          @timed_count += 1
+          ok
         rescue FastAudio::Error
           lost_server
           false
+        end
+
+        # JACK's estimate of the current frame time (FastAudio.jack_frame_time:
+        # 32 bits, wrapping; the clock #write_at counts in), or nil when the
+        # shared client isn't open or this isn't a JACK output.
+        def frame_time
+          @api == :jack ? FastAudio.jack_frame_time : nil
+        end
+
+        # The JACK server's sample rate (frames a second of #frame_time), or
+        # nil when not on JACK or the client isn't open.
+        def frame_rate = timing && @frame_rate
+
+        # The JACK server's period (frames a cycle), or nil as #frame_rate.
+        def period = timing && @period
+
+        # Waits up to +timeout+ seconds until every message queued with
+        # #write_at or #write_after so far has left the port's timed queue
+        # (sent, or dropped and counted), so that a message given to #write
+        # after this returns leaves after them: #write's messages go at the
+        # start of the next cycle, ahead of timed messages queued earlier
+        # for a later frame.  Returns true if none is left (at once for
+        # RtMidi, the bridge, and outputs that queued none), false after
+        # +timeout+ (also after #discard_timed, whose dropped messages are
+        # never counted).  Not for the render thread.
+        def wait_timed(timeout: 0.5)
+          return true unless @api == :jack && @timed_count > 0 && !@output.closed?
+
+          # (only those written before this call: a stream that goes on
+          # meanwhile never keeps the caller waiting)
+          target = @timed_count
+          deadline = MB::U.clock_now + timeout
+          loop do
+            s = @output.stats
+            return true if s[:timed_sent].to_i + s[:timed_dropped].to_i >= target
+            return false if MB::U.clock_now > deadline
+            sleep 0.001
+          end
+        rescue FastAudio::Error
+          true # (the server went: nothing timed is left to wait for)
         end
 
         # Queues one short message (as #write_at) to leave +offset+ frames
@@ -175,7 +222,9 @@ module MB
         # false if the queue was full, nil if +playback+ isn't on JACK.
         def write_after(playback, ahead, offset, status, data1 = 0, data2 = 0)
           raise ArgumentError, "#{@api} MIDI outputs can't send on exact frames (JACK only)" unless @api == :jack
-          @output.write_after(playback, ahead, offset, status, data1, data2)
+          ok = @output.write_after(playback, ahead, offset, status, data1, data2)
+          @timed_count += 1 unless ok.nil?
+          ok
         rescue FastAudio::Error
           lost_server
           false
@@ -290,8 +339,28 @@ module MB
           @output = FastAudio::JackMIDIOutput.new(DeviceOutput.client_name, @port_name, @queue_bytes)
           @jack_generation = Jack.generation
           @too_large_seen = 0
+          @timed_count = 0
           old.close
           self
+        end
+
+        # True with @frame_rate and @period current: read from Jack.info
+        # again only when the server's period may have changed or the shared
+        # client opened again (two Integer reads otherwise: nothing
+        # allocated per call).  Nil when not on JACK or the client is closed.
+        private def timing
+          return nil unless @api == :jack
+
+          changes = FastAudio.jack_period_changes
+          gen = FastAudio.jack_generation
+          unless @frame_rate && changes == @timing_key && gen == @timing_generation
+            info = Jack.info or return nil
+            @frame_rate = info[:sample_rate]
+            @period = info[:buffer_size]
+            @timing_key = changes
+            @timing_generation = gen
+          end
+          true
         end
 
         private def send_raw(bytes)

@@ -275,9 +275,9 @@ module MB
           note = note.respond_to?(:to_midi) ? note.to_midi.note : note
           send_now(0x90, note, velocity)
           out = @output
-          if out&.timed? && (now = FastAudio.jack_frame_time)
+          if out&.timed? && (now = out.frame_time)
             # (the note-off on JACK's clock: no thread)
-            rate = Jack.info&.dig(:sample_rate) || 48000
+            rate = out.frame_rate || 48000
             note_held(@status_base | 0x80, note, 0)
             out.write_at((now + (length * rate).round) & 0xffff_ffff, 0x80 | @status_base, note, 0)
           else
