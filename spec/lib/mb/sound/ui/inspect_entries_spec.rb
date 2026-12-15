@@ -67,6 +67,17 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(knee.line).to match(/\Abind :x, compress: :knee/)
   end
 
+  # (a reverb's wet sat 8th on its FX page at relevance 2)
+  it "ranks an effect's main amount (wet, dry, mix, feedback, depth) with the primary controls" do
+    _s, _g, es = setup(:ambient_bowl)
+    by = es.to_h { |e| [e.label, e] }
+    expect(by.fetch('wet').relevance).to eq(1)
+    expect(by.fetch('dry').relevance).to eq(1)
+    expect(by.fetch('damping').relevance).to eq(2)
+    _s, _g, es = setup(:dnb_pluck)
+    expect(es.find { |e| e.label.end_with?('mix') }.relevance).to eq(1)
+  end
+
   it "puts a kit voice's tune, decay, and level first, labeled without the voice's name" do
     _s, _g, es = setup(:funk_kit)
     kick = es.select { |e| e.name.to_s.start_with?('x/kick_') }
