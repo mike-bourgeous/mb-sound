@@ -351,6 +351,13 @@ module MB
           @binding = {} # (bind knob name => the latest move while its bind runs)
           @fixed_said = {}
           @texts = EMPTY_TEXTS
+          @voice = nil
+          @across = nil
+          @follow_notes = true
+          @chart_seen = nil
+          @note_seen = nil
+          @switched_at = -Float::INFINITY
+          @filter_seen = nil
           @motor_at = {}
           @rings_out = rings_out
           @ring_table = ring_table
@@ -415,8 +422,14 @@ module MB
           end
           follow_faders(now)
           tempo_commit(now)
+          watch_notes(now) if @follow_notes && @track && !@focus.tracks?
           if now - @last_poll >= POLL
             @last_poll = now
+            # (the shared filter changed: the inspector's / or surface.only)
+            unless UI::Inspect.filter.equal?(@filter_seen)
+              @filter_seen = UI::Inspect.filter
+              refilter unless @focus.tracks?
+            end
             # (the title's "not playing" follows a launch or a stop within a
             # poll; before, only the next refresh changed it)
             @idle_track = !@side.playing_now?(@track) if @track && !@focus.tracks? && @side.respond_to?(:playing_now?)
@@ -465,6 +478,58 @@ module MB
           "#{b.label}#{b.bind ? UNBOUND : FIXED}"
         end
 
+        # Seconds after a followed voice switch before another may come: a
+        # roll or a groove of two drums doesn't flip the pages at every hit
+        # (16ths at 120 BPM are 0.125 s apart; a voice played for half a
+        # second is the one being looked at).
+        FOLLOW_SETTLE = 0.5
+
+        # The kit voice DESIGN shows (nil: every voice), set by a followed
+        # note or #voice=.
+        attr_reader :voice
+
+        def voice=(v)
+          @voice = v&.to_sym
+          @offset = 0
+          enqueue { refresh }
+        end
+
+        # The param shown across a kit's voices (`surface.across :decay`:
+        # each column a voice), or nil.
+        attr_reader :across
+
+        def across=(param)
+          raise ArgumentError, "across takes a setting's name as a Symbol (:decay), or nil to leave it; got #{param.inspect}" unless param.nil? || param.is_a?(Symbol)
+
+          @across = param
+          @offset = 0
+          @view = :columns
+          enqueue { refresh }
+        end
+
+        # Gathers the pages again after the shared filter changed
+        # (UI::Inspect.filter: `surface.only`, the inspector's /).
+        def refilter
+          @offset = 0
+          enqueue { refresh }
+          nil
+        end
+
+        # True while a live note selects the kit voice DESIGN shows (see
+        # #follow_note).
+        attr_accessor :follow_notes
+
+        # What DESIGN's pages are narrowed to, for titles: the followed
+        # voice, the across view, the shared filter (UI::Inspect.filter).
+        def view_note
+          f = UI::Inspect::Filter.describe(UI::Inspect.filter)
+          parts = []
+          parts << "voice #{@voice}" if @voice
+          parts << "across #{@across.inspect}" if @across
+          parts << f if f
+          parts.empty? ? nil : parts.join(', ')
+        end
+
         # The value texts of the columns (see #texts) before any.
         EMPTY_TEXTS = { faders: {}.freeze, encoders: {}.freeze }.freeze
 
@@ -496,7 +561,9 @@ module MB
           return "#{@focus.name.to_s.upcase}  #{name}  (no track: design :name, or surface.focus :design, track: :name)" unless @track
 
           view = p&.kind == :section && page_entries(p.section).length <= 7 ? 'fits' : @view.to_s
-          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})"
+          name = 'ACROSS' if @across && p&.kind == :section
+          note = view_note
+          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})#{"  #{note}" if note}"
         end
 
         # The mapping as Ruby (every focus).
@@ -580,7 +647,7 @@ module MB
           encoders = {}
           if p && @track
             if p.kind == :section
-              @sections = @side.sections(@track)
+              @sections = @voice && @side.respond_to?(:voices) ? @side.sections(@track, voice: @voice) : @side.sections(@track)
               list = page_entries(p.section)
               cols = p.eight ? 8 : 7
               if @view == :wide
@@ -873,6 +940,39 @@ module MB
           @rel_at[c.id] = e.time || @clock.call
           @model.set(c.id, v) if c.ring # (the ring shows where it went)
           move(Event.new(type: :move, control: c, value: v, raw: e.raw, time: e.time, shift: e.shift))
+        end
+
+        # (on the link's thread: only a changed chart is looked at, so a
+        # still input costs a comparison a tick)
+        def watch_notes(now)
+          return unless @side.respond_to?(:chart_version)
+
+          v = @side.chart_version
+          return if v.nil? || v == @chart_seen
+
+          @chart_seen = v
+          n = @side.last_note or return
+          return if n == @note_seen
+
+          @note_seen = n
+          enqueue { follow_note(n[0], now) }
+        end
+
+        # A live note +key+ (at +now+) shows its drum voice's pages: not
+        # while a hand holds a fader (Model::HELD), nor within FOLLOW_SETTLE
+        # of the last switch, nor for a note no voice of the track plays.
+        def follow_note(key, now)
+          return if FADER_IDS.any? { |id| @model.controls.key?(id) && @model.held?(id) }
+          return if now - @switched_at < FOLLOW_SETTLE
+
+          v = @side.voice_for_note(@track, key) or return
+          return if v == @voice
+
+          @voice = v
+          @switched_at = now
+          @offset = 0
+          note("#{@track}: #{v} (the note played; surface.follow_notes = false keeps the page)")
+          refresh
         end
 
         # The position +clicks+ steps of a stepped param or a list of
@@ -1195,9 +1295,17 @@ module MB
         # section's, then those of the section following it there
         # (PAGE_FOLLOWS).
         def page_entries(section)
-          list = @sections.fetch(section, [])
-          after = PAGE_FOLLOWS[section]
-          list = list + @sections[after] if after && @sections.key?(after)
+          if @across && @track && @side.respond_to?(:across)
+            # (one param across a kit's voices: the same on every section
+            # page, a column a voice)
+            list = @side.across(@track, @across)
+          else
+            list = @sections.fetch(section, [])
+            after = PAGE_FOLLOWS[section]
+            list = list + @sections[after] if after && @sections.key?(after)
+          end
+          # (the shared filter first; a zoom level, when there is one, after it)
+          list = UI::Inspect::Filter.apply(list, UI::Inspect.filter) { |b| [b.label, b.knob || (b.respond_to?(:bind_knob) ? b.bind_knob : nil), b.respond_to?(:entry) ? b.entry&.voice : nil] }
           # (params that turn first, in their order, then fixed ones)
           return list if list.none? { |b| fixed_binding?(b) }
 

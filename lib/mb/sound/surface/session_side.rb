@@ -51,6 +51,7 @@ module MB
           @session = session
           @gatherer = UI::Inspect::Gatherer.new
           @sections = {}
+          @voices = {}
         end
 
         def session = @session || Session.current
@@ -63,8 +64,60 @@ module MB
 
         # { section => [Binding, ...] } of track +track+'s params the
         # inspector shows, in its order (sections in signal order: source,
-        # filter, amp, mod, fx; params a knob drives only).
-        def sections(track)
+        # filter, amp, mod, fx; params a knob drives only).  +voice+: a kit's
+        # drum voice, whose settings (and the kit's own) it narrows to
+        # (surface-kit-find-1); nil: every voice's.
+        def sections(track, voice: nil)
+          all = all_sections(track)
+          return all if voice.nil?
+
+          all.to_h { |sec, list| [sec, list.select { |b| (v = b.entry&.voice).nil? || v == voice }.freeze] }.reject { |_, l| l.empty? }
+        end
+
+        # A kit track +track+'s drum voices (Symbols, the inspector's order),
+        # or [] for one without voices.
+        def voices(track)
+          all_sections(track)
+          @voices[track] || []
+        end
+
+        # The settings named +param+ (a label, or a knob name's last part)
+        # of every drum voice of kit track +track+, one Binding a voice,
+        # each labeled with its voice (`surface.across :decay`).
+        def across(track, param)
+          p = param.to_s
+          list = all_sections(track).values.flatten.select { |b| (v = b.entry&.voice) && b.entry.label.to_s == p }
+          by = list.group_by { |b| b.entry.voice }
+          # (labeled by voice in words: "high conga" shortens as words do,
+          # where "high_conga" lost its "high_" to the shared-prefix rule)
+          voices(track).filter_map { |v| (b = by[v]&.first) && b.with(label: v.to_s.tr('_', ' ')) }.freeze
+        end
+
+        # The drum voice of kit track +track+ that note +note+ plays (by the
+        # General MIDI drum map the shipped kits follow), or nil.
+        def voice_for_note(track, note)
+          v = Drums::TR808.voice_name(note)
+          v && voices(track).include?(v) ? v : nil
+        end
+
+        # A number that changes whenever the Session's MIDI inputs read an
+        # event (MIDI::Chart#version), or nil without a chart.
+        def chart_version
+          c = session.respond_to?(:midi_chart) ? session.midi_chart : nil
+          c&.version
+        end
+
+        # [note, frame] of the latest note event the Session's MIDI inputs
+        # read (MIDI::Chart: live input, never a track's own playback), or
+        # nil before any.
+        def last_note
+          c = session.respond_to?(:midi_chart) ? session.midi_chart : nil
+          n = c&.last_note or return nil
+          [n, c.note_frame(n, channel: c.last_note_channel)]
+        end
+
+        # (every voice's sections; see #sections)
+        def all_sections(track)
           # (kept per track until its graph changes: gathering walks the graph
           # and held the GVL 8-10 ms a page change, measured beside a playing
           # song; the graph is what the session plays, read under its mutex)
@@ -105,6 +158,7 @@ module MB
           info = @gatherer.call(session, { track: track })
           return {} unless info && info.track == track
 
+          @voices[track] = info.voices
           entry_params = begin
             Library::TrackSound.values(track, session: session).keys
           rescue ArgumentError

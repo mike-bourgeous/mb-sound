@@ -79,6 +79,25 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     MB::Sound.rewind
   end
 
+  # (surface-kit-find-1: finding settings from the console, the filter
+  # shared with the inspector's /)
+  it 'narrows DESIGN pages with surface.only and shows one setting across voices with surface.across, before a unit too' do
+    con = MB::Sound.surface
+    expect(con.only(:decay)).to eq('surface: DESIGN pages only :decay')
+    expect(MB::Sound::UI::Inspect.filter).to eq(:decay)
+    expect(con.only(/tune|pitch/)).to eq('surface: DESIGN pages only /tune|pitch/')
+    expect { con.only('decay') }.to raise_error(ArgumentError, /:decay for a word/)
+    expect(con.only).to eq('surface: DESIGN pages show every setting')
+    expect(MB::Sound::UI::Inspect.filter).to be_nil
+    expect(con.across(:decay)).to eq('surface: DESIGN pages across :decay')
+    expect { con.across('decay') }.to raise_error(ArgumentError, /Symbol \(:decay\)/)
+    expect(con.across).to eq('surface: DESIGN pages show every setting')
+    expect(con.follow_notes).to eq(true)
+    con.follow_notes = false
+    expect(con.follow_notes).to eq(false)
+    con.follow_notes = true
+  end
+
   context 'with a JACK server' do
     before(:context) { @jack_error = JackDummy.start(period: 64) }
     after(:context) { JackDummy.stop }

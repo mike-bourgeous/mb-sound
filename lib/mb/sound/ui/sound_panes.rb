@@ -42,6 +42,7 @@ module MB
             group 'Inspector'
             on [:up, 'k'], :pick, -1, help: 'previous param or knob (past the first: the row above)', label: 'Up Down'
             on [:down, 'j'], :pick, 1, help: 'next param or knob', label: 'Up Down'
+            on '/', :only, help: 'find: only the settings whose name has it (shared with surface.only; Esc clears)'
             on [:right, 'l'], :turn, KnobTurns::STEP, help: 'turn the knob up (held: a live sweep, one turn line)', label: 'Left Right'
             on [:left, 'h'], :turn, -KnobTurns::STEP, help: 'turn the knob down (held: a live sweep, one turn line)', label: 'Left Right'
             on [:right, :shift], :turn, KnobTurns::FINE, help: 'turn up, fine'
@@ -158,6 +159,26 @@ module MB
           # turn as in KnobTurns (a build knob, read while the track builds:
           # the init voice's sync, one `turn` line a step, each rebuilding
           # the track, never a held sweep).
+          # / : a find the inspector and a control surface share
+          # (Inspect.filter; surface.only): each letter narrows, Enter keeps
+          # it, Esc clears it (the line starts empty).
+          def key_only(state)
+            PaneKeys::Ask['only: ', '', :only_kept, changed: :only_typed]
+          end
+
+          # Each edit of the find line: the text as a case-insensitive
+          # Regexp of itself (no parsing: what is typed is matched as is).
+          def key_only_typed(state, text)
+            Inspect.filter = text.to_s.empty? ? nil : Regexp.new(Regexp.escape(text.to_s), Regexp::IGNORECASE)
+            nil
+          end
+
+          def key_only_kept(state, text)
+            key_only_typed(state, text)
+            f = Inspect.filter
+            f ? "#{Inspect::Filter.describe(f)} (here and on a control surface's DESIGN pages; / then Esc clears)" : 'every setting again'
+          end
+
           def key_turn(state, step)
             return literal_turn(state, step) || super if picked(state).nil?
             super
@@ -234,16 +255,19 @@ module MB
             # every frame; ui-perf-2 round 3)
             mode = !!state[:mode]
             hd = state[:header]
-            unless hd && hd[0].equal?(info) && hd[1] == mode && hd[2] == hint
+            only = Inspect::Filter.describe(Inspect.filter)
+            unless hd && hd[0].equal?(info) && hd[1] == mode && hd[2] == hint && hd[7] == only
               idx = info.tracks.index(info.track)
               name = info.document || info.instrument # (a preset's document, else a library instrument's name: acid)
               # (a track that isn't playing shows what it will play)
               hd = state[:header] = [info, mode, -hint, info.track.to_s.freeze, (name ? "  #{name}" : '').freeze,
-                                     "  #{idx ? idx + 1 : '?'}/#{info.tracks.length}#{'  not playing' if info.idle}".freeze, (mode ? "  #{hint}" : '').freeze].freeze
+                                     "  #{idx ? idx + 1 : '?'}/#{info.tracks.length}#{'  not playing' if info.idle}".freeze, (mode ? "  #{hint}" : '').freeze,
+                                     only, (only ? "  #{only}" : '').freeze].freeze
             end
             x = c.text(0, 0, hd[3], :name)
             x = c.text(x, 0, hd[4], :text)
             x = c.text(x, 0, hd[5], :dim)
+            x = c.text(x, 0, hd[8], :key) unless hd[8].empty?
             c.text_fit(x, 0, hd[6], [c.w - x, 0].max, :dim)
             y = 1
             if info.error
@@ -714,6 +738,15 @@ module MB
           # new objects): drawing reads it several times a frame
           # (sd-ux-fixes-1).
           def shown_params(n)
+            if (f = Inspect.filter)
+              # (the shared filter: / here, `surface.only`; never kept)
+              return shown_unfiltered(n).select { |name, _| Inspect.param_matches?(n, name, f) }.freeze
+            end
+
+            shown_unfiltered(n)
+          end
+
+          def shown_unfiltered(n)
             hit = SHOWN[n]
             return hit if hit
             vals = n.params.values.to_a
