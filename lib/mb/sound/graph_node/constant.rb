@@ -64,7 +64,6 @@ module MB
           @si = si
 
           @sample_rate = sample_rate.to_f
-          @elapsed_samples = 0.0
 
           @changes = []
 
@@ -83,6 +82,18 @@ module MB
           @build_read = false
           @param_of = nil
           @held = nil # (see #held_value)
+          # (see #plan_param_state)
+          @param_state = Numo::DFloat[0, 0]
+          update_param_state
+        end
+
+        # The state a plan reads this constant's value from in C without a
+        # Ruby call while it holds (Plan::Region#gather, FastPlan
+        # .gather_params; live-params-4): [1, value] while no change is
+        # queued and it follows no knob, else [0, value] (the region calls
+        # #plan_param).  A following constant answers with its knob's.
+        def plan_param_state
+          @follow ? @follow.plan_param_state : @param_state
         end
 
         # The number this constant held for the whole of the last buffer
@@ -104,6 +115,7 @@ module MB
           super.tap { |o|
             o.instance_variable_set(:@changes, [])
             o.instance_variable_set(:@buf, nil)
+            o.instance_variable_set(:@param_state, @param_state.dup)
           }
         end
 
@@ -136,6 +148,7 @@ module MB
         # same samples (both fill float32 buffers).  Returns self.
         def follow(knob)
           @follow = knob.get_sampler
+          @param_state[0] = 0 # (a region that read this state before: the Ruby path)
           self
         end
 
@@ -158,6 +171,7 @@ module MB
         def indexed_change(value, index)
           @complex = true if value.is_a?(Complex)
           @changes << [index, value]
+          @param_state[0] = 0
         end
 
         # Returns +count+ samples of the constant value.
@@ -173,7 +187,6 @@ module MB
         def sample(count)
           return nil if count == 0
 
-          @elapsed_samples += count
           return @follow.sample(count) if @follow
 
           if @changes.empty?
@@ -232,6 +245,7 @@ module MB
             end
 
             @changes.clear
+            update_param_state
 
           else
             BufferHelper.fill(@buf, @constant)
@@ -280,19 +294,12 @@ module MB
         def at_rate(sample_rate)
           new_rate = sample_rate.to_f
 
-          @elapsed_samples = @elapsed_samples * new_rate / @sample_rate
-
           @sample_rate = new_rate
 
           self
         end
         alias sample_rate= at_rate
 
-        # Returns the amount of time the constant has been playing since the
-        # start of playback.
-        def elapsed
-          @elapsed_samples / @sample_rate
-        end
 
         # Plan layer (see MB::Sound::Plan): a Constant is a param, read
         # live every block (see #plan_param).
@@ -321,8 +328,7 @@ module MB
         # block's buffer (from #sample) while changes are queued.
         def plan_param(count)
           if @follow
-            @elapsed_samples += count
-            return @follow.plan_param(count)
+              return @follow.plan_param(count)
           end
           unless @changes.empty?
             # #sample without Plan::Planned's hook, which would take this
@@ -338,20 +344,32 @@ module MB
             end
           end
 
-          @elapsed_samples += count
           @old_constant = @constant
           @constant
         end
 
         def plan_snapshot
-          [@constant, @old_constant, @elapsed_samples, @changes.map(&:dup), @complex, @follow&.plan_snapshot]
+          [@constant, @old_constant, @changes.map(&:dup), @complex, @follow&.plan_snapshot]
         end
 
         def plan_restore(snapshot)
-          @constant, @old_constant, @elapsed_samples, changes, @complex, follow = snapshot
+          @constant, @old_constant, changes, @complex, follow = snapshot
           @changes.replace(changes.map(&:dup))
           @follow&.plan_restore(follow) if follow
+          update_param_state
         end
+
+        private
+
+        # [1, value] while the value holds (no queued change, real, not
+        # following), else [0, 0] (see #plan_param_state).
+        def update_param_state
+          held = @changes.empty? && @follow.nil? && !@complex && @constant.is_a?(Numeric) && !@constant.is_a?(Complex)
+          @param_state[0] = held ? 1 : 0
+          @param_state[1] = held ? @constant.to_f : 0.0
+        end
+
+        public
 
         # See GraphNode#to_s
         def to_s

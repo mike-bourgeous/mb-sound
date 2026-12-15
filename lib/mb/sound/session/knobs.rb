@@ -1088,11 +1088,15 @@ module MB
         # before players read them (called by #render_span).  Nodes that
         # knobs follow keep their own time across seeks (they count from
         # the turn; see GraphNode::Knob#follow).
+        def end_knob_spans
+          @knob_list.each(&:end_span)
+        end
+
         def advance_knobs(frame, count)
           @knob_frame = frame
           list = @knob_list # (a reused copy, taken under the lock; dropouts-2)
           @knob_lock.synchronize { list.clear; @knobs.each_value { |k| list << k } }
-          list.each { |k| k.read(frame, count) }
+          list.each { |k| k.begin_span(frame, count) }
         end
 
         def check_turn_value(k, value)
