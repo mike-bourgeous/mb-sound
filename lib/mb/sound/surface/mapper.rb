@@ -316,6 +316,7 @@ module MB
           @offset = 0
           @track = track
           @fixed_track = !track.nil?
+          @fixed_seen = false # (the fixed track was seen in the set: #follow_track)
           @bindings = { faders: {}, encoders: {} }
           @sections = {}
           @clock = clock || -> { MB::U.clock_now }
@@ -394,6 +395,7 @@ module MB
         # Shows track +track+ (nil: the inspector's again).
         def track=(track)
           @fixed_track = !track.nil?
+          @fixed_seen = false
           @track = track&.to_sym
           enqueue { refresh }
         end
@@ -449,7 +451,7 @@ module MB
           if !@focus.tracks? && now - @last_diff >= DIFF_POLL
             @last_diff = now
             enqueue { poll_diff }
-            enqueue { refresh } if !@fixed_track && @side.inspected_track && @side.inspected_track != @track
+            enqueue { follow_track }
             # (a bind's rebuild landed, a new instrument: the pages again)
             enqueue { refresh if @track && @side.respond_to?(:sections_changed?) && @side.sections_changed?(@track) }
           end
@@ -695,6 +697,7 @@ module MB
           return refresh_tracks(reason || :encoders) if @focus.tracks?
 
           @track = (@selected || @side.inspected_track) unless @fixed_track
+          @fixed_seen ||= @fixed_track && @side.respond_to?(:track?) && @side.track?(@track)
           # (another track: the message about the last one goes; his drums
           # pane kept saying "No knob :"bass/phase"")
           @message = nil unless @track == @refreshed_track
@@ -770,6 +773,35 @@ module MB
           # (before the diff's lights: a failing read must not keep the rings)
           @rings_out.call(rings, reason || :page, aligned_ring_kinds) if rings
           poll_diff
+        end
+
+        # (on the worker, every DIFF_POLL) DESIGN follows the track the
+        # inspector shows (SessionSide#inspected_track: the track designed
+        # while it is there, else the clip matrix's selected one, else the
+        # first), or PERFORM's selected track.  A track given to show
+        # (`surface.focus :design, track:`) or selected that is gone
+        # (untracked, another set loaded) is let go, so the surface follows
+        # again instead of showing a blank page (surface-friction-3: "the
+        # surface stayed blank until I typed design :bass").
+        def follow_track
+          gone = ->(t) { t && @side.respond_to?(:track?) && !@side.track?(t) }
+          @selected = nil if gone.(@selected)
+          # (only a track that was there: a free page's mapping may name
+          # knobs of a name no track has)
+          let_go = nil
+          if @fixed_track && !@fixed_seen && @side.respond_to?(:track?)
+            @fixed_seen = @side.track?(@track)
+          elsif @fixed_track && gone.(@track)
+            let_go = @track
+            @fixed_track = false
+            @fixed_seen = false
+          end
+          return if @fixed_track
+
+          want = @selected || @side.inspected_track
+          refresh if want != @track && (want || gone.(@track))
+          # (after the refresh, which clears the last track's message)
+          note("#{let_go} is gone: DESIGN follows the inspector's track") if let_go
         end
 
         def report_rings(reason)

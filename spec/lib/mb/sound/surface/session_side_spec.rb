@@ -156,6 +156,117 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     expect(side.transport_state).to eq(:playing)
   end
 
+  # (surface-friction-3, the maintainer's take: `design :kick`, then
+  # `untrack :kick`, `track :bass, L.inst.acid`, `bg :bass, ...`: "The
+  # inspector had already switched to the bass track but the surface was
+  # still blank until I typed design :bass")
+  context 'following what is designed and played' do
+    around do |ex|
+      old = MB::Sound::UI::Inspect.target
+      ex.run
+    ensure
+      MB::Sound::UI::Inspect.target = old
+    end
+
+    def follow_mapper(s, now, track: nil)
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      side = described_class.new(s)
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, side, track: track, worker: false, clock: -> { now[0] })
+      end
+      [model, mapper]
+    end
+
+    def poll(s, model, mapper, now)
+      MB::Sound::Session.with_context(session: s) do
+        now[0] += MB::Sound::Surface::Mapper::DIFF_POLL + 0.01
+        model.tick(now[0])
+        mapper.tick(now[0])
+      end
+    end
+
+    it "shows the inspector's track after the designed one is untracked, and a track on connecting before any design" do
+      MB::Sound::UI::Inspect.target = nil # (nothing designed yet)
+      s = session do
+        MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
+        MB::Sound.bg(:kick, MB::Sound.grid(kick: 'x...x...').loop, on: :now)
+      end
+      now = [100.0]
+      model, mapper = follow_mapper(s, now)
+      expect(mapper.track).to eq(:kick) # (connected before any `design`: the track the inspector shows)
+      expect(mapper.columns.first[1]).not_to be_nil
+
+      MB::Sound::UI::Inspect.target = { track: :kick, node: nil }.freeze # (`design :kick`)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.untrack(:kick)
+        MB::Sound.track(:bass, MB::Sound::L.inst.acid)
+        MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
+      end
+      run(s, 80) # (untrack stops on the next beat)
+      expect(MB::Sound::UI::Inspect.target[:track]).to eq(:kick) # (the target still names the gone track)
+      expect(MB::Sound::UI::Inspect.shown_track(s)).to eq(:bass) # (what the inspector shows)
+      poll(s, model, mapper, now)
+      expect(mapper.track).to eq(:bass)
+      expect(mapper.title).to start_with('DESIGN  SOURCE')
+      expect(mapper.title).to include('(bass)')
+      expect(mapper.columns.first[1]).not_to be_nil
+    end
+
+    it 'lets go of a track given to show once it is gone, and shows no track when none is left' do
+      MB::Sound::UI::Inspect.target = nil
+      s = session do
+        MB::Sound.track(:kick, MB::Sound::L.kit.fit909_kick)
+        MB::Sound.track(:bass, MB::Sound::L.inst.acid)
+      end
+      now = [100.0]
+      model, mapper = follow_mapper(s, now, track: :kick) # (`surface.focus :design, track: :kick`)
+      expect(mapper.fixed_track).to eq(:kick)
+      # (a name no track ever had stays: a free page's mapping may name
+      # knobs under it)
+      other_model, other = follow_mapper(s, now, track: :t1)
+      poll(s, other_model, other, now)
+      expect(other.fixed_track).to eq(:t1)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.untrack(:kick) }
+      run(s, 80)
+      poll(s, model, mapper, now)
+      expect(mapper.fixed_track).to be_nil
+      expect(mapper.track).to eq(:bass)
+      expect(mapper.message).to eq("kick is gone: DESIGN follows the inspector's track")
+
+      MB::Sound::Session.with_context(session: s) { MB::Sound.untrack(:bass) }
+      run(s, 80)
+      poll(s, model, mapper, now)
+      expect(mapper.track).to be_nil
+      expect(mapper.title).to include('(no track: design :name')
+    end
+
+    # (one mechanism: whatever was made, designed, launched, or untracked,
+    # DESIGN shows the track the inspector's gatherer shows)
+    it "shows the inspector's track through a walk of tracks made, designed, played, and untracked" do
+      MB::Sound::UI::Inspect.target = nil
+      s = session {}
+      now = [100.0]
+      model, mapper = follow_mapper(s, now)
+      kit = MB::Sound::L.kit.fit909_kick
+      steps = [
+        -> { MB::Sound.track(:kick, kit) }, -> { MB::Sound.track(:bass, MB::Sound::L.inst.acid) },
+        -> { MB::Sound::UI::Inspect.target = { track: :bass, node: nil }.freeze }, -> { MB::Sound.bg(:kick, MB::Sound.grid(kick: 'x...').loop, on: :now) },
+        -> { MB::Sound.untrack(:bass) }, -> { MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese) },
+        -> { MB::Sound::UI::Inspect.target = { track: :pad, node: nil }.freeze }, -> { MB::Sound.untrack(:pad) },
+        -> { MB::Sound.untrack(:kick) }, -> { MB::Sound.track(:bass, MB::Sound::L.inst.acid) },
+      ]
+      seen = steps.map do |st|
+        MB::Sound::Session.with_context(session: s) { st.call }
+        run(s, 40)
+        poll(s, model, mapper, now)
+        shown = MB::Sound::UI::Inspect::Gatherer.new.call(s).track
+        expect(mapper.track).to eq(shown)
+        shown
+      end
+      expect(seen).to eq(%i[kick kick bass bass kick kick pad kick] + [nil, :bass])
+    end
+  end
+
   it 'reads and sets the listening level as a position' do
     old = MB::Sound::Session.monitor_gain
     side = described_class.new(session {})

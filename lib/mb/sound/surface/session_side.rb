@@ -60,11 +60,17 @@ module MB
 
         def session = @session || Session.current
 
-        # The track the inspector shows (its target), or nil.
-        def inspected_track
-          t = UI::Inspect.target
-          t && t[:track]
-        end
+        # The track the inspector shows, or nil without tracks: its
+        # target's while that track is there, else the clip matrix's
+        # selected one, else the first (UI::Inspect.shown_track).  Before
+        # surface-friction-3 this read the target alone, so after `design
+        # :kick` and `untrack :kick` DESIGN kept showing the gone track,
+        # blank, while the inspector had moved on to the next one.
+        def inspected_track = UI::Inspect.shown_track(session)
+
+        # True while track +name+ is in the set or playing (one the
+        # inspector can show).
+        def track?(name) = UI::Inspect.track_names(session).include?(name&.to_sym)
 
         # { section => [Binding, ...] } of track +track+'s params the
         # inspector shows, in its order (sections in signal order: source,
