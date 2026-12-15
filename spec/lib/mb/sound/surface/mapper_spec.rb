@@ -298,7 +298,7 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
 
     # (what the unit's input takes: each position an NRPN of four
     # controller messages, 12 bytes; BUDGET caps all faders together)
-    it 'sends about 600 bytes a second for one gliding fader and stays under 1300 for eight' do
+    it 'sends about 2400 bytes a second for one gliding fader at the default 200 a second and stays under 2500 for eight' do
       profile = MB::Sound::BControl::Profile.new
       bytes = []
       fb = nil
@@ -306,7 +306,7 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
       out = Object.new
       clock_now = now
       out.define_singleton_method(:write) { |m| bytes << [clock_now[0], m.length] }
-      fb = MB::Sound::MIDI::Feedback.new(out, rates: profile.rates.merge(motor: 50), clock: clk)
+      fb = MB::Sound::MIDI::Feedback.new(out, rates: profile.rates.merge(motor: MB::Sound::Surface::MotorFollower::RATE), clock: clk)
       m8 = MB::Sound::Surface::Model.new(profile.controls, shift: :user4, quiet: 0.5, guard: 0.25, clock: clk, sink: ->(c, w, v) { profile.transmit(fb, c, w, v) })
       follower = MB::Sound::Surface::MotorFollower.new(m8)
       rate = lambda do |ids|
@@ -327,8 +327,8 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
       end
       one = rate.([:fader1])
       eight = rate.((1..8).map { |i| :"fader#{i}" })
-      expect(one).to be_between(500, 620)
-      expect(eight).to be_between(1000, 1300)
+      expect(one).to be_between(1900, 2450) # (measured 1992: 166 positions in the second; ticks under one position wait)
+      expect(eight).to be_between(2200, 2500) # (BUDGET: 200 positions a second for all)
     end
 
     it 'lets a hand grabbing the fader mid-glide win at once, and follows nothing there while it holds' do

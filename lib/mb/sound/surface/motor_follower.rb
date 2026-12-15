@@ -33,8 +33,11 @@ module MB
       #     follower.target(:fader2, 0.7)
       #     follower.tick(now)   # from the link's thread
       class MotorFollower
-        # Positions a second per fader by default.
-        RATE = 50
+        # Positions a second per fader by default: at the unit
+        # (2026-12-14, a sine written straight to a fader at 50, 100, and
+        # 200 a second) the maintainer: "200/s definitely looked smoothest
+        # and had the least noise".
+        RATE = 200
 
         # Seconds a glide to a new target takes (Mapper::POLL, the time to
         # the next one when the session keeps changing the value).
@@ -46,10 +49,12 @@ module MB
         MAX_SPEED = 5.0
 
         # Most fader positions a second for all faders together: an NRPN is
-        # 12 bytes, so 100 a second is 1200 bytes, under 40% of a 5-pin MIDI
-        # cable's 3125 (the unit sits on USB, whose limit is far higher; its
-        # own handling of a sustained stream is not measured).
-        BUDGET = 100
+        # 12 bytes, so 200 a second is 2400 bytes, 77% of a 5-pin MIDI
+        # cable's 3125 (the unit sits on USB, whose limit is far higher).
+        # One fader at 200 a second was clean on his unit; eight together
+        # (25 each under this cap) are not measured.  It was 100 while the
+        # rate was 50.
+        BUDGET = 200
 
         attr_reader :rate
 
