@@ -311,9 +311,13 @@ module MB
       end
 
       # Removes track +name+ from the set (tuner-fixes-1, the maintainer:
-      # "How do I remove a track from the tracks list?"): stopped now if it
-      # plays, its name freed, one undo step through Session#change (undo
-      # puts the track back as it was, playing again if it played).  Its
+      # "How do I remove a track from the tracks list?"): stopped on the
+      # next beat with a declick (Session::Fades::DECLICK_SECONDS, 5 ms) if
+      # it plays (surface-friction-2, the maintainer: "Fadeout is too long
+      # for `untrack`.  Should stop on the next beat."; before, it stopped
+      # now over the session's four-bar stop fade), its name freed now, one
+      # undo step through Session#change (undo puts the track back as it
+      # was, playing again if it played).  Its
       # knobs, level, mute, and routes stay (undo finds them; a new track of
       # that name takes them).  Refused, with why, for a track a scene
       # gives a value or that is armed.  Returns the journal entry of the
@@ -333,7 +337,7 @@ module MB
         result = true
         Session.with_context(session: @session) do
           @session.command("untrack #{name.inspect}") do
-            result = MB::Sound.stop(name, on: :now) if @session.playing_after_queue?(name)
+            result = MB::Sound.stop(name, on: :beat, fade: @session.declick_bars) if @session.playing_after_queue?(name)
             removal.restore_undo_state(nil)
             @session.note_undo_extra(removal, tr, nil)
           end

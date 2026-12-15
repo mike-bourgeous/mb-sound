@@ -1694,8 +1694,9 @@ module MB
         and pan as it is defined (saved sets write them there).  Defined
         again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
         nudge:, clock:, and lead: (give one, or nil for the default).
-        `untrack :clap` removes a track from the set (it stops now; undo
-        brings it back; d twice in the tracks pane).  `clear_set` stops
+        `untrack :clap` removes a track from the set (it stops on the next
+        beat, no long fade; undo brings it back; d twice in the tracks
+        pane).  `clear_set` stops
         everything and takes out the whole set (tracks, scenes, flow,
         knobs, buses, master chain; tempo and key stay), one undo step;
         a `demo` does it first.

@@ -1,6 +1,7 @@
 # Removing a track from the set (tuner-fixes-1; the maintainer, 2026-11-07:
 # "How do I remove a track from the tracks list?", 2026-11-08: "Yes" to
-# `untrack :clap`, undoable): it stops now, its name is free, undo puts it
+# `untrack :clap`, undoable): it stops (on the next beat, with a declick:
+# surface-friction-2), its name is free, undo puts it
 # back playing, redo takes it out again; scenes and arms that name it
 # refuse.
 RSpec.describe('MB::Sound::Arrangement#untrack', :aggregate_failures) do
@@ -49,6 +50,35 @@ RSpec.describe('MB::Sound::Arrangement#untrack', :aggregate_failures) do
     expect(session.arrangement.tracks).to be_empty
     run(1) { MB::Sound.undo(on: :now) }
     expect(session.arrangement.tracks.keys).to eq([:keep])
+  end
+
+  # (surface-friction-2, the maintainer: "Fadeout is too long for
+  # `untrack`.  Should stop on the next beat."; it faded over the session's
+  # four-bar stop fade before)
+  it 'stops a playing track on the next beat with a declick, not the long stop fade' do
+    MB::Sound.rewind # (the shared transport from the top: bar 1 at the first sample)
+    out = MB::Sound::Sampler::CaptureOutput.new(channels: 1, buffer_size: 800)
+    s = MB::Sound::Session.new(output: out, realtime: false, channels: 1, fade_in: 0, fade_out: 4)
+    begin
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:pad) { |c| MB::Sound.synth(c) { |v| v.hz.saw * v.amp_env(0.001, 0.1, 1.0, 2.0) } }
+        MB::Sound.bg(:pad, MB::Sound.seq(MB::Sound::A2.n1).loop, on: :now)
+      end
+      10.times { s.process_buffer }
+      # (1/6 s in: the next beat at 120 BPM is at 0.5 s)
+      MB::Sound::Session.with_context(session: s) { MB::Sound.untrack(:pad) }
+      40.times { s.process_buffer }
+      expect(s.journal.entries.map(&:to_s)).to include('stop :pad landed 1:2, fading over 0.003 bars to 1:2.01')
+      x = out.captured[0]
+      rate = 48000
+      beat = (0.5 * rate).round
+      rms = ->(a, b) { Math.sqrt((x[a...b]**2).mean) }
+      expect(rms.(beat - 2400, beat)).to be > 0.1 # (it plays up to the beat)
+      expect(x[(beat + 0.006 * rate).round..].abs.max).to be < 1e-6 # (silent 6 ms after it)
+      expect(s.arrangement.tracks).not_to have_key(:pad)
+    ensure
+      s.close
+    end
   end
 
   it 'refuses a track a scene gives a value, an armed one, and a name that is no track' do
