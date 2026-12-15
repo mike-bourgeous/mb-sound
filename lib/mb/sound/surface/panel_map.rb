@@ -105,10 +105,9 @@ module MB
           out << [['', :dim]]
           out.concat(grid)
           marks = cols.values.flatten.compact
-          if marks.any? { |l| l.end_with?(Mapper::UNBOUND) } || marks.any? { |l| l.end_with?(Mapper::FIXED) }
-            out << [["#{Mapper::UNBOUND} no knob yet: the first touch binds it (a rebuild at the track's launch point)  " \
-                     "#{Mapper::FIXED} fixed when the patch builds", :dim]]
-          end
+          legend = { Mapper::UNBOUND => 'no knob yet: the first touch binds it (a rebuild)', Mapper::FIXED => 'fixed when the patch builds',
+                     Mapper::REBUILD => 'each turn rebuilds the track' }.select { |m, _| marks.any? { |l| l.end_with?(m) } }
+          out << [[legend.map { |m, t| "#{m} #{t}" }.join('  '), :dim]] unless legend.empty?
           shifted = mapper.focus.pages[4]
           out << [["SHIFT + page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}", :dim]] if shifted
           out
@@ -140,7 +139,7 @@ module MB
         # beside "kick/tune"'s plain "tune"); any still alike take their
         # column's number ("3 tune").
         def distinct(labels, knobs, fit)
-          bare = labels.map { |l| l&.delete_suffix(Mapper::UNBOUND)&.delete_suffix(Mapper::FIXED) }
+          bare = labels.map { |l| strip_mark(l) }
           dups = bare.compact.tally.select { |_, c| c > 1 }.keys
           return labels if dups.empty?
 
@@ -155,7 +154,7 @@ module MB
             room = fit - bare[i].length - mark.length - 1
             room >= 1 ? "#{q[0, room]} #{bare[i]}#{mark}" : l
           end
-          again = out.map { |l| l&.delete_suffix(Mapper::UNBOUND)&.delete_suffix(Mapper::FIXED) }
+          again = out.map { |l| strip_mark(l) }
           left = again.compact.tally.select { |_, c| c > 1 }.keys
           return out if left.empty?
 
@@ -164,7 +163,7 @@ module MB
 
         # (see #labels: prefixes and long words)
         def shorten(names, fit)
-          words = names.map { |l| l&.delete_suffix(Mapper::UNBOUND)&.delete_suffix(Mapper::FIXED) }
+          words = names.map { |l| strip_mark(l) }
           prefixed = words.compact.filter_map { |w| w[/\A[a-z0-9]+_/] }
           common = prefixed.tally.select { |_, c| c > 1 }.max_by { |_, c| c }&.first
           names.each_with_index.map do |l, i|
@@ -176,6 +175,14 @@ module MB
             w = w.split.map { |x| SHORT.fetch(x) { x.length > 4 ? x[0, 3] : x } }.join(' ') if w.length + mark.length > fit && w.include?(' ')
             "#{w}#{mark}"
           end
+        end
+
+        # +label+ without its mark (Mapper::MARKS), or nil.
+        def strip_mark(label)
+          return nil unless label
+
+          m = Mapper::MARKS.find { |x| label.end_with?(x) }
+          m ? label.delete_suffix(m) : label
         end
 
         # (a row: its name, then eight cells; empty ones a dot)

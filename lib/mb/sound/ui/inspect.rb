@@ -820,7 +820,19 @@ module MB
 
           # (a track's effect insert is its own section, after the patch's)
           unless insert.empty?
-            rows = rows.map { |n, info, list, ex| [n, insert.key?(n) && info.section != :plumbing ? info.with(section: :track_fx, link: insert[n]) : info, list, ex] }
+            # (a multi-output node's row, a limiter's, by its outputs: the
+            # walk reaches the outputs, not the node; surface-entries-1)
+            link_of = lambda do |n|
+              next insert[n] if insert.key?(n)
+              next nil unless n.respond_to?(:outputs)
+
+              outs = (n.outputs.to_a rescue [])
+              outs.filter_map { |o| insert[o] }.min
+            end
+            rows = rows.map { |n, info, list, ex|
+              l = info.section == :plumbing ? nil : link_of.(n)
+              [n, l ? info.with(section: :track_fx, link: l) : info, list, ex]
+            }
           end
           nodes = rows.each_with_index.map { |(_, info, _, _), i| info.with(key: i) }.freeze
           shown = {}
