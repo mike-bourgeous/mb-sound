@@ -415,8 +415,10 @@ module MB
             @knob.session ? nil : [@frame, @clock]
           end
 
+          # (nil, a Session's knob: the next read starts at the Session's
+          # frame, as a reader that hasn't read this span does)
           def plan_restore(snapshot)
-            @frame, @clock = snapshot if snapshot
+            @frame, @clock = snapshot || [nil, nil]
           end
 
           # Reads +knob+ from now on instead (a graph document's knob
@@ -726,12 +728,32 @@ module MB
         # The state a plan reads this knob's value from in C without a Ruby
         # call (Plan::Region#gather, FastPlan.gather_params; live-params-4):
         # [1, value] while a Session's knob holds for the span its players
-        # are rendering (set as the Session advances it, #read), else
+        # are rendering (#begin_span, #end_span), else
         # [0, ...] (the region calls the reader's #plan_param).  Readers in
         # a Session take their frames from it (#clock_frame), so one that
         # skips its call keeps time.
         def plan_param_state
           @param_state
+        end
+
+        # Starts a span the Session renders (Session::Knobs#advance_knobs,
+        # after #read for it): plans read the knob in C while it holds for
+        # the span (see #plan_param_state).
+        def begin_span(frame, count)
+          out = read(frame, count)
+          if out.is_a?(Numo::NArray)
+            @param_state[0] = 0
+          else
+            @param_state[1] = out.to_f
+            @param_state[0] = 1
+          end
+        end
+
+        # Ends the span (see #begin_span): plans read it in Ruby until the
+        # next, so a copy read between spans (the render pane's) reads it
+        # at its own frames.
+        def end_span
+          @param_state[0] = 0
         end
 
         # The number held for the last buffer read as a node (see
@@ -1058,14 +1080,6 @@ module MB
               @span_frame = frame
               @span_count = count
               @span_out = out
-              # (a Session's knob holding for the span its players render:
-              # plans read it in C, #plan_param_state)
-              if @session && !out.is_a?(Numo::NArray)
-                @param_state[1] = out.to_f
-                @param_state[0] = 1
-              else
-                @param_state[0] = 0
-              end
               return out
             end
 

@@ -1714,6 +1714,10 @@ module MB
         mix
       ensure
         @knob_frame = nil
+        # (knobs hold for plans' C reads only while this span renders: a
+        # copy read between spans, the render pane's, reads them in Ruby;
+        # Knob#plan_param_state)
+        end_knob_spans unless @knobs.empty?
         Thread.current[:mb_sound_span] = old_span
         Thread.current[:mb_sound_plan_deferral] = old_deferral
       end
