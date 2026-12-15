@@ -10,8 +10,9 @@
 # ruby_memcheck Configuration (temp dir for the per-PID XML files and its
 # loaded-features file), and each group's XML is checked by its own
 # ruby_memcheck reporter after every process has ended.  Logs go to
-# tmp/memcheck/N.log (rspec's progress and summary) and N.err (stderr),
-# per-example JSON to tmp/memcheck/N.json, merged into
+# tmp/memcheck/<run>/N.log (rspec's progress and summary; each run its own
+# folder, tmp/memcheck/latest the newest, RunDirs) and N.err (stderr),
+# per-example JSON to N.json there, merged into
 # tmp/memcheck_times.json.
 #
 # Expected times come from the main checkout's tmp/memcheck_file_times.json
@@ -37,6 +38,7 @@ require 'json'
 require 'shellwords'
 require 'stringio'
 require 'time'
+require_relative '../run_dirs'
 
 module MemcheckParallel
   ROOT = File.expand_path('../..', __dir__)
@@ -264,8 +266,15 @@ module MemcheckParallel
     parts = partition(files, count, weight)
     out.puts format('memcheck: %d spec files in %d Valgrind processes (%s)', files.length, parts.length, why)
 
-    FileUtils.rm_rf(out_dir)
-    FileUtils.mkdir_p(out_dir)
+    # (each run in its own folder, tmp/memcheck/<date>-<time>-<pid>/,
+    # tmp/memcheck/latest the newest: a later run never removes an earlier
+    # one's logs; a folder a spec gives is used as before)
+    if out_dir == OUT_DIR
+      out_dir = RunDirs.fresh(out_dir)
+    else
+      FileUtils.rm_rf(out_dir)
+      FileUtils.mkdir_p(out_dir)
+    end
     known = table.fetch('files', {})
     groups = parts.each_with_index.map { |(group_files, seconds), i|
       Group.new(
