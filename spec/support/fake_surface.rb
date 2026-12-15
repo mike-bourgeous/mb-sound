@@ -49,6 +49,7 @@ class FakeSurface
     @in = MB::Sound::MIDI::Input.new(port_name: "#{name}_in", api: :jack, queue_size: 8192, max_message: 1 << 20, from_env: false)
     @dead_time = dead_time
     @received = []
+    @frames = []
     @errors = {}
     @faders = Array.new(8, 0)
     @nrpn = {}
@@ -77,6 +78,10 @@ class FakeSurface
 
   # [[arrival (monotonic seconds), bytes (Integers)], ...]
   def received = @lock.synchronize { @received.dup }
+
+  # [[JACK frame time it arrived on, bytes (Integers)], ...]: when the unit
+  # would have each message (timed output, MIDI::Feedback).
+  def frames = @lock.synchronize { @frames.dup }
 
   # Waits until +n+ messages have arrived (at most +timeout+ seconds).
   def wait_for(n, timeout = 5)
@@ -189,9 +194,12 @@ class FakeSurface
 
   def run
     until @stop
-      @in.read_raw.each do |_, data|
+      @in.read_raw.each do |frame, data|
         bytes = data.bytes
-        @lock.synchronize { @received << [MB::U.clock_now, bytes] }
+        @lock.synchronize do
+          @received << [MB::U.clock_now, bytes]
+          @frames << [frame, bytes]
+        end
         answer(bytes)
       end
       sleep 0.001
