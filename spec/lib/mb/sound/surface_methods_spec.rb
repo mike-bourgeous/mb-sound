@@ -56,8 +56,9 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     # fallback makes them different; ~: turning the kit's tune rebuilds it)
     # (live-params-2: the library's labels are unique on a kit page now:
     # the kit's own tune reads "kit tune", the kick's "tune"; the picture's
-    # column has no room for the ~ after "kit tune")
-    expect(wide[enc]).to match(/\Aencoders  kit tune~? +level +tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
+    # column has no room for the ~ after "kit tune", so the label gives way
+    # to it: surface-friction-2, where cut labels lost their marks)
+    expect(wide[enc]).to match(/\Aencoders  kit tun~ +level +tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
     expect(wide[enc..enc + 6].join("\n")).not_to include('kick_', 'kick/') # (the knob names' shared parts dropped)
     values = wide[enc + 1]
     expect(values).to include('469ms').or include('0.469') # (decay: its value under its name)
@@ -69,11 +70,12 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     # (the same rows as surface.map)
     expect(MB::Sound::Surface::PanelMap.text(mapper, width: 118).lines.map(&:rstrip)).to eq(wide[1, MB::Sound::Surface::PanelMap.rows(mapper, width: 118).length])
 
-    MB::Sound::Session.with_context(session: s) { mapper.page = 1 } # (FILTER: settings fixed in the kit's code)
+    # (FILTER and AMP: settings fixed in the kit's code, off the controls
+    # and skipped, named on one line; surface-friction-2)
+    MB::Sound::Session.with_context(session: s) { mapper.page = 1 }
     filt = draw(118, 24)
-    f = filt.index { |l| l.start_with?('faders') }
-    expect(filt[f]).to include('hp cut#')
-    expect(filt[f + 1]).to match(/\d+ Hz/) # (their values, never 0.00)
+    expect(filt[1]).to eq('DESIGN  SOURCE columns (kick, not playing)')
+    expect(filt).to include('fixed: name; nothing turns on FILTER (14 fixed), AMP (4 fixed)')
   ensure
     s&.close
     MB::Sound.rewind

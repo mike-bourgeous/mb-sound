@@ -27,7 +27,18 @@ module SurfaceFirstTouch
         next unless pg.kind == :section
 
         mapper.page = i
-        n, b = mapper.instance_variable_get(:@bindings)[:faders].find { |_, x| x.bind && !x.knob }
+        next unless mapper.page.equal?(pg) # (a page with nothing that turns is skipped)
+
+        cols = mapper.instance_variable_get(:@bindings)
+        # (surface-friction-2: only params that turn go on the controls, and
+        # a column's knob exists: a house bass's phases showed as knobs that
+        # did not, printing "No knob" at every gesture)
+        cols.values.flat_map(&:values).uniq.each do |x|
+          problems << "#{pg.section} #{x.label}: fixed, yet on the controls" if x.knob.nil? && x.bind.nil?
+          problems << "#{pg.section} #{x.label}: on the controls as knob #{x.knob.inspect}, which does not exist" if x.knob && !s.knob_named(x.knob)
+        end
+        before = mapper.send(:page_list, pg.section).length
+        n, b = cols[:faders].find { |_, x| x.bind && !x.knob }
         next unless b
 
         now[0] += 1
@@ -52,8 +63,12 @@ module SurfaceFirstTouch
           problems << "#{pg.section} #{b.label}: no knob after its first touch: #{said.last}"
         end
         mapper.send(:refresh)
+        # (a bind keeps the page's other params: binding a sine's phase took
+        # the saw's phase off, its would-be knob sharing the bound name)
+        after = mapper.send(:page_list, pg.section).length
+        problems << "#{pg.section} #{b.label}: the page had #{before} params before its bind, #{after} after" if after < before
       end
     end
-    problems + said.grep(/Error|undefined method|Unknown launch point/).uniq + (rings.empty? ? ['no ring kinds reported'] : [])
+    problems + said.grep(/Error|undefined method|Unknown launch point|No knob|plain values/).uniq + (rings.empty? ? ['no ring kinds reported'] : [])
   end
 end

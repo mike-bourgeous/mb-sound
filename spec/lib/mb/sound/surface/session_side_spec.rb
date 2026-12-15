@@ -306,7 +306,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       side = described_class.new(s)
       MB::Sound::Session.with_context(session: s) { MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese) }
       expect(labels(side, :pad)).to eq(
-        source: ['mix~', 'detune*', 'glide', 'spread*', 'saw phase~', 'count#', 'layout#', 'unison phase#', 'normalize#', 'detune_mode#'],
+        # (surface-friction-2: a :rebuild literal without its knob yet binds
+        # on its first touch, *; phases last on their page)
+        source: ['mix*', 'detune*', 'glide', 'spread*', 'count#', 'layout#', 'normalize#', 'detune_mode#', 'saw phase*', 'unison phase#'],
         amp: %w[attack* decay* sustain* release* gm#],
         # (live-params-2: filter types and in-place switches are plumbing,
         # no longer entries)
@@ -315,7 +317,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       spread = side.sections(:pad)[:source][3]
       expect(spread.bind).to eq('bind :pad, unison: :spread')
       expect(side.binding_position(spread)).to be_within(1e-6).of(spread.default.position(0.5).to_f) # (its entry's Param)
-      expect(side.sections(:pad)[:source][5].fixed).to start_with('count of unison is a count')
+      expect(side.sections(:pad)[:source][4].fixed).to start_with('count of unison is a count')
 
       now = [100.0]
       model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
@@ -325,16 +327,18 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound::Session.with_context(session: s) do
         mapper = MB::Sound::Surface::Mapper.new(model, side, track: :pad, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
       end
-      # (params that turn first, then fixed ones: surface-hands-on-2)
-      expect(mapper.columns.first(7).map { _2 }).to eq(['mix~', 'detune*', 'glide', 'spread*', 'saw phase~', 'count#', 'layout#'])
-      expect(MB::Sound::Surface::PanelMap.text(mapper)).to include('* no knob yet: the first touch binds it', '~ each turn rebuilds the track')
+      # (only params that turn: fixed ones leave the controls and are
+      # listed on one line; surface-friction-2, the maintainer: "If I can't
+      # change something it shouldn't be on the surface")
+      expect(mapper.columns.first(7).map { _2 }).to eq(['mix*', 'detune*', 'glide', 'spread*', 'saw phase*', nil, nil])
+      expect(MB::Sound::Surface::PanelMap.text(mapper)).to include('* no knob yet: the first touch binds it',
+                                                                   "fixed: count, layout, normalize, detune_mode, uni pha\n")
       expect(model.value(:fader4)).to be_within(1e-6).of(side.binding_position(spread))
 
       tick.(101.0)
-      model.input(:fader6, :value, 0.9) # (a count: says why on the pane, once, binds nothing)
-      expect(mapper.message).to start_with('count: count of unison is a count')
-      expect(mapper.message.length).to be <= 60
-      expect(said).to eq([]) # (never in the console)
+      model.input(:fader6, :value, 0.9) # (an empty column: nothing to say, nothing bound)
+      expect(mapper.message).to be_nil
+      expect(said).to eq([])
       MB::Sound::Session.with_context(session: s) { model.input(:fader4, :value, 0.8) }
       # (the first touch writes through the inspector's one write path:
       # the entry's bind, then a turn to where the fader went)
@@ -425,7 +429,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       got = labels(side, :pad)
       # (surface-entries-1: the entries, defaults included, by relevance;
       # ~ a knob each turn of which rebuilds the track)
-      expect(got[:fx]).to eq(%w[time* feedback* wet~ max_delay~ ring_out#]) # (wet: an effect's main amount, relevance 1)
+      # (wet and max_delay: defaults bound while building, binding on their
+      # first touch until their knobs exist; surface-friction-2)
+      expect(got[:fx]).to eq(%w[time* feedback* wet* max_delay* ring_out#]) # (wet: an effect's main amount, relevance 1)
       # (space: the effect's knob read only through its delay's feedback
       # arithmetic, a loose knob, after its effect's params)
       # (the blocks' literals bind on a touch, fx-recipes-1; the library
@@ -439,7 +445,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       said = []
       model, mapper = fx_mapper(s, side, said, now)
       # (params that turn first, then fixed ones: surface-hands-on-2)
-      expect(mapper.columns.first(7).map { _2 }).to eq(['time*', 'feedback*', 'wet~', 'max_delay~', 'tone', 'space', '2 cutoff*'])
+      expect(mapper.columns.first(7).map { _2 }).to eq(['time*', 'feedback*', 'wet*', 'max_delay*', 'tone', 'space', '2 cutoff*'])
       now[0] = 101.0
       model.tick(101.0)
       expect(s.arrangement.tracks[:pad].fx.length).to eq(3)
@@ -608,15 +614,17 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
 
     it 'never moves a fader the hand is on while first touches bind params one after another and their rebuilds land' do
       s = playing_session(:pad, MB::Sound::L.inst.clean_reese, MB::Sound.seq(MB::Sound::F1.n4).loop)
-      # (SOURCE, by the entries' relevance: mix~ detune* glide spread* saw
-      # phase~ count#; the hand on glide; first touches binding detune and
-      # spread, and turns of mix and saw phase, which rebuild the track:
-      # 0.3 s each, one a second)
+      # (SOURCE, by the entries' relevance: mix* detune* glide spread* saw
+      # phase* (phases last, fixed ones off the controls); the hand on glide;
+      # first touches binding detune, mix, spread, and saw phase, the
+      # track rebuilding at each: 0.3 s each, one a second.  Mix and saw
+      # phase showed as knobs (~) before surface-friction-2 and printed "No
+      # knob" at every gesture, which this example's /Error/ check missed)
       moves = held_moves(3)
       [2, 1, 4, 5].each_with_index { |n, j| (0..7).each { |k| moves << [101.0 + j + k * 0.04, n, 0.3 + 0.02 * k] } }
-      under, said = hand_run(s, :pad, moves) { |m| expect(m.columns.first(6).map { _2 }).to eq(['mix~', 'detune*', 'glide', 'spread*', 'saw phase~', 'count#']) }
-      expect(said.grep(/is knob :"pad\//).length).to eq(2) # (both first touches bound their params)
-      expect(said.grep(/Error/)).to eq([])
+      under, said = hand_run(s, :pad, moves) { |m| expect(m.columns.first(6).map { _2 }).to eq(['mix*', 'detune*', 'glide', 'spread*', 'saw phase*', nil]) }
+      expect(said.grep(/is knob :"pad\//).length).to eq(4) # (every first touch bound its param)
+      expect(said.grep(/Error|No knob|plain values/)).to eq([])
       expect(under).to eq([])
     end
 
@@ -637,6 +645,110 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       under, said = hand_run(s, :kick, moves, acts) { |m| expect(m.columns.first(7).map { _2 }).to eq(['kit tune~', *%w[level tune decay punch drop drive]]) }
       expect(said.grep(/Error/)).to eq([])
       expect(under).to eq([])
+    end
+  end
+
+  # (surface-friction-2, the maintainer's take at the unit: a house bass's
+  # SOURCE page showed its two oscillator phases as knobs that did not
+  # exist, "No knob :"bass/phase"" at every gesture ("it is not working");
+  # a kit's FILTER page was seven params that can't turn ("If I can't
+  # change something it shouldn't be on the surface"); the kit's own tune
+  # printed "takes plain values" at every gesture)
+  context 'with params that cannot turn yet' do
+    def design_mapper(s, track, said, now)
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      side = described_class.new(s)
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, side, track: track, worker: false, clock: -> { now[0] }, out: ->(t) { said << t })
+      end
+      [model, side, mapper]
+    end
+
+    # One fader gesture: moves to each of +values+ 50 ms apart, then ticks
+    # past the gesture's end, rendering in step.
+    def gesture(s, model, mapper, now, fader, values)
+      MB::Sound::Session.with_context(session: s) do
+        values.each do |v|
+          model.input(:"fader#{fader}", :value, v)
+          now[0] += 0.05
+          model.tick(now[0])
+          mapper.tick(now[0])
+          s.process_buffer
+        end
+        [1.0, 2.0].each do |dt|
+          now[0] += dt
+          model.tick(now[0])
+          mapper.tick(now[0])
+        end
+      end
+    end
+
+    it "binds a playing house bass's phases on their first touches, keeps both on the page, and turns them by rebuilding" do
+      s = session do
+        # (as the maintainer made it: a library instrument in a track's block)
+        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
+      end
+      run(s, 4)
+      expect(s.player_current?(:bass)).to eq(true)
+      now = [100.0]
+      said = []
+      model, _side, mapper = design_mapper(s, :bass, said, now)
+      expect(mapper.columns.first(3).map { _2 }).to eq(['sine phase*', 'saw phase*', nil])
+
+      gesture(s, model, mapper, now, 1, [0.3])
+      expect(said.grep(/is knob :"bass\/phase"/).length).to eq(1)
+      run(s, 40) # (the rebuild lands)
+      mapper.send(:refresh)
+      # (the saw's phase stays: its would-be knob's name was the bound one's)
+      expect(mapper.columns.first(3).map { _2 }).to eq(['sine phase~', 'saw phase*', nil])
+      gesture(s, model, mapper, now, 2, [0.6])
+      expect(said.grep(/is knob :"bass\/saw_phase"/).length).to eq(1)
+      run(s, 40)
+      mapper.send(:refresh)
+      expect(mapper.columns.first(2).map { _2 }).to eq(['sine phase~', 'saw phase~'])
+
+      # (a bound phase is read while the track builds: a gesture is one
+      # plain turn at its end, a rebuild, never a ramp it can't take)
+      k = s.knob_named(:"bass/phase")
+      gesture(s, model, mapper, now, 1, [0.4, 0.5, 0.7])
+      run(s, 40)
+      expect(k.value).to be_within(1e-3).of(k.spec.value(0.7).to_f)
+      expect(s.knob_gestures).to be_empty # (no live gesture, whose line would be a ramp)
+      expect(said.grep(/Error|No knob|plain values/)).to eq([])
+    end
+
+    it "keeps a kit's fixed params off the controls, skips its pages with nothing that turns, lists them, and turns the kit's tune" do
+      s = session do
+        MB::Sound.track(:drums, MB::Sound::L.kit.fit909_kick.tune(-4))
+        MB::Sound.bg(:drums, MB::Sound.grid(kick: 'x...x...').loop, on: :now)
+      end
+      run(s, 4)
+      expect(s.player_current?(:drums)).to eq(true)
+      now = [100.0]
+      said = []
+      model, _side, mapper = design_mapper(s, :drums, said, now)
+      expect(mapper.columns.first(7).map { _2 }).to eq(['kit tune~', *%w[level tune decay punch drop drive]])
+      expect(mapper.left_off).to eq('fixed: name; nothing turns on FILTER (14 fixed), AMP (4 fixed)')
+      expect(MB::Sound::Surface::PanelMap.text(mapper)).to include("\nfixed: name; nothing turns on FILTER (14 fixed), AMP (4 fixed)\n")
+
+      # (page key 2, FILTER: skipped, the frame stays on SOURCE)
+      model.input(:page2, :press)
+      model.input(:page2, :release)
+      expect(mapper.page.section).to eq(:source)
+      expect(mapper.message).to eq('FILTER: nothing on it turns (14 fixed)')
+      expect(said).to eq([]) # (the pane's message line, not the console)
+      # (a page chosen otherwise lands on the first page that has something)
+      MB::Sound::Session.with_context(session: s) { mapper.page = 2 }
+      expect(mapper.page.section).to eq(:source)
+
+      # (the kit's tune is read while the kit builds: one plain turn at the
+      # gesture's end, a rebuild; it printed "takes plain values" before)
+      k = s.knob_named(:"drums/tune")
+      gesture(s, model, mapper, now, 1, [0.4, 0.45, 0.55])
+      run(s, 130) # (past the launch point)
+      expect(k.value).to be_within(1e-6).of(k.spec.clamp(k.spec.value(0.55)).to_f)
+      expect(said.grep(/Error|No knob|plain values/)).to eq([])
     end
   end
 

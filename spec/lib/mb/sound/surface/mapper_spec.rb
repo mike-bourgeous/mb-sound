@@ -52,6 +52,47 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(side.calls.last).to eq([:level, 0.5])
   end
 
+  # (surface-friction-2: every gesture on a param that couldn't turn
+  # printed the same "No knob ..." and its did-you-mean in the console)
+  it 'says an error from a move once per param and cause, again after a page change, never raising into the link' do
+    failing = Class.new(MapperSpec::Side) do
+      def preview(k, v)
+        super
+        raise ArgumentError, "No knob #{k.inspect}\nDid you mean?  :\"bass/pan\"" if k == :"bass/p2"
+      end
+
+      def commit(k)
+        super
+        raise ArgumentError, "No knob #{k.inspect} at the end" if k == :"bass/p2"
+      end
+    end
+    s = failing.new
+    m = described_class.new(model, s, track: :bass, worker: false, clock: clock, out: ->(t) { out << t })
+    m.page = 1
+    t = 11.0
+    gesture = lambda do |fader|
+      3.times do |i|
+        now[0] = (t += 0.05)
+        model.input(fader, :value, 0.2 + 0.1 * i)
+        model.tick(t)
+        m.tick(t)
+      end
+      now[0] = (t += 1.0)
+      model.tick(t)
+      m.tick(t)
+    end
+    3.times { gesture.(:fader2) }
+    expect(out).to eq(["surface: No knob :\"bass/p2\"\nDid you mean?  :\"bass/pan\"", 'surface: No knob :"bass/p2" at the end'])
+    gesture.(:fader3) # (another param: fine, nothing said)
+    expect(out.length).to eq(2)
+    m.page = 0
+    m.page = 1 # (a page visit: said once again)
+    now[0] = (t += 1.0) # (past the motor guard of the page's fader moves)
+    model.tick(t)
+    gesture.(:fader2)
+    expect(out.length).to eq(4)
+  end
+
   it 'says in its title when the track is not playing, following a launch and a stop within a poll' do
     side.playing = false
     mapper.page = 1
