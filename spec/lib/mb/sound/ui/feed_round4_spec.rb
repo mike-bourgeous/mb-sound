@@ -209,7 +209,7 @@ RSpec.describe('UI round 4 feed') do
       expect(info.loop).to eq(true)
       expect(info.length).to eq(3/8r)
       expect(info.events.map { |e| [e.start, e.length, e.note, e.marks] }).to eq([[0r, 1/8r, 36, []], [1/8r, 1/4r, 40, [:accent]]])
-      expect(info.ruby).to eq('seq(C2, E2.n4.accent).n8.loop') # (acc prints as its official name)
+      expect(info.ruby).to eq('seq(C2, E2.n4.accent, key: :c).n8.loop') # (acc prints as its official name)
       expect(info.range).to eq(36..40)
 
       kit = lane(:drums).slots[0]
@@ -412,7 +412,10 @@ RSpec.describe('UI round 4 feed') do
         expect { MB::Sound.tweak(:bass, :revers) }.to raise_error(ArgumentError, /did you mean reverse/)
         expect { MB::Sound.tweak(:bass, :reverse, transpose: 1) }.to raise_error(ArgumentError, /one transform/)
         expect { MB::Sound.tweak(:bass, transpose: 0.5) }.to raise_error(ArgumentError, /integer/)
-        expect { MB::Sound.tweak(:drums, transpose: 2) }.to raise_error(ArgumentError, /kit can't transpose/)
+        # (a grid moves its rhythms onto the drums 2 keys up since kit-tune-1,
+        # Sequence::Kit#transpose: "Transposing a kit is sometimes done
+        # intentionally to move rhythms to different drums")
+        expect { MB::Sound.tweak(:drums, transpose: 2) }.not_to raise_error
       end
     end
 

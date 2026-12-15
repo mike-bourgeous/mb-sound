@@ -116,7 +116,7 @@ RSpec.describe('MB::Sound generator clips', :aggregate_failures) do
       expect(h.events_for(6).map(&:start)).not_to eq(c.events_for(6).map(&:start))
       # Baking unrolls cycles
       baked = nil
-      expect { baked = c.repeat(3) }.to output(/stop looping/).to_stderr
+      expect { baked = c.repeat(3) }.not_to output.to_stderr # (bg and swap say it stops; take-friction-2)
       expect(baked.events.length).to eq((0..2).sum { |i| c.events_for(i).length })
     end
 

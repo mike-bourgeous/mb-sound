@@ -273,6 +273,9 @@ module MB::Sound
   # nil for none), +drum_nudge+ the drum track's nudge: (e.g. 6.ms to pull the
   # kit late against the bass; nil for none).
   def self.last_stop(perform: false, seed: 1, pad_lead: 0.5.attack, drum_nudge: nil)
+    # (the song's key, before its clips are made: its seqs are written in it,
+    # Sequence::Keyed, so `key` changes later move them; seq-key-2)
+    key :a, :minor
     c = last_stop_clips
     k = last_stop_kits
     bpm 126

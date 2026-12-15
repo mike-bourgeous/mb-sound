@@ -93,9 +93,12 @@ module MB
 
           rate = @rate
           unless rate.is_a?(Float)
-            rate = rate.sample(data.length)
-            return nil if rate.nil? || rate.empty?
-            data = data[0...rate.length] if rate.length < data.length
+            buf = rate.sample(data.length)
+            return nil if buf.nil? || buf.empty?
+            data = data[0...buf.length] if buf.length < data.length
+            # (a knob or Constant at rest: its number, exactly as a number
+            # rate plays; GraphNode::Held)
+            rate = Held.value(rate) || buf
           end
           n = data.length
           data = Numo::SFloat.cast(data) unless data.is_a?(Numo::SFloat) && data.contiguous?

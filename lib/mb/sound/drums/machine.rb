@@ -224,9 +224,14 @@ module MB
         #   adding up to the mix exactly; silent voices are left out);
         # - +seed:+ the random seed (voice i, in definition order, is built
         #   in MB::Sound.with_seed(seed + 1 + i));
-        # - +skip_idle:+ as for Voice.
+        # - +skip_idle:+ as for Voice;
+        # - +tune:+ the whole kit's tune in semitones (kit-tune-1; a number,
+        #   an Interval, or a param or knob read while the kit builds; see
+        #   Drums.kit_tune), on top of each voice's own: tonal layers in Hz
+        #   move by 2 ** (semitones / 12), samples by the semitones (see
+        #   Hit).  At 0 (the default) the voices build exactly as before.
         def kit(source, accent: DEFAULT_ACCENT, velocity_curve: nil, only: nil, map: {}, skip_idle: true, outputs: :mix, seed: nil,
-                shuffle: nil, flam: DEFAULT_FLAM, **settings)
+                shuffle: nil, flam: DEFAULT_FLAM, tune: 0, **settings)
           unless OUTPUTS.include?(outputs)
             raise ArgumentError, "Unknown outputs: #{outputs.inspect} (outputs: #{OUTPUTS.map(&:inspect).join(', ')})"
           end
@@ -247,6 +252,7 @@ module MB
           end
 
           seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
+          kit_tune = Drums.kit_tune(tune)
           flams = Drums.flams?(source)
           pitched = Drums.pitched?(source)
           reversed = Drums.reversed?(source)
@@ -260,7 +266,7 @@ module MB
               build_voice(
                 spec, sources[spec.name], chokers,
                 accent: accent, velocity_curve: velocity_curve || Drums.velocity_curve(source), flam: flam, flams: flams,
-                pitched: pitched, reversed: reversed, skip_idle: skip_idle, **knobs
+                pitched: pitched, reversed: reversed, skip_idle: skip_idle, kit_tune: kit_tune, **knobs
               )
             }
           end
@@ -269,11 +275,12 @@ module MB
           if outputs == :mix
             clip_notes = source.is_a?(Sequence::Clip) && !source.performed? ? voices.keys.flat_map { |v| gm_notes(v, map) } : nil
             k = Kit.new(voices, machine: @name, clip_notes: clip_notes, velocity_curve: velocity_curve.nil? && !source.is_a?(Sequence::Kit) ? Drums.velocity_curve(source) : nil, flams: flams,
-                                pitched: pitched, reversed: reversed, silent: silent, design_voices: names)
+                                pitched: pitched, reversed: reversed, silent: silent, design_voices: names, tune: tune)
             # (a copy for the RENDER pane: the same design, knobs, and seeds
             # from another source; hand-tune-1)
             k.copier = ->(src, names) {
-              kit(src, accent: accent, velocity_curve: velocity_curve, only: names, map: map, skip_idle: false, outputs: :mix, seed: seed, flam: flam, **settings)
+              kit(src, accent: accent, velocity_curve: velocity_curve, only: names, map: map, skip_idle: false, outputs: :mix, seed: seed, flam: flam, tune: kit_tune,
+                       **settings)
             }
             k
           else
@@ -294,7 +301,9 @@ module MB
         # without a sample hears reversed hits as a swell
         # (MIDI::Transform::Swell).  Marks need one Notes source (a voice
         # several grid rows play keeps its pitch and plays forwards).
-        def build_voice(spec, source, chokers, accent:, velocity_curve:, flam:, flams: false, pitched: false, reversed: false, skip_idle: true, **knobs)
+        # +kit_tune+ is the whole kit's tune in semitones (see #kit).
+        def build_voice(spec, source, chokers, accent:, velocity_curve:, flam:, flams: false, pitched: false, reversed: false, skip_idle: true, kit_tune: 0,
+                        **knobs)
           own = knobs.slice(*COMMON_KNOBS)
           k = Drums.knobs(spec.name, spec.defaults, knobs.except(*COMMON_KNOBS))
           accent = own.fetch(:accent, accent)
@@ -327,7 +336,7 @@ module MB
           graph = nil
           hit = nil
           built = GraphNode::Tee.collect_branches {
-            hit = Hit.new(trigger, knobs: k, name: spec.name, machine: @name, pitch: pitch_tap, reverse: reverse_tap)
+            hit = Hit.new(trigger, knobs: k, name: spec.name, machine: @name, pitch: pitch_tap, reverse: reverse_tap, kit_tune: kit_tune)
             b = spec.block
             graph = b.arity == 0 ? hit.instance_exec(&b) : b.call(hit)
             graph = Drums.mix(graph.flatten) if graph.is_a?(Array)

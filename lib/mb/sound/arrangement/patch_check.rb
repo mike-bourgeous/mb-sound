@@ -40,7 +40,7 @@ module MB
 
         # What a patch is built from when nothing better is known.
         def self.probe
-          @probe ||= MB::Sound.seq(MB::Sound::C2).n4.loop.named(:patch_check)
+          @probe ||= MB::Sound.seq(MB::Sound::C2, key: nil).n4.loop.named(:patch_check)
         end
 
         # Builds +patch+ for track +name+ from +source+ (a clip, kit, or
@@ -54,6 +54,7 @@ module MB
         # (e.g. "track :y", "scene :drop"); +hint+ is added to an insert's
         # error (see #fx_error).
         def check_patch(name, patch, source = nil, what: "track #{name.inspect}", fx: nil, hint: nil)
+          @checked_graph = nil
           return true if patch.nil?
           probe = source.nil?
           source ||= PatchCheck.probe
@@ -191,6 +192,7 @@ module MB
             end
           end
           stage = :built # (its report raises in scripts: not the build's error)
+          @checked_graph = graph # (Arrangement#unread_track_knobs; #track drops it)
           (wide = wide_error(name, graph, fx, what)) ? report_patch_error(wide) : true
         rescue ScriptError, StandardError => e
           raise if stage == :built

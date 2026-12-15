@@ -274,7 +274,7 @@ module MB
       # or MIDI number; the preset's note by default).
       def strike_clip(name, pitch = nil)
         note = pitch.nil? ? home_note(name) : (pitch.is_a?(Numeric) ? Note.new(pitch) : pitch)
-        MB::Sound.seq(note).n4
+        MB::Sound.seq(note, key: nil).n4
       end
 
       # A graph striking boom entry +entry+ once (see Library::Entry#ping)
@@ -285,7 +285,7 @@ module MB
         if source.nil? && pitches.any? { |p| Struck.note_source?(p) }
           raise ArgumentError, "ping takes pitches (#{entry.head_path}.ping(E1)) or one clip (#{entry.head_path}.ping(seq(G1, R, R, R).n1)); got a note source among #{pitches.length} arguments"
         end
-        source ||= pitches.length > 1 ? MB::Sound.seq(pitches.map { |p| p.is_a?(Numeric) ? Note.new(p) : p }).n4 : strike_clip(entry.name, pitches[0])
+        source ||= pitches.length > 1 ? MB::Sound.seq(pitches.map { |p| p.is_a?(Numeric) ? Note.new(p) : p }, key: nil).n4 : strike_clip(entry.name, pitches[0])
         MB::Sound.boom(source, entry.name)
       end
 

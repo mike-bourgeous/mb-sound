@@ -176,7 +176,7 @@ RSpec.describe('MIDI transforms with moving parameters (MIDI::Param)', :midi_tra
       c = riff.transpose(MB::Sound.seq(0, 5).n2.loop)
       expect(c.events_for(0).map(&:value)).to eq([60, 64, 67, 72])
       expect(c.events_for(1).map(&:value)).to eq([65, 69, 72, 77])
-      expect(c.to_ruby).to eq('seq(60, 64, 67, 72).n8.loop.transpose(seq(0, 5).n2.loop)')
+      expect(c.to_ruby).to eq('seq(60, 64, 67, 72, key: :c).n8.loop.transpose(seq(0, 5).n2.loop)')
     end
 
     it 'swing, chance, quantize, and humanize by params' do
@@ -199,7 +199,7 @@ RSpec.describe('MIDI transforms with moving parameters (MIDI::Param)', :midi_tra
       expect(lengths[2]).to eq(bass.events[2].length) # (the slide keeps its overlap)
       expect(lengths.values_at(0, 1, 3).uniq.length).to eq(3)
       expect(c.events_for(1).map(&:length)).to eq(lengths)
-      expect(c.to_ruby).to eq('seq(C2, F1, ~A1, G1).n1.loop.legato(4.bars.hz.lfo.triangle.at(0.25..1))')
+      expect(c.to_ruby).to eq('seq(C2, F1, ~A1, G1, key: :c).n1.loop.legato(4.bars.hz.lfo.triangle.at(0.25..1))')
       expect(MB::Sound.seq(60).n4.legato(MB::Sound.seq(0.5).n1.loop).events_for(0).map(&:length)).to eq([1/8r])
     end
 

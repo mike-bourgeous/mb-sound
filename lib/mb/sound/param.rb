@@ -831,6 +831,7 @@ module MB
     ArgTypes::Param = Param
 
     require_relative 'param/scale'
+    require_relative 'param/settings'
 
     ::Range.include(Param::RangeAt)
     ::Numeric.include(Param::ValueIn)

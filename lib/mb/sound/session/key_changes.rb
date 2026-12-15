@@ -28,6 +28,7 @@ module MB
         # render lock (a copy; the render thread calls this).
         def planned_key_at(pos)
           k = @transport.key_at(pos)
+          return k if @changes.empty? # (keyed clips read this at every note-on)
           @changes.dup.each do |c|
             next unless c.kind == :key && c.time && c.time <= pos
             data = c.entry&.data or next

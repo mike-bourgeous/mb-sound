@@ -344,6 +344,7 @@ module MB
         #     midi.snap(:chord, from: chords)   # the chord playing in a clip
         #     midi.snap(:chord, from: [1, 6, 4, 5], extend: :above, bass: :root_fifth)
         def snap(scale = nil, root = nil, direction: :nearest, from: nil, extend: false, avoid: true, bass: nil, per: nil, micro: :mark, **options)
+          keys_as_written
           if scale == :chord
             map = Lock::Chord.new(from: from, extend: extend, avoid: avoid, bass: bass, per: per, micro: micro)
             return Stream.new(Transform::Locked.new(self, map, **options))
@@ -368,6 +369,7 @@ module MB
         #     midi.degrees(:minor_pentatonic, layout: :fit)
         #     midi.degrees(scale(:dorian, :d), black: :silent)
         def degrees(scale = nil, layout: :flow, black: :passing, micro: :mark, **options)
+          keys_as_written
           Stream.new(Transform::Locked.new(self, Lock::Degrees.new(scale, layout: layout, black: black, micro: micro), **options))
         end
 
@@ -383,6 +385,7 @@ module MB
         #     keys.lock(:play)
         #     midi.lock(:chord, from: chords, bass: :root_fifth)
         def lock(style = :play, **options)
+          keys_as_written
           transform = options.slice(*Transform::Locked::OPTIONS)
           Stream.new(Transform::Locked.new(self, Lock::Style[style, **options.except(*Transform::Locked::OPTIONS)], **transform))
         end
@@ -651,6 +654,19 @@ module MB
           end
         end
         prepend ARGUMENT_HELP
+
+        private
+
+        # A clip played through a lock (#snap, #degrees, #lock) gives it the
+        # keys as written: the lock decides the notes (and follows the
+        # session key itself), so the clip's own key moves (Sequence::Keyed)
+        # would count twice.  Only a clip's own source (clip.stream, a
+        # source per call) is changed.
+        def keys_as_written
+          s = self
+          s = s.source.parent while s.source.is_a?(Transform)
+          s.source.follow_key = false if s.source.is_a?(ClipSource)
+        end
       end
     end
   end

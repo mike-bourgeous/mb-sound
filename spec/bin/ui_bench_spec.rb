@@ -12,7 +12,8 @@ RSpec.describe('bin/ui_bench.rb') do
     expect(MB::Sound::UIBench.keys_for(:typing, 0, 1).map(&:last).uniq).to eq(['x'])
   end
 
-  it 'runs the tiles with the song against a model terminal and reports frames, panes, the sink, and the audio' do
+  it 'runs the tiles with the song against a model terminal and reports frames, panes, the sink, and the audio',
+     check_skip: 'times frames and audio against a model terminal in real time; check mode runs every kernel twice' do
     json = tmp_path('bench.json')
     # (--min-frames: a loaded machine painted 0-5 frames in the second;
     # recording on until 25 keeps the counts below meaningful, fixes-24)
@@ -43,7 +44,8 @@ end
 # Tunnel Vision on ui :wall at a 122 fps target with small buffers; the
 # bench models a sound card's queue so a late buffer shows as a dropout.
 RSpec.describe('bin/ui_bench.rb, the dropout scenario') do
-  it 'plays a demo with no screen through a modeled device queue and reports its lag and underruns' do
+  it 'plays a demo with no screen through a modeled device queue and reports its lag and underruns',
+     check_skip: 'measures lag and underruns in real time; check mode runs every kernel twice (busy warnings)' do
     json = tmp_path('bench.json')
     text = `OUTPUT_TYPE=null timeout 180 bin/ui_bench.rb -S none --demo tunnel_vision --buffer 256 --queue-ms 43 --device-period 1024 -s 1.5 --warm 0.5 --holders -j #{json} 2>&1`
     expect($?).to be_success, text
@@ -59,7 +61,8 @@ RSpec.describe('bin/ui_bench.rb, the dropout scenario') do
 
   # (konsole-pacing, 2026-11-21: --present models when Konsole shows the
   # frames, --pace terminal spaces the writes for it)
-  it 'opens ui :wall at the asked frame rate, types --during lines into its REPL, and models when Konsole shows frames paced for it' do
+  it 'opens ui :wall at the asked frame rate, types --during lines into its REPL, and models when Konsole shows frames paced for it',
+     check_skip: 'paces frames in real time; check mode runs every kernel twice' do
     json = tmp_path('bench.json')
     text = `OUTPUT_TYPE=null timeout 180 bin/ui_bench.rb -S wall --size 63x236 --fps 122 -s 1.0 --warm 0.3 --min-frames 12 --during 'level :drums, -1.db' --present konsole+konsole26 --vsync 120 --pace terminal -j #{json} 2>&1`
     expect($?).to be_success, text

@@ -291,6 +291,36 @@ module MB
         end
         alias retrograde reverse
 
+        # Returns a Kit whose rows play the drums +step+ keys away (kit-tune-1;
+        # the maintainer, 2026-12-13: "Transposing a kit is sometimes done
+        # intentionally to move rhythms to different drums"): every row's
+        # notes moved by +step+ as Clip#transpose moves them (semitones,
+        # an Interval, or scale degrees with +scale:+ and +root:+), the row
+        # named for the drum it plays now (the GM name of its new note, or
+        # the note number), since kits play grid rows by name.  To pitch the
+        # drums instead, tune the kit: `L.kit.tr909.tune(-6)`.
+        #
+        #     grid(16, kick: 'x...x...', snare: '....x...').transpose(2)   # the kick's rhythm on the snare (38), the snare's on 40
+        def transpose(step, scale: nil, root: nil)
+          Kit.new(transposed_rows(step, scale: scale, root: root))
+        end
+
+        # The rows of #transpose (a Hash, named for their new drums), for
+        # kits that keep their rows unnamed (a library kit's transpose:
+        # Library::KitEntry, so a swap makes the transform again from the
+        # new kit's rows, as a drum machine's shuffle does).
+        def transposed_rows(step, scale: nil, root: nil)
+          @rows.each_with_object({}) do |(name, clip), out|
+            moved = clip.transpose(step, scale: scale, root: root)
+            note = moved.values.find { |v| v.is_a?(Numeric) }
+            key = note && note == note.round ? (Grid::GM_DRUMS.key(note.round) || Grid::EXTENDED_DRUMS.key(note.round) || note.round) : name
+            # (two rows landing on one drum: the second keeps a name of its
+            # own, played by its notes)
+            key = :"#{name}_to_#{key}" if out.key?(key)
+            out[key] = moved
+          end
+        end
+
         # Returns a Kit with every row's hits moved +amount+ later (or
         # earlier for a negative amount), wrapping around the row's length
         # (see Clip#rotate).

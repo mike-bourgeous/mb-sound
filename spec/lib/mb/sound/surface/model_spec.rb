@@ -57,7 +57,7 @@ RSpec.describe(MB::Sound::Surface::Model) do
     model.input(:fader1, :value, 0.7)
     expect(events.map(&:to_s)).to eq(['move fader 1 0.7'])
     model.motors = false
-    now[0] = 1.0
+    now[0] = 2.0 # (past the hand's HELD: a held fader takes no host value, jump or not)
     model.set(:fader1, 0.2)
     expect(sent.map { |s| s[1..] }).to eq([[:fader1, :value, 1.0]])
     model.set(:fader1, 0.2, jump: true)
@@ -125,6 +125,48 @@ RSpec.describe(MB::Sound::Surface::Model) do
     model.input(:fader1, :value, 0.7)
     expect(model.value(:fader1)).to be_nil
     expect(model.counts[:guarded]).to eq(1)
+  end
+
+  # (surface-hands-on-2, the maintainer's note: "The fader #2 moved under my
+  # hand -- nothing should have been moving that parameter except myself so
+  # why did the fader move?": a host value set while the hand moved it waited
+  # out the unit's 0.45 s dead time and went out at the hand's first pause,
+  # driving the motor back to where the hand had been)
+  it 'never sends a held fader a host value: one waits until the hand has been still, is dropped by its next move, and goes out only past the grit' do
+    held = described_class::HELD
+    grit = model.grit(controls[0])
+    expect(grit).to be_within(1e-9).of(4.0 / 1023)
+    (0..10).each { |i| now[0] = i * 0.05; model.input(:fader1, :value, 0.2 + i * 0.01) } # (the hand, up to 0.3 at 0.5 s)
+    now[0] = 0.3
+    model.set(:fader1, 0.25, jump: true) # (a refresh in mid-gesture: where the hand was)
+    at(0.5 + 0.5) # (a pause past the dead time, the hand still on it)
+    expect(sent).to eq([])
+    expect(model.held?(:fader1)).to eq(true)
+    now[0] = 1.1
+    model.input(:fader1, :value, 0.4) # (it moves again: the waiting value is older than the hand's)
+    expect(model.counts[:dropped]).to eq(1)
+    at(1.1 + held + 0.01)
+    expect(sent).to eq([])
+    expect(model.held?(:fader1)).to eq(false)
+
+    now[0] = 5.0
+    model.input(:fader1, :value, 0.5)
+    now[0] = 5.1
+    model.set(:fader1, 0.5 + grit * 0.9) # (within the grit of where the hand left it)
+    at(5.0 + held + 0.01)
+    expect(sent).to eq([])
+    model.set(:fader1, 0.6) # (free now: sent at once)
+    expect(sent.map { |x| x[1..] }).to eq([[:fader1, :value, 0.6]])
+
+    sent.clear
+    now[0] = 10.0
+    model.input(:fader1, :value, 0.3)
+    model.set(:fader1, 0.7)
+    model.resync # (the unit came back: a held fader waits too, and the host's value waiting stays)
+    at(10.0 + held - 0.01)
+    expect(sent.reject { |x| x[2] == :led }).to eq([]) # (lights go out again at once)
+    at(10.0 + held + 0.01)
+    expect(sent.reject { |x| x[2] == :led }.map { |x| x[1..] }).to eq([[:fader1, :value, 0.7]])
   end
 end
 

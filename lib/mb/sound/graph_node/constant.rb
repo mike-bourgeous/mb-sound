@@ -82,6 +82,16 @@ module MB
           @follow = nil # (a Knob::Reader while following a knob: #follow)
           @build_read = false
           @param_of = nil
+          @held = nil # (see #held_value)
+        end
+
+        # The number this constant held for the whole of the last buffer
+        # read (#sample), or nil when a change landed in it (GraphNode::Held:
+        # nodes with a number path read it as that number, exactly).
+        def held_value
+          return @follow.held_value if @follow
+
+          @held
         end
 
         # The GraphIO::Document whose param this constant plays (set by the
@@ -168,9 +178,11 @@ module MB
 
           if @changes.empty?
             @old_constant = @constant
+            @held = @complex ? nil : @constant.to_f
             return steady_buffer(count)
           end
 
+          @held = nil
           setup_buffer(length: count, complex: @complex)
 
           smoothing = @smoothing || @smoothing.nil?

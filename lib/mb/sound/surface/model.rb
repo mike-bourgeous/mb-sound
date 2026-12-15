@@ -20,6 +20,14 @@ module MB
       #   fader, input from that fader is ignored that long (it reports
       #   nothing while its motor runs; what comes right after is the motor
       #   settling, not a hand);
+      # - a held fader (+held+): a motor fader a hand moved in the last
+      #   +held+ seconds is never sent a host value (the unit reports no
+      #   touch, so a hand resting on it is inferred from its last move); a
+      #   value for it waits until it has been still that long, goes out
+      #   then only if it differs from where the hand left it by more than
+      #   the fader's grit (#grit), and is dropped when the hand moves it
+      #   again first (a moved control's value is its value; surface-hands-
+      #   on-2: the maintainer's "The fader #2 moved under my hand");
       # - motors on or off (+motors+): off, fader values stay on the host
       #   until #set(..., jump: true) (a page or focus change jumps them once);
       # - LEDs of momentary buttons: the device lights them while held and
@@ -57,23 +65,47 @@ module MB
         BURST_WINDOW = 0.05
         BURST_TAIL = 0.1
 
+        # Seconds after a hand's last move during which a motor fader is
+        # never sent a host value (see the class comment).  His take of
+        # 2026-12-13: pauses inside one gesture up to 0.58 s (14 over the
+        # unit's 0.45 s dead time in 3839 moves), and he came back to the
+        # same fader within 1 s 32 times of 115 (median 1.7 s).
+        HELD = 1.5
+
+        # Steps of a fader's resolution its value wobbles by under a hand
+        # (his unit's faders step ~1/1000 and stick after a motor move; see
+        # Mapper::GRAB): a waiting host value within that many steps of where
+        # the hand left the fader isn't worth moving the motor for.
+        GRIT_STEPS = 4
+
+        # How far (0..1) outside its last move (from where it stood to the
+        # position last sent) a guarded fader may report and still be the
+        # motor's own travel: a value beyond it is a hand, which wins at
+        # once even while the host drives the fader continuously
+        # (MotorFollower: a hand holding a gliding fader still falls behind
+        # the latest positions by more than this within a step or two; an
+        # estimate, about 20 steps of a 10-bit fader, not measured on the
+        # unit).
+        TRACK = 0.02
+
         # Seconds an LED stays on and off when blinking (slow 1.5 Hz, fast 5 Hz).
         BLINK = { slow: 1 / 3.0, fast: 0.1 }.freeze
 
         # LED states.
         LEDS = %i[off on slow fast].freeze
 
-        attr_reader :controls, :shift_id, :guard, :counts
+        attr_reader :controls, :shift_id, :guard, :held, :counts
 
         # +controls+: Controls (from a Profile); +shift+: the id of the
-        # shift key (nil: none); +quiet+ and +guard+: seconds (see the class
-        # comment); +sink+: called with (control, :value or :led, value)
-        # for what goes to the device; +clock+ gives seconds.
-        def initialize(controls, shift: nil, quiet: 0.45, guard: 0.25, sink: nil, clock: nil)
+        # shift key (nil: none); +quiet+, +guard+, and +held+: seconds (see
+        # the class comment); +sink+: called with (control, :value or :led,
+        # value) for what goes to the device; +clock+ gives seconds.
+        def initialize(controls, shift: nil, quiet: 0.45, guard: 0.25, held: HELD, sink: nil, clock: nil)
           @controls = controls.to_h { |c| [c.id, c] }.freeze
           @shift_id = shift
           @quiet = quiet
           @guard = guard
+          @held = held
           @sink = sink
           @clock = clock || -> { MB::U.clock_now }
           @lock = Mutex.new
@@ -86,6 +118,8 @@ module MB
           @quiet_until = {}
           @last_input = {}
           @guard_until = {}
+          @moved_at = {}
+          @span = {}
           @deferred = {}
           @listeners = []
           @motors = true
@@ -149,9 +183,10 @@ module MB
         end
 
         # Sets fader or encoder +id+ to +value+ (0..1) from the host: sent
-        # unless the control is in its quiet period (then when it ends) or
-        # it is a motor fader with motors off (+jump+ true sends it
-        # anyway: a page or focus change).
+        # unless the control is in its quiet period or is a held motor
+        # fader (then when that ends; see the class comment) or it is a
+        # motor fader with motors off (+jump+ true sends it anyway: a page
+        # or focus change).
         def set(id, value, jump: false)
           c = control(id)
           raise ArgumentError, "#{c.label} has no value to set (a button: use #led)" if c.button?
@@ -159,7 +194,7 @@ module MB
           v = value.to_f.clamp(0.0, 1.0)
           now = @clock.call
           @lock.synchronize do
-            if (q = @quiet_until[id]) && now < q
+            if (q = free_at(c, now)) && now < q
               @deferred[id] = [v, jump]
               @counts[:deferred] += 1
               next
@@ -168,6 +203,17 @@ module MB
           end
           nil
         end
+
+        # True while motor fader +id+ is held: a hand moved it in the last
+        # +held+ seconds (see the class comment).
+        def held?(id)
+          now = @clock.call
+          @lock.synchronize { (t = @moved_at[id]) && now - t < @held || false }
+        end
+
+        # The change of control +c+'s value (0..1) that is the hand's grit,
+        # not a move worth a motor (GRIT_STEPS of its resolution).
+        def grit(c) = GRIT_STEPS.to_f / ((1 << (c.bits || 7)) - 1)
 
         # Sets button +id+'s LED (:off, :on, :slow, :fast; true and false
         # for :on and :off).
@@ -196,7 +242,14 @@ module MB
         def resync
           now = @clock.call
           @lock.synchronize do
-            @values.each { |id, v| send_value(@controls[id], v, true, now, force: true) if @controls[id] }
+            @values.each do |id, v|
+              c = @controls[id] or next
+              if c.motor && (m = @moved_at[id]) && now - m < @held
+                @deferred[id] ||= [v, true] # (a held fader: when the hand has left it; a host value waiting stays)
+                next
+              end
+              send_value(c, v, true, now, force: true)
+            end
             @controls.each_value do |c|
               next unless c.led
 
@@ -292,8 +345,16 @@ module MB
             snap = @snapshot_until && now <= @snapshot_until
             # (a snapshot reports stored values, not a hand: never guarded)
             if c.motor && !snap && (g = @guard_until[id]) && now < g
-              @counts[:guarded] += 1
-              return nil
+              # (inside the positions it was sent: the motor's travel; beyond
+              # them: a hand, the guard ends)
+              lo, hi = @span[id]
+              if lo.nil? || value.to_f.between?(lo - TRACK, hi + TRACK)
+                @counts[:guarded] += 1
+                return nil
+              end
+
+              @counts[:guard_hands] += 1
+              @guard_until.delete(id)
             end
             if snap && @unrequested && @burst_ids.key?(id)
               # (a second value from one of the burst's controls: a hand after
@@ -324,6 +385,12 @@ module MB
             @shown[id] = @values[id]
             @last_input[id] = now
             @quiet_until[id] = now + @quiet
+            unless snap
+              @moved_at[id] = now if c.motor
+              # (a value waiting for this control is older than the hand's:
+              # the hand's is the control's value now)
+              @counts[:dropped] += 1 if @deferred.delete(id)
+            end
             if snap
               @snapshot_values += 1
               return nil
@@ -370,6 +437,17 @@ module MB
         # (no events: the idle tick allocates nothing)
         NO_EVENTS = [].freeze
 
+        # Until when control +c+ takes no host value: its quiet period, and
+        # for a motor fader the hand's last move plus +held+; nil when free.
+        def free_at(c, now)
+          q = @quiet_until[c.id]
+          if c.motor && (m = @moved_at[c.id]) && now - m < @held
+            h = m + @held
+            q = h if q.nil? || h > q
+          end
+          q
+        end
+
         def tick_locked(now)
           events = NO_EVENTS
           @pressed.each do |id, t|
@@ -392,10 +470,15 @@ module MB
             @sink&.call(@controls[id], :led, !lit) unless @pressed.key?(id)
           end
           (@deferred.empty? ? NO_EVENTS : @deferred.keys).each do |id|
-            next if (q = @quiet_until[id]) && now < q
+            c = @controls[id]
+            next if (q = free_at(c, now)) && now < q
 
             v, jump = @deferred.delete(id)
-            send_value(@controls[id], v, jump, now) unless v == @values[id]
+            old = @values[id]
+            # (a fader the hand left: only a real difference moves the motor)
+            next if old && (c.motor && @moved_at.key?(id) ? (v - old).abs <= grit(c) : v == old)
+
+            send_value(c, v, jump, now)
           end
           if @snapshot_until && now > @snapshot_until
             events = [] if events.frozen?
@@ -434,9 +517,17 @@ module MB
           @values[c.id] = v
           return if c.motor && !@motors && !jump
 
+          if c.motor
+            # (its last move, from where it stood to where it was sent:
+            # what the fader may report as its own travel)
+            from = @shown[c.id] || v
+            span = (@span[c.id] ||= [0.0, 0.0])
+            span[0] = from < v ? from : v
+            span[1] = from < v ? v : from
+            @guard_until[c.id] = now + @guard
+          end
           @shown[c.id] = v
 
-          @guard_until[c.id] = now + @guard if c.motor
           @sink&.call(c, :value, v)
         end
 

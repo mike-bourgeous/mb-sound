@@ -511,6 +511,37 @@ RSpec.describe(MB::Sound::MIDI::Allocator) do
     end
   end
 
+  # take-friction-2 (the maintainer's "Why are the notes being
+  # sustained?"): a synth reading another synth's lane (`it.synth {
+  # L.inst.house_bass(it) }`, a mono synth in each lane) got the lane's
+  # :choke events and ignored them, so a choked note's note-off never came:
+  # the mono note stack grew with every choke and fell back to the choked
+  # notes, holding them.  A :choke from a lane ends that key here.
+  describe 'a :choke on the input (another allocator\'s lane)' do
+    it 'chokes the lanes holding its key and forgets it, so its missing note-off holds nothing' do
+      a = alloc(on(38), ev.choke(38), on(53), off(53), voices: 2, spares: 0)
+      expect(lanes(a)).to eq([['on38@0', 'choke38@1'], ['on53@2', 'off53@3']])
+      expect(a.instance_variable_get(:@held)).to be_empty
+    end
+
+    it 'chokes a released lane of its key too, and leaves other keys alone' do
+      a = alloc(on(38), on(40), off(38), ev.choke(38), voices: 2, spares: 0)
+      expect(lanes(a)).to eq([['on38@0', 'off38@2', 'choke38@3'], ['on40@1']])
+    end
+
+    it 'in mono mode drops its key from the note stack: the next note-off releases instead of returning to it' do
+      a = alloc(on(38), ev.choke(38), on(53), off(53), voices: 1, mono: true)
+      expect(lanes(a)).to eq([['on38@0', 'choke38@1', 'on53@2', 'off53@3']])
+      expect(a.instance_variable_get(:@stack)).to be_empty
+      expect(a.lanes[0].state).to eq(:released)
+    end
+
+    it 'in mono mode returns to a note still held when the sounding one is choked' do
+      a = alloc(on(38), on(40), ev.choke(40), off(38), voices: 1, mono: true)
+      expect(lanes(a)).to eq([['on38@0', 'off38@1', 'leg40@1', 'off40@2', 'leg38@2', 'off38@3']])
+    end
+  end
+
   describe 'jumps' do
     it 'releases lanes with the note-offs the source sends at a seek' do
       s = stream(on(60), on(64), off(60), off(64))
@@ -852,6 +883,26 @@ RSpec.describe(MB::Sound::MIDI::Allocator) do
           logs.each do |log| expect_one_note_at_a_time(log) end
           expect(a.lanes.map(&:state) - [:free, :released, :choking]).to eq([])
           expect(logs.sum { |l| l.count(&:note_on?) }).to eq(events.count(&:note_on?))
+        end
+      end
+
+      # (take-friction-2: a synth in each lane of a synth read its lane's
+      # chokes as nothing, so its notes stayed held)
+      it "leaves nothing held in allocators reading its lanes, mono or not (#{voices} voices, #{spares} spares)" do
+        [1, 2, 3].each do |seed|
+          a = MB::Sound::MIDI::Allocator.new(stream(*random_events(seed)), voices: voices, spares: spares, glide_mode: glide, mono: false)
+          a.lanes.each_with_index { |l, idx| l.idle_check = -> { idx.even? } }
+          inner = a.lanes.flat_map { |l|
+            [MB::Sound::MIDI::Allocator.new(l, voices: 1, mono: true, glide_mode: nil),
+             MB::Sound::MIDI::Allocator.new(l, voices: 2, spares: 1, glide_mode: nil, mono: false)]
+          }
+          readers = inner.flat_map { |x| x.lanes.map(&:reader) }
+          400.times { readers.each { |r| r.next(1/100r) } }
+          inner.each do |x|
+            expect(x.lanes.map(&:state) - [:free, :released, :choking]).to eq([]), "seed #{seed}"
+            expect(x.instance_variable_get(:@stack)).to be_empty
+            expect(x.instance_variable_get(:@held).values.flatten.count(&:voice)).to eq(0)
+          end
         end
       end
     end

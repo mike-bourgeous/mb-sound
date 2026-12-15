@@ -44,6 +44,12 @@ module MB
           # (kits by kind: the SoundFont kit's tune, read while the kit
           # builds, so a turn rebuilds the track; ux-friction-4)
           installed: ->(_entry) { %i[tune] },
+          # (drum machines and fitted kits: the whole kit's tune and each
+          # voice's settings, :"drums/tune" and :"drums/kick/decay"; the
+          # voices read them live, the tune while the kit builds; values
+          # given on the creation line, L.kit.tr909.tune(-6), are where they
+          # start: Library::KitEntry.params; kit-tune-1)
+          machine: ->(entry) { entry.params.keys },
         }.freeze
 
         # Params a family's effect presets don't give that are read as
@@ -65,6 +71,26 @@ module MB
         INSERT_START = {
           phaser: { direction: ->(v) { { up: 1.0, down: -1.0 }.fetch(v, 1.0) } },
         }.freeze
+
+        # Families whose presets give wet:/dry: levels and whose mix: param
+        # applies a mix law on them ({ family => [law, ->(settings) { [dry,
+        # wet] }] }; reverb-mix-1, the maintainer: "Derive initial mix from
+        # wet/dry and vice versa depending on which was specified, so knobs
+        # bound to either don't jump").  On a preset without mix:, the mix
+        # knob starts at the mix that plays its wet/dry balance on the law
+        # (BlendMethods.mix_of: the mix and a scale), and a turn gives the
+        # effect wet: and dry: along the law times that scale instead of
+        # mix: (BlendMethods.levels), so the first move steps the balance by
+        # the move, not to the law's middle (a classic hall's first turn
+        # dropped the output about 6 dB).  A preset that gives mix: keeps
+        # its knob at that mix, as before.
+        INSERT_MIX = {
+          reverb: [GraphNode::Reverb::MIX_LAW, ->(set) { GraphNode::Reverb.preset_levels(set) }],
+        }.freeze
+
+        # What a moved knob's convert gives in place of its own setting
+        # (other settings by name: a mix knob's wet: and dry:; INSERT_MIX).
+        Settings = Data.define(:values)
 
         # The value a moved knob of a count gives its effect ({ family => {
         # param => ->(number) { value } } }); other counts (Integer
@@ -205,6 +231,15 @@ module MB
                                                description: "#{q.description || n} (whole notes)")
             return InsertParam.new(name: n, param: kp, mode: :moved, start: wn, convert: ->(x) { Sequence::Duration.new(x) })
           end
+          if n == :mix && !given && (law, levels = INSERT_MIX[family])
+            dry, wet = levels.call(set)
+            m0, scale = GraphNode::BlendMethods.mix_of(dry, wet, law)
+            kp = MB::Sound::Param.declare(n, m0, range: q.bounded? ? q.range : nil, unit: q.unit, description: q.description)
+            return InsertParam.new(name: n, param: kp, mode: :moved, start: m0, convert: ->(x) {
+              d, w = GraphNode::BlendMethods.levels(x, scale, law)
+              Settings.new(values: { dry: d, wet: w })
+            })
+          end
           start = INSERT_START.dig(family, n)&.call(v)
           start ||= v if given && !v.is_a?(Symbol)
           start = q.default if start.nil?
@@ -265,7 +300,8 @@ module MB
             else
               x = GraphNode.build_value(k).to_f
               next if (x - sp.start).abs <= 1e-9 * [sp.start.abs, 1.0].max
-              out[n] = sp.convert ? sp.convert.call(x) : sp.param.typed(x)
+              v = sp.convert ? sp.convert.call(x) : sp.param.typed(x)
+              v.is_a?(Settings) ? out.merge!(v.values) : out[n] = v
               moved << n
             end
           end
@@ -368,6 +404,23 @@ module MB
             k = knob_for(session, track, param)
             h[name] = k if k
           end
+        end
+
+        # The keywords library instrument Entry +entry+ is called with
+        # (Entry#call): +kwargs+, plus the track's knobs for its
+        # ENTRY_PARAMS the call doesn't give, when it is called while a
+        # track's patch builds (take-friction-2: `track :bass do
+        # L.inst.house_bass(it) end`, or inside a synth's voices, reads
+        # :"bass/cutoff" as `track :bass, L.inst.house_bass` does; before,
+        # the block's call built plain numbers, and knobs an earlier form
+        # of the track made turned unheard).  +kwargs+ unchanged outside a
+        # track's build and for other kinds (generators' knobs are read by
+        # their clips; kits by kind through Instrument.patch).
+        def call_kwargs(entry, kwargs)
+          return kwargs unless entry.kind == :instrument && current
+          names = entry_params(entry) or return kwargs
+          free = names.reject { |n| kwargs.key?(n) }
+          free.empty? ? kwargs : entry_knobs(entry, free).merge(kwargs)
         end
 
         # Runs the block as track +name+'s patch build in +session+ (see
@@ -495,6 +548,12 @@ module MB
         # something else.
         def knob_for(session, track, param)
           kname = knob_name(track, param.name) or return nil
+          Thread.current[:mb_sound_knobs_made]&.<<(kname) # (.collecting)
+          # (a knob the loading document's knob line made keeps its line's
+          # value and spec: .owning)
+          if owned?(kname) && (mine = session.knobs[kname])
+            return mine
+          end
           default = knob_default(param)
           opts = { curve: curve_of(param), description: param.description, clamp: param.clamp }
           spec = GraphNode::Knob::Spec.new(name: kname, default: default, **opts)
@@ -528,6 +587,34 @@ module MB
         def knob_name(track, pname)
           link = insert_link
           link ? link.names[pname] : Session::Name.param(track, pname)
+        end
+
+        # Runs the block with knobs +names+ owned by the user (a set
+        # document's knob lines, while it loads; take-friction-3, after the
+        # set-load check of train 85 found its own knobs dropped by a
+        # second track line, and its turned cutoff moved to an instrument's
+        # default): .knob_for gives such a knob as it is, value and spec
+        # untouched, and a track's new patch never drops one
+        # (Arrangement#unread_track_knobs).  Nested loads add their names.
+        def owning(names)
+          outer = Thread.current[:mb_sound_owned_knobs]
+          Internal.with_local(:mb_sound_owned_knobs, ((outer || []) + names).uniq.freeze) { yield }
+        end
+
+        # True if knob +name+ is owned by the user in the running load
+        # (.owning).
+        def owned?(name)
+          Thread.current[:mb_sound_owned_knobs]&.include?(name) || false
+        end
+
+        # Runs the block collecting into +list+ (an Array, returned) the
+        # names of the knobs .knob_for makes or reuses in it: a track's
+        # patch's own knobs, read or not by the graph it builds (a drum
+        # machine's per-drum knobs for drums its clip doesn't play yet;
+        # Arrangement#unread_track_knobs keeps them).
+        def collecting(list = [])
+          Internal.with_local(:mb_sound_knobs_made, list) { yield }
+          list
         end
 
         # Runs the block with every reused knob .knob_for gives taking the
@@ -587,13 +674,13 @@ module MB
         end
 
         # A ranged default for +param+: its own range at its value (typed as
-        # declared), else LiteralBinding's range for its name around the
+        # declared), else Param.for_value's range for its name around the
         # value.
         def knob_default(param)
           if param.range && param.bounded?
             param.range.at(param.default)
           else
-            LiteralBinding.knob_default(param.name, param.default)
+            Param.for_value(param.name, param.default)
           end
         end
       end

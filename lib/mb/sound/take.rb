@@ -558,6 +558,7 @@ module MB
         out << "  ends_epoch: #{session.epoch - @start_epoch},\n" if session.epoch > @start_epoch
         out << "  seconds: #{length_seconds.round(3)},\n"
         out << "  meta: #{meta.to_ruby},\n" unless meta.empty?
+        out << "  versions: #{ruby_value(Versions.current)},\n"
         out << ") do |r|\n"
         midi.each do |name, rows|
           out << "  r.midi [\n"
@@ -630,7 +631,7 @@ module MB
         raise ArgumentError, "take.replay takes options only with console: true (got #{opts.keys.map(&:inspect).join(', ')})" unless opts.empty?
 
         lines = @mutex.synchronize { @lines.reject(&:skipped) }
-        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta) do |r|
+        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, versions: Versions.current(dirty: false)) do |r|
           midi.each { |name, rows| r.midi(rows, input: name) }
           r.decisions(decisions)
           r.gestures(gestures)
@@ -688,6 +689,7 @@ module MB
       # autosaves.  Started by bin/sound.rb.  Returns the path.
       def autosave!(every: AUTOSAVE_SECONDS, dir: self.class.data_dir)
         stop_autosave(save: false)
+        Versions.prefetch
         FileUtils.mkdir_p(dir)
         @autosave_path = File.join(dir, "autosave_#{Time.now.strftime('%Y%m%d_%H%M%S')}_#{Process.pid}.rb")
         Dir[File.join(dir, 'autosave_*.rb')].sort_by { |f| File.mtime(f) rescue Time.at(0) }.reverse.drop(AUTOSAVE_KEEP - 1).each { |f| File.delete(f) rescue nil }
@@ -861,6 +863,7 @@ module MB
   end
 end
 
+require_relative 'take/versions'
 require_relative 'take/replay'
 require_relative 'take/reader'
 require_relative 'take/output'

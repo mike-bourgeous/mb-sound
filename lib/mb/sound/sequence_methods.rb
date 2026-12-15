@@ -16,12 +16,37 @@ module MB
       # Drum grids (#grid Kits) in turn make one Kit (Sequence::Kit.sequence):
       #
       #     beat = seq(grid(16, bd: 'x...x...', sd: '....x...'), grid(16, bd: 'x.x.x...', sd: '....x.xx'))
-      def seq(*items, seed: 0)
+      #
+      # A seq of notes is written in the session key's root when it is made
+      # (Sequence::Keyed, seq-key-1): it plays transposed by the nearest
+      # move when the session key changes (`key :d` moves a riff written in
+      # F down 3 semitones).  +key:+ names the key it is written in
+      # (`key: :f`, or `key: [:f, :major]` to map its degrees into the
+      # session key's mode too), and `key: nil` makes it atonal (never
+      # moved).  Seqs of other values (offsets, controller values, drum
+      # names) are atonal unless given a key.  Clips among +items+ written
+      # in other keys move into this one.
+      #
+      #     riff = seq(F3, A3, C4, A3, key: :f).n8.loop
+      def seq(*items, seed: 0, key: Sequence::Keyed::UNSET)
         # (drum grids in turn make a Kit: Sequence::Kit.sequence)
         return Sequence::Kit.sequence(items) if !items.empty? && items.all?(Sequence::Kit)
 
-        Sequence::Seq.new(items, seed: seed)
+        s = Sequence::Seq.new(items, seed: seed)
+        k = Sequence::Keyed.for(s.events, key)
+        return s if k.nil?
+
+        if items.any? { |i| i.is_a?(Sequence::Clip) && (ik = Sequence::Keyed.key_of(i)) && ik != k }
+          s = Sequence::Seq.new(items.map { |i| i.is_a?(Sequence::Clip) ? Sequence::Keyed.moved_into(i, k) : i }, seed: seed)
+        end
+        # (the implied key prints with the call, so the graph rebuilds in
+        # it whatever the key where it is read)
+        GraphNode::Recipe.implied(SEQ_KEY_CALLS, :key, k.args.length == 1 ? k.args[0] : k.args) if key.equal?(Sequence::Keyed::UNSET)
+        Sequence::Keyed.written(s, k)
       end
+
+      # Recorded calls whose implied key: prints with them (see #seq).
+      SEQ_KEY_CALLS = [:seq, :acid].freeze
 
       # Returns a Seq of +items+ (see #seq) with every unset step +step+
       # long (a note division, default 16, or Rational whole notes), played
@@ -31,8 +56,8 @@ module MB
       # step, Rest (R) is a rest, and `.up`/`.dn` move a note an octave.
       #
       #     bass = acid(A1, !A1, ~A2, A1, R, C2, !A1, T, ~D2, E2, A1.up, R).loop
-      def acid(*items, step: 16, seed: 0, **options)
-        seq(*items, seed: seed).len(step).acid(**options)
+      def acid(*items, step: 16, seed: 0, key: Sequence::Keyed::UNSET, **options)
+        seq(*items, seed: seed, key: key).len(step).acid(**options)
       end
 
       # Note marks an #events row may give in its trailing Hash.
@@ -50,16 +75,19 @@ module MB
       # Sequence::Clip#performed?).  +controls:+ gives controller lanes
       # (Sequence::ControlLane.from_spec) by name: points [[position,
       # value], ...] sent as steps, or { points:, curve: :cubic | :linear }
-      # for fitted curves (e.g. from #midi_clip).
+      # for fitted curves (e.g. from #midi_clip).  +key:+ is the key the
+      # notes are written in (see #seq and Sequence::Keyed; atonal, nil, by
+      # default: event rows are how saved and imported clips print).
       #
       #     events([0r, 1/8r, 57, 0.75], [1/4r, 1/8r, 60, 1.0, { accented: true }], length: 1/2r, loop: true)
       #     events([0r, 1/2r, 36, 0.8], length: 1r, loop: true, controls: { cc1: [[0r, 0.0], [1/2r, 1.0]] })
-      def events(*rows, length: nil, loop: false, seed: 0, align: :timeline, performed: false, controls: nil)
+      def events(*rows, length: nil, loop: false, seed: 0, align: :timeline, performed: false, controls: nil, key: nil)
         list = rows.map { |row| Sequence::Event.from_row(row) }
         length = length.check_length("events' length:").whole_notes if length.is_a?(Sequence::Duration)
         raise ArgumentError, "events' controls: is a Hash of lanes by name (cc1: [[0r, 0.5], ...]; got #{controls.inspect})" unless controls.nil? || controls.is_a?(Hash)
         lanes = controls&.map { |name, spec| Sequence::ControlLane.from_spec(name, spec) }
-        Sequence::Clip.new(list, length: length&.to_r, loop: loop, seed: seed, align: align, performed: performed, controls: lanes)
+        clip = Sequence::Clip.new(list, length: length&.to_r, loop: loop, seed: seed, align: align, performed: performed, controls: lanes)
+        key.nil? ? clip : Sequence::Keyed.written(clip, Sequence::WrittenKey.of(key))
       end
 
       # Returns a Sequence::Rhythm of explicit hits, one Array per hit:

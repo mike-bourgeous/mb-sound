@@ -80,8 +80,8 @@ RSpec.describe(MB::Sound::Clock) do
         expect { s.arrangement.track(:tide) { |c| c.gate } }.to raise_error(ArgumentError, /already a clock/)
         expect { MB::Sound.seq(MB::Sound::C4).n4.clocked(:tid) }.to raise_error(ArgumentError, /did you mean :tide/)
         clip = MB::Sound.seq(MB::Sound::E5.n16, MB::Sound::Rest.n16).loop
-        expect(clip.clocked(19.7.seconds).notes.trigger.to_ruby).to eq('seq(E5.n16, Rest.n16).loop.clocked(19.7.seconds).notes.trigger')
-        expect((clip % :tide).transpose(2).notes.gate.to_ruby).to eq('seq(E5.n16, Rest.n16).loop.clocked(:tide).transpose(2).notes.gate')
+        expect(clip.clocked(19.7.seconds).notes.trigger.to_ruby).to eq('seq(E5.n16, Rest.n16, key: :c).loop.clocked(19.7.seconds).notes.trigger')
+        expect((clip % :tide).transpose(2).notes.gate.to_ruby).to eq('seq(E5.n16, Rest.n16, key: :c).loop.clocked(:tide).transpose(2).notes.gate')
       end
     end
   end
@@ -112,7 +112,7 @@ RSpec.describe(MB::Sound::Clock) do
           'clock :a, 19.7.seconds',
           'clock :b, 23.3.seconds',
           'clock :c, 31.1.seconds',
-          'strike = seq(E5.n16, Rest.n16).loop.vel(1)',
+          'strike = seq(E5.n16, Rest.n16, key: :c).loop.vel(1)',
           'track(:bowl_a, clock: :a) { |c| c.trigger * 0.5 }',
           'track(:bowl_b, clock: :b) { |c| c.trigger * 0.25 }',
           'track(:rin, clock: :c) { |c| c.trigger * 0.125 }',

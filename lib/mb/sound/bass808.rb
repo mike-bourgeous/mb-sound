@@ -222,14 +222,14 @@ module MB
 
       # A one-note clip of +pitch+ (a Note or MIDI number), a half note.
       def note_clip(pitch)
-        MB::Sound.seq(pitch.is_a?(Numeric) ? Note.new(pitch) : pitch).n2
+        MB::Sound.seq(pitch.is_a?(Numeric) ? Note.new(pitch) : pitch, key: nil).n2
       end
 
       # Two bars of an 808 line in E (slides into A1 and back to E1), for
       # auditions (`play L.inst.trap_808`).
       def phrase
         e1, g1, a1, b1, d2 = %i[E1 G1 A1 B1 D2].map { |n| Note.new(n) }
-        MB::Sound.seq(e1.n4, e1.n8, (~g1).n8, a1.n4, R.n8, e1.n8, e1.n4.d, (~d2).n8, (~b1).n4, e1.n4)
+        MB::Sound.seq(e1.n4, e1.n8, (~g1).n8, a1.n4, R.n8, e1.n8, e1.n4.d, (~d2).n8, (~b1).n4, e1.n4, key: nil)
       end
 
       # True unless +x+ is a number 0 (nodes count: a knob may move).

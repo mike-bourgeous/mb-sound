@@ -283,6 +283,9 @@ module MB
         def warm_sandbox
           t = @transport
           transport = Sequence::Transport.new(bpm: t.bpm, bar_length: t.bar_length)
+          # (and its key map: a graph warmed here reads the key at its notes'
+          # positions, as it will where it lands; Sequence::Keyed)
+          transport.keys = t.keys
           output = NullOutput.new(channels: @channels, sample_rate: sample_rate, buffer_size: buffer_size, sleep: false)
           box = Session.new(output: output, transport: transport, channels: @channels, buffer_size: buffer_size, realtime: false, raise_errors: true, master_gain: 1)
           box.send(:sandbox!)

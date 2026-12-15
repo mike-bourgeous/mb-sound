@@ -227,7 +227,7 @@ RSpec.describe('Note marks, Rest, Tie, and Seq#acid') do
       expect(l.acid.events).to eq(line.acid.events)
       expect(line.loop(align: :launch).acid).to be_launch_aligned
       expect(l.acid.rederive(MB::Sound.seq(c2).n16.loop).events).to eq(MB::Sound.seq(c2).n16.acid.events)
-      expect { expect(l.repeat(2).looping?).to eq(false) }.to output(/stop looping/).to_stderr
+      expect(l.repeat(2).looping?).to eq(false)
     end
 
     it 'rejects velocities outside 0..1' do

@@ -289,7 +289,10 @@ module MB
         # Returns a looping copy of this Seq (see Clip#loop), still a Seq, so
         # step transforms (#acid, #accent, #len, #permute, ...) keep working
         # on loops: `line.loop.acc`.
-        def loop(seed: @seed, align: @align)
+        # With a count, `line.loop(4)` is #repeat's Seq (take-friction-2),
+        # unmarked: the count says it ends.
+        def loop(count = nil, seed: @seed, align: @align)
+          return repeated_steps(count) unless count.nil?
           Seq.new(@steps, seed: seed, loop: true, align: align)
         end
 
@@ -325,13 +328,19 @@ module MB
         #
         #     seq(C4, E4).repeat(4).n8    # eight eighth notes
         def repeat(count)
+          out = repeated_steps(count)
+          @loop ? out.mark_repeated_loop(count) : out
+        end
+        alias * repeat
+
+        # (#repeat's and #loop's Seq of +count+ copies)
+        def repeated_steps(count)
           raise ArgumentError, "Repeat count must be a positive Integer (got #{count.inspect})" unless count.is_a?(Integer) && count > 0
-          warn "repeat makes a finite clip, so #{self} will stop looping; call .loop on the result to keep looping" if @loop
           # Cycle conditions (Step#every) unroll per copy, as in Clip#repeat
           return repeated(count) if @events.any?(&:condition)
           Seq.new(@steps * count, seed: @seed)
         end
-        alias * repeat
+        private :repeated_steps
 
         # Returns a Seq with every step's length (resolving unset steps to
         # quarter notes) multiplied by +factor+.

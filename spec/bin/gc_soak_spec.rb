@@ -3,7 +3,8 @@ require 'shellwords'
 RSpec.describe('bin/gc_soak.rb') do
   # A real process: a song played live on the virtual-clock output, GC off
   # once the music starts, sites traced in chunks, one chunk dumped
-  it 'plays a song live with GC off and reports its growth, types, and sites' do
+  it 'plays a song live with GC off and reports its growth, types, and sites',
+     check_skip: 'measures allocation with GC off: the mirrors allocate on every buffer in check mode (the RSS cap ends it)' do
     dump = tmp_path('chunk.jsonl')
     # (allocation is what it measures: never plan check mode's)
     text = IO.popen({ 'MB_SOUND_PLAN_CHECK' => nil }, ['bin/gc_soak.rb', *%w[-n 512 --speed 4 --seconds 6 --window 2 --sites 5 --dump], dump, 'bin/songs/tempo_song.rb'], err: [:child, :out], &:read)

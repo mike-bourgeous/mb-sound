@@ -756,6 +756,12 @@ module MB
           out
         end
 
+        # The :plan kernel's check tolerance: its program's
+        # (Program#mirror_tolerance: what its ops' mirrors may differ by).
+        def kernel_tolerance
+          @program ? @program.mirror_tolerance : 0
+        end
+
         # The region's node states, for the :plan kernel's check mode.
         def kernel_state
           @kernel_stateful ||= @members.select { |m| m.respond_to?(:plan_snapshot) }
@@ -905,7 +911,7 @@ module MB
       end
 
       Kernels.register :plan, on: Region, as: :run_program, c: :run_program_c, ruby: :run_program_ruby,
-        state: %i[kernel_state restore_kernel_state], covers: %w[FastPlan.run], about: "a fused region's op list (Plan::Program)"
+        state: %i[kernel_state restore_kernel_state], tolerance: :kernel_tolerance, covers: %w[FastPlan.run], about: "a fused region's op list (Plan::Program)"
     end
   end
 end

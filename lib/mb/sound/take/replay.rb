@@ -113,9 +113,14 @@ module MB
         # with a hard cut, so they replay exactly.  +:tempo_map+ is the
         # transport's tempo map as rows (Sequence::TempoMap#rows) when it
         # wasn't one constant tempo (takes saved before tempo-2 don't give
-        # it, and replay from the tempo alone).
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false)
+        # it, and replay from the tempo alone).  +:versions+ are the code
+        # and format versions the take was saved with (Take::Versions; nil
+        # for takes saved before 2026-12-14): a replay on other versions
+        # warns once and plays on (see #check_versions).
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, versions: nil)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
+          @versions = versions&.to_h&.transform_keys(&:to_sym)
+          @versions_checked = false
           # Takes saved before midi-one-based-1 typed MIDI channels and
           # programs counted from 0 (`cc(1, channel: 0)`); their lines run
           # inside MIDI::Channel.zero_based (graphs built later from their
@@ -137,6 +142,28 @@ module MB
         # The take's metadata (Take#with_meta, Take#note; a Meta::Value):
         # it describes the take and changes nothing about the replay.
         attr_reader :meta
+
+        # The versions the take was saved with (see Take::Versions), or nil
+        # for a take saved before they were kept.
+        attr_reader :versions
+
+        # Says once, before the first replay, when the take was saved with
+        # other code or formats than those running (a warning), or before
+        # takes kept versions (a notice): the replay plays on the code
+        # running now either way (maintainer, 2026-12-14: "accept changed
+        # behavior").  Returns the text said, or nil.
+        def check_versions
+          return nil if @versions_checked
+          @versions_checked = true
+          text = Versions.warning(@versions)
+          return nil unless text
+          if @versions
+            warn "warning: #{text}"
+          else
+            puts "\e[2mnote: #{text}\e[0m"
+          end
+          text
+        end
 
         # Adds a console line typed at +issued+ (whole notes) whose changes
         # landed at +lands+ (each a position, or [position, time] for a
@@ -185,6 +212,7 @@ module MB
         # Sets up +session+ (fresh, with its timeline at the start) to play
         # the take: restores the start state and schedules every line.
         def schedule(session)
+          check_versions
           t = session.transport
           t.bar_length = @start[:bar_length]
           (@start[:meters] || []).each { |pos, len| t.meter(len, at: pos) }

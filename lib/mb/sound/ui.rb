@@ -790,6 +790,13 @@ module MB
         raise ArgumentError, "No layout #{name.inspect}#{hint ? " (did you mean :#{hint}?)" : ''} (layouts: #{known.map(&:inspect).join(', ')})#{missing_layout_note(name)}"
       end
 
+      # Console commands that open a screen, by the layout name people
+      # guess for them (take-friction-2: the maintainer's `ui :design`), and
+      # what to type.
+      COMMAND_SCREENS = {
+        design: 'design :bass opens the sound-design screen on a track (ui :sound)',
+      }.freeze
+
       # The end of .layout_named's refusal of +name+ (ux-friction-10: the
       # maintainer's `ui :mine`, a layout he saved before, on the Mac where
       # the user data folder is another than in a container): a pane by
@@ -798,6 +805,7 @@ module MB
       def self.missing_layout_note(name)
         pane = [name, name.to_s.delete_suffix('s').to_sym, :"#{name}s"].find { |n| panes.key?(n) }
         note = pane ? "; #{pane.inspect} is a pane: ui.show #{pane.inspect} puts it on the screen" : ''
+        note += "; #{name} is a command: #{COMMAND_SCREENS[name]}" if COMMAND_SCREENS.key?(name)
         "#{note}; saved layouts load from #{layouts_dir} (ui.save writes there; a layout saved on another machine or in a container " \
           'is in that one\'s folder: MB_SOUND_UI_DIR points both at one)'
       end

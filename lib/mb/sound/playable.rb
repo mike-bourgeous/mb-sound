@@ -347,11 +347,11 @@ module MB
       # turn (drum kits, slice keymaps).
       def demo_phrase(inst = nil)
         if inst.nil? || melodic?(inst)
-          MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::C5).n8 |
-            MB::Sound.seq(MB::Sound::C4.n2 & MB::Sound::E4.n2 & MB::Sound::G4.n2)
+          MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::C5, key: nil).n8 |
+            MB::Sound.seq(MB::Sound::C4.n2 & MB::Sound::E4.n2 & MB::Sound::G4.n2, key: nil)
         else
           keys = regions_of(inst).map { |r| r.keys[0] }.uniq.sort.first(16)
-          MB::Sound.seq(*keys.map { |k| Note.new(k) }).n8
+          MB::Sound.seq(*keys.map { |k| Note.new(k) }, key: nil).n8
         end
       end
 

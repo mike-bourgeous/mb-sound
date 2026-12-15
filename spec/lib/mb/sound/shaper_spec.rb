@@ -194,9 +194,13 @@ RSpec.describe(MB::Sound::Shaper) do
       expect { 1.constant.clip(1, -1) }.to raise_error(ArgumentError, /max/)
     end
 
-    it 'quantizes with a node increment without antialiasing' do
-      expect(1.constant.quantize(0.25.constant)).to be_a(MB::Sound::GraphNode::Quantize)
+    # (live-params-2: a knob or Constant is a setting, read as its number
+    # while the graph builds, antialiased like the number)
+    it 'quantizes with a moving node increment without antialiasing, and a knob or Constant as its number' do
+      expect(1.constant.quantize(5.hz.lfo.at(0.1..0.3))).to be_a(MB::Sound::GraphNode::Quantize)
       expect(1.constant.quantize(0)).to be_a(MB::Sound::GraphNode::Quantize)
+      expect(1.constant.quantize(0.25.constant)).to be_a(MB::Sound::GraphNode::Shaper)
+      expect(1.constant.quantize(MB::Sound::GraphNode::Knob.new(:q_inc, (0.0..1.0).at(0.25)))).to be_a(MB::Sound::GraphNode::Shaper)
     end
 
     it 'names antialiased and naive shapers' do

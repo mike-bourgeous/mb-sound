@@ -57,6 +57,40 @@ module MB
             raise NotImplementedError
           end
 
+          # The registered kernels with a tolerance (MB::Sound::Kernels)
+          # that this op's #run_ruby calls (directly or through its node's
+          # Ruby path), as Symbols: the plan kernels' check compares within
+          # the largest of their tolerances (Program#mirror_tolerance;
+          # plan-check-tolerance-1).  Exact kernels need not be listed.  The
+          # guard in kernels_check_spec.rb records the kernels every op
+          # kind's mirror calls over the graph sweep and fails for a
+          # toleranced one an op kind doesn't list.
+          def mirror_kernels
+            NO_KERNELS
+          end
+
+          NO_KERNELS = [].freeze
+
+          # This op's part of its program's check tolerance: the largest
+          # registered tolerance of #mirror_kernels (an op whose kernel's
+          # tolerance depends on the receiver, as the Tone's, overrides this).
+          def mirror_tolerance
+            MB::Sound::Kernels.composed_tolerance(mirror_kernels)
+          end
+
+          # The toleranced kernels this op's mirror calls that it is exact
+          # despite, as { kernel name => reason } (the second form of the
+          # rule: the compare stays exact, and a spec proves the exactness
+          # over a sweep, named in the reason).  The guard accepts a
+          # toleranced kernel listed here or in #mirror_kernels; an op
+          # whose exact compare holds today keeps it rather than loosening
+          # it (plan-check-tolerance-1).
+          def mirror_exact_despite
+            NO_EXCEPTIONS
+          end
+
+          NO_EXCEPTIONS = {}.freeze
+
           private
 
           # A new NArray for this op's result.
@@ -417,6 +451,16 @@ module MB
             carg: [9, true],      # (float)atan2(im, re)
           }.freeze
 
+          # The toleranced kernels each function's mirror calls (see
+          # Base#mirror_kernels): the logs run Numo's double log rounded to
+          # float32 (Kernels.narray_log* in Ruby), the C logf, log2f, and
+          # log10f, which differ by one float32 ulp on about 1% of inputs;
+          # Ruby has no float logarithm to mirror them exactly, and libm's
+          # float logs differ between platforms anyway.
+          MIRROR_KERNELS = {
+            ln: [:narray_log].freeze, log2: [:narray_log2].freeze, log10: [:narray_log10].freeze,
+          }.freeze
+
           attr_reader :a, :function
 
           def initialize(dst, node, a, function)
@@ -433,6 +477,10 @@ module MB
           def operands = [@a]
           def expression = "#{@function}(#{@a})"
           def opcode = :unary
+
+          def mirror_kernels
+            MIRROR_KERNELS.fetch(@function, NO_KERNELS)
+          end
 
           # The executor's function number.
           def function_id

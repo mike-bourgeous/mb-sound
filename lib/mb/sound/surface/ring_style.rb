@@ -79,7 +79,15 @@ module MB
         # filter can't be told is :generic.
         # +name+ is the name to read instead of the Param's own (a knob's
         # leaf: :"bass/cutoff" reads as cutoff).
+        #
+        # A Param::Ranged (`(30.0..110.0).at(51.3)`: an unbound literal's
+        # would-be knob, Inspect::Bind#default) reads as the Param that knob
+        # would have (surface-hands-on-2: the kit voice's unbound params
+        # raised NoMethodError for #choices? after every first touch).
         def kind(param, filter: nil, name: nil)
+          if param.is_a?(Param::Ranged)
+            param = GraphNode::Knob::Spec.new(name: (name || :param).to_sym, default: param).param
+          end
           return name_kind((name || param).to_s.downcase) || :generic unless param.respond_to?(:range)
           return :steps if param.choices? || param.stepped? || param.type == :boolean
 

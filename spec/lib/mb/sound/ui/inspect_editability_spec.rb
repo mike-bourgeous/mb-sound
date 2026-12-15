@@ -59,9 +59,10 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:tape_pad, 'triangle', :frequency] => 'chorus LFO internals', [:tape_pad, 'triangle', :phase] => 'chorus LFO internals',
     [:tape_pad_high, 'triangle', :frequency] => 'chorus LFO internals', [:tape_pad_high, 'triangle', :phase] => 'chorus LFO internals',
     # The song voices (library-additions-1): the pulse bass as its song
-    # wrote it, a square given its width by `.pwm(0.3)` and a decay of a
-    # dotted eighth (a tempo length, not a number).
-    [:pulse_bass, 'square', :width] => 'pwm width from a chained call', [:pulse_bass, 'amp_env', :decay] => 'a tempo length',
+    # wrote it, a square given its width by `.pwm(0.3)`.  (Its decay of a
+    # dotted eighth, a tempo length, binds since take-friction-3: a knob of
+    # musical lengths.)
+    [:pulse_bass, 'square', :width] => 'pwm width from a chained call',
     # A lowpass inside a feedback loop whose row's first node has a call
     # recorded without an ordinal (one of the copies; the others have
     # keys): to investigate.
@@ -97,6 +98,13 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
           b = n.binds&.[](pname)
           if b&.line
             lines << b.line
+            # (take-friction-2: an offered knob must be free, or at the
+            # literal's value, else bind refuses it and the inspector's
+            # turns move a knob nothing reads)
+            k = session.knobs[b.knob]
+            if k && b.default && (k.value - MB::Sound::Param.magnitude(b.default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
+              out << [name, n.label, pname, "offers knob #{b.knob.inspect}, which is at #{k.value}"]
+            end
             next
           end
           reason = b&.reason || 'no bind offered'
@@ -110,11 +118,12 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
 
   # Test-builds bind +line+ on track :t, returning nil or the error.
   def probe(session, line)
-    m = line.match(/\Abind :t, (?:(\w+): :(\w+)|:(\w+))(?:, nth: (\d+))?(?:, as: :"([^"]+)")?\z/) or return "unparsed: #{line}"
+    # (a call named like one of bind's options in braces: `{ at: :frequency }`)
+    m = line.match(/\Abind :t, (?:\{ )?(?:(\w+): :(\w+)|:(\w+))(?: \})?(?:, nth: (\d+))?(?:, as: :"([^"]+)")?\z/) or return "unparsed: #{line}"
     roots = inspect.roots(session.ui_graphs[:t])
     t = m[3] ? lb.find_document(roots, m[3].to_sym) : lb.find(roots, m[1].to_sym, m[2].to_sym, m[4].to_i)
     kname = m[5] ? m[5].to_sym : lb.knob_name(:t, t, roots).first
-    got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, kname, lb.knob_default(t.param, t.value, lb.kit_range(t)))
+    got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, kname, MB::Sound::Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name))
     got.is_a?(Exception) ? "#{line}: #{got.message}" : nil
   end
 
@@ -181,10 +190,15 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [e[0], e[1]]
   end
 
+  STALE_PARAMS = %i[attack decay sustain release cutoff resonance quality frequency phase].freeze
+
   def check(name, &build)
     session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
     MB::Sound::Session.with_context(session: session, &build)
     2.times { session.process_buffer }
+    # Knobs of common param names that nothing reads, at a value no
+    # literal has (an earlier patch's knobs, turned since; take-friction-2)
+    STALE_PARAMS.each { |pn| (kn = :"t/#{pn}") && !session.knobs.key?(kn) && session.knob(kn, 0.123457) }
     expect(knob_row_problems(session)).to eq([]), "#{name}: knobs on rows they don't drive"
     stop = default_stop(session)
     expect(stop&.last.to_s).not_to match(/\Aparam_\d+\z/), "#{name}: an unnamed param is the default pick (#{stop.inspect})"
@@ -240,10 +254,18 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
       refused = []
       kit.voices.each do |vname, voice|
         voice.param_info.each_key do |setting|
-          next unless lb.literal?(voice.knobs[setting])
+          v = voice.knobs[setting]
+          if v.is_a?(MB::Sound::GraphNode::Knob) && v.name == :"t/#{vname}/#{setting}"
+            # (a drum machine entry's track has a live knob per setting
+            # already, :"t/kick/decay"; kit-tune-1)
+            checked += 1
+            refused << [vname, setting, 'a build knob'] if session.arrangement.build_knob?(v.name)
+            next
+          end
+          next unless lb.literal?(v)
           t = lb.target(roots, kit, :"#{vname}_#{setting}", all: all)
           knob = lb.knob_name(:t, t, roots, all: all).first
-          got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, knob, lb.knob_default(t.param, t.value, lb.kit_range(t)))
+          got = session.arrangement.bind_probe(:t, session.arrangement.tracks[:t], t, knob, MB::Sound::Param.for_value(t.param, t.value, lb.kit_range(t), method: t.call_name))
           checked += 1
           refused << [vname, setting, got.is_a?(Exception) ? got.message : 'a build knob'] if got.is_a?(Exception) || got.build?
         end

@@ -193,6 +193,7 @@ module MB
           ))
         end
         name, sound = sound.nil? ? [nil, name_or_sound] : [name_or_sound, sound]
+        (note = Sequence::Clip.finite_note(sound)) && warn(note) # (a repeated loop stops; take-friction-2)
         # (a sampler instrument given to a track: `track` changes the
         # track's instrument; ux-friction-4)
         if (e = Internal.voice_for_track_error('bg', name, sound))
@@ -966,6 +967,7 @@ module MB
           return MB::Sound.live_error(e)
         end
         raise ArgumentError, 'Pass a new clip or old => new pairs, not both' if clips && !pairs.empty?
+        (note = Sequence::Clip.finite_note(clips)) && warn(note) # (a repeated loop stops; take-friction-2)
         clips ||= pairs
         raise ArgumentError, 'Pass a new clip or old => new pairs to swap' if clips.is_a?(Hash) && clips.empty?
         if clips.is_a?(Library::Entry) && clips.kind != :clip && clips.kind != :generator
@@ -1403,6 +1405,16 @@ module MB
       #     render 'song.flac', bars: 64 { master :club; my_song }
       #     render 'song_streaming.flac', bars: 64, master: :streaming { my_song }
       #
+      # A render is a fresh song: it starts in C major, as at +bpm:+ or the
+      # session tempo, whatever the session key; +key:+ sets the key it
+      # starts in, spelled as the console's `key` takes it (`key: :d`,
+      # `key: [:d, :dorian]`, `key: :dorian`; nil for C major), so clips
+      # written in another key move into it (Sequence::Keyed; seq-key-2,
+      # the maintainer: "it should be possible to set the key in some
+      # other way on a rendered song").
+      #
+      #     render 'riff_in_d.flac', seq(F3, A3, C4, key: :f).n8.loop.tone.saw.at(0.5), bars: 2, key: :d
+      #
       # Returns the seconds rendered (a Float); at the console it also prints
       # `rendered 4.0 s to x.flac` (ux-fix-1 item 20: Pry showed a bare
       # number).
@@ -1599,7 +1611,7 @@ module MB
       # Mastering::Targeting), gets back +:session+ and +:origin+ (the frame
       # where the file starts), and with +:defer_report+ leaves printing the
       # report to the caller.
-      def render_session(filename, *sounds, bars: nil, seconds: nil, tail: false, bpm: nil, channels: 2, overwrite: false, buffer_size: 800, gain: nil, stems: nil, stem_format: nil, stem_gain: 1.0, bus_stems: false, max_seconds: nil, exact_lanes: false, from: nil, to: nil, preroll: true, ring: nil, report: nil, mastering: {}, grid_out: nil, midi_export: nil, &block)
+      def render_session(filename, *sounds, bars: nil, seconds: nil, tail: false, bpm: nil, channels: 2, overwrite: false, buffer_size: 800, gain: nil, stems: nil, stem_format: nil, stem_gain: 1.0, bus_stems: false, max_seconds: nil, exact_lanes: false, from: nil, to: nil, preroll: true, ring: nil, report: nil, mastering: {}, grid_out: nil, midi_export: nil, key: nil, &block)
         raise ArgumentError, 'Pass one or more sounds or a block to render' if sounds.empty? && block.nil?
         raise ArgumentError, "max_seconds: must be positive (got #{max_seconds.inspect})" if max_seconds && max_seconds <= 0
         raise ArgumentError, 'Pass bars: or seconds:, not both' if bars && seconds
@@ -1608,6 +1620,8 @@ module MB
 
         current = Sequence.current_transport
         transport = Sequence::Transport.new(bpm: bpm || current.bpm, bar_length: current.bar_length)
+        # (a fresh song starts in C major unless key: says otherwise; seq-key-2)
+        transport.reset_key(MusicalKey.of(key))
         output = filename.respond_to?(:write) ? filename : file_output(filename, channels: channels, overwrite: overwrite)
         # The last buffer waits, so the render can end inside it, on the
         # frame its sounds or tails ended (see #render_end)

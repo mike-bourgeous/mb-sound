@@ -40,6 +40,79 @@ module MB
           @setup_failed = nil
           @ring_styles = :design
           @rings = nil
+          @motor_follow = :smooth
+          @follow_notes = true
+          @across = nil
+        end
+
+        # Narrows DESIGN pages (and the inspector, which shares it:
+        # UI::Inspect.filter) to the settings +filter+ matches: a Symbol (a
+        # word of a label or knob name: :decay), a Regexp (/tune|pitch/,
+        # matched against label, knob name, and drum voice), or nothing to
+        # clear it.  Returns what the pages show now.
+        #
+        #     surface.only :decay
+        #     surface.only /tune|pitch/
+        #     surface.only
+        def only(filter = nil)
+          UI::Inspect.filter = filter
+          @mapper&.refilter
+          view_line
+        end
+
+        # One setting across a kit's drum voices (+param+ a Symbol: :decay),
+        # a column a voice; nothing (or nil) leaves the view.  Returns what
+        # the pages show now.
+        #
+        #     surface.across :decay
+        #     surface.across
+        def across(param = nil)
+          raise ArgumentError, "across takes a setting's name as a Symbol (:decay), or nothing to leave it; got #{param.inspect}" unless param.nil? || param.is_a?(Symbol)
+
+          @across = param
+          @mapper.across = param if @mapper
+          view_line
+        end
+
+        # True (the default) while a live note on a kit track in DESIGN
+        # shows its drum voice's pages; false keeps the page.
+        #
+        #     surface.follow_notes = false
+        attr_reader :follow_notes
+
+        def follow_notes=(on)
+          @follow_notes = !!on
+          @mapper.follow_notes = @follow_notes if @mapper
+        end
+
+        # (the pages' narrowing, for #only and #across)
+        def view_line
+          note = @mapper&.view_note || [(UI::Inspect::Filter.describe(UI::Inspect.filter)), ("across #{@across.inspect}" if @across)].compact.join(', ')
+          "surface: DESIGN pages #{note.nil? || note.empty? ? 'show every setting' : note}"
+        end
+
+        # How motor faders follow values the session changes by itself (the
+        # inspector's arrow keys, a console `turn`, undo, WATCH): :smooth
+        # (the default) glides them, 50 positions a second (a number gives
+        # another rate: `surface.motor_follow = 25`); :stepped moves them at
+        # most every 0.25 s.  Page and focus changes move faders directly.
+        #
+        #     surface.motor_follow = :stepped
+        attr_reader :motor_follow
+
+        def motor_follow=(setting)
+          @motor_follow = Surface::MotorFollower.check(setting)
+          @mapper.motor_follow = setting if @mapper
+          motor_rate!
+        end
+
+        # (the link's motor rate limit keeps up with a smooth follow's rate)
+        def motor_rate!
+          return unless @link
+
+          base = @link.profile.rates[:motor]
+          rate = @mapper&.motor_rate
+          @link.feedback.set_rate(:motor, rate && base ? [rate, base].max : base)
         end
 
         # When encoders change ring styles to suit their params
@@ -164,7 +237,11 @@ module MB
           restyler = @restyler
           @mapper = Surface::Mapper.new(@link.model, Surface::SessionSide.new, focuses: focuses, track: track,
                                         out: ->(t) { Internal.console_puts(t) },
-                                        rings_out: ->(kinds, why, aligned) { restyler&.want(kinds, why, aligned) }, ring_table: -> { current_rings })
+                                        rings_out: ->(kinds, why, aligned) { restyler&.want(kinds, why, aligned) }, ring_table: -> { current_rings },
+                                        motor_follow: @motor_follow)
+          @mapper.follow_notes = @follow_notes
+          @mapper.across = @across if @across
+          motor_rate!
           @mapper.focus = i if i > 0
           @mapper.on_focus { |f| follow_focus(f) }
           follow_focus(@mapper.focus)

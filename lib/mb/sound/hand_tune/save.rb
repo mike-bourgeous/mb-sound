@@ -154,7 +154,7 @@ module MB
             lit = Param.magnitude(t.value).to_f
             next if same_number?(lit, k.value)
             r = k.spec.range
-            ranged = r.is_a?(Range) ? (Param.magnitude(r.begin).to_f..Param.magnitude(r.end).to_f).at(lit) : Arrangement::LiteralBinding.knob_default(t.param, t.value)
+            ranged = r.is_a?(Range) ? (Param.magnitude(r.begin).to_f..Param.magnitude(r.end).to_f).at(lit) : Param.for_value(t.param, t.value, method: t.call_name)
             slot = t.slot.is_a?(Array) && t.slot.length == 2 ? t.slot : nil
             promote[pname] = { at: ranged, call: slot && t.call_name, nth: t.nth, slot: slot }
             values[pname] = k.value

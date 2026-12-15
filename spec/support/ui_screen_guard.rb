@@ -51,6 +51,9 @@ module UIScreenGuard
     panes = MB::Sound::UI::Panes
     panes::Clips.selected = nil if defined?(panes::Clips)
     panes::Racks.selected = nil if defined?(panes::Racks)
+    # (the inspector's and a surface's shared filter: one example's / or
+    # surface.only never narrows the next's pages)
+    MB::Sound::UI::Inspect.filter = nil if MB::Sound::UI::Inspect.respond_to?(:filter=)
   end
 
   def self.clean_up

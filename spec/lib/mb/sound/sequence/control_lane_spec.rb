@@ -77,8 +77,7 @@ RSpec.describe(MB::Sound::Sequence::ControlLane) do
       expect(clip.shift(1r).controls).to be_empty
       expect(clip.reverse.control(1).points).to eq([[0r, 1.0], [1/2r, 0.5], [3/4r, 0.0]])
       expect(clip.truncate(1/2r).control(1).points).to eq([[0r, 0.0], [1/4r, 0.5]])
-      two = nil
-      expect { two = clip.repeat(2) }.to output(/stop looping/).to_stderr
+      two = clip.repeat(2)
       expect(two.control(1).points.map(&:first)).to eq([0r, 1/4r, 1/2r, 1r, 5/4r, 3/2r])
       cat = clip.without_controls | clip
       expect(cat.control(1).points.map(&:first)).to eq([1r, 5/4r, 3/2r])

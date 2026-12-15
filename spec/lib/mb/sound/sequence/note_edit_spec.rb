@@ -69,7 +69,7 @@ RSpec.describe(MB::Sound::Sequence::NoteEdit) do
       e = c.edit(move: 1/8r)
       expect([e.length, e.looping?, e.seed, e.align, e.controls.map(&:name)]).to eq([1r, true, 3, :launch, [:cc1]])
       expect(e.named?).to eq(false)
-      expect(riff.edit(velocity: 0.6).to_ruby).to eq('seq(C4, !E4, G4.n4).n8.vel(0.6).loop') # (clip-editor-2: seq where it fits)
+      expect(riff.edit(velocity: 0.6).to_ruby).to eq('seq(C4, !E4, G4.n4, key: :c).n8.vel(0.6).loop') # (clip-editor-2: seq where it fits)
       expect(e.to_ruby).to start_with('events(') # (controller lanes)
     end
 

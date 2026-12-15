@@ -293,13 +293,13 @@ RSpec.describe('UI::Tiles KEYS mode', :aggregate_failures) do
     @term.type('x', delay: 0.15)
     @term.type('3', delay: 0.15)
     @term.type('c', delay: 0.15)
-    expect(@term.wait_for('seq(C3, D3, E3.n4).n8')).to eq(true), @term.text
+    expect(@term.wait_for('seq(C3, D3, E3.n4, key: :c).n8')).to eq(true), @term.text
     @term.write("\r")
     expect(@term.wait_for(' REPL ')).to eq(true)
-    expect(@term.wait_for('t> seq(C3, D3, E3.n4).n8')).to eq(true), @term.text
+    expect(@term.wait_for('t> seq(C3, D3, E3.n4, key: :c).n8')).to eq(true), @term.text
     @term.type("\r")
     expect(@term.wait_for(/=> #<Seq\(n2: C3@0\+n8, D3@1\/8\+n8, E3@1\/4\+n4\)>/)).to eq(true), @term.text
-    expect(@keyboard.clip.to_ruby).to eq('seq(C3, D3, E3.n4).n8')
+    expect(@keyboard.clip.to_ruby).to eq('seq(C3, D3, E3.n4, key: :c).n8')
     expect(out.sounding).to be_empty
   end
 
@@ -367,8 +367,8 @@ RSpec.describe('UI::Tiles KEYS mode', :aggregate_failures) do
     @term.type('v', delay: 0.15)
     @term.type('w', delay: 0.15)
     expect(wait_until { lead_changes.call > before }).to eq(true), @term.text
-    expect(@keyboard.clip.to_ruby).to eq('seq(F3).n8.loop')
-    expect(@term.wait_for('swap: seq(F3).n8.loop loops into :lead')).to eq(true), @term.text
+    expect(@keyboard.clip.to_ruby).to eq('seq(F3, key: :c).n8.loop')
+    expect(@term.wait_for('swap: seq(F3, key: :c).n8.loop loops into :lead')).to eq(true), @term.text
   end
   it 'plays the loaded flow with Space in NAV (the transport toggle), as a take line' do
     @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false,
@@ -525,7 +525,7 @@ RSpec.describe('UI::Tiles KEYS mode', :aggregate_failures) do
     expect(@term.text).to include('next note n8')
     @term.write("\r")
     expect(wait_until { @keyboard.clip }).to be_truthy, @term.text
-    expect(@keyboard.clip.to_ruby).to eq('seq(C3, D3.n2, E3.n2, F3).n8')
+    expect(@keyboard.clip.to_ruby).to eq('seq(C3, D3.n2, E3.n2, F3, key: :c).n8')
     expect(@tiles.tiler.layout.zoom).to be_nil # (z was a note, not NAV's zoom)
     expect(@tiles.mode_problems).to eq([])
   end

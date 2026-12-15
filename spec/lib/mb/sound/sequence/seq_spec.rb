@@ -22,7 +22,7 @@ RSpec.describe(MB::Sound::Sequence::Seq) do
     end
 
     it 'prints back as written and names the chord form in errors' do
-      expect(MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3]).n8.to_ruby).to eq('seq([C3, E3, G3]).n8')
+      expect(MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3]).n8.to_ruby).to eq('seq([C3, E3, G3], key: :c).n8')
       expect { MB::Sound.seq(:foo) }.to raise_error(ArgumentError, /an Array of notes for a chord \(\[C3, E3, G3\]\)/)
       expect { MB::Sound.seq([]) }.to raise_error(ArgumentError, /at least one note/)
     end

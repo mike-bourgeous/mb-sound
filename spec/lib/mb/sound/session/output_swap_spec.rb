@@ -116,11 +116,12 @@ RSpec.describe(MB::Sound::Session::OutputSwap, :aggregate_failures) do
         MB::Sound.bg(:hum, 220.hz.sine.at(0.01), on: :now)
       }.to output(//).to_stdout
       four = MB::Sound::NullOutput.new(channels: 4, sleep: false)
-      expect { MB::Sound.use_output(four) }.to raise_error(ArgumentError,
+      # (the tr909 track's knobs per drum are part of the set: kit-tune-1)
+      expect { MB::Sound.use_output(four) }.to raise_error(ArgumentError, Regexp.new(Regexp.escape(
         "The output can't change in place (the new output has 4 channels and this session plays 2), so a new session would start: " \
         'Stop the background players first: :hum is playing (stop :hum, fade: 0 stops it at once; panic stops everything; ' \
-        'players still fading out after a stop end with the old session); the new session starts without the set too (1 track (:drums)); ' \
-        'choose the output before building a set')
+        'players still fading out after a stop end with the old session); the new session starts without the set too (1 track (:drums) and 37 knobs (:"drums/tune", '
+      ) + '.*choose the output before building a set\\z'))
       expect(four).to be_closed # (refused: nothing took it)
 
       session = MB::Sound::Session.default
@@ -129,7 +130,7 @@ RSpec.describe(MB::Sound::Session::OutputSwap, :aggregate_failures) do
       wait_until!('the stop to fade') { session.players[:hum].to_s.include?('(fading out)') }
       four = MB::Sound::NullOutput.new(channels: 4, sleep: false)
       expect { MB::Sound.use_output(four) }.to output(
-        /\Ause_output started a new session \(the output couldn't change in place: the new output has 4 channels and this session plays 2\) without the set: 1 track \(:drums\) and 1 player \(:hum\) dropped/
+        /\Ause_output started a new session \(the output couldn't change in place: the new output has 4 channels and this session plays 2\) without the set: 1 track \(:drums\), 37 knobs \(.*\), and 1 player \(:hum\) dropped/
       ).to_stderr
       expect(session).to be_closed
       expect { expect(MB::Sound.bg(:drums)).to be_nil }.to output(/bg :drums: there is no track :drums now: it went with the old session/).to_stderr

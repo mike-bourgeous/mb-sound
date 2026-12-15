@@ -22,6 +22,8 @@ module MB
         include Named
         include PlayedBy
         include Clocked
+        include Keyed
+        prepend Keyed::Operands
 
         # Velocity for events that don't specify one (roughly MIDI velocity 96).
         DEFAULT_VELOCITY = 0.75
@@ -118,6 +120,7 @@ module MB
         def initialize(events, length: nil, loop: false, seed: 0, align: :timeline, variations: [], performed: false, values: nil, controls: nil)
           @instrument = nil # (see PlayedBy)
           @clock = nil # (see Clocked)
+          @key = nil # (see Keyed: the key it is written in)
           @carried_meta = nil # (Meta::Carrier, through Named)
           @provenance = nil # (Provenance::Readers, through Named: an importer's)
           # (set later, all nil until used, so every clip keeps one object
@@ -125,6 +128,7 @@ module MB
           # document (GraphIO::Loader); otherwise a `:performance` warning,
           # "Clip reached 8 shape variations")
           @name = nil
+          @repeated_loop = nil
           @source = nil
           @derivation = nil
           @graph_recipe = nil
@@ -335,8 +339,36 @@ module MB
         #   #rotate).
         #
         #     bg :ball, bounce_hits(3.beats).loop(align: :launch).synth { |v| ... }
-        def loop(seed: @seed, align: @align)
+        #
+        # With a count, `clip.loop(4)` plays it that many times, then ends:
+        # #repeat (take-friction-2; the maintainer, 2026-12-14: "Mean
+        # repeat(n)"), with no note about the loop ending, since the count
+        # says so.
+        def loop(count = nil, seed: @seed, align: @align)
+          return repeated(count) unless count.nil?
           Clip.new(@events, length: @length, loop: true, seed: seed, align: align, variations: @variations, performed: @performed, values: @values, controls: @controls)
+        end
+
+        # The number of times #repeat played a looping clip in this one (a
+        # finite clip that #bg and #swap say will stop), or nil.
+        attr_reader :repeated_loop
+
+        # Marks this clip as +count+ repeats of a loop (see #repeated_loop).
+        # Returns self.
+        def mark_repeated_loop(count)
+          @repeated_loop = count
+          self
+        end
+        protected :mark_repeated_loop
+
+        # The note #bg and #swap print when given a clip #repeat made from a
+        # loop (it stops after its repeats), or nil.  Not at #repeat itself:
+        # inside seq(...) the repeats are parts of a longer clip, usually
+        # looped (`seq(a.repeat(4), b.repeat(2)).loop`), where it was noise
+        # (take-friction-2).
+        def self.finite_note(clip)
+          n = clip.is_a?(Clip) && clip.repeated_loop or return nil
+          "#{clip} plays #{n} time#{'s' unless n == 1} and stops: repeat made a finite clip of a loop; call .loop on it to keep looping"
         end
 
         # Returns a non-looping clip that plays this clip followed by +other+
@@ -372,11 +404,12 @@ module MB
         protected :first_cycle_events
 
         # Returns a non-looping clip that plays this clip +count+ times in a
-        # row.  Repeating a looping clip warns, since the result is finite;
-        # call #loop on the result to keep it looping.
+        # row.  A repeated looping clip is marked (#repeated_loop), so #bg
+        # and #swap say it will stop (Clip.finite_note); call #loop on the
+        # result to keep it looping.
         def repeat(count)
-          warn "repeat makes a finite clip, so #{self} will stop looping; call .loop on the result to keep looping" if @loop
-          repeated(count)
+          out = repeated(count)
+          @loop ? out.mark_repeated_loop(count) : out
         end
         alias * repeat
 
@@ -1737,7 +1770,7 @@ module MB
         end
 
         # Returns a non-looping clip that plays this clip +count+ times in a
-        # row, without #repeat's warning for looping clips.
+        # row, unmarked (see #repeat).
         def repeated(count)
           raise ArgumentError, "Repeat count must be a positive Integer (got #{count.inspect})" unless count.is_a?(Integer) && count > 0
           # Variations and cycle conditions unroll: copy c plays cycle c's

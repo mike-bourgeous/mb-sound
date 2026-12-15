@@ -163,6 +163,29 @@ module MB
       # outside its runtime subset; `it` was refused); older documents had
       # no effect blocks (a set holding one couldn't be saved), so nothing
       # older changes.
+      # Format 28 (kit-tune-1, 2026-12-13): a track playing a kit entry
+      # given settings its knobs don't hold saves the entry as Ruby
+      # (`track :drums, drums, L.kit.tr909.transpose(2)`; the tune and
+      # voice settings save as the track's knob lines, so a plain
+      # `L.kit.tr909.tune(-6)` still saves as :tr909); older mb-sound
+      # refuses L.kit in documents, and older documents had no such
+      # entries, so nothing older changes.
+      # Format 29 (seq-key-1, 2026-12-14; the maintainer: "seq(...) takes
+      # the current session key ... seq(..., key: :f) is in key F", and for
+      # documents "Use consistent behavior, no special cases for sets
+      # here"): clips carry the key they are written in (Sequence::Keyed)
+      # and play transposed into the session key.  A seq of notes without
+      # key: is written in the key where it is read, in a document as in
+      # the console, so a seq of notes always prints its key
+      # (`seq(F3, A3, key: :f)`, `key: :c`, `key: nil` for an atonal one,
+      # `events(..., key: :f)`, `.key(:f, :major)`).  Older documents read
+      # the same way (no special case), so they play as they did in the key
+      # they are loaded in.  Older mb-sound refuses key:.
+      # Format 30 (seq-key-2, 2026-12-14; the maintainer: "Real keys after
+      # A/B"): set documents say the session key (`key :a, :minor`
+      # after `bpm`, `key :c, :major` too: "Always write it"), since their clips are written
+      # in keys and move into the session's; older mb-sound refuses `key`
+      # in sets, and older sets start in whatever key the session has.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -194,6 +217,9 @@ module MB
         25 => :seq_literals,
         26 => :midi_params,
         27 => :fx_blocks,
+        28 => :kit_entries,
+        29 => :clip_keys,
+        30 => :set_keys,
       }.freeze
       FORMAT = FORMATS.keys.max
 

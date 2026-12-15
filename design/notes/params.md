@@ -9,6 +9,7 @@
 - Declare with `MB::Sound::Param` (knobs, options, document `param`/`knob` lines, rack knobs): units from values (`2400.hz`, `-12.db`), `(lo..hi).at(default)` ranged defaults, `Param::Scale` for positions.
 - Read moving values through `MB::Sound::ValueSource` (`value_at(pos, frame:, transport:, stream:)`); checks run at declaration, load, build, and turn, never per sample.
 - Guard `spec/lib/mb/sound/param_guard_spec.rb` checks every declaration in lib/, presets/, and bin/.
+- A number the code wrote or left at its default gets its range from `Param.value_range(name, value, range, method:)` / `Param.for_value` (`param/settings.rb`: names table, time names, `Param::Settings` for DSL settings, envelope points, else a :guess); arrow keys step times and frequencies by `Param::KEY_RATIO` (`Param.key_step`, `UI::KnobTurns.turned`).
 
 The summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
 
@@ -97,6 +98,14 @@ Formulas are the ones the kernels and the controller map used: `value` is `lo * 
 ## Unit values on plain-number knobs (sd-ux-fixes-1, 2026-11-13)
 
 A preset's params are plain-number knobs (`cutoff 2400.0`), and help :knobs teaches `turn :cut, 3000.hz`; a Pitch on such a knob used to be followed as a 3 kHz sine, limited to the knob's bottom, silently.  `Session::Knobs#knob_value` now reads a unit value of another type than the knob's by the knob's implied unit (`Param.implied_unit`: the spec's unit, else the names table's for its name or a time name like `sweep_time`, the same rule the inspector shows units by): a Pitch on an Hz knob is its frequency, a Length on a seconds knob its seconds; anything else is refused through `MB::Sound.live_error` ("nothing was changed").  A typed value follows as a signal only with `follow:`; tagged signals (`v.freq`) follow as before.  Converting (rather than refusing) is the conservative choice, open to the maintainer.  Sweep: `knob_units_sweep_spec.rb` over every presets/ document's params.  The names table gained `morph` (0..1).
+
+## Ranges for a code's numbers (live-params-1, 2026-12-14)
+
+One function gives a number the code wrote (a `bind`, the inspector's entries) or left at its default its range and curve: `Param.value_range(name, value, range = nil, method: nil)` returns `[(lo..hi).at(value), from]` (`Param.for_value` the first; moved from `LiteralBinding.knob_default`, which its callers no longer use).  Order: a declared range (:declared); the names table (:names); a time name (:time: every time reaches 0.1 ms..10 s, tuner-fixes-2's rule); `Param::Settings` (:setting, `lib/mb/sound/param/settings.rb`: a DSL method's own setting, then the name alone; the live-params-1 audit's 93 continuous settings without range metadata, from a compressor's knee and makeup to a reverb's room size, a tremolo's floor, a resonator's beat, chebyshev amounts; 18 left are counts, sample rates, Ranges, or arithmetic operands); envelope points (:envelope); else 0..4x the value (:guess).  The range widens to hold the value.
+
+A tempo length (a `Sequence::Duration`, `3.n16`) gets the :musical kind instead (the maintainer, 2026-12-14, for tempo knobs: "Stepped musical values: 1/64 to 1 bar, straight, dotted, triplet; one value per detent"): `Param.musical_lengths`, the straight, dotted, and triplet notes from 1/64 to a whole note in order (19), as a list of choices with the value added where it isn't one, so a position step of one choice is one detent.
+
+Arrow keys (`UI::KnobTurns.turned`) step a time or frequency knob (`Param.ratio_kind?`: typed seconds or Hz, or a plain number its name implies them for, `filter_decay`, `cutoff`) by a ratio of its value, `Param::KEY_RATIO` (a quarter tone, 2.9%; Shift a tenth of that), instead of 2% of its position: his note "tune within 50ms or better at 750ms" (2026-12-13); at 750 ms a press was +194 ms along a 0.1 ms..10 s exp range and +40 ms along a declared linear 0.01..2 s one, now 22 ms (2.2 ms fine).  A value at zero steps its position (a ratio can't leave zero).  Surfaces' faders and encoders keep position steps (10-bit fader 8.5 ms, 14-bit encoder 0.5 ms at 750 ms: fine already).
 
 ## Guard
 

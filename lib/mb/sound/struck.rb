@@ -114,7 +114,7 @@ module MB
       # or the preset's home note.
       def strike_clip(name, pitches)
         notes = pitches.empty? ? [home_note(name)] : pitches.map { |p| p.is_a?(Numeric) ? Note.new(p) : p }
-        MB::Sound.seq(notes.length == 1 ? notes[0] : notes).n4
+        MB::Sound.seq(notes.length == 1 ? notes[0] : notes, key: nil).n4
       end
 
       # The struck preset for library Entry +entry+ (a :struck entry, or a

@@ -95,6 +95,18 @@ module MB
             :tone
           end
 
+          # (its mirror is the Tone's Ruby kernel, whose tolerance depends on
+          # the wave: complex shapes within 1e-15 across platforms;
+          # plan-check-tolerance-1)
+          def mirror_kernels = MIRROR_KERNELS
+
+          MIRROR_KERNELS = [:tone].freeze
+
+          def mirror_tolerance
+            # (the Tone's private method the :tone entry's check calls)
+            @tone.__send__(:kernel_tolerance)
+          end
+
           # The Tone's Ruby path on the same inputs.
           def run_ruby(env, count)
             reset = @reset && env[@reset] # nil once the input ended

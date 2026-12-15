@@ -185,7 +185,7 @@ RSpec.describe(MB::Sound::MIDI::Transform::Arp, :midi_transforms) do
 
     it 'prints and saves as written on a clip' do
       clip = MB::Sound.seq([MB::Sound::C3, MB::Sound::E3, MB::Sound::G3]).n1.loop.arp(:updown, [1.n4, 1.n8])
-      expect(clip.to_ruby).to eq('seq([C3, E3, G3]).n1.loop.arp(:updown, [1.n4, 1.n8])')
+      expect(clip.to_ruby).to eq('seq([C3, E3, G3], key: :c).n1.loop.arp(:updown, [1.n4, 1.n8])')
       expect(clip.events.map(&:start).first(4)).to eq([0r, 1/4r, 3/8r, 5/8r])
     end
   end

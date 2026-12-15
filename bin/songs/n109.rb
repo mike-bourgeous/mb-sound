@@ -254,6 +254,9 @@ module MB::Sound
     v = variant || (version == 1 ? 0 : 1)
     raise ArgumentError, "variant must be 0..1 (got #{v.inspect})" unless v.is_a?(Numeric) && (0..1).cover?(v)
 
+    # (the song's key, before its clips are made: its seqs are written in it,
+    # Sequence::Keyed, so `key` changes later move them; seq-key-2)
+    key :f, :phrygian
     seed 109
     parts = n109_parts
     bpm 174

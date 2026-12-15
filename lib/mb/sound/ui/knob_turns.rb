@@ -50,12 +50,47 @@ module MB
         # their negatives) gives a knob at +value+ with Knob::Spec +spec+:
         # +step+ along the knob's curve (so a cutoff moves evenly in pitch),
         # within the range; stepped knobs (Integer ranges) move one step.
+        # Times and frequencies (Param.ratio_kind?) step by a ratio of
+        # their value instead (Param.key_step: a semitone a press, a tenth
+        # of one fine; live-params-1, his "tune within 50ms or better at
+        # 750ms": a position step along 0.1 ms..10 s was 26% of the value).
         def self.turned(spec, value, step)
           param = spec.respond_to?(:param) ? spec.param : nil
+          return musical_step(spec, value, step) if param.respond_to?(:type) && param.type == :duration
           if param.respond_to?(:stepped?) && param.stepped?
             return (value.to_f.round + (step <=> 0)).clamp(spec.range.begin, spec.range.end).to_f
           end
+          if Param.ratio_kind?(param, spec, spec.respond_to?(:name) ? spec.name : nil) && (to = Param.key_step(value, step / STEP))
+            return Float(TurnGesture.number(spec.clamp(to)))
+          end
           Float(TurnGesture.number(spec.clamp(spec.value((spec.position(value) + step).clamp(0.0, 1.0)))))
+        end
+
+        # One press on a knob of tempo lengths (a Duration-typed knob: a
+        # bound tempo literal, LiteralBinding.knob_ranged) moves its +value+
+        # (whole notes) to the next musical length in +step+'s direction,
+        # fine or coarse alike (Param.musical_lengths: straight, dotted,
+        # triplet, 1/64 to a bar; take-friction-3, the maintainer's
+        # "Stepped musical values ... one value per detent"), within the
+        # knob's range.  A value between lengths goes to the next one past
+        # it.
+        def self.musical_step(spec, value, step)
+          lengths = Param.musical_lengths.map { |d| d.whole_notes.to_f }
+          v = value.to_f
+          to = step.positive? ? lengths.find { |x| x > v + 1e-9 } : lengths.reverse.find { |x| x < v - 1e-9 }
+          to ||= v
+          spec.respond_to?(:clamp) ? Float(spec.clamp(to)) : to
+        end
+
+        # +value+ of a knob with Knob::Spec +spec+ as a turn line writes it:
+        # a tempo length as one (3.n16, from whole notes), else the number
+        # (TurnGesture.number).
+        def self.value_text(spec, value)
+          param = spec.respond_to?(:param) ? spec.param : nil
+          if param.respond_to?(:type) && param.type == :duration
+            return RubyValue.text(Sequence::Duration.new(Rational(value.to_f).rationalize(Rational(1, 1_000_000))))
+          end
+          TurnGesture.number(value)
         end
 
         # A turn key: starts or extends the gesture on the picked knob
@@ -220,7 +255,7 @@ module MB
           v, = shown_value(state, kn, k)
           to = KnobTurns.turned(k.spec, v, step)
           return nil if to == v.to_f
-          set(state, kn, to.to_f == to.round ? to.round : to)
+          set(state, kn, to.to_f == to.round ? to.round : to, k.spec)
         end
 
         # The gesture's Commit now (another key), as an Array (empty
@@ -237,9 +272,9 @@ module MB
         def remember(state, g) = carry(state, g.knob, g.value)
 
         # A `turn` line setting knob +kn+ to +value+.
-        def set(state, kn, value)
+        def set(state, kn, value, spec = nil)
           carry(state, kn, value)
-          v = TurnGesture.number(value)
+          v = spec ? KnobTurns.value_text(spec, value) : TurnGesture.number(value)
           PaneKeys::Turn["turn #{kn.inspect}, #{v}", "#{kn} #{v}"]
         end
 

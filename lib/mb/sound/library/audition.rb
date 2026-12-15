@@ -208,7 +208,7 @@ module MB
         # after them (the tuner auditions a synth on its reference's note).
         def on_note(entry, note, label: nil)
           n = note.is_a?(Note) ? note : Note.new(note.to_i)
-          clip = MB::Sound.seq(*Array.new(NOTE_REPEATS, n.number)).n4
+          clip = MB::Sound.seq(*Array.new(NOTE_REPEATS, n.number), key: nil).n4
           path = label || (entry.head_path rescue entry.name.to_s)
           Playable.wrap(entry.(clip), "#{path} playing #{n.name} #{NOTE_REPEATS} times", true, "an instrument on one note: audition #{path}, note: #{n.name}")
         end

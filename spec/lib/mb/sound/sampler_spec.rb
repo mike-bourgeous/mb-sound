@@ -355,6 +355,90 @@ RSpec.describe(MB::Sound::Sampler, :aggregate_failures) do
       expect(mono.data).to eq(make.().mono.bounce(2.n16, bpm: 120, channels: 1).data)
     end
 
+    # bounce-width-1 (the maintainer's pick, 2026-12-13: "bounce follows
+    # the graph"): a default bounce of a stereo graph was one channel, the
+    # left channel before fx-recipes-1 and the mixdown after it
+    describe 'width by default (bounce follows the graph)' do
+      let(:stereo) { -> { 110.hz.saw.at(0.25).pan(-0.5) } }
+      let(:mono) { -> { 110.hz.saw.lp4(900).at(0.25) } }
+
+      it 'bounces a mono graph to a mono Sample, the same samples as channels: 1, in every form' do
+        one = MB::Sound.bounce(mono.(), 0.1.seconds, channels: 1)
+        [
+          MB::Sound.bounce(mono.(), 0.1.seconds),
+          MB::Sound.bounce(0.1.seconds) { mono.() },
+          mono.().bounce(0.1.seconds),
+        ].each do |s|
+          expect(s.channel_count).to eq(1)
+          expect(s.data).to eq(one.data)
+        end
+      end
+
+      it 'bounces a stereo graph to a stereo Sample in every form' do
+        two = MB::Sound.bounce(stereo.(), 0.1.seconds, channels: 2)
+        expect(two.data(0)).not_to eq(two.data(1))
+        [
+          MB::Sound.bounce(stereo.(), 0.1.seconds),
+          MB::Sound.bounce(0.1.seconds) { stereo.() },
+          stereo.().bounce(0.1.seconds),
+        ].each do |s|
+          expect(s.channel_count).to eq(2)
+          expect(s.data).to eq(two.data)
+        end
+      end
+
+      it 'keeps channels: 1 as the mixdown and channels: 2 as the upconvert' do
+        down = MB::Sound.bounce(stereo.(), 0.1.seconds, channels: 1)
+        expect(down.channel_count).to eq(1)
+        expect(down.data).to eq(MB::Sound.bounce(stereo.(), 0.1.seconds).mono.data)
+        up = MB::Sound.bounce(mono.(), 0.1.seconds, channels: 2)
+        expect(up.channel_count).to eq(2)
+        expect(up.data(0)).to eq(up.data(1))
+      end
+
+      it "keeps a stereo Sample's channels and a Sample's mono graph mono" do
+        s = MB::Sound.bounce(stereo.(), 0.1.seconds)
+        expect(MB::Sound.bounce(s, 0.1.seconds).channel_count).to eq(2)
+        expect(MB::Sound.bounce(s.mono, 0.1.seconds).channel_count).to eq(1)
+      end
+
+      it 'keeps two channels when something past the graphs made them differ (a panned track)' do
+        s = MB::Sound.bounce(2.bars) {
+          MB::Sound.track(:a, pan: -0.5) { |v| v.hz.saw * v.env }
+          MB::Sound.bg(:a, MB::Sound.seq(MB::Sound::C4).n4.loop)
+          nil
+        }
+        expect(s.channel_count).to eq(2)
+        expect(s.data(0)).not_to eq(s.data(1))
+        plain = MB::Sound.bounce(2.bars) {
+          MB::Sound.track(:a) { |v| v.hz.saw * v.env }
+          MB::Sound.bg(:a, MB::Sound.seq(MB::Sound::C4).n4.loop)
+          nil
+        }
+        expect(plain.channel_count).to eq(1)
+        expect(plain.peak).to be > 0.1
+      end
+
+      it 'bounces a graph wider than stereo to as many channels; the block form says the mix is narrower' do
+        four = -> { MB::Sound::GraphNode::Channels.new([110.hz.saw, 220.hz.saw, 330.hz.saw, 440.hz.saw].map { |t| t.at(0.1) }) }
+        s = MB::Sound.bounce(four.(), 0.05.seconds)
+        expect(s.channel_count).to eq(4)
+        expect(s.data(3)).to eq(MB::Sound.bounce(440.hz.saw.at(0.1), 0.05.seconds).data(0))
+        expect { MB::Sound.bounce(0.05.seconds) { four.() } }.to raise_error(MB::Sound::Session::WideGraph, /4 channels/)
+      end
+
+      it 'records the widest graph a Session played' do
+        session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, realtime: false)
+        expect(session.widest_graph).to eq(0)
+        session.add(100.hz.sine, on: :now)
+        expect(session.widest_graph).to eq(1)
+        session.add(100.hz.sine.pan(0.2), on: :now)
+        expect(session.widest_graph).to eq(2)
+      ensure
+        session&.close
+      end
+    end
+
     # alloc-2: the capture output's #channels returned everything captured
     # so far, hstacked, and the Session reads #channels every buffer (its
     # CUE channel count), so a 16-bar bounce took 37 s instead of 1.7 s

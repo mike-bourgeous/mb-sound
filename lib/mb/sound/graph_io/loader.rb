@@ -389,7 +389,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm meter master_gain quant master bus track sidechain wire scene mutes section flow meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track sidechain wire scene mutes section flow meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -427,7 +427,11 @@ module MB
                 end
               end
             }
-            @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call
+            # (the document's knob lines are the user's: no patch change in
+            # this load drops one or moves it to an instrument's value;
+            # take-friction-3, Arrangement::TrackKnobs.owning)
+            owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
+            Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
           end
           @document.knob_nodes = @knob_nodes
           @document.session = @session

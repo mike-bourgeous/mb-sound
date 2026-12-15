@@ -51,6 +51,13 @@ module MB
           @wake = ConditionVariable.new
         end
 
+        # Sets +kind+'s limit to +rate+ updates a second per control (nil:
+        # none), for values queued from now (a surface's motor follow rate).
+        def set_rate(kind, rate)
+          @lock.synchronize { @rates = @rates.merge(kind => rate) }
+          nil
+        end
+
         # A 14-bit NRPN +number+ (0..16383; or [MSB, LSB]) on +channel+
         # (1..16) to +value+ (0..16383): CC 99, 98, 6, 38.
         def nrpn(channel, number, value, kind: nil)

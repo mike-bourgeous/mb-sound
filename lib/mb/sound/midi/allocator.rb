@@ -742,8 +742,16 @@ module MB
             end
             broadcast(e)
 
-          when :choke, :glide
-            # Allocation events from another allocator's lane mean nothing here
+          when :choke
+            # Another allocator's lane (a synth in each lane of a synth:
+            # `it.synth { L.inst.house_bass(it) }`) choked its note, whose
+            # note-off then never comes: end the key here (take-friction-2;
+            # before, ignored, so a mono lane's note stack kept every choked
+            # note and fell back to them: held notes)
+            @mono ? mono_choke(e) : choke_key(e)
+
+          when :glide
+            # Glides from another allocator's lane mean nothing here
 
           else
             broadcast(e)
@@ -1156,6 +1164,37 @@ module MB
             send_to(voice, Event.note_off(voice.note, channel: channel, time: time))
             voice.state = :released
             voice.off_seq = next_seq
+          end
+        end
+
+        # A :choke event +e+ on the input (another allocator's lane): chokes
+        # the lanes playing its key (sounding or released) and forgets its
+        # held note-ons, whose note-offs won't come.
+        def choke_key(e)
+          key = [e.channel, e.note]
+          @held.delete(key)
+          @voice_states.each do |v|
+            choke(v, e.time) if (v.state == :sounding || v.state == :released) && v.key == key
+          end
+        end
+
+        # Mono mode's #choke_key: drops the key's note-ons from the note
+        # stack; a sounding one hands over to the next held note (legato,
+        # as a note-off would) or is choked when none is left, and a
+        # released lane of the key is choked.
+        def mono_choke(e)
+          key = [e.channel, e.note]
+          voice = @voice_states[0]
+          playing = @playing && [@playing.channel, @playing.note] == key
+          @stack.reject! { |x| x.channel == e.channel && x.note == e.note }
+          if playing && !@stack.empty?
+            send_to(voice, Event.note_off(@playing.note, channel: @playing.channel, time: e.time))
+            mono_play(voice, mono_target, e.time, legato: true)
+          elsif playing || (voice.state == :released && voice.key == key)
+            @playing = nil
+            send_to(voice, Event.choke(e.note, channel: e.channel, time: e.time))
+            voice.state = :choking
+            voice.choke_end = e.time + @choke_time
           end
         end
 

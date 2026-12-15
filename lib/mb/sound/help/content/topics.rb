@@ -664,10 +664,18 @@ module MB
         plus `half_open_hat`, `hat_swish`, `ride_shank`, `crash3`, chokes,
         and tom rims, each kit playing what it has for them (a 909's open
         hat for a half-open one; the acoustic kits' rack tom for GM's high
-        tom).  Tune one in semitones on its track with its knob (`track
-        :drums, kit(:jazz)`, then `turn :"drums/tune", -3`: every drum
-        lower, each key the same drum); the machines' voices have tune
-        knobs of their own, in Hz (`tr909(clip, kick: { tune: 50 })`).
+        tom).
+
+        Tune any kit on the line that makes it: `track :drums,
+        L.kit.tr909.tune(-6)` (semitones; every drum lower, each key still
+        the same drum; also `kit(:jazz, tune: -3)`, `tr808(clip, tune:
+        -6)`), a drum's own settings without a clip: `L.kit.tr909.(kick: {
+        tune: 45, decay: 0.8 })`; they chain (`.tune(-6).(kick: { decay:
+        0.8 })`).  `.transpose(2)` moves the notes instead, so each rhythm
+        plays the drum 2 keys away (as `grid(...).transpose(2)` does).  On
+        a track these are where its knobs start: `turn :"drums/tune", -3`
+        for the whole kit, `turn :"drums/kick/decay", 1.2` for one drum
+        (every voice's settings: tune, decay, tone, level, ...).
       TEXT
       commands :tr808, :tr909, :kit, :drum_kit, :grid, :euclid
       note :drums
@@ -686,6 +694,12 @@ module MB
       end
       example 'a swung beat back as grids (print the to_grid alone to see them)' do
         bg :try, tr808(grid(16, kick: 'x.....x...x.....', snare: '....x..x....x.x.', hat: 'x' * 16).swing(0.6).loop.to_grid.kit).at(-14.db)
+      end
+      example 'a 909 tuned down, its kick longer, on a track with knobs per drum' do
+        track :try_drums, L.kit.tr909.tune(-6).(kick: { decay: 0.9 }), q: 1
+        level :try_drums, -16.db
+        bg :try_drums, grid(16, kick: 'X...x...x...x...', clap: '....X.......X...', hat: 'x.x.x.x.x.x.x.x.').loop
+        turn :"try_drums/kick/decay", 0.3, over: 4.bars
       end
       example 'the 909 with the fitted kick' do
         bg :try, kit(grid(16, kick: 'X...X...X...X...', clap: '....X.......X...', hat: '..x...x...x...x.').loop) { borrow :fit909_kick; tr909 except: :kick }.at(-16.db)
@@ -851,7 +865,9 @@ module MB
     Help.topic :sampler, 'Sampler: bounce, slice, chop', group: :sound do
       about <<~TEXT
         Samples are sounds in memory: `Sample['kick.flac']`, `bounce(graph,
-        2.bars, bpm:)` (any graph, offline, at its own tempo),
+        2.bars, bpm:)` (any graph, offline, at its own tempo, as wide as
+        the graph: a stereo graph gives a stereo Sample, and
+        `channels: 1` mixes it down),
         `capture_audio(4.bars)` (the master bus or a node, live), or
         `breakbeat(:jungle)` (a synthesized break that ships with mb-sound,
         two bars at 138.75 BPM).  `play rec` plays one, `play
@@ -1406,9 +1422,15 @@ module MB
         the result prints as `seq(...)` when its notes fit one (else
         `events(...)` with note names) to edit by hand (the clip editor's
         lines, `ui.edit :bass`).
+        A seq of notes is written in the session key's root when made
+        and plays moved by the nearest interval when the key changes
+        (`key :d` plays a riff written in F 3 semitones down); `seq(...,
+        key: :f)` or `riff.key(:f)` says its key, `riff.key(:f, :major)`
+        also maps its degrees into the session mode, `riff.key(nil)` makes
+        it atonal (never moved), and bare `riff.key` reads it (`help :key`).
       TEXT
       commands :seq, :grid, :events, :rest, :euclid, :melody, :acid, :chord, :arp, :strum, :echo, :scale
-      dsl :loop, :n8, :n16, :transpose, :within, :swing, :humanize, :chance, :every, :reverse, :rotate, :shift, :halftime, :doubletime, :synth, :tone, :amp_env, :swap
+      dsl :loop, :n8, :n16, :transpose, :within, :swing, :humanize, :chance, :every, :reverse, :rotate, :shift, :halftime, :doubletime, :synth, :tone, :amp_env, :swap, :key
       note :sequences
       see :tempo, :sets
       example 'a looping arpeggio' do
@@ -1878,8 +1900,9 @@ module MB
       about <<~TEXT
         `genre :dnb` is a template of a genre: tempo, form, drum grids and
         fills, track roles with suggested presets, scenes, mix targets, and
-        tips.  `genre(:dnb).short.play` plays it, `.setup` makes its tracks,
-        buses, and scenes to play by hand, `.to_ruby` prints it, and a block
+        tips.  `genre(:dnb).short.play` plays it, `.setup` sets its key and
+        makes its tracks, buses, and scenes to play by hand (its seqs are
+        written in its key, so `key :g` later moves them), `.to_ruby` prints it, and a block
         or keywords change any part (:dnb, :jungle, :ambient, :funk, :house,
         :techno).  Templates route roles into buses (`bus :hall, [:reverb,
         :hall, { mix: 1 }]`, `role :pad, ..., send: { hall: -12.db }`, `to:`)
@@ -2325,7 +2348,15 @@ module MB
         compare (held), audition, revert all, A/B, hold 1 s to save as a
         new preset (SHIFT: over the loaded one).  Column 8: fader the
         listening level, encoder the phones, lower key DIM.  A move is
-        one console line (one undo step) when the control stops.
+        one console line (one undo step) when the control stops.  A page
+        is the inspector's settings for that section, most used first; the
+        FX page goes on into TRACK FX.  Marks: `*` no knob yet (the first
+        touch makes one), `#` fixed (a touch says why), `~` each turn
+        rebuilds the track.  Finding settings: `surface.only :decay` (or
+        /tune|pitch/; nothing clears) narrows the pages, shared with the
+        inspector's /; `surface.across :decay` puts one setting of every
+        drum voice on the columns; on a kit, a note you play shows its
+        voice's pages (`surface.follow_notes = false` keeps the page).
         PERFORM and MIX/CUE (the FOCUS keys, user top-left and top-right, cycle DESIGN,
         PERFORM, MIX; both held: PERFORM; their lights on/off, off/on,
         on/on): the bank's seven tracks on the columns, faders their
@@ -2355,7 +2386,11 @@ module MB
         encoder's style and where it came from; a song gives its own after
         its tracks, `surface.rings bass: { cutoff: :highpass }` (kept with
         its set and in saved mappings), and `surface.ring 3, :pan` sets the
-        one under encoder 3.  The unit's own keys
+        one under encoder 3.  Faders glide to values the session changes
+        by itself (arrow keys in the inspector, `turn`, undo, WATCH),
+        positions sent at 50 Hz: `surface.motor_follow = 25` for another
+        rate, `:stepped` for one move every 0.25 s; a fader a hand moved
+        in the last 1.5 s is never moved.  The unit's own keys
         (STORE, LEARN, EDIT, EXIT, PRESET) stay its own (EDIT + PRESET >
         sends its values: taken as a sync); user bottom-right is SHIFT,
         and holding it stops the motors.
@@ -2527,9 +2562,22 @@ module MB
         cycle a `key :a, at: bar(9)` lands on; `help :generative`).  `mode knob(:dark)` walks the modes from Lydian to
         Locrian, one note at a time (`modes(:dorian..:phrygian, by:
         knob(:dark))` for part of the walk).
+        Clips follow too: a seq of notes is written in the key's root
+        when made (`riff.key` reads it) and plays moved by the nearest
+        interval into the key in effect at each note-on (F to D is 3
+        down, F to A 4 up), so `key :d` moves a riff written in F.
+        `seq(..., key: :f)` or `riff.key(:f)` says the key it is written
+        in; `riff.key(:f, :major)` (or `key: [:f, :major]`) also maps its
+        degrees into the session's mode; `riff.key(nil)` keeps it as
+        written (drum lines, offsets).  Notes held across a change keep
+        their pitch.  Grids, kit clips, chops, events(...), imported MIDI,
+        and generators stay as written; a clip through `lock`, `degrees`,
+        or `snap` gives the lock its keys as written.  Genre templates'
+        seqs are written in the template's key, which `.setup` sets.
+        Printed and saved seqs say their key (`seq(C4, E4, key: :c)`).
       TEXT
       commands :key, :mode, :modes, :scale
-      dsl :degrees, :snap, :lock
+      dsl :degrees, :snap, :lock, :key
       note :midi
       see :lock, :params, :sequences
       example 'a riff that follows the key' do
@@ -2537,6 +2585,12 @@ module MB
         riff = seq(C4, D4, E4, G4, A4, G4, E4, D4).n8.loop
         bg :try, riff.stream.lock(:play).synth(voices: 4) { |v| v.hz.triangle * v.env(0.005, 0.2, 0.3, 0.2) }.at(-14.db)
         mode :lydian, on: 2
+      end
+      example 'a riff written in F, moved by key changes' do
+        riff = seq(F3, A3, C4, A3, key: :f).n8.loop
+        bg :try, riff.synth { |v| v.hz.saw.lp4(1200) * v.env(0.005, 0.2, 0.3, 0.2) }.at(-16.db)
+        key :d, on: 2
+        key :a, on: 4
       end
     end
 
@@ -2639,7 +2693,8 @@ module MB
         `render` bounces graphs offline (`render 'drop.flac', from: :drop,
         bars: 8 { song }` renders one section, exactly as in the whole
         song; scripts take `--from drop --to breakdown`, and `--take
-        take.rb` saves a run as a replay script).  No MIDI keyboard?  The tiles'
+        take.rb` saves a run as a replay script; a render is a fresh song
+        in C major unless `key: :d` or `key: [:d, :dorian]` says otherwise).  No MIDI keyboard?  The tiles'
         virtual keyboard (`ui.keys`, see `help :ui`) plays into the same
         input, and Enter there captures; on the sound-design screen, KEYS
         arms the inspected track and `hold`s it (its clip, cue, and wired
@@ -3155,7 +3210,8 @@ module MB
         knob; `design off` puts the screen back).  The inspector shows the
         voice in sections, the way a synth's panel is laid out: SOURCE
         (oscillators, samples, glide), FILTER, AMP (drive, the amp
-        envelope), MOD (LFOs), FX, each envelope in the section it shapes.
+        envelope), MOD (LFOs), FX, each envelope in the section it shapes,
+        then TRACK FX: the track's effect insert (`fx :bass, L.fx.hall`).
         s f a o x jump to a section (again: its next row), n/N step rows,
         Up/Down step every param in screen order (into the next row and
         section, wrapping at the ends), Left/Right turn the knob a
@@ -3167,6 +3223,9 @@ module MB
         this voice and clip can't make heard shows dim, `· not heard here`,
         the reason when picked (a filter envelope's release under a short
         amp release; a legato glide when no notes overlap).
+
+        / finds: only the settings whose name has what you type (Esc
+        clears it; a control surface's DESIGN pages follow the same find).
 
         A number no knob drives (`resonance: 0.25`, an envelope's attack, a
         point of `env([[1, 0.01], [0.6, 0.3]])`, a chained `.curve(release:

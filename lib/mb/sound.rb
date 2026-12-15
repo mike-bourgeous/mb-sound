@@ -335,6 +335,8 @@ require_relative 'sound/io_logger'
 [MB::Sound::Sequence::Clip, MB::Sound::Sequence::Seq, MB::Sound::Sequence::Kit].each { |c| MB::Sound::Sequence::PlayedBy.carry!(c) }
 # ... and the clock they play on (see Sequence::Clocked)
 [MB::Sound::Sequence::Clip, MB::Sound::Sequence::Seq].each { |c| MB::Sound::Sequence::Clocked.carry!(c) }
+# ... and the key they are written in (see Sequence::Keyed)
+[MB::Sound::Sequence::Clip, MB::Sound::Sequence::Seq].each { |c| MB::Sound::Sequence::Keyed.carry!(c) }
 
 # Records the DSL calls that build graphs (GraphNode#to_ruby); loads last so
 # every DSL method exists

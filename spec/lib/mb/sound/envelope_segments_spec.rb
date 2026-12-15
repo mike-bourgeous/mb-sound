@@ -255,6 +255,54 @@ RSpec.describe(MB::Sound::Envelope, 'multi-segment envelopes') do
     end
   end
 
+  # (live-params-2, the maintainer's "holding = constant", 2026-12-14: a
+  # knob at rest costs what a number costs; the runs take a parameter given
+  # as a signal while it holds, bit for bit with the per-sample path)
+  describe 'runs on held signal parameters' do
+    # An ADSR with its times, sustain, and curves given as Constant nodes (or
+    # as the numbers they hold), a gate going high at 0 and low at 6000.
+    def held_env(nodes)
+      v = { attack: 0.25, decay: 0.125, sustain: 0.5, release: 0.0625 }
+      gate = 0.0.constant
+      args = v.transform_values { |x| nodes ? x.constant : x }
+      e = MB::Sound::Envelope.new(**args, gate: gate)
+      [e, gate, args]
+    end
+
+    def render(e, gate, blocks: 120, size: 100, &turn)
+      gate.constant = 1
+      SpecBuffers.join(blocks.times.map { |b|
+        gate.constant = 0 if b == 60
+        turn&.call(b)
+        e.sample(size).dup
+      })
+    end
+
+    it 'gives the same samples as numbers while the signals hold, in C and in the Ruby mirror' do
+      e1, g1, = held_env(false)
+      e2, g2, = held_env(true)
+      numbers = render(e1, g1)
+      held = render(e2, g2)
+      expect(held).to eq(numbers)
+      e3, g3, = held_env(true)
+      expect(MB::Sound::Kernels.with(:ruby) { render(e3, g3) }).to eq(numbers)
+    end
+
+    it 'ends a run where a held parameter moves, as the per-sample path does' do
+      out = %i[c ruby].map { |k|
+        e, g, args = held_env(true)
+        MB::Sound::Kernels.with(k) {
+          render(e, g) { |b|
+            args[:decay].indexed_change(0.25, 37) if b == 30 # (mid-decay, mid-block)
+            args[:sustain].indexed_change(0.75, 11) if b == 45 # (mid-sustain)
+          }
+        }
+      }
+      expect(out[0]).to eq(out[1])
+      expect { MB::Sound::Kernels.with(:check) { e, g, = held_env(true); render(e, g, blocks: 20) } }.not_to raise_error
+    end
+  end
+
   describe MB::Sound::SQ80 do
     it 'converts panel times from the manual chart' do
       expect(MB::Sound::SQ80.time(0)).to eq(0)

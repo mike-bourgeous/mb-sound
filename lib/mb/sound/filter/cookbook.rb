@@ -418,6 +418,11 @@ module MB
         end
       end
 
+      # (the tolerances below are registered for other platforms' libm and
+      # compilers; measured on Linux, gcc 14 and glibc 2.41, 2026-12-14
+      # (plan-check-tolerance-1): 0 differences over all 9 filter types,
+      # 72000 samples of the dynamic loop with moving cutoffs and qualities
+      # and 6000 coefficient sets each; macOS not measured)
       Kernels.register :cookbook, on: Cookbook, as: :set_coefficients, c: :set_parameters_c, ruby: :set_parameters_ruby,
         covers: %w[FastSound.cookbook], tolerance: 1e-9,
         state: %i[@filter_type @sample_rate @center_frequency @db_gain @amp @quality @bandwidth_oct @shelf_slope @omega @b0 @b1 @b2 @a1 @a2]

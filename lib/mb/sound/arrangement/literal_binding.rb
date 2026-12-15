@@ -1,3 +1,5 @@
+require 'prism'
+
 module MB
   module Sound
     class Arrangement
@@ -76,10 +78,40 @@ module MB
           v.is_a?(Numeric) || v.is_a?(Pitch)
         end
 
+        # Settings whose Decibels mean a reduction ({ method => [params] }:
+        # `tremolo(depth: 12.db)` and -12.db are both 12 dB down; a node
+        # there gives the trough's linear gain), so a knob in their place
+        # holds that gain (.normal_value; live-params-2: the knob held 3.98,
+        # 12.db's gain, and the trough went up instead of down).
+        REDUCTIONS = { tremolo: %i[depth], trem: %i[depth], amplitude_modulation: %i[depth], duck: %i[amount], sidechain_duck: %i[amount] }.freeze
+
+        # +value+ of setting +param+ of DSL method +method+ as a knob in its
+        # place holds it: a reduction's Decibels as the trough's gain
+        # (-12.db for 12.db of reduction; REDUCTIONS), else +value+.
+        def self.normal_value(method, param, value)
+          return value unless value.is_a?(Decibels) && REDUCTIONS[method.to_sym]&.include?(param.to_sym)
+
+          (-Decibels.reduction_db(value, param.to_s)).db
+        end
+
+        # Knob node +node+ in the unit of literal +literal+, as the setting
+        # reads it: a length in samples marked as samples, a length in
+        # seconds as seconds (a rate given as a length is its period, a
+        # Dust's or a Drift's), else +node+ (Hz for a Pitch, a gain for
+        # Decibels: what a plain node means there).  live-params-2: a plain
+        # knob for `delay(40.samples)` was read as 40 seconds.
+        def self.signal_of(literal, node)
+          case literal
+          when Length::Samples then node.samples
+          when Length::Seconds then node.seconds
+          else node
+          end
+        end
+
         # Param names that count things (voices, copies, taps, ...): read
         # once while a patch builds, so an Integer given to one is shown
         # read-only, never bound (the maintainer, 2026-10-27).
-        COUNT_NAMES = %i[voices spares count copies taps bands steps stages order lanes size n].freeze
+        COUNT_NAMES = %i[voices spares count copies taps bands steps stages order lanes size n release_at output_channels max_grains seed].freeze
 
         # True for a count-like literal (see COUNT_NAMES; also names the
         # Param names table ranges in Integer steps).
@@ -253,7 +285,14 @@ module MB
           else
             raise Error, "#{param} isn't an argument of #{method}(...) (a setting a chained call gave without a name)"
           end
-          raise not_a_number(param, method, value, call) unless LiteralBinding.literal?(value)
+          # (a tempo length binds as a build knob of the musical lengths: the
+          # patch is given the length while it builds, so each turn
+          # rebuilds; take-friction-3, the maintainer's "Stepped musical
+          # values" for tempo knobs)
+          tempo = value.is_a?(Sequence::Duration)
+          mode = :build if tempo
+          raise not_a_number(param, method, value, call) unless tempo || LiteralBinding.literal?(value)
+          value = LiteralBinding.normal_value(method, arg, value)
           if LiteralBinding.count?(arg, value)
             raise Error, "#{param} of #{method} is a count (#{value}; read once while the patch builds): shown read-only, no knob"
           end
@@ -297,6 +336,12 @@ module MB
           method = call.written || call.name
           name = :"#{voice.name}_#{setting}"
           value = voice.knobs[setting]
+          if value.is_a?(GraphNode::Knob) && value.name
+            # (a drum machine entry's track has a knob per drum setting
+            # already, :"drums/kick/decay"; kit-tune-1)
+            raise Error, "#{name} of #{method} is the track's knob #{value.name.inspect} already: turn #{value.name.inspect}, " \
+                         "#{RubyValue.text(value.value) || value.value}, or learn #{value.name.inspect}"
+          end
           raise not_a_number(name, method, value, nil) unless literal?(value)
           kw = call.kwargs.keys.find { |k| kit_voice_name(kit, call, k) == voice.name } || voice.name
           nth = keys_of(roots, method, all: all).index(key) or raise Error, "#{method} isn't in the track's graph"
@@ -343,14 +388,8 @@ module MB
         def kit_range(t)
           return nil unless t.kind == :call && t.slot[0] == :kw && t.slot[2]&.length == 1 && t.param.to_s.end_with?("_#{t.slot[2][0]}")
           return t.range if t.range
-          setting = t.slot[2][0]
-          v = Param.magnitude(t.value).to_f rescue (return nil)
-          case setting
-          when :tone, :snappy, :punch, :drive, :attack, :sigh then 0.0..1.0
-          when :level then 0.0..2.0
-          when :tune then v.abs < 30 ? -24.0..24.0 : 20.0..2000.0
-          when :decay then Param.name_entry(:decay)&.dig(:range)
-          end
+          # (one rule with a track's kit knobs: Drums::KitSettings.range)
+          Drums::KitSettings.range(t.slot[2][0], t.value)
         end
 
         # [slot, value] for a setting +param+ of +node+ that +call+ (the
@@ -361,6 +400,9 @@ module MB
         def unwritten_slot(call, node, param)
           info = (node.respond_to?(:param_info) ? node.param_info : {}) rescue {}
           shown = info[param]&.value
+          # (a keyword the node doesn't show: its default in the method's
+          # source, a compressor's knee; live-params-1)
+          shown = dsl_defaults(call)[param] if shown.nil? && !call.kwargs.key?(param)
           params = dsl_parameters(call) || []
           if params.any? { |type, n| %i[key keyreq].include?(type) && n == param } ||
               (params.any? { |type, _| type == :keyrest } && !shown.nil? && !positional_names(call).to_a.include?(param))
@@ -582,6 +624,12 @@ module MB
         # The parameters of +call+'s DSL method (Method#parameters, past the
         # recorders), or nil.
         def dsl_parameters(call)
+          dsl_method(call)&.parameters
+        end
+
+        # +call+'s DSL method (a Method or UnboundMethod past the
+        # recorders), or nil.
+        def dsl_method(call)
           name = call.written || call.name
           m = call.receiver.method(name) rescue (return nil)
           m = m.super_method while m.super_method && m.parameters.map(&:first) == %i[rest keyrest block]
@@ -590,51 +638,90 @@ module MB
             m = GraphNode.instance_method(name) rescue (return nil)
             m = m.super_method while m.super_method && m.parameters.map(&:first) == %i[rest keyrest block]
           end
-          m.parameters
+          m
         end
 
-        # The knob default for literal +value+ of param +param+: a ranged
-        # default `(lo..hi).at(value)` from the Param names table (the
-        # value given its unit: seconds for times, Hz for pitches), widened
-        # to hold the value; else a range around it.
-        def knob_default(param, value, range = nil)
-          v = value.is_a?(Pitch) ? value.frequency.to_f.hz : value
-          v = v.to_f if v.is_a?(Length::Samples) || (v.is_a?(Numeric) && !v.is_a?(Length) && !v.is_a?(Decibels))
-          entry = Param.name_entry(param) || envelope_entry(param) || Param.time_entry(param)
-          # (a frequency below the audio band, an lfo's: the rate range)
-          entry = Param.name_entry(:rate) if param == :frequency && Param.magnitude(v).to_f < 20
-          r = range || entry&.dig(:range)
-          if r && !r.begin.is_a?(Float) && !r.begin.is_a?(Integer) && v.is_a?(Float)
-            # (a typed range: the literal in its unit)
-            v = Param.retype(r.begin, v) rescue (r = nil)
+        # { keyword => default } for the keywords of +call+'s DSL method
+        # whose defaults are written as plain literals in its source (a
+        # number, `6.db`, `0.5.seconds`, a Symbol, true or false; nil
+        # defaults and expressions are left out), read once per method with
+        # Prism (never evaluated: unit suffixes are applied by name from
+        # DEFAULT_UNITS).  The settings a call left at their defaults
+        # (live-params-1: the inspector's :default entries).
+        def dsl_defaults(call)
+          m = dsl_method(call) or return {}
+          file, line = m.source_location
+          return {} unless file && line
+
+          DSL_DEFAULTS.fetch([file, line]) do
+            DSL_DEFAULTS[[file, line]] = parse_defaults(file, line)
           end
-          r ||= v.to_f == 0 ? 0.0..1.0 : (v.to_f > 0 ? 0.0..(v.to_f * 4) : (v.to_f * 4)..0.0)
-          lo = Param.magnitude(r.begin)
-          hi = Param.magnitude(r.end)
-          m = Param.magnitude(v)
-          r = (m < lo ? Param.retype(r.begin, m) : r.begin)..(m > hi ? Param.retype(r.end, m) : r.end) if m < lo || m > hi
-          r = r.begin.to_f..r.end.to_f if r.begin.is_a?(Integer) && v.is_a?(Float)
-          r.at(v)
+        rescue StandardError
+          {}
         end
 
-        # Ranges for envelope point literals no names-table entry covers
-        # (sound-design-2's envelope editor): a segment list's times (:t2,
-        # an attack's range), levels (:t2_level, 0..1, widened to hold the
-        # value), and curves (:t2_curve, :release_curve: -60..60 dB).
-        def envelope_entry(param)
-          case param.to_s
-          when /\At\d+\z/ then Param.name_entry(:attack)
-          when /\At\d+_level\z/ then { range: 0.0..1.0 }
-          when /_curve\z/ then { range: -60.0..60.0 }
+        # Unit methods a parsed default may end with (`6.db`).
+        DEFAULT_UNITS = %i[db hz seconds ms samples cents semitones].freeze
+
+        # (see #dsl_defaults; [file, line] => { name => value }, frozen)
+        DSL_DEFAULTS = {}
+
+        # The literal keyword defaults of the method defined at +file+:+line+.
+        def parse_defaults(file, line)
+          found = nil
+          stack = [Prism.parse_file(file).value]
+          until stack.empty?
+            n = stack.pop
+            next unless n.is_a?(Prism::Node)
+            if n.is_a?(Prism::DefNode) && n.location.start_line == line
+              found = n
+              break
+            end
+            stack.concat(n.compact_child_nodes)
           end
+          out = {}
+          found&.parameters&.keywords&.each do |k|
+            next unless k.is_a?(Prism::OptionalKeywordParameterNode)
+            v = literal_default(k.value)
+            out[k.name] = v unless v.nil?
+          end
+          out.freeze
+        end
+
+        # The value of default expression +node+ (a Prism node) when it is a
+        # plain literal, else nil.
+        def literal_default(node)
+          case node
+          when Prism::IntegerNode, Prism::FloatNode then node.value
+          when Prism::RationalNode then node.value
+          when Prism::SymbolNode then node.unescaped.to_sym
+          when Prism::TrueNode then true
+          when Prism::FalseNode then false
+          when Prism::CallNode
+            num = node.receiver
+            return nil unless node.arguments.nil? && DEFAULT_UNITS.include?(node.name)
+            num = num.expression if num.is_a?(Prism::ParenthesesNode) && num.body.nil?
+            n = literal_default(num) or return nil
+            n.is_a?(Numeric) ? n.public_send(node.name) : nil
+          end
+        rescue StandardError
+          nil
         end
 
         # The console line binding Target +t+ on track +track+ (+as+: the
         # knob's name, when it isn't the param's own; see #knob_name).
         def line(track, t, as: nil)
           return "bind #{track.inspect}, #{t.param.inspect}" if t.kind == :document
-          "bind #{track.inspect}, #{t.call_name}: #{t.arg.inspect}#{", nth: #{t.nth}" if t.nth > 0}#{", as: #{as.inspect}" if as}"
+          pair = "#{t.call_name}: #{t.arg.inspect}"
+          # (a call named like one of bind's own options, `.at(...)`, goes
+          # in braces: `bind :t, at: :frequency` read :frequency as a launch
+          # point; surface-hands-on-2's instrument sweep)
+          pair = "{ #{pair} }" if BIND_OPTIONS.include?(t.call_name.to_sym)
+          "bind #{track.inspect}, #{pair}#{", nth: #{t.nth}" if t.nth > 0}#{", as: #{as.inspect}" if as}"
         end
+
+        # The keywords of the console's `bind` (ArrangementMethods#bind).
+        BIND_OPTIONS = %i[nth as range at on in fade].freeze
 
         # The knob a binding of Target +t+ on track +track+ makes: the
         # param's name (`:"lead/attack"`), unless the graph +roots+ already
@@ -646,12 +733,66 @@ module MB
         # the maintainer's "Pressing enter on filter env attack did not
         # give me a way to adjust it ... the displayed time did not
         # change").  Returns [name, qualified?].
-        def knob_name(track, t, roots, all: nil)
+        #
+        # With +knobs+ (the Session's, { name => knob }), a knob of the
+        # plain name at another value than the literal's is taken too, read
+        # or not (take-friction-2: a knob an earlier patch of the track
+        # made, turned since, was offered, refused by bind with "give as:
+        # another name", and then turned by the inspector's `; turn` with
+        # nothing reading it: "this said it created a knob but nothing is
+        # moving"); one at the literal's value is that setting's knob.
+        def knob_name(track, t, roots, all: nil, knobs: nil)
           plain = Session::Name.param(track, t.param).to_sym
           return [plain, false] if t.kind == :document
           read = (all || nodes(roots)).any? { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.name == plain }
-          return [plain, false] unless read
+          return [plain, false] unless read || other_value?(knobs, plain, t)
           [Session::Name.param(track, :"#{t.call_name}_#{t.param}").to_sym, true]
+        end
+
+        # The Session's knobs (+session+'s) less those track +tr+'s patch
+        # binds already (#wrap's #literal_bindings: a bind whose rebuild
+        # hasn't landed yet is the literal's knob, not another's; a control
+        # surface's next touch turns it), for #knob_name's +knobs:+.
+        def other_knobs(session, tr)
+          knobs = session.knobs
+          patch = tr&.patch
+          return knobs unless patch.respond_to?(:literal_bindings)
+          bound = patch.literal_bindings.map { |b| b.is_a?(Array) ? b.last : b }
+          knobs.reject { |n, _| bound.include?(n) }
+        end
+
+        # The ranged default of the knob a binding of Target +t+ makes
+        # (+range+: a range the caller gives, else the kit's): Param.for_value,
+        # except that a tempo length (a Sequence::Duration, house_bass's
+        # `1.n8.dotted` decay) gets a typed knob over the musical lengths'
+        # span, 1/64 to a bar (`(1.n64..1.n1).at(3.n16)`, held in whole
+        # notes, :exp), widened to hold the value: knobs hold numbers, and
+        # Param.for_value's list of lengths is what the inspector's keys
+        # step through (UI::KnobTurns.turned; take-friction-3, the
+        # maintainer's "Stepped musical values").
+        def knob_ranged(t, range = nil)
+          v = t.value
+          if range.nil? && v.is_a?(Sequence::Duration)
+            lengths = Param.musical_lengths
+            lo = [lengths.first, v].min_by(&:whole_notes)
+            hi = [lengths.last, v].max_by(&:whole_notes)
+            return Param::Ranged.new(range: lo..hi, default: v)
+          end
+          Param.for_value(t.param, v, range || kit_range(t), method: t.call_name)
+        end
+
+        # True if +knobs+ ({ name => knob }, or nil) has knob +name+ at
+        # another value than Target +t+'s literal would start it at (see
+        # #knob_name; bind_literal's "give as: another name" test).
+        def other_value?(knobs, name, t)
+          k = knobs&.[](name) or return false
+          start = Param.magnitude(knob_ranged(t).default).to_f
+          (k.value - start).abs > 1e-9 * [1.0, k.value.abs].max
+        rescue ArgumentError, TypeError, RangeError
+          # (a literal Param.for_value can't range, Param::Error, or a value
+          # with no magnitude: no knob of its own to compare; a broken call,
+          # a NoMethodError, raises: take-friction-3)
+          false
         end
 
         # The one-line refusal for Target +t+ of track +track+ whose
@@ -702,7 +843,7 @@ module MB
               value = ->() {
                 k = stand_in.(kn) || Session.current.knob(kn)
                 hits << tt if hits && k.equal?(knob)
-                tt.build? ? build_literal(tt.value, GraphNode.build_value(k)) : k
+                tt.build? ? build_literal(tt.value, GraphNode.build_value(k)) : LiteralBinding.signal_of(tt.value, k)
               }
               key = link ? relative_key(tt.key) : tt.key
               subs[key] = Rule.new(subs[key], tt.slot, value) # (two literals of one call: both)
@@ -797,7 +938,7 @@ module MB
           end
           t = target(roots, node, param, all: all)
           raise LibraryEffect, "#{param} is a library effect's own setting in the track's fx: its declared params are what turns" unless link_of(t)
-          [line(track, t), insert_knob_name(track, t, session), knob_default(t.param, t.value, kit_range(t))]
+          [line(track, t), insert_knob_name(track, t, session), knob_ranged(t)]
         end
 
         # Runs the block with graph documents' params bound to knob names
@@ -867,7 +1008,11 @@ module MB
         # (library-instruments-1: a preset's param following an existing
         # knob, `bind :bass, cutoff: :cut`; params already the track's knobs
         # (TrackKnobs); the guess `bind :bass, :cut`)
-        if what.is_a?(Hash) && what.length == 1 && doc && doc.params.key?(what.keys.first.to_sym) && what.values.first.is_a?(Symbol)
+        # (a call named like one of the document's params, braam's and
+        # sine_sub's `saw`: `bind :t, saw: :phase` binds the call's phase
+        # unless a knob :phase exists to follow; live-params-1)
+        if what.is_a?(Hash) && what.length == 1 && doc && doc.params.key?(what.keys.first.to_sym) && what.values.first.is_a?(Symbol) &&
+            (@session.knobs[what.values.first] || (LiteralBinding.find(roots, what.keys.first.to_sym, what.values.first, nth) rescue nil).nil?)
           follow = what.values.first
           unless @session.knobs[follow]
             return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}, #{what.keys.first}: #{follow.inspect}: no knob #{follow.inspect}#{GraphIO.suggest(follow, @session.knobs.keys)} (knob #{follow.inspect}, ... makes one)"))
@@ -900,8 +1045,8 @@ module MB
           end
 
         # (a literal of the effect insert's blocks: :"pad/fx/cutoff")
-        kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots).first)).to_sym
-        default = LiteralBinding.knob_default(t.param, t.value, range || LiteralBinding.kit_range(t))
+        kname = (follow || as || (LiteralBinding.link_of(t) ? LiteralBinding.insert_knob_name(name, t, @session) : LiteralBinding.knob_name(name, t, roots, knobs: LiteralBinding.other_knobs(@session, tr)).first)).to_sym
+        default = LiteralBinding.knob_ranged(t, range)
         k = @session.knobs[kname]
         if k && !follow && (k.value - Param.magnitude(default.default).to_f).abs > 1e-9 * [1.0, k.value.abs].max
           return MB::Sound.live_error(LiteralBinding::Error.new("knob #{kname.inspect} is at #{k.value}, not #{name}'s #{t.param} (#{Param.literal(default.default)}): give as: another name"))

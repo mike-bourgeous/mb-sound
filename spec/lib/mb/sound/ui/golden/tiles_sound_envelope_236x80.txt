@@ -46,13 +46,13 @@ inst fx kit seq master  → bass│  resonance  0.25  ·                        
                               │0.4┤⣸⡡⡀⡀⡀⡀⡀⡀⡀⡀⡏⡉⡉⡙⡒⡒⡺⡒⡒⡒⡒⡒⡒⡒⡒⡒⡲⡒⡒⡒⡒⡒⡒⡗⡒⡒⡒⡒⡒⡒⡒⡒⡒⡒⡒⡒⡒⡒⡒⡺⡒⡒⡲⣄⡀⡘⣆⡀⡀⡀⡀⡀⡀⡀⡀⡀⡅⡀⡀⡀⡀⡀⡀⡀⡀⡀⡀⡀⡀⡀⡀⡀⡅⡀⡀⡀⡀⡀⡀⡀⡀⡀⡀⡠⡀⡀⡀⡀├─ KEYS ─────────────────────────────────────────────────────────────────────────────────────────── 9 ─
                               │   │⢸⠐        ⡇     ⠨         ⠐      ⠅               ⠨  ⠐⠘⢦ ⠈⢧⡀       ⠅               ⠅          ⠐    │l          library: / find, a audition, Enter load into the track, e edit the line
                               │0.3┤⢼⢌⠄⠄⠄⠄⠄⠄⠄⠄⡇⠄⠄⠄⠄⠄⠬⠄⠄⠄⠄⠄⠄⠄⠄⠄⢌⠄⠄⠄⠄⠄⠄⠅⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠬⠄⠄⢌⠄⠄⠷⣄⠄⠽⣄⠄⠄⠄⠄⠄⠄⠅⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⠅⠄⠄⠄⠄⠄⠄⠄⠄⠄⠄⢌⠄⠄⠄⠄│Up Down    previous param or knob / next param or knob
-                              │   │⣾⠠        ⡇     ⠨         ⠠      ⠅               ⠨  ⠠   ⠈⠳⣄⠈⠳⣄    ⠅               ⠅          ⠠    │Left Right turn the knob up / turn the knob down
-                              │0.2┤⡿⠒⠂⠂⠂⠂⠂⠂⠂⠂⡇⠂⠂⠂⠂⠂⠪⠂⠂⠂⠂⠂⠂⠂⠂⠂⠒⠂⠂⠂⠂⠂⠂⠇⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠪⠂⠂⠒⠂⠂⠂⠂⠂⠊⠳⢦⡊⠳⢦⡂⠂⠇⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠇⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠒⠂⠂⠂⠂│Enter      type a value, or bind a literal param
-                              │   │⡇⢈        ⡇     ⠨         ⢈      ⠅               ⠨  ⢈        ⠉⠳⢤⣉⠓⢥⣀              ⠅          ⢈    │0          the knob's default
-──────────────────────────────│0.1┤⡇⠡⠁⠁⠁⠁⠁⠁⠁⠁⡇⠁⠁⠁⠁⠁⠩⠁⠁⠁⠁⠁⠁⠁⠁⠁⠡⠁⠁⠁⠁⠁⠁⠅⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠩⠁⠁⠡⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠉⠉⠗⠳⠭⣗⣳⡥⣅⣁⡁⠁⠁⠁⠁⠁⠁⠁⠅⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠡⠁⠁⠁⠁│m          learn a MIDI controller for the knob
-A detuned saw Reese through a…│0.0┤⡇⠐        ⡇     ⠨         ⠐      ⠅               ⠨  ⠐             ⠅    ⠉⠉⠉⠛⠛⠛⠒⠶⠶⠶⠤⠥⠤⠤⣤⣤⣄⣀⣀⣀⣀⣀⣐⣀⣀⣀⣀│s f a o x  SOURCE: oscillators, samples, glide / FILTER: filters and the filter envelope / AMP: drive…
-tags dnb bass  params cutoff  │   └┬───────────────┬────────────────┬───────────────┬────────────────┬───────────────┬───────────────│n N        the next row / the previous row
-L.inst.dnb_reese  builtin     │    0              200              400             600              800              1190ms 200ms/div│t T        the next track / the previous track
+                              │   │⣾⠠        ⡇     ⠨         ⠠      ⠅               ⠨  ⠠   ⠈⠳⣄⠈⠳⣄    ⠅               ⠅          ⠠    │/          find settings by name
+                              │0.2┤⡿⠒⠂⠂⠂⠂⠂⠂⠂⠂⡇⠂⠂⠂⠂⠂⠪⠂⠂⠂⠂⠂⠂⠂⠂⠂⠒⠂⠂⠂⠂⠂⠂⠇⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠪⠂⠂⠒⠂⠂⠂⠂⠂⠊⠳⢦⡊⠳⢦⡂⠂⠇⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠇⠂⠂⠂⠂⠂⠂⠂⠂⠂⠂⠒⠂⠂⠂⠂│Left Right turn the knob up / turn the knob down
+                              │   │⡇⢈        ⡇     ⠨         ⢈      ⠅               ⠨  ⢈        ⠉⠳⢤⣉⠓⢥⣀              ⠅          ⢈    │Enter      type a value, or bind a literal param
+──────────────────────────────│0.1┤⡇⠡⠁⠁⠁⠁⠁⠁⠁⠁⡇⠁⠁⠁⠁⠁⠩⠁⠁⠁⠁⠁⠁⠁⠁⠁⠡⠁⠁⠁⠁⠁⠁⠅⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠩⠁⠁⠡⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠉⠉⠗⠳⠭⣗⣳⡥⣅⣁⡁⠁⠁⠁⠁⠁⠁⠁⠅⠁⠁⠁⠁⠁⠁⠁⠁⠁⠁⠡⠁⠁⠁⠁│0          the knob's default
+A detuned saw Reese through a…│0.0┤⡇⠐        ⡇     ⠨         ⠐      ⠅               ⠨  ⠐             ⠅    ⠉⠉⠉⠛⠛⠛⠒⠶⠶⠶⠤⠥⠤⠤⣤⣤⣄⣀⣀⣀⣀⣀⣐⣀⣀⣀⣀│m          learn a MIDI controller for the knob
+tags dnb bass  params cutoff  │   └┬───────────────┬────────────────┬───────────────┬────────────────┬───────────────┬───────────────│s f a o x  SOURCE: oscillators, samples, glide / FILTER: filters and the filter envelope / AMP: drive…
+L.inst.dnb_reese  builtin     │    0              200              400             600              800              1190ms 200ms/div│n N        the next row / the previous row
 ─ AUDITION ───────────────────┴──────────────────────────────────────────────────────────────────────────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────── 10 ─
 CUE ○ nothing cued  │ audition: the library picker's a plays on MAIN -6 dB
 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── 11 ─

@@ -14,13 +14,13 @@ module MB::Sound
     # Each builds a graph (in MB::Sound, as the console would) that plays a
     # clip, with the text the clip part prints as
     GRAPHS = {
-      'seq with lengths' => [-> { seq(C4, E4, G4.n4).n8.loop.tone.saw }, 'seq(C4, E4, G4.n4).n8.loop'],
+      'seq with lengths' => [-> { seq(C4, E4, G4.n4).n8.loop.tone.saw }, 'seq(C4, E4, G4.n4, key: :c).n8.loop'],
       'note marks' => [
         -> { seq(!A1, ~C2, Rest, C3.n4, Tie, G2.chance(0.5), ~!E2.every(2, from: 2), A1.fill(:big), (!A1).n8, A1.slide(1.1).acc).n16.loop.tone },
-        'seq(!A1, ~C2, Rest, C3.n4, Tie, G2.chance(0.5), ~!E2.every(2, from: 2), A1.fill(:big), (!A1).n8, (!A1).slide(11/10r)).n16.loop',
+        'seq(!A1, ~C2, Rest, C3.n4, Tie, G2.chance(0.5), ~!E2.every(2, from: 2), A1.fill(:big), (!A1).n8, (!A1).slide(11/10r), key: :c).n16.loop',
       ],
-      'acid' => [-> { acid(A1, !C2, ~A2, R, A1.up).loop.tone.saw }, 'acid(A1, !C2, ~A2, Rest, A1.up).loop'],
-      'operators' => [-> { c = seq(C4, E4, G4).n16; ((c | c.transpose(7)) & seq(C3).n2).reverse.loop.tone }, '((clip | clip.transpose(7)) & seq(C3).n2).reverse.loop'],
+      'acid' => [-> { acid(A1, !C2, ~A2, R, A1.up).loop.tone.saw }, 'acid(A1, !C2, ~A2, Rest, A1.up, key: :c).loop'],
+      'operators' => [-> { c = seq(C4, E4, G4).n16; ((c | c.transpose(7)) & seq(C3).n2).reverse.loop.tone }, '((clip | clip.transpose(7)) & seq(C3, key: :c).n2).reverse.loop'],
       'feel' => [-> { seq(C4, E4, G4, C5).n16.swing.quantize(8, amount: 0.5).humanize(0.01, vary: true).shuffle.loop.tone }, '.humanize(0.01, vary: true)'],
       'generators' => [-> { (euclid(3, 8, C2) | melody(scale(:minor, :a), 8, seed: 3)).loop.tone }, 'euclid(3, 8, C2) | melody(scale(:minor, A4), 8, seed: 3)'],
       'kit rows' => [
@@ -39,14 +39,14 @@ module MB::Sound
       # with note names)
       'Clip.new events' => [
         -> { Sequence::Clip.new([MB::Sound::Sequence::Event.new(start: 0r, length: 1/8r, value: 60, velocity: 0.787), MB::Sound::Sequence::Event.new(start: 1/4r, length: 1/8r, value: 64, velocity: 1.0, accented: true, probability: 0.5)], length: 1/2r).loop.tone },
-        'seq(C4.n8.vel(0.787), Rest, !E4.chance(0.5), Rest).n8.loop',
+        'seq(C4.n8.vel(0.787), Rest, !E4.chance(0.5), Rest, key: nil).n8.loop', # (Clip.new is atonal; Sequence::Keyed)
       ],
       'Clip.new events, overlapping' => [
         -> { Sequence::Clip.new([MB::Sound::Sequence::Event.new(start: 0r, length: 3/8r, value: 60, velocity: 0.787), MB::Sound::Sequence::Event.new(start: 1/4r, length: 1/8r, value: 64, velocity: 1.0, accented: true, probability: 0.5)], length: 1/2r).loop.tone },
         "events(\n  [0r, 3/8r, C4, 0.787],\n  [1/4r, 1/8r, E4, 1.0, { probability: 0.5, accented: true }],\n  length: 1/2r\n).loop",
       ],
       'baked transforms (saved as events)' => [-> { seq(C4, E4).n8.loop.bake(echo(1.n16, 2, velocity: 0.5).strum(20.ms)).tone }, "events(\n  [0r, 1/16r, C4, 0.75],"],
-      'MIDI transform chains' => [-> { seq(C4, E4).n8.loop.notes.echo(1.n16, 2).tone }, 'seq(C4, E4).n8.loop.notes.echo(1.n16, 2)'],
+      'MIDI transform chains' => [-> { seq(C4, E4).n8.loop.notes.echo(1.n16, 2).tone }, 'seq(C4, E4, key: :c).n8.loop.notes.echo(1.n16, 2)'],
       # (gen-ux-1: uneven echo gaps, cycled)
       'MIDI echo with an Array of gaps' => [-> { seq(C4, E4).n8.loop.notes.echo([3.n32, 5.n32], 3, pitch: [7.st, 5.st]).tone }, 'echo([3.n32, 5.n32], 3, pitch: [7.st, 5.st])'],
       'echo on a generator, per cycle' => [-> { motifs(scale(:minor, :a), 4, seed: 3).echo([3.n32, 1.n16], 2).tone }, 'motifs(scale(:minor, A4), 4, seed: 3).echo([3.n32, 1.n16], 2)'],
@@ -60,7 +60,7 @@ module MB::Sound
         -> { (seq(C4, E4).n4 & seq(G4, B4).n4).loop.strum(2.bars.lfo.at(0.01..0.05)).synth(voices: 2) { |v| v.tone } + motifs(scale(:minor, :a), 4, seed: 3).chord(7.st).strum(3.bars.lfo.at(0.005..0.03)).synth(voices: 2) { |v| v.tone } },
         '.strum(2.bars.hz.lfo.at(0.01..0.05))',
       ],
-      'clip synth' => [-> { seq(C4, E4, G4).n8.loop.synth(voices: 2) { |v| v.tone.saw * v.env(0, 0.1, 0.5, 0.1) } }, 'seq(C4, E4, G4).n8.loop.synth(voices: 2)'],
+      'clip synth' => [-> { seq(C4, E4, G4).n8.loop.synth(voices: 2) { |v| v.tone.saw * v.env(0, 0.1, 0.5, 0.1) } }, 'seq(C4, E4, G4, key: :c).n8.loop.synth(voices: 2)'],
       # (note-within-1: notes and frequencies moved into ranges by octaves)
       'within on clips, Seqs, and generators' => [
         -> { (seq(C4, E4, 440.hz).n8.within(E1..E2) | motifs(scale(:minor, :a), 4, seed: 3).within(C4...C5)).loop.tone },
@@ -68,7 +68,7 @@ module MB::Sound
       ],
       'within on a stream and a node of Hz' => [
         -> { n = seq(C4, G4).n8.loop.notes.within(60.hz..120.hz); n.tone.saw * n.freq.within(2.hz..8.hz).tone.square },
-        'seq(C4, G4).n8.loop.notes.within(60.hz..120.hz)',
+        'seq(C4, G4, key: :c).n8.loop.notes.within(60.hz..120.hz)',
       ],
     }.freeze
   end
@@ -115,7 +115,7 @@ RSpec.describe('graph documents with clips', :aggregate_failures) do
         [0r, 1/8r, C4, 0.7874015748031497],
         [1/4r, 1/8r, G4, 0.5],
         [1/2r, 31/64r, E4, 0.5],
-        length: 1r, loop: true, performed: true
+        length: 1r, loop: true, performed: true, key: :c
       ).named(:lead_1).hz.saw
     RUBY
     loaded = io.load(doc)

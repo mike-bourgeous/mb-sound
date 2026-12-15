@@ -55,6 +55,6 @@ RSpec.describe(MB::Sound::Sequence::Clip, '#halftime and #doubletime') do
   end
 
   it 'prints itself back' do
-    expect(riff.loop.halftime.to_ruby).to eq('seq(C3, E3, G3.n4).n8.loop.halftime')
+    expect(riff.loop.halftime.to_ruby).to eq('seq(C3, E3, G3.n4, key: :c).n8.loop.halftime')
   end
 end

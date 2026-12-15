@@ -1184,6 +1184,42 @@ module SessionFuzz
       fx = s.pick(['->(sig) { sig.lp4(1500) }', '-> { it.softclip(0.3, 0.9) }', '-> { _1 * 0.7 }', '[:juno1, -> { it.lp1(3000) }]'])
       "fx :#{t}, #{fx}#{s.on}; fx(:#{t}).to_ruby"
     },
+    ->(s) {
+      # (kit-tune-1) a drum machine entry tuned as a whole and given a
+      # voice's setting on its line, played by one of the drum clips; its
+      # tonal layers move at any buffer size like the untuned kit's
+      kit = s.pick(['L.kit.tr808.tune(-3)', 'L.kit.tr909.tune(4).(kick: { decay: 0.4 })', 'L.kit.tr808.(snare: { tone: 0.8 }).tune(35.cents)'])
+      "bg :#{s.bg_name}, #{kit}.(#{s.pick(DRUMS)}) * 0.5#{s.on}"
+    },
+    ->(s) {
+      # (seq-key-1) the session key changes under clips written in keys:
+      # a seq written in another key (key:, or with a mode, mapping its
+      # degrees), one taking the session key where it is made, and an
+      # atonal one (.key(nil)), started with the change at the same launch
+      # point; notes held across it keep their pitch
+      clip = s.pick(['seq(F3, A3, C4, A3, key: :f).n8.loop', 'seq(D3, F3, A3.n4, key: [:d, :dorian]).n8.loop',
+                     'seq(C3, G3, As3, Ds4).n16.loop.key(nil)', 'seq(E3.n2, B3.n4, G3.n4).loop'])
+      k = s.pick([':d', ':a, :minor', ':fs', ':bb, :lydian'])
+      "bg :#{s.bg_name}, #{clip}.synth(voices: 2) { |v| v.hz.triangle * v.amp_env(0.002, 0.05, 0.6, 0.02) } * 0.2#{s.on}; key #{k}#{s.on}"
+    },
+    ->(s) {
+      # (take-friction-3, train 85's set-load check) a set document whose
+      # knob line names a knob under an instrument track, then gives the
+      # track two instruments: the line's knob is the user's while the set
+      # loads, so neither patch drops it (raises here if one did)
+      next unless s.instruments
+
+      t = s.pick(s.instruments)
+      a = s.pick([':dnb_sub', ':jungle_sub'])
+      b = s.pick([':jungle_sub', ':sine_sub'])
+      # (train 90's: a knob the session had, turned on the same frame
+      # before the set loads, takes the set's value, not the turn's)
+      set = "graph \#{GraphIO::FORMAT}, kind: :set\\nknob :\"#{t}/mine\", 0.3\\nknob :\"#{t}/held\", 0.3\\ntrack :#{t}, #{a}\\ntrack :#{t}, #{b}\\n"
+      held = "Session.current.knobs[:\"#{t}/held\"]"
+      "knob :\"#{t}/held\", 0.3; turn :\"#{t}/held\", 0.7; GraphIO.load(%(#{set}), session: Session.current); " \
+        "raise 'the set dropped its own knob' unless Session.current.knobs[:\"#{t}/mine\"]; " \
+        "after(in: 1.n16) { raise \"the set's knob line lost to a turn (\#{#{held}.value})\" unless #{held}.value == 0.3 }"
+    },
     # (new commands go here, at the end)
   ].freeze
 

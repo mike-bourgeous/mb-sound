@@ -27,7 +27,7 @@ RSpec.describe('flam marks', :aggregate_failures) do
 
   it 'prints and loads back in steps, events rows, and graph documents' do
     c = s.seq(MB::Sound::D2, MB::Sound::D2.flam, MB::Sound::D2.flam(0.03), !MB::Sound::D2.flam).n8
-    expect(c.to_ruby).to eq('seq(D2, D2.flam, D2.flam(0.03), !D2.flam).n8')
+    expect(c.to_ruby).to eq('seq(D2, D2.flam, D2.flam(0.03), !D2.flam, key: :c).n8')
     ev = s.events([0, 1/8r, 38, 0.75, { flam: 0.02 }], [1/8r, 1/8r, 38, 0.75, { flam: true }], length: 1/2r)
     expect(ev.events.map(&:flam)).to eq([0.02, true])
     expect(ev.to_ruby).to include('{ flam: 0.02 }', '{ flam: true }')

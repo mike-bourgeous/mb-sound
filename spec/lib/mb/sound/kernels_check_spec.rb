@@ -102,6 +102,24 @@ module KernelCheckExtras
     },
   }.freeze
 
+  # What each plan op kind's mirror called in the planned passes (see
+  # Plan::Program.record_mirror_kernels), merged over the factories, for
+  # the mirror-kernels guard.
+  MIRRORS = {}
+
+  # The factories whose planned passes MIRRORS holds.
+  MIRRORED = Set.new
+
+  # Runs the block, merging what the plan ops' mirrors called into MIRRORS.
+  def recording_mirrors(&block)
+    seen = MB::Sound::Plan::Program.record_mirror_kernels(&block)
+    seen.each do |klass, rec|
+      m = (MIRRORS[klass] ||= { called: [], undeclared: [] })
+      m[:called] |= rec[:called]
+      m[:undeclared] |= rec[:undeclared]
+    end
+  end
+
   # The kernel names each factory and scene reached in check mode in this
   # process, by [:factory or :scene, name] (see .reaching), for the
   # coverage example, which reuses them instead of running the sweep a
@@ -165,7 +183,10 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
             graph = MB::Sound::Kernels.with(:check) { factory.call(GraphSweep::Context.new) }
             MB::Sound::Plan.install(graph) if planned
             begin
-              MB::Sound::Kernels.with(:check, **(planned ? {} : ONCE)) { GraphSweep.run(graph, size, buffers) }
+              KernelCheckExtras.recording_mirrors do
+                MB::Sound::Kernels.with(:check, **(planned ? {} : ONCE)) { GraphSweep.run(graph, size, buffers) }
+              end
+              KernelCheckExtras::MIRRORED << name if planned
             rescue => e
               raise e.class, "#{name} (#{planned ? 'planned' : 'unplanned'}, #{size}-sample buffers): #{e.message}", e.backtrace
             end
@@ -173,6 +194,39 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
         end
       end
     end
+  end
+
+  # (check-mode-fixes-1: a rebuilt Convolver's #carry_adopt handed its
+  # engine's swap_state the check-mode wrapper of the other engine instead
+  # of the same half's engine.  Every node the sweep builds whose traits
+  # adopt state (NodeTraits carry: :adopt) adopts a twin's here, in check
+  # mode, between two sampled buffers: Kernels.unwrap gives each half its
+  # own object.)
+  it 'adopts running state between rebuilt nodes in check mode (every carry: :adopt node the sweep builds)' do
+    nodes_of = ->(g) { (g.respond_to?(:graph) ? [g] : g.to_a).flat_map { |n| n.respond_to?(:graph) ? n.graph : [] }.uniq }
+    adopted = Hash.new(0)
+    MB::Sound::Plan.enabled = false
+    GraphSweep.factories.each do |name, factory|
+      MB::Sound::Kernels.with(:check) do
+        MB::Sound.seed(1)
+        old = factory.call(GraphSweep::Context.new)
+        MB::Sound.seed(1)
+        new = factory.call(GraphSweep::Context.new)
+        GraphSweep.run(old, 128, 1)
+        GraphSweep.run(new, 128, 1)
+        nodes_of.(old).zip(nodes_of.(new)).each do |o, n|
+          next unless o && n && o.class == n.class && !o.equal?(n) && MB::Sound::NodeTraits.of(n).adopt?
+          next if n.respond_to?(:carry_fits?) && !n.carry_fits?(o)
+
+          n.carry_adopt(o)
+          adopted[n.class] += 1
+        end
+        GraphSweep.run(new, 128, 1)
+      rescue => e
+        raise e.class, "#{name}: #{e.message}", e.backtrace
+      end
+    end
+    expect(adopted.keys).to include(MB::Sound::GraphNode::Convolver, MB::Sound::GraphNode::Reverb)
   end
 
   KernelCheckExtras::SCENES.each do |name, scene|
@@ -201,7 +255,7 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
             MB::Sound.seed(1)
             graph = MB::Sound::Kernels.with(:check) { factory.call(GraphSweep::Context.new) }
             MB::Sound::Plan.install(graph) if planned
-            MB::Sound::Kernels.with(:check) { GraphSweep.run(graph, 128, 1) }
+            KernelCheckExtras.recording_mirrors { MB::Sound::Kernels.with(:check) { GraphSweep.run(graph, 128, 1) } }
           end
         end
       end
@@ -214,6 +268,37 @@ RSpec.describe('kernel check mode over the graph sweep', :check_shared) do
 
       # (an entry listed as compared elsewhere that the sweep now reaches is
       # fine: the list says where else it is compared)
+    end
+
+    # (plan-check-tolerance-1: the plan kernels compared their programs
+    # exactly while ops' mirrors called the Tone's complex shapes, within
+    # 1e-15, and the narray_log kernels, within 1e-5, so nine plan specs
+    # failed in check mode for six weeks unseen.  A plan program now
+    # compares within its ops' declared kernels' tolerances, or exactly
+    # where an op declares it is exact despite a toleranced kernel (with a
+    # spec proving it); this fails for an op kind whose mirror reached a
+    # toleranced kernel it declares neither way.  It sees what the sweep's planned check-mode runs reach: an
+    # op kind or function the sweep never plans, or a kernel called only
+    # outside check mode's Ruby half, goes unseen.)
+    it 'finds every toleranced kernel a plan op mirror calls declared by its op (Op::Base#mirror_kernels or #mirror_exact_despite)' do
+      # (factories the examples above didn't run in this process: planned,
+      # one 128-sample buffer each)
+      GraphSweep.factories.each do |name, factory|
+        next if KernelCheckExtras::MIRRORED.include?(name)
+
+        MB::Sound::Plan.enabled = true
+        MB::Sound.seed(1)
+        graph = MB::Sound::Kernels.with(:check) { factory.call(GraphSweep::Context.new) }
+        MB::Sound::Plan.install(graph)
+        KernelCheckExtras.recording_mirrors { MB::Sound::Kernels.with(:check) { GraphSweep.run(graph, 128, 1) } }
+        KernelCheckExtras::MIRRORED << name
+      end
+      mirrors = KernelCheckExtras::MIRRORS
+      expect(mirrors.keys).to include(MB::Sound::Plan::Op::Tone, MB::Sound::Plan::Op::Unary)
+      expect(mirrors[MB::Sound::Plan::Op::Unary][:called]).to include(:narray_log, :narray_log2, :narray_log10)
+      expect(mirrors[MB::Sound::Plan::Op::FilterBiquad][:called]).to include(:cookbook_dynamic)
+      undeclared = mirrors.select { |_, rec| rec[:undeclared].any? }.map { |k, rec| "#{k.name}: #{rec[:undeclared].join(', ')}" }
+      expect(undeclared).to eq([]), "plan op mirrors calling toleranced kernels they don't declare: #{undeclared.join('; ')}"
     end
   end
 end

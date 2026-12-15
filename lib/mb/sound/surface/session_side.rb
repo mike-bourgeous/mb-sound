@@ -24,10 +24,15 @@ module MB
         # knob's Param, +value+ the param's number: the control shows it
         # before the first touch binds it), or +fixed+, why it can't be (a
         # count read once while the patch builds).
-        Binding = Data.define(:knob, :label, :param, :filter, :bind, :bind_knob, :default, :value, :fixed) do
+        # +unit+: the unit an unbound or fixed param's +value+ shows in.
+        # +default+: the param's MB::Sound::Param (range, curve, unit,
+        # steps or choices: where a control maps); +rebuild+: each turn
+        # rebuilds the track; +entry+: the inspector's UI::Inspect::Entry it
+        # came from (nil for a mapping's own knob).
+        Binding = Data.define(:knob, :label, :param, :filter, :bind, :bind_knob, :default, :value, :fixed, :unit, :rebuild, :entry) do
           include OneLinePrint
 
-          def initialize(knob:, label:, param:, filter: nil, bind: nil, bind_knob: nil, default: nil, value: nil, fixed: nil)
+          def initialize(knob:, label:, param:, filter: nil, bind: nil, bind_knob: nil, default: nil, value: nil, fixed: nil, unit: nil, rebuild: false, entry: nil)
             super
           end
 
@@ -46,6 +51,7 @@ module MB
           @session = session
           @gatherer = UI::Inspect::Gatherer.new
           @sections = {}
+          @voices = {}
         end
 
         def session = @session || Session.current
@@ -58,8 +64,60 @@ module MB
 
         # { section => [Binding, ...] } of track +track+'s params the
         # inspector shows, in its order (sections in signal order: source,
-        # filter, amp, mod, fx; params a knob drives only).
-        def sections(track)
+        # filter, amp, mod, fx; params a knob drives only).  +voice+: a kit's
+        # drum voice, whose settings (and the kit's own) it narrows to
+        # (surface-kit-find-1); nil: every voice's.
+        def sections(track, voice: nil)
+          all = all_sections(track)
+          return all if voice.nil?
+
+          all.to_h { |sec, list| [sec, list.select { |b| (v = b.entry&.voice).nil? || v == voice }.freeze] }.reject { |_, l| l.empty? }
+        end
+
+        # A kit track +track+'s drum voices (Symbols, the inspector's order),
+        # or [] for one without voices.
+        def voices(track)
+          all_sections(track)
+          @voices[track] || []
+        end
+
+        # The settings named +param+ (a label, or a knob name's last part)
+        # of every drum voice of kit track +track+, one Binding a voice,
+        # each labeled with its voice (`surface.across :decay`).
+        def across(track, param)
+          p = param.to_s
+          list = all_sections(track).values.flatten.select { |b| (v = b.entry&.voice) && b.entry.label.to_s == p }
+          by = list.group_by { |b| b.entry.voice }
+          # (labeled by voice in words: "high conga" shortens as words do,
+          # where "high_conga" lost its "high_" to the shared-prefix rule)
+          voices(track).filter_map { |v| (b = by[v]&.first) && b.with(label: v.to_s.tr('_', ' ')) }.freeze
+        end
+
+        # The drum voice of kit track +track+ that note +note+ plays (by the
+        # General MIDI drum map the shipped kits follow), or nil.
+        def voice_for_note(track, note)
+          v = Drums::TR808.voice_name(note)
+          v && voices(track).include?(v) ? v : nil
+        end
+
+        # A number that changes whenever the Session's MIDI inputs read an
+        # event (MIDI::Chart#version), or nil without a chart.
+        def chart_version
+          c = session.respond_to?(:midi_chart) ? session.midi_chart : nil
+          c&.version
+        end
+
+        # [note, frame] of the latest note event the Session's MIDI inputs
+        # read (MIDI::Chart: live input, never a track's own playback), or
+        # nil before any.
+        def last_note
+          c = session.respond_to?(:midi_chart) ? session.midi_chart : nil
+          n = c&.last_note or return nil
+          [n, c.note_frame(n, channel: c.last_note_channel)]
+        end
+
+        # (every voice's sections; see #sections)
+        def all_sections(track)
           # (kept per track until its graph changes: gathering walks the graph
           # and held the GVL 8-10 ms a page change, measured beside a playing
           # song; the graph is what the session plays, read under its mutex)
@@ -88,10 +146,19 @@ module MB
           nil
         end
 
+        # { section => [[Binding, relevance, effect number], ...] } of track
+        # +track+ from the inspector's entries (UI::Inspect::Entry: one per
+        # setting, labels unique within a section, state, Param, relevance;
+        # surface-entries-1: one source with the inspector), plus the knobs
+        # a track's effect insert reads that no row shows (InspectInfo#
+        # insert_knobs: no entries of their own yet), each section ordered by
+        # relevance (1 first), then the inspector's order; TRACK FX keeps its
+        # effects together in chain order.
         def gather_sections(track)
           info = @gatherer.call(session, { track: track })
           return {} unless info && info.track == track
 
+          @voices[track] = info.voices
           entry_params = begin
             Library::TrackSound.values(track, session: session).keys
           rescue ArgumentError
@@ -99,103 +166,62 @@ module MB
           end
           out = Hash.new { |h, k| h[k] = [] }
           seen = {}
-          # (knobs a bind made whose rebuild hasn't landed: their param is
-          # the knob already)
-          tr = session.arrangement.tracks[track]
-          bound = tr&.patch.respond_to?(:literal_bindings) ? tr.patch.literal_bindings.map(&:last) : []
-          info.nodes.each_with_index do |n, i|
+          info.nodes.each do |n|
             next unless n.section && UI::Inspect::SECTIONS.include?(n.section)
 
-            # (every editable param, as the inspector offers it: knobs, and
-            # literals by their bind lines, one mechanism with the inspector's)
-            binds = @gatherer.node_binds(session, track, i)
-            names = n.params.values.keys | binds.keys
-            names.each do |pname|
-              kn = n.knob_of(pname)
-              b = binds[pname]
-              kn ||= b.knob if b&.knob && bound.include?(b.knob)
-              if kn
-                next if seen[kn]
+            filter = filter_of(n)
+            n.entries.each do |e|
+              # (a knob two rows read shows once; settings by their id)
+              key = %i[live rebuild].include?(e.state) ? e.name : e.id
+              next if seen[key]
 
-                seen[kn] = true
-                leaf = (Session::Name[kn].leaf rescue nil) || kn
-                out[n.section] << [Binding.new(knob: kn, label: leaf.to_s, param: entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil,
-                                               filter: filter_of(n)), n.label, n.link]
-              elsif b
-                key = [i, pname]
-                next if seen[key]
-
-                seen[key] = true
-                value = n.params.values[pname]&.value
-                value = Param.magnitude(b.default.default).to_f if !value.is_a?(Numeric) && b.default
-                out[n.section] << [Binding.new(knob: nil, label: pname.to_s, param: nil, filter: filter_of(n), bind: b.line, bind_knob: b.knob,
-                                               default: b.default, value: value, fixed: b.line ? nil : b.reason), n.label, n.link]
-              end
+              seen[key] = true
+              out[n.section] << [binding_of(e, filter, entry_params), e.relevance, n.link]
             end
           end
-          # (knobs the insert reads that no row shows, a delay's feedback
-          # amount through arithmetic: after their effect's params)
           info.insert_knobs.each do |kn, link|
             next if seen[kn]
 
             seen[kn] = true
-            list = out[:track_fx]
-            at = list.rindex { |_, _, l| l && l <= link }
-            leaf = (Session::Name[kn].leaf rescue nil) || kn
-            list.insert(at ? at + 1 : 0, [Binding.new(knob: kn, label: leaf.to_s, param: nil), 'knob', link])
+            leaf = ((Session::Name[kn].leaf rescue nil) || kn).to_s
+            k = session.knob_named(kn)
+            out[:track_fx] << [Binding.new(knob: kn, label: leaf, param: nil, default: k&.spec&.param, value: k&.latest_value), 1, link]
           end
-          # (TRACK FX in chain order, each effect's rows as gathered)
-          out[:track_fx] = out[:track_fx].each_with_index.sort_by { |(_, _, link), i| [link || 0, i] }.map(&:first) if out.key?(:track_fx)
-          distinct_labels(out, tr&.fx)
-          UI::Inspect::SECTIONS.to_h { |s| [s, out[s].map(&:first).freeze] }.reject { |_, v| v.empty? }
+          out.to_h { |sec, list|
+            order = list.each_with_index.sort_by { |(_, rel, link), i| sec == :track_fx ? [link || 0, rel, i] : [rel, i] }
+            [sec, order.map { |(b, _, _), _| b }.freeze]
+          }.then { |h| UI::Inspect::SECTIONS.filter_map { |sec| [sec, h[sec]] if h[sec] && !h[sec].empty? }.to_h }
         end
 
-        # Gathered +out+ ({ section => [[Binding, node label, effect
-        # number], ...] }) with labels that repeat on a page made distinct:
-        # one param name twice among the patch's rows (two filters'
-        # quality) puts the node's name before an unbound one's ("highpass
-        # quality"); a track effect insert's params (TRACK FX, shown on the
-        # FX page after the patch's: Mapper::PAGE_FOLLOWS) put their
-        # effect's name before any label that repeats on the page when it
-        # fits SHORT_LABEL ("hall mix"), else its number ("2 cutoff": a
-        # chain repeating an effect stays apart in a few characters).  An
-        # insert never renames the patch's own params (fx-knobs-2).
-        # +chain+ is the track's effect insert (Arrangement::Fx).
-        def distinct_labels(out, chain = nil)
-          pages = UI::Inspect::SECTIONS.map { |sec| [sec] }
-          Mapper::PAGE_FOLLOWS.each { |sec, after| pages.delete([after]) && pages.find { |p| p[0] == sec }&.push(after) }
-          pages.each do |secs|
-            all = secs.flat_map { |sec| out.fetch(sec, []) }
-            dups = all.map { |x, _, _| x.label }.tally.select { |_, c| c > 1 }.keys
-            next if dups.empty?
+        # The unit entry +e+'s value shows in: its Param's, else the one its
+        # range was chosen by (the names or times table: a cutoff in Hz, a
+        # decay in seconds), else none (a guessed range says nothing about
+        # a unit: a kit voice's "attack" is an amount).
+        def unit_of_entry(e)
+          u = e.param&.unit
+          return u if u
+          return nil unless %i[names time envelope].include?(e.range_from)
 
-            own = all.reject { |_, _, link| link }.map { |x, _, _| x.label }.tally.select { |_, c| c > 1 }.keys
-            secs.each do |sec|
-              next unless out.key?(sec)
-
-              out[sec] = out[sec].map { |x, node, link|
-                next [x, node, link] unless dups.include?(x.label)
-
-                if link then [x.with(label: insert_label(x.label, link, chain)), node, link]
-                elsif !x.bound? && own.include?(x.label) then [x.with(label: "#{node} #{x.label}"), node, link]
-                else [x, node, link]
-                end
-              }
-            end
-          end
+          Param.name_unit(e.param&.name || e.label.to_s.split.last)
+        rescue StandardError
+          nil
         end
 
-        # The longest label an insert's param takes its effect's name in
-        # (a control surface's scribble strip, about nine characters).
-        SHORT_LABEL = 9
-
-        # +label+ of effect +link+ (1 for the first) of +chain+ made
-        # distinct (see #distinct_labels): "hall mix", else "2 mix".
-        def insert_label(label, link, chain)
-          f = chain && chain[link - 1]
-          f = f.entry if f.is_a?(Library::Composed)
-          named = f.is_a?(Library::Entry) ? "#{f.name} #{label}" : nil
-          named && named.length <= SHORT_LABEL ? named : "#{link} #{label}"
+        # Entry +e+ as a column's Binding: a :live or :rebuild entry turns
+        # its knob (+rebuild+ marks the second: each turn rebuilds the track,
+        # carried); a :bind entry binds on its first touch (+bind+ its line;
+        # a knob of its name that exists already turns instead); a :fixed
+        # one says why.  +filter+: the row's filter type (ring kinds);
+        # +entry_params+: the track's library entry's params (revert).
+        def binding_of(e, filter, entry_params)
+          knob = e.name if %i[live rebuild].include?(e.state)
+          knob ||= e.name if e.state == :bind && e.name && session.knob_named(e.name)
+          leaf = knob && ((Session::Name[knob].leaf rescue nil) || knob)
+          bind = !knob && e.state == :bind && e.line ? e.line : nil
+          Binding.new(knob: knob, label: e.label.to_s, param: leaf && entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil, filter: filter,
+                      bind: bind, bind_knob: e.name, default: e.param, value: e.value,
+                      fixed: knob || bind ? nil : (e.reason || "#{e.label} is set in the track's code"), unit: unit_of_entry(e),
+                      rebuild: e.state == :rebuild, entry: e)
         end
 
         # Where +binding+'s control shows (0..1): its knob's position, an
@@ -203,21 +229,74 @@ module MB
         # touch binds it), or nil (a fixed param).
         def binding_position(binding)
           return position(binding.knob) if binding.knob
-          return nil unless binding.default && binding.value.is_a?(Numeric)
 
-          GraphNode::Knob::Spec.new(name: (binding.bind_knob || :param).to_sym, default: binding.default).position(binding.value).to_f.clamp(0.0, 1.0)
+          # (an unbound or fixed param shows where its value sits along its
+          # Param: never at 0 for a value that isn't 0; surface-hands-on-2,
+          # the maintainer's FILTER page of seven 0.00s)
+          pr = binding.default
+          v = binding.value
+          return nil unless pr.respond_to?(:position) && (v.is_a?(Numeric) || pr.choices?)
+
+          pr.position(v).to_f.clamp(0.0, 1.0)
         rescue StandardError
           nil
+        end
+
+        # The value a control at +pos+ (0..1) gives +binding+'s param (its
+        # Param's curve, steps, or choices), as a number in its base unit
+        # (a choice as itself), or nil.
+        def binding_value(binding, pos)
+          pr = binding.default or return nil
+          v = pr.value(pos.to_f.clamp(0.0, 1.0))
+          v.is_a?(Numeric) || v.is_a?(Sequence::Duration) || v.is_a?(Symbol) || v == true || v == false ? v : Param.magnitude(v)
+        rescue StandardError
+          nil
+        end
+
+        # +binding+'s value as text in its unit ("63.9 Hz", "469ms"): its
+        # knob's latest value, else the gathered number; nil when it has no
+        # number to show.
+        def binding_text(binding)
+          if binding.knob
+            k = session.knob_named(binding.knob) or return nil
+            leaf = (Session::Name[binding.knob].leaf.to_s rescue binding.label)
+            v = k.latest_value
+            return v.is_a?(Numeric) ? UI::Panes.with_unit(v, UI::Panes.unit_of(k.spec, leaf)) : v&.to_s
+          end
+          # (a unit only where the graph or the Param says one: a kit voice's
+          # "attack" is an amount, not a time, so names alone don't decide
+          # it; a step's own name, n8 or 3 × n32, for musical lengths)
+          v = binding.value
+          v.is_a?(Numeric) ? UI::Panes.with_unit(v, binding.unit) : v&.to_s
+        rescue StandardError
+          nil
+        end
+
+        # The listening level as text ("-6.0 dB", "-inf dB").
+        def level_text
+          g = Session.monitor_gain.to_f
+          "#{UI::Panes.db(g > 0 ? 20 * Math.log10(g) : -Float::INFINITY)} dB"
         end
 
         # Makes +binding+'s param a knob (its bind line, run as the
         # inspector runs it: journaled, one undo step; a playing track
         # rebuilds at its launch point, one that isn't takes it at its next
         # launch).  Returns [knob name or nil, the line's result as text].
-        def bind(binding)
+        #
+        # The write goes through the inspector's one write path
+        # (UI::Inspect.write: the entry's bind, then a turn to the value at
+        # +pos+, where the control went; surface-entries-1).
+        def bind(binding, pos = nil)
           raise ArgumentError, "#{binding.label} is #{binding.fixed}" unless binding.bind
 
-          out = Session.with_context(session: session) { UI.run_line(binding.bind, session) }
+          v = pos && binding_value(binding, pos)
+          out = Session.with_context(session: session) do
+            if binding.entry && !v.nil?
+              UI::Inspect.write(session, binding.entry, v)
+            else
+              UI.run_line(binding.bind, session)
+            end
+          end
           kn = binding.bind_knob
           [session.knob_named(kn) ? kn : nil, out.to_s]
         end
@@ -269,6 +348,9 @@ module MB
         # step).  Returns the value.
         def preview(name, pos)
           k = session.knob_named(name) or return nil
+          # (moved from the surface: touched from its first move, as a turn
+          # marks it; Session#touched_knobs, the entries' +touched+)
+          session.note_touched(k.name) if session.respond_to?(:note_touched)
           session.preview_turn(name, k.spec.value(pos.to_f.clamp(0.0, 1.0)))
         end
 

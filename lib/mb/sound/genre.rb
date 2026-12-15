@@ -583,12 +583,16 @@ module MB
           Genre.master_chain(input, steps, knobs.keys)
         end
 
-        # Sets the template up on the current Session: tempo, meter, launch
+        # Sets the template up on the current Session: tempo, the key (its
+        # clips are written in it), meter, launch
         # quantization (1 bar), knobs, the master chain and gain, the buses,
         # a track per role (built with #patch, routed with its to: and
         # send:), and the scenes.  Returns self.
         def setup
           MB::Sound.bpm(tempo)
+          # (the key its clips are written in: they play as written, and
+          # follow `key` changes from here; Sequence::Keyed)
+          MB::Sound.key(key[1], key[0]) if key
           MB::Sound.transport.bar_length = bar_length unless meter == [4, 4]
           MB::Sound.quant(1)
           knobs.each { |n, (default, options)| MB::Sound.knob(n, default, **options) }
@@ -744,7 +748,12 @@ module MB
         # +base+ (a Template) if given.
         def self.build(name, title = nil, base: nil, &block)
           b = new(name, title, base)
-          b.instance_exec(&block) if block
+          # (seqs in the block are written in the template's key, its root;
+          # the maintainer, 2026-12-14: "Key them"; #setup sets that key, so
+          # they play as written there and follow later key changes;
+          # Sequence::Keyed.  Atonal until a key line, whatever the session
+          # key: see #key)
+          Sequence::Keyed.implying(b.written_key) { b.instance_exec(&block) } if block
           b.__template__
         end
 
@@ -779,6 +788,7 @@ module MB
           @mix = t.mix.to_h.compact
           @tips = t.tips.dup
           @generator = t.generator
+          Sequence::Keyed.imply!(written_key)
           nil
         end
 
@@ -814,6 +824,13 @@ module MB
         # (as for MB::Sound.scale: `key :minor, :f`).
         def key(mode, root)
           @key = [mode, root]
+          Sequence::Keyed.imply!(written_key)
+        end
+
+        # The key the template's seqs are written in (Sequence::WrittenKey:
+        # its root), or nil without a key.
+        def written_key
+          @key && Sequence::WrittenKey.of(@key[1])
         end
 
         # The song form: a `flow` block (see Form::Builder).

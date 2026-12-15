@@ -455,12 +455,12 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       type(%w[z x 3 c r 4 8 v 8 t 9 5 b 9 Z a ` 1 n])
       clip = kb.step.clip
       text = clip.to_ruby
-      expect(text).to eq('seq(C3, D3, E3.n4, Rest.n4, F3.n8.d, Tie, G3.n16.t, C3.n16.slide, A3.n1).n8')
+      expect(text).to eq('seq(C3, D3, E3.n4, Rest.n4, F3.n8.d, Tie, G3.n16.t, C3.n16.slide, A3.n1, key: :c).n8')
       expect(MB::Sound.module_eval(text).events).to eq(clip.events)
       expect(kb.view.step.count).to eq(9)
 
       press(:backspace, 20)
-      expect(kb.step.clip.to_ruby).to eq('seq(C3, D3, E3.n4, Rest.n4, F3.n8.d, Tie, G3.n16.t, C3.n16.slide).n8')
+      expect(kb.step.clip.to_ruby).to eq('seq(C3, D3, E3.n4, Rest.n4, F3.n8.d, Tie, G3.n16.t, C3.n16.slide, key: :c).n8')
     end
 
     it 'joins notes played together into a chord, by time or (with releases) while a key is held' do
@@ -468,7 +468,7 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       press('c', 1.05)
       press('b', 1.07)
       press('x', 3.0)
-      expect(kb.step.clip.to_ruby).to eq('seq(C3.n8 & E3.n8 & G3.n8, D3).n8')
+      expect(kb.step.clip.to_ruby).to eq('seq(C3.n8 & E3.n8 & G3.n8, D3, key: :c).n8')
 
       kb.step.clear
       kb.releases = true
@@ -477,7 +477,7 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       press('z', 5.6, type: :release)
       press('c', 5.7, type: :release)
       press('v', 6.0)
-      expect(kb.step.clip.to_ruby).to eq('seq(C3.n8 & E3.n8, F3).n8')
+      expect(kb.step.clip.to_ruby).to eq('seq(C3.n8 & E3.n8, F3, key: :c).n8')
     end
 
     it 'sounds each note for its length, plays the clip with p, and hands the clip over on Enter' do
@@ -498,7 +498,7 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       expect(out.log).to eq([[:on, 48, 95, 0, 10.0], [:off, 48, 0, 11.0], [:on, 50, 95, 0, 11.0], [:off, 50, 0, 12.0]])
 
       press(:enter, 13.0)
-      expect(finished.to_ruby).to eq('seq(C3, D3).n2')
+      expect(finished.to_ruby).to eq('seq(C3, D3, key: :c).n2')
       expect(kb.clip).to equal(finished)
       expect(kb.step.clip).to be_nil
     end
@@ -509,7 +509,7 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       type(%w[z x])
       press('w', 10)
       press(:enter, 11, :shift)
-      expect(swapped.map(&:to_ruby)).to eq(['seq(C3, D3).n8.loop'] * 2)
+      expect(swapped.map(&:to_ruby)).to eq(['seq(C3, D3, key: :c).n8.loop'] * 2)
       expect(swapped.first.looping?).to eq(true)
       expect(kb.view.step.count).to eq(2)
       expect(kb.step.clip).not_to be_nil
@@ -560,7 +560,7 @@ RSpec.describe(MB::Sound::UI::Keyboard, :aggregate_failures) do
       lines = grid.to_text(:none).lines.map(&:rstrip)
       expect(lines[5]).to eq('next note n8  steps 2  0.25 whole notes')
       expect(lines[6]).to start_with('1=n1 2=n2 3=n4') # (the length legend, panel round 2 K17)
-      expect(lines.join("\n")).to include('seq(C3, D3).n8')
+      expect(lines.join("\n")).to include('seq(C3, D3, key: :c).n8')
     end
 
     # It draws at the target rate as a live pane: on ui :wall at 122 fps its

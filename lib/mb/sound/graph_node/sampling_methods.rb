@@ -14,9 +14,9 @@ module MB
         # A multichannel graph (a stereo instrument, a bundle) bounces into
         # one Sample as wide as the graph unless +channels:+ says otherwise
         # (fixes-21: a stereo library instrument bounced channel by channel,
-        # reading its reverb's outputs one at a time, and then raised).
+        # reading its reverb's outputs one at a time, and then raised; since
+        # bounce-width-1 every bounce follows its graph's width).
         def bounce(length, **options)
-          options = { channels: channel_count }.merge(options) if respond_to?(:channel_count) && channel_count > 1
           MB::Sound.bounce(self, length, **options)
         end
       end

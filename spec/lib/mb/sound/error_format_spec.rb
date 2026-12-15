@@ -293,24 +293,29 @@ RSpec.describe(MB::Sound::ErrorFormat) do
       expect(described_class.summary(e)).not_to include('.call.')
     end
 
-    # (the maintainer's take, 2026-11-21: `track :drums, L.kit.jazz.transpose(-3)`, then `.tune(-3)`)
-    it "names a kit's tune knob, with the value given, for .tune and .transpose on a kit entry (ux-friction-4)" do
+    # (the maintainer's takes, 2026-11-21: `track :drums, L.kit.jazz.transpose(-3)`,
+    # then `.tune(-3)`; 2026-12-13: `L.kit.tr909.tune(-6)`, `grid(...).loop.tune(-6)`.
+    # Kit entries take .tune and .transpose since kit-tune-1; the other
+    # pitch words name both)
+    it "names a kit's .tune and .transpose for other pitch words on a kit entry, and the kit's tune for a grid's" do
       jazz = MB::Sound::L.kit.jazz
-      e = (jazz.tune(-3) rescue $!)
+      expect(jazz.tune(-3)).to be_a(MB::Sound::Library::Entry)
+      expect(jazz.transpose(-3).given).to eq(transpose: -3)
+      e = (jazz.pitch(-3) rescue $!)
       expect(described_class.summary(e)).to include(
-        'did you mean track :drums, L.kit.jazz, then turn :"drums/tune", -3 (the kit\'s tune knob: every drum -3 semitones, each key still the same drum); ' \
-        'in a patch: track(:drums) { |c| L.kit.jazz.(c, tune: -3) }?'
+        'did you mean track :drums, L.kit.jazz.tune(-3) (every drum -3 semitones, each key still the same drum; on the track, the knob :"drums/tune"); ' \
+        'L.kit.jazz.transpose(-3) moves the rhythms -3 keys instead, onto other drums?'
       )
-      e = (jazz.transpose(-2.5) rescue $!)
-      expect(described_class.summary(e)).to include('turn :"drums/tune", -2.5', 'transpose would move the notes, which on a kit changes which drum plays')
-      e = (MB::Sound::L.kit.tr909.tune(2) rescue $!)
-      # (fixes-21: the working spelling first, in musician words)
-      expect(described_class.summary(e)).to include(
-        'did you mean L.kit.tr909.(clip, kick: { tune: 50 }, snare: { tune: 200 }) (a drum machine tunes each drum by itself, in Hz; ' \
-        'to move a whole kit by semitones, use a kit by kind such as L.kit.acoustic: turn :"drums/tune", 2)?'
-      )
+      e = (MB::Sound::L.kit.tr909.detune(2.5) rescue $!)
+      expect(described_class.summary(e)).to include('L.kit.tr909.tune(2.5)', 'L.kit.tr909.transpose(2.5)')
       e = (jazz.frobnicate rescue $!)
       expect(described_class.summary(e)).not_to include('drums/tune')
+
+      g = MB::Sound.grid(16, kick: 'x...x...').loop
+      e = (g.tune(-6) rescue $!)
+      expect(described_class.summary(e)).to include('did you mean track :drums, L.kit.tr909.tune(-6) (the kit pitches its drums, -6 semitones;', '.transpose(-6) on a grid moves its rhythms')
+      e = (MB::Sound.seq(MB::Sound::Note.new(36)).loop.tune(-6) rescue $!)
+      expect(described_class.summary(e)).to include('L.kit.tr909.tune(-6)')
     end
 
     # (fixes-21: a persona's `[C5, Eb5].n2`, a chord given its own length)
