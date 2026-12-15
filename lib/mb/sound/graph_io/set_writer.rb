@@ -220,13 +220,11 @@ module MB
           base = map.static? ? t.bpm : (map.base || t.bpm)
           base = base.to_i if base.is_a?(Rational) && base.denominator == 1
           lines = ["bpm #{lit(base)}"]
-          # The key the set starts in (format 30, seq-key-2): its clips are
-          # written in keys and play moved into the session's, so a set
-          # written in A minor says so (C major, the default, is left out)
-          k = t.key_at(0r)
-          lines << k.to_ruby unless k == MusicalKey.default
-          later = t.keys.count { |e| e.pos > 0 }
-          @warnings << "key changes after the start aren't saved (#{later}; the starting key is)" if later > 0
+          # The session key (format 30, seq-key-2): the set's clips are
+          # written in keys and play moved into the session's, so every set
+          # says its key, C major too (the maintainer: "Always write it");
+          # the key in effect now, as knobs save their values now
+          lines << t.key.to_ruby
           if map.segments.length > 1
             @warnings << "tempo changes after the start aren't saved (#{map.segments.length - 1}; the base tempo is)"
           end

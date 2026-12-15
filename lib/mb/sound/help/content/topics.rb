@@ -2682,7 +2682,8 @@ module MB
         `render` bounces graphs offline (`render 'drop.flac', from: :drop,
         bars: 8 { song }` renders one section, exactly as in the whole
         song; scripts take `--from drop --to breakdown`, and `--take
-        take.rb` saves a run as a replay script).  No MIDI keyboard?  The tiles'
+        take.rb` saves a run as a replay script; a render is a fresh song
+        in C major unless `key: :d` or `key: [:d, :dorian]` says otherwise).  No MIDI keyboard?  The tiles'
         virtual keyboard (`ui.keys`, see `help :ui`) plays into the same
         input, and Enter there captures; on the sound-design screen, KEYS
         arms the inspected track and `hold`s it (its clip, cue, and wired

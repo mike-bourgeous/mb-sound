@@ -245,16 +245,42 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
       end
     end
 
+    it "renders a fresh song in C major, or in render's key:, spelled as the console's key" do
+      expect(MB::Sound::MusicalKey.of(nil)).to eq(MB::Sound::MusicalKey.default)
+      expect(MB::Sound::MusicalKey.of(:d).to_s).to eq('D major')
+      expect(MB::Sound::MusicalKey.of([:d, :dorian]).to_s).to eq('D dorian')
+      expect(MB::Sound::MusicalKey.of(:dorian).to_s).to eq('C dorian')
+      expect(MB::Sound::MusicalKey.of('F#').root).to eq(MB::Sound::Fs3.number % 12)
+      graph = -> { MB::Sound.seq(MB::Sound::F4, key: :f).n2.loop.tone.sine }
+      peak = ->(**opts) {
+        path = tmp_path("r#{opts.length}.flac")
+        MB::Sound::Sequence.current_transport.key_change(key_of(:a)) # (the session key a render ignores)
+        MB::Sound.render(path, graph.(), seconds: 0.5, gain: 1.0, **opts)
+        MB::Sound::Sequence.current_transport.reset_key
+        data = MB::Sound.read(path)[0]
+        spec = MB::Sound.real_fft(data).abs
+        (spec[1..].max_index + 1) * 48000.0 / data.length
+      }
+      expect(peak.()).to be_within(4).of(MB::Sound::C4.frequency) # (F down to C: a fresh song in C)
+      expect(peak.(key: :d)).to be_within(4).of(MB::Sound::D4.frequency)
+      expect(peak.(key: [:d, :dorian], channels: 1)).to be_within(4).of(MB::Sound::D4.frequency)
+    ensure
+      MB::Sound::Sequence.current_transport.reset_key
+    end
+
     it 'plays a bounce and a warm-up sandbox in the session key (seq-key-2: n109 bounced its voice in C)' do
       s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.key(:d)
         clip = MB::Sound.seq(MB::Sound::D4, key: :d).n2
         b = MB::Sound.bounce(1.n4) { clip.tone.sine }
+        e = MB::Sound.bounce(1.n4, key: :e) { clip.tone.sine }
         data = b.data(0).dup
         spec = MB::Sound.real_fft(data).abs
         hz = (spec[1..].max_index + 1) * 48000.0 / data.length
         expect(hz).to be_within(4).of(MB::Sound::D4.frequency) # (in C it moved down a whole step)
+        ed = e.data(0).dup
+        expect((MB::Sound.real_fft(ed).abs[1..].max_index + 1) * 48000.0 / ed.length).to be_within(4).of(MB::Sound::E4.frequency)
         box = s.warm_sandbox
         expect(box.transport.key).to eq(s.transport.key)
         box.close
@@ -341,7 +367,7 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
         MB::Sound::Sequence.current_transport.reset_key
       end
     end
-    it 'saves the key a set starts in and loads it back (format 30), leaving out C major' do
+    it 'saves the key a set starts in, C major too, and loads it back (format 30)' do
       io = MB::Sound::GraphIO
       expect(io::FORMATS.key(:set_keys)).to eq(30)
       texts = [[:a, :minor], nil].map do |k|
@@ -359,7 +385,7 @@ RSpec.describe(MB::Sound::Sequence::Keyed, :aggregate_failures) do
       end
       expect(texts[0]).to include("bpm 120\nkey :a, :minor\n")
       expect(texts[0]).to include('seq(A3, C4, key: :a)')
-      expect(texts[1]).not_to match(/^key /)
+      expect(texts[1]).to include("bpm 120\nkey :c, :major\n") # (the maintainer: "Always write it")
       s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, transport: MB::Sound::Sequence::Transport.new(bpm: 120))
       MB::Sound::Session.with_context(session: s) { io.load(texts[0], session: s) }
       expect(s.transport.key.to_s).to eq('A minor')

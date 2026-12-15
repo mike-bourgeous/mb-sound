@@ -97,6 +97,7 @@ RSpec.describe('set documents', :aggregate_failures) do
       knob :cut, (100..8000).at(900), curve: :exp, unit: "Hz"
 
       bpm 132
+      key :c, :major
       master_gain 1.0
       bass_a = acid(A1, Rest, !A1, ~C2, Rest, G1, E1, Rest, key: :c).loop.named(:bass_a)
       bass_b = bass_a.transpose(5).named(:bass_b)

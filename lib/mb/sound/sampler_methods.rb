@@ -22,7 +22,7 @@ module MB
       #
       #     rec = bounce(2.bars, bpm: 138.75) { tr808(grid(16, kick: 'X.....x...X.....', snare: '....X.......X...')) }
       #     bass = reese.bounce(1.bar, root: F1)
-      def bounce(*graphs, bpm: nil, channels: nil, root: 60, gain: 1.0, name: nil, &block)
+      def bounce(*graphs, bpm: nil, channels: nil, root: 60, gain: 1.0, name: nil, key: Sequence::Keyed::UNSET, &block)
         # (ux-friction-12: the maintainer's `bounce :a` and `bounce :a,
         # 4.bars` for track :a, read as a preset name)
         if (n = graphs.find { |g| g.is_a?(Symbol) }) && Session.existing&.arrangement&.tracks&.key?(n)
@@ -36,8 +36,9 @@ module MB
 
         current = Sequence.current_transport
         # (the key in effect plays on in the bounce, as the tempo does, so a
-        # clip written in a key sounds as it does here; Sequence::Keyed)
-        key = Generative::KeyFollow.key_at(Session.existing&.now || current.position)
+        # clip written in a key sounds as it does here, unless +key:+ gives
+        # one, spelled as render's; Sequence::Keyed)
+        key = key.equal?(Sequence::Keyed::UNSET) ? Generative::KeyFollow.key_at(Session.existing&.now || current.position) : MusicalKey.of(key)
         bpm = (bpm || current.bpm).to_f
         transport = Sequence::Transport.new(bpm: bpm, bar_length: current.bar_length)
         length = length.bars if length.is_a?(Numeric)

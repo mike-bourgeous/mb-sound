@@ -83,6 +83,22 @@ module MB
         end
       end
 
+      # A MusicalKey from what a +key:+ option takes, spelled as the
+      # console's `key` takes it: a root (:d, 'F#', a Note, 0..11; major), a
+      # root and a mode ([:d, :dorian]), a mode alone (:dorian, on C), a
+      # MusicalKey, or nil (C major, the default: a fresh song's key).
+      def self.of(x)
+        case x
+        when nil then default
+        when MusicalKey then x
+        when Array
+          raise ArgumentError, "A key is [root] or [root, mode] (got #{x.inspect})" unless x.length.between?(1, 2)
+          default.with_root(x[0]).then { |k| x[1] ? k.with_mode(x[1]) : k }
+        else
+          mode_name?(x) ? default.with_mode(x) : default.with_root(x)
+        end
+      end
+
       # This key with another root (see .parse_root).
       def with_root(root)
         pc, spelling = MusicalKey.parse_root(root)
