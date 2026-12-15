@@ -77,9 +77,10 @@ module MB
           # Frequency shifter settings (Reverb#initialize's +:shift:+ and
           # +:diffusion_shift:+): signed per-line multipliers of the shift for
           # the feedback lines (+:scales:+) and the diffusion lines
-          # (+:diffusion_scales:+, stage by stage), and the DC drain's cutoff
-          # in Hz (+:drain:+, 0 for none).
-          Shift = Struct.new(:scales, :diffusion_scales, :drain, keyword_init: true)
+          # (+:diffusion_scales:+, stage by stage), the DC drain's cutoff
+          # in Hz (+:drain:+, 0 for none), and the bass cut in Hz
+          # (+:low_cut:+, 0 or nil for none: everything shifts).
+          Shift = Struct.new(:scales, :diffusion_scales, :drain, :low_cut, keyword_init: true)
 
           # The shifters' top drain (fast_reverb.c's shift_top): a cookbook
           # lowpass at SHIFT_TOP Hz (at most SHIFT_TOP_RATIO of the sample
@@ -99,6 +100,25 @@ module MB
           # SHIFT_FADE; a shift back at 0 for SHIFT_HOLD fades them out.
           SHIFT_FADE = 0.01
           SHIFT_HOLD = 0.05
+
+          # The bass cut's highpass quality (fast_reverb.c's shift_low: a
+          # cookbook highpass at the Shift's +:low_cut:+, 12 dB/octave,
+          # faded in with the shift).
+          SHIFT_LOW_CUT_Q = Math.sqrt(0.5)
+
+          # Frozen shifted loops hold their level (fast_reverb.c's frozen
+          # hold): SHIFT_HOLD_WAIT seconds after freeze reaches 1 with a
+          # shift running, the loop's level is the reference; the makeup
+          # gain then closes the gap over about SHIFT_HOLD_TIME (its
+          # exponent per pass from the mean loop length, at most
+          # SHIFT_HOLD_RATE_MAX), at most SHIFT_HOLD_BOOST either way, and a
+          # soft limiter keeps every line under SHIFT_HOLD_LIMIT (unchanged
+          # up to half of it).
+          SHIFT_HOLD_WAIT = 0.06
+          SHIFT_HOLD_TIME = 0.5
+          SHIFT_HOLD_RATE_MAX = 0.1
+          SHIFT_HOLD_BOOST = 10.0 ** (1.0 / 20)
+          SHIFT_HOLD_LIMIT = 1.0
 
           attr_reader :layout, :sample_rate
 
@@ -202,6 +222,11 @@ module MB
               diff_shift_scale: @shift.diffusion_scales.map(&:to_f),
               shift_drain: @shift.drain.to_f,
               shift_top: shift_top(rate),
+              shift_low: shift_low(rate),
+              shift_hold_boost: SHIFT_HOLD_BOOST,
+              shift_hold_limit: SHIFT_HOLD_LIMIT,
+              shift_hold_rate: [0.5 * loops.sum / loops.length / rate / SHIFT_HOLD_TIME, SHIFT_HOLD_RATE_MAX].min,
+              shift_hold_wait: (SHIFT_HOLD_WAIT * rate).round.clamp(1, nil),
               shift_guard: SHIFT_GUARD,
               shift_fade: (SHIFT_FADE * rate).round.clamp(1, nil),
               shift_hold: (SHIFT_HOLD * rate).round,
@@ -211,6 +236,16 @@ module MB
           # The top drain's coefficients at +rate+ (see SHIFT_TOP).
           def shift_top(rate)
             f = Filter::Cookbook.new(:lowpass, rate, [SHIFT_TOP, SHIFT_TOP_RATIO * rate].min, quality: SHIFT_TOP_Q)
+            [f.b0, f.b1, f.b2, f.a1, f.a2].map(&:to_f)
+          end
+
+          # The bass cut's highpass coefficients at +rate+ (see
+          # SHIFT_LOW_CUT_Q), or none.
+          def shift_low(rate)
+            hz = @shift.low_cut.to_f
+            return [] unless hz > 0
+
+            f = Filter::Cookbook.new(:highpass, rate, [hz, 0.45 * rate].min, quality: SHIFT_LOW_CUT_Q)
             [f.b0, f.b1, f.b2, f.a1, f.a2].map(&:to_f)
           end
 

@@ -42,7 +42,27 @@
  * shifted 300 Hz grew 4.5 dB a second), so a power guard follows each
  * shifter: one-pole power averages (shift_guard seconds) of its input and
  * output, and the output scaled by sqrt(in / out) whenever out is above in,
- * so the shifter never adds energy on average.  And
+ * so the shifter never adds energy on average.  With a bass cut
+ * (shift_low: a highpass biquad's coefficients, reverb-shift-2), only the
+ * part of the line above it reaches the shifter, and the rest (lo = v -
+ * highpass(v)) fades out with the shift's fade: the lows of a +/- pair
+ * can't beat against each other (a kick's tail cancelling itself), and
+ * energy shifted down leaves the loop there instead of folding at 0 Hz
+ * into rumble.  (Keeping the lows unshifted instead failed: the shifter's
+ * output is its Hilbert network's allpass of its input, so lo + shifted
+ * no longer sums to the line; the sum swelled near the crossover and,
+ * guarded, turned whole lines down: mid-band T60 2.5 -> 0.3 s.)
+ * Frozen (freeze 1), the drains and the guard would let the loop fade
+ * slowly, so a hold follows the drains: the loop's level (the lines' summed power there, averaged
+ * over shift_guard) is taken as a reference shift_hold_wait samples after
+ * freeze reaches 1 with a shift running, and every line is then scaled by
+ * (reference / level) ** shift_hold_rate (a proportional control: the
+ * rate is a fraction of a pass, so the level settles over a few passes
+ * and never chases its own lag), at most shift_hold_boost either way, then
+ * a soft limiter (hold_limit) keeps the line under shift_hold_limit.  (A
+ * per-line hold matching each line's power after the drains to its power
+ * before them, tried first, drifted up: averages lag a rising level, so
+ * it read growth as loss and fed it, +25 dB in 20 s.)  And
  * P_DIFF_SHIFT each diffusion line's read (before its polarity).  Off is
  * decided by value, per sample: while a shift has been 0 for longer than
  * shift_hold samples and its fade is out, its shifters don't run at all (the
@@ -274,10 +294,21 @@ struct rev_net {
 	double drain_c; // the DC drain's one-pole coefficient (0 off)
 	double *drain; // n drain states
 	double guard_c; // the power guard's one-pole coefficient
-	double *guard; // n * 2: input and output power averages
+	double *guard; // n * 2: the line's power averages before and after the
+	               // shift stage
 	int top; // the top drain is on
 	double top_c[5]; // its b0, b1, b2, a1, a2
 	double *top_st; // n * 4: x1, x2, y1, y2
+	int low; // the bass cut is on
+	double low_c[5]; // its highpass's b0, b1, b2, a1, a2
+	double *low_st; // n * 4: x1, x2, y1, y2
+	double hold_boost; // frozen: the largest makeup gain (either way)
+	double hold_limit; // frozen: the loop limiter's ceiling (0 off)
+	double hold_rate; // frozen: the makeup's exponent of ref / level
+	long hold_wait; // frozen: samples before the reference is taken
+	long hold_count; // samples frozen and shifting so far (to hold_wait)
+	double hold_level; // the loop's power (sum of the lines'), averaged
+	double hold_ref; // the level the frozen loop holds
 	long sh_fade; // samples
 	long sh_hold; // samples
 	struct rev_fade fade; // the feedback lines' shifters
@@ -334,6 +365,7 @@ static void rev_free(void *p)
 	free(r->dsh_state);
 	free(r->drain);
 	free(r->top_st);
+	free(r->low_st);
 	free(r->guard);
 	free(r->dmode);
 	free(r->dpos);
@@ -656,6 +688,19 @@ static inline double drive_shape(int mode, double u)
 	}
 }
 
+// The frozen shifted loop's limiter: unchanged up to half of +ceiling+,
+// above that the soft drive shape bends it toward +ceiling+ (0 off).
+static inline double hold_limit(double v, double ceiling)
+{
+	double knee = 0.5 * ceiling;
+	double a = fabs(v);
+	if (!(ceiling > 0) || a <= knee) {
+		return v;
+	}
+	double y = knee + knee * drive_shape(DRIVE_SOFT, (a - knee) / knee);
+	return v < 0 ? -y : y;
+}
+
 /*
  * call-seq:
  *   MB::Sound::FastReverb::Network.new(config) -> network
@@ -803,6 +848,26 @@ static VALUE rev_initialize(VALUE self, VALUE config)
 		}
 	}
 	r->top_st = rev_calloc((size_t)n * 4, sizeof(double));
+	VALUE low = cfg(config, "shift_low");
+	Check_Type(low, T_ARRAY);
+	if (RARRAY_LEN(low) != 0 && RARRAY_LEN(low) != 5) {
+		rb_raise(rb_eArgError, "Reverb config :shift_low needs 5 biquad coefficients (b0, b1, b2, a1, a2) or none");
+	}
+	r->low = RARRAY_LEN(low) == 5;
+	if (r->low) {
+		VALUE lc = cfg_array(config, "shift_low", 5);
+		for (long k = 0; k < 5; k++) {
+			r->low_c[k] = cfg_at(lc, k);
+		}
+	}
+	r->low_st = rev_calloc((size_t)n * 4, sizeof(double));
+	r->hold_boost = NUM2DBL(cfg(config, "shift_hold_boost"));
+	r->hold_limit = NUM2DBL(cfg(config, "shift_hold_limit"));
+	r->hold_rate = NUM2DBL(cfg(config, "shift_hold_rate"));
+	r->hold_wait = NUM2LONG(cfg(config, "shift_hold_wait"));
+	if (!(r->hold_boost >= 1) || !(r->hold_limit >= 0) || !(r->hold_rate >= 0) || r->hold_wait < 1) {
+		rb_raise(rb_eArgError, "Reverb shift hold boost must be at least 1, its limit and rate at least 0, and its wait at least 1 sample");
+	}
 	r->guard = rev_calloc((size_t)n * 2, sizeof(double));
 	double guard_s = NUM2DBL(cfg(config, "shift_guard"));
 	if (!(guard_s > 0)) {
@@ -1163,14 +1228,39 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 				memset(r->sh_state + j * sts, 0, 4 * r->sh_sections * sizeof(double));
 				r->drain[j] = 0;
 				memset(r->top_st + j * 4, 0, 4 * sizeof(double));
-				r->guard[2 * j] = 0;
-				r->guard[2 * j + 1] = 0;
+				memset(r->low_st + j * 4, 0, 4 * sizeof(double));
+				memset(r->guard + j * 2, 0, 2 * sizeof(double));
 			}
 		}
 
 		double fdn_depth = mb_signal_at(&par[P_FDN_DEPTH], i);
 		double freeze = mb_signal_at(&par[P_FREEZE], i);
 		freeze = !(freeze > 0) ? 0 : (freeze > 1 ? 1 : freeze);
+
+		// The frozen shifted loop's hold: once frozen and shifting for
+		// hold_wait samples, the loop's level is the reference, and every
+		// line is made up by (ref / level) ** hold_rate (a proportional
+		// control, at most hold_boost either way)
+		int holding = shift && freeze >= 1.0;
+		int measure = shift || freeze > 0;
+		double hold_m = 1.0, level = 0;
+		if (holding) {
+			if (r->hold_count < r->hold_wait) {
+				r->hold_count++;
+				if (r->hold_count == r->hold_wait) {
+					r->hold_ref = r->hold_level;
+				}
+			} else if (r->hold_ref > 0 && r->hold_level > 0) {
+				hold_m = pow(r->hold_ref / r->hold_level, r->hold_rate);
+				if (hold_m > r->hold_boost) {
+					hold_m = r->hold_boost;
+				} else if (hold_m * r->hold_boost < 1.0) {
+					hold_m = 1.0 / r->hold_boost;
+				}
+			}
+		} else {
+			r->hold_count = 0;
+		}
 
 		if (r->fdn_mod && (pos % LFO_STEP) == 0) {
 			double inc = mb_signal_at(&par[P_FDN_RATE], i) / fs;
@@ -1248,10 +1338,27 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 				v = v * shim_dry + shifted * shim_wet;
 			}
 
+			double *pw = r->guard + 2 * j;
 			if (shift) {
-				double sv = mb_freq_shift_step(&fsh[j], v, shift_hz * r->sh_scale[j], 1.0);
-				double w = fade_mix(v, sv, shift_a);
-				double *pw = r->guard + 2 * j;
+				// The bass cut: only the part above it is shifted, and the
+				// rest fades out with the shift (hi + lo is v exactly, so
+				// the fade starts from v)
+				double hi = v, lo = 0;
+				if (r->low) {
+					double *t = r->low_st + j * 4;
+					const double *k = r->low_c;
+					hi = biquad_filter(k[0], k[1], k[2], k[3], k[4], v, t[0], t[1], t[2], t[3]);
+					t[1] = t[0];
+					t[0] = v;
+					t[3] = t[2];
+					t[2] = hi;
+					lo = v - hi;
+				}
+				double sv = mb_freq_shift_step(&fsh[j], hi, shift_hz * r->sh_scale[j], 1.0);
+				double w = fade_mix(hi, sv, shift_a);
+				if (r->low) {
+					w = lo * (1.0 - shift_a) + w;
+				}
 				onepole_lp(&pw[0], r->guard_c, v * v);
 				double po = onepole_lp(&pw[1], r->guard_c, w * w);
 				v = po > pw[0] ? w * sqrt(pw[0] / po) : w;
@@ -1284,6 +1391,13 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 				t[2] = y;
 				v = fade_mix(v, y, shift_a);
 			}
+			if (holding) {
+				// Frozen, the loop holds (see the top comment)
+				v = hold_limit(v * hold_m, r->hold_limit);
+			}
+			if (measure) {
+				level += v * v;
+			}
 
 			if (drive > 0) {
 				v = drive_shape(r->drive_mode, v * drive) / drive;
@@ -1301,6 +1415,10 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 			double g = r->gain[j];
 			g += (1.0 - g) * freeze;
 			u[j] = blk[j * count + i] + v * g;
+		}
+
+		if (measure) {
+			onepole_lp(&r->hold_level, r->guard_c, level);
 		}
 
 		// Householder reflection, shuffle, write

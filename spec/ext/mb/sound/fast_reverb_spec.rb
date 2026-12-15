@@ -1,7 +1,7 @@
 RSpec.describe(MB::Sound::FastReverb::Network) do
   # A small random network config (lines, stages) with every feature
   # optionally switched on.
-  def config(lines: 4, stages: 2, feedback: true, diff_mod: false, fdn_mod: false, damp: false, seed: 3, extra: 0, diff_shape: 3, fdn_shape: 0, drive_mode: 0, dynamics: false, drain: 5.0, fade: 24, hold: 48, top: true)
+  def config(lines: 4, stages: 2, feedback: true, diff_mod: false, fdn_mod: false, damp: false, seed: 3, extra: 0, diff_shape: 3, fdn_shape: 0, drive_mode: 0, dynamics: false, drain: 5.0, fade: 24, hold: 48, top: true, low: nil, hold_boost: 1.12, hold_limit: 1.0, hold_rate: 0.001, hold_wait: 480)
     rng = Random.new(seed)
     sn = lines * stages
     taps = Array.new(lines) { rng.rand(20..60) }
@@ -43,6 +43,11 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       diff_shift_scale: Array.new(sn) { |i| (i.even? ? -1.0 : 1.0) * (1 + 0.05 * i) },
       shift_drain: drain,
       shift_top: top ? MB::Sound::Filter::Cookbook.new(:lowpass, 48000, 22000, quality: Math.sqrt(0.5)).then { |f| [f.b0, f.b1, f.b2, f.a1, f.a2] } : [],
+      shift_low: low ? MB::Sound::Filter::Cookbook.new(:highpass, 48000, low, quality: Math.sqrt(0.5)).then { |f| [f.b0, f.b1, f.b2, f.a1, f.a2] } : [],
+      shift_hold_boost: hold_boost,
+      shift_hold_limit: hold_limit,
+      shift_hold_rate: hold_rate,
+      shift_hold_wait: hold_wait,
       shift_fade: fade,
       shift_guard: 0.02,
       shift_hold: hold,
@@ -135,6 +140,30 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     compare(config(fdn_mod: true), params(shift: 500, depth: 2, rate: 50, lowpass: 3000, highpass: 120, drive: 3, shimmer: 0.6, crush: 6, freeze: 0.5))
   end
 
+  it 'matches the Ruby mirror with the bass cut and the frozen hold and limiter (reverb-shift-2)' do
+    compare(config(lines: 8, low: 150), params(shift: 300.5))
+    compare(config(low: 2000), params(shift: -900, diffusion_shift: 40, highpass: 120, freeze: 0.5))
+    # Frozen after 300 samples (the hold's reference 480 samples later),
+    # with a low ceiling so the limiter works too
+    clock = 0
+    par = ->(count) {
+      f = Numo::SFloat.cast(Array.new(count) { |i| clock + i < 300 ? 0.0 : 1.0 })
+      clock += count
+      params(shift: 700, freeze: f)
+    }
+    blocks = [37, 64, 1, 200, 16, 600, 333, 900]
+    [config(low: 150, hold_limit: 0.05, hold_rate: 0.05), config(hold_boost: 1.5, hold_rate: 0.2)].each do |cfg|
+      clock = 0
+      Numo::NArray.srand(5)
+      c = run(described_class, cfg, blocks, par, cfg[:lines])
+      clock = 0
+      Numo::NArray.srand(5)
+      r = run(MB::Sound::GraphNode::Reverb::Network::RubyKernel, cfg, blocks, par, cfg[:lines])
+      expect(c.map(&:to_a)).to eq(r.map(&:to_a))
+      expect(c.sum { |v| v[1000..].abs.max }).to be > 0
+    end
+  end
+
   it 'fades shifts in and out by value and matches the mirror (reverb-shift-1)' do
     # A knob at 0, moving away, briefly back, away, and back for longer than
     # the hold and fade
@@ -199,6 +228,20 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
       whole = run_split(cfg, par, [2000], 8)
       expect(split).to eq(whole)
     end
+
+    # The bass cut and the frozen hold (frozen from 600, the reference 480
+    # samples later) and limiter count samples too (reverb-shift-2)
+    cfg = config(fdn_mod: true, lines: 8, low: 150, hold_limit: 0.05, hold_rate: 0.05)
+    freeze = Numo::SFloat.cast(Array.new(2000) { |t| t < 600 ? 0.0 : 1.0 })
+    shift = Numo::SFloat.cast(Array.new(2000) { |t| t < 300 ? 0.0 : 700.0 })
+    [[1] * 300 + [1700], [7] * 285 + [5], [333, 667, 1000]].each do |blocks|
+      done = 0
+      par = ->(count) { p = params(shift: shift[done...(done + count)].dup, freeze: freeze[done...(done + count)].dup); done += count; p }
+      split = run_split(cfg, par, blocks, 8)
+      done = 0
+      whole = run_split(cfg, par, [2000], 8)
+      expect(split).to eq(whole)
+    end
   end
 
   def run_split(cfg, par, blocks, lines)
@@ -248,9 +291,9 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     expect(energy[2]).to be_within(energy[0] * 0.01).of(energy[0])
   end
 
-  it 'keeps a frozen network bounded with a frequency shift (the drains and power guard; reverb-shift-1)' do
-    [30, 300].each do |hz|
-      cfg = config(lines: 4, stages: 1)
+  it 'holds a frozen network steady with a frequency shift (the drains, power guard, and hold; reverb-shift-1/-2)' do
+    [[30, nil], [300, nil], [2, 150], [30, 150]].each do |hz, low|
+      cfg = config(lines: 4, stages: 1, low: low)
       net = described_class.new(cfg)
       Numo::NArray.srand(1)
       imp = Numo::SFloat.new(2000).rand(-1, 1)
@@ -259,14 +302,45 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
 
       # (without the top drain and the guard, the leftover sidebands added
       # up and this frozen network of 0.4-1.2 ms loops grew without bound:
-      # millions of times the energy in 2 s at 300 Hz)
+      # millions of times the energy in 2 s at 300 Hz; without the hold,
+      # reverb-shift-2, frozen shifted loops faded slowly)
       energy = Array.new(8) {
         outs = Array.new(4) { Numo::SFloat.zeros(4800) }
         net.process([1, 1, 1, 1], outs, params(freeze: 1, shift: hz), 4800)
         outs.sum { |o| (Numo::DFloat.cast(o) ** 2).sum }
       }
+      # (re the second block: the hold takes its reference 10 ms after
+      # the freeze, while these tiny loops are still settling; they are
+      # 0.4-1.2 ms, so 30 Hz moves a sound 30 kHz a second, and the level
+      # wanders within about 2 dB.  At 300 Hz the drains and guard take
+      # about 0.1 dB a pass, more than a proportional hold paced for these
+      # loops (an exponent of 0.001 a pass) gives back, so that one only
+      # must not grow)
+      db = energy.map { |e| 10 * Math.log10(e / energy[1]) }
       expect(energy[0]).to be > 1e-6
-      energy.each_cons(2) { |a, b| expect(b).to be <= a * 1.01 }
+      expect(db[1..].max).to be < 3, "#{hz} Hz grew: #{db.map { |v| v.round(2) }}"
+      next if hz == 300
+
+      expect(db[1..].minmax.map(&:abs).max).to be < 3, "#{hz} Hz, bass cut #{low.inspect}: #{db.map { |v| v.round(2) }}"
+    end
+  end
+
+  it 'limits a frozen shifted loop under its ceiling (reverb-shift-2)' do
+    [true, false].each do |frozen|
+      net = described_class.new(config(lines: 4, stages: 1, hold_limit: 0.25))
+      imp = Numo::SFloat.zeros(2000)
+      imp[0..99] = 40
+      outs = Array.new(4) { Numo::SFloat.zeros(2000) }
+      net.process([imp, 0, 0, 0], outs, params(shift: 3, freeze: frozen ? 1 : 0), 2000)
+      outs = Array.new(4) { Numo::SFloat.zeros(4800) }
+      net.process([0, 0, 0, 0], outs, params(shift: 3, freeze: frozen ? 1 : 0), 4800)
+      peak = outs.map { |o| o.abs.max }.max
+      if frozen
+        # (the taps read the lines: the loop values stay under the ceiling)
+        expect(peak).to be <= 0.25
+      else
+        expect(peak).to be > 0.25
+      end
     end
   end
 

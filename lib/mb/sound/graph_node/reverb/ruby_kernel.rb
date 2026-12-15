@@ -104,6 +104,20 @@ module MB
               raise ArgumentError, 'Reverb config :shift_top needs 5 biquad coefficients (b0, b1, b2, a1, a2) or none' unless [0, 5].include?(top.length)
               @top_c = top.empty? ? nil : top.map { |v| Float(v) }
               @top_st = Array.new(@n) { [0.0, 0.0, 0.0, 0.0] }
+              low = c.fetch(:shift_low)
+              raise ArgumentError, 'Reverb config :shift_low needs 5 biquad coefficients (b0, b1, b2, a1, a2) or none' unless [0, 5].include?(low.length)
+              @low_c = low.empty? ? nil : low.map { |v| Float(v) }
+              @low_st = Array.new(@n) { [0.0, 0.0, 0.0, 0.0] }
+              @hold_boost = Float(c.fetch(:shift_hold_boost))
+              @hold_limit = Float(c.fetch(:shift_hold_limit))
+              @hold_rate = Float(c.fetch(:shift_hold_rate))
+              @hold_wait = Integer(c.fetch(:shift_hold_wait))
+              unless @hold_boost >= 1 && @hold_limit >= 0 && @hold_rate >= 0 && @hold_wait >= 1
+                raise ArgumentError, 'Reverb shift hold boost must be at least 1, its limit and rate at least 0, and its wait at least 1 sample'
+              end
+              @hold_count = 0
+              @hold_level = 0.0
+              @hold_ref = 0.0
               @guard = Array.new(@n) { [0.0, 0.0] }
               guard_s = Float(c.fetch(:shift_guard))
               raise ArgumentError, 'Reverb shift guard time must be positive' unless guard_s > 0
@@ -208,8 +222,30 @@ module MB
                       clear_shifter(@sh_state[j])
                       @drain[j] = 0.0
                       @top_st[j] = [0.0, 0.0, 0.0, 0.0]
+                      @low_st[j] = [0.0, 0.0, 0.0, 0.0]
                       @guard[j] = [0.0, 0.0]
                     end
+                  end
+
+                  # (see the frozen hold in fast_reverb.c)
+                  holding = shift != 0 && freeze >= 1.0
+                  measure = shift != 0 || freeze > 0
+                  hold_m = 1.0
+                  level = 0.0
+                  if holding
+                    if @hold_count < @hold_wait
+                      @hold_count += 1
+                      @hold_ref = @hold_level if @hold_count == @hold_wait
+                    elsif @hold_ref > 0 && @hold_level > 0
+                      hold_m = (@hold_ref / @hold_level) ** @hold_rate
+                      if hold_m > @hold_boost
+                        hold_m = @hold_boost
+                      elsif hold_m * @hold_boost < 1.0
+                        hold_m = 1.0 / @hold_boost
+                      end
+                    end
+                  else
+                    @hold_count = 0
                   end
 
                   size = 0.0 unless size > 0
@@ -256,10 +292,17 @@ module MB
                       v = v * shim_dry + shifted * shim_wet
                     end
 
+                    pw = @guard[j]
                     if shift != 0
-                      sv = FrequencyShifter.step_ruby(@sh_state[j], @sh_coeffs, @sh_sections, v, shift_hz * @sh_scale[j], 1.0, 1.0 / @rate)
-                      w = fade_mix(v, sv, shift_a)
-                      pw = @guard[j]
+                      hi = v
+                      lo = 0.0
+                      if @low_c
+                        hi = biquad(@low_c, @low_st[j], v)
+                        lo = v - hi
+                      end
+                      sv = FrequencyShifter.step_ruby(@sh_state[j], @sh_coeffs, @sh_sections, hi, shift_hz * @sh_scale[j], 1.0, 1.0 / @rate)
+                      w = fade_mix(hi, sv, shift_a)
+                      w = lo * (1.0 - shift_a) + w if @low_c
                       pw[0] = onepole(pw[0], @guard_c, v * v)
                       pw[1] = po = onepole(pw[1], @guard_c, w * w)
                       v = po > pw[0] ? w * Math.sqrt(pw[0] / po) : w
@@ -287,16 +330,11 @@ module MB
                       v = v - dc * shift_a
                     end
                     if shift != 0 && @top_c
-                      t = @top_st[j]
-                      k = @top_c
-                      y = k[0] * v + k[1] * t[0] + k[2] * t[1] - k[3] * t[2] - k[4] * t[3]
-                      y = 0.0 if tiny?(y) && tiny?(t[2]) && tiny?(t[3])
-                      t[1] = t[0]
-                      t[0] = v
-                      t[3] = t[2]
-                      t[2] = y
+                      y = biquad(@top_c, @top_st[j], v)
                       v = fade_mix(v, y, shift_a)
                     end
+                    v = hold_limit(v * hold_m, @hold_limit) if holding
+                    level += v * v if measure
 
                     v = drive_shape(v * drive) / drive if drive > 0
                     if @crush_q > 0
@@ -309,6 +347,8 @@ module MB
                     g += (1.0 - g) * freeze
                     u[j] = x[j] + v * g
                   end
+
+                  @hold_level = onepole(@hold_level, @guard_c, level) if measure
 
                   dot = 0.0
                   @n.times { |j| dot += @normal[j] * u[j] }
@@ -392,6 +432,30 @@ module MB
             # See double_is_tiny in include/mb_biquad.h.
             def tiny?(v)
               v < 1e-18 && v > -1e-18
+            end
+
+            # One sample of mb_biquad.h's biquad_filter with coefficients +k+
+            # (b0, b1, b2, a1, a2) and state +t+ (x1, x2, y1, y2).
+            def biquad(k, t, v)
+              y = k[0] * v + k[1] * t[0] + k[2] * t[1] - k[3] * t[2] - k[4] * t[3]
+              y = 0.0 if tiny?(y) && tiny?(t[2]) && tiny?(t[3])
+              t[1] = t[0]
+              t[0] = v
+              t[3] = t[2]
+              t[2] = y
+              y
+            end
+
+            # See hold_limit in fast_reverb.c.
+            def hold_limit(v, ceiling)
+              knee = 0.5 * ceiling
+              a = v.abs
+              return v if !(ceiling > 0) || a <= knee
+
+              u = (a - knee) / knee
+              s = u >= 3.0 ? 1.0 : u * (27.0 + u * u) / (27.0 + 9.0 * u * u)
+              y = knee + knee * s
+              v < 0 ? -y : y
             end
 
             # See fade_mix in fast_reverb.c.

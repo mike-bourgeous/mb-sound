@@ -265,6 +265,15 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       }
     end
 
+    # Energy (dB) of +x+ between +lo+ and +hi+ Hz (a Hann-windowed FFT).
+    def band_db(x, lo, hi)
+      n = x.length
+      w = Numo::DFloat.new(n).seq.map { |i| 0.5 - 0.5 * Math.cos(2 * Math::PI * i / n) }
+      sp = MB::Sound.real_fft(x * w).abs**2
+      df = 48000.0 / n
+      10 * Math.log10(sp[(lo / df).ceil..[(hi / df).floor, sp.length - 1].min].sum / n + 1e-30)
+    end
+
     it 'is off at 0: a number, a node held at 0, or no shift give the same samples for every preset' do
       described_class.preset_names.reject { |p| described_class.preset_settings(p)[:shift] }.each do |preset|
         ref = impulse(preset, total: 6000, outputs: 2)
@@ -308,16 +317,47 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect(shifted[1]).to be > 5 * plain[1]
     end
 
-    it 'stays bounded for 30 s, frozen too' do
-      [[:hall, { shift: 2 }], [:hall, { shift: 40, shift_direction: :up }], [nil, { room_size: 0.1, decay: 1, shift: 300 }]].each do |preset, opts|
+    it 'holds frozen shifted tails steady for 30 s (reverb-shift-2)' do
+      [[:hall, { shift: 2 }], [:hall, { shift: 40, shift_direction: :up }], [:hall, { shift: 30, shift_direction: :down }], [nil, { room_size: 0.1, decay: 1, shift: 300 }]].each do |preset, opts|
         src = MB::Sound.noise(seed: 3).at(0.5).until(0.5)
         frozen = src.reverb(preset, dry: 0, wet: 1, extra_time: 40, freeze: 0.constant.until(1.0).and_then(1.constant), **opts)
         e = energy_per_second(frozen, 30)
-        # (2 s in: the input has gone; each later second within 0.1 dB of
-        # the one before or lower; before the drains and guard a frozen
-        # :hall at 2 Hz grew 50 dB in 30 s)
-        e[2..].each_cons(2) { |a, b| expect(b).to be <= a + 0.1, "#{preset.inspect} #{opts}: #{e.map { |v| v.round(1) }}" }
+        # (2 s in: the input has gone; every later second within 1 dB of
+        # the third: "Frozen should mean infinite".  Before the drains and
+        # guard a frozen :hall at 2 Hz grew 50 dB in 30 s; before the hold
+        # it faded about 0.15 dB a second; a per-line hold, tried first,
+        # grew 25 dB in 20 s)
+        e[2..].each { |v| expect(v).to be_within(1.0).of(e[2]), "#{preset.inspect} #{opts}: #{e.map { |x| x.round(1) }}" }
       end
+    end
+
+    it 'cuts the bass while shifting: no kick cancelling itself, no rumble from :down (reverb-shift-2)' do
+      # (120 bpm: a kick every 0.5 s)
+      kick = -> { MB::Sound.tr808(MB::Sound.grid(16, kick: 'x...x...x...x...').loop).until(2.bars) }
+      # The kick's 30-120 Hz level in the 200 ms after each beat, through
+      # the small metallic room at mix 0.5: shifted +/- 2 Hz without the
+      # cut, the reverb's lows beat against the kick and themselves, and
+      # beats differ by 9.5 dB; cut at 150 Hz, by 1.5 dB (unshifted: 0.2;
+      # measured over 16 beats)
+      spread = ->(**opts) {
+        rev = kick.().reverb(room_size: 0.1, decay: 2.5, damping: 0.05, mod: false, shift: 2, mix: 0.5, **opts)
+        x = Numo::DFloat.cast(SpecBuffers.join(Array.new(270) { rev.sample(800).dup }))
+        lv = (1...8).map { |k| band_db(x[(k * 24000)...(k * 24000 + 9600)], 30, 120) }
+        lv.max - lv.min
+      }
+      expect(spread.(shift_low_cut: false)).to be > 5
+      expect(spread.()).to be < 2.5
+
+      # Shifted down 30 Hz, energy below 0 Hz folds back up and stays
+      # between 0 and 30 Hz: without the cut 83% of the wet tail was 10-40
+      # Hz rumble
+      rumble = ->(**opts) {
+        rev = kick.().reverb(:hall, shift: 30, shift_direction: :down, dry: 0, wet: 1, **opts)
+        x = Numo::DFloat.cast(SpecBuffers.join(Array.new(240) { rev.sample(800).dup }))
+        band_db(x, 10, 40) - band_db(x, 10, 24000)
+      }
+      expect(rumble.(shift_low_cut: false)).to be > -3
+      expect(rumble.()).to be < -8
     end
 
     it 'moves energy up and down with :rise and :fall' do
@@ -358,6 +398,17 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
       expect { 0.constant.reverb(:hall, shift: 1, shift_spread: 2) }.to raise_error(ArgumentError, /shift_spread/)
       expect { 0.constant.reverb(:hall, shift: 'fast') }.to raise_error(ArgumentError, /shift/)
       expect { 0.constant.reverb(:hall, shift: 1, shift_dc_block: -3) }.to raise_error(ArgumentError, /dc_block/)
+      expect { 0.constant.reverb(:hall, shift: 1, shift_low_cut: -3) }.to raise_error(ArgumentError, /shift_low_cut/)
+      expect { 0.constant.reverb(:hall, shift: 1, shift_low_cut: 'deep') }.to raise_error(ArgumentError, /shift_low_cut/)
+    end
+
+    it 'takes the bass cut in Hz or as a Pitch, or none (reverb-shift-2)' do
+      low = ->(v) { 0.constant.reverb(:hall, shift: 1, shift_low_cut: v).network.config[:shift_low] }
+      expect(0.constant.reverb(:hall, shift: 1).network.config[:shift_low]).to eq(low.(150))
+      expect(low.(false)).to eq([])
+      expect(low.(0)).to eq([])
+      expect(low.(110.hz)).to eq(low.(110))
+      expect(low.(110)).not_to eq(low.(150))
     end
 
     it 'lists shift nodes as sources' do

@@ -89,6 +89,10 @@ module MB
         # Directions of the frequency shifts (+:shift_direction:+).
         SHIFT_DIRECTIONS = %i[both up down].freeze
 
+        # The default bass cut of the frequency shifts (see #initialize's
+        # +:shift_low_cut:+).
+        SHIFT_LOW_CUT = 150.0
+
         # The largest modulation depth (seconds) the lines are sized for
         # when a depth is a node (pass +max_depth:+ in the modulation Hash
         # for more).
@@ -163,7 +167,7 @@ module MB
           extra_time channels stages diffusion_range feedback_range feedback_gain feedback_enabled
           predelay wet dry mix level seed loop_extra tuned_loop_extra decay room_size damping damping_design lowpass highpass drive drive_mode
           crush shimmer shimmer_pitch shimmer_window freeze stretch max_stretch modulation diffusion_modulation duck gate threshold
-          diffusion_delays feedback_delays shift diffusion_shift shift_spread shift_direction shift_dc_block
+          diffusion_delays feedback_delays shift diffusion_shift shift_spread shift_direction shift_dc_block shift_low_cut
         ].freeze
 
         # The reverb's presets (Presettable: `sig.reverb(:hall)`,
@@ -778,12 +782,21 @@ module MB
         #             shift runs (energy shifted down otherwise collects
         #             below the shift's Hz).  A lowpass near Nyquist and a
         #             power guard also run with a shift, so loops (frozen
-        #             ones too) can't grow (see fast_reverb.c).
+        #             ones too) can't grow (see fast_reverb.c); frozen, a
+        #             makeup gain and a soft limiter hold the loop's level
+        #             (frozen shifted tails sustain).
+        # +:shift_low_cut:+ - Hz (default SHIFT_LOW_CUT), or false: while
+        #             a shift runs, the feedback lines are cut below it (a
+        #             12 dB/octave highpass before the shifters, faded in
+        #             with them), so a kick's tail doesn't beat and cancel
+        #             against itself and energy shifted down leaves the
+        #             loop there instead of folding into rumble at 0-30 Hz.
         def initialize(upstream:, channels:, output_channels:, stages:, sample_rate:, diffusion_range: nil, feedback_range: nil, feedback_gain: nil, feedback_enabled: true, predelay: 0, wet: 1, dry: 1, level: 1, seed: 0,
                        diffusion_delays: nil, feedback_delays: nil, loop_extra: 0, tuned_loop_extra: nil, decay: nil, mix: nil, damping: nil, damping_design: :exact, lowpass: nil, highpass: nil, drive: nil, drive_mode: :soft, crush: nil,
                        shimmer: nil, shimmer_pitch: 12, shimmer_window: 0.05, freeze: nil, stretch: nil, max_stretch: nil, modulation: nil, diffusion_modulation: nil,
                        duck: nil, gate: nil, threshold: -30.db,
-                       shift: nil, diffusion_shift: nil, shift_spread: SHIFT_SPREAD, shift_direction: :both, shift_dc_block: true)
+                       shift: nil, diffusion_shift: nil, shift_spread: SHIFT_SPREAD, shift_direction: :both, shift_dc_block: true,
+                       shift_low_cut: SHIFT_LOW_CUT)
           @random = Random.new(seed)
           @seed = seed
 
@@ -968,7 +981,7 @@ module MB
             max_stretch: max_stretch,
             seed: (seed || 0) * 1_000_003 + 0x5EED,
             dynamics: [duck_db(duck), gate].any? { |v| v.is_a?(GraphNode) || (v && v != 0) },
-            shift: shift_settings(shift_spread, shift_direction, shift_dc_block),
+            shift: shift_settings(shift_spread, shift_direction, shift_dc_block, shift_low_cut),
           )
 
           @parameters = {
@@ -1458,7 +1471,12 @@ module MB
         # their mean magnitude is 1), shuffled from the reverb's seed; with
         # :up or :down every line one way.  Diffusion lines get the same law
         # stage by stage.
-        def shift_settings(spread, direction, dc_block)
+        def shift_settings(spread, direction, dc_block, low_cut = SHIFT_LOW_CUT)
+          low_cut = 0 if low_cut.nil? || low_cut == false
+          low_cut = hz(low_cut)
+          unless low_cut.is_a?(Numeric) && low_cut.real? && low_cut.finite? && low_cut >= 0
+            raise ArgumentError, "Reverb shift_low_cut: is Hz (a number or Pitch) or false (got #{low_cut.inspect})"
+          end
           spread = Float(spread)
           raise ArgumentError, "Reverb shift_spread: is 0..1 (got #{spread})" unless spread.between?(0, 1)
           unless SHIFT_DIRECTIONS.include?(direction)
@@ -1482,7 +1500,8 @@ module MB
           Network::Shift.new(
             scales: scales.(@channels),
             diffusion_scales: Array.new(@stages) { scales.(@channels) }.flatten,
-            drain: FrequencyShifter.dc_cutoff(dc_block) || 0
+            drain: FrequencyShifter.dc_cutoff(dc_block) || 0,
+            low_cut: low_cut.to_f
           )
         end
 
