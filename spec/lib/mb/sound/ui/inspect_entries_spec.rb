@@ -116,6 +116,21 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect { inspect.write(s, fixed, 1) }.to raise_error(ArgumentError, /is fixed/)
   end
 
+  # (surface-friction-2: binding a house bass's sine phase took its saw
+  # phase off the rows: the saw's would-be knob had the bound name, both
+  # phases at 0, and the gatherer took it for the bound literal)
+  it "keeps a literal whose bind would take a bound literal's name as a setting of its own (a house bass's two phases)" do
+    s, g, es = setup(->(c) { c.synth { |v| MB::Sound::L.inst.house_bass(v) } }, clip: MB::Sound.seq(MB::Sound::D1.n8).loop)
+    phases = es.select { |e| e.label.end_with?('phase') }
+    expect(phases.map { |e| [e.label, e.name, e.state] }).to eq([['sine phase', :"x/phase", :rebuild], ['saw phase', :"x/saw_phase", :rebuild]])
+    expect(s.knob_named(:"x/phase")).to be_nil # (a default bound while building: no knob until its bind)
+    MB::Sound::Session.with_context(session: s) { inspect.write(s, phases[0], 0.25) }
+    40.times { s.process_buffer }
+    after = g.entries(s, :x).select { |e| e.label.end_with?('phase') }
+    expect(after.map { |e| [e.label, e.name] }).to eq([['sine phase', :"x/phase"], ['saw phase', :"x/saw_phase"]])
+    expect(after[1].line).to eq('bind :x, saw: :phase, as: :"x/saw_phase"')
+  end
+
   # (surface-hands-on-2's sweep: braam's and sine_sub's graph documents
   # have a param named like their `saw` call; `bind :t, saw: :phase` read
   # as the param :saw following a knob :phase)

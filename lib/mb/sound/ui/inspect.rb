@@ -461,7 +461,16 @@ module MB
               (shown.keys | binds.keys).each do |name|
                 b = binds[name]
                 kn = n.knob_of(name)
-                kn ||= b.knob if b&.knob && bound.key?(b.knob)
+                # (a literal bound while building: the graph shows its number,
+                # so the bound knob is found by the literal's target; another
+                # literal whose bind would take the same name, a saw's phase
+                # beside a bound sine's at the same value, is its own setting:
+                # surface-friction-2, where binding a house bass's sine phase
+                # took its saw phase off the pages)
+                if !kn && b&.knob && (bt = bound[b.knob])
+                  rt = entry[:targets]&.[]([i, name])
+                  kn = b.knob if rt.nil? || (rt.key == bt.key && rt.slot == bt.slot)
+                end
                 if kn
                   next if seen[kn]
 
