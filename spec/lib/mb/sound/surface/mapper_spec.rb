@@ -338,10 +338,12 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
       side.positions[:"bass/p2"] = 0.9
       grabbed = nil
       f = follow_run(seconds: 2.5) do |step, now|
-        30.times { step.(0.01) } # (gliding up)
+        10.times { step.(0.01) } # (gliding up: a 0.8 glide takes 8 steps of MAX_SPEED, ~0.2 s)
         # (his hand holding it where it was a few steps ago: behind the
-        # glide's last move, which no motor travel explains)
-        grabbed = model.value(:fader2) - 0.1
+        # glide's last move, which no motor travel explains; a step is at
+        # most MAX_SPEED / 50 = 0.1, so 0.15 back is outside it by more
+        # than Model::TRACK)
+        grabbed = model.value(:fader2) - 0.15
         model.input(:fader2, :value, grabbed)
         expect(model.counts[:guard_hands]).to eq(1)
         expect(side.calls.last).to eq([:preview, :"bass/p2", grabbed.round(3)]) # (a move: the hand's value turns the knob)
