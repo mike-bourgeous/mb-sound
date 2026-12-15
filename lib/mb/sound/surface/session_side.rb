@@ -494,13 +494,18 @@ module MB
         def soloed?(track) = session.soloed?(track)
         def cued?(track) = session.cued?(track)
 
-        # :playing, :paused, or :stopped.
+        # :playing, :paused, or :stopped.  Paused is the transport's pause
+        # (`pause`, Session#transport_paused?) or the old freeze
+        # (`suspend`, Session#paused?): reading the freeze alone, the PLAY
+        # key sent `pause` again on a paused transport (its toggle played
+        # on, saying "pause" twice) and its light never blinked.
         def transport_state
-          return :paused if session.paused?
+          s = session
+          return :paused if s.paused? || (s.respond_to?(:transport_paused?) && s.transport_paused?)
 
           # (Session#idle?: one look under the render lock, never #players,
           # which describes every player)
-          session.idle? ? :stopped : :playing
+          s.idle? ? :stopped : :playing
         rescue StandardError
           :stopped
         end

@@ -127,6 +127,35 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     expect(side.sections(:bass)).not_to be(first)
   end
 
+  # (surface-friction-3: the maintainer's PLAY key said "pause" twice on a
+  # paused transport, and its light never blinked: the state read the old
+  # freeze, Session#paused?, never the transport's pause)
+  it 'reads a paused transport as paused, so PLAY sends unpause and blinks' do
+    s = session do
+      MB::Sound.track(:bass, MB::Sound::L.inst.clean_reese)
+      MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::F1.n4).loop)
+    end
+    side = described_class.new(s)
+    expect(side.transport_state).to eq(:playing)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.pause }
+    run(s)
+    expect(s.transport_paused?).to eq(true)
+    expect(side.transport_state).to eq(:paused)
+
+    lines = []
+    side.define_singleton_method(:run) { |code| lines << code }
+    model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { 100.0 })
+    mapper = MB::Sound::Surface::Mapper.new(model, side, track: :bass, worker: false, clock: -> { 100.0 })
+    mapper.focus = :perform
+    expect(model.led_state(:user3)).to eq(:slow)
+    model.input(:user3, :press)
+    model.input(:user3, :release)
+    expect(lines).to eq(['unpause'])
+    MB::Sound::Session.with_context(session: s) { MB::Sound.unpause }
+    run(s)
+    expect(side.transport_state).to eq(:playing)
+  end
+
   it 'reads and sets the listening level as a position' do
     old = MB::Sound::Session.monitor_gain
     side = described_class.new(session {})
