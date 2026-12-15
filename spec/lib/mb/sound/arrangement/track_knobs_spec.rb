@@ -203,6 +203,23 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     expect(s.knobs.keys).not_to include(:"bass/attack")
   end
 
+  # (train 90's set-load check: a knob the session had, turned on the
+  # frame the set loads on, kept the turn's value, since the knob line's
+  # landing compared with the knob's current segment, not the turn queued
+  # before it)
+  it 'gives a knob the session has the set\'s value over a turn landing on the same frame' do
+    [[0, 0.25], [4, 0.25], [0, 0.6]].each do |buffers, value|
+      s, = run(->(_s) { MB::Sound.track(:bass, MB::Sound::L.inst.house_bass); MB::Sound.bg(:bass, BASS_RIFF) }, buffers: 4)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.turn(:"bass/sustain", 0.9)
+        buffers.times { s.process_buffer }
+        expect { MB::Sound::GraphIO.load(SET_TEXT.sub('at(0.6)', "at(#{value})"), session: s) }.not_to output(/sustain/).to_stdout
+      end
+      8.times { s.process_buffer }
+      expect(s.knobs[:"bass/sustain"].value).to eq(value), "#{buffers} buffers, #{value}"
+    end
+  end
+
   it 'keeps a knob that follows a MIDI controller through a new patch' do
     s, = run(->(s) { MB::Sound.track(:t, MB::Sound::L.inst.house_bass); s.bind_cc(:"t/cutoff", 74) }, buffers: 2)
     MB::Sound::Session.with_context(session: s) { MB::Sound.track(:t) { |c| c.synth { |v| v.hz.saw * v.gate } } }
