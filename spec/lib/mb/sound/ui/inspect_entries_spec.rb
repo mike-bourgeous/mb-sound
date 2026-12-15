@@ -73,6 +73,8 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(kick.map(&:label)).to include('tune', 'decay', 'level')
     expect(kick.select { |e| %w[tune decay level].include?(e.label) }.map(&:relevance).uniq).to eq([1])
     expect(kick.reject { |e| %w[tune decay level].include?(e.label) }.map(&:relevance).uniq).not_to include(1)
+    expect(kick.map(&:voice).uniq).to eq([:kick])
+    expect(kick.select(&:focus).map(&:label)).to contain_exactly('tune', 'decay', 'level')
   end
 
   it 'writes through one journaled line: a literal binds and turns, then is a live knob, marked touched' do
@@ -200,10 +202,17 @@ RSpec.describe('Inspector entries sweep (live-params-1)', :aggregate_failures) d
         expect(es.map(&:id).uniq.length).to eq(es.length)
         named = es.filter_map(&:name)
         expect(named.uniq.length).to eq(named.length), named.tally.select { |_, v| v > 1 }.inspect
-        es.group_by { |e| [info.nodes[e.row].section, info.nodes[e.row].voice] }.each do |key, l|
-          clash = l.map(&:label).tally.select { |_, v| v > 1 }
-          expect(clash).to be_empty, "#{key.inspect}: #{clash.keys.join(', ')}"
+        # (a page: a section's settings without a voice beside one voice's)
+        es.group_by { |e| info.nodes[e.row].section }.each do |sec, l|
+          voices = l.map(&:voice).uniq
+          (voices.compact.empty? ? [nil] : voices.compact).each do |v|
+            page = l.select { |e| e.voice.nil? || e.voice == v }
+            clash = page.map(&:label).tally.select { |_, c| c > 1 }
+            expect(clash).to be_empty, "#{sec}/#{v.inspect}: #{clash.keys.join(', ')}"
+          end
         end
+        expect(es.map(&:voice)).to eq(es.map { |e| info.nodes[e.row].voice })
+        expect(es.map(&:label)).not_to include('filter_or_type', 'in_place')
         es.each do |e|
           next if e.kind == :structural || !e.value.is_a?(Numeric)
 
