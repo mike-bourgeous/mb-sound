@@ -353,6 +353,9 @@ module MB
           @idle_track = false
           @binding = {} # (bind knob name => the latest move while its bind runs)
           @fixed_said = {}
+          @said_errors = {}
+          @left_off = nil
+          @refreshed_track = nil
           @texts = EMPTY_TEXTS
           @voice = nil
           @across = nil
@@ -418,7 +421,7 @@ module MB
               # (the last value lands before its line, on this thread: the
               # pending values are this thread's)
               if (v = @pending.delete(k))
-                @side.preview(k, v)
+                side_preview(k, v)
               end
               enqueue { commit(k) }
             end
@@ -542,6 +545,13 @@ module MB
         # touching the session).
         attr_reader :texts
 
+        # What DESIGN left off the controls, as one line ("fixed: hp cut,
+        # hp q; nothing turns on AMP (4 fixed)"), or nil: params of the page
+        # showing that can't turn from the surface, and the pages skipped
+        # for having nothing that turns (worked out at each refresh, for
+        # the pane and `surface.map`; surface-friction-2).
+        attr_reader :left_off
+
         # Characters a refusal on the pane's message line keeps.
         NOTE_CHARS = 60
 
@@ -629,6 +639,19 @@ module MB
           @texts = { faders: f.freeze, encoders: e.freeze }.freeze
         end
 
+        # Says error +e+ (an exception or a line) from a move of +key+'s
+        # param (a knob name, or a label) once per param and cause until the
+        # next refresh (a page, track, or focus change, a bind landing):
+        # surface-friction-2, where every gesture on a param that couldn't
+        # turn printed the same three lines in the console again.
+        def say_error(key, e)
+          text = e.is_a?(String) ? e : "#{e.class == ArgumentError ? '' : "#{e.class}: "}#{e.message}"
+          cause = text.lines.first.to_s.strip
+          return unless @lock.synchronize { @said_errors.key?([key, cause]) ? false : (@said_errors[[key, cause]] = true) }
+
+          say(text)
+        end
+
         def say(text)
           @message = text
           @messages << text
@@ -643,6 +666,10 @@ module MB
           return refresh_tracks(reason || :encoders) if @focus.tracks?
 
           @track = (@selected || @side.inspected_track) unless @fixed_track
+          # (another track: the message about the last one goes; his drums
+          # pane kept saying "No knob :"bass/phase"")
+          @message = nil unless @track == @refreshed_track
+          @refreshed_track = @track
           # (a track that isn't playing shows what it will play: the title says so)
           @idle_track = !!(@track && @side.respond_to?(:playing?) && !@side.playing?(@track))
           p = page
@@ -651,6 +678,14 @@ module MB
           if p && @track
             if p.kind == :section
               @sections = @voice && @side.respond_to?(:voices) ? @side.sections(@track, voice: @voice) : @side.sections(@track)
+              if empty_page?(p) && (i = @focus.pages.index { |q| !empty_page?(q) && q.kind == :section })
+                # (a page with nothing that turns is skipped: the first
+                # page that has something; surface-friction-2)
+                @page_index = i
+                @view = :columns
+                @offset = 0
+                p = page
+              end
               list = page_entries(p.section)
               cols = p.eight ? 8 : 7
               if @view == :wide
@@ -690,6 +725,8 @@ module MB
             @model.set(ENCODER_IDS[n], epos[n - 1] || 0.0) if epos[n - 1] || !encoders[n]
           end
           @fixed_said = {} # (a refusal again on the page's next visit)
+          @lock.synchronize { @said_errors.clear } # (an error again on the page's next visit: #say_error)
+          @left_off = left_off_line(p)
           publish_texts(faders, encoders, level_text)
           unless p&.eight
             @model.set(:fader8, level, jump: true)
@@ -777,6 +814,7 @@ module MB
             encoders[n] = SessionSide::Binding.new(knob: k, label: t.to_s, param: nil) if k
           end
           @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
+          @left_off = nil
           (1..7).each do |n|
             fb = faders[n]
             pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
@@ -895,7 +933,7 @@ module MB
           knob, out = @side.bind(b, first)
           v = @lock.synchronize { @binding.delete(b.bind_knob) }
           unless knob
-            say("#{b.label}: #{out}")
+            say_error(b.bind_knob || b.label, "#{b.label}: #{out}")
             return
           end
           bound = b.with(knob: knob, bind: nil)
@@ -912,7 +950,7 @@ module MB
           say("#{b.label} is knob #{knob.inspect} (#{((now - t0) * 1000).round} ms; #{out.to_s.include?('next launch') ? 'its next launch plays it' : 'the track rebuilds at its launch point'})")
         rescue StandardError => e
           @lock.synchronize { @binding.delete(b.bind_knob) }
-          say("#{b.label}: #{e.message}")
+          say_error(b.bind_knob || b.label, "#{b.label}: #{e.message}")
         end
 
         # Where a binding's control shows (see SessionSide#binding_position).
@@ -1005,7 +1043,7 @@ module MB
           if last.nil? || t - last >= PREVIEW
             @pending.delete(knob)
             @previewed[knob] = t
-            @side.preview(knob, v)
+            side_preview(knob, v)
           else
             @pending[knob] = v
           end
@@ -1018,10 +1056,20 @@ module MB
             next if now - @previewed[k].to_f < PREVIEW
 
             @previewed[k] = now
-            @side.preview(k, @pending[k])
+            side_preview(k, @pending[k])
             @pending[k] = nil
           end
           @pending.delete_if { |_, v| v.nil? }
+        end
+
+        # The session side's live move of +knob+ to +v+; a failure is said
+        # once per knob and cause (#say_error), never raised into the link's
+        # thread (which kept it unseen).
+        def side_preview(knob, v)
+          @side.preview(knob, v)
+        rescue StandardError => e
+          say_error(knob, e)
+          nil
         end
 
         def master(c, v)
@@ -1297,7 +1345,23 @@ module MB
         # The gathered params a DESIGN page of +section+ shows: the
         # section's, then those of the section following it there
         # (PAGE_FOLLOWS).
+        #
+        # Only params that turn (a knob, or a bind line its first touch
+        # runs): params that can't turn from the surface leave it
+        # (surface-friction-2; the maintainer: "If I can't change something
+        # it shouldn't be on the surface"), listed on the pane's and
+        # `surface.map`'s fixed line instead (#page_fixed, #left_off).
         def page_entries(section)
+          list = page_list(section)
+          list.any? { |b| fixed_binding?(b) } ? list.reject { |b| fixed_binding?(b) } : list
+        end
+
+        # The params of a DESIGN page of +section+ that can't turn (see
+        # #page_entries), in their order.
+        def page_fixed(section) = page_list(section).select { |b| fixed_binding?(b) }
+
+        # (every gathered param of a page, turning or not: see #page_entries)
+        def page_list(section)
           if @across && @track && @side.respond_to?(:across)
             # (one param across a kit's voices: the same on every section
             # page, a column a voice)
@@ -1308,15 +1372,39 @@ module MB
             list = list + @sections[after] if after && @sections.key?(after)
           end
           # (the shared filter first; a zoom level, when there is one, after it)
-          list = UI::Inspect::Filter.apply(list, UI::Inspect.filter) { |b| [b.label, b.knob || (b.respond_to?(:bind_knob) ? b.bind_knob : nil), b.respond_to?(:entry) ? b.entry&.voice : nil] }
-          # (params that turn first, in their order, then fixed ones)
-          return list if list.none? { |b| fixed_binding?(b) }
-
-          list.each_with_index.sort_by { |b, i| [fixed_binding?(b) ? 1 : 0, i] }.map(&:first)
+          UI::Inspect::Filter.apply(list, UI::Inspect.filter) { |b| [b.label, b.knob || (b.respond_to?(:bind_knob) ? b.bind_knob : nil), b.respond_to?(:entry) ? b.entry&.voice : nil] }
         end
 
         # True for a param that can't turn (no knob, no bind line).
         def fixed_binding?(b) = b.knob.nil? && b.respond_to?(:bind) && b.bind.nil?
+
+        # True for a DESIGN section page with nothing on it that turns: a
+        # page key skips it (#choose_page), and a refresh landing on it goes
+        # to the first page that has something (#refresh).
+        def empty_page?(p) = p&.kind == :section && page_entries(p.section).empty?
+
+        # The fixed line (see #left_off) for page +p+: its params left off
+        # the controls, then the section pages skipped for having nothing
+        # that turns, or nil when nothing was left off.
+        def left_off_line(p)
+          return nil unless @track && p && !@focus.tracks?
+
+          parts = []
+          if p.kind == :section
+            fixed = page_fixed(p.section).map(&:label)
+            parts << "fixed: #{PanelMap.shorten(fixed, PanelMap::CELL - 1).join(', ')}" unless fixed.empty?
+          end
+          # (pages without any params, a patch without a MOD section, go
+          # unnamed: only what was left off is listed)
+          skipped = @focus.pages.filter_map { |q|
+            next if q.equal?(p) || !empty_page?(q)
+
+            n = page_fixed(q.section).length
+            "#{q.name.to_s.upcase.tr('_', ' ')} (#{n} fixed)" if n > 0
+          }
+          parts << "nothing turns on #{skipped.join(', ')}" unless skipped.empty?
+          parts.empty? ? nil : parts.join('; ').freeze
+        end
 
         def choose_page(i)
           return if i >= @focus.pages.length
@@ -1335,6 +1423,14 @@ module MB
               @offset = @offset + 14 < n ? @offset + 14 : 0
             end
           else
+            q = @focus.pages[i]
+            if @track && empty_page?(q)
+              # (nothing on it turns: the page is skipped, the frame stays
+              # where it is; the fixed line names what it holds)
+              n = page_fixed(q.section).length
+              note("#{q.name.to_s.upcase.tr('_', ' ')}: nothing on it turns#{" (#{n} fixed)" if n > 0}")
+              return
+            end
             @page_index = i
             @view = :columns
             @offset = 0
@@ -1410,8 +1506,13 @@ module MB
           say('A: the tuned sound')
         end
 
+        # A gesture's end: its line (see SessionSide#commit); a failure is
+        # said once per knob and cause (#say_error).
         def commit(knob)
           @side.commit(knob)
+        rescue StandardError => e
+          say_error(knob, e)
+          nil
         end
 
         # Hands column +n+'s fader target +v+ to the smooth follower;

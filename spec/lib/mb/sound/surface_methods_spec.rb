@@ -56,8 +56,9 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     # fallback makes them different; ~: turning the kit's tune rebuilds it)
     # (live-params-2: the library's labels are unique on a kit page now:
     # the kit's own tune reads "kit tune", the kick's "tune"; the picture's
-    # column has no room for the ~ after "kit tune")
-    expect(wide[enc]).to match(/\Aencoders  kit tune~? +level +tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
+    # column has no room for the ~ after "kit tune", so the label gives way
+    # to it: surface-friction-2, where cut labels lost their marks)
+    expect(wide[enc]).to match(/\Aencoders  kit tun~ +level +tune +decay +punch +drop +drive +phones +│ +\[3 AMP\] +\[4 MOD\]\z/)
     expect(wide[enc..enc + 6].join("\n")).not_to include('kick_', 'kick/') # (the knob names' shared parts dropped)
     values = wide[enc + 1]
     expect(values).to include('469ms').or include('0.469') # (decay: its value under its name)
@@ -69,11 +70,12 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     # (the same rows as surface.map)
     expect(MB::Sound::Surface::PanelMap.text(mapper, width: 118).lines.map(&:rstrip)).to eq(wide[1, MB::Sound::Surface::PanelMap.rows(mapper, width: 118).length])
 
-    MB::Sound::Session.with_context(session: s) { mapper.page = 1 } # (FILTER: settings fixed in the kit's code)
+    # (FILTER and AMP: settings fixed in the kit's code, off the controls
+    # and skipped, named on one line; surface-friction-2)
+    MB::Sound::Session.with_context(session: s) { mapper.page = 1 }
     filt = draw(118, 24)
-    f = filt.index { |l| l.start_with?('faders') }
-    expect(filt[f]).to include('hp cut#')
-    expect(filt[f + 1]).to match(/\d+ Hz/) # (their values, never 0.00)
+    expect(filt[1]).to eq('DESIGN  SOURCE columns (kick, not playing)')
+    expect(filt).to include('fixed: name; nothing turns on FILTER (14 fixed), AMP (4 fixed)')
   ensure
     s&.close
     MB::Sound.rewind
@@ -306,12 +308,12 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     it "shows each focus's layout with the :surface pane when asked to (follow_ui), only while a tiled screen is up" do
       tiles = Struct.new(:layout_name, :panes, :active) do
         def active? = active
-        def pane_object(name) = panes.include?(name) ? name : nil
-        def show(name) = panes << name
-      end.new(:tiles, [], true)
+        def layout = self
+        def show(name, at: nil) = panes << name
+      end.new(:tiles, [:repl], true)
       shown = []
       allow(ui).to receive(:tiles).and_return(tiles)
-      allow(ui).to receive(:show) { |name| shown << name; tiles.layout_name = name; tiles.panes.clear }
+      allow(ui).to receive(:show) { |name| shown << name; tiles.layout_name = name; tiles.panes.replace([:repl]) }
 
       s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf, setup: false)
       s.focus(:design)
@@ -322,9 +324,9 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
 
       s.follow_ui = true
       expect(shown).to eq([:studio])
-      expect(tiles.panes).to eq([:surface])
+      expect(tiles.panes).to eq(%i[repl surface])
       s.focus(:mix)
-      wait_until!('the layout', poll: 0.005) { shown.length == 2 && tiles.panes == [:surface] }
+      wait_until!('the layout', poll: 0.005) { shown.length == 2 && tiles.panes == %i[repl surface] }
       expect(shown).to eq(%i[studio mixer])
       s.focus(:mix) # (the same focus: nothing again)
       s.mapper.focus = :mix # (from the device: the layout is up already)

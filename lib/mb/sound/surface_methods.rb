@@ -477,11 +477,37 @@ module MB
           return unless t&.active?
 
           Internal.yielding_to_render { UI.show(focus.ui) } unless t.layout_name == focus.ui
-          t = UI.tiles
-          t.show(:surface) if t&.active? && !t.pane_object(:surface)
+          show_pane
         rescue StandardError => e
           Internal.console_puts("surface: follow_ui: #{e.message}")
         end
+
+        public
+
+        # Adds the :surface pane to the tiled screen up now when a surface
+        # is connected and the pane isn't showing (as `ui.show :surface`
+        # places it); never starts a screen.  Layout changes made for the
+        # surface's sake call it (`design`, `follow_ui`): the maintainer,
+        # 2026-12-14, "design should have a surface panel if there is a
+        # surface", after `design :drums` dropped the one he had shown.
+        # Returns true when it added one.
+        def show_pane
+          return false unless @link
+
+          t = UI.tiles
+          return false unless t&.active?
+
+          panes = t.layout.panes
+          # (beside the REPL, as `ui.show :surface` from the console puts it:
+          # never in place of another pane; a screen without a REPL is left
+          # as it is)
+          return false if panes.include?(:surface) || !panes.include?(:repl)
+
+          t.show(:surface, at: :repl)
+          true
+        end
+
+        private
 
         def stop_mapper
           @link&.off_tick(@ticker) if @ticker

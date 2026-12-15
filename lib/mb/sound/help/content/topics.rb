@@ -1694,8 +1694,9 @@ module MB
         and pan as it is defined (saved sets write them there).  Defined
         again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
         nudge:, clock:, and lead: (give one, or nil for the default).
-        `untrack :clap` removes a track from the set (it stops now; undo
-        brings it back; d twice in the tracks pane).  `clear_set` stops
+        `untrack :clap` removes a track from the set (it stops on the next
+        beat, no long fade; undo brings it back; d twice in the tracks
+        pane).  `clear_set` stops
         everything and takes out the whole set (tracks, scenes, flow,
         knobs, buses, master chain; tempo and key stay), one undo step;
         a `demo` does it first.
@@ -2346,10 +2347,13 @@ module MB
         new preset (SHIFT: over the loaded one).  Column 8: fader the
         listening level, encoder the phones, lower key DIM.  A move is
         one console line (one undo step) when the control stops.  A page
-        is the inspector's settings for that section, most used first; the
-        FX page goes on into TRACK FX.  Marks: `*` no knob yet (the first
-        touch makes one), `#` fixed (a touch says why), `~` each turn
-        rebuilds the track.  Finding settings: `surface.only :decay` (or
+        is the inspector's settings for that section that turn, most used
+        first (phases last); the FX page goes on into TRACK FX.  Settings
+        fixed in the patch's code stay off the controls, named on the
+        pane's "fixed:" line; a page with nothing that turns is skipped.
+        Marks: `*` no knob yet (the first touch makes one), `~` each turn
+        rebuilds the track (it lands when the control stops).  Finding
+        settings: `surface.only :decay` (or
         /tune|pitch/; nothing clears) narrows the pages, shared with the
         inspector's /; `surface.across :decay` puts one setting of every
         drum voice on the columns; on a kit, a note you play shows its

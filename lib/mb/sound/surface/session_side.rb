@@ -52,6 +52,10 @@ module MB
           @gatherer = UI::Inspect::Gatherer.new
           @sections = {}
           @voices = {}
+          # (build knobs moved during a gesture: knob => the last value;
+          # #preview on the link's thread, #commit on the mapper's worker)
+          @build_moves = {}
+          @build_lock = Mutex.new
         end
 
         def session = @session || Session.current
@@ -188,9 +192,21 @@ module MB
             out[:track_fx] << [Binding.new(knob: kn, label: leaf, param: nil, default: k&.spec&.param, value: k&.latest_value), 1, link]
           end
           out.to_h { |sec, list|
-            order = list.each_with_index.sort_by { |(_, rel, link), i| sec == :track_fx ? [link || 0, rel, i] : [rel, i] }
+            # (oscillator phases last on their page: surface-friction-2, a
+            # house bass's SOURCE page was its two phases)
+            order = list.each_with_index.sort_by { |(b, rel, link), i| sec == :track_fx ? [link || 0, rel, i] : [phase?(b) ? 1 : 0, rel, i] }
             [sec, order.map { |(b, _, _), _| b }.freeze]
           }.then { |h| UI::Inspect::SECTIONS.filter_map { |sec| [sec, h[sec]] if h[sec] && !h[sec].empty? }.to_h }
+        end
+
+        # Setting names that are a phase (an oscillator's start phase, a
+        # unison's, a stereo LFO's offset).
+        PHASE = /(\A|_)phase\z/
+
+        # True for a Binding whose setting is a phase (see PHASE): ranked
+        # last on its page.
+        def phase?(b)
+          b.label.to_s.split.last.to_s.match?(PHASE)
         end
 
         # The unit entry +e+'s value shows in: its Param's, else the one its
@@ -214,10 +230,17 @@ module MB
         # one says why.  +filter+: the row's filter type (ring kinds);
         # +entry_params+: the track's library entry's params (revert).
         def binding_of(e, filter, entry_params)
-          knob = e.name if %i[live rebuild].include?(e.state)
+          knob = e.name if e.state == :live
+          # (a :rebuild entry with a bind line is a default bound while
+          # building: its knob exists only once the line ran, so until then
+          # it binds on its first touch like a :bind entry; surface-friction-2,
+          # the maintainer's house bass, whose phases were put on the faders
+          # as knobs that did not exist: "No knob :"bass/phase"" at every
+          # gesture)
+          knob ||= e.name if e.state == :rebuild && (e.line.nil? || session.knob_named(e.name))
           knob ||= e.name if e.state == :bind && e.name && session.knob_named(e.name)
           leaf = knob && ((Session::Name[knob].leaf rescue nil) || knob)
-          bind = !knob && e.state == :bind && e.line ? e.line : nil
+          bind = !knob && %i[bind rebuild].include?(e.state) && e.line ? e.line : nil
           Binding.new(knob: knob, label: e.label.to_s, param: leaf && entry_params.include?(leaf.to_sym) ? leaf.to_sym : nil, filter: filter,
                       bind: bind, bind_knob: e.name, default: e.param, value: e.value,
                       fixed: knob || bind ? nil : (e.reason || "#{e.label} is set in the track's code"), unit: unit_of_entry(e),
@@ -346,21 +369,49 @@ module MB
 
         # Moves knob +name+ to position +pos+ live (unjournaled, a gesture
         # step).  Returns the value.
+        #
+        # A build knob of a playing track (Arrangement::BuildKnobs: read
+        # while the track builds, so each turn rebuilds it; a kit's tune, a
+        # bound oscillator phase) isn't previewed: nothing would be heard
+        # until a rebuild, and its line takes plain values only.  Its
+        # gesture's last value lands at the gesture's end as one plain
+        # `turn` (#commit: one rebuild, one undo step), as the inspector's
+        # keys turn it (surface-friction-2: the kit's tune printed "takes
+        # plain values" at every gesture and never turned).
         def preview(name, pos)
           k = session.knob_named(name) or return nil
           # (moved from the surface: touched from its first move, as a turn
           # marks it; Session#touched_knobs, the entries' +touched+)
           session.note_touched(k.name) if session.respond_to?(:note_touched)
-          session.preview_turn(name, k.spec.value(pos.to_f.clamp(0.0, 1.0)))
+          v = k.spec.value(pos.to_f.clamp(0.0, 1.0))
+          if build_now?(k.name)
+            @build_lock.synchronize { @build_moves[k.name] = v }
+            return v
+          end
+          session.preview_turn(name, v)
         end
 
         # Ends knob +name+'s gesture: its one console line (journaled, one
         # undo step), run as the screen runs a pane's line.  Returns the
-        # line, or nil when there was no gesture.
+        # line, or nil when there was no gesture.  A build knob's gesture
+        # (see #preview) is one plain turn to its last value.
         def commit(name)
-          code = session.gesture_line(name) or return nil
+          full = session.knob_named(name)&.name || name
+          v = @build_lock.synchronize { @build_moves.delete(full) }
+          code = v.nil? ? session.gesture_line(name) : "turn #{full.inspect}, #{UI::TurnGesture.number(v)}"
+          return nil unless code
+
           UI.run_line(code, session)
           code
+        end
+
+        # True if knob +name+ is a build knob of a track playing now (or
+        # queued to): a turn rebuilds it (Arrangement#build_knob_tracks).
+        # A track that isn't playing reads the knob at its next build, so
+        # its gestures preview as any knob's.
+        def build_now?(name)
+          arr = session.arrangement
+          arr.respond_to?(:build_knob?) && arr.build_knob?(name) && !arr.build_knob_tracks(name).empty?
         end
 
         # The listening level as a position (see LEVEL_FLOOR_DB).

@@ -108,6 +108,11 @@ module MB
           legend = { Mapper::UNBOUND => 'no knob yet: the first touch binds it (a rebuild)', Mapper::FIXED => 'fixed when the patch builds',
                      Mapper::REBUILD => 'each turn rebuilds the track' }.select { |m, _| marks.any? { |l| l.end_with?(m) } }
           out << [[legend.map { |m, t| "#{m} #{t}" }.join('  '), :dim]] unless legend.empty?
+          # (what DESIGN left off the controls, so it is known to exist:
+          # params that can't turn from the surface, pages skipped for
+          # having nothing that turns; surface-friction-2)
+          left = mapper.respond_to?(:left_off) ? mapper.left_off : nil
+          out << [[left, :dim]] if left
           shifted = mapper.focus.pages[4]
           out << [["SHIFT + page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}", :dim]] if shifted
           out
@@ -129,7 +134,18 @@ module MB
         # can take the library's own short labels later (they stay the
         # fallback).
         def labels(names, fit = CELL - 1, knobs = [])
-          distinct(shorten(names, fit), knobs, fit)
+          distinct(shorten(names, fit), knobs, fit).map { |l| keep_mark(l, fit) }
+        end
+
+        # +label+ cut to +fit+ characters with its mark kept (a cell cut
+        # "sine phase*" to "sine ph" and "env decay#" to "env dec": the
+        # marks were gone where they mattered; surface-friction-2).
+        def keep_mark(label, fit)
+          return label if label.nil? || label.length <= fit
+
+          bare = strip_mark(label)
+          mark = label[bare.length..]
+          "#{bare[0, [fit - mark.length, 1].max].rstrip}#{mark}"
         end
 
         # Labels that repeat on a page made different (surface-hands-on-2,
