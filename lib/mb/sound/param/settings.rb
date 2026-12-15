@@ -59,6 +59,10 @@ module MB
             # a delay network's taps' mix and a series' spacing
             bandpass_series: { ratio: [0.25..4.0, :exp] }, peq_series: { ratio: [0.25..4.0, :exp] },
             # LUFS targets and riding speeds (dB, dB per second)
+            # reductions (LiteralBinding::REDUCTIONS: a knob holds the
+            # trough's gain)
+            tremolo: { depth: [-60.db..0.db] }, trem: { depth: [-60.db..0.db] }, amplitude_modulation: { depth: [-60.db..0.db] },
+            duck: { amount: [-60.db..0.db] }, sidechain_duck: { amount: [-60.db..0.db] },
             ride: { target: [-40.0..0.0], start: [-24.db..24.db], range: [0.db..24.db], down: [0.1..30.0, :exp], up: [0.1..30.0, :exp], gate: [0.0..40.0] },
             squeeze: { time: [0.1..10.0, :exp] },
             # a compander's ceiling on gains above full scale (dB)
@@ -102,7 +106,8 @@ module MB
 
         # A setting named +name+ at +value+ (a number, Pitch, or Length) as
         # a ranged default, `(lo..hi).at(value)`, and where its range came
-        # from: [Param::Ranged, from], +from+ :musical (a tempo length:
+        # from: [Param::Ranged, from], +from+ :samples (a length in samples),
+        # :musical (a tempo length:
         # .musical_lengths' choices), :declared (+range+ given),
         # :names (the names table), :setting (SETTINGS, for +method+'s
         # setting or the name), :envelope (an envelope point), :time (named
@@ -115,39 +120,63 @@ module MB
 
           v = value.is_a?(Pitch) ? value.frequency.to_f.hz : value
           v = v.to_f if v.is_a?(Length::Samples) || (v.is_a?(Numeric) && !v.is_a?(Length) && !v.is_a?(Decibels))
-          from = :declared if range
-          entry = nil
-          unless range
-            # (times by name before SETTINGS: every time setting reaches 0.1
-            # ms..10 s, tuner-fixes-2's rule; time_knob_ranges_spec)
-            [[:names, -> { name_entry(name) }], [:time, -> { time_entry(name) }], [:setting, -> { setting_entry(name, method) }],
-             [:envelope, -> { envelope_entry(name) }]].each do |src, find|
-              next unless (entry = find.call)
+          return [fit_range(range, v), :declared] if range
 
-              from = src
-              break
-            end
-            # (a frequency below the audio band, an lfo's: the rate range)
-            if name.to_s == 'frequency' && magnitude(v).to_f < 20
-              entry = name_entry(:rate)
-              from = :names
+          # (times by name before Settings: every time setting reaches 0.1
+          # ms..10 s, tuner-fixes-2's rule; time_knob_ranges_spec.  A length
+          # in samples counts in samples: no seconds range fits it)
+          finds = [[:names, -> { name.to_s == 'frequency' && magnitude(v).to_f < 20 ? name_entry(:rate) : name_entry(name) }],
+                   [:time, -> { time_entry(name) }], [:setting, -> { setting_entry(name, method) }], [:envelope, -> { envelope_entry(name) }]]
+          unless value.is_a?(Length::Samples)
+            finds.each do |src, find|
+              entry = find.call or next
+              # (an entry of another unit than the value's, a rate's Hz for
+              # a rate given as a period, is passed over)
+              ranged = begin
+                fit_range(entry[:range], v)
+              rescue Error, ArgumentError, TypeError
+                nil
+              end
+              return [ranged, src] if ranged
             end
           end
-          r = range || entry&.dig(:range)
-          if r && !r.begin.is_a?(Float) && !r.begin.is_a?(Integer) && v.is_a?(Float)
+          # (a length in samples: up to a second at 48 kHz, or four times it)
+          return [fit_range(0.0..[48000.0, v.to_f * 4].max, v), :samples] if value.is_a?(Length::Samples)
+
+          [fit_range(guess_range(v), v), :guess]
+        end
+
+        # (.value_range) Range +r+ with +v+ in its unit, widened to hold
+        # it, as `(lo..hi).at(v)`.
+        def fit_range(r, v)
+          if !r.begin.is_a?(Float) && !r.begin.is_a?(Integer) && v.is_a?(Float)
             # (a typed range: the literal in its unit)
-            v = (retype(r.begin, v) rescue (r = nil; v))
-          end
-          unless r
-            from = :guess
-            r = v.to_f == 0 ? 0.0..1.0 : (v.to_f > 0 ? 0.0..(v.to_f * 4) : (v.to_f * 4)..0.0)
+            v = retype(r.begin, v)
           end
           lo = magnitude(r.begin)
           hi = magnitude(r.end)
           m = magnitude(v)
           r = (m < lo ? retype(r.begin, m) : r.begin)..(m > hi ? retype(r.end, m) : r.end) if m < lo || m > hi
           r = r.begin.to_f..r.end.to_f if r.begin.is_a?(Integer) && v.is_a?(Float)
-          [r.at(v), from]
+          r.at(v)
+        end
+
+        # (.value_range) A range around +v+ when nothing names one: -60 dB
+        # to 0 dB for Decibels, a quarter to four times a frequency, zero to
+        # four times a length or a number (from four times a negative one).
+        def guess_range(v)
+          case v
+          when Decibels then -60.db..0.db
+          when Pitch
+            m = magnitude(v).to_f
+            m > 0 ? retype(v, m / 4)..retype(v, m * 4) : 0.0.hz..20.hz
+          when Length::Seconds
+            m = magnitude(v).to_f
+            retype(v, 0.0)..retype(v, m > 0 ? m * 4 : 1.0)
+          else
+            f = v.to_f
+            f == 0 ? 0.0..1.0 : (f > 0 ? 0.0..(f * 4) : (f * 4)..0.0)
+          end
         end
 
         # The musical lengths a tempo-synced setting steps through, one per

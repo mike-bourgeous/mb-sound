@@ -129,6 +129,42 @@ static inline double env_at(const struct env_signal *s, size_t i)
 	return s->scalar;
 }
 
+// The end (exclusive, at most +to+) of the samples from +from+ where
+// signal +s+ keeps the value it has at +from+ (compared as the kernel reads
+// it, so a NaN ends the run at once): +to+ for a constant.  The runs below
+// take a held signal as a constant for as long as it holds (live-params-2,
+// the maintainer's "holding = constant", 2026-12-14).
+static inline size_t env_steady_end(const struct env_signal *s, size_t from, size_t to)
+{
+	MB_ENV_NO_CONTRACT
+	if (from >= to) {
+		return from;
+	}
+	if (s->f) {
+		float v = s->f[from];
+		if (v != v) {
+			return from;
+		}
+		size_t k = from + 1;
+		while (k < to && s->f[k] == v) {
+			k++;
+		}
+		return k;
+	}
+	if (s->d) {
+		double v = s->d[from];
+		if (v != v) {
+			return from;
+		}
+		size_t k = from + 1;
+		while (k < to && s->d[k] == v) {
+			k++;
+		}
+		return k;
+	}
+	return to;
+}
+
 // A segment length in whole samples: 0 for negative or NaN lengths,
 // infinity stays infinite.
 static inline double env_length(double t)
@@ -399,49 +435,52 @@ static inline int mb_env_process(const struct mb_env_args *a, float *o, size_t n
 
 	for (size_t i = 0; i < n; i++) {
 		// Runs (2026-10-10): while an exp segment's time, curve, and level
-		// (and the hold time without a gate) are constants of the patch, a
-		// sustain's level is, or the envelope is idle, the samples until the
-		// segment lands or an input changes (gate, choke, trigger; checked
-		// every sample, never assumed steady) are the general path's
+		// (and the hold time without a gate) hold still, a sustain's level
+		// does, or the envelope is idle, the samples until the segment lands,
+		// a parameter changes, or an input changes (gate, choke, trigger;
+		// checked every sample, never assumed steady) are the general path's
 		// operations without its per-sample parameter reads and re-plan
-		// checks; bit for bit the same.  Parameters given as signals always
-		// take the general path (user decision 2026-10-09: specialize only on
-		// inputs constant in the patch, so a note's cost doesn't depend on
-		// whether its inputs happen to hold still).  The segment must still
-		// be an exp segment: one whose shape became S while its exp plan ran
-		// (a shape change mid-segment, or a state carried from an exp
-		// envelope into an S one) re-plans on the general path, as the Ruby
-		// mirror does (swap-envelope-1: the run kept the old exp plan).
+		// checks; bit for bit the same.  A parameter given as a signal counts
+		// while it holds the value it has where the run starts
+		// (env_steady_end; live-params-2, the maintainer's "holding =
+		// constant", 2026-12-14, replacing the 2026-10-09 choice to
+		// specialize only on constants of the patch, so a knob at rest costs
+		// what a number costs).  The segment must still be an exp segment:
+		// one whose shape became S while its exp plan ran (a shape change
+		// mid-segment, or a state carried from an exp envelope into an S
+		// one) re-plans on the general path, as the Ruby mirror does
+		// (swap-envelope-1: the run kept the old exp plan).
 		size_t run_end = i;
 		if (stage == ENV_SEGMENT && planned && plan_shape == ENV_SHAPE_EXP && seg >= 0 && seg < nseg &&
-				seg_shapes[seg] == ENV_SHAPE_EXP &&
-				!seg_times[seg].f && !seg_times[seg].d && !seg_curves[seg].f && !seg_curves[seg].d &&
-				!seg_levels[seg].f && !seg_levels[seg].d) {
-			double t = seg_times[seg].scalar;
-			double length = env_length(seg >= release_node ? t * release_scale : t);
-			double curve = seg_curves[seg].scalar;
-			if (!isfinite(curve)) {
-				curve = 0;
-			}
-			double target = seg_levels[seg].scalar * peak;
-			if (length == plan_length && curve == plan_curve && target == plan_target && e < length) {
-				run_end = n;
-				if (isfinite(length) && ceil(length - e) < (double)(n - i)) {
-					run_end = i + (size_t)ceil(length - e);
+				seg_shapes[seg] == ENV_SHAPE_EXP) {
+			size_t steady = env_steady_end(&seg_times[seg], i, n);
+			steady = env_steady_end(&seg_curves[seg], i, steady);
+			steady = env_steady_end(&seg_levels[seg], i, steady);
+			if (steady > i) {
+				double t = env_at(&seg_times[seg], i);
+				double length = env_length(seg >= release_node ? t * release_scale : t);
+				double curve = env_at(&seg_curves[seg], i);
+				if (!isfinite(curve)) {
+					curve = 0;
+				}
+				double target = env_at(&seg_levels[seg], i) * peak;
+				if (length == plan_length && curve == plan_curve && target == plan_target && e < length) {
+					run_end = steady;
+					if (isfinite(length) && ceil(length - e) < (double)(steady - i)) {
+						run_end = i + (size_t)ceil(length - e);
+					}
 				}
 			}
-		} else if (stage == ENV_SUSTAIN && release_node >= 1 && !seg_levels[release_node - 1].f && !seg_levels[release_node - 1].d &&
-				(!has_gate || gate_prev)) {
-			run_end = n;
+		} else if (stage == ENV_SUSTAIN && release_node >= 1 && (!has_gate || gate_prev)) {
+			run_end = env_steady_end(&seg_levels[release_node - 1], i, n);
 		} else if (stage == ENV_IDLE || stage == ENV_ENDED) {
 			run_end = n;
 		}
 		if (run_end > i && !has_gate && (stage == ENV_SEGMENT ? seg < release_node : stage == ENV_SUSTAIN)) {
 			// Notes without a gate release when they reach the hold time
-			if (hold_sig.f || hold_sig.d) {
-				run_end = i;
-			} else {
-				double hl = env_length(hold_sig.scalar);
+			run_end = env_steady_end(&hold_sig, i, run_end);
+			if (run_end > i) {
+				double hl = env_length(env_at(&hold_sig, i));
 				if (!(note_position < hl)) {
 					run_end = i;
 				} else if (isfinite(hl) && ceil(hl - note_position) < (double)(run_end - i)) {
@@ -451,7 +490,7 @@ static inline int mb_env_process(const struct mb_env_args *a, float *o, size_t n
 		}
 		if (run_end > i) {
 			size_t j = i;
-			double sustain_level = stage == ENV_SUSTAIN ? seg_levels[release_node - 1].scalar * peak : 0;
+			double sustain_level = stage == ENV_SUSTAIN ? env_at(&seg_levels[release_node - 1], i) * peak : 0;
 			while (j < run_end) {
 				int gate_now = has_gate && env_at(&gate_sig, j) != 0;
 				int trigger_now = has_trigger && env_at(&trigger_sig, j) > 0;
