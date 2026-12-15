@@ -10,11 +10,18 @@ module MB
       # buffer or at a fixed frame rate like 50Hz, so fader movements are
       # smoother").  Page and focus changes move faders directly.
       #
-      # Each fader's sent position approaches its latest target
-      # exponentially (TAU) and never faster than MAX_SPEED, one position a
-      # 1/rate seconds, only while it differs from the target by more than
-      # the fader's grit; the last one is the target exactly.  The steps go
-      # one way, so the commanded travel is the direct jump's.  A held
+      # Each fader's sent position glides to its latest target at a steady
+      # speed, arriving GLIDE seconds after the target came (the mapper's
+      # poll: values the session changes all the time, a held key or a
+      # scene fade, arrive 10 times a second, so the fader moves on without
+      # stopping between them), never faster than MAX_SPEED, one position
+      # a 1/rate seconds; moves under one step of the fader's resolution
+      # wait for the next tick, and a target within the fader's grit of a
+      # fader at rest is sent at once.  The last position is the target
+      # exactly.  The steps go one way, so the commanded travel is the
+      # direct jump's.  (Before, an exponential approach with a 30 ms time
+      # constant reached each 10 Hz value in ~40 ms and waited: the
+      # maintainer saw "short steps, not smooth" on the unit, 2026-12-14.)  A held
       # fader (Model#held?, or in its quiet period) gets nothing; it goes on
       # from where the hand left it once free.  The rate is the surface
       # thread's clock, not the audio buffer's.
@@ -29,9 +36,9 @@ module MB
         # Positions a second per fader by default.
         RATE = 50
 
-        # Seconds of the exponential approach: a small step is 95% there
-        # in three of them (~90 ms).
-        TAU = 0.03
+        # Seconds a glide to a new target takes (Mapper::POLL, the time to
+        # the next one when the session keeps changing the value).
+        GLIDE = 0.1
 
         # Most travel a second (0..1 positions): the unit's motor crosses
         # the whole fader in ~150 ms; this asks for 200 ms, never more than
@@ -65,6 +72,8 @@ module MB
           @targets = {}
           @sent = {}
           @last = {}
+          @aim_at = {}
+          @aim = {}
           @lock = Mutex.new
         end
 
@@ -79,6 +88,7 @@ module MB
           @lock.synchronize do
             @targets.delete(id)
             @sent.delete(id)
+            @aim.delete(id)
           end
           nil
         end
@@ -104,16 +114,27 @@ module MB
           c = @model.control(id)
           return if @model.held?(id) || @model.quiet?(id)
 
+          gliding = @sent.key?(id)
           cur = @sent[id] || @model.value(id) || tgt
           d = tgt - cur
-          grit = @model.grit(c)
-          v = if d.abs <= grit
+          res = 1.0 / ((1 << (c.bits || 7)) - 1)
+          unless @aim[id] == tgt
+            @aim[id] = tgt
+            @aim_at[id] = now
+          end
+          v = if d.abs <= (gliding ? res : @model.grit(c))
                 tgt
               else
-                s = d * (1 - Math.exp(-interval / TAU))
+                left = GLIDE - (now - @aim_at[id])
+                s = left > interval ? d * interval / left : d
                 lim = MAX_SPEED * interval
                 s = s.clamp(-lim, lim)
-                (d - s).abs <= grit ? tgt : cur + s
+                if s.abs < res && (d - s).abs > res
+                  # (under one position: wait for the next tick)
+                  @lock.synchronize { @last[id] = now }
+                  return
+                end
+                (d - s).abs <= res ? tgt : cur + s
               end
           @lock.synchronize do
             @last[id] = now
@@ -122,6 +143,7 @@ module MB
               if @targets[id] == tgt
                 @targets.delete(id)
                 @sent.delete(id)
+                @aim.delete(id)
               else
                 @sent[id] = v
               end
