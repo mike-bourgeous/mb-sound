@@ -663,4 +663,109 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(insts.to_h { |e| [e.head_path, first_touches(e)] }.reject { |_, v| v.empty? }).to eq({})
     end
   end
+
+  # (surface-kit-find-1, the maintainer: "In addition to zoom levels, we
+  # might need some kind of search or filter given the number of params on
+  # a drum kit": a tr808 track has 355 settings over 16 voices)
+  context 'finding settings' do
+    def kit_session
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800))
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:drums, MB::Sound::L.kit.tr808)
+        MB::Sound.bg(:drums, MB::Sound.seq(*(35..81).to_a).n16.loop) # (every GM drum note: every voice builds)
+      end
+      run(s, 20)
+      s
+    end
+
+    def mapper_on(s, track)
+      now = [100.0]
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      side = described_class.new(s)
+      m = MB::Sound::Session.with_context(session: s) { MB::Sound::Surface::Mapper.new(model, side, track: track, worker: false, clock: -> { now[0] }) }
+      tick = ->(t) { now[0] = t; MB::Sound::Session.with_context(session: s) { model.tick(t); m.tick(t) } }
+      [model, side, m, tick]
+    end
+
+    # (a live note as the Session's MIDI inputs read it: the chart)
+    def play_note(s, note, frame)
+      s.midi_chart.event(MB::Sound::MIDI::Event.parse_all([0x99, note, 100]).first, frame)
+    end
+
+    after { MB::Sound::UI::Inspect.filter = nil }
+
+    it 'narrows the pages to the shared filter, a Symbol or a Regexp, on a kit and an instrument, and says so in the map' do
+      s = kit_session
+      _model, side, m, tick = mapper_on(s, :drums)
+      expect(side.voices(:drums).length).to eq(16)
+      MB::Sound::UI::Inspect.filter = :tune
+      tick.(101.0) # (the poll sees the filter changed: the pages again)
+      expect(m.columns.first(7).map { _2.to_s.delete_suffix('*') }.uniq).to eq(['tune'])
+      text = MB::Sound::Surface::PanelMap.text(m, width: 118)
+      expect(text.lines.first).to end_with("only :tune\n")
+      enc = text.lines.find { |l| l.start_with?('encoders') }
+      labels = m.columns.first(7).each_index.map { |i| enc[10 + i * 9, 9].strip }
+      expect(labels.uniq.length).to eq(7) # (alike labels on one page made different: their voices first, else their columns)
+      expect(labels).to include('cla tune')
+
+      s2 = MB::Sound::Session.new(realtime: false)
+      @sessions << s2
+      MB::Sound::Session.with_context(session: s2) { MB::Sound.track(:pad, MB::Sound::L.inst.clean_reese) }
+      _m2, _s2, m2, tick2 = mapper_on(s2, :pad)
+      MB::Sound::UI::Inspect.filter = /cut/
+      tick2.(101.0)
+      MB::Sound::Session.with_context(session: s2) { m2.page = m2.focus.pages.index { |pg| pg.section == :fx } }
+      expect(m2.columns.filter_map { _2 }).to eq(['lowpass cutoff', 'highpass cutoff*'])
+      MB::Sound::UI::Inspect.filter = nil
+      tick2.(102.0)
+      expect(m2.columns.filter_map { _2 }.length).to eq(6) # (the whole FX page again)
+    end
+
+    it 'shows one setting across the voices, a column a voice, paging as wide sections do' do
+      s = kit_session
+      _model, _side, m, tick = mapper_on(s, :drums)
+      MB::Sound::Session.with_context(session: s) { m.across = :decay }
+      tick.(101.0)
+      expect(m.title).to eq('DESIGN  ACROSS columns (drums)  across :decay')
+      expect(m.columns.first(7).map { _2 }).to eq(['clap', 'claves', 'closed hat', 'cowbell', 'cymbal', 'high conga', 'high tom'])
+      expect(m.column_knobs.first(2).map { _2 }).to eq([:"drums/clap/decay", :"drums/claves/decay"])
+      MB::Sound::Session.with_context(session: s) { 2.times { m.send(:choose_page, m.instance_variable_get(:@page_index)) } } # (the lit page key twice: the next 14)
+      expect(m.columns.first(3).map { _2 }).to eq(['rimshot', 'snare', nil]) # (16 voices: the last two)
+      expect { m.across = 'decay' }.to raise_error(ArgumentError, /a setting's name as a Symbol \(:decay\)/)
+      MB::Sound::Session.with_context(session: s) { m.across = nil }
+      expect(m.title).not_to include('ACROSS')
+    end
+
+    it "follows the drum a live note plays, not under a hand, not within the settle time, and not when turned off" do
+      s = kit_session
+      model, _side, m, tick = mapper_on(s, :drums)
+      tick.(101.0)
+      play_note(s, 38, 1000) # (a snare)
+      tick.(101.01)
+      expect(m.voice).to eq(:snare)
+      expect(m.title).to end_with('voice snare')
+      expect(m.columns.first(3).map { _2 }).to eq(%w[tune decay level])
+
+      play_note(s, 36, 2000) # (a kick at once: inside FOLLOW_SETTLE)
+      tick.(101.2)
+      expect(m.voice).to eq(:snare)
+
+      tick.(101.6) # (past the motor guard of the page's own move)
+      model.input(:fader2, :value, 0.4) # (a hand on a fader)
+      play_note(s, 39, 3000) # (a clap)
+      tick.(102.0)
+      expect(m.voice).to eq(:snare) # (never while a hand holds one)
+      tick.(104.0)
+      play_note(s, 39, 4000)
+      tick.(104.01)
+      expect(m.voice).to eq(:clap) # (after the hand let go)
+
+      m.follow_notes = false
+      play_note(s, 36, 5000)
+      tick.(106.0)
+      expect(m.voice).to eq(:clap)
+    end
+  end
 end

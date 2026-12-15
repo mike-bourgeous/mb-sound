@@ -2349,7 +2349,11 @@ module MB
         is the inspector's settings for that section, most used first; the
         FX page goes on into TRACK FX.  Marks: `*` no knob yet (the first
         touch makes one), `#` fixed (a touch says why), `~` each turn
-        rebuilds the track.
+        rebuilds the track.  Finding settings: `surface.only :decay` (or
+        /tune|pitch/; nothing clears) narrows the pages, shared with the
+        inspector's /; `surface.across :decay` puts one setting of every
+        drum voice on the columns; on a kit, a note you play shows its
+        voice's pages (`surface.follow_notes = false` keeps the page).
         PERFORM and MIX/CUE (the FOCUS keys, user top-left and top-right, cycle DESIGN,
         PERFORM, MIX; both held: PERFORM; their lights on/off, off/on,
         on/on): the bank's seven tracks on the columns, faders their
@@ -3216,6 +3220,9 @@ module MB
         this voice and clip can't make heard shows dim, `· not heard here`,
         the reason when picked (a filter envelope's release under a short
         amp release; a legato glide when no notes overlap).
+
+        / finds: only the settings whose name has what you type (Esc
+        clears it; a control surface's DESIGN pages follow the same find).
 
         A number no knob drives (`resonance: 0.25`, an envelope's attack, a
         point of `env([[1, 0.01], [0.6, 0.3]])`, a chained `.curve(release:

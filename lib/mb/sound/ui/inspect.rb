@@ -140,9 +140,10 @@ module MB
           # The rows shown (+plumbing+: the hidden nodes too) of the
           # shown voice, as indices into #nodes.
           def shown(plumbing: false)
+            f = Inspect.filter
             nodes.each_index.select { |i|
               n = nodes[i]
-              (plumbing || n.section != :plumbing) && (voice.nil? || n.voice.nil? || n.voice == voice)
+              (plumbing || n.section != :plumbing) && (voice.nil? || n.voice.nil? || n.voice == voice) && (f.nil? || Inspect.row_matches?(n, f))
             }
           end
 
@@ -168,6 +169,23 @@ module MB
         MAX_PLUMBING = 40
 
         class << self
+          # True when row +n+ (a NodeInfo) has a setting +filter+ matches
+          # (an entry's label, knob name, or voice; else the row's label with
+          # a param's name: "highpass cutoff"), so the inspector shows it.
+          def row_matches?(n, filter)
+            return true if n.entries.any? { |e| Filter.match?(filter, label: e.label, name: e.name, voice: e.voice || n.voice) }
+
+            n.params.values.each_key.any? { |pn| param_matches?(n, pn, filter) }
+          end
+
+          # True when +filter+ matches param +name+ of row +n+ (see #row_matches?).
+          def param_matches?(n, name, filter)
+            e = n.entries.find { |x| x.label.to_s == name.to_s || x.label.to_s.end_with?(" #{name}") }
+            return true if e && Filter.match?(filter, label: e.label, name: e.name, voice: e.voice || n.voice)
+
+            Filter.match?(filter, label: "#{n.label} #{name}", name: n.knob_of(name), voice: n.voice)
+          end
+
           # What the inspector panes asked for: a Hash with +track:+ (a
           # player name or nil: the clip matrix's track, else the first)
           # and +node:+ (an index or nil: the first node with a preview),
@@ -1221,3 +1239,4 @@ end
 
 require_relative 'inspect/classify'
 require_relative 'inspect/entries'
+require_relative 'inspect/filter'
