@@ -181,6 +181,11 @@ module MB
       # `events(..., key: :f)`, `.key(:f, :major)`).  Older documents read
       # the same way (no special case), so they play as they did in the key
       # they are loaded in.  Older mb-sound refuses key:.
+      # Format 30 (seq-key-2, 2026-12-14; the maintainer: "Real keys after
+      # A/B"): set documents say the session key (`key :a, :minor`
+      # after `bpm`, `key :c, :major` too: "Always write it"), since their clips are written
+      # in keys and move into the session's; older mb-sound refuses `key`
+      # in sets, and older sets start in whatever key the session has.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -214,6 +219,7 @@ module MB
         27 => :fx_blocks,
         28 => :kit_entries,
         29 => :clip_keys,
+        30 => :set_keys,
       }.freeze
       FORMAT = FORMATS.keys.max
 

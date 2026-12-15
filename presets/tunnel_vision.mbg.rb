@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 29,
+graph 30,
   name: "tunnel_vision",
   kind: :set,
-  saved: "2026-12-14T06:55:46Z",
-  mb_sound: "0.12.0.usegit (0763896)",
+  saved: "2026-12-14T20:00:46Z",
+  mb_sound: "0.12.0.usegit (f783f22)",
   from: "bin/songs/tunnel_vision.rb",
   description: "Set :tunnel_vision (\"Tunnel Vision\", drum & bass at 174 BPM in F minor, the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, the basses ducked by the drums' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; its flow (play_form doc.form).  `demo :tunnel_vision` loads it.",
   meta: { origin: "From bin/songs/tunnel_vision.rb, Kez Volta's song in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." }
@@ -15,12 +15,13 @@ knob :air, (20.hz..400.hz).at(20.hz)
 knob :lift, (0.0..1.0).at(1.0)
 
 bpm 174
+key :f, :minor
 master_gain 1.0
-riff = seq(F1, Tie, Tie, Tie, Tie, Tie, Rest, F1, Tie, Rest, Gs1, Tie, F1, Tie, Rest, Rest, F1, Tie, Tie, Tie, Tie, Tie, Rest, C2, Tie, Rest, As1, Tie, Gs1, Tie, Ds1, Tie, key: :c).n16.loop(align: :launch).named(:riff)
-neuro = seq(F1, Rest, F1, F1, Rest, F1, Rest, F1, Tie, Rest, Gs1, Rest, F1, F1, Rest, Ds1, F1, Rest, F1, F1, Rest, F1, Rest, C2, Tie, Rest, As1, Gs1, Rest, Gs1, Ds1, Tie, key: :c).n16.loop(align: :launch).named(:neuro)
-pad = seq(F2.n1, Cs2.n1, As1.n1, C2.n1, key: :c).bake(chord(0, 7, 15, 19, 26)).legato(0.97).loop(align: :launch).named(:pad)
-pluck = seq(C5, Gs4, F4, Ds5, Rest, C5, Gs4, G4, key: :c).n8.ghost_chords(1, 6, 4, 5, scale: scale(:minor, F4)).loop(align: :launch).named(:pluck)
-boom = seq(F1, Rest, Rest, Rest, Rest, Rest, Rest, Rest, key: :c).n1.loop(align: :launch).named(:boom)
+riff = seq(F1, Tie, Tie, Tie, Tie, Tie, Rest, F1, Tie, Rest, Gs1, Tie, F1, Tie, Rest, Rest, F1, Tie, Tie, Tie, Tie, Tie, Rest, C2, Tie, Rest, As1, Tie, Gs1, Tie, Ds1, Tie, key: :f).n16.loop(align: :launch).named(:riff)
+neuro = seq(F1, Rest, F1, F1, Rest, F1, Rest, F1, Tie, Rest, Gs1, Rest, F1, F1, Rest, Ds1, F1, Rest, F1, F1, Rest, F1, Rest, C2, Tie, Rest, As1, Gs1, Rest, Gs1, Ds1, Tie, key: :f).n16.loop(align: :launch).named(:neuro)
+pad = seq(F2.n1, Cs2.n1, As1.n1, C2.n1, key: :f).bake(chord(0, 7, 15, 19, 26)).legato(0.97).loop(align: :launch).named(:pad)
+pluck = seq(C5, Gs4, F4, Ds5, Rest, C5, Gs4, G4, key: :f).n8.ghost_chords(1, 6, 4, 5, scale: scale(:minor, F4)).loop(align: :launch).named(:pluck)
+boom = seq(F1, Rest, Rest, Rest, Rest, Rest, Rest, Rest, key: :f).n1.loop(align: :launch).named(:boom)
 bar = seq(Rest).n1.loop.named(:bar)
 kit = grid(16, kick: "X.........X.....", snare: "................", clap: "................", rim: "....6.......6...", hat: "7.4.7.4.7.4.7.45", open_hat: "................", shaker: "3524352435243524", crash: "................", low_tom: "................")
 kit_intro = Sequence::Kit.new({ kick: kit[:kick], snare: kit[:snare], clap: kit[:clap], rim: kit[:rim], hat: kit[:hat].swing(0.52), open_hat: kit[:open_hat], shaker: kit[:shaker].swing(0.52), crash: kit[:crash].every(8), low_tom: kit[:low_tom] }).loop(align: :launch).named(:kit_intro)
