@@ -547,6 +547,43 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
       expect(sent.select { |id, w, _| id == :fader2 && w == :value }).to eq([]), "#{name}: a motor move under the hand"
     end
   end
+
+  # (surface-friction-3, the maintainer at the unit: "these track rebuild
+  # knobs are engaging the fader motors when they land".  A build knob's
+  # gesture lands as one plain turn of the value its line prints, rounded
+  # (0.3996 where the hand left the fader at 0.39963); at the launch point
+  # the rebuild re-gathered the page and the refresh sent every such fader
+  # again, a motor move of under one step.  Every path that puts the same
+  # params back, with the session holding the hands' values rounded: no
+  # motor moves.)
+  STILL_PATHS = {
+    regather: ->(_m, side) { side.changed = true }, # (a rebuild landed)
+    same_page: ->(m, _side) { m.page = 1 },
+    polls: ->(_m, _side) {},
+    refusal: ->(m, _side) { m.send(:refuse, :key, 'nothing to do') },
+  }.freeze
+
+  STILL_PATHS.each do |name, path|
+    it "sends no fader the unit already shows where the session's value is: #{name}" do
+      side = MapperSpec::Side.new
+      m = described_class.new(model, side, track: :bass, worker: false, clock: clock, out: ->(t) { out << t })
+      m.page = 1
+      tick = ->(x) { now[0] = x; model.tick(x); m.tick(x) } # (#at would make the example's other mapper)
+      t = 11.0
+      tick.(t)
+      # (14-bit fader values a hand left, held by the knobs as their turn
+      # lines print them)
+      { 1 => 6547, 2 => 8547, 3 => 1234 }.each do |n, raw|
+        model.input(:"fader#{n}", :value, raw / 16_383.0)
+        side.positions[:"bass/p#{n}"] = (raw / 16_383.0).round(4)
+      end
+      (t += 0.01; tick.(t)) while t < 11.0 + MB::Sound::Surface::Model::HELD + described_class::SETTLE + 0.2
+      sent.clear
+      path.(m, side)
+      (t += 0.01; tick.(t)) while t < 16.0
+      expect(sent.select { |id, w, _| id.to_s.start_with?('fader') && w == :value }).to eq([]), "#{name}: a motor move for no move: #{sent.inspect}"
+    end
+  end
 end
 
 RSpec.describe(MB::Sound::Surface::Mapper, 'free pages') do

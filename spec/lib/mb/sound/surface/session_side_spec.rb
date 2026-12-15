@@ -858,6 +858,55 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(said.grep(/Error|No knob|plain values/)).to eq([])
     end
 
+    # (surface-friction-3, the maintainer at the unit: "these track rebuild
+    # knobs are engaging the fader motors when they land".  Measured before
+    # the fix with this example's moves: when the sine phase's rebuild
+    # landed, the re-gathered page sent fader 2 0.3996, the saw phase's
+    # turn line value, where the hand had left it at 0.39962: a motor move
+    # under one step; and encoder 1 its value again)
+    it "moves no motor when a rebuild knob's turn lands at the launch point" do
+      s = session do
+        MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
+        MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
+      end
+      run(s, 4)
+      now = [100.0]
+      sent = []
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, quiet: 0.45, guard: 0.25, clock: -> { now[0] },
+                                            sink: ->(c, w, v) { sent << [c.id, v] if w == :value })
+      mapper = MB::Sound::Session.with_context(session: s) do
+        MB::Sound::Surface::Mapper.new(model, described_class.new(s), track: :bass, worker: false, clock: -> { now[0] })
+      end
+      rendered = [0.0]
+      step = lambda do |dt|
+        MB::Sound::Session.with_context(session: s) do
+          stop = now[0] + dt
+          while now[0] < stop
+            now[0] = (now[0] + 0.002).round(6)
+            model.tick(now[0])
+            mapper.tick(now[0])
+            (s.process_buffer; rendered[0] += 800 / 48_000.0) while rendered[0] < now[0] - 100.0
+          end
+        end
+      end
+      gesture = lambda do |fader, raws|
+        raws.each do |raw|
+          MB::Sound::Session.with_context(session: s) { model.input(:"fader#{fader}", :value, raw / 16_383.0) }
+          step.(0.05)
+        end
+        step.(4.0) # (the gesture's line, then its launch point)
+      end
+      gesture.(1, [4915]) # (first touches: both phases bound, rebuilt)
+      gesture.(2, [9830])
+      gesture.(2, [6547]) # (the saw phase left at 0.39962 by the hand; its knob 0.3996)
+      expect(s.knob_named(:"bass/saw_phase").value).to eq(0.3996)
+      sent.clear
+      gesture.(1, [6554, 7537, 8547]) # (the sine phase: its rebuild lands within the 4 s)
+      expect(s.knob_named(:"bass/phase").value).to eq(0.5217)
+      expect(sent.select { |id, _| id.to_s.start_with?('fader') }).to eq([])
+      expect(sent.map(&:first).uniq).to eq([:encoder1]) # (only the ring following the hand's fader)
+    end
+
     it "keeps a kit's fixed params off the controls, skips its pages with nothing that turns, lists them, and turns the kit's tune" do
       s = session do
         MB::Sound.track(:drums, MB::Sound::L.kit.fit909_kick.tune(-4))

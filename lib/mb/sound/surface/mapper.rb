@@ -752,9 +752,12 @@ module MB
           (1..cols).each do |n|
             # (a param without a position stays where it is, never at 0;
             # an empty column goes to 0)
+            # (a control the unit already shows there stays: a regather
+            # after a rebuild landed put a fader's rounded value back out,
+            # engaging its motor for no move; Model#place)
             @follower&.cancel(FADER_IDS[n]) # (a page change moves faders directly)
-            @model.set(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true) if fpos[n - 1] || !faders[n]
-            @model.set(ENCODER_IDS[n], epos[n - 1] || 0.0) if epos[n - 1] || !encoders[n]
+            @model.place(FADER_IDS[n], fpos[n - 1] || 0.0, jump: true) if fpos[n - 1] || !faders[n]
+            @model.place(ENCODER_IDS[n], epos[n - 1] || 0.0) if epos[n - 1] || !encoders[n]
           end
           # (a refusal or an error again once the frame shows something
           # else: another track, page, or view, or the track's pages
@@ -764,9 +767,9 @@ module MB
           @left_off = left_off_line(p)
           publish_texts(faders, encoders, level_text)
           unless p&.eight
-            @model.set(:fader8, level, jump: true)
+            @model.place(:fader8, level, jump: true)
             @enc8 = enc8
-            @model.set(:encoder8, @enc8)
+            @model.place(:encoder8, @enc8)
           end
           page_lights
           @diffs = {}
@@ -883,13 +886,13 @@ module MB
             fb = faders[n]
             pos = fb && (watching? && !@latched[@focus.name][n] ? @side.heard_position(fb.label.to_sym) : @side.position(fb.knob))
             @follower&.cancel(FADER_IDS[n])
-            @model.set(FADER_IDS[n], pos || 0.0, jump: true)
+            @model.place(FADER_IDS[n], pos || 0.0, jump: true) # (as DESIGN's refresh: Model#place)
             eb = encoders[n]
-            @model.set(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
+            @model.place(ENCODER_IDS[n], (eb && @side.position(eb.knob)) || 0.0)
           end
-          @model.set(:fader8, @side.level_position, jump: true)
+          @model.place(:fader8, @side.level_position, jump: true)
           @enc8 = master_encoder_position || 0.0
-          @model.set(:encoder8, @enc8)
+          @model.place(:encoder8, @enc8)
           page_lights
           report_rings(reason)
           poll_state

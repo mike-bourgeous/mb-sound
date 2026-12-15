@@ -55,6 +55,9 @@ module MB
           # (build knobs moved during a gesture: knob => the last value;
           # #preview on the link's thread, #commit on the mapper's worker)
           @build_moves = {}
+          # (build knobs' turns waiting for their launch point: knob =>
+          # [the value it lands on, the value before, when]; #position)
+          @build_pending = {}
           @build_lock = Mutex.new
         end
 
@@ -358,10 +361,39 @@ module MB
         # the last rendered value would be pulled back), or nil.
         def position(name)
           k = session.knob_named(name) or return nil
-          v = k.latest_value
+          v = pending_value(k) || k.latest_value
           return nil unless v.is_a?(Numeric)
 
           k.spec.position(v.to_f).to_f.clamp(0.0, 1.0)
+        end
+
+        # Seconds a build knob's turn may wait for its launch point before
+        # #position gives up on it (a turn undone before it landed).
+        PENDING_LIMIT = 60.0
+
+        # The value build knob +k+'s committed turn lands on while it waits
+        # for the track's launch point, or nil (surface-friction-3).  The
+        # knob keeps its old value until the rebuild: read as it was, the
+        # mapper's poll moved the fader the hand had just left back to the
+        # old value 1.5 s after the gesture, then to the new one when the
+        # turn landed ("these track rebuild knobs are engaging the fader
+        # motors when they land").  Forgotten once it lands, once the knob
+        # changes to something else, or after PENDING_LIMIT.
+        def pending_value(k)
+          return nil if @build_pending.empty?
+
+          @build_lock.synchronize do
+            to, before, at = @build_pending[k.name]
+            next nil unless to
+
+            now = k.latest_value
+            if now == before && MB::U.clock_now - at < PENDING_LIMIT
+              to
+            else
+              @build_pending.delete(k.name)
+              nil
+            end
+          end
         end
 
         # Knob +name+'s value as text ("2400 Hz"), or nil.
@@ -402,12 +434,19 @@ module MB
         # line, or nil when there was no gesture.  A build knob's gesture
         # (see #preview) is one plain turn to its last value.
         def commit(name)
-          full = session.knob_named(name)&.name || name
+          k = session.knob_named(name)
+          full = k&.name || name
           v = @build_lock.synchronize { @build_moves.delete(full) }
           code = v.nil? ? session.gesture_line(name) : "turn #{full.inspect}, #{UI::TurnGesture.number(v)}"
           return nil unless code
 
+          before = k&.latest_value
           UI.run_line(code, session)
+          # (a build knob's turn waits for the launch point: #pending_value)
+          if v && k && k.latest_value == before
+            to = Float(UI::TurnGesture.number(v))
+            @build_lock.synchronize { @build_pending[full] = [to, before, MB::U.clock_now] } unless to == before
+          end
           code
         end
 
