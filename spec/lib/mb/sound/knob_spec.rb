@@ -243,6 +243,27 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
 
     after { session.close }
 
+    # (live-params-6: a knob put under an oversampled filter by knobs
+    # everywhere raised SampleRateSupportError)
+    it 'reads at another rate inside an oversampled graph, holding as its number and following a turn on its own frames' do
+      a = new_session
+      b = new_session
+      k = b.knob(:cut, 1200, range: 20..20000, smooth: 0)
+      a.add(MB::Sound.noise(seed: 3).lp4(1200).oversample(2), name: :x)
+      b.add(MB::Sound.noise(seed: 3).lp4(k).oversample(2), name: :x)
+      expect(render(b, 4000)).to eq(render(a, 4000))
+      b.turn(:cut, 300)
+      moved = render(b, 8000)[4000..]
+      still = render(a, 8000)[4000..]
+      # (a 300 Hz lowpass: far less of the noise than at 1200 Hz)
+      rms = ->(x) { Math.sqrt((Numo::DFloat.cast(x)**2).mean) }
+      expect(rms.(moved)).to be < rms.(still) * 0.7
+      expect(b.knobs[:cut].get_sampler.tap { _1.sample_rate = 96000 }.sample_rate).to eq(96000)
+    ensure
+      a&.close
+      b&.close
+    end
+
     it 'prints knob readers back as knob(:name) in to_ruby' do
       # 2026-10-12: they printed as a free input (`lp4(input)`)
       within(session) do

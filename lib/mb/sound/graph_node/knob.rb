@@ -311,10 +311,14 @@ module MB
             @frame = nil
             @node_type_name = 'Knob'
             @held = nil
+            @rate = nil
+            @steady = nil
+            @steady_value = nil
           end
 
           def sample(count)
             return nil if count == 0
+            return sample_at_rate(count) if @rate
             v = @knob.read(next_frame_for(count), count)
             if v.is_a?(Numo::NArray)
               @held = nil
@@ -340,7 +344,34 @@ module MB
           end
 
           def sample_rate
-            @knob.sample_rate
+            @rate || @knob.sample_rate
+          end
+
+          # Reads the knob at another rate than its Session's (inside an
+          # oversampled or resampled part of a graph; live-params-6: a knob
+          # everywhere put under an oversampled lp4 raised
+          # SampleRateSupportError): each buffer of +count+ frames at that
+          # rate reads the knob's frames for the same span of time, a
+          # holding knob as its number, a moving one held per sample.
+          def sample_rate=(rate)
+            rate = rate.to_f
+            @rate = rate == @knob.sample_rate ? nil : rate
+            self
+          end
+
+          private def sample_at_rate(count)
+            n = [(count * @knob.sample_rate / @rate).round, 1].max
+            v = @knob.read(next_frame_for(n), n)
+            unless v.is_a?(Numo::NArray)
+              @held = v.to_f
+              buf = @steady
+              return buf if buf && buf.length == count && @steady_value.eql?(v)
+              @steady_value = v
+              return @steady = Numo::SFloat.new(count).fill(v).freeze
+            end
+            @held = nil
+            idx = (Numo::DFloat.new(count).seq * (v.length.to_f / count)).floor.clip(0, v.length - 1)
+            v[Numo::Int32.cast(idx)]
           end
 
           # Port type of the output (see GraphNode::Traversable#port_type).
@@ -391,6 +422,7 @@ module MB
           # This block's value (a Float while the knob holds still over the
           # block) or its buffer.
           def plan_param(count)
+            return sample_at_rate(count) if @rate
             @knob.read(next_frame_for(count), count)
           end
 
