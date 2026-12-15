@@ -101,6 +101,10 @@ module MB
         # True while fader +id+ still has a target to reach.
         def following?(id) = @lock.synchronize { @targets.key?(id) }
 
+        # True while any fader has a target to reach (its link then polls at
+        # its finer grain: Link#busy_while).
+        def active? = !@targets.empty?
+
         # Sends the positions due at +now+ (seconds).
         def tick(now)
           return if @targets.empty?

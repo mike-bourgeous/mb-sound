@@ -100,6 +100,9 @@ module MB
         # :stepped).
         def motor_rate = @follower&.rate
 
+        # True while the smooth follower moves a fader (Link#busy_while).
+        def following? = @follower&.active? || false
+
         # Seconds between motor moves of one fader following a value the
         # session changed by itself (the inspector's arrow keys, console
         # turns, undo): while it keeps changing the fader goes there at most

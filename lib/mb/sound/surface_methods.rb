@@ -32,6 +32,7 @@ module MB
           @hello = nil
           @mapper = nil
           @ticker = nil
+          @busy = nil
           @args = nil
           @watchdog = nil
           @gone = false
@@ -246,6 +247,7 @@ module MB
           @mapper.on_focus { |f| follow_focus(f) }
           follow_focus(@mapper.focus)
           @ticker = @link.on_tick { |now| @mapper&.tick(now) }
+          @busy = @link.busy_while { @mapper&.following? }
           self
         end
 
@@ -484,6 +486,8 @@ module MB
         def stop_mapper
           @link&.off_tick(@ticker) if @ticker
           @ticker = nil
+          @link&.off_busy(@busy) if @busy
+          @busy = nil
           @mapper&.close
           @mapper = nil
         end

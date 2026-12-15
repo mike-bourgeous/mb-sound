@@ -139,6 +139,11 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       expect([s.mapper.motor_follow, s.mapper.motor_rate, s.link.feedback.rates[:motor]]).to eq([:smooth, 25.0, 25.0])
       expect { s.motor_follow = :fast }.to raise_error(ArgumentError, /:smooth, :stepped, or a rate/)
       s.motor_follow = :smooth
+      # (the link polls at its fine grain while the follower glides: at its
+      # idle grain a follow sent 50 positions a second)
+      allow(s.mapper).to receive(:following?).and_return(true)
+      expect(s.link.instance_variable_get(:@busy_checks).map(&:call)).to eq([true])
+      allow(s.mapper).to receive(:following?).and_call_original
 
       # (a mapping: the pane draws surface.map's picture, the held key marked)
       text = draw(100, 24).join("\n")
