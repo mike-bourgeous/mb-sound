@@ -455,8 +455,8 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
 
     # (reverb-mix-1: a classic hall plays wet:/dry: levels, so its mix knob
     # starts at the mix that plays them, about 0.09, and the TRACK FX page's
-    # fader sits there, not at the family's 0.5)
-    it "puts a hall insert's mix fader at the mix its wet and dry levels give" do
+    # control sits there, not at the family's 0.5)
+    it "puts a hall insert's mix control at the mix its wet and dry levels give" do
       s = insert_session([MB::Sound::L.fx.reverb.hall])
       side = described_class.new(s)
       now = [100.0]
@@ -465,11 +465,18 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       mix = s.knob_named(:"pad/fx/mix")
       m0 = MB::Sound::GraphNode::BlendMethods.mix_of(1.0, (-20.db).to_f, :linear)[0]
       expect(mix.latest_value).to be_within(1e-9).of(m0)
-      col = mapper.columns.index { _2.to_s.start_with?('mix') }
+      # (train-89: the entries order the hall's TRACK FX settings by
+      # relevance, so mix comes after room_size, decay, and damping: past the
+      # seven columns the FX page shows after the patch's own fx entries, it is
+      # the first encoder of the page opened wide (its key pressed again); the
+      # control there sits at the derived mix)
+      MB::Sound::Session.with_context(session: s) { mapper.send(:choose_page, mapper.page_index) }
+      expect(mapper.view).to eq(:wide)
+      col = mapper.columns.index { _3.to_s.start_with?("mix") }
       expect(col).not_to be_nil
       MB::Sound::Session.with_context(session: s) { 2.times { |i| now[0] = 101.0 + i; model.tick(now[0]); mapper.tick(now[0]) } }
-      fader = MB::Sound::Surface::Mapper::FADER_IDS[mapper.columns[col][0]]
-      expect(model.value(fader)).to be_within(0.02).of(mix.spec.position(m0).to_f)
+      encoder = MB::Sound::Surface::Mapper::ENCODER_IDS[mapper.columns[col][0]]
+      expect(model.value(encoder)).to be_within(0.02).of(mix.spec.position(m0).to_f)
     end
 
     # (a guard over the shipped effects: an insert never moves the patch's
