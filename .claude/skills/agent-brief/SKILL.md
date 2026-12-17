@@ -18,7 +18,7 @@ His words (the shortest faithful quote) and, in a line or two, what he wants it 
 ## Intent and prior work
 - The Intent lines of the design notes this touches (copy them).
 - Matching rows of the workbench research and project index, including deferred alternatives.
-- Earlier rounds, reports, branches, and commits it builds on (exact paths and shas).
+- Earlier rounds, reports, branches, and commits it builds on or may replace (exact paths and shas).
 
 ## Decided / open
 - Decided: ...
@@ -40,7 +40,7 @@ What to measure and against what, worst case included (alternate old and new bui
 
 ## Choosing the class
 
-- **Execution** (fixes, answered questions, follow-ups, test infrastructure): scope and tests; it merges on a passing train.
+- **Execution** (fixes, answered questions, follow-ups, test infrastructure): scope and tests; it merges on a passing train, unless it sets a contract other work will build on before he has used it: then it waits like a design branch.
 - **Design** (new concepts, APIs, names, defaults, where truth lives): include "Widen first".  Its deltas wait for him; truth-moving work stays off trunk until his own use confirms it.
 - **Research**: a `research-<topic>` branch with its README (`.claude/rules/importers-research.md`), never merged as is; it ends with options and a recommendation, and a card for the research index.
 

@@ -191,13 +191,13 @@ RSpec.describe(MB::Sound::GraphNode::Recipe, :aggregate_failures) do
         all = MB::Sound::GraphNode.included_modules
           .select { |m| m.name&.end_with?('Methods') && m.name.start_with?('MB::Sound::GraphNode::') }
           .flat_map { |m| m.public_instance_methods(false) }.uniq
-        expect(all - dsl - exempt - surface::NEVER).to eq([])
+        expect(all - dsl - exempt - surface::NEVER).to eq([]), "Unrecorded DSL methods. New public DSL methods record automatically: one taking a build block goes in Recipe::BUILD_BLOCKS; list unrecordable ones in Surface::EXEMPT or Recipe::EXEMPT with a reason (graph_io.md)."
         expect(exempt - all).to eq([]) # exempt names that no longer exist
 
         classes = ObjectSpace.each_object(Class).select { |c| c.name&.start_with?('MB::Sound') && c.include?(MB::Sound::GraphNode) }
         expect(classes.length).to be > 50
         missing = classes.flat_map { |c| (dsl & c.public_instance_methods).reject { |n| recorded?(c, n) }.map { |n| "#{c}##{n}" } }
-        expect(missing).to eq([])
+        expect(missing).to eq([]), "Unrecorded: #{missing.join(', ')}. New public DSL methods record automatically: one taking a build block goes in Recipe::BUILD_BLOCKS; list unrecordable ones in Surface::EXEMPT or Recipe::EXEMPT with a reason (graph_io.md)."
       end
 
       it 'records every public method of the DSL classes, or lists it as exempt' do
@@ -205,7 +205,7 @@ RSpec.describe(MB::Sound::GraphNode::Recipe, :aggregate_failures) do
           exempt = surface::EXEMPT[c.name]&.fetch(:names) || []
           candidates = c.public_instance_methods(false).reject { |m| m.end_with?('?', '=') || m.start_with?('plan_') || surface::NEVER.include?(m) }
           missing = (candidates - exempt).reject { |n| recorded?(c, n) }
-          expect(missing).to eq([]), "#{c}: #{missing}"
+          expect(missing).to eq([]), "#{c}: #{missing}. New public DSL methods record automatically: one taking a build block goes in Recipe::BUILD_BLOCKS; list unrecordable ones in Surface::EXEMPT or Recipe::EXEMPT with a reason (graph_io.md)."
           expect(exempt - c.public_instance_methods(false)).to eq([]), "#{c} exempts methods it doesn't have"
         end
       end

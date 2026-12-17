@@ -60,7 +60,7 @@ case "$source" in resume|compact)
     awk -v h="## $h" '$0 == h { p = 1; print; next } /^## / { p = 0 } p' "$dir/CLAUDE.md"
   done
   awk '/^## Fun is the point/ { p = 1; print; next } /^## / { p = 0 } p' "$dir/.claude/collaboration.md"
-  echo "Next: find building blocks in design/catalog.md and the topic's note before writing code."
+  echo "Next: re-read the task's intent and his latest words on it.  If the work has narrowed or stalled, step back and ask him before writing more code."
   ;;
 esac
 exit 0

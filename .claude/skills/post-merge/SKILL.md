@@ -28,7 +28,7 @@ A merge isn't finished until these steps are done, without being asked.  Referen
 ## 4. Report
 
 - One line to him per landing: train number, sha, pass or fail, anything stopped or surprising, the log folder.  The status board's Landed list gets the same line; open questions stay in REVIEW.md, never re-listed in chat.
-- If the batch was mostly fixes to how the same pieces interact, add a frame question to REVIEW.md (the stuck signal in CLAUDE.md).
+- If the batch was mostly fixes to how the same pieces interact, say so in the report line, ask him the frame question in the conversation, and queue no more work on that area until he answers (the stuck signal in CLAUDE.md).
 - Every few features, add a short backlog checkpoint to REVIEW.md: clusters, dependencies, what could come next.
 
 ## 5. "Did you know" note
