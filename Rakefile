@@ -681,12 +681,12 @@ namespace :depend do
   end
 end
 
-# design/notes/README.md and CLAUDE.md's topic map, generated from the notes'
-# summary blocks (spec/docs_index.rb; docs-split-1), and the library catalog
-# design/catalog.md, generated from the DSL's doc comments and the help
-# topics (spec/catalog.rb, which loads mb-sound; catalog-1)
+# design/notes/README.md, generated from the notes' summary blocks
+# (spec/docs_index.rb), and the library catalog design/catalog.md, generated
+# from the DSL's doc comments and the help topics (spec/catalog.rb, which
+# loads mb-sound)
 namespace :docs do
-  desc "Write design/notes/README.md, CLAUDE.md's topic map, and design/catalog.md (the library catalog)"
+  desc "Write design/notes/README.md and design/catalog.md (the library catalog)"
   task :index do
     require_relative 'spec/docs_index'
     DocsIndex.write!
@@ -702,7 +702,7 @@ namespace :docs do
     puts "WARNING: catalog:\n  #{problems.join("\n  ")}" unless problems.empty?
   end
 
-  desc "Check the generated index, map, and catalog, the notes' summaries and Quick references, kept terms, and CLAUDE.md's size (warns over budget)"
+  desc "Check the generated index and catalog, the notes' summaries and Quick references, kept terms, and CLAUDE.md's size (warns over budget)"
   task :check do
     require_relative 'spec/docs_index'
     require_relative 'spec/catalog'
