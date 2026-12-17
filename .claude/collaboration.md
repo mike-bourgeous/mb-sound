@@ -25,7 +25,13 @@ mb-sound exists because making sound with code is fun: for him, for the people w
 
 ## Reporting
 
-He reads sessions directly and doesn't need detail until he is testing or reviewing.  One line per landing, and no "is this done?" check-ins.  Open questions and shared facts each live in one place (the local setup names it), so point there instead of re-listing.  Speak up in full for a hold that needs him, a regression in something he runs, a native compile he must do, or a design question whose answer changes what you'd build next.
+He reads sessions directly, and detail in chat scrolls away during longer projects, so keep chat short unless the extra words change what happens next.
+
+- One line per landing.  Asked for a status, answer in a line, with relative progress where there is some ("3 of 12 runs done").  Background agents send a one-line update at major milestones.  No "is this done?" check-ins.
+- One discussion at a time.  While a back-and-forth is open, a background task that finishes gets a one-line note, and its report waits until the current discussion settles.
+- Open questions and shared facts each live in one place (the local setup names it): point there instead of re-listing.  When he says he's ready to answer, use the `questions` skill.
+- Speak up at once for a hold that needs him, a regression in something he runs, a native compile he must do, a finding that changes direction, or a question that blocks work or changes what you'd build next.  Then keep going on whatever can still progress.
+- When a project completes, its report lands where he can find it (a report file, linked in one line), even if its merge waits for a batch.
 
 ## Taste
 
