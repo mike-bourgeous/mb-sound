@@ -18,7 +18,16 @@ RPNs, NRPNs, 14-bit pairs decode into `:param` Events (`MIDI::ParamDecoder`).
 - MIDI out: `midi_ports`, `MIDI::Ports.find(name, :out)`; `track :x, midi_out('KRONOS', channel: 1, program: 12)`; `dest.panic(:all)`.  SysEx: `sysex.dump`, `.capture`, `.device('BCF')`, bin/midi/sysex.rb.  Parameters: `ParamDecoder`, knob `cc: { nrpn: [1, 23] }`, `learn :cut, bits: 14`.  Bridge: `bridge:NAME` (bin/midi/midi_bridge.rb; rules below).
 - Console: `midi` (Notes on the Session's `MidiInput`), `midi_file(path)`; files as clips: `midi_tracks(path)`, `midi_clip(path, track:, channel:, bars:, from:, loop: true, slides:, cc: :steps | :fit | false, timing: :score | :performed, sustain:)`, `midi_kit(path)` (`:midi_files`; `.to_grid`); documents save `events(...)` / `grid(row: events(...))` rows, not the file.  Export: `save_midi`, below.
 
-Detailed notes moved from CLAUDE.md (2026-10-10); the summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
+## Intent
+
+MIDI is how notes and hands reach the library: files, clips, live keyboards, and controllers become events that play synths, move knobs, and go out to hardware, through one pull-based event layer read on exact samples, never callbacks pushing into the render or a second clock beside it.
+Every source (a file, a clip, a live port, a bridged device) plays the same way and renders the same at any buffer size, so takes replay and files import as exact clips that render through the library, never a MIDI engine of their own.
+Values people type count the way people count (channels and programs from 1); values that move are read once per decision.
+Hardware stays the maintainer's: no firmware, no SysEx he hasn't allowed, no store, recall, or global changes without his word.
+
+## Current design
+
+### The event layer
 
 `lib/mb/sound/midi/` is a pull-based event layer, loaded from `midi/streams.rb` after Sequence: Sources make Events, Streams share them among readers, Notes turns them into signal nodes, and Synth allocates voices.  Nothing is pushed through callbacks, and nothing reads a clock except live input.
 
@@ -363,3 +372,7 @@ So the bridge adds about 0.7 ms one way from the device (most of it the host's 1
 ### Not tested here (no hardware)
 
 The host on his machine (`--api alsa` through RtMidi's ALSA sequencer: its deltas and SysEx joining), `podman exec -i` as the link (startup time, how it passes EOF and signals), the B-Control's answers through the bridge, and whether a store or global chain over the bridge behaves as over a cable.  TCP is not built: the host's stdin/stdout mode carries it with `socat` or `ssh` (the hub on the far end), and a `--listen`/`--connect` pair would be a small step on the same LineIO.
+
+## Measurements
+
+## Open and deferred
