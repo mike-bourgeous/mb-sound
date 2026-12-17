@@ -125,7 +125,6 @@ bin/save_presets.rb
 options:
 Registry::FILE_METHODS
 Loader#check_limits
-graph-io-3
 !A1
 ~C2
 .chance
