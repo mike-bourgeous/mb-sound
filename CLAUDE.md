@@ -28,14 +28,14 @@ It is first the maintainer's own instrument.  Then it is a tool for musicians wh
 ## How we build
 
 - **A library, not a pile of engines.**  Anything that makes, shapes, places, or mixes sound is a GraphNode or a Session piece (track, clip, scene, flow, bus) reachable from the DSL, so features compose, save as Ruby, and explain themselves.  Importers and studies translate foreign data into those objects; a hand-rolled engine is at most a test oracle, named as one.
-- **One mechanism per idea.**  Extend the building block that exists (an option, a law, a curve, a clip kind).  When a mechanism changes, change it everywhere in one branch and remove the old form; saved documents keep loading.  A new mechanism may start as a research spike built end to end beside the old one, measured, and brought back as options.
+- **One mechanism per idea.**  Extend the building block that exists (an option, a law, a curve, a clip kind), unless it is the reason the work is hard; then say so.  When a mechanism changes, change it everywhere in one branch and remove the old form; saved documents keep loading.  A new mechanism may start as a research spike built end to end beside the old one, measured, and brought back as options.
 - **Shared conventions:** Params for settings, Lengths and Decibels for values, `Curve` for shapes, `MB::Sound.seed` for randomness, `Numo::NArray` for all sound data, readable Ruby for anything saved or printed.
 - **Sound is judged by rendering and by ear.**  Agents can't hear: measure renders, then leave him a snippet to play.
 
 ## Before you build
 
 - **The catalog** of every DSL method and help topic, imported below.
-- **The topic's design note** (`design/notes/README.md` indexes them: intent, current design, Quick reference).  Read it before changing a subsystem and update it, summary included, when behavior changes.  Why something is the way it is: `git log -S'<phrase>' -- design/notes/`.
+- **The topic's design note** (`design/notes/README.md` indexes them: intent, current design, Quick reference).  Before changing a subsystem, read its note's summary, Quick reference, and intent, and search the rest; update it, summary included, when behavior changes.  Why something is the way it is: `git log -S'<phrase>' -- design/notes/`.
 - **`help` in the console, and `docs/guide/`**: a user-facing change should fit a guide chapter or help topic, with an example that runs as written.  A feature that fits none is a signal.
 - **Prior work:** `research-*` branches, and the workbench's project and research index with its open and deferred alternatives.
 

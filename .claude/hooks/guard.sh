@@ -47,6 +47,7 @@ cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
 # grep pattern doesn't look like the command it names
 bare=$(sed -E "s/'[^']*'/''/g; s/\"[^\"]*\"/\"\"/g" <<<"$cmd")
 has() { grep -qP -- "$1" <<<"$bare"; }
+raw_has() { grep -qP -- "$1" <<<"$cmd"; }   # quoted variables still count
 # A git subcommand: `${G}commit\b` matches `git commit`, `git -C dir commit`
 G='\bgit\s+(?:-[Cc]\s+\S+\s+|--[\w-]+(?:=\S+)?\s+)*'
 
@@ -146,7 +147,7 @@ if [ $committing != no ]; then
   grep -qiE '\.syx$' <<<"$files" && deny "SysEx banks (.syx) and anything derived from them never enter a commit: unstage them."
   if [ -d "$shared" ]; then
     patterns="$shared/private-names.regex"
-    [ -s "$patterns" ] || deny "Missing $patterns (one extended regex per line for his song, project, loop, and file names; # for comments). Ask him for it before committing."
+    [ -s "$patterns" ] || ask "Missing $patterns (one extended regex per line for his song, project, loop, and file names; # for comments). Ask him for it before committing."
     hits=$(grep -oiEf <(grep -vE '^[[:space:]]*(#|$)' "$patterns") <<<"$added" | sort -u | head -5 | tr '\n' ' ')
     [ -n "$hits" ] && deny "Private names in the staged text or message: $hits. Use general words (\"a drum loop\", \"the first study project\") and try again."
   fi
@@ -160,7 +161,7 @@ fi
 if has '\b(while|until)\b' && has '\bsleep\b' && ! has '\btimeout\s+\d'; then
   deny "Every wait needs a bound: wrap the loop in timeout <seconds> bash -c '...', or wait on a PID."
 fi
-has '(^|[;&|(])\s*(sudo\s+)?((rm|mv)\b|git\s+(clean|restore|branch\s+-D|worktree\s+remove)\b|git\s+checkout\s+--(?=\s)|git\s+reset\s+--hard\b)[^;&|\n]*(\$|`|\*)' \
+raw_has '(^|[;&|(])\s*(sudo\s+)?((rm|mv)\b|git\s+(clean|restore|branch\s+-D|worktree\s+remove)\b|git\s+checkout\s+--(?=\s)|git\s+reset\s+--hard\b)[^;&|\n]*(\$|`|\*)' \
   && deny "Destructive commands take literal paths, one target each, no variables or globs: spell the path out."
 if has "${G}worktree\s+remove\b" && has "${G}status\b"; then
   deny "Read the worktree's git status as its own step, then remove it in a separate command, never with --force in a chain."
