@@ -299,5 +299,5 @@ Reports give percentiles, top stalls, periodicity (":59.9 of each minute"), Ruby
 ### [Testing: tiers, merge trains, fuzzers, spec conventions](testing.md)
 
 Specs run in tiers: affected files and `rake spec:quick` (a 95% covering set plus changed units) while working; `rake merge:gate` after each merge into master-ai; `rake merge:batch` (the whole suite with the slow tier, smoke, golden, a fuzz soak) once per batch; `rake spec:check` (every kernel beside its Ruby mirror) about every two weeks.
-Fixes add their case to a sweep or fuzz, so the covering set reaches them.  Guards in `spec/support/` fail examples that leak state, threads, warnings, time, or memory, and their messages name the fix.
+Fixes add their case to a sweep or fuzz where one fits, so the covering set reaches them.  Guards in `spec/support/` fail examples that leak state, threads, warnings, time, or memory, and their messages name the fix.
 Each agent runs specs in its own worktree: spec tasks compile first, so agents sharing one checkout would overwrite each other's builds.

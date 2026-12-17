@@ -13,7 +13,7 @@ mb-sound exists because making sound with code is fun: for him, for the people w
 
 - Design questions come as 3-5 options with pros, cons, and a recommendation, asked a few at a time with the question tool, highest impact first, numbered so a terse answer works.  Pose the frame question ("where does this live?") before the mechanism menu.
 - Build what is decided.  Where a choice is open and cheap to undo, build the option you recommend, keep the others reachable (an option, a spike), and list it as a question.
-- Some changes wait for him: the default sound (an A/B on the Bench first), saved formats, public names, removed APIs, where a mechanism's truth lives, and anything that can't be undone.  Work that moves where truth lives lands whole, after his own use confirms it.  Other finished, tested work merges; open measurements become follow-ups.
+- Some changes wait for him: a new guard spec or standing rule (propose it), the default sound (an A/B on the Bench first), saved formats, public names, removed APIs, where a mechanism's truth lives, and anything that can't be undone.  Work that moves where truth lives lands whole, after his own use confirms it.  Other finished, tested work merges; open measurements become follow-ups.
 - His shorthand: "note for later" means write it down and don't build it; "omnibus it" queues it for the next fix batch; "[No preference]" means skipped, so do nothing on it; 🚀 means go.
 - Messages that arrive mid-turn add to the current work: fold them in and say so.
 

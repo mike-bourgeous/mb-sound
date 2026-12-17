@@ -2,7 +2,7 @@
 
 <!-- summary -->
 Specs run in tiers: affected files and `rake spec:quick` (a 95% covering set plus changed units) while working; `rake merge:gate` after each merge into master-ai; `rake merge:batch` (the whole suite with the slow tier, smoke, golden, a fuzz soak) once per batch; `rake spec:check` (every kernel beside its Ruby mirror) about every two weeks.
-Fixes add their case to a sweep or fuzz, so the covering set reaches them.  Guards in `spec/support/` fail examples that leak state, threads, warnings, time, or memory, and their messages name the fix.
+Fixes add their case to a sweep or fuzz where one fits, so the covering set reaches them.  Guards in `spec/support/` fail examples that leak state, threads, warnings, time, or memory, and their messages name the fix.
 Each agent runs specs in its own worktree: spec tasks compile first, so agents sharing one checkout would overwrite each other's builds.
 <!-- /summary -->
 
@@ -40,7 +40,7 @@ Tests exist so the maintainer can trust what he plays: what he heard renders the
 
 ## Sweeps and fuzzers
 
-A fix adds its case to one of these, besides its own regression spec, so the covering set reaches the class of bug:
+A fix adds its case to one of these where one fits, besides its own regression spec, so the covering set reaches the class of bug (a new guard spec or sweep is a proposal he approves):
 
 - **Graph sweep** (`spec/support/graph_sweep.rb`): every GraphNode, multi-output, and Filter class, and every filter type, in small graphs with modulated inputs, MIDI clips, Synths, stereo bundles, and feedback loops, planned and unplanned at 1/128/800-sample buffers with `:check_shared`.  A new node class fails its guard until the sweep builds it or `GraphSweep::EXEMPT` says why not.
 - **Relation fuzz** (`spec/support/relation_fuzz.rb`): seeded random graphs checked planned == unplanned at `:exact`, `:fast` within -60 dB RMS, plan check mode, `to_ruby` and document round trips, buffer sizes within -80 dB.  Failures shrink to a minimal graph printed as Ruby.  `RelationFuzz::KNOWN` lists open bugs with reasons.
