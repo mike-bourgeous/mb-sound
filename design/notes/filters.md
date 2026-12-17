@@ -10,7 +10,7 @@
 - One-poles: `sig.lp1(cutoff)` / `sig.hp1(cutoff)` (`filter(:lowpass1p / :highpass1p, cutoff:)`), `filter(:highshelf1p, cutoff:, gain: 6.db)`, `:lowshelf1p` (no quality; `Filter::SVF::FIRST_ORDER_TYPES`).  No cramping near Nyquist: `filter(:lowpass, cutoff: 15000, quality: 4, response: :matched)` (`Filter::SVF::MATCHED_TYPES`; `response: :bilinear` is the default).
 - A lowpass on lp4's knob at either slope: `filter(:lowpass, cutoff:, resonance:, slope: 12 | 24)` (12, the default: an SVF at `Filter::FourPole.resonance_to_quality(r)`; 24: exactly `lp4(cutoff, resonance:)`; slope read when the graph builds).
 - Code `lib/mb/sound/filter/` (`#process`/`#reset`, `Filter::Cookbook` designs); spec `spec/lib/mb/sound/filter/svf_spec.rb` and its neighbors; help `help :filters`.
-- Pass `cutoff:` a node to move a cookbook filter from outside; `:musical` (default) vs `:hardware` modes where the model departs from the hardware.
+- `node.filter(cookbook_filter)` copies the filter's cutoff and quality, so changing the Cookbook from outside (a MIDI callback) does nothing: pass `cutoff:` a node and move the node.  `:musical` (default) vs `:hardware` modes where the model departs from the hardware.
 
 Detailed notes moved from CLAUDE.md (2026-10-10); the summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
 

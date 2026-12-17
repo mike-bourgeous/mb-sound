@@ -356,7 +356,7 @@ module ParallelSpecs
     why = '' if !report_only && mode != 'idle'
     puts "Over their time budgets (#{display_path(path)}#{scaled}#{why}):"
     over.each { |l| puts l }
-    puts '  Make them faster (see CLAUDE.md, Testing), or give the file an entry with the time it needs and why.' unless report_only
+    puts '  A slow spec is often a slow library path: profile and fix that first (design/notes/testing.md), or give the file an entry with the time it needs and why.' unless report_only
     report_only
   end
 

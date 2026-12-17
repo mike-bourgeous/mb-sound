@@ -1,5 +1,5 @@
 # Patterns that made specs slow without testing anything more, kept out of
-# the code (test-speed-2; see the Testing paragraph of CLAUDE.md).
+# the code (design/notes/testing.md, Guards and budgets).
 RSpec.describe('spec hygiene') do
   root = File.expand_path('..', __dir__)
   files = Dir.chdir(root) { Dir['{lib,bin,spec}/**/*.rb'] - Dir['spec/test_data/**/*.rb'] }
