@@ -21,7 +21,7 @@ Every named thing (presets at every scale: effects, instruments, kits, clips, ge
 ### [Importers: finding foreign files (`MB::Sound::MediaIndex`)](importers.md)
 
 `MB::Sound::MediaIndex.for(root)` (`lib/mb/sound/media_index.rb`) is the one way importers find the local copy of a file a foreign project names by another machine's path (Windows `D:\...` or POSIX): it walks a media root once, indexes files by name (lower case, NFC), and `#resolve(path)` returns a `Match` (path, `:found`/`:ambiguous`/`:missing`, matching trailing folders, candidates best first, ties), choosing among same-named files by the most matching trailing folders.
-`.for` caches an index per root and options while its folders' mtimes hold.  SFZ samples named in another letter case are found through it (every folder must match).  The .acd converter's own lookup (research branch) is to switch to it.
+`.for` caches an index per root and options while its folders' mtimes hold.  SFZ samples named in another letter case are found through it (every folder must match), and the .acd converter (research branches) runs both its media lookups on it.
 
 ### [Metadata (`MB::Sound::Meta`)](metadata.md)
 
