@@ -988,7 +988,6 @@ design/notes/reverbs.md
 #reverb
 GraphNode::Reverb
 fast_reverb
-MB_SOUND_REVERB=ruby
 [l, r].reverb(:hall)
 :room
 :hall
