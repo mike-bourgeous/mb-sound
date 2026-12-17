@@ -1,23 +1,54 @@
 ---
 name: agent-brief
-description: Template for briefing a background agent on mb-sound work (feature branch, research spike, or follow-up round), so its prompt is self-contained and its report arrives once.
+description: Write the brief for a background agent - choose mb-builder (build, fix, merge to spec) or mb-explorer (design and research - options, not merges) - with only the task, its intent, prior work, and scope.
 ---
 
 # Briefing a background agent
 
-A background agent starts with no conversation context.  Its prompt must stand alone.  Longer briefs go in `/app/workbench/briefs/<topic>.md` (the workbench's own git repo, the long-lived home for briefs) and the prompt points there.  Include, in order:
+Two agent types carry the standing context (CLAUDE.md, the path rules, the hooks, and the local setup), so a brief holds only the task.  A brief stands alone (the agent has no conversation) and fits in about 40 lines; when longer than the prompt, save it where the local setup keeps briefs.
 
-1. **Read first:** `/app/CLAUDE.md` (authoritative; it imports `.claude/collaboration.md`), the `design/notes/<topic>.md` files for the subsystems it touches (`design/notes/README.md` indexes them), and that new architecture facts go in those notes (their summary blocks too, then `rake docs:index`), CLAUDE.md getting at most one line per new command, rule, or gotcha, plus any proposal, research branch, or note the work builds on (give exact paths, branches and commits).
-2. **Where to work:** a new worktree `/claude/worktrees/<topic>` (local disk; `git -C /app worktree add --lock --reason "<machine>: <topic>" /claude/worktrees/<topic> -b <topic> master-ai`; never `git worktree prune`) on a new branch `<topic>` off `master-ai` (give the current tip), then `bundle exec rake -f Rakefile compile` (`clean compile` if ext/ changed since the last build) in that worktree: never compile or run specs in `/app`, which the maintainer reserves for his own native builds (2026-11-17).  Name any other branch an agent is working on and the files to avoid.  Background agents share the session's scratchpad directory: tell each to keep its temporary files (suite logs, renders in progress) in its own subdirectory named after its branch (2026-10-16: two agents both wrote `suite.log` there, and one read the other's failure as its own).
-3. **The maintainer's decisions, verbatim or exactly paraphrased,** with dates.  Separate what is decided from what the agent may choose ("conservative choice, list it as a question").
-4. **Scope in order,** with the order to stop in if time runs out ("finish in order at clean, tested commit boundaries and say what's left").
-5. **Measurements expected:** e.g. `bin/graph_profile.rb --plan both` on named scripts, steady (`c_major.mid`) and worst case (`spec/test_data/dense_modulated.mid`), 128/512-sample buffers, alternating against a master-ai worktree; always report the worst case.
-6. **Tests:** affected specs, full suite saved to a file and grepped, `MB_SOUND_PLAN_CHECK=1` suite when plan code changes, `--tag smoke` when bin/ or nodes touching input buffers change, `rake -f Rakefile memcheck:changed` (with `MEMCHECK_DRY=1` first) when ext/ or code calling extensions changes, and `bundle exec rake golden:check` (the sound guards, `design/notes/sound_guards.md`) when the change touches DSP (nodes, kernels, filters, oscillators, envelopes, effects, mastering), presets, or the plan layer: the agent reports failing pieces with their Bench set and never re-approves them itself.  No heavy runs concurrently with other heavy runs.  While working, `rake spec:quick` (the covering set plus the changed units' specs) is enough between commits; the full suite with the slow tier (`rake spec:full`) before reporting.  **A fix adds its case to a sweep** (graph sweep factory, `plan_compare` case, script smoke row, recipe round trip, or a relation fuzz generator step), besides its own regression spec, so the selection and the integration tests reach it; the report names the sweep.
-   **Exactness (maintainer, 2026-10-22, "Ears win"; `.claude/collaboration.md`):** don't ask for bit-identical output at every buffer size or bit-exact C mirrors by default.  Ask for what is heard and what workflows need: the same settings reproduce exactly (seeds, takes, variants); buffer sizes within -80 dB where that is cheap; new kernels compared with a Ruby reference within a stated tolerance; integer frames on hot paths, Rationals for musical positions.  Name a stricter requirement only where a workflow depends on it (take replays, stems summing to the mix), with the reason.
-7. **Listening renders** for anything that changes sound: files in `/app/workbench/data/bench/sets/<topic>/` (set `MB_SOUND_BENCH_DIR=/app/workbench/data/bench/sets`) with a `bench_set.py` (new set id with the date, a `code` snippet per variant that runs as written: console Ruby pasteable into bin/sound.rb (real `seq(...)` calls, `R` rests, note constants) or a complete shell command, never prose (maintainer, 2026-10-16), at most 5 variants per item, gains listed); do not publish.
-7a. **Private outputs** (measurements, renders, notes) go to `/app/workbench/data/<topic>/work/YYYY-MM-DD-purpose/`, never `/app/tmp`; read `/app/workbench/data/INDEX.md` first.  Golden tasks run with `MB_SOUND_GOLDEN_DIR=/app/workbench/data/sound-design/sound-guards`.
-8. **Commits:** step by step, messages written to files (`git commit -F`), ending with the session's attribution lines.  **Do NOT merge.**  Kill only processes it started, by PID.
-9. **Progress updates:** a ONE-LINE message to the main session (`SendMessage` with `to: "main"`) at each milestone: starting a scope item, a commit, a long run started or finished (suite, check mode, smoke, memcheck, profiling), a blocker or a change of plan.  About every 15-30 minutes of work, never more than one every few minutes, never silent for over 30 minutes while working.  Shape: `<branch>: <what just happened>; next: <what's next>` (e.g. `plan-p3b: SIMD Tone op committed (3/5), check-mode suite running ~6 min; next: wavetable ops`).  No summaries, numbers tables, or questions in updates; questions wait for the final report unless the agent is blocked.  If `SendMessage` isn't available, keep going and put the timeline in the final report.  The main session relays these to the maintainer as one-liners (see collaboration.md on holding summaries).
-10. **Report:** "ONE final report (no repeats)": commits, design, measurements, tests, renders, and a SHORT numbered list of questions.  (Agents that wait on their own background runs otherwise re-send their report each time they wake.)
+## Which type
 
-Research spikes add: a never-merged `research-<topic>` branch with everything in `research/<topic>/` (README with the question in the maintainer's words, date, method, results, recommendation), committed once, plus a short proposal note pointing to the branch and commit.
+| Work | Type | Why |
+|---|---|---|
+| Fixes, answered questions, follow-ups, test infrastructure, replays of his takes and notes, merge trains | `mb-builder` | Follows the conventions and the `taste` skill; builds, tests, commits on its branch |
+| New concepts, APIs, names, defaults, where truth lives, a stuck area, studies of other tools or formats | `mb-explorer` | Holds the mission and values; treats conventions as defaults it may argue against; returns options with a recommendation; never merges |
+| A design that is answered and now needs building | `mb-builder`, with the explorer's chosen option as "Decided" | Keeps exploring and building separate, so a frame question isn't buried under code |
+
+When unsure, or when an area has had several rounds of interaction fixes, start with `mb-explorer`: a round of options costs less than another round in the wrong frame.
+
+## Template
+
+```markdown
+# <topic>: <one-line goal>        type: mb-builder | mb-explorer     effort: low | medium | high
+
+## The ask
+His words (the shortest faithful quote) and, in a line or two, what he wants it for.
+
+## Intent and prior work
+- The Intent lines of the design notes this touches (copy them).
+- Earlier rounds, studies, reports, branches, and commits it builds on or may replace (exact paths and shas), including alternatives left open.
+
+## Decided / open
+- Decided: ...
+- Open: (builder) build the option cheapest to undo that you'd recommend, keep the others reachable, list each as a question with options.  (explorer) the questions to answer.
+
+## Scope, in order
+Stop at a clean, tested commit if time runs out, and say what is left.
+
+## Where
+Branch <name> off master-ai <sha>.  Other agents' branches and files to avoid: ...
+Outputs: report at <path>; private renders and data where the local setup keeps them.
+
+## Measurements expected (when relevant)
+What to measure and against what, worst case included (alternate old and new builds on one machine).
+```
+
+## Merging what a brief produced
+
+- **Builder** branches merge on a passing train, unless one sets a contract other work will build on before he has used it: then it waits like a design.
+- **Explorer** output is options, prototypes, and a study branch (`research-<topic>`, `.claude/rules/importers-research.md`).  Nothing from it merges until he picks; the chosen option becomes a builder brief.  Work that moves where truth lives lands whole, after his own use confirms it.
+
+## Effort
+
+High for diagnosis, concurrency, and design; low for mechanical work.  Several agents at once only when the machine has room (check-mode suites and Valgrind are memory-heavy).

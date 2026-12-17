@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# The end of a merge batch for mb-sound (the merge train, 2026-10-30): clean
-# compile, then `rake merge:batch` (the full suite with the :slow tier,
-# smoke, golden:check, and a fuzz soak; spec/merge_gate.rb), then the
-# memcheck status; FULLMC=1 also runs the full memcheck (only when the
-# maintainer asks: full runs are manual since 2026-10-18).  Each merge of
-# the batch already passed `rake merge:gate`.  Output files go in $OUT
-# (default: a new temp dir), so results can be grepped instead of rerun.
+# The end of a merge batch for mb-sound: clean compile, then `rake
+# merge:batch` (the full suite with the :slow tier, smoke, golden:check, and
+# a fuzz soak; spec/merge_gate.rb), then the memcheck status; FULLMC=1 also
+# runs the full memcheck (only when the maintainer asks).  Each merge of the
+# batch already passed `rake merge:gate`.  Output files go in $OUT (default:
+# a new temp dir), so results can be grepped instead of rerun.
 # Usage: .claude/skills/post-merge/postmerge_tests.sh <worktree dir>
-# (a worktree on local disk, never /app: the maintainer reserves /app for his
-# own native extension builds, 2026-11-17)
+# The worktree must not be the main checkout: a clean compile there would
+# replace its owner's builds.
 set -uo pipefail
-if [ -z "${1:-}" ] || [ "$(cd "$1" && pwd -P)" = "$(cd /app && pwd -P)" ]; then
-  echo "usage: $0 <worktree dir> (not /app: it is reserved for the maintainer's own builds)" >&2
+main=$(git -C "${1:-.}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
+main=${main%/.git}
+if [ -z "${1:-}" ] || [ "$(cd "$1" && pwd -P)" = "$(cd "$main" 2>/dev/null && pwd -P)" ]; then
+  echo "usage: $0 <worktree dir> (a worktree, not the main checkout $main: its builds belong to its owner)" >&2
   exit 2
 fi
 cd "$1"

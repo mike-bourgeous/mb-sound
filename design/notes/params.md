@@ -15,6 +15,15 @@ The summary block above feeds the generated index (`design/notes/README.md`, `ra
 
 Built by param-1 (2026-10-24), phase 1 of the library design's critical path ("Param record only"; the design is in the workbench, `research/library-design/design-draft.md`, Params section, and `typing-survey.md` sections 3-4).  Phase 2 (Presettable, Library::Index, instruments as racks, shelves) builds on it.
 
+
+## Intent
+
+One description of a setting's range, unit, and curve, so every control (knobs, the inspector, the surface, saved documents) agrees on what a value means.
+
+## Open and deferred
+
+- Whether the declaration and the live value are one object, and where a value lives while it plays (the knobs redesign).
+- A generic parameter API on nodes (`node.params`, `node[:width]`) in place of ad hoc readers: a direction he prefers (graph_nodes.md, reserved names); not built yet.
 ## The record
 
 `MB::Sound::Param` (`lib/mb/sound/param.rb`) is a frozen Data: `name, default, range, type, curve, unit, description, cc, implied, types, keyword, primary`.  `Param.declare(name, default, **opts)` is the line form every declaration shares; `ArgTypes::Param` is the same class (Signatures read `types`, `keyword`, `primary`, `default`).

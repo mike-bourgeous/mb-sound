@@ -40,7 +40,6 @@ module USSpelling
   # [path, word, reason]: words that stay where they are.
   ALLOWED = [
     ['ext/mb/sound/fast_filter/fast_filter.c', 'Optimised', 'a published name (Cytomic\'s "Linear Trap Optimised" SVF)'],
-    ['.claude/collaboration.md', 'judgement', 'the maintainer\'s own words, quoted'],
   ].freeze
 
   # Files that are not the project's own text.

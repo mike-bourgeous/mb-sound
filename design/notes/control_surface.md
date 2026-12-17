@@ -54,7 +54,7 @@ The base preset (`BControl::Profile#base_preset`, 235 lines; checked: it parses 
 
 ## The mapping and the DESIGN focus (surface-2, 2026-12-13)
 
-The decided layout (`layout-decided.md`, the persona's first picks where he has not answered) as data and a runtime:
+The layout (`layout-decided.md`: his picks, plus a persona's first picks where he hasn't answered; those are open) as data and a runtime:
 
 - `Surface::Focus` (name, `ui:` the screen it pairs with, pages, keys, SHIFT keys, holds) and `Surface::Page` (a section page generated from the inspected track's params, or a free page written control by control; `eight: true` gives it column 8, whose upper and lower row 8 keys stay the master's).  `Surface::Mappings` is the DSL (`focus`, `section`, `page`, `fader`, `encoder`, `push`, `key`, `hold`); `#to_ruby` prints it, and `Mappings.parse`/`.load` read it back as data (`MB::Term::DataFile`: no eval).  `Mappings::DESIGN` is the default focus.
 - `Surface::Mapper` runs a focus on a model: the frame (page keys choose pages; the lit one again: wide, faders params 1-7 and encoders 8-14, then columns again; more than 14 params: the next 14; SHIFT + page 4 the fifth section; column 8 the master: fader the listening level, `Session.monitor_gain`, 0 = silence, else -48..0 dB; encoder the `:phones` knob; lower key 48 DIM, -20 dB), the column rule (fader coarse and encoder fine on one param, both absolute positions of the knob's own range and curve), and the focus keys (ACTIONS: revert, prev, next, compare held, audition, revert_all, ab latched, save and save_over on a 1 s hold).
