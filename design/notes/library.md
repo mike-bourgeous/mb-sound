@@ -19,19 +19,9 @@ Every named thing (presets at every scale: effects, instruments, kits, clips, ge
 
 ## Current design
 
-<!-- rewrite in progress: the dated sections below move into Current design, Measurements, and Open and deferred -->
+### Entries and the index
 
-## Descriptions and instrument levels (fixes-21)
-
-Descriptions say what a sound is; where it came from is metadata (fixes-21, the maintainer 2026-12-01: provenance out of descriptions "at least by default and in persona sessions"): documents carry `meta: { origin: "..." }` (scripts' `synth_script(origin:)`/`effect_script(origin:)`, each script's `<script>_origin`; bin/save_presets.rb's rack and set rows end with one), `entry.meta[:origin]` reads it, `help(L.inst.x).full` shows it under "Where it came from" (the maintainer, 2026-12-02), and `help L.inst.x` ends with a line naming both routes.  Guard: library_spec "describes every shipped entry by its sound" (no persona, branch, Bench, or bin/ words in any entry's about or param descriptions, nor in genre templates' about).  `L.set.memory_card` / `demo :memory_card` is the first persona song as a set.
-
-Instrument levels (fixes-21, the maintainer 2026-12-01, no Bench; 2026-12-02, "Level them all"): every library instrument sits at -12 LUFS integrated on the louder of its role's two Bench phrases (`Library::Bench.level_of`: `Bench.materials_for`, the genre template's phrase where one plays it, each rendered at gain 1, before the master), unless its true peak would pass +6 dBTP (then the peak sets it: drum kits, crackle, the membrane); booms sit 6 dB under (-18 LUFS, the maintainer's boom-3 pick kept).  `bin/save_presets.rb --levels` measures them (presets by name, `struck:bell`, or a family: `struck`, `boom`, `genre_patch`, `bass808`) and prints what each needs.  Where the trims live: presets in its `LIBRARY_LEVELS`, saved as `.at(x.db)` on the graph (`--save-level` on synth scripts' `--save`), so the scripts' patches, live and in songs, keep their own levels; struck instruments in `Struck::LEVELS` (2-5 dB down from their old -20.3 LUFS-through-the-master convention on Struck.phrase); booms in their preset levels; genre patches in `Genre::Patches::LEVELS` (applied by `Patches.leveled`); the 808s were at -12 already.  Genre roles playing a preset or a patch, and N109's tracks, were lowered by the same trims, so templates and the song sound as before (templates still moved with the grid-digit change; after it, funk_perc and jungle_perc measured 3.5 dB hotter on their template phrases and were trimmed again).  Specs: save_presets_spec, struck_spec, boom_spec, genre_spec "patches at the library level".  The `library 1` format's tweens without `loop:` load looping (graph_io.md, Format 17).
-
-Branch library-core-1 (2026-10-26): phase 2 of the sound-design path, "the library core".  The design conversation is in the workbench (`research/library-design/`: `STATE.md` holds the decisions with dates, `design-draft.md` the draft and the revisions from Teo's critique, `teo-critique/critique.md` the reasoning).  The summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
-
-## What it is
-
-"Presets at every scale" (maintainer, layer 2 of the zoom-out): every named thing is one frozen `Library::Entry` in one `Library::Index` (`Library.index`), found by name, by `find`, and through the heads under `MB::Sound::L`.
+Every named thing is one frozen `Library::Entry` in one `Library::Index` (`Library.index`), found by name, by `find`, and through the heads under `MB::Sound::L`.  The design conversation behind it (the draft, Teo's critique, the decisions) is in the workbench's `research/library-design/` (`STATE.md`, `design-draft.md`, `teo-critique/critique.md`).
 
 ```ruby
 find 'dark bass'                     # ranked, with why each matched
@@ -48,23 +38,29 @@ collect                              # the presets this song used, into its pres
 promote :dark_hall, to: :user
 ```
 
-## Entries (`lib/mb/sound/library/entry.rb`)
-
-`Entry = Data(name, kind, family, tags, facets, about, params, shelf, location, settings, builder, source, meta, given)`:
+`Entry = Data(name, kind, family, tags, facets, about, params, shelf, location, settings, builder, source, meta, given)` (`lib/mb/sound/library/entry.rb`):
 - `kind` is the scale (`Library::KINDS`: instrument, effect, note_fx, listener, modulator, kit, clip, master, set, envelope, sample_edit); each has a head (`Library::HEADS`).
 - `family` is the namespace of the name and the verb that builds it: the Presettable families (reverb, chorus, resonator, envelope, env_curve, lofi, squeeze, smash (`GraphNode::RoomSmash`), mastering, sq80), `machine` (tr808, tr909, and kit designs: the fitted `fit909_kick`), `genre_patch` (Genre::Patches), `clip`, and `preset` for everything `preset :x` loads (graph documents, rack documents, library-file instruments and chains, the Session's named racks).  Names are unique per family and shelf.
-- Shipped instrument and kit names are unique across families too (library-2; maintainer, 2026-10-31: "Struck glass wins"): `L.inst.glass` is the struck wine glass, and the SQ-80 patches answer under their graph documents' `sq80_` names (`L.inst.sq80_glass`, whose params become track knobs).  A family may name the shipped document standing for each shipped preset (`preset_family ..., document: ->(name) { :"sq80_#{name}" }`, `Family#document`); listings across families (`Index#entries` without `family:`: heads, find, a track's Symbol, the picker) leave those class presets out, while the family's own lookups (`sq80(:glass)`, `SQ80.patch(:glass)`, `Library.index.lookup(:sq80, :glass)`, `bench 'sq80.glass'`) still read them.  The guard example in `library_spec.rb` fails on a shipped name two families share.
-- `tags` are free words (adjectives and roles; "names nouns"), normalized to lowercase Symbols.  `facets` is an empty Hash reserved for the facet vocabularies (not decided: "tags first").
+- Shipped instrument and kit names are unique across families too ("Struck glass wins"): `L.inst.glass` is the struck wine glass, and the SQ-80 patches answer under their graph documents' `sq80_` names (`L.inst.sq80_glass`, whose params become track knobs).  A family may name the shipped document standing for each shipped preset (`preset_family ..., document: ->(name) { :"sq80_#{name}" }`, `Family#document`); listings across families (`Index#entries` without `family:`: heads, find, a track's Symbol, the picker) leave those class presets out, while the family's own lookups (`sq80(:glass)`, `SQ80.patch(:glass)`, `Library.index.lookup(:sq80, :glass)`, `bench 'sq80.glass'`) still read them.  The guard example in `library_spec.rb` fails on a shipped name two families share.
+- `tags` are free words (adjectives and roles; "names nouns"), normalized to lowercase Symbols.  `facets` is an empty Hash reserved for facet vocabularies ("tags first"; Open and deferred).
 - `params` are `MB::Sound::Param`s (Presettable declarations with the preset's values as defaults, a library rack's literal `knob` lines, a document's param/knob lines); a Proc that makes them on first read is allowed (class presets declare them while mb-sound loads, before unit values like `2400.hz` exist), cached in a WeakKeyMap.
 - `builder` makes the thing: `entry.(sig)`, `entry.(midi)`, `entry.(input: mic)`; `to_proc` for `then(&entry)`; `to_ruby` the family's code form.
 - `source` is a library-file statement's text (after the top-level locals it reads): what collect and promote copy.
-- `meta` (metadata-2; metadata.md) is the entry's description, a `Meta::Value`: a library line's `meta: { ... }`, a graph document's descriptive metadata (`Document#meta`); `Entry#with_meta`/`#note` return copies.  Never searched or resolved: `tags` and `about` are the index (a document's `tags:` and `description:` stay structural header keys for that reason).
-- `given` (kit-tune-1, 2026-12-13) holds settings given ahead, which `#call` passes first: kit entries only, through `Library::KitEntry` (`L.kit.tr909.tune(-6)`, `.transpose(2)`, `.(kick: { decay: 0.8 })` without a source; `Entry::KIT_METHODS` in `#method_missing`); `#params` then has the given numbers as defaults (a track's knobs start there), `#to_s` ends with the Ruby (`KitEntry.text`).  Empty for every entry the library lists (drums.md, Tuning kits and knobs per drum).
+- `meta` (metadata.md) is the entry's description, a `Meta::Value`: a library line's `meta: { ... }`, a graph document's descriptive metadata (`Document#meta`); `Entry#with_meta`/`#note` return copies.  Never searched or resolved: `tags` and `about` are the index (a document's `tags:` and `description:` stay structural header keys for that reason).
+- `given` holds settings given ahead, which `#call` passes first: kit entries only, through `Library::KitEntry` (`L.kit.tr909.tune(-6)`, `.transpose(2)`, `.(kick: { decay: 0.8 })` without a source; `Entry::KIT_METHODS` in `#method_missing`); `#params` then has the given numbers as defaults (a track's knobs start there), `#to_s` ends with the Ruby (`KitEntry.text`).  Empty for every entry the library lists (drums.md, Tuning kits and knobs per drum).
 - Frozen, deep-frozen settings, no setters (the JavaBeans lesson: values, not bags).
 
-## Effects with DSL methods (fx-entries-1, 2026-12-09)
+### Descriptions and origin
 
-The maintainer's pick (ux-friction-9's question 1, "Chain on entries", after a console take tried `fx :drums, L.fx.room_smash.limit.limit`): a GraphNode DSL method called on an effect or master entry returns a new effect, the entry's effect followed by the method (`Library::Composed`, `lib/mb/sound/library/composed.rb`; `Entry#method_missing` dispatches by kind: generator and clip entries forward clip transforms (ux-friction-10, below), effect and master entries compose through `Library::Composing.missing`, as Composed does).
+Descriptions say what a sound is; where it came from is metadata (provenance stays out of descriptions, "at least by default and in persona sessions"): documents carry `meta: { origin: "..." }` (scripts' `synth_script(origin:)`/`effect_script(origin:)`, each script's `<script>_origin`; bin/save_presets.rb's rack and set rows end with one), `entry.meta[:origin]` reads it, `help(L.inst.x).full` shows it under "Where it came from", and `help L.inst.x` ends with a line naming both routes.  Guard: library_spec "describes every shipped entry by its sound" (no persona, branch, Bench, or bin/ words in any entry's about or param descriptions, nor in genre templates' about).  `L.set.memory_card` / `demo :memory_card` is the first persona song as a set.
+
+### Instrument levels
+
+Every library instrument sits at -12 LUFS integrated on the louder of its role's two Bench phrases (`Library::Bench.level_of`: `Bench.materials_for`, the genre template's phrase where one plays it, each rendered at gain 1, before the master), unless its true peak would pass +6 dBTP (then the peak sets it: drum kits, crackle, the membrane); booms sit 6 dB under (-18 LUFS).  `bin/save_presets.rb --levels` measures them (presets by name, `struck:bell`, or a family: `struck`, `boom`, `genre_patch`, `bass808`) and prints what each needs.  Where the trims live: presets in its `LIBRARY_LEVELS`, saved as `.at(x.db)` on the graph (`--save-level` on synth scripts' `--save`), so the scripts' patches, live and in songs, keep their own levels; struck instruments in `Struck::LEVELS`; booms in their preset levels; genre patches in `Genre::Patches::LEVELS` (applied by `Patches.leveled`); the 808s in their presets.  Genre roles playing a preset or a patch, and N109's tracks, carry the same trims, so templates and the song keep their levels (funk_perc and jungle_perc have an extra trim: they measured 3.5 dB hotter on their template phrases).  Specs: save_presets_spec, struck_spec, boom_spec, genre_spec "patches at the library level".
+
+### Composed effects: DSL methods on entries
+
+A GraphNode DSL method called on an effect or master entry returns a new effect, the entry's effect followed by the method (`Library::Composed`, `lib/mb/sound/library/composed.rb`), so a console line like `fx :drums, L.fx.room_smash.limit` works as typed.  `Entry#method_missing` dispatches by kind: generator and clip entries forward clip transforms (Generators below), effect and master entries compose through `Library::Composing.missing`, as Composed does.
 
 ```ruby
 fx :drums, L.fx.room_smash.limit                     # a track insert, like [L.fx.room_smash, ->{ it.limit }]
@@ -79,13 +75,13 @@ L.master.club.limit                                  # a mastering entry compose
 - `Composed#call(sig)` is `Arrangement::Fx.apply([entry, *steps], sig)`, the track list's mechanism (each Step is a link calling its method); keyword settings go to the entry (`x.(sig, wet: -6.db)`).  It works wherever an effect goes: `Fx.one`, `MasterRack.effect` (applied as itself), `to_proc`, `play x` (the audition mix), `help x` (the entry's page).
 - What composes (`Composing.composable?`): the recorded GraphNode DSL names (`Recipe.wrapped[GraphNode]`) minus `Composing::EXCLUDED` (operators: `L.fx.a + L.fx.b` keeps ErrorFormat's chain hint and `* 0.5` names `.at(0.5)`; Entry's own methods (`then`, `note`, `ping` strikes a resonator); plumbing (`tee`, `spy`, `bounce`); unit markers; methods that need a block).  Aliases are kept under their official names (`limiter` saves as `limit`).  `respond_to?` answers for those names on effects only; misspellings get a did-you-mean (`limt` names `limit`); `Heads.completions` walks them (`L.fx.hall.limit.lp<Tab>`).
 - Arguments must print as Ruby (`RubyValue`: numbers, dB, Hz, Lengths, Symbols, Ranges, Arrays and Hashes of them) and no block is taken, so every composed effect saves as written; a node (an LFO, a knob) or a block raises naming the list form and the graph form.  Arguments are checked for printing, not applied, at composition: a wrong setting (`lp4(:x)`) raises when the effect is built, as a list's lambda would.
-- Printing and saving: `to_ruby`/`inspect` give the written form (`L.fx.room_smash.limit(ceiling: -1.db)`); set documents (format 23, graph_io.md) save a track's `fx:` and a `master` line that way and load them back by walking `L.fx`/`L.master` (`Registry::EFFECT_HEADS`).  A graph that applied one records the calls it made (`sig.reverb(:hall).lp4(3000)`), as plain entries always did.  Takes replay the typed line.
+- Printing and saving: `to_ruby`/`inspect` give the written form (`L.fx.room_smash.limit(ceiling: -1.db)`); set documents (format 23, graph_io.md) save a track's `fx:` and a `master` line that way and load them back by walking `L.fx`/`L.master` (`Registry::EFFECT_HEADS`).  A graph that applied one records the calls it made (`sig.reverb(:hall).lp4(3000)`), as plain entries do.  Takes replay the typed line.
 - Errors on entries that can't compose: an instrument, kit, or generator given a node method says it isn't an effect and names the track's insert (`fx :track, ->{ it.limit }`); clip methods on generators keep their `.call.transpose(2)` hint (help.md).
 - Specs: `spec/lib/mb/sound/library/composed_spec.rb` (composition, frozen entries, output equal to the lambda and block forms on tracks and the master, set round trips, errors, and the sweep: every effect and master entry composed with `.lp1(5000)` plays as the entry followed by the method and loads back from a set document); session fuzz's fx and master commands draw composed effects.
 
-## Presettable (`library/presettable.rb`)
+### Presettable classes (`library/presettable.rb`)
 
-The decided "A: class DSL line":
+A class declares its presets with one DSL line each:
 
 ```ruby
 module Chorus
@@ -101,22 +97,9 @@ Chorus.presets                    # { name => Entry }, shelves first
 
 `preset_entry`/`preset_settings` raise `Unknown chorus mode :x (names)\nDid you mean?  :y` (one form for every family).  Registration is explicit (`Index#register`); a second shipped entry of a family and name, or a name that is another entry's tag or a family word under the same head, raises `Library::Collision` with a rename suggestion.
 
-### Migrated tables (values unchanged; dumped before and after, equal; golden passes)
+The Presettable classes: Reverb (descriptions in `about:`), Chorus (`aliases:`; `Chorus.mode` reads them), ModalResonator (`preset_alias`; `.from_preset(name)` gives the Preset struct), Envelope (family :envelope; `Envelope.from_preset(...)`), `Envelope::Curves` (family :env_curve: `curves:`, `shape:`; `.values`, `.shape`), `Sample::Lofi` (`read:` a setting), `DynamicsMethods::Squeeze`, Mastering (the title is `about:`; `.from_preset(...)`, `.built_presets`; library presets take a builtin's chain with `like:`), and SQ80 (`SQ80.patch`, `.patch_names`).  `Genre::Patches` methods and `tr808`/`tr909` register entries (:genre_patch, :machine) in code.  `from_preset` is the builder name wherever a class's `preset` would mean "build from a preset" (Presettable's `preset` is the declaration line).  Knob curves and genre templates are not Presettable (curves are aliases, not presets; templates have their own registry).
 
-| was | now |
-|---|---|
-| `Reverb::PRESETS` (description: inside) | Reverb presets, `about:` |
-| `Chorus::MODES`, `ALIASES` | Chorus presets with `aliases:` (`Chorus.mode` kept, reads them) |
-| `ModalResonator::PRESETS`, `ALIASES`, `.preset(name)` | presets + `preset_alias`; `.from_preset(name)` gives the Preset struct |
-| `Envelope::PRESETS`, `Envelope.preset(...)` | Envelope presets (family :envelope); `Envelope.from_preset(...)` |
-| `Envelope::CURVES`, `CURVE_SHAPES` | `Envelope::Curves` (family :env_curve: `curves:`, `shape:`; `.values`, `.shape`) |
-| `Sample::Lofi::PRESETS`, `PRESET_READS` | Lofi presets (`read:` a setting) |
-| `DynamicsMethods::SQUEEZE_PRESETS` | `DynamicsMethods::Squeeze` presets |
-| `Mastering::DEFINITIONS`, `.preset(...)`, `.presets` | Mastering presets (title is `about:`); `.from_preset(...)`; `.built_presets`; library presets take a builtin's chain with `like:` |
-| `SQ80::PATCHES` | SQ80 presets (`SQ80.patch`, `.patch_names` unchanged) |
-| `Genre::Patches` methods, `tr808`/`tr909` | entries (:genre_patch, :machine) registered in code |
-
-`from_preset` is the builder name wherever a class's `preset` already meant "build from a preset" (Presettable's `preset` is the declaration line).  Knob curves and genre templates are not migrated (curves are aliases, not presets; templates have their own registry).
+<!-- rewrite in progress: the dated sections below move into Current design, Measurements, and Open and deferred -->
 
 ## Shelves (`Library.shelves`)
 
