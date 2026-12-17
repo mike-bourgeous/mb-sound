@@ -18,7 +18,17 @@ Rules: no `jack_port_unregister` on an active JACK client; things closed at exit
 - JACK specs need `jackd2`, PipeWire specs `pipewire pipewire-jack` (Dockerfile, else skipped; `JackDummy.start(realtime: 30)`).  Render thread: `RenderPriority` (SCHED_FIFO; macOS time-constraint; `AUDIO_RENDER_PRIORITY=0` off; refused: dim line).
 - Processes start through `MB::Sound::Starter` (`.spawn`/`.popen`/`.capture`; terminal_ui.md), never `Process.spawn`/`IO.popen`/`Open3` (`spawn_sites_spec.rb`).
 
-Detailed notes moved from CLAUDE.md (2026-10-10); the summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
+## Intent
+
+Sound gets from the library to the speakers, and from inputs and MIDI ports into it, with low and steady latency and no dropouts, on the maintainer's Mac and Linux desktop, from the console, scripts, and the UI.  The sound card's clock paces the Session, and Ruby never runs on the audio thread.  A live set survives what the audio system does (a server restart, an unplugged card, a latency switch): the set stays and plays on ("Auto, keep playing"), and every change is said in one line.  It never fights the user's own routing (qpwgraph routes, a chosen device), never starves the sound server, and specs never reach a real sound card.  It must not become a second engine: mixing, effects, and timing live in Sessions and graphs; this layer moves samples and MIDI bytes.
+
+## Current design
+
+## Measurements
+
+## Open and deferred
+
+## Prior text (being rewritten into the sections above)
 
 
 Specs never open a real sound card (ux-friction-12, 2026-12-10; the maintainer, running specs natively on macOS: "I think rspec played audio to my live audio device"; only the Dockerfile set `OUTPUT_TYPE=null`).  `spec/support/device_guard.rb` defaults `OUTPUT_TYPE` to `null` for the run and its children (INPUT_TYPE stays: ScriptRunner reads a set one as "an input is given"), and `FastAudio::Playback`/`Capture` raise `DeviceGuard::Opened` when asked to try a backend that reaches a sound card (the platform's default order, coreaudio, alsa, pulseaudio, JACK without a `JackDummy` server named in `JACK_DEFAULT_SERVER`), checked before opening so a container without a card finds what would open one on a Mac, and again after.  `MB_SOUND_SPEC_DEVICES=1` allows real devices.  PipeWire dummies run in children, outside the check.
