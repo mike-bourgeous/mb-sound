@@ -952,7 +952,6 @@ Filter::SVF::FLUSH_GRID
 sig.formant(:a, :o, morph:, voice:, shift:, width:)
 vowel
 GraphNode::Formant
-FastFilter.formant
 ## Delays
 design/notes/delays.md
 Filter::Delay
