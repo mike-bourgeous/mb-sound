@@ -10,7 +10,7 @@ paths:
 ---
 # Console, help, and terminal UI
 
-Design: method_modules.md, help.md, terminal_ui.md, sound_design_ui.md.
+Design: method_modules.md, help.md, terminal_ui.md, sound_design_ui.md.  New or renamed commands, DSL words, and options: the `taste` skill first.
 
 - A new console command needs a help topic entry (`help/content/topics.rb`) or a `Help::Coverage` exemption with a reason; plumbing that isn't a command goes in `MB::Sound::Internal`.  Check new names against `MB::Sound` methods and Pry commands (`reset` and `watch` are taken).
 - Help pages are built with `Help::Doc` and shown through `Help.show`; errors print through `ErrorFormat`, per-call-site warnings through `Internal.warn_once_per_site`.

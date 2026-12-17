@@ -14,9 +14,9 @@ paths:
 ---
 # Hardware and MIDI
 
-Design: midi.md, control_surface.md.  Physical devices can be damaged or lose his settings, so these hold in every brief that may reach them.
+Design: midi.md, control_surface.md.  Physical devices can be damaged or lose a player's settings, so code and agents that may reach one treat it as someone else's instrument.
 
-- Hardware reaches a container only through `bin/midi/midi_bridge.rb`, which he alone starts and stops.  Never the firmware interface; never around a refusal (SysEx is denied by default on his side of the bridge).
-- No storing, recalling, selecting, or global changes on a device without his word.  Say so before a test that moves motors.
+- Never a device's firmware interface, under any flag or request.  SysEx is default-deny: only messages explicitly allowed are sent, and a refusal is reported, never worked around.
+- No storing, recalling, selecting, or global changes on a device without the player's word for that action.  Say so before anything that moves motors.
 - Name surface controls by position and role (upper or lower row 1-8, page keys, user keys), never by device button numbers: in chat, prompts, panes, and docs.
 - Specs and demos use synthetic MIDI and SysEx; no hardware banks or anything derived from them in commits.

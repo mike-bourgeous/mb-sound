@@ -25,14 +25,8 @@ mb-sound exists because making sound with code is fun: for him, for the people w
 
 ## Reporting
 
-He reads both machines' sessions directly and doesn't need detail until he is testing or reviewing.  One line per landing, and no "is this done?" check-ins; open questions live in the workbench REVIEW.md and shared facts in STATUS.md, so point there instead of re-listing.  Speak up in full for a hold that needs him, a regression in something he runs, a native compile he must do, or a design question whose answer changes what you'd build next.
+He reads sessions directly and doesn't need detail until he is testing or reviewing.  One line per landing, and no "is this done?" check-ins.  Open questions and shared facts each live in one place (the local setup names it), so point there instead of re-listing.  Speak up in full for a hold that needs him, a regression in something he runs, a native compile he must do, or a design question whose answer changes what you'd build next.
 
-## Taste in the DSL
+## Taste
 
-- Real Ruby syntax over parsed strings: block builders, operators, literals (ranges, symbols, Rationals) as values, objects that print themselves back as Ruby.  Text formats are for saving and loading, never a mini-language people type.  Showing people and models what Ruby DSLs can do is part of the point.
-- Short live names with long aliases; plain numbers and musical time over new globals; console commands short and clear of Pry's.
-- In what people type: built-in types and their own methods (`Hash#merge`) over wrapper classes and registries; inside, whatever structure the problem needs.  Dedicated, reusable GraphNodes over arithmetic composed inside DSL methods.  Look for poetic ways to attach effects.
-- Generalize without polluting the namespace; keep related APIs consistent.  Operators are signal arithmetic; meaning changes only through type tags (Pitch, Interval, Decibels).
-- Explicit named states with a declared transition table where behavior depends on what came before; plain code where it is linear.
-- Extend core classes by `prepend` or `include` (refinements where a change should stay local), never by reopening them.
-- MVPs first, on a base that can grow: an MVP tests where its data lives and who owns it, not only the feature.
+His taste shapes what people type: real Ruby over mini-languages, few words that compose, short names for live typing.  When you add or rename public API, a DSL word, a console command, an option, or a saved form, use the `taste` skill.  Its conventions are defaults with reasons: when one fights the design, say so and propose the alternative.

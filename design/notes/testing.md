@@ -3,7 +3,7 @@
 <!-- summary -->
 Specs run in tiers: affected files and `rake spec:quick` (a 95% covering set plus changed units) while working; `rake merge:gate` after each merge into master-ai; `rake merge:batch` (the whole suite with the slow tier, smoke, golden, a fuzz soak) once per batch; `rake spec:check` (every kernel beside its Ruby mirror) about every two weeks.
 Fixes add their case to a sweep or fuzz, so the covering set reaches them.  Guards in `spec/support/` fail examples that leak state, threads, warnings, time, or memory, and their messages name the fix.
-Specs never run in the main checkout: worktrees on local disk or the test runner.
+Each agent runs specs in its own worktree: spec tasks compile first, so agents sharing one checkout would overwrite each other's builds.
 <!-- /summary -->
 
 ## Quick reference
@@ -34,10 +34,9 @@ Tests exist so the maintainer can trust what he plays: what he heard renders the
 
 - `rake spec:parallel` splits files by their last measured times (`tmp/spec_file_times.json`; SLOW runs keep `tmp/spec_file_times_full.json`), keeps each run's logs in `tmp/parallel/<run>/` (`latest` is the newest, 30 kept), and ends with the slowest files (over 8 s) and examples (over 2 s).  `PARALLEL=N`, else half the CPUs capped at 1.5 GB of available memory per process; `SPECS=` for a subset.  Concurrent spec processes are safe (per-process temp dirs and coverage files).
 - Spec tasks compile first, and spec_helper stops a run whose C extensions are older than their sources (`MB_SOUND_STALE_EXT=run` overrides).
-- Specs run on local disk: over the network mount every Ruby start costs about 5 s.  The test runner on the faster machine takes committed code only (the `coordinate` skill has its protocol).
-- Heavy runs on one machine serialize with `flock /claude/heavy-run.lock <cmd>`.
+- Run specs from local disk: over a network mount every Ruby start costs about 5 s.  When several agents share a machine, serialize heavy runs (suites, golden, memcheck) with `flock <lock file> <cmd>`; a local setup names the lock.
 - Coverage is opt-in: `SIMPLECOV=1` (about +20% suite time); scripts run by specs get `spec/subprocess_coverage_helper.rb`; `rm -rf coverage` is safe.
-- Timings to expect (vary by machine and load): suite about 1 min at PARALLEL=12 on the faster machine; about 3 min at PARALLEL=8 on the slower one, plus about 1.6 min for the slow tier.
+- Timings to expect (vary by machine and load): suite about 1 min at PARALLEL=12 on a 16-core desktop; about 3 min at PARALLEL=8 on an 8-core laptop, plus about 1.6 min for the slow tier.
 
 ## Sweeps and fuzzers
 

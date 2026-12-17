@@ -19,4 +19,5 @@ Current design, each with its reason; the topic's note has the rest.  Where a gu
 - **Determinism:** randomness from `MB::Sound.seed`/`next_seed`, per-copy from `MB::Sound.with_seed`, counter-based draws (`Generative::Dice`), never a stateful `Random`.  Sorts whose ties matter sort by `[key, index]` (Ruby's sort differs by platform).  `!` is overridden on Note and Step: test with `nil?`, never `!x`.
 - **Where mb-sound departs from the hardware that inspired it,** the playable version is `:musical` (default), the faithful one `:hardware` (filters.md).  Library instruments are played live, so they never look ahead on their input.
 - **Readings** of memory, CPU, or load go through `MB::Sound::ProcessStats`; things closed at exit register with `ExitClose`, never their own `at_exit`.
+- **Conventions:** dedicated GraphNodes over arithmetic composed inside DSL methods; core classes extended by `prepend` or `include`, never reopened.  Adding or renaming public API: the `taste` skill.
 - New `lib/` files are git-tracked before release tasks see them.  Siblings: `mb-math`, `mb-util` (git dependencies).

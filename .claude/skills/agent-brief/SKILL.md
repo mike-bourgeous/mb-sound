@@ -1,49 +1,54 @@
 ---
 name: agent-brief
-description: Write the brief for a background agent of the mb-builder type (a feature or fix branch, a design or research round, a follow-up). The agent already carries the standing rules, so the brief holds only the task, its intent, prior work, and scope.
+description: Write the brief for a background agent - choose mb-builder (build, fix, merge to spec) or mb-explorer (design and research - options, not merges) - with only the task, its intent, prior work, and scope.
 ---
 
 # Briefing a background agent
 
-Launch builders as the `mb-builder` agent type: it already has CLAUDE.md, the path rules, the hooks, and the standing rules for worktrees, tests, commits, privacy, and its one hand-back.  Don't repeat those.  A brief stands alone (the agent has no conversation), fits in about 40 lines, and lives in the project's workbench folder when it is longer than the prompt.
+Two agent types carry the standing context (CLAUDE.md, the path rules, the hooks, and the local setup), so a brief holds only the task.  A brief stands alone (the agent has no conversation) and fits in about 40 lines; when longer than the prompt, save it where the local setup keeps briefs.
+
+## Which type
+
+| Work | Type | Why |
+|---|---|---|
+| Fixes, answered questions, follow-ups, test infrastructure, replays of his takes and notes, merge trains | `mb-builder` | Follows the conventions and the `taste` skill; builds, tests, commits on its branch |
+| New concepts, APIs, names, defaults, where truth lives, a stuck area, studies of other tools or formats | `mb-explorer` | Holds the mission and values; treats conventions as defaults it may argue against; returns options with a recommendation; never merges |
+| A design that is answered and now needs building | `mb-builder`, with the explorer's chosen option as "Decided" | Keeps exploring and building separate, so a frame question isn't buried under code |
+
+When unsure, or when an area has had several rounds of interaction fixes, start with `mb-explorer`: a round of options costs less than another round in the wrong frame.
 
 ## Template
 
 ```markdown
-# <topic>: <one-line goal>        class: execution | design | research     effort: low | medium | high
+# <topic>: <one-line goal>        type: mb-builder | mb-explorer     effort: low | medium | high
 
 ## The ask
 His words (the shortest faithful quote) and, in a line or two, what he wants it for.
 
 ## Intent and prior work
 - The Intent lines of the design notes this touches (copy them).
-- Matching rows of the workbench research and project index, including deferred alternatives.
-- Earlier rounds, reports, branches, and commits it builds on or may replace (exact paths and shas).
+- Earlier rounds, studies, reports, branches, and commits it builds on or may replace (exact paths and shas), including alternatives left open.
 
 ## Decided / open
 - Decided: ...
-- Open: build the option cheapest to undo that you'd recommend, keep the others reachable, and list each as a question with options.
-
-## Widen first (design and research briefs)
-Before building, write three or more framings of the problem: one that changes where the truth lives (which object owns the data, state, or identity), one from another field or tool, and one that removes the need.  Ask what must stay true for him while playing.  Prototype or argue the two strongest; say why the others lost.
+- Open: (builder) build the option cheapest to undo that you'd recommend, keep the others reachable, list each as a question with options.  (explorer) the questions to answer.
 
 ## Scope, in order
 Stop at a clean, tested commit if time runs out, and say what is left.
 
 ## Where
 Branch <name> off master-ai <sha>.  Other agents' branches and files to avoid: ...
-Outputs: report at <path>; private renders and data under the workbench data folder for <topic>.
+Outputs: report at <path>; private renders and data where the local setup keeps them.
 
 ## Measurements expected (when relevant)
 What to measure and against what, worst case included (alternate old and new builds on one machine).
 ```
 
-## Choosing the class
+## Merging what a brief produced
 
-- **Execution** (fixes, answered questions, follow-ups, test infrastructure): scope and tests; it merges on a passing train, unless it sets a contract other work will build on before he has used it: then it waits like a design branch.
-- **Design** (new concepts, APIs, names, defaults, where truth lives): include "Widen first".  Its deltas wait for him; truth-moving work stays off trunk until his own use confirms it.
-- **Research**: a `research-<topic>` branch with its README (`.claude/rules/importers-research.md`), never merged as is; it ends with options and a recommendation, and a card for the research index.
+- **Builder** branches merge on a passing train, unless one sets a contract other work will build on before he has used it: then it waits like a design.
+- **Explorer** output is options, prototypes, and a study branch (`research-<topic>`, `.claude/rules/importers-research.md`).  Nothing from it merges until he picks; the chosen option becomes a builder brief.  Work that moves where truth lives lands whole, after his own use confirms it.
 
 ## Effort
 
-High for diagnosis, concurrency, and design; low for mechanical work.  Several agents at once only when the machine has room (check-mode suites and Valgrind are memory-heavy); heavy runs share the machine's run lock.
+High for diagnosis, concurrency, and design; low for mechanical work.  Several agents at once only when the machine has room (check-mode suites and Valgrind are memory-heavy).
