@@ -141,9 +141,13 @@ input2 = input[0].resample(mode: :libsamplerate_fastest).named("input")
 - Left out: what is playing, the journal, undo, markers, snapshots, and recorded MIDI (takes keep those).  goto Procs and unprintable graphs raise DumpError.
 - Measured: the spec set (no 808) plays bit for bit like the set it was saved from (400 x 800 frames, flow with pick/goto/repeat); a loaded set saves the same text and replays bit for bit (with the 808).  night_bus_flow's `last_stop` (12 tracks, 12 scenes, 5 knobs): 383 lines, dump 0.3 s, load 0.03 s; 7 of its 10 mono patches build bit-identical graphs from the document, drums/answer/arp differ only by their printed seeds.  Spec `graph_io_sets_spec.rb`.
 
-## Decisions (maintainer, 2026-10-10)
+## Open and deferred
 
-1. Basis: recorded outermost DSL calls with introspection as fallback, now; long term "both, split at the library boundary" (declared-parameter library nodes plus recorded project builders), a later project.
+- **Where a graph's truth lives.**  Today's basis is recorded outermost DSL calls, with introspection as a fallback.  His stated long-term direction: "both, split at the library boundary": library nodes that declare their own parameters, with recorded project builders above them, and a declarative, diffable saved form.  Not started.  Ask him before building more on recordings.
+
+## Decisions so far (today's answers)
+
+1. Basis: recorded outermost DSL calls with introspection as fallback, for now (the long-term direction is above).
 2. Text format (phase 2): "Ruby for now, with the hope of a declarative diffable graph long term": saved files will be a Prism-parsed Ruby subset (no eval), which `to_ruby` already prints.
 3. Saved patches follow library changes.  4. Recording always on.
 5. Runtime blocks: safe-subset blocks, a named registry, and opt-in `trust: :code` later (phase 2); phase 1 prints Prism source with FIXMEs.
