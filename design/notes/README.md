@@ -218,7 +218,7 @@ A track's cue copy follows its patch and `fx` at once (`Arrangement::BuildCopies
 
 A `MB::Sound::Rack` (`rack.rb`, console `RackMethods`) is a frozen, Proc-like graph with typed ports (`:notes`, `:audio`, `:control`): `mrack`, `irack`, `arack`, `lrack`, `modrack`, `rack(name, in:, out:)`; apply with `src.then(&r)`, `r.(src)`, `stream.through(r)`.
 Named racks join `Session::Names`; `knob :space, 0.3` in a rack block is a rack knob (`:"dub/space"`, per player once two instances play).
-Slots (R3): `sig.slot(:color) { }` / `midi.slot(:keys) { }` are swappable holes; `swap :"dub/color", arack { }, fade:` hands over on an exact frame like master chains (`Session::Handover`); named racks made with `slot: true` swap their instances when redefined.
+Slots: `sig.slot(:color) { }` / `midi.slot(:keys) { }` are swappable holes; `swap :"dub/color", arack { }, fade:` hands over on an exact frame like master chains (`Session::Handover`); named racks made with `slot: true` swap their instances when redefined.
 Rack and graph documents reload bit for bit; Traversables answer `port_info`, `params`, frozen `param_info`/`param_snapshot`.
 Effect racks play on the master (`master :dub`) and on tracks (`fx :keys, :dub`).
 
