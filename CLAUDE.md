@@ -8,6 +8,8 @@ It is first the maintainer's own instrument.  Then it is a tool for musicians wh
 
 ## What we care about
 
+These are guidestars, not rules: weigh them against the case in front of you, and say so when one doesn't fit or two pull against each other.
+
 1. **Fun comes first.**  Making sound with code should be a joy to play, read, and teach.  Rigor keeps the fun on solid ground; it is not the goal.
 2. **He writes the music; agents build the instrument.**  Writing Ruby for music is his exercise, so the DSL follows his taste and is made to be typed by hand.  He wants to know the whole surface, so it stays small and consistent enough to learn in full: a new word must earn its place.
 3. **Real Ruby is the language.**  What people type is Ruby syntax (blocks, operators, literals), not strings parsed into a mini-language, because showing what a Ruby DSL can do is part of the point.  The `taste` skill has the conventions for shaping public API.
@@ -15,7 +17,7 @@ It is first the maintainer's own instrument.  Then it is a tool for musicians wh
 5. **Everything explains itself and can be shown as code.**  Nodes, sounds, and changes can say what they are (help, plots, `to_ruby`).  What the UI makes can be saved or printed as Ruby.
 6. **Playable over faithful.**  A knob means the same thing at every setting and on every similar node; behavior faithful to the hardware that inspired a feature is opt-in.
 7. **Never lose a good moment.**  Takes, seeds, variants, and undo keep lucky accidents replayable; tools for "what if" are first-class.
-8. **Every lesson becomes a mechanism.**  Fix the cause, then make the class of bug impossible (a sweep case, a guard spec whose failure says how to fix it).
+8. **Lessons outlive the session.**  Fix the cause, and add the case to a sweep where one fits.  When a class of bug looks likely to come back, a guard or a linter rule may be worth proposing.
 
 ## How to think here
 
