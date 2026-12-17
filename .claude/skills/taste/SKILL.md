@@ -17,7 +17,7 @@ He types this DSL by hand and wants to know all of it, so every public word is a
 
 - **Short live names with long aliases.**  Saved and printed Ruby uses the official name, not the alias typed (`.for(2)` saves as `.until(2)`), unless the alias means something drastically different.  Why: live typing wants short words, saved files want one canonical form.
 - **Plain numbers and musical time** over new globals or units.  Console commands stay short and clear of Pry's commands and existing `MB::Sound` methods.
-- **Generalize without polluting the namespace;** keep related APIs consistent (same option name for the same idea on every node).  A new word must earn its place: prefer an option on an existing word when the idea is the same.
+- **Generalize without polluting the namespace;** keep related APIs consistent (same option name for the same idea on every node).  Coherence over count: an option on an existing word when the idea really is the same; a new concept when it makes the whole simpler than another option would.  These conventions describe today's style; a proposal may argue for a different one.
 - **Format names stay at the edges** (readers, importers, provenance).  Library concepts get general names, because the library outlives any one format.
 - **His failed guesses are data:** support the few obvious ones; give the rest a did-you-mean that names the working form.
 

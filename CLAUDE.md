@@ -11,7 +11,7 @@ It is first the maintainer's own instrument.  Then it is a tool for musicians wh
 These are guidestars, not rules: weigh them against the case in front of you, and say so when one doesn't fit or two pull against each other.
 
 1. **Fun comes first.**  Making sound with code should be a joy to play, read, and teach.  Rigor keeps the fun on solid ground; it is not the goal.
-2. **He writes the music; agents build the instrument.**  Writing Ruby for music is his exercise, so the DSL follows his taste and is made to be typed by hand.  He wants to know the whole surface, so it stays small and consistent enough to learn in full: a new word must earn its place.
+2. **He writes the music; agents build the instrument.**  Writing Ruby for music is his exercise, so the DSL is made to be typed by hand.  The vision and the final taste are his; agents propose freely, including departures from today's style, as options he picks from.  The surface stays coherent enough to learn in full: a new concept that simplifies beats an option that complicates.
 3. **Real Ruby is the language.**  What people type is Ruby syntax (blocks, operators, literals), not strings parsed into a mini-language, because showing what a Ruby DSL can do is part of the point.  The `taste` skill has the conventions for shaping public API.
 4. **Ears win.**  Sound is the test.  The same settings reproduce exactly what was heard; other exactness only where it can be heard or a workflow needs it.
 5. **Everything explains itself and can be shown as code.**  Nodes, sounds, and changes can say what they are (help, plots, `to_ruby`).  What the UI makes can be saved or printed as Ruby.
