@@ -13,6 +13,22 @@
 - `bin/play.rb`: `MB::Sound::Player`; MIDI: `MidiViewer`, `:midi_events`; `vis`/`--plot`: `:vis`.
 - Tools: `bin/ui_check.rb`; `bin/ui_demo.rb [--compare] [-L low]` (wake delays), `bin/ui_demo.rb --tiles [--flood N]` (`--perf`), `--design LINE`; `ui.perf [:capture]`, `bin/ui_bench.rb` (`--alloc N`, `--take`); `ui.smooth/pace`.
 
+## Intent
+
+The terminal UI lets the maintainer see a playing set and act on it from the terminal, around the real console: Pry stays where Ruby is typed, and panes show and turn what commands show and turn (knobs, levels, scenes, takes), through the same commands and `Session#change`, never a second engine or a second copy of session state.
+It must never cost a dropout: the render thread publishes snapshots and the painter draws from them, never polling `Session#players`, `#clock`, or `#strip_info` (they take the render lock), and nothing on the live path forks or requires at run time.
+Screens are Ruby he can read and change (panes and layouts as Ruby blocks, saved as Ruby and loaded without eval), and hiding a screen never stops the music ("Hide screen, keep playing").
+
+## Current design
+
+<!-- rewrite in progress: components are filled in from the old sections below, in file order -->
+
+## Measurements
+
+## Open and deferred
+
+<!-- rewrite in progress: old sections below this line are not yet folded in -->
+
 The live terminal UI for the console (`bin/sound.rb`).  Step 1 (ui-2, 2026-10-15) made plots fast enough for live panes (`fast_ui`, `Plot::Live`; see plotting.md).  Step 2 (ui-3) is the read-only **dashboard band**: a few rows above (or below) Pry, kept out of scrolling with a scroll region, drawn by an in-process painter from per-buffer snapshots.  Step 3 (ui-5, the section "The tiled screen" below) is **`ui :tiles`**: the whole screen owned cell by cell, panes tiled in a split tree around the real Pry/Reline, which runs on an in-process pty and draws into its pane through a terminal model.  CUE and the Deck's other parts wait for later steps.
 
 Background: research-ui-2 d3e30356 (never merged): `research/terminal-ui-2/README.md` (painter measurements on the Linux desktop) and `ARCHITECTURE.md` (layers, three options).  Decisions accepted by the maintainer (2026-10-15): option 1 (in-process painter, native cell grid, "snapshots in, cells out", per-pane rates, `Thread.pass` between panes, never poll `Session#players` per frame); a DECSTBM band first, Pry unchanged; live panes default to quadrants in 256 colors (iTerm2 is throughput-bound at ~2.5 MB/s, so bytes per frame matter; Braille stays available per pane); names `ui` / `ui :deck` / `ui off`, `pane :name do |c, s| ... end`, `layout :name do ... end`, `ui.save`.
