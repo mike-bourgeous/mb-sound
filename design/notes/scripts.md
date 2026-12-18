@@ -17,7 +17,7 @@ Plain song files start with `require 'mb/sound/dsl'`: the console's commands at 
 
 ## Intent
 
-Proposed: a bin/ script is a thin, readable shell around library code: a block that builds a graph or a song, plus named parameters.  The helpers give every script the same options, rendering, live play, screens, errors, and endings, so a script holds only what is musical about it and its parameters can become preset params.  Plain song files are console code in a file.  Never a script-local engine, argument parser, or playback loop; a missing piece becomes a library change.
+A script is a thin, readable shell around library code: a block that builds a sound or a song, plus named parameters.  Every script gets the same options, rendering, live play, screens, errors, and endings, so a script holds only what is musical about it, and its parameters can become a preset's.  A plain song file is console code in a file.  Never a script-local engine, argument parser, or playback loop; a missing piece becomes a library change.
 
 ## Current design
 
