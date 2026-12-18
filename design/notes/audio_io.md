@@ -20,7 +20,7 @@ Rules: no `jack_port_unregister` on an active JACK client; things closed at exit
 
 ## Intent
 
-Sound gets from the library to the speakers, and from inputs and MIDI ports into it, with low and steady latency and no dropouts, on the maintainer's Mac and Linux desktop, from the console, scripts, and the UI.  The sound card's clock paces the Session, and Ruby never runs on the audio thread.  A live set survives what the audio system does (a server restart, an unplugged card, a latency switch): the set stays and plays on ("Auto, keep playing"), and every change is said in one line.  It never fights the user's own routing (qpwgraph routes, a chosen device), never starves the sound server, and specs never reach a real sound card.  It must not become a second engine: mixing, effects, and timing live in Sessions and graphs; this layer moves samples and MIDI bytes.
+Sound gets out to the speakers, and in from inputs and MIDI, with low and steady latency and no dropouts, from the console, scripts, and the UI, on the machines he plays on.  A live set survives whatever the audio system does underneath it: the set stays and plays on ("Auto, keep playing"), and every change is said in one line.  It respects the user's own routing and devices and never starves the rest of the system.  It must not become a second engine: mixing, effects, and timing live in the session and its graphs, and this layer only moves sound and MIDI in and out.
 
 ## Current design
 

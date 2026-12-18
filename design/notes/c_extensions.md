@@ -14,7 +14,7 @@
 
 ## Intent
 
-Proposed: C where Ruby is too slow for a render path, a live UI, or the system around them, and nowhere else; every numeric kernel stays readable as Ruby (its mirror or reference is the documentation and the test oracle) and builds the same on his Mac and the Linux containers.  It must never become a second engine whose behavior lives only in C, nor one grab-bag extension (`fast_sound`) that everything grows into.
+mb-sound is written twice where speed matters: readable Ruby that teaches what each piece of sound processing does, and C where Ruby is too slow for rendering, a live screen, or the system around them.  The two are kept equivalent and one switch picks which runs, so the Ruby stays the documentation and the test oracle, and the C is never the only place a behavior is defined.  C goes where it is needed and nowhere else, and it builds the same on every machine he plays on.  It must never become a second engine whose behavior lives only in C, nor one grab-bag extension that everything grows into.
 
 ## Current design
 

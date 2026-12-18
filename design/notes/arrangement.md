@@ -17,7 +17,7 @@ Invariants (each guarded): changes go through `Session#change`; scene graphs bui
 
 ## Intent
 
-A live set played from the console, the UI, a control surface, or a script, where every command lands on an exact sample, is journaled, undoes as one step, and replays from a take as it was heard.  Tracks, scenes, song forms, knobs, and recording all go through one Session change queue, so they compose with each other and with the GraphNode DSL.  It must never become a second engine beside the graph, a path that changes what plays outside `Session#change`, or a lock the render thread waits on.  (Proposed wording.)
+Playing and arranging a live set where every change lands in time and can be undone or replayed: a musician builds and performs a song from parts, scenes, and forms, from the console, the screen, a control surface, or a script, and what they did is kept exactly as it was heard.  Every way of changing the set goes through one path, so the pieces compose with each other and with the sound graph rather than competing for it.  It must never become a second engine beside the graph, a side door that changes what plays without being kept, or anything that makes the music wait.
 
 ## Current design
 

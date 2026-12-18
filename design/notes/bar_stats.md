@@ -13,9 +13,11 @@
 
 ## Intent
 
-In his words: "tools that gather statistics per bar vs. over a whole song.  I think these would be useful for identifying localized mix and .acd converter issues, as well as my idea of a histogram-based mastering approach."  A recording is measured where things happen (per beat, bar, and section, per band), so a problem in four bars of one part isn't averaged away by the song, and two recordings compare bar by bar with a likely cause.  Measures in his order of importance: timing, loudness, spectral, stereo, plus harmony (mastering omits timing); the mix for mastering, mix and stems for troubleshooting (his answers in `workbench/briefs/bar-stats-brainstorm.md`).  Measurements only: never a judge of taste, and never a second loudness or structure analyzer beside `Loudness::Analyzer` and Structure.
+In his words: "tools that gather statistics per bar vs. over a whole song", for finding local mix and import problems and for "my idea of a histogram-based mastering approach".  A recording is measured where things happen, so a problem in a few bars of one part isn't averaged away by the whole song, and two recordings compare bar by bar with a likely cause.  It measures and never judges taste, and it never becomes a second loudness or structure analyzer beside the library's own.
 
 ## Current design
+
+His full request: "tools that gather statistics per bar vs. over a whole song.  I think these would be useful for identifying localized mix and .acd converter issues, as well as my idea of a histogram-based mastering approach."  His answers (`workbench/briefs/bar-stats-brainstorm.md`): measure per beat, bar, and section, per band; measures in his order of importance are timing, loudness, spectral, stereo, plus harmony (mastering omits timing); the mix for mastering, mix and stems for troubleshooting.  The loudness and structure analyzers it builds on are `Loudness::Analyzer` and Structure.
 
 ### Grid
 
