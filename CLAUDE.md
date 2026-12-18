@@ -55,7 +55,7 @@ These are guidestars, not rules: weigh them against the case in front of you, an
 
 - **Rules for the files you touch** load from `.claude/rules/` (specs, lib, ext, bin, console and UI, hardware and MIDI, graph I/O, importers and research, design notes).  Guard specs fail with the fix in their message.
 - **Testing** (tiers, commands, timings, fuzzers): `design/notes/testing.md`.
-- **Skills:** `taste` (shaping public API and DSL), `post-merge` (merge trains and what follows a merge), `agent-brief` (briefs for background agents), `bench` (listening renders), `questions` (when he's ready to answer open questions).
+- **Skills:** `taste` (shaping public API and DSL), `post-merge` (merge trains and what follows a merge), `agent-brief` (briefs for background agents), `bench` (listening renders), `questions` (when he's ready to answer open questions), `landscape` (zooming out: the properties, axes, and options nobody named).
 - **Local setup:** everything above is true for anyone who clones the repo.  A machine's own facts (paths, machines, coordination between sessions, extra limits) come from the user's own `CLAUDE.md` and a gitignored `.claude/settings.local.json`.
 
 ## Commands
