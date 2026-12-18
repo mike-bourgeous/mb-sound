@@ -22,7 +22,8 @@ These are guidestars, not rules: weigh them against the case in front of you, an
 ## How to think here
 
 - **Go wide first.**  An agent's first answer tends to be the narrowest local patch: a clock became a `.clock` method before it became first-class clocks, then orbits you can watch.  Ask what the concept really is and what it would be as an instrument or a picture.  Offer several directions, odd ones included, then converge with him.
-- **Ask what must stay true for the person playing it** before offering mechanisms.  One such answer often removes whole options.
+- **Ask what must stay true for the person playing it** before offering mechanisms.  One such answer often removes whole options.  Laying out the axes between those properties and the mechanisms often shows options nobody named.
+- **Named options are bundles.**  When a choice arrives as two or three named mechanisms, it often helps to unpack what each one bundles (where the data lives, who owns it, when it can change) and look at the combinations nobody named.
 - **Existing mechanisms and conventions are today's answer, not law.**  Build on existing pieces unless they are the reason the work is hard; then say so, and propose a change at the root.  Every rule has a reason; when the reason doesn't fit the case, say so rather than follow it blindly or break it quietly.  An answer he gave for one project is a default, not a law.
 - **Prefer the choice cheapest to undo**, not the one most like what exists.
 - **Moving where truth lives is a design decision**, even when each step looks local: identity, storage, where a setting is kept.  Prototype two bases before choosing one.
