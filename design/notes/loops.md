@@ -13,12 +13,11 @@
 
 ## Intent
 
-Play a large loop library in time with the session ("If we add a slice-based stretch, could we start loading ACID metadata?  I have a large loop library."): read what loop files say about themselves (tempo, beats, key, loop or one-shot, slice points) without decoding audio, stretch them so their hits land on time at any tempo, and follow tempo changes live without the pitch moving.
-What plays comes from the Sample's settings; where a setting came from is provenance, and every inferred tempo, key, or kind says why ("guard against metadata becoming interpreted as data"; format words stay at the edges).
-It builds on the sampler's `Sample` and onsets (`sampler.md`) and the spectral stretches (`granular.md`), and must never become a second stretch engine or a second sampler beside them.
-(Intent proposed, from his words.)
+Play a large loop library in time with the session ("If we add a slice-based stretch, could we start loading ACID metadata?  I have a large loop library."): read what loop files say about themselves without decoding the audio, stretch them so their hits land on time at any tempo, and follow tempo changes live without the pitch moving.  What plays comes from the sound's own settings; where a setting came from is provenance, and every guessed tempo, key, or kind says why ("guard against metadata becoming interpreted as data").  It builds on the sampler and the existing stretches and must never become a second stretch engine or a second sampler beside them.
 
 ## Current design
+
+Loop files describe their tempo, beats, key, loop or one-shot, and slice points; format words stay at the edges.  Loops build on the sampler's `Sample` and onsets (sampler.md) and the spectral stretches (granular.md).
 
 ### API
 

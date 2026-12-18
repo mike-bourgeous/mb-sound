@@ -12,9 +12,11 @@
 
 ## Intent
 
-Proposed: the console's commands are one namespace, `MB::Sound`, built from topic modules, so the live console, a plain Ruby script (`require 'mb/sound/dsl'`), and specs all type the same words.  Anything a person might hand to `play` does something useful (his words: "play should be fully modernized; playing a sample should do _something_ useful"), through one conversion shared by every command that plays or writes.  Never a second play path, a command that silently replaces another module's, or plumbing in tab completion.
+The console's commands are one set of words, so the live console, a plain Ruby script, and the tests all type the same thing.  Anything a person might hand to play does something useful (his words: "play should be fully modernized; playing a sample should do _something_ useful"), the same way for every command that plays or writes.  Never a second way to play, a command that silently replaces another, or plumbing offered in tab completion.
 
 ## Current design
+
+The words are one namespace, `MB::Sound`, built from topic modules; a script gets them with `require 'mb/sound/dsl'`, and one conversion is shared by every command that plays or writes.
 
 ### The namespace
 

@@ -15,9 +15,11 @@
 
 ## Intent
 
-Every oscillator sounds clean at any pitch by default, so a patch written once plays as well in the top octave as in the bass, while aliasing stays one word away (`a*` twins, `decimate`, `crush`) as a sound of its own and as the exact edges control signals need.  Costs stay predictable (the same at every pitch, no surprise rebuilds while playing), tones give the same samples at any block size, and randomness repeats from a seed.  One Tone with its kernels and exact Ruby mirrors covers shapes, warps, sync, FM, wavetables, and unison; it must never grow a second oscillator engine beside it.
+Every oscillator sounds clean at any pitch by default, so a patch written once plays as well in the top octave as in the bass, while aliasing stays one word away, as a sound of its own and for the exact edges control signals need.  Costs stay predictable (no note costs more than another, nothing rebuilds while playing), oscillators give the same samples at any block size, and randomness repeats from a seed.  One oscillator covers shapes, warps, sync, FM, wavetables, and unison; it must never grow a second oscillator engine beside it.
 
 ## Current design
+
+One Tone, with its kernels and exact Ruby mirrors, covers every shape; aliasing stays reachable through the `a*` twins, `decimate`, and `crush`; cost is the same at every pitch.
 
 Tone waveforms are antialiased by default (`lib/mb/sound/band_limit.rb`, kernels in the `fast_synth` extension); every shape has a naive (aliased) `a*` twin for lo-fi sounds and control signals.  Measure any expression with `bin/aliasing.rb 'p.saw' 'p.asaw'` (coherent-sampling aliasing table and cost; `-c` two-sided for complex signals; `--render DIR` writes 100 Hz-8 kHz sweeps with spectrograms).  Demo and A/B snippets: `bin/songs/antialias_song.rb`.
 

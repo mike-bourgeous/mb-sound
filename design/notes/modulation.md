@@ -13,9 +13,11 @@
 
 ## Intent
 
-The classic modulation effects as dedicated GraphNodes with Params and presets, playable from knobs, tempo, and notes: a flanger beside `phaser` ("Add effects to the plan including phaser"), a rotary speaker ("We should build a leslie sim in the effects project"), and a frequency shifter to "replicate and build upon by wrapping the barberpole phaser in a pair of up and down frequency shifters".  Proposed frame: each is built from the library's own pieces (delays, feedback loops, Tone LFOs, the Hilbert network), so ring-out, recipes, plans, and loops come with them; never a second delay engine or a second LFO beside `ModulationLfo`.
+The classic modulation effects (flanging, phasing, a spinning speaker, frequency shifting) as effects of their own, playable from knobs, tempo, and notes: "Add effects to the plan including phaser", "We should build a leslie sim in the effects project", and a frequency shifter to "replicate and build upon by wrapping the barberpole phaser in a pair of up and down frequency shifters".  Each is built from the library's own pieces, so ring-out, recipes, plans, and loops come with them; never a second delay engine or a second LFO.
 
 ## Current design
+
+Each is a dedicated GraphNode with Params and presets, built from delays, feedback loops, Tone LFOs, and the Hilbert network; the one LFO is `ModulationLfo`.
 
 ### Flanger
 

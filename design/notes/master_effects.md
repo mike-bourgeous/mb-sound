@@ -16,13 +16,11 @@ Effect racks play as the chain (`master :glue`); `master.save_rack :glue` keeps 
 
 ## Intent
 
-The master chain is where the whole mix becomes the finished output, live and in renders, with one mechanism: a block, an effect rack, or a mastering preset, landing on a launch point without a gap and reproducible at any buffer size.
-Mastering presets carry a taste as printable Ruby values (dance masters low crest and near the maximum true peak, shares at -0.5 dBTP; "less clipping, more limiting") and reach their loudness target exactly in renders.
-Live output is protected from overs without touching what renders, stems, and takes record.
-It must never become a second effect engine beside GraphNodes and racks ("one mechanism for chains everywhere"), and never a stage that changes the sound of a mix the performer didn't ask to master.
-(Intent proposed.)
+The master chain is where the whole mix becomes the finished output, live and in renders, with one mechanism however it is written, changing on time without a gap and the same at any buffer size.  Mastering presets carry a taste as printable Ruby values ("less clipping, more limiting") and reach their loudness target exactly in renders.  Live output is protected from overs without touching what is recorded or rendered.  It must never become a second effect engine beside the graph and racks ("one mechanism for chains everywhere"), and never a stage that changes the sound of a mix the performer didn't ask to master.
 
 ## Current design
+
+A master is a block, an effect rack, or a mastering preset, landing on a launch point.  Dance masters aim for a low crest factor near the maximum true peak; shares aim for -0.5 dBTP.
 
 ### The chain (`Session#master`)
 
