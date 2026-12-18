@@ -25,7 +25,7 @@ At a glance (compact forms; the sections below have the details):
 
 ## Intent
 
-Music that writes itself while staying reproducible and playable: a generator is an ordinary Clip whose every choice is a counter-based draw, so a piece is a pure function of its seeds (and, when steered, of the knob values read at its decision points), seeks cold, replays from takes, saves as a document, and plays wherever clips play.  Probability scales, phrases, rhythms, and forms are printable Ruby values a performer steers with knobs and LFOs and the session key.  It must never become a second sequencer beside clips, or depend on a stateful `Random` whose results change with the order cycles are read in.
+Music that writes itself while staying reproducible and playable: a generated part is an ordinary clip, so a piece depends only on its seeds and on what the performer steered, and it can be jumped into, replayed from a take, saved, and played wherever clips play.  Chances, phrases, rhythms, and forms are printable Ruby values a performer steers with knobs, LFOs, and the session key.  It must never become a second sequencer beside clips, nor make different music depending on when or in what order it is read.
 
 ## Current design
 

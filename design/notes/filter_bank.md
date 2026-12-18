@@ -14,9 +14,11 @@
 
 ## Intent
 
-One node, one kernel, and one plan op for any set of SVF sections run in parallel or in series: harmonic bandpasses, parametric EQs, and formants are front ends of it, never separate engines beside it.  It is built "with the future possibilities of multichannel/surround and a filter-to-graphnode refactor in mind": outputs are written for N channels, and the node is the pattern filters follow as they become native GraphNodes.
+Many filters at once as one thing: banks of bands in parallel or in series give harmonic resonances, parametric EQ, and vowels, which are front ends of it, never separate engines beside it.  It is built "with the future possibilities of multichannel/surround and a filter-to-graphnode refactor in mind", so it works on any number of channels and shows the way older filters become ordinary graph nodes.
 
 ## Current design
+
+It is one node, one kernel, and one plan op for any set of SVF sections; outputs are written for N channels, and the node is the pattern filters follow as they become native GraphNodes.
 
 ### Bands
 

@@ -15,9 +15,11 @@
 
 ## Intent
 
-Drums for a set from one design language: 808- and 909-flavored machines, custom kits built in a block from resonators, metal banks, noise, FM, and samples, and installed SoundFont kits, all `Drums::Kit`s played by grids or MIDI.  "I want a kick drum or a drum kit on a track, and I want to tune the kit or the kick on the line where I create it, in addition to having knobs per drum type", and "every parameter should be editable in the sound design inspector".  The machines are flavored after the hardware, not emulations: playable first.  Output is the same at any buffer size, and a seed rebuilds a kit's noise.  Drum synthesis is judged by ear and measured against several acoustic kits per piece, never tuned to one recorded hit.  It must never grow a second drum engine: custom kits, the 909, fitted voices, and borrowed voices all build the same Kit and Voice.
+Drums for a set from one design language: classic drum-machine flavors, custom kits built from the library's own sound sources, and installed sample kits, all played the same way by grids or MIDI.  "I want a kick drum or a drum kit on a track, and I want to tune the kit or the kick on the line where I create it, in addition to having knobs per drum type", and "every parameter should be editable in the sound design inspector".  The machines are flavored after the hardware, not emulations: playable first, judged by ear against many real kits rather than tuned to one recorded hit, and a kit rebuilt from its seed sounds the same at any buffer size.  It must never grow a second drum engine: every kind of kit builds the same kit and voice.
 
 ## Current design
+
+The flavors are 808- and 909-style machines; custom kits build in a block from resonators, metal banks, noise, FM, and samples; installed SoundFont kits load too.  All are `Drums::Kit`s, and custom kits, the 909, fitted voices, and borrowed voices all build the same Kit and Voice.
 
 ### Kits and voices (`Drums::Kit`, `Drums::Voice`)
 

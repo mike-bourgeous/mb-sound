@@ -15,7 +15,7 @@ One compander core (`GraphNode::Dynamics`, `fast_dynamics`, exact mirrors): a dB
 
 ## Intent
 
-Dynamics give a set its pump, glue, and safety (tech house ducking: "bass needs to be louder"): a compressor keyed by any node, a duck keyed by the kick or a line nobody hears, a brickwall limiter for the master, multiband squeeze, and any transfer curve drawn in dB, all faces of one gain-computer core so live knobs, plans, recipes, and trigger tracks work the same on every face.  Levels read as the musician writes them (`-12.db`), and output is the same at any buffer size.  It must never grow a second detector or smoother per effect, nor shape sound the musician didn't put in the chain.
+Dynamics give a set its pump, glue, and safety ("bass needs to be louder", for tech house ducking): compressors, ducking keyed by any part or by a line nobody hears, a limiter that keeps the master safe, multiband squeeze, and any transfer curve drawn in decibels, all faces of one core so knobs, recipes, and plans work the same on every face.  Levels read as the musician writes them, and output is the same at any buffer size.  It must never grow a second detector or smoother per effect, nor shape sound the musician didn't put in the chain.
 
 ## Current design
 

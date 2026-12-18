@@ -12,9 +12,11 @@ Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, 
 
 ## Intent
 
-"One UI code path for plots, `vis`, racks, graph drawings and lanes: a rack pane, `Plot.graph` rank layout, `view`/`lanes` stacked on one time axis, the live lanes pane" (phase V of the racks proposal, `research-racks`, `research/racks/PROPOSAL.md` section 5 and row V of section 7, which the maintainer approved: "Racks look good; go ahead").  A drawing is cells in a grid, the same picture in the console and in a pane, drawn in DSL words.  It never writes its own terminal bytes, and graph drawing never depends on an outside tool again.
+Everything mb-sound draws (plots, live screens, racks, pictures of graphs, lanes on a timeline) is one kind of drawing, so a picture looks the same in the console and in a pane, and is written in the same words as the sound it shows.  It never writes its own terminal bytes, and drawing a graph never depends on an outside tool again.
 
 ## Current design
+
+It began as "One UI code path for plots, `vis`, racks, graph drawings and lanes: a rack pane, `Plot.graph` rank layout, `view`/`lanes` stacked on one time axis, the live lanes pane" (phase V of the racks proposal, `research-racks`, `research/racks/PROPOSAL.md` section 5 and row V of section 7, which the maintainer approved: "Racks look good; go ahead").  A drawing is cells in a grid, drawn in DSL words.
 
 ### The one drawing path
 
