@@ -14,7 +14,7 @@ Console help (`lib/mb/sound/help.rb` + `help/`, loaded by bin/sound.rb or on fir
 
 ## Intent
 
-Help teaches mb-sound from inside the console: a musician who writes a little code finds the command for a task, reads what it does, hears an example at a comfortable level, and learns by doing ("Start light but then a full vimtutor-like tutorial is warranted").  Pages are generated from the code's doc comments and signatures, so they can't drift; only the choice of names, blurbs, sheet lines, examples, and lesson prose are hand-written.  It must never become a second documentation set that goes stale, a wall of text, or a place where an example plays louder than the listening level.  (Intent proposed from the note's quotes.)
+Help teaches mb-sound from inside the console: a musician who writes a little code finds the command for a task, reads what it does, hears an example at a comfortable level, and learns by doing ("Start light but then a full vimtutor-like tutorial is warranted").  Pages come from the code's own documentation, so they can't drift from it; only what to say and which examples to show are written by hand.  It must never become a second documentation set that goes stale, a wall of text, or a place where an example plays louder than the listening level.
 
 ## Current design
 

@@ -13,7 +13,7 @@
 
 ## Intent
 
-Importers (trackers, MIDI files, SoundFonts, SFZ, ACID .acd projects) translate foreign data into mb-sound objects (tracks, clips, scenes, regions, Samples, instruments, patches) and render through the library; a missing piece becomes a library change, and a hand-rolled engine beside the library is at most a test oracle, named as one.  Format names stay at the edges, in his words: "I'd like "ACID" as a concept to stay at the edges of the app, and more generalized concepts to propagate into the library."  Finding the local copy of a file a foreign project names is one library mechanism, `MediaIndex`, never a lookup of each importer's own.
+Importers bring music made elsewhere (trackers, MIDI files, SoundFonts, SFZ, ACID projects) into mb-sound as ordinary library objects that play through the library; a missing piece becomes a library change, and a hand-rolled engine beside the library is at most a test oracle, named as one.  Format names stay at the edges, in his words: "I'd like "ACID" as a concept to stay at the edges of the app, and more generalized concepts to propagate into the library."  Finding the local copy of a file a foreign project names is one library mechanism, never a lookup of each importer's own.
 
 ## Current design
 
