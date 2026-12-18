@@ -15,11 +15,11 @@
 
 ## Intent
 
-The terminal UI lets the maintainer see a playing set and act on it from the terminal, around the real console: Pry stays where Ruby is typed, and panes show and turn what commands show and turn (knobs, levels, scenes, takes), through the same commands and `Session#change`, never a second engine or a second copy of session state.
-It must never cost a dropout: the render thread publishes snapshots and the painter draws from them, never polling `Session#players`, `#clock`, or `#strip_info` (they take the render lock), and nothing on the live path forks or requires at run time.
-Screens are Ruby he can read and change (panes and layouts as Ruby blocks, saved as Ruby and loaded without eval), and hiding a screen never stops the music ("Hide screen, keep playing").
+The terminal UI lets the maintainer see a playing set and act on it from the terminal, around the real console: Ruby is still typed where it always is, and screens show and turn what commands show and turn (knobs, levels, scenes, takes), through the same commands, never a second engine or a second copy of the set.  It must never cost a dropout: drawing only reads what the music has already published, and never makes it wait.  Screens are Ruby he can read and change, saved as Ruby and loaded without running it, and hiding a screen never stops the music ("Hide screen, keep playing").
 
 ## Current design
+
+Pry stays where Ruby is typed, and panes act through the same commands and `Session#change`.  The render thread publishes snapshots and the painter draws from them, never polling `Session#players`, `#clock`, or `#strip_info` (they take the render lock), and nothing on the live path forks or requires at run time.  Panes and layouts are Ruby blocks, saved as Ruby and loaded without eval.
 
 ### Screens and commands
 

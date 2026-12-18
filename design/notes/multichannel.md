@@ -14,7 +14,7 @@ Every node has `outputs`/`channel_count`; `GraphNode::Channels` is the bundle (`
 
 ## Intent
 
-Any node works on any number of channels without a second version of it: a bundle of channels takes the same DSL calls as one node, and channel counts combine by one broadcasting rule.  Changing how channels relate (panning, width, mid/side, matrices) is a mixer node with a named law, reusable and planned like any other node.  A channel is never dropped silently: mono and stereo convert where that is the obvious reading ("Stereo and mono should be handled differently and upconvert automatically in most cases"), and anything else is an error that says what to write.  (Intent proposed from the note's design and his quoted words.)
+Any sound works on any number of channels without a second version of it: a bundle of channels takes the same DSL calls as one channel, and channel counts combine by one rule.  Changing how channels relate (panning, width, mid/side, matrices) is a mixer with a named law, reusable and optimized like anything else.  A channel is never dropped silently: mono and stereo convert where that is the obvious reading ("Stereo and mono should be handled differently and upconvert automatically in most cases"), and anything else is an error that says what to write.
 
 ## Current design
 

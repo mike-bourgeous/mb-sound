@@ -13,9 +13,11 @@
 
 ## Intent
 
-Musical time is the native unit: lengths, LFOs, delays, and renders written in bars and notes follow the tempo, the meter, and every change to them, and a song plays the same samples live, in a render, in a take replay, after a seek, and at any buffer size.  "bpm = base, tempo = live": the song's tempo and a performed tempo change are two commands, so a base change never erases what was performed and a seek hears what an uninterrupted run plays there.  Never a second clock or tempo source beside the Transport and its map, and never inline tempo arithmetic beside its helpers.  (Proposed frame around his "bpm = base, tempo = live".)
+Musical time is the native unit: lengths, LFOs, delays, and renders written in bars and notes follow the tempo, the meter, and every change to them, and a song plays the same live, in a render, in a take replay, after a jump, and at any buffer size.  "bpm = base, tempo = live": the song's tempo and a performed tempo change are two different things, so changing the base never erases what was performed, and jumping into a song hears what playing through would have played there.  Never a second clock or source of tempo, and never tempo math done by hand beside the shared helpers.
 
 ## Current design
+
+The one clock and tempo source is the Transport and its tempo map; tempo arithmetic goes through its helpers, never inline.
 
 ### Durations and tempo-following nodes
 

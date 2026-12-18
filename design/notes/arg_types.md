@@ -12,9 +12,11 @@
 
 ## Intent
 
-Values say what they are by their Ruby type (`138.75.bpm`, `5/4r`, `250.ms`, `v.freq`), so a method can read its arguments by type instead of by position, and one name (`at`, `over`) can mean the right thing for what it is given: `rain.peq(h, midi.freq)` knowing `h` is a partial series and `midi.freq` a frequency.  It is one reusable library piece the toolkit methods adopt, with errors and help printed from its tables; it never guesses between two values of one type ("Keyword args can also disambiguate when types do not"), and what prints is always one canonical form.  (Intent proposed from the note's stated purpose and his quoted words; the toolkit ideas are in `/app/workbench/research/au5-color-bass/toolkit-ideas.md`.)
+A value should say what it is by how it was written, so a musician can hand a method its arguments in whatever order reads naturally, and one short word can do the right thing with whatever it is given.  Reading arguments by their kind is one shared library piece that the toolkit's methods adopt, so they read alike and explain their own errors.  It never guesses between two values of the same kind ("Keyword args can also disambiguate when types do not"), and what it prints back is always one canonical form.
 
 ## Current design
+
+Values say what they are by their Ruby type (`138.75.bpm`, `5/4r`, `250.ms`, `v.freq`), so `rain.peq(h, midi.freq)` knows `h` is a partial series and `midi.freq` a frequency, and one name (`at`, `over`) can mean the right thing for what it is given.  Errors and help print from the classifier's tables.  The toolkit ideas behind it are in `/app/workbench/research/au5-color-bass/toolkit-ideas.md`.
 
 ### The classifier
 

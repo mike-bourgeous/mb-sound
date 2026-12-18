@@ -14,7 +14,7 @@ The summary block above feeds the generated index (`design/notes/README.md`, `ra
 
 ## Intent
 
-(Proposed.)  One envelope engine behind every envelope in the library: every constructor (`adsr`, `env`, `amp_env`, `fm_env`, `filter_env`, `sq80_env`), every voice, and every importer builds the same state machine and kernel, with segments that land exactly on their level at their time and curves in musical units (signed dB).  Envelopes are played live, so any setting may be a knob, and a knob at rest should cost what a number costs ("holding = constant").
+Envelopes give notes their shape, and one engine stands behind every envelope in the library: every way of writing one, every voice, and every importer build the same thing, so an envelope means the same everywhere.  Segments land exactly on their level at their time, with curves in musical units.  Envelopes are played live, so any setting may be a knob, and a knob at rest should cost what a number costs ("holding = constant").
 
 ## Current design
 

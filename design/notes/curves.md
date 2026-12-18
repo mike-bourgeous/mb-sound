@@ -13,7 +13,7 @@
 
 ## Intent
 
-Proposed: one vocabulary of shapes for everything that moves from one value to another (glides, tweens, smoothing, waveshaping, fades, envelope segments, timeline blends), so a curve named once means the same thing everywhere and an imported breakpoint list (ACID's fades and envelopes) is one tween.  Tweens and glides land on the same samples however they are launched, sought, or buffered.  Never a second set of easing functions beside `Curve`, and never a second smoother beside the controllers' one.
+One vocabulary of shapes for everything that moves from one value to another (glides, fades, smoothing, waveshaping, envelope segments, blends over time), so a curve named once means the same thing wherever it is used, and a shape brought in from another tool becomes an ordinary curve.  A move lands on the same samples however it was started, jumped into, or buffered.  It must never grow a second set of easing shapes, nor a second smoother beside the one the controls share.
 
 ## Current design
 

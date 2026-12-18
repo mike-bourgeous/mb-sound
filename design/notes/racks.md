@@ -17,9 +17,11 @@ Effect racks play on the master (`master :dub`) and on tracks (`fx :keys, :dub`)
 
 ## Intent
 
-A rack is reusable graph code with typed ports: a value like a Proc that takes notes, audio, or control and gives notes, audio, or control, so a note effect, an instrument, an effect chain, or a modulator is written once, named, given knobs, saved, swapped live, and drawn.  "Instruments and effect chains are racks": the library's instruments and chains are racks too.  A rack builds plain GraphNodes each time it is applied, so plans, recipes, knobs, and documents see through it.  It must never become a container node that hides its graph, nor a second engine beside the graph.
+A rack is reusable sound code with typed connections: it takes notes, audio, or control and gives notes, audio, or control, so a note effect, an instrument, an effect chain, or a modulator is written once, named, given knobs, saved, swapped live, and drawn.  "Instruments and effect chains are racks": the library's own are racks too.  A rack builds an ordinary graph each time it is used, so everything that reads graphs sees through it.  It must never become a box that hides its graph, nor a second engine beside the graph.
 
 ## Current design
+
+A rack is a value like a Proc; each time it is applied it builds plain GraphNodes, so plans, recipes, knobs, and documents see through it.
 
 ### API
 

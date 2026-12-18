@@ -15,9 +15,11 @@ An installed gem has no checkout: code that writes files uses `Internal.user_dat
 
 ## Intent
 
-A musician installs mb-sound from .gem files into an empty directory and plays it, with no checkout, no bundle, and only the user-facing docs, and the release tooling proves that path by doing exactly that in a clean room.  An installed gem never writes into its own directory and never needs the repository; anything that only makes sense in a checkout asks for one and steps aside without it.  (Intent proposed: the note gave the prerequisite, persona rounds run outside /app with mb-sound installed as a gem, workbench/research/panel2-retro/retro.md "Mechanisms for future panels".)
+A musician installs mb-sound as a package into an empty folder and plays it, with no copy of the source and only the user-facing docs, and the release tooling proves that path by doing exactly that in a clean room.  An installed copy never writes into its own folder and never needs the repository; anything that only makes sense in a checkout asks for one and steps aside without it.
 
 ## Current design
+
+The install is from .gem files, with no checkout and no bundle.  The prerequisite came from the persona rounds, run outside /app with mb-sound installed as a gem (workbench/research/panel2-retro/retro.md, "Mechanisms for future panels").
 
 ### Building and installing
 

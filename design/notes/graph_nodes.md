@@ -14,9 +14,11 @@
 
 ## Intent
 
-Anything that makes, shapes, places, or mixes sound is a GraphNode reachable from the DSL, so features compose and graphs read as Ruby: `play 123.hz.triangle.at(-20.db)`.  A capability is a dedicated, reusable node type rather than arithmetic or a code block composed in a DSL method ("we should build new node types to remove the need for proc nodes as much as possible"), so graphs stay printable as Ruby (`to_ruby`), plannable, and inspectable.  Nodes share one set of contracts (how inputs are stored and shared, how buffers may be reused, what a node remembers and when it may sleep), so a node used anywhere behaves the same; the DSL must never grow a second engine beside the graph.  (Intent proposed from the note and CLAUDE.md's "How we build".)
+Anything that makes, shapes, places, or mixes sound is a node in a graph reachable from the DSL, so features compose and a graph reads as Ruby.  A capability is a dedicated, reusable node rather than arithmetic or a code block hidden inside a DSL method ("we should build new node types to remove the need for proc nodes as much as possible"), so graphs stay printable, optimizable, and inspectable.  Nodes share one set of contracts, so a node behaves the same wherever it is used, and the DSL must never grow a second engine beside the graph.
 
 ## Current design
+
+A graph reads as Ruby: `play 123.hz.triangle.at(-20.db)`, printed back by `to_ruby`.  The contracts every node shares: how inputs are stored and shared, how buffers may be reused, what a node remembers, and when it may sleep.
 
 ### The DSL and traversal
 

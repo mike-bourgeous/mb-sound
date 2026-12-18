@@ -18,10 +18,7 @@ Console: `surface 'BCF2000'`, `surface 'nano', profile: :generic` + `surface.lea
 
 ## Intent
 
-A control surface puts hands on the library: faders, encoders, and keys turn the same knobs, levels, and commands the console and the inspector do, through the same commands and `Session#change`, never a second engine or a second idea of a track's params.
-It is layered so another device is a new profile, not a rewrite ("Architecturally the code should have good layering so a different control surface could be adapted later").
-The hands win: a control never moves under a hand, and what cannot turn stays off the surface ("If I can't change something it shouldn't be on the surface.  Or it should be fixed so I can change it.").
-It must never touch the device's firmware, its stored presets, or its global settings: the unit and its memory are the maintainer's.
+A control surface puts hands on the library: faders, encoders, and keys turn the same knobs, levels, and commands the console and the inspector do, never a second engine or a second idea of a part's settings.  It is layered so another device is a new profile, not a rewrite ("Architecturally the code should have good layering so a different control surface could be adapted later").  The hands win: a control never moves under a hand, and what cannot turn stays off the surface ("If I can't change something it shouldn't be on the surface.  Or it should be fixed so I can change it.").  It must never touch the device's firmware, its stored presets, or its global settings: the unit and its memory are the maintainer's.
 
 ## Current design
 

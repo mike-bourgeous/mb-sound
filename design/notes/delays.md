@@ -11,7 +11,7 @@
 
 ## Intent
 
-Proposed: delays of every musical kind (slapback, tempo echoes, multi-head tape, ping-pong, dual delays, Haas widening, combs, flanges) are forms or presets of one delay line, one network engine, and the feedback loop, never a second delay engine ("Don't add a second delay engine").  Times are any length, follow the tempo, and move without zipper or alias; echoes land on their times and ring out after the input ends; output is the same at any buffer size.
+Echoes of every musical kind (slapback, tempo echoes, multi-head tape, ping-pong, dual delays, Haas widening, combs, flanges) are shapes of one delay line, one delay network, and the feedback loop, never a second delay engine ("Don't add a second delay engine").  Times can be any length, follow the tempo, and move without zipper or alias; echoes land on their times and ring out after the input ends, the same at any buffer size.
 
 ## Current design
 

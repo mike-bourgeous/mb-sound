@@ -13,7 +13,7 @@ The summary block above feeds the generated index (`design/notes/README.md`, `ra
 
 ## Intent
 
-Audio in, song structure out: "The music information retrieval idea for identifying structures is a great idea; let's build that at some point, maybe as a later arrangement phase."  Structure analysis reads tempo, bars, meters, and sections from audio and hands them back as mb-sound objects (a Transport, a `Form`, Session markers, flow Ruby), so an analyzed song can be played against, compared with a take, or rebuilt.  It stays a reader built on the shared analysis layer, never a second arrangement model.
+Audio in, song structure out: "The music information retrieval idea for identifying structures is a great idea; let's build that at some point, maybe as a later arrangement phase."  It finds the tempo, bars, meters, and sections of a recording and hands them back as the set's own objects, so an analyzed song can be played against, compared with a take, or rebuilt.  It stays a reader built on the shared analysis tools, never a second arrangement model.
 
 ## Current design
 

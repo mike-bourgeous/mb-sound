@@ -12,7 +12,7 @@
 
 ## Intent
 
-"The persona experiment was very useful. I'd like to capture the genre information as flow structures or something, and potentially repeat the experiment when there are more features."  A genre template holds what makes a genre (tempo, form, drums, roles, mix targets, practical tips) as the library's own objects, so a set, a later persona panel, or a generated form starts from it.  It stays data that prints back as Ruby and plays without any bin/ script; it must never become a song engine of its own: `setup` builds ordinary tracks, scenes, knobs, buses, and a master chain on the Session.  (Intent composed from his quote; the rest proposed.)
+"The persona experiment was very useful. I'd like to capture the genre information as flow structures or something, and potentially repeat the experiment when there are more features."  A genre template holds what makes a genre (its tempo, form, drums, roles, mix targets, and practical tips) as the library's own objects, so a set, a later panel of personas, or a generated form can start from it.  It stays data that prints back as Ruby and plays without a script of its own; it must never become a song engine, only a starting point that builds an ordinary set.
 
 ## Current design
 

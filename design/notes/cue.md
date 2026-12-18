@@ -15,9 +15,11 @@ A track's cue copy follows its patch and `fx` at once (`Arrangement::BuildCopies
 
 ## Intent
 
-A DJ-style cue path: a part is heard in the headphones, in time with the set, before the audience hears it, and `launch` takes that same running graph to MAIN without a restart.  CUE is a monitoring path, never part of the mix: it never reaches renders, stems, taps, or buses, and it never becomes a second mixer with its own effects chain.  The terminal UI study's "Staging: CUE and MAIN" (`research-terminal-ui`) is where it came from.
+A DJ-style cue: a part is heard in the headphones, in time with the set, before the audience hears it, and then goes live as the very same running sound, without a restart.  Cueing is for listening, never part of the mix: what is cued never reaches a recording, a render, or another part, and it never becomes a second mixer with effects of its own.
 
 ## Current design
+
+CUE comes from the terminal UI study's "Staging: CUE and MAIN" (`research-terminal-ui`): `launch` takes the same running graph from CUE to MAIN, and CUE never reaches renders, stems, taps, or buses.
 
 ### Commands
 

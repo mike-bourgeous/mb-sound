@@ -12,7 +12,7 @@
 
 ## Intent
 
-Proposed: feedback is an ordinary node in the DSL, so Karplus-Strong strings, combs, flangers, tape echoes, and spirals are written as Ruby graphs and play the same samples at any block size, loops as short as one sample included.  Loops are playable: periods and echo times land where they are written, and gentle damping doesn't kill a string.  Never a block-delayed spy loop or a hand-rolled per-sample engine in a script; a node that can't run on the loop says so (`live_error`) instead of quietly playing late.
+Feedback is an ordinary part of a sound graph, so plucked strings, combs, flangers, tape echoes, and spirals are written as Ruby and play the same samples at any block size, even loops one sample long.  Loops are playable: periods and echo times land where they are written, and gentle damping doesn't kill a string.  It must never fall back to a loop that runs a block late or an engine hand-rolled in a script; a part that can't run inside a loop says so instead of quietly playing late.
 
 ## Current design
 

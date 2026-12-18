@@ -14,7 +14,7 @@ The summary block above feeds the generated index (`design/notes/README.md`, `ra
 
 ## Intent
 
-(Proposed.)  Chorus and tremolo are library effects built from the library's own parts (delay lines, Tone LFOs, wavetables, curves, `blend`), never effect-private oscillators: "Build it on the existing LFO/wavetable shapes and `blend`; don't write a separate oscillator."  The chorus plays clean by default, with the hardware's color opt-in; the tremolo is both an instrument effect and what importers map foreign amplitude modulators onto, so it reproduces them closely.
+Chorus and tremolo widen, thicken, and pulse a sound, built from the library's own parts rather than oscillators of their own: "Build it on the existing LFO/wavetable shapes and `blend`; don't write a separate oscillator."  The chorus plays clean by default, with the vintage hardware's color as an opt-in.  The tremolo is both an instrument effect and what imported sounds' amplitude modulation becomes, so it reproduces those closely.
 
 ## Current design
 

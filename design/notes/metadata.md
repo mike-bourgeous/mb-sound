@@ -16,9 +16,11 @@ Guards: `meta_guard_spec.rb` (raw facts only in interpreters, description and pr
 
 ## Intent
 
-Every mb-sound object that came from somewhere can say where, and what its source said that mb-sound understood but didn't use ("add metadata to every mb-sound type that maps from a converter so that understood but ignored fields get consumed"), plus byte counts and offsets.  It is one Ruby-centric helper built on Hash and Struct ideas, also for commentary on a GraphNode, with a representation in each file format.  It must never become data: "guard against metadata becoming interpreted as data, as is always the risk".  Facts from a file that do guide behavior (a loop's tempo) pass through a layer that turns chosen facts into data, with provenance saying where each came from.
+Every mb-sound object that came from somewhere can say where, and what its source said that mb-sound understood but didn't use ("add metadata to every mb-sound type that maps from a converter so that understood but ignored fields get consumed").  It is one small helper in plain Ruby, also for commentary on any sound, and each saved form has a way to hold it.  It must never become data: "guard against metadata becoming interpreted as data, as is always the risk".  Facts from a file that do guide behavior (a loop's tempo) pass through a layer that turns chosen facts into data, with provenance saying where each came from.
 
 ## Current design
+
+Metadata holds byte counts and offsets as well as fields; the helper is Ruby-centric, built on Hash and Struct ideas, and also carries commentary on a GraphNode, with a representation in each file format.
 
 ### The central rule: metadata never acts as data
 

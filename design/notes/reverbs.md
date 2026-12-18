@@ -13,11 +13,13 @@
 
 The summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
 
-## Intent (proposed)
+## Intent
 
-Reverb places sounds in a space and makes spaces to play with: one FDN reverb (from the reverb video) serving every channel count, from rooms to frozen drones, plus convolution for the real spaces his songs use (SIR, a convolution plug-in, is his most-used plug-in effect) and "color and decay matching on the existing reverb" as its alternative.  Its gains are live controls ("Mix should just be a gain control that can be adjusted with a knob, no rebuild needed"), its level stays the same whatever the structure, and its classic presets keep the sound they had.  It must never split into several reverbs with their own contracts, or a convolution engine with its own FFT.
+Reverb places sounds in a space and makes spaces to play with, from small rooms to frozen drones, plus the real spaces his songs use, recreated from recordings of them or matched by color and decay.  Its controls are live ("Mix should just be a gain control that can be adjusted with a knob, no rebuild needed"), its level stays the same however it is built, and its classic presets keep the sound they had.  It must never split into several reverbs with their own contracts, nor grow a convolution engine of its own.
 
 ## Current design
+
+One FDN reverb (from the reverb video) serves every channel count.  Convolution covers the real spaces his songs use (SIR, a convolution plug-in, is his most-used plug-in effect), with "color and decay matching on the existing reverb" as its alternative; convolution never has its own FFT.
 
 ### The FDN reverb
 

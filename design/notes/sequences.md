@@ -15,9 +15,11 @@
 
 ## Intent
 
-Sequences are how music is written down in mb-sound: immutable clips of notes at exact Rational positions, typed as readable Ruby (`seq`, `grid`, `events`) and played by any instrument as a MIDI source whose edges land on exact samples.  One vocabulary of transforms serves clips, grid kits, and live streams ("shared core, two front ends": clips may move notes both ways, streams only delay).  A clip prints back as the Ruby that makes it, so sets, takes, and edits stay readable and replay the same.  It must never become a second engine beside MIDI streams and Synths, a pattern language parsed from strings (grid step strings are the one text form), or a sequencer whose notes depend on buffer size, platform, or the order cycles were read.
+Sequences are how music is written down in mb-sound: unchanging clips of notes at exact positions, typed as readable Ruby and played by any instrument, landing exactly where they are written.  One vocabulary of changes serves clips, drum grids, and live playing ("shared core, two front ends": a clip may move notes earlier or later, live playing only later).  A clip prints back as the Ruby that makes it, so sets, takes, and edits stay readable and replay the same.  It must never become a second engine beside the MIDI path and the instruments, a pattern language parsed from strings, nor a sequencer whose notes depend on buffer size, machine, or the order it is read in.
 
 ## Current design
+
+Clips hold notes at exact Rational positions, typed with `seq`, `grid`, and `events`, and play as a MIDI source whose edges land on exact samples; streams are the live front end.  Grid step strings are the one text form.
 
 ### At a glance
 

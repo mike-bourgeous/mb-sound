@@ -14,9 +14,9 @@
 
 The summary block above feeds the generated index (`design/notes/README.md`, `rake docs:index`).  Update it when behavior changes.
 
-## Intent (proposed)
+## Intent
 
-Filters are the library's tone shapers, playable before faithful: "the goal for me is not fidelity to hardware, it's playability and consistency", so a knob means the same thing on every filter and at every setting, and switching between filters (lp4, the diode ladder, a 2-pole) keeps the level and the cutoff where the ear expects them.  Parameters move every sample without thumps or blowups, so filters can be swept, modulated, and played live.  Faithful hardware behavior stays reachable as an opt-in `:hardware` mode, never the default, and filters stay nodes and SVF types rather than a second filter engine per use.
+Filters are the library's tone shapers, playable before faithful: "the goal for me is not fidelity to hardware, it's playability and consistency", so a knob means the same thing on every filter and at every setting, and switching from one filter to another keeps the level and the cutoff where the ear expects them.  Settings can move every sample without thumps or blowups, so filters can be swept, modulated, and played live.  Faithful hardware behavior stays reachable as an opt-in, never the default, and filters never become a separate engine for each use.
 
 ## Current design
 

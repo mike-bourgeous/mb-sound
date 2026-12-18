@@ -15,9 +15,11 @@ Every graph remembers the DSL calls that built it (`GraphNode::Recipe`, `lib/mb/
 
 ## Intent
 
-Anything built with the DSL prints back as Ruby a person can read, and saves as a document that loads and plays the same (same code, same seeds), so sounds, patches, racks, and whole sets can be read, edited by hand, shared, and kept.  Saved files are "Ruby for now, with the hope of a declarative diffable graph long term", read by walking the syntax tree, never by running the file; saved patches follow library changes.  It must never become a second way to build sound, a mini-language people type, or a path that runs code from a file.  Recorded DSL calls are today's basis for what prints, not the boundary of what the saved form may be: the direction is "both, split at the library boundary" (Open and deferred).
+Anything built with the DSL prints back as Ruby a person can read, and saves as a document that loads and plays the same, so sounds, patches, racks, and whole sets can be read, edited by hand, shared, and kept.  Saved files are "Ruby for now, with the hope of a declarative diffable graph long term", loaded without ever running them, and saved patches follow library changes.  It must never become a second way to build sound, a mini-language people type, or a path that runs code from a file.  What prints today is not the boundary of what the saved form may be: the direction is "both, split at the library boundary" (Open and deferred).
 
 ## Current design
+
+Saved files are read by walking the syntax tree, never by running them; a document plays the same given the same code and the same seeds.  Recorded DSL calls are today's basis for what prints.
 
 ### What it prints
 

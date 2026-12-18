@@ -12,7 +12,7 @@
 
 ## Intent
 
-In his words: "The module support is because the mechanics are already there and for nostalgia's sake rather than being actually practical, so imperfection is OK, but fun is mandatory."  A module becomes ordinary mb-sound pieces (tracks, clips, scenes, a flow, a sampler instrument) that play, render, save, and remix like anything else; the importer translates and the library plays.  Never a tracker mixer or replay engine beside the Session: the Player only records what the replay routine would do, tick by tick.
+In his words: "The module support is because the mechanics are already there and for nostalgia's sake rather than being actually practical, so imperfection is OK, but fun is mandatory."  A module becomes ordinary mb-sound pieces (tracks, clips, scenes, a song form, a sampler instrument) that play, render, save, and remix like anything else; the importer translates and the library plays.  Never a tracker mixer or replay engine beside the set: the importer only records what the original replay would do, tick by tick.
 
 ## Current design
 

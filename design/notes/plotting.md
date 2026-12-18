@@ -15,9 +15,11 @@
 
 ## Intent
 
-All of mb-sound's plots drawn in-process in Ruby from Numo arrays, with "a few variations" and "a good architecture for scales axes legends etc." (his words, when he asked to "bump up the priority of our custom plotting code and remove gnuplot usage"): one grammar of graphics feeding terminal text, SVG, PNG, and inline images, deterministic so specs compare output exactly, and fast enough for live panes ("a two-waveform gnuplot-based plot ... at over 90fps in Konsole. So let's get aggressive").  Never an external plotting process again, and never a second plot engine for the UI: panes draw the same charts through `Plot::Live`.  The generic plot files stay separable from mb-sound (a future mb-plot gem).
+Every picture mb-sound draws of sound comes from its own Ruby code, with "a few variations" on "a good architecture for scales axes legends etc." (his words, when he asked to "bump up the priority of our custom plotting code and remove gnuplot usage"): one grammar of graphics for the terminal, files, and inline images, exact enough that tests compare pictures, and fast enough for live screens.  Never an outside plotting program again, and never a second plot engine for the UI.  The generic plotting stays separable from mb-sound, so it could become a library of its own.
 
 ## Current design
+
+Plots are drawn in-process from Numo arrays to terminal text, SVG, PNG, and inline images.  His speed reference: "a two-waveform gnuplot-based plot ... at over 90fps in Konsole. So let's get aggressive".  UI panes draw the same charts through `Plot::Live`; the generic plot files could become a future mb-plot gem.
 
 `MB::Sound::Plot` (`lib/mb/sound/plot.rb`, `lib/mb/sound/plot/`) draws every plot in mb-sound in pure Ruby, from Numo arrays, with no external process.  mb-math's gnuplot pipe (`MB::M::Plot`) is untouched but not used by mb-sound; `spec/support/no_gnuplot.rb` fails any spec that starts it (a gnuplot output race once made console plot specs flaky).  There is no gnuplot fallback: PlotMethods builds charts directly, and a `plotter` override with MB::M::Plot's `#plot` still works for the Hash-based methods.
 

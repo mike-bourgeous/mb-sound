@@ -15,11 +15,11 @@
 
 ## Intent
 
-The sampler turns recorded sound into an instrument.  A `Sample` is one immutable value (a file, a bounce, a capture) whose views cost nothing and whose edits make new audio; instruments map samples to keys the way a tracker or a hardware sampler does: slices you can see, offsets you can type, and pitch kept separate from slice, because in a jungle break the chop is the instrument.
-Voices start on the exact note-on sample, read band-limited unless a sample asks for a dirty read, and sound the same at any buffer size.
-SFZ and SoundFont 2 instruments import into the same `Sampler::Instrument` and play through the same voice, never a player of their own; loading, tables, and idle voices stay cheap enough to play live.
+The sampler turns recorded sound into an instrument.  A recording is one unchanging value whose views cost nothing and whose edits make new audio; instruments map recordings to keys the way a tracker or a hardware sampler does: slices you can see, offsets you can type, and pitch kept separate from slice, because in a jungle break the chop is the instrument.  Notes start exactly on time, read clean unless a sound asks to be dirty, and sound the same at any buffer size.  Instruments from other formats become the same instrument and play through the same voice, never a player of their own; loading and idle voices stay cheap enough to play live.
 
 ## Current design
+
+A `Sample` is a file, a bounce, or a capture; voices start on the exact note-on sample and read band-limited unless a sample asks for a dirty read; SFZ and SoundFont 2 instruments import into the same `Sampler::Instrument`; loading, tables, and idle voices stay cheap.
 
 Code: `lib/mb/sound/sample.rb` (+ `sample/slices.rb`, `onsets.rb`, `lofi.rb`), `lib/mb/sound/sampler.rb` (+ `sampler/instrument.rb`, `kernel_ruby.rb`, `sfz.rb`, `sf2.rb`, `capture.rb`), `lib/mb/sound/sampler_methods.rb` (bounce, capture_audio, sfz, chop, sampler), `lib/mb/sound/graph_node/sampler_voice.rb`, `graph_node/sampling_methods.rb` (GraphNode#bounce), `ext/mb/sound/fast_sampler/`.
 

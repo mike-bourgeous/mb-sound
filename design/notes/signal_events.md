@@ -15,11 +15,13 @@ Moments in a waveform's shape as signals and notes: `ev = sig.detect(lookahead: 
 
 ## Intent
 
-In his words: "a trigger generator for events like zero crossings, peaks between crossings (has to operate with some latency to get absolute peaks of course), etc.  The initial idea came from modeling the behavior of a damaged woofer cone, with pieces of cone material flapping on the changes in direction, and wind rushing through holes in the cone at the midpoint of travel, but it could be used much more broadly."  It is on the original roadmap (GitHub #64: "Zero-crossing and peak detectors that generate single sample impulses to feed into convolution etc.").
+In his words: "a trigger generator for events like zero crossings, peaks between crossings (has to operate with some latency to get absolute peaks of course), etc.  The initial idea came from modeling the behavior of a damaged woofer cone, with pieces of cone material flapping on the changes in direction, and wind rushing through holes in the cone at the midpoint of travel, but it could be used much more broadly."
 
-Moments of a waveform's shape become signals, notes, and voices from one Detector core, with the same events at any buffer size.  Never a second detector for a new feature: the bundle, the notes adapter, `find`, the torn woofer, and wavesets all run `SignalEvents::Detector`.  Latency is accepted: the default lookahead, 50 ms, catches every half-cycle down to 20 Hz, and he expects to use it on recorded or coded tracks more than live.
+Moments in a waveform's shape become signals, notes, and voices, the same at any buffer size, from one detector shared by every feature that needs one.  Finding a moment may take a little latency, which is fine: he expects to use it on recorded or coded tracks more than live.
 
 ## Current design
+
+It is on the original roadmap (GitHub #64: "Zero-crossing and peak detectors that generate single sample impulses to feed into convolution etc.").  The bundle, the notes adapter, `find`, the torn woofer, and wavesets all run `SignalEvents::Detector`; the default lookahead, 50 ms, catches every half-cycle down to 20 Hz.
 
 ### The Detector core
 

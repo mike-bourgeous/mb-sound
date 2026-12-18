@@ -13,7 +13,7 @@
 
 ## Intent
 
-The plan layer makes the graphs people write cheaper to run without changing what they are.  It is an optimizer, never a second engine: the samples are the graph's own bit for bit, the user's graph, its drawings, and its node state stay as written, and a plan can be dropped at any block boundary, so it can be on everywhere and off for any question.  A node it can't describe exactly stays a boundary rather than being approximated, and plans keep no steady-input shortcuts, so a voice's cost doesn't depend on its inputs holding still and the worst case is the case measured.  (Intent proposed from the note's design.)
+The plan layer makes the graphs people write cheaper to run without changing what they are.  It is an optimizer, never a second engine: the samples are the graph's own bit for bit, the graph as written, its drawings, and its state stay as they are, and optimizing can stop at any moment, so it can be on everywhere and off for any question.  What it can't describe exactly is left alone rather than approximated, and it takes no shortcuts while inputs hold still, so a voice's cost doesn't depend on what it is fed and the worst case is the case measured.
 
 ## Current design
 

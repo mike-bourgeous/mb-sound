@@ -13,9 +13,11 @@
 
 ## Intent
 
-Every C kernel has a Ruby mirror beside it, and one switch decides which runs, everywhere at once.  The mirror is the readable reference for what the C computes, a full-Ruby mode for debugging and teaching, and the oracle check mode compares C against, so C bugs and mirror drift both surface in specs.  His rule for switches: "I'd generally prefer avoiding split realities.  Change something once across the board."  Never a per-subsystem environment variable, keyword, or class flag for picking C or Ruby, and never a C call from lib/ that the switch can't reach.
+Every C kernel has a Ruby mirror beside it, and one switch decides which runs, everywhere at once.  The mirror is the readable reference for what the C computes, a full-Ruby mode for debugging and teaching, and the oracle the C is checked against, so C bugs and drift between the two both surface in tests.  His rule for switches: "I'd generally prefer avoiding split realities.  Change something once across the board."  There is never a separate way per subsystem to pick C or Ruby, and never a C call the switch can't reach.
 
 ## Current design
+
+Ruled out: a per-subsystem environment variable, keyword, or class flag for picking C or Ruby, and a C call from lib/ that the switch can't reach.
 
 ### One switch
 

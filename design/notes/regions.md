@@ -13,9 +13,11 @@
 
 ## Intent
 
-A lane of audio placed on the timeline, as a DAW's audio events are: each region a piece of a Sample at a position, with offset, length, gain, and fades, played exactly where the timeline says, also after a seek or a launch in the middle.  It is a library node that any answer to the timeline question can wrap (a clip kind, a first-class timeline, an importer's output), so importers render through it instead of an engine of their own; it never becomes an editor or a parallel timeline.  (Intent proposed: the note had no statement of purpose beyond "supporting library work" for the .acd importer.)
+Audio placed on a timeline, as in a DAW: pieces of recordings at positions, each with its own offset, length, gain, and fades, played exactly where the timeline says, also when playback jumps or starts in the middle.  It is a library piece that any future form of the timeline can use, so imported projects play through it instead of an engine of their own; it never becomes an editor or a timeline of its own.
 
 ## Current design
+
+The note began as "supporting library work" for the .acd importer.  A region is a piece of a Sample at a position, and the region node can be wrapped by any answer to the timeline question (a clip kind, a first-class timeline, an importer's output).
 
 ### A node, not a clip kind
 

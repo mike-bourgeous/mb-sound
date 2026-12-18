@@ -14,9 +14,11 @@ The summary block above feeds the generated index (`design/notes/README.md`, `ra
 
 ## Intent
 
-(Proposed.)  Numbers in mb-sound say what they are: a frequency, a level, a length, a phase, or a pitch step is a tagged value made from a plain Ruby number (`440.hz`, `-6.db`, `2.bars`, `0.25.cycles`, `7.st`), and each kind has one reading everywhere it is accepted, so a bare number never means dB in one method and a gain in the next.  Operators on signals stay signal arithmetic; values change meaning "only when type-tagged".
+Numbers in mb-sound say what they are: a frequency, a level, a length, a phase, or a pitch step is a plain Ruby number written with its unit, and each kind means one thing everywhere it is accepted, so a bare number never means decibels in one place and a gain in the next.  Arithmetic on signals stays signal arithmetic; values change meaning "only when type-tagged".
 
 ## Current design
+
+Tagged values: `440.hz`, `-6.db`, `2.bars`, `0.25.cycles`, `7.st`.
 
 ### Pitches and Decibels on Numeric
 

@@ -15,11 +15,13 @@
 
 ## Intent
 
-A screen for designing a track's sound while it plays: pick a track or node, see its parameters as knobs (live values, ranges, units, curves from Param records) with a preview of what they shape, turn them with arrow keys or MIDI and hear it at once, the code beside it.  "Every parameter should be editable in the sound design inspector; if there are challenges in that then we need a major architectural rethink" (his words; see Open and deferred, first item).  "For sound design the focus is on the oscillators, filters, and envelopes" (his words), so the voice is sorted into those sections and opens on them.
+A screen for designing a part's sound while it plays: pick a part or any piece of it, see its settings as knobs with their live values, ranges, and units and a picture of what they shape, turn them from the keyboard or MIDI and hear it at once, with the code beside it.  "Every parameter should be editable in the sound design inspector; if there are challenges in that then we need a major architectural rethink" (his words; see Open and deferred, first item).  "For sound design the focus is on the oscillators, filters, and envelopes" (his words), so a voice is sorted into those sections and opens on them.
 
-It reads the live graph and renders through copies of it, never a second engine; every change is a console line (journaled, undoable, in the take); previews never make the live render thread late.  Patches are built up from nodes, so a preview works for any graph, not a list of known instruments.
+It reads the live sound and previews through copies of it, never a second engine; every change is a console line, kept, undoable, and in the take; previews never make the music late.  Previews work for any sound built from the library's pieces, not a list of known instruments.
 
 ## Current design
+
+Knobs take their ranges, units, and curves from Param records and turn with arrow keys or MIDI; every change is journaled.
 
 ### Using it
 

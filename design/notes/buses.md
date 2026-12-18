@@ -18,7 +18,7 @@ The summary block above feeds the generated index (`design/notes/README.md`, `ra
 
 ## Intent
 
-Buses are where effects are shared and parts are grouped: "bus and send should be the same thing unlike in some DAWs", so a bus is one concept, a named chain that players reach with a level or with all their sound.  Long delay and reverb tails come through effect sends rather than delay discovery.  Pre-fader sends ("also very important") play audio into an effect without the dry sound, and sidechains read any part anywhere.  Stems use "final versions of stems through all non-mastering processing".  Buses must never become a second mixer beside the Session's strips: they reuse the master's chain machinery and the strips' faders, mutes, and knobs.
+Buses are where effects are shared and parts are grouped: "bus and send should be the same thing unlike in some DAWs", so a bus is one concept, a named chain that parts reach with some of their sound or all of it.  A part can feed an effect without being heard dry ("also very important"), any part can key another's dynamics, and stems come out as "final versions of stems through all non-mastering processing".  Buses must never become a second mixer beside the set's own channels: they reuse its faders, mutes, knobs, and chains.
 
 ## Current design
 

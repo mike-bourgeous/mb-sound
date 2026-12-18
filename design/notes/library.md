@@ -15,7 +15,7 @@ Every named thing (presets at every scale: effects, instruments, kits, clips, ge
 
 ## Intent
 
-"Presets at every scale": every named thing that makes or shapes sound (an effect, instrument, kit, clip, generator, master, set) is one frozen entry in one index, found by name, by words, or through short heads, and used like any node.  The library is where sounds are found, tried by ear, tuned, saved, and shared, so entries say what they sound like, a song never changes sound silently (pins), a save never replaces without `save!`, and files load without running them.  It never becomes a second engine or registry beside the DSL: entries build from the same nodes and DSL methods as everything else, and instruments never look ahead on their input (humanize and swing belong on a generator or a saved stream rack).
+"Presets at every scale": every named thing that makes or shapes sound, from one effect to a whole set, is one entry in one library, found by name, by description, or in a few keystrokes, and played like any other sound.  The library is where sounds are found, tried by ear, tuned, saved, and shared, so entries say what they sound like, a song never changes sound behind his back, a save never replaces something unless he asks, and files load without running them.  It never becomes a second engine beside the DSL: entries build from the same pieces as everything else, and an instrument never looks ahead on its input.
 
 ## Current design
 

@@ -14,9 +14,11 @@
 
 ## Intent
 
-Turn any Sample into clouds, freezes, and loops that play at any tempo: grains and the four families of time-stretching (cyclic, spectral, Paulstretch, slices) as Sample edits and GraphNodes, built on the sampler's band-limited levels rather than a reader of their own.  A stretch keeps what makes the sound itself: its level, its attacks, its waveform where a later stage can hear it, and seamless loops.  A time-stretched loop never changes pitch through a tempo change ("no pitch changes unless the loop explicitly uses pitch instead of time stretching to keep time"), and a tempo change never stalls the render thread; where two methods sound alike, the one best for CPU and playability wins.
+Turn any recording into clouds, freezes, and loops that play at any tempo: grains and time-stretching as edits and sound sources built on the sampler, never a reader of their own.  A stretch keeps what makes the sound itself: its level, its attacks, its waveform where a later stage can hear it, and seamless loops.  A stretched loop never changes pitch when the tempo changes ("no pitch changes unless the loop explicitly uses pitch instead of time stretching to keep time"), and a tempo change never makes the music stall; where two methods sound alike, the one best for CPU and playability wins.
 
 ## Current design
+
+Time-stretching comes in four families (cyclic, spectral, Paulstretch, slices), as Sample edits and GraphNodes built on the sampler's band-limited levels.
 
 Builds on the sampler (`sampler.md`: `Sample`, its band-limited playback levels, `fast_sampler`) and the cyclic `Sample#stretch` (`fit: :auto`).
 

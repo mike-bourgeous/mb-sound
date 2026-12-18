@@ -17,9 +17,11 @@ The summary block above feeds the generated index (`design/notes/README.md`, `ra
 
 ## Intent
 
-A phaser is a dedicated GraphNode with Params, `phaser(rate, depth:, stages:, feedback:, mix:, spread:, center:, range:)`, rather than an ad hoc `filter(:allpass, cutoff: node)` with an LFO: tempo-synced rates, signed feedback with a resonance limit, Blue Cat-style stereo spread, and knobs onto which the phaser plug-ins of his old ACID projects map (BluePhaser on a hi-hat, Blue Cat Phaser stereo and mono, VdPhazor, BassPhaserV10, an eFX Phaser).  Knobs go "from light to extreme across all the variants", and the extremes (barber poles, whistles, note-locked sweeps) are playable from gates, knobs, and notes.  It stays one node family built from the library's Tones, smoothing, and bands, never a second LFO or envelope engine.
+A phaser as an effect of its own rather than a filter wired to an LFO by hand: rates that follow the tempo, feedback that resonates without running away, stereo spread, and knobs onto which the phasers of his old projects map.  Knobs go "from light to extreme across all the variants", and the extremes (barber poles, whistles, sweeps locked to notes) are playable from gates, knobs, and notes.  It stays one family built from the library's own pieces, never a second LFO or envelope engine.
 
 ## Current design
+
+The node is `phaser(rate, depth:, stages:, feedback:, mix:, spread:, center:, range:)`, a dedicated GraphNode with Params rather than an ad hoc `filter(:allpass, cutoff: node)` with an LFO: signed feedback with a resonance limit, Blue Cat-style stereo spread, built from Tones, smoothing, and bands.  The phaser plug-ins of his old ACID projects that map onto it: BluePhaser on a hi-hat, Blue Cat Phaser stereo and mono, VdPhazor, BassPhaserV10, an eFX Phaser.
 
 ### Stages
 

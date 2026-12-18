@@ -15,7 +15,7 @@ The summary block above feeds the generated index (`design/notes/README.md`, `ra
 
 ## Intent
 
-One description of a setting's range, unit, and curve, so every control (knobs, the inspector, the surface, MIDI controllers, script options, saved documents) agrees on what a value means and how it moves.  The unit is written once ("as long as it's not ambiguous or contradictory"), and values print back as the Ruby that declared them.  It must never become a per-sample cost or a second schema beside it: every declaration form builds this one record, and checks run where values arrive.  (Proposed wording; the declaration's relation to the live value is open, below.)
+One description of what a setting means (its range, its unit, and how it moves), so every control (knobs, the inspector, the surface, MIDI controllers, script options, saved documents) agrees on what a value means and how a turn feels.  The unit is written once ("as long as it's not ambiguous or contradictory"), and values print back as the Ruby that declared them.  It must never cost anything per sample nor become a second schema beside itself: every way of declaring a setting builds this one description, and values are checked where they arrive.  How a declaration relates to the live value is open (below).
 
 ## Current design
 
