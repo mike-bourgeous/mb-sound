@@ -11,9 +11,11 @@ Texture nodes in `fast_texture` and `fast_resonator` (exact Ruby mirrors, the sa
 
 ## Intent
 
-Proposed: the building blocks of ambient and cinematic textures (rain, wind, crackle, bells, bowls, restless creatures) as library nodes, so patches stop hand-rolling them: bin/synths/ambient.rb had built the same three things by hand (`ambient_dust`, `ambient_walk`, `ambient_bowl` as a sum of pings), and the ambient persona's friction items asked for them (F2, F9, F10, F19 on `research-persona-zen` 88580e49; panel transcript on `research-persona-panel` 0c08a17d).  Every texture rebuilds from one seed and plays the same at any buffer size.  It must never become a second random engine or a second resonator beside `Resonator` and the library's seeds.
+The building blocks of ambient and cinematic textures (rain, wind, crackle, bells, bowls, restless creatures) as library pieces, so patches stop building them by hand.  Every texture rebuilds from one seed and plays the same at any buffer size.  It must never become a second source of randomness or a second resonator beside the library's own.
 
 ## Current design
+
+Why: bin/synths/ambient.rb had built the same three things by hand (`ambient_dust`, `ambient_walk`, `ambient_bowl` as a sum of pings), and the ambient persona's friction items asked for them (F2, F9, F10, F19 on `research-persona-zen` 88580e49; panel transcript on `research-persona-panel` 0c08a17d).  Textures use `Resonator` and the library's seeds.
 
 At a glance:
 
