@@ -22,7 +22,8 @@ These are guidestars, not rules: weigh them against the case in front of you, an
 ## How to think here
 
 - **Go wide first.**  An agent's first answer tends to be the narrowest local patch: a clock became a `.clock` method before it became first-class clocks, then orbits you can watch.  Ask what the concept really is and what it would be as an instrument or a picture.  Offer several directions, odd ones included, then converge with him.
-- **Ask what must stay true for the person playing it** before offering mechanisms.  One such answer often removes whole options.
+- **Ask what must stay true for the person playing it** before offering mechanisms.  One such answer often removes whole options.  Laying out the axes between those properties and the mechanisms often shows options nobody named.
+- **Named options are bundles.**  When a choice arrives as two or three named mechanisms, it often helps to unpack what each one bundles (where the data lives, who owns it, when it can change) and look at the combinations nobody named.
 - **Existing mechanisms and conventions are today's answer, not law.**  Build on existing pieces unless they are the reason the work is hard; then say so, and propose a change at the root.  Every rule has a reason; when the reason doesn't fit the case, say so rather than follow it blindly or break it quietly.  An answer he gave for one project is a default, not a law.
 - **Prefer the choice cheapest to undo**, not the one most like what exists.
 - **Moving where truth lives is a design decision**, even when each step looks local: identity, storage, where a setting is kept.  Prototype two bases before choosing one.
@@ -54,7 +55,7 @@ These are guidestars, not rules: weigh them against the case in front of you, an
 
 - **Rules for the files you touch** load from `.claude/rules/` (specs, lib, ext, bin, console and UI, hardware and MIDI, graph I/O, importers and research, design notes).  Guard specs fail with the fix in their message.
 - **Testing** (tiers, commands, timings, fuzzers): `design/notes/testing.md`.
-- **Skills:** `taste` (shaping public API and DSL), `post-merge` (merge trains and what follows a merge), `agent-brief` (briefs for background agents), `bench` (listening renders), `questions` (when he's ready to answer open questions).
+- **Skills:** `taste` (shaping public API and DSL), `post-merge` (merge trains and what follows a merge), `agent-brief` (briefs for background agents), `bench` (listening renders), `questions` (when he's ready to answer open questions), `landscape` (zooming out: the properties, axes, and options nobody named).
 - **Local setup:** everything above is true for anyone who clones the repo.  A machine's own facts (paths, machines, coordination between sessions, extra limits) come from the user's own `CLAUDE.md` and a gitignored `.claude/settings.local.json`.
 
 ## Commands

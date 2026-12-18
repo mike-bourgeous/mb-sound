@@ -17,6 +17,8 @@ Two agent types carry the standing context (CLAUDE.md, the path rules, the hooks
 
 When unsure, or when an area has had several rounds of interaction fixes, start with `mb-explorer`: a round of options costs less than another round in the wrong frame.
 
+Before choosing a design's basis, a fresh-context reader (only the question and the code, none of the history) can show what the current framing hides; worth it for anything that will take more than a round.
+
 ## Template
 
 ```markdown
