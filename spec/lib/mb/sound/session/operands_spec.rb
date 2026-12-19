@@ -120,6 +120,19 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
       expect(s.knob_named(:"op/lp4/resonance/lfo.amount").value).to be_within(1e-9).of(0.25)
     end
 
+    it 'keeps the driven parameter\'s unit and range on a chain\'s knob (an LFO range on resonance is no frequency)' do
+      # (ux-test of live knobs M3, bug 1: the base's declaration came from
+      # the name `base`, a frequency setting: 0.35..20000 Hz, exp)
+      s = track_session
+      k = s.knob_named(:"op/lp4/resonance")
+      expect(k.spec.unit).to be_nil
+      expect([k.range.begin, k.range.end]).to eq([0.0, 1.0])
+      MB::Sound::Session.with_context(session: s) { s.turn(:"op/lp4/resonance", 0.2) }
+      s.process_buffer
+      expect(k.value).to be_within(1e-9).of(0.2)
+      expect(s.knob_named(:"op/lp4/cutoff").spec.unit).to eq('Hz')
+    end
+
     it 'makes a panel knob passed through arithmetic a cable named by the knob, around the inner knob (a macro of cables)' do
       MB::Sound.rewind
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)

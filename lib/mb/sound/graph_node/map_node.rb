@@ -256,7 +256,10 @@ module MB
         def amount = @amount
 
         # The base's declaration: Hz for a pitch curve, else a guessed range
-        # around the written value.
+        # around the written value (no name's: `base` is a frequency's
+        # setting elsewhere, which gave a resonance 0.35..20000 Hz; ux-test
+        # of live knobs M3, bug 1).  A container gives a chain's base the
+        # declaration of the parameter it drives (Container#adopt_chain).
         def base_declaration
           v = @base.is_a?(Numeric) ? @base : nil
           if @curve == :pitch
@@ -265,7 +268,7 @@ module MB
             hi = [20000.0, hz].max
             (lo.hz..hi.hz).at(hz.hz)
           else
-            MB::Sound::Param.value_range(:base, v || 0.0)[0]
+            MB::Sound::Param.fit_range(MB::Sound::Param.guess_range(v || 0.0), v || 0.0)
           end
         end
 

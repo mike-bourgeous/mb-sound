@@ -586,8 +586,10 @@ module MB
 
         # One declared parameter +d+ of +node+ at +path+: an alias for a
         # knob passed in, a cell for a number, a map node chain's cells by
-        # their cable paths, or a signal (nothing to turn).
-        def adopt_param(node, d, path, kind, done, replan)
+        # their cable paths, or a signal (nothing to turn).  +param+ is the
+        # cell's declaration when it isn't +d+'s (a map node's base is the
+        # parameter the chain drives: see #adopt_chain).
+        def adopt_param(node, d, path, kind, done, replan, param: nil)
           v = node.declared_value(d.name)
           return if v.nil?
 
@@ -596,7 +598,7 @@ module MB
           if o.nil? && !@inner
             # (a panel-only container: only the chains a with reaches)
             m = map_node_of(v)
-            adopt_chain(m, path, kind, done, replan) if m
+            adopt_chain(m, path, kind, done, replan, param || d.param_for(node)) if m
             return
           end
           unless o.nil?
@@ -606,7 +608,7 @@ module MB
               raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
             end
             if v.is_a?(Numeric)
-              k = cell(path, d.param_for(node), o.to_f, kind, base: v.to_f)
+              k = cell(path, param || d.param_for(node), o.to_f, kind, base: v.to_f)
               node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
               note(path, kind, k, node, d)
               return
@@ -618,11 +620,11 @@ module MB
           if (k = GraphNode::Declared.knob_of(v))
             note(path, :alias, k, node, d, panel: true)
           elsif (m = map_node_of(v))
-            adopt_chain(m, path, kind, done, replan)
+            adopt_chain(m, path, kind, done, replan, param || d.param_for(node))
           elsif v.respond_to?(:sample)
             note(path, :signal, nil, node, d)
           elsif v.is_a?(Numeric)
-            k = cell(path, d.param_for(node), v.to_f, kind)
+            k = cell(path, param || d.param_for(node), v.to_f, kind)
             node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
             note(path, kind, k, node, d)
           end
@@ -630,8 +632,12 @@ module MB
 
         # A map node chain driving parameter +path+: the innermost base is
         # the parameter's knob (+path+), and each map node a cable named
-        # by its source (+path+/env, its amount +path+/env.amount).
-        def adopt_chain(m, path, kind, done, replan)
+        # by its source (+path+/env, its amount +path+/env.amount).  The
+        # knob keeps the driven parameter's declaration (+param+: its range
+        # and unit, lp4's resonance 0..1), whatever the map node's base
+        # would guess (ux-test of live knobs M3, bug 1: a resonance written
+        # `lfo.at(0.1..0.6)` got a knob of 0.35..20000 Hz).
+        def adopt_chain(m, path, kind, done, replan, param = nil)
           names = Hash.new(0)
           while m
             done[m] = true
@@ -642,7 +648,7 @@ module MB
             m.container_path ||= Name.join(@name, cable)
             adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan)
             inner = map_node_of(m.base)
-            break adopt_param(m, m.declared[:base], path, kind, done, replan) unless inner
+            break adopt_param(m, m.declared[:base], path, kind, done, replan, param: param) unless inner
             m = inner
           end
         end
