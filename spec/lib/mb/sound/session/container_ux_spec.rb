@@ -194,6 +194,16 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect(f.resonance).to be_a(MB::Sound::GraphNode::Knob::Reader)
     end
 
+    it 'lists live cables among what a re-run kept' do
+      t = live_session
+      graph = -> { (MB::Sound::C3.saw + MB::Sound::E3.saw.named(:sw2)).lp4(1200).named(:f).at(-18.db) }
+      run(t) { bg :pad, graph.() }
+      t.process_buffer
+      run(t) { turn :"pad/f/cutoff", 400.hz; wire :"pad/f/cutoff", 0.25.hz.lfo, 2.oct }
+      t.process_buffer
+      expect(said { run(t) { bg :pad, graph.() } }).to include(':pad kept your edits: f/cutoff 400.hz, f/cutoff/lfo (a live cable)')
+    end
+
     it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do
       s = designed
       run(s) { turn :"lead/fdecay", 1.n8, smooth: 0 }
