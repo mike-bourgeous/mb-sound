@@ -51,9 +51,12 @@ module MB
           k
         end
 
-        # Says +text+ on the console (a learn found its control).
+        # Says +text+ on the console (a learn found its control), from a
+        # thread of its own: the layer runs on the render thread, which
+        # never writes to the terminal.
         def controls_say(text)
-          Internal.console_puts(text) if MB::Sound.live?
+          return unless MB::Sound.live?
+          Thread.new { Internal.console_puts(text) }.name = 'controls say'
         end
 
         private

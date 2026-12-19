@@ -77,6 +77,7 @@ module MB
           @slots = {}
           @span_sound = nil # (the sound bindings, once a span: #sound_for)
           @span_armed = nil # (the armed tracks, once a span: #focus_track)
+          @said = Set.new # (what #once said)
         end
 
         # Adds or changes device +name+ (a Session MIDI input's name;
@@ -96,6 +97,7 @@ module MB
             d.freeze
             @devices = @devices.merge(name => d).freeze
             @slots.clear
+            @said = Set.new
             # (set bindings made before the device came, a set document's:
             # their controls, takeover, and switches from its profile now)
             @set = @set.map { |b|
@@ -253,6 +255,13 @@ module MB
           end
 
           return nil unless ctrl&.slot && dev
+          unless focus_track(dev)
+            # (said once a device until its focus changes: a knob that turns
+            # nothing says why)
+            once([name, :focus], "#{name} #{ctrl.name}: no track plays from #{name} (arm :lead, input: #{name.inspect}), so its knobs and sliders turn nothing; " \
+                                 "or surface #{name.inspect}, follow: :design")
+            return nil
+          end
           t = slot_target(dev, ctrl) or return nil
           Binding.new(layer: :profile, device: name, address: ctrl.address, target: t, takeover: ctrl.motor ? :jump : :pickup, button: ctrl.button, control: ctrl)
         end
@@ -319,6 +328,13 @@ module MB
 
         def say(text)
           @session.respond_to?(:controls_say) ? @session.controls_say(text) : nil
+        end
+
+        # Says +text+ once for +key+ (until the device changes: #device).
+        def once(key, text)
+          return if @said.include?(key)
+          @said << key
+          say(text)
         end
 
         def state(device, address) = (@state[[device, address.key]] ||= {})
