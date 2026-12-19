@@ -255,7 +255,9 @@ module MB
 
         # A parameter's value for this buffer: a number, or the node's
         # buffer fitted to +count+ (padded with its last value; a node that
-        # ended keeps its last value).
+        # ended keeps its last value).  A knob that held one number for the
+        # whole buffer gives that number (the double, as the number written
+        # in its place; GraphNode::Held.exact_value, as plans read it).
         def read(key, value, count)
           return value if value.is_a?(Numeric)
 
@@ -264,6 +266,10 @@ module MB
 
           data = data.real if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
           @last[key] = data[-1].to_f
+
+          if data.length >= count && (held = Held.exact_value(value))
+            return held
+          end
 
           if data.length > count
             data = data[0...count]

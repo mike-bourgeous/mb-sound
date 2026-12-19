@@ -611,6 +611,13 @@ module MB
           def kept? = kind == :panel || kind == :named
 
           def role? = kind == :role
+
+          # True for a cell made from a number the code wrote at a declared
+          # parameter (Session::Container#cell: a named or role path), which
+          # plans and nodes read as that number while it holds
+          # (GraphNode::Held.exact?); a panel cell is the instrument's knob,
+          # read as knobs are.
+          def literal? = kind == :named || kind == :role
         end
 
         # The knob's Cell, or nil (see Cell).

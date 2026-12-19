@@ -220,8 +220,10 @@ module MB
             ]
           end
 
+          # (a holding knob's register gives its number, as in C, so the
+          # kernel's number paths run: GraphNode::Held)
           def run_ruby(env, count)
-            par = ->(v) { v.is_a?(Const) ? v.parts[0] : env.fetch(v) }
+            par = ->(v) { number_or_buffer(env, v) }
             drive = @drive.nil? ? @filter.drive : par.(@drive)
             env[@dst] = @filter.dynamic_process(Numo::SFloat.cast(env.fetch(@a)).dup, cutoff: par.(@cutoff), resonance: par.(@resonance), drive: drive)
           end
