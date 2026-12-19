@@ -154,7 +154,7 @@ Specs send real messages through a private JACK dummy server (`spec/support/jack
 
 ### Knobs and MIDI
 
-`GraphNode::Knob#listen(stream)` (`arrangement.md` Knobs) reads controller Events once per Session span (a `Stream` reader; moves on the exact frames of their event times, `Rational` stream time), follows its `cc` or `#learn`s the next controller moved, with `:pickup` (wait until the controller passes the knob) or `:jump` takeover.  A knob's `cc` may also be an RPN, NRPN, or 14-bit pair (below).  Console `learn :cut`, `knob :cut, ..., cc: 74` use `Session#knob_midi`, the session's default MIDI input (live input attached on first use); Sessions journal controller gestures (`:cc`) and takes replay the moves.
+`GraphNode::Knob#listen(stream)` (`arrangement.md` Knobs) reads controller Events once per Session span (a `Stream` reader; moves on the exact frames of their event times, `Rational` stream time), follows its `cc` or `#learn`s the next controller moved, with `:pickup` (wait until the controller passes the knob) or `:jump` takeover.  A knob's `cc` may also be an RPN, NRPN, or 14-bit pair (below).  Console `learn :cut`, `knob :cut, ..., cc: 74` use `Session#knob_midi`, the session's default MIDI input (live input attached on first use); Sessions journal controller gestures (`:cc`) and takes replay the moves.  Since live knobs M2 a Session's own inputs reach knobs through the controller layer (control_surface.md, "The controller layer"): a knob's `cc:` is the sound's binding there, `learn` makes a set binding (`assign` lines in set documents), and one event moves one binding; `Knob#listen` remains for a knob reading a stream outside the Session's inputs (`knob_midi` set to one, `learn :x, stream:`).
 
 ### SysEx dumps
 

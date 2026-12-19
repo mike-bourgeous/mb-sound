@@ -1926,12 +1926,27 @@ module MB
     Help.topic :knobs, 'Knobs and snapshots', group: :perform do
       about <<~TEXT
         Named values that graphs read (`knob(:cut)`) and you turn, with
-        ramps, launch points, MIDI learn (`learn :cut` takes the next
-        controller moved, `unlearn :cut` forgets it; `ui.show
-        :midi_cc_history` lists controllers as they move, named), snapshots,
-        and crossfades.  An NRPN or RPN moved is learned as itself at full
+        ramps, launch points, MIDI learn, snapshots, and crossfades.
+
+        MIDI learn: `learn :cut` (or a parameter, `learn
+        :"pad/filter/cutoff"`) binds the next panel control moved on any
+        device (a keyboard's knob or slider, a BCF2000 fader, a controller
+        on the default input); `unlearn :cut` forgets it.  It is the set's
+        binding, saved with the set as an `assign` line naming what was
+        learned (`assign :"pad/filter/cutoff", cc: 24, input: "KRONOS"`;
+        type one to name a controller outright, channels counting from 1:
+        `assign :cut, nrpn: 129, channel: 16`), and it wins over the
+        sound's own controller (`cc:` in its code, `bind_cc :cut, 74`) and
+        over a device's columns (`help :surface`).  One move turns one
+        thing.  A control without a motor picks the value up (it moves
+        nothing until it passes where the value is); a motor fader jumps
+        and is moved when another hand turns its value.  A switch learned
+        is on while held, or `button: :toggle` on its `assign` line.
+        Play controls (keys, wheels, joystick, pedals, aftertouch) are
+        never learned.  `ui.show :midi_cc_history` lists controllers as
+        they move, named.  An NRPN or RPN moved is learned as itself at full
         14-bit resolution, by its 14-bit number as a BCF2000 shows it
-        (`cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; its MSB and LSB, `{ nrpn:
+        (`nrpn: 151`; a knob's own `cc: { nrpn: 151 }`, `cc: { rpn: 0 }`; its MSB and LSB, `{ nrpn:
         [1, 23] }`, work too and print as the number).  A controller sending 14-bit pairs (1
         with 33) is learned as itself, `cc: 1`, and follows the pair's
         14 bits once the input shows they belong together (`knobs` says
@@ -1977,7 +1992,7 @@ module MB
         energy: [0.8, over: 4] }`.  A name the track doesn't have suggests
         its knobs.
       TEXT
-      commands :knob, :knobs, :turn, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :smooth_gesture
+      commands :knob, :knobs, :turn, :snap, :snaps, :recall, :xfade, :learn, :unlearn, :assign, :unassign, :smooth_gesture
       note :arrangement
       see :sets, :now
       example 'a filter knob' do
@@ -2340,6 +2355,24 @@ module MB
         time `surface 'nano', profile: :generic, learned: :nano`: no
         motors (faders jump the value to where the hand puts them), no
         lights.
+        A keyboard is a hand on the same panel: `surface 'KRONOS',
+        profile: :kronos` gives each of its controls a role.  Its keys,
+        joystick, vector joystick, ribbon, SW1/SW2, damper, foot switch,
+        foot pedal, and aftertouch play the track armed on it (`arm :lead,
+        input: 'KRONOS'`), as sources (`v.mod`, `midi.cc(1)`); its knobs and
+        sliders turn that track's panel, slider N and knob N on column N
+        (the track's knobs in the order its code made them), picking a
+        value up (no motors: nothing moves until the control passes the
+        value); its sixteen switches are learned (`learn`).  `surface
+        'KRONOS', follow: :design` turns DESIGN's track instead (or a
+        track's name); `roles: { ribbon: :panel }` re-roles a control.  A
+        set binding (`learn`, `assign`) wins over the sound's own `cc:`,
+        which wins over a device's columns: one move turns one thing.  On
+        the BCF2000 `learn :x` then a fader or encoder (columns 1-7)
+        binds it, and that column shows and turns :x from then on.  The
+        KRONOS profile is from memory, not yet checked on the unit: its
+        knobs send cc 22-29, sliders cc 102-109, switches cc 110-117 and
+        85-90, 14, 15 here.
         DESIGN, the first focus: the track `design :bass` shows (or
         `surface.focus :design, track: :bass`) on the controls, one
         inspector section a page (page keys 1-4: SOURCE FILTER AMP MOD,
