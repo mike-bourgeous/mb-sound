@@ -1188,6 +1188,9 @@ module MB
       #
       #     play 220.hz.saw.at(adsr(0.01, 0.3, 0.5, 0.4, hold: 1))
       def at(amplitude)
+        if amplitude.is_a?(Range) && (mapped = GraphNode::MapNode.at_range(self, amplitude))
+          return mapped
+        end
         if amplitude.is_a?(GraphNode)
           return super if @started || phasor? || @in_or_at
           return gain(amplitude) if @out_gain.nil?

@@ -125,6 +125,23 @@ module MB
       include GraphNode::SampleRateHelper
       node_traits memory: :short, idle_check: :sleep_ready?
 
+      # Declared parameters (live knobs M1a; GraphNode::Declared): the
+      # attack, decay, and release times and the sustain level of an ADSR
+      # envelope, as given (a NoteEnvelope's times before GM2 scaling).  In
+      # a container each is a cell the envelope reads (times as nodes of
+      # seconds, through the GM2 scaling a NoteEnvelope applies).  A
+      # multi-segment envelope declares none of them here (nil: no cell);
+      # its segments become a family later (plan.md M5).
+      include GraphNode::Declared
+      param :attack, -> { (0.0001.seconds..10.0.seconds).at(0.01.seconds) }, role: :time, clamp: false,
+        description: 'Attack time', read: -> { declared_time(0) }, write: ->(n) { set_time(@names[0], n) }
+      param :decay, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false,
+        description: 'Decay time', read: -> { declared_time(1) }, write: ->(n) { set_time(@names[1], n) }
+      param :sustain, -> { (0.0..1.0).at(0.7) }, role: :level, description: 'Sustain level (of the peak)',
+        read: -> { multi? ? nil : @levels[@names[@release_node - 1]] }, write: ->(n) { set_level(@names[@release_node - 1], n) }
+      param :release, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false,
+        description: 'Release time', read: -> { declared_time(@release_node) }, write: ->(n) { set_time(@names[@release_node], n) }
+
       # Seconds a choke takes to release to 0 (linearly).
       CHOKE_TIME = 0.003
 
@@ -1782,6 +1799,22 @@ module MB
       def segment_seconds(source)
         return nil if source.node? && source.tempo_node.nil?
         Length.seconds(source.length, sample_rate: @sample_rate).to_f
+      end
+
+      # Segment +index+'s time as given for the declared parameters (a
+      # NoteEnvelope's before GM2 scaling; see #preview_time_source): a
+      # number of seconds or a node, else nil (a multi-segment envelope, or
+      # a time in tempo lengths, which isn't live yet).
+      def declared_time(index)
+        return nil if multi?
+        name = @names[index]
+        t = respond_to?(:base_times, true) && @base_times&.key?(name) ? @base_times[name] : @times[name].length
+        return t.to_f if t.is_a?(Numeric)
+        return t if t.respond_to?(:sample) && !t.is_a?(MB::Sound::Length)
+        if (t.is_a?(MB::Sound::Length::Seconds) || t.is_a?(MB::Sound::Length::Samples)) && t.fixed?
+          return MB::Sound::Length.seconds(t, sample_rate: @sample_rate).to_f
+        end
+        nil
       end
 
       # Checks a level parameter: a number or graph node (a sampler branch).

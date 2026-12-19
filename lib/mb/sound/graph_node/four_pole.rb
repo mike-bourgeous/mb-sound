@@ -17,6 +17,26 @@ module MB
         include SampleRateHelper
         node_traits memory: :short
 
+        # Declared parameters (live knobs M1a; see GraphNode::Declared): in a
+        # container each is a cell the filter reads per sample, turned
+        # without a re-plan.  The drive is the saturation level (0 linear;
+        # Filter::FourPole), a cell in the kernel's live-drive mode, kept at
+        # least MIN_LIVE_DRIVE in the modes that always saturate, as #lp4
+        # keeps a live drive.
+        include Declared
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, description: 'Cutoff frequency'
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: 'Resonance (1 at the edge of self-oscillation)'
+        param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
+          description: 'Saturation level: tanh(drive x) / drive (0 linear)',
+          read: -> { @drive || @filter.drive.to_f },
+          write: ->(node) {
+            if @filter.self_oscillate? || @filter.drive_mode != :input
+              node = node.aclip(MB::Sound::Filter::FourPole::MIN_LIVE_DRIVE, Float::INFINITY)
+            end
+            @drive = node.get_sampler
+            check_rate(@drive)
+          }
+
         # The MB::Sound::Filter::FourPole holding the state and options (not
         # +filter+, which is the DSL method that adds another filter).
         def kernel_filter = @filter
@@ -40,9 +60,9 @@ module MB
           @filter = filter
           @filter.sample_rate = @sample_rate if @filter.sample_rate != @sample_rate
 
-          @cutoff = self.class.param(cutoff, 'Cutoff', pitch: true)
-          @resonance = self.class.param(resonance, 'Resonance')
-          @drive = drive.nil? ? nil : self.class.param(drive, 'Drive')
+          @cutoff = self.class.coerce_param(cutoff, 'Cutoff', pitch: true)
+          @resonance = self.class.coerce_param(resonance, 'Resonance')
+          @drive = drive.nil? ? nil : self.class.coerce_param(drive, 'Drive')
           if @drive.is_a?(Numeric)
             @filter.drive = @drive
             @drive = nil
@@ -60,7 +80,7 @@ module MB
         # A parameter as a Float or a graph node's sampler branch.  With
         # +pitch+, a Pitch gives its frequency (a constant, or a node that
         # follows the tuning for Notes).
-        def self.param(value, name, pitch: false)
+        def self.coerce_param(value, name, pitch: false)
           if pitch && value.is_a?(MB::Sound::Pitch) && !value.is_a?(MB::Sound::Tone)
             value = value.constant? ? value.frequency : value.freq
           end
