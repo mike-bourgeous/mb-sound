@@ -38,8 +38,12 @@ module MB
           end
 
           panel = entry.copy(given: {}).params
+          # (a param by its track knob's name too: the init voice's reso is
+          # :"lead/resonance")
+          full = panel.keys.to_h { |n| [MB::Sound::Session::Name.param(:x, n).to_s.delete_prefix('x/').to_sym, n] }
           given = settings.to_h { |k, v|
             k = k.to_sym
+            k = full[k] if !panel.key?(k) && full.key?(k) && !v.is_a?(Hash)
             if v.is_a?(Hash)
               [k, nested(entry, k, v)]
             elsif panel.key?(k)
