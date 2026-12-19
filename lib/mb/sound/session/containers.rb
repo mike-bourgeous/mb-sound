@@ -215,7 +215,7 @@ module MB
         # nodes reading them), Tees passed through.
         def self.walk(roots)
           seen = {}.compare_by_identity
-          roots.each { |r| r.graph(include_tees: false).reverse_each { |n| seen[n] = true } }
+          roots.each { |r| r.graph(include_tees: true).reverse_each { |n| seen[n] = true } }
           seen.keys
         end
 
@@ -559,7 +559,13 @@ module MB
           lo = [r.begin, value].min
           hi = [r.end, value].max
           hi = lo + 1.0 if hi <= lo
-          param.with(range: param.typed(lo)..param.typed(hi), default: param.typed(value))
+          begin
+            param.with(range: param.typed(lo)..param.typed(hi), default: param.typed(value))
+          rescue MB::Sound::Param::Error
+            # (0 on an exponential range, an attack of 0 s: the range from 0,
+            # linear, so the code's number stays what it was)
+            param.with(range: param.typed(lo)..param.typed(hi), default: param.typed(value), curve: :linear)
+          end
         end
       end
 
