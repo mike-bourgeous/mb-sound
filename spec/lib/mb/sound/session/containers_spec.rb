@@ -226,6 +226,7 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
     end
 
     it 'starts a console player\'s unnamed parameters fresh when it plays again, listed' do
+      allow(MB::Sound).to receive(:live?).and_return(true) # (players typed at the console are containers; song scripts' aren't)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
       run(s) { bg :wah, MB::Sound::Notes.new(RIFF).hz.ramp.lp4(800) }

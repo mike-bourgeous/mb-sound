@@ -66,6 +66,17 @@ module MB::Sound
       genre: :dnb, covers: 'preset :dnb_reese on a bass line (graph document load, unison, lp4)' do
       preset :dnb_reese, midi: seq(F1, F1, R, Ab1, F1, R, Eb1, C1).n8.loop
     end
+    # Cables written in code (live knobs M1a: the map node, `around` and a
+    # typed `at(lo..hi)`): an LFO and the velocity around a cutoff, key
+    # tracking (his approval of its first render: REVIEW)
+    piece :cables, bars: 4, bpm: 120,
+      genre: :electronica, covers: 'map nodes on a cutoff: an LFO by its ends, velocity and key tracking around it (around, at(400.hz..1600.hz))' do
+      clip = seq(seq(A2, C3, E3, G3).n8.vel(1.0), seq(A3, E3, C3, G2).n8.vel(0.35)).loop
+      clip.synth(voices: 4) { |v|
+        cut = v.velocity.around(v.keytrack.around(0.25.hz.lfo.at(400.hz..1600.hz), 0.5.oct), 1.5.oct)
+        v.hz.saw.lp4(cut, resonance: 0.45) * v.amp_env(0.005, 0.25, 0.4, 0.15)
+      }.at(-12.db)
+    end
     piece :tine_keys, bars: 4, bpm: 96,
       genre: :lofi, covers: 'preset :tine_piano (FM tine, pickup drive) on soft chords' do
       preset :tine_piano, midi: (seq(A3, F3, C4, G3).n2 & seq(C4, A3, E4, B3).n2 & seq(E4, C4, G4, D4).n2)

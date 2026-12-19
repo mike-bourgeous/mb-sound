@@ -3278,8 +3278,9 @@ module MB
         init voice's fenv).  A console player is the same (`bg :wah,
         ...`, then `turn :"wah/lp4/resonance", 0.5`).  `wire
         :"lead/cutoff", 0.3.hz.lfo, 1.oct` patches an LFO around a knob
-        (the units pick the curve: octaves in pitch, dB in dB, plain
-        numbers linearly; `unwire :"lead/cutoff/lfo"` takes it out).
+        (any knob: `wire :cut, ...`; the units pick the curve: octaves in
+        pitch, dB in dB, plain numbers linearly; `unwire :"lead/cutoff/lfo"`
+        takes it out).
         `compare :lead` puts your edits at the sound's definition and live
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
@@ -3295,11 +3296,10 @@ module MB
       commands :design, :ui, :knob, :turn, :learn, :bind, :compare, :revert, :update!, :param, :wire, :unwire
       note :sound_design_ui
       see :ui, :knobs, :cue, :presets
-      example 'a console player\'s numbers by path, and a live cable' do
-        bg :try, seq(A2, E2).n8.loop.hz.ramp.at(-14.db).lp4(800, resonance: 0.3)
-        turn :"try/lp4/resonance", 0.6
-        wire :"try/lp4/cutoff", 0.3.hz.lfo, 1.oct
-        compare :try
+      example 'a live cable around a knob' do
+        knob :try_cut, (100.hz..8000.hz).at(600.hz)
+        bg :try, 55.hz.saw.at(-14.db).lp4(knob(:try_cut), resonance: 0.3)
+        wire :try_cut, 0.3.hz.lfo, 1.oct
       end
     end
 

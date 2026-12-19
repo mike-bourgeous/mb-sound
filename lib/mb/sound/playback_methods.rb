@@ -284,7 +284,7 @@ module MB
         # cells (:"wah/lp4/resonance"), and playing it again is a re-run
         # (live knobs M1a; Session::Container)
         rerun = nil
-        if name.is_a?(Symbol) && !name.to_s.include?('/') && !s.arrangement.tracks[name] && !Session::Containers.document_in?(playable.nodes)
+        if MB::Sound.live? && name.is_a?(Symbol) && !name.to_s.include?('/') && !s.arrangement.tracks[name] && !Session::Containers.document_in?(playable.nodes)
           rerun = Session::Container.say(s.container(name).define!(playable.nodes))
         end
 

@@ -577,10 +577,7 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
     pad = g.call(s, { track: :pad, node: nil })
     expect(pad.track).to eq(:pad), pad.tracks.inspect
     pad = g.call(s, { track: :pad, node: pad.nodes.index { |n| n.label == 'lp4' } })
-    # (a console player is a container: its literals are cells, turned by
-    # path, with nothing to bind; live knobs M1a)
-    expect(pad.selected.binds).not_to have_key(:resonance)
-    expect(s.knobs[:"pad/lp4/resonance"].value).to eq(0.3)
+    expect(pad.selected.binds[:resonance].reason).to include('pad plays a graph, not a patch')
   end
 
   # sound-design-2, the envelope editor: literals inside a segment list

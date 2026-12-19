@@ -1807,6 +1807,10 @@ module MB
       # a time in tempo lengths, which isn't live yet).
       def declared_time(index)
         return nil if multi?
+        # (a one-shot without a gate releases at a hold computed from its
+        # fixed times: a cell there would hold it only MIN_HOLD; one-shots
+        # wait for M5, with kits and their hold made a parameter too)
+        return nil if @gate.nil?
         name = @names[index]
         t = respond_to?(:base_times, true) && @base_times&.key?(name) ? @base_times[name] : @times[name].length
         return t.to_f if t.is_a?(Numeric)

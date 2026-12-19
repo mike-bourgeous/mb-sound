@@ -191,12 +191,15 @@ module MB
           order = Container.walk(roots)
           synths = order.grep(MB::Sound::Synth)
           inside = {}.compare_by_identity
+          # (a Synth built outside a container, a console player's: its
+          # lanes stay as they are; changing a built Synth's lanes under its
+          # idle-skipping and plan bookkeeping broke it (wavetable_song: a
+          # NoteEnvelope's GM time branch destroyed while read).  Its voices
+          # get cells when a designed track builds them, as M1b does for
+          # every track.)
           synths.each do |syn|
             graphs = syn.lane_graphs
             graphs.each { |g| g.each { |n| inside[n] = true } }
-            next if @adopted.key?(syn)
-
-            syn.lane_output_nodes.each_with_index { |outs, idx| adopt_lane(syn, outs, idx, replan: true) }
           end
           adopt_nodes(order.reject { |n| inside.key?(n) }, nil, replan: true)
           self
@@ -588,9 +591,12 @@ module MB
       #
       # Which sounds are containers in M1a (chosen overnight, 2026-12-19;
       # every track joins in M1b): a track the sound-design screen opened
-      # (`design :lead`: the voice under your hands), and a named console
-      # player whose graph loads no graph document (`bg :wah,
-      # midi.hz.ramp.lp4(800)`).  Library instruments elsewhere keep their
+      # (`design :lead`: the voice under your hands), and a named player
+      # played at the console (live) whose graph loads no graph document
+      # (`bg :wah, midi.hz.ramp.lp4(800)`; not a Synth's voices, built
+      # before the player was named: design a track for those).  Song
+      # scripts' players stay as they were (the golden set's songs moved
+      # when they were containers).  Library instruments elsewhere keep their
       # numbers as numbers, so they play bit for bit as before: a cell is a
       # knob, and plans read knobs as float32 registers until the double
       # scalar C path (Linux's pass) reads a holding cell exactly.
