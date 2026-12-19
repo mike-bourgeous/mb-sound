@@ -93,6 +93,22 @@ module MB
     class Tone
       include GraphNode
       include GraphNode::SampleRateHelper
+
+      # Declared parameters (live knobs M1a; GraphNode::Declared): a
+      # #wavetable tone's scan (0..1 across its frames; nil for other
+      # waves: no cell).  In a container it is a cell the tone reads as a
+      # scan node, turned without a re-plan.
+      include GraphNode::Declared
+      param :scan, -> { (0.0..1.0).at(0.0) }, role: :shape, place: :scan, description: 'Wavetable scan position (0 the first frame, 1 the last)',
+        read: -> { wavetable? ? (@scan || 0.0) : nil },
+        write: ->(n) {
+          if @started
+            @scan = fixup_source(n)
+            @kernel = nil
+          else
+            configure { @scan = fixup_source(n) }
+          end
+        }
       include GraphNode::Ports
       # (random phases at resets are drawn at events; noise per sample:
       # #node_traits)
