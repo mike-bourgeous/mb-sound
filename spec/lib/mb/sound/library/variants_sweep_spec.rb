@@ -12,6 +12,7 @@
 RSpec.describe('with on every library entry: its paths resolve', :aggregate_failures) do
   VARIANT_RIFF = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop
   VARIANT_GRID = MB::Sound.grid(16, kick: 'x...x...', snare: '....x...', closed_hat: 'x.x.x.x.').loop
+  VARIANT_KICK = MB::Sound.grid(16, kick: 'x...x...').loop # (a kit of one drum: fit909_kick)
 
   # Entries the quick tier covers: a graph document with a named node, a
   # genre patch, a struck instrument, the melodic 808, and two kits.
@@ -58,7 +59,7 @@ RSpec.describe('with on every library entry: its paths resolve', :aggregate_fail
 
   # Plays +entry+ on track :x for 30 buffers; returns its left channel.
   def run(s, entry, _with, design: false)
-    clip = entry.kind == :kit ? VARIANT_GRID : VARIANT_RIFF
+    clip = entry.kind == :kit ? (entry.params.keys.any? { |k| k.to_s.start_with?('snare/') } ? VARIANT_GRID : VARIANT_KICK) : VARIANT_RIFF
     MB::Sound::Session.with_context(session: s) do
       MB::Sound.track(:x, clip, entry)
       MB::Sound.design(:x) if design
