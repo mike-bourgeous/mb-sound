@@ -29,6 +29,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `**(other)` Raises this node to the power other, a number or a node (a BinaryOperation)
 - `coerce(numeric)` Lets numbers come first in signal arithmetic (`0.5 * node`; a Constant)
 - `at(amplitude)` Scales this node by a number or node, or maps -1..1 onto a Range
+- `around(base, amount, curve:)` Moves base by this node times amount, the units picking the curve
 - `abs` The absolute value of a real signal or magnitude of a complex one, antialiased
 - `aabs` The plain (aliased, exact) version of #abs
 - `real` The real part of a complex signal (a real signal passes unchanged)
@@ -267,5 +268,5 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:loudness` Loudness: loudness render bar_stats
 - `:now` Help and what is going on: help now lesson players knobs scenes tracks mutes changes markers ruby debug_dump dropouts latency
 - `:ui` Dashboard band and tiled screen: ui off pane layout keys fg jobs
-- `:inspector` Sound design: the patch inspector: design ui knob turn learn bind
+- `:inspector` Sound design: the patch inspector: design ui knob turn learn bind compare revert update! param wire unwire
 - `:hand_tune` Hand-tuning a fitted sound: tuner tune save_fit fit_saves restore_fit fit_patch ab retune refine audition

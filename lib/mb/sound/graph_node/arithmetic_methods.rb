@@ -53,8 +53,9 @@ module MB
           Multiplier.new([self, other], sample_rate: self.sample_rate)
         end
 
-        # A cable (live knobs M1a; a GraphNode::MapNode): this node moves
-        # +base+ by +amount+, along the curve the units pick: an amount in
+        # Moves +base+ by this node times +amount+, the units picking the curve.
+        #
+        # A cable (live knobs M1a; a GraphNode::MapNode): an amount in
         # octaves moves in pitch (`base * 2 ** (self * octaves)`), in dB in
         # dB, and a plain or Hz amount linearly (`base + self * amount`);
         # +curve:+ (:linear, :pitch, :db) overrides.  A track's knob passed as
