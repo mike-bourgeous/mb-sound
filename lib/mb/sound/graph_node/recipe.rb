@@ -832,7 +832,10 @@ module MB
           # place: live knobs M1a, Session::Container#to_ruby)
           # (only a designed one: an undesigned library track prints as its
           # entry and with, as a set saves it: Library::Variants)
-          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && c.inner && (code = c.to_ruby)
+          # (a kit prints as its line and turns, designed or not: its
+          # voices' knobs aren't names Ruby code can declare; ux-test of
+          # live knobs M1b, bug 2)
+          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && c.inner && !kit_track?(arr, sym) && (code = c.to_ruby)
             return code
           end
           return set_piece(arr, sym) if arr.tracks.key?(sym)
@@ -854,6 +857,12 @@ module MB
           end
           rack = session.racks[sym]
           rack ? GraphIO.dump(rack) : nil
+        end
+
+        # True if track +name+ of +arr+ plays a kit entry.
+        def kit_track?(arr, name)
+          tr = arr.tracks[name] or return false
+          Arrangement::InstrumentPatch.entry_of(tr.patch)&.kind == :kit
         end
 
         # +name+'s lines in the set document (GraphIO::SetWriter#piece), or

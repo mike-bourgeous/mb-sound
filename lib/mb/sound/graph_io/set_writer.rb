@@ -123,7 +123,7 @@ module MB
           body =
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
-              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name)
+              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name)
             elsif @session.bus_definitions.key?(name)
               buses(only: name)
             elsif @knobs.key?(name)
@@ -197,6 +197,34 @@ module MB
 
         def lit(v)
           @lit.literal(v)
+        end
+
+        # Knob +knob+'s lines (Writer#knob_lines); a library track's panel
+        # knob with a turn queued (a new instrument's knobs land at its
+        # launch, while the track line already names it) saves the value it
+        # lands at, so the set loads as the track will play (ux-test of live
+        # knobs M1b, bug 8: a swap's new instrument loaded at the old one's
+        # cutoff).
+        def knob_lines(writer, knob)
+          c = knob.cell
+          queued = nil
+          if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+            queued = @session.queued_turn_value(knob)
+          end
+          super(writer, knob, queued: queued)
+        end
+
+        # The `turn` lines of library track +name+'s live edits (its
+        # container's cells away from their definition, in their units),
+        # so `ruby :name` rebuilds what plays (the set document carries
+        # them as knob lines; ux-test of live knobs M1b, bug 3).  Empty for
+        # other tracks (their code or knob lines hold their values).
+        def edit_turns(name)
+          tr = @arrangement.tracks[name] or return []
+          return [] unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          c = @session.container?(name) or return []
+          c.panel_scan
+          c.knobs.select { |k| k.cell&.container.equal?(c) && k.edited? }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
         end
 
         # True for a cell inside a library track's sound (a node's

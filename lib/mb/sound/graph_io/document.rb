@@ -451,9 +451,9 @@ module MB
         # frame, before anything rendered it, is the knob's value (Knob#settled_value:
         # a song script's `level :vox, -14.db`, which saved as unity when
         # its document was written before a buffer rendered; track-strip-2).
-        def knob_lines(writer, knob)
+        def knob_lines(writer, knob, queued: nil)
           lines = []
-          settled = knob.settled_value
+          settled = queued || knob.settled_value
           value = settled || (knob.moving? ? knob.value : knob.target)
           if settled ? knob.moves_after_next_frame? : knob.moving?
             what = case knob.mode
