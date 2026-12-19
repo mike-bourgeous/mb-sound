@@ -176,6 +176,15 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect(k.value).to eq(1200.0)
     end
 
+    it 'prints a section as the turn and wire lines that set it as it is' do
+      s = designed
+      run(s) { turn :"lead/filter/drive", 6.db, smooth: 0; wire :"lead/filter/drive", 1.hz.lfo, 3.db }
+      s.process_buffer
+      text = said { run(s) { ruby :"lead/filter" } }
+      expect(text.lines(chomp: true)).to include('turn :"lead/filter/cutoff", 1200.hz', 'turn :"lead/filter/resonance", 0.2', 'turn :"lead/filter/drive", 6.db',
+                                                 'turn :"lead/filter/cutoff/env.amount", 2.oct', 'wire :"lead/filter/drive", 1.hz.lfo, 3.0.db')
+    end
+
     it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do
       s = designed
       run(s) { turn :"lead/fdecay", 1.n8, smooth: 0 }

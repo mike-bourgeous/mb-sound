@@ -844,6 +844,12 @@ module MB
           end
           piece = set_piece(arr, sym)
           return piece if piece
+          # (a section of a sound you are designing, :"lead/filter": the
+          # turn and wire lines that put it back as it is)
+          owner, rest = sym.to_s.split('/', 2)
+          if rest && (c = session.container?(owner.to_sym)) && (code = c.section_ruby(rest))
+            return code
+          end
           rack = session.racks[sym]
           rack ? GraphIO.dump(rack) : nil
         end

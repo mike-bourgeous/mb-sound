@@ -41,6 +41,20 @@ module MB
            *lines.map { |l| "  #{l}" }, 'end', *wires].join("\n")
         end
 
+        # A section of this sound (+rel+, :"filter" or :"lp4[1]") as the
+        # `turn` lines that set its parameters as they are now, in their
+        # units, and the `wire` lines of its live cables; nil if no
+        # parameter is under it.
+        def section_ruby(rel)
+          rel = Container.normal(rel).to_s
+          list = entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rel}/") }.uniq(&:knob)
+          return nil if list.empty?
+
+          turns = list.map { |e| "turn #{Name.join(@name, e.path).inspect}, #{e.knob.typed_text}" }
+          wires = list.flat_map { |e| e.knob.cables.map { |cb| wire_text(e.knob, cb) } }
+          [*turns, *wires].join("\n")
+        end
+
         private
 
         # A console player's code (`bg :pad, ...`): its graph with every
