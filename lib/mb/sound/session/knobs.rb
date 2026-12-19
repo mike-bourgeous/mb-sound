@@ -1141,6 +1141,13 @@ module MB
         # +follow+ (a turn's follow:) follows it as a signal instead.
         def knob_value(k, value, follow: false)
           t = Param.type_of(value)
+          unit = Param.implied_unit(k.spec, k.name) || Container.time_unit(k)
+          # (a knob that says its unit takes values in it: an amount in
+          # octaves takes 3.oct, one in dB 3.db, as `wire` and `around`
+          # take them; ux-test of live knobs M1a)
+          return value.to_octaves.to_f if unit == 'oct' && value.is_a?(MB::Sound::Interval)
+          return value.semitones.to_f if %w[st semitones].include?(unit) && value.is_a?(MB::Sound::Interval)
+          return value.db_value if unit == 'dB' && value.is_a?(MB::Sound::Decibels)
           # (a gain like -6.db turning a plain-number knob, e.g. a level:
           # the knob holds the Float gain, so set documents print a number
           # its range can read; omnibus17)
@@ -1149,7 +1156,6 @@ module MB
           # (a node tagged as a frequency, v.freq: a signal to follow)
           return value if follow || (value.respond_to?(:sample) && !value.is_a?(MB::Sound::Pitch))
           return Param.magnitude(value).to_f if t == k.spec.param.type
-          unit = Param.implied_unit(k.spec, k.name)
           return value.frequency.to_f if unit == 'Hz' && value.is_a?(MB::Sound::Pitch)
           if unit == 's' && value.is_a?(MB::Sound::Length)
             return Length.seconds(value, sample_rate: output_open? ? sample_rate : 48000, transport: @transport).to_f

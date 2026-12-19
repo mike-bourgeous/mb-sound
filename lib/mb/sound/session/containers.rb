@@ -402,6 +402,15 @@ module MB
           entries.keys
         end
 
+        # 's' if knob +k+ is passed straight into a declared time of its
+        # container (the init voice's fdecay is its filter envelope's
+        # decay): it takes musical lengths as the envelope's other times
+        # do.  Else nil.
+        def self.time_unit(k)
+          c = k.cell&.container or return nil
+          c.entries.each_value.any? { |e| e.knob.equal?(k) && e.declaration&.role == :time } ? 's' : nil
+        end
+
         def to_s
           "#<Container #{@name.inspect} #{entries.length} paths>"
         end
@@ -537,6 +546,17 @@ module MB
             @seen << path if @seen && !@seen.include?(path)
           }
           panel_cell(knob) if panel && knob
+          time_curve(knob) if panel && knob && d&.role == :time
+        end
+
+        # A panel knob passed straight into a time (fdecay) moves on the
+        # exponential curve the instrument's other times have, when its
+        # range allows one.
+        def time_curve(k)
+          r = k.range
+          return unless k.spec.curve == :linear && k.name.to_s.start_with?("#{@name}/") && r.begin.to_f > 0
+
+          k.respec(curve: :exp)
         end
 
         # A panel knob (the instrument's param, :"lead/cutoff") as a cell:

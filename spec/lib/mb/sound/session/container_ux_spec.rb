@@ -59,5 +59,33 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect(code).not_to include('restore_state', 'FIXME')
       expect(code.index('env = v.env(')).to be < code.index('amp = v.amp_env(') # (the code's order, not the carry's)
     end
+
+    it 'takes a unit value in the unit a knob says it holds' do
+      s = designed
+      run(s) { turn :"lead/fenv", 3.oct, smooth: 0 }
+      run(s) { wire :"lead/cutoff", 0.3.hz.lfo, 1.oct }
+      run(s) { turn :"lead/cutoff/lfo.amount", 2.oct, smooth: 0 }
+      run(s) { wire :"lead/filter/drive", 1.hz.lfo, 3.db }
+      run(s) { turn :"lead/filter/drive/lfo.amount", 6.db, smooth: 0 }
+      s.process_buffer
+      expect(s.knob_named(:"lead/fenv").value).to eq(3.0)
+      expect(s.knob_named(:"lead/cutoff/lfo.amount").value).to eq(2.0)
+      expect(s.knob_named(:"lead/filter/drive/lfo.amount").value).to eq(6.0)
+    end
+
+  end
+
+  describe 'friction' do
+    it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do
+      s = designed
+      run(s) { turn :"lead/fdecay", 1.n8, smooth: 0 }
+      run(s) { turn :"lead/env/attack", 1.n32, smooth: 0 }
+      run(s) { turn :"lead/glide", 1.n32, smooth: 0 }
+      s.process_buffer
+      expect(s.knob_named(:"lead/fdecay").value).to eq(0.25) # (120 BPM)
+      expect(s.knob_named(:"lead/env/attack").value).to eq(0.0625)
+      expect(s.knob_named(:"lead/glide").value).to eq(0.0625)
+      expect(s.container?(:lead).to_ruby).to match(/fdecay = param\(:fdecay, \(0\.001\.\.10\.0\)\.at\(0\.25\), curve: :exp,/)
+    end
   end
 end
