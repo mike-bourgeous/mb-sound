@@ -549,7 +549,16 @@ module MB
       #     v.cc(16, range: 200..2000)     # general purpose 1 as a cutoff
       #     v.cc(74, smooth: 30.ms)        # a slower glide
       #     v.cc(20, smooth: false)        # exact steps
-      def cc(number, range: 0.0..1.0, default: 0, name: nil, description: nil, smooth: nil)
+      #
+      # A 14-bit controller pair (`v.cc([1, 33])`) or a parameter as a
+      # knob's +cc:+ names it (`v.cc({ nrpn: 129 })`) reads like #nrpn,
+      # with +default+ in +range+'s units.
+      def cc(number, range: 0.0..1.0, default: nil, name: nil, description: nil, smooth: nil)
+        unless number.is_a?(Integer)
+          return param_control(MIDI::ParamNumber.of(number), range: range, default: default, smooth: smooth)
+        end
+        default ||= 0
+
         # (without a name, the voices' name for the controller: "Brightness"
         # for 74; control-names-1)
         control(MIDI::ControlSpec.new(number: number, range: range, default: default, name: name || CONTROL_NAMES[number], description: description), smooth: smooth)
@@ -558,6 +567,44 @@ module MB
       # A shared Notes::Control node for a MIDI::ControlSpec (see #cc).
       def control(spec, smooth: nil)
         shared(smooth_key([:cc, spec], smooth)) { Control.new(@control_stream, spec, sample_rate: @sample_rate, smooth: smooth) }
+      end
+
+      # An NRPN at full 14-bit resolution as a shared Notes::ParamControl,
+      # mapped onto +range+ along +curve+ (MB::Sound::Param::CURVES:
+      # :linear, :exp, ...), starting at +default+ (in +range+'s units; its
+      # begin if nil) and smoothed like #cc.  +number+ is the 14-bit number
+      # (0..16383, MSB times 128 plus LSB, as a BCF2000 shows it) or
+      # [msb, lsb].  The same parameter a knob follows with `cc: { nrpn:
+      # 129 }`, read straight into a graph.
+      #
+      #     play midi.hz.saw.lp4(midi.nrpn(129, range: 100..8000, curve: :exp))
+      #     midi.nrpn([1, 1])                         # the same NRPN by halves
+      def nrpn(number, range: 0.0..1.0, default: nil, curve: :linear, smooth: nil)
+        param_control(MIDI::ParamNumber.of(nrpn: number), range: range, default: default, curve: curve, smooth: smooth)
+      end
+
+      # An RPN, like #nrpn (`midi.rpn(0)` is pitch bend sensitivity).
+      def rpn(number, range: 0.0..1.0, default: nil, curve: :linear, smooth: nil)
+        param_control(MIDI::ParamNumber.of(rpn: number), range: range, default: default, curve: curve, smooth: smooth)
+      end
+
+      # A controller learned from the first one moved after this node
+      # starts playing: a plain controller as itself, an NRPN or RPN at
+      # full resolution (a Notes::ParamControl; #param says which it took).
+      # Each call is its own node, learning on its own.  Options as #nrpn.
+      #
+      #     cut = midi.learn(range: 100..8000, curve: :exp)
+      #     play midi.hz.saw.lp4(cut)                 # then move a fader
+      #     cut.param                                 # => { nrpn: 129 }
+      def learn(range: 0.0..1.0, default: nil, curve: :linear, smooth: nil)
+        ParamControl.new(@control_stream, nil, range: range, default: default, curve: curve, sample_rate: @sample_rate, smooth: smooth)
+      end
+
+      # A shared Notes::ParamControl on +param+ (a MIDI::ParamNumber).
+      private def param_control(param, range:, default:, curve: :linear, smooth: nil)
+        shared(smooth_key([:param, param, range, default, curve], smooth)) do
+          ParamControl.new(@control_stream, param, range: range, default: default, curve: curve, sample_rate: @sample_rate, smooth: smooth)
+        end
       end
 
       GM_CONTROLS.each do |name, spec|

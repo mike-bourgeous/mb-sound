@@ -156,6 +156,142 @@ module MB
         end
       end
 
+      # A decoded MIDI parameter (an NRPN, an RPN, or a 14-bit controller
+      # pair; MIDI::ParamNumber), or a controller learned from the first
+      # one moved, mapped onto +range+ along +curve+ (see Notes#nrpn and
+      # Notes#learn).  It follows the same Events a knob with that +cc:+
+      # follows: values at full 14-bit resolution (a parameter that has
+      # only sent MSBs reaches its whole range in 7 bits), and Data
+      # Increment/Decrement steps moving it 1/128 of the range each.
+      # Reset all controllers leaves it where it is.
+      class ParamControl < ChannelNode
+        # Controllers that carry RPNs and NRPNs (Data Entry, Increment,
+        # Decrement, and the selections), never learned as themselves.
+        CARRIERS = [6, 38, 96, 97, 98, 99, 100, 101].freeze
+
+        # How far one step (Data Increment/Decrement) moves the position:
+        # GraphNode::Knob::PARAM_STEP.
+        STEP = 1/128r
+
+        # The parameter followed: a MIDI::ParamNumber, a plain controller
+        # number, or nil while learning.
+        attr_reader :param
+
+        # The output Range (its begin at position 0).
+        attr_reader :range
+
+        # The curve name (MB::Sound::Param::CURVES).
+        attr_reader :curve
+
+        # +param+ is anything MIDI::ParamNumber.of takes, or nil to learn
+        # the first controller or parameter moved.  +default+ is the
+        # starting value in +range+'s units (its begin if nil).
+        def initialize(stream, param, range: 0.0..1.0, default: nil, curve: :linear, sample_rate: 48000, smooth: nil)
+          super(stream, sample_rate: sample_rate)
+          smooth_with(smooth, :control)
+          raise ArgumentError, "Range must be a Range of numbers (got #{range.inspect})" unless range.is_a?(Range) && range.begin.is_a?(Numeric) && range.end.is_a?(Numeric)
+          @scale = MB::Sound::Param::CURVES[curve] or
+            raise ArgumentError, "Unknown curve #{curve.inspect} (#{MB::Sound::Param::CURVES.keys.join(', ')})"
+          @curve = curve
+          @range = range.begin.to_f..range.end.to_f
+          @param = MIDI::ParamNumber.of(param)
+          d = default.nil? ? @range.begin : default.to_f
+          @default_position = MB::Sound::Param::Scale.position(d, @range.begin, @range.end, @scale).to_f.clamp(0.0, 1.0)
+          @default_position = 0.0 unless @default_position.finite?
+          @position = @default_position
+          @value = position_value(@position)
+          @plan_relevance_key = nil
+          @node_type_name = "Notes #{@param ? MIDI::ParamNumber.text(@param) : 'learning'}"
+          pair_on_decoder(stream)
+        end
+
+        # True while waiting for the first controller or parameter moved.
+        def learning?
+          @param.nil?
+        end
+
+        # Learns the next controller or parameter moved (see Notes#learn).
+        # Returns self.
+        def learn!
+          @param = nil
+          @node_type_name = 'Notes learning'
+          self
+        end
+
+        # Nothing for MIDI::ControlMap yet: its specs name plain
+        # controllers only.
+        def control_specs
+          []
+        end
+
+        private
+
+        def level
+          @value
+        end
+
+        def update(event)
+          return unless event.type == :cc || event.type == :param
+
+          if @param.nil?
+            learned = learned_param(event) or return
+            @param = learned
+            @node_type_name = "Notes #{MIDI::ParamNumber.text(learned)}"
+          end
+
+          want = @param
+          if want.is_a?(MIDI::ParamNumber)
+            return unless want.match?(event)
+          else
+            return unless event.type == :cc && event.note == want
+          end
+
+          if event.type == :param && event.param.step && event.value.nil?
+            @position = (@position + event.param.step * STEP).clamp(0, 1)
+          else
+            @position = event.value.to_f.clamp(0.0, 1.0)
+          end
+          @value = position_value(@position)
+        end
+
+        # What learning takes from +event+: a decoded RPN or NRPN as
+        # itself, a plain controller as its number, nil for a 14-bit pair's
+        # Event (its plain controller comes too) and the carriers.
+        def learned_param(event)
+          if event.type == :param
+            return nil if event.param.kind == :cc14
+            return MIDI::ParamNumber.new(kind: event.param.kind, number: event.note)
+          end
+          n = event.note
+          n.is_a?(Integer) && !CARRIERS.include?(n) ? n : nil
+        end
+
+        # Opts the decoder making +stream+'s parameters (the stream's own,
+        # or a live Session input's) in to a 14-bit pair (as
+        # GraphNode::Knob#pair_on_source).
+        def pair_on_decoder(stream)
+          p = @param
+          return unless p.is_a?(MIDI::ParamNumber) && p.kind == :cc14
+          d = stream.respond_to?(:param_decoder) ? stream.param_decoder : nil
+          if d.nil?
+            hub = stream.respond_to?(:source) && stream.source.respond_to?(:hub) ? stream.source.hub : nil
+            d = hub.param_decoder if hub.respond_to?(:param_decoder)
+          end
+          d&.pair(p.number)
+        end
+
+        def position_value(pos)
+          MB::Sound::Param::Scale.value(pos.to_f, @range.begin, @range.end, @scale).to_f
+        end
+
+        def reset?
+          false
+        end
+
+        def reset_value
+        end
+      end
+
       # Channel pressure (aftertouch), 0..1 (see Notes#pressure).
       class Pressure < ChannelNode
         def initialize(stream, sample_rate: 48000, smooth: nil)
