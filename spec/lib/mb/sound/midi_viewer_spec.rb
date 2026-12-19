@@ -42,6 +42,16 @@ RSpec.describe(MB::Sound::MidiViewer, :aggregate_failures) do
     expect(text).to match(/^ 70 +│ +│ +│ +│ +│ 100/)
   end
 
+  it 'sums up the chart in one line for after the screen' do
+    v, chart, = view(:ccs)
+    expect(v.summary(chart)).to eq('Charted 2 controllers on 2 channels; --no-ui ends with the table')
+    v, chart, = view(:notes)
+    expect(v.summary(chart)).to match(/\ACharted 2 notes on 2 channels(, 1 still held)?; --no-ui ends with the table\z/)
+    v, chart, = view(:notes, channel: 3)
+    expect(v.summary(chart)).to match(/\ACharted 1 note on channel 3(, 1 still held)?; /)
+    expect(described_class.new(nil, chart: :ccs, channel: 5).summary(MB::Sound::MIDI::Chart.new)).to eq('Nothing charted on channel 5')
+  end
+
   it 'takes only its charts and channels 1 to 16' do
     expect { described_class.new(nil, chart: :pads) }.to raise_error(ArgumentError, /:ccs and :notes/)
     expect { described_class.new(nil, chart: :ccs, channel: 0) }.to raise_error(ArgumentError, /1 to 16/)

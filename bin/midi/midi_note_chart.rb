@@ -18,7 +18,7 @@
 # which the chart, the log, and the plain lines all show.
 #
 # Keys (? lists them): q or Esc quits (also Ctrl-C).  A file's end ends it;
-# the chart is printed as a table when it ends.
+# then one line says what was charted (--no-ui ends with the table).
 #
 # Usage: $0 [options] [part_of_a_midi_source_name_or_midi_filename]
 #

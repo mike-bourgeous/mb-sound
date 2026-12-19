@@ -4,8 +4,8 @@ require_relative '../../support/pty_script'
 
 # bin/midi/midi_cc_chart.rb (midi-charts-1): the last value of each MIDI
 # controller on a screen of UI panes (:midi_ccs over the :midi event log) at
-# 120x40 and 80x24, q and the file's end ending it, the chart printed after
-# it, and plain lines without a terminal or with --no-ui.
+# 120x40 and 80x24, q and the file's end ending it, a summary line after
+# it, and plain lines (ending with the chart) without a terminal or with --no-ui.
 RSpec.describe('bin/midi/midi_cc_chart.rb', :aggregate_failures) do
   include PtyScript
 
@@ -38,7 +38,8 @@ RSpec.describe('bin/midi/midi_cc_chart.rb', :aggregate_failures) do
       w.write('q')
     end
     expect(status).to be_success
-    expect(after).to match(/CCs │ +0 │ +1/).and include('100') # (the chart printed after the screen)
+    expect(after).to match(/Charted \d+ controllers? on \d+ channels?; --no-ui ends with the table/) # (a line after the screen, not the table)
+    expect(after).not_to include('CCs │')
   end
 
   it 'fits 80x24, shows one channel with --channel, and ends at the end of the file' do
@@ -54,7 +55,8 @@ RSpec.describe('bin/midi/midi_cc_chart.rb', :aggregate_failures) do
       expect(text.call.lines.length).to eq(24)
     end
     expect(status).to be_success # (it exits by itself after the file)
-    expect(after).to include('120 │') # (the chart printed after it)
+    expect(after).to include('Charted 1 controller on channel 2; --no-ui ends with the table') # (a line after it)
+    expect(after).not_to include('│')
   end
 
   it 'says a terminal is too small for the chart without raising' do

@@ -43,7 +43,8 @@ RSpec.describe('bin/midi/midi_note_chart.rb', :aggregate_failures) do
       expect(text.call).to include('MIDI IN')
     end
     expect(status).to be_success # (it exits by itself after the file)
-    expect(after).to include('  9 │') # (the chart printed after it)
+    expect(after).to match(/Charted \d+ notes? on channel 1(, \d+ still held)?; --no-ui ends with the table/) # (a line after it)
+    expect(after).not_to include('  9 │')
   end
 
   it 'prints plain lines and the chart without a terminal' do
