@@ -72,7 +72,10 @@ RSpec.describe('live knobs M2 flags') do
     s.assign(:"pad/c", slider.address, input: 'KRONOS')
 
     input = s.midi_in('KRONOS')
-    input.input = device_input(sent(slider.address, 0.9, 0.01), sent(slider.address, 0.8, 0.5), sent(slider.address, 0.7, 1.0))
+    # (sweeps across 0.5, where every knob is: a control without a motor
+    # picks a value up)
+    sweep = ->(t, to) { [0.4, 0.6, to].each_with_index.map { |v, i| sent(slider.address, v, t + i * 0.01) } }
+    input.input = device_input(sweep.(0.01, 0.9), sweep.(0.5, 0.8), sweep.(1.0, 0.7))
     before = values(s, :"lead/a", :"lead/b", :"pad/c")
     render(s, 4800 * 2)
     moved = values(s, :"lead/a", :"lead/b", :"pad/c").reject { |k, v| v == before[k] }.keys
@@ -104,7 +107,7 @@ RSpec.describe('live knobs M2 flags') do
     slot = s.controls.slot_of('KRONOS', :knob1)
     expect(slot).to eq(:"lead/a")
 
-    seq = [[0.1, 0.01], [0.2, 0.05], [0.45, 0.1], [0.55, 0.15], [0.6, 0.2]]
+    seq = [[0.1, 0.01], [0.2, 0.05], [0.45, 0.1], [0.55, 0.15], [0.6, 0.18]]
     s.midi_in('KRONOS').input = device_input(*seq.map { |v, t| sent(knob.address, v, t) }, sent(knob.address, 0.3, 0.6), sent(knob.address, 0.15, 0.7), sent(knob.address, 0.1, 0.8))
     render(s, 4800 * 2) # (to 0.2 s: 0.1, 0.2, 0.45 left it; 0.55 crossed)
     expect(k.value).to be_within(1 / 127.0).of(0.6)
@@ -192,13 +195,17 @@ RSpec.describe('live knobs M2 flags') do
       sent(c.address, (i % 127) / 127.0, i * 0.0005)
     }
     s.midi_in('KRONOS').input = device_input(moves)
-    t = MB::U.clock_now
+    spent = [0.0]
+    layer = s.controls
+    layer.singleton_class.prepend(Module.new {
+      define_method(:dispatch) { |*a| t = MB::U.clock_now; super(*a).tap { spent[0] += MB::U.clock_now - t } }
+    })
     render(s, 48000, [256])
-    elapsed = MB::U.clock_now - t
-    per_block = elapsed / (48000 / 256.0)
-    # (one block at 256 frames is 5.3 ms; the whole render, graph included,
-    # stays far under it per block: the layer's share is smaller still)
-    expect(per_block).to be < 0.0053 / 4
+    per_block = spent[0] / (48000 / 256.0)
+    # (one block at 256 frames is 5.3 ms; 2000 moves a second, about 11 a
+    # block, cost the layer under a tenth of it)
+    expect(per_block).to be < 0.0053 / 10
+    expect(s.knobs[:"other/p3"].value).not_to eq(0.5)
   end
 
   it 'flag 5: every KRONOS and BCF2000 control has a role and an address the layer holds' do
@@ -215,8 +222,10 @@ RSpec.describe('live knobs M2 flags') do
         s.add_tap { played.concat(s.midi_in(profile.name).span.events.map(&:event)) if s.midi_in(profile.name).span }
         if c.role == :panel
           s.learn(:"t/x")
-          value = c.button ? 1.0 : 0.6
-          s.midi_in(profile.name).input = device_input(sent(c.address, value, 0.01), sent(c.address, value == 1.0 ? 0.0 : 0.62, 0.02))
+          # (a sweep across the knob's 0.5: without a motor it is picked up;
+          # a button pressed and released)
+          a, b = c.button ? [1.0, 0.0] : [0.4, 0.6]
+          s.midi_in(profile.name).input = device_input(sent(c.address, a, 0.01), sent(c.address, b, 0.02))
           render(s, 4800)
           bd = s.controls.binding(:"t/x")
           expect(bd&.address).to eq(c.address), "#{profile.name} #{c.id}: learn took #{bd&.address.inspect}"

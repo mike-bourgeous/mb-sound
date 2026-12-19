@@ -52,7 +52,7 @@ module MB
         # session current after that; arm-low-1)
         session = spec[:cc] ? attach_knob_input(Session.current, name) : Session.current
         k = session.knob(name, default, **spec)
-        k.listen(session.knob_midi) if k && spec[:cc] && !k.listening
+        session.listen_knob(k) if k && spec[:cc]
         k
       end
 
@@ -271,38 +271,66 @@ module MB
       end
       alias crossfade xfade
 
-      # Makes knob +name+ follow the next MIDI controller moved on live
-      # input (#midi_stream; see GraphNode::Knob#listen for :pickup and
-      # :jump takeover).  An RPN or NRPN moved is learned as itself, at
-      # full resolution (`cc: { nrpn: 151 }` when printed); a
-      # controller as itself (`cc: 1`), which follows its 14-bit pair (1
-      # with 33) by itself once the input shows they belong together.
-      # +bits: 14+ asks for the pair before any evidence (`cc: [1, 33]`),
-      # +bits: 7+ pins 7 bits (`cc: 1, bits: 7`).  Returns the knob.
+      # Binds parameter or knob +name+ to the next panel control moved on
+      # any MIDI input device (a KRONOS knob, a BCF2000 fader, a
+      # controller on the default input): a set binding in the controller
+      # layer (live knobs M2), over the sound's own cc: and the device's
+      # columns, saved with the set as an `assign` line naming what was
+      # learned (`assign :"pad/filter/cutoff", cc: 22, input: "KRONOS"`).
+      # Play controls (keys, wheels, joystick, pedals) are never learned.
+      # A control without a motor picks the value up; one with a motor
+      # jumps.  An RPN or NRPN moved is learned as itself; a controller as
+      # itself, which follows its 14-bit pair (1 with 33) once the input
+      # shows they belong together.  +bits: 14+ asks for the pair before
+      # any evidence, +bits: 7+ pins 7 bits.  Returns the knob.
       #
-      #     learn :cut             # the next controller (or NRPN) moved
-      #     learn :cut, bits: 14   # a controller sending 14-bit pairs
-      #     learn :cut, bits: 7    # never its pair
+      #     learn :"pad/filter/cutoff"   # move a knob, a slider, a fader
+      #     learn :cut, bits: 14         # a controller sending 14-bit pairs
+      #     unlearn :"pad/filter/cutoff"
       def learn(name, bits: nil)
         Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
         k = session.knob!(knob_name(name))
-        k.listen(session.knob_midi) unless k.listening
         session.learn(k.name, bits: bits)
       end
 
-      # Forgets knob +name+'s MIDI controller (one #learn found, #bind_cc
-      # gave, or the knob's +cc:+ declared) and stops a learn still
-      # waiting, so no controller moves it until #learn or #bind_cc gives
-      # it one again (the opposite of #learn; Help::Opposites).  Saved
-      # documents then write the knob without its controller.  Returns the
-      # knob.
+      # Forgets parameter or knob +name+'s MIDI controllers (what #learn
+      # or #assign bound, the knob's own cc: from #bind_cc or its code)
+      # and stops a learn still waiting, so no controller moves it until
+      # #learn, #assign, or #bind_cc gives it one again (the opposite of
+      # #learn; Help::Opposites).  Saved documents then write the knob
+      # without its controller.  Returns the knob.
       #
       # Example (bin/sound.rb):
       #     learn :cut      # turn a controller: it moves :cut
       #     unlearn :cut    # it doesn't any more
       def unlearn(name)
         Session.current.unlearn(knob_name(name))
+      end
+
+      # Binds parameter or knob +name+ to a controller named outright on
+      # MIDI input +input+ (a device's name; the default input without):
+      # cc: 74, cc: [1, 33] (a 14-bit pair), nrpn: 129, rpn: 0, note: 36
+      # (a key or a button), with channel: 1-16 for one channel.  A set
+      # binding (#learn's, saved as this line), replacing what that
+      # address had on that input; +button+ :momentary (on while held) or
+      # :toggle (each press flips) makes a switch of it.  #bind_cc still
+      # gives a knob its own controller (the sound's).  Returns the
+      # binding.
+      #
+      #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
+      #     assign :"lead/sync", cc: 110, input: 'KRONOS', button: :toggle
+      def assign(name, input: nil, channel: nil, button: nil, bits: nil, **address)
+        b = Session.current.assign(knob_name(name), input: input, channel: channel, button: button, **address)
+        b.bits = bits if bits
+        b
+      end
+
+      # Removes what #assign or #learn bound to parameter or knob +name+
+      # (on +input+ only, if given), keeping the knob's own cc:.  Returns
+      # the bindings removed.
+      def unassign(name, input: nil)
+        Session.current.unassign(knob_name(name), input: input)
       end
 
       private
@@ -346,7 +374,7 @@ module MB
       # Session::Knobs#knob_midi), attaching live MIDI input to it.
       def listen_knob_midi(session, k)
         attach_knob_input(session, k.name)
-        k.listen(session.knob_midi) unless k.listening
+        session.listen_knob(k)
       end
 
       # Attaches live MIDI input to +session+'s knob input (see

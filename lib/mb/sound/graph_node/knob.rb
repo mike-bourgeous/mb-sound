@@ -288,8 +288,11 @@ module MB
         # A MIDI controller move landing on frame +start+: +position+ (0..1)
         # from controller +cc+.
         # (+delta+: a step of a stepping parameter, a fraction of the range
-        # to move from where the knob is; +position+ nil then)
-        Move = Struct.new(:start, :position, :cc, :delta)
+        # to move from where the knob is; +position+ nil then; +takeover+:
+        # the controller's own, :pickup or :jump, nil for the knob's: a
+        # control without a motor picks up whatever the knob says, live
+        # knobs M2)
+        Move = Struct.new(:start, :position, :cc, :delta, :takeover)
 
         # How far one unit step of a stepping parameter moves a knob
         # without its own +step:+ (Spec): 1/128 of its range, so an encoder
@@ -582,6 +585,7 @@ module MB
           @step_position = nil
           @picked_up = false
           @cc_position = nil
+          @cc_source = nil # (the control the last controller move came from: Move#cc)
           @lock = Mutex.new
           @node_type_name = 'Knob'
           @self_reader = nil
@@ -1433,6 +1437,46 @@ module MB
           c
         end
 
+        # Queues a controller move landing on session frame +frame+ (the
+        # controller layer's, Controls::Layer: one binding per event, on
+        # the event's own frame): +position+ 0..1 in the knob's scale, or
+        # +delta+ (a step, a fraction of the range from where it is);
+        # +takeover+ the control's (:pickup without a motor, :jump with
+        # one; nil: the knob's); +source+ names the control (a move from
+        # another control must pick the knob up again).  Returns self.
+        def controller_move(frame, position, delta: nil, takeover: nil, source: nil)
+          @lock.synchronize {
+            f = frame < @next_frame ? @next_frame : frame
+            mv = Move.new(f, position&.to_f, source, delta, takeover)
+            idx = @pending.bsearch_index { |s| s.start > mv.start } || @pending.length
+            @pending.insert(idx, mv)
+          }
+          self
+        end
+        public :controller_move
+
+        # True if controller event +e+ (a MIDI::Event: :cc, or a decoded
+        # :param) is this knob's +cc+: a plain controller, an RPN or NRPN,
+        # or a controller 0..31 following its 14-bit pair while +decoder+
+        # (the input's MIDI::ParamDecoder, or nil) holds it as one.
+        def controller_match?(e, decoder = midi_params)
+          cc = @cc
+          return false if cc.nil?
+          return false unless e.type == :cc || e.type == :param
+          if cc.is_a?(MIDI::ParamNumber)
+            cc.match?(e)
+          elsif @bits.nil? && cc.is_a?(Integer) && cc < 32
+            if e.type == :param
+              e.param.kind == :cc14 && e.note == cc
+            else
+              e.note == cc && !(decoder && decoder.decodes_pair?(e.channel.to_i, cc))
+            end
+          else
+            e.type == :cc && e.note == cc
+          end
+        end
+        public :controller_match?
+
         # Reads controller events for frames [+frame+, +frame+ + +count+)
         # and queues them as Moves: plain controllers, and decoded RPNs,
         # NRPNs, and 14-bit pairs (:param Events, full resolution) for a
@@ -1541,10 +1585,16 @@ module MB
             mv.position = (base + mv.delta).clamp(0.0, 1.0).to_f
             @picked_up = true
           end
+          if mv.cc != @cc_source
+            # (another control: it picks the knob up for itself)
+            @cc_source = mv.cc
+            @cc_position = nil
+            @picked_up = false unless mv.delta
+          end
           prev = @cc_position
           @cc_position = mv.position
 
-          unless @picked_up || @spec.takeover == :jump
+          unless @picked_up || (mv.takeover || @spec.takeover) == :jump
             here = @spec.position(@value)
             crossed = prev && ((prev - here) * (mv.position - here) <= 0)
             return nil unless crossed || (mv.position - here).abs <= 0.5 / 127

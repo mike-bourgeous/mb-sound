@@ -1,0 +1,495 @@
+module MB
+  module Sound
+    module Controls
+      # A hand on a parameter: an Address on a device, held by a +layer+
+      # (:set, learned or assigned, saved with the set; :sound, a knob's
+      # own `cc:` from its code, a rack document, or `bind_cc`; :profile,
+      # a device's panel control on its focused panel's column), moving
+      # knob +target+ (a Session knob name: a parameter's cell, a track's
+      # panel knob, a Session or rack knob), with +takeover+ (:pickup for a
+      # control without a motor, :jump for one with; nil: the knob's own)
+      # and +button+ (:momentary, :toggle, or nil).  +device+ is the
+      # Session MIDI input's name (nil: the default input).  +bits+ 7 pins
+      # a plain controller 0..31 to 7 bits (else it follows its 14-bit
+      # pair while the input's decoder holds it as one, as a knob's cc:
+      # does).
+      Binding = Struct.new(:layer, :device, :address, :target, :takeover, :button, :control, :bits, keyword_init: true) do
+        # The Ruby line that makes it (`assign :"pad/cutoff", cc: 74,
+        # input: "KRONOS"`), for set documents and listings.
+        def to_ruby
+          opts = [address.to_ruby]
+          opts << "input: #{device.inspect}" if device
+          opts << "button: #{button.inspect}" if button && layer == :set
+          opts << 'bits: 7' if bits == 7
+          "assign #{target.inspect}, #{opts.join(', ')}"
+        end
+
+        def to_s
+          from = [device, control ? control.to_s : address.label].compact.join(' ')
+          "#{target} <- #{from} (#{layer}#{", #{takeover}" if takeover}#{", #{button}" if button})"
+        end
+      end
+
+      # The one controller layer (live knobs M2, plan.md section 1b): every
+      # MIDI input device's controller events resolve here to at most one
+      # binding, the set's over the sound's over the profile's, and move
+      # that binding's knob on the event's own frame (the Session calls
+      # #dispatch for each rendered span, after its inputs are read and its
+      # changes land, before knobs advance; takes replay it as they replay
+      # the inputs).  A device (#device) is a Session MIDI input with a
+      # Profile (its controls' roles and addresses) and a focus: a
+      # keyboard's panel follows the track its notes play (:notes), DESIGN
+      # (:design), or a named track.  Play controls go on to the track as
+      # they always did (taps; sources stay sources); panel controls are
+      # bound.  Controls without a motor pick a value up (the knob moves
+      # once the control passes it); with one, they jump and are sent the
+      # value when another hand moves it (#feedback!), never their own.
+      # A control surface on a link (`surface 'BCF2000'`) reaches the same
+      # set bindings through its mapper (#surface_event).
+      #
+      #     session.controls.device('KRONOS', profile: Profile.kronos, follow: :notes)
+      #     session.assign(:"pad/cutoff", Address.new(kind: :cc, number: 22), input: 'KRONOS')
+      #     session.learn(:"pad/cutoff")      # the next panel control moved
+      class Layer
+        # A device: its input's +name+, Profile (nil: none, every
+        # controller a panel control), +follow+ (:notes, :design, or a
+        # track name), +output+ (anything with #write(bytes): where
+        # feedback goes; nil for none), and +surface+ (true when its
+        # events come through a control surface's mapper).
+        Device = Struct.new(:name, :profile, :follow, :output, :surface, keyword_init: true)
+
+        # Columns' targets are worked out again after this long (seconds of
+        # the session's frames) or when the session's knobs change.
+        SLOTS_EVERY = 0.25
+
+        attr_reader :session
+
+        def initialize(session)
+          @session = session
+          @lock = Mutex.new
+          @devices = {}.freeze
+          @set = [].freeze
+          @set_index = {}.freeze
+          @learning = nil
+          @state = {}
+          @toggles = {}
+          @moved_by = {}
+          @slots = {}
+          @span_sound = nil # (the sound bindings, once a span: #sound_for)
+        end
+
+        # Adds or changes device +name+ (a Session MIDI input's name;
+        # nil for the default input): +profile+ (a Profile or a shipped
+        # profile's name), +follow+ (:notes, the default; :design; or a
+        # track name), +output+ for feedback, +roles+ to re-role controls
+        # for the set ({ ribbon: :panel }).  Returns the Device.
+        def device(name, profile: nil, follow: nil, output: nil, roles: nil, surface: nil)
+          name = name&.to_s
+          @lock.synchronize do
+            d = @devices[name]&.dup || Device.new(name: name, profile: nil, follow: :notes, output: nil, surface: false)
+            d.profile = profile.is_a?(Profile) ? profile : Profile.named(profile) if profile
+            d.profile = d.profile.with_roles(roles) if roles && d.profile
+            d.follow = follow.is_a?(String) ? follow.to_sym : follow if follow
+            d.output = output if output
+            d.surface = surface unless surface.nil?
+            d.freeze
+            @devices = @devices.merge(name => d).freeze
+            @slots.clear
+            d
+          end
+        end
+
+        # The devices ({ name => Device }).
+        def devices = @devices
+
+        # Forgets device +name+ (its set bindings stay, for when it comes
+        # back).
+        def forget_device(name)
+          @lock.synchronize { @devices = @devices.reject { |k, _| k == name&.to_s }.freeze }
+        end
+
+        # The set's bindings (learned or assigned), in the order made.
+        def bindings = @set
+
+        # The set binding moving +target+ (the first, if several devices
+        # hold it), or nil.
+        def binding(target)
+          t = target.to_sym
+          @set.find { |b| b.target == t }
+        end
+
+        # Binds +address+ on device +device+ (an input name; nil for the
+        # default input) to knob +target+ as a set binding, replacing what
+        # that address had there.  +button+ :momentary or :toggle for a
+        # switch; +takeover+ from the device's control (:jump with a
+        # motor, else :pickup) unless given.  Returns the Binding.
+        def assign(target, address, device: nil, button: nil, takeover: nil, bits: nil)
+          address = Address.from(address)
+          raise ArgumentError, "bits: is 7 or nil (got #{bits.inspect})" unless [nil, 7].include?(bits)
+          device = device&.to_s
+          ctrl = control_of(device, address)
+          b = Binding.new(layer: :set, device: device, address: address, target: target.to_sym,
+                          takeover: takeover || (ctrl && (ctrl.motor ? :jump : :pickup)), button: button || ctrl&.button, control: ctrl, bits: bits)
+          # (a 14-bit pair named outright: the input decodes it as one from
+          # its first value, as a knob's cc: [1, 33] has it)
+          @session.midi_inputs[device]&.param_decoder&.pair(address.number) if address.kind == :cc14
+          @lock.synchronize do
+            @set = (@set.reject { |x| x.device == device && same_address?(x.address, address) } + [b]).freeze
+            reindex
+          end
+          b
+        end
+
+        # Removes the set bindings moving +target+ (on +device+ only, if
+        # given).  Returns the removed bindings.
+        def unassign(target, device: nil)
+          t = target.to_sym
+          gone = nil
+          @lock.synchronize do
+            gone, keep = @set.partition { |b| b.target == t && (device.nil? || b.device == device.to_s) }
+            @set = keep.freeze
+            reindex
+          end
+          gone
+        end
+
+        # Learns knob +target+ from the next panel control moved on any
+        # device, from session frame +from_frame+ on (a set binding).
+        # Returns self.
+        def learn(target, from_frame: nil, bits: nil)
+          @lock.synchronize { @learning = [target.to_sym, from_frame, bits] }
+          self
+        end
+
+        # The knob waiting to be learned, or nil.
+        def learning = @learning&.first
+
+        # Stops a learn still waiting for +target+ (any, without).
+        def stop_learning(target = nil)
+          @lock.synchronize { @learning = nil if @learning && (target.nil? || @learning.first == target.to_sym) }
+        end
+
+        # True when #dispatch has anything to do.
+        def active?
+          !@devices.empty? || !@set.empty? || !@learning.nil? || !sound_list.empty?
+        end
+
+        # The knob control +id+ of device +device+ turns through its
+        # profile (the focused panel's column), or nil.
+        def slot_of(device, id)
+          d = @devices[device&.to_s] or return nil
+          c = d.profile&.control?(id) or return nil
+          slot_target(d, c)
+        end
+
+        # The targets a controller +control+ (a number) moves on input
+        # +input+ (a MidiInput), for the journal's :cc entries: its set
+        # binding's, else the sound's knobs on it.
+        def targets_on(input, control)
+          name = input.respond_to?(:name) ? input.name&.to_s : input
+          addr = Address.new(kind: :cc, number: control)
+          set = (@set_index[[name, addr.key]] || []).map(&:target)
+          return set unless set.empty?
+          sound_list.select { |k| sound_match_cc?(k, control) }.map(&:name)
+        end
+
+        # Moves bound knobs for the events of the span [+frame+, +frame+ +
+        # +count+) on the Session's MIDI inputs (Session#render_span,
+        # render thread).
+        def dispatch(inputs, frame, count)
+          @span_sound = nil
+          inputs.each do |m|
+            span = m.span or next
+            next if span.events.empty? || m.wire_input? # (streams wired into a track play it, as before)
+            dev = @devices[m.name&.to_s]
+            next if dev&.surface # (its events come through its mapper)
+            decoder = m.param_decoder
+            span.events.each do |st|
+              next if st.frame < frame || st.frame >= frame + count
+              event(dev, m.name&.to_s, st.event, st.frame, decoder)
+            end
+          end
+        end
+
+        # One event +e+ from device +dev+ (input +name+) at session frame
+        # +f+.
+        def event(dev, name, e, f, decoder)
+          t = e.type
+          return unless t == :cc || t == :param || t == :bend || t == :channel_pressure || t == :note_on || t == :note_off
+          ctrl = dev&.profile&.control_for(e, decoder)
+          role = ctrl ? ctrl.role : default_role(e, decoder, dev)
+          return unless role == :panel
+
+          addr = Address.of(e)
+          if (l = @learning) && (l[1].nil? || f >= l[1]) && (learned = ctrl ? ctrl.address : learned_address(e, addr, decoder, l[2]))
+            assign(l[0], learned, device: name, button: ctrl&.button, bits: l[2] == 7 && learned.kind == :cc ? 7 : nil)
+            @lock.synchronize { @learning = nil if @learning.equal?(l) }
+            say("learned #{l[0].inspect}: #{[name, ctrl&.name || learned.label].compact.join(' ')}")
+          end
+
+          b = resolve(dev, name, e, addr, ctrl, decoder) or return
+          apply(b, dev, e, addr, f)
+        end
+
+        # The binding event +e+ (on +addr+, from control +ctrl+ of device
+        # +dev+) moves, or nil: the set's, else the sound's, else the
+        # device profile's column.
+        def resolve(dev, name, e, addr, ctrl, decoder)
+          set = set_for(name, e, addr, decoder)
+          return set if set
+
+          if (k = sound_for(e, addr, decoder, dev))
+            return Binding.new(layer: :sound, device: name, address: addr, target: k.name, takeover: ctrl&.motor ? :jump : nil, control: ctrl)
+          end
+
+          return nil unless ctrl&.slot && dev
+          t = slot_target(dev, ctrl) or return nil
+          Binding.new(layer: :profile, device: name, address: ctrl.address, target: t, takeover: ctrl.motor ? :jump : :pickup, button: ctrl.button, control: ctrl)
+        end
+
+        # Sends each device with an output the values other hands gave
+        # its bound knobs since it last heard (a motor fader, a ring, a
+        # light), never a value its own control set (no fight between two
+        # devices' motors).  Call it from a poll off the render thread.
+        # Returns the number of messages sent.
+        def feedback!
+          sent = 0
+          @set.each do |b|
+            d = @devices[b.device] or next
+            out = d.output or next
+            k = @session.knobs[b.target] or next
+            pos = k.spec.position(k.latest_value).to_f.clamp(0.0, 1.0)
+            st = state(b.device, b.address)
+            hs = b.address.half_step
+            next if st[:in] && (st[:in] - pos).abs <= hs
+            next if st[:sent] && (st[:sent] - pos).abs <= hs
+            b.address.messages(pos).each { |bytes| out.write(bytes); sent += 1 }
+            st[:sent] = pos
+          end
+          sent
+        end
+
+        # Lines for people: every device and its focus, then every set
+        # binding.
+        def lines
+          out = @devices.values.map { |d|
+            n = d.profile ? "#{d.profile.panel.length} panel, #{d.profile.play.length} play controls" : 'no profile'
+            "#{d.name || '(default input)'}: #{n}; panel follows #{d.follow.inspect}#{' (surface)' if d.surface}"
+          }
+          out.concat(@set.map(&:to_ruby))
+          out << "learning #{learning.inspect}: move a panel control" if learning
+          out
+        end
+
+        # A surface's model event (Surface::Event) from device +name+'s
+        # mapper (Surface::Mapper#claim): true if a learn took it (a fader
+        # or encoder moved while a learn waits: a set binding on its
+        # address), else false.  The surface's frame keys stay its own.
+        def surface_event(name, e)
+          l = @learning or return false
+          d = @devices[name.to_s] or return false
+          return false unless e.type == :move && (e.control&.fader? || e.control&.encoder?) && e.control.index <= 7 # (column 8: the master)
+          c = d.profile&.control?(e.id) or return false
+          assign(l[0], c.address, device: d.name)
+          @lock.synchronize { @learning = nil if @learning.equal?(l) }
+          say("learned #{l[0].inspect}: #{d.name} #{c.name}")
+          true
+        end
+
+        # The knob a set binding gives control +id+ of surface +name+
+        # (Surface::Mapper#overlay), or nil.
+        def surface_target(name, id)
+          return nil if @set.empty?
+          d = @devices[name.to_s] or return nil
+          c = d.profile&.control?(id) or return nil
+          (@set_index[[d.name, c.address.key]] || []).first&.target
+        end
+
+        private
+
+        def say(text)
+          @session.respond_to?(:controls_say) ? @session.controls_say(text) : nil
+        end
+
+        def state(device, address) = (@state[[device, address.key]] ||= {})
+
+        def same_address?(a, b) = a.key == b.key && (a.channel.nil? || b.channel.nil? || a.channel == b.channel)
+
+        def reindex
+          idx = {}
+          @set.each { |b| (idx[[b.device, b.address.key]] ||= []) << b }
+          @set_index = idx.freeze
+        end
+
+        # The control on +address+ in device +device+'s profile, or nil.
+        def control_of(device, address)
+          pr = @devices[device]&.profile or return nil
+          pr.controls.find { |c| c.address.key == address.key && (c.address.channel.nil? || address.channel.nil? || c.address.channel == address.channel) }
+        end
+
+        # A device without a profile (or a control its profile lacks):
+        # controllers, NRPNs, RPNs, and pairs are panel controls; notes,
+        # bend, and pressure play.
+        def default_role(e, decoder, dev)
+          return :play unless e.type == :cc || e.type == :param
+          return :play if dev&.profile && e.type == :cc && e.note == 64 # (sustain stays with the notes)
+          return nil if e.type == :cc && decoder&.claims?(e.channel.to_i, e.note)
+          :panel
+        end
+
+        # What a learn takes from event +e+ on +addr+ (nil: nothing, a
+        # controller that carries a parameter): an RPN or NRPN as itself; a
+        # plain controller as itself on its channel, which follows its
+        # 14-bit pair while the decoder holds it as one (the LSB of a pair
+        # the decoder holds as its MSB); with +bits+ 14 a controller 0..63
+        # as its pair, with 7 never the pair.
+        def learned_address(e, addr, decoder, bits)
+          ch = addr.channel
+          if e.type == :param
+            return addr unless addr.kind == :cc14
+            return bits == 14 ? addr : Address.new(kind: :cc, number: addr.number, channel: ch)
+          end
+          return addr unless e.type == :cc
+          n = addr.number
+          return nil if decoder&.claims?(e.channel.to_i, n)
+          return Address.new(kind: :cc14, number: n & 31, channel: ch) if bits == 14 && n < 64
+          return Address.new(kind: :cc, number: n - 32, channel: ch) if bits.nil? && n.between?(32, 63) && decoder&.decodes_pair?(e.channel.to_i, n - 32)
+          return nil if bits.nil? && n < 32 && decoder&.decodes_pair?(e.channel.to_i, n) # (its pair's :param event comes beside it)
+          addr
+        end
+
+        # The set binding on device +name+ for +e+, or nil.
+        def set_for(name, e, addr, decoder)
+          return nil if @set_index.empty?
+          list = @set_index[[name, addr.key]]
+          if e.type == :param && addr.kind == :cc14
+            # (a set binding on a plain controller follows its pair while
+            # the decoder holds it as one, as knobs' cc: do)
+            pl = @set_index[[name, [:cc, addr.number]]]&.reject { |b| b.bits == 7 }
+            list = list ? list + pl : pl if pl && !pl.empty?
+          elsif list && e.type == :cc && e.note < 32 && decoder&.decodes_pair?(e.channel.to_i, e.note)
+            list = list.select { |b| b.bits == 7 } # (the pair's :param event moves the others)
+          end
+          return nil if list.nil? || list.empty?
+          list.find { |b| b.address.channel.nil? || b.address.channel == addr.channel }
+        end
+
+        # Knobs with their own controller (`cc:`), the sound's bindings.
+        def sound_list
+          list = []
+          @session.knobs.each_value { |k| list << k if k.cc && !k.listening }
+          list
+        end
+
+        # The sound binding's knob for +e+, or nil: one knob, the device's
+        # focused track's first if several hold the address.
+        def sound_for(e, addr, decoder, dev)
+          found = nil
+          (@span_sound ||= sound_list).each do |k|
+            next unless k.controller_match?(e, decoder)
+            return k if dev.nil? || Session::Name[k.name].owner == focus_track(dev)
+            found ||= k
+          end
+          found
+        end
+
+        def sound_match_cc?(k, n)
+          cc = k.cc
+          cc.is_a?(Integer) ? cc == n : (cc.respond_to?(:kind) && cc.kind == :cc14 && cc.number == n)
+        end
+
+        # The track device +d+'s panel follows now, or nil.
+        def focus_track(d)
+          case d.follow
+          when :notes
+            armed = @session.arrangement.armed
+            armed.each { |track, input| return track if input&.to_s == d.name }
+            nil
+          when :design
+            defined?(UI::Inspect) ? UI::Inspect.shown_track(@session) : nil
+          when Symbol then d.follow
+          end
+        rescue StandardError
+          nil
+        end
+
+        # The knob control +c+ of device +d+ turns: its column on the
+        # panel of the track +d+ follows (the track's knobs in the order
+        # its patch made them, strip knobs left out: the surface's macro
+        # rule), or nil.
+        def slot_target(d, c)
+          return nil unless c.slot
+          t = focus_track(d) or return nil
+          n = @session.knobs.length
+          cached = @slots[t]
+          list = if cached && cached[0] == n
+                   cached[1]
+                 else
+                   l = panel_knobs(t)
+                   @slots[t] = [n, l]
+                   l
+                 end
+          list[c.slot]
+        end
+
+        # Track +t+'s panel knobs in the order its patch made them.
+        def panel_knobs(t)
+          list = []
+          @session.knobs.each_key do |k|
+            nm = Session::Name[k]
+            next unless nm.owner == t && !nm.plain? && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf)
+            list << k
+          end
+          list.freeze
+        end
+
+        # Moves binding +b+'s knob for event +e+ (value on +addr+) at
+        # frame +f+.
+        def apply(b, dev, e, addr, f)
+          k = @session.knobs[b.target] or return
+          st = state(b.device, b.address)
+          if b.button
+            on = addr.value_of(e) >= 0.5
+            pos = switch_position(b, k, on) or return
+            st[:in] = pos
+            k.controller_move(f, pos, takeover: :jump, source: [b.device, b.address.key])
+            return
+          end
+
+          if e.type == :param && e.param.step
+            st[:in] = nil
+            k.controller_move(f, nil, delta: e.param.step * (k.spec.step || GraphNode::Knob::PARAM_STEP), takeover: b.takeover, source: [b.device, b.address.key])
+            return
+          end
+
+          v = addr.value_of(e)
+          # (a motor's report of a value it was sent is its echo, not a
+          # hand: it moves nothing)
+          if dev&.output && st[:sent] && (st[:sent] - v).abs <= addr.half_step
+            st[:in] = v
+            st[:sent] = nil
+            return
+          end
+          st[:in] = v
+          k.controller_move(f, v, takeover: b.takeover, source: [b.device, b.address.key])
+        end
+
+        # A switch binding's knob position for a press (+on+ true) or a
+        # release: momentary, the range's end while on and its start when
+        # off; toggle, each press flips between them (a release does
+        # nothing).  Nil when nothing changes.
+        def switch_position(b, k, on)
+          if b.button == :toggle
+            return nil unless on
+            key = [b.device, b.address.key]
+            prev = @toggles.fetch(key) { k.spec.position(k.latest_value).to_f >= 0.5 }
+            @toggles[key] = !prev
+            @toggles[key] ? 1.0 : 0.0
+          else
+            on ? 1.0 : 0.0
+          end
+        end
+      end
+    end
+  end
+end

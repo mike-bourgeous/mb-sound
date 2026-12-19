@@ -301,7 +301,7 @@ RSpec.describe('commands that may switch outputs', :aggregate_failures) do
       session = MB::Sound::Session.default
       expect(session.output.profile).to eq(:low)
       expect(session.knobs[:cut]).to equal(k)
-      expect(k.listening).to be_truthy
+      expect(session.controls.targets_on(session.knob_midi, 74)).to eq([:cut]) # (the controller layer serves it: live knobs M2)
     end
 
     it 'midi alone in a fresh console still switches to :low' do

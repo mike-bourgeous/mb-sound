@@ -706,6 +706,18 @@ module MB
         # Gathers the page's params and puts them on the controls (faders
         # jump once; rings follow), then reports the rings' kinds (see
         # #on_rings; +reason+ nil: a page's, for the focus's kind).
+        # Puts the knobs set bindings give controls (#overlay) on their
+        # columns, in place of the page's params.
+        def overlay!(faders, encoders)
+          return unless @overlay
+          (1..7).each do |n| # (column 8 stays the master's)
+            [[faders, :"fader#{n}"], [encoders, :"encoder#{n}"]].each do |list, id|
+              k = @overlay.call(id) or next
+              list[n] = SessionSide::Binding.new(knob: k, label: "#{Session::Name[k].leaf}=", param: nil)
+            end
+          end
+        end
+
         def refresh(reason = nil)
           return refresh_tracks(reason || :encoders) if @focus.tracks?
 
@@ -747,6 +759,7 @@ module MB
           end
           faders.compact!
           encoders.compact!
+          overlay!(faders, encoders)
           # (everything read from the session or worked out from it comes
           # first: a read that fails leaves the frame showing as it was,
           # never half of a new one; surface-hands-on-2, where a ring kind
@@ -893,6 +906,7 @@ module MB
             k = track_encoder_knob(p&.section, t)
             encoders[n] = SessionSide::Binding.new(knob: k, label: t.to_s, param: nil) if k
           end
+          overlay!(faders, encoders)
           @lock.synchronize { @bindings = { faders: faders, encoders: encoders } }
           @left_off = nil
           (1..7).each do |n|
@@ -927,7 +941,18 @@ module MB
           { 1 => :cue_mix, 3 => :master_gain }.fetch(@page_index, :phones)
         end
 
+        # The controller layer's hooks (live knobs M2; SurfaceMethods
+        # sets them): +claim+ takes a model event a learn waits for (true:
+        # taken, the mapper leaves it), +overlay+ names the knob a set
+        # binding gives a control (a learned or assigned fader or encoder
+        # shows and turns it in place of its column's param).
+        attr_accessor :claim, :overlay
+
         def handle(e)
+          if @claim && e.type == :move && @claim.call(e)
+            enqueue { refresh(:focus) } # (the learned control shows its knob)
+            return
+          end
           case e.type
           when :move then move(e)
           when :step then step(e)

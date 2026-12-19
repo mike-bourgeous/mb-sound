@@ -32,6 +32,7 @@ require_relative 'session/decisions'
 require_relative 'session/key_changes'
 require_relative 'session/tempo_changes'
 require_relative 'session/midi_in'
+require_relative 'session/controller_layer'
 require_relative 'session/per_session'
 require_relative 'session/device_wires'
 require_relative 'session/audio_recording'
@@ -108,6 +109,7 @@ module MB
       include KeyChanges
       include TempoChanges
       include MidiIn
+      include ControllerLayer
       include MidiOuts
       include AudioRecording
       include Stems
@@ -491,6 +493,7 @@ module MB
         @replayed_gestures = nil
         init_decisions
         init_midi_in
+        init_controller_layer
         init_audio_recording
         init_monitor(monitor.nil? ? realtime : monitor)
         init_safety_limiter(safety_limiter.nil? ? realtime : safety_limiter)
@@ -1636,6 +1639,11 @@ module MB
         # Changes landing in this span, after scheduled blocks (which may
         # queue some for it)
         commit_due(from, to, per_sample)
+
+        # Controllers move their bound knobs on their frames (one binding
+        # an event: ControllerLayer), after changes (a learn landing here
+        # takes this span's controls)
+        dispatch_controls(@frame, count) unless @knobs.empty?
 
         # Knobs move before anything reads them (see Knobs)
         advance_knobs(@frame, count) unless @knobs.empty?

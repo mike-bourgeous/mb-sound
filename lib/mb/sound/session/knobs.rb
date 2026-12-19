@@ -446,7 +446,7 @@ module MB
           end
 
           fresh.each { |k| follow_rack_knob(k) if k.rack_knob&.follow }
-          joined.each_value { |k| k.listen(knob_midi) if k.cc && !k.listening }
+          joined.each_value { |k| listen_knob(k) if k.cc }
           note_knob_readers(player, joined.keys) if player
           joined
         end
@@ -875,32 +875,42 @@ module MB
         def learn(name, stream: nil, bits: nil)
           k = knob!(name)
           raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})" unless [nil, 7, 14].include?(bits)
-          explicit = !stream.nil?
-          stream ||= knob_midi
-          k.listen(stream) if k.listening.nil? || (explicit && !stream.equal?(k.listening))
-          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| k.learn(from_frame: @landing_frame || @frame, bits: bits) }
+          if stream
+            # (a stream outside the Session's inputs: the knob reads it itself)
+            k.listen(stream) unless stream.equal?(k.listening)
+            change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| k.learn(from_frame: @landing_frame || @frame, bits: bits) }
+            return k
+          end
+          return learn(name, stream: knob_midi, bits: bits) unless knob_midi.is_a?(MidiInput)
+
+          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| @controls.learn(k.name, from_frame: @landing_frame || @frame, bits: bits) }
           k
         end
 
-        # Forgets knob +name+'s MIDI controller (learned, bound, or
-        # declared) and stops a learn still waiting (the opposite of
-        # #learn).  Through the change queue like #learn, so a take replays
-        # it on the same frame.  Returns the knob.
+        # Forgets knob +name+'s MIDI controllers (its set bindings, learned
+        # or assigned, and its own cc:) and stops a learn still waiting
+        # (the opposite of #learn).  Through the change queue like #learn,
+        # so a take replays it on the same frame.  Returns the knob.
         def unlearn(name)
           k = knob!(name)
-          change(:unlearn, k.name, now, data: {}) { |_t| k.cc = nil }
+          change(:unlearn, k.name, now, data: {}) { |_t|
+            @controls.unassign(k.name)
+            @controls.stop_learning(k.name)
+            k.cc = nil
+          }
           k
         end
 
-        # Makes knob +name+ follow MIDI controller +cc+ on #knob_midi (or
-        # +stream+): a number, an RPN or NRPN (`{ nrpn: 151 }` or `{ nrpn: [1, 23] }`), or a
-        # 14-bit pair (`[1, 33]`; MIDI::ParamNumber); +bits: 7+ pins a
-        # plain controller to 7 bits (else one 0..31 follows its 14-bit
-        # pair while the decoder holds it as one).  Returns the knob.
+        # Makes knob +name+ follow MIDI controller +cc+ (its own
+        # controller: the sound's binding in the controller layer, on the
+        # Session's inputs; on +stream+ if given): a number, an RPN or
+        # NRPN (`{ nrpn: 151 }` or `{ nrpn: [1, 23] }`), or a 14-bit pair
+        # (`[1, 33]`; MIDI::ParamNumber); +bits: 7+ pins a plain
+        # controller to 7 bits (else one 0..31 follows its 14-bit pair
+        # while the decoder holds it as one).  Returns the knob.
         def bind_cc(name, cc, stream: nil, bits: nil)
           k = knob!(name)
-          stream ||= knob_midi
-          k.listen(stream) if k.listening.nil?
+          stream ? (k.listen(stream) unless k.listening) : listen_knob(k)
           k.cc = cc
           k.bits = bits
           k
@@ -976,7 +986,14 @@ module MB
             parts << MIDI::ParamNumber.text(k.cc) if k.cc
             parts << '(7-bit)' if k.cc && k.bits == 7
             parts << 'following 14-bit pairs' if k.following_pair?
-            parts << 'learning' if k.learning?
+            @controls.bindings.each { |b|
+              next unless b.target == k.name
+              parts << [b.device, MIDI::ParamNumber.text(b.address.kind == :cc ? b.address.number : MIDI::ParamNumber.new(kind: b.address.kind == :cc14 ? :cc14 : b.address.kind, number: b.address.number))].compact.join(' ') if %i[cc cc14 nrpn rpn].include?(b.address.kind)
+              parts << b.address.label unless %i[cc cc14 nrpn rpn].include?(b.address.kind)
+              parts << '(7-bit)' if b.bits == 7
+              parts << 'following 14-bit pairs' if b.address.kind == :cc && b.bits.nil? && b.address.number < 32 && midi_inputs[b.device]&.param_decoder&.then { |d| (0...16).any? { |ch| d.decodes_pair?(ch, b.address.number) } }
+            }
+            parts << 'learning' if k.learning? || @controls.learning == k.name
             parts << "-> #{GraphNode::Knob.number(MB::M.sigfigs(k.target, 4))}" if k.mode == :ramp
             parts << "following #{k.instance_variable_get(:@segment).label}" if k.mode == :follow
             parts << '(implicit: read before it was defined)' if k.implicit

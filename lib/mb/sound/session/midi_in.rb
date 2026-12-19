@@ -124,7 +124,7 @@ module MB
         # The names of knobs listening to +input+ that follow controller
         # +cc+ (for :cc journal entries).
         def knobs_on_cc(input, cc)
-          knobs.values.select { |k| k.listening.equal?(input) && k.cc == cc }.map(&:name)
+          @controls.targets_on(input, cc)
         end
 
         private

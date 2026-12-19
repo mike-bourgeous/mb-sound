@@ -83,7 +83,10 @@ module MB
 
         def follow_notes=(on)
           @follow_notes = !!on
-          @mapper.follow_notes = @follow_notes if @mapper
+          @mapper.follow_notes = @follow_notes
+          dev = @args && @args[:name]
+          @mapper.claim = ->(e) { Session.current.controls.surface_event(dev, e) }
+          @mapper.overlay = ->(id) { Session.current.controls.surface_target(dev, id) } if @mapper
         end
 
         # (the pages' narrowing, for #only and #across)
@@ -204,6 +207,9 @@ module MB
           off if @link
           Surface::WarmUp.run(pr) # (once per process, with YJIT: before a hand moves anything)
           @link = Surface::Link.new(pr, name, api: api)
+          # (the surface is a device of the controller layer: a learn can
+          # take its faders and encoders, set bindings show on them)
+          Session.current.controls.device(name, profile: controls_profile(pr), surface: true, follow: :design)
           start_restyler
           @args = { name: name, api: api, profile: learned ? pr : profile, track: track }
           @setup_failed = nil
@@ -249,6 +255,49 @@ module MB
           @ticker = @link.on_tick { |now| @mapper&.tick(now) }
           @busy = @link.busy_while { @mapper&.following? }
           self
+        end
+
+        # Adds input device +name+ to the controller layer (live knobs M2):
+        # +profile+ its controls' roles and addresses (:kronos, or a
+        # Controls::Profile), +follow+ what its panel controls turn (:notes,
+        # the track its notes play, `arm :lead, input: 'KRONOS'`; :design,
+        # DESIGN's track; or a track name), +roles+ re-roles controls for
+        # the set ({ ribbon: :panel }).  Its notes and play controls go to
+        # the track armed on it, as any input's do; live MIDI from its
+        # port is attached.  Returns the Controls::Layer::Device.
+        def device(name, profile: nil, follow: nil, roles: nil)
+          session = Session.current
+          known = session.controls.devices.key?(name.to_s)
+          unless known || session.midi_inputs[name.to_s]&.input
+            begin
+              MB::Sound.send(:attach_live_midi, session, name.to_s)
+            rescue => e
+              Internal.console_puts("\e[2m#{name}: no live MIDI input yet (#{e.message}); its controls bind when it plays\e[0m") if MB::Sound.live?
+            end
+          end
+          d = Session.current.controls.device(name, profile: profile, follow: follow, roles: roles)
+          Internal.console_puts("#{name}: #{d.profile ? "#{d.profile.panel.length} panel controls, #{d.profile.play.length} play" : 'no profile'}; its panel follows #{d.follow.inspect}") if MB::Sound.live?
+          d
+        end
+
+        # The controller layer's profile for surface profile +pr+ (a
+        # BControl::Profile, a learned Surface::Generic): every control a
+        # panel control on the address it sends.
+        def controls_profile(pr)
+          return Controls::Profile.bcf2000 if pr.is_a?(BControl::Profile)
+          return nil unless pr.is_a?(Surface::Generic)
+          list = pr.map.filter_map { |(kind, ch, n), id|
+            c = pr.control(id)
+            addr = case kind
+                   when :cc, :note then Controls::Address.new(kind: kind, number: n, channel: ch + 1)
+                   when :cc14 then Controls::Address.new(kind: :cc14, number: n, channel: ch + 1)
+                   when :nrpn, :rpn then Controls::Address.new(kind: kind, number: n, channel: ch + 1)
+                   when :bend then Controls::Address.new(kind: :bend, channel: ch + 1)
+                   end
+            addr && Controls::Control.new(id: id, role: :panel, kind: c.kind, address: addr, motor: pr.echo && (c.fader? || c.encoder?),
+                                          button: c.button? ? :momentary : nil, slot: c.button? ? nil : c.index - 1, name: c.name)
+          }
+          Controls::Profile.new(name: pr.name, controls: list)
         end
 
         # A map of the surface's controls by group and position with what
@@ -380,7 +429,9 @@ module MB
 
         # The status lines.
         def status
-          return 'surface: none connected (surface "BCF2000" connects one; help :surface)' unless @link
+          layer = Session.current.controls.lines
+          layer = layer.empty? ? '' : "\ncontrollers:\n#{layer.map { |l| "  #{l}" }.join("\n")}"
+          return "surface: none connected (surface \"BCF2000\" connects one; help :surface)#{layer}" unless @link
 
           m = @link.model.snapshot
           lines = ["surface: #{@link.profile.name} on #{@link.name}#{' (gone: the port or bridge ended)' if @link.ended?}" \
@@ -392,7 +443,7 @@ module MB
           lines << "  motors #{m[:motors] ? 'on' : 'off'}; #{@link.received} messages in, #{@link.feedback.sent} out" \
                    "#{"; #{m[:counts][:stray]} stray" if m[:counts][:stray].to_i > 0}"
           lines << "  last: #{m[:recent].last(4).map(&:to_s).join('; ')}" unless m[:recent].empty?
-          lines.join("\n")
+          lines.join("\n") + layer
         end
         alias to_s status
 
@@ -661,11 +712,35 @@ module MB
       #
       #     surface 'BCF2000'
       #     surface.model.set(:fader1, 0.5)
-      def surface(name = nil, api: nil, profile: nil, setup: true, learned: nil)
+      #
+      # A keyboard or any input device with a controller profile joins the
+      # controller layer instead (live knobs M2): its panel controls
+      # (knobs, sliders, switches) turn the panel +follow+ names, with
+      # pickup; its play controls (keys, wheels, joystick, pedals,
+      # aftertouch) play the track armed on it.  Again with +follow:+ or
+      # +roles:+ it changes them.
+      #
+      #     surface 'KRONOS', profile: :kronos       # its panel follows the track its notes play
+      #     arm :lead, input: 'KRONOS'
+      #     surface 'KRONOS', follow: :design        # or DESIGN's track, as the BCF2000
+      #     surface 'KRONOS', roles: { ribbon: :panel }
+      def surface(name = nil, api: nil, profile: nil, setup: true, learned: nil, follow: nil, roles: nil)
         c = SurfaceMethods.console
         return c if name.nil?
+        if controls_device?(name, profile) || ((follow || roles) && Session.current.controls.devices.key?(name.to_s) && !Session.current.controls.devices[name.to_s].surface)
+          c.device(name, profile: profile, follow: follow, roles: roles)
+          return c
+        end
 
         c.connect(name, api: api, profile: profile, setup: setup, learned: learned)
+      end
+
+      private
+
+      # True if +profile+ names a controller-layer profile (a keyboard's,
+      # not a surface's).
+      def controls_device?(_name, profile)
+        profile.is_a?(Controls::Profile) || profile == :kronos
       end
     end
   end
