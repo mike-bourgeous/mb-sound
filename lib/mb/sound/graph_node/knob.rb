@@ -602,7 +602,9 @@ module MB
         # knob's own value (live), so COMPARE, REVERT, and `update!` work
         # in situ (the maintainer's answer 1, 2026-12-18: "the baseline
         # lives in each parameter").  Nil for a knob that isn't a cell.
-        Cell = Struct.new(:container, :path, :kind, :written, :defined, :next_written, keyword_init: true) do
+        # +base+ is the number the code itself wrote where a `with` wrote
+        # another (Library::Variants), else nil.
+        Cell = Struct.new(:container, :path, :kind, :written, :defined, :next_written, :base, keyword_init: true) do
           # The paths of the kinds a re-run carries (plan.md §1): the
           # panel, nodes named in the code, cables under them; role paths
           # (:"wah/lp4/resonance") start fresh.
