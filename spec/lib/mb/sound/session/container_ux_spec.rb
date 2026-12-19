@@ -204,6 +204,13 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect(said { run(t) { bg :pad, graph.() } }).to include(':pad kept your edits: f/cutoff 400.hz, f/cutoff/lfo (a live cable)')
     end
 
+    it 'prints a stepped param\'s value as an Integer' do
+      s = designed
+      run(s) { turn :"lead/sync", 1 }
+      4.times { s.process_buffer }
+      expect(s.container?(:lead).to_ruby).to include('sync = param(:sync, (0..1).at(1), ')
+    end
+
     it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do
       s = designed
       run(s) { turn :"lead/fdecay", 1.n8, smooth: 0 }

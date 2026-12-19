@@ -96,6 +96,10 @@ module MB
         def param_text(k, leaf)
           p = k.spec.param
           v = k.latest_value
+          # (a stepped param, an Integer range like sync's (0..1), prints
+          # its value as an Integer too: (0..1).at(1))
+          r = p.range
+          v = v.round if v.is_a?(Float) && v == v.round && r.is_a?(Range) && [r.begin, r.end].compact.all?(Integer)
           decl = p.with(name: leaf.to_sym, default: p.typed(v))
           text = decl.to_ruby.sub(/\Aparam /, 'param(') + ')'
           k.cables.reduce(text) { |t, cb| "#{source_text(cb)}.around(#{t}, #{amount_text(cb)})" }
