@@ -158,6 +158,19 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect { run(s) { knobs :leed } }.to raise_error(ArgumentError, /knobs :leed: no knobs under :leed \(did you mean :lead\?\)/)
     end
 
+    it 'wires a cable by its ends: the knob to the middle, the amount half the span' do
+      s = designed
+      run(s) { wire :"lead/cutoff", 0.3.hz.lfo.at(500.hz..2000.hz) }
+      s.process_buffer
+      k = s.knob_named(:"lead/cutoff")
+      expect(k.value).to be_within(1e-9).of(1000.0)
+      expect(k.cable(:lfo)).to have_attributes(curve: :pitch, amount_value: 1.0)
+      run(s) { undo } # (one undo step: the turn and the cable; the turn's undo lands at the launch point)
+      s.process_buffer while s.frame < 48_000 * 6
+      expect(k.cable(:lfo)).to be_nil
+      expect(k.value).to eq(1200.0)
+    end
+
     it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do
       s = designed
       run(s) { turn :"lead/fdecay", 1.n8, smooth: 0 }
