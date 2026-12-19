@@ -40,7 +40,7 @@ These are guidestars, not rules: weigh them against the case in front of you, an
 - **The catalog** of every DSL method and help topic, imported below.
 - **The topic's design note** (`design/notes/README.md` indexes them: intent, current design, Quick reference).  Before changing a subsystem, read its intent first, then its current design, then the code where the question lives (notes can lag); update it, summary included, when behavior changes.  Why something is the way it is: `git log -S'<phrase>' -- design/notes/`.
 - **`help` in the console, and `docs/guide/`**: a user-facing change should fit a guide chapter or help topic, with an example that runs as written.  One that fits none may need a new chapter; say which.
-- **Prior work:** `research-*` branches (each has `research/<topic>/README.md`) and `git log`.
+- **Prior work:** the `prior-work` skill finds what was studied, decided, deferred, or wished for on a topic (`research-*` branches, notes' Open and deferred sections, `git log`).
 
 @design/catalog.md
 
@@ -55,7 +55,7 @@ These are guidestars, not rules: weigh them against the case in front of you, an
 
 - **Rules for the files you touch** load from `.claude/rules/` (specs, lib, ext, bin, console and UI, hardware and MIDI, graph I/O, importers and research, design notes).  Guard specs fail with the fix in their message.
 - **Testing** (tiers, commands, timings, fuzzers): `design/notes/testing.md`.
-- **Skills:** `taste` (shaping public API and DSL), `post-merge` (merge trains and what follows a merge), `agent-brief` (briefs for background agents), `bench` (listening renders), `questions` (when he's ready to answer open questions), `landscape` (zooming out: the properties, axes, and options nobody named).
+- **Skills:** `taste` (shaping public API and DSL), `post-merge` (merge trains and what follows a merge), `agent-brief` (briefs for background agents), `bench` (listening renders), `questions` (when he's ready to answer open questions), `landscape` (zooming out: the properties, axes, and options nobody named), `prior-work` (what is already known on a topic).
 - **Local setup:** everything above is true for anyone who clones the repo.  A machine's own facts (paths, machines, coordination between sessions, extra limits) come from the user's own `CLAUDE.md` and a gitignored `.claude/settings.local.json`.
 
 ## Commands
