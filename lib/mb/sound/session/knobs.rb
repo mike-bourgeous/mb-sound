@@ -1207,7 +1207,7 @@ module MB
                   end
           # (a small number on a knob in Hz, a kit voice's tune: likely meant
           # as semitones; ux-test of live knobs M1b, friction 9)
-          if Param.implied_unit(k.spec, k.name) == 'Hz' && value < r.begin && value.abs <= 48 && k.latest_value.is_a?(Numeric)
+          if Param.implied_unit(k.spec, k.name) == 'Hz' && value > 0 && value < r.begin && value <= 48 && k.latest_value.is_a?(Numeric)
             widen += "; it is in Hz: #{n.(value)} semitones up from #{t.(k.latest_value)} is #{t.(MB::M.sigfigs(k.latest_value * 2**(value / 12.0), 5))}"
           end
           message = "turn #{k.name.inspect}, #{t.(value)}: limited to #{t.(value.to_f.clamp(r.begin, r.end))} (knob #{k.name.inspect} goes #{n.(r.begin)}..#{n.(r.end)}#{"; #{desc}" if desc}; " \

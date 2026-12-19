@@ -863,10 +863,15 @@ module MB
         end
 
         # True if track +name+ of +arr+ plays a patch block of its own (no
-        # library entry, no bound literal).
+        # library entry, no bound literal) that declares params.
         def own_code_track?(arr, name)
           tr = arr.tracks[name] or return false
-          tr.patch && !tr.patch.respond_to?(:literal_bindings) && Arrangement::InstrumentPatch.entry_of(tr.patch).nil?
+          return false unless tr.patch && !tr.patch.respond_to?(:literal_bindings) && Arrangement::InstrumentPatch.entry_of(tr.patch).nil?
+          # (with params of its own, which print as `param` lines in its
+          # block; one reading only set knobs prints as the set has it)
+          c = arr.session.container?(name) or return false
+          c.panel_scan
+          c.knobs.any? { |k| k.cell&.kind == :panel && k.cell.container.equal?(c) }
         end
 
         # True if track +name+ of +arr+ plays a kit entry.

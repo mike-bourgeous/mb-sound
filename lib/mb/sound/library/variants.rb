@@ -76,7 +76,7 @@ module MB
           return v if n.between?(lo - 1e-9 * [lo.abs, 1.0].max, hi + 1e-9 * [hi.abs, 1.0].max)
 
           t = ->(x) { MB::Sound::GraphNode::Knob.number(x).to_s.then { |nt| param.unit == 'Hz' ? "#{nt}.hz" : nt } }
-          *nodes, leaf = name.to_s.split('/')
+          *nodes, leaf = MB::Sound::Session::Name[name.to_sym].parts
           typed = nodes.reverse.reduce("#{leaf}: #{MB::Sound::RubyValue.text(v) || v.inspect}") { |inner, n| "#{n}: { #{inner} }" }
           raise ArgumentError, "#{entry.head_path}.with(#{typed}): #{name} goes #{t.(lo)}..#{t.(hi)}" \
                                "#{" (#{param.description})" if param.description}; give a value there"

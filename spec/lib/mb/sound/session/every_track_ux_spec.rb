@@ -3,8 +3,8 @@ require 'mb/sound/help'
 # entries): one example per bug and friction item it found, each failing
 # before its fix.
 RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures) do
-  UX_RIFF = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop.named(:riff)
-  UX_BEAT = MB::Sound.grid(16, kick: 'x...x...x...x...', snare: '....x.......x...').loop.named(:beat)
+  UXB_RIFF = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop.named(:riff)
+  UXB_BEAT = MB::Sound.grid(16, kick: 'x...x...x...x...', snare: '....x.......x...').loop.named(:beat)
 
   before do
     @sessions = []
@@ -53,7 +53,7 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
   # times; the left channel to +length+ seconds.
   def kit_render(steps, length)
     s = session
-    run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
+    run(s, 'track :drums, UXB_BEAT, L.kit.tr909; bg :drums, UXB_BEAT')
     said = steps.map { |t, code|
       s.process_buffer while s.frame < 48000 * t
       run(s, code)
@@ -65,8 +65,8 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
   describe 'bugs' do
     it '1: an unnamed inner cell written with update! is named as not saved, in the set and by update!' do
       s = session
-      run(s, 'track :bass, UX_RIFF, L.inst.house_bass')
-      run(s, 'design :bass; bg :bass, UX_RIFF')
+      run(s, 'track :bass, UXB_RIFF, L.inst.house_bass')
+      run(s, 'design :bass; bg :bass, UXB_RIFF')
       4.times { s.process_buffer }
       run(s, 'turn :"bass/lp4/drive", 6.db')
       s.process_buffer
@@ -78,7 +78,7 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
 
     it '2: ruby :name on a designed kit prints its line and turns, Ruby that runs' do
       s = session
-      run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
+      run(s, 'track :drums, UXB_BEAT, L.kit.tr909; bg :drums, UXB_BEAT')
       s.process_buffer
       run(s, 'turn :"drums/kick/decay", 0.3; update! :drums')
       run(s, 'design :drums')
@@ -90,8 +90,8 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
 
     it '3: ruby :name on a library track prints its live edits as turn lines' do
       s = session
-      run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
-      run(s, 'track :keys, UX_RIFF, L.inst.init.with(cutoff: 900.hz, filter: { drive: 6.db }); bg :keys, UX_RIFF')
+      run(s, 'track :drums, UXB_BEAT, L.kit.tr909; bg :drums, UXB_BEAT')
+      run(s, 'track :keys, UXB_RIFF, L.inst.init.with(cutoff: 900.hz, filter: { drive: 6.db }); bg :keys, UXB_RIFF')
       s.process_buffer
       run(s, 'turn :"drums/kick/decay", 0.3; turn :"drums/snare/snappy", 0.9')
       run(s, 'turn :"keys/cutoff", 2000.hz; turn :"keys/filter/drive", 3.db')
@@ -107,7 +107,7 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
 
     it '7a: COMPARE and REVERT see a turn made in the same block' do
       s = session
-      run(s, 'track :bass, UX_RIFF, L.inst.house_bass; bg :bass, UX_RIFF')
+      run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
       4.times { s.process_buffer }
       k = s.knob_named(:"bass/cutoff")
       expect(run(s, 'turn :"bass/cutoff", 800.hz; compare :bass')).to include('1 edit at the definition')
@@ -139,12 +139,12 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
 
     it '8: a set saved while a new instrument waits for its launch saves the knobs it lands with' do
       s = session
-      run(s, 'track :bass, UX_RIFF, L.inst.house_bass; bg :bass, UX_RIFF')
+      run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
       4.times { s.process_buffer }
       run(s, 'turn :"bass/cutoff", 500.hz')
       2.times { s.process_buffer }
       run(s, 'update! :bass')
-      run(s, 'track :bass, UX_RIFF, L.inst.acid')
+      run(s, 'track :bass, UXB_RIFF, L.inst.acid')
       k = s.knob_named(:"bass/cutoff")
       expect(k.value).to be_within(1e-9).of(500.0)
       text = MB::Sound::GraphIO.dump(s.arrangement)
@@ -165,10 +165,10 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
 
     it '6: a refused track leaves no knobs, container, or stand-in player' do
       s = session
-      expect { run(s, 'track :x, UX_RIFF, L.inst.init.with(f: { drive: 6.db })') }.to raise_error(ArgumentError, /names f: \{ drive: \}/)
+      expect { run(s, 'track :x, UXB_RIFF, L.inst.init.with(f: { drive: 6.db })') }.to raise_error(ArgumentError, /names f: \{ drive: \}/)
       expect(s.knobs.keys.grep(%r{\Ax/})).to eq([])
       expect(s.container?(:x)).to be_nil
-      expect { run(s, 'bg :x, UX_RIFF') }.to raise_error(ArgumentError, /no track :x to play/)
+      expect { run(s, 'bg :x, UXB_RIFF') }.to raise_error(ArgumentError, /no track :x to play/)
       expect(s.players.keys).not_to include(:x)
     end
   end
@@ -188,8 +188,8 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
 
     it '4 and 7: a refused path names the kit voice it means, or design for inner parameters' do
       s = session
-      run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
-      run(s, 'track :bass, UX_RIFF, L.inst.house_bass; bg :bass, UX_RIFF')
+      run(s, 'track :drums, UXB_BEAT, L.kit.tr909; bg :drums, UXB_BEAT')
+      run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
       s.process_buffer
       expect { run(s, 'turn :"drums/hat/decay", 0.1') }.to raise_error(ArgumentError, %r{hat is closed_hat in a with, and its knobs are named so: :"drums/closed_hat/decay"})
       expect { run(s, 'turn :"bass/filter/drive", 6.db') }.to raise_error(ArgumentError, /design :bass opens its inner parameters/)
@@ -197,13 +197,13 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
 
     it '8: knobs on a track with none says what design opens' do
       s = session
-      run(s, 'track(:raw, UX_RIFF) { |midi| midi.synth { |v| v.hz.saw.lp4(800) * v.env(0.01, 0.1, 0.5, 0.2) } }')
+      run(s, 'track(:raw, UXB_RIFF) { |midi| midi.synth { |v| v.hz.saw.lp4(800) * v.env(0.01, 0.1, 0.5, 0.2) } }')
       expect { run(s, 'knobs :raw') }.to raise_error(ArgumentError, /:raw has no knobs.*design :raw opens its inner parameters/)
     end
 
     it '9: a knob in Hz given semitones says the Hz they mean' do
       s = session
-      run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
+      run(s, 'track :drums, UXB_BEAT, L.kit.tr909; bg :drums, UXB_BEAT')
       s.process_buffer
       expect { run(s, 'turn :"drums/kick/tune", 3.st') }.to raise_error(MB::Sound::Param::Error, /3\.st from its 50\.hz is turn :"drums\/kick\/tune", 59\.46\.hz/)
       expect { run(s, 'turn :"drums/kick/tune", 3') }.to raise_error(MB::Sound::Param::Error, /it is in Hz: 3 semitones up from 50\.hz is 59\.46\.hz/)
@@ -211,19 +211,19 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
 
     it '10: a with naming a panel knob\'s node names the panel knob' do
       s = session
-      expect { run(s, 'track :keys, UX_RIFF, L.inst.init.with(amp_env: { attack: 0.1 })') }.to raise_error(ArgumentError, /the panel's attack holds: give it by its panel name, with\(attack: 0\.1\)/)
+      expect { run(s, 'track :keys, UXB_RIFF, L.inst.init.with(amp_env: { attack: 0.1 })') }.to raise_error(ArgumentError, /the panel's attack holds: give it by its panel name, with\(attack: 0\.1\)/)
     end
 
     it '11: a kit tune turn says it rebuilds there' do
       s = session
-      run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
+      run(s, 'track :drums, UXB_BEAT, L.kit.tr909; bg :drums, UXB_BEAT')
       s.process_buffer
       expect(run(s, 'turn :"drums/tune", -2').to_s).to match(/lands .*; rebuilds :drums there/)
     end
 
     it '13: ruby :name on a track of your own code keeps its param lines in its block' do
       s = session
-      run(s, 'track(:mine, UX_RIFF) { |midi| cut = param(:cut, (100..5000).at(400)); midi.synth { |v| v.hz.saw.lp4(cut) * v.env(0.01, 0.1, 0.5, 0.2) } }; bg :mine, UX_RIFF')
+      run(s, 'track(:mine, UXB_RIFF) { |midi| cut = param(:cut, (100..5000).at(400)); midi.synth { |v| v.hz.saw.lp4(cut) * v.env(0.01, 0.1, 0.5, 0.2) } }; bg :mine, UXB_RIFF')
       s.process_buffer
       run(s, 'turn :"mine/cut", 900')
       s.process_buffer
