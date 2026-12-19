@@ -24,6 +24,7 @@ A merge isn't finished until these steps are done, without being asked.  Referen
 - `git worktree list`.  If master-ai is checked out somewhere, that checkout must be clean: `git -C <path> merge --ff-only <sha>` there (stop and report if it isn't clean).  Only when it is checked out nowhere: `git update-ref refs/heads/master-ai <new> <old>`.
 - Never leave master-ai attached to a worktree of yours.  Remove the train's worktree when done (status first, as its own step).
 - A merge touching ext/ says "native compile needed" wherever shared facts live.
+- A merge that settles a study or a deferred item: record the outcome where the item lived (the note's `Open and deferred` line, the study's card or README), then regenerate the local setup's index of past work, if it has one (`prior-work` skill).
 
 ## 4. Report
 
