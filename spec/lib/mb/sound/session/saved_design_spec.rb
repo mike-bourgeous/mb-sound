@@ -47,7 +47,7 @@ RSpec.describe('a saved set with designed tracks, reloaded in a fresh process', 
   end
 
   # Loads the set at +path+ in a new Ruby process and reports what plays.
-  CHILD = <<~'RUBY'
+  SAVED_DESIGN_CHILD = <<~'RUBY'
     require 'mb/sound/dsl'
     require 'json'
     MB::Sound::UI.define_singleton_method(:show) { |*_a, **_k| nil }
@@ -103,7 +103,7 @@ RSpec.describe('a saved set with designed tracks, reloaded in a fresh process', 
     expect(text).not_to include('set_time') # (the envelope's cells print as the code wrote it)
 
     script = tmp_path('child.rb')
-    File.write(script, CHILD)
+    File.write(script, SAVED_DESIGN_CHILD)
     env = { 'MB_SOUND_USER_PRESETS' => File.dirname(path), 'MB_SOUND_PRESETS' => File.dirname(path) }
     out, status = Open3.capture2e(env, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), script, path)
     expect(status).to be_success, out
