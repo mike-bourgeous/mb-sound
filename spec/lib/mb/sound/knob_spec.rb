@@ -350,6 +350,29 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
       MB::Sound::Plan.lanes = old
     end
 
+    it "leaves a Synth lane's knob readers alone while the lane sleeps through a whole block" do
+      # research-knobs-s1's idle gap: every sleeping lane advanced its
+      # readers every block (40 reader advances, about 630 Ruby calls, on
+      # an idle designed voice); their next read starts at the knob's next
+      # span anyway, so only a lane waking inside a block advances them
+      old = MB::Sound::Plan.lanes
+      MB::Sound::Plan.lanes = false
+      s = new_session(transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      s.knob(:x, 0.5, smooth: 0)
+      clip = MB::Sound.seq(MB::Sound::C4.n16, *([MB::Sound::Rest.n1] * 8))
+      syn = within(s) { clip.synth(voices: 2) { |v| ((v.hz.asaw * 0.001 + MB::Sound.knob(:x)) * v.env(0.001, 0.05, 0, 0.05)).proc { |x| x } } }
+      s.add(syn, name: :a, on: :now)
+      render(s, 48_000, 800) # (the note, then every lane asleep)
+      expect(syn.skippable_lanes).not_to be_empty
+      advanced = 0
+      allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:advance).and_wrap_original { |m, *a| advanced += 1; m.call(*a) }
+      render(s, 48_000, 800)
+      expect(advanced).to eq(0)
+    ensure
+      s&.close
+      MB::Sound::Plan.lanes = old
+    end
+
     it 'lands turns on their exact frame at any buffer size' do
       results = [800, 367, 64, [1001, 13]].map { |size|
         s = new_session(transport: MB::Sound::Sequence::Transport.new(bpm: 120))
