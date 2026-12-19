@@ -109,11 +109,27 @@ module MB
           )
         end
 
+        # Data's own #with (a copy with members changed) is #copy: `with`
+        # is the library's word for a variant (live knobs M1b; the
+        # maintainer's names, 2026-12-18/19: `L.inst.house_bass.with(cutoff:
+        # 600.hz)`).
+        alias_method :copy, :with
+
+        # The entry with +settings+ given (Library::Variants): an
+        # instrument's panel by its params (`L.inst.house_bass.with(cutoff:
+        # 300.hz)`), a node its code names as a Hash (`L.inst.init.with(filter:
+        # { drive: 6.db })`), a kit's tune and voices (`L.kit.tr909.with(kick:
+        # { decay: 0.4 })`).  A new frozen entry; on a track, where its
+        # knobs start (its definition).
+        def with(**settings)
+          Variants.with(self, settings)
+        end
+
         private
 
         # (Meta::Carrier: an Entry is a value, so a copy with +value+)
         def carry_meta(value)
-          with(meta: value || MB::Sound::Meta::EMPTY)
+          copy(meta: value || MB::Sound::Meta::EMPTY)
         end
 
         public
@@ -128,7 +144,9 @@ module MB
           return p if !p.respond_to?(:call) && given.empty?
           LAZY_PARAMS[self] ||= begin
             p = p.call.freeze if p.respond_to?(:call)
-            given.empty? ? p : KitEntry.params(self, p).freeze
+            if given.empty? then p
+            else (kind == :kit ? KitEntry.params(self, p) : Variants.params(self, p)).freeze
+            end
           end
         end
 
@@ -158,6 +176,8 @@ module MB
                                  "(which settings an effect takes: help #{head_path}; any effect mixed in: sig.blend(0.5) { it.then(&#{head_path}) })"
           end
           Library.index.note_use(self)
+          # (an instrument given settings by `with`: Library::Variants)
+          kwargs = Variants.prepare(self, kwargs)
           # (called inside a track's patch block: the track's knobs for
           # its params, as the entry given to the track alone)
           kwargs = MB::Sound::Arrangement::TrackKnobs.call_kwargs(self, kwargs)

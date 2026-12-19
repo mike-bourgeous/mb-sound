@@ -150,7 +150,9 @@ module MB
           @problems = []
           @warnings = []
           @lit = GraphNode::Recipe::RubyWriter.new(nil)
-          @knobs = @session.knobs
+          # (a library track's inner cells print in its `with`, not as knob
+          # lines: Library::Variants; live knobs M1b)
+          @knobs = @session.knobs.reject { |_, k| variant_cell?(k) }
           # (knobs print as the names the set's `knob` lines define; a name
           # that isn't a Ruby identifier, like a bound literal's :"bass/resonance",
           # as knob(:"bass/resonance"))
@@ -195,6 +197,25 @@ module MB
 
         def lit(v)
           @lit.literal(v)
+        end
+
+        # True for a cell inside a library track's sound (a node's
+        # parameter, :"lead/filter/drive"), whose definition the track's
+        # `with` prints (Library::Variants.text): it gets no knob line
+        # unless it is edited and named (its live value then loads over the
+        # cell the `with` makes).  An edit of an unnamed node's parameter
+        # isn't saved: role paths are for typing and takes (plan.md §1).
+        def variant_cell?(k)
+          c = k.cell or return false
+          return false if c.kind == :panel
+          track = c.container.name
+          tr = @arrangement.tracks[track] or return false
+          return false unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          if k.edited? && c.kind == :role
+            @warnings << "track #{track.inspect}: #{k.name.inspect} (an unnamed node's parameter) isn't saved at #{GraphNode::Knob.number(k.latest_value)}: " \
+                         "only a library instrument's panel and named nodes save (update! :#{track} keeps it while this set plays)"
+          end
+          !(k.edited? && c.kind == :named)
         end
 
         # The set's metadata (Session#metadata; Meta), last so the song
@@ -374,7 +395,7 @@ module MB
             fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
               # A trigger track (SidechainMethods#sidechain): its patch as a block
               block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}")
-            elsif tr.patch && (sym = instrument_symbol(tr.patch))
+            elsif tr.patch && (sym = instrument_symbol(tr.patch, name))
               # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch),
               # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
               opts[:trigger] = true if tr.trigger
@@ -490,9 +511,17 @@ module MB
         # transpose, a shuffle) gives its Ruby instead (a String:
         # `L.kit.tr909.transpose(2)`; Library::KitEntry.saved_text), or nil
         # with a problem when a setting has no Ruby (a node).
-        def instrument_symbol(patch)
+        # A library track whose definition differs from its entry (its
+        # container's panel and named cells: `update!`, a `with` on its
+        # line) prints as the entry with those values (a String:
+        # `L.inst.init.with(cutoff: 900.0, filter: { drive: 1.99526 })`;
+        # Library::Variants.text, live knobs M1b).
+        def instrument_symbol(patch, name = nil)
           return nil if patch.respond_to?(:literal_bindings)
           entry = Arrangement::InstrumentPatch.entry_of(patch) or return nil
+          if name && (variant = Library::Variants.text(entry, @session, name))
+            return variant
+          end
           sym = Arrangement::InstrumentPatch.symbol_for(entry) or return nil
           return sym if entry.given.empty?
           Library::KitEntry.saved_text(entry) || sym

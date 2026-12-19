@@ -203,8 +203,19 @@ module MB
         # only what the track's knobs don't hold.
         KIT_HEADS = Set[:kit].freeze
 
-        # What a kit entry takes in a document (see KIT_HEADS).
-        KIT_NAMES = Set[:call, :tune, :transpose].freeze
+        # What a kit entry takes in a document (see KIT_HEADS; `with`: format
+        # 31, live knobs M1b).
+        KIT_NAMES = Set[:call, :tune, :transpose, :with].freeze
+
+        # Library heads documents may walk to an instrument given settings
+        # (format 31, live knobs M1b: `track :lead, riff,
+        # L.inst.init.with(cutoff: 900.0, filter: { drive: 1.99526 })`; set
+        # documents print a library track whose definition differs from
+        # its entry so; Library::Variants).
+        INSTRUMENT_HEADS = Set[:inst].freeze
+
+        # What an instrument entry takes in a document (see INSTRUMENT_HEADS).
+        INSTRUMENT_NAMES = Set[:with].freeze
 
         class << self
           # Recorded names by target (GraphNode::Recipe.wrapped).
@@ -231,14 +242,15 @@ module MB
           # The callable names for +obj+ (for errors and did_you_mean).
           def names_for(obj)
             case obj
-            when MB::Sound::Library::Heads::Root then LIBRARY_HEADS | EFFECT_HEADS | KIT_HEADS
+            when MB::Sound::Library::Heads::Root then LIBRARY_HEADS | EFFECT_HEADS | KIT_HEADS | INSTRUMENT_HEADS
             when MB::Sound::Library::Heads::Query
               head = MB::Sound::Library::HEADS.key(obj.kind)
-              LIBRARY_HEADS.include?(head) || EFFECT_HEADS.include?(head) || KIT_HEADS.include?(head) ? obj.words.to_set : Set.new
+              LIBRARY_HEADS.include?(head) || EFFECT_HEADS.include?(head) || KIT_HEADS.include?(head) || INSTRUMENT_HEADS.include?(head) ? obj.words.to_set : Set.new
             when MB::Sound::Library::Entry
               head = MB::Sound::Library::HEADS.key(obj.kind)
               if LIBRARY_HEADS.include?(head) then Set[:call]
               elsif KIT_HEADS.include?(head) then KIT_NAMES
+              elsif INSTRUMENT_HEADS.include?(head) then INSTRUMENT_NAMES
               elsif EFFECT_HEADS.include?(head) then composing_names
               else Set.new
               end

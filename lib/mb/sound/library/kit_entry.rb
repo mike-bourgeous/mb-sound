@@ -100,7 +100,7 @@ module MB
           return entry if settings.empty?
 
           settings = normalize(entry, settings)
-          entry.with(given: Library.deep_freeze(merge(entry.given, settings)))
+          entry.copy(given: Library.deep_freeze(merge(entry.given, settings)))
         end
 
         # The entry's knob params with given numbers as their defaults (see
@@ -145,11 +145,30 @@ module MB
         # when the knobs hold them all.  Raises RubyValue::Unprintable for a
         # setting without Ruby (a node).
         def saved_text(entry)
-          knobs = entry.with(given: {}).params.keys
+          knobs = entry.copy(given: {}).params.keys
           left = MB::Sound::Drums::KitSettings.flatten(entry.given).reject { |k, v| knobs.include?(k) && v.is_a?(Numeric) }
           return nil if left.empty?
           left.each_value { |v| RubyValue.to_ruby(v) }
           text(entry, MB::Sound::Drums::KitSettings.nest(left))
+        end
+
+        # The settings given to kit +entry+ that its track's knobs don't
+        # hold, nested ({ shuffle: 2 }), its transpose aside (#head_text
+        # prints it): what a set document's `with` keeps beside the
+        # knobs' values (Library::Variants.text).  Raises
+        # RubyValue::Unprintable for a setting without Ruby (a node).
+        def unheld(entry)
+          knobs = entry.copy(given: {}).params.keys
+          left = MB::Sound::Drums::KitSettings.flatten(entry.given.except(*OWN)).reject { |k, v| knobs.include?(k) && v.is_a?(Numeric) }
+          left.each_value { |v| RubyValue.to_ruby(v) }
+          MB::Sound::Drums::KitSettings.nest(left)
+        end
+
+        # Kit +entry+'s head path with its transpose (`L.kit.tr909.transpose(2)`).
+        def head_text(entry)
+          out = +entry.head_path
+          out << ".transpose(#{RubyValue.text(entry.given[:transpose])})" if entry.given.key?(:transpose)
+          out
         end
 
         # The message for error +e+ from building transposed kit +entry+:
