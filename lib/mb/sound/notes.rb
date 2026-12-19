@@ -42,7 +42,6 @@ module MB
     # Notes on the clip (Clip#notes); the console's `midi` (MidiMethods#midi)
     # and synth scripts' block argument are Notes on live or file MIDI.
     class Notes
-      include ModMethods
       include GraphNode::Inspect
 
       # The voices' controller names: the shared table's
@@ -718,7 +717,7 @@ module MB
       # restart mode; Envelope retrigger: :zero),
       # and +:curve+.  See MB::Sound::SQ80.env_options.  Other options are
       # Envelope's (e.g. +:retrigger+, +:octaves+).  Multiply by a depth or
-      # feed #mod_sum for bipolar modulation.
+      # move a value with #around for bipolar modulation.
       #
       #     amp = v.sq80_env(l1: 63, l2: 50, l3: 40, t1: 0, t2: 30, t3: 40, t4: 30, lv: 40)
       #     wah = v.sq80_env(l1: 63, l2: -20, l3: 10, t1: 10, t2: 20, t3: 20, t4: 25, loop: :t2)
@@ -747,8 +746,7 @@ module MB
       # Key tracking as a source: the held note's distance from C4 in
       # octaves, (note - 60) / 12, so a cable of 1 octave follows the keys
       # fully and 0.5 octave half as much (live knobs M1a; the maintainer's
-      # name, 2026-12-19).  The same node every call (and #mod_sum's
-      # :key).
+      # name, 2026-12-19).  The same node every call.
       #
       #     v.hz.saw.lp4(v.keytrack.around(800.hz, 0.5.oct))   # half an octave per octave
       def keytrack
@@ -958,7 +956,7 @@ module MB
       #
       #     v.hz.transpose(v.lfo(5.5, depth: 0.3, delay: 0.4, wheel: 0.5))   # delayed vibrato
       #     cutoff = v.cutoff(400) * (2 ** v.lfo(1.n8, shape: :square, depth: 1))
-      #     v.lfo(v.mod_scale(1, v.poly_pressure => 3.oct), shape: :noise)   # pressure speeds it up
+      #     v.lfo(v.poly_pressure.around(1, 3.oct), shape: :noise)   # pressure speeds it up
       #     v.lfo(1.n4, skew: 0.9, phase: 0.55, unipolar: true)   # low on each beat, rising, falling just before the next
       def lfo(rate = 5.0, shape: :triangle, depth: 1.0, delay: 0, from: 0, sync: nil, wheel: nil, pressure: nil, unipolar: false, human: nil, seed: nil, skew: nil, phase: nil)
         wave = LFO_SHAPES.fetch(shape) { raise ArgumentError, "Unknown LFO shape #{shape.inspect} (#{LFO_SHAPES.keys.join(', ')})" }
@@ -1307,47 +1305,6 @@ module MB
       end
 
       private
-
-      # Modulation source names for #mod_sum and #mod_scale (see
-      # #mod_source).
-      MOD_SOURCES = [
-        :velocity, :vel, :velocity_x, :vel_x, :key, :keyboard, :wheel, :mod, :pressure, :channel_pressure,
-        :poly_pressure, :key_pressure, :aftertouch, :pedal, :foot, :breath, :bend, :lift, :gate,
-      ].freeze
-
-      # The graph node for a modulation source of #mod_sum / #mod_scale
-      # (ModMethods): a node or number as is, or a Symbol naming this
-      # voice's controls, after the SQ-80's sources:
-      # - :velocity (:vel) 0..1, :velocity_x (:vel_x) velocity squared (the
-      #   SQ-80's VEL-X, an exponential-feeling curve)
-      # - :key (:keyboard): octaves from C4 (note − 60) / 12, so `:key =>
-      #   1.oct` in #mod_scale is full key tracking (the SQ-80's KYBD and
-      #   KYBD2 are offsets and scales of this)
-      # - :wheel (:mod) CC 1, :pedal (:foot) CC 4, :breath CC 2, :bend -1..1
-      # - :pressure (:channel_pressure), :poly_pressure (:key_pressure),
-      #   :aftertouch (the larger of both)
-      # - :lift (release velocity), :gate (1 while held)
-      def mod_source(source)
-        return super unless source.is_a?(Symbol)
-
-        case source
-        when :velocity, :vel then velocity
-        when :velocity_x, :vel_x then memo(:velocity_x) { (velocity * velocity).named('velocity²') }
-        when :key, :keyboard then keytrack
-        when :wheel, :mod then mod
-        when :pressure, :channel_pressure then pressure
-        when :poly_pressure, :key_pressure then poly_pressure
-        when :aftertouch then aftertouch
-        when :pedal, :foot then foot
-        when :breath then breath
-        when :bend then bend
-        when :lift then lift
-        when :gate then gate
-        else
-          raise ArgumentError, "Unknown modulation source #{source.inspect} (#{MOD_SOURCES.join(', ')})"
-        end
-      end
-      public :mod_source
 
       # The depth for #lfo: +depth+ plus wheel and aftertouch amounts.
       def lfo_depth(depth, wheel, pressure)

@@ -127,7 +127,6 @@ module MB
           # methods left out.
           TOP = {
             'EnvelopeMethods' => {},
-            'ModMethods' => {},
             'MultichannelMethods' => {},
             'GenerationMethods' => {},
             'DrumMethods' => {},
@@ -311,7 +310,6 @@ module MB
               names |= [:named, :with_meta, :note] if c == MB::Sound::Sequence::Clip || c == MB::Sound::Sequence::Kit # Sequence::Named (Meta::Carrier)
               names |= MB::Sound::Sampler::ClipMethods.public_instance_methods(false) if c == MB::Sound::Sequence::Clip
               names |= Surface.mixin_surface(c)
-              names |= MB::Sound::ModMethods.public_instance_methods(false) if c == MB::Sound::Notes
               record(c, names)
             end
             record(MB::Sound::Note, MB::Sound::Sequence::NoteMethods.public_instance_methods(false), key: MB::Sound::Note)

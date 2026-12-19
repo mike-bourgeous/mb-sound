@@ -15,7 +15,7 @@
 # (lp4) with its drive on the resonance feedback (soft clip, default) or the
 # input, then a four-segment SQ-80 envelope (ENV4).
 #
-# Modulation (Notes#mod_scale / #mod_sum, Notes#lfo, Notes#sq80_env):
+# Modulation (GraphNode#around, Notes#lfo, Notes#sq80_env):
 # - LFO1: delayed triangle vibrato; the mod wheel and aftertouch deepen it.
 # - ENV2 (filter): L1-L3/T1-T4 with velocity on levels and attack time,
 #   and higher keys shortening the decays.
@@ -54,9 +54,9 @@
 #     v.env([[1, 0.01], [-0.5, 0.2], [0.3, 0.4], [0, 0.5]], release_at: 3)     # any segments, bipolar
 #     v.env([[1, 1.n32, 30], [0, 1.n32, -20], [0, 0.1]], release_at: 2, loop: 0) # a rhythmic loop
 #     v.lfo(5, shape: :noise, delay: 0.5, wheel: 1)                              # S&H, fading in
-#     v.lfo(v.mod_scale(2, :poly_pressure => 3.oct), shape: :tri)               # pressure sets the rate
-#     v.mod_scale(800, env => 3.oct, :key => 0.5, :velocity => 1.oct)           # a filter mod matrix
-#     v.hz.transpose(v.mod_sum(lfo => 0.3, :bend => 2))                          # pitch slots in semitones
+#     v.lfo(v.poly_pressure.around(2, 3.oct), shape: :tri)                      # pressure sets the rate
+#     env.around(v.keytrack.around(v.velocity.around(800.hz, 1.oct), 0.5.oct), 3.oct)  # filter mods, nested
+#     v.hz.transpose(v.bend.around(lfo * 0.3, 2))                                # pitch slots in semitones
 
 require 'bundler/setup'
 require 'mb-sound'

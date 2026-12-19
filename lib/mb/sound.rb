@@ -114,7 +114,6 @@ require_relative 'sound/record_methods'
 require_relative 'sound/multichannel_methods'
 require_relative 'sound/warm_up_methods'
 require_relative 'sound/envelope_methods'
-require_relative 'sound/mod_methods'
 require_relative 'sound/random_methods'
 require_relative 'sound/live_methods'
 require_relative 'sound/require_once'
@@ -174,7 +173,6 @@ module MB
     extend TuningMethods
     extend WarmUpMethods
     extend EnvelopeMethods
-    extend ModMethods
     extend RandomMethods
     extend LiveMethods
     extend DrumMethods
