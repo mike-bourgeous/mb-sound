@@ -120,6 +120,27 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
       expect(s.knob_named(:"op/lp4/resonance/lfo.amount").value).to be_within(1e-9).of(0.25)
     end
 
+    it 'makes a panel knob passed through arithmetic a cable named by the knob, around the inner knob (a macro of cables)' do
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.instance_eval {
+          track(:pad, RIFF_M3) { |v|
+            bright = param(:bright, (0.0..1.0).at(0.5))
+            v.hz.square.lp4(300 + bright * 2000) * 0.4
+          }
+          design :pad
+        }
+      }
+      4.times { s.process_buffer }
+      expect(s.knob_named(:"pad/lp4/cutoff").value).to eq(300)
+      expect(s.knob_named(:"pad/lp4/cutoff/bright.amount").value).to eq(2000)
+      MB::Sound::Session.with_context(session: s) { s.turn(:"pad/lp4/cutoff", 500) }
+      4.times { s.process_buffer }
+      expect(MB::Sound::Session.with_context(session: s) { s.container?(:pad).to_ruby }).to include('500 + bright * 2000')
+    end
+
     it 'prints turned operands back as written' do
       s = track_session
       expect(ruby_text(s)).to include('* 1500 + 250', 'at(0.1..0.6)')
