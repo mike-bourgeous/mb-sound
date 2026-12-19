@@ -54,6 +54,7 @@ module MB
             arr = session.arrangement
             # (the track under your hands is a container: its numbers are
             # cells you turn by path; live knobs M1a, Session::Containers)
+            was_inner = session.inner_track?(name)
             session.container_track!(name)
             clip, instrument = split(values)
             existing = arr.tracks[name]
@@ -84,6 +85,14 @@ module MB
             played = !session.playing_after_queue?(name) || values.any? { |v| v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit) }
             clip, clip_text = default_clip_text(name, instrument) unless clip
             entry = played ? MB::Sound.bg(name, clip) : nil
+            # (a track already playing opens its inner parameters now, not
+            # at its next build: rebuilt, carrying its state, on the next
+            # buffer as a designed track's rebuilds land)
+            if !played && !was_inner && !instrument && tr
+              @last = name
+              @open = true
+              session.arrangement.open_inner(name)
+            end
             opened(session, name, instrument, created, clip_text || clip_name(clip), played, entry)
           end
 
