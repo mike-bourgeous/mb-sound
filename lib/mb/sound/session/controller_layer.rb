@@ -29,13 +29,42 @@ module MB
         # once it exists.
         def assign(name, address = nil, input: nil, channel: nil, button: nil, bits: nil, **addr)
           a = address ? Controls::Address.from(address, channel: channel) : Controls::Address.from(channel: channel, **addr)
-          @controls.assign(control_target(name), a, device: input, button: button, bits: bits)
+          b = @controls.assign(control_target(name), a, device: input, button: button, bits: bits)
+          if b.device && !@controls.devices.key?(b.device)
+            known = @controls.devices.keys.map { |k| k ? k.inspect : '(default input)' }
+            controls_say("assign #{b.target.inspect}: #{b.device.inspect} isn't here yet#{" (devices: #{known.join(', ')})" unless known.empty?}; " \
+                         "the binding waits for it (surface #{b.device.inspect}, profile: ... connects it)")
+          end
+          binding_changed(b.to_ruby)
+          b
         end
 
         # Removes the set bindings on knob +name+ (on +input+ only, if
         # given).  Returns them.
         def unassign(name, input: nil)
-          @controls.unassign(control_target(name), device: input)
+          t = control_target(name)
+          gone = @controls.unassign(t, device: input)
+          raise ArgumentError, "unassign #{name.inspect}: nothing assigned or learned moves it#{" on #{input.inspect}" if input}" if gone.empty?
+          binding_changed("unassign #{t.inspect}")
+          gone
+        end
+
+        # Notes that a binding changed (+label+, the line that did it): undo
+        # doesn't step bindings back, so the next #undo says so instead of
+        # reaching past them to an older change (#binding_changes_since_undo).
+        def binding_changed(label)
+          last = undo_steps.last
+          @binding_changes = [] unless @binding_changes && @binding_changes.first[1].equal?(last)
+          @binding_changes << [label, last]
+        end
+
+        # The binding changes made since the last undo step (labels), and
+        # forgets them: undo reaching past them says so once.
+        def binding_changes_since_undo
+          list = @binding_changes or return []
+          @binding_changes = nil
+          last = undo_steps.last
+          list.select { |_, step| step.equal?(last) }.map(&:first)
         end
 
         # Lines for people (`controls`): devices, their focus, and the

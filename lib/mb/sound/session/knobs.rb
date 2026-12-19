@@ -901,6 +901,7 @@ module MB
           return learn(name, stream: knob_midi, bits: bits) unless knob_midi.is_a?(MidiInput)
 
           change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| @controls.learn(k.name, from_frame: @landing_frame || @frame, bits: bits) }
+          binding_changed("learn #{k.name.inspect}")
           k
         end
 
@@ -915,6 +916,7 @@ module MB
             @controls.stop_learning(k.name)
             k.cc = nil
           }
+          binding_changed("unlearn #{k.name.inspect}")
           k
         end
 
