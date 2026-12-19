@@ -760,8 +760,14 @@ module MB
         # of a dB as 6.db; else the number (Knob.number).
         def typed_text(v = latest_value)
           return v.inspect unless v.is_a?(Numeric)
+          Knob.typed_text(v, MB::Sound::Param.implied_unit(@spec, name))
+        end
+
+        # Number +v+ as typed in +unit+ (a Param's unit: 900.hz, 2.oct,
+        # 6.db; a gain that is a short number of dB as 6.db).
+        def self.typed_text(v, unit)
           n = Knob.number(v)
-          case MB::Sound::Param.implied_unit(@spec, name)
+          case unit
           when 'Hz' then "#{n}.hz"
           when 'oct' then "#{n}.oct"
           when 'dB' then "#{n}.db"

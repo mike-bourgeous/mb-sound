@@ -492,6 +492,17 @@ module MB
           dropped
         end
 
+        # Takes knobs +names+ out of the Session with no undo step: knobs a
+        # refused build made (Arrangement#track's check), which nothing
+        # reads.  Returns the names taken out.
+        def forget_knobs(names)
+          names.select { |n|
+            next false unless @knob_lock.synchronize { @knobs.delete(n) }
+            @names.release(n)
+            true
+          }
+        end
+
         # The undo participant of #drop_knobs: puts each knob of a state ({
         # name => knob or nil }) back, or takes it out (nil).
         class KnobDrop

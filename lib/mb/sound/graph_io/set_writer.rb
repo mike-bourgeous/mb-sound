@@ -211,9 +211,11 @@ module MB
           track = c.container.name
           tr = @arrangement.tracks[track] or return false
           return false unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
-          if k.edited? && c.kind == :role
-            @warnings << "track #{track.inspect}: #{k.name.inspect} (an unnamed node's parameter) isn't saved at #{GraphNode::Knob.number(k.latest_value)}: " \
-                         "only a library instrument's panel and named nodes save (update! :#{track} keeps it while this set plays)"
+          # (written with update! too: it vanished without a word; ux-test
+          # of live knobs M1b, bug 1)
+          if c.kind == :role && (k.edited? || (c.defined.is_a?(Numeric) && c.written.is_a?(Numeric) && (c.defined - c.written).abs > 1e-9 * [c.written.abs, 1.0].max))
+            @warnings << "track #{track.inspect}: #{k.name.inspect} (an unnamed node's parameter) isn't saved at #{k.typed_text}: " \
+                         "only a library instrument's panel and named nodes save (it plays on in this session)"
           end
           !(k.edited? && c.kind == :named)
         end

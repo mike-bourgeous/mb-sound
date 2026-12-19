@@ -811,6 +811,12 @@ module MB
           @containers_lock.synchronize { @containers.dup }
         end
 
+        # Takes the container named +name+ out (a refused track's check made
+        # it; Arrangement#track), unless `design` opened it.
+        def forget_container(name)
+          @containers_lock.synchronize { @containers.delete(name.to_sym) unless @container_tracks.include?(name.to_sym) }
+        end
+
         # Opens track +name+'s inner parameters from its next build on:
         # every declared number of its sound a cell (see the module
         # description; UI::Design#open calls it).  Returns its Container.

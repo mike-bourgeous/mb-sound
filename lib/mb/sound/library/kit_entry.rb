@@ -100,7 +100,21 @@ module MB
           return entry if settings.empty?
 
           settings = normalize(entry, settings)
+          check_ranges(entry, settings)
           entry.copy(given: Library.deep_freeze(merge(entry.given, settings)))
+        end
+
+        # Raises ArgumentError for a numeric setting of +settings+ (nested,
+        # normalized) outside its knob's range (see Variants.in_range).
+        def check_ranges(entry, settings)
+          flat = MB::Sound::Drums::KitSettings.flatten(settings.except(*OWN))
+          return if flat.empty?
+          params = entry.copy(given: {}).params
+          flat.each do |name, v|
+            prm = params[name] or next
+            next unless (v.is_a?(Numeric) && v.real?) || v.is_a?(MB::Sound::Interval)
+            Variants.in_range(entry, name, prm, v)
+          end
         end
 
         # The entry's knob params with given numbers as their defaults (see
@@ -203,7 +217,16 @@ module MB
 
           machine = (MB::Sound::Drums.design(entry) rescue nil) or return settings
           settings.to_h { |k, v|
-            next [k, v] unless v.is_a?(Hash)
+            unless v.is_a?(Hash)
+              # (a bare number for a voice did nothing and was saved; ux-test
+              # of live knobs M1b, bug 5)
+              if (voice = machine.voice_name(k))
+                known = machine.voices[voice].defaults.keys + MB::Sound::Drums::Machine::COMMON_KNOBS
+                raise ArgumentError, "#{entry.head_path}.with(#{k}: #{RubyValue.text(v) || v.inspect}): #{k} is a voice, which takes its settings as a Hash: " \
+                                     "#{k}: { #{known.first}: #{RubyValue.text(v) || v.inspect} } (its settings: #{known.join(', ')})"
+              end
+              next [k, v]
+            end
 
             voice = machine.voice_name(k)
             unless voice
