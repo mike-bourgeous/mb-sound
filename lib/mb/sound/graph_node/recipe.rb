@@ -830,8 +830,9 @@ module MB
           arr = session.arrangement
           # (a track you are designing prints as its code, values in
           # place: live knobs M1a, Session::Container#to_ruby)
-          # (a library track prints as its entry and with: Library::Variants)
-          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && c.inner && !Arrangement::InstrumentPatch.entry_of(arr.tracks[sym].patch) && (code = c.to_ruby)
+          # (only a designed one: an undesigned library track prints as its
+          # entry and with, as a set saves it: Library::Variants)
+          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && c.inner && (code = c.to_ruby)
             return code
           end
           return set_piece(arr, sym) if arr.tracks.key?(sym)
