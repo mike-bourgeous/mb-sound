@@ -1,0 +1,176 @@
+module MB
+  module Sound
+    module GraphNode
+      class Knob
+        # A live cable on a knob (live knobs M1a; plan.md §1, the second
+        # kind of connection): a source moves the knob's value around its
+        # position by an amount along a curve (GraphNode::MapNode's, the
+        # units picking it), so turning the knob moves the center and the
+        # cable rides on it.  `wire :"lead/cutoff", 0.3.hz.lfo, 1.oct` makes
+        # one; it lives on the knob, not in the graph, so patching never
+        # re-plans: the knob computes its span's values with its cables
+        # (once per span, every lane reading them), and plans read that
+        # buffer as they read a moving knob.
+        #
+        # +name+ is the cable's word under the knob (:lfo, its path
+        # :"lead/cutoff/lfo"), +source+ the node read (a sampler branch),
+        # +amount+ a Knob (:"lead/cutoff/lfo.amount", so an amount turns,
+        # takes its own cables later, and compares) or a number, +curve+
+        # :linear, :pitch, or :db.  +on+ is false while it is switched off
+        # (COMPARE; `mute` on its path in M4): it fades to the knob's value
+        # over one span and keeps its amount.  +defined+ is true once it is
+        # part of the sound's definition (`update!`; a cable written in code
+        # is a map node instead).
+        class Cable
+          attr_reader :name, :source, :amount, :curve
+          attr_accessor :defined
+
+          def initialize(name:, source:, amount:, curve:, defined: false)
+            @name = name.to_sym
+            @source = source.get_sampler
+            @amount = amount
+            @curve = curve
+            @defined = defined
+            @on = true
+            @level = 1.0 # (the fade: 1 on, 0 off)
+            @target = 1.0
+            @buf = nil
+          end
+
+          # True while it moves the knob (or fades out).
+          def on? = @on
+
+          # Switches it on or off, fading over the next span.
+          def on=(v)
+            @on = !!v
+            @target = @on ? 1.0 : 0.0
+          end
+
+          # True while it has anything to add (on, or fading out).
+          def active? = @on || @level > 0
+
+          # The amount's value now (a number).
+          def amount_value
+            @amount.is_a?(Knob) ? @amount.latest_value : @amount
+          end
+
+          # Moves +base+ (a Float or an SFloat of +count+ samples, the
+          # knob's span) by this cable over +count+ samples starting at
+          # +frame+, returning an SFloat (written into +out+).
+          def apply(out, base, frame, count)
+            s = @source.sample(count)
+            n = count
+            s = s.real if s.is_a?(Numo::SComplex) || s.is_a?(Numo::DComplex)
+            amt = @amount.is_a?(Knob) ? @amount.read(frame, count) : @amount
+            t = (@buf = (@buf&.length == n ? @buf : Numo::SFloat.zeros(n)))
+            if s.nil? || s.empty?
+              t.fill(0)
+            else
+              t[0...[s.length, n].min] = s[0...[s.length, n].min]
+              t[s.length..] = s[-1] if s.length < n
+            end
+            t.inplace!
+            t = (t * amt).not_inplace!
+            # (the fade on and off: a linear ramp over the span)
+            if @level != @target || @level != 1.0
+              ramp = Numo::SFloat.linspace(@level, @target, n)
+              t.inplace!
+              t = (t * ramp).not_inplace!
+              @level = @target
+            end
+            out[true] = base
+            case @curve
+            when :linear
+              out.inplace!
+              (out + t).not_inplace!
+            else
+              t.inplace!
+              t = (t * MapNode::DB_OCTAVES).not_inplace! if @curve == :db
+              e = Numo::SFloat.new(n).fill(2.0)
+              MB::Sound::Kernels.power_fast(e, t) || (e[true] = Plan::VecExp2.pow(e, t))
+              out.inplace!
+              (out * e).not_inplace!
+            end
+          end
+
+          def to_s
+            "#{@name} #{@curve == :pitch ? "#{Knob.number(amount_value)} oct" : (@curve == :db ? "#{Knob.number(amount_value)} dB" : Knob.number(amount_value))}#{@on ? '' : ' (off)'}"
+          end
+        end
+
+        # The knob's live cables (see Cable), in the order they were wired.
+        def cables
+          @cables || []
+        end
+
+        # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
+        def add_cable(cable)
+          @lock.synchronize {
+            raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
+            @cables = (@cables || []) + [cable]
+            @span_frame = nil # (the next read renders the span with it)
+          }
+          cable
+        end
+
+        # Removes the cable named +cname+, returning it (nil if none).
+        def remove_cable(cname)
+          @lock.synchronize {
+            c = (@cables || []).find { |x| x.name == cname.to_sym } or return nil
+            @cables = @cables - [c]
+            @cables = nil if @cables.empty?
+            @span_frame = nil
+            c
+          }
+        end
+
+        # The cable named +cname+, or nil.
+        def cable(cname)
+          (@cables || []).find { |x| x.name == cname.to_sym }
+        end
+
+        # The cables as they are now ([[cable, on?], ...]), for undo.
+        def cables_state
+          (@cables || []).map { |c| [c, c.on?, c.defined] }
+        end
+
+        # Puts back cables_state +state+.
+        def restore_cables(state)
+          @lock.synchronize {
+            @cables = state.map { |c, on, defined| c.on = on; c.defined = defined; c }
+            @cables = nil if @cables.empty?
+            @span_frame = nil
+          }
+        end
+
+        # Undo of a command that wired or unwired (Session#note_undo_extra
+        # with the knob): its cables as they were.
+        def restore_undo_state(state)
+          restore_cables(state)
+        end
+
+        private
+
+        # +out+ (a span's value: a Float or a frozen buffer) moved by the
+        # knob's active cables, limited to its range (as Knob#mod limits),
+        # or +out+ as it is without any.
+        def with_cables(out, frame, count)
+          list = @cables
+          return out if list.nil? || list.none?(&:active?)
+
+          buf = (@cable_bufs ||= [nil, nil])
+          @cable_flip = (@cable_flip || 0) ^ 1
+          b = buf[@cable_flip]
+          b = buf[@cable_flip] = Numo::SFloat.zeros(count) if b.nil? || b.length != count
+          v = out
+          list.each do |c|
+            next unless c.active?
+            v = c.apply(b, v, frame, count)
+          end
+          v = v.clip(range.begin, range.end) if @spec.clamp?
+          (@cable_views ||= FrozenView.new).of(v)
+        end
+      end
+    end
+  end
+end

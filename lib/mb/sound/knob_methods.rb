@@ -109,6 +109,49 @@ module MB
       end
       alias move turn
 
+      # COMPARE (live knobs M1a; the maintainer's word, 2026-12-18): the
+      # edits of a sound you are designing (+name+: a track `design`
+      # opened or a named console player, :lead; a section, :"lead/filter";
+      # one parameter) at their definition, its live cables off; again,
+      # back to the edits.  +except:+ leaves parameters as they are.  A
+      # preview: in the journal and takes, never an undo step.  Returns a
+      # line.
+      #
+      #     compare :lead                          # and again to return
+      #     compare :"lead/filter"                 # one section
+      #     compare :lead, except: :"lead/cutoff"  # every edit but one
+      def compare(name = nil, *rest, except: nil, **kwargs)
+        session = Session.current
+        sound = name.is_a?(Symbol) && rest.empty? && kwargs.empty? && session.container?(Session::Container.normal(name).split('/').first.to_sym)
+        # (anything else is analysis's compare until it becomes `distance`)
+        return super(name, *rest, **kwargs) unless sound || (name.nil? && UI::Design.last)
+        name ||= UI::Design.last
+        session.compare_sound(name, except: except)
+      end
+
+      # REVERT: puts the parameters of +names+ (sounds, sections, or
+      # parameters; see #compare) back to their definition and takes out
+      # their live cables.  One undo step.  Returns a line.
+      #
+      #     revert :"lead/fenv"
+      #     revert :lead
+      def revert(*names)
+        names = [UI::Design.last].compact if names.empty?
+        raise ArgumentError, 'revert names a sound or a parameter: revert :lead, revert :"lead/cutoff"' if names.empty?
+        session_command(nil, label: "revert #{names.map(&:inspect).join(', ')}") { |s, _t| s.revert_sound(*names) }
+      end
+
+      # `update!` (WRITE on the unit; the maintainer's name, 2026-12-18):
+      # the edits of +name+ (a sound or a section) become its definition,
+      # the values COMPARE and REVERT return to and a re-run of its code
+      # keeps; with +values+, turns those first (`update! :lead, cutoff:
+      # 600.hz`).  It changes the definition in the session; `save` keeps it
+      # in the library.  One undo step.  Returns a line.
+      def update!(name = nil, **values)
+        name ||= UI::Design.last or raise ArgumentError, 'update! names a sound: update! :lead'
+        session_command(nil, label: "update! #{name.inspect}") { |s, _t| s.update_sound!(name, **values) }
+      end
+
       # Makes a recorded knob gesture (a held key in the racks pane: the
       # last one, or the last on knob +name+) its fitted curve on purpose:
       # takes replay the line it printed (the fitted keyframes) instead of
@@ -238,7 +281,14 @@ module MB
       def knob_name(name)
         k = ValueSource.knob_of(name)
         return k.name if k
-        (name.is_a?(Symbol) && Session.current.full_knob_name(name)) || name
+        s = Session.current
+        # (a container's parameter path: :"wah/lp4[0]/resonance", or one
+        # naming the panel's knob, :"lead/filter/cutoff"; live knobs M1a)
+        if name.is_a?(Symbol) && name.to_s.include?('/') && !s.knob_named(name)
+          k = (s.param_knob(name) rescue nil)
+          return k.name if k
+        end
+        (name.is_a?(Symbol) && s.full_knob_name(name)) || name
       end
 
       # Points knobs at the session's MIDI input (see

@@ -24,6 +24,7 @@ require_relative 'session/scheduler'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
 require_relative 'session/containers'
+require_relative 'session/sound_edits'
 require_relative 'session/clocks'
 require_relative 'session/gestures'
 require_relative 'session/decisions'
@@ -99,6 +100,7 @@ module MB
       include GraphView
       include Knobs
       include Containers
+      include SoundEdits
       include Clocks
       include Gestures
       include Decisions

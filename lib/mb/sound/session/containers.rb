@@ -300,6 +300,25 @@ module MB
           rerun!
         end
 
+        # What COMPARE flipped, by scope ({ :lead or :"lead/filter" =>
+        # SoundEdits::Compared }).
+        def comparing
+          @comparing ||= {}
+        end
+
+        # Every cell's definition ({ knob => defined }), for undo of
+        # `update!` (Session#note_undo_extra with the container).
+        def undo_state
+          knobs.select(&:cell).to_h { |k| [k, [k.cell.defined, k.cables.map { |cb| [cb, cb.defined] }]] }
+        end
+
+        def restore_undo_state(state)
+          state.each { |k, (defined, cables)|
+            k.cell.defined = defined if k.cell
+            cables.each { |cb, d| cb.defined = d }
+          }
+        end
+
         # The paths this container holds, for errors and did-you-mean.
         def paths
           entries.keys

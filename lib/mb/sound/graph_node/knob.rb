@@ -1106,6 +1106,7 @@ module MB
             if frame >= @next_frame
               skip_to(frame) if frame > @next_frame
               out = render(frame, count)
+              out = with_cables(out, frame, count) if @cables # (live cables: knob_cables.rb)
               @span_frame = frame
               @span_count = count
               @span_out = out

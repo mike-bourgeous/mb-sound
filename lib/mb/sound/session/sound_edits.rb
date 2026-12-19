@@ -1,0 +1,234 @@
+module MB
+  module Sound
+    class Session
+      # COMPARE, REVERT, `update!`, and live cables on a container's
+      # parameters (live knobs M1a; plan.md §1, "Definition and edits"; the
+      # maintainer's names, 2026-12-18/19).  Each cell keeps three values in
+      # situ (GraphNode::Knob::Cell): what the code wrote, what the sound's
+      # definition holds (written, or what `update!` set), and its knob's
+      # value (live).  An edit is a live value that differs from its
+      # definition.
+      #
+      #     turn :"lead/cutoff", 900.hz              # an edit
+      #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct   # a live cable: an edit too
+      #     compare :lead                            # edits at their definition, live cables off
+      #     compare :lead                            # and back
+      #     compare :"lead/filter"                   # one section
+      #     compare :lead, except: :"lead/cutoff"    # all but one (knock-in)
+      #     revert :"lead/fenv"                      # one parameter back (one undo step)
+      #     update! :lead                            # the edits become the definition
+      #     update! :lead, cutoff: 600.hz            # set, then write it in
+      #
+      # COMPARE is a preview: journaled (takes play what was heard), never
+      # an undo step.  REVERT, `update!`, `wire`, and `unwire` are one
+      # undo step each.
+      module SoundEdits
+        # What COMPARE flipped for one scope: the edited knobs' live values
+        # and the live cables it switched off.
+        Compared = Struct.new(:live, :cables, keyword_init: true)
+
+        # The knob a parameter path names (:"lead/filter/drive",
+        # :"lead/cutoff", :"wah/lp4[0]/resonance", a short alias like
+        # :"lead/reso"), or raises ArgumentError naming the paths nearby.
+        def param_knob(path)
+          return path if path.is_a?(GraphNode::Knob)
+          raise ArgumentError, "a parameter path is a Symbol like :\"lead/cutoff\" (got #{path.inspect})" unless path.is_a?(Symbol) || path.is_a?(String)
+
+          name = Container.normal(path).to_sym
+          k = knob_named(name)
+          return k if k
+
+          owner, rest = name.to_s.split('/', 2)
+          c = owner && container?(owner.to_sym)
+          if c && rest && (e = c.entry(rest)) && e.knob
+            return e.knob
+          end
+          full = begin
+            control_name(name)
+          rescue StandardError
+            nil
+          end
+          k = full.is_a?(Symbol) && knob_named(full)
+          return k if k
+
+          near = c ? c.paths.map { |p| :"#{owner}/#{p}" } : knobs.keys
+          raise ArgumentError, "no parameter #{name.inspect}#{GraphIO.suggest(name.inspect, near.map(&:inspect))}" \
+                               "#{c ? '' : " (#{owner.inspect} isn't a sound you are designing: design #{owner.to_sym.inspect} makes it one)"}"
+        end
+
+        # [container, knobs] for +name+: a container (:lead: every cell),
+        # a section (:"lead/filter": the cells under a node), or one
+        # parameter (:"lead/cutoff").
+        def sound_scope(name)
+          s = Container.normal(name).to_s
+          owner, rest = s.split('/', 2)
+          c = container?(owner.to_sym) or raise ArgumentError, "#{owner.to_sym.inspect} has no parameters to edit: design #{owner.to_sym.inspect} makes a track's sound one (a console player's graph is one when named: bg :wah, ...)"
+          entries = c.entries
+          list = if rest.nil?
+                   entries.values
+                 else
+                   under = entries.values.select { |e| e.path.to_s == rest || e.path.to_s.start_with?("#{rest}/") }
+                   if under.empty?
+                     k = param_knob(name)
+                     return [c, [k]]
+                   end
+                   under
+                 end
+          knobs = list.filter_map(&:knob).select { |k| k.cell }.uniq
+          # (cables live on knobs: a cable path's knob is the one it rides)
+          [c, knobs]
+        end
+
+        # COMPARE (see the module description): flips the edits in +name+'s
+        # scope to their definition and its live cables off, or, compared
+        # already, back.  +except+ names parameters left as they are (a
+        # knock-in).  Returns a line saying what it did.
+        def compare_sound(name, except: nil)
+          c, knobs = sound_scope(name)
+          keep = Array(except).map { |x| param_knob(x) }
+          key = Container.normal(name).to_sym
+          state = c.comparing[key]
+          if state.nil?
+            edits = (knobs - keep).select(&:edited?)
+            cables = (knobs - keep).flat_map { |k| k.cables.select { |cb| cb.on? && !cb.defined } }
+            return "compare #{key.inspect}: nothing to compare (it plays as defined)" if edits.empty? && cables.empty?
+
+            live = edits.to_h { |k| [k, k.latest_value] }
+            edits.each { |k| knob_change(k, nil, { value: k.cell.defined, compare: true }) { |kn, f, _| kn.set(k.cell.defined, frame: f) } }
+            change(:compare, key, nil, data: { cables: cables.map { |cb| cb.name } }) { |_t| cables.each { |cb| cb.on = false } } unless cables.empty?
+            c.comparing[key] = Compared.new(live: live, cables: cables)
+            parts = []
+            parts << "#{edits.length} #{edits.length == 1 ? 'edit' : 'edits'} at the definition" unless edits.empty?
+            parts << "#{cables.length} live #{cables.length == 1 ? 'cable' : 'cables'} off" unless cables.empty?
+            "compare #{key.inspect}: #{parts.join(', ')} (compare #{key.inspect} again returns)"
+          else
+            c.comparing.delete(key)
+            state.live.each { |k, v| knob_change(k, nil, { value: v, compare: true }) { |kn, f, _| kn.set(v, frame: f) } }
+            change(:compare, key, nil, data: { cables: state.cables.map(&:name) }) { |_t| state.cables.each { |cb| cb.on = true } } unless state.cables.empty?
+            "compare #{key.inspect}: back to your edits"
+          end
+        end
+
+        # True while +name+ (a container, section, or parameter) is
+        # compared.
+        def comparing?(name)
+          owner = Container.normal(name).to_s.split('/', 2).first
+          c = container?(owner.to_sym)
+          !!c&.comparing&.key?(Container.normal(name).to_sym)
+        end
+
+        # REVERT: the parameters of +names+ (containers, sections, or
+        # parameters) back to their definition, their live cables removed:
+        # one undo step.  Returns a line.
+        def revert_sound(*names)
+          turned = []
+          removed = []
+          command("revert #{names.map(&:inspect).join(', ')}") {
+            names.each do |name|
+              c, knobs = sound_scope(name)
+              c.comparing.clear
+              knobs.each do |k|
+                if k.edited?
+                  v = k.cell.defined
+                  knob_change(k, nil, { value: v, revert: true }) { |kn, f, _| kn.set(v, frame: f) }
+                  turned << k.name
+                end
+                live = k.cables.reject(&:defined)
+                next if live.empty?
+
+                before = k.cables_state
+                change(:unwire_param, k.name, nil, data: { cables: live.map(&:name) }) { |_t| live.each { |cb| k.remove_cable(cb.name) } }
+                note_undo_extra(k, before, k.cables_state.reject { |cb, _, _| live.include?(cb) })
+                removed.concat(live.map { |cb| :"#{k.name}/#{cb.name}" })
+              end
+            end
+          }
+          return "revert #{names.map(&:inspect).join(', ')}: nothing to revert (it plays as defined)" if turned.empty? && removed.empty?
+          parts = []
+          parts << "#{turned.length} back to the definition" unless turned.empty?
+          parts << "#{removed.map(&:inspect).join(', ')} unwired" unless removed.empty?
+          "revert: #{parts.join('; ')}"
+        end
+
+        # `update!`: the edits in +name+'s scope become the sound's
+        # definition (their live values, live cables included), after
+        # turning +values+ ({ param => value }, under +name+) to theirs:
+        # one undo step.  Returns a line.
+        def update_sound!(name, **values)
+          c, knobs = sound_scope(name)
+          written = []
+          command("update! #{name.inspect}") {
+            values.each { |p, v| turn(:"#{Container.normal(name)}/#{p}", v) }
+            c.comparing.clear
+            before = c.undo_state
+            knobs = sound_scope(name)[1] unless values.empty?
+            knobs.each do |k|
+              v = values.empty? ? k.latest_value : (k.target || k.latest_value)
+              written << k.name unless same_number?(k.cell.defined, v) && k.cables.all?(&:defined)
+              k.cell.defined = v
+              k.cables.each { |cb| cb.defined = true }
+            end
+            note_undo_extra(c, before, c.undo_state)
+          }
+          return "update! #{name.inspect}: nothing new (it plays as defined)" if written.empty?
+          "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition"
+        end
+
+        # A live cable (see GraphNode::Knob::Cable): +source+ moves
+        # parameter +path+ around its knob by +amount+, the units picking
+        # the curve (+curve:+ overrides), from the next block, without a
+        # re-plan.  One undo step.  Returns the cable's path.
+        def wire_param(path, source, amount, curve: nil)
+          raise ArgumentError, "wire #{path.inspect}: give the source (a graph node: an LFO, an envelope) and an amount (wire #{path.inspect}, 0.3.hz.lfo, 1.oct)" unless source.respond_to?(:sample) && !amount.nil?
+
+          k = param_knob(path)
+          curve = GraphNode::MapNode.curve_of(amount, curve)
+          amt = GraphNode::MapNode.operand(amount, 'amount')
+          raise ArgumentError, "wire #{path.inspect}: the amount is a number or a unit value for now (got a node)" unless amt.is_a?(Numeric)
+
+          word = Container.source_word(source)
+          n = 0
+          n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
+          cname = n == 0 ? word : "#{word}[#{n}]"
+          aname = :"#{k.name}/#{cname}.amount"
+          m = [8.0, amt.abs].max
+          decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
+          amount_knob = knob(aname, nil, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
+          src = source
+          if source.respond_to?(:sample_rate) && source.sample_rate.to_f != k.sample_rate
+            src = source.resample(k.sample_rate) rescue source
+          end
+          cable = GraphNode::Knob::Cable.new(name: cname, source: src, amount: amount_knob || amt, curve: curve)
+          command("wire #{path.inspect}") {
+            before = k.cables_state
+            change(:wire_param, k.name, nil, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
+            note_undo_extra(k, before, k.cables_state + [[cable, true, false]])
+          }
+          :"#{k.name}/#{cname}"
+        end
+
+        # Takes the live cable at +path+ (:"lead/cutoff/lfo") out: one undo
+        # step.  Returns its path, or raises naming the cables there are.
+        def unwire_param(path)
+          s = Container.normal(path).to_s
+          knob_path, cname = s.rpartition('/').values_at(0, 2)
+          k = param_knob(knob_path.to_sym)
+          cb = k.cable(cname) or raise ArgumentError, "no cable #{path.inspect} (#{k.name.inspect} has #{k.cables.empty? ? 'none' : k.cables.map { |x| :"#{k.name}/#{x.name}".inspect }.join(', ')})"
+          command("unwire #{path.inspect}") {
+            before = k.cables_state
+            change(:unwire_param, k.name, nil, data: { cable: cname }) { |_t| k.remove_cable(cname) }
+            note_undo_extra(k, before, before.reject { |c, _, _| c.equal?(cb) })
+          }
+          :"#{k.name}/#{cname}"
+        end
+
+        private
+
+        def same_number?(a, b)
+          return a == b unless a.is_a?(Numeric) && b.is_a?(Numeric)
+          (a - b).abs <= 1e-9 * [a.abs, b.abs, 1.0].max
+        end
+      end
+    end
+  end
+end

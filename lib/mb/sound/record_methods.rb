@@ -68,7 +68,21 @@ module MB
       #     wire :keys, riff.stream.echo(1.n8, 3, pitch: 7.st), on: :bar
       #     wire midi('jack-keyboard')              # into the keyboard's input
       #     wire midi('jack-keyboard').arp(:up, 16) # arpeggiated
-      def wire(name = nil, stream = nil, monitor: true, at: nil, on: nil, in: nil)
+      #
+      # A parameter path and a graph node make a live cable (live knobs
+      # M1a): the node moves the parameter around its knob by +amount+,
+      # the units picking the curve (`1.oct` in pitch, `3.db` in dB, plain
+      # and Hz amounts linearly; +curve:+ overrides), from the next block,
+      # broadcast to every voice.  Its amount is a parameter of its own
+      # (:"lead/cutoff/lfo.amount").  An edit: COMPARE switches it off,
+      # REVERT removes it, `update!` keeps it.  One undo step.
+      #
+      #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
+      #     unwire :"lead/cutoff/lfo"
+      def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
+        if name.is_a?(Symbol) && name.to_s.include?('/') && stream.respond_to?(:sample)
+          return session_command(nil, label: "wire #{name.inspect}") { |s, _t| s.wire_param(name, stream, amount, curve: curve) }
+        end
         if stream.nil? && (target = keyboard_wire_target(name, 'wire'))
           return target == :refused ? nil : keyboard_wire(target)
         end
@@ -83,6 +97,12 @@ module MB
       # into the keyboard's input out (see #wire); bare `unwire` leaves
       # those.
       def unwire(*names, at: nil, on: nil, in: nil)
+        # (a live cable's path, :"lead/cutoff/lfo": see #wire)
+        cables, names = names.partition { |n| n.is_a?(Symbol) && n.to_s.count('/') >= 2 && !Session.current.arrangement.tracks[n] }
+        unless cables.empty?
+          r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}") { |s, _t| cables.map { |c| s.unwire_param(c) } }
+          return r.length == 1 ? r.first : r if names.empty?
+        end
         keyboard, tracks = names.partition { |n| !n.is_a?(Symbol) && !n.is_a?(Array) }
         unless keyboard.empty?
           r = keyboard_unwire(keyboard)
