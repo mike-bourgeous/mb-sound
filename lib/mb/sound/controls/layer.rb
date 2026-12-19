@@ -14,6 +14,8 @@ module MB
       # pair while the input's decoder holds it as one, as a knob's cc:
       # does).
       Binding = Struct.new(:layer, :device, :address, :target, :takeover, :button, :control, :bits, keyword_init: true) do
+        include OneLinePrint
+
         # The Ruby line that makes it (`assign :"pad/cutoff", cc: 74,
         # input: "KRONOS"`), for set documents and listings.
         def to_ruby

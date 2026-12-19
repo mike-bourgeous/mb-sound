@@ -473,7 +473,7 @@ module MB
           lines << "  motors #{m[:motors] ? 'on' : 'off'}; #{@link.received} messages in, #{@link.feedback.sent} out" \
                    "#{"; #{m[:counts][:stray]} stray" if m[:counts][:stray].to_i > 0}"
           lines << "  last: #{m[:recent].last(4).map(&:to_s).join('; ')}" unless m[:recent].empty?
-          layer + lines.join("\n")
+          lines.join("\n") + (layer.empty? ? '' : "\n#{layer.chomp}")
         end
         alias to_s status
 
