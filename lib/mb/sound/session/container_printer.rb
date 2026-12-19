@@ -204,9 +204,11 @@ module MB
         end
 
         # +v+ printed in the type the code wrote +was+ in (800.hz, 0.5.oct,
-        # -6.db), else a Float.
+        # -6.db; a whole number where the code wrote an Integer, lp4(5000)),
+        # else a Float.
         def typed(v, was, o, d)
           case was
+          when Integer then v.to_f == v.to_f.round && v.to_f.abs < 1e15 ? v.to_f.round : v.to_f
           when MB::Sound::Interval then v.to_f.oct
           when MB::Sound::Decibels then v.to_f > 0 ? MB::Sound::Decibels.new(20 * Math.log10(v.to_f)) : v.to_f
           when MB::Sound::Pitch then v.to_f.hz
