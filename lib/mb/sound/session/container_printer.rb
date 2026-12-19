@@ -18,7 +18,7 @@ module MB
           return nil if nodes.nil? || Array(nodes).empty?
           nodes = Array(nodes)
           root = nodes.length == 1 ? nodes[0] : nodes
-          return player_ruby(root) unless @session.container_track(@name)
+          return player_ruby(root) unless @session.arrangement.tracks.key?(@name)
 
           panel = panel_knobs
           leaf = ->(k) { k.name.to_s.delete_prefix("#{@name}/") }
