@@ -28,6 +28,7 @@ module MB
         lock: :unlock, # (lock :off)
         pause: :unpause, # (plays on, as start does after a pause)
         learn: :unlearn, # (forgets the knob's controller)
+        assign: :unassign, # (removes the set's controller binding; live knobs M2)
       }.freeze
 
       # Opposite commands that aren't un- forms (ux-friction-9: the
