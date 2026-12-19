@@ -8,14 +8,17 @@ module MB
         # its panel as `param` lines at their values now, every cell's value
         # where its node's call takes it, and live cables on the panel
         # around their params (on inner cells as the `wire` lines that make
-        # them).  Running it is a re-run (#rerun!): what it holds is
-        # written, so a re-run keeps every value as it plays now.  Returns
-        # the text, or nil when the sound isn't playing or built.
+        # them).  A console player prints as the `bg :pad, ...` line that
+        # plays it again, its live cables as `wire` lines.  Running it is a
+        # re-run (#rerun!): what it holds is written, so a re-run keeps
+        # every value as it plays now.  Returns the text, or nil when the
+        # sound isn't playing or built.
         def to_ruby
           nodes = @session.player_graph(@name) || (@session.arrangement.idle_graph(@name) rescue nil)
           return nil if nodes.nil? || Array(nodes).empty?
           nodes = Array(nodes)
           root = nodes.length == 1 ? nodes[0] : nodes
+          return player_ruby(root) unless @session.container_track(@name)
 
           panel = panel_knobs
           leaf = ->(k) { k.name.to_s.delete_prefix("#{@name}/") }
@@ -39,6 +42,21 @@ module MB
         end
 
         private
+
+        # A console player's code (`bg :pad, ...`): its graph with every
+        # cell's value in place, and its live cables as the `wire` lines
+        # that make them.  Statements before the graph's last expression
+        # (its local variables) come first, as the console takes them.
+        def player_ruby(root)
+          writer = GraphNode::Recipe::RubyWriter.new(root, values: method(:print_values))
+          body = writer.to_s.lines(chomp: true)
+          # (the last expression starts on the last line at the left edge
+          # that doesn't close a block)
+          start = body.rindex { |l| l.match?(/\A[^\s#})\]]/) && !l.start_with?('end') } || 0
+          body[start] = "bg #{@name.inspect}, #{body[start]}"
+          wires = knobs.flat_map { |k| k.cables.map { |cb| wire_text(k, cb) } }
+          [*body, *wires].join("\n")
+        end
 
         # The panel's knobs (the instrument's params, :"lead/cutoff") in
         # the order the Session made them (the code's param order).

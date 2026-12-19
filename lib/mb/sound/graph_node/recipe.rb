@@ -834,6 +834,11 @@ module MB
             return code
           end
           return set_piece(arr, sym) if arr.tracks.key?(sym)
+          # (a console player is a container too: `bg :pad, ...` with its
+          # values in place and its live cables as wire lines)
+          if (c = session.container?(sym)) && (code = c.to_ruby)
+            return code
+          end
           if (nodes = session.player_graph(sym))
             return GraphNode::Recipe::RubyWriter.new(nodes.length == 1 ? nodes[0] : nodes, inputs: inputs, seeds: seeds).to_s
           end

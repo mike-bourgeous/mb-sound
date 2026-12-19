@@ -81,6 +81,21 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect(s.knob_named(:"lead/cutoff").cable(:lfo).on?).to eq(true)
       expect(s.strip_info[:muted]).to eq([])
     end
+    it 'prints a console player as its bg line with its values in place, and its cables as wire lines' do
+      s = live_session
+      run(s) { bg :pad, (MB::Sound::C3.saw + MB::Sound::E3.saw.named(:sw2)).lp4(1200).named(:f).at(-18.db) }
+      2.times { s.process_buffer }
+      run(s) { turn :"pad/f/cutoff", 400.hz, smooth: 0 }
+      run(s) { wire :"pad/f/cutoff", 0.25.hz.lfo, 2.oct }
+      s.process_buffer
+      code = said { run(s) { ruby :pad } }
+      expect(code).to eq("bg :pad, (C3.saw + E3.saw.named(:sw2)).lp4(400.0).named(:f).at(-18.db)\nwire :\"pad/f/cutoff\", 0.25.hz.lfo, 2.0.oct")
+
+      # (local variables first, the bg line on the last expression)
+      run(s) { a = MB::Sound::C3.saw.lp4(900); bg :dly, (a + a.delay(0.1)).at(-18.db) }
+      run(s) { turn :"dly/lp4/resonance", 0.4, smooth: 0 }
+      expect(s.container?(:dly).to_ruby).to eq("fx = C3.saw.lp4(900.0, resonance: 0.4)\nbg :dly, (fx + fx.delay(0.1)).at(-18.db)")
+    end
   end
 
   describe 'friction' do
