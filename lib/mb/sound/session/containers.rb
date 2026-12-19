@@ -695,7 +695,7 @@ module MB
           # (a knob through arithmetic, `300 + bright * 2000`: a macro's
           # cable, named by the knob's leaf; live knobs M3)
           k = n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
-          return k.name.to_s.split('/').last.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
+          return Name[k.name].parts.last.to_s.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?

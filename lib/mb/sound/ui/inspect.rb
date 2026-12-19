@@ -1064,7 +1064,28 @@ module MB
           if obj.is_a?(Notes::Glide) && obj.legato && n.params.values.key?(:time) && clip && !legato_notes?(clip)
             out[:time] = 'glides only between overlapping or slid notes; the clip has none (legato: true)'.freeze
           end
+          # (an accent's cable, `accent * (a - d) + d` in acid_env: live
+          # knobs M3 made its amount a cell)
+          if clip && !accented_notes?(clip)
+            n.params.values.each_key do |name|
+              out[name] = 'moves only accented notes; the clip has none'.freeze if name.to_s.end_with?('accent.amount')
+            end
+          end
           out.freeze
+        end
+
+        # True if +clip+ has a note at or above the accent velocity
+        # (Notes::ACCENT_THRESHOLD) or marked accented; true when that
+        # can't be told.
+        def accented_notes?(clip)
+          events = clip.respond_to?(:events) ? clip.events : nil
+          return true unless events.is_a?(Array)
+          events.any? { |e|
+            (e.respond_to?(:accent) && e.accent) ||
+              (e.respond_to?(:velocity) && e.velocity.is_a?(Numeric) && e.velocity >= Notes::ACCENT_THRESHOLD)
+          }
+        rescue StandardError
+          true
         end
 
         # True if +clip+ (a Sequence::Clip or anything with #events and
