@@ -247,7 +247,7 @@ module MB
 
       [
         Gate, Number, Velocity, Lift, Trigger, LegatoTrigger, KeyTrigger, Choke, EnvelopeInputs, Glide, FadeIn, PolyPressure,
-        Bend, Control, Pressure,
+        Bend, Control, ParamControl, Pressure,
         # (held note marks like Velocity, whose feed they share; fuse-more-1)
         Accent, PitchMark, FlamMark,
       ].each { |c| c.send(:plan_events!) }
@@ -268,6 +268,15 @@ module MB
 
         # Relevant events depend on the controller number, so each node
         # filters its own (see FeedGroup).
+        def plan_relevance_key
+          @plan_relevance_key ||= Object.new
+        end
+      end
+
+      class ParamControl
+        # (any controller or parameter: a learning node takes the first)
+        def plan_updates?(event) = event.type == :cc || event.type == :param
+
         def plan_relevance_key
           @plan_relevance_key ||= Object.new
         end

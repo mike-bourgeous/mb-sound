@@ -74,7 +74,7 @@ module MB
           # Modulation sources with nothing to turn (shown as where a row's
           # param comes from, never as rows).
           CONTROLLERS = %w[
-            Notes::Velocity Notes::Accent Notes::Lift Notes::Control Notes::Bend Notes::Aftertouch Notes::PolyPressure Notes::Pressure Notes::Resonance
+            Notes::Velocity Notes::Accent Notes::Lift Notes::Control Notes::ParamControl Notes::Bend Notes::Aftertouch Notes::PolyPressure Notes::Pressure Notes::Resonance
           ].freeze
 
           ENVELOPES = %w[Envelope Notes::NoteEnvelope].freeze

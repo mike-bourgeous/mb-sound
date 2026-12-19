@@ -2275,6 +2275,10 @@ module MB
         LSB (32..63) count as one 14-bit value once the decoder sees
         evidence that they belong together (or once a knob follows them as
         `cc: [1, 33]`); a knob on `cc: 1` then follows the 14 bits too.
+        In a graph, `midi.nrpn(129, range: 100..8000, curve: :exp)` reads
+        an NRPN at full resolution (`midi.rpn(0)`, `midi.cc([1, 33])` for
+        a pair), and `midi.learn(range: 0..2)` takes whichever control
+        moves first (`.param` says which).
       TEXT
       commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :mod_sum, :mod_scale, :sysex
       dsl :gate, :trigger, :velocity, :amp_env, :hz, :cutoff, :reso, :arp, :echo, :chord, :within
