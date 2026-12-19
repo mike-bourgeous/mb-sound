@@ -187,4 +187,47 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
       expect(t).to include('* 1800 + 400', 'at(0.25..0.45)')
     end
   end
+
+  # (ux-test of live knobs M3, bugs 4-6: as map nodes these made a knob
+  # named by its operator, `lp4/cutoff/*.amount` or `+.amount`, with the
+  # envelope's depth not turnable, and `(x * a + b) * c` a cutoff knob at
+  # 0 Hz.  How such chains compose is the maintainer's design item 3;
+  # until then they build today's nodes.)
+  describe 'shapes it doesn\'t compose' do
+    SHAPES_M3 = {
+      inv: ->(e, _l) { 2000 - e * 1500 },
+      two: ->(e, l) { e * 1500 + l * 200 + 400 },
+      chain: ->(e, _l) { (e * 1500 + 250) * 2 },
+      twice: ->(e, _l) { e * 1500 * 2 + 250 },
+      again: ->(e, _l) { e * 1500 + 250 + 100 },
+    }.freeze
+
+    SHAPES_M3.each do |name, shape|
+      it "builds today's nodes for #{name}: no knob named by an operator, no cutoff at 0 Hz, the same samples" do
+        MB::Sound.rewind
+        s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+        @sessions << s
+        MB::Sound::Session.with_context(session: s) {
+          MB::Sound.instance_eval {
+            track(name, RIFF_M3) { |v| v.hz.saw.lp4(shape.(v.env(0.002, 0.3, 0, 0.2), 2.hz.lfo)) * 0.5 }
+            design name
+          }
+        }
+        4.times { s.process_buffer }
+        paths = s.container?(name).entries.keys.map(&:to_s)
+        expect(paths.grep(%r{[*+]|(\A|/)-})).to eq([])
+        expect(s.container?(name).entry(:"lp4/cutoff").knob).to be_nil # (a signal drives it: nothing to turn, as before M3)
+        expect(s.knob_named(:"#{name}/lp4/cutoff")).to be_nil
+        expect(paths).to include('lp4/resonance', 'env/attack')
+
+        make = -> { e = 0.5.hz.lfo.lp4(3); 220.hz.saw.lp4(shape.(e, 2.hz.lfo)) }
+        MB::Sound.rewind
+        g = designing { make.() }
+        mine = Array.new(8) { g.sample(256).to_a }.flatten
+        MB::Sound.rewind
+        t = make.()
+        expect(mine).to eq(Array.new(8) { t.sample(256).to_a }.flatten)
+      end
+    end
+  end
 end

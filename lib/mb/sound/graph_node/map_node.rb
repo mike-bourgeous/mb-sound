@@ -176,15 +176,31 @@ module MB
           c = number.to_f
           case op
           when :*
+            return nil if MapNode.arithmetic_node?(node)
             new(node, base: 0.0, amount: c, curve: :linear, spelling: :ops, arithmetic: true)
           when :+, :-
             c = -c if op == :-
             if node.is_a?(MapNode) && node.composable?
               node.composed(c)
+            elsif MapNode.arithmetic_node?(node)
+              nil
             else
               new(node, base: c, amount: 1.0, curve: :linear, spelling: :ops, arithmetic: true)
             end
           end
+        end
+
+        # True if +node+ is itself arithmetic (a map node, a sum, a product,
+        # a quotient or power): an operator on it is a shape M3 doesn't
+        # compose (`b - x * a`, `x * a + y * c + b`, `(x * a + b) * c`), so it
+        # builds today's Multiplier or Mixer, its numbers as they were, until
+        # the maintainer picks how such chains compose (one cable per source,
+        # or one map node per operator: the M3 UX test's design item 3).
+        # As map nodes they made knobs named by their operator
+        # (`lp4/cutoff/*.amount`) and a cutoff knob at 0 Hz (bugs 4-6).
+        def self.arithmetic_node?(node)
+          n = GraphNode.climb_tee_tree(node)
+          n.is_a?(MapNode) || n.is_a?(Mixer) || n.is_a?(Multiplier) || n.is_a?(BinaryOperation)
         end
 
         # True if `self + b` can be one map node with this one's source
@@ -218,6 +234,7 @@ module MB
           when :-
             return nil unless plain_number?(number) && operands_here?
             return nil if node.is_a?(GraphNode::Channels) || (node.is_a?(MB::Sound::Pitch) && !node.is_a?(MB::Sound::Tone))
+            return nil if arithmetic_node?(node)
             new(node, base: number.to_f, amount: -1.0, curve: :linear, spelling: :ops, arithmetic: true)
           end
         end
