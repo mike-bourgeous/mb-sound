@@ -557,11 +557,40 @@ module MB
           @stepped = nil # read through #choose (see #stepped?)
           @implicit = false
           @build_value = nil
+          @cell = nil
+          @cables = nil
         end
 
         # True for a knob a live graph read before it was defined
         # (Session::Knobs#knob: 0.5 of 0..1 until `knob :x, ...` defines it).
         attr_accessor :implicit
+
+        # A parameter's cell (live knobs M1a; Session::Container): what
+        # the code wrote and what the sound's definition holds, beside the
+        # knob's own value (live), so COMPARE, REVERT, and `update!` work
+        # in situ (the maintainer's answer 1, 2026-12-18: "the baseline
+        # lives in each parameter").  Nil for a knob that isn't a cell.
+        Cell = Struct.new(:container, :path, :kind, :written, :defined, :next_written, keyword_init: true) do
+          # The paths of the kinds a re-run carries (plan.md §1): the
+          # panel, nodes named in the code, cables under them; role paths
+          # (:"wah/lp4/resonance") start fresh.
+          def kept? = kind == :panel || kind == :named
+
+          def role? = kind == :role
+        end
+
+        # The knob's Cell, or nil (see Cell).
+        attr_accessor :cell
+
+        # True if this cell's value now differs from its definition (see
+        # Cell): an edit COMPARE flips, REVERT undoes, and `update!` keeps.
+        def edited?
+          c = @cell or return false
+          d = c.defined
+          v = latest_value
+          return false unless d.is_a?(Numeric) && v.is_a?(Numeric)
+          (v - d).abs > 1e-9 * [d.abs, 1.0].max
+        end
 
         # Changes the Spec (keeping the value and anything in progress),
         # e.g. when a knob is defined again.  +options+ as for Spec.

@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 25,
+graph 30,
   name: "plain_strings",
   kind: :synth,
-  saved: "2026-12-13T02:45:09Z",
-  mb_sound: "0.12.0.usegit (f98349c)",
+  saved: "2026-12-19T08:15:18Z",
+  mb_sound: "0.12.0.usegit (e515817)",
   from: "bin/synths/song_voices.rb",
   description: "Plain strings: two saws 9 cents apart, a slow attack, a gentle filter envelope, and a long release, with no chorus or reverb of their own.",
   tags: [:strings, :pad, :saw],
@@ -20,7 +20,7 @@ param :am, (0.0..1.0).at(0.0), description: "AM: OSC1 multiplies OSC2 (1: ring m
 param :sync, (0..1).at(0), description: "Hard sync of OSC2 to OSC1, 0 off or 1 on (read when the voice builds: turning it rebuilds the track)"
 param :cutoff, (20.0..20000.0).at(1500.0), description: "Filter cutoff in Hz at C4 before the envelope (keytracked half)"
 param :reso, (0.0..1.0).at(0.05), description: "lp4 resonance 0..1"
-param :fenv, (0.0..6.0).at(0.6), description: "Filter envelope amount in octaves"
+param :fenv, (0.0..6.0).at(0.6), unit: "oct", description: "Filter envelope amount in octaves"
 param :fdecay, (0.001..10.0).at(2.0), description: "Filter envelope decay in seconds"
 param :attack, (0.001..10.0).at(0.35), description: "Amplitude attack in seconds"
 param :decay, (0.001..10.0).at(1.0), description: "Amplitude decay in seconds"
@@ -33,7 +33,7 @@ param :glide, (0.0..2.0).at(0.0), description: "Glide between notes in seconds, 
   osc1 = f.wavetable(:basic_norm, scan: wave1).named("osc1")
   osc2 = f.transpose(tune2).wavetable(:basic_norm, scan: wave2).fm(osc1 * v.freq * fm).sync(osc1, enabled: sync).gain(1 - am + osc1 * am).named("osc2")
   oscs = osc1 * (1 - mix) + osc2 * mix
-  cut = cutoff * 2 ** ((v.number - 60) / 24.0) * v.filter_env(0.002, fdecay, 0, release, depth: fenv)
+  env = v.env(0.002, fdecay, 0, release)
   amp = v.amp_env(attack, decay, sustain, release)
-  oscs.lp4(cut, resonance: reso) * amp * 1.8
+  oscs.lp4(env.around(v.keytrack.around(cutoff, 0.5.oct), fenv), resonance: reso).named("filter") * amp * 1.8
 } * -18.0.db).at(9.1.db)

@@ -356,7 +356,11 @@ module MB
             lane.louder_check = ->(velocity) { louder_lane?(v, velocity) }
             v.envelopes.each { |env| env.retrigger(:add) if env.respond_to?(:retrigger) } if add
             @notes << v
-            outs = lane_outputs(graph, idx).map(&:get_sampler)
+            raw = lane_outputs(graph, idx)
+            # (a track's or player's container gives the lane's declared
+            # parameters their cells before plans install: Session::Container)
+            Session::Container.current&.adopt_lane(self, raw, idx)
+            outs = raw.map(&:get_sampler)
             if skip_idle
               g, changed = prepare_skipping(outs, v)
               changes += 1 if changed
@@ -436,6 +440,16 @@ module MB
       # The number of voices (active lanes) the allocator allows.
       def voices
         @allocator.voices
+      end
+
+      # Every node of each lane's graph (an Array per lane; Tees included).
+      def lane_graphs
+        @lane_graphs
+      end
+
+      # Each lane's output nodes as the Synth reads them (sampler branches).
+      def lane_output_nodes
+        @lanes
       end
 
       # The allocator's voice lanes (MIDI::Allocator::Lane streams).

@@ -571,6 +571,11 @@ module MB
           @session.command("track #{name.inspect} redefined") { @session.note_undo_extra(self, before, undo_state); drop_track_knobs(name, unread) } if before && old
           take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
         end
+        # (a redefined instrument: its container keeps the edits a re-run
+        # keeps and says what it couldn't; live knobs M1a)
+        if old && (patch || entry) && (c = @session.container_track(name))
+          Session::Container.say(c.rerun!)
+        end
         name
       ensure
         drop_checked_build unless ahead
@@ -813,7 +818,14 @@ module MB
       # makes its params the track's knobs.
       def self.counted(patch, track: nil, session: nil)
         return patch if patch.respond_to?(:unbound_patch) || patch.respond_to?(:counted_patch)
-        build = ->(&blk) { track ? TrackKnobs.building(track, session) { GraphNode::Recipe.counting(&blk) } : GraphNode::Recipe.counting(&blk) }
+        # (the track's container adopts the declared parameters of what
+        # the patch builds: their cells, live knobs M1a; Session::Container)
+        build = ->(&blk) {
+          next GraphNode::Recipe.counting(&blk) unless track
+          TrackKnobs.building(track, session) {
+            Session::Container.adopting(session&.container_track(track)) { GraphNode::Recipe.counting(&blk) }
+          }
+        }
         wrapped = proc { |*a, **kw, &b| build.() { kw.empty? ? patch.call(*a, &b) : patch.call(*a, **kw, &b) } }
         wrapped.define_singleton_method(:arity) { patch.arity }
         wrapped.define_singleton_method(:parameters) { |**k| patch.parameters(**k) }

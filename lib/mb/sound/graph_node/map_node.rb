@@ -83,7 +83,24 @@ module MB
           case amount
           when Interval then :pitch
           when Decibels then :db
-          else :linear
+          else
+            UNIT_CURVES.fetch(unit_of(amount), :linear)
+          end
+        end
+
+        # Curves picked by a node amount's unit (a knob's or Constant's:
+        # a plain param declared with `unit: "oct"`).
+        UNIT_CURVES = { 'oct' => :pitch, 'octaves' => :pitch, 'dB' => :db, 'db' => :db }.freeze
+
+        # The unit text of +node+ (a knob, its reader, or a Constant,
+        # through Tees), or nil.
+        def self.unit_of(node)
+          return nil unless node.respond_to?(:sample)
+          n = GraphNode.climb_tee_tree(node)
+          case n
+          when Knob then n.spec.unit
+          when Knob::Reader then n.knob.spec.unit
+          when Constant then n.unit
           end
         end
 

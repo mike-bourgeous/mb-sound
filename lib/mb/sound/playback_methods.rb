@@ -280,6 +280,12 @@ module MB
         s = Session.current
         landings = Arrangement::TrackKnobs.follow_params(s, name, playable.nodes)
         attach_knob_midi(s, s.adopt_knobs(playable.nodes, player: name))
+        # A named player is a container: its declared parameters become
+        # cells (:"wah/lp4/resonance"), and playing it again is a re-run
+        # (live knobs M1a; Session::Container)
+        if name.is_a?(Symbol) && !name.to_s.include?('/') && !s.arrangement.tracks[name] && !Session::Containers.document_in?(playable.nodes)
+          Session::Container.say(s.container(name).define!(playable.nodes))
+        end
 
         session_command(name, label: "bg #{name.inspect}", kind: :bg) { |session, time|
           land = landings.empty? ? nil : (time || session.send(:launch_time, point, session.timeline_nodes_in(playable)))

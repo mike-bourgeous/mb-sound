@@ -556,13 +556,16 @@ module MB
           end
           default = knob_default(param)
           opts = { curve: curve_of(param), description: param.description, clamp: param.clamp }
+          opts[:unit] = param.unit if param.unit # (a plain param's unit, 'oct': a map node's amount picks its curve by it)
           spec = GraphNode::Knob::Spec.new(name: kname, default: default, **opts)
           existing = session.knobs[kname]
           unless existing
             k = session.knob(kname, default, **opts)
             preset_values[k] = spec.default if k
+            written_values[k] = spec.default if k
             return k
           end
+          note_written(existing, spec.default)
 
           pending = Thread.current[:mb_sound_knob_landings]
           reset = Thread.current[:mb_sound_knob_reset] || Session.context&.patch_track&.[](3)&.include?(kname)
@@ -631,6 +634,28 @@ module MB
         # track's launch point).
         def deferring(list = {})
           Internal.with_local(:mb_sound_knob_landings, list) { yield list }
+        end
+
+        # The value the instrument's code wrote for knob +k+ (its param's
+        # default in the latest build), or nil (live knobs M1a: a panel
+        # param's baseline; Session::Container).
+        def written_value(k)
+          written_values[k]
+        end
+
+        # What each knob's instrument wrote ({ knob => value }, weak; see
+        # .written_value).
+        def written_values
+          @written_values ||= ObjectSpace::WeakKeyMap.new
+        end
+
+        # Notes that the latest build of +k+'s instrument wrote +value+: a
+        # panel cell's re-run sees the code's new number (the code wins).
+        def note_written(k, value)
+          old = written_values[k]
+          written_values[k] = value
+          c = k.cell
+          c.next_written = value if c && !old.nil? && (old - value).abs > 1e-9 * [old.abs, 1.0].max
         end
 
         # The values TrackKnobs gave its knobs ({ knob => value }, weak), so
