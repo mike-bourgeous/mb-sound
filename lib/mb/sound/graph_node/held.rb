@@ -17,6 +17,34 @@ module MB
         def value(source)
           source.respond_to?(:held_value) ? source.held_value : nil
         end
+
+        # True if +node+ (a node a plan reads as a param, or the origin of
+        # a Tee branch) is read as its held number by every operand that
+        # takes a number, planned and unplanned (the four-pole's cutoff,
+        # resonance, and drive; an envelope's times, hold, curves, and
+        # levels): a cell made from a number the code wrote (live knobs
+        # M1a: Knob::Cell#literal?), or a reader of one, so the cell plays
+        # bit for bit as that number.  Other knobs and Constants read as
+        # before (a float32 register), so a knob that took a graph
+        # document's param (a Constant) still plays as the param given as
+        # a number (TrackKnobs), and nothing outside containers changes.
+        # The plan marks its params' registers by this (Plan::Op::Param#
+        # held?, FastPlan's REG_HELD), and the nodes read .exact_value, so
+        # both sides decide alike.
+        def exact?(node)
+          knob = node.is_a?(Knob::Reader) ? node.knob : node
+          knob.is_a?(Knob) && knob.cell&.literal? ? true : false
+        end
+
+        # The number +source+ held for the whole of the buffer last read
+        # from it if it reads an .exact? node (directly or through Tee
+        # branches), else nil (see .value).
+        def exact_value(source)
+          return nil unless source.respond_to?(:held_value)
+          origin = source
+          origin = origin.owner_tee.sources[:input] while origin.is_a?(Tee::Branch)
+          exact?(origin) ? source.held_value : nil
+        end
       end
     end
   end

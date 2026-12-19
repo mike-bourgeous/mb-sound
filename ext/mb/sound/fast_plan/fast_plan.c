@@ -66,8 +66,12 @@
 // The most lanes FastPlan.run_lanes takes at once.
 #define MB_PLAN_MAX_LANES 64
 
-// Register kinds (Plan::Program::REG_KINDS)
-enum { REG_SLOT = 0, REG_INPUT = 1, REG_PARAM = 2, REG_OUT = 3 };
+// Register kinds (Plan::Program::REG_KINDS).  REG_HELD is a param whose
+// number, while it holds (a Numeric in params), operands that take a
+// number read as that double (a knob: GraphNode::Held), so a holding knob
+// plays bit for bit as the number written in its place; its register is
+// filled as REG_PARAM's is, for every other reader.
+enum { REG_SLOT = 0, REG_INPUT = 1, REG_PARAM = 2, REG_OUT = 3, REG_HELD = 4 };
 
 // Opcodes (Plan::Program::OPCODES)
 enum {
@@ -108,6 +112,7 @@ enum {
 	OP_DERIVATIVE,// dst, a, object              dst = GraphNode::Derivative of a (see run_derivative; Plan::Op::Derivative)
 	OP_INTEGRAL,  // dst, a, reset, object       dst = GraphNode::Integral of a, reset a register or -1 (see run_integral; Plan::Op::Integral)
 	OP_FILTER_BANK,// dst, nch, object, a, nsig, sc, nch - 1 more dst regs, nsig signal regs  dst... = GraphNode::FilterBank (see run_filter_bank; Plan::Op::FilterBank)
+	OP_LENGTH_SAMPLES,// dst, a, sc               dst = c * a as OP_MULS (seconds to samples), and a held a's number times c, held (Plan::Op::LengthSamples)
 };
 
 // Functions of OP_UNARY (Plan::Op::Unary::FUNCTIONS)
@@ -131,7 +136,27 @@ static ID id_held, id_prev, id_plan_draw, id_settings;
 struct regs {
 	float **p;        // data (float pairs for complex registers)
 	const char *c;    // 1 for complex registers
+	char *h;          // 1 for registers holding a number (REG_HELD params
+	                  // given one, and OP_LENGTH_SAMPLES of them)
+	double *hv;       // that number, the double (where h is 1)
 };
+
+// The number register +r+ holds (see struct regs), into *+v+: true for a
+// held register, whose readers that take a number read it instead.
+static inline _Bool reg_held(const struct regs *R, int r, double *v)
+{
+	if (r < 0 || !R->h[r]) return 0;
+	*v = R->hv[r];
+	return 1;
+}
+
+// Length.snap: a length in samples within a billionth of a whole number is
+// that number (Length::Source#constant_samples, Float#round's rounding).
+static inline double length_snap(double x)
+{
+	double r = round(x);
+	return fabs(x - r) < 1e-9 ? r : x;
+}
 
 // A complex product written out, each product in its own statement (no
 // FMA), with x first as in FastArithmetic's CMUL.
@@ -793,6 +818,20 @@ static inline void env_reg_signal(struct env_signal *s, const struct regs *R, in
 	s->f = r >= 0 ? R->p[r] : NULL;
 }
 
+// An envelope parameter (a level or curve; +time+: a time or the hold, in
+// samples, snapped as Length::Source#constant_samples snaps a number) from
+// a register or a scalar: a holding knob's register gives its number, as
+// the number written in its place would (Envelope#read_held).
+static inline void env_reg_param(struct env_signal *s, const struct regs *R, int r, double scalar, _Bool time)
+{
+	env_reg_signal(s, R, r, scalar);
+	double v;
+	if (reg_held(R, r, &v)) {
+		s->scalar = time ? length_snap(v) : v;
+		s->f = NULL;
+	}
+}
+
 /*
  * OP_ENVELOPE: dst, object, sc, nseg, then per segment: time, curve, and
  * level registers and the shape, then hold, gate, trigger, velocity,
@@ -836,9 +875,9 @@ static void run_envelope(const int32_t *op, const struct regs *R, const double *
 		for (int j = 0; j < 3; j++) {
 			if (w[4 * k + j] >= nregs || (w[4 * k + j] >= 0 && (R->c[w[4 * k + j]] || !R->p[w[4 * k + j]]))) rb_raise(rb_eArgError, "Bad plan envelope register");
 		}
-		env_reg_signal(&a.times[k], R, w[4 * k], segc[3 * k]);
-		env_reg_signal(&a.curves[k], R, w[4 * k + 1], segc[3 * k + 1]);
-		env_reg_signal(&a.levels[k], R, w[4 * k + 2], segc[3 * k + 2]);
+		env_reg_param(&a.times[k], R, w[4 * k], segc[3 * k], 1);
+		env_reg_param(&a.curves[k], R, w[4 * k + 1], segc[3 * k + 1], 0);
+		env_reg_param(&a.levels[k], R, w[4 * k + 2], segc[3 * k + 2], 0);
 		a.shapes[k] = w[4 * k + 3];
 		if (a.shapes[k] != ENV_SHAPE_EXP && a.shapes[k] != ENV_SHAPE_S) rb_raise(rb_eArgError, "Unknown segment shape %d", a.shapes[k]);
 	}
@@ -848,7 +887,7 @@ static void run_envelope(const int32_t *op, const struct regs *R, const double *
 	for (int j = 0; j < 7; j++) {
 		if (in[j] >= nregs || (in[j] >= 0 && (R->c[in[j]] || !R->p[in[j]]))) rb_raise(rb_eArgError, "Bad plan envelope input register");
 	}
-	env_reg_signal(&a.hold, R, in[0], inc[0]);
+	env_reg_param(&a.hold, R, in[0], inc[0], 1);
 	env_reg_signal(&a.gate, R, in[1], inc[1]);
 	env_reg_signal(&a.trigger, R, in[2], inc[2]);
 	env_reg_signal(&a.velocity, R, in[3], inc[3]);
@@ -931,12 +970,14 @@ static const double *scalars_of(VALUE scalars, size_t *nscalars)
 // each), boundary inputs, params (numbers filled into their slots), and the
 // output buffer.
 static void bind_registers(const struct plan_words *pw, VALUE inputs, VALUE params, float *mem, size_t stride, VALUE out, size_t n,
-		float **ptrs, char *cplx)
+		float **ptrs, char *cplx, char *held, double *hv)
 {
 	for (long r = 0; r < pw->nregs; r++) {
 		const int32_t *e = pw->w + 2 + 4 * r;
 		int kind = e[0], idx = e[1], slot = e[3];
 		cplx[r] = e[2] != 0;
+		held[r] = 0;
+		hv[r] = 0.0;
 		if (slot >= pw->nslots) rb_raise(rb_eArgError, "Bad plan slot %d", slot);
 
 		switch (kind) {
@@ -951,12 +992,17 @@ static void bind_registers(const struct plan_words *pw, VALUE inputs, VALUE para
 				break;
 			}
 
-			case REG_PARAM: {
+			case REG_PARAM: case REG_HELD: {
 				VALUE v = rb_ary_entry(params, idx);
 				if (RB_FLOAT_TYPE_P(v) || RB_INTEGER_TYPE_P(v) || RB_TYPE_P(v, T_RATIONAL)) {
 					if (slot < 0) rb_raise(rb_eArgError, "Plan param register %ld has no slot", r);
 					ptrs[r] = mem + slot * stride;
-					fill(ptrs[r], cplx[r], NUM2DBL(v), 0.0, n);
+					double x = NUM2DBL(v);
+					fill(ptrs[r], cplx[r], x, 0.0, n);
+					if (kind == REG_HELD && !cplx[r]) {
+						held[r] = 1;
+						hv[r] = x;
+					}
 				} else if (RB_TYPE_P(v, T_COMPLEX)) {
 					if (!cplx[r]) rb_raise(rb_eArgError, "Plan param %d is complex but its register is real", idx);
 					if (slot < 0) rb_raise(rb_eArgError, "Plan param register %ld has no slot", r);
@@ -989,6 +1035,7 @@ static size_t op_length(const struct plan_words *pw, size_t pc)
 			len = 3;
 			break;
 		case OP_MUL: case OP_MULS: case OP_ADD: case OP_ADDS: case OP_DIV: case OP_DIVS: case OP_POW: case OP_POWF: case OP_PART: case OP_COPY:
+		case OP_LENGTH_SAMPLES:
 			len = 4;
 			break;
 		case OP_TONE:
@@ -1071,7 +1118,7 @@ static void check_op(const int32_t *op, size_t pc, const struct regs *R, long nr
 		rb_raise(rb_eArgError, "Bad plan operand at word %zu", pc);
 	}
 	if ((op[0] == OP_FILL && (op[2] < 0 || (size_t)op[2] + 2 > nscalars)) ||
-			((op[0] == OP_MULS || op[0] == OP_ADDS || op[0] == OP_DIVS) && (op[3] < 0 || (size_t)op[3] + 2 > nscalars))) {
+			((op[0] == OP_MULS || op[0] == OP_ADDS || op[0] == OP_DIVS || op[0] == OP_LENGTH_SAMPLES) && (op[3] < 0 || (size_t)op[3] + 2 > nscalars))) {
 		rb_raise(rb_eArgError, "Bad plan scalar at word %zu", pc);
 	}
 }
@@ -1110,12 +1157,28 @@ static void four_pole_operands(const int32_t *op, size_t pc, const struct regs *
 		if (r >= nregs || (r >= 0 && (cplx[r] || !ptrs[r]))) rb_raise(rb_eArgError, "Bad plan four-pole parameter register at word %zu", pc);
 		prm[k].p = r >= 0 ? ptrs[r] : NULL;
 		prm[k].scalar = sc[op[6] + 14 + k];
+		// (a holding knob: its number, as a number written there)
+		if (reg_held(R, r, &prm[k].scalar)) prm[k].p = NULL;
 	}
 	int r = op[7];
 	if (r >= nregs || (r >= 0 && (cplx[r] || !ptrs[r]))) rb_raise(rb_eArgError, "Bad plan four-pole drive register at word %zu", pc);
 	prm[2].p = r >= 0 ? ptrs[r] : NULL;
 	prm[2].scalar = sc[op[6] + 2];
+	if (reg_held(R, r, &prm[2].scalar)) prm[2].p = NULL;
 	*obj = rb_ary_entry(objects, op[5]);
+}
+
+// The four-pole settings +cfg+ (sc[op[6]...], FOUR_POLE_SETTINGS values)
+// for a drive +drive+ from four_pole_operands: a holding drive register's
+// number is the drive, as a number drive is (the filter's own, cfg[2]), so
+// the kernel runs its fixed-drive path; otherwise +cfg+ as it is.
+#define FOUR_POLE_SETTINGS 16
+static const double *four_pole_settings(const int32_t *op, const double *cfg, const struct mb_plan_param *drive, double *copy)
+{
+	if (op[7] < 0 || drive->p) return cfg;
+	memcpy(copy, cfg, FOUR_POLE_SETTINGS * sizeof(double));
+	copy[2] = drive->scalar;
+	return copy;
 }
 
 // The biquad op's operands for one lane, checked (see OP_BIQUAD).
@@ -1532,6 +1595,13 @@ static void run_op(const int32_t *op, size_t pc, const struct regs *R, long nreg
 			op_muls(R, d, op[2], sc[op[3]], sc[op[3] + 1], n);
 			break;
 
+		case OP_LENGTH_SAMPLES:
+			if (cplx[d] || cplx[op[2]]) rb_raise(rb_eArgError, "Plan lengths are real");
+			op_muls(R, d, op[2], sc[op[3]], 0.0, n);
+			R->h[d] = R->h[op[2]];
+			R->hv[d] = R->h[d] ? R->hv[op[2]] * sc[op[3]] : 0.0;
+			break;
+
 		case OP_ADD:
 			op_add(R, d, op[2], op[3], n);
 			break;
@@ -1583,8 +1653,9 @@ static void run_op(const int32_t *op, size_t pc, const struct regs *R, long nreg
 		case OP_FOUR_POLE: {
 			struct mb_plan_param prm[3];
 			VALUE obj;
+			double cfg[FOUR_POLE_SETTINGS];
 			four_pole_operands(op, pc, R, nregs, sc, nscalars, objects, prm, &obj);
-			mb_plan_four_pole(ptrs[d], ptrs[op[2]], &prm[0], &prm[1], &prm[2], sc + op[6], obj, n);
+			mb_plan_four_pole(ptrs[d], ptrs[op[2]], &prm[0], &prm[1], &prm[2], four_pole_settings(op, sc + op[6], &prm[2], cfg), obj, n);
 			break;
 		}
 
@@ -1845,9 +1916,10 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 	}
 
 	float *ptrs[pw.nregs];
-	char cplx[pw.nregs];
-	struct regs R = { ptrs, cplx };
-	bind_registers(&pw, inputs, params, mem, stride, out, n, ptrs, cplx);
+	char cplx[pw.nregs], held[pw.nregs];
+	double hv[pw.nregs];
+	struct regs R = { ptrs, cplx, held, hv };
+	bind_registers(&pw, inputs, params, mem, stride, out, n, ptrs, cplx, held, hv);
 
 	for (size_t pc = pw.first_op; pc < pw.nwords; ) {
 		size_t len = op_length(&pw, pc);
@@ -1908,7 +1980,8 @@ static VALUE ruby_run_lanes(VALUE self, VALUE words, VALUE scalars_list, VALUE o
 
 	long nregs = pw.nregs;
 	float *ptrs[L * nregs];
-	char cplx[L * nregs];
+	char cplx[L * nregs], held[L * nregs];
+	double hv[L * nregs];
 	struct regs R[L];
 	const double *sc[L];
 	size_t nscalars[L];
@@ -1924,8 +1997,10 @@ static VALUE ruby_run_lanes(VALUE self, VALUE words, VALUE scalars_list, VALUE o
 		Check_Type(params, T_ARRAY);
 		R[l].p = ptrs + l * nregs;
 		R[l].c = cplx + l * nregs;
+		R[l].h = held + l * nregs;
+		R[l].hv = hv + l * nregs;
 		bind_registers(&pw, inputs, params, mem ? mem + (size_t)l * (size_t)pw.nslots * stride : NULL, stride, rb_ary_entry(outs, l), n,
-				ptrs + l * nregs, cplx + l * nregs);
+				ptrs + l * nregs, cplx + l * nregs, held + l * nregs, hv + l * nregs);
 	}
 
 	for (size_t pc = pw.first_op; pc < pw.nwords; ) {
@@ -1950,6 +2025,7 @@ static VALUE ruby_run_lanes(VALUE self, VALUE words, VALUE scalars_list, VALUE o
 			const float *al[L];
 			struct mb_plan_param prm[2 * L], drv[L];
 			const double *cfg[L];
+			double cfgs[L][FOUR_POLE_SETTINGS];
 			VALUE objs[L];
 			_Bool live = 0;
 			for (long l = 0; l < L; l++) {
@@ -1960,7 +2036,7 @@ static VALUE ruby_run_lanes(VALUE self, VALUE words, VALUE scalars_list, VALUE o
 				prm[2 * l + 1] = p3[1];
 				drv[l] = p3[2];
 				live = live || p3[2].p;
-				cfg[l] = sc[l] + op[6];
+				cfg[l] = four_pole_settings(op, sc[l] + op[6], &p3[2], cfgs[l]);
 				dl[l] = R[l].p[op[1]];
 				al[l] = R[l].p[op[2]];
 			}
@@ -2031,6 +2107,7 @@ static VALUE ruby_enums(VALUE self)
 	rb_hash_aset(h, ID2SYM(rb_intern("reg_input")), INT2NUM(REG_INPUT));
 	rb_hash_aset(h, ID2SYM(rb_intern("reg_param")), INT2NUM(REG_PARAM));
 	rb_hash_aset(h, ID2SYM(rb_intern("reg_out")), INT2NUM(REG_OUT));
+	rb_hash_aset(h, ID2SYM(rb_intern("reg_held")), INT2NUM(REG_HELD));
 	rb_hash_aset(h, ID2SYM(rb_intern("fill")), INT2NUM(OP_FILL));
 	rb_hash_aset(h, ID2SYM(rb_intern("mul")), INT2NUM(OP_MUL));
 	rb_hash_aset(h, ID2SYM(rb_intern("muls")), INT2NUM(OP_MULS));
@@ -2067,6 +2144,7 @@ static VALUE ruby_enums(VALUE self)
 	rb_hash_aset(h, ID2SYM(rb_intern("pan_gain")), INT2NUM(OP_PAN_GAIN));
 	rb_hash_aset(h, ID2SYM(rb_intern("resonator")), INT2NUM(OP_RESONATOR));
 	rb_hash_aset(h, ID2SYM(rb_intern("filter_bank")), INT2NUM(OP_FILTER_BANK));
+	rb_hash_aset(h, ID2SYM(rb_intern("length_samples")), INT2NUM(OP_LENGTH_SAMPLES));
 	rb_hash_aset(h, ID2SYM(rb_intern("unison")), INT2NUM(OP_UNISON));
 	rb_hash_aset(h, ID2SYM(rb_intern("ev_ramp")), INT2NUM(EV_RAMP));
 	rb_hash_aset(h, ID2SYM(rb_intern("events_held")), INT2NUM(EVENTS_HELD));

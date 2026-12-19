@@ -1538,8 +1538,8 @@ module MB
         times, curves, levels, inputs, config, _hold, shapes = args
         @names.each_with_index do |s, i|
           times[i] = read_length(s, @times[s], count) if @times[s].node?
-          curves[i] = read_param(curve_key(s), @curves[s], count) unless @curves[s].is_a?(Numeric)
-          levels[i] = read_param(level_key(s), @levels[s], count) unless @levels[s].is_a?(Numeric)
+          curves[i] = read_param(curve_key(s), @curves[s], count, held: true) unless @curves[s].is_a?(Numeric)
+          levels[i] = read_param(level_key(s), @levels[s], count, held: true) unless @levels[s].is_a?(Numeric)
         end
         hold = args[5]
         hold = read_length(:hold, @hold || default_hold, count) if hold.nil?
@@ -1625,15 +1625,36 @@ module MB
 
       # Reads a length source in samples (a number or NArray).  Lengths from
       # nodes that ended keep their last value.
+      #
+      # A knob that held one number for the whole buffer gives that number
+      # in samples as a number length gives it (Length::Source#
+      # constant_samples: the double, snapped), so a cell plays bit for bit
+      # as the time it replaced (GraphNode::Held.exact_value; plans read it
+      # alike, Plan::Op::LengthSamples).
       def read_length(key, source, count)
-        fit(key, source.samples(count, @sample_rate), count)
+        data = source.samples(count, @sample_rate)
+        out = fit(key, data, count)
+        return out unless source.node? && data.respond_to?(:length) && data.length >= count
+
+        held = GraphNode::Held.exact_value(source.node)
+        return out if held.nil?
+
+        Length.snap(source.unit == :seconds ? held * @sample_rate : held.to_f)
       end
 
       # Reads a parameter (a number or a node's buffer).  Nodes that ended
-      # keep their last value.
-      def read_param(key, value, count)
+      # keep their last value.  With +held+ (curves and levels), a knob
+      # that held one number for the whole buffer gives that number (see
+      # #read_length).
+      def read_param(key, value, count, held: false)
         return value unless value.respond_to?(:sample)
-        fit(key, value.sample(count), count)
+
+        data = value.sample(count)
+        out = fit(key, data, count)
+        if held && data.respond_to?(:length) && data.length >= count && (h = GraphNode::Held.exact_value(value))
+          return h
+        end
+        out
       end
 
       # Reads an input (nil, a number, or a node's buffer).  Inputs that end

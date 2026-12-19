@@ -14,8 +14,10 @@ module MB
       class Program
         # Register kinds and opcodes of the C executor (see fast_plan.c;
         # specs compare them with FastPlan.constants).
-        REG_KINDS = { slot: 0, input: 1, param: 2, out: 3 }.freeze
-        OPCODES = { fill: 1, mul: 2, muls: 3, add: 4, adds: 5, div: 6, divs: 7, pow: 8, part: 9, tone: 10, copy: 11, shape: 12, note_freq: 13, events: 14, keep: 15, envelope: 16, smooth: 17, max: 18, powf: 19, svf: 20, four_pole: 21, biquad: 22, clip: 23, exp: 24, time_scale: 25, sample_hold: 26, unary: 27, tap: 28, dynamics: 29, mix: 30, decimate: 31, pan_gain: 32, resonator: 33, unison: 34, derivative: 35, integral: 36, filter_bank: 37 }.freeze
+        # (:held: a param whose number operands that take one read as the
+        # double while it holds; Op::Param#held?)
+        REG_KINDS = { slot: 0, input: 1, param: 2, out: 3, held: 4 }.freeze
+        OPCODES = { fill: 1, mul: 2, muls: 3, add: 4, adds: 5, div: 6, divs: 7, pow: 8, part: 9, tone: 10, copy: 11, shape: 12, note_freq: 13, events: 14, keep: 15, envelope: 16, smooth: 17, max: 18, powf: 19, svf: 20, four_pole: 21, biquad: 22, clip: 23, exp: 24, time_scale: 25, sample_hold: 26, unary: 27, tap: 28, dynamics: 29, mix: 30, decimate: 31, pan_gain: 32, resonator: 33, unison: 34, derivative: 35, integral: 36, filter_bank: 37, length_samples: 38 }.freeze
 
         attr_reader :ops, :inputs, :params, :output
 
@@ -112,7 +114,7 @@ module MB
           kind, idx, _ = reg
           case kind
           when :input then "in#{idx}"
-          when :param then "p#{idx}"
+          when :param, :held then "p#{idx}"
           when :out then 'out'
           else "r#{idx}"
           end
@@ -150,6 +152,8 @@ module MB
                 buf = (op.dst.complex? ? Numo::SComplex : Numo::SFloat).new(count)
                 buf.fill(v)
                 env[op.dst] = buf
+                # (a held param's number, for operands that take one; FastPlan's REG_HELD)
+                (env[Op::HELD] ||= {}.compare_by_identity)[op.dst] = v.to_f if op.held?
               else
                 env[op.dst] = v.length > count ? v[0...count] : v
               end
@@ -254,7 +258,7 @@ module MB
               when Op::Param
                 # Params are filled before the ops run, so their slots are
                 # their own for the whole program
-                define(v, :param, op.index, new_slot)
+                define(v, op.held? ? :held : :param, op.index, new_slot)
                 @reserved[v] = true
               else
                 if v.equal?(@program.output)
@@ -323,6 +327,8 @@ module MB
               []
             when Op::Fill
               [OPCODES[:fill], reg(op.dst), const(op.value)]
+            when Op::LengthSamples
+              [OPCODES[:length_samples], reg(op.dst), reg(op.a), const(op.b)]
             when Op::Mul, Op::Add
               name = op.is_a?(Op::Mul) ? :mul : :add
               if op.a.is_a?(Const)
