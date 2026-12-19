@@ -141,6 +141,26 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
       expect(MB::Sound::Session.with_context(session: s) { s.container?(:pad).to_ruby }).to include('500 + bright * 2000')
     end
 
+    it 'makes each wire of a sum into an audio input a level (the input\'s mixer strip)' do
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.instance_eval {
+          track(:st, RIFF_M3) { |v| (v.hz.saw * 0.6 + v.hz.transpose(7).square * 0.4 + v.hz.sine).lp4(900) * 0.5 }
+          design :st
+        }
+      }
+      4.times { s.process_buffer }
+      paths = s.container?(:st).entries.keys.map(&:to_s)
+      expect(paths).to include('lp4/input/saw.level', 'lp4/input/square.level')
+      expect(paths.grep(/sine/)).to eq([]) # (a wire written without a level keeps the sum's)
+      expect(s.knob_named(:"st/lp4/input/square.level").value).to eq(0.4)
+      MB::Sound::Session.with_context(session: s) { s.turn(:"st/lp4/input/square.level", 0.1) }
+      4.times { s.process_buffer }
+      expect(MB::Sound::Session.with_context(session: s) { s.container?(:st).to_ruby }).to include('square * 0.1')
+    end
+
     it 'prints turned operands back as written' do
       s = track_session
       expect(ruby_text(s)).to include('* 1500 + 250', 'at(0.1..0.6)')

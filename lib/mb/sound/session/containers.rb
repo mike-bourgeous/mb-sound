@@ -562,6 +562,7 @@ module MB
               next if d.option?
               adopt_param(node, d, "#{key}/#{d.name}", named ? :named : :role, done, replan)
             end
+            adopt_strip(node, key, named ? :named : :role, done, replan)
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
@@ -634,6 +635,42 @@ module MB
             break adopt_param(m, m.declared[:base], path, kind, done, replan) unless inner
             m = inner
           end
+        end
+
+        # The levels on +node+'s audio inputs (live knobs M3, plan.md section
+        # 1: "into an audio input, a cable is a level on that input's mixer
+        # strip"): each wire of a sum into an input that isn't a declared
+        # parameter, written as an operator with a number (`saw * 0.6 +
+        # square * 0.4` into lp4), is a cell at <key>/<input>/<wire>.level,
+        # the wire's map node's amount (:"lead/lp4/input/saw.level").
+        def adopt_strip(node, key, kind, done, replan)
+          node.sources.each do |input, src|
+            next if node.declared.key?(input)
+            words = Hash.new(0)
+            strip_wires(src).each do |w|
+              next if done.key?(w)
+              word = Container.source_word(w.source)
+              n = words[word]
+              words[word] += 1
+              done[w] = true
+              path = "#{key}/#{input}/#{n == 0 ? word : "#{word}[#{n}]"}.level"
+              w.container_path ||= Name.join(@name, path.delete_suffix('.level'))
+              adopt_param(w, w.declared[:amount], path, kind, done, replan)
+            end
+          end
+        end
+
+        # The wires of a sum into an audio input (+src+, through Tees and
+        # sums with gains of 1) that are levels: map nodes of an operator
+        # with a number (base 0, a number amount).
+        def strip_wires(src, depth = 0)
+          n = GraphNode.climb_tee_tree(src)
+          return [n] if n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.spelling == :ops && n.base.is_a?(Numeric) && n.base == 0 && n.amount.is_a?(Numeric)
+          return [] unless n.is_a?(GraphNode::Mixer) && depth < 16
+
+          gains = n.instance_variable_get(:@gains)
+          samps = n.instance_variable_get(:@orig_to_samp)
+          n.summands.flat_map { |m| gains[samps[m]] == 1 ? strip_wires(m, depth + 1) : [] }
         end
 
         # A map node not driving any declared parameter: its base and
