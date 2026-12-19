@@ -534,9 +534,9 @@ module MB
           @steady_value = nil
           # Reused render buffers (two, alternating), their frozen views,
           # and scratch for ramps and follows (see #render; dropouts-2)
-          @render_bufs = [nil, nil]
+          @render_bufs = nil # (made on the first span rendered into a buffer: a knob at rest never needs them)
           @render_flip = 0
-          @render_views = FrozenView.new
+          @render_views = nil
           @ramp_t = nil
           @ramp_scratch = nil
           @follow_buf = nil
@@ -553,7 +553,7 @@ module MB
           @lock = Mutex.new
           @node_type_name = 'Knob'
           @self_reader = nil
-          @decisions = {} # timeline position => value decided there (see ValueAt)
+          @decisions = nil # timeline position => value decided there (see ValueAt; made on the first)
           @stepped = nil # read through #choose (see #stepped?)
           @implicit = false
           @build_value = nil
@@ -769,6 +769,12 @@ module MB
         # after #read for it): plans read the knob in C while it holds for
         # the span (see #plan_param_state).
         def begin_span(frame, count)
+          # (a knob at rest keeps its state from the last span: nothing to
+          # render, plans read its number in C; research-knobs-s1 measured
+          # 0.85 us a held knob a block otherwise, 2-3 points on an idle
+          # designed voice)
+          return if resting?
+
           out = read(frame, count)
           if out.is_a?(Numo::NArray)
             @param_state[0] = 0
@@ -780,9 +786,21 @@ module MB
 
         # Ends the span (see #begin_span): plans read it in Ruby until the
         # next, so a copy read between spans (the render pane's) reads it
-        # at its own frames.
+        # at its own frames.  A knob at rest (#resting?) keeps its number:
+        # it is the same at every frame.
         def end_span
-          @param_state[0] = 0
+          @param_state[0] = 0 unless resting?
+        end
+
+        # True while the knob holds one number with nothing that could move
+        # it by itself: a hold, no segment waiting, no live cable, no MIDI
+        # controller it follows or is learning, not redirected, and plans
+        # already reading that number (see #begin_span).  A turn (a new
+        # segment), a cable, or a controller wakes it.
+        def resting?
+          s = @segment
+          @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @cables.nil? && @midi.nil? && !@learning && @joined.nil? &&
+            @param_state[1] == s.value
         end
 
         # The number held for the last buffer read as a node (see
@@ -1220,7 +1238,7 @@ module MB
           end
 
           @next_frame = frame + count
-          @render_views.of(out)
+          (@render_views ||= FrozenView.new).of(out)
         end
 
         # One of two reused SFloats of +count+ samples for #render, which
@@ -1229,8 +1247,9 @@ module MB
         # a new generation each span: GraphNode::FrozenView).
         def render_buffer(count)
           @render_flip ^= 1
-          buf = @render_bufs[@render_flip]
-          buf = @render_bufs[@render_flip] = Numo::SFloat.zeros(count) if buf.nil? || buf.length != count
+          bufs = (@render_bufs ||= [nil, nil])
+          buf = bufs[@render_flip]
+          buf = bufs[@render_flip] = Numo::SFloat.zeros(count) if buf.nil? || buf.length != count
           buf
         end
 
