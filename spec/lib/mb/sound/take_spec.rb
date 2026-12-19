@@ -193,7 +193,7 @@ RSpec.describe(MB::Sound::Take) do
     live = SpecBuffers.join(out)
     expect(live.abs.max).to be > 0.3
     expect(session.arrangement.captures.keys).to eq([:lead_1, :bass_1])
-    expect(session.knobs[:cut].cc).to eq(74)
+    expect(session.controls.binding(:cut).address).to eq(MB::Sound::Controls::Address.new(kind: :cc, number: 74, channel: 1)) # (learn: the set's binding, live knobs M2)
     expect(session.journal.changes.map(&:kind)).to include(:learn, :rec, :capture, :cc)
     expect(t.midi[nil].length).to eq(events.length)
     expect(t.to_s).to include("#{events.length} MIDI events")
@@ -243,8 +243,8 @@ RSpec.describe(MB::Sound::Take) do
       out << session.process_buffer[0].dup
     end
     live = SpecBuffers.join(out)
-    expect(session.knobs[:cut].cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: [1, 23] }))
-    expect(session.knobs[:vol].cc).to eq(MB::Sound::MIDI::ParamNumber.of([7, 39]))
+    expect(session.controls.binding(:cut).address).to eq(MB::Sound::Controls::Address.from({ nrpn: [1, 23] }, channel: 1))
+    expect(session.controls.binding(:vol).address).to eq(MB::Sound::Controls::Address.from([7, 39], channel: 2))
     expect(session.knobs[:cut].value).to be_within(1e-12).of(((300 * 24 + 7) >> 7 << 7) / 16383.0) # (the last was a lone MSB: LSB 0)
     expect(session.knobs[:vol].value).to be_within(1e-12).of((9000 + 3 * 24) / 16383.0)
     expect(t.midi[nil].length).to eq(events.length) # (the controllers, not the decoded values)
@@ -286,7 +286,7 @@ RSpec.describe(MB::Sound::Take) do
       out << session.process_buffer[0].dup
     end
     live = SpecBuffers.join(out)
-    expect(session.knobs[:enc].cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: 2 }))
+    expect(session.controls.binding(:enc).address).to eq(MB::Sound::Controls::Address.from({ nrpn: 2 }, channel: 1))
     expect(live.abs.max).to be > 0.05
 
     path = tmp_path('steps_take.rb')

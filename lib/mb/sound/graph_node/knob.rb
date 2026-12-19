@@ -1156,9 +1156,12 @@ module MB
         end
 
         # The MIDI::ParamDecoder of the input this knob listens to (a
-        # Session input's, or its stream's), or nil.
+        # Session input's, or its stream's; a Session knob with its own
+        # controller and no stream of its own, which the controller layer
+        # serves: its Session's knob input's), or nil.
         def midi_params
           m = @midi
+          m = @session.knob_midi if m.nil? && @cc && @session && !@session.closed?
           return m.param_decoder if m.is_a?(Session::MidiInput)
           m.respond_to?(:stream) && m.stream.respond_to?(:param_decoder) ? m.stream.param_decoder : nil
         end
