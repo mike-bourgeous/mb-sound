@@ -261,7 +261,18 @@ module MB
 
         def to_s
           v = value
-          "#{path || "#{@node.graph_node_name} #{name}"} #{v.nil? ? '(a signal)' : Knob.number(MB::M.sigfigs(v, 6))}"
+          text = if !v.nil? then Knob.number(MB::M.sigfigs(v, 6))
+                 elsif written.nil? then '(not a live parameter here)'
+                 else '(a signal)'
+                 end
+          "#{path || "#{label} #{name}"} #{text}"
+        end
+
+        # The node as the code wrote it: its name, else the call that made
+        # it (lp4), else its class.
+        def label
+          return @node.instance_variable_get(:@graph_node_name) if @node.named?
+          Recipe.record_of(@node)&.call&.name&.to_s || @node.class.name.split('::').last
         end
 
         def inspect
