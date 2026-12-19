@@ -64,7 +64,7 @@ module MB
 
       # Words that start with un- or dis- and are no opposite of a
       # command (Ruby's own methods are left out by the guard).
-      NOT_OPPOSITES = %i[undo undo_change unwrap_phase].freeze
+      NOT_OPPOSITES = %i[undo undo_change unwrap_phase distance distance_sounds].freeze
 
       # Opposite words people try that aren't un- forms, and what they
       # meant (ErrorFormat's word guesses): name => Proc of the first
