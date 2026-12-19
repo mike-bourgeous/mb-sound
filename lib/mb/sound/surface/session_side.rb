@@ -581,12 +581,22 @@ module MB
         def entry(track) = Library::TrackSound.entry(track, session: session)
 
         # { param => [saved, now] } (empty as saved, nil when the track's
-        # sound can't be compared: not a library document).
+        # sound can't be compared: not a library document).  A designed
+        # track (a container; live knobs M1a): { knob name => [defined,
+        # now] } of its edited cells.
         def diff(track)
+          if (c = container(track))
+            return c.knobs.select { |k| k.cell && k.edited? }.to_h { |k| [k.name, [k.cell.defined, k.latest_value]] }
+          end
           Library::TrackSound.diff(track, session: session)
         rescue ArgumentError
           nil
         end
+
+        # The Session::Container of track +track+ when it is one (a track
+        # `design` opened), else nil: its COMPARE, REVERT, and WRITE are the
+        # console's `compare`, `revert`, and `update!` on it.
+        def container(track) = track && session.container_track(track)
 
         # Turns +params+ (all when none) back to the saved values.
         def revert(track, *params) = Library::TrackSound.revert(track, *params, session: session)
