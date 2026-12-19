@@ -192,7 +192,7 @@ module MB
 
         # :"filter/drive" as the with text that names it ("filter: { drive: ... }").
         def self.nested_text(path)
-          *nodes, param = path.to_s.split('/')
+          *nodes, param = Name[path.to_sym].parts
           nodes.reverse.reduce("#{param}:") { |inner, n| "#{n}: { #{inner} }" }
         end
 
@@ -394,6 +394,23 @@ module MB
             c.next_written = nil
           end
           comparing.clear
+          self
+        end
+
+        # The same instrument or code again on an undesigned track (see
+        # Arrangement#track): a cell whose code wrote a new number takes it
+        # as its definition (the code wins), the rest keep theirs; the
+        # knobs' values are TrackKnobs' to carry, so nothing turns and
+        # nothing is said.
+        def sync!
+          entries.each_value do |e|
+            c = e.knob&.cell
+            next unless c&.container.equal?(self)
+            next if c.next_written.nil?
+            c.written = c.next_written
+            c.defined = c.written
+            c.next_written = nil
+          end
           self
         end
 

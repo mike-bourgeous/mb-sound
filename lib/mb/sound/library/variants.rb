@@ -65,7 +65,7 @@ module MB
 
         # +h+ (a node's settings, nested for nodes inside nodes) checked.
         def nested(entry, name, h)
-          h.to_h { |k, v| [k.to_sym, v.is_a?(Hash) ? nested(entry, :"#{name}/#{k}", v) : value(entry, :"#{name}/#{k}", v)] }
+          h.to_h { |k, v| [k.to_sym, v.is_a?(Hash) ? nested(entry, MB::Sound::Session::Name.join(name, k), v) : value(entry, MB::Sound::Session::Name.join(name, k), v)] }
         end
 
         # [panel, inner] of instrument +entry+'s given settings: panel
@@ -132,7 +132,7 @@ module MB
         end
 
         def flatten(prefix, h, out)
-          h.each { |k, v| v.is_a?(Hash) ? flatten("#{prefix}/#{k}", v, out) : out[:"#{prefix}/#{k}"] = number(v, nil) }
+          h.each { |k, v| v.is_a?(Hash) ? flatten(MB::Sound::Session::Name.join(prefix, k), v, out) : out[MB::Sound::Session::Name.join(prefix, k)] = number(v, nil) }
           out
         end
 
@@ -181,7 +181,7 @@ module MB
 
           nest = own.dup
           settings.sort_by { |p, _| p.count('/') }.each do |path, v|
-            *nodes, leaf = path.split('/')
+            *nodes, leaf = MB::Sound::Session::Name[path.to_sym].parts
             h = nodes.reduce(nest) { |acc, n| acc[n.to_sym] = acc[n.to_sym].is_a?(Hash) ? acc[n.to_sym] : {} }
             h[leaf.to_sym] = number_text(v)
           end

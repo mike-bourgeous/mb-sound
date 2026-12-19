@@ -579,7 +579,12 @@ module MB
         # reset"), so its cells' definition is the new one, said nowhere
         # (live knobs M1b: every track is a container).
         if old && (patch || entry) && (c = @session.container_track(name))
-          reset ? c.reset! : Session::Container.say(c.rerun!)
+          # (an undesigned track's panel is its knobs, whose values
+          # TrackKnobs carries: the cells only learn the new code's numbers)
+          if reset then c.reset!
+          elsif c.inner then Session::Container.say(c.rerun!)
+          else c.sync!
+          end
         end
         name
       ensure

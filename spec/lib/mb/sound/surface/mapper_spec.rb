@@ -154,8 +154,8 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(mapper.message).to eq('SOURCE fits (1 params)')
   end
 
-  it 'reverts a column, lights the columns whose param differs from saved, and runs the preset row' do
-    side.diffs = { p2: [0.1, 0.4] }
+  it 'reverts a column, lights the columns whose param differs from the definition, and runs the preset row' do
+    side.diffs = { "bass/p2": [0.1, 0.4] }
     mapper
     at(11.0)
     expect(model.led_state(:upper2)).to eq(:on)
@@ -165,13 +165,14 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     press(:lower2)
     press(:lower4)
     press(:lower5)
-    expect(side.calls.reject { |c| %i[preview commit restore level].include?(c[0]) }).to eq([
-      [:revert, :bass, :p2], [:step, :bass, -1], [:step, :bass, 1], [:audition, :bass], [:revert, :bass],
+    expect(side.calls.reject { |c| %i[preview commit level].include?(c[0]) }).to eq([
+      [:run, 'revert :"bass/p2"'], [:step, :bass, -1], [:step, :bass, 1], [:audition, :bass], [:run, 'revert :bass'],
     ])
-    expect(out).to include('surface: p2 back to the saved value', 'surface: bass plays :next_one')
+    expect(out).to include('surface: revert: 1 back to the definition', 'surface: bass plays :next_one')
   end
 
   it 'compares while 43 is held, and latches A/B on 46' do
+    side.diffs = { "bass/p1": [0.1, 0.6] }
     mapper
     side.positions[:"bass/p1"] = 0.6
     press(:lower3) do
@@ -186,15 +187,18 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(side.positions[:"bass/p1"]).to eq(0.6)
   end
 
-  it 'saves on a 1 s hold of 47 (SHIFT: over the loaded preset), and shows a refusal' do
+  # (live knobs M1b: a 1 s hold of SAVE is WRITE, `update!`, on every
+  # track; SHIFT still saves over the loaded preset)
+  it 'writes on a 1 s hold of 47 (SHIFT: saves over the loaded preset), and shows a refusal' do
+    side.diffs = { "bass/p1": [0.1, 0.6] }
     mapper
     model.input(:lower7, :press)
     at(10.6)
-    expect(side.calls.count { |c| c[0] == :save }).to eq(0)
+    expect(side.calls.count { |c| c[0] == :run }).to eq(0)
     at(11.05)
     model.input(:lower7, :release)
-    expect(side.calls.last).to eq([:save, :bass, false])
-    expect(mapper.message).to eq('saved bass\'s sound: /user/bass_v2.rb')
+    expect(side.calls.last).to eq([:run, 'update! :bass'])
+    expect(mapper.message).to eq('update! :bass: 1 parameters written into the definition')
 
     model.input(:user4, :press)
     model.input(:lower7, :press)
@@ -204,6 +208,7 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     model.input(:user4, :release)
 
     side.refuse = 'save: track :bass plays its own patch, not a library instrument'
+    model.input(:user4, :press)
     model.input(:lower7, :press)
     at(13.2)
     expect(mapper.message).to eq('save: track :bass plays its own patch, not a library instrument')
@@ -216,7 +221,6 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
   it "says a key's refusal on the console once per cause until something changes, on the pane at every press" do
     plain = Class.new(MapperSpec::Side) do
       def binding(i) = i == 1 ? MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p1", label: 'kit tune', param: nil) : super
-      def saved_values(_t) = {}
     end
     s = plain.new
     m = described_class.new(model, s, track: :bass, worker: false, clock: clock, out: ->(t) { out << t })
@@ -224,10 +228,10 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     tick = ->(t) { now[0] = t; model.tick(t); m.tick(t) } # (#at would make the example's other mapper)
     5.times { press(:upper1) } # (REVERT on column 1)
     5.times { press(:lower3) } # (COMPARE)
-    expect(out).to eq(["surface: kit tune is not a saved param of bass's preset", 'surface: bass plays as saved: nothing to compare'])
-    expect(m.message).to eq('bass plays as saved: nothing to compare') # (the pane says it at every press)
+    expect(out).to eq(['surface: revert :"bass/p1": nothing to revert (it plays as defined)', 'surface: compare :bass: nothing to compare (it plays as defined)'])
+    expect(m.message).to eq('compare :bass: nothing to compare (it plays as defined)') # (the pane says it at every press)
     press(:upper1)
-    expect(m.message).to eq("kit tune is not a saved param of bass's preset")
+    expect(m.message).to eq('revert :"bass/p1": nothing to revert (it plays as defined)')
 
     # (the same page gathered again, a poll, the 2/s regather: still said)
     s.changed = true
@@ -235,8 +239,8 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     press(:upper1)
     expect(out.length).to eq(2)
 
-    # (something changed: what differs from the saved sound)
-    s.diffs = { p2: [0.1, 0.4] }
+    # (something changed: what differs from the definition)
+    s.diffs = { "bass/p2": [0.1, 0.4] }
     tick.(10.0 + 2 * described_class::DIFF_POLL + 0.02)
     press(:upper1)
     press(:upper1)
@@ -257,11 +261,9 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
   it 'says no refusal twice on the console for any key or hold of any focus pressed again and again' do
     refusing = Class.new(TracksMapperSpec::Side) do
       def binding(i) = MB::Sound::Surface::SessionSide::Binding.new(knob: :"bass/p#{i}", label: "p#{i}", param: nil)
-      def saved_values(_t) = {}
       def step(_t, _by) = raise(ArgumentError, 'track :bass plays no library instrument to step from')
       def audition(_t) = raise(ArgumentError, 'track :bass plays no library instrument to audition')
       def save(_t, replace: false) = raise(ArgumentError, 'save: track :bass plays its own patch, not a library instrument')
-      def revert(*) = raise(ArgumentError, 'revert: nothing saved')
     end
     s = refusing.new
     s.tracks = []
@@ -292,7 +294,7 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     end
     # (within a focus: a focus change is a change, so it may be said again)
     expect(by_focus.transform_values { |l| l.tally.select { |_, c| c > 1 } }).to eq(design: {}, perform: {}, mix: {})
-    expect(by_focus[:design]).to include('surface: track :bass plays no library instrument to step from', "surface: p1 is not a saved param of bass's preset")
+    expect(by_focus[:design]).to include('surface: track :bass plays no library instrument to step from', 'surface: revert :"bass/p1": nothing to revert (it plays as defined)')
     expect(by_focus[:perform]).to include('surface: no track on column 1', 'surface: no scene 1')
   end
 

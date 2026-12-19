@@ -635,7 +635,7 @@ module MB
           return nil if track.nil? || entry(track)
 
           playing = session.playing_after_queue?(track)
-          [%i[prev next save_over] + (playing ? %i[audition] : []), "#{track} plays its own patch, not a library preset"]
+          [%i[prev next] + (playing ? %i[audition] : []), "#{track} plays its own patch, not a library preset"]
         rescue StandardError
           nil
         end

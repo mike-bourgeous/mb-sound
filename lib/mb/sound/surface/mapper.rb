@@ -1578,12 +1578,19 @@ module MB
           when :revert, :reset
             b = @lock.synchronize { (action == :reset ? @bindings[:encoders] : @bindings[:faders])[control.index] }
             return refuse(:key, 'nothing on that column') unless b&.knob
-            act_job(action) { say(@side.run("revert #{b.knob.inspect}").to_s); refresh }
-          when :revert_all then act_job(action) { say(@side.run("revert #{track.inspect}").to_s); refresh }
+            act_job(action) { said(@side.run("revert #{b.knob.inspect}").to_s); refresh }
+          when :revert_all then act_job(action) { said(@side.run("revert #{track.inspect}").to_s); refresh }
           when :compare then start_compare(track)
           when :ab then @compare ? end_compare : start_compare(track, latched: true)
-          when :save then act_job(action) { say(@side.run("update! #{track.inspect}").to_s); refresh }
+          when :save then act_job(action) { said(@side.run("update! #{track.inspect}").to_s); refresh }
           end
+        end
+
+        # Says a container line (see #act_container): one with nothing to
+        # do ("nothing to revert", "nothing new") as a refusal, once per
+        # cause on the console and at every press on the pane (#refuse).
+        def said(line)
+          line.include?('nothing to') || line.include?('nothing new') ? refuse(:key, line) : say(line)
         end
 
         # What a key with no track to act on says.
@@ -1610,7 +1617,7 @@ module MB
         # so on the pane, as the console does.
         def start_compare(track, latched: false)
           line = @side.run("compare #{track.inspect}").to_s
-          return note(line) if line.include?('nothing to compare')
+          return refuse(:key, line) if line.include?('nothing to compare')
 
           @compare = [:container, track]
           @model.led(:lower3, latched ? :fast : :on) if @model.controls.key?(:lower3)

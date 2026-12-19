@@ -44,13 +44,41 @@ module MapperSpec
       @level = v
     end
 
+    # (edits by knob: { :"bass/p2" => [definition, now] }, as a track's
+    # container has them; SessionSide#diff)
     def diff(_t) = @diffs
-    def revert(t, *p) = @calls << [:revert, t, *p]
     def step(t, by) = (@calls << [:step, t, by]; Data.define(:name).new(name: :next_one))
     def audition(t) = (@calls << [:audition, t]; "auditioning #{t}")
-    def saved_values(_t) = { :"bass/p1" => 0.1 }
-    def values(names) = names.to_h { |n| [n, @positions[n]] }
-    def restore(v) = v.each { |k, x| @calls << [:restore, k, x]; @positions[k] = x }
+
+    # The console lines DESIGN's COMPARE, REVERT, and WRITE run on the
+    # track's container (live knobs M1b), answered as Session#compare_sound
+    # and friends answer: COMPARE puts each edited knob at its definition
+    # and back.
+    def run(code)
+      @calls << [:run, code]
+      case code
+      when /\Acompare (\S+)/
+        name = Regexp.last_match(1)
+        if @compared
+          @compared.each { |k, v| @positions[k] = v }
+          @compared = nil
+          "compare #{name}: back to your edits"
+        elsif @diffs.empty?
+          "compare #{name}: nothing to compare (it plays as defined)"
+        else
+          @compared = @diffs.keys.to_h { |k| [k, @positions[k]] }
+          @diffs.each { |k, (d, _)| @positions[k] = d }
+          "compare #{name}: #{@diffs.length} edits at the definition (compare #{name} again returns)"
+        end
+      when /\Arevert (\S+)/
+        name = Regexp.last_match(1)
+        hit = @diffs.keys.select { |k| k.inspect == name || k.to_s.start_with?("#{name.delete_prefix(':')}/") }
+        hit.empty? ? "revert #{name}: nothing to revert (it plays as defined)" : "revert: #{hit.length} back to the definition"
+      when /\Aupdate! (\S+)/
+        name = Regexp.last_match(1)
+        @diffs.empty? ? "update! #{name}: nothing new (it plays as defined)" : "update! #{name}: #{@diffs.length} parameters written into the definition"
+      end
+    end
 
     def save(t, replace: false)
       raise ArgumentError, @refuse if @refuse
@@ -97,6 +125,6 @@ module TracksMapperSpec
       @calls << [:master_gain, v.round(3)]
     end
 
-    def run(code) = (@lines << code)
+    def run(code) = (@lines << code; super(code) || @lines)
   end
 end
