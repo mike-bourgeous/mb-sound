@@ -17,6 +17,13 @@ module MB
       # matching none), a Proc making one].
       def self.profiles = { bcf: [BControl::PORTS, -> { BControl::Profile.new }], generic: [Surface::Generic::NEVER, -> { Surface::Generic.new }] }
 
+      # Keyboards' controller-layer profiles by name (`surface 'KRONOS'`
+      # picks :kronos by its port name; Controls::Profile).
+      def self.device_profiles = { kronos: -> { Controls::Profile.kronos } }
+
+      # Every profile `surface` takes, the surfaces' and the keyboards'.
+      def self.profile_names = profiles.keys + device_profiles.keys
+
       # What `surface` returns: the connected surface and its commands;
       # prints as its status.
       class Console
@@ -269,6 +276,7 @@ module MB
         # port is attached.  Returns the Controls::Layer::Device.
         def device(name, profile: nil, follow: nil, roles: nil)
           session = Session.current
+          name = session.controls.device_name(name) # (ports match without case: 'kronos' is the KRONOS already here)
           known = session.controls.devices.key?(name.to_s)
           unless known || session.midi_inputs[name.to_s]&.input
             begin
@@ -414,9 +422,22 @@ module MB
             @link.feedback.flush
           end
           @link&.close
+          Session.current.controls.forget_device(@args[:name]) if @link && @args
           @link = nil
           @setup_thread = nil
           @setup_line = nil
+          self
+        end
+
+        # Takes keyboard device +name+ out of the controller layer (`surface
+        # 'KRONOS', off: true`): its controls turn nothing; the set's
+        # bindings on it stay, waiting for it.  Returns self.
+        def device_off(name)
+          controls = Session.current.controls
+          n = controls.device_name(name)
+          raise ArgumentError, "no device #{name.inspect} (devices: #{controls.devices.keys.map(&:inspect).join(', ')})" unless controls.devices.key?(n)
+          return off if @link && @args && controls.device_name(@args[:name]) == n
+          controls.forget_device(n)
           self
         end
 
@@ -658,11 +679,11 @@ module MB
           if profile.is_a?(Surface::Profile)
             profile
           elsif profile
-            entry = SurfaceMethods.profiles[profile.to_sym] or raise ArgumentError, "surface profiles are #{SurfaceMethods.profiles.keys.map(&:inspect).join(', ')} (got #{profile.inspect})"
+            entry = SurfaceMethods.profiles[profile.to_sym] or raise ArgumentError, "surface profiles are #{SurfaceMethods.profile_names.map(&:inspect).join(', ')} (got #{profile.inspect})"
             entry[1].call
           else
             entry = SurfaceMethods.profiles.values.find { |re, _| name.to_s.match?(re) } or
-              raise ArgumentError, "no surface profile for #{name.inspect}: name one (profile: #{SurfaceMethods.profiles.keys.map(&:inspect).join(', ')})"
+              raise ArgumentError, "no surface profile for #{name.inspect}: name one (profile: #{SurfaceMethods.profile_names.map(&:inspect).join(', ')})"
             entry[1].call
           end
         end
@@ -720,16 +741,22 @@ module MB
       # (knobs, sliders, switches) turn the panel +follow+ names, with
       # pickup; its play controls (keys, wheels, joystick, pedals,
       # aftertouch) play the track armed on it.  Again with +follow:+ or
-      # +roles:+ it changes them.
+      # +roles:+ it changes them; +off: true+ takes it out (the set's
+      # bindings on it wait for it).
       #
       #     surface 'KRONOS', profile: :kronos       # its panel follows the track its notes play
       #     arm :lead, input: 'KRONOS'
       #     surface 'KRONOS', follow: :design        # or DESIGN's track, as the BCF2000
       #     surface 'KRONOS', roles: { ribbon: :panel }
-      def surface(name = nil, api: nil, profile: nil, setup: true, learned: nil, follow: nil, roles: nil)
+      #     surface 'KRONOS', off: true
+      def surface(name = nil, api: nil, profile: nil, setup: true, learned: nil, follow: nil, roles: nil, off: false)
         c = SurfaceMethods.console
         return c if name.nil?
-        if controls_device?(name, profile) || ((follow || roles) && Session.current.controls.devices.key?(name.to_s) && !Session.current.controls.devices[name.to_s].surface)
+        return c.device_off(name) if off
+        devices = Session.current.controls.devices
+        known = devices[Session.current.controls.device_name(name)]
+        profile ||= :kronos if profile.nil? && learned.nil? && Controls::Profile.kronos.ports.match?(name.to_s) && !known
+        if controls_device?(name, profile) || ((follow || roles) && known && !known.surface)
           c.device(name, profile: profile, follow: follow, roles: roles)
           return c
         end
@@ -742,7 +769,7 @@ module MB
       # True if +profile+ names a controller-layer profile (a keyboard's,
       # not a surface's).
       def controls_device?(_name, profile)
-        profile.is_a?(Controls::Profile) || profile == :kronos
+        profile.is_a?(Controls::Profile) || SurfaceMethods.device_profiles.key?(profile)
       end
     end
   end
