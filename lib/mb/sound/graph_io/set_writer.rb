@@ -172,6 +172,7 @@ module MB
           body.concat(buses)
           body.concat(tracks)
           body.concat(wire_lines)
+          body.concat(control_lines)
           body.concat(scenes)
           body.concat(mute_groups)
           body.concat(sections)
@@ -501,6 +502,18 @@ module MB
               @warnings << "track #{name.inspect}'s wire (#{w.text}) is a live stream; set documents don't save it"
               "# wire #{name.inspect}, ... (#{w.text}: a live stream, not saved; takes replay it)"
             end
+          }
+        end
+
+        # The set's controller bindings (live knobs M2; format 32): what
+        # `learn` and `assign` bound, as `assign` lines naming the address
+        # and the input (`assign :"pad/filter/cutoff", cc: 22, input:
+        # "KRONOS"`).  A sound's own cc: stays on its knob line.
+        def control_lines(only: nil)
+          return [] unless @session.respond_to?(:controls)
+          @session.controls.bindings.filter_map { |b|
+            next if only && Session::Name[b.target].owner != only
+            b.to_ruby
           }
         end
 

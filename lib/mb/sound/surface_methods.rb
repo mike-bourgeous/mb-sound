@@ -83,10 +83,7 @@ module MB
 
         def follow_notes=(on)
           @follow_notes = !!on
-          @mapper.follow_notes = @follow_notes
-          dev = @args && @args[:name]
-          @mapper.claim = ->(e) { Session.current.controls.surface_event(dev, e) }
-          @mapper.overlay = ->(id) { Session.current.controls.surface_target(dev, id) } if @mapper
+          @mapper.follow_notes = @follow_notes if @mapper
         end
 
         # (the pages' narrowing, for #only and #across)
@@ -247,6 +244,11 @@ module MB
                                         rings_out: ->(kinds, why, aligned) { restyler&.want(kinds, why, aligned) }, ring_table: -> { current_rings },
                                         motor_follow: @motor_follow)
           @mapper.follow_notes = @follow_notes
+          # (the controller layer: a learn takes a fader or encoder, a set
+          # binding shows its knob on that column; live knobs M2)
+          dev = @args && @args[:name]
+          @mapper.claim = ->(e) { Session.current.controls.surface_event(dev, e) }
+          @mapper.overlay = ->(id) { Session.current.controls.surface_target(dev, id) }
           @mapper.across = @across if @across
           motor_rate!
           @mapper.focus = i if i > 0

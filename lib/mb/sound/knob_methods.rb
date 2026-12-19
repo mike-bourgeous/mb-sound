@@ -321,9 +321,7 @@ module MB
       #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
       #     assign :"lead/sync", cc: 110, input: 'KRONOS', button: :toggle
       def assign(name, input: nil, channel: nil, button: nil, bits: nil, **address)
-        b = Session.current.assign(knob_name(name), input: input, channel: channel, button: button, **address)
-        b.bits = bits if bits
-        b
+        Session.current.assign(knob_name(name), input: input&.to_s, channel: channel, button: button, bits: bits, **address)
       end
 
       # Removes what #assign or #learn bound to parameter or knob +name+

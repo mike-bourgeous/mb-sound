@@ -95,6 +95,14 @@ module MB
             d.freeze
             @devices = @devices.merge(name => d).freeze
             @slots.clear
+            # (set bindings made before the device came, a set document's:
+            # their controls, takeover, and switches from its profile now)
+            @set = @set.map { |b|
+              next b unless b.device == name && b.control.nil? && d.profile
+              c = control_of(name, b.address) or next b
+              Binding.new(**b.to_h, control: c, takeover: b.takeover || (c.motor ? :jump : :pickup), button: b.button || c.button)
+            }.freeze
+            reindex
             d
           end
         end

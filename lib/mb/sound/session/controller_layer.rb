@@ -23,17 +23,19 @@ module MB
         # Controls::Binding.
         #
         #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
-        def assign(name, address = nil, input: nil, channel: nil, button: nil, **addr)
-          k = knob!(name)
+        #
+        # A parameter path no knob has yet (a set document's line for a
+        # sound that builds later) is bound as given: the binding moves it
+        # once it exists.
+        def assign(name, address = nil, input: nil, channel: nil, button: nil, bits: nil, **addr)
           a = address ? Controls::Address.from(address, channel: channel) : Controls::Address.from(channel: channel, **addr)
-          @controls.assign(k.name, a, device: input, button: button)
+          @controls.assign(control_target(name), a, device: input, button: button, bits: bits)
         end
 
         # Removes the set bindings on knob +name+ (on +input+ only, if
         # given).  Returns them.
         def unassign(name, input: nil)
-          k = knob!(name)
-          @controls.unassign(k.name, device: input)
+          @controls.unassign(control_target(name), device: input)
         end
 
         # Lines for people (`controls`): devices, their focus, and the
@@ -55,6 +57,16 @@ module MB
         end
 
         private
+
+        # The knob name +name+ binds: a knob's, a parameter path's cell,
+        # or a path as given while nothing holds it yet (said once).
+        def control_target(name)
+          k = knob_named(name) || (name.to_s.include?('/') && (param_knob(name) rescue nil))
+          return k.name if k
+          return knob!(name).name unless name.to_s.include?('/')
+          controls_say("#{name.inspect}: no such parameter yet; its controller moves it once it exists")
+          name.to_sym
+        end
 
         def init_controller_layer
           @controls = Controls::Layer.new(self)

@@ -221,6 +221,7 @@ module MB
         29 => :clip_keys,
         30 => :set_keys,
         31 => :entry_variants,
+        32 => :controller_bindings,
       }.freeze
       FORMAT = FORMATS.keys.max
 

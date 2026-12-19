@@ -947,6 +947,7 @@ module MB
         # binding gives a control (a learned or assigned fader or encoder
         # shows and turns it in place of its column's param).
         attr_accessor :claim, :overlay
+        public :claim, :claim=, :overlay, :overlay=
 
         def handle(e)
           if @claim && e.type == :move && @claim.call(e)
