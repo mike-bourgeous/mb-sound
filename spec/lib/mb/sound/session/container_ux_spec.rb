@@ -96,7 +96,7 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       # (local variables first, the bg line on the last expression)
       run(s) { a = MB::Sound::C3.saw.lp4(900); bg :dly, (a + a.delay(0.1)).at(-18.db) }
       run(s) { turn :"dly/lp4/resonance", 0.4, smooth: 0 }
-      expect(s.container?(:dly).to_ruby).to eq("fx = C3.saw.lp4(900.0, resonance: 0.4)\nbg :dly, (fx + fx.delay(0.1)).at(-18.db)")
+      expect(s.container?(:dly).to_ruby).to eq("fx = C3.saw.lp4(900, resonance: 0.4)\nbg :dly, (fx + fx.delay(0.1)).at(-18.db)")
     end
   end
 

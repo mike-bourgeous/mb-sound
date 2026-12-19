@@ -152,6 +152,7 @@ module MB
             place = d.place
             if place.is_a?(Integer)
               if args.length > place
+                next if written_same?(args[place], v) # (unedited: as the code wrote it, 800 not 800.0)
                 args[place] = typed(v, args[place], o, d)
               else
                 default = d.param_for(o).default
@@ -161,6 +162,7 @@ module MB
               end
             else
               if kwargs.key?(place)
+                next if written_same?(kwargs[place], v)
                 kwargs[place] = typed(v, kwargs[place], o, d)
               else
                 default = d.param_for(o).default
@@ -181,6 +183,19 @@ module MB
           c = k.cell
           return nil unless c&.container.equal?(self) && c.kind != :panel
           k.latest_value
+        end
+
+        # True if +was+ (a number or unit value the code wrote) holds the
+        # number +v+ (a cell's value in its base unit), so it prints as
+        # written.
+        def written_same?(was, v)
+          n = case was
+              when MB::Sound::Interval then was.to_octaves.to_f
+              when MB::Sound::Decibels then was.to_f
+              when MB::Sound::Pitch then was.constant? ? was.frequency.to_f : nil
+              when Numeric then was.to_f
+              end
+          !n.nil? && v.is_a?(Numeric) && same?(n, v.to_f)
         end
 
         # +v+ printed in the type the code wrote +was+ in (800.hz, 0.5.oct,
