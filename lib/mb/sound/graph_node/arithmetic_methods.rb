@@ -79,8 +79,10 @@ module MB
         # Scales this node by a number or node, or maps -1..1 onto a Range.  The
         # meaning Tone#at gives full-scale signals: a number or a graph node
         # multiplies (`self * amplitude`), and a Range `a..b` maps -1..1 onto it
-        # (`self * (b - a) / 2 + (a + b) / 2`).  Tones keep their own #at,
-        # applied inside the oscillator.  Bad values (a Range of Durations,
+        # (`self * (b - a) / 2 + (a + b) / 2`, a GraphNode::MapNode whose
+        # base is the center and amount half the span: in a designed track
+        # both turn, `:"lead/lp4/cutoff"` and `:"lead/lp4/cutoff/lfo.amount"`).
+        # Tones keep their own #at, applied inside the oscillator.  Bad values (a Range of Durations,
         # which only Tones take, or anything else) go through
         # MB::Sound.live_error, returning this node unchanged in live mode.
         #
