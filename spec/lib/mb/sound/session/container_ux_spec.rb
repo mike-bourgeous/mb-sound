@@ -73,6 +73,14 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect(s.knob_named(:"lead/filter/drive/lfo.amount").value).to eq(6.0)
     end
 
+    it 'refuses mute and unmute on a cable path with what works now, leaving the cable on' do
+      s = designed
+      run(s) { wire :"lead/cutoff", 0.3.hz.lfo, 1.oct }
+      expect { run(s) { mute :"lead/cutoff/lfo" } }.to raise_error(ArgumentError, /cables don't mute yet; unwire :"lead\/cutoff\/lfo" removes it, and compare :lead switches live cables off/)
+      expect { run(s) { unmute :"lead/cutoff/lfo" } }.to raise_error(ArgumentError, /cables don't unmute yet/)
+      expect(s.knob_named(:"lead/cutoff").cable(:lfo).on?).to eq(true)
+      expect(s.strip_info[:muted]).to eq([])
+    end
   end
 
   describe 'friction' do
