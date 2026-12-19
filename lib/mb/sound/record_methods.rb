@@ -75,9 +75,13 @@ module MB
       # and Hz amounts linearly; +curve:+ overrides), from the next block,
       # broadcast to every voice.  Its amount is a parameter of its own
       # (:"lead/cutoff/lfo.amount").  An edit: COMPARE switches it off,
-      # REVERT removes it, `update!` keeps it.  One undo step.
+      # REVERT removes it, `update!` keeps it.  One undo step.  By its
+      # ends (`lfo.at(400.hz..1600.hz)`, no amount), the knob turns to the
+      # range's middle and the amount is half its span.  A second cable on
+      # one knob is `lfo[1]`.
       #
       #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
+      #     wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)
       #     unwire :"lead/cutoff/lfo"
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
         name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)

@@ -158,6 +158,11 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect { run(s) { knobs :leed } }.to raise_error(ArgumentError, /knobs :leed: no knobs under :leed \(did you mean :lead\?\)/)
     end
 
+    it 'documents cables in help :wire' do
+      text = MB::U.remove_ansi(MB::Sound::Help.topic_page(:wire).to_s).gsub(/\s+/, ' ')
+      expect(text).to include('wire :"lead/cutoff", 0.3.hz.lfo, 1.oct', 'lfo.at(400.hz..1600.hz)', 'lfo[1]', 'unwire :"lead/cutoff/lfo"')
+    end
+
     it 'wires a cable by its ends: the knob to the middle, the amount half the span' do
       s = designed
       run(s) { wire :"lead/cutoff", 0.3.hz.lfo.at(500.hz..2000.hz) }

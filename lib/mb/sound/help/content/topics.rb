@@ -2511,6 +2511,19 @@ module MB
         device; `unwire midi('jack-keyboard')` takes it out.  A stream of
         the keyboard's input itself (`midi.arp`) can't go back into it:
         `arm :lead, input: midi.arp(:up)` plays it on a track.
+
+        A parameter path and a node make a live cable instead (a sound
+        you are designing, or a named console player): `wire
+        :"lead/cutoff", 0.3.hz.lfo, 1.oct` moves the cutoff an octave each
+        way around its knob, in every voice, from the next block.  By its
+        ends, `wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)` turns
+        the knob to the middle and the amount to half the span.  The units
+        pick the curve: `1.oct` in pitch, `3.db` in dB, plain numbers
+        linearly.  A second cable on the same knob is `lfo[1]`
+        (:"lead/cutoff/lfo[1]"); a cable's amount is a knob too (`turn
+        :"lead/cutoff/lfo.amount", 2.oct`).  `unwire :"lead/cutoff/lfo"`
+        takes it out; `compare :lead` switches live cables off for a
+        listen (help :inspector).
       TEXT
       commands :wire, :unwire, :wires
       note :arrangement
