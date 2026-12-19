@@ -80,11 +80,11 @@ module MB
       #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
       #     unwire :"lead/cutoff/lfo"
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
+        name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
         if name.is_a?(Symbol) && stream.respond_to?(:sample) && (name.to_s.include?('/') || !amount.nil?)
           return session_command(nil, label: "wire #{name.inspect}") { |s, _t| s.wire_param(name, stream, amount, curve: curve) }
         end
         if stream.nil? && (target = keyboard_wire_target(name, 'wire'))
-        name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
           return target == :refused ? nil : keyboard_wire(target)
         end
         Session.current.arrangement.wire(name, stream, monitor: monitor, at: at, on: on, in: binding.local_variable_get(:in))
@@ -99,12 +99,12 @@ module MB
       # those.
       def unwire(*names, at: nil, on: nil, in: nil)
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
+        # (a cable's path typed as a String; other Strings name keyboard sources)
+        names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(n.split('/').first.to_sym) ? n.to_sym : n }
         cables, names = names.partition { |n|
           n.is_a?(Symbol) && n.to_s.include?('/') && !Session.current.arrangement.tracks[n] &&
             (n.to_s.count('/') >= 2 || Session.current.knob_named(n.to_s.rpartition('/').first.to_sym)&.cable(n.to_s.rpartition('/').last))
         }
-        # (a cable's path typed as a String; other Strings name keyboard sources)
-        names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(n.split('/').first.to_sym) ? n.to_sym : n }
         unless cables.empty?
           r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}") { |s, _t| cables.map { |c| s.unwire_param(c) } }
           return r.length == 1 ? r.first : r if names.empty?

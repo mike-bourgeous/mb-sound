@@ -83,6 +83,7 @@ module MB
       #
       #     turn :kick, tune: 48.2, decay: 0.41
       def turn(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, follow: nil, smooth: nil, **keys)
+        name = name.to_sym if name.is_a?(String) # (a path typed as a String: "lead/cutoff")
         point = LaunchPoint.of(binding) or return nil
         if (pairs = track_turn(name, value, keys))
           raise ArgumentError, "turn #{name.inspect}, #{keys.keys.first}: ...: follow: turns one knob (give each knob its node: turn #{name.inspect}, #{keys.keys.first}: node)" unless follow.nil?
@@ -103,7 +104,6 @@ module MB
         end
         name = knob_name(name)
         group = Session.current.racks.knob_group?(name) # (every instance's knob; see Session::Knobs#turn)
-        name = name.to_sym if name.is_a?(String) # (a path typed as a String: "lead/cutoff")
         session_command(name, label: "turn #{name.inspect}", kind: :turn, all: group) { |session, time|
           session.turn(name, value, at: point, over: over, curve: curve, from: from, follow: follow, smooth: smooth, start_time: point.given? ? nil : time, **keys)
         }
@@ -150,6 +150,7 @@ module MB
       #     compare :"lead/filter"                 # one section
       #     compare :lead, except: :"lead/cutoff"  # every edit but one
       def compare(name = nil, *rest, except: nil, **kwargs)
+        name = name.to_sym if name.is_a?(String) && rest.empty? && kwargs.empty?
         unless name.nil? || (name.is_a?(Symbol) && rest.empty? && kwargs.empty?)
           # (analysis's compare is `distance` since live knobs M1a)
           raise ArgumentError, "compare flips a sound's edits (compare :lead); to measure how far sounds are apart, distance #{[name, *rest].map(&:inspect).join(', ')}"
@@ -170,7 +171,6 @@ module MB
         session_command(nil, label: "revert #{names.map(&:inspect).join(', ')}") { |s, _t| s.revert_sound(*names) }
       end
 
-        name = name.to_sym if name.is_a?(String) && rest.empty? && kwargs.empty?
       # `update!` (WRITE on the unit; the maintainer's name, 2026-12-18):
       # the edits of +name+ (a sound or a section) become its definition,
       # the values COMPARE and REVERT return to and a re-run of its code
@@ -309,6 +309,7 @@ module MB
       end
 
       def knob_name(name)
+        name = name.to_sym if name.is_a?(String)
         k = ValueSource.knob_of(name)
         return k.name if k
         s = Session.current
@@ -329,7 +330,6 @@ module MB
       end
 
       # Attaches live MIDI input to +session+'s knob input (see
-        name = name.to_sym if name.is_a?(String)
       # Session::Knobs#knob_midi) for knob +name+, warning if there is
       # none.  Returns the session current after (opening live MIDI may
       # switch an empty session's output; see

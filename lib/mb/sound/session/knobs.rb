@@ -1088,10 +1088,10 @@ module MB
           names = @knob_lock.synchronize { @knobs.keys }
           how = define ? "; `knob #{name.inspect}, value, range: lo..hi` makes one" : ''
           return " (no knobs yet#{how})" if names.empty?
-          # (a track param's short name, `turn :cutoff, 900`: name its
           # (a path, :"pad/sw2/frequency": the sound's own knobs, not the
           # session's, closest last segment first; ux-test of live knobs M1a)
           return path_suggestion(name, names) if name.to_s.include?('/') && !Name[name.to_sym].then { |x| x.level? || x.auto? || x.key? || x.pan? }
+          # (a track param's short name, `turn :cutoff, 900`: name its
           # track's knob; the console's spelling is `turn :bass, cutoff: 900`)
           owned = names.select { |n| x = Session::Name[n] rescue nil; x && x.leaf.to_s == name.to_s && x.owner != x.leaf }
           unless owned.empty?
@@ -1102,7 +1102,6 @@ module MB
           " (knobs: #{names.map(&:inspect).join(', ')}#{how})#{Form.suggest(name, names)}"
         end
 
-        # Queues a change to knob +k+ at +time+ (now if nil), calling the
         # #knob_suggestion for a path: the knobs of its owner (its first
         # segment) when there are a few, the nearest by #path_suggestions,
         # and `knobs :owner` when there are many.
@@ -1122,6 +1121,7 @@ module MB
           "#{listed}#{near.empty? ? '' : "\nDid you mean?  #{near.map(&:inspect).join("\n                ")}"}"
         end
 
+        # Queues a change to knob +k+ at +time+ (now if nil), calling the
         # block with the knob, its landing frame, and the landing position.
         def knob_change(k, time, data, &apply)
           change(:turn, k.name, time, data: data) { |t|
