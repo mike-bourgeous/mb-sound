@@ -160,6 +160,7 @@ module MB
           MB::Sound::GraphNode::Mixer MB::Sound::GraphNode::ProcNode MB::Sound::GraphNode::BinaryOperation
           MB::Sound::GraphNode::NoteFrequency MB::Sound::GraphNode::QualityResonance MB::Sound::Notes::Frequency
           MB::Sound::Synth::Output MB::Sound::GraphNodeInput MB::Sound::Notes::NoteEnvelope::GmTime
+          MB::Sound::GraphNode::MapNode
         ].freeze
 
         # Section rows listed at most (a big graph's tail is left out).
@@ -1183,7 +1184,7 @@ module MB
                 out << k.name if k.name && !out.include?(k.name)
                 next
               end
-              next if arithmetic && !(s.is_a?(GraphNode::Multiplier) || s.is_a?(GraphNode::Mixer) || s.is_a?(GraphNode::BinaryOperation) || s.is_a?(GraphNode::ProcNode) ||
+              next if arithmetic && !(s.is_a?(GraphNode::Multiplier) || s.is_a?(GraphNode::Mixer) || s.is_a?(GraphNode::BinaryOperation) || s.is_a?(GraphNode::ProcNode) || s.is_a?(GraphNode::MapNode) ||
                                       (shapers && s.is_a?(GraphNode::Shaper)))
               nxt.concat(s.sources.values.reject { |v| v.is_a?(Numeric) }) if s.respond_to?(:sources)
             end

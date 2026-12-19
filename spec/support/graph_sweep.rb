@@ -944,6 +944,14 @@ module GraphSweep
         out
       }],
 
+      # Cables written in code (live knobs M1a: GraphNode::MapNode, by
+      # around and by a typed at(lo..hi)), in pitch, dB, and linearly
+      ['map node (around, at by its ends)', ->(c) {
+        cut = c.mod(-1, 1).around(c.mod(300, 900), 0.5.oct)
+        c.sig(110).lp4(cut, resonance: 0.3) * c.mod(-1, 1).around(0.5, 3.db) +
+          c.sig(220).lp4(c.mod(-1, 1).at(400.hz..1600.hz)) * c.mod(-1, 1).around(0.2, 0.1)
+      }],
+
       # Metadata on every node, inner ones too (metadata-2: metadata never
       # acts as data; meta_invariance_spec.rb compares every factory with
       # and without it)

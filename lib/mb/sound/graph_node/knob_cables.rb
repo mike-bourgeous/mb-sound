@@ -63,12 +63,9 @@ module MB
             s = s.real if s.is_a?(Numo::SComplex) || s.is_a?(Numo::DComplex)
             amt = @amount.is_a?(Knob) ? @amount.read(frame, count) : @amount
             t = (@buf = (@buf&.length == n ? @buf : Numo::SFloat.zeros(n)))
-            if s.nil? || s.empty?
-              t.fill(0)
-            else
-              t[0...[s.length, n].min] = s[0...[s.length, n].min]
-              t[s.length..] = s[-1] if s.length < n
-            end
+            # (a source that ended moves the knob no further: its part is 0)
+            t.fill(0)
+            t[0...[s.length, n].min] = s[0...[s.length, n].min] unless s.nil? || s.empty?
             t.inplace!
             t = (t * amt).not_inplace!
             # (the fade on and off: a linear ramp over the span)

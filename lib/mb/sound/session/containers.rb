@@ -54,10 +54,10 @@ module MB
         end
 
         # One thing a re-run couldn't keep (see #rerun!): the +path+, what
-        # it was (+was+), what it is now (+now+), +why+, and the console
+        # it was (+was+), what it is now (+now+), the +reason+, and the console
         # +line+ that puts it back.
-        Dropped = Data.define(:path, :was, :now, :why, :line) do
-          def to_s = "#{path}: #{why} (#{line} puts it back)"
+        Dropped = Data.define(:path, :was, :now, :reason, :line) do
+          def to_s = "#{path}: #{reason} (#{line} puts it back)"
         end
 
         # What a re-run kept (paths of edited cells it carried) and what it
@@ -295,8 +295,8 @@ module MB
 
             unless seen.include?(e.path)
               if k.edited? || c.defined != c.written
-                dropped << Dropped.new(path: :"#{@name}/#{e.path}", was: k.latest_value, now: nil,
-                                       why: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
+                dropped << Dropped.new(path: Name.join(@name, e.path), was: k.latest_value, now: nil,
+                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
               end
               next
             end
@@ -305,7 +305,7 @@ module MB
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
               if edited && !same?(k.latest_value, new)
-                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, why: "the code changed it to #{number(new)}",
+                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, reason: "the code changed it to #{number(new)}",
                                        line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
               end
               c.written = new
@@ -313,7 +313,7 @@ module MB
               c.next_written = nil
               turns << [k, new] unless same?(k.latest_value, new)
             elsif c.role? && edited
-              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, why: "an unnamed node starts fresh at #{number(c.written)}",
+              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written)}",
                                      line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
               c.defined = c.written
               turns << [k, c.written] unless same?(k.latest_value, c.written)
@@ -444,7 +444,7 @@ module MB
           done = {}.compare_by_identity
           keys.each do |node, key|
             next if node.is_a?(GraphNode::MapNode)
-            node.container_path = :"#{@name}/#{key}"
+            node.container_path = Name.join(@name, key)
             named = node.named?
             node.declared.each_value do |d|
               next if d.option?
@@ -453,7 +453,7 @@ module MB
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
-            node.container_path = :"#{@name}/#{key}"
+            node.container_path = Name.join(@name, key)
             adopt_map(node, key, node.named? ? :named : :role, done, replan)
           end
         end
@@ -489,7 +489,7 @@ module MB
             n = names[src]
             names[src] += 1
             cable = n == 0 ? "#{path}/#{src}" : "#{path}/#{src}[#{n}]"
-            m.container_path ||= :"#{@name}/#{cable}"
+            m.container_path ||= Name.join(@name, cable)
             adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan)
             inner = map_node_of(m.base)
             break adopt_param(m, m.declared[:base], path, kind, done, replan) unless inner
@@ -556,7 +556,7 @@ module MB
         # value kept, the new code's number noted for #rerun!).
         def cell(path, param, written, kind)
           path = Container.normal(path)
-          kname = :"#{@name}/#{path}"
+          kname = Name.join(@name, path)
           k = @session.knob_named(kname)
           if k
             c = k.cell
@@ -604,34 +604,41 @@ module MB
       # knob, and plans read knobs as float32 registers until the double
       # scalar C path (Linux's pass) reads a holding cell exactly.
       module Containers
+        # Sets up the containers (Session#initialize: every Session has its
+        # instance variables from the start; ivar_layout_spec).
+        def init_containers
+          @containers_lock = Mutex.new
+          @containers = {}
+          @container_tracks = Set.new
+        end
+        private :init_containers
+
         # The Container named +name+ (a track or player), made if new.
         def container(name)
-          (@containers_lock ||= Mutex.new).synchronize {
-            (@containers ||= {})[name.to_sym] ||= Container.new(self, name)
-          }
+          @containers_lock.synchronize { @containers[name.to_sym] ||= Container.new(self, name) }
         end
 
         # The Container named +name+, or nil.
         def container?(name)
-          (@containers_lock ||= Mutex.new).synchronize { (@containers ||= {})[name.to_sym] }
+          @containers_lock.synchronize { @containers[name.to_sym] }
         end
 
         # Every container ({ name => Container }).
         def containers
-          (@containers_lock ||= Mutex.new).synchronize { (@containers ||= {}).dup }
+          @containers_lock.synchronize { @containers.dup }
         end
 
         # Makes track +name+ a container from its next build on (see the
         # module description; UI::Design#open calls it).
         def container_track!(name)
-          (@containers_lock ||= Mutex.new).synchronize { (@container_tracks ||= Set.new) << name.to_sym }
+          @containers_lock.synchronize { @container_tracks << name.to_sym }
           container(name)
         end
 
         # The Container of track +name+ if it is one (see
         # #container_track!), else nil.
         def container_track(name)
-          on = (@containers_lock ||= Mutex.new).synchronize { (@container_tracks ||= Set.new).include?(name.to_sym) }
+          on = @containers_lock.synchronize { @container_tracks.include?(name.to_sym) }
           on ? container(name) : nil
         end
 

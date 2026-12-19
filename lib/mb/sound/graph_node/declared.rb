@@ -256,7 +256,7 @@ module MB
         # container.
         def path
           base = @node.container_path
-          base && :"#{base}/#{name}"
+          base && Session::Name.join(base, name)
         end
 
         def to_s

@@ -485,6 +485,7 @@ module MB
         init_faders
         init_undo
         init_knobs
+        init_containers
         init_clocks
         @smoothed_gestures = Gestures::Smoothed.new
         @replayed_gestures = nil

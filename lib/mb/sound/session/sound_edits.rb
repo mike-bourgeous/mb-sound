@@ -51,7 +51,7 @@ module MB
           k = full.is_a?(Symbol) && knob_named(full)
           return k if k
 
-          near = c ? c.paths.map { |p| :"#{owner}/#{p}" } : knobs.keys
+          near = c ? c.paths.map { |p| Name.join(owner, p) } : knobs.keys
           raise ArgumentError, "no parameter #{name.inspect}#{GraphIO.suggest(name.inspect, near.map(&:inspect))}" \
                                "#{c ? '' : " (#{owner.inspect} isn't a sound you are designing: design #{owner.to_sym.inspect} makes it one)"}"
         end
@@ -139,7 +139,7 @@ module MB
                 before = k.cables_state
                 change(:unwire_param, k.name, nil, data: { cables: live.map(&:name) }) { |_t| live.each { |cb| k.remove_cable(cb.name) } }
                 note_undo_extra(k, before, k.cables_state.reject { |cb, _, _| live.include?(cb) })
-                removed.concat(live.map { |cb| :"#{k.name}/#{cb.name}" })
+                removed.concat(live.map { |cb| Name.join(k.name, cb.name) })
               end
             end
           }
@@ -158,7 +158,7 @@ module MB
           c, knobs = sound_scope(name)
           written = []
           command("update! #{name.inspect}") {
-            values.each { |p, v| turn(:"#{Container.normal(name)}/#{p}", v) }
+            values.each { |p, v| turn(Name.join(Container.normal(name), p), v) }
             c.comparing.clear
             before = c.undo_state
             knobs = sound_scope(name)[1] unless values.empty?
@@ -191,7 +191,7 @@ module MB
           n = 0
           n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
           cname = n == 0 ? word : "#{word}[#{n}]"
-          aname = :"#{k.name}/#{cname}.amount"
+          aname = Name.join(k.name, "#{cname}.amount")
           m = [8.0, amt.abs].max
           decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
           amount_knob = knob(aname, nil, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
@@ -205,7 +205,7 @@ module MB
             change(:wire_param, k.name, nil, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
             note_undo_extra(k, before, k.cables_state + [[cable, true, false]])
           }
-          :"#{k.name}/#{cname}"
+          Name.join(k.name, cname)
         end
 
         # Takes the live cable at +path+ (:"lead/cutoff/lfo") out: one undo
@@ -214,13 +214,13 @@ module MB
           s = Container.normal(path).to_s
           knob_path, cname = s.rpartition('/').values_at(0, 2)
           k = param_knob(knob_path.to_sym)
-          cb = k.cable(cname) or raise ArgumentError, "no cable #{path.inspect} (#{k.name.inspect} has #{k.cables.empty? ? 'none' : k.cables.map { |x| :"#{k.name}/#{x.name}".inspect }.join(', ')})"
+          cb = k.cable(cname) or raise ArgumentError, "no cable #{path.inspect} (#{k.name.inspect} has #{k.cables.empty? ? 'none' : k.cables.map { |x| Name.join(k.name, x.name).inspect }.join(', ')})"
           command("unwire #{path.inspect}") {
             before = k.cables_state
             change(:unwire_param, k.name, nil, data: { cable: cname }) { |_t| k.remove_cable(cname) }
             note_undo_extra(k, before, before.reject { |c, _, _| c.equal?(cb) })
           }
-          :"#{k.name}/#{cname}"
+          Name.join(k.name, cname)
         end
 
         private

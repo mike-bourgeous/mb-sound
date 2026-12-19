@@ -5,7 +5,7 @@
 # checks: no re-plan on a turn or a patch, COMPARE within a block, a re-run
 # never losing an edit unlisted).
 RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
-  RIFF = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4, MB::Sound::E4).n8.loop.named(:riff)
+  CONTAINER_RIFF = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4, MB::Sound::E4).n8.loop.named(:riff)
 
   before do
     @sessions = []
@@ -25,14 +25,14 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
   end
 
   # A Session capturing its output, with design :lead on the init voice
-  # playing RIFF (+frames+ rendered).
+  # playing CONTAINER_RIFF (+frames+ rendered).
   def designed(frames: 3200, size: 800)
     MB::Sound.rewind
     MB::Sound.seed(1)
     out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: size)
     s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: size)
     @sessions << s
-    run(s) { design :lead, RIFF }
+    run(s) { design :lead, CONTAINER_RIFF }
     s.process_buffer while s.frame < frames
     [s, out]
   end
@@ -89,7 +89,7 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
     it 'leaves tracks nobody designs as they were: numbers stay numbers' do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
-      run(s) { track :plain, RIFF, :init; bg :plain }
+      run(s) { track :plain, CONTAINER_RIFF, :init; bg :plain }
       2.times { s.process_buffer }
       expect(s.container?(:plain)).to be_nil
       expect(s.knob_named(:"plain/filter/drive")).to be_nil
@@ -229,13 +229,13 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       allow(MB::Sound).to receive(:live?).and_return(true) # (players typed at the console are containers; song scripts' aren't)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
-      run(s) { bg :wah, MB::Sound::Notes.new(RIFF).hz.ramp.lp4(800) }
+      run(s) { bg :wah, MB::Sound::Notes.new(CONTAINER_RIFF).hz.ramp.lp4(800) }
       2.times { s.process_buffer }
       run(s) { turn :"wah/lp4/resonance", 0.5 }
       2.times { s.process_buffer }
       lines = []
       allow($stdout).to receive(:puts) { |l| lines << l }
-      run(s) { bg :wah, MB::Sound::Notes.new(RIFF).hz.ramp.lp4(800) }
+      run(s) { bg :wah, MB::Sound::Notes.new(CONTAINER_RIFF).hz.ramp.lp4(800) }
       expect(lines.join("\n")).to include('wah/lp4/resonance', 'turn :"wah/lp4/resonance", 0.5 puts it back')
     end
 

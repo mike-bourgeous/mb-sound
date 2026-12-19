@@ -119,7 +119,8 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
     # and the amp env's preview draws the new release
     amp_info = g.call(s, { track: :bass, node: amp })
     before = amp_info.selected.params.values[:release].value
-    MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval('bind :bass, env: :release, on: :now; turn :"bass/release", 0.3') }
+    # (a designed track's numbers are live: its env's release turns by path, no bind; live knobs M1a)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.module_eval('turn :"bass/env/release", 0.3') }
     4.times { s.process_buffer }
     after = g.call(s, { track: :bass, node: amp })
     expect(after.selected.params.values[:release].value).to eq(0.3)
