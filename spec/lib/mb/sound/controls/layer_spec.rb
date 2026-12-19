@@ -1,0 +1,163 @@
+RSpec.describe(MB::Sound::Controls::Layer) do
+  let(:ev) { MB::Sound::MIDI::Event }
+  let(:controls) { MB::Sound::Controls }
+  let(:sessions) { [] }
+
+  after { sessions.each(&:close) }
+
+  def new_session
+    transport = MB::Sound::Sequence::Transport.new(bpm: 120)
+    out = MB::Sound::NullOutput.new(channels: 1, sleep: false)
+    MB::Sound::Session.new(master_gain: 1, output: out, transport: transport, channels: 1, buffer_size: 800, realtime: false, raise_errors: true).tap { |s|
+      sessions << s
+      s.add(0.constant, name: :clock, on: :now)
+    }
+  end
+
+  def sent(address, value, time) = address.messages(value).map { |bytes| ev.parse(bytes, time: time.to_r) }
+  def device_input(*events) = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events.flatten))
+  def render(s, frames) = (frames / 800).times { s.process_buffer(800) }
+  def kronos = controls::Profile.kronos
+
+  describe MB::Sound::Controls::Address do
+    it 'names every kind as people type it and sends values the Session decodes back on the same address' do
+      forms = {
+        { cc: 74 } => 'cc: 74, channel: 3', { cc: [1, 33] } => 'cc: [1, 33], channel: 3', { nrpn: 129 } => 'nrpn: 129, channel: 3',
+        { rpn: 0 } => 'rpn: 0, channel: 3', { note: 36 } => 'note: 36, channel: 3', { bend: true } => 'bend: true, channel: 3',
+        { pressure: true } => 'pressure: true, channel: 3',
+      }
+      forms.each do |kw, text|
+        a = controls::Address.from(channel: 3, **kw)
+        expect(a.to_ruby).to eq(text)
+        s = new_session
+        s.midi_in('dev').param_decoder.pair(1) if a.kind == :cc14
+        seen = []
+        s.add_tap { (sp = s.midi_in('dev').span) and seen.concat(sp.events.map(&:event)) }
+        s.midi_in('dev').input = device_input(sent(a, 0.75, 0.01))
+        render(s, 1600)
+        got = seen.select { |e| a.match?(e) }
+        expect(got).not_to be_empty, "#{a.label}: nothing came back on the address"
+        expect(a.value_of(got.last)).to be_within(a.kind == :note ? 0 : 1.0 / 127).of(a.kind == :note ? 1.0 : 0.75)
+      end
+    end
+
+    it 'counts channels from 1' do
+      expect { controls::Address.new(kind: :cc, number: 1, channel: 0) }.to raise_error(ArgumentError, /count from 1/)
+      expect(controls::Address.new(kind: :nrpn, number: 129, channel: 16).label).to eq('nrpn 129 (ch 16)')
+    end
+  end
+
+  describe MB::Sound::Controls::Profile do
+    it 'saves roles as Ruby data and reads them back' do
+      text = kronos.to_ruby
+      expect(text).to include('control :knob1, role: :panel, kind: :knob, cc: 22, slot: 0, verified: false')
+      expect(text).to include('control :joystick_x, role: :play, kind: :axis, bend: true, verified: false')
+      back = controls::Profile.parse(text)
+      expect(back.controls.map { |c| [c.id, c.role, c.kind, c.address, c.motor, c.button, c.slot, c.verified] })
+        .to eq(kronos.controls.map { |c| [c.id, c.role, c.kind, c.address, c.motor, c.button, c.slot, c.verified] })
+      expect { controls::Profile.parse("knob :x\n") }.to raise_error(StandardError) # (only profile and control calls)
+    end
+
+    it 're-roles a control for a set: the ribbon learned as a panel control' do
+      s = new_session
+      k = s.knob(:x, 0.5, smooth: 0)
+      s.controls.device('KRONOS', profile: kronos)
+      s.learn(:x)
+      s.midi_in('KRONOS').input = device_input(sent(kronos.control(:ribbon).address, 0.4, 0.01), sent(kronos.control(:knob1).address, 0.4, 0.05))
+      render(s, 4800)
+      expect(s.controls.binding(:x).control.id).to eq(:knob1) # (the ribbon plays: not learned)
+
+      s2 = new_session
+      s2.knob(:x, 0.5, smooth: 0)
+      s2.controls.device('KRONOS', profile: kronos, roles: { ribbon: :panel })
+      s2.learn(:x)
+      s2.midi_in('KRONOS').input = device_input(sent(kronos.control(:ribbon).address, 0.4, 0.01))
+      render(s2, 4800)
+      expect(s2.controls.binding(:x).control.id).to eq(:ribbon)
+      expect(k.value).to eq(0.5)
+    end
+  end
+
+  describe 'device focus' do
+    it 'turns the panel of the track its notes play (arm ..., input:), or a named track\'s' do
+      s = new_session
+      %i[lead pad].each { |t| %i[a b].each { |p| s.knob(:"#{t}/#{p}", 0.5, smooth: 0) } }
+      s.knob(:"lead/level", 1.0) # (a strip knob: never a column)
+      s.controls.device('KRONOS', profile: kronos)
+      expect(s.controls.slot_of('KRONOS', :slider1)).to be_nil # (nothing armed on it)
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C4).n4.loop) { |m| MB::Sound::Notes.new(m).gate }
+        s.arrangement.arm(:lead, input: 'KRONOS')
+      }
+      expect(s.controls.slot_of('KRONOS', :slider1)).to eq(:"lead/a")
+      expect(s.controls.slot_of('KRONOS', :knob2)).to eq(:"lead/b")
+      expect(s.controls.slot_of('KRONOS', :slider3)).to be_nil
+      s.controls.device('KRONOS', follow: :pad)
+      expect(s.controls.slot_of('KRONOS', :slider1)).to eq(:"pad/a")
+      expect(s.controls.slot_of('KRONOS', :switch1)).to be_nil # (switches have no column: learn them)
+    end
+  end
+
+  describe 'switch bindings' do
+    it 'are on while a momentary switch is held, and flip at each press of a toggle' do
+      s = new_session
+      m = s.knob(:"t/m", 0.0, range: 0.0..1.0, smooth: 0)
+      t = s.knob(:"t/t", 0.0, range: 0.0..1.0, smooth: 0)
+      s.controls.device('KRONOS', profile: kronos)
+      sw1 = kronos.control(:switch1).address
+      sw2 = kronos.control(:switch2).address
+      s.assign(:"t/m", sw1, input: 'KRONOS')
+      s.assign(:"t/t", sw2, input: 'KRONOS', button: :toggle)
+      expect(s.controls.binding(:"t/m").button).to eq(:momentary) # (the profile's)
+      s.midi_in('KRONOS').input = device_input(sent(sw1, 1.0, 0.01), sent(sw2, 1.0, 0.01), sent(sw2, 0.0, 0.02),
+                                               sent(sw1, 0.0, 0.06), sent(sw2, 1.0, 0.07), sent(sw2, 0.0, 0.08))
+      render(s, 2400) # 0.05 s
+      expect([m.value, t.value]).to eq([1.0, 1.0])
+      render(s, 4800)
+      expect([m.value, t.value]).to eq([0.0, 0.0])
+    end
+  end
+
+  describe 'learn, unlearn, and the journal' do
+    it 'learns on the default input, names the binding in the :cc journal entry, and unlearn forgets it and the knob\'s cc:' do
+      s = new_session
+      k = s.knob(:cut, 0.5, smooth: 0, takeover: :jump, cc: 20)
+      s.learn(:cut)
+      sweep = (0..10).map { |i| ev.cc_raw(74, 10 * i, time: Rational(i, 100)) }
+      s.midi_in.input = device_input(*sweep)
+      render(s, 96000)
+      expect(s.controls.binding(:cut).to_ruby).to eq('assign :cut, cc: 74, channel: 1')
+      expect(k.value).to be_within(1e-6).of(100 / 127.0)
+      entry = s.journal.changes.find { |e| e.kind == :cc }
+      expect(entry.subject).to eq(:cut)
+      expect(s.knob_info[:cut]).to include('cc74', 'cc20')
+      s.unlearn(:cut)
+      render(s, 1600)
+      expect(s.controls.bindings).to eq([])
+      expect(k.cc).to be_nil
+    end
+  end
+
+  describe 'set documents' do
+    it 'save the set bindings as assign lines and load them back, the device giving them its controls when it comes' do
+      s = new_session
+      text = MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:pad, MB::Sound.seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.tape_pad)
+        s.controls.device('KRONOS', profile: kronos)
+        s.assign(:"pad/cutoff", kronos.control(:knob3).address, input: 'KRONOS')
+        s.assign(:"pad/attack", cc: 7, channel: 2)
+        MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s
+      }
+      expect(text).to include("assign :\"pad/cutoff\", cc: 24, input: \"KRONOS\"\n", "assign :\"pad/attack\", cc: 7, channel: 2\n")
+
+      t = new_session
+      MB::Sound::Session.with_context(session: t) { MB::Sound::GraphIO.load(text, session: t) }
+      b = t.controls.binding(:"pad/cutoff")
+      expect([b.device, b.address.to_ruby, b.control, b.takeover]).to eq(['KRONOS', 'cc: 24', nil, nil])
+      t.controls.device('KRONOS', profile: kronos)
+      b = t.controls.binding(:"pad/cutoff")
+      expect([b.control.id, b.takeover]).to eq([:knob3, :pickup])
+      expect(t.controls.binding(:"pad/attack").to_ruby).to eq('assign :"pad/attack", cc: 7, channel: 2')
+    end
+  end
+end

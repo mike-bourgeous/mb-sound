@@ -46,7 +46,8 @@ module MB
         # An Address from a knob's controller (`cc:`: an Integer, a
         # MIDI::ParamNumber, or the forms MIDI::ParamNumber.of takes) or
         # the keywords a set document's `assign` line has (cc: 74, nrpn:
-        # 129, rpn: 0, note: 36, bend: true, pressure: true; channel: 1-16).
+        # 129, rpn: 0, note: 36 or note: true for every note, bend: true,
+        # pressure: true; channel: 1-16).
         def self.from(value = nil, channel: nil, **kw)
           return value.with(channel: channel || value.channel) if value.is_a?(Address)
           if value.nil?
@@ -55,7 +56,7 @@ module MB
             case kind
             when :cc then value = v
             when :nrpn, :rpn then value = { kind => v }
-            when :note then return new(kind: :note, number: v, channel: channel)
+            when :note then return new(kind: :note, number: v == true ? nil : v, channel: channel) # (note: true, every note)
             when :bend, :pressure then return new(kind: kind, channel: channel)
             else raise ArgumentError, "name the address: #{FORMS} (got #{kind}:)"
             end
@@ -127,7 +128,8 @@ module MB
         # `assign` take them.
         def to_ruby
           what = case kind
-                 when :cc, :note then "#{kind}: #{number}"
+                 when :cc then "cc: #{number}"
+                 when :note then "note: #{number.nil? ? 'true' : number}"
                  when :cc14 then "cc: [#{number}, #{number + 32}]"
                  when :nrpn, :rpn then "#{kind}: #{number}"
                  when :bend, :pressure then "#{kind}: true"
