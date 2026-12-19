@@ -1,3 +1,4 @@
+require 'mb/sound/help'
 # The UX test of live knobs M1b (every track a container, `with` on library
 # entries): one example per bug and friction item it found, each failing
 # before its fix.
@@ -169,6 +170,67 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       expect(s.container?(:x)).to be_nil
       expect { run(s, 'bg :x, UX_RIFF') }.to raise_error(ArgumentError, /no track :x to play/)
       expect(s.players.keys).not_to include(:x)
+    end
+  end
+
+  describe 'friction' do
+    it '1: help :with shows a library entry\'s with, help :compare every track' do
+      with = MB::Sound::Help.page_for(:with).to_s
+      expect(with).to include('Library::Entry')
+      expect(with).not_to include('alias copy')
+      expect(MB::Sound::Help.page_for(:compare).to_s).to include('any track, a kit or a genre patch too')
+    end
+
+    it '2: an entry with settings inspects as with' do
+      expect(MB::Sound::L.inst.house_bass.with(cutoff: 300.hz).inspect).to include('L.inst.house_bass.with(cutoff: 300.hz)')
+      expect(MB::Sound::L.kit.tr909.tune(-2).with(kick: { decay: 0.4 }).inspect).to include('L.kit.tr909.tune(-2).with(kick: { decay: 0.4 })')
+    end
+
+    it '4 and 7: a refused path names the kit voice it means, or design for inner parameters' do
+      s = session
+      run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
+      run(s, 'track :bass, UX_RIFF, L.inst.house_bass; bg :bass, UX_RIFF')
+      s.process_buffer
+      expect { run(s, 'turn :"drums/hat/decay", 0.1') }.to raise_error(ArgumentError, %r{hat is closed_hat in a with, and its knobs are named so: :"drums/closed_hat/decay"})
+      expect { run(s, 'turn :"bass/filter/drive", 6.db') }.to raise_error(ArgumentError, /design :bass opens its inner parameters/)
+    end
+
+    it '8: knobs on a track with none says what design opens' do
+      s = session
+      run(s, 'track(:raw, UX_RIFF) { |midi| midi.synth { |v| v.hz.saw.lp4(800) * v.env(0.01, 0.1, 0.5, 0.2) } }')
+      expect { run(s, 'knobs :raw') }.to raise_error(ArgumentError, /:raw has no knobs.*design :raw opens its inner parameters/)
+    end
+
+    it '9: a knob in Hz given semitones says the Hz they mean' do
+      s = session
+      run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
+      s.process_buffer
+      expect { run(s, 'turn :"drums/kick/tune", 3.st') }.to raise_error(MB::Sound::Param::Error, /3\.st from its 50\.hz is turn :"drums\/kick\/tune", 59\.46\.hz/)
+      expect { run(s, 'turn :"drums/kick/tune", 3') }.to raise_error(MB::Sound::Param::Error, /it is in Hz: 3 semitones up from 50\.hz is 59\.46\.hz/)
+    end
+
+    it '10: a with naming a panel knob\'s node names the panel knob' do
+      s = session
+      expect { run(s, 'track :keys, UX_RIFF, L.inst.init.with(amp_env: { attack: 0.1 })') }.to raise_error(ArgumentError, /the panel's attack holds: give it by its panel name, with\(attack: 0\.1\)/)
+    end
+
+    it '11: a kit tune turn says it rebuilds there' do
+      s = session
+      run(s, 'track :drums, UX_BEAT, L.kit.tr909; bg :drums, UX_BEAT')
+      s.process_buffer
+      expect(run(s, 'turn :"drums/tune", -2').to_s).to match(/lands .*; rebuilds :drums there/)
+    end
+
+    it '6: a clip several tracks play is named for none of them' do
+      s = session
+      shared = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3).n8.loop
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:bass, shared, MB::Sound::L.inst.house_bass)
+        MB::Sound.track(:keys, shared, MB::Sound::L.inst.init)
+      }
+      text = MB::Sound::GraphIO.dump(s.arrangement)
+      expect(text).to include('track :bass, clip, :house_bass')
+      expect(text).to include('track :keys, clip, :init')
     end
   end
 end

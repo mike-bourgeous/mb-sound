@@ -99,7 +99,7 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
     e = l.kit.tr909.tune(-6).(kick: { decay: 0.8 }).transpose(2)
     expect(e.given).to eq(tune: -6, kick: { decay: 0.8 }, transpose: 2)
     expect(e.given).to eq(l.kit.tr909.transpose(1).(bd: { decay: 0.8 }).transpose(1).tune(-6).given)
-    expect(described_class.text(e)).to eq('L.kit.tr909.tune(-6).transpose(2).(kick: { decay: 0.8 })')
+    expect(described_class.text(e)).to eq('L.kit.tr909.tune(-6).transpose(2).with(kick: { decay: 0.8 })')
     expect(e.inspect).to include('L.kit.tr909.tune(-6).transpose(2)')
     expect(l.kit.tr909.call).to eq(l.kit.tr909)
     expect(l.kit.tr909.tune(35.cents).given[:tune]).to eq(35.cents.semitones)

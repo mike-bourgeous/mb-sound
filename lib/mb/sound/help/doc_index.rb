@@ -121,6 +121,12 @@ module MB
         # which print through their lineage.
         BUILDER_CLASSES = %w[MB::Sound::Drums::Builder MB::Sound::Drums::Hit MB::Sound::Sample].freeze
 
+        # Single methods of other classes that are help entries the same
+        # way, listed before BUILDER_CLASSES' (ux-test of live knobs M1b,
+        # friction 1: `help :with` showed only Sample#with, not a library
+        # entry's).
+        BUILDER_METHODS = { 'MB::Sound::Library::Entry' => %i[with] }.freeze
+
         # Classes whose methods sort with the node DSL (fixes-21: `help
         # ".fm"` led with the drum hit's fm, and a persona read it as the
         # oscillator's): the oscillators people write most.
@@ -135,7 +141,7 @@ module MB
                  when 'GraphNode DSL' then 1
                  else
                    if PRIMARY_CLASSES.include?(entry.owner.name) then 1
-                   elsif BUILDER_CLASSES.include?(entry.owner.name) then 2
+                   elsif BUILDER_CLASSES.include?(entry.owner.name) || BUILDER_METHODS.key?(entry.owner.name) then 2
                    else 3
                    end
                  end
@@ -200,7 +206,15 @@ module MB
         # +entries+.
         def builder_methods(entries)
           have = entries.map { |e| [e.owner, e.name] }.to_h { |k| [k, true] }
-          BUILDER_CLASSES.flat_map { |name|
+          single = BUILDER_METHODS.flat_map { |name, list|
+            c = Object.const_get(name)
+            list.filter_map { |n|
+              next if have[[c, n]]
+              um = DocIndex.unwrap(c.instance_method(n))
+              Entry.new(name: n, owner: c, surface: name.sub('MB::Sound::', ''), original: (um.original_name == n ? nil : um.original_name), unbound: um)
+            }
+          }
+          single + BUILDER_CLASSES.flat_map { |name|
             c = Object.const_get(name)
             c.public_instance_methods(false).sort.filter_map { |n|
               next if have[[c, n]] || n.to_s.end_with?('=') || n.to_s.start_with?('plan_')

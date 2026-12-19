@@ -381,7 +381,9 @@ module MB
           own = ->(name) {
             m = owner.instance_method(name)
             m = m.super_method while m && m.owner != owner # (past the recorders prepended to the DSL)
-            m&.original_name
+            # (and where it is defined: Library::Entry#copy is Data's own
+            # #with, not Entry#with; ux-test of live knobs M1b)
+            m && [m.original_name, m.source_location]
           }
           target = own.(entry.name)
           (owner.public_instance_methods(false) - [entry.name]).select { |m| own.(m) == target }.sort

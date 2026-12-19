@@ -655,11 +655,17 @@ module MB
           # (each track's own clip: the one track, bg, swap, or a scene gave
           # it last, so starting the loaded track plays it; fix-batch-1102b)
           @track_clip_owner = {}.compare_by_identity
+          shared = {}.compare_by_identity
           @arrangement.tracks.each do |name, tr|
             v = track_clip(tr) or next
+            shared[v] = true if @track_clip_owner.key?(v)
             @track_clip_owner[v] ||= name
             list << v unless list.any? { |x| x.equal?(v) }
           end
+          # (a clip several tracks play is no one track's: `track :keys,
+          # bass, ...` read as keys playing the bass; ux-test of live knobs
+          # M1b, friction 6)
+          shared.each_key { |v| @track_clip_owner.delete(v) }
           # (the clips wired streams read: `wire :lead, riff.stream.echo(...)`)
           @arrangement.wire_definitions.each_value do |w|
             root = w.lineage&.root

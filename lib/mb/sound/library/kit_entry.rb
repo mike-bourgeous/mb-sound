@@ -143,13 +143,15 @@ module MB
         end
 
         # Ruby for +entry+ with its given settings: `L.kit.tr909.tune(-6)`,
-        # `L.kit.tr909.transpose(2).(kick: { decay: 0.8 })`.
+        # `L.kit.tr909.transpose(2).with(kick: { decay: 0.8 })`.
         def text(entry, given = entry.given)
           out = +entry.head_path
           out << ".tune(#{RubyValue.text(given[:tune])})" if given.key?(:tune)
           out << ".transpose(#{RubyValue.text(given[:transpose])})" if given.key?(:transpose)
           rest = given.except(:tune, :transpose)
-          out << ".(#{RubyValue.kwargs(rest) { |x| RubyValue.text(x) || x.inspect }})" unless rest.empty?
+          # (as typed: `.with(...)`; `.(...)` read as a call, playing it;
+          # ux-test of live knobs M1b, friction 2)
+          out << ".with(#{RubyValue.kwargs(rest) { |x| RubyValue.text(x) || x.inspect }})" unless rest.empty?
           out
         end
 
