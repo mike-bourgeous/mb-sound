@@ -285,10 +285,13 @@ module MB
           kept = []
           turns = []
           seen, entries = @lock.synchronize { [@last_seen.to_set, @entries.dup] }
+          done = {}.compare_by_identity # (a knob several paths name: the panel's cutoff is filter/cutoff too)
           entries.each_value do |e|
             k = e.knob
             c = k&.cell
             next unless c && c.container.equal?(self)
+            next if done[k] && seen.include?(e.path)
+            done[k] = true if seen.include?(e.path)
 
             unless seen.include?(e.path)
               if k.edited? || c.defined != c.written
