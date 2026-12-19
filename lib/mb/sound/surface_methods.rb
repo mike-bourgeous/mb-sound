@@ -285,6 +285,13 @@ module MB
               Internal.console_puts("\e[2m#{name}: no live MIDI input yet (#{e.message}); its controls bind when it plays\e[0m") if MB::Sound.live?
             end
           end
+          if follow.is_a?(Symbol) && !%i[notes design].include?(follow) && !session.arrangement.tracks.key?(follow) &&
+             session.knobs.keys.none? { |k| k.to_s.start_with?("#{follow}/") } # (a panel of knobs without a track)
+            tracks = session.arrangement.tracks.keys
+            near = DidYouMean::SpellChecker.new(dictionary: tracks.map(&:to_s)).correct(follow.to_s)
+            raise ArgumentError, "follow: #{follow.inspect} is no track (:notes, :design, or a track: #{tracks.map(&:inspect).join(', ')})" \
+                                 "#{"; did you mean :#{near.first}?" unless near.empty?}"
+          end
           d = Session.current.controls.device(name, profile: profile, follow: follow, roles: roles)
           Internal.console_puts("#{name}: #{d.profile ? "#{d.profile.panel.length} panel controls, #{d.profile.play.length} play" : 'no profile'}; its panel follows #{d.follow.inspect}") if MB::Sound.live?
           d
@@ -453,8 +460,8 @@ module MB
         # The status lines.
         def status
           layer = Session.current.controls.lines
-          layer = layer.empty? ? '' : "\ncontrollers:\n#{layer.map { |l| "  #{l}" }.join("\n")}"
-          return "surface: none connected (surface \"BCF2000\" connects one; help :surface)#{layer}" unless @link
+          layer = layer.empty? ? '' : "controllers:\n#{layer.map { |l| "  #{l}" }.join("\n")}\n"
+          return "#{layer}surface: none connected (surface \"BCF2000\" connects one; help :surface)" unless @link
 
           m = @link.model.snapshot
           lines = ["surface: #{@link.profile.name} on #{@link.name}#{' (gone: the port or bridge ended)' if @link.ended?}" \
@@ -466,7 +473,7 @@ module MB
           lines << "  motors #{m[:motors] ? 'on' : 'off'}; #{@link.received} messages in, #{@link.feedback.sent} out" \
                    "#{"; #{m[:counts][:stray]} stray" if m[:counts][:stray].to_i > 0}"
           lines << "  last: #{m[:recent].last(4).map(&:to_s).join('; ')}" unless m[:recent].empty?
-          lines.join("\n") + layer
+          layer + lines.join("\n")
         end
         alias to_s status
 
