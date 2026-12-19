@@ -162,4 +162,68 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     expect { run(s, 'unassign :x, input: "KRONOS"') }.to raise_error(ArgumentError, /unassign :x: nothing assigned or learned moves it on "KRONOS"/)
     expect(run(s, 'unassign :x').map(&:to_ruby)).to eq(['assign :x, cc: 30'])
   end
+  it 'friction 1, 3, 4: learn says what to move, what a track name became, and the learn it replaced' do
+    s = session
+    said = []
+    allow(MB::Sound).to receive(:live?).and_return(true)
+    allow(MB::Sound::Internal).to receive(:console_puts) { |t| said << t }
+    run(s, "knob :\"lead/glide\", 0.5; track :pad, seq(C3).n4.loop, L.inst.tape_pad")
+    s.controls.device('KRONOS', profile: kronos)
+    s.controls.device('BCF2000', profile: MB::Sound::Controls::Profile.bcf2000, surface: true)
+    expect { run(s, 'learn :"lead/glide"') }.to output(/no live MIDI input/).to_stderr
+    expect(said.last).to eq('learn :"lead/glide": move a panel control (KRONOS knobs, sliders, switches; BCF2000 faders and encoders 1-7)')
+    expect { run(s, 'learn :pad') }.to output.to_stderr
+    expect(said.last).to end_with('; :pad is the track\'s level, :"pad/level"; stopped learning :"lead/glide"')
+  end
+
+  it 'friction 2: a play control moved while a learn waits says once how to make it learnable' do
+    s = session
+    said = []
+    allow(s).to receive(:controls_say) { |t| said << t }
+    s.knob(:x, 0.5, smooth: 0)
+    s.controls.device('KRONOS', profile: kronos)
+    s.learn(:x)
+    sw1 = kronos.control(:sw1).address
+    s.midi_in('KRONOS').input = device_input(sent(sw1, 1.0, 0.01), sent(sw1, 0.0, 0.02), sent(sw1, 1.0, 0.03))
+    render(s, 4800)
+    expect(said).to eq(['SW1 is a play control on KRONOS, so learn passes it by; surface "KRONOS", roles: { sw1: :panel } makes it learnable'])
+    expect(s.controls.learning).to eq(:x)
+  end
+
+  it 'friction 6, 7: the panel names the track it follows, and follow: a typo is refused' do
+    s = session
+    run(s, <<~RUBY)
+      track :pad, seq(C3).n4.loop, L.inst.tape_pad
+      surface 'KRONOS', profile: :kronos
+    RUBY
+    expect(s.control_lines.first).to end_with('panel follows :notes (no track armed on it)')
+    expect { run(s, "arm :pad, input: 'KRONOS'") }.to output(/No live MIDI input/).to_stderr
+    expect(s.control_lines.first).to end_with('panel follows :notes (:pad)')
+    expect { run(s, "surface 'KRONOS', follow: :padd") }.to raise_error(ArgumentError, /follow: :padd is no track .*did you mean :pad\?/)
+  ensure
+    run(s, 'disarm :pad') rescue nil
+  end
+
+  it 'friction 5: the status lists the controllers before the surface' do
+    s = session
+    s.controls.device('KRONOS', profile: kronos)
+    st = MB::Sound::Session.with_context(session: s) { MB::Sound.surface.status }
+    expect(st).to start_with("controllers:\n  KRONOS: ")
+    expect(st.lines.last).to start_with('surface: none connected')
+  end
+
+  it 'friction 9: help keeps the space before a Symbol in its prose' do
+    t = MB::U.remove_ansi(MB::Sound.help(:assign).to_s)
+    expect(t).to include('button :momentary (on while held) or :toggle')
+    expect(MB::U.remove_ansi(MB::Sound.help(:learn).to_s)).to include('(assign :"pad/filter/cutoff"')
+    expect(MB::U.remove_ansi(MB::Sound.help(:learn).to_s)).not_to include('M2')
+  end
+
+  it 'friction 11: knobs names the device of a key or button binding' do
+    s = session
+    s.knob(:x, 0.5, smooth: 0)
+    s.controls.device('BCF2000', profile: MB::Sound::Controls::Profile.bcf2000, surface: true)
+    s.assign(:x, note: 0x41, channel: 16, input: 'BCF2000')
+    expect(s.knob_info[:x]).to include('BCF2000 note 65 (ch 16)')
+  end
 end

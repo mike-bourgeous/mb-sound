@@ -1008,7 +1008,7 @@ module MB
             @controls.bindings.each { |b|
               next unless b.target == k.name
               parts << [b.device, MIDI::ParamNumber.text(b.address.kind == :cc ? b.address.number : MIDI::ParamNumber.new(kind: b.address.kind == :cc14 ? :cc14 : b.address.kind, number: b.address.number))].compact.join(' ') if %i[cc cc14 nrpn rpn].include?(b.address.kind)
-              parts << b.address.label unless %i[cc cc14 nrpn rpn].include?(b.address.kind)
+              parts << [b.device, b.address.label].compact.join(' ') unless %i[cc cc14 nrpn rpn].include?(b.address.kind)
               parts << '(7-bit)' if b.bits == 7
               parts << 'following 14-bit pairs' if b.address.kind == :cc && b.bits.nil? && b.address.number < 32 && midi_inputs[b.device]&.param_decoder&.then { |d| (0...16).any? { |ch| d.decodes_pair?(ch, b.address.number) } }
             }

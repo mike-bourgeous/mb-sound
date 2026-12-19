@@ -857,7 +857,8 @@ module MB
         if doc.kind == :set
           raise ArgumentError, "a set takes no inputs (got #{inputs_and_params.keys.join(', ')})" unless inputs_and_params.empty?
           doc = GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks)
-          puts "Loaded set #{doc.name}: tracks #{doc.session.arrangement.tracks.keys.join(', ')}; scenes #{doc.session.arrangement.scenes.keys.join(', ')}#{'; play_form doc.form plays its flow' if doc.form}"
+          scenes = doc.session.arrangement.scenes.keys
+          puts "Loaded set #{doc.name}: tracks #{doc.session.arrangement.tracks.keys.join(', ')}#{"; scenes #{scenes.join(', ')}" unless scenes.empty?}#{'; play_form doc.form plays its flow' if doc.form}"
           return doc
         end
         if doc.rack?

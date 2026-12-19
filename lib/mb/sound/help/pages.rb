@@ -357,7 +357,7 @@ module MB
             out << text[i]
             i += 1
           end
-          out.gsub(/ +([.,;:])/, '\1').gsub(/ {2,}/, ' ')
+          out.gsub(/ +([.,;:])(?=\s|\z|\))/, '\1').gsub(/ {2,}/, ' ')
         end
 
         # The index of the parenthesis closing the one at +i+, or nil.
