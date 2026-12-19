@@ -300,7 +300,10 @@ module MB
         Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
         k = session.knob!(knob_name(name))
-        session.learn(k.name, bits: bits)
+        was = session.controls.learning
+        k = session.learn(k.name, bits: bits)
+        Internal.console_puts(learn_line(session, name, k.name, was)) if MB::Sound.live?
+        k
       end
 
       # Forgets parameter or knob +name+'s MIDI controllers (what #learn
@@ -341,6 +344,27 @@ module MB
       end
 
       private
+
+      # The line #learn says: what to move, on the devices here, what the
+      # name resolved to when it was a track's (its level), and the learn
+      # it replaced.
+      def learn_line(session, given, name, was)
+        words = { knob: 'knobs', slider: 'sliders', button: 'switches', fader: 'faders', encoder: 'encoders' }
+        where = session.controls.devices.values.map { |d|
+          if d.surface
+            "#{d.name} faders and encoders 1-7"
+          elsif d.profile
+            "#{d.name} #{d.profile.panel.map { |c| words[c.kind] || c.kind.to_s }.uniq.join(', ')}"
+          else
+            "a controller on #{d.name || 'the default input'}"
+          end
+        }
+        where = ['a controller on the default input'] if where.empty?
+        text = +"learn #{name.inspect}: move a panel control (#{where.join('; ')})"
+        text << "; #{given.inspect} is the track's level, #{name.inspect}" if given.is_a?(Symbol) && given != name && name.to_s == "#{given}/level"
+        text << "; stopped learning #{was.inspect}" if was && was != name
+        text
+      end
 
       # A knob name given to a command: a Symbol (a short alias of a knob's
       # full name resolves to it; Session::Knobs#full_knob_name), or a knob.

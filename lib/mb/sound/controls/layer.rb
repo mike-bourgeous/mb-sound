@@ -257,7 +257,15 @@ module MB
           return unless t == :cc || t == :param || t == :bend || t == :channel_pressure || t == :note_on || t == :note_off
           ctrl = dev&.profile&.control_for(e, decoder)
           role = ctrl ? ctrl.role : default_role(e, decoder, dev)
-          return unless role == :panel
+          unless role == :panel
+            # (a play control moved while a learn waits: said once, with
+            # the re-role that makes it learnable; keys are just playing)
+            if @learning && ctrl && ctrl.kind != :keys && name
+              once([:learn_play, name, ctrl.id], "#{ctrl.name || ctrl.id} is a play control on #{name}, so learn passes it by; " \
+                                                 "surface #{name.inspect}, roles: { #{ctrl.id}: :panel } makes it learnable")
+            end
+            return
+          end
 
           addr = Address.of(e)
           if (l = @learning) && (l[1].nil? || f >= l[1]) && (learned = ctrl ? ctrl.address : learned_address(e, addr, decoder, l[2]))
@@ -320,7 +328,9 @@ module MB
         def lines
           out = @devices.values.map { |d|
             n = d.profile ? "#{d.profile.panel.length} panel, #{d.profile.play.length} play controls" : 'no profile'
-            "#{d.name || '(default input)'}: #{n}; panel follows #{d.follow.inspect}#{' (surface)' if d.surface}"
+            now = (d.follow == :notes || d.follow == :design) && !d.surface ? focus_track(d, fresh: true) : nil
+            follows = d.follow == :notes && !d.surface && now.nil? ? ':notes (no track armed on it)' : "#{d.follow.inspect}#{" (#{now.inspect})" if now}"
+            "#{d.name || '(default input)'}: #{n}; panel follows #{follows}#{' (surface)' if d.surface}"
           }
           out.concat(@set.map { |b| b.device.nil? || @devices.key?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
           out << "learning #{learning.inspect}: move a panel control" if learning
@@ -334,7 +344,13 @@ module MB
         def surface_event(name, e)
           l = @learning or return false
           d = @devices[name.to_s] or return false
-          return false unless e.type == :move && (e.control&.fader? || e.control&.encoder?) && e.control.index <= 7 # (column 8: the master)
+          return false unless e.type == :move || e.type == :press
+          unless (e.control&.fader? || e.control&.encoder?) && e.control.index <= 7 # (column 8: the master)
+            once([:learn_surface, name.to_s, e.control&.id], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders 1-7 " \
+                                                             "(fader 8 is the master; its keys are the frame's)") if e.control
+            return false
+          end
+          return false unless e.type == :move
           c = d.profile&.control?(e.id) or return false
           assign(l[0], c.address, device: d.name)
           @lock.synchronize { @learning = nil if @learning.equal?(l) }
