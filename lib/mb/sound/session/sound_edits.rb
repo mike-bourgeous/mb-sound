@@ -51,8 +51,8 @@ module MB
           k = full.is_a?(Symbol) && knob_named(full)
           return k if k
 
-          near = c ? c.paths.map { |p| Name.join(owner, p) } : knobs.keys
-          raise ArgumentError, "no parameter #{name.inspect}#{GraphIO.suggest(name.inspect, near.map(&:inspect))}" \
+          near = path_suggestions(name, c ? c.paths.map { |p| Name.join(owner, p) } : knobs.keys)
+          raise ArgumentError, "no parameter #{name.inspect}#{near.empty? ? '' : " (did you mean #{near.map(&:inspect).join(', ')}?)"}" \
                                "#{c ? '' : " (#{owner.inspect} isn't a sound you are designing: design #{owner.to_sym.inspect} makes it one)"}"
         end
 

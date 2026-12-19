@@ -1,3 +1,5 @@
+require 'mb/sound/help'
+
 # Live knobs M1a's UX test (standing in for the maintainer's hands): its
 # bugs and small frictions, each as the console lines that found it.
 RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
@@ -117,6 +119,33 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
     it 'suggests no range below 0 for an exponential knob' do
       s = designed
       expect { run(s) { turn :"lead/cutoff", -5 } }.to raise_error(MB::Sound::Param::Error, /limited to 20\.hz \(.*its curve is exponential, so it stays above 0\)/)
+    end
+
+    it 'takes a path as a String, and ranks suggestions by the closest last segment, shortest first' do
+      s = designed
+      run(s) { turn "lead/cutoff", 800, smooth: 0 }
+      s.process_buffer
+      expect(s.knob_named(:"lead/cutoff").value).to eq(800.0)
+      expect { run(s) { turn :"lead/filter/cuttoff", 900 } }.to raise_error(ArgumentError, /Did you mean\?  :"lead\/cutoff"\n +:"lead\/filter\/cutoff"\z/)
+      expect { run(s) { turn :"lead/Cutoff", 900 } }.to raise_error(ArgumentError, /Did you mean\?  :"lead\/cutoff"/)
+      expect { run(s) { turn :"lead/filter/q", 0.5 } }.to raise_error(ArgumentError, /Did you mean\?  :"lead\/resonance"\n +:"lead\/filter\/resonance"/)
+      expect { run(s) { wire :"lead/filter/drve", 1.hz.lfo, 3.db } }.to raise_error(ArgumentError, /no parameter :"lead\/filter\/drve" \(did you mean :"lead\/filter\/drive"\?\)/)
+      expect(run(s) { wire "lead/resonance", 2.hz.lfo, 0.2 }).to eq(:"lead/resonance/lfo")
+      expect(run(s) { unwire "lead/resonance/lfo" }).to eq(:"lead/resonance/lfo")
+      expect(run(s) { compare "lead" }).to start_with('compare :lead: 1 edit at the definition')
+    end
+
+    it 'lists the sound\'s own knobs, or how many, when a path names none' do
+      s = designed
+      expect { run(s) { turn :"lead/cutof", 900.hz } }.to raise_error(ArgumentError) { |e|
+        expect(e.message).to start_with('No knob :"lead/cutof" (:lead has ')
+        expect(e.message).to include('knobs :lead lists them')
+        expect(e.message).not_to include('knobs: :"lead/wave1"')
+      }
+      t = live_session
+      run(t) { bg :pad, (MB::Sound::C3.saw + MB::Sound::E3.saw.named(:sw2)).lp4(1200).named(:f).at(-18.db) }
+      t.process_buffer
+      expect { run(t) { turn :"pad/sw2/frequency", 330 } }.to raise_error(ArgumentError, /\ANo knob :"pad\/sw2\/frequency" \(:pad's knobs: :"pad\/f\/cutoff", :"pad\/f\/resonance", :"pad\/f\/drive"\)\z/)
     end
 
     it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do

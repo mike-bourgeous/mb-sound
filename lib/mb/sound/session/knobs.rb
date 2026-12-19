@@ -190,6 +190,7 @@ module MB
         # :"bass/q") stands for the full one when that knob exists, with a
         # one-line note the first time (#full_knob_name).
         def control_name(name)
+          name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String: "lead/cutoff")
           return name unless name.is_a?(Symbol)
           return name if @knob_lock.synchronize { @knobs.key?(name) }
           full_knob_name(name) || primary_control(name) || name
@@ -304,6 +305,7 @@ module MB
         # The knob named +name+ (or the control it stands for: see
         # #control_name), raising with suggestions if there is none.
         def knob!(name)
+          name = name.to_sym if name.is_a?(String) && name.include?('/')
           known = ValueSource.knob_of(name)
           return known if known
           name = control_name(name)
@@ -313,6 +315,27 @@ module MB
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # Parameter names a performer types for resonance (`lead/filter/q`),
+        # suggested by #path_suggestions.
+        PATH_SYNONYMS = { 'q' => 'resonance', 'quality' => 'resonance', 'res' => 'resonance', 'reso' => 'resonance', 'emphasis' => 'resonance' }.freeze
+
+        # Up to +max+ of +candidates+ (knob names or paths) near path
+        # +name+ (:"lead/filter/cuttoff"), closest last segment first and
+        # the shortest path among equals (:"lead/cutoff" before
+        # :"lead/filter/cutoff"), case ignored; PATH_SYNONYMS count as
+        # their word.  Empty when no last segment is close.
+        def path_suggestions(name, candidates, max: 3)
+          leaf = name.to_s.split('/').last.to_s.downcase
+          leaf = PATH_SYNONYMS.fetch(leaf, leaf)
+          limit = [1, leaf.length / 3].max
+          scored = candidates.map(&:to_s).uniq.filter_map { |c|
+            next if c == name.to_s
+            d = DidYouMean::Levenshtein.distance(leaf, c.split('/').last.to_s.downcase)
+            [d, c.length, c] if d <= limit
+          }
+          scored.sort.first(max).map { |_, _, c| c.to_sym }
         end
 
         # The knobs (a Hash from name to GraphNode::Knob).
@@ -1066,6 +1089,9 @@ module MB
           how = define ? "; `knob #{name.inspect}, value, range: lo..hi` makes one" : ''
           return " (no knobs yet#{how})" if names.empty?
           # (a track param's short name, `turn :cutoff, 900`: name its
+          # (a path, :"pad/sw2/frequency": the sound's own knobs, not the
+          # session's, closest last segment first; ux-test of live knobs M1a)
+          return path_suggestion(name, names) if name.to_s.include?('/') && !Name[name.to_sym].then { |x| x.level? || x.auto? || x.key? || x.pan? }
           # track's knob; the console's spelling is `turn :bass, cutoff: 900`)
           owned = names.select { |n| x = Session::Name[n] rescue nil; x && x.leaf.to_s == name.to_s && x.owner != x.leaf }
           unless owned.empty?
@@ -1077,6 +1103,25 @@ module MB
         end
 
         # Queues a change to knob +k+ at +time+ (now if nil), calling the
+        # #knob_suggestion for a path: the knobs of its owner (its first
+        # segment) when there are a few, the nearest by #path_suggestions,
+        # and `knobs :owner` when there are many.
+        def path_suggestion(name, names)
+          owner = name.to_s.split('/', 2).first
+          own = names.select { |n| n.to_s.start_with?("#{owner}/") }
+          c = container?(owner.to_sym)
+          paths = (own + (c ? c.paths.map { |p| Name.join(owner, p) } : [])).uniq
+          near = path_suggestions(name, paths)
+          listed = if own.empty?
+                     " (#{owner.to_sym.inspect} has no knobs)"
+                   elsif own.length <= 8
+                     " (#{owner.to_sym.inspect}'s knobs: #{own.map(&:inspect).join(', ')})"
+                   else
+                     " (#{owner.to_sym.inspect} has #{own.length} knobs: knobs #{owner.to_sym.inspect} lists them)"
+                   end
+          "#{listed}#{near.empty? ? '' : "\nDid you mean?  #{near.map(&:inspect).join("\n                ")}"}"
+        end
+
         # block with the knob, its landing frame, and the landing position.
         def knob_change(k, time, data, &apply)
           change(:turn, k.name, time, data: data) { |t|
