@@ -76,6 +76,7 @@ module MB
           @moved_by = {}
           @slots = {}
           @span_sound = nil # (the sound bindings, once a span: #sound_for)
+          @span_armed = nil # (the armed tracks, once a span: #focus_track)
         end
 
         # Adds or changes device +name+ (a Session MIDI input's name;
@@ -187,7 +188,7 @@ module MB
         def slot_of(device, id)
           d = @devices[device&.to_s] or return nil
           c = d.profile&.control?(id) or return nil
-          slot_target(d, c)
+          slot_target(d, c, fresh: true)
         end
 
         # The targets a controller +control+ (a number) moves on input
@@ -206,6 +207,7 @@ module MB
         # render thread).
         def dispatch(inputs, frame, count)
           @span_sound = nil
+          @span_armed = nil
           inputs.each do |m|
             span = m.span or next
             next if span.events.empty? || m.wire_input? # (streams wired into a track play it, as before)
@@ -265,7 +267,7 @@ module MB
           @set.each do |b|
             d = @devices[b.device] or next
             out = d.output or next
-            k = @session.knobs[b.target] or next
+            k = @session.knob_named(b.target) or next
             pos = k.spec.position(k.latest_value).to_f.clamp(0.0, 1.0)
             st = state(b.device, b.address)
             hs = b.address.half_step
@@ -407,10 +409,11 @@ module MB
         end
 
         # The track device +d+'s panel follows now, or nil.
-        def focus_track(d)
+        def focus_track(d, fresh: false)
           case d.follow
           when :notes
-            armed = @session.arrangement.armed
+            # (once a span on the render thread: Arrangement#armed takes its lock)
+            armed = fresh ? @session.arrangement.armed : (@span_armed ||= @session.arrangement.armed)
             armed.each { |track, input| return track if input&.to_s == d.name }
             nil
           when :design
@@ -425,10 +428,10 @@ module MB
         # panel of the track +d+ follows (the track's knobs in the order
         # its patch made them, strip knobs left out: the surface's macro
         # rule), or nil.
-        def slot_target(d, c)
+        def slot_target(d, c, fresh: false)
           return nil unless c.slot
-          t = focus_track(d) or return nil
-          n = @session.knobs.length
+          t = focus_track(d, fresh: fresh) or return nil
+          n = @session.knob_count
           cached = @slots[t]
           list = if cached && cached[0] == n
                    cached[1]
@@ -454,7 +457,7 @@ module MB
         # Moves binding +b+'s knob for event +e+ (value on +addr+) at
         # frame +f+.
         def apply(b, dev, e, addr, f)
-          k = @session.knobs[b.target] or return
+          k = @session.knob_named(b.target) or return
           st = state(b.device, b.address)
           if b.button
             on = addr.value_of(e) >= 0.5

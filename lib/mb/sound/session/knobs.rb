@@ -350,6 +350,12 @@ module MB
           @knob_lock.synchronize { @knobs[name] }
         end
 
+        # The number of knobs, without a copy (the controller layer's
+        # column cache, on the render thread).
+        def knob_count
+          @knob_lock.synchronize { @knobs.length }
+        end
+
         # Brings the standalone knobs in +sound+ (a graph, bundle, or Array
         # of graphs; e.g. a graph document's `knob` lines, which load as
         # GraphNode::Knobs belonging to no Session) into this Session, so
