@@ -1,12 +1,12 @@
 # Sound-matching analysis
 
 <!-- summary -->
-`analyze(sound)`, `compare(target, fit)`, `look(a, b, path:)` (`AnalysisMethods`; `MB::Sound::Analysis`, `lib/mb/sound/analysis/`, pure Ruby + Numo) read a sound the way round 3 of the voice-match study learned to: pitch contour and per-cycle pitch envelope, level and brightness envelopes, the attack window, amplitude modulation by band (the measure that best predicted the maintainer's picks), top-octave movement, moving resonances and combs, a bleed screen, PNG images to read, the L3 distance term by term with `Analysis.rank`, and `Preferences` (does a distance agree with a listener's picks?).
+`analyze(sound)`, `distance(target, fit)`, `look(a, b, path:)` (`AnalysisMethods`; `MB::Sound::Analysis`, `lib/mb/sound/analysis/`, pure Ruby + Numo) read a sound the way round 3 of the voice-match study learned to: pitch contour and per-cycle pitch envelope, level and brightness envelopes, the attack window, amplitude modulation by band (the measure that best predicted the maintainer's picks), top-octave movement, moving resonances and combs, a bleed screen, PNG images to read, the L3 distance term by term with `Analysis.rank`, and `Preferences` (does a distance agree with a listener's picks?).
 <!-- /summary -->
 
 ## Quick reference
 
-- Console: `analyze 'orig.wav'` (a Report), `compare 'orig.wav', fit` (L3 terms) or `compare 'orig.wav', 'a' => a, 'b' => b` (a Ranking), `look 'orig.wav', fit, path: 'x.png'`.
+- Console: `analyze 'orig.wav'` (a Report), `distance 'orig.wav', fit` (L3 terms) or `distance 'orig.wav', 'a' => a, 'b' => b` (a Ranking), `look 'orig.wav', fit, path: 'x.png'`.
 - Library: `Analysis.analyze(sound, seconds:)`, `.compare`, `.rank(target, candidates, by:)`, `.look(sounds, path:)`, `Analysis::Preferences.new(items).evaluate`; readers `Signal`, `PitchContour`, `PitchEnvelope`, `Envelope`, `Attack`, `PerceivedPitch`, `ModulationSpectrum`, `BandEnvelopes`, `SpectralMotion`, `Bleed`, `Comparison`, `Look`; `ImpulseResponse` (room acoustics of an impulse: per-octave T60, EDC, onset, C50/C80, tail levels, correlation; `reverb_match` builds on it, reverbs.md).
 - Code `lib/mb/sound/analysis/`; specs `spec/lib/mb/sound/analysis/` on synthetic sounds (`spec/support/synthetic_sounds.rb`); help `help :analysis`.
 

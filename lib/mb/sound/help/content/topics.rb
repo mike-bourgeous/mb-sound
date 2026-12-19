@@ -2941,8 +2941,8 @@ module MB
         pitch and vibrato, the attack (onset, rise, clicks, flat tops,
         perceived pitch), amplitude modulation by band, top-octave
         movement, moving resonances and combs, and a bleed screen (a
-        reason to look, not a verdict); `compare 'orig.wav', fit` gives
-        the L3 distance term by term (`compare 'orig.wav', 'a' => a, 'b'
+        reason to look, not a verdict); `distance 'orig.wav', fit` gives
+        the L3 distance term by term (`distance 'orig.wav', 'a' => a, 'b'
         => b` ranks them); `look 'orig.wav', fit, path: 'x.png'` writes
         waveform, first-50-ms, spectrogram, and top-octave images with
         labeled axes to read before changing a sound.
@@ -2964,7 +2964,7 @@ module MB
         `m.to_ruby`, `m.plot('match.png')`); `sig.convolve('hall.wav')`
         plays the impulse itself.
       TEXT
-      commands :freq_estimate, :peaks, :autocorrelate, :crosscorrelate, :peak_correlation, :analyze_form, :loudness, :analyze, :compare, :look, :reverb_match, :bar_stats, :compare_bars
+      commands :freq_estimate, :peaks, :autocorrelate, :crosscorrelate, :peak_correlation, :analyze_form, :loudness, :analyze, :distance, :look, :reverb_match, :bar_stats, :compare_bars
       note :structure, :analysis, :bar_stats
       see :loudness, :plots
     end

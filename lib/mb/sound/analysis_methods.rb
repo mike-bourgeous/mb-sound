@@ -108,7 +108,7 @@ module MB
       end
       alias analyze_sound analyze
 
-      # Compares +candidate+ with +target+ (any sounds #analyze takes) by
+      # Measures how far +candidate+ is from +target+ (any sounds #analyze takes) by
       # round 3's L3 distance (Analysis::Comparison: round 2's spectral
       # loss + 2 x the modulation-spectrum distance + 0.3 x the attack
       # window; lower is closer), term by term.  With a Hash or Array of
@@ -116,9 +116,9 @@ module MB
       # result in the console and returns it.
       #
       # Examples:
-      #     compare 'original.wav', 'fit.wav'
-      #     compare 'original.wav', 'a' => fit_a, 'b' => fit_b
-      def compare(target, candidate = nil, seconds: nil, **candidates)
+      #     distance 'original.wav', 'fit.wav'
+      #     distance 'original.wav', 'a' => fit_a, 'b' => fit_b
+      def distance(target, candidate = nil, seconds: nil, **candidates)
         list = candidate.is_a?(Hash) || candidate.is_a?(Array) ? candidate : candidates
         result =
           if candidate.nil? || list.equal?(candidate)
@@ -131,7 +131,7 @@ module MB
         puts result if MB::Sound.live?
         result
       end
-      alias compare_sounds compare
+      alias distance_sounds distance
 
       # Fits the algorithmic reverb (#reverb's room-size form) to an impulse
       # response (MB::Sound::ReverbMatch): per-octave decay times, predelay,

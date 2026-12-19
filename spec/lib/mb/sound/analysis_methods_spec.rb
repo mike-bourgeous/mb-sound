@@ -16,7 +16,7 @@ RSpec.describe(MB::Sound::AnalysisMethods) do
     end
   end
 
-  describe 'sound-matching commands (analyze, compare, look)' do
+  describe 'sound-matching commands (analyze, distance, look)' do
     it 'analyze returns the report, printing it only in live mode' do
       r = nil
       expect { r = MB::Sound.analyze(SyntheticSounds.tone(220, 0.5)) }.not_to output.to_stdout
@@ -25,13 +25,13 @@ RSpec.describe(MB::Sound::AnalysisMethods) do
       expect { MB::Sound.analyze(SyntheticSounds.tone(220, 0.5)) }.to output(/pitch:\n  pitch A3/).to_stdout
     end
 
-    it 'compare compares one candidate or ranks several' do
+    it 'distance measures one candidate or ranks several' do
       t = SyntheticSounds.tone(220, 0.5)
-      expect(MB::Sound.compare(t, SyntheticSounds.tone(220, 0.5, harmonics: 3))).to be_a(MB::Sound::Analysis::Comparison)
-      r = MB::Sound.compare(t, 'a' => SyntheticSounds.tone(330, 0.5), 'b' => t)
+      expect(MB::Sound.distance(t, SyntheticSounds.tone(220, 0.5, harmonics: 3))).to be_a(MB::Sound::Analysis::Comparison)
+      r = MB::Sound.distance(t, 'a' => SyntheticSounds.tone(330, 0.5), 'b' => t)
       expect(r.labels).to eq(%w[b a])
-      expect(MB::Sound.compare(t, [t, SyntheticSounds.tone(330, 0.5)]).labels).to eq(%w[1 2])
-      expect { MB::Sound.compare(t) }.to raise_error(ArgumentError, /Pass a candidate/)
+      expect(MB::Sound.distance(t, [t, SyntheticSounds.tone(330, 0.5)]).labels).to eq(%w[1 2])
+      expect { MB::Sound.distance(t) }.to raise_error(ArgumentError, /Pass a candidate/)
     end
 
     it 'look writes an image and returns its path' do
