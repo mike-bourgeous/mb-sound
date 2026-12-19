@@ -14,8 +14,8 @@ module MB
     #     MB::Sound::MidiViewer.new(nil, chart: :ccs).run   # a port to connect a source to
     #
     # A file's end ends it (as the old scripts ended), and so do q, Esc,
-    # and Ctrl-C; the final chart is then printed as a table, where the old
-    # scripts left their last frame on the terminal.
+    # and Ctrl-C.  After the screen, one line says what was charted
+    # (#summary); plain lines end with the chart as a table (#table).
     class MidiViewer
       # The charts: { chart => [the screen's layout and chart pane, the
       # pane's class] }.
@@ -64,6 +64,7 @@ module MB
         @source = nil
         @stream = nil
         @quit = false
+        @screened = false
       end
 
       # True if this run draws a screen (see #initialize's +ui+).
@@ -103,10 +104,46 @@ module MB
         end
         return nil unless @session
 
-        print_chart
+        @screened ? @output.puts(summary(@session.midi_chart)) : print_chart
         @session.midi_chart
       ensure
         close
+      end
+
+      # One line saying what +chart+ (a MIDI::Chart) holds, printed after
+      # the screen in place of the table (the maintainer, 2026-12-18: the
+      # table looked like the old script drawing behind the new screen):
+      # "Charted 12 controllers and 1 parameter on 2 channels; --no-ui ends
+      # with the table", "Charted 3 notes on channel 1, 1 still held; ...".
+      def summary(chart)
+        ch = @channel
+        held = 0
+        if @chart == :ccs
+          ccs = 0
+          params = 0
+          channels = {}
+          chart.recent(1 << 20, channel: ch) { |kind, _n, c, *| kind == :cc ? ccs += 1 : params += 1; channels[c] = true }
+          parts = []
+          parts << count_text(ccs, 'controller') if ccs > 0
+          parts << count_text(params, 'parameter') if params > 0
+        else
+          notes = 0
+          channels = {}
+          (ch ? [ch] : (1..16)).each do |c|
+            MIDI::Chart::NUMBERS.times do |n|
+              next if chart.velocity(n, channel: c).nil?
+              notes += 1
+              held += 1 if chart.held?(n, channel: c)
+              channels[c] = true
+            end
+          end
+          parts = notes > 0 ? [count_text(notes, 'note')] : []
+        end
+        return "Nothing charted#{" on channel #{ch}" if ch}" if parts.empty?
+
+        where = ch ? "channel #{ch}" : count_text(channels.length, 'channel')
+        held_text = held > 0 ? ", #{held} still held" : ''
+        "Charted #{parts.join(' and ')} on #{where}#{held_text}; --no-ui ends with the table"
       end
 
       # The chart as a MB::Sound::Table (CCs: ten to a row; notes: an octave
@@ -165,6 +202,10 @@ module MB
 
         from = @source && !@source.is_a?(MIDI::FileSource) ? @source.input.connected_to : nil
         "Reading live MIDI#{" from #{from}" if from}"
+      end
+
+      def count_text(n, word)
+        "#{n} #{word}#{'s' unless n == 1}"
       end
 
       def channel_text
@@ -226,6 +267,7 @@ module MB
         out = $stdout
         $stdout = UI::Messages::Writer.new(UI.messages, out)
         @tiles.start
+        @screened = true
         @tiles.status_note = "#{file? ? File.basename(@midi) : what} · #{channel_text}"
         attach_file
         sleep POLL until @quit || ended?
@@ -235,8 +277,8 @@ module MB
         @tiles = nil
       end
 
-      # The chart as a table after the screen (or the plain lines), as the
-      # old scripts left their last frame on the terminal.
+      # The chart as a table after the plain lines (#summary's line after
+      # the screen).
       def print_chart
         return if @session.midi_chart.empty?
         @output.puts
