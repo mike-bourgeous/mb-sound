@@ -155,13 +155,16 @@ module MB
             warn "Not saved: #{name} exists (#{shown(target)}); save! #{label(name)}, ... replaces it, bump: true saves #{label(next_version(name))}"
             return nil
           end
-          text, entry, changed = yield(name)
+          text, entry, changed, unkept = yield(name)
           path = write_text(target, text, entry)
           Take.note_choice(:save, given, name)
           Library.reload!
           committed = Git.commit_save(path, "save #{label(name)}#{' (replaced)' if existed}")
           what = changed.empty? ? 'as saved' : changed.keys.join(', ')
-          puts "Saved #{name} (#{entry.label} tuned: #{what}) to #{shown(path)}#{' (replaced)' if existed}#{' (committed)' if committed}"
+          # (what the entry leaves out: a designed track's inner edits and
+          # live cables, which play on; TrackSound.unkept)
+          left = unkept.nil? || unkept.empty? ? '' : "; not in it: #{unkept.join(', ')} (inner edits and live cables play on here)"
+          puts "Saved #{name} (#{entry.label} tuned: #{what}) to #{shown(path)}#{' (replaced)' if existed}#{' (committed)' if committed}#{left}"
           path
         rescue ArgumentError => e
           Take.note_choice(:save, given, false)

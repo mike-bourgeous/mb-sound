@@ -105,6 +105,18 @@ module MB
           @last_seen = []
           @comparing = nil
           @cables = []
+          @same_sound = false
+        end
+
+        # Runs the block (a save playing the entry it just wrote,
+        # Library::TrackSound.play_saved) with this container's re-runs
+        # keeping every edit, unnamed nodes' too, and saying nothing about
+        # what they kept: the new definition plays the values it plays now.
+        def same_sound
+          @same_sound = true
+          yield
+        ensure
+          @same_sound = false
         end
 
         # Prints a Rerun's lines at the console (dim live; plain in
@@ -312,7 +324,7 @@ module MB
               c.defined = new
               c.next_written = nil
               turns << [k, new] unless same?(k.latest_value, new)
-            elsif c.role? && edited
+            elsif c.role? && edited && !@same_sound
               dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written)}",
                                      line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
               c.defined = c.written
@@ -323,7 +335,7 @@ module MB
             c.next_written = nil
           end
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
-          r = Rerun.new(name: @name, kept: kept, dropped: dropped, turns: turns)
+          r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
         end
 
