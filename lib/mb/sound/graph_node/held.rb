@@ -22,12 +22,18 @@ module MB
         # a Tee branch) is read as its held number by every operand that
         # takes a number, planned and unplanned (the four-pole's cutoff,
         # resonance, and drive; an envelope's times, hold, curves, and
-        # levels): a knob, so a cell plays bit for bit as the number it
-        # replaced.  The plan marks its params' registers by this
-        # (Plan::Op::Param#held?, FastPlan's REG_HELD), and the nodes read
-        # .exact_value, so both sides decide alike.
+        # levels): a cell made from a number the code wrote (live knobs
+        # M1a: Knob::Cell#literal?), or a reader of one, so the cell plays
+        # bit for bit as that number.  Other knobs and Constants read as
+        # before (a float32 register), so a knob that took a graph
+        # document's param (a Constant) still plays as the param given as
+        # a number (TrackKnobs), and nothing outside containers changes.
+        # The plan marks its params' registers by this (Plan::Op::Param#
+        # held?, FastPlan's REG_HELD), and the nodes read .exact_value, so
+        # both sides decide alike.
         def exact?(node)
-          node.is_a?(Knob) || node.is_a?(Knob::Reader)
+          knob = node.is_a?(Knob::Reader) ? node.knob : node
+          knob.is_a?(Knob) && knob.cell&.literal? ? true : false
         end
 
         # The number +source+ held for the whole of the buffer last read
