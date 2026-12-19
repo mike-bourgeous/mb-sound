@@ -115,6 +115,18 @@ module MB
           @last_seen = []
           @comparing = nil
           @cables = []
+          @same_sound = false
+        end
+
+        # Runs the block (a save playing the entry it just wrote,
+        # Library::TrackSound.play_saved) with this container's re-runs
+        # keeping every edit, unnamed nodes' too, and saying nothing about
+        # what they kept: the new definition plays the values it plays now.
+        def same_sound
+          @same_sound = true
+          yield
+        ensure
+          @same_sound = false
         end
 
         # Prints a Rerun's lines at the console (dim live; plain in
@@ -351,7 +363,7 @@ module MB
             unless seen.include?(e.path)
               if k.edited? || c.defined != c.written
                 dropped << Dropped.new(path: Name.join(@name, e.path), was: k.latest_value, now: nil,
-                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
+                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               end
               next
             end
@@ -360,25 +372,27 @@ module MB
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
               if edited && !same?(k.latest_value, new)
-                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, reason: "the code changed it to #{number(new)}",
-                                       line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
+                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, reason: "the code changed it to #{number(new, k)}",
+                                       line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               end
               c.written = new
               c.defined = new
               c.next_written = nil
               turns << [k, new] unless same?(k.latest_value, new)
-            elsif c.role? && edited
-              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written)}",
-                                     line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
+            elsif c.role? && edited && !@same_sound
+              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
+                                     line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               c.defined = c.written
               turns << [k, c.written] unless same?(k.latest_value, c.written)
             elsif edited
-              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value)}"
+              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value, k)}"
             end
             c.next_written = nil
           end
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
-          r = Rerun.new(name: @name, kept: kept, dropped: dropped, turns: turns)
+          # (live cables stay with their knobs: listed too, ux-test of M1a)
+          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" } }
+          r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
         end
 
@@ -489,6 +503,15 @@ module MB
           entries.keys
         end
 
+        # 's' if knob +k+ is passed straight into a declared time of its
+        # container (the init voice's fdecay is its filter envelope's
+        # decay): it takes musical lengths as the envelope's other times
+        # do.  Else nil.
+        def self.time_unit(k)
+          c = k.cell&.container or return nil
+          c.entries.each_value.any? { |e| e.knob.equal?(k) && e.declaration&.role == :time } ? 's' : nil
+        end
+
         def to_s
           "#<Container #{@name.inspect} #{entries.length} paths>"
         end
@@ -496,7 +519,9 @@ module MB
 
         private
 
-        def number(v) = GraphNode::Knob.number(v.is_a?(Numeric) ? MB::M.sigfigs(v, 6) : v)
+        # +v+ as the console types it: in knob +k+'s unit (6.db, 900.hz;
+        # Knob#typed_text), else the number.
+        def number(v, k = nil) = k && v.is_a?(Numeric) ? k.typed_text(v) : GraphNode::Knob.number(v.is_a?(Numeric) ? MB::M.sigfigs(v, 6) : v)
 
         def same?(a, b)
           return a == b unless a.is_a?(Numeric) && b.is_a?(Numeric)
@@ -644,6 +669,17 @@ module MB
             @seen << path if @seen && !@seen.include?(path)
           }
           panel_cell(knob) if panel && knob
+          time_curve(knob) if panel && knob && d&.role == :time
+        end
+
+        # A panel knob passed straight into a time (fdecay) moves on the
+        # exponential curve the instrument's other times have, when its
+        # range allows one.
+        def time_curve(k)
+          r = k.range
+          return unless k.spec.curve == :linear && k.name.to_s.start_with?("#{@name}/") && r.begin.to_f > 0
+
+          k.respec(curve: :exp)
         end
 
         # A panel knob (the instrument's param, :"lead/cutoff") as a cell:

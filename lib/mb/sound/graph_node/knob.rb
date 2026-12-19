@@ -743,7 +743,41 @@ module MB
         end
 
         def inspect
-          "#<Knob #{name.inspect} #{latest_value_string}#{state_suffix}>"
+          "#<Knob #{name.inspect} #{typed_shown? ? latest_typed_string : latest_value_string}#{state_suffix}>"
+        end
+
+        # +v+ (a number this knob holds; its latest value by default) as the
+        # console types it in the knob's unit, as `ruby :lead` prints it
+        # (live knobs M1a's UX test): 900.hz for a frequency, 2.oct for
+        # octaves, 3.db for an amount in dB, a gain that is exactly a tenth
+        # of a dB as 6.db; else the number (Knob.number).
+        def typed_text(v = latest_value)
+          return v.inspect unless v.is_a?(Numeric)
+          n = Knob.number(v)
+          case MB::Sound::Param.implied_unit(@spec, name)
+          when 'Hz' then "#{n}.hz"
+          when 'oct' then "#{n}.oct"
+          when 'dB' then "#{n}.db"
+          else
+            t = MB::Sound::RubyValue.number(v.to_f, gains: true)
+            t.end_with?('.db') ? t : n
+          end
+        end
+
+        # True for a container's knobs (its cells, its cables' amounts:
+        # Session::Container), which show their values as typed
+        # (#typed_text).
+        def typed_shown?
+          return true if @cell
+          n = MB::Sound::Session::Name[name]
+          !!(!n.plain? && @session.respond_to?(:container?) && @session.container?(n.owner))
+        end
+
+        # #latest_value_string in the knob's unit (#typed_text), for a
+        # container's knobs (#typed_shown?).
+        def latest_typed_string
+          v, note = @session.respond_to?(:knob_wait) ? @session.knob_wait(self) : [latest_value, nil]
+          "#{typed_text(v)}#{" (#{note})" if note}"
         end
 
         # #value_string of the value the knob is heading to, with when it

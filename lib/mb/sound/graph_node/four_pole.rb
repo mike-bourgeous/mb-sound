@@ -41,12 +41,15 @@ module MB
         # +filter+, which is the DSL method that adds another filter).
         def kernel_filter = @filter
 
-        # The cutoff and resonance: numbers or graph nodes.
-        attr_reader :cutoff, :resonance
+        # The cutoff and resonance: numbers or graph nodes.  Given a value
+        # (`lp4(1500).resonance(0.3)`), they say where it goes instead
+        # (Declared.reader_given).
+        def cutoff(*given) = given.empty? ? @cutoff : Declared.reader_given(self, :cutoff, given)
+        def resonance(*given) = given.empty? ? @resonance : Declared.reader_given(self, :resonance, given)
 
         # A live drive (a graph node's sampler branch), or nil for the
         # filter's own drive (a number).
-        attr_reader :drive
+        def drive(*given) = given.empty? ? @drive : Declared.reader_given(self, :drive, given)
 
         # Filters +source+ with +filter+ (a MB::Sound::Filter::FourPole),
         # whose cutoff and resonance are set by +cutoff+ and +resonance+,

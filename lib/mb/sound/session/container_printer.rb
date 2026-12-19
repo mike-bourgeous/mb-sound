@@ -8,14 +8,17 @@ module MB
         # its panel as `param` lines at their values now, every cell's value
         # where its node's call takes it, and live cables on the panel
         # around their params (on inner cells as the `wire` lines that make
-        # them).  Running it is a re-run (#rerun!): what it holds is
-        # written, so a re-run keeps every value as it plays now.  Returns
-        # the text, or nil when the sound isn't playing or built.
+        # them).  A console player prints as the `bg :pad, ...` line that
+        # plays it again, its live cables as `wire` lines.  Running it is a
+        # re-run (#rerun!): what it holds is written, so a re-run keeps
+        # every value as it plays now.  Returns the text, or nil when the
+        # sound isn't playing or built.
         def to_ruby
           nodes = @session.player_graph(@name) || (@session.arrangement.idle_graph(@name) rescue nil)
           return nil if nodes.nil? || Array(nodes).empty?
           nodes = Array(nodes)
           root = nodes.length == 1 ? nodes[0] : nodes
+          return player_ruby(root) unless @session.container_track(@name)
 
           panel = panel_knobs
           leaf = ->(k) { k.name.to_s.delete_prefix("#{@name}/") }
@@ -38,7 +41,36 @@ module MB
            *lines.map { |l| "  #{l}" }, 'end', *wires].join("\n")
         end
 
+        # A section of this sound (+rel+, :"filter" or :"lp4[1]") as the
+        # `turn` lines that set its parameters as they are now, in their
+        # units, and the `wire` lines of its live cables; nil if no
+        # parameter is under it.
+        def section_ruby(rel)
+          rel = Container.normal(rel).to_s
+          list = entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rel}/") }.uniq(&:knob)
+          return nil if list.empty?
+
+          turns = list.map { |e| "turn #{Name.join(@name, e.path).inspect}, #{e.knob.typed_text}" }
+          wires = list.flat_map { |e| e.knob.cables.map { |cb| wire_text(e.knob, cb) } }
+          [*turns, *wires].join("\n")
+        end
+
         private
+
+        # A console player's code (`bg :pad, ...`): its graph with every
+        # cell's value in place, and its live cables as the `wire` lines
+        # that make them.  Statements before the graph's last expression
+        # (its local variables) come first, as the console takes them.
+        def player_ruby(root)
+          writer = GraphNode::Recipe::RubyWriter.new(root, values: method(:print_values))
+          body = writer.to_s.lines(chomp: true)
+          # (the last expression starts on the last line at the left edge
+          # that doesn't close a block)
+          start = body.rindex { |l| l.match?(/\A[^\s#})\]]/) && !l.start_with?('end') } || 0
+          body[start] = "bg #{@name.inspect}, #{body[start]}"
+          wires = knobs.flat_map { |k| k.cables.map { |cb| wire_text(k, cb) } }
+          [*body, *wires].join("\n")
+        end
 
         # The panel's knobs (the instrument's params, :"lead/cutoff") in
         # the order the Session made them (the code's param order).
@@ -64,6 +96,10 @@ module MB
         def param_text(k, leaf)
           p = k.spec.param
           v = k.latest_value
+          # (a stepped param, an Integer range like sync's (0..1), prints
+          # its value as an Integer too: (0..1).at(1))
+          r = p.range
+          v = v.round if v.is_a?(Float) && v == v.round && r.is_a?(Range) && [r.begin, r.end].compact.all?(Integer)
           decl = p.with(name: leaf.to_sym, default: p.typed(v))
           text = decl.to_ruby.sub(/\Aparam /, 'param(') + ')'
           k.cables.reduce(text) { |t, cb| "#{source_text(cb)}.around(#{t}, #{amount_text(cb)})" }
@@ -116,6 +152,7 @@ module MB
             place = d.place
             if place.is_a?(Integer)
               if args.length > place
+                next if written_same?(args[place], v) # (unedited: as the code wrote it, 800 not 800.0)
                 args[place] = typed(v, args[place], o, d)
               else
                 default = d.param_for(o).default
@@ -125,6 +162,7 @@ module MB
               end
             else
               if kwargs.key?(place)
+                next if written_same?(kwargs[place], v)
                 kwargs[place] = typed(v, kwargs[place], o, d)
               else
                 default = d.param_for(o).default
@@ -145,6 +183,19 @@ module MB
           c = k.cell
           return nil unless c&.container.equal?(self) && c.kind != :panel
           k.latest_value
+        end
+
+        # True if +was+ (a number or unit value the code wrote) holds the
+        # number +v+ (a cell's value in its base unit), so it prints as
+        # written.
+        def written_same?(was, v)
+          n = case was
+              when MB::Sound::Interval then was.to_octaves.to_f
+              when MB::Sound::Decibels then was.to_f
+              when MB::Sound::Pitch then was.constant? ? was.frequency.to_f : nil
+              when Numeric then was.to_f
+              end
+          !n.nil? && v.is_a?(Numeric) && same?(n, v.to_f)
         end
 
         # +v+ printed in the type the code wrote +was+ in (800.hz, 0.5.oct,

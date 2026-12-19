@@ -887,9 +887,15 @@ module MB
       # reading for them would run the lane's nodes while it sleeps,
       # changing its sound.  Cached until one of these Tees gains or loses
       # a branch (GraphNode::BranchWatch).
-      def boundary(idx)
+      def boundary(idx, readers: true)
         own, tee_branches, knobs = @boundary[idx]
         return own if tee_branches.empty? && knobs.empty?
+        unless readers
+          # (the list without readers of a Session's knobs; see #skip_span)
+          all = boundary(idx)
+          cache = @boundary_cache[idx]
+          return cache[2] ||= all.reject { |n| n.is_a?(GraphNode::Knob::Reader) && n.knob.session }
+        end
 
         cache = @boundary_cache[idx]
         return cache[1] if cache && cache[0].current?
@@ -1075,10 +1081,16 @@ module MB
 
       # Skips lane +idx+ for +count+ samples, reading its boundary nodes
       # (see #setup_idle_skipping): returns :ended (marking the lane
-      # ended) if one of them ended, else :skipped.
-      def skip_span(idx, count)
+      # ended) if one of them ended, else :skipped.  +to_end+: the lane
+      # sleeps to the block's end, so readers of a Session's knobs are
+      # left alone: their next read starts at the knob's next span
+      # (Knob::Reader#next_frame_for) whatever they were told here, and
+      # only a lane waking inside the block needs them advanced to its
+      # wake (research-knobs-s1's idle gap: 4 cells on 10 sleeping lanes
+      # made 40 reader advances, about 630 Ruby calls, every block).
+      def skip_span(idx, count, to_end: false)
         shared = @shared_inputs
-        boundary(idx).each do |n|
+        boundary(idx, readers: !to_end).each do |n|
           # Shared controllers were read for every lane (Plan::SharedInputs)
           if shared && n.is_a?(GraphNode::Tee::Branch) && shared.shared_tee?(n.owner_tee)
             if shared.buffers[n.owner_tee.sources[:input]].nil?
@@ -1359,7 +1371,7 @@ module MB
             wake = wake_offset(idx, o, count)
             stop = wake || count
             if stop > o
-              return nil if skip_span(idx, stop - o) == :ended
+              return nil if skip_span(idx, stop - o, to_end: wake.nil?) == :ended
 
               if o == 0 && wake.nil?
                 whole = :zeros

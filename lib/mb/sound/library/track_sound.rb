@@ -117,7 +117,7 @@ module MB
           path = Saving.save_text(name, replace: replace, bump: bump) { |as|
             text, changed, = text(track, as, session: session)
             check(text, as, base_dir: File.dirname(e.location))
-            [text, e, changed]
+            [text, e, changed, unkept(track, session)]
           }
           play_saved(track, path, session) if path
           path
@@ -134,8 +134,30 @@ module MB
           saved = Library.index.entries(family: :preset, shadowed: true).find { |x|
             x.location && File.expand_path(x.location.to_s) == File.expand_path(path)
           }
-          Session.with_context(session: session) { MB::Sound.track(track.to_sym, saved) } if saved
+          return saved unless saved
+
+          play = -> { Session.with_context(session: session) { MB::Sound.track(track.to_sym, saved) } }
+          # (a designed track: the entry plays what it plays now, so its
+          # re-run keeps every edit and says nothing; Container#same_sound)
+          c = session.container_track(track.to_sym)
+          c ? c.same_sound(&play) : play.call
           saved
+        end
+
+        # What a save of track +track+ leaves out of the entry, which keeps
+        # its panel's values (inner edits in a save are M1b's `with`): the
+        # paths of its designed sound's inner edits and of its live cables
+        # (["filter/drive", "cutoff/lfo"]); empty when it isn't designed.
+        def unkept(track, session)
+          c = session.container_track(track.to_sym) or return []
+          c.knobs.flat_map { |k|
+            cell = k.cell
+            next [] unless cell&.container.equal?(c)
+            rel = k.name.to_s.delete_prefix("#{track}/")
+            v = k.latest_value
+            inner = cell.kind != :panel && v.is_a?(Numeric) && (v - cell.written.to_f).abs > 1e-9 * [v.abs, 1.0].max
+            [*(inner ? [rel] : []), *k.cables.map { |cb| "#{rel}/#{cb.name}" }]
+          }.uniq
         end
 
         # The entry +by+ places after +entry+ (negative: before) among the

@@ -51,9 +51,9 @@ module MB
           k = full.is_a?(Symbol) && knob_named(full)
           return k if k
 
-          near = c ? c.paths.map { |p| Name.join(owner, p) } : knobs.keys
+          near = path_suggestions(name, c ? c.paths.map { |p| Name.join(owner, p) } : knobs.keys)
           inner = c.nil? || c.inner || !rest&.include?('/') ? '' : " (#{owner.to_sym.inspect}'s inner parameters open with design #{owner.to_sym.inspect})"
-          raise ArgumentError, "no parameter #{name.inspect}#{GraphIO.suggest(name.inspect, near.map(&:inspect))}#{inner}"
+          raise ArgumentError, "no parameter #{name.inspect}#{near.empty? ? '' : " (did you mean #{near.map(&:inspect).join(', ')}?)"}#{inner}"
         end
 
         # [container, knobs] for +name+: a container (:lead: every cell),
@@ -180,7 +180,17 @@ module MB
         # the curve (+curve:+ overrides), from the next block, without a
         # re-plan.  One undo step.  Returns the cable's path.
         def wire_param(path, source, amount, curve: nil)
-          raise ArgumentError, "wire #{path.inspect}: give the source (a graph node: an LFO, an envelope) and an amount (wire #{path.inspect}, 0.3.hz.lfo, 1.oct)" unless source.respond_to?(:sample) && !amount.nil?
+          # (by its ends, `lfo.at(400.hz..1600.hz)`: the knob goes to the
+          # range's center and the cable's amount is half its span, as in
+          # code; ux-test of live knobs M1a)
+          ends = GraphNode.climb_tee_tree(source) if amount.nil? && source.respond_to?(:sample)
+          if ends.is_a?(GraphNode::MapNode) && ends.spelling == :at && ends.base.is_a?(Numeric) && ends.amount.is_a?(Numeric)
+            center = ends.base
+            source = ends.source
+            amount = ends.curve == :pitch ? ends.amount.oct : ends.amount
+          end
+          raise ArgumentError, "wire #{path.inspect}: give the source (a graph node: an LFO, an envelope) and an amount (wire #{path.inspect}, 0.3.hz.lfo, 1.oct), " \
+                               "or its ends (wire #{path.inspect}, 0.3.hz.lfo.at(400.hz..1600.hz))" unless source.respond_to?(:sample) && !amount.nil?
 
           k = param_knob(path)
           curve = GraphNode::MapNode.curve_of(amount, curve)
@@ -201,6 +211,7 @@ module MB
           end
           cable = GraphNode::Knob::Cable.new(name: cname, source: src, amount: amount_knob || amt, curve: curve)
           command("wire #{path.inspect}") {
+            knob_change(k, nil, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
             before = k.cables_state
             change(:wire_param, k.name, nil, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
             note_undo_extra(k, before, k.cables_state + [[cable, true, false]])

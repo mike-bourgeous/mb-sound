@@ -56,9 +56,29 @@ module MB
         k
       end
 
-      # Lists the knobs: name => "800 Hz (100..8000 exp) cc74".
-      def knobs
-        Session.current.knob_info
+      # Lists the knobs: name => "800 Hz (100..8000 exp) cc74".  With a
+      # sound's name (a track, a player), or a section's path, only its
+      # knobs:
+      #
+      #     knobs :lead
+      #     knobs :"lead/filter"
+      def knobs(name = nil)
+        info = Session.current.knob_info
+        return info if name.nil?
+
+        path = Session::Container.normal(name)
+        mine = info.select { |k, _| k.to_s.start_with?("#{path}/") }
+        # (a section of a sound you are designing: every path under it,
+        # the panel's knobs it reads included: lead/filter/cutoff)
+        owner, rest = path.split('/', 2)
+        if rest && (c = Session.current.container?(owner.to_sym))
+          under = c.entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rest}/") }
+          mine = under.to_h { |e| [Session::Name.join(owner, e.path), info[e.knob.name]] }.compact.merge(mine)
+        end
+        return mine unless mine.empty?
+
+        owners = info.keys.filter_map { |k| n = Session::Name[k]; n.owner unless n.plain? }.uniq
+        raise ArgumentError, "knobs #{name.to_sym.inspect}: no knobs under #{name.to_sym.inspect}#{GraphIO.suggest(name.to_sym.inspect, owners.map(&:inspect))} (knobs lists them all)"
       end
 
       # Turns knob +name+ (see Session::Knobs#turn): to a number (right
@@ -83,6 +103,7 @@ module MB
       #
       #     turn :kick, tune: 48.2, decay: 0.41
       def turn(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, follow: nil, smooth: nil, **keys)
+        name = name.to_sym if name.is_a?(String) # (a path typed as a String: "lead/cutoff")
         point = LaunchPoint.of(binding) or return nil
         if (pairs = track_turn(name, value, keys))
           raise ArgumentError, "turn #{name.inspect}, #{keys.keys.first}: ...: follow: turns one knob (give each knob its node: turn #{name.inspect}, #{keys.keys.first}: node)" unless follow.nil?
@@ -149,6 +170,7 @@ module MB
       #     compare :"lead/filter"                 # one section
       #     compare :lead, except: :"lead/cutoff"  # every edit but one
       def compare(name = nil, *rest, except: nil, **kwargs)
+        name = name.to_sym if name.is_a?(String) && rest.empty? && kwargs.empty?
         unless name.nil? || (name.is_a?(Symbol) && rest.empty? && kwargs.empty?)
           # (analysis's compare is `distance` since live knobs M1a)
           raise ArgumentError, "compare flips a sound's edits (compare :lead); to measure how far sounds are apart, distance #{[name, *rest].map(&:inspect).join(', ')}"
@@ -307,6 +329,7 @@ module MB
       end
 
       def knob_name(name)
+        name = name.to_sym if name.is_a?(String)
         k = ValueSource.knob_of(name)
         return k.name if k
         s = Session.current
