@@ -548,6 +548,7 @@ module MB
                                          fx: kept)
         }
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
+        graph_container(name, graph) if graph && !patch
         # (an armed track's monitor and a cued track's copy are rebuilt by
         # the command below: BuildCopies#sync_copies)
         # (the strip's level and pan: Session::Faders, as the commands set them)
@@ -573,12 +574,31 @@ module MB
         end
         # (a redefined instrument: its container keeps the edits a re-run
         # keeps and says what it couldn't; live knobs M1a)
+        # A new instrument (or other settings given on its line) starts its
+        # knobs at its own values (the maintainer, 2026-10-30: "Always
+        # reset"), so its cells' definition is the new one, said nowhere
+        # (live knobs M1b: every track is a container).
         if old && (patch || entry) && (c = @session.container_track(name))
-          Session::Container.say(c.rerun!)
+          reset ? c.reset! : Session::Container.say(c.rerun!)
         end
         name
       ensure
         drop_checked_build unless ahead
+      end
+
+      # Track +name+'s graph (one typed at the console: `track :g,
+      # 220.hz.saw.lp4(900)`) in its container: every declared number a
+      # cell, as a named console player's (live knobs M1b; M1a's
+      # Session::Container rules: only live, never a graph document's
+      # graph, a Synth's voices left as built).  Graph tracks in scripts
+      # keep their numbers.
+      def graph_container(name, graph)
+        c = @session.container_track(name)
+        return c unless MB::Sound.live? && !Session::Containers.document_in?(graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : graph)
+
+        c.inner = true
+        Session::Container.say(c.define!(graph)).land(@session)
+        c
       end
 
       # The error for keywords #track doesn't take (+unknown+, for track

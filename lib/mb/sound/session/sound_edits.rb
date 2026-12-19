@@ -39,7 +39,7 @@ module MB
           return k if k
 
           owner, rest = name.to_s.split('/', 2)
-          c = owner && container?(owner.to_sym)
+          c = owner && sound_container(owner.to_sym)
           if c && rest && (e = c.entry(rest)) && e.knob
             return e.knob
           end
@@ -52,8 +52,8 @@ module MB
           return k if k
 
           near = c ? c.paths.map { |p| Name.join(owner, p) } : knobs.keys
-          raise ArgumentError, "no parameter #{name.inspect}#{GraphIO.suggest(name.inspect, near.map(&:inspect))}" \
-                               "#{c ? '' : " (#{owner.inspect} isn't a sound you are designing: design #{owner.to_sym.inspect} makes it one)"}"
+          inner = c.nil? || c.inner || !rest&.include?('/') ? '' : " (#{owner.to_sym.inspect}'s inner parameters open with design #{owner.to_sym.inspect})"
+          raise ArgumentError, "no parameter #{name.inspect}#{GraphIO.suggest(name.inspect, near.map(&:inspect))}#{inner}"
         end
 
         # [container, knobs] for +name+: a container (:lead: every cell),
@@ -62,7 +62,7 @@ module MB
         def sound_scope(name)
           s = Container.normal(name).to_s
           owner, rest = s.split('/', 2)
-          c = container?(owner.to_sym) or raise ArgumentError, "#{owner.to_sym.inspect} has no parameters to edit: design #{owner.to_sym.inspect} makes a track's sound one (a console player's graph is one when named: bg :wah, ...)"
+          c = sound_container(owner.to_sym) or raise ArgumentError, "#{owner.to_sym.inspect} is no track or named player (compare, revert, and update! take a track: compare :lead)#{GraphIO.suggest(owner.to_sym, arrangement.tracks.keys + containers.keys)}"
           entries = c.entries
           list = if rest.nil?
                    entries.values
@@ -113,7 +113,7 @@ module MB
         # compared.
         def comparing?(name)
           owner = Container.normal(name).to_s.split('/', 2).first
-          c = container?(owner.to_sym)
+          c = sound_container(owner.to_sym)
           !!c&.comparing&.key?(Container.normal(name).to_sym)
         end
 
@@ -221,6 +221,13 @@ module MB
             note_undo_extra(k, before, before.reject { |c, _, _| c.equal?(cb) })
           }
           Name.join(k.name, cname)
+        end
+
+        # The Container of +name+: a track's (every track is one: live
+        # knobs M1b) or a named console player's; nil for neither.
+        def sound_container(name)
+          return container_track(name) if arrangement.tracks.key?(name)
+          container?(name)
         end
 
         private

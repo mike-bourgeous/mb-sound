@@ -285,7 +285,7 @@ module MB
         # (live knobs M1a; Session::Container)
         rerun = nil
         if MB::Sound.live? && name.is_a?(Symbol) && !name.to_s.include?('/') && !s.arrangement.tracks[name] && !Session::Containers.document_in?(playable.nodes)
-          rerun = Session::Container.say(s.container(name).define!(playable.nodes))
+          rerun = Session::Container.say(s.player_container(name).define!(playable.nodes))
         end
 
         session_command(name, label: "bg #{name.inspect}", kind: :bg) { |session, time|

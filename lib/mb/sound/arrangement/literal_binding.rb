@@ -1081,6 +1081,12 @@ module MB
         # knob into the session while the test built, so it is the knob;
         # ux-notes-1, the init voice's filter env)
         (@session.knob(kname, default) or return nil) unless k || @session.knobs[kname]
+        # (the literal is what the code wrote: the bound knob is the track's
+        # panel, compared, reverted, and written like its other knobs; live
+        # knobs M1b)
+        if !follow && (bk = @session.knobs[kname]) && TrackKnobs.written_value(bk).nil?
+          TrackKnobs.note_written(bk, Param.magnitude(default.default).to_f)
+        end
 
         entry = nil
         @session.command("bind #{name.inspect} #{t.param} -> #{follow ? 'follows ' : ''}knob #{kname.inspect}") {
@@ -1089,6 +1095,7 @@ module MB
           entry = rebuild_track(tr, point, fade, carry: true) if playing
           @session.note_undo_extra(self, before, undo_state)
         }
+        @session.container_track(name)&.panel_scan
         return entry && @session.journal[entry.seq] if playing
 
         "bind #{name.inspect}: #{t.param} is knob #{kname.inspect} (#{name} isn't playing: its next launch plays it)"
