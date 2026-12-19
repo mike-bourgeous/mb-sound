@@ -2259,7 +2259,8 @@ module MB
         milliseconds); `latency :default` first, or AUDIO_PROFILE, keeps
         another profile.  `synth` allocates voices from any
         MIDI source; transforms (echo, arp, chord, strum, ...) work on
-        Streams, Notes, and Clips; mod_sum and friends route modulation.
+        Streams, Notes, and Clips; `around` routes modulation
+        (`v.keytrack.around(800.hz, 0.5.oct)`).
         Stuck note on live input (a keyboard dropped a note-off)?  Press
         the key again and let go: live input restrikes held keys
         (`same_key: :restrike`; files and clips count overlaps,
@@ -2295,7 +2296,7 @@ module MB
         a pair), and `midi.learn(range: 0..2)` takes whichever control
         moves first (`.param` says which).
       TEXT
-      commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :mod_sum, :mod_scale, :sysex
+      commands :midi, :midi_file, :midi_stream, :synth, :per_voice, :close_midi, :sysex
       dsl :gate, :trigger, :velocity, :amp_env, :hz, :cutoff, :reso, :arp, :echo, :chord, :within
       note :midi
       see :record, :midi_files, :wire, :midi_out, :sysex

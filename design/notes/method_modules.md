@@ -97,7 +97,6 @@ When two modules extended into `MB::Sound` define one name, the later `extend` s
 - `LiveMethods` - `MB::Sound.live?`/`live=` (`bin/sound.rb` turns it on) and `live_error(exception)`: raise in scripts and specs, warn and return nil in live mode so a live set keeps playing (the caller skips the change; used by Tone's build-time-only settings).
 - `GenerationMethods` - `tone`, `noise`, `impulse`, `silence`, `dust`, `drift` (textures.md).
 - `EnvelopeMethods` - `adsr`, `env`, `amp_env`, `fm_env`, `filter_env`, `sq80_env` (envelopes.md).
-- `ModMethods` - `mod_sum`, `mod_scale`, `mod_mixer`, ... (modulation amounts as nodes; midi.md).
 - `RandomMethods` - `seed`, `next_seed`, `with_seed`, `drawn_seed`, `random_seed`, `keeping_random_state` (oscillators.md, graph_io.md).
 - `TuningMethods` (in `tuning.rb`) - `tuning b4: 480` (numbers_lengths_phases.md).
 - `WarmUpMethods` - `warm_up(midi:, tracks:)` for YJIT before live playback (scripts.md, arrangement.md).
