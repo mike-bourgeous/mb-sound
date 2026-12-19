@@ -326,16 +326,48 @@ module MB
         # the shortest path among equals (:"lead/cutoff" before
         # :"lead/filter/cutoff"), case ignored; PATH_SYNONYMS count as
         # their word.  Empty when no last segment is close.
+        #
+        # A cable's own path (:"wah/lp4/cutoff/env") suggests its amount
+        # first, and a cable's word alone or shortened at the parameter it
+        # moves (`.../amount`, `.../env.amt`, `.../lfo.amnt`) the amounts and
+        # levels there (ux-test of live knobs M3, friction 1).
         def path_suggestions(name, candidates, max: 3)
+          full = name.to_s
+          parent = full.rpartition('/').first
           leaf = Name[name.to_sym].leaf.to_s.downcase
           leaf = PATH_SYNONYMS.fetch(leaf, leaf)
           limit = [1, leaf.length / 3].max
           scored = candidates.map(&:to_s).uniq.filter_map { |c|
-            next if c == name.to_s
-            d = DidYouMean::Levenshtein.distance(leaf, Name[c.to_sym].leaf.to_s.downcase)
+            next if c == full
+            cleaf = Name[c.to_sym].leaf.to_s.downcase
+            d = if c.start_with?("#{full}.") then 0
+                elsif cleaf.include?('.') && c.rpartition('/').first == parent && Knobs.cable_leaf_near?(leaf, cleaf) then 1
+                else DidYouMean::Levenshtein.distance(leaf, cleaf)
+                end
             [d, c.length, c] if d <= limit
           }
           scored.sort.first(max).map { |_, _, c| c.to_sym }
+        end
+
+        # True if +leaf+ (typed) names cable leaf +cleaf+ (`env.amount`,
+        # `saw.level`): its word alone or shortened (`amount`, `amt`), or
+        # its source with the word shortened (`env.amt`).
+        def self.cable_leaf_near?(leaf, cleaf)
+          src, word = cleaf.split('.', 2)
+          return true if leaf == word || abbreviation?(leaf, word)
+
+          lsrc, lword = leaf.split('.', 2)
+          return false unless lword && DidYouMean::Levenshtein.distance(lsrc, src) <= [1, src.length / 3].max
+          lword == word || abbreviation?(lword, word)
+        end
+
+        # True if +short+ is +word+ shortened (`amt` for `amount`, `lvl` for
+        # `level`): its first letter, then the rest in order.
+        def self.abbreviation?(short, word)
+          return false if short.length < 2 || short.length >= word.length || short[0] != word[0]
+          i = 0
+          short.each_char { |ch| i = word.index(ch, i) or return false; i += 1 }
+          true
         end
 
         # The knobs (a Hash from name to GraphNode::Knob).

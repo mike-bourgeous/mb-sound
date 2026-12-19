@@ -66,6 +66,8 @@ module MB
           # (ux-notes-1: the maintainer's `swap :growl. seq(...)`, a period
           # for a comma after a name)
           suggestions.replace(["#{e.receiver.inspect}, #{e.name}(...) (a comma after #{e.receiver.inspect}, not a period)"])
+        elsif e.is_a?(NoMethodError) && (hint = REMOVED[e.name])
+          suggestions.replace([hint])
         elsif console && e.is_a?(NoMethodError) && (hint = GUESSES[e.name])
           # (Ruby's spelling suggestions for these, write and collect, lead
           # nowhere)
@@ -121,6 +123,14 @@ module MB
         'capture_audio(4.bars, on: :bar) (records what plays, the master bus, into a Sample), ' \
           'bounce(graph, 4.bars) (renders a graph offline into a Sample), or clip.bake(echo(...)) (a transform\'s notes written into a clip)'
       }
+      # (live knobs M3 removed mod_scale and mod_sum: their slots are
+      # `around` cables; ux-test of live knobs M3, friction 2, where Ruby
+      # suggested mod_samples): name => what replaced it.  Any receiver (a
+      # voice's `v.mod_scale`, the console's, a node's); help says it too.
+      MOD_SCALE = 'mod_scale is now around: env.around(300, 2.oct) (300 Hz moved up to 2 octaves by env; help :around)'
+      MOD_SUM = 'mod_sum is now around: lfo.around(0.5, 0.2) (0.5 moved by lfo times 0.2), or arithmetic, lfo * 0.2 + 0.5 (help :around)'
+      REMOVED = { mod_scale: MOD_SCALE, mod_octaves: MOD_SCALE, mod_sum: MOD_SUM, modulation_sum: MOD_SUM }.freeze
+
       GUESSES = {
         bake: BAKE_TRACK, freeze_track: BAKE_TRACK,
         attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK, gain: FADER_ON_TRACK, trim: FADER_ON_TRACK, volume: FADER_ON_TRACK, vol: FADER_ON_TRACK, fader: FADER_ON_TRACK,
@@ -485,6 +495,11 @@ module MB
         elsif r.is_a?(Sequence::Duration) && Tone::WAVE_TYPES.include?(name)
           d = RubyValue.to_ruby(r)
           "#{d}.lfo.#{name} (the shape comes after .lfo; #{d}.hz.#{name} is a tone at that rate)"
+        elsif r.is_a?(Numeric) && !r.is_a?(Sequence::Duration) && %i[lfo lfo_hz].include?(name)
+          # (ux-test of live knobs M3, friction 8: `0.3.lfo` typed for a
+          # resonance LFO by habit)
+          n = RubyValue.text(r) rescue r.inspect
+          "#{n}.hz.lfo (an LFO's rate is a frequency: #{n}.hz.lfo; 2.bars.lfo follows the tempo)"
         elsif r.is_a?(Sequence::Duration) && DURATION_SECONDS.include?(name)
           # (fixes-20, a song writer's `2.bars.seconds`; Ruby suggested
           # "send".  Duration#seconds was removed 2026-10-11: `x.seconds`

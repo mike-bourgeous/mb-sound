@@ -52,6 +52,12 @@ module MB
             raise ArgumentError, "Track names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
             session = Session.current
             arr = session.arrangement
+            # (a track whose patch was just refused: his patch's error again,
+            # not the init voice under its name with only "(new)" to say so;
+            # ux-test of live knobs M3, friction 7)
+            if arr.tracks[name].nil? && split(values)[1].nil? && (why = arr.failed_track(name))
+              raise ArgumentError, "#{why}: fix it and run track #{name.inspect} again, or design #{name.inspect}, :init designs the init voice there"
+            end
             # (the track under your hands is a container: its numbers are
             # cells you turn by path; live knobs M1a, Session::Containers)
             was_inner = session.inner_track?(name)

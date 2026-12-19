@@ -1984,6 +1984,17 @@ module MB
         between numbers), and Alt-Up/Alt-Down step it and run the line
         again, landing where the line lands (`help :ui` has the keys).
 
+        A designed track (`design :wah`) has a knob for every number its
+        code gives a filter or an envelope, by path (`knobs :wah` lists
+        them), and arithmetic with numbers is cables around them (its
+        operands turn): with `e = v.env(0.002, 0.3, 0, 0.2)`,
+        `v.hz.saw.lp4(e * 1500 + 250)` is the cutoff knob at 250, `turn
+        :"wah/lp4/cutoff", 400`, and the envelope's amount,
+        `turn :"wah/lp4/cutoff/env.amount", 1800`; `lfo.at(0.1..0.6)` is
+        the knob at the center, 0.35, and the amount half the span, 0.25.
+        `ruby :wah` prints them back as written (`e * 1800 + 400`), and
+        `compare :wah` and `revert :wah` go back to the code's numbers.
+
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,
         `from:` apply to each (`turn :drums, energy: 1, fill: 1, over:
