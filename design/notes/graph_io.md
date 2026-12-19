@@ -183,6 +183,7 @@ input2 = input[0].resample(mode: :libsamplerate_fastest).named("input")
 - 22 `:sf2_dc`: SoundFont instruments remove DC by default (`Sampler::Instrument#dc` `:remove`), printing `dc: :keep` otherwise; `Loader#old_dc_arguments` gives older `sf2(...)` calls given more than a path a `dc: :keep`; `Library::FORMAT` 4 (`@old_dc`); spec: sampler_dc_spec (sampler.md, "DC removal").
 - 23 `:effect_chains`, 27 `:fx_blocks`, 28 `:kit_entries`: track effects and kit entries (Set documents).
 - 25 `:seq_literals`: clips without a recipe as `seq(...)` (Clips).
+- 31 `:entry_variants`: documents may walk `L.inst` to an instrument and call `with`, and a kit entry takes `with` (`Registry::INSTRUMENT_HEADS`, `KIT_NAMES`); set documents print a library track whose definition differs from its entry so (`track :kit, kit, L.kit.tr909.with(tune: -2.0, kick: { decay: 0.4 })`; `Library::Variants.text`, library.md), and a library track's inner cells get no knob lines (an edited named one does, loading as its live value; an edited unnamed one is a warning).
 - 29 `:clip_keys`, 30 `:set_keys`: a seq of notes always prints its key (`seq(F3, A3, key: :f)`, `key: nil` for an atonal one), and set documents say the session key (sequences.md).
 - 10 `:prefader_sends` (buses.md), 11 `:metadata` (metadata.md), 14 `:beat_family` (library.md), 18 `:reverse_marks` (sampler.md, event rows' `{ reverse: true }`), 24 `:sample_release` (sampler.md), 26 `:midi_params` (midi.md).
 
