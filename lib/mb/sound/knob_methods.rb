@@ -109,6 +109,34 @@ module MB
       end
       alias move turn
 
+      # A parameter of the sound a track's code builds (live knobs M1a):
+      # its front panel, as a graph document's `param` lines are (and with
+      # their arguments: a value or a ranged value, +description:+,
+      # +unit:+, ...).  In a track's code it is the track's knob
+      # :"lead/cutoff" (made at the value, kept through a re-run of the
+      # code unless the code changes the number), read where the code
+      # passes it; elsewhere a number that plays the same.  `ruby :lead`
+      # prints a designed track's code with these lines.
+      #
+      #     track :lead do |midi|
+      #       cutoff = param :cutoff, (20.0..20000.0).at(1200.0)
+      #       synth(midi) { |v| v.hz.saw.lp4(v.keytrack.around(cutoff, 0.5.oct)) * v.amp_env }
+      #     end
+      def param(name, value, **options)
+        raise ArgumentError, "param names a parameter with a Symbol and gives its value: param :cutoff, (20.0..20000.0).at(1200.0) (got #{name.inspect})" unless name.is_a?(Symbol)
+        decl = MB::Sound::Param.declare(name, value, **options)
+        track, session = Arrangement::TrackKnobs.current
+        k = session && Arrangement::TrackKnobs.knob_for(session, track, decl)
+        # (the knob itself: each node reading it takes a reader of its own,
+        # as a graph document's param uses do, so a synth's lanes don't
+        # share a Tee of one reader, which would let idle lanes sleep and
+        # sound otherwise)
+        return k if k
+
+        number = MB::Sound::Param.magnitude(decl.default).to_f
+        (decl.unit ? number.constant(unit: decl.unit) : number.constant).named(name.to_s)
+      end
+
       # COMPARE (live knobs M1a; the maintainer's word, 2026-12-18): the
       # edits of a sound you are designing (+name+: a track `design`
       # opened or a named console player, :lead; a section, :"lead/filter";
@@ -121,12 +149,12 @@ module MB
       #     compare :"lead/filter"                 # one section
       #     compare :lead, except: :"lead/cutoff"  # every edit but one
       def compare(name = nil, *rest, except: nil, **kwargs)
-        session = Session.current
-        sound = name.is_a?(Symbol) && rest.empty? && kwargs.empty? && session.container?(Session::Container.normal(name).split('/').first.to_sym)
-        # (anything else is analysis's compare until it becomes `distance`)
-        return super(name, *rest, **kwargs) unless sound || (name.nil? && UI::Design.last)
-        name ||= UI::Design.last
-        session.compare_sound(name, except: except)
+        unless name.nil? || (name.is_a?(Symbol) && rest.empty? && kwargs.empty?)
+          # (analysis's compare is `distance` since live knobs M1a)
+          raise ArgumentError, "compare flips a sound's edits (compare :lead); to measure how far sounds are apart, distance #{[name, *rest].map(&:inspect).join(', ')}"
+        end
+        name ||= UI::Design.last or raise ArgumentError, 'compare names a sound you are designing: compare :lead'
+        Session.current.compare_sound(name, except: except)
       end
 
       # REVERT: puts the parameters of +names+ (sounds, sections, or

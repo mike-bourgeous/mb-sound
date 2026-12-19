@@ -758,6 +758,9 @@ module MB
         read += knob_names_in(clip.param_nodes) if clip.respond_to?(:param_nodes)
         read += @session.knob_readers.reject { |p, _| p == name || p.to_s.start_with?(prefix) }.values.flatten
         read += scene_knob_names
+        # (a live cable's amount rides on the knob the cable moves: kept
+        # while its cable is; live knobs M1a)
+        read += own.flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
         # (the user's: a set document's knob lines while it loads, and
         # knobs that follow a MIDI controller, learned, bound, or waiting
         # to learn; take-friction-3)

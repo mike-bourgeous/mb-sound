@@ -144,8 +144,8 @@ module MB
         # parameter's knob) and the amount (the cable's), each declared with
         # this node's units.
         include Declared
-        param :base, ->(n) { n.base_declaration }, role: :mod, description: 'The value the source moves around'
-        param :amount, ->(n) { n.amount_declaration }, role: :mod, off: 0.0, description: 'How far the source moves it'
+        param :base, ->(n) { n.base_declaration }, role: :mod, place: 0, description: 'The value the source moves around'
+        param :amount, ->(n) { n.amount_declaration }, role: :mod, off: 0.0, place: 1, description: 'How far the source moves it'
 
         # The base: a number or a sampler branch.
         def base = @base

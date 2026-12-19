@@ -163,7 +163,8 @@ module MB
             before = c.undo_state
             knobs = sound_scope(name)[1] unless values.empty?
             knobs.each do |k|
-              v = values.empty? ? k.latest_value : (k.target || k.latest_value)
+              q = k.queued_state # (a value just turned lands on the next frame: where it ends up)
+              v = q[0] == :hold ? q[1] : k.latest_value
               written << k.name unless same_number?(k.cell.defined, v) && k.cables.all?(&:defined)
               k.cell.defined = v
               k.cables.each { |cb| cb.defined = true }

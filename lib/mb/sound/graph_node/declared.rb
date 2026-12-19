@@ -48,7 +48,12 @@ module MB
         class Declaration
           attr_reader :name, :kind, :tier, :role, :off, :reader, :writer, :description
 
-          def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {})
+          # Where the DSL call that makes the node takes this parameter: an
+          # argument index (lp4's cutoff, 0) or a keyword (its resonance:),
+          # so a container prints its values in place (Session::Container#to_ruby).
+          attr_reader :place
+
+          def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil)
             raise ArgumentError, "Unknown tier #{tier.inspect} (#{TIERS.join(', ')})" unless TIERS.include?(tier)
             raise ArgumentError, "Unknown role #{role.inspect} (#{ROLES.join(', ')})" unless ROLES.include?(role)
             @name = name
@@ -61,6 +66,7 @@ module MB
             @writer = writer
             @description = description
             @options = options
+            @place = place || name
             @param = nil
           end
 
@@ -110,12 +116,12 @@ module MB
           # Proc returning one.
           # +options+ go to the Param (+clamp: false+ for times that may
           # be 0 on an exponential range).
-          def param(name, declaration, role:, tier: :live, off: nil, description: nil, read: nil, write: nil, **options)
+          def param(name, declaration, role:, tier: :live, off: nil, description: nil, read: nil, write: nil, place: nil, **options)
             Declared.classes << self unless Declared.classes.include?(self)
             own_declared[name] = Declaration.new(
               name: name, declaration: declaration, kind: :param, tier: tier, role: role, off: off,
               reader: read || default_reader(name), writer: write || default_writer(name), description: description,
-              options: options
+              options: options, place: place
             )
           end
 

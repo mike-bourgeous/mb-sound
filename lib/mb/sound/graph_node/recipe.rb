@@ -828,6 +828,11 @@ module MB
         # The Ruby for +sym+ in +session+, or nil.
         def found_text(sym, session, inputs, seeds)
           arr = session.arrangement
+          # (a track you are designing prints as its code, values in
+          # place: live knobs M1a, Session::Container#to_ruby)
+          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && (code = c.to_ruby)
+            return code
+          end
           return set_piece(arr, sym) if arr.tracks.key?(sym)
           if (nodes = session.player_graph(sym))
             return GraphNode::Recipe::RubyWriter.new(nodes.length == 1 ? nodes[0] : nodes, inputs: inputs, seeds: seeds).to_s

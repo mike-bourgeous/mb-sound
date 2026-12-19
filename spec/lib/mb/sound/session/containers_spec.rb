@@ -1,0 +1,297 @@
+# Live knobs M1a (plan.md section 4): a designed track's and a console
+# player's declared parameters are cells by path, shared by every lane;
+# COMPARE, REVERT, update!, live cables, re-runs, and printing work on
+# them.  The contract's specs (and several of the milestone's flags as
+# checks: no re-plan on a turn or a patch, COMPARE within a block, a re-run
+# never losing an edit unlisted).
+RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
+  RIFF = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4, MB::Sound::E4).n8.loop.named(:riff)
+
+  before do
+    @sessions = []
+    allow(MB::Sound::UI).to receive(:show).and_return(nil)
+    allow(MB::Sound::UI).to receive(:off).and_return(nil)
+    allow(MB::Sound::UI::Design).to receive(:terminal?).and_return(true)
+    MB::Sound::UI::Design.instance_variable_set(:@before, nil)
+    MB::Sound::UI::Design.instance_variable_set(:@last, nil)
+  end
+
+  after do
+    MB::Sound::UI::Inspect.target = nil
+    MB::Sound::UI::Design.instance_variable_set(:@open, false)
+    MB::Sound::UI::Design.instance_variable_set(:@last, nil)
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  # A Session capturing its output, with design :lead on the init voice
+  # playing RIFF (+frames+ rendered).
+  def designed(frames: 3200, size: 800)
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: size)
+    s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: size)
+    @sessions << s
+    run(s) { design :lead, RIFF }
+    s.process_buffer while s.frame < frames
+    [s, out]
+  end
+
+  def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
+
+  def mono(out, from, to) = Numo::DFloat.cast(out.captured[0])[from...to]
+
+  # Counts the playing graphs' re-plans while the block runs: installations
+  # marked stale (a rebuild) and regions compiled.  (A new source's own
+  # Plan.changed calls, an LFO configured as it is made, reach no
+  # installation.)
+  def replans
+    count = 0
+    allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:stale!).and_wrap_original { |m, *a, **k| count += 1; m.call(*a, **k) }
+    allow_any_instance_of(MB::Sound::Plan::Region).to receive(:compile).and_wrap_original { |m, *a, **k| count += 1; m.call(*a, **k) }
+    yield
+    count
+  end
+
+  describe 'paths' do
+    it 'names the init voice\'s parameters by path: the panel, the named filter, its cables, and DSL words' do
+      s, = designed
+      c = s.container?(:lead)
+      paths = c.entries.keys
+      expect(paths).to include(:"filter/drive", :"filter/cutoff", :"filter/cutoff/env.amount", :"filter/cutoff/keytrack.amount",
+                               :"env/attack", :"env/sustain", :"amp_env/release", :cutoff, :glide)
+      expect(c.entry(:"filter/cutoff").knob.name).to eq(:"lead/cutoff") # (the panel's knob: one cell)
+      expect(c.entry(:"filter/cutoff/env.amount").knob.name).to eq(:"lead/fenv")
+      expect(s.knob_named(:"lead/filter/drive").cell).to have_attributes(kind: :named, written: 0.0, defined: 0.0)
+      expect(s.knob_named(:"lead/env/attack").cell.kind).to eq(:role)
+      expect(s.param_knob(:"lead/filter/cutoff")).to equal(s.knob_named(:"lead/cutoff"))
+      expect(s.param_knob(:"lead/env[0]/attack")).to equal(s.knob_named(:"lead/env/attack"))
+      expect { s.param_knob(:"lead/filter/drve") }.to raise_error(ArgumentError, /filter\/drive/)
+    end
+
+    it 'shares one cell among every lane (the first group): one knob, a reader per lane' do
+      s, = designed
+      e = s.container?(:lead).entry(:"filter/drive")
+      lanes = e.nodes.map(&:first).uniq.grep(MB::Sound::GraphNode::FourPole)
+      expect(lanes.length).to be >= 10 # (8 voices + 2 spares)
+      expect(lanes.map { |n| n.cell_of(:drive) }.uniq.length).to eq(1)
+    end
+
+    it 'refuses a lane of another shape (build order is identity)' do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      @sessions << s
+      s.container_track!(:odd)
+      expect {
+        run(s) { track(:odd) { |clip| synth(clip, voices: 2) { |v, i| i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) } } }
+      }.to raise_error(/voice 1 builds other parameters/)
+    end
+
+    it 'leaves tracks nobody designs as they were: numbers stay numbers' do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      @sessions << s
+      run(s) { track :plain, RIFF, :init; bg :plain }
+      2.times { s.process_buffer }
+      expect(s.container?(:plain)).to be_nil
+      expect(s.knob_named(:"plain/filter/drive")).to be_nil
+    end
+  end
+
+  describe 'turning a cell' do
+    it 'lands at the next block with no re-plan (the flag)' do
+      s, out = designed
+      before = s.frame
+      n = replans { run(s) { turn :"lead/filter/drive", 6.db } }
+      expect(n).to eq(0)
+      n = replans { 4.times { s.process_buffer } }
+      expect(n).to eq(0)
+      expect(s.knob_named(:"lead/filter/drive").value).to be_within(1e-12).of(6.db.to_f)
+      expect(mono(out, before, before + 800).abs.max).to be > 0
+    end
+  end
+
+  describe 'live cables' do
+    it 'patches an LFO around a knob without a re-plan, broadcast to every lane, and unwires' do
+      s, = designed
+      n = replans { run(s) { wire :"lead/cutoff", 0.3.hz.lfo, 1.oct } }
+      expect(n).to eq(0)
+      k = s.knob_named(:"lead/cutoff")
+      expect(k.cables.map(&:name)).to eq([:lfo])
+      expect(s.knob_named(:"lead/cutoff/lfo.amount").value).to eq(1.0)
+      n = replans { 8.times { s.process_buffer } }
+      expect(n).to eq(0)
+      expect(k.plan_param_state[0]).to eq(0) # (moving: plans read its span's buffer, every lane the same)
+      run(s) { turn :"lead/cutoff/lfo.amount", 0.5 }
+      run(s) { unwire :"lead/cutoff/lfo" }
+      expect(k.cables).to be_empty
+      run(s) { undo on: :now }
+      expect(k.cables.map(&:name)).to eq([:lfo])
+    end
+  end
+
+  describe 'COMPARE, REVERT, update!' do
+    it 'flips edits to the definition and back within a block, a live cable off with its amount kept, never an undo step' do
+      s, = designed
+      run(s) { turn :"lead/cutoff", 900.hz; turn :"lead/filter/drive", 2.0; wire :"lead/cutoff", 0.3.hz.lfo, 1.oct }
+      4.times { s.process_buffer }
+      steps = s.undo_steps rescue nil
+      line = run(s) { compare :lead }
+      expect(line).to include('2 edits at the definition', '1 live cable off')
+      s.process_buffer
+      expect(s.knob_named(:"lead/cutoff").value).to eq(1200.0)
+      expect(s.knob_named(:"lead/filter/drive").value).to eq(0.0)
+      cb = s.knob_named(:"lead/cutoff").cable(:lfo)
+      expect(cb.on?).to eq(false)
+      expect(cb.amount_value).to eq(1.0)
+      expect(s.undo_steps).to eq(steps) if steps
+      run(s) { compare :lead }
+      s.process_buffer
+      expect(s.knob_named(:"lead/cutoff").value).to eq(900.0)
+      expect(s.knob_named(:"lead/filter/drive").value).to eq(2.0)
+      expect(cb.on?).to eq(true)
+      expect(s.journal.changes.count { |e| e.data.is_a?(Hash) && e.data[:compare] }).to be >= 4 # (takes see it)
+    end
+
+    it 'compares one section, or all but one parameter' do
+      s, = designed
+      run(s) { turn :"lead/cutoff", 900.hz; turn :"lead/attack", 0.05 }
+      2.times { s.process_buffer }
+      run(s) { compare :"lead/filter" }
+      s.process_buffer
+      expect(s.knob_named(:"lead/cutoff").value).to eq(1200.0)
+      expect(s.knob_named(:"lead/attack").value).to eq(0.05)
+      run(s) { compare :"lead/filter" }
+      run(s) { compare :lead, except: :"lead/cutoff" }
+      s.process_buffer
+      expect(s.knob_named(:"lead/cutoff").value).to eq(900.0)
+      expect(s.knob_named(:"lead/attack").value).to be_within(1e-12).of(0.005)
+    end
+
+    it 'reverts one parameter or the sound (an undo step), and update! writes edits into the definition (an undo step)' do
+      s, = designed
+      run(s) { turn :"lead/fenv", 2.5; turn :"lead/filter/drive", 2.0; wire :"lead/cutoff", 0.3.hz.lfo, 1.oct }
+      2.times { s.process_buffer }
+      run(s) { revert :"lead/fenv" }
+      s.process_buffer
+      expect(s.knob_named(:"lead/fenv").value).to eq(2.0)
+      run(s) { undo on: :now }
+      s.process_buffer
+      expect(s.knob_named(:"lead/fenv").value).to eq(2.5)
+      run(s) { update! :lead }
+      drive = s.knob_named(:"lead/filter/drive")
+      expect(drive.cell.defined).to eq(2.0)
+      expect(drive.edited?).to eq(false)
+      expect(s.knob_named(:"lead/cutoff").cable(:lfo).defined).to eq(true)
+      expect(run(s) { compare :lead }).to include('nothing to compare')
+      run(s) { undo on: :now }
+      expect(drive.cell.defined).to eq(0.0)
+      run(s) { update! :lead, cutoff: 600.hz }
+      expect(s.knob_named(:"lead/cutoff").cell.defined).to be_within(1e-9).of(600.0)
+    end
+
+    it 'refuses bind for a designed track\'s live parameter, naming the turn that works' do
+      s, = designed
+      expect { run(s) { bind :lead, lp4: :drive } }.to raise_error(/:"lead\/filter\/drive" is live already.*turn :"lead\/filter\/drive", 0/)
+    end
+  end
+
+  describe 're-runs' do
+    it 'keeps panel and named edits and the live cable, starts unnamed nodes fresh, lets the code win, and lists the rest' do
+      s, = designed
+      run(s) { turn :"lead/cutoff", 900.hz; turn :"lead/filter/drive", 2.0; turn :"lead/env/attack", 0.01; turn :"lead/fenv", 2.5 }
+      run(s) { wire :"lead/cutoff", 0.3.hz.lfo, 1.oct }
+      2.times { s.process_buffer }
+      code = s.container?(:lead).to_ruby
+      changed = code.sub('around(cutoff, 0.5.oct)', 'around(cutoff, 0.6.oct)').sub(/fenv = param\(:fenv, \(0\.0\.\.6\.0\)\.at\(2\.5\)/, 'fenv = param(:fenv, (0.0..6.0).at(3.0)')
+      # (an older file: the code before the edits, the keytrack changed)
+      older = code.sub(/cutoff = 0\.3\.hz\.lfo\.around\((param\(:cutoff, .*?\)), 1(\.0)?\.oct\)$/, 'cutoff = \1')
+                  .sub(/at\(900(\.0)?\)/, 'at(1200.0)').sub('drive: 2.0, ', '').sub(', drive: 2.0', '').sub('v.env(0.01', 'v.env(0.002')
+                  .sub('around(cutoff, 0.5.oct)', 'around(cutoff, 0.6.oct)').sub(/\(0\.0\.\.6\.0\)\.at\(2\.5\)/, '(0.0..6.0).at(2.0)')
+      expect(older).not_to include('lfo')
+      lines = []
+      allow($stdout).to receive(:puts) { |l| lines << l }
+      run(s) { instance_eval(older) }
+      expect(s.knob_named(:"lead/cutoff").value).to eq(900.0)              # panel: kept
+      expect(s.knob_named(:"lead/filter/drive").value).to eq(2.0)          # named: kept
+      expect(s.knob_named(:"lead/cutoff").cable(:lfo)).not_to be_nil       # the cable's target stays
+      s.process_buffer
+      expect(s.knob_named(:"lead/env/attack").value).to eq(0.002)          # unnamed: fresh, listed
+      expect(lines.join("\n")).to include('lead/env/attack', 'turn :"lead/env/attack", 0.01')
+      expect(s.knob_named(:"lead/filter/cutoff/keytrack.amount").value).to eq(0.6)
+      lines.clear
+      run(s) { instance_eval(changed) }
+      s.process_buffer
+      expect(s.knob_named(:"lead/fenv").value).to eq(3.0)                  # the code changed it: the code wins
+      expect(s.knob_named(:"lead/cutoff").cable(:lfo)).to be_nil           # written into the code now
+      expect(lines.join("\n")).to include('cutoff/lfo (in the code now)')
+    end
+
+    it 'starts a console player\'s unnamed parameters fresh when it plays again, listed' do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      @sessions << s
+      run(s) { bg :wah, MB::Sound::Notes.new(RIFF).hz.ramp.lp4(800) }
+      2.times { s.process_buffer }
+      run(s) { turn :"wah/lp4/resonance", 0.5 }
+      2.times { s.process_buffer }
+      lines = []
+      allow($stdout).to receive(:puts) { |l| lines << l }
+      run(s) { bg :wah, MB::Sound::Notes.new(RIFF).hz.ramp.lp4(800) }
+      expect(lines.join("\n")).to include('wah/lp4/resonance', 'turn :"wah/lp4/resonance", 0.5 puts it back')
+    end
+
+    # The flag "a re-run misplaces a carried edit, or drops one unlisted,
+    # even once": random edits, then the same code again (role paths
+    # listed, the rest kept) or with every number changed (the code wins,
+    # every edit listed).
+    it 'never loses an edit unlisted (random edits, 12 rounds)' do
+      rng = Random.new(5)
+      s, = designed
+      c = s.container?(:lead)
+      base = c.to_ruby # (the code before any edit: each round runs it again)
+      12.times do |round|
+        cells = c.knobs.select { |k| k.cell && k.cell.container.equal?(c) && k.name != :"lead/sync" }
+        picked = cells.sample(4, random: rng)
+        picked.each { |k| v = k.range.begin + (k.range.end - k.range.begin) * rng.rand; run(s) { turn k.name, v, smooth: 0 } }
+        2.times { s.process_buffer }
+        edits = picked.to_h { |k| [k.name, k.latest_value] }
+        lines = []
+        allow($stdout).to receive(:puts) { |l| lines << l }
+        run(s) { instance_eval(base) }
+        s.process_buffer
+        edits.each do |name, v|
+          k = s.knob_named(name)
+          kept = (k.latest_value - v).abs <= 1e-9 * [v.abs, 1.0].max
+          listed = lines.join("\n").include?(name.to_s)
+          expect(kept ^ listed).to eq(true), "round #{round}: #{name} at #{k.latest_value}, was #{v}; said: #{lines.inspect}"
+          expect(kept).to eq(k.cell.kept?), "round #{round}: #{name} (#{k.cell.kind}) #{kept ? 'kept' : 'dropped'}"
+        end
+      end
+    end
+  end
+
+  describe 'printing' do
+    it 'prints the designed voice as code with every value in place, and that code plays the same samples' do
+      s, out = designed(frames: 0)
+      run(s) { turn :"lead/cutoff", 900.hz, smooth: 0; turn :"lead/filter/drive", 2.0, smooth: 0; turn :"lead/env/attack", 0.01, smooth: 0 }
+      code = s.container?(:lead).to_ruby
+      expect(code).to start_with('track :lead do |midi|')
+      expect(code).to include('cutoff = param(:cutoff, (20.0..20000.0).at(900.0)', 'drive: 2.0', 'v.env(0.01, fdecay', '.named("filter")')
+      s.process_buffer while s.frame < 64_000
+      a = mono(out, 0, 64_000)
+      s.close # (one Session at a time: open Sessions built together share clip streams)
+
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out2 = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      t = MB::Sound::Session.new(output: out2, realtime: false, buffer_size: 800)
+      @sessions << t
+      t.container_track!(:lead)
+      riff = MB::Sound.seq(MB::Sound::A3, MB::Sound::C4, MB::Sound::E4).n8.loop.named(:riff)
+      run(t) { instance_eval(code); bg :lead, riff }
+      t.process_buffer while t.frame < 64_000
+      b = mono(out2, 0, 64_000)
+      expect(b.abs.max).to be > 0.01
+      expect((a - b).abs.max).to eq(0)
+      expect(t.container?(:lead).to_ruby).to eq(code)
+    end
+  end
+end

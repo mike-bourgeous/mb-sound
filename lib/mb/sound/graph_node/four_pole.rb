@@ -24,7 +24,7 @@ module MB
         # least MIN_LIVE_DRIVE in the modes that always saturate, as #lp4
         # keeps a live drive.
         include Declared
-        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, description: 'Cutoff frequency'
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: 0, description: 'Cutoff frequency'
         param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: 'Resonance (1 at the edge of self-oscillation)'
         param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
           description: 'Saturation level: tanh(drive x) / drive (0 linear)',

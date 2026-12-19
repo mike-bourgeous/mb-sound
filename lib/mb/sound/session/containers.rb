@@ -192,7 +192,7 @@ module MB
                                    'so its knobs can\'t be shared'
             end
           end
-          adopt_keyed(keys, replan: replan)
+          adopt_keyed(keys, replan: replan, order: order)
         end
 
         # The nodes of +roots+' graphs in build order (inputs before the
@@ -287,7 +287,48 @@ module MB
             end
             c.next_written = nil
           end
+          written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
           Rerun.new(name: @name, kept: kept, dropped: dropped)
+        end
+
+        # The live cables the new code now writes ([[knob, cable], ...]):
+        # a map node in the latest build moving the same knob by the same
+        # source and amount (`ruby :lead` prints a live cable in place, so
+        # running that code writes it; the live one then goes).
+        def written_cables(entries, seen)
+          found = []
+          entries.each_value do |e|
+            next unless seen.include?(e.path) && e.path.to_s.end_with?('.amount')
+            e.nodes.each do |m, pname|
+              next unless m.is_a?(GraphNode::MapNode) && pname == :amount
+              k = base_knob(m) or next
+              k.cables.each do |cb|
+                next if found.any? { |_, x| x.equal?(cb) }
+                next unless cb.name.to_s == Container.source_word(m.source) && m.curve == cb.curve
+                amt = m.amount.is_a?(Numeric) ? m.amount : GraphNode::Declared.knob_of(m.amount)&.latest_value
+                next unless amt && same?(amt, cb.amount_value)
+                next unless printed(m.source) == printed(cb.source)
+                found << [k, cb]
+              end
+            end
+          end
+          found
+        end
+
+        # The knob at the bottom of a map node chain's base, or nil.
+        def base_knob(m)
+          b = m.base
+          while (inner = map_node_of(b))
+            b = inner.base
+          end
+          GraphNode::Declared.knob_of(b)
+        end
+
+        # A node's code (for telling sources apart by what they are).
+        def printed(node)
+          GraphNode::Recipe::RubyWriter.new(GraphNode.climb_tee_tree(node)).to_s
+        rescue StandardError
+          node.object_id.to_s
         end
 
         # A new definition (a console player's graph, `bg :wah, ...`
@@ -339,14 +380,30 @@ module MB
         end
 
         def adopt_nodes(order, _lane, replan:)
-          adopt_keyed(keys_for(order), replan: replan)
+          adopt_keyed(keys_for(order), replan: replan, order: order)
+        end
+
+        # The panel's knobs the graph reads anywhere (:"lead/glide" read by
+        # a glide, not a declared parameter yet): entries of their own, so
+        # COMPARE, REVERT, `update!`, and printing see the whole panel.
+        def panel_readers(order)
+          order.each do |n|
+            next unless n.is_a?(GraphNode::Knob::Reader) || n.is_a?(GraphNode::Knob)
+            k = n.is_a?(GraphNode::Knob) ? n : n.knob
+            leaf = k.name.to_s.delete_prefix("#{@name}/")
+            next if leaf == k.name.to_s || leaf.include?('/')
+            next if Arrangement::TrackKnobs.written_value(k).nil? && !k.cell
+
+            note(leaf, :alias, k, n, nil, panel: true)
+          end
         end
 
         # Adopts the keyed declared nodes (see #keys_for): first the nodes
         # that aren't map nodes, each parameter a map node drives naming
         # that chain's cells by its cable path; then map nodes no
         # parameter reached, by their own keys.
-        def adopt_keyed(keys, replan:)
+        def adopt_keyed(keys, replan:, order: nil)
+          panel_readers(order) if order
           done = {}.compare_by_identity
           keys.each do |node, key|
             next if node.is_a?(GraphNode::MapNode)
@@ -436,7 +493,8 @@ module MB
             e = (@entries[path] ||= Entry.new(path: path, kind: kind, knob: knob, nodes: [], declaration: d))
             e.knob = knob
             e.kind = kind
-            e.nodes << [node, d.name] unless e.nodes.any? { |n, p| n.equal?(node) && p == d.name }
+            pname = d&.name
+            e.nodes << [node, pname] unless e.nodes.any? { |n, p| n.equal?(node) && p == pname }
             e.nodes.shift while e.nodes.length > 64 # (old builds' nodes: the latest builds' are what's read)
             @seen << path if @seen && !@seen.include?(path)
           }
