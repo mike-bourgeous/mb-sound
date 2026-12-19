@@ -37,7 +37,21 @@ module MB
         # a parameter a signal drives: nothing to turn there yet), the
         # +nodes+ reading it ([node, param name] pairs, every member's),
         # and the node's declaration.
-        Entry = Struct.new(:path, :kind, :knob, :nodes, :declaration, keyword_init: true)
+        Entry = Struct.new(:path, :kind, :knob, :refs, :declaration, keyword_init: true) do
+          # The nodes reading the path that are still alive ([[node, param
+          # name], ...]): held weakly, so a container never keeps an old
+          # build (a patch check's, a redefined track's) alive.
+          def nodes
+            list = []
+            refs.each { |n, p| list << [n, p == :__panel ? nil : p] }
+            list
+          end
+
+          # Notes +node+ reading the path as parameter +pname+.
+          def note_node(node, pname)
+            refs[node] = pname || :__panel
+          end
+        end
 
         # One thing a re-run couldn't keep (see #rerun!): the +path+, what
         # it was (+was+), what it is now (+now+), +why+, and the console
@@ -71,8 +85,10 @@ module MB
           @name = name.to_sym
           @entries = {}
           @lock = Mutex.new
-          @lane_keys = {}.compare_by_identity
-          @adopted = {}.compare_by_identity # (synths whose lanes were adopted as they built)
+          # (weak: a container never keeps a build alive; research-knobs-s1
+          # found every build's synth kept, 430 KB a lane each)
+          @lane_keys = ObjectSpace::WeakKeyMap.new
+          @adopted = ObjectSpace::WeakKeyMap.new # (synths whose lanes were adopted as they built)
           @seen = nil
           @last_seen = []
           @comparing = nil
@@ -490,12 +506,13 @@ module MB
         def note(path, kind, knob, node, d, panel: false)
           path = Container.normal(path).to_sym
           @lock.synchronize {
-            e = (@entries[path] ||= Entry.new(path: path, kind: kind, knob: knob, nodes: [], declaration: d))
+            unless (e = @entries[path])
+              refs = ObjectSpace::WeakMap.new
+              e = @entries[path] = Entry.new(path: path, kind: kind, knob: knob, refs: refs, declaration: d)
+            end
             e.knob = knob
             e.kind = kind
-            pname = d&.name
-            e.nodes << [node, pname] unless e.nodes.any? { |n, p| n.equal?(node) && p == pname }
-            e.nodes.shift while e.nodes.length > 64 # (old builds' nodes: the latest builds' are what's read)
+            e.note_node(node, d&.name)
             @seen << path if @seen && !@seen.include?(path)
           }
           panel_cell(knob) if panel && knob
