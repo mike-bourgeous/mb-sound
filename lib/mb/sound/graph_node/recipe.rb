@@ -835,7 +835,10 @@ module MB
           # (a kit prints as its line and turns, designed or not: its
           # voices' knobs aren't names Ruby code can declare; ux-test of
           # live knobs M1b, bug 2)
-          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && c.inner && !kit_track?(arr, sym) && (code = c.to_ruby)
+          # (and a track of your own code, designed or not: its params stay
+          # `param` lines inside its block, as you wrote them; ux-test of
+          # live knobs M1b, friction 13)
+          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && (c.inner || own_code_track?(arr, sym)) && !kit_track?(arr, sym) && (code = c.to_ruby)
             return code
           end
           return set_piece(arr, sym) if arr.tracks.key?(sym)
@@ -857,6 +860,13 @@ module MB
           end
           rack = session.racks[sym]
           rack ? GraphIO.dump(rack) : nil
+        end
+
+        # True if track +name+ of +arr+ plays a patch block of its own (no
+        # library entry, no bound literal).
+        def own_code_track?(arr, name)
+          tr = arr.tracks[name] or return false
+          tr.patch && !tr.patch.respond_to?(:literal_bindings) && Arrangement::InstrumentPatch.entry_of(tr.patch).nil?
         end
 
         # True if track +name+ of +arr+ plays a kit entry.

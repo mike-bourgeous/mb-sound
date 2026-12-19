@@ -30,7 +30,12 @@ module MB
           }
           panel.each { |k| knob_nodes[k] = leaf.(k) }
           synth = all.grep(MB::Sound::Synth).first
-          src = synth && GraphNode::Recipe.record_of(synth)&.call&.args&.first
+          call = synth && GraphNode::Recipe.record_of(synth)&.call
+          src = call&.args&.first
+          # (`midi.synth { ... }`: the clip it plays is the receiver; the
+          # track block's midi, not a literal copy of the clip; ux-test of
+          # live knobs M1b, friction 13)
+          src ||= call.receiver if call && !call.receiver.nil? && !call.receiver.is_a?(MB::Sound::Synth)
           inputs = src ? { midi: src } : {}
 
           writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values))

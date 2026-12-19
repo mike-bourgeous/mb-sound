@@ -221,6 +221,17 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       expect(run(s, 'turn :"drums/tune", -2').to_s).to match(/lands .*; rebuilds :drums there/)
     end
 
+    it '13: ruby :name on a track of your own code keeps its param lines in its block' do
+      s = session
+      run(s, 'track(:mine, UX_RIFF) { |midi| cut = param(:cut, (100..5000).at(400)); midi.synth { |v| v.hz.saw.lp4(cut) * v.env(0.01, 0.1, 0.5, 0.2) } }; bg :mine, UX_RIFF')
+      s.process_buffer
+      run(s, 'turn :"mine/cut", 900')
+      s.process_buffer
+      text = printed(s, 'ruby :mine')
+      expect(text).to include("track :mine do |midi|\n  cut = param(:cut, (100..5000).at(900))\n  midi.synth { |v|")
+      expect(text).not_to include('knob(:"mine/cut")')
+    end
+
     it '6: a clip several tracks play is named for none of them' do
       s = session
       shared = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3).n8.loop
