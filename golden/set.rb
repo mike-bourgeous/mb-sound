@@ -75,7 +75,7 @@ module MB::Sound
       clip.synth(voices: 4) { |v|
         cut = v.velocity.around(v.keytrack.around(0.25.hz.lfo.at(400.hz..1600.hz), 0.5.oct), 1.5.oct)
         v.hz.saw.lp4(cut, resonance: 0.45) * v.amp_env(0.005, 0.25, 0.4, 0.15)
-      }.at(-12.db)
+      }.at(-2.db)
     end
     piece :tine_keys, bars: 4, bpm: 96,
       genre: :lofi, covers: 'preset :tine_piano (FM tine, pickup drive) on soft chords' do
