@@ -283,9 +283,8 @@ module MB
 
       # Binds parameter or knob +name+ to the next panel control moved on
       # any MIDI input device (a KRONOS knob, a BCF2000 fader, a
-      # controller on the default input): a set binding in the controller
-      # layer (live knobs M2), over the sound's own cc: and the device's
-      # columns, saved with the set as an `assign` line naming what was
+      # controller on the default input): the set's binding, over the
+      # sound's own cc: and the device's columns, saved with the set as an `assign` line naming what was
       # learned (`assign :"pad/filter/cutoff", cc: 22, input: "KRONOS"`).
       # Play controls (keys, wheels, joystick, pedals) are never learned.
       # A control without a motor picks the value up; one with a motor
@@ -305,9 +304,9 @@ module MB
       end
 
       # Forgets parameter or knob +name+'s MIDI controllers (what #learn
-      # or #assign bound, the knob's own cc: from #bind_cc or its code)
+      # or #assign bound, the knob's own cc: from `knob :cut, cc: 74` or its code)
       # and stops a learn still waiting, so no controller moves it until
-      # #learn, #assign, or #bind_cc gives it one again (the opposite of
+      # #learn, #assign, or `knob ..., cc:` gives it one again (the opposite of
       # #learn; Help::Opposites).  Saved documents then write the knob
       # without its controller.  Returns the knob.
       #
@@ -324,9 +323,9 @@ module MB
       # (a key or a button), with channel: 1-16 for one channel.  A set
       # binding (#learn's, saved as this line), replacing what that
       # address had on that input; +button+ :momentary (on while held) or
-      # :toggle (each press flips) makes a switch of it.  #bind_cc still
-      # gives a knob its own controller (the sound's).  Returns the
-      # binding.
+      # :toggle (each press flips) makes a switch of it.  `knob :cut, cc:
+      # 74` still gives a knob its own controller (the sound's).  Returns
+      # the binding (it prints as this line).
       #
       #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
       #     assign :"lead/sync", cc: 110, input: 'KRONOS', button: :toggle
