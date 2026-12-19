@@ -3265,10 +3265,42 @@ module MB
         an LFO or envelope moves it to, an LFO's shape with a marker at its
         phase, an envelope's playhead; an oscillator with no cheap cycle
         (FM, sync, noise) shows one period of the voice's output.
+
+        A track `design` opens is live all the way in: every number its
+        voice's filters, envelopes, wavetables, glides, and cables hold is
+        a knob by its path, turned at the next block with nothing rebuilt.
+        The panel is the instrument's params (`turn :"lead/cutoff",
+        900.hz`), one zoom in the nodes the code names (`turn
+        :"lead/filter/drive", 2`: the init voice's lp4 is
+        `.named("filter")`) or by their method (`:"lead/env/attack"`; the
+        second lp4 is `lp4[1]`, counting from 0), and a cable written in
+        the code has its amount (`:"lead/filter/cutoff/env.amount"` is the
+        init voice's fenv).  A console player is the same (`bg :wah,
+        ...`, then `turn :"wah/lp4/resonance", 0.5`).  `wire
+        :"lead/cutoff", 0.3.hz.lfo, 1.oct` patches an LFO around a knob
+        (the units pick the curve: octaves in pitch, dB in dB, plain
+        numbers linearly; `unwire :"lead/cutoff/lfo"` takes it out).
+        `compare :lead` puts your edits at the sound's definition and live
+        cables off, and back again (`compare :"lead/filter"` one section,
+        `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
+        goes back to the definition; `update! :lead` makes your edits the
+        definition.  On the control surface: hold COMPARE, REVERT on a
+        column, REV ALL, and hold SAVE to write.  `ruby :lead` prints the
+        voice as code with every value in place (its panel as `param`
+        lines); run it from your file and the track plays it, keeping your
+        edits to the panel and named nodes (a number the new code changes
+        is the code's; what it couldn't keep is listed with the line that
+        puts it back).
       TEXT
-      commands :design, :ui, :knob, :turn, :learn, :bind
+      commands :design, :ui, :knob, :turn, :learn, :bind, :compare, :revert, :update!, :param, :wire, :unwire
       note :sound_design_ui
       see :ui, :knobs, :cue, :presets
+      example 'a console player\'s numbers by path, and a live cable' do
+        bg :try, seq(A2, E2).n8.loop.hz.ramp.at(-14.db).lp4(800, resonance: 0.3)
+        turn :"try/lp4/resonance", 0.6
+        wire :"try/lp4/cutoff", 0.3.hz.lfo, 1.oct
+        compare :try
+      end
     end
 
     Help.topic :hand_tune, 'Hand-tuning a fitted sound', group: :look do

@@ -283,8 +283,9 @@ module MB
         # A named player is a container: its declared parameters become
         # cells (:"wah/lp4/resonance"), and playing it again is a re-run
         # (live knobs M1a; Session::Container)
+        rerun = nil
         if name.is_a?(Symbol) && !name.to_s.include?('/') && !s.arrangement.tracks[name] && !Session::Containers.document_in?(playable.nodes)
-          Session::Container.say(s.container(name).define!(playable.nodes))
+          rerun = Session::Container.say(s.container(name).define!(playable.nodes))
         end
 
         session_command(name, label: "bg #{name.inspect}", kind: :bg) { |session, time|
@@ -295,6 +296,9 @@ module MB
           session.prepare_clips(nodes, land || time || session.send(:launch_time, point, nodes)) if nodes.any?(MIDI::ClipSource)
           added = session.add(playable, at: point, name: name, fade: fade, start_time: point.given? ? nil : time, to: to || :keep, send: send, pre_send: pre_send, pre_mute_send: pre_mute_send)
           Arrangement::TrackKnobs.land(session, landings, land) if land && added
+          # (the new code's numbers land with the new graph: the one playing
+          # until then keeps its own)
+          rerun&.land(session, land || time || session.send(:launch_time, point, nodes)) if added
           added
         }
       end

@@ -62,8 +62,20 @@ module MB
 
         # What a re-run kept (paths of edited cells it carried) and what it
         # couldn't keep (Dropped); #lines says it at the console.
-        Rerun = Data.define(:name, :kept, :dropped) do
+        Rerun = Data.define(:name, :kept, :dropped, :turns) do
+          def initialize(name:, kept:, dropped:, turns: [])
+            super
+          end
+
           def empty? = kept.empty? && dropped.empty?
+
+          # Turns the knobs the new code set (+turns+: [[knob, value], ...])
+          # at whole note +time+, where the new definition lands (now when
+          # nil), so the sound playing until then keeps its values.
+          def land(session, time = nil)
+            turns.each { |k, v| session.turn(k.name, v, start_time: time) }
+            self
+          end
 
           # One line for what was kept, one per thing dropped.
           def lines
@@ -265,9 +277,10 @@ module MB
         # fresh at the new code's values.  Returns a Rerun: what was kept,
         # and what couldn't be (Dropped), each with the line that puts it
         # back.
-        def rerun!
+        def rerun!(defer: false)
           dropped = []
           kept = []
+          turns = []
           seen, entries = @lock.synchronize { [@last_seen.to_set, @entries.dup] }
           entries.each_value do |e|
             k = e.knob
@@ -292,19 +305,20 @@ module MB
               c.written = new
               c.defined = new
               c.next_written = nil
-              @session.turn(k.name, new) unless same?(k.latest_value, new)
+              turns << [k, new] unless same?(k.latest_value, new)
             elsif c.role? && edited
               dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, why: "an unnamed node starts fresh at #{number(c.written)}",
                                      line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
               c.defined = c.written
-              @session.turn(k.name, c.written) unless same?(k.latest_value, c.written)
+              turns << [k, c.written] unless same?(k.latest_value, c.written)
             elsif edited
               kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value)}"
             end
             c.next_written = nil
           end
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
-          Rerun.new(name: @name, kept: kept, dropped: dropped)
+          r = Rerun.new(name: @name, kept: kept, dropped: dropped, turns: turns)
+          defer ? r : r.land(@session)
         end
 
         # The live cables the new code now writes ([[knob, cable], ...]):
@@ -349,12 +363,13 @@ module MB
 
         # A new definition (a console player's graph, `bg :wah, ...`
         # again): adopts +nodes+ as one build and applies the re-run rules
-        # (#rerun!).  Returns the Rerun.
+        # (#rerun!).  Returns the Rerun, whose turns the caller lands where
+        # the new graph lands (Rerun#land).
         def define!(nodes)
           begin_build
           adopt(nodes)
           end_build
-          rerun!
+          rerun!(defer: true)
         end
 
         # What COMPARE flipped, by scope ({ :lead or :"lead/filter" =>
