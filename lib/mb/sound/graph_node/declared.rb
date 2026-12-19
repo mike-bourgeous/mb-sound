@@ -110,6 +110,27 @@ module MB
           @classes ||= []
         end
 
+        # Raises ArgumentError saying where a value for +node+'s declared
+        # parameter +name+ goes, for its reader given one (+given+:
+        # `lp4(1500).resonance(0.3)`, a guess at the console; live knobs
+        # M1a's UX test): the keyword where the node is made, or a turn of
+        # its path while it plays.
+        def self.reader_given(node, name, given)
+          v = given.first
+          shown = MB::Sound::RubyValue.text(v) || v.inspect
+          d = node.declared[name]
+          word = Session::Container.word_of(node)
+          made = d&.place.is_a?(Integer) ? "#{word}'s argument #{d.place + 1}" : "#{word}(..., #{name}: #{shown})"
+          at = node.respond_to?(:container_path) && node.container_path
+          live = if at
+                   "turn #{Session::Name.join(at, name).inspect}, #{shown}"
+                 else
+                   key = node.named? ? node.graph_node_name : word
+                   "on a player named at the console (bg :pad, ...), turn :\"pad/#{key}/#{name}\", #{shown}"
+                 end
+          raise ArgumentError, "#{name} reads the setting; give it where the node is made, #{made}, or while it plays #{live}"
+        end
+
         module ClassMethods
           # Declares a parameter (see the module description): +declaration+
           # is a default or a ranged default (`(0.0..1.0).at(0.2)`), or a

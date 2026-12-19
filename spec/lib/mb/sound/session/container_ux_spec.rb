@@ -185,6 +185,15 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
                                                  'turn :"lead/filter/cutoff/env.amount", 2.oct', 'wire :"lead/filter/drive", 1.hz.lfo, 3.0.db')
     end
 
+    it 'says where a value goes when an lp4\'s reader is given one' do
+      expect { MB::Sound::C3.saw.lp4(1500).resonance(0.3) }.to raise_error(ArgumentError, /resonance reads the setting; give it where the node is made, lp4\(\.\.\., resonance: 0\.3\), or while it plays on a player named at the console \(bg :pad, \.\.\.\), turn :"pad\/lp4\/resonance", 0\.3/)
+      t = live_session
+      run(t) { bg :pad, MB::Sound::C3.saw.lp4(1500).named(:f).at(-18.db) }
+      f = MB::Sound::Session::Container.walk(t.player_graph(:pad)).grep(MB::Sound::GraphNode::FourPole).first
+      expect { f.resonance(0.3) }.to raise_error(ArgumentError, /or while it plays turn :"pad\/f\/resonance", 0\.3\z/)
+      expect(f.resonance).to be_a(MB::Sound::GraphNode::Knob::Reader)
+    end
+
     it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do
       s = designed
       run(s) { turn :"lead/fdecay", 1.n8, smooth: 0 }
