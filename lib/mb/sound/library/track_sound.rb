@@ -9,13 +9,14 @@ module MB
       # the patch leaves out: `:"bass/cutoff"`).
       #
       #     Library::TrackSound.entry(:bass)            # => the Entry it plays
-      #     Library::TrackSound.diff(:bass)             # => { cutoff: [83.0, 220.0] } (saved, now)
-      #     Library::TrackSound.revert(:bass, :cutoff)  # turns it back (one undo step)
       #     Library::TrackSound.save(:bass, bump: true) # :clean_reese_v2 on the save shelf
       #     Library::TrackSound.step(entry, 1)          # the next entry of its kind on its shelf
       #
       # The console's `save :name, :bass` and `save! :name, :bass` save
-      # through #save (Saving.save).
+      # through #save (Saving.save).  What differs from the sound's
+      # definition, and putting it back, are every track's: `compare`,
+      # `revert`, and `update!` on its container (live knobs M1b;
+      # Session::SoundEdits).
       module TrackSound
         module_function
 
@@ -44,14 +45,6 @@ module MB
           e
         end
 
-        # { param => value } of the knobs track +track+'s entry made (the
-        # params its patch left out), as they are now (with changes waiting
-        # for the next frame: Knob#latest_value).
-        def values(track, session: Session.current)
-          e = document_entry(track, verb: 'values', session: session)
-          knobs(track, e, session).to_h { |p, k| [p.name, k.latest_value] }
-        end
-
         # [[Param, Knob], ...] for entry +e+'s params on track +track+.
         def knobs(track, e, session)
           ps = e.params
@@ -59,35 +52,6 @@ module MB
             k = session.knobs[Session::Name.param(track.to_sym, p.name)]
             [p, k] if k && k.latest_value.is_a?(Numeric)
           }
-        end
-
-        # { param => [saved, now] } for the params whose knob on track
-        # +track+ differs from the entry's saved value (relative 1e-9),
-        # each as a plain number; empty when it plays as saved.
-        def diff(track, session: Session.current)
-          e = document_entry(track, verb: 'diff', session: session)
-          knobs(track, e, session).each_with_object({}) { |(p, k), out|
-            saved = Param.magnitude(p.default).to_f
-            now = k.latest_value.to_f
-            out[p.name] = [saved, now] if (now - saved).abs > 1e-9 * [saved.abs, 1.0].max
-          }
-        end
-
-        # Turns the knobs of track +track+ named in +params+ (all of them
-        # when none are given) back to its entry's saved values, as one
-        # change (one undo step; MB::Sound.turn with the track's params).
-        # Returns the { param => value } it turned (empty: nothing to do).
-        def revert(track, *params, session: Session.current)
-          d = diff(track, session: session)
-          unless params.empty?
-            names = params.flatten.map(&:to_sym)
-            unknown = names - values(track, session: session).keys
-            raise ArgumentError, "revert: track #{track.inspect} has no knob #{unknown.map(&:inspect).join(', ')}#{GraphIO.suggest(unknown.first, d.keys)}" unless unknown.empty?
-            d = d.slice(*names)
-          end
-          back = d.transform_values(&:first)
-          Session.with_context(session: session) { MB::Sound.turn(track.to_sym, **back) } unless back.empty?
-          back
         end
 
         # The graph document text of track +track+'s sound: its entry's

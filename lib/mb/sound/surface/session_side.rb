@@ -8,8 +8,10 @@ module MB
       # moves (Session#preview_turn) and one journaled console line when it
       # stops (Session#gesture_line run as the console runs a pane's line:
       # one undo step), the listening level (Session.monitor_gain), and the
-      # library (Library::TrackSound: entry, diff, revert, save, step;
-      # `track`, `audition`).  The mapper calls it; specs give the mapper a
+      # library (Library::TrackSound: entry, save, step; `track`,
+      # `audition`); COMPARE, REVERT, and WRITE are the console's `compare`,
+      # `revert`, and `update!` on the track's container (#run; every track
+      # is one since live knobs M1b).  The mapper calls it; specs give the mapper a
       # stand-in with the same methods.
       class SessionSide
         # One param on a column: +knob+ (the Session knob's name), +label+
@@ -172,11 +174,7 @@ module MB
           return {} unless info && info.track == track
 
           @voices[track] = info.voices
-          entry_params = begin
-            Library::TrackSound.values(track, session: session).keys
-          rescue ArgumentError
-            []
-          end
+          entry_params = entry(track)&.params&.keys || []
           out = Hash.new { |h, k| h[k] = [] }
           seen = {}
           info.nodes.each do |n|
@@ -580,26 +578,18 @@ module MB
         # The library entry track +track+ plays, or nil.
         def entry(track) = Library::TrackSound.entry(track, session: session)
 
-        # { param => [saved, now] } (empty as saved, nil when the track's
-        # sound can't be compared: not a library document).  A designed
-        # track (a container; live knobs M1a): { knob name => [defined,
-        # now] } of its edited cells.
+        # { knob name => [defined, now] } of track +track+'s edited cells
+        # (its container's: the panel, and inner cells once designed;
+        # empty as defined), or nil for no such track.
         def diff(track)
-          if (c = container(track))
-            return c.knobs.select { |k| k.cell && k.edited? }.to_h { |k| [k.name, [k.cell.defined, k.latest_value]] }
-          end
-          Library::TrackSound.diff(track, session: session)
-        rescue ArgumentError
-          nil
+          c = container(track) or return nil
+          c.knobs.select { |k| k.cell && k.edited? }.to_h { |k| [k.name, [k.cell.defined, k.latest_value]] }
         end
 
-        # The Session::Container of track +track+ when it is one (a track
-        # `design` opened), else nil: its COMPARE, REVERT, and WRITE are the
-        # console's `compare`, `revert`, and `update!` on it.
-        def container(track) = track && session.container_track(track)
-
-        # Turns +params+ (all when none) back to the saved values.
-        def revert(track, *params) = Library::TrackSound.revert(track, *params, session: session)
+        # The Session::Container of track +track+ (every track is one: live
+        # knobs M1b), or nil for no such track: its COMPARE, REVERT, and
+        # WRITE are the console's `compare`, `revert`, and `update!` on it.
+        def container(track) = track && session.arrangement.tracks.key?(track) ? session.container_track(track) : nil
 
         # Saves the track's sound: a new entry (always a new name, bump:
         # :always) or over the loaded one
@@ -634,42 +624,20 @@ module MB
           end
         end
 
-        # Live positions of every knob in +names+ (for compare: { name =>
-        # value }), and setting them back (unjournaled).
-        def values(names) = names.to_h { |n| [n, session.knob_named(n)&.latest_value] }
-
-        def restore(values)
-          values.each { |n, v| session.preview_turn(n, v) if v.is_a?(Numeric) }
-        end
-
         # Actions of DESIGN's keys that have nothing to act on for track
         # +track+, and why: [[action, ...], "why"], or nil when every key
-        # acts (surface-friction-3; the maintainer at COMPARE: "what do you
-        # mean there is nothing to compare?").  Saved values exist only for
-        # a graph document preset (Library::TrackSound): without one,
-        # REVERT, RESET, REV ALL, COMPARE, A/B, and SAVE have nothing to act
-        # on; without a library entry, PREV and NEXT neither, nor AUDITION
-        # on a playing track (one that isn't playing plays as `design`
-        # plays it).
+        # acts (surface-friction-3).  COMPARE, REVERT, and WRITE act on
+        # every track (its container: live knobs M1b); without a library
+        # entry PREV and NEXT have nothing to step from, SHIFT + SAVE
+        # nothing to save over, nor AUDITION on a playing track (one that
+        # isn't playing plays as `design` plays it).
         def idle_actions(track)
-          return nil if track.nil? || diff(track)
+          return nil if track.nil? || entry(track)
 
-          baseline = %i[revert reset revert_all compare ab save save_over]
-          if (e = entry(track))
-            [baseline, "#{track} plays #{e.name} (#{e.kind}), which keeps no saved values"]
-          else
-            playing = session.playing_after_queue?(track)
-            [baseline + %i[prev next] + (playing ? %i[audition] : []), "#{track} plays its own patch, not a library preset"]
-          end
+          playing = session.playing_after_queue?(track)
+          [%i[prev next save_over] + (playing ? %i[audition] : []), "#{track} plays its own patch, not a library preset"]
         rescue StandardError
           nil
-        end
-
-        # The saved values of track +track+'s entry params as knob values
-        # ({ knob => value }), for compare.
-        def saved_values(track)
-          d = diff(track) or return {}
-          d.to_h { |param, (saved, _)| [Session::Name.param(track.to_sym, param), saved] }
         end
       end
     end
