@@ -308,7 +308,7 @@ module MB
             unless seen.include?(e.path)
               if k.edited? || c.defined != c.written
                 dropped << Dropped.new(path: Name.join(@name, e.path), was: k.latest_value, now: nil,
-                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
+                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               end
               next
             end
@@ -317,20 +317,20 @@ module MB
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
               if edited && !same?(k.latest_value, new)
-                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, reason: "the code changed it to #{number(new)}",
-                                       line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
+                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, reason: "the code changed it to #{number(new, k)}",
+                                       line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               end
               c.written = new
               c.defined = new
               c.next_written = nil
               turns << [k, new] unless same?(k.latest_value, new)
             elsif c.role? && edited && !@same_sound
-              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written)}",
-                                     line: "turn #{k.name.inspect}, #{number(k.latest_value)}")
+              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
+                                     line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               c.defined = c.written
               turns << [k, c.written] unless same?(k.latest_value, c.written)
             elsif edited
-              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value)}"
+              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value, k)}"
             end
             c.next_written = nil
           end
@@ -430,7 +430,9 @@ module MB
 
         private
 
-        def number(v) = GraphNode::Knob.number(v.is_a?(Numeric) ? MB::M.sigfigs(v, 6) : v)
+        # +v+ as the console types it: in knob +k+'s unit (6.db, 900.hz;
+        # Knob#typed_text), else the number.
+        def number(v, k = nil) = k && v.is_a?(Numeric) ? k.typed_text(v) : GraphNode::Knob.number(v.is_a?(Numeric) ? MB::M.sigfigs(v, 6) : v)
 
         def same?(a, b)
           return a == b unless a.is_a?(Numeric) && b.is_a?(Numeric)

@@ -99,6 +99,26 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
   end
 
   describe 'friction' do
+    it 'shows values in their knob\'s unit in notices, inspect, and clamp messages' do
+      s = designed
+      code = s.container?(:lead).to_ruby # (the code before the edits: run again, it keeps them)
+      expect { run(s) { turn :"lead/filter/drive", 30.db } }.to raise_error(MB::Sound::Param::Error, /turn :"lead\/filter\/drive", 30\.db: limited to 16 /)
+      expect { run(s) { turn :"lead/cutoff", 50000.hz } }.to raise_error(MB::Sound::Param::Error, /turn :"lead\/cutoff", 50000\.hz: limited to 20000\.hz /)
+      run(s) { turn :"lead/filter/drive", 6.db, smooth: 0; turn :"lead/cutoff", 900.hz, smooth: 0 }
+      s.process_buffer
+      expect(s.knob_named(:"lead/filter/drive").inspect).to eq('#<Knob :"lead/filter/drive" 6.db>')
+      expect(s.knob_named(:"lead/cutoff").inspect).to eq('#<Knob :"lead/cutoff" 900.hz>')
+      expect(s.knob_named(:"lead/fenv").inspect).to eq('#<Knob :"lead/fenv" 2.oct>')
+
+      said_text = said { run(s) { instance_eval(code) } }
+      expect(said_text).to include(':lead kept your edits: cutoff 900.hz, filter/drive 6.db')
+    end
+
+    it 'suggests no range below 0 for an exponential knob' do
+      s = designed
+      expect { run(s) { turn :"lead/cutoff", -5 } }.to raise_error(MB::Sound::Param::Error, /limited to 20\.hz \(.*its curve is exponential, so it stays above 0\)/)
+    end
+
     it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do
       s = designed
       run(s) { turn :"lead/fdecay", 1.n8, smooth: 0 }

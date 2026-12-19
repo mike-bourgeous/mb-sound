@@ -1112,9 +1112,17 @@ module MB
           r = k.range
           return if value.between?(r.begin, r.end)
           n = GraphNode::Knob.method(:number)
+          t = k.method(:typed_text) # (in the knob's unit, as typed: 30.db, 50000.hz)
           desc = k.spec.param.description
-          message = "turn #{k.name.inspect}, #{n.(value)}: limited to #{n.(value.to_f.clamp(r.begin, r.end))} (knob #{k.name.inspect} goes #{n.(r.begin)}..#{n.(r.end)}#{"; #{desc}" if desc}; " \
-                    "knob #{k.name.inspect}, #{n.(k.spec.default)}, range: #{widened(r, value)} widens it)"
+          # (an exponential knob can't reach 0 or below: no range widens it
+          # there; ux-test of live knobs M1a)
+          widen = if k.spec.curve == :exp && value <= 0
+                    "its curve is exponential, so it stays above 0"
+                  else
+                    "knob #{k.name.inspect}, #{n.(k.spec.default)}, range: #{widened(r, value)} widens it"
+                  end
+          message = "turn #{k.name.inspect}, #{t.(value)}: limited to #{t.(value.to_f.clamp(r.begin, r.end))} (knob #{k.name.inspect} goes #{n.(r.begin)}..#{n.(r.end)}#{"; #{desc}" if desc}; " \
+                    "#{widen})"
           MB::Sound.live_error(Param::Error.new(message)) unless MB::Sound.live?
           # (every time, for a screen running the turn: the inspector's
           # turn line says "limited to" after the warning's first time;
