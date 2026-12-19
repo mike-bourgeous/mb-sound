@@ -1,0 +1,136 @@
+# Live knobs M3 (plan.md section 5, "the map node behind operators"):
+# operands of written arithmetic are map nodes, so a designed sound's
+# `env * 1500 + 250` and plain `at(lo..hi)` turn (the knob at 250 or at
+# the range's center, the cable's amount 1500 or half the span), print
+# back as written, and play the samples today's Multiplier and Mixer play.
+RSpec.describe('operands as map nodes', :aggregate_failures) do
+  let(:map) { MB::Sound::GraphNode::MapNode }
+  RIFF_M3 = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3).n8.loop.named(:riff)
+
+  before do
+    @sessions = []
+    allow(MB::Sound::UI).to receive(:show).and_return(nil)
+    allow(MB::Sound::UI).to receive(:off).and_return(nil)
+    allow(MB::Sound::UI::Design).to receive(:terminal?).and_return(true)
+  end
+
+  after do
+    MB::Sound::UI::Design.instance_variable_set(:@open, false)
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  # A designed (inner) container adopting while the block builds
+  def designing(&block)
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), realtime: false)
+    @sessions << s
+    c = MB::Sound::Session::Container.new(s, :t, inner: true)
+    MB::Sound::Internal.with_local(:mb_sound_container, c, &block)
+  end
+
+  def lfo = 0.37.hz.lfo.lp4(1000)
+
+  describe 'plain at(lo..hi)' do
+    it 'is a map node everywhere, the same samples as x * half + mid, in plans and in Ruby' do
+      a = 220.hz.saw.lp4(lfo.at(300.3..1777.7))
+      b = 220.hz.saw.lp4(lfo * 738.7 + 1039.0)
+      expect(a.inputs.values.map { MB::Sound::GraphNode.climb_tee_tree(it) }.grep(map)).not_to be_empty
+      expect(Array.new(20) { a.sample(256).to_a }).to eq(Array.new(20) { b.sample(256).to_a })
+    end
+
+    it 'on a tone keeps the range inside the oscillator outside a designed sound' do
+      expect(0.3.hz.lfo.at(400..2000)).to be_a(MB::Sound::Tone)
+      expect(designing { 0.3.hz.lfo.at(400..2000) }).to be_a(map)
+    end
+  end
+
+  describe 'operators with numbers' do
+    it 'build today\'s nodes outside a designed sound' do
+      expect(lfo * 1500).to be_a(MB::Sound::GraphNode::Multiplier)
+      expect(lfo * 1500 + 250).to be_a(MB::Sound::GraphNode::Mixer)
+      expect(250 + lfo).to be_a(MB::Sound::GraphNode::Mixer)
+    end
+
+    it 'are map nodes in a designed sound, x * a + b composed into one' do
+      designing do
+        m = lfo * 1500 + 250
+        expect([m.class, m.spelling, m.base, m.amount]).to eq([map, :ops, 250.0, 1500.0])
+        expect(MB::Sound::GraphNode.climb_tee_tree(m.source)).to be_a(MB::Sound::GraphNode::FourPole)
+        l = (250 + lfo * 1500)
+        expect([l.class, l.base, l.amount]).to eq([map, 250.0, 1500.0]) # (b + x * a composes too: the sum is the same)
+        d = 1 - lfo
+        expect([d.base, d.amount]).to eq([1.0, -1.0])
+        expect((lfo - 3).base).to eq(-3.0)
+        expect((2 * lfo).amount).to eq(2.0)
+      end
+    end
+
+    it 'play the samples today\'s Multiplier and Mixer play' do
+      make = -> { s = 220.hz.saw.lp4(lfo * 1500 + 250, resonance: 1 - 0.2.hz.lfo.lp4(5).at(0.2..0.5)); (s * 0.6 + 330.hz.square * 0.4) * 0.5 }
+      MB::Sound.rewind
+      g = designing { make.() }
+      mine = Array.new(16) { g.sample(128).to_a }.flatten
+      MB::Sound.rewind
+      t = make.()
+      today = Array.new(16) { t.sample(128).to_a }.flatten
+      expect(mine).to eq(today)
+    end
+
+    it 'leave an intermediate x * a usable after composing it (it takes a new branch)' do
+      designing do
+        x = lfo * 2
+        a = x + 1
+        b = x + 10
+        out = (a - b)
+        expect(out.sample(64).to_a).to all(be_within(1e-4).of(-9))
+      end
+    end
+  end
+
+  describe 'a designed track' do
+    def track_session
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.instance_eval {
+          track(:op, RIFF_M3) { |v|
+            e = v.env(0.002, 0.3, 0, 0.2)
+            v.hz.saw.lp4(e * 1500 + 250, resonance: 0.3.hz.lfo.at(0.1..0.6)) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.5
+          }
+          design :op
+        }
+      }
+      4.times { s.process_buffer }
+      s
+    end
+
+    def ruby_text(s)
+      MB::Sound::Session.with_context(session: s) { s.container?(:op).to_ruby }
+    end
+
+    it 'has the operands as cells: the knob and the cable\'s amount, and no cells for arithmetic that drives no parameter' do
+      s = track_session
+      paths = s.container?(:op).entries.keys.map(&:to_s)
+      expect(paths).to include('lp4/cutoff', 'lp4/cutoff/env.amount', 'lp4/resonance', 'lp4/resonance/lfo.amount')
+      expect(paths.grep(/\*|around|\bat\b\//)).to eq([])
+      expect(s.knob_named(:"op/lp4/cutoff").value).to eq(250)
+      expect(s.knob_named(:"op/lp4/cutoff/env.amount").value).to eq(1500)
+      expect(s.knob_named(:"op/lp4/resonance").value).to be_within(1e-9).of(0.35)
+      expect(s.knob_named(:"op/lp4/resonance/lfo.amount").value).to be_within(1e-9).of(0.25)
+    end
+
+    it 'prints turned operands back as written' do
+      s = track_session
+      expect(ruby_text(s)).to include('* 1500 + 250', 'at(0.1..0.6)')
+      MB::Sound::Session.with_context(session: s) {
+        s.turn(:"op/lp4/cutoff", 400)
+        s.turn(:"op/lp4/cutoff/env.amount", 1800)
+        s.turn(:"op/lp4/resonance/lfo.amount", 0.1)
+      }
+      4.times { s.process_buffer }
+      t = ruby_text(s)
+      expect(t).to include('* 1800 + 400', 'at(0.25..0.45)')
+    end
+  end
+end

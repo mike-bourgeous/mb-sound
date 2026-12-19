@@ -565,6 +565,9 @@ module MB
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
+            # (written arithmetic driving no parameter keeps its numbers:
+            # an output level, an AM depth; live knobs M3)
+            next if node.arithmetic?
             node.container_path = Name.join(@name, key)
             adopt_map(node, key, node.named? ? :named : :role, done, replan)
           end

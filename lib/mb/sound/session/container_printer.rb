@@ -133,7 +133,11 @@ module MB
         # in place (see #to_ruby): each declared parameter whose cell this
         # container made, where the call takes it.
         def print_values(o, c)
+          # (`x * a` composed into `x * a + b`: its amount is the composed
+          # node's; live knobs M3)
+          o = o.composed_into if o.is_a?(GraphNode::MapNode) && o.composed_into && c.name == :*
           return c unless o.is_a?(GraphNode::Declared) && o.container_path&.to_s&.start_with?("#{@name}/")
+          return print_arithmetic(o, c) if o.is_a?(GraphNode::MapNode) && o.arithmetic?
 
           args = c.args.dup
           kwargs = c.kwargs.dup
@@ -178,6 +182,41 @@ module MB
             changed = true
           end
           changed ? c.dup.tap { |d| d.args = args; d.kwargs = kwargs } : c
+        end
+
+        # The recorded operator or plain `at(lo..hi)` +c+ of map node +o+
+        # (written arithmetic, live knobs M3) with its cells' values in
+        # place: `* a` its amount, `+ b` and `- b` its base, `at(lo..hi)`
+        # its base minus and plus its amount.
+        def print_arithmetic(o, c)
+          num = ->(v) { v.is_a?(Float) && v == v.round && v.abs < 1e15 ? v.round : MB::M.sigfigs(v, 6) }
+          case c.name
+          when :at
+            b = print_value(o, :base)
+            a = print_value(o, :amount)
+            return c if b.nil? && a.nil?
+            b ||= o.base
+            a ||= o.amount
+            return c unless b.is_a?(Numeric) && a.is_a?(Numeric)
+            r = c.args.first
+            return c if r.is_a?(Range) && written_same?(r.begin, b - a) && written_same?(r.end, b + a)
+            c.dup.tap { |d| d.args = [num.(b - a)..num.(b + a)] }
+          when :*, :+, :-
+            r = c.receiver
+            if c.args.length == 1 && r.is_a?(GraphNode::Constant) && r.instance_variable_get(:@coerced_number)
+              # (a number on the left, `250 + env * 1500`: the receiver)
+              v = print_value(o, c.name == :* ? :amount : :base) or return c
+              return c if written_same?(r.constant, v)
+              return c.dup.tap { |d| d.receiver = GraphNode::Constant.new(num.(v), sample_rate: r.sample_rate) }
+            end
+            return c unless c.args.length == 1 && c.args[0].is_a?(Numeric)
+            v = print_value(o, c.name == :* ? :amount : :base) or return c
+            v = -v if c.name == :-
+            return c if written_same?(c.args[0], v)
+            c.dup.tap { |d| d.args = [num.(v)] }
+          else
+            c
+          end
         end
 
         # The value to print for +o+'s parameter +name+ (its cell's, a

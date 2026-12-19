@@ -9,6 +9,8 @@ module MB
         def +(other)
           return MIDI::Param::Expr.new(:+, self, other) if other.is_a?(MIDI::Param::Base) # (a knob combined with cc(1): a param)
           ArithmeticMethods.check_pitch(:+, self, other)
+          if (m = MapNode.operator(self, :+, other)) then return m end
+          if (n = @coerced_number) && (m = MapNode.left_operator(n, :+, other)) then return m end
           # FIXME: this fails to set up the tee correctly when adding a node on the left; see bin/songs/stereo_drone.rb
           Mixer.new([self, other], sample_rate: self.sample_rate)
         end
@@ -17,6 +19,8 @@ module MB
         def -(other)
           return MIDI::Param::Expr.new(:-, self, other) if other.is_a?(MIDI::Param::Base) # (a knob combined with cc(1): a param)
           ArithmeticMethods.check_pitch(:-, self, other)
+          if (m = MapNode.operator(self, :-, other)) then return m end
+          if (n = @coerced_number) && (m = MapNode.left_operator(n, :-, other)) then return m end
           Mixer.new([self, [other, -1]], sample_rate: self.sample_rate)
         end
 
@@ -50,6 +54,8 @@ module MB
         # Multiplies this node by +other+ (a number or a node; a Multiplier).
         def *(other)
           return MIDI::Param::Expr.new(:*, self, other) if other.is_a?(MIDI::Param::Base) # (a knob combined with cc(1): a param)
+          if (m = MapNode.operator(self, :*, other)) then return m end
+          if (n = @coerced_number) && (m = MapNode.left_operator(n, :*, other)) then return m end
           Multiplier.new([self, other], sample_rate: self.sample_rate)
         end
 
@@ -95,9 +101,9 @@ module MB
               return at_error("A Range for #at needs two real numbers (got #{amplitude.inspect})")
             end
 
-            half = (hi - lo) / 2.0
-            mid = (lo + hi) / 2.0
-            mid == 0 ? self * half : self * half + mid
+            # (live knobs M3: a map node, the knob at the center and the
+            # amount half the span; the same samples as `self * half + mid`)
+            MapNode.at_numbers(self, lo, hi)
 
           when Sequence::Duration
             at_error("#at takes a number, a graph node, or a Range of numbers, not a Duration (#{amplitude})")
@@ -289,7 +295,11 @@ module MB
         # Lets numbers come first in signal arithmetic (`0.5 * node`; a
         # Constant).
         def coerce(numeric)
-          [numeric.constant(sample_rate: self.sample_rate), self]
+          k = numeric.constant(sample_rate: self.sample_rate)
+          # (a number on the left: the Constant's operator makes a map node
+          # in a designed sound; MapNode.left_operator, live knobs M3)
+          k.instance_variable_set(:@coerced_number, numeric) if MapNode.plain_number?(numeric) && MapNode.operands_here?
+          [k, self]
         end
 
         private

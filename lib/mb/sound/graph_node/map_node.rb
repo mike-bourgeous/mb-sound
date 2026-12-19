@@ -47,22 +47,36 @@ module MB
         # :linear, :pitch, or :db.
         attr_reader :curve
 
-        # How the code wrote it: :around, or :at (by its ends; printed back
-        # as `at(lo..hi)`).
+        # How the code wrote it: :around, :at (by its ends; printed back
+        # as `at(lo..hi)`), or :ops (an operator with a number, `env * 1500
+        # + 250`, inside a designed sound: live knobs M3).
         attr_reader :spelling
 
-        # The source (a sampler branch).
-        attr_reader :source
+        # The source (a sampler branch).  A map node whose branch went to
+        # the operator composed from it (`x * a` then `+ b`: one map node,
+        # see .operator) takes a new branch if it is used after all.
+        def source
+          @source ||= @source_node.get_sampler
+        end
+
+        # True for the map node of written arithmetic (a plain `at(lo..hi)`
+        # or an operator with a number, live knobs M3), whose numbers are
+        # cells only where they drive a declared parameter (a cable on its
+        # knob): arithmetic elsewhere (an output level, an AM depth) keeps
+        # its numbers, so a designed sound's listing isn't flooded.
+        def arithmetic? = @arithmetic
 
         # Creates a map node moving +base+ by +source+ times +amount+ (see
         # the class description).  +base+ and +amount+ are numbers, unit
         # values, or nodes.
-        def initialize(source, base:, amount:, curve: nil, spelling: :around)
+        def initialize(source, base:, amount:, curve: nil, spelling: :around, arithmetic: false, branch: nil)
           raise ArgumentError, 'around needs a graph node to move the value (an LFO, an envelope, a key source)' unless source.respond_to?(:sample)
 
           @curve = MapNode.curve_of(amount, curve)
           @spelling = spelling
-          @source = source.get_sampler
+          @arithmetic = arithmetic
+          @source_node = source
+          @source = branch || source.get_sampler
           @sample_rate = @source.sample_rate.to_f
           @base = MapNode.operand(base, 'base', pitch: true)
           @amount = MapNode.operand(amount, 'amount')
@@ -120,11 +134,98 @@ module MB
           value.get_sampler
         end
 
+        # A linear MapNode for +source+.at(+lo+..+hi+) with plain numbers
+        # (live knobs M3; the maintainer's answer, 2026-12-19): the base is
+        # the range's center, the amount half its span, so `lfo.at(400..2000)`
+        # is a cable around a knob at 1200 by 800, the same samples as
+        # `lfo * 800 + 1200` (the same float steps), printed back as written.
+        def self.at_numbers(source, lo, hi)
+          half = (hi - lo) / 2.0
+          mid = (lo + hi) / 2.0
+          new(source, base: mid, amount: half, curve: :linear, spelling: :at, arithmetic: true)
+        end
+
+        # True while a designed sound builds (a container whose every
+        # declared parameter is a cell; Session::Container#inner): there an
+        # operator with a number makes a map node (.operator), so its
+        # operands turn (live knobs M3).  Elsewhere arithmetic builds
+        # today's Multiplier and Mixer (the golden set, songs, kits until
+        # M5 declares their insides).
+        def self.operands_here?
+          defined?(MB::Sound::Session::Container) && !!MB::Sound::Session::Container.current&.inner
+        end
+
+        # True for a plain real number an operator may hold as a cell
+        # (not Complex, not a unit value with its own meaning).
+        def self.plain_number?(x)
+          (x.is_a?(Float) || x.is_a?(Integer) || x.is_a?(Rational)) && x.real? && x.finite?
+        end
+
+        # The map node for +node+ +op+ (:*, :+, :-) +number+ while a designed
+        # sound builds (see .operands_here?), or nil for today's arithmetic.
+        # `x * a` is `x.around(0, a)` and `x + b` is `x.around(b, 1)`
+        # (linear), and `x * a + b` composes into one node, `x.around(b,
+        # a)`: the same float steps as the Multiplier and Mixer they replace
+        # (s × a, then + b), so a designed sound plays as before.  Pitches
+        # (frequency arithmetic warnings) and bundles keep their own rules.
+        def self.operator(node, op, number)
+          return nil unless plain_number?(number) && operands_here?
+          return nil if node.is_a?(MB::Sound::Pitch) && !node.is_a?(MB::Sound::Tone)
+          return nil if node.is_a?(GraphNode::Channels) || !node.respond_to?(:get_sampler)
+
+          c = number.to_f
+          case op
+          when :*
+            new(node, base: 0.0, amount: c, curve: :linear, spelling: :ops, arithmetic: true)
+          when :+, :-
+            c = -c if op == :-
+            if node.is_a?(MapNode) && node.composable?
+              node.composed(c)
+            else
+              new(node, base: c, amount: 1.0, curve: :linear, spelling: :ops, arithmetic: true)
+            end
+          end
+        end
+
+        # True if `self + b` can be one map node with this one's source
+        # and amount (an operator's `x * a`, base 0, nothing reading it yet).
+        def composable?
+          @spelling == :ops && @curve == :linear && @base.is_a?(Numeric) && @base == 0 &&
+            @amount.is_a?(Numeric) && instance_variable_get(:@internal_tee).nil?
+        end
+
+        # `self + b` as one map node (see .operator): the new node takes
+        # this one's branch; this one takes a new branch if used after all.
+        def composed(b)
+          branch = @source
+          @source = nil
+          @composed_into = MapNode.new(@source_node, base: b, amount: @amount, curve: :linear, spelling: :ops, arithmetic: true, branch: branch)
+        end
+
+        # The map node `self + b` composed into (see #composed), or nil:
+        # its amount prints where this one's `* a` was written.
+        attr_reader :composed_into
+
+        # The map node for a number on the left of an operator (+number+
+        # +op+ +node+: `250 + lfo * 1500`, `1 - mix`) while a designed sound
+        # builds, or nil.  GraphNode#coerce made the Constant the operator
+        # was called on (so the recorder prints the number where it was
+        # written); `b - x` is `x × -1 + b`, the float steps of today's Mixer.
+        def self.left_operator(number, op, node)
+          return nil unless node.is_a?(GraphNode) && node.respond_to?(:get_sampler)
+          case op
+          when :+, :* then operator(node, op, number)
+          when :-
+            return nil unless plain_number?(number) && operands_here?
+            return nil if node.is_a?(GraphNode::Channels) || (node.is_a?(MB::Sound::Pitch) && !node.is_a?(MB::Sound::Tone))
+            new(node, base: number.to_f, amount: -1.0, curve: :linear, spelling: :ops, arithmetic: true)
+          end
+        end
+
         # A MapNode for +source+.at(+range+) when +range+ is a Range of
         # frequencies (`400.hz..1600.hz`: its center in pitch, the
         # geometric mean, and half its span in octaves), else nil (plain
-        # ranges stay GraphNode#at's scale and offset until arithmetic
-        # moves to map nodes, plan.md M3).
+        # ranges: .at_numbers).
         def self.at_range(source, range)
           lo = range.begin
           hi = range.end
@@ -191,14 +292,14 @@ module MB
         end
 
         def sources
-          { source: @source, base: @base, amount: @amount }.select { |_, v| v.respond_to?(:sample) }
+          { source: source, base: @base, amount: @amount }.select { |_, v| v.respond_to?(:sample) }
         end
 
         # The next +count+ samples: the base moved by the source times the
         # amount along the curve, or nil once the source (or a node base or
         # amount) ends.
         def sample(count)
-          s = @source.sample(count)
+          s = source.sample(count)
           return nil if s.nil? || s.empty?
 
           n = s.length
@@ -214,6 +315,7 @@ module MB
           t = (t * (amount.is_a?(Numeric) ? fill(amount, n, 0) : amount)).not_inplace!
           case @curve
           when :linear
+            return t if base.is_a?(Numeric) && base == 0 # (x * a alone: no + 0, so -0.0 stays as a Multiplier leaves it)
             t.inplace!
             (t + (base.is_a?(Numeric) ? fill(base, n, 1) : base)).not_inplace!
           else
@@ -235,14 +337,17 @@ module MB
           "#{super} -- #{@spelling} (#{@curve})"
         end
 
+
+
         # Plan layer: the same float steps as #sample (see the class
         # description).
         include Plan::Describable
 
         def plan_describe(p)
-          s = p[@source]
+          s = p[source]
           s = s.real if s.complex?
           t = s * plan_operand(p, @amount)
+          return t if @curve == :linear && @base.is_a?(Numeric) && @base == 0
           return t + plan_operand(p, @base) if @curve == :linear
 
           t = t * p.const(DB_OCTAVES) if @curve == :db
@@ -251,7 +356,7 @@ module MB
         end
 
         def plan_inputs
-          [@source, @base, @amount].select { |v| v.respond_to?(:sample) }
+          [source, @base, @amount].select { |v| v.respond_to?(:sample) }
         end
 
         private

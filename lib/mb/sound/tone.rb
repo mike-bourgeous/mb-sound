@@ -1207,6 +1207,18 @@ module MB
         if amplitude.is_a?(Range) && (mapped = GraphNode::MapNode.at_range(self, amplitude))
           return mapped
         end
+        if amplitude.is_a?(Range) && !@in_or_at && !@started && !phasor? && GraphNode::MapNode.operands_here? &&
+           GraphNode::MapNode.plain_number?(amplitude.begin) && GraphNode::MapNode.plain_number?(amplitude.end)
+          # (live knobs M3: in a designed sound, a cable around a knob at
+          # the range's center, the tone at full scale; elsewhere the
+          # oscillator applies the range itself, as before)
+          configure do
+            @amplitude = 1.0
+            @range = -1.0..1.0
+            @amplitude_set = true
+          end
+          return GraphNode::MapNode.at_numbers(self, amplitude.begin.to_f, amplitude.end.to_f)
+        end
         if amplitude.is_a?(GraphNode)
           return super if @started || phasor? || @in_or_at
           return gain(amplitude) if @out_gain.nil?

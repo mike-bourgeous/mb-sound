@@ -59,9 +59,11 @@ RSpec.describe(MB::Sound::GraphNode::MapNode, :aggregate_failures) do
       expect(src(-1).at(400.hz..1600.hz).sample(1)[0]).to be_within(1e-2).of(400)
     end
 
-    it 'leaves plain ranges as they were (scale and offset)' do
-      expect(src(1).at(400..2000)).not_to be_a(described_class)
-      expect(src(1).at(400..2000).sample(1)[0]).to eq(2000)
+    it 'makes plain ranges a linear map node, the knob at the center and the amount half the span (live knobs M3)' do
+      m = src(1).at(400..2000)
+      expect(m).to be_a(described_class)
+      expect([m.curve, m.spelling, m.base, m.amount, m.arithmetic?]).to eq([:linear, :at, 1200.0, 800.0, true])
+      expect(m.sample(1)[0]).to eq(2000)
     end
   end
 
