@@ -327,12 +327,12 @@ module MB
         # :"lead/filter/cutoff"), case ignored; PATH_SYNONYMS count as
         # their word.  Empty when no last segment is close.
         def path_suggestions(name, candidates, max: 3)
-          leaf = name.to_s.split('/').last.to_s.downcase
+          leaf = Name[name.to_sym].leaf.to_s.downcase
           leaf = PATH_SYNONYMS.fetch(leaf, leaf)
           limit = [1, leaf.length / 3].max
           scored = candidates.map(&:to_s).uniq.filter_map { |c|
             next if c == name.to_s
-            d = DidYouMean::Levenshtein.distance(leaf, c.split('/').last.to_s.downcase)
+            d = DidYouMean::Levenshtein.distance(leaf, Name[c.to_sym].leaf.to_s.downcase)
             [d, c.length, c] if d <= limit
           }
           scored.sort.first(max).map { |_, _, c| c.to_sym }
@@ -1107,7 +1107,7 @@ module MB
         # segment) when there are a few, the nearest by #path_suggestions,
         # and `knobs :owner` when there are many.
         def path_suggestion(name, names)
-          owner = name.to_s.split('/', 2).first
+          owner = Name[name.to_sym].owner
           own = names.select { |n| n.to_s.start_with?("#{owner}/") }
           c = container?(owner.to_sym)
           paths = (own + (c ? c.paths.map { |p| Name.join(owner, p) } : [])).uniq

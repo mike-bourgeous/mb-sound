@@ -104,7 +104,7 @@ module MB
       def unwire(*names, at: nil, on: nil, in: nil)
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
         # (a cable's path typed as a String; other Strings name keyboard sources)
-        names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(n.split('/').first.to_sym) ? n.to_sym : n }
+        names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(Session::Name[n].owner) ? n.to_sym : n }
         cables, names = names.partition { |n|
           n.is_a?(Symbol) && n.to_s.include?('/') && !Session.current.arrangement.tracks[n] &&
             (n.to_s.count('/') >= 2 || Session.current.knob_named(n.to_s.rpartition('/').first.to_sym)&.cable(n.to_s.rpartition('/').last))

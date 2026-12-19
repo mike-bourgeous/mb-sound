@@ -77,7 +77,7 @@ module MB
         end
         return mine unless mine.empty?
 
-        owners = info.keys.filter_map { |k| k.to_s.include?('/') && k.to_s.split('/').first.to_sym }.uniq
+        owners = info.keys.filter_map { |k| n = Session::Name[k]; n.owner unless n.plain? }.uniq
         raise ArgumentError, "knobs #{name.to_sym.inspect}: no knobs under #{name.to_sym.inspect}#{GraphIO.suggest(name.to_sym.inspect, owners.map(&:inspect))} (knobs lists them all)"
       end
 

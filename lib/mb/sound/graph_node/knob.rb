@@ -767,8 +767,8 @@ module MB
         # (#typed_text).
         def typed_shown?
           return true if @cell
-          owner = name.to_s.include?('/') && name.to_s.split('/', 2).first
-          !!(owner && @session.respond_to?(:container?) && @session.container?(owner.to_sym))
+          n = MB::Sound::Session::Name[name]
+          !!(!n.plain? && @session.respond_to?(:container?) && @session.container?(n.owner))
         end
 
         # #latest_value_string in the knob's unit (#typed_text), for a

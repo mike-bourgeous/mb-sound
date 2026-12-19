@@ -644,10 +644,12 @@ module MB
         session = Session.current
         names.each do |n|
           next unless n.is_a?(Symbol) || n.is_a?(String)
-          parent, _, leaf = n.to_s.rpartition('/')
-          owner = parent.split('/', 2).first
-          next if leaf.empty? || !parent.include?('/') || !session.container?(owner.to_sym)
-          k = (session.param_knob(parent.to_sym) rescue nil) or next
+          nm = Session::Name[n.to_sym]
+          parent = nm.base
+          leaf = nm.leaf
+          owner = nm.owner
+          next if parent.nil? || Session::Name[parent].plain? || !session.container?(owner)
+          k = (session.param_knob(parent) rescue nil) or next
           path = k.cable(leaf) ? Session::Name.join(k.name, leaf) : n.to_sym
           MB::Sound.live_error(ArgumentError.new(
             "#{command} #{n.to_sym.inspect}: cables don't #{command} yet; unwire #{path.inspect} removes it, " \
