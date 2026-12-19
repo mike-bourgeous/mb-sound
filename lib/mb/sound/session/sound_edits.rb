@@ -89,12 +89,12 @@ module MB
           key = Container.normal(name).to_sym
           state = c.comparing[key]
           if state.nil?
-            edits = (knobs - keep).select(&:edited?)
+            edits = (knobs - keep).select { |k| edit?(k) }
             cables = (knobs - keep).flat_map { |k| k.cables.select { |cb| cb.on? && !cb.defined } }
             return "compare #{key.inspect}: nothing to compare (it plays as defined)" if edits.empty? && cables.empty?
 
-            live = edits.to_h { |k| [k, k.latest_value] }
-            edits.each { |k| knob_change(k, nil, { value: k.cell.defined, compare: true }) { |kn, f, _| kn.set(k.cell.defined, frame: f) } }
+            live = edits.to_h { |k| [k, edit_value(k)] }
+            edits.each { |k| set_edit(k, k.cell.defined, :compare) }
             change(:compare, key, nil, data: { cables: cables.map { |cb| cb.name } }) { |_t| cables.each { |cb| cb.on = false } } unless cables.empty?
             c.comparing[key] = Compared.new(live: live, cables: cables)
             parts = []
@@ -103,7 +103,7 @@ module MB
             "compare #{key.inspect}: #{parts.join(', ')} (compare #{key.inspect} again returns)"
           else
             c.comparing.delete(key)
-            state.live.each { |k, v| knob_change(k, nil, { value: v, compare: true }) { |kn, f, _| kn.set(v, frame: f) } }
+            state.live.each { |k, v| set_edit(k, v, :compare) }
             change(:compare, key, nil, data: { cables: state.cables.map(&:name) }) { |_t| state.cables.each { |cb| cb.on = true } } unless state.cables.empty?
             "compare #{key.inspect}: back to your edits"
           end
@@ -128,9 +128,8 @@ module MB
               c, knobs = sound_scope(name)
               c.comparing.clear
               knobs.each do |k|
-                if k.edited?
-                  v = k.cell.defined
-                  knob_change(k, nil, { value: v, revert: true }) { |kn, f, _| kn.set(v, frame: f) }
+                if edit?(k)
+                  set_edit(k, k.cell.defined, :revert)
                   turned << k.name
                 end
                 live = k.cables.reject(&:defined)
@@ -172,8 +171,22 @@ module MB
             note_undo_extra(c, before, c.undo_state)
           }
           return "update! #{name.inspect}: nothing new (it plays as defined)" if written.empty?
-          "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition"
+          "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition#{unsaved_note(c, written)}"
         end
+
+        # For `update!`: the written parameters of a library track's
+        # unnamed nodes (+written+, knob names), which a saved set leaves
+        # out (only its panel and named nodes print in its `with`; ux-test
+        # of live knobs M1b, bug 1), as "; not saved with a set: ...".
+        def unsaved_note(c, written)
+          tr = @arrangement&.tracks&.[](c.name) or return ''
+          return '' unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          role = written.select { |n| (k = knob_named(n)) && k.cell&.kind == :role }
+          return '' if role.empty?
+          paths = role.map { |n| n.to_s.delete_prefix("#{c.name}/") }
+          " (#{paths.join(', ')}: #{role.length == 1 ? 'an unnamed node' : 'unnamed nodes'} of a library instrument, not saved with a set; it plays here)"
+        end
+        private :unsaved_note
 
         # A live cable (see GraphNode::Knob::Cable): +source+ moves
         # parameter +path+ around its knob by +amount+, the units picking
@@ -241,7 +254,47 @@ module MB
           container?(name)
         end
 
+        # The value of the last turn of knob +k+ queued for later (a launch
+        # point, a new instrument's knobs landing with it), or nil.
+        def queued_turn_value(k)
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name } }
+          v = c&.entry&.data&.[](:value)
+          v.is_a?(Numeric) ? v : nil
+        end
+
         private
+
+        # The value knob +k+ ends up at: a turn queued for later (a launch
+        # point, a kit tune's rebuild at the bar), else what lands on its
+        # next frame, else its value (ux-test of live knobs M1b, bug 7:
+        # COMPARE and REVERT didn't see a turn that hadn't reached the
+        # audio yet).
+        def edit_value(k)
+          v = queued_turn_value(k)
+          return v unless v.nil?
+          q = k.queued_state
+          q[0] == :hold && q[1].is_a?(Numeric) ? q[1] : k.latest_value
+        end
+
+        # True if knob +k+ (a cell) is or will be away from its definition.
+        def edit?(k)
+          k.edited? || (k.cell && !same_number?(k.cell.defined, edit_value(k)))
+        end
+
+        # Sets knob +k+ to +v+ for COMPARE or REVERT (+why+): a build knob
+        # (a kit's tune) rebuilds the tracks reading it, as a turn of it
+        # does (setting the knob alone changed nothing heard); a turn
+        # queued for later is replaced by one landing with it, so it can't
+        # land over the compare.
+        def set_edit(k, v, why)
+          if @arrangement&.build_knob?(k.name) && !(rebuilds = @arrangement.build_knob_tracks(k.name)).empty?
+            return if same_number?(edit_value(k), v)
+            return @arrangement.turn_build_knob(k, k.spec.clamp(v), rebuilds)
+          end
+          queued = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name && x.time } }
+          time = queued&.time
+          knob_change(k, time, { value: v, why => true }) { |kn, f, _| kn.set(v, frame: f) }
+        end
 
         def same_number?(a, b)
           return a == b unless a.is_a?(Numeric) && b.is_a?(Numeric)

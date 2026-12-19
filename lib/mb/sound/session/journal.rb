@@ -94,7 +94,7 @@ module MB
             case status
             # (a turn a command returns carries what it waits for, by
             # Session::Knobs::SHOWN_WAIT: #turn_shown)
-            when :queued then "#{what} lands #{lands}#{' (queued)' unless data[:shown_soon]}#{fade_text}"
+            when :queued then "#{what} lands #{lands}#{' (queued)' unless data[:shown_soon]}#{"; #{data[:shown_note]}" if data[:shown_note]}#{fade_text}"
             when :landed then "#{what} landed #{lands}#{" (#{data[:shown_note]})" if data[:shown_note]}#{fade_text}"
             when :cancelled then "#{what} cancelled (was for #{lands})"
             when :failed then "#{what} failed at #{lands}: #{data[:error]}"

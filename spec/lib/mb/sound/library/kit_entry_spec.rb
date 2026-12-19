@@ -99,13 +99,16 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
     e = l.kit.tr909.tune(-6).(kick: { decay: 0.8 }).transpose(2)
     expect(e.given).to eq(tune: -6, kick: { decay: 0.8 }, transpose: 2)
     expect(e.given).to eq(l.kit.tr909.transpose(1).(bd: { decay: 0.8 }).transpose(1).tune(-6).given)
-    expect(described_class.text(e)).to eq('L.kit.tr909.tune(-6).transpose(2).(kick: { decay: 0.8 })')
+    expect(described_class.text(e)).to eq('L.kit.tr909.tune(-6).transpose(2).with(kick: { decay: 0.8 })')
     expect(e.inspect).to include('L.kit.tr909.tune(-6).transpose(2)')
     expect(l.kit.tr909.call).to eq(l.kit.tr909)
     expect(l.kit.tr909.tune(35.cents).given[:tune]).to eq(35.cents.semitones)
     expect(e.params[:tune].default).to eq(-6.0)
     expect(e.params[:"kick/decay"].default).to eq(0.8)
-    expect(l.kit.tr909.(kick: { tune: 5000 }).params[:"kick/tune"].range.end).to eq(5000.0) # (widened to hold it)
+    # (a value past the knob's range is refused where it is typed, as a
+    # turn's is limited; ux-test of live knobs M1b, bug 4: widening it left
+    # the knob outside its own range)
+    expect { l.kit.tr909.(kick: { tune: 5000 }) }.to raise_error(ArgumentError, /kick: \{ tune: 5000 \}\): kick\/tune goes 20\.hz\.\.2000\.hz/)
     expect(l.kit.tr909.(kick: { tune: 0.5.hz.lfo.at(40..60) }).params).not_to have_key(:"kick/tune") # (a node plays as given)
 
     expect { l.kit.tr909.(kik: { tune: 1 }) }.to raise_error(ArgumentError, /no :kik voice.*:kick/m)

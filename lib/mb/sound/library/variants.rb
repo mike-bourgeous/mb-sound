@@ -47,7 +47,7 @@ module MB
             if v.is_a?(Hash)
               [k, nested(entry, k, v)]
             elsif panel.key?(k)
-              [k, value(entry, k, v)]
+              [k, in_range(entry, k, panel[k], value(entry, k, v))]
             else
               raise ArgumentError, "#{entry.head_path} has no setting #{k.inspect}#{Library.suggest(k, panel.keys)} " \
                                    "(its panel: #{panel.keys.join(', ')}; a node named in its code takes a Hash: filter: { drive: 6.db })"
@@ -61,6 +61,27 @@ module MB
           return v if v.is_a?(Numeric) && v.real?
           return v if v.is_a?(MB::Sound::Interval) || v.is_a?(MB::Sound::Pitch)
           raise ArgumentError, "#{entry.head_path}.with(#{name}: ...) takes a number or a unit value (900.hz, -6.db, 0.5.oct; got #{v.inspect})"
+        end
+
+        # +v+ (given for +name+, whose Param is +param+), raising
+        # ArgumentError when it is outside the param's range: a `with` value
+        # is where the knob starts, so it stays where the knob can go (a
+        # turn past the range is limited, and says how to widen it; ux-test
+        # of live knobs M1b, bug 4).
+        def in_range(entry, name, param, v)
+          return v unless param.respond_to?(:bounded?) && param.bounded?
+          n = number(v, param)
+          lo = MB::Sound::Param.magnitude(param.range.begin).to_f
+          hi = MB::Sound::Param.magnitude(param.range.end).to_f
+          return v if n.between?(lo - 1e-9 * [lo.abs, 1.0].max, hi + 1e-9 * [hi.abs, 1.0].max)
+
+          t = ->(x) { MB::Sound::GraphNode::Knob.number(x).to_s.then { |nt| param.unit == 'Hz' ? "#{nt}.hz" : nt } }
+          *nodes, leaf = MB::Sound::Session::Name[name.to_sym].parts
+          typed = nodes.reverse.reduce("#{leaf}: #{MB::Sound::RubyValue.text(v) || v.inspect}") { |inner, n| "#{n}: { #{inner} }" }
+          raise ArgumentError, "#{entry.head_path}.with(#{typed}): #{name} goes #{t.(lo)}..#{t.(hi)}" \
+                               "#{" (#{param.description})" if param.description}; give a value there"
+        rescue MB::Sound::Param::Error
+          v
         end
 
         # +h+ (a node's settings, nested for nodes inside nodes) checked.

@@ -77,6 +77,12 @@ module MB
         end
         return mine unless mine.empty?
 
+        # (a track with no knobs: its code declares no param; ux-test of
+        # live knobs M1b, friction 8)
+        if !rest && Session.current.arrangement.tracks.key?(owner.to_sym) && !Session.current.inner_track?(owner.to_sym)
+          raise ArgumentError, "knobs #{name.to_sym.inspect}: #{name.to_sym.inspect} has no knobs (its code declares no param); " \
+                               "design #{name.to_sym.inspect} opens its inner parameters (every number its code wrote) as knobs"
+        end
         owners = info.keys.filter_map { |k| n = Session::Name[k]; n.owner unless n.plain? }.uniq
         raise ArgumentError, "knobs #{name.to_sym.inspect}: no knobs under #{name.to_sym.inspect}#{GraphIO.suggest(name.to_sym.inspect, owners.map(&:inspect))} (knobs lists them all)"
       end
@@ -159,14 +165,18 @@ module MB
       end
 
       # COMPARE (live knobs M1a; the maintainer's word, 2026-12-18): the
-      # edits of a sound you are designing (+name+: a track `design`
-      # opened or a named console player, :lead; a section, :"lead/filter";
-      # one parameter) at their definition, its live cables off; again,
-      # back to the edits.  +except:+ leaves parameters as they are.  A
-      # preview: in the journal and takes, never an undo step.  Returns a
-      # line.
+      # edits of a sound (+name+: any track, a kit or a genre patch too, or
+      # a named console player, :lead; a section, :"lead/filter"; one
+      # parameter) at their definition, its live cables off; again, back
+      # to the edits.  The definition is what its code or library entry
+      # wrote (`L.inst.house_bass.with(cutoff: 300.hz)` on its line), or
+      # what `update!` wrote since.  A turn still on its way (a kit's tune
+      # waits for the bar) counts.  +except:+ leaves parameters as they
+      # are.  A preview: in the journal and takes, never an undo step.
+      # Returns a line.
       #
       #     compare :lead                          # and again to return
+      #     compare :drums                         # a kit's voices and tune
       #     compare :"lead/filter"                 # one section
       #     compare :lead, except: :"lead/cutoff"  # every edit but one
       def compare(name = nil, *rest, except: nil, **kwargs)
@@ -175,7 +185,7 @@ module MB
           # (analysis's compare is `distance` since live knobs M1a)
           raise ArgumentError, "compare flips a sound's edits (compare :lead); to measure how far sounds are apart, distance #{[name, *rest].map(&:inspect).join(', ')}"
         end
-        name ||= UI::Design.last or raise ArgumentError, 'compare names a sound you are designing: compare :lead'
+        name ||= UI::Design.last or raise ArgumentError, 'compare names a sound: compare :lead (a track or a named player)'
         Session.current.compare_sound(name, except: except)
       end
 

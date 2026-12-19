@@ -586,7 +586,11 @@ module MB
             return
           end
           unless o.nil?
-            raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a knob of the panel holds (give it by its panel name)" if GraphNode::Declared.knob_of(v)
+            if (pk = GraphNode::Declared.knob_of(v))
+              # (named: ux-test of live knobs M1b, friction 10)
+              leaf = pk.name.to_s.delete_prefix("#{@name}/")
+              raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
+            end
             if v.is_a?(Numeric)
               k = cell(path, d.param_for(node), o.to_f, kind, base: v.to_f)
               node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
@@ -809,6 +813,12 @@ module MB
         # Every container ({ name => Container }).
         def containers
           @containers_lock.synchronize { @containers.dup }
+        end
+
+        # Takes the container named +name+ out (a refused track's check made
+        # it; Arrangement#track), unless `design` opened it.
+        def forget_container(name)
+          @containers_lock.synchronize { @containers.delete(name.to_sym) unless @container_tracks.include?(name.to_sym) }
         end
 
         # Opens track +name+'s inner parameters from its next build on:

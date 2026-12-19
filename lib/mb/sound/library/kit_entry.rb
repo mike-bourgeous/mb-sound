@@ -100,7 +100,21 @@ module MB
           return entry if settings.empty?
 
           settings = normalize(entry, settings)
+          check_ranges(entry, settings)
           entry.copy(given: Library.deep_freeze(merge(entry.given, settings)))
+        end
+
+        # Raises ArgumentError for a numeric setting of +settings+ (nested,
+        # normalized) outside its knob's range (see Variants.in_range).
+        def check_ranges(entry, settings)
+          flat = MB::Sound::Drums::KitSettings.flatten(settings.except(*OWN))
+          return if flat.empty?
+          params = entry.copy(given: {}).params
+          flat.each do |name, v|
+            prm = params[name] or next
+            next unless (v.is_a?(Numeric) && v.real?) || v.is_a?(MB::Sound::Interval)
+            Variants.in_range(entry, name, prm, v)
+          end
         end
 
         # The entry's knob params with given numbers as their defaults (see
@@ -129,13 +143,15 @@ module MB
         end
 
         # Ruby for +entry+ with its given settings: `L.kit.tr909.tune(-6)`,
-        # `L.kit.tr909.transpose(2).(kick: { decay: 0.8 })`.
+        # `L.kit.tr909.transpose(2).with(kick: { decay: 0.8 })`.
         def text(entry, given = entry.given)
           out = +entry.head_path
           out << ".tune(#{RubyValue.text(given[:tune])})" if given.key?(:tune)
           out << ".transpose(#{RubyValue.text(given[:transpose])})" if given.key?(:transpose)
           rest = given.except(:tune, :transpose)
-          out << ".(#{RubyValue.kwargs(rest) { |x| RubyValue.text(x) || x.inspect }})" unless rest.empty?
+          # (as typed: `.with(...)`; `.(...)` read as a call, playing it;
+          # ux-test of live knobs M1b, friction 2)
+          out << ".with(#{RubyValue.kwargs(rest) { |x| RubyValue.text(x) || x.inspect }})" unless rest.empty?
           out
         end
 
@@ -203,7 +219,16 @@ module MB
 
           machine = (MB::Sound::Drums.design(entry) rescue nil) or return settings
           settings.to_h { |k, v|
-            next [k, v] unless v.is_a?(Hash)
+            unless v.is_a?(Hash)
+              # (a bare number for a voice did nothing and was saved; ux-test
+              # of live knobs M1b, bug 5)
+              if (voice = machine.voice_name(k))
+                known = machine.voices[voice].defaults.keys + MB::Sound::Drums::Machine::COMMON_KNOBS
+                raise ArgumentError, "#{entry.head_path}.with(#{k}: #{RubyValue.text(v) || v.inspect}): #{k} is a voice, which takes its settings as a Hash: " \
+                                     "#{k}: { #{known.first}: #{RubyValue.text(v) || v.inspect} } (its settings: #{known.join(', ')})"
+              end
+              next [k, v]
+            end
 
             voice = machine.voice_name(k)
             unless voice

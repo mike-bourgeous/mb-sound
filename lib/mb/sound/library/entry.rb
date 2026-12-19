@@ -386,7 +386,7 @@ module MB
 
         def to_s
           extra = tags.empty? ? '' : " [#{tags.join(', ')}]"
-          set = given.empty? ? '' : ": #{KitEntry.text(self)}"
+          set = given.empty? ? '' : ": #{kind == :kit ? KitEntry.text(self) : "#{head_path}.with(#{RubyValue.kwargs(given) { |x| RubyValue.text(x) || x.inspect }})"}"
           "#{name} (#{kind}, #{family})#{extra} #{shelf.name}#{set}"
         end
 

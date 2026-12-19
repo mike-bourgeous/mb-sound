@@ -516,6 +516,7 @@ module MB
         hint = "its effects stay through a new #{entry || voice ? 'instrument' : 'patch'}: give fx: with it (fx: :off) or change them first (fx #{name.inspect}, ...)" if fx.equal?(KEEP_FX) && kept
         made = [] # (the knobs the new patch makes or reuses: TrackKnobs.collecting)
         ok = nil
+        knobs_before = @session.knobs.keys
         begin
           TrackKnobs.collecting(made) {
             ok = defer.call {
@@ -523,10 +524,14 @@ module MB
             }
           }
         rescue PatchCheck::PatchError => e
+          forget_failed_build(name, knobs_before, had)
           note_failed_track(name, e)
           raise
         end
-        return note_failed_track(name, @last_patch_error) unless ok
+        unless ok
+          forget_failed_build(name, knobs_before, had)
+          return note_failed_track(name, @last_patch_error)
+        end
         @mutex.synchronize { @failed_tracks.delete(name) }
         # (the knobs named under the track that its new patch doesn't read:
         # dropped with the redefinition, one undo step; take-friction-2)
@@ -974,6 +979,25 @@ module MB
       # Remembers that track +name+'s definition failed with +error+ (a
       # PatchError), so scenes naming it say why (see #scene, #go).
       # Returns nil.
+      # Why track +name+'s last definition was refused (a String), while
+      # no track of that name exists; else nil.
+      def failed_track(name)
+        @mutex.synchronize { @tracks.key?(name) ? nil : @failed_tracks[name] }
+      end
+
+      # Takes out what a refused track's check made (ux-test of live knobs
+      # M1b, bug 6: `knobs :x` listed the init voice's panel after "nothing
+      # was changed"): the knobs named under +name+ that weren't there
+      # before (+knobs_before+, names), and the track's container when the
+      # track didn't exist (+had+ nil).
+      def forget_failed_build(name, knobs_before, had)
+        prefix = "#{name}/"
+        fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
+        @session.forget_knobs(fresh) unless fresh.empty?
+        @session.forget_container(name) if had.nil?
+      end
+      private :forget_failed_build
+
       def note_failed_track(name, error)
         return nil if error.nil?
 
