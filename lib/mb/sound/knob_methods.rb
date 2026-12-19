@@ -56,9 +56,29 @@ module MB
         k
       end
 
-      # Lists the knobs: name => "800 Hz (100..8000 exp) cc74".
-      def knobs
-        Session.current.knob_info
+      # Lists the knobs: name => "800 Hz (100..8000 exp) cc74".  With a
+      # sound's name (a track, a player), or a section's path, only its
+      # knobs:
+      #
+      #     knobs :lead
+      #     knobs :"lead/filter"
+      def knobs(name = nil)
+        info = Session.current.knob_info
+        return info if name.nil?
+
+        path = Session::Container.normal(name)
+        mine = info.select { |k, _| k.to_s.start_with?("#{path}/") }
+        # (a section of a sound you are designing: every path under it,
+        # the panel's knobs it reads included: lead/filter/cutoff)
+        owner, rest = path.split('/', 2)
+        if rest && (c = Session.current.container?(owner.to_sym))
+          under = c.entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rest}/") }
+          mine = under.to_h { |e| [Session::Name.join(owner, e.path), info[e.knob.name]] }.compact.merge(mine)
+        end
+        return mine unless mine.empty?
+
+        owners = info.keys.filter_map { |k| k.to_s.include?('/') && k.to_s.split('/').first.to_sym }.uniq
+        raise ArgumentError, "knobs #{name.to_sym.inspect}: no knobs under #{name.to_sym.inspect}#{GraphIO.suggest(name.to_sym.inspect, owners.map(&:inspect))} (knobs lists them all)"
       end
 
       # Turns knob +name+ (see Session::Knobs#turn): to a number (right

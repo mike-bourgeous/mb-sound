@@ -148,6 +148,16 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect { run(t) { turn :"pad/sw2/frequency", 330 } }.to raise_error(ArgumentError, /\ANo knob :"pad\/sw2\/frequency" \(:pad's knobs: :"pad\/f\/cutoff", :"pad\/f\/resonance", :"pad\/f\/drive"\)\z/)
     end
 
+    it 'lists a sound\'s or a section\'s knobs with knobs :name' do
+      s = designed
+      expect(run(s) { knobs :lead }.keys).to include(:"lead/cutoff", :"lead/filter/drive")
+      expect(run(s) { knobs :lead }.keys).to all(satisfy { |k| k.to_s.start_with?('lead/') })
+      section = run(s) { knobs :"lead/filter" }
+      expect(section.keys).to include(:"lead/filter/cutoff", :"lead/filter/resonance", :"lead/filter/drive", :"lead/filter/cutoff/env.amount")
+      expect(section[:"lead/filter/cutoff"]).to start_with('1200.hz (20..20000 exp)')
+      expect { run(s) { knobs :leed } }.to raise_error(ArgumentError, /knobs :leed: no knobs under :leed \(did you mean :lead\?\)/)
+    end
+
     it 'gives every time of an envelope musical lengths, and a panel time its exponential curve' do
       s = designed
       run(s) { turn :"lead/fdecay", 1.n8, smooth: 0 }
