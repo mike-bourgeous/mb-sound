@@ -130,7 +130,9 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
   # 2026-10-30: "Immediately or within 1 beat if working on sound design")
   describe 'timing in sound design' do
     # The frame where the rebuild +act+ (run after 3200 frames) swapped,
-    # in a Session playing CARRY_LEAD, designing it if +design+.
+    # in a Session playing CARRY_LEAD, designing it if +design+ (from the
+    # start: designing a playing track rebuilds it to open its inner
+    # parameters, which lands before +act+).
     def swap_frame(act, design:)
       MB::Sound.rewind
       out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
@@ -138,8 +140,9 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.track(:lead, &CARRY_LEAD)
         MB::Sound.bg(:lead, CARRY_CLIP)
-        s.process_buffer while s.frame < 3200
         MB::Sound::UI::Design.open(:lead) if design
+        s.process_buffer while s.frame < 3200
+        s.instance_variable_set(:@last_carry, nil)
         act.call(s)
         s.process_buffer while s.frame < 100_000 && s.last_carry.nil?
         entry = s.journal.entries.reverse.find { |e| e.kind == :bg && e.subject == :lead }
@@ -150,12 +153,15 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
       s&.close
     end
 
-    it 'lands a fully carried bind on the next buffer while the track is designed, else at its launch point' do
-      bind = ->(_) { MB::Sound.bind(:lead, lp4: :resonance) }
-      frame, plan = swap_frame(bind, design: true)
+    it 'lands a fully carried rebuild on the next buffer while the track is designed, else at its launch point' do
+      # (designing a playing track rebuilds it to open its inner parameters,
+      # fully carried, on the next buffer; a bind is then refused: its
+      # numbers turn already)
+      redefine = ->(_) { MB::Sound.track(:lead, &CARRY_LEAD) }
+      frame, plan = swap_frame(redefine, design: true)
       expect(plan).to be_full
       expect(frame).to eq(3200) # (the next buffer)
-      frame, = swap_frame(bind, design: false)
+      frame, = swap_frame(->(_) { MB::Sound.bind(:lead, lp4: :resonance) }, design: false)
       expect(frame).to eq(CARRY_SWAP)
     end
 

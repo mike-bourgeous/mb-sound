@@ -735,6 +735,21 @@ module MB
         [graph, clip, entry, voice]
       end
 
+      # Rebuilds playing track +name+ so its inner parameters open now
+      # (`design :bass` on a track already playing:
+      # Session#container_track! takes effect from a build on), carrying
+      # its state: one Session#command, one undo step.  Returns the
+      # Change, or nil when the track isn't there.
+      def open_inner(name)
+        tr = @mutex.synchronize { @tracks[name.to_sym] } or return nil
+        before = undo_state
+        @session.command("design #{tr.name.inspect}") {
+          c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true)
+          @session.note_undo_extra(self, before, undo_state)
+          c
+        }.first
+      end
+
       # Rebuilds track +tr+'s playing graph for its redefined patch block
       # (see #track): one Session#command, one undo step.
       def redefine_patch(tr, before, unread: [])

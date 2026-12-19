@@ -23,6 +23,7 @@ RSpec.describe('the control surface in the controller layer', :aggregate_failure
   end
   after(:each) do
     MB::Sound::SurfaceMethods.reset
+    MB::Sound.close_midi # (the keyboard's live input: left open, a later file's output change reached the default Session through it)
     @unit&.close
     MB::Sound::Jack.close
     MB::Sound::Session.instance_variable_set(:@default, nil)

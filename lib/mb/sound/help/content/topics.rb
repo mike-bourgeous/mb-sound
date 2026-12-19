@@ -1936,7 +1936,7 @@ module MB
         learned (`assign :"pad/filter/cutoff", cc: 24, input: "KRONOS"`;
         type one to name a controller outright, channels counting from 1:
         `assign :cut, nrpn: 129, channel: 16`), and it wins over the
-        sound's own controller (`cc:` in its code, `bind_cc :cut, 74`) and
+        sound's own controller (`cc:` in its code, `knob :cut, cc: 74`) and
         over a device's columns (`help :surface`).  One move turns one
         thing.  A control without a motor picks the value up (it moves
         nothing until it passes where the value is); a motor fader jumps

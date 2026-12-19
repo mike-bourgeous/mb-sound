@@ -283,9 +283,8 @@ module MB
 
       # Binds parameter or knob +name+ to the next panel control moved on
       # any MIDI input device (a KRONOS knob, a BCF2000 fader, a
-      # controller on the default input): a set binding in the controller
-      # layer (live knobs M2), over the sound's own cc: and the device's
-      # columns, saved with the set as an `assign` line naming what was
+      # controller on the default input): the set's binding, over the
+      # sound's own cc: and the device's columns, saved with the set as an `assign` line naming what was
       # learned (`assign :"pad/filter/cutoff", cc: 22, input: "KRONOS"`).
       # Play controls (keys, wheels, joystick, pedals) are never learned.
       # A control without a motor picks the value up; one with a motor
@@ -301,13 +300,16 @@ module MB
         Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
         k = session.knob!(knob_name(name))
-        session.learn(k.name, bits: bits)
+        was = session.controls.learning
+        k = session.learn(k.name, bits: bits)
+        Internal.console_puts(learn_line(session, name, k.name, was)) if MB::Sound.live?
+        k
       end
 
       # Forgets parameter or knob +name+'s MIDI controllers (what #learn
-      # or #assign bound, the knob's own cc: from #bind_cc or its code)
+      # or #assign bound, the knob's own cc: from `knob :cut, cc: 74` or its code)
       # and stops a learn still waiting, so no controller moves it until
-      # #learn, #assign, or #bind_cc gives it one again (the opposite of
+      # #learn, #assign, or `knob ..., cc:` gives it one again (the opposite of
       # #learn; Help::Opposites).  Saved documents then write the knob
       # without its controller.  Returns the knob.
       #
@@ -324,9 +326,9 @@ module MB
       # (a key or a button), with channel: 1-16 for one channel.  A set
       # binding (#learn's, saved as this line), replacing what that
       # address had on that input; +button+ :momentary (on while held) or
-      # :toggle (each press flips) makes a switch of it.  #bind_cc still
-      # gives a knob its own controller (the sound's).  Returns the
-      # binding.
+      # :toggle (each press flips) makes a switch of it.  `knob :cut, cc:
+      # 74` still gives a knob its own controller (the sound's).  Returns
+      # the binding (it prints as this line).
       #
       #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
       #     assign :"lead/sync", cc: 110, input: 'KRONOS', button: :toggle
@@ -342,6 +344,27 @@ module MB
       end
 
       private
+
+      # The line #learn says: what to move, on the devices here, what the
+      # name resolved to when it was a track's (its level), and the learn
+      # it replaced.
+      def learn_line(session, given, name, was)
+        words = { knob: 'knobs', slider: 'sliders', button: 'switches', fader: 'faders', encoder: 'encoders' }
+        where = session.controls.devices.values.map { |d|
+          if d.surface
+            "#{d.name} faders and encoders 1-7"
+          elsif d.profile
+            "#{d.name} #{d.profile.panel.map { |c| words[c.kind] || c.kind.to_s }.uniq.join(', ')}"
+          else
+            "a controller on #{d.name || 'the default input'}"
+          end
+        }
+        where = ['a controller on the default input'] if where.empty?
+        text = +"learn #{name.inspect}: move a panel control (#{where.join('; ')})"
+        text << "; #{given.inspect} is the track's level, #{name.inspect}" if given.is_a?(Symbol) && given != name && name.to_s == "#{given}/level"
+        text << "; stopped learning #{was.inspect}" if was && was != name
+        text
+      end
 
       # A knob name given to a command: a Symbol (a short alias of a knob's
       # full name resolves to it; Session::Knobs#full_knob_name), or a knob.

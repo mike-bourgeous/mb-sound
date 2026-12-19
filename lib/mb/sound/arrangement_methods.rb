@@ -552,8 +552,20 @@ module MB
       # yet are cancelled instead.  Undo is itself undoable with #redo!.
       # Returns what was undone and where it lands.  Also available as
       # #undo_change.
+      #
+      # Bindings (#learn, #assign, #unassign, #unlearn) are not undo steps:
+      # an undo right after them undoes nothing and says so (unlearn or
+      # unassign takes one back); the next undo reaches the change before.
       def undo(count = 1, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
+        skipped = Session.current.binding_changes_since_undo
+        unless skipped.empty?
+          before = Session.current.undo_steps.last
+          return MB::Sound.live_error(ArgumentError.new(
+            "undo: undone nothing: the last changes were bindings (#{skipped.join('; ')}), which undo doesn't step back " \
+            "(unlearn or unassign takes one back)#{"; undo again undoes #{before}" if before}"
+          ))
+        end
         steps = Session.current.undo(count, at: point)
         steps && (steps.length == 1 ? steps.first : steps)
       end

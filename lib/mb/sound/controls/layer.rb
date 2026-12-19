@@ -14,6 +14,8 @@ module MB
       # pair while the input's decoder holds it as one, as a knob's cc:
       # does).
       Binding = Struct.new(:layer, :device, :address, :target, :takeover, :button, :control, :bits, keyword_init: true) do
+        include OneLinePrint
+
         # The Ruby line that makes it (`assign :"pad/cutoff", cc: 74,
         # input: "KRONOS"`), for set documents and listings.
         def to_ruby
@@ -28,6 +30,9 @@ module MB
           from = [device, control ? control.to_s : address.label].compact.join(' ')
           "#{target} <- #{from} (#{layer}#{", #{takeover}" if takeover}#{", #{button}" if button})"
         end
+
+        # The console shows the line that makes it.
+        def inspect = "#<#{to_ruby}>"
       end
 
       # The one controller layer (live knobs M2, plan.md section 1b): every
@@ -87,7 +92,7 @@ module MB
         # track name), +output+ for feedback, +roles+ to re-role controls
         # for the set ({ ribbon: :panel }).  Returns the Device.
         def device(name, profile: nil, follow: nil, output: nil, roles: nil, surface: nil)
-          name = name&.to_s
+          name = device_name(name)
           @lock.synchronize do
             d = @devices[name]&.dup || Device.new(name: name, profile: nil, follow: :notes, output: nil, surface: false)
             d.profile = profile.is_a?(Profile) ? profile : Profile.named(profile) if profile
@@ -117,7 +122,22 @@ module MB
         # Forgets device +name+ (its set bindings stay, for when it comes
         # back).
         def forget_device(name)
-          @lock.synchronize { @devices = @devices.reject { |k, _| k == name&.to_s }.freeze }
+          name = device_name(name)
+          @lock.synchronize { @devices = @devices.reject { |k, _| k == name }.freeze }
+          @slots.clear
+        end
+
+        # The name device or input +name+ goes by here: a device's or a
+        # Session MIDI input's that is the same but for case (MIDI ports
+        # match without case: `surface 'kronos'` is the KRONOS), else
+        # +name+.  Nil for the default input.
+        def device_name(name)
+          return nil if name.nil?
+          n = name.to_s
+          return n if @devices.key?(n)
+          @devices.each_key { |k| return k if k&.casecmp?(n) }
+          @session.midi_inputs.each_key { |k| return k.to_s if k && k.to_s.casecmp?(n) }
+          n
         end
 
         # The set's bindings (learned or assigned), in the order made.
@@ -138,15 +158,22 @@ module MB
         def assign(target, address, device: nil, button: nil, takeover: nil, bits: nil)
           address = Address.from(address)
           raise ArgumentError, "bits: is 7 or nil (got #{bits.inspect})" unless [nil, 7].include?(bits)
-          device = device&.to_s
+          unless [nil, :momentary, :toggle].include?(button)
+            raise ArgumentError, "button: is :momentary (on while held) or :toggle (each press flips) (got #{button.inspect})"
+          end
+          device = device_name(device)
+          check_device!(device)
           ctrl = control_of(device, address)
+          check_panel!(device, address, ctrl)
           b = Binding.new(layer: :set, device: device, address: address, target: target.to_sym,
                           takeover: takeover || (ctrl && (ctrl.motor ? :jump : :pickup)), button: button || ctrl&.button, control: ctrl, bits: bits)
           # (a 14-bit pair named outright: the input decodes it as one from
           # its first value, as a knob's cc: [1, 33] has it)
           @session.midi_inputs[device]&.param_decoder&.pair(address.number) if address.kind == :cc14
           @lock.synchronize do
-            @set = (@set.reject { |x| x.device == device && same_address?(x.address, address) } + [b]).freeze
+            # (one binding a knob on each device: assigning it again on the
+            # same device replaces the last, as a learn again does)
+            @set = (@set.reject { |x| x.device == device && (same_address?(x.address, address) || x.target == b.target) } + [b]).freeze
             reindex
           end
           b
@@ -158,7 +185,8 @@ module MB
           t = target.to_sym
           gone = nil
           @lock.synchronize do
-            gone, keep = @set.partition { |b| b.target == t && (device.nil? || b.device == device.to_s) }
+            dn = device_name(device)
+            gone, keep = @set.partition { |b| b.target == t && (device.nil? || b.device == dn) }
             @set = keep.freeze
             reindex
           end
@@ -231,7 +259,15 @@ module MB
           return unless t == :cc || t == :param || t == :bend || t == :channel_pressure || t == :note_on || t == :note_off
           ctrl = dev&.profile&.control_for(e, decoder)
           role = ctrl ? ctrl.role : default_role(e, decoder, dev)
-          return unless role == :panel
+          unless role == :panel
+            # (a play control moved while a learn waits: said once, with
+            # the re-role that makes it learnable; keys are just playing)
+            if @learning && ctrl && ctrl.kind != :keys && name
+              once([:learn_play, name, ctrl.id], "#{ctrl.name || ctrl.id} is a play control on #{name}, so learn passes it by; " \
+                                                 "surface #{name.inspect}, roles: { #{ctrl.id}: :panel } makes it learnable")
+            end
+            return
+          end
 
           addr = Address.of(e)
           if (l = @learning) && (l[1].nil? || f >= l[1]) && (learned = ctrl ? ctrl.address : learned_address(e, addr, decoder, l[2]))
@@ -294,9 +330,11 @@ module MB
         def lines
           out = @devices.values.map { |d|
             n = d.profile ? "#{d.profile.panel.length} panel, #{d.profile.play.length} play controls" : 'no profile'
-            "#{d.name || '(default input)'}: #{n}; panel follows #{d.follow.inspect}#{' (surface)' if d.surface}"
+            now = (d.follow == :notes || d.follow == :design) && !d.surface ? focus_track(d, fresh: true) : nil
+            follows = d.follow == :notes && !d.surface && now.nil? ? ':notes (no track armed on it)' : "#{d.follow.inspect}#{" (#{now.inspect})" if now}"
+            "#{d.name || '(default input)'}: #{n}; panel follows #{follows}#{' (surface)' if d.surface}"
           }
-          out.concat(@set.map(&:to_ruby))
+          out.concat(@set.map { |b| b.device.nil? || @devices.key?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
           out << "learning #{learning.inspect}: move a panel control" if learning
           out
         end
@@ -308,7 +346,13 @@ module MB
         def surface_event(name, e)
           l = @learning or return false
           d = @devices[name.to_s] or return false
-          return false unless e.type == :move && (e.control&.fader? || e.control&.encoder?) && e.control.index <= 7 # (column 8: the master)
+          return false unless e.type == :move || e.type == :press
+          unless (e.control&.fader? || e.control&.encoder?) && e.control.index <= 7 # (column 8: the master)
+            once([:learn_surface, name.to_s, e.control&.id], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders 1-7 " \
+                                                             "(fader 8 is the master; its keys are the frame's)") if e.control
+            return false
+          end
+          return false unless e.type == :move
           c = d.profile&.control?(e.id) or return false
           assign(l[0], c.address, device: d.name)
           @lock.synchronize { @learning = nil if @learning.equal?(l) }
@@ -339,6 +383,39 @@ module MB
         end
 
         def state(device, address) = (@state[[device, address.key]] ||= {})
+
+        # Raises for device +name+ when it is no device here but one is
+        # nearly it (a typo: `input: 'KRONSO'`); a name nothing is near
+        # waits for its device (a set loaded before its devices come).
+        def check_device!(name)
+          return if name.nil? || @devices.key?(name) || @devices.empty?
+          known = @devices.keys.compact
+          near = DidYouMean::SpellChecker.new(dictionary: known).correct(name)
+          return if near.empty?
+          raise ArgumentError, "no device #{name.inspect} (devices: #{known.map(&:inspect).join(', ')}); did you mean #{near.first.inspect}?"
+        end
+
+        # Raises when +address+ on device +name+ is a play control (it plays
+        # the armed track, so a binding there never moves): one of its
+        # profile's play controls, a key, or on a device without a profile
+        # (the default input) a note, bend, or pressure.  A device not here
+        # yet can't be checked.
+        def check_panel!(name, address, ctrl)
+          d = @devices[name]
+          return if name && d.nil?
+          dn = name || 'the default input'
+          if ctrl&.play?
+            raise ArgumentError, "#{address.label} is #{dn}'s #{ctrl.name || ctrl.id}, a play control (it plays the armed track): " \
+                                 "assign takes panel controls; surface #{name.inspect}, roles: { #{ctrl.id}: :panel } re-roles it for the set"
+          end
+          return if ctrl || !%i[note bend pressure].include?(address.kind)
+          return if d&.profile && address.kind != :note
+          what = address.kind == :note ? 'a key' : address.label
+          if d&.profile
+            return unless d.profile.controls.any? { |c| c.play? && c.address.kind == :note }
+          end
+          raise ArgumentError, "#{address.label} on #{dn} is #{what}, which plays the armed track: assign takes panel controls (knobs, sliders, faders, switches)"
+        end
 
         def same_address?(a, b) = a.key == b.key && (a.channel.nil? || b.channel.nil? || a.channel == b.channel)
 
@@ -440,7 +517,7 @@ module MB
           when :notes
             # (once a span on the render thread: Arrangement#armed takes its lock)
             armed = fresh ? @session.arrangement.armed : (@span_armed ||= @session.arrangement.armed)
-            armed.each { |track, input| return track if input&.to_s == d.name }
+            armed.each { |track, input| return track if input && d.name && input.to_s.casecmp?(d.name) }
             nil
           when :design
             defined?(UI::Inspect) ? UI::Inspect.shown_track(@session) : nil
