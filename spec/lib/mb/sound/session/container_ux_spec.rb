@@ -91,7 +91,7 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       run(s) { wire :"pad/f/cutoff", 0.25.hz.lfo, 2.oct }
       s.process_buffer
       code = said { run(s) { ruby :pad } }
-      expect(code).to eq("bg :pad, (C3.saw + E3.saw.named(:sw2)).lp4(400.0).named(:f).at(-18.db)\nwire :\"pad/f/cutoff\", 0.25.hz.lfo, 2.0.oct")
+      expect(code).to eq("bg :pad, (C3.saw + E3.saw.named(:sw2)).lp4(400).named(:f).at(-18.db)\nwire :\"pad/f/cutoff\", 0.25.hz.lfo, 2.0.oct")
 
       # (local variables first, the bg line on the last expression)
       run(s) { a = MB::Sound::C3.saw.lp4(900); bg :dly, (a + a.delay(0.1)).at(-18.db) }

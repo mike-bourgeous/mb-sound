@@ -209,7 +209,11 @@ module MB
         def attach_cell(name, cell, node = cell.get_sampler)
           d = declared.fetch(name)
           raise ArgumentError, "#{graph_node_name}'s #{name} is an option: it takes no cell" unless d.writer
-          instance_exec(node, &d.writer)
+          # (unrecorded: the cell is the container's, not a call the code
+          # made, so the node still prints as written, `env(0.002, 0.3, 0,
+          # 0.2)`, not with `.set_time(:attack, knob(...))` chains; ux-test of
+          # live knobs M3, friction 6 and bug 3)
+          Recipe.quietly { instance_exec(node, &d.writer) }
           (@declared_cells ||= {})[name] = cell
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)
           self

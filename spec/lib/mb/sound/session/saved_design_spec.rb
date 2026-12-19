@@ -1,0 +1,124 @@
+require 'open3'
+require 'json'
+
+# A set saved with a designed track (its inner numbers cells, turned),
+# loaded in a fresh console: it plays and turns as saved, COMPARE and
+# REVERT go back to the code's numbers, and `ruby` prints what plays
+# (ux-test of live knobs M3, bugs 2 and 3: the reload played the code's
+# numbers with its knobs connected to nothing until `design` again, and
+# COMPARE and REVERT had nothing to go back to).
+#
+# The load runs in a new Ruby process: in the process that saved the set
+# the container is still alive, which is why a same-process reload passed.
+RSpec.describe('a saved set with designed tracks, reloaded in a fresh process', :aggregate_failures) do
+  RIFF_SAVED = MB::Sound.seq(MB::Sound::A2, MB::Sound::C3, MB::Sound::E3, MB::Sound::G3).n8.loop.named(:riff)
+
+  before do
+    allow(MB::Sound::UI).to receive(:show).and_return(nil)
+    allow(MB::Sound::UI).to receive(:off).and_return(nil)
+    allow(MB::Sound::UI::Design).to receive(:terminal?).and_return(true)
+  end
+
+  after do
+    MB::Sound::UI::Design.instance_variable_set(:@open, false)
+    @session&.close
+    MB::Sound.rewind
+  end
+
+  # Saves a set with track :a designed: its lp4 cutoff turned from the
+  # code's 300 to 5000 and its envelope's release from 0.2 to 0.5.
+  def save_designed_set(path)
+    MB::Sound.rewind
+    @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+    MB::Sound::Session.with_context(session: @session) {
+      MB::Sound.instance_eval {
+        track(:a, RIFF_SAVED) { |v| v.hz.saw.lp4(300) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.5 }
+        design :a
+      }
+    }
+    4.times { @session.process_buffer }
+    MB::Sound::Session.with_context(session: @session) {
+      @session.turn(:"a/lp4/cutoff", 5000)
+      @session.turn(:"a/amp_env/release", 0.5)
+    }
+    4.times { @session.process_buffer }
+    File.write(path, MB::Sound::GraphIO.dump(@session.arrangement, name: 'saved_design'))
+    File.read(path)
+  end
+
+  # Loads the set at +path+ in a new Ruby process and reports what plays.
+  CHILD = <<~'RUBY'
+    require 'mb/sound/dsl'
+    require 'json'
+    MB::Sound::UI.define_singleton_method(:show) { |*_a, **_k| nil }
+    $cap = []
+    MB::Sound::NullOutput.prepend(Module.new { def write(d); $cap << d.map { |c| c.to_a.dup }; super; end })
+    # (500-frame buffers: 96 make one whole loop of the riff, 1 s, so
+    # levels compare whatever note each measurement starts on)
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 500)
+    rms = ->(n) {
+      $cap.clear
+      n.times { s.process_buffer }
+      x = $cap.flat_map(&:first)
+      Math.sqrt(x.sum { it * it } / x.size)
+    }
+    out = {}
+    $stdout = StringIO.new
+    MB::Sound::Session.with_context(session: s) {
+      MB::Sound.instance_eval {
+        preset ARGV[0]
+        bg :a
+      }
+      4.times { s.process_buffer }
+      out['saved'] = rms.(96)
+      out['cutoff'] = s.knob_named(:"a/lp4/cutoff").value
+      c = s.container?(:a)
+      out['cell'] = !!c&.entry(:"lp4/cutoff")&.knob&.cell
+      out['ruby'] = c.to_ruby
+      MB::Sound.instance_eval { compare :a }
+      4.times { s.process_buffer }
+      out['compared'] = [s.knob_named(:"a/lp4/cutoff").value, s.knob_named(:"a/amp_env/release").value]
+      out['compared_rms'] = rms.(96)
+      MB::Sound.instance_eval { compare :a }
+      4.times { s.process_buffer }
+      out['back'] = [s.knob_named(:"a/lp4/cutoff").value, s.knob_named(:"a/amp_env/release").value]
+      MB::Sound.instance_eval { turn :"a/lp4/cutoff", 300; turn :"a/amp_env/release", 0.2 }
+      4.times { s.process_buffer }
+      out['turned_rms'] = rms.(96)
+      MB::Sound.instance_eval { turn :"a/lp4/cutoff", 5000 }
+      MB::Sound.instance_eval { revert :a }
+      4.times { s.process_buffer }
+      out['reverted'] = [s.knob_named(:"a/lp4/cutoff").value, s.knob_named(:"a/amp_env/release").value]
+    }
+    $stdout = STDOUT
+    puts "RESULT #{JSON.generate(out)}"
+  RUBY
+
+  it 'plays and turns as saved, COMPAREs and REVERTs to the code, and prints what plays' do
+    path = tmp_path('presets/saved_design.mbg.rb')
+    FileUtils.mkdir_p(File.dirname(path))
+    text = save_designed_set(path)
+    expect(text).to include('lp4(300)') # (the code as written: the turn is the knob line's)
+    expect(text).to include('at(5000.hz)')
+    expect(text).not_to include('set_time') # (the envelope's cells print as the code wrote it)
+
+    script = tmp_path('child.rb')
+    File.write(script, CHILD)
+    env = { 'MB_SOUND_USER_PRESETS' => File.dirname(path), 'MB_SOUND_PRESETS' => File.dirname(path) }
+    out, status = Open3.capture2e(env, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), script, path)
+    expect(status).to be_success, out
+    r = JSON.parse(out[/^RESULT (.*)$/, 1] || '{}')
+
+    expect(r['cutoff']).to eq(5000)
+    expect(r['cell']).to eq(true)
+    expect(r['ruby']).to include('lp4(5000)')
+    expect(r['ruby']).to include('amp_env(0.01, 0.1, 0.7, 0.5)')
+    expect(r['compared']).to eq([300, 0.2])
+    expect(r['back']).to eq([5000, 0.5])
+    expect(r['reverted']).to eq([300, 0.2])
+    # (the saved 5000 plays: louder than the code's 300, which COMPARE and
+    # a turn to 300 both reach)
+    expect(r['saved']).to be > r['compared_rms'] * 1.2
+    expect(r['turned_rms']).to be_within(r['compared_rms'] * 0.02).of(r['compared_rms'])
+  end
+end
