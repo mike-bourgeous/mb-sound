@@ -409,6 +409,7 @@ module MB
           @inputs = {}
           Session.with_context(session: @session, **issuing_context) do
             bind_params
+            reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
             @document.clocks.each { |n, spec| @session.define_clock(n, spec[:base], speed: spec[:speed] || 1) }
             fresh_limits!
@@ -437,6 +438,30 @@ module MB
           @document.session = @session
           @loaded = true
           @document
+        end
+
+        # Opens again the block tracks the set saved designed (`design :a`:
+        # every inner number a cell): a track whose name owns knob lines
+        # below one of its nodes (:"a/lp4/cutoff", a cell's path; the
+        # track's own knobs are one level down, :"a/cutoff") builds with
+        # cells again, each reading its knob line's value (what was saved
+        # plays and turns) with the code's number as its definition (COMPARE
+        # and REVERT go back to the code; on a re-run the code wins).
+        # Before, it played the code's numbers with its knobs connected to
+        # nothing until `design` again (ux-test of live knobs M3, bugs 2-3).
+        def reopen_designed(body)
+          names = @document.params.filter_map { |n, spec| n.to_s if spec[:knob] }
+          return if names.empty?
+
+          body.each do |s|
+            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track && s.block.is_a?(Prism::BlockNode)
+            arg = s.arguments&.arguments&.first
+            next unless arg.is_a?(Prism::SymbolNode)
+
+            prefix = "#{arg.unescaped}/"
+            cells = names.select { |n| n.start_with?(prefix) && n.delete_prefix(prefix).include?('/') }
+            @session.container_track!(arg.unescaped).saved!(cells) unless cells.empty?
+          end
         end
 
         # The time, batch, and source of the context a set document loads

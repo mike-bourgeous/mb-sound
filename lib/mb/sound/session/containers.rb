@@ -116,6 +116,16 @@ module MB
           @comparing = nil
           @cables = []
           @same_sound = false
+          @saved = Set.new
+        end
+
+        # Notes knobs a set document's knob lines made for this container's
+        # cells (+names+: :"a/lp4/cutoff", a designed track saved; the
+        # loader's #reopen_designed): the build makes each a cell at the
+        # code's number with the knob's value live, unnamed nodes' too.
+        def saved!(names)
+          @lock.synchronize { names.each { |n| @saved << n.to_s } }
+          self
         end
 
         # Runs the block (a save playing the entry it just wrote,
@@ -710,9 +720,12 @@ module MB
           k = @session.knob_named(kname)
           if k
             c = k.cell
-            if c.nil? && kind != :role && Arrangement::TrackKnobs.written_value(k).nil?
+            saved = c.nil? && @lock.synchronize { @saved.delete?(kname.to_s) }
+            if c.nil? && (kind != :role || saved) && Arrangement::TrackKnobs.written_value(k).nil?
               # (a set document's knob line for the path: the live value of
-              # a cell the track's build now makes; live knobs M1b)
+              # a cell the track's build now makes; live knobs M1b; an
+              # unnamed node's too when the set saved the track designed,
+              # ux-test of live knobs M3, bugs 2-3)
               k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
               return k
             end
