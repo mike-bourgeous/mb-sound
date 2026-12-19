@@ -299,6 +299,18 @@ module MB
         # sending one step per click turns it across in 128 clicks.
         PARAM_STEP = 1/128r
 
+        @controller_generation = 0
+        class << self
+          # Counts changes to any knob's own controller (cc:, bits:, a
+          # stream it listens to): the controller layer keeps its list of
+          # the sound's bindings until it moves (Controls::Layer).
+          attr_reader :controller_generation
+
+          # Notes a change to a knob's controller (see
+          # .controller_generation).
+          def controllers_changed! = @controller_generation += 1
+        end
+
         # Reads a knob for one consumer (see Knob#get_sampler): the values of
         # the buffer its Session is rendering, or (outside a Session) the
         # next frames by its own count.
@@ -578,6 +590,7 @@ module MB
           @follow_range = nil
           @cc = @spec.cc
           @bits = @spec.bits
+          Knob.controllers_changed! if @cc
           @midi = nil
           @learning = nil
           @learn_bits = nil
@@ -645,6 +658,7 @@ module MB
           [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
           if options.key?(:cc) || options.key?(:bits)
             @cc = @spec.cc
+            Knob.controllers_changed!
             @bits = @spec.bits
             pair_on_source
           end
@@ -1092,6 +1106,7 @@ module MB
             @picked_up = false
             @cc_position = nil
           }
+          Knob.controllers_changed!
           pair_on_source
           self
         end
@@ -1133,6 +1148,7 @@ module MB
         def cc=(number)
           number = MIDI::ParamNumber.of(number)
           @lock.synchronize { @cc = number; @bits = nil if number.is_a?(MIDI::ParamNumber); @learning = false; @picked_up = false; @cc_position = nil }
+          Knob.controllers_changed!
           pair_on_source
         end
 
@@ -1142,6 +1158,7 @@ module MB
         def bits=(bits)
           cc, b = Spec.bits_of(@cc, bits)
           @lock.synchronize { @cc = cc; @bits = b; @picked_up = false; @cc_position = nil }
+          Knob.controllers_changed!
           pair_on_source
           bits
         end
