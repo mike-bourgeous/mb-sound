@@ -142,7 +142,9 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       run(l) { compare :lead }
       blocks(l, 2)
       expect(cb.on?).to eq(false)
-      expect(cb.lanes.map { |ln| ln.amount.plan_param_state.to_a }.uniq).to eq([[1.0, 0.0]])
+      expect(cb.lanes.map { |ln| ln.amount.on? }.uniq).to eq([false])
+      # (the lanes read since: held at 0 for plans; an older build's lanes, never read, fade when they are)
+      expect(cb.lanes.map { |ln| ln.amount.plan_param_state.to_a }).to include([1.0, 0.0])
       expect(l.knob_named(:"lead/around/base/velocity.amount").value).to be_within(1e-9).of(0.3)
       run(l) { compare :lead }
       blocks(l, 2)

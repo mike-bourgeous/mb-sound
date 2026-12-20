@@ -23,6 +23,9 @@ module MB
 
           def plan_param_state = @st
 
+          # True unless switched off (see #on=; it may still be fading).
+          def on? = @target == 1.0
+
           # True while it fades (from or to off).
           def fading? = @level != @target
 
