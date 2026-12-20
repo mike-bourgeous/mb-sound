@@ -57,9 +57,10 @@ module MB
 
         class << self
           # True: realtime Sessions start their AudioStats when their render
-          # thread starts (bin/sound.rb sets it for the console unless
-          # MB_SOUND_AUDIO_STATS=0).  False by default: scripts, renders,
-          # and specs measure nothing unless asked.
+          # thread starts (bin/sound.rb sets it for the console with
+          # MB_SOUND_AUDIO_STATS=1: off by default while the copies cost the
+          # render thread over 1% of a buffer).  False by default: scripts,
+          # renders, and specs measure nothing unless asked.
           attr_accessor :console
         end
         self.console = false
