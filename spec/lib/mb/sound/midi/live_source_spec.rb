@@ -289,7 +289,8 @@ RSpec.describe(MB::Sound::MIDI::LiveSource, :aggregate_failures) do
 
     it 'opens and closes its own MIDI::Input' do
       fake = FakeLiveInput.new
-      expect(MB::Sound::MIDI::Input).to receive(:new).with(connect: 'Launchkey', api: :alsa).and_return(fake)
+      # (by name, through the port its source shares: MIDI::Input::Share)
+      expect(MB::Sound::MIDI::Input).to receive(:shared).with(connect: 'Launchkey', api: :alsa).and_return(fake)
       src = MB::Sound::MIDI::LiveSource.new(connect: 'Launchkey', api: :alsa)
       expect(src.input).to equal(fake)
       src.close
@@ -383,7 +384,7 @@ RSpec.describe(MB::Sound::MIDI::LiveSource, :aggregate_failures) do
 
     it 'opens a live stream with Stream.live' do
       fake = FakeLiveInput.new
-      expect(MB::Sound::MIDI::Input).to receive(:new).with(connect: 'keys').and_return(fake)
+      expect(MB::Sound::MIDI::Input).to receive(:shared).with(connect: 'keys').and_return(fake)
       stream = MB::Sound::MIDI::Stream.live(connect: 'keys', timing: :asap, latency: 0.01)
       expect(stream.source.timing).to eq(:asap)
 

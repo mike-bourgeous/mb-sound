@@ -101,7 +101,9 @@ module MB
           raise ArgumentError, "Unknown MIDI timing #{timing.inspect} (#{TIMINGS.join(', ')})" unless TIMINGS.include?(@timing)
 
           @owned = input.nil?
-          @input = input || Input.new(connect: connect, **input_options)
+          # (a source opened by name shares its port with every other
+          # opener of that source: Input::Share)
+          @input = input || Input.shared(connect: connect, **input_options)
           @output = output
           if latency
             latency = Length.seconds(latency)
