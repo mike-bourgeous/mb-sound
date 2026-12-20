@@ -28,6 +28,21 @@ RSpec.describe(MB::Sound::Param::Scale, :aggregate_failures) do
     expect(down.value(1 / 3.0)).to be_within(1e-12).of(0.5)
   end
 
+  it 'puts a value at or past 0 on an exp span at the end nearer 0 (knobs-fixes-1: an attack of 0 s)' do
+    t = described_class.new(lo: 0.0001, hi: 10.0, curve: :exp)
+    expect(t.position(0.0)).to eq(0.0)
+    expect(t.position(-1.0)).to eq(0.0)
+    expect(described_class.new(lo: 10.0, hi: 0.0001, curve: :exp).position(0.0)).to eq(1.0)
+    expect(described_class.new(lo: -0.0001, hi: -10.0, curve: :exp).position(0.0)).to eq(0.0)
+    expect(t.position(Numo::DFloat[0.0, 0.0001, 10.0]).to_a).to eq([0.0, 0.0, 1.0])
+    expect(t.position(0.00005)).to be < 0 # (a positive value below the span: still beyond it)
+    # (a ramp out of 0 starts at the span's bottom, finite)
+    k, a, b = t.ramp_terms(0.0, 1.0)
+    expect([k, a, b].all?(&:finite?)).to eq(true)
+    expect(t.between(0.0, 1.0, 0.0)).to be_within(1e-12).of(0.0001)
+    expect(t.between(0.0, 1.0, 1.0)).to be_within(1e-9).of(1.0)
+  end
+
   it 'gives ramps the knob_ramp kernel\'s terms, and #between their values' do
     k, a, b = exp.ramp_terms(300.0, 2400.0)
     r = Math.log(8000.0 / 150.0)

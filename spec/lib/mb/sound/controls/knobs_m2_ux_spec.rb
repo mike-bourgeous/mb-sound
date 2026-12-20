@@ -224,7 +224,7 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     s.controls.device('KRONOS', profile: kronos)
     st = MB::Sound::Session.with_context(session: s) { MB::Sound.surface.status }
     expect(st).to start_with("controllers:\n  KRONOS: ")
-    expect(st.lines.last).to start_with('surface: none connected')
+    expect(st).not_to include('none connected') # (no surface asked for: none said; knobs-fixes-1)
   end
 
   it 'friction 9: help keeps the space before a Symbol in its prose' do

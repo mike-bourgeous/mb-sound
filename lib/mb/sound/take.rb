@@ -59,7 +59,13 @@ module MB
       # +raised+ is the error the line raised to the prompt, as one line of
       # text (.raised_text; set by #note_raised, nil if none).  Only
       # #save_debug writes it (`# raised: TypeError: ...`; ux-friction-12).
-      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, keyword_init: true)
+      #
+      # +from+ says what ran a line that wasn't typed ('surface': the
+      # control surface's gesture or key; 'ui key l': a screen key), or
+      # nil for a typed one: saved as a `# from: surface` comment under the
+      # line (knobs-fixes-1, so a take tells typed lines apart; a replay
+      # ignores it).
+      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, :from, keyword_init: true)
 
       # Commands that play in the foreground or show things (they would
       # block or draw during a replay), skipped by replays: lines that start
@@ -293,7 +299,7 @@ module MB
       # Starts recording a console line (Pry's :before_eval hook).  Returns
       # the Line, or nil for a blank line (Enter on nothing changes nothing,
       # so takes leave it out; ux-friction-1: his take kept three).
-      def begin_line(code)
+      def begin_line(code, from: nil)
         if code.to_s.strip.empty?
           Session.set_context_fields(take_line: nil)
           Output.line_began(self, nil)
@@ -301,7 +307,7 @@ module MB
         end
         line = @mutex.synchronize {
           Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
-                   held: session.pause_held_frames, started: MB::U.clock_now)
+                   held: session.pause_held_frames, started: MB::U.clock_now, from: from&.to_s&.freeze)
         }
         @mutex.synchronize { @lines << line }
         @printed_lock.synchronize do
@@ -392,10 +398,10 @@ module MB
       end
 
       # Evaluates +code+ in +binding+ as a console line (for scripts and
-      # specs that perform without Pry, and the UI's lines).  Returns the
-      # result.
-      def line(code, binding)
-        l = begin_line(code)
+      # specs that perform without Pry, and the UI's lines; +from+ what ran
+      # it, see Line).  Returns the result.
+      def line(code, binding, from: nil)
+        l = begin_line(code, from: from)
         binding.eval(code)
       ensure
         finish_line(l)
@@ -593,6 +599,7 @@ module MB
           printed_between(out, between, seqs[l.id]) if printed
           if l.skipped
             out << "  # skipped (foreground): #{l.code.lines.first.to_s.strip}\n"
+            out << "  # from: #{l.from}\n" if l.from
             took_line(out, l) if printed
             printed_lines(out, by_line[l.id]) if printed
             next
@@ -604,6 +611,7 @@ module MB
           out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}\n"
           l.code.each_line { |c| out << "    #{c.chomp}\n" }
           out << "  RUBY\n"
+          out << "  # from: #{l.from}\n" if l.from
           took_line(out, l) if printed
           printed_lines(out, by_line[l.id]) if printed
         end

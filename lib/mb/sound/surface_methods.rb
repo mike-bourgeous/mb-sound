@@ -294,10 +294,26 @@ module MB
             raise ArgumentError, "follow: #{follow.inspect} is no track (:notes, :design, or a track: #{tracks.map(&:inspect).join(', ')})" \
                                  "#{"; did you mean :#{near.first}?" unless near.empty?}"
           end
-          d = Session.current.controls.device(name, profile: profile, follow: follow, roles: roles)
-          Internal.console_puts("#{name}: #{d.profile ? "#{d.profile.panel.length} panel controls, #{d.profile.play.length} play" : 'no profile'}; its panel follows #{d.follow.inspect}" \
-                                "#{d.profile&.notes.to_a.map { |l| "\n  #{l}" }.join}") if MB::Sound.live?
-          d
+          Session.current.controls.device(name, profile: profile, follow: follow, roles: roles)
+          # (what it is and follows: the value `surface 'KRONOS', ...` returns
+          # shows it, DeviceView)
+        end
+
+        # What `surface 'KRONOS', ...` returns for a keyboard (or any
+        # controller-layer device): the console, shown as that device's
+        # lines alone (M2 friction: `surface 'KRONOS', follow: :design`
+        # printed the BCF2000's whole status too).  `surface` alone still
+        # shows everything.
+        class DeviceView < SimpleDelegator
+          def initialize(console, name)
+            super(console)
+            @device = name
+          end
+
+          def status = Session.current.controls.device_lines(@device).join("\n")
+          def inspect = status
+          def to_s = status
+          def pretty_print(q) = q.text(status)
         end
 
         # The controller layer's profile for surface profile +pr+ (a
@@ -464,9 +480,18 @@ module MB
         def status
           layer = Session.current.controls.lines
           layer = layer.empty? ? '' : "controllers:\n#{layer.map { |l| "  #{l}" }.join("\n")}\n"
-          return "#{layer}surface: none connected (surface \"BCF2000\" connects one; help :surface)" unless @link
+          unless @link
+            # (no surface: the controllers alone, a "none connected" only
+            # when nothing else is here or a surface was asked for and is
+            # off; knobs-fixes-1, his "Why does it say 'none connected'?")
+            return 'surface: none connected (surface "BCF2000" connects one; help :surface)' if layer.empty? && !@args
+            return layer.chomp unless @args
+
+            return "#{layer}surface: #{@args[:name]} not connected (surface #{@args[:name].to_s.inspect} connects it again)"
+          end
 
           m = @link.model.snapshot
+          return short_status(m, layer) if set_up?
           lines = ["surface: #{@link.profile.name} on #{@link.name}#{' (gone: the port or bridge ended)' if @link.ended?}" \
                    "#{"; setup FAILED: #{@setup_failed[0, 160]} (no mapping runs; surface.reload tries again)" if @setup_failed}"]
           lines.concat(@link.profile.status.map { |l| "  #{l}" })
@@ -479,6 +504,27 @@ module MB
           lines.join("\n") + (layer.empty? ? '' : "\n#{layer.chomp}")
         end
         alias to_s status
+
+        # True once the surface's setup worked and it is still there.
+        def set_up?
+          @link && !@link.ended? && !@gone && @setup_failed.nil? && @setup_line && @setup_line.to_s.start_with?('sysex: sent')
+        end
+        private :set_up?
+
+        # The status once set up (M2 friction 5: the setup's seven lines
+        # long after it was set up): the controllers first, then the
+        # surface in a few lines.
+        def short_status(m, layer)
+          unit = @link.profile.status.first.to_s.delete_prefix("#{@link.profile.name}, ")
+          lines = ["surface: #{@link.profile.name} on #{@link.name}, set up#{" (#{unit})" unless unit.empty?}"]
+          lines << "  focus #{@mapper.title}#{"; #{@mapper.message}" if @mapper.message}" if @mapper
+          (r = @restyler&.status) and lines << "  #{r}"
+          lines << "  motors #{m[:motors] ? 'on' : 'off'}; #{@link.received} messages in, #{@link.feedback.sent} out" \
+                   "#{"; #{m[:counts][:stray]} stray" if m[:counts][:stray].to_i > 0}"
+          lines << "  last: #{m[:recent].last(4).map(&:to_s).join('; ')}" unless m[:recent].empty?
+          "#{layer}#{lines.join("\n")}"
+        end
+        private :short_status
 
         def inspect = status
         def pretty_print(q) = q.text(status)
@@ -700,6 +746,7 @@ module MB
 
         def start_setup(full: true, then_focus: nil)
           link = @link
+          began = MB::U.clock_now
           @setup_thread = Thread.new do
             Thread.current.name = 'surface setup'
             Thread.current.report_on_exception = false
@@ -709,7 +756,10 @@ module MB
               @setup_line = line
               if setup_ok?(line)
                 @setup_failed = nil
-                Internal.console_puts("surface: #{link.name} is set up: #{link.profile.status.first}; #{line}")
+                # (it comes seconds later, among other lines' output: it
+                # names the line it answers and when; M2 UX friction 13)
+                Internal.console_puts("surface: #{link.name} is set up, #{format('%.1f', MB::U.clock_now - began)} s after " \
+                                      "`surface #{@args[:name].to_s.inspect}`: #{link.profile.status.first}; #{line}")
                 focus(:design, track: then_focus) if @link.equal?(link) && @mapper.nil?
               else
                 setup_failed(link, line)
@@ -768,8 +818,8 @@ module MB
         known = devices[Session.current.controls.device_name(name)]
         profile ||= :kronos if profile.nil? && learned.nil? && Controls::Profile.kronos.ports.match?(name.to_s) && !known
         if controls_device?(name, profile) || ((follow || roles) && known && !known.surface)
-          c.device(name, profile: profile, follow: follow, roles: roles)
-          return c
+          d = c.device(name, profile: profile, follow: follow, roles: roles)
+          return Console::DeviceView.new(c, d.name)
         end
 
         c.connect(name, api: api, profile: profile, setup: setup, learned: learned)

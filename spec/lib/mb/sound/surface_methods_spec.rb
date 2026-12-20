@@ -125,7 +125,9 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       expect(s).to be_on
       wait_until!('the setup', timeout: 10, poll: 0.01) { s.setup_line&.start_with?('sysex: sent') }
       expect(@surface.uploaded.name).to eq('mb-sound surface')
-      expect(s.status).to include('surface: B-Control BCF2000 on mbspec_surfacecmd:mbspec_unit_out', 'dead time 100 ms', 'every one acknowledged', 'motors on')
+      expect(s.status).to include('surface: B-Control BCF2000 on mbspec_surfacecmd:mbspec_unit_out, set up (channel 16, dead time 100 ms', 'motors on')
+      expect(s.status).to start_with("controllers:\n  mbspec_unit: motor surface, 48 panel")
+      expect(s.status).not_to include('every one acknowledged') # (set up: the setup's lines are left out; knobs-fixes-1)
 
       # (a press inside the setup's snapshot window would be a key's state)
       wait_until!('the snapshot window', timeout: 5, poll: 0.01) { s.model.counts[:snapshot] >= 1 }
@@ -156,7 +158,7 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       wait_until!('the second upload', timeout: 10, poll: 0.01) { @surface.received.length >= n + 235 }
       s.off
       expect(s).not_to be_on
-      expect(s.status).to start_with('surface: none connected')
+      expect(s.status).to eq('surface: mbspec_unit not connected (surface "mbspec_unit" connects it again)')
     end
 
     it 'says on the console when the setup fails, and why, runs no mapping until a setup works, and says when it does' do
@@ -171,8 +173,9 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
 
       @surface.errors.clear
       s.reload
-      wait_until!('the second setup', timeout: 10, poll: 0.01) { said.any? { |t| t.include?(' is set up: ') } }
-      expect(said.grep(/ is set up: /).first).to match(/\Asurface: .*mbspec_unit_out is set up: B-Control BCF2000, channel 16, dead time 100 ms, interval 1 ms; sysex: sent 235 messages/)
+      wait_until!('the second setup', timeout: 10, poll: 0.01) { said.any? { |t| t.include?(' is set up, ') } }
+      # (it names the line it answers: it comes seconds later, among other output; knobs-fixes-1)
+      expect(said.grep(/ is set up, /).first).to match(/\Asurface: .*mbspec_unit_out is set up, \d+\.\d s after `surface "mbspec_unit"`: B-Control BCF2000, channel 16, dead time 100 ms, interval 1 ms; sysex: sent 235 messages/)
       wait_until!('the mapping', timeout: 5, poll: 0.01) { s.mapper }
       expect(s.status.lines.first).not_to include('FAILED')
     end
