@@ -1,3 +1,5 @@
+require 'mb/sound/help'
+
 # The M3 UX test's small friction (live knobs M3, operands as map nodes):
 # did-you-mean toward a cable's amount, the removed mod_scale/mod_sum
 # naming what replaced them, help for operands, `help .at`'s own page, a

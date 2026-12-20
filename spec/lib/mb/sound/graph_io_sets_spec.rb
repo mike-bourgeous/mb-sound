@@ -210,6 +210,15 @@ RSpec.describe('set documents', :aggregate_failures) do
     expect(RecipeHelpers.max_diff(ref, got)).to eq(0)
   end
 
+  # The M3 UX test: a set with no scenes printed "scenes " with nothing
+  # after it.
+  it 'leaves the scenes out of a loaded set\'s inspect when it has none' do
+    a = session
+    within(a) { MB::Sound.track :drone, 55.hz.triangle.at(-24.db) }
+    doc = io.load(io.dump(a.arrangement, name: 'bare'), session: session)
+    expect(doc.inspect).to eq('#<GraphIO::Document "bare" set: tracks drone>')
+  end
+
   # fixes-15 (the maintainer's 2026-11-16 note: a second demo raised a
   # NoMethodError from Knob::Spec#clamp): knob lines loaded into a session
   # that has those knobs give them their new ranges and typed values, read
@@ -717,6 +726,24 @@ RSpec.describe('set documents', :aggregate_failures) do
     within(b) { expect { doc = MB::Sound.preset(:gig) }.to output(/Loaded set gig: tracks bass, lead, drone; scenes intro, drop; play_form doc.form/).to_stdout }
     expect(doc.session).to equal(b)
     expect(io.parse(path).kind).to eq(:set)
+  end
+
+  it 'saves sets with set.save :name, as save :name, set does' do
+    dir = File.dirname(tmp_path('presets/x'))
+    FileUtils.mkdir_p(dir)
+    allow(io).to receive(:presets_dir).and_return(dir)
+    allow(io).to receive(:user_presets_dir).and_return(dir)
+    MB::Sound::Library.reload!
+    a = session
+    paths = []
+    within(a) {
+      MB::Sound::GraphIOSetSpec.build(drums: false)
+      expect { paths << MB::Sound.set.save(:gig_a, about: 'one') }.to output(/Saved gig_a to .*gig_a.mbg.rb/).to_stdout
+      expect { paths << MB::Sound.save(:gig_b, MB::Sound.set, about: 'one') }.to output(/Saved gig_b to .*gig_b.mbg.rb/).to_stdout
+      # (it never replaces a preset, as save doesn't)
+      expect { expect(MB::Sound.set.save(:gig_a)).to eq(nil) }.to output(/gig_a/).to_stderr
+    }
+    expect(File.read(paths[0]).gsub('gig_a', 'gig_b')).to eq(File.read(paths[1]))
   end
 
   it 'has console names that collide with nothing' do

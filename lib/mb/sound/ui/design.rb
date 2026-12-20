@@ -11,9 +11,21 @@ module MB
       # that was up before.
       module Design
         # What `design` did, printed as one line by the console.
-        Opened = Data.define(:track, :instrument, :created, :clip, :played, :knobs, :row, :entry) do
+        # +blank+: true when the track is new and design picked the init
+        # voice for it (none given).
+        Opened = Data.define(:track, :instrument, :created, :clip, :played, :knobs, :row, :entry, :blank) do
+          def initialize(blank: false, **rest)
+            super
+          end
+
           def to_s
-            what = instrument ? "#{instrument} on track #{track.inspect}#{created ? ' (new)' : ''}" : "track #{track.inspect}"
+            what =
+              # (said plainly, as a typo would make it: the maintainer's
+              # Linux test of M2/M3, note 12; it said only "(new)")
+              if created && blank then "no track #{track.inspect}, so this designs a new init voice"
+              elsif instrument then "#{instrument} on track #{track.inspect}#{created ? ' (new)' : ''}"
+              else "track #{track.inspect}"
+              end
             play = played ? "plays #{clip} on MAIN#{entry.respond_to?(:lands) && entry.lands ? " from #{entry.lands}" : ''}" : 'playing'
             k =
               if knobs.nil? then 'its knobs show once it lands'
@@ -66,6 +78,7 @@ module MB
             existing = arr.tracks[name]
             created = existing.nil?
             clip_text = nil
+            blank = existing.nil? && instrument.nil?
             if instrument || existing.nil?
               # (a new track without an instrument starts from the init
               # voice: sound-design-2, the maintainer's "Init, based on 2osc
@@ -82,7 +95,8 @@ module MB
                   MB::Sound.track(name, instrument) or return nil
                   entry = MB::Sound.bg(name, clip)
                 }
-                return opened(session, name, instrument, created, clip_text || clip_name(clip), true, entry)
+                arr.design_preview(name, clip, clip_text) if clip_text && entry
+                return opened(session, name, instrument, created, clip_text || clip_name(clip), true, entry, blank: blank)
               end
               MB::Sound.track(name, instrument) or return nil
             end
@@ -91,6 +105,7 @@ module MB
             played = !session.playing_after_queue?(name) || values.any? { |v| v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit) }
             clip, clip_text = default_clip_text(name, instrument) unless clip
             entry = played ? MB::Sound.bg(name, clip) : nil
+            arr.design_preview(name, clip, clip_text) if clip_text && entry
             # (a track already playing opens its inner parameters now, not
             # at its next build: rebuilt, carrying its state, on the next
             # buffer as a designed track's rebuilds land)
@@ -99,7 +114,7 @@ module MB
               @open = true
               session.arrangement.open_inner(name)
             end
-            opened(session, name, instrument, created, clip_text || clip_name(clip), played, entry)
+            opened(session, name, instrument, created, clip_text || clip_name(clip), played, entry, blank: blank)
           end
 
           # Plays track +name+ on MAIN as `design` plays a track that isn't
@@ -109,8 +124,11 @@ module MB
             tr = Session.current.arrangement.tracks[name] or raise ArgumentError, "no track #{name.inspect}"
             clip = tr.clip
             text = clip && clip_name(clip)
+            preview = !clip
             clip, text = default_clip_text(name, Arrangement::InstrumentPatch.entry_of(tr.patch)) unless clip
-            [MB::Sound.bg(name, clip), text]
+            entry = MB::Sound.bg(name, clip)
+            Session.current.arrangement.design_preview(name, clip, text) if preview && entry
+            [entry, text]
           end
 
           # Puts back the screen that was up before `design` (ui off when
@@ -152,7 +170,7 @@ module MB
           private
 
           # The Opened for track +name+ just opened, with the inspector on it.
-          def opened(session, name, instrument, created, clip_text, played, entry)
+          def opened(session, name, instrument, created, clip_text, played, entry, blank: false)
             @last = name
             @open = true
 
@@ -162,7 +180,7 @@ module MB
             info = nil unless info&.track == name # (not playing yet: it lands at its launch point)
             row = info&.selected && "#{Inspect::SECTION_TITLES[info.selected.section] || 'row'} #{info.selected.label}"
             Opened.new(track: name, instrument: instrument_name(instrument), created: created, clip: clip_text, played: played,
-                       knobs: info ? info.knobs : nil, row: row, entry: entry)
+                       knobs: info ? info.knobs : nil, row: row, entry: entry, blank: blank)
           end
 
           # [clip, instrument] from design's values.

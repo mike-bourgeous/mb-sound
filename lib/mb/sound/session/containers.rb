@@ -419,8 +419,15 @@ module MB
             done[k] = true if seen.include?(e.path)
 
             unless seen.include?(e.path)
-              if k.edited? || c.defined != c.written
-                dropped << Dropped.new(path: Name.join(@name, e.path), was: k.latest_value, now: nil,
+              # (a knob no longer in the Session was dropped with an
+              # earlier instrument or by this re-run, which said so; and
+              # each knob is named once, by its own name: the maintainer's
+              # `preset :m2_try` listed jungle_keys' `lead/env[1]/attack`
+              # after acid had replaced it, and `lead/amp_env/decay` with
+              # `turn :"lead/decay"`; his Linux test of M2/M3)
+              next unless @session.knob_named(k.name).equal?(k)
+              if (k.edited? || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
+                dropped << Dropped.new(path: k.name, was: k.latest_value, now: nil,
                                        reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               end
               next
@@ -455,18 +462,31 @@ module MB
         end
 
         # A new instrument on the track (see Arrangement#track): every
-        # cell's definition becomes what the new build wrote, edits and all
-        # (its knobs start at its values: TrackKnobs), nothing said.
+        # cell's definition becomes what the new build wrote, edits and
+        # all, nothing said.  Returns a Rerun whose turns start the cells
+        # the new build reads at its numbers (the panel's knobs start at
+        # its values through TrackKnobs); Arrangement#track lands them
+        # where the new instrument lands, in its command, so undo turns
+        # them back.  (The maintainer's Linux test of M2/M3, note 3: after
+        # `track :lead, L.inst.acid` the cells jungle_keys had made, its
+        # `lead/env/attack` among them, kept their values: "This is not
+        # the acid instrument's default settings".)
         def reset!
+          seen = @lock.synchronize { @last_seen.to_set }
+          turns = []
           entries.each_value do |e|
-            c = e.knob&.cell
+            k = e.knob
+            c = k&.cell
             next unless c&.container.equal?(self)
             c.written = c.next_written unless c.next_written.nil?
             c.defined = c.written
             c.next_written = nil
+            next if c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
+            next unless c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric) && !same?(k.latest_value, c.written)
+            turns << [k, c.written]
           end
           comparing.clear
-          self
+          Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
         end
 
         # The same instrument or code again on an undesigned track (see

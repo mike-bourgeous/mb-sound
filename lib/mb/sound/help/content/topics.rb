@@ -2788,7 +2788,8 @@ module MB
         as their official names: `saw` as `ramp`), and `ruby :bass` prints
         what a name plays: a player's graph, a track's line as `ruby set`
         has it (a bus's, a knob's, a rack's too); `save` writes a
-        graph document (or the whole set) and never replaces one (`save!`
+        graph document (or the whole set: `save :gig, set`, or `set.save
+        :gig` as `take.save` saves a take) and never replaces one (`save!`
         does; `bump: true` saves `:name_v2`; `tags:` and `about:` describe
         it for `find`), `preset` loads one with new inputs and params.
         `save :warm_reese, :bass` keeps the library instrument track :bass

@@ -106,7 +106,8 @@ RSpec.describe(MB::Sound::UI::Design, :aggregate_failures) do
 
   it 'starts a new track without an instrument on the init voice (sound-design-2)' do
     r = run { design :lead }
-    expect(r.to_s).to start_with('design :lead: init on track :lead (new), plays G4 (its role\'s note) on MAIN')
+    # (said plainly, a typo's risk: the maintainer's Linux test of M2/M3, note 12)
+    expect(r.to_s).to start_with('design :lead: no track :lead, so this designs a new init voice, plays G4 (its role\'s note) on MAIN')
     expect(@session.arrangement.tracks[:lead].patch?).to eq(true)
     expect(@session.knobs.keys).to include(:"lead/wave1", :"lead/sync", :"lead/cutoff", :"lead/glide")
     # (ux-notes-1: with sync off the graph has no synced tone, so the walk
