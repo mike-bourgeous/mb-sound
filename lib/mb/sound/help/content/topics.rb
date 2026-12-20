@@ -2263,9 +2263,13 @@ module MB
         the keys pane shows the last one (`in D2 38 v64 ch1 ...`);
         `ui.show :midi_events` is a MIDI monitor (every event with its time
         to the millisecond, the time since the one before, names, and
-        bytes; clock and sensing summarized; Enter on it, then Space
-        pauses and the arrows scroll back).  MIDI
-        input is read once a track is armed or `midi` is opened.
+        bytes; Enter on it, then Space pauses and the arrows scroll
+        back).  MIDI input is read once a track is armed or `midi` is
+        opened.  Clock, active sensing, and MIDI time code are dropped
+        as they arrive (nothing follows an outside clock), so takes never
+        hold them; bin/midi/midi_events.rb shows them.  A port sending
+        more than a MIDI cable can (a MIDI loop) gets one line naming it
+        and its rate.
 
         RPNs and NRPNs (controllers 101/100 and 99/98 choosing a
         parameter, 6 and 38 its 14-bit value) are decoded into one value
