@@ -5,7 +5,7 @@ require 'mb/sound/help'
 # no MIDI ports: a device's input is a list of events.
 RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
   let(:ev) { MB::Sound::MIDI::Event }
-  let(:kronos) { MB::Sound::Controls::Profile.kronos }
+  let(:kronos) { MB::Sound::Controls::Profile.kronos_127 } # (the numbers below are Setup 127's)
 
   before do
     @sessions = []
@@ -41,12 +41,12 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
 
   it 'bug 1: the same device named again in another case is the same device, so one move turns one parameter' do
     s = session
-    run(s, "surface 'kronos', profile: :kronos; surface 'KRONOS', profile: :kronos")
+    run(s, "surface 'kronos', profile: :kronos_127; surface 'KRONOS', profile: :kronos_127")
     expect(s.controls.devices.keys).to eq(['kronos'])
     s.knob(:"pad/cutoff", 0.0, range: 0.0..1.0, smooth: 0)
     lead = s.knob(:"lead/tune2", 0.0, range: 0.0..1.0, smooth: 0)
     run(s, "surface 'KRONOS', follow: :lead") # (column 1 would turn lead/tune2 from knob 1)
-    run(s, "assign :\"pad/cutoff\", cc: 22, input: 'KRONOS'")
+    run(s, "assign :\"pad/cutoff\", cc: 74, input: 'KRONOS'") # (knob 1's)
     expect(s.controls.bindings.map(&:device)).to eq(['kronos'])
     s.midi_in('kronos').input = device_input((0..10).map { |i| sent(kronos.control(:knob1).address, i / 10.0, i / 100r) })
     render(s, 9600)
@@ -190,6 +190,21 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     expect(s.controls.learning).to eq(:x)
   end
 
+  it 'K8: the :kronos_127 profile is his External Setup 127, and its status names the controls that turn nothing, and why' do
+    s = session
+    run(s, "surface 'KRONOS', profile: :kronos_127")
+    expect(%i[knob1 knob2 knob3 knob4 knob5].map { |id| kronos.control(id).address.number }).to eq([74, 71, 79, 76, 83])
+    expect(%i[slider1 slider2 slider3 slider4 slider6 slider7 slider8].map { |id| kronos.control(id).address.number }).to eq([73, 75, 70, 72, 12, 11, 4])
+    expect((1..16).map { |i| kronos.control(:"switch#{i}").address.number }).to eq((102..117).to_a)
+    expect(kronos.panel + [kronos.control(:keys)]).to all(have_attributes(verified: true))
+    expect { kronos.control(:knob8) }.to raise_error(ArgumentError, /KRONOS's knob 8 is unassigned: collides with the damper \(CC 64\)/)
+    expect { kronos.control(:foot_pedal) }.to raise_error(ArgumentError, /foot pedal is unassigned: address unknown: CC 4.*slider 8/)
+    expect(kronos.control(:damper).address.number).to eq(64)
+    expect(s.control_lines).to include('  knob 8: unassigned (collides with the damper (CC 64))',
+                                       '  foot pedal: unassigned (address unknown: CC 4, its usual controller, is slider 8)')
+    expect(run(s, 'surface.status')).to include('knob 8: unassigned (collides with the damper (CC 64))')
+  end
+
   it 'friction 6, 7: the panel names the track it follows, and follow: a typo is refused' do
     s = session
     run(s, <<~RUBY)
@@ -225,5 +240,71 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     s.controls.device('BCF2000', profile: MB::Sound::Controls::Profile.bcf2000, surface: true)
     s.assign(:x, note: 0x41, channel: 16, input: 'BCF2000')
     expect(s.knob_info[:x]).to include('BCF2000 note 65 (ch 16)')
+  end
+  it 'K9: :kronos is his External Setup 126: eight knobs, nine sliders, sixteen switches on the panel, and every other controller plays' do
+    s = session
+    k = MB::Sound::Controls::Profile.kronos
+    run(s, "surface 'KRONOS'")
+    expect(s.controls.devices['KRONOS'].profile).to equal(k)
+    expect((1..8).map { |i| k.control(:"knob#{i}").address.number }).to eq((22..29).to_a)
+    expect((1..8).map { |i| k.control(:"slider#{i}").address.number }).to eq([14, 15, 30, 31, 85, 86, 87, 89])
+    expect([k.control(:master_slider).address.number, k.control(:master_slider).slot]).to eq([90, 8])
+    expect((1..16).map { |i| k.control(:"switch#{i}") }).to all(have_attributes(kind: :button, button: :momentary))
+    expect((1..16).map { |i| k.control(:"switch#{i}").address.number }).to eq((102..117).to_a)
+    expect(k.panel.length).to eq(8 + 9 + 16)
+    expect(k.play.map(&:id)).to eq(%i[keys bend aftertouch sustain sostenuto soft expression])
+    expect(k.play.select { |c| c.kind == :pedal }.map { |c| c.address.number }).to eq([64, 66, 67, 4])
+    # (from his setup, not yet seen in a take: everything but the keys)
+    expect(k.controls.reject { |c| c.id == :keys }).to all(have_attributes(verified: false))
+    expect([k.rest, k.unassigned, k.notes]).to eq([:play, {}, []])
+    # (no two controls on one address)
+    expect(k.controls.map { |c| c.address.key }.tally.select { |_, n| n > 1 }).to eq({})
+    # (saved and read back, rest included)
+    back = MB::Sound::Controls::Profile.parse(k.to_ruby)
+    expect([back.rest, back.controls.map { |c| [c.id, c.role, c.address, c.slot, c.verified] }])
+      .to eq([:play, k.controls.map { |c| [c.id, c.role, c.address, c.slot, c.verified] }])
+    expect(MB::Sound::Controls::Profile.parse(MB::Sound::Controls::Profile.kronos_127.to_ruby).rest).to eq(:panel)
+  end
+
+  it 'K9: on :kronos a controller none of its panel controls has plays (a joystick, whatever it sends): learn passes it, assign refuses it' do
+    s = session
+    x = s.knob(:x, 0.5, smooth: 0)
+    k = MB::Sound::Controls::Profile.kronos
+    s.controls.device('KRONOS', profile: k)
+    expect { run(s, "assign :x, cc: 1, input: 'KRONOS'") }
+      .to raise_error(ArgumentError, /cc 1 is none of KRONOS's panel controls \(knobs, sliders, buttons\): the rest of what it sends plays the armed track/)
+    expect { run(s, "assign :x, cc: 64, input: 'KRONOS'") }.to raise_error(ArgumentError, /cc 64 is KRONOS's sustain pedal \(continuous\), a play control/)
+    s.learn(:x)
+    joystick = MB::Sound::Controls::Address.new(kind: :cc, number: 1)
+    vector = MB::Sound::Controls::Address.new(kind: :cc, number: 118)
+    nrpn = MB::Sound::Controls::Address.new(kind: :nrpn, number: 300)
+    s.midi_in('KRONOS').input = device_input(sent(joystick, 0.9, 0.01), sent(vector, 0.2, 0.02), sent(nrpn, 0.7, 0.03),
+                                             sent(k.control(:knob3).address, 0.4, 0.05), sent(k.control(:knob3).address, 0.6, 0.06))
+    render(s, 9600)
+    b = s.controls.binding(:x)
+    expect([b&.control&.id, b&.address&.to_ruby]).to eq([:knob3, 'cc: 24'])
+    expect(x.value).to be_within(0.01).of(0.6)
+
+    # (a profile without rest: :play takes an unknown controller as a panel control, as before)
+    t = session
+    t.knob(:y, 0.5, smooth: 0)
+    t.controls.device('KRONOS', profile: MB::Sound::Controls::Profile.kronos_127)
+    t.learn(:y)
+    t.midi_in('KRONOS').input = device_input(sent(MB::Sound::Controls::Address.new(kind: :cc, number: 20), 0.9, 0.01))
+    render(t, 4800)
+    expect(t.controls.binding(:y)&.address&.to_ruby).to eq('cc: 20, channel: 1')
+  end
+
+  it 'K9: the KRONOS profile goes with any port by name (pedals merged in on a MIDI interface), and the port is matched by part of its name' do
+    s = session
+    run(s, "surface 'mioXL', profile: :kronos")
+    d = s.controls.devices['mioXL']
+    expect(d.profile).to equal(MB::Sound::Controls::Profile.kronos)
+    expect(s.controls.device_name('mioxl')).to eq('mioXL')
+    run(s, "surface 'mioXL2', profile: :kronos_127")
+    expect(s.controls.devices['mioXL2'].profile).to equal(MB::Sound::Controls::Profile.kronos_127)
+    # (a name alone never guesses a keyboard profile it doesn't carry)
+    expect { run(s, "surface 'mioXL3'") }.to raise_error(ArgumentError, /no surface profile for "mioXL3": name one \(profile: .*:kronos, :kronos_127\)/)
+    expect { MB::Sound::Controls::Profile.named(:kronos126) }.to raise_error(ArgumentError, /shipped: :kronos, :kronos_127, :bcf2000/)
   end
 end

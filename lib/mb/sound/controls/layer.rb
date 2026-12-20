@@ -325,14 +325,15 @@ module MB
           sent
         end
 
-        # Lines for people: every device and its focus, then every set
-        # binding.
+        # Lines for people: every device and its focus (and its profile's
+        # unassigned controls, with why), then every set binding.
         def lines
-          out = @devices.values.map { |d|
+          out = @devices.values.flat_map { |d|
             n = d.profile ? "#{d.profile.panel.length} panel, #{d.profile.play.length} play controls" : 'no profile'
             now = (d.follow == :notes || d.follow == :design) && !d.surface ? focus_track(d, fresh: true) : nil
             follows = d.follow == :notes && !d.surface && now.nil? ? ':notes (no track armed on it)' : "#{d.follow.inspect}#{" (#{now.inspect})" if now}"
-            "#{d.name || '(default input)'}: #{n}; panel follows #{follows}#{' (surface)' if d.surface}"
+            ["#{d.name || '(default input)'}: #{n}; panel follows #{follows}#{' (surface)' if d.surface}",
+             *d.profile&.notes.to_a.map { |l| "  #{l}" }] # (its unassigned controls, and why)
           }
           out.concat(@set.map { |b| b.device.nil? || @devices.key?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
           out << "learning #{learning.inspect}: move a panel control" if learning
@@ -408,6 +409,10 @@ module MB
             raise ArgumentError, "#{address.label} is #{dn}'s #{ctrl.name || ctrl.id}, a play control (it plays the armed track): " \
                                  "assign takes panel controls; surface #{name.inspect}, roles: { #{ctrl.id}: :panel } re-roles it for the set"
           end
+          if ctrl.nil? && d&.profile&.rest == :play
+            kinds = d.profile.panel.map { |c| "#{c.kind}s" }.uniq.join(', ')
+            raise ArgumentError, "#{address.label} is none of #{dn}'s panel controls (#{kinds}): the rest of what it sends plays the armed track"
+          end
           return if ctrl || !%i[note bend pressure].include?(address.kind)
           return if d&.profile && address.kind != :note
           what = address.kind == :note ? 'a key' : address.label
@@ -433,9 +438,11 @@ module MB
 
         # A device without a profile (or a control its profile lacks):
         # controllers, NRPNs, RPNs, and pairs are panel controls; notes,
-        # bend, and pressure play.
+        # bend, and pressure play.  A profile with rest: :play plays all
+        # of them.
         def default_role(e, decoder, dev)
           return :play unless e.type == :cc || e.type == :param
+          return :play if dev&.profile&.rest == :play
           return :play if dev&.profile && e.type == :cc && e.note == 64 # (sustain stays with the notes)
           return nil if e.type == :cc && decoder&.claims?(e.channel.to_i, e.note)
           :panel

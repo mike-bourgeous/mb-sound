@@ -189,9 +189,9 @@ RSpec.describe('live knobs M2 flags') do
     40.times { |i| s.knob(:"lead/p#{i}", 0.5, smooth: 0) }
     200.times { |i| s.knob(:"other/p#{i}", 0.5) }
     s.controls.device('KRONOS', profile: kronos, follow: :lead)
-    s.assign(:"other/p3", kronos.control(:knob8).address, input: 'KRONOS')
+    s.assign(:"other/p3", kronos.control(:knob5).address, input: 'KRONOS')
     moves = (0...2000).flat_map { |i|
-      c = kronos.control(%i[slider1 slider2 knob1 knob8][i % 4])
+      c = kronos.control(%i[slider1 slider2 knob1 knob5][i % 4])
       sent(c.address, (i % 127) / 127.0, i * 0.0005)
     }
     s.midi_in('KRONOS').input = device_input(moves)
@@ -209,8 +209,12 @@ RSpec.describe('live knobs M2 flags') do
   end
 
   it 'flag 5: every KRONOS and BCF2000 control has a role and an address the layer holds' do
-    [controls::Profile.kronos, controls::Profile.bcf2000].each do |profile|
+    [controls::Profile.kronos, controls::Profile.kronos_127, controls::Profile.bcf2000].each do |profile|
       expect(profile.controls).not_to be_empty
+      # (one move turns one thing: no two controls on one address; a
+      # device control on another's address is unassigned, with why)
+      shared = profile.controls.group_by { |c| [c.address.key, c.address.channel] }.select { |_, cs| cs.length > 1 }
+      expect(shared.values.map { |cs| cs.map(&:id) }).to eq([]), "#{profile.name}: controls sharing an address"
       profile.controls.each do |c|
         expect(%i[play panel]).to include(c.role), "#{profile.name} #{c.id}: role #{c.role.inspect}"
         expect(c.address).to be_a(controls::Address), "#{profile.name} #{c.id}: no address"
