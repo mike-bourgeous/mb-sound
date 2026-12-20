@@ -80,6 +80,7 @@ RSpec.describe(MB::Sound::UI::NoteLog, :aggregate_failures) do
   it 'defaults to the main checkout\'s tmp/ui-notes from a git checkout, else the user data directory; the env wins' do
     expect(described_class.dir).to eq(@dir)
     ENV['MB_SOUND_UI_NOTES'] = nil
+    ENV.delete('MB_SOUND_CHECKOUT_TMP') # (the default; spec_helper sets it; EnvRestore puts it back)
     main = MB::Sound::Internal.main_checkout(MB::Sound::Internal::GEM_ROOT)
     expect(main).not_to be_nil
     expect(described_class.dir).to eq(File.join(main, 'tmp', 'ui-notes'))
@@ -101,6 +102,7 @@ RSpec.describe(MB::Sound::UI::NoteLog, :aggregate_failures) do
     internal.remove_instance_variable(:@checkout_tmp_dir) if had
     MB::Sound::GraphIO.instance_variable_set(:@library_version, nil)
     ENV['MB_SOUND_UI_NOTES'] = nil
+    ENV.delete('MB_SOUND_CHECKOUT_TMP') # (the default; spec_helper sets it; EnvRestore puts it back)
     %i[spawn fork].each { |m| allow(Process).to receive(m).and_raise("no #{m} on a live path") }
     allow(Kernel).to receive(:fork).and_raise('no fork on a live path')
     allow(IO).to receive(:popen).and_raise('no popen on a live path')

@@ -1076,6 +1076,7 @@ RSpec.describe(MB::Sound::Take) do
   end
 
   it 'saves to tmp/takes with take.save :tmp, even with a set home' do
+    ENV.delete('MB_SOUND_CHECKOUT_TMP') # (the default; spec_helper sets it; EnvRestore puts it back)
     expect(described_class.tmp_dir).to end_with('/tmp/takes')
     allow(described_class).to receive(:tmp_dir).and_return(tmp_path('tmp_takes'))
     take.home = tmp_path('sets')
@@ -1122,6 +1123,7 @@ RSpec.describe(MB::Sound::Take) do
   end
 
   it 'gives the user data directory per platform' do
+    ENV.delete('MB_SOUND_CHECKOUT_TMP') # (the default; spec_helper sets it; EnvRestore puts it back)
     expect(described_class.data_dir).to end_with('mb-sound/takes')
   end
 
