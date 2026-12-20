@@ -1014,8 +1014,16 @@ module MB
         # the cell holds +exposed+ (`(env * 1500 + 250) * 2`: the knob 500
         # sets the 250 as 250 + (knob - 500) / 2).
         def slot_node(k, f, exposed, w)
+          # (one multiply where it is exact: a factor of a power of two, -1
+          # among them, scales by its inverse exactly, so the cell's written
+          # value gives the code's number back, `2000 - e * 1500`'s env
+          # amount; a plan does one op instead of three)
+          inv = 1.0 / f
+          if w * f == exposed && exposed * inv == w && Math.frexp(f.abs)[0] == 0.5
+            return GraphNode::MapNode.new(k.get_sampler, base: 0.0, amount: inv, curve: :linear, spelling: :derived, arithmetic: true)
+          end
           d = GraphNode::MapNode.new(k.get_sampler, base: -exposed, amount: 1.0, curve: :linear, spelling: :derived, arithmetic: true)
-          GraphNode::MapNode.new(d, base: w, amount: 1.0 / f, curve: :linear, spelling: :derived, arithmetic: true)
+          GraphNode::MapNode.new(d, base: w, amount: inv, curve: :linear, spelling: :derived, arithmetic: true)
         end
 
         # An amount's declaration for a linear cable on +param+ (live knobs
@@ -1193,6 +1201,7 @@ module MB
             return k unless c&.container.equal?(self) # (a knob of that name the user made: read it)
             c.next_written = written unless same?(c.written, written)
             c.base = base
+            retype(k, param, written)
             return k
           end
 
@@ -1200,6 +1209,22 @@ module MB
           k = @session.knob(kname, nil, param: p) or return nil
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
           k
+        end
+
+        # A new build's declaration +param+ for an existing cell +k+ of
+        # another kind (an instrument whose decay is a tempo length where
+        # the last one's was in seconds, or the other way): the knob takes
+        # the new kind's range and unit, so the new number lands on it
+        # (Container#reset!; live knobs M3b, every track's inner numbers
+        # with item 8's length cells).
+        def retype(k, param, written)
+          old = k.spec.param
+          return if param.nil? || old.nil? || param.type == old.type
+
+          p = Container.widened(param, written)
+          k.respec(range: p.range, curve: p.curve, unit: p.unit, default: p.default)
+        rescue StandardError
+          nil
         end
 
         # The `with` value for +path+ in this build (#override), marked

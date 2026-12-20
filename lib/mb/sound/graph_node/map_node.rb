@@ -474,7 +474,9 @@ module MB
           t = Numo::SFloat.zeros(n)
           t[true] = s
           t.inplace!
-          t = (t * (amount.is_a?(Numeric) ? fill(amount, n, 0) : amount)).not_inplace!
+          # (an amount of the number 1, `x + b` and a container's slots:
+          # no multiply, x * 1.0 is x exactly; live knobs M3b)
+          t = (t * (amount.is_a?(Numeric) ? fill(amount, n, 0) : amount)).not_inplace! unless amount.is_a?(Numeric) && amount == 1
           case @curve
           when :linear
             return t if base.is_a?(Numeric) && base == 0 # (x * a alone: no + 0, so -0.0 stays as a Multiplier leaves it)
@@ -508,7 +510,7 @@ module MB
         def plan_describe(p)
           s = p[source]
           s = s.real if s.complex? && !(@spelling == :ops && @curve == :linear)
-          t = s * plan_operand(p, @amount)
+          t = @amount.is_a?(Numeric) && @amount == 1 ? s : s * plan_operand(p, @amount)
           return t if @curve == :linear && @base.is_a?(Numeric) && @base == 0
           return t + plan_operand(p, @base) if @curve == :linear
 

@@ -291,7 +291,10 @@ module MB
           box.send(:sandbox!)
           knobs.each do |name, k|
             sp = k.spec
-            box.knob(name, k.value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth)
+            # (and whether it may leave its range: a cell at the code's
+            # attack of 0 on its exponential range from 0.1 ms, clamp:
+            # false; live knobs M3b, every track's inner numbers)
+            box.knob(name, k.value, range: sp.range, curve: sp.curve, unit: sp.unit, takeover: sp.takeover, smooth: sp.smooth, clamp: sp.param ? sp.param.clamp : true)
           end
           # (the named racks too, the same Rack values: a graph copy's
           # document says `rack(:dub)`, which loads from the session's racks;
