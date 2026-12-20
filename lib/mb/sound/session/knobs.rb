@@ -1220,7 +1220,9 @@ module MB
                    elsif own.length <= 8
                      " (#{owner.to_sym.inspect}'s knobs: #{own.map(&:inspect).join(', ')})"
                    else
-                     " (#{owner.to_sym.inspect} has #{own.length} knobs: knobs #{owner.to_sym.inspect} lists them)"
+                     # (its inner numbers listed at the :all zoom: live knobs M3b)
+                     inner = own.any? { |n| (k = knob_named(n)) && !Knobs.panel_knob?(k) }
+                     " (#{owner.to_sym.inspect} has #{own.length} knobs: knobs #{owner.to_sym.inspect}#{inner ? ', :all' : ''} lists them)"
                    end
           "#{listed}#{path_hint(name)}#{near.empty? ? '' : "\nDid you mean?  #{near.map(&:inspect).join("\n                ")}"}"
         end

@@ -139,7 +139,7 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       s = designed
       expect { run(s) { turn :"lead/cutof", 900.hz } }.to raise_error(ArgumentError) { |e|
         expect(e.message).to start_with('No knob :"lead/cutof" (:lead has ')
-        expect(e.message).to include('knobs :lead lists them')
+        expect(e.message).to include('knobs :lead, :all lists them') # (its inner numbers too: live knobs M3b)
         expect(e.message).not_to include('knobs: :"lead/wave1"')
       }
       t = live_session

@@ -208,7 +208,7 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       expect { run(s, 'turn :"drums/hat/decay", 0.1') }.to raise_error(ArgumentError, %r{hat is closed_hat in a with, and its knobs are named so: :"drums/closed_hat/decay"})
       # (an inner parameter turns undesigned since live knobs M3b: a path
       # naming none suggests one that is)
-      expect { run(s, 'turn :"bass/filter/drive", 6.db') }.to raise_error(ArgumentError, %r{Did you mean\?\s+:"bass/lp4/drive"})
+      expect { run(s, 'turn :"bass/filter/drive", 6.db') }.to raise_error(ArgumentError, %r{knobs :bass, :all lists them\).*Did you mean\?\s+:"bass/lp4/drive"}m)
       run(s, 'turn :"bass/lp4/drive", 6.db')
       expect(s.knob_named(:"bass/lp4/drive").cell).not_to be_nil
     end
