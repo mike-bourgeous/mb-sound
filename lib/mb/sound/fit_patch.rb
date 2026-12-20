@@ -394,7 +394,7 @@ module MB
         end
         version = version_path(text, name)
         entry = Library.document_entry(version, Library.session_shelf)
-        entry = entry.with(settings: entry.settings.merge(lineage: path))
+        entry = entry.copy(settings: entry.settings.merge(lineage: path))
         [path, version, entry]
       end
 

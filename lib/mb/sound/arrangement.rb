@@ -516,6 +516,7 @@ module MB
         hint = "its effects stay through a new #{entry || voice ? 'instrument' : 'patch'}: give fx: with it (fx: :off) or change them first (fx #{name.inspect}, ...)" if fx.equal?(KEEP_FX) && kept
         made = [] # (the knobs the new patch makes or reuses: TrackKnobs.collecting)
         ok = nil
+        knobs_before = @session.knobs.keys
         begin
           TrackKnobs.collecting(made) {
             ok = defer.call {
@@ -523,10 +524,14 @@ module MB
             }
           }
         rescue PatchCheck::PatchError => e
+          forget_failed_build(name, knobs_before, had)
           note_failed_track(name, e)
           raise
         end
-        return note_failed_track(name, @last_patch_error) unless ok
+        unless ok
+          forget_failed_build(name, knobs_before, had)
+          return note_failed_track(name, @last_patch_error)
+        end
         @mutex.synchronize { @failed_tracks.delete(name) }
         # (the knobs named under the track that its new patch doesn't read:
         # dropped with the redefinition, one undo step; take-friction-2)
@@ -548,6 +553,7 @@ module MB
                                          fx: kept)
         }
         set_ahead(tr, graph) if graph || !lead.is_a?(Length::Attack)
+        graph_container(name, graph) if graph && !patch
         # (an armed track's monitor and a cued track's copy are rebuilt by
         # the command below: BuildCopies#sync_copies)
         # (the strip's level and pan: Session::Faders, as the commands set them)
@@ -573,12 +579,36 @@ module MB
         end
         # (a redefined instrument: its container keeps the edits a re-run
         # keeps and says what it couldn't; live knobs M1a)
+        # A new instrument (or other settings given on its line) starts its
+        # knobs at its own values (the maintainer, 2026-10-30: "Always
+        # reset"), so its cells' definition is the new one, said nowhere
+        # (live knobs M1b: every track is a container).
         if old && (patch || entry) && (c = @session.container_track(name))
-          Session::Container.say(c.rerun!)
+          # (an undesigned track's panel is its knobs, whose values
+          # TrackKnobs carries: the cells only learn the new code's numbers)
+          if reset then c.reset!
+          elsif c.inner then Session::Container.say(c.rerun!)
+          else c.sync!
+          end
         end
         name
       ensure
         drop_checked_build unless ahead
+      end
+
+      # Track +name+'s graph (one typed at the console: `track :g,
+      # 220.hz.saw.lp4(900)`) in its container: every declared number a
+      # cell, as a named console player's (live knobs M1b; M1a's
+      # Session::Container rules: only live, never a graph document's
+      # graph, a Synth's voices left as built).  Graph tracks in scripts
+      # keep their numbers.
+      def graph_container(name, graph)
+        c = @session.container_track(name)
+        return c unless MB::Sound.live? && !Session::Containers.document_in?(graph.respond_to?(:outputs) && !graph.respond_to?(:sample) ? graph.outputs : graph)
+
+        c.inner = true
+        Session::Container.say(c.define!(graph)).land(@session)
+        c
       end
 
       # The error for keywords #track doesn't take (+unknown+, for track
@@ -949,6 +979,25 @@ module MB
       # Remembers that track +name+'s definition failed with +error+ (a
       # PatchError), so scenes naming it say why (see #scene, #go).
       # Returns nil.
+      # Why track +name+'s last definition was refused (a String), while
+      # no track of that name exists; else nil.
+      def failed_track(name)
+        @mutex.synchronize { @tracks.key?(name) ? nil : @failed_tracks[name] }
+      end
+
+      # Takes out what a refused track's check made (ux-test of live knobs
+      # M1b, bug 6: `knobs :x` listed the init voice's panel after "nothing
+      # was changed"): the knobs named under +name+ that weren't there
+      # before (+knobs_before+, names), and the track's container when the
+      # track didn't exist (+had+ nil).
+      def forget_failed_build(name, knobs_before, had)
+        prefix = "#{name}/"
+        fresh = @session.knobs.keys.select { |n| n.to_s.start_with?(prefix) } - knobs_before
+        @session.forget_knobs(fresh) unless fresh.empty?
+        @session.forget_container(name) if had.nil?
+      end
+      private :forget_failed_build
+
       def note_failed_track(name, error)
         return nil if error.nil?
 

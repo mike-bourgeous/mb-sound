@@ -1545,16 +1545,9 @@ module MB
           # (a key with nothing to act on says why: no saved sound, no
           # library entry; its role is dim on the pane, see #idle_key?)
           return refuse(:key, @keys_note) if @keys_note && @idle_keys[control&.id]
-          return act_container(action, control, track) if @side.respond_to?(:container) && @side.container(track) && CONTAINER_ACTIONS.include?(action)
+          return act_container(action, control, track) if CONTAINER_ACTIONS.include?(action)
 
           case action
-          when :revert, :reset
-            b = @lock.synchronize { (action == :reset ? @bindings[:encoders] : @bindings[:faders])[control.index] }
-            return refuse(:key, 'nothing on that column') unless b
-            return refuse(:key, "#{b.label} is not a saved param of #{track}'s preset") unless b.param
-
-            act_job(action) { @side.revert(track, b.param); say("#{b.label} back to the saved value"); refresh }
-          when :revert_all then act_job(action) { @side.revert(track); say("#{track} back to the saved sound"); refresh }
           when :prev, :next
             act_job(action) do
               e = @side.step(track, action == :next ? 1 : -1)
@@ -1562,9 +1555,7 @@ module MB
               refresh
             end
           when :audition then act_job(action) { say(@side.audition(track)) }
-          when :compare then start_compare(track)
-          when :ab then @compare ? end_compare : start_compare(track, latched: true)
-          when :save, :save_over
+          when :save_over
             act_job(action) do
               path = @side.save(track, replace: action == :save_over)
               say(path ? "saved #{track}'s sound: #{path}" : "#{track}: nothing saved")
@@ -1574,11 +1565,11 @@ module MB
           end
         end
 
-        # The keys a designed track's container answers (live knobs M1a):
-        # REVERT per column and REV ALL (`revert`), COMPARE held and A/B
-        # (`compare`), and SAVE held (WRITE: `update!`, the edits become the
-        # sound's definition; SHIFT + SAVE still saves over the library
-        # entry).  Each a console line, journaled.
+        # The keys a track's container answers (live knobs M1a; every
+        # track's since M1b): REVERT per column and REV ALL (`revert`),
+        # COMPARE held and A/B (`compare`), and SAVE held (WRITE: `update!`,
+        # the edits become the sound's definition; SHIFT + SAVE still saves
+        # over the library entry).  Each a console line, journaled.
         CONTAINER_ACTIONS = %i[revert reset revert_all compare ab save].freeze
 
         # A focus key's action on a designed track (see CONTAINER_ACTIONS).
@@ -1587,12 +1578,19 @@ module MB
           when :revert, :reset
             b = @lock.synchronize { (action == :reset ? @bindings[:encoders] : @bindings[:faders])[control.index] }
             return refuse(:key, 'nothing on that column') unless b&.knob
-            act_job(action) { say(@side.run("revert #{b.knob.inspect}").to_s); refresh }
-          when :revert_all then act_job(action) { say(@side.run("revert #{track.inspect}").to_s); refresh }
+            act_job(action) { said(@side.run("revert #{b.knob.inspect}").to_s); refresh }
+          when :revert_all then act_job(action) { said(@side.run("revert #{track.inspect}").to_s); refresh }
           when :compare then start_compare(track)
           when :ab then @compare ? end_compare : start_compare(track, latched: true)
-          when :save then act_job(action) { say(@side.run("update! #{track.inspect}").to_s); refresh }
+          when :save then act_job(action) { said(@side.run("update! #{track.inspect}").to_s); refresh }
           end
+        end
+
+        # Says a container line (see #act_container): one with nothing to
+        # do ("nothing to revert", "nothing new") as a refusal, once per
+        # cause on the console and at every press on the pane (#refuse).
+        def said(line)
+          line.include?('nothing to') || line.include?('nothing new') ? refuse(:key, line) : say(line)
         end
 
         # What a key with no track to act on says.
@@ -1613,33 +1611,24 @@ module MB
           end
         end
 
+        # COMPARE (held, or latched by A/B): the track's edits at its
+        # definition, its live cables off, through `compare` (one path
+        # for every track: Session#compare_sound).  With no edits it says
+        # so on the pane, as the console does.
         def start_compare(track, latched: false)
-          if @side.respond_to?(:container) && @side.container(track)
-            line = @side.run("compare #{track.inspect}").to_s
-            return refuse(:key, line) if line.include?('nothing to compare')
-            @compare = [:container, track]
-            @model.led(:lower3, latched ? :fast : :on) if @model.controls.key?(:lower3)
-            @model.led(:lower6, :fast) if latched && @model.controls.key?(:lower6)
-            return say(latched ? "B: #{track} as defined (A/B again: your edits)" : "#{track} as defined while held")
-          end
-          saved = @side.saved_values(track)
-          return refuse(:key, "#{track} plays as saved: nothing to compare") if saved.empty?
+          line = @side.run("compare #{track.inspect}").to_s
+          return refuse(:key, line) if line.include?('nothing to compare')
 
-          @compare = @side.values(saved.keys)
-          @side.restore(saved)
+          @compare = [:container, track]
           @model.led(:lower3, latched ? :fast : :on) if @model.controls.key?(:lower3)
           @model.led(:lower6, :fast) if latched && @model.controls.key?(:lower6)
-          say(latched ? 'B: the saved sound (A/B again: the tuned one)' : 'the saved sound while held')
+          say(latched ? "B: #{track} as defined (A/B again: your edits)" : "#{track} as defined while held")
         end
 
         def end_compare
           return unless @compare
 
-          if @compare.is_a?(Array) && @compare[0] == :container
-            @side.run("compare #{@compare[1].inspect}")
-          else
-            @side.restore(@compare)
-          end
+          @side.run("compare #{@compare[1].inspect}")
           @compare = nil
           # (back to what they show outside a compare: lit while the track
           # differs from its saved sound; #poll_diff)

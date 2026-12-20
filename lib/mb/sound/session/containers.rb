@@ -93,9 +93,19 @@ module MB
         # The Session.
         attr_reader :session
 
-        def initialize(session, name)
+        # True when every declared parameter of the sound is a cell (a
+        # track `design` opened, a console player); else the container holds
+        # its panel only (the track's knobs) and the parameters a `with`
+        # writes (live knobs M1b: every track is a container, its inner
+        # numbers stay numbers until it is designed).
+        attr_accessor :inner
+
+        def initialize(session, name, inner: false)
           @session = session
           @name = name.to_sym
+          @inner = inner
+          @overrides = {}
+          @candidates = []
           @entries = {}
           @lock = Mutex.new
           # (weak: a container never keeps a build alive; research-knobs-s1
@@ -149,16 +159,54 @@ module MB
 
         # Starts collecting the paths one build reads (see #end_build).
         def begin_build
-          @lock.synchronize { @seen = [] }
+          @lock.synchronize {
+            @seen = []
+            @overrides = {}
+            @candidates = []
+          }
+        end
+
+        # Notes +path+ as one a `with` could name (for its errors).
+        def note_candidate(path)
+          @lock.synchronize { (@candidates ||= []) << Container.normal(path).to_s if @overrides.any? && !@candidates&.include?(Container.normal(path).to_s) }
         end
 
         # The paths the build just finished read (the latest definition's,
-        # for #rerun!).
+        # for #rerun!).  Raises ArgumentError for a `with` path no node of
+        # the build has (Library::Variants: entries' paths resolve).
         def end_build
+          panel_scan
+          missed = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
             @seen = nil
+            missed = @overrides.reject { |_, o| o[:used] }
+            @overrides = {}
           }
+          return if missed.empty?
+
+          have = @lock.synchronize { @candidates.dup }
+          have = entries.keys if have.empty?
+          p = missed.keys.first
+          raise ArgumentError, "#{@name}: with(...) names #{Container.nested_text(p)}, which #{@name}'s sound doesn't have" \
+                               "#{GraphIO.suggest(p.to_s, have.map(&:to_s))} (a node named in its code takes a Hash: filter: { drive: 6.db })"
+        end
+
+        # Values a `with` writes into this build by path ({ "filter/drive"
+        # => 2.0 }; Library::Variants): each parameter at +path+ is a cell
+        # at that value, written (the definition is the entry with them),
+        # its code's own number kept as the cell's +base+ for printing.
+        def override(values)
+          @lock.synchronize {
+            values.each { |path, v| @overrides[Container.normal(path).to_s] = { value: v, used: false } }
+          }
+          self
+        end
+
+        # :"filter/drive" as the with text that names it ("filter: { drive: ... }").
+        def self.nested_text(path)
+          *nodes, param = Name[path.to_sym].parts
+          nodes.reverse.reduce("#{param}:") { |inner, n| "#{n}: { #{inner} }" }
         end
 
         # The entries by path ({ path => Entry }).
@@ -214,8 +262,14 @@ module MB
             graphs = syn.lane_graphs
             graphs.each { |g| g.each { |n| inside[n] = true } }
           end
+          return self unless @inner || overriding?
           adopt_nodes(order.reject { |n| inside.key?(n) }, nil, replan: true)
           self
+        end
+
+        # True while the build has `with` values to place (#override).
+        def overriding?
+          @lock.synchronize { !@overrides.empty? }
         end
 
         # Adopts lane +idx+ of +synth+ (its outputs +outputs+, as the Synth
@@ -224,6 +278,7 @@ module MB
         # recorded calls in the same order; a lane of another shape raises,
         # the guard over the library's synths).
         def adopt_lane(synth, outputs, idx, replan: false)
+          return unless @inner || overriding?
           @adopted[synth] = true
           order = Container.walk(Array(outputs))
           keys = keys_for(order)
@@ -387,6 +442,38 @@ module MB
           entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" } }
           r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
+        end
+
+        # A new instrument on the track (see Arrangement#track): every
+        # cell's definition becomes what the new build wrote, edits and all
+        # (its knobs start at its values: TrackKnobs), nothing said.
+        def reset!
+          entries.each_value do |e|
+            c = e.knob&.cell
+            next unless c&.container.equal?(self)
+            c.written = c.next_written unless c.next_written.nil?
+            c.defined = c.written
+            c.next_written = nil
+          end
+          comparing.clear
+          self
+        end
+
+        # The same instrument or code again on an undesigned track (see
+        # Arrangement#track): a cell whose code wrote a new number takes it
+        # as its definition (the code wins), the rest keep theirs; the
+        # knobs' values are TrackKnobs' to carry, so nothing turns and
+        # nothing is said.
+        def sync!
+          entries.each_value do |e|
+            c = e.knob&.cell
+            next unless c&.container.equal?(self)
+            next if c.next_written.nil?
+            c.written = c.next_written
+            c.defined = c.written
+            c.next_written = nil
+          end
+          self
         end
 
         # The live cables the new code now writes ([[knob, cable], ...]):
@@ -553,6 +640,30 @@ module MB
           v = node.declared_value(d.name)
           return if v.nil?
 
+          note_candidate(path)
+          o = take_override(path)
+          if o.nil? && !@inner
+            # (a panel-only container: only the chains a with reaches)
+            m = map_node_of(v)
+            adopt_chain(m, path, kind, done, replan, split) if m
+            return
+          end
+          unless o.nil?
+            if (pk = GraphNode::Declared.knob_of(v))
+              # (named: ux-test of live knobs M1b, friction 10)
+              leaf = pk.name.to_s.delete_prefix("#{@name}/")
+              raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
+            end
+            if v.is_a?(Numeric)
+              k = cell(path, d.param_for(node), o.to_f, kind, base: v.to_f)
+              node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
+              note(path, kind, k, node, d)
+              return
+            end
+            raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{v.class.name.split('::').last})" unless map_node_of(v)
+            take_override(path, put_back: o)
+          end
+
           if split[node]&.include?(d.name)
             note(path, :per_channel, nil, node, d)
           elsif (k = GraphNode::Declared.knob_of(v))
@@ -644,9 +755,12 @@ module MB
         # what its instrument wrote is its baseline.
         def panel_cell(k)
           return if k.cell
-          return unless k.name.to_s.start_with?("#{@name}/") && !k.name.to_s.delete_prefix("#{@name}/").include?('/')
-
+          return unless k.name.to_s.start_with?("#{@name}/")
           w = Arrangement::TrackKnobs.written_value(k)
+          # (a knob deeper than the panel's top level is the panel's only
+          # when the instrument made it: a kit voice's :"drums/kick/decay")
+          return if w.nil? && k.name.to_s.delete_prefix("#{@name}/").include?('/')
+
           w = k.latest_value if w.nil?
           k.cell = GraphNode::Knob::Cell.new(container: self, path: k.name, kind: :panel, written: w, defined: w)
         end
@@ -655,22 +769,59 @@ module MB
         # +written+ with the declaration's range, widened to hold it), or
         # the existing one (another member's, or an earlier build's: its
         # value kept, the new code's number noted for #rerun!).
-        def cell(path, param, written, kind)
+        def cell(path, param, written, kind, base: nil)
           path = Container.normal(path)
           kname = Name.join(@name, path)
           k = @session.knob_named(kname)
           if k
             c = k.cell
+            if c.nil? && kind != :role && Arrangement::TrackKnobs.written_value(k).nil?
+              # (a set document's knob line for the path: the live value of
+              # a cell the track's build now makes; live knobs M1b)
+              k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+              return k
+            end
             return k unless c&.container.equal?(self) # (a knob of that name the user made: read it)
             c.next_written = written unless same?(c.written, written)
+            c.base = base
             return k
           end
 
           p = Container.widened(param, written).with(name: kname)
           k = @session.knob(kname, nil, param: p) or return nil
-          k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written)
+          k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
           k
         end
+
+        # The `with` value for +path+ in this build (#override), marked
+        # used, or nil.  +put_back+ unmarks it (a map node's path whose base
+        # takes it).
+        def take_override(path, put_back: nil)
+          key = Container.normal(path).to_s
+          @lock.synchronize {
+            o = @overrides[key] or return nil
+            o[:used] = put_back.nil?
+            put_back.nil? ? o[:value] : nil
+          }
+        end
+
+        # Notes every knob the track's instrument made (TrackKnobs: its
+        # entry's params, a kit's voices, :"drums/kick/decay", a build knob
+        # such as the init voice's sync) and every bound literal's knob as
+        # the panel (live knobs M1b: a track's knobs are its panel until
+        # M5), whether or not a node reads it.
+        def panel_scan
+          prefix = "#{@name}/"
+          @session.knobs.each_value do |k|
+            next unless k.name.to_s.start_with?(prefix)
+            next if k.cell && !k.cell.container.equal?(self)
+            next if k.cell && k.cell.kind != :panel
+            next if Arrangement::TrackKnobs.written_value(k).nil?
+
+            note(k.name.to_s.delete_prefix(prefix), :alias, k, k, nil, panel: true)
+          end
+        end
+        public :panel_scan
 
         # +param+ with its range widened to hold +value+ (a number in its
         # base unit) and +value+ as its default.
@@ -729,18 +880,43 @@ module MB
           @containers_lock.synchronize { @containers.dup }
         end
 
-        # Makes track +name+ a container from its next build on (see the
-        # module description; UI::Design#open calls it).
-        def container_track!(name)
-          @containers_lock.synchronize { @container_tracks << name.to_sym }
-          container(name)
+        # Takes the container named +name+ out (a refused track's check made
+        # it; Arrangement#track), unless `design` opened it.
+        def forget_container(name)
+          @containers_lock.synchronize { @containers.delete(name.to_sym) unless @container_tracks.include?(name.to_sym) }
         end
 
-        # The Container of track +name+ if it is one (see
-        # #container_track!), else nil.
+        # Opens track +name+'s inner parameters from its next build on:
+        # every declared number of its sound a cell (see the module
+        # description; UI::Design#open calls it).  Returns its Container.
+        def container_track!(name)
+          @containers_lock.synchronize { @container_tracks << name.to_sym }
+          c = container(name)
+          c.inner = true
+          c
+        end
+
+        # The Container of track +name+ (every track is one: live knobs
+        # M1b), or nil for no name.  Its panel is the track's knobs; its
+        # inner numbers are cells once it is designed (#container_track!).
         def container_track(name)
-          on = @containers_lock.synchronize { @container_tracks.include?(name.to_sym) }
-          on ? container(name) : nil
+          return nil if name.nil?
+          c = container(name)
+          c.inner = true if !c.inner && @containers_lock.synchronize { @container_tracks.include?(name.to_sym) }
+          c
+        end
+
+        # The Container of console player +name+: every declared number
+        # of its graph a cell (M1a's console players).
+        def player_container(name)
+          c = container(name)
+          c.inner = true
+          c
+        end
+
+        # True if track +name+'s inner numbers are cells (designed).
+        def inner_track?(name)
+          @containers_lock.synchronize { @container_tracks.include?(name.to_sym) }
         end
 
         # True if +nodes+ (a console player's graph) load a graph document

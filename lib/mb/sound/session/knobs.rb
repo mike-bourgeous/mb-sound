@@ -492,6 +492,17 @@ module MB
           dropped
         end
 
+        # Takes knobs +names+ out of the Session with no undo step: knobs a
+        # refused build made (Arrangement#track's check), which nothing
+        # reads.  Returns the names taken out.
+        def forget_knobs(names)
+          names.select { |n|
+            next false unless @knob_lock.synchronize { @knobs.delete(n) }
+            @names.release(n)
+            true
+          }
+        end
+
         # The undo participant of #drop_knobs: puts each knob of a state ({
         # name => knob or nil }) back, or takes it out (nil).
         class KnobDrop
@@ -1035,6 +1046,12 @@ module MB
           if e.landed?
             return @realtime && !running? ? e.with(data: e.data.merge(shown_note: 'when playback starts').freeze) : e
           end
+          # (a build knob's turn waits for its tracks' rebuild, while other
+          # knobs land at once: says so; ux-test of live knobs M1b, friction 11)
+          if e.queued? && e.kind == :turn && @arrangement&.build_knob?(e.subject)
+            tracks = @arrangement.build_knob_tracks(e.subject)
+            e = e.with(data: e.data.merge(shown_note: "rebuilds #{tracks.map(&:inspect).join(', ')} there").freeze) unless tracks.empty?
+          end
           return e unless e.queued? && e.lands&.pos && !far?(e.lands.pos)
 
           e.with(data: e.data.merge(shown_soon: true).freeze)
@@ -1119,7 +1136,28 @@ module MB
                    else
                      " (#{owner.to_sym.inspect} has #{own.length} knobs: knobs #{owner.to_sym.inspect} lists them)"
                    end
-          "#{listed}#{near.empty? ? '' : "\nDid you mean?  #{near.map(&:inspect).join("\n                ")}"}"
+          "#{listed}#{path_hint(name)}#{near.empty? ? '' : "\nDid you mean?  #{near.map(&:inspect).join("\n                ")}"}"
+        end
+
+        # More for #path_suggestion when the path names a track's insides
+        # (ux-test of live knobs M1b, friction 4 and 7): a kit voice by
+        # another of its names (`drums/hat/decay` is the closed hat), or
+        # an inner parameter of a track not designed yet.
+        def path_hint(name)
+          parts = Name[name.to_sym].parts.map(&:to_s)
+          owner = parts.first.to_sym
+          tr = @arrangement&.tracks&.[](owner) or return ''
+          entry = Arrangement::InstrumentPatch.entry_of(tr.patch)
+          if entry&.kind == :kit && parts.length >= 3
+            machine = (MB::Sound::Drums.design(entry) rescue nil)
+            voice = machine&.voice_name(parts[1].to_sym)
+            if voice && voice.to_s != parts[1]
+              path = Name.join(owner, [voice, *parts[2..]].join('/'))
+              return "; #{parts[1]} is #{voice} in a with, and its knobs are named so: #{path.inspect}" if knob_named(path)
+            end
+          end
+          return '' if parts.length < 3 || inner_track?(owner)
+          "; design #{owner.inspect} opens its inner parameters (every number its code wrote) as knobs"
         end
 
         # Queues a change to knob +k+ at +time+ (now if nil), calling the
@@ -1167,6 +1205,11 @@ module MB
                   else
                     "knob #{k.name.inspect}, #{n.(k.spec.default)}, range: #{widened(r, value)} widens it"
                   end
+          # (a small number on a knob in Hz, a kit voice's tune: likely meant
+          # as semitones; ux-test of live knobs M1b, friction 9)
+          if Param.implied_unit(k.spec, k.name) == 'Hz' && value > 0 && value < r.begin && value <= 48 && k.latest_value.is_a?(Numeric)
+            widen += "; it is in Hz: #{n.(value)} semitones up from #{t.(k.latest_value)} is #{t.(MB::M.sigfigs(k.latest_value * 2**(value / 12.0), 5))}"
+          end
           message = "turn #{k.name.inspect}, #{t.(value)}: limited to #{t.(value.to_f.clamp(r.begin, r.end))} (knob #{k.name.inspect} goes #{n.(r.begin)}..#{n.(r.end)}#{"; #{desc}" if desc}; " \
                     "#{widen})"
           MB::Sound.live_error(Param::Error.new(message)) unless MB::Sound.live?
@@ -1224,6 +1267,16 @@ module MB
           r = k.spec.range
           what = ArgTypes.describe(Param.type_of(value)).sub(/ \(.*\)\z/, '')
           holds = unit ? "#{unit == 's' ? 'seconds' : unit}" : 'plain numbers'
+          # (an interval on a knob in Hz: the value it moves to, by name;
+          # ux-test of live knobs M1b, friction 9)
+          if unit == 'Hz' && value.is_a?(MB::Sound::Interval) && k.latest_value.is_a?(Numeric)
+            to = MB::M.sigfigs(k.latest_value * 2**(value.semitones / 12.0), 5)
+            MB::Sound.live_error(Param::Error.new(
+              "turn #{k.name.inspect}, #{RubyValue.text(value) || value}: knob #{k.name.inspect} holds Hz, not an interval; #{RubyValue.text(value) || value} from its #{k.typed_text} " \
+              "is turn #{k.name.inspect}, #{k.typed_text(to)}; nothing was changed"
+            ))
+            return nil
+          end
           MB::Sound.live_error(Param::Error.new(
             "turn #{k.name.inspect}, #{value.respond_to?(:to_ruby) ? value.to_ruby : value.inspect}: knob #{k.name.inspect} holds #{holds} " \
             "(#{n.(r.begin)}..#{n.(r.end)}), not #{what}; turn it to a number (turn #{k.name.inspect}, #{n.(k.value)}), " \

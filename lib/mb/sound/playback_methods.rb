@@ -193,6 +193,11 @@ module MB
           ))
         end
         name, sound = sound.nil? ? [nil, name_or_sound] : [name_or_sound, sound]
+        # (a track whose definition was just refused: bg played the clip on a
+        # stand-in synth under its name; ux-test of live knobs M1b, bug 6)
+        if name.is_a?(Symbol) && (sound.is_a?(Sequence::Clip) || sound.is_a?(Sequence::Kit)) && (why = Session.current.arrangement.failed_track(name))
+          return MB::Sound.live_error(ArgumentError.new("bg #{name.inspect}: #{why}, so there is no track #{name.inspect} to play; fix its track line first (nothing was changed)"))
+        end
         (note = Sequence::Clip.finite_note(sound)) && warn(note) # (a repeated loop stops; take-friction-2)
         # (a sampler instrument given to a track: `track` changes the
         # track's instrument; ux-friction-4)
@@ -285,7 +290,7 @@ module MB
         # (live knobs M1a; Session::Container)
         rerun = nil
         if MB::Sound.live? && name.is_a?(Symbol) && !name.to_s.include?('/') && !s.arrangement.tracks[name] && !Session::Containers.document_in?(playable.nodes)
-          rerun = Session::Container.say(s.container(name).define!(playable.nodes))
+          rerun = Session::Container.say(s.player_container(name).define!(playable.nodes))
         end
 
         session_command(name, label: "bg #{name.inspect}", kind: :bg) { |session, time|

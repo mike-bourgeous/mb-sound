@@ -2871,7 +2871,12 @@ module MB
         your shelf.
 
         Instruments play on tracks (`track :bass, L.inst.dnb.dnb_reese`;
-        `help :sets`) and from `play L.inst.x` (a demo phrase).  Effects
+        `help :sets`) and from `play L.inst.x` (a demo phrase).  `with`
+        gives an entry settings without touching it: `track :bass, riff,
+        L.inst.house_bass.with(cutoff: 300.hz)` (its knobs start there),
+        `L.inst.init.with(filter: { drive: 6.db })` (a node its code
+        names), `L.kit.tr909.with(tune: -2, kick: { decay: 0.4 })`; a set
+        saves a track whose sound you wrote with `update!` the same way.  Effects
         go after a sound: `sig.then(&L.fx.hall)`, or on a bus; `play
         L.fx.hall` plays a demo phrase through one.  Node methods on an
         effect make a new effect, saved as written: `fx :drums,
@@ -3299,8 +3304,12 @@ module MB
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
         goes back to the definition; `update! :lead` makes your edits the
-        definition.  On the control surface: hold COMPARE, REVERT on a
-        column, REV ALL, and hold SAVE to write.  `ruby :lead` prints the
+        definition.  Every track compares, reverts, and writes this way,
+        designed or not: a kit's, a genre patch's, or a library
+        instrument's knobs are its panel (`turn :"drums/kick/decay", 0.4`,
+        then `compare :drums`), its inner numbers open with `design`.  On
+        the control surface: hold COMPARE, REVERT on a column, REV ALL,
+        and hold SAVE to write.  `ruby :lead` prints the
         voice as code with every value in place (its panel as `param`
         lines); run it from your file and the track plays it, keeping your
         edits to the panel and named nodes (a number the new code changes

@@ -3,7 +3,8 @@ require 'fileutils'
 # A track's tuned library instrument saved as a library entry
 # (library-save-track-1): `save :name, :track`, `save!`, bump, the saved
 # document's values and provenance, playing it back, and the calls a control
-# surface needs (diff, revert, step).
+# surface needs (step; what differs from the sound and putting it back are
+# the track's container's since live knobs M1b: `compare`, `revert`).
 RSpec.describe MB::Sound::Library::TrackSound do
   let(:lib) { MB::Sound::Library }
   let(:user) { File.dirname(tmp_path('user/x')) }
@@ -56,12 +57,18 @@ RSpec.describe MB::Sound::Library::TrackSound do
     expect(&block).to output.to_stdout
   end
 
+  # { param => [definition, now] } of track +name+'s edited knobs (its
+  # container's: live knobs M1b), by param.
+  def edits(s, name = :bass)
+    s.container_track(name).knobs.select(&:edited?).to_h { |k| [MB::Sound::Session::Name[k.name].leaf, [k.cell.defined, k.latest_value]] }
+  end
+
   it 'saves a track\'s tuned instrument as a new entry with its knobs as the values, plays it, and refuses to replace it' do
     s, = session(MB::Sound::L.inst.clean_reese, cutoff: 220.0, glide: 0.09)
     run(s, 4)
     MB::Sound::Session.with_context(session: s) do
       expect(described_class.entry(:bass).name).to eq(:clean_reese)
-      expect(described_class.diff(:bass)).to eq(cutoff: [83.0, 220.0], glide: [0.035, 0.09])
+      expect(edits(s)).to eq(cutoff: [83.0, 220.0], glide: [0.035, 0.09])
 
       path = nil
       expect { path = MB::Sound.save(:reese_tuned, :bass) }.to output(/Saved reese_tuned \(preset :clean_reese tuned: cutoff, glide\) to .*reese_tuned\.mbg\.rb/).to_stdout
@@ -78,7 +85,7 @@ RSpec.describe MB::Sound::Library::TrackSound do
       # (the track plays what it saved, so nothing differs from its entry now)
       run(s, 2)
       expect(described_class.entry(:bass).name).to eq(:reese_tuned)
-      expect(described_class.diff(:bass)).to eq({})
+      expect(edits(s)).to eq({})
 
       expect { expect(MB::Sound.save(:reese_tuned, :bass)).to be_nil }.to output(/Not saved: reese_tuned exists .*bump: true saves :reese_tuned_v2/).to_stderr
       quietly { MB::Sound.save(:reese_tuned, :bass, bump: true) }
@@ -149,18 +156,22 @@ RSpec.describe MB::Sound::Library::TrackSound do
     expect(MB::Sound::GraphIO.parse(File.read(path)).declarations[:density].default).to eq(12.0)
   end
 
-  it 'reverts one knob or all of them to the saved values, as one change each' do
+  # (TrackSound's own revert went with live knobs M1b: the track's
+  # container reverts every track's knobs; every_track_spec.rb)
+  it 'reverts one knob or all of them to the entry\'s values through the track\'s container, as one change each' do
     s, = session(MB::Sound::L.inst.clean_reese, cutoff: 220.0, glide: 0.09, sweep: 3.0)
     run(s, 2)
     MB::Sound::Session.with_context(session: s) do
-      expect(described_class.revert(:bass, :glide)).to eq(glide: 0.035)
+      expect(MB::Sound.revert(:"bass/glide")).to eq('revert: 1 back to the definition')
       run(s, 2)
-      expect(described_class.diff(:bass).keys).to eq(%i[cutoff sweep])
-      expect(described_class.revert(:bass)).to eq(cutoff: 83.0, sweep: 5.554)
+      expect(s.knobs[:"bass/glide"].value).to eq(0.035)
+      expect(edits(s).keys).to eq(%i[cutoff sweep])
+      expect(MB::Sound.revert(:bass)).to eq('revert: 2 back to the definition')
       run(s, 2)
-      expect(described_class.diff(:bass)).to eq({})
-      expect(described_class.revert(:bass)).to eq({})
-      expect { described_class.revert(:bass, :cutof) }.to raise_error(ArgumentError, /no knob :cutof/)
+      expect(s.knobs[:"bass/cutoff"].value).to eq(83.0)
+      expect(edits(s)).to eq({})
+      expect(MB::Sound.revert(:bass)).to include('nothing to revert')
+      expect { MB::Sound.revert(:"bass/cutof") }.to raise_error(ArgumentError, /cutoff/)
     end
   end
 

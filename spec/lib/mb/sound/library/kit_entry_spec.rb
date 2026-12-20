@@ -99,13 +99,16 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
     e = l.kit.tr909.tune(-6).(kick: { decay: 0.8 }).transpose(2)
     expect(e.given).to eq(tune: -6, kick: { decay: 0.8 }, transpose: 2)
     expect(e.given).to eq(l.kit.tr909.transpose(1).(bd: { decay: 0.8 }).transpose(1).tune(-6).given)
-    expect(described_class.text(e)).to eq('L.kit.tr909.tune(-6).transpose(2).(kick: { decay: 0.8 })')
+    expect(described_class.text(e)).to eq('L.kit.tr909.tune(-6).transpose(2).with(kick: { decay: 0.8 })')
     expect(e.inspect).to include('L.kit.tr909.tune(-6).transpose(2)')
     expect(l.kit.tr909.call).to eq(l.kit.tr909)
     expect(l.kit.tr909.tune(35.cents).given[:tune]).to eq(35.cents.semitones)
     expect(e.params[:tune].default).to eq(-6.0)
     expect(e.params[:"kick/decay"].default).to eq(0.8)
-    expect(l.kit.tr909.(kick: { tune: 5000 }).params[:"kick/tune"].range.end).to eq(5000.0) # (widened to hold it)
+    # (a value past the knob's range is refused where it is typed, as a
+    # turn's is limited; ux-test of live knobs M1b, bug 4: widening it left
+    # the knob outside its own range)
+    expect { l.kit.tr909.(kick: { tune: 5000 }) }.to raise_error(ArgumentError, /kick: \{ tune: 5000 \}\): kick\/tune goes 20\.hz\.\.2000\.hz/)
     expect(l.kit.tr909.(kick: { tune: 0.5.hz.lfo.at(40..60) }).params).not_to have_key(:"kick/tune") # (a node plays as given)
 
     expect { l.kit.tr909.(kik: { tune: 1 }) }.to raise_error(ArgumentError, /no :kik voice.*:kick/m)
@@ -219,21 +222,24 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
     130.times { s.process_buffer } # (a playing track's new kit lands at its launch point, the next bar)
     expect(s.knobs[:"drums/tune"].value).to eq(-2)
 
-    # (sets: knob lines for what knobs hold, Ruby for a transpose)
+    # (sets: knob lines for what knobs hold, Ruby for a transpose; the
+    # line's tune is the track's definition, its with: live knobs M1b)
     MB::Sound::Session.with_context(session: s) { MB::Sound.track(:drums, l.kit.tr909.tune(-6).transpose(2)) }
     130.times { s.process_buffer }
     text = MB::Sound::GraphIO.dump(s.arrangement, name: 'k')
-    expect(text).to include('knob :"drums/tune", (-24.0..24.0).at(-6.0)', 'L.kit.tr909.transpose(2)')
+    expect(text).to include('knob :"drums/tune", (-24.0..24.0).at(-6.0)', 'L.kit.tr909.transpose(2).with(tune: -6.0)')
     expect(text).not_to include('.tune(-6)')
     s2 = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false)
     @sessions << s2
     MB::Sound::GraphIO.load(text, session: s2)
     entry = MB::Sound::Arrangement::InstrumentPatch.entry_of(s2.arrangement.tracks[:drums].patch)
-    expect(entry.given).to eq(transpose: 2)
+    expect(entry.given).to eq(transpose: 2, tune: -6.0)
     expect(s2.knobs[:"drums/tune"].value).to eq(-6)
+    expect(s2.knobs[:"drums/tune"].edited?).to be(false)
 
-    # (a plain tuned kit saves as its name with the knob line)
-    MB::Sound::Session.with_context(session: s) { MB::Sound.track(:drums, l.kit.tr909.tune(-6)) }
+    # (a kit played as its entry saves as its name with the knob line)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.track(:drums, l.kit.tr909) }
+    130.times { s.process_buffer }
     text = MB::Sound::GraphIO.dump(s.arrangement, name: 'k')
     expect(text).to match(/track :drums, \w+, :tr909/)
   end

@@ -602,7 +602,9 @@ module MB
         # knob's own value (live), so COMPARE, REVERT, and `update!` work
         # in situ (the maintainer's answer 1, 2026-12-18: "the baseline
         # lives in each parameter").  Nil for a knob that isn't a cell.
-        Cell = Struct.new(:container, :path, :kind, :written, :defined, :next_written, keyword_init: true) do
+        # +base+ is the number the code itself wrote where a `with` wrote
+        # another (Library::Variants), else nil.
+        Cell = Struct.new(:container, :path, :kind, :written, :defined, :next_written, :base, keyword_init: true) do
           # The paths of the kinds a re-run carries (plan.md §1): the
           # panel, nodes named in the code, cables under them; role paths
           # (:"wah/lp4/resonance") start fresh.
@@ -758,8 +760,14 @@ module MB
         # of a dB as 6.db; else the number (Knob.number).
         def typed_text(v = latest_value)
           return v.inspect unless v.is_a?(Numeric)
+          Knob.typed_text(v, MB::Sound::Param.implied_unit(@spec, name))
+        end
+
+        # Number +v+ as typed in +unit+ (a Param's unit: 900.hz, 2.oct,
+        # 6.db; a gain that is a short number of dB as 6.db).
+        def self.typed_text(v, unit)
           n = Knob.number(v)
-          case MB::Sound::Param.implied_unit(@spec, name)
+          case unit
           when 'Hz' then "#{n}.hz"
           when 'oct' then "#{n}.oct"
           when 'dB' then "#{n}.db"

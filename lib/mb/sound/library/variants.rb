@@ -1,0 +1,234 @@
+module MB
+  module Sound
+    module Library
+      # `with` on library entries (live knobs M1b; plan.md §2, "`with` does
+      # seven jobs": entry variants and nested paths here, kits' given
+      # settings folded in): the entry with settings given, a new frozen
+      # Entry that touches nothing (`update!` is the word that writes into
+      # a playing sound's definition).
+      #
+      #     L.inst.house_bass.with(cutoff: 300.hz)              # its panel (the entry's params)
+      #     L.inst.init.with(filter: { drive: 6.db })            # a node its code names (.named('filter'))
+      #     L.kit.tr909.with(tune: -2, kick: { decay: 0.4 })     # a kit's tune and voices (KitEntry)
+      #     track :lead, riff, L.inst.init.with(cutoff: 900.hz, filter: { drive: 6.db })
+      #
+      # On a track the panel's values are where the track's knobs start
+      # (the definition: COMPARE, REVERT, and `update!` work against them),
+      # and each named node's value is a cell of the track's container at
+      # that value (Session::Container#override).  A set document prints a
+      # library track whose definition differs from its entry as the entry
+      # with those values, panel and `.named` paths only (#text); role
+      # paths (:"lead/lp4/resonance") are for typing and takes.
+      #
+      # A name the entry's panel doesn't have raises at once with the ones
+      # it has; a node path is checked when the entry builds (its nodes are
+      # known then): every path a `with` names must reach a parameter.
+      module Variants
+        module_function
+
+        # +entry+ with +settings+ given on top of those it has (see the
+        # module).  Raises ArgumentError for a kind that takes none, a name
+        # the panel doesn't have, or a value that isn't a number.
+        def with(entry, settings)
+          return entry if settings.empty?
+          return KitEntry.with(entry, settings) if entry.kind == :kit
+          unless entry.kind == :instrument
+            raise ArgumentError, "#{entry.head_path}.with: #{entry.label} is #{entry.kind == :effect ? 'an effect' : "a #{entry.kind}"}; " \
+                                 'with gives an instrument or a kit its settings for now (an effect takes them where it is used: sig.reverb(:hall, mix: 0.3))'
+          end
+
+          panel = entry.copy(given: {}).params
+          # (a param by its track knob's name too: the init voice's reso is
+          # :"lead/resonance")
+          full = panel.keys.to_h { |n| [MB::Sound::Session::Name.param(:x, n).to_s.delete_prefix('x/').to_sym, n] }
+          given = settings.to_h { |k, v|
+            k = k.to_sym
+            k = full[k] if !panel.key?(k) && full.key?(k) && !v.is_a?(Hash)
+            if v.is_a?(Hash)
+              [k, nested(entry, k, v)]
+            elsif panel.key?(k)
+              [k, in_range(entry, k, panel[k], value(entry, k, v))]
+            else
+              raise ArgumentError, "#{entry.head_path} has no setting #{k.inspect}#{Library.suggest(k, panel.keys)} " \
+                                   "(its panel: #{panel.keys.join(', ')}; a node named in its code takes a Hash: filter: { drive: 6.db })"
+            end
+          }
+          entry.copy(given: Library.deep_freeze(KitEntry.merge(entry.given, given)))
+        end
+
+        # +v+ checked as a value for +name+ (a number or a unit value).
+        def value(entry, name, v)
+          return v if v.is_a?(Numeric) && v.real?
+          return v if v.is_a?(MB::Sound::Interval) || v.is_a?(MB::Sound::Pitch)
+          raise ArgumentError, "#{entry.head_path}.with(#{name}: ...) takes a number or a unit value (900.hz, -6.db, 0.5.oct; got #{v.inspect})"
+        end
+
+        # +v+ (given for +name+, whose Param is +param+), raising
+        # ArgumentError when it is outside the param's range: a `with` value
+        # is where the knob starts, so it stays where the knob can go (a
+        # turn past the range is limited, and says how to widen it; ux-test
+        # of live knobs M1b, bug 4).
+        def in_range(entry, name, param, v)
+          return v unless param.respond_to?(:bounded?) && param.bounded?
+          n = number(v, param)
+          lo = MB::Sound::Param.magnitude(param.range.begin).to_f
+          hi = MB::Sound::Param.magnitude(param.range.end).to_f
+          return v if n.between?(lo - 1e-9 * [lo.abs, 1.0].max, hi + 1e-9 * [hi.abs, 1.0].max)
+
+          t = ->(x) { MB::Sound::GraphNode::Knob.number(x).to_s.then { |nt| param.unit == 'Hz' ? "#{nt}.hz" : nt } }
+          *nodes, leaf = MB::Sound::Session::Name[name.to_sym].parts
+          typed = nodes.reverse.reduce("#{leaf}: #{MB::Sound::RubyValue.text(v) || v.inspect}") { |inner, n| "#{n}: { #{inner} }" }
+          raise ArgumentError, "#{entry.head_path}.with(#{typed}): #{name} goes #{t.(lo)}..#{t.(hi)}" \
+                               "#{" (#{param.description})" if param.description}; give a value there"
+        rescue MB::Sound::Param::Error
+          v
+        end
+
+        # +h+ (a node's settings, nested for nodes inside nodes) checked.
+        def nested(entry, name, h)
+          h.to_h { |k, v| [k.to_sym, v.is_a?(Hash) ? nested(entry, MB::Sound::Session::Name.join(name, k), v) : value(entry, MB::Sound::Session::Name.join(name, k), v)] }
+        end
+
+        # [panel, inner] of instrument +entry+'s given settings: panel
+        # values by param ({ cutoff: 300.0 }), inner values by path ({
+        # "filter/drive" => 1.995 }), each a number in its parameter's base
+        # unit (Hz, linear gain, octaves for an "oct" param).
+        def split(entry)
+          return [{}, {}] if entry.given.empty? || entry.kind == :kit
+          panel = {}
+          inner = {}
+          params = entry.copy(given: {}).params
+          entry.given.each do |k, v|
+            if v.is_a?(Hash)
+              flatten(k.to_s, v, inner)
+            else
+              panel[k] = number(v, params[k])
+            end
+          end
+          [panel, inner]
+        end
+
+        # The keywords instrument +entry+ builds with (+kwargs+ given to its
+        # call, which win): its given panel values, as the track's knobs
+        # starting there while a track's patch builds, else as numbers; its
+        # named nodes' values go to the building track's container
+        # (Session::Container#override), which places them as cells.
+        # Raises ArgumentError for named nodes' values outside a track.
+        def prepare(entry, kwargs)
+          panel, inner = split(entry)
+          unless panel.empty?
+            free = panel.reject { |k, _| kwargs.key?(k) }
+            held = MB::Sound::Arrangement::TrackKnobs.current ? MB::Sound::Arrangement::TrackKnobs.entry_knobs(entry, free.keys) : {}
+            kwargs = free.merge(held).merge(kwargs)
+          end
+          unless inner.empty?
+            c = MB::Sound::Session::Container.current
+            unless c
+              raise ArgumentError, "#{entry.head_path}.with(...) sets nodes inside it (#{inner.keys.join(', ')}), which a track holds for now: " \
+                                   "track :name, clip, #{entry.head_path}.with(...)"
+            end
+            c.override(inner)
+          end
+          kwargs
+        end
+
+        # Instrument +entry+'s +params+ with its given panel values as
+        # their defaults (where a track's knobs start), a range widened to
+        # hold a value outside it (as KitEntry.params).
+        def params(entry, params)
+          panel, = split(entry)
+          params.to_h do |name, prm|
+            next [name, prm] unless panel.key?(name)
+            v = panel[name]
+            r = prm.range
+            if r.is_a?(Range) && prm.bounded?
+              lo = [MB::Sound::Param.magnitude(r.begin).to_f, v].min
+              hi = [MB::Sound::Param.magnitude(r.end).to_f, v].max
+              r = prm.typed(lo)..prm.typed(hi)
+            end
+            [name, prm.with(range: r, default: prm.typed(v))]
+          rescue MB::Sound::Param::Error
+            [name, prm.with(default: prm.typed(v))]
+          end
+        end
+
+        def flatten(prefix, h, out)
+          h.each { |k, v| v.is_a?(Hash) ? flatten(MB::Sound::Session::Name.join(prefix, k), v, out) : out[MB::Sound::Session::Name.join(prefix, k)] = number(v, nil) }
+          out
+        end
+
+        # +v+ as a plain number in +param+'s base unit.
+        def number(v, param)
+          case v
+          when MB::Sound::Interval then param&.unit == 'oct' ? v.semitones / 12.0 : v.semitones.to_f
+          else MB::Sound::Param.magnitude(v).to_f
+          end
+        end
+
+        # The Ruby of library track +name+'s instrument in +session+ (an
+        # instrument or kit entry) with its definition's values where they
+        # differ from the entry's (see the module): `L.inst.init.with(cutoff:
+        # 900.0, filter: { drive: 1.99526 })`.  Nil when the definition is
+        # the entry's own (the set prints the entry as before).
+        def text(entry, session, name)
+          c = session.container?(name) or return nil
+          base = entry.copy(given: {})
+          params = base.params
+          settings = {}
+          own = entry.kind == :kit ? KitEntry.unheld(entry) : {}
+          # (a track's knob by its param: :"lead/resonance" is reso)
+          by_knob = params.keys.to_h { |n| [MB::Sound::Session::Name.param(name, n), n] }
+          c.entries.each_value do |e|
+            k = e.knob or next
+            cell = k.cell or next
+            next unless cell.container.equal?(c)
+
+            leaf = k.name.to_s.delete_prefix("#{name}/")
+            case cell.kind
+            when :panel
+              pname = by_knob[k.name] or next
+              leaf = pname.to_s
+              d = params[pname].default
+              next if d.nil?
+              settings[leaf] = cell.defined unless same?(cell.defined, MB::Sound::Param.magnitude(d).to_f)
+            when :named
+              b = cell.base.nil? ? cell.written : cell.base
+              # (an edit there too: the cell the with makes takes the set's
+              # knob line, its live value)
+              settings[leaf] = cell.defined unless same?(cell.defined, b) && !k.edited?
+            end
+          end
+          return nil if settings.empty? && own.empty?
+
+          nest = own.dup
+          settings.sort_by { |p, _| p.count('/') }.each do |path, v|
+            *nodes, leaf = MB::Sound::Session::Name[path.to_sym].parts
+            h = nodes.reduce(nest) { |acc, n| acc[n.to_sym] = acc[n.to_sym].is_a?(Hash) ? acc[n.to_sym] : {} }
+            h[leaf.to_sym] = number_text(v)
+          end
+          head = entry.kind == :kit ? KitEntry.head_text(entry) : entry.head_path
+          nest.empty? ? head : "#{head}.with(#{MB::Sound::RubyValue.kwargs(nest) { |x| MB::Sound::RubyValue.text(x) || x.inspect }})"
+        end
+
+        # A defined value as printed, exactly (a saved `with` reloads bit
+        # for bit): the shortest Float that reads back as +v+, or a gain
+        # that is a short number of dB as `6.0.db` when that reads back
+        # exactly too.
+        def number_text(v)
+          return v unless v.is_a?(Numeric)
+          f = v.to_f
+          if f > 0 && f.to_s.delete('-.').sub(/e.*/, '').sub(/\A0+/, '').length > 8
+            db = (20 * Math.log10(f)).round(4)
+            return MB::Sound::RubyValue::Code.new("#{db}.db") if MB::Sound::Param.magnitude(db.db).to_f == f
+          end
+          f
+        end
+
+        def same?(a, b)
+          return a == b unless a.is_a?(Numeric) && b.is_a?(Numeric)
+          (a - b).abs <= 1e-9 * [a.abs, b.abs, 1.0].max
+        end
+      end
+    end
+  end
+end

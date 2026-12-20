@@ -123,7 +123,7 @@ module MB
           body =
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
-              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name)
+              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name)
             elsif @session.bus_definitions.key?(name)
               buses(only: name)
             elsif @knobs.key?(name)
@@ -150,7 +150,9 @@ module MB
           @problems = []
           @warnings = []
           @lit = GraphNode::Recipe::RubyWriter.new(nil)
-          @knobs = @session.knobs
+          # (a library track's inner cells print in its `with`, not as knob
+          # lines: Library::Variants; live knobs M1b)
+          @knobs = @session.knobs.reject { |_, k| variant_cell?(k) }
           # (knobs print as the names the set's `knob` lines define; a name
           # that isn't a Ruby identifier, like a bound literal's :"bass/resonance",
           # as knob(:"bass/resonance"))
@@ -195,6 +197,55 @@ module MB
 
         def lit(v)
           @lit.literal(v)
+        end
+
+        # Knob +knob+'s lines (Writer#knob_lines); a library track's panel
+        # knob with a turn queued (a new instrument's knobs land at its
+        # launch, while the track line already names it) saves the value it
+        # lands at, so the set loads as the track will play (ux-test of live
+        # knobs M1b, bug 8: a swap's new instrument loaded at the old one's
+        # cutoff).
+        def knob_lines(writer, knob)
+          c = knob.cell
+          queued = nil
+          if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+            queued = @session.queued_turn_value(knob)
+          end
+          super(writer, knob, queued: queued)
+        end
+
+        # The `turn` lines of library track +name+'s live edits (its
+        # container's cells away from their definition, in their units),
+        # so `ruby :name` rebuilds what plays (the set document carries
+        # them as knob lines; ux-test of live knobs M1b, bug 3).  Empty for
+        # other tracks (their code or knob lines hold their values).
+        def edit_turns(name)
+          tr = @arrangement.tracks[name] or return []
+          return [] unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          c = @session.container?(name) or return []
+          c.panel_scan
+          c.knobs.select { |k| k.cell&.container.equal?(c) && k.edited? }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
+        end
+
+        # True for a cell inside a library track's sound (a node's
+        # parameter, :"lead/filter/drive"), whose definition the track's
+        # `with` prints (Library::Variants.text): it gets no knob line
+        # unless it is edited and named (its live value then loads over the
+        # cell the `with` makes).  An edit of an unnamed node's parameter
+        # isn't saved: role paths are for typing and takes (plan.md §1).
+        def variant_cell?(k)
+          c = k.cell or return false
+          return false if c.kind == :panel
+          track = c.container.name
+          tr = @arrangement.tracks[track] or return false
+          return false unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          # (written with update! too: it vanished without a word; ux-test
+          # of live knobs M1b, bug 1)
+          if c.kind == :role && (k.edited? || (c.defined.is_a?(Numeric) && c.written.is_a?(Numeric) && (c.defined - c.written).abs > 1e-9 * [c.written.abs, 1.0].max))
+            @warnings << "track #{track.inspect}: #{k.name.inspect} (an unnamed node's parameter) isn't saved at #{k.typed_text}: " \
+                         "only a library instrument's panel and named nodes save (it plays on in this session)"
+          end
+          !(k.edited? && c.kind == :named)
         end
 
         # The set's metadata (Session#metadata; Meta), last so the song
@@ -374,7 +425,7 @@ module MB
             fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
               # A trigger track (SidechainMethods#sidechain): its patch as a block
               block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}")
-            elsif tr.patch && (sym = instrument_symbol(tr.patch))
+            elsif tr.patch && (sym = instrument_symbol(tr.patch, name))
               # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch),
               # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
               opts[:trigger] = true if tr.trigger
@@ -490,9 +541,17 @@ module MB
         # transpose, a shuffle) gives its Ruby instead (a String:
         # `L.kit.tr909.transpose(2)`; Library::KitEntry.saved_text), or nil
         # with a problem when a setting has no Ruby (a node).
-        def instrument_symbol(patch)
+        # A library track whose definition differs from its entry (its
+        # container's panel and named cells: `update!`, a `with` on its
+        # line) prints as the entry with those values (a String:
+        # `L.inst.init.with(cutoff: 900.0, filter: { drive: 1.99526 })`;
+        # Library::Variants.text, live knobs M1b).
+        def instrument_symbol(patch, name = nil)
           return nil if patch.respond_to?(:literal_bindings)
           entry = Arrangement::InstrumentPatch.entry_of(patch) or return nil
+          if name && (variant = Library::Variants.text(entry, @session, name))
+            return variant
+          end
           sym = Arrangement::InstrumentPatch.symbol_for(entry) or return nil
           return sym if entry.given.empty?
           Library::KitEntry.saved_text(entry) || sym
@@ -596,11 +655,17 @@ module MB
           # (each track's own clip: the one track, bg, swap, or a scene gave
           # it last, so starting the loaded track plays it; fix-batch-1102b)
           @track_clip_owner = {}.compare_by_identity
+          shared = {}.compare_by_identity
           @arrangement.tracks.each do |name, tr|
             v = track_clip(tr) or next
+            shared[v] = true if @track_clip_owner.key?(v)
             @track_clip_owner[v] ||= name
             list << v unless list.any? { |x| x.equal?(v) }
           end
+          # (a clip several tracks play is no one track's: `track :keys,
+          # bass, ...` read as keys playing the bass; ux-test of live knobs
+          # M1b, friction 6)
+          shared.each_key { |v| @track_clip_owner.delete(v) }
           # (the clips wired streams read: `wire :lead, riff.stream.echo(...)`)
           @arrangement.wire_definitions.each_value do |w|
             root = w.lineage&.root

@@ -111,12 +111,14 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       }.to raise_error(/voice 1 builds other parameters/)
     end
 
-    it 'leaves tracks nobody designs as they were: numbers stay numbers' do
+    # (every track is a container since M1b: its panel is its knobs)
+    it 'leaves tracks nobody designs as they were: inner numbers stay numbers' do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
       run(s) { track :plain, CONTAINER_RIFF, :init; bg :plain }
       2.times { s.process_buffer }
-      expect(s.container?(:plain)).to be_nil
+      expect(s.container?(:plain).inner).to be_falsey
+      expect(s.container?(:plain).entries.values.map(&:kind).uniq).to eq([:alias])
       expect(s.knob_named(:"plain/filter/drive")).to be_nil
     end
   end

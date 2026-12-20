@@ -72,7 +72,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
     run(s)
     expect(s.journal.entries.length).to eq(lines + 2) # (one turn line: queued, then landed)
     expect(s.journal.entries.last.to_s).to start_with('turn :"bass/glide"')
-    expect(side.diff(:bass).keys).to eq([:glide])
+    expect(side.diff(:bass).keys).to eq([:"bass/glide"])
     expect(model.led_state(:"upper#{col}")).to eq(:on)
 
     path = MB::Sound::Session.with_context(session: s) { side.save(:bass) }
@@ -90,7 +90,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
 
     MB::Sound::Session.with_context(session: s) { model.input(:"fader#{col}", :value, 0.1) }
     run(s)
-    MB::Sound::Session.with_context(session: s) { side.revert(:bass, :glide) }
+    MB::Sound::Session.with_context(session: s) { side.run('revert :"bass/glide"') }
     run(s)
     expect(side.diff(:bass)).to eq({})
   end
@@ -100,7 +100,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound.track(:pad) { |c| c.synth { |v| v.hz.sine * v.amp_env } }
     end
     side = described_class.new(s)
-    expect(side.diff(:pad)).to be_nil
+    expect(side.diff(:pad)).to eq({}) # (a container: nothing on its panel; live knobs M1b)
     expect { MB::Sound::Session.with_context(session: s) { side.save(:pad) } }
       .to raise_error(ArgumentError, /plays its own patch, not a library instrument/)
     expect { side.step(:pad, 1) }.to raise_error(ArgumentError, /no library instrument to step from/)
@@ -387,9 +387,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       tick.(104.0)
       expect(model.value(:"fader#{col}")).to be_within(1e-3).of(0.9)
       moved = s.knob_named(:"bass/cutoff").latest_value
-      expect(side.diff(:bass).keys).to eq([:cutoff])
+      expect(side.diff(:bass).keys).to eq([:"bass/cutoff"])
       expect(model.led_state(:"upper#{col}")).to eq(:on)
-      MB::Sound::Session.with_context(session: s) { side.revert(:bass) }
+      MB::Sound::Session.with_context(session: s) { side.run('revert :bass') }
       expect(side.diff(:bass)).to eq({})
       MB::Sound::Session.with_context(session: s) { MB::Sound.undo } # (the revert undone: the move again)
       expect(s.knob_named(:"bass/cutoff").latest_value).to eq(moved)
@@ -812,7 +812,9 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       end
     end
 
-    it "dims what can't act on a track playing its own patch or a kit, says why once, and lights COMPARE while a preset differs" do
+    # (live knobs M1b: COMPARE, REVERT, and WRITE act on every track; a
+    # press with nothing to act on says so once, as a refusal)
+    it "dims what can't act on a track playing its own patch, says why once, and lights COMPARE while a track has edits" do
       s = session do
         MB::Sound.track(:bass) { |c| c.synth { |v| MB::Sound::L.inst.house_bass(v) } }
         MB::Sound.bg(:bass, MB::Sound.seq(MB::Sound::D1.n8).loop, on: :now)
@@ -824,23 +826,24 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       said = []
 
       model, _side, mapper = keys_mapper(s, :bass, said)
-      note = 'REVERT PREV NEXT COMPARE AUDITION REV ALL A/B SAVE: nothing to act on (bass plays its own patch, not a library preset)'
+      note = 'PREV NEXT AUDITION: nothing to act on (bass plays its own patch, not a library preset)'
       expect(mapper.keys_note).to eq(note)
-      expect(%i[upper1 upper7 lower1 lower2 lower3 lower4 lower5 lower6 lower7].map { |id| mapper.idle_key?(id) }.uniq).to eq([true])
+      expect(%i[upper1 upper7 lower3 lower6 lower7].map { |id| mapper.idle_key?(id) }.uniq).to eq([false]) # (REVERT, COMPARE, A/B, SAVE act)
+      expect(%i[lower1 lower2].map { |id| mapper.idle_key?(id) }.uniq).to eq([true])
       expect(mapper.idle_key?(:lower8)).to eq(false) # (DIM always acts)
       rows = MB::Sound::Surface::PanelMap.rows(mapper)
       expect(rows.map { |r| r.map(&:first).join }).to include(note)
       lower = rows.find { |r| r.first.first.start_with?('lower row') }
-      expect([lower[3][0].strip, lower[3][1]]).to eq(['COMPARE', :dim])
+      expect(lower[3][0].strip).to eq('COMPARE')
+      expect(lower[3][1]).not_to eq(:dim)
       3.times { press(s, model, :lower3) }
-      3.times { press(s, model, :upper1) }
-      expect(said).to eq(["surface: #{note}"])
-      expect(mapper.message).to eq(note)
+      expect(said.length).to eq(1)
+      expect(said.first).to include('compare :bass: nothing to compare')
       expect(%i[lower3 lower5 lower6].map { |id| model.led_state(id) }).to eq(%i[off off off])
 
-      # (a kit: an entry to step from, no saved values)
+      # (a kit: every key acts; its knobs are its panel)
       _, _, kit = keys_mapper(s, :kick, [])
-      expect(kit.keys_note).to eq('REVERT COMPARE REV ALL A/B SAVE: nothing to act on (kick plays fit909_kick (kit), which keeps no saved values)')
+      expect(kit.keys_note).to be_nil
       expect(kit.idle_key?(:lower2)).to eq(false)
 
       # (a graph document preset: every key acts; COMPARE, REV ALL, and A/B
@@ -853,7 +856,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       run(s)
       pad.send(:poll_diff)
       expect(%i[lower3 lower5 lower6].map { |id| pmodel.led_state(id) }).to eq(%i[on on on])
-      MB::Sound::Session.with_context(session: s) { described_class.new(s).revert(:pad) }
+      MB::Sound::Session.with_context(session: s) { described_class.new(s).run('revert :pad') }
       run(s)
       pad.send(:poll_diff)
       expect(%i[lower3 lower5 lower6].map { |id| pmodel.led_state(id) }).to eq(%i[off off off])

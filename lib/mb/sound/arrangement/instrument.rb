@@ -115,7 +115,8 @@ module MB
             if entry.family == :preset && entry.settings.is_a?(Hash) && entry.settings[:document]
               input = Array(entry.settings[:inputs]).first || :midi
               path = entry.location
-              ->(clip) { MB::Sound.preset(path, input => clip) }
+              # (a `with`: its panel's values and named nodes'; Library::Variants)
+              ->(clip) { MB::Sound.preset(path, input => clip, **Library::Variants.prepare(entry, {})) }
             elsif (names = TrackKnobs.entry_params(entry))
               # (an entry family's params as the track's knobs: struck decays)
               ->(clip) { entry.call(clip, **TrackKnobs.entry_knobs(entry, names)) }
