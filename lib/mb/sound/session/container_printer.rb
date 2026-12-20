@@ -47,7 +47,7 @@ module MB
           # lines above the voice can't name)
           wires = knobs.flat_map { |k| k.cables.select { |cb| !panel.include?(k) || cb.muted? || cb.member? }.flat_map { |cb| cable_lines(k, cb) } }
           ["track #{@name.inspect} do |#{src ? 'midi' : 'clip'}|",
-           *lines.map { |l| "  #{l}" }, 'end', *wires].join("\n")
+           *lines.map { |l| "  #{l}" }, 'end', *wires, *follow_lines].join("\n")
         end
 
         # A section of this sound (+rel+, :"filter" or :"lp4[1]") as the
@@ -89,7 +89,28 @@ module MB
           start = body.rindex { |l| l.match?(/\A[^\s#})\]]/) && !l.start_with?('end') } || 0
           body[start] = "bg #{@name.inspect}, #{body[start]}"
           wires = knobs.flat_map { |k| k.cables.flat_map { |cb| cable_lines(k, cb) } }
-          [*body, *wires].join("\n")
+          [*body, *wires, *follow_lines].join("\n")
+        end
+
+        # The `turn` lines of this container's knobs that follow a node
+        # (`turn :"wah/lp4/drive", 3.beats.hz.lfo.at(0..1)`), so the code
+        # makes the follow again where it printed the knob's definition
+        # (knobs fixes 2, his hardware test's note 14: a followed LFO
+        # printed as one sampled number).  A follow through a map (an
+        # xfade, a rack knob's) has no `turn`: a comment says so.
+        def follow_lines
+          knobs.select { |k| k.cell&.container.equal?(self) }.filter_map { |k|
+            node, map = k.follow_source
+            next unless node
+            next "# #{k.name.inspect} follows #{GraphNode::Knob.label_of(node)} through a mapping no turn line makes" if map
+            "turn #{k.name.inspect}, #{Container.follow_text(node)}"
+          }
+        end
+
+        # The Ruby of +node+, a followed source (a knob by name).
+        def self.follow_text(node, knob_nodes: nil)
+          return "knob(#{node.name.inspect})" if node.is_a?(GraphNode::Knob) && knob_nodes.nil?
+          GraphNode::Recipe::RubyWriter.new(node, knob_nodes: knob_nodes || {}).to_s.lines(chomp: true).drop_while { |l| l.start_with?('#') }.join(' ')
         end
 
         # The panel's knobs (the instrument's params, :"lead/cutoff") in
@@ -115,7 +136,9 @@ module MB
         # move it (`lfo.around(param(...), 1.oct)`).
         def param_text(k, leaf)
           p = k.spec.param
-          v = k.latest_value
+          # (a following panel knob: its definition, the follow a `turn`
+          # line after the block; #follow_lines)
+          v = k.follow_source && k.cell&.defined.is_a?(Numeric) ? k.cell.defined : k.latest_value
           # (a stepped param, an Integer range like sync's (0..1), prints
           # its value as an Integer too: (0..1).at(1))
           r = p.range
@@ -289,7 +312,7 @@ module MB
           if slot
             k, f, exposed, w = slot
             return nil unless k.cell&.container.equal?(self) || k.cell.nil?
-            v = @defined && k.cell ? k.cell.defined : k.latest_value
+            v = (@defined || k.follow_source) && k.cell ? k.cell.defined : k.latest_value
             return nil unless v.is_a?(Numeric)
             v = f == 1.0 && w == exposed ? v : w + (v - exposed) / f
             return v * fc
@@ -419,7 +442,9 @@ module MB
           k = o.cell_of(name) or return nil
           c = k.cell
           return nil unless c&.container.equal?(self) && c.kind != :panel
-          return k.latest_value unless @defined
+          # (a knob following a node prints its definition here and the
+          # follow as a `turn` line after the code: #follow_lines)
+          return k.latest_value unless @defined || k.follow_source
           c.defined.is_a?(Numeric) ? c.defined : nil
         end
 

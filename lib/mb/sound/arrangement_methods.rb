@@ -76,11 +76,46 @@ module MB
            Internal.user_call?(caller_locations(1, 1).first) && !session.playing_after_queue?(name)
           # (ux-friction-1 round 2: his third take redefined a stopped
           # track's voice and saw only `=> :test`, like round 1's fx)
-          $stdout.puts "\e[2mtrack #{name.inspect}: #{name.inspect} isn't playing, so its new sound plays from its next launch (bg #{name.inspect}, clip, its scene, or launch)\e[0m"
+          # (his hardware test, 2026-12-20: the hint offered `launch`, whose
+          # one-argument form launches the cue; bg :name alone starts it)
+          $stdout.puts "\e[2mtrack #{name.inspect}: #{name.inspect} isn't playing, so its new sound plays from its next launch: #{ArrangementMethods.start_hint(session.arrangement, name)}\e[0m"
         end
         result
       end
       alias define_track track
+
+      # The tracks playing now, or with nothing playing, those the next
+      # start (`play`, `start`, `go`, NAV Space) starts: a loaded set's
+      # tracks as they were playing when it was saved.  Given track names,
+      # the next start with nothing playing starts those (nothing starts
+      # now): the `playing` line a set document ends with (knobs fixes 2,
+      # his "sets save their playing state").  Returns the names.
+      #
+      # Example (bin/sound.rb):
+      #     preset :gig       # Loaded set gig: tracks drums, bass; play starts :drums, :bass, as saved
+      #     playing           # => [:drums, :bass]
+      #     play              # starts them
+      #     playing :drums    # the next play (with nothing playing) starts only :drums
+      def playing(*names)
+        session = Session.current
+        arr = session.arrangement
+        names = names.flatten
+        unless names.empty?
+          arr.start_tracks = names
+          return arr.start_tracks
+        end
+        now = arr.tracks.keys.select { |n| session.playing_after_queue?(n) }
+        now.empty? ? arr.start_tracks : now
+      end
+
+      # How to start stopped track +name+ of +arrangement+: `bg :name
+      # starts it`, and the scenes that play it (`go :drop`), for the hints
+      # after `track` and `fx` on a stopped track and after loading a set.
+      def self.start_hint(arrangement, name)
+        scenes = arrangement.scenes.select { |_, sc| (v = sc.values[name]) && !%i[off cut keep].include?(v) && v != false && !v.is_a?(Numeric) }.keys
+        go = scenes.empty? ? '' : " (or #{scenes.first(3).map { |n| "go #{n.inspect}" }.join(', ')})"
+        "bg #{name.inspect} starts it#{go}"
+      end
 
       # Removes track +name+ from the set: it stops on the next beat (a
       # 5 ms declick, never a long fade) if it plays, its name is free again, and undo puts it back as it was (one undo
@@ -167,7 +202,7 @@ module MB
           # couldn't tell anything had happened until his next `bg :pluck`)
           tr = arrangement.tracks[name]
           what = tr&.fx ? Arrangement::Fx.label(tr.fx) : 'no effect'
-          $stdout.puts "\e[2mfx #{name.inspect}: #{name.inspect} isn't playing, so #{what} plays from its next launch (bg #{name.inspect}, its scene, or launch)\e[0m" unless Session.current.playing_after_queue?(name)
+          $stdout.puts "\e[2mfx #{name.inspect}: #{name.inspect} isn't playing, so #{what} plays from its next launch: #{ArrangementMethods.start_hint(arrangement, name)}\e[0m" unless Session.current.playing_after_queue?(name)
         end
         result
       rescue Arrangement::Fx::Error => e

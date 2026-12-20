@@ -454,14 +454,21 @@ module MB
         # frame, before anything rendered it, is the knob's value (Knob#settled_value:
         # a song script's `level :vox, -14.db`, which saved as unity when
         # its document was written before a buffer rendered; track-strip-2).
-        def knob_lines(writer, knob, queued: nil)
+        #
+        # With +follow+ true (a set document saving the knob's follow as a
+        # `turn` line; SetWriter#follow_lines) the line holds the knob's
+        # definition (a cell's), else its default, with no comment.
+        def knob_lines(writer, knob, queued: nil, follow: false)
           lines = []
           settled = queued || knob.settled_value
           value = settled || (knob.moving? ? knob.value : knob.target)
-          if settled ? knob.moves_after_next_frame? : knob.moving?
+          if follow
+            d = knob.cell&.defined
+            value = d.is_a?(Numeric) ? d : MB::Sound::Param.magnitude(knob.spec.default)
+          elsif settled ? knob.moves_after_next_frame? : knob.moving?
             what = case knob.mode
                    when :ramp then "ramping to #{GraphNode::Knob.number(knob.target)}"
-                   when :follow then "following #{GraphNode::Knob.label_of(knob.following)}"
+                   when :follow then "following #{GraphNode::Knob.label_of(GraphNode.climb_tee_tree(knob.following))}"
                    else 'about to move (changes queued)'
                    end
             lines << "# #{knob.name.inspect} was #{what} when saved; documents keep knob values, so it holds #{GraphNode::Knob.number(value)}"

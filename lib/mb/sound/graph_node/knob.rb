@@ -1049,6 +1049,21 @@ module MB
           @segment.is_a?(Follow) ? @segment.source : nil
         end
 
+        # What the knob follows once the changes queued so far land: the
+        # node given to #follow (a Knob for a knob followed by name, not the
+        # branch or reader it samples) and the Follow's map (nil for a
+        # plain follow), or nil when it ends up holding a value.  Printers
+        # and documents write it as the `turn` that makes the follow
+        # (knobs fixes 2, his hardware test's note 14: a followed LFO
+        # printed and saved as one sampled number).
+        def follow_source
+          seg = @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
+          return nil unless seg.is_a?(Follow)
+          src = GraphNode.climb_tee_tree(seg.source)
+          src = src.knob if src.is_a?(Reader)
+          [src, seg.map]
+        end
+
         # The value the knob holds once the changes landing on its next
         # frame have landed (a hold's value, a ramp's target), when it holds
         # still now and nothing rendered them yet; nil when none lands

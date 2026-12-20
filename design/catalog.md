@@ -257,7 +257,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 ### Record and keep
 
 - `:record` Recording and takes: take arm disarm unarm armed hold unhold rec capture captures rec_audio stop_rec_audio recordings render ...
-- `:presets` Saving graphs and sets: ruby save preset presets set named_proc
+- `:presets` Saving graphs and sets: ruby save preset presets set playing named_proc
 - `:meta` Metadata: where things came from: meta metas
 - `:library` The library: find, heads, shelves: find audition shelves save save! collect promote promote! struck
 

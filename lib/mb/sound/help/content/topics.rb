@@ -2823,6 +2823,11 @@ module MB
         one it plays (on your shelf: the shipped one stays).
         `master.save_rack :glue` saves the master chain as a rack document
         (`master :glue` or `fx :drums, :glue` plays it again).
+        A saved set keeps what was playing, the clips `capture` made
+        (`captures`), and knobs following an LFO (as their `turn` lines);
+        `preset :gig` loads it stopped and says what starts it: `play`
+        starts the tracks that were playing (`playing` lists them;
+        `playing :drums` makes the next `play` start only :drums).
 
         mb-sound comes with presets too (`presets`
         lists them): drum & bass, jungle, ambient, and funk instruments,
@@ -2833,7 +2838,7 @@ module MB
         voices: `:square_bass`, `:organ_reso`, `:digibrass` (`grit: 1` holds
         their oscillators at 38.46 kHz, aliasing on purpose).
       TEXT
-      commands :ruby, :save, :preset, :presets, :set, :named_proc
+      commands :ruby, :save, :preset, :presets, :set, :playing, :named_proc
       note :graph_io
       example 'print a graph back as Ruby', sound: false do
         ruby 110.hz.saw.at(-20.db).lp4(800, resonance: 0.3).softclip

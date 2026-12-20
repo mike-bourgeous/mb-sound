@@ -175,6 +175,9 @@ module MB
         @build_knob_lock = Mutex.new
         @idle_graphs = {} # (PatchCheck#idle_graph: track name => [patch, clip, graph])
         @idle_lock = Mutex.new
+        @start_tracks = nil # (#start_tracks: a loaded set's `playing` line)
+        @captures = nil # (Recording: name => clip)
+        @capture_names = nil # (Recording#capture_into: names queued captures took)
       end
 
       # Calls +block+ with each Form #play_form is about to start, before
@@ -226,6 +229,30 @@ module MB
 
       # The form playing (or played last), a Form::Playback, or nil.
       attr_reader :playback
+
+      # The tracks the next start (`play`, `start`, `go`, or NAV Space with
+      # nothing playing) starts, as a loaded set was playing when saved (a
+      # set document's `playing` line; knobs fixes 2, his "sets save
+      # their playing state"), in order; empty when there are none.  The
+      # start takes them (TransportMethods#start), so they start once.
+      def start_tracks
+        @mutex.synchronize { (@start_tracks || []).select { |n| @tracks.key?(n) } }
+      end
+
+      # Sets #start_tracks to +names+ (track names; nil or [] for none).
+      def start_tracks=(names)
+        names = Array(names)
+        unknown = names.reject { |n| n.is_a?(Symbol) && tracks.key?(n) }
+        raise ArgumentError, "playing names tracks of the set (no track #{unknown.map(&:inspect).join(', ')})" unless unknown.empty?
+        @mutex.synchronize { @start_tracks = names.uniq.freeze }
+      end
+
+      # Takes #start_tracks for a start (they start once).
+      def take_start_tracks
+        list = start_tracks
+        @mutex.synchronize { @start_tracks = nil }
+        list
+      end
 
       # Plays +form+ (a Form) from its launch point (+on:+, +in:+, +at:+;
       # the next bar by default, or now if nothing plays), replacing any
