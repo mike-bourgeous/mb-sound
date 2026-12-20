@@ -900,7 +900,10 @@ module MB
           end
           return learn(name, stream: knob_midi, bits: bits) unless knob_midi.is_a?(MidiInput)
 
-          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| @controls.learn(k.name, from_frame: @landing_frame || @frame, bits: bits) }
+          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t|
+            from = @landing_frame || @frame
+            @controls.learn(k.name, from_frame: from, bits: bits, until_frame: from + (Controls::Layer::LEARN_WAIT * sample_rate).round)
+          }
           binding_changed("learn #{k.name.inspect}")
           k
         end

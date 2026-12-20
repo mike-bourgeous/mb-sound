@@ -296,6 +296,36 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
     end
   end
 
+  describe 'a time of 0 s in the code (knobs-fixes-1, his "attack curve jumps too quickly at the start from the kronos control")' do
+    it 'keeps the attack knob exponential from 0.1 ms, holding the code\'s 0 exactly, and ramps out of it without NaN' do
+      MB::Sound.rewind
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      @sessions << s
+      run(s) { track :lead, CONTAINER_RIFF, MB::Sound::L.inst.jungle_keys; design :lead }
+      s.process_buffer while s.frame < 1600
+      k = s.knobs[:"lead/env/attack"]
+      expect(k.value).to eq(0.0) # (the code's adsr(0, ...))
+      expect(k.spec.curve).to eq(:exp)
+      expect(k.spec.range.begin).to be <= 0.0001
+      expect(k.spec.position(k.value)).to eq(0.0)
+      # (a 7-bit slider: its first steps stay short; widened to 0..10 s
+      # linear, the first was 79 ms and the 13th a second)
+      expect(k.spec.value(1 / 127.0)).to be < 0.001
+      expect(k.spec.value(13 / 127.0)).to be < 0.0005
+      expect(k.spec.value(64 / 127.0)).to be_between(0.01, 0.1)
+      # (a turn glides out of 0 on the knob's curve: no NaN reaches the voice)
+      p = described_class.widened(MB::Sound::Envelope.declared[:attack].param.with(name: :x), 0.0)
+      x = s.knob(:"x/attack", nil, param: p.with(name: :"x/attack"))
+      r = x.get_sampler
+      x.set(0.5, frame: 0)
+      buf = r.sample(800)
+      expect(buf.to_a.none?(&:nan?)).to eq(true)
+      expect(buf[0]).to be_within(1e-4).of(0.0001)
+      expect(buf[-1]).to eq(0.5)
+    end
+  end
+
   describe 'printing' do
     it 'prints the designed voice as code with every value in place, and that code plays the same samples' do
       s, out = designed(frames: 0)
