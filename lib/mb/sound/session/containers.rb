@@ -771,10 +771,10 @@ module MB
             end
             if k_slot
               total = consts.sum { |n, nm, f, _| slot_number(n, nm) * f }
-              if (o = take_override(path))
-                total = o.to_f
-              end
-              kk = cell(path, param, total, kind)
+              # (a `with` value is the cell's written value; the slot keeps
+              # the code's number as its reference)
+              o = take_override(path)
+              kk = cell(path, param, o.nil? ? total : o.to_f, kind, base: o.nil? ? nil : total)
               attach_slot(k_slot, kk, total) unless kk.nil?
               note(path, kind, kk, k_slot[0], d || k_slot[0].declared[k_slot[1]])
             end
@@ -798,7 +798,8 @@ module MB
             next unless v.is_a?(Numeric)
 
             amt = v * f
-            ak = cell(ap, input ? Container.level_param(amt) : Container.span_param(param, amt), amt, kind)
+            o = take_override(ap)
+            ak = cell(ap, input ? Container.level_param(amt) : Container.span_param(param, amt), o.nil? ? amt : o.to_f, kind, base: o.nil? ? nil : amt)
             next if ak.nil?
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
