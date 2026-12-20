@@ -9,9 +9,7 @@ module MB
       # (or +dir+): now.txt (`now`), players.txt, changes.txt (the
       # journal), graphs/<player>.rb (each player's graph as Ruby, or why
       # not), ui.txt (`ui.list`: mode, layout, terminal size, panes; the
-      # screen's stats, messages, and text), take.rb (the take, with the
-      # per-second levels as `# levels` comments), levels.txt (those
-      # levels as a table: Session::AudioStats),
+      # screen's stats, messages, and text), take.rb (the take),
       # midi.txt (the last 500 MIDI events), threads.txt (every thread's
       # backtrace), terminal.txt (the terminal's name from XTVERSION, its
       # size, and the variables that describe it; see TerminalInfo), and
@@ -22,6 +20,8 @@ module MB
       # A superset of `take.save_debug`: take.rb is what save_debug writes
       # (what the console printed and each line's wall time as comments; the
       # plain take if that fails), the other files the state around it.
+      # With the per-second levels on (Session::AudioStats), take.rb has
+      # them as `# levels` comments and levels.txt as a table.
       #
       # An installed gem writes to the user data directory's tmp/debug/
       # instead (Internal.scratch_dir).  +quiet+ leaves out the "Wrote"
@@ -69,7 +69,7 @@ module MB
         part.('take.rb') { DebugMethods.take_ruby(Take.active) }
         part.('levels.txt') do
           stats = session&.audio_stats
-          next 'no levels (the console measures them; MB_SOUND_AUDIO_STATS=0 turns them off)' unless stats
+          next 'no levels (the console measures them with MB_SOUND_AUDIO_STATS=1)' unless stats
           start = Take.active&.start_frame || 0
           Session::AudioStats.table(stats.rows(from: start, partial: true), sample_rate: stats.sample_rate, start: start, transport: session.transport)
         end
