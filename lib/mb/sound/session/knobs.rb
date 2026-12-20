@@ -28,6 +28,15 @@ module MB
         # live-params-1), so a surface's focused view can show them.
         TOUCHED = PerSession.new(:touched_knobs)
 
+        # Why a time written as tempo length +now+ (a Sequence::Duration;
+        # its knob or path +what+, as text) refuses +value+ (a number or
+        # seconds), naming both forms (#knob_value, Container's `with`).
+        def self.length_refusal(what, now, value)
+          shown = RubyValue.text(now) || now.to_s
+          "#{what} is a tempo length (#{shown} now), so it takes lengths (turn #{what}, #{RubyValue.text(now * 2) || '1.n4'}), " \
+            "not #{value.is_a?(Numeric) ? 'a plain number' : 'seconds'}; for a time in seconds, write the time in seconds in the code instead of #{shown}; nothing was changed"
+        end
+
         # The knob names turned in this session (a frozen Set).
         def touched_knobs
           TOUCHED[self] || EMPTY_TOUCHED
@@ -1294,6 +1303,19 @@ module MB
         # a Length; else refused through MB::Sound.live_error (nil live).
         # +follow+ (a turn's follow:) follows it as a signal instead.
         def knob_value(k, value, follow: false)
+          if k.cell&.literal? && k.spec.param&.type == :duration && !follow
+            # (a tempo-length time's cell, `env(0.002, 1.n8, ...)`, takes
+            # lengths only: whether a time may cross between seconds and
+            # tempo lengths is open; live knobs M3b item 8.  A bound tempo
+            # literal's build knob, a panel cell, takes whole notes as it
+            # did: literal_binding_spec)
+            return Param.magnitude(value).to_f if value.is_a?(Sequence::Duration)
+            return value if value.respond_to?(:sample) && !value.is_a?(Length)
+
+            now = Sequence::Duration.new(Rational(k.latest_value.to_f).rationalize(Rational(1, 1_000_000)))
+            MB::Sound.live_error(Param::Error.new("turn #{k.name.inspect}, #{RubyValue.text(value) || value.inspect}: #{Knobs.length_refusal(k.name.inspect, now, value)}"))
+            return nil
+          end
           t = Param.type_of(value)
           unit = Param.implied_unit(k.spec, k.name) || Container.time_unit(k)
           # (a knob that says its unit takes values in it: an amount in

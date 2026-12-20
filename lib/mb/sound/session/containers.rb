@@ -676,6 +676,12 @@ module MB
               note(path, kind, k, node, d)
               return
             end
+            if v.is_a?(MB::Sound::Sequence::Duration)
+              k = cell(path, Container.length_param(d, v), Container.length_override(path, v, o), kind, base: v.whole_notes.to_f)
+              node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
+              note(path, kind, k, node, d)
+              return
+            end
             raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{v.class.name.split('::').last})" unless map_node_of(v)
             take_override(path, put_back: o)
           end
@@ -692,7 +698,33 @@ module MB
             k = cell(path, param || d.param_for(node), v.to_f, kind)
             node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
             note(path, kind, k, node, d)
+          elsif v.is_a?(MB::Sound::Sequence::Duration)
+            # (a time written as a tempo length, `env(0.002, 1.n8, 0, 0.2)`:
+            # a cell holding the length in whole notes, read in seconds at
+            # the current tempo; live knobs M3b item 8)
+            k = cell(path, Container.length_param(d, v), v.whole_notes.to_f, kind)
+            node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
+            note(path, kind, k, node, d)
           end
+        end
+
+        # The declaration of a cell holding tempo length +v+ (a
+        # Sequence::Duration) written at declared parameter +d+: a knob
+        # over the musical lengths in whole notes (Param.musical_knob_range;
+        # one detent a straight, dotted, or triplet note), which
+        # GraphNode::Declared#attach_cell gives the node in seconds at the
+        # current tempo.
+        def self.length_param(d, v)
+          MB::Sound::Param.declare(d.name, MB::Sound::Param.musical_knob_range(v), description: d.description)
+        end
+
+        # A `with` value +o+ for +path+, a tempo-length time written +v+,
+        # in whole notes: a length; a number or seconds raise naming both
+        # forms (Session::Knobs.length_refusal).
+        def self.length_override(path, v, o)
+          return o.whole_notes.to_f if o.is_a?(MB::Sound::Sequence::Duration)
+
+          raise MB::Sound::Param::Error, Knobs.length_refusal(Container.nested_text(path), v, o)
         end
 
         # A map node chain driving parameter +path+: the innermost base is
