@@ -1018,6 +1018,7 @@ module GraphSweep
 
   # Node classes the sweep doesn't build, with reasons.
   EXEMPT = {
+    'MB::Sound::GraphNode::Knob::AmountReader' => "a member cable's per-lane reader of its amount knob (live knobs M4), made only by `wire` with a per-note source; member_cables_spec runs it, bit for bit with a written cable",
     'MB::Sound::Envelope::PreviewGate' => "the envelope preview copy's one-note gate (a display render); envelope_view_spec runs it",
     'MB::Sound::DeviceInput' => 'sound card input; device_input_spec runs it',
     'MB::Sound::Mastering::Targeting::Tap' => "records a render's first pass at a preset's trim; mastering_spec's targeted renders run it",
