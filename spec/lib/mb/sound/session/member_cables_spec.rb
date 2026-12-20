@@ -1,0 +1,162 @@
+# Live knobs M4 (plan.md M4): member-to-member live cables.  A per-note
+# source by name patches into every voice of a track, one map node per
+# lane, landing without a re-plan on the render thread (the old plans
+# follow the new map nodes until the rebuild lands), and plays as the same
+# cable written in code, bit for bit, once its landing span (the fade-in)
+# is over.
+RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
+  before do
+    @sessions = []
+    allow(MB::Sound::UI).to receive(:show).and_return(nil)
+    allow(MB::Sound::UI).to receive(:off).and_return(nil)
+    @rebuilds = MB::Sound::Plan.rebuilds
+    MB::Sound::Plan.rebuilds = :next_span
+  end
+
+  after do
+    MB::Sound::Plan.rebuilds = @rebuilds
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
+
+  # A Session playing a chord of four voices at four velocities on track
+  # :lead, its voice's +target+ (:around, a stateless map node's base, or
+  # :lp4, the filter's cutoff after a rest) written with a velocity cable
+  # when +written+.
+  def chord(target, written:)
+    MB::Sound.rewind
+    MB::Sound.seed(1)
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    @sessions << s
+    notes = [MB::Sound::C3, MB::Sound::E3, MB::Sound::G3, MB::Sound::B3]
+    run(s) {
+      clip = target == :lp4 ? seq(rest, notes).n4.loop : seq(notes).n4.loop
+      track(:lead, clip) { |c|
+        c.synth(voices: 4, seed: 3) { |v|
+          if target == :lp4
+            v.hz.saw.lp4(written ? v.velocity.around(900, 2.oct) : 900) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.1
+          else
+            v.hz.saw * 2.hz.lfo.around(written ? v.velocity.around(0.5, 0.2) : 0.5, 0.1) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.1
+          end
+        }
+      }
+      bg :lead
+    }
+    s
+  end
+
+  def blocks(s, n) = n.times.map { s.process_buffer.map(&:dup) }
+
+  # The +count+ blocks a chord (see #chord) renders, the Session alone
+  # (two alive at once don't render alike), with +at+ { block index =>
+  # proc(session) } run before those blocks.
+  def render(target, written:, count:, at: {})
+    s = chord(target, written: written)
+    out = count.times.map { |i|
+      at[i]&.call(s)
+      s.process_buffer.map(&:dup)
+    }
+    s.close
+    @sessions.delete(s)
+    out
+  end
+
+  describe 'wire with a per-note source' do
+    it 'plays as the cable written in code, bit for bit, from the block after its landing block' do
+      w = render(:around, written: true, count: 61)
+      path = nil
+      l = render(:around, written: false, count: 61, at: { 20 => ->(s) { path = run(s) { wire :"lead/around/base", :velocity, 0.2 } } })
+      expect(path).to eq(:"lead/around/base/velocity")
+      expect(l[20]).not_to eq(w[20]) # (the landing block: the fade-in)
+      expect(l[21..]).to eq(w[21..])
+      expect(l[0...20]).not_to eq(w[0...20]) # (no cable before it lands)
+    end
+
+    it 'lands on lp4\'s cutoff before the first note and plays bit for bit with the written one throughout' do
+      w = render(:lp4, written: true, count: 140)
+      l = render(:lp4, written: false, count: 140, at: { 0 => ->(s) { run(s) { wire :"lead/lp4/cutoff", :velocity, 2.oct } } })
+      expect(w.flatten(1).map { |c| c.abs.max }.max).to be > 0.01
+      expect(l).to eq(w)
+    end
+
+    it 'never rebuilds a plan on the render thread with the old regions held unfused, and the knob holds for plans again once fused' do
+      l = chord(:around, written: false)
+      blocks(l, 10)
+      k = l.knob_named(:"lead/around/base")
+      expect(k.resting?).to eq(true)
+      held = 0
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:held?).and_wrap_original { |m, *a| r = m.call(*a); held += 1 if r; r }
+      urgent = 0
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:stale!).and_wrap_original { |m, *a| urgent += 1; m.call(*a) }
+      run(l) { wire :"lead/around/base", :velocity, 0.2 }
+      blocks(l, 4)
+      expect(held).to eq(0)
+      expect(urgent).to eq(0)
+      expect(k.resting?).to eq(true)
+      expect(k.cables.first.lanes).not_to be_empty
+      expect(k.cables.first.lanes.map { |ln| ln.old.follow }.compact).to be_empty
+    end
+
+    it 'refuses a source that isn\'t per-note, and a path no voice reads' do
+      l = chord(:around, written: false)
+      expect { run(l) { wire :"lead/around/base", :wobble, 0.2 } }.to raise_error(ArgumentError, /isn't a per-note source.*:velocity/)
+      expect { run(l) { wire :"lead/around/base", :velocity } }.to raise_error(ArgumentError, /give an amount/)
+    end
+
+    it 'prints as its wire line, and undo takes it out' do
+      l = chord(:around, written: false)
+      blocks(l, 4)
+      run(l) { wire :"lead/around/base", :velocity, 0.2 }
+      blocks(l, 4)
+      text = run(l) { l.container_track(:lead).to_ruby }
+      expect(text).to include('wire :"lead/around/base", :velocity, 0.2')
+      k = l.knob_named(:"lead/around/base")
+      run(l) { undo }
+      blocks(l, 4)
+      expect(k.cables).to be_empty
+      expect(k.cables_state).to eq([])
+    end
+
+    it 'unwire fades it out: the voices play as if it were never wired, from the block after' do
+      w = render(:around, written: false, count: 51)
+      l = render(:around, written: false, count: 51, at: {
+        10 => ->(s) { run(s) { wire :"lead/around/base", :velocity, 0.2 } },
+        20 => ->(s) {
+          run(s) { unwire :"lead/around/base/velocity" }
+          expect(s.knob_named(:"lead/around/base").cables).to be_empty
+        },
+      })
+      expect(l[11...20]).not_to eq(w[11...20])
+      expect(l[21..]).to eq(w[21..])
+    end
+
+    it 'COMPARE switches it off and back, keeping its amount; update! keeps it; revert removes a live one' do
+      l = chord(:around, written: false)
+      blocks(l, 4)
+      run(l) { wire :"lead/around/base", :velocity, 0.2; turn :"lead/around/base/velocity.amount", 0.3 }
+      blocks(l, 4)
+      k = l.knob_named(:"lead/around/base")
+      cb = k.cables.first
+      run(l) { compare :lead }
+      blocks(l, 2)
+      expect(cb.on?).to eq(false)
+      expect(cb.lanes.map { |ln| ln.amount.plan_param_state.to_a }.uniq).to eq([[1.0, 0.0]])
+      expect(l.knob_named(:"lead/around/base/velocity.amount").value).to be_within(1e-9).of(0.3)
+      run(l) { compare :lead }
+      blocks(l, 2)
+      expect(cb.on?).to eq(true)
+      run(l) { revert :lead }
+      blocks(l, 2)
+      expect(k.cables).to be_empty
+
+      run(l) { wire :"lead/around/base", :velocity, 0.2 }
+      blocks(l, 2)
+      run(l) { update! :lead }
+      expect(k.cables.map(&:defined)).to eq([true])
+      run(l) { revert :lead }
+      expect(k.cables.length).to eq(1)
+    end
+  end
+end
