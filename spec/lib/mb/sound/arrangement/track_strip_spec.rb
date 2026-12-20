@@ -233,7 +233,12 @@ RSpec.describe('a track as a channel strip', :aggregate_failures) do
         ss.fader(:keys).cc = 7
       }, buffers: 2)
       text = MB::Sound::GraphIO.dump(s.arrangement, name: 'k')
-      expect(text).to include('# :"pad/level" was following')
+      # (format 34: the follow as its turn line, the knob line at the
+      # level's default; knobs fixes 2)
+      expect(text).to include(%(\nturn :"pad/level", :ride\n))
+      expect(text).to include(%(knob :"pad/level", (0.0..4.0).at(1.0)))
+      loaded, = run(->(ss) { MB::Sound::GraphIO.load(text, session: ss) }, buffers: 1)
+      expect(loaded.knobs[:"pad/level"].follow_source[0]).to equal(loaded.knobs[:ride])
       expect(text).to include("track :pad, 0.5.constant\n")
       expect(text).to match(/^knob :"keys\/level", \(0\.0\.\.4\.0\)\.at\(0\.501\d*\), cc: 7$/)
       expect(text).to include("track :keys, 0.5.constant\n")

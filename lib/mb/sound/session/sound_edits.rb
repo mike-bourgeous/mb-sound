@@ -156,6 +156,7 @@ module MB
         def update_sound!(name, **values)
           c, knobs = sound_scope(name)
           written = []
+          following = []
           command("update! #{name.inspect}") {
             values.each { |p, v| turn(Name.join(Container.normal(name), p), v) }
             c.comparing.clear
@@ -163,6 +164,10 @@ module MB
             knobs = sound_scope(name)[1] unless values.empty?
             knobs.each do |k|
               q = k.queued_state # (a value just turned lands on the next frame: where it ends up)
+              # (a knob following a node keeps its definition: a sample of
+              # the follow is no value to write; the follow prints and saves
+              # as its turn line; knobs fixes 2, his note 14)
+              next following << k.name if q[0] == :follow
               v = q[0] == :hold ? q[1] : k.latest_value
               written << k.name unless same_number?(k.cell.defined, v) && k.cables.all?(&:defined)
               k.cell.defined = v
@@ -170,8 +175,9 @@ module MB
             end
             note_undo_extra(c, before, c.undo_state)
           }
-          return "update! #{name.inspect}: nothing new (it plays as defined)" if written.empty?
-          "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition"
+          kept = following.empty? ? '' : "; #{following.map(&:inspect).join(', ')} #{following.length == 1 ? 'follows' : 'follow'} a node, kept as a turn line (its definition stays)"
+          return "update! #{name.inspect}: nothing new (it plays as defined)#{kept}" if written.empty?
+          "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition#{kept}"
         end
 
 

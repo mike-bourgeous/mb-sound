@@ -243,7 +243,9 @@ RSpec.describe('set documents', :aggregate_failures) do
   # fixes-16: a knob following another holds the float32 value its buffer
   # read, which lands just past a range end without an exact float32
   # ((-0.3..0.3).at(0.30000001192092896)); the saved line failed to load.
-  # Declarations print values limited to their range.
+  # Declarations print values limited to their range.  Since format 34
+  # (knobs fixes 2, his note 14) the follow saves as its turn line and the
+  # knob line holds the knob's default, so the loaded knob follows again.
   it 'saves a knob following another at its range ends so that it loads' do
     [[-0.3, -0.3..0.3], [0.3, -0.3..0.3], [0.1, 0.0..0.1]].each do |at, range|
       s = session
@@ -254,10 +256,12 @@ RSpec.describe('set documents', :aggregate_failures) do
       }
       4.times { s.process_buffer }
       text = io.dump(s.arrangement, name: 'k')
-      expect(text).to include("knob :dst, (#{range}).at(#{at})")
+      expect(text).to include("knob :dst, (#{range}).at(0")
+      expect(text).to include("\nturn :dst, :src\n")
       loaded = session
       expect { io.load(text, session: loaded) }.not_to raise_error
-      expect(loaded.knobs[:dst].value).to eq(at)
+      loaded.process_buffer
+      expect(loaded.knobs[:dst].value).to be_within(1e-6).of(at)
     end
   end
 

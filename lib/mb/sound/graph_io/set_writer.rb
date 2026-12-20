@@ -123,7 +123,7 @@ module MB
           body =
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
-              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name)
+              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name) + follow_lines(only: name)
             elsif @session.bus_definitions.key?(name)
               buses(only: name)
             elsif @knobs.key?(name)
@@ -160,6 +160,7 @@ module MB
           @used = Set.new(@knobs.keys.map(&:to_s))
           @strip_knobs = Set.new # (level and pan knobs saved on their track's line: #strip_options)
           @placed = Set.new.compare_by_identity # (cells whose definitions the code printed: #definitions)
+          @followed = Set.new.compare_by_identity # (knobs whose follows print as turn lines: #follow_lines)
         end
 
         def text
@@ -173,6 +174,7 @@ module MB
           body.concat(buses)
           body.concat(tracks)
           body.concat(wire_lines)
+          body.concat(follow_lines)
           body.concat(control_lines)
           body.concat(scenes)
           body.concat(mute_groups)
@@ -213,7 +215,7 @@ module MB
           if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             queued = @session.queued_turn_value(knob)
           end
-          super(writer, knob, queued: queued)
+          super(writer, knob, queued: queued, follow: @followed&.include?(knob))
         end
 
         # The `turn` lines of library track +name+'s live edits (its
@@ -227,10 +229,10 @@ module MB
           unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             # (a track of code: its cells away from the definitions its code
             # printed, which a set carries as knob lines; live knobs M3b)
-            return c.knobs.select { |k| k.cell&.container.equal?(c) && k.cell.literal? && !at_definition?(k) }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
+            return c.knobs.select { |k| k.cell&.container.equal?(c) && k.cell.literal? && !k.follow_source && !at_definition?(k) }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
           end
           c.panel_scan
-          c.knobs.select { |k| k.cell&.container.equal?(c) && k.edited? }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
+          c.knobs.select { |k| k.cell&.container.equal?(c) && k.edited? && !k.follow_source }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
         end
 
         # True for a cell inside a library track's sound (a node's
@@ -539,6 +541,54 @@ module MB
           }
         end
 
+        # The `turn` lines of knobs following a node (format 34; knobs
+        # fixes 2, his hardware test's note 14: `turn :"wah/lp4/drive",
+        # 3.beat.lfo.at(0..1)` saved as one sampled number): `turn
+        # :"wah/lp4/drive", 3.beats.hz.lfo.at(0..1)` after the tracks and
+        # wires, a knob followed by name as its name (`turn :cut, :sweep`).
+        # Loading turns them again, so the knob follows the same source
+        # from the load (a tempo LFO from its start, as a turn starts it).
+        # The knob's line then holds its definition (a cell's, else its
+        # default), and a cell at its definition has none.  A follow the
+        # document can't hold (through a map, like an xfade's; a source
+        # without Ruby) is a warning naming the knob and its source, and
+        # its knob line keeps the value it had when saved.
+        def follow_lines(only: nil)
+          @knobs.each_value.flat_map { |k|
+            next [] if only && Session::Name[k.name].owner != only
+            node, map = k.follow_source
+            next [] unless node
+
+            label = GraphNode::Knob.label_of(node)
+            if map
+              @warnings << "#{k.name.inspect} follows #{label} through a mapping set documents can't hold; it saves the value it had"
+              next []
+            end
+            if node.is_a?(GraphNode::Knob)
+              unless @knobs[node.name].equal?(node)
+                @warnings << "#{k.name.inspect} follows knob #{node.name.inspect}, which the set doesn't save; it saves the value it had"
+                next []
+              end
+              @followed << k
+              next ["turn #{k.name.inspect}, #{node.name.inspect}"]
+            end
+
+            writer = writer_for(node, {})
+            vars, expr = writer.parts
+            extra = writer.inputs.keys - (@clip_names || {}).values.map(&:to_s) - writer_given(writer)
+            unless writer.problems.empty? && extra.empty?
+              why = (writer.problems + extra.map { |n| "#{n} has no recipe" }).uniq.join('; ')
+              @warnings << "#{k.name.inspect} follows #{label}, which has no Ruby (#{why}); it saves the value it had"
+              next []
+            end
+            writer.warnings.each { |w| @warnings << "#{k.name.inspect}'s follow: #{w}" }
+            @followed << k
+            expr = expr.dup
+            expr[0] = "turn #{k.name.inspect}, #{expr[0]}"
+            vars + expr
+          }
+        end
+
         # The set's controller bindings (live knobs M2; format 32): what
         # `learn` and `assign` bound, as `assign` lines naming the address
         # and the input (`assign :"pad/filter/cutoff", cc: 22, input:
@@ -665,7 +715,11 @@ module MB
         def at_definition?(k)
           c = k.cell or return false
           return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
-          return false if k.cc || !k.cables.empty? || k.moving?
+          return false if k.cc || !k.cables.empty?
+          # (a follow saved as its turn line: the cell loads at its
+          # definition, the turn makes the follow; #follow_lines)
+          return c.defined.is_a?(Numeric) if @followed.include?(k)
+          return false if k.moving?
           settled = @session.queued_turn_value(k) || k.settled_value
           return false if settled && k.moves_after_next_frame?
           v = settled || k.target

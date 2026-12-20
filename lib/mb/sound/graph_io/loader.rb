@@ -389,7 +389,7 @@ module MB
         # with their evaluated arguments on the set's Session.
         # (`meta`: the metadata lines at a set document's end, see
         # MetaMethods#meta; plain values only, like every argument here)
-        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track sidechain wire assign scene mutes section flow meta].freeze
+        SET_COMMANDS = %i[bpm key meter master_gain quant master bus track sidechain wire assign turn scene mutes section flow meta].freeze
 
         # Commands a scene block may hold (they land at the scene's launch
         # point, as in an #at_bar block): meter and tempo, knob turns and
@@ -948,6 +948,13 @@ module MB
               MB::Sound.scene(*args, **old_tempo_values(kwargs), &(b && scene_proc(b, scope)))
             when :section
               MB::Sound.section(*args, **old_tempo_values(kwargs))
+            when :turn
+              # (format 34: a knob following a node or a knob by name;
+              # values are knob lines)
+              unless args.length == 2 && args[0].is_a?(Symbol) && kwargs.empty? && (args[1].is_a?(Symbol) || args[1].is_a?(GraphNode))
+                raise error(node, 'turn in a set document makes a knob follow a node or another knob (turn :"pad/cutoff", 2.bars.lfo.at(400..900), turn :cut, :sweep); knob lines hold values')
+              end
+              MB::Sound.turn(*args)
             when :flow
               raise error(node, 'flow takes a block (flow do ... end)') unless b && args.empty? && kwargs.empty?
               raise error(b, 'flow blocks take no parameters') if b.parameters

@@ -197,6 +197,13 @@ module MB
       # numbers the definitions, their knob lines the live values (a set
       # saved with a designed track had a line for every cell), and the
       # tracks with inner knob lines open designed.
+      # Format 34 (knobs fixes 2, his hardware test's note 14, 2026-12-20:
+      # a drive following an LFO saved as one sampled number): set
+      # documents hold `turn` lines after the tracks and wires for knobs
+      # following a node (`turn :"wah/lp4/drive", 3.beats.hz.lfo.at(0..1)`;
+      # SetWriter#follow_lines), and such a knob's line holds its
+      # definition or default; older mb-sound refuses `turn` in sets, and
+      # older sets saved the sampled value, which still loads as a value.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -234,6 +241,7 @@ module MB
         31 => :entry_variants,
         32 => :controller_bindings,
         33 => :saved_definitions,
+        34 => :knob_follows,
       }.freeze
       FORMAT = FORMATS.keys.max
 
