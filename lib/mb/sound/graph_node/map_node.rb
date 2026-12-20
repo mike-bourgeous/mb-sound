@@ -151,10 +151,10 @@ module MB
         # the range's center, the amount half its span, so `lfo.at(400..2000)`
         # is a cable around a knob at 1200 by 800, the same samples as
         # `lfo * 800 + 1200` (the same float steps), printed back as written.
-        def self.at_numbers(source, lo, hi)
+        def self.at_numbers(source, lo, hi, branch: nil)
           half = (hi - lo) / 2.0
           mid = (lo + hi) / 2.0
-          new(source, base: mid, amount: half, curve: :linear, spelling: :at, arithmetic: true)
+          new(source, base: mid, amount: half, curve: :linear, spelling: :at, arithmetic: true, branch: branch)
         end
 
         # True while a track's sound builds (a container is current: its

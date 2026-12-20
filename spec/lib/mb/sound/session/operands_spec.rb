@@ -38,9 +38,21 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
       expect(Array.new(20) { a.sample(256).to_a }).to eq(Array.new(20) { b.sample(256).to_a })
     end
 
-    it 'on a tone keeps the range inside the oscillator outside a designed sound' do
+    it 'on a tone keeps the range inside the oscillator until a declared parameter reads it in a designed sound' do
       expect(0.3.hz.lfo.at(400..2000)).to be_a(MB::Sound::Tone)
-      expect(designing { 0.3.hz.lfo.at(400..2000) }).to be_a(map)
+      # (live knobs M3b: built inside the oscillator everywhere, its kernel's
+      # samples; the container hands the range to a map node only where a
+      # declared parameter reads it straight, Tone#range_cable!)
+      expect(designing { 0.3.hz.lfo.at(400..2000) }).to be_a(MB::Sound::Tone)
+      t = 0.3.hz.lfo.at(400..2000)
+      f = 220.hz.saw.lp4(t)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), realtime: false)
+      @sessions << s
+      MB::Sound::Session::Container.new(s, :t, inner: true).adopt(f)
+      m = MB::Sound::GraphNode.climb_tee_tree(f.declared_value(:cutoff))
+      expect(m).to be_a(map)
+      expect([s.knob_named(:"t/lp4/cutoff").value, s.knob_named(:"t/lp4/cutoff/lfo.amount").value]).to eq([1200, 800])
+      expect(t.range_cable).to equal(m)
     end
   end
 

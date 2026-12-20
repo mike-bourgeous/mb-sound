@@ -672,6 +672,7 @@ module MB
         def adopt_param(node, d, path, kind, done, replan, split, param: nil)
           v = node.declared_value(d.name)
           return if v.nil?
+          v = tone_cable(node, d, v) || v if @inner
 
           note_candidate(path)
           o = take_override(path)
@@ -772,6 +773,25 @@ module MB
             break adopt_param(m, m.declared[:base], path, kind, done, replan, split, param: param) unless inner
             m = inner
           end
+        end
+
+        # An oscillator's plain `at(lo..hi)` read straight by declared
+        # parameter +d+ of +node+ (`resonance: 0.3.hz.lfo.at(0.1..0.6)`), as
+        # the map node Tone#range_cable! hands its range to, now what the
+        # parameter reads; else nil.  Only an oscillator this parameter
+        # alone reads: a shared LFO keeps its range.
+        def tone_cable(node, d, v)
+          return nil unless v.respond_to?(:sample) && !v.is_a?(GraphNode::MapNode)
+          t = GraphNode.climb_tee_tree(v)
+          return nil unless t.is_a?(MB::Sound::Tone) && t.respond_to?(:range_cable!)
+          return t.range_cable if t.range_cable
+          tee = t.instance_variable_get(:@internal_tee)
+          return nil unless v.is_a?(GraphNode::Tee::Branch) && tee && tee.branches.length == 1 && tee.branches[0].equal?(v)
+
+          m = t.range_cable!(v) or return nil
+          GraphNode::Recipe.quietly { node.instance_exec(m, &d.writer) }
+          Plan.changed(node, structure: true) if defined?(Plan) && Plan.respond_to?(:changed)
+          m
         end
 
         # The written arithmetic +v+ is (through Tees: a linear map node of

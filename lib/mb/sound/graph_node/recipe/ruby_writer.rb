@@ -507,7 +507,12 @@ module MB
             else
               text = call_text(receiver_text(recv_obj, indent), c, indent, obj: o)
             end
-            Recipe.config_of(o).each { |k| text = call_text(text, k, indent) }
+            Recipe.config_of(o).each { |k|
+              # (a configuring call with values in place too, a tone's
+              # `.at(0.1..0.6)` whose range turned: values: takes config:)
+              k = @values.call(o, k, config: true) if @values
+              text = call_text(text, k, indent)
+            }
             [text, ATOM]
           end
 

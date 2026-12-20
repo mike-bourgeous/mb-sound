@@ -132,8 +132,14 @@ module MB
         # The recorded call +c+ of +o+ with this container's cells' values
         # in place (see #to_ruby): each declared parameter whose cell this
         # container made, where the call takes it.
-        def print_values(o, c)
+        def print_values(o, c, config: false)
           return c if o.is_a?(PrintedCall)
+          if config
+            # (a configuring call: only a tone's `at(lo..hi)` whose range a
+            # cable took, Tone#range_cable!)
+            return c unless c.name == :at && o.respond_to?(:range_cable) && (m = o.range_cable)
+            return arithmetic_print?(m) ? print_arithmetic(m, c) : c
+          end
           if (o.is_a?(GraphNode::MapNode) || o.is_a?(GraphNode::Strip)) && arithmetic_print?(o)
             return print_arithmetic(o, c)
           end
