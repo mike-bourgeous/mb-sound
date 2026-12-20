@@ -15,7 +15,6 @@ RSpec.describe('Plan: held Constants read as their numbers', :aggregate_failures
   let(:src) { PlanSpecHelpers::Source }
 
   after do
-    MB::Sound::GraphNode::Held.all = true
     MB::Sound.rewind
   end
 
@@ -46,6 +45,9 @@ RSpec.describe('Plan: held Constants read as their numbers', :aggregate_failures
 
   def number = ->(v) { v }
   def constant = ->(v) { v.constant }
+  # (the number as a float32 register held it before every Constant read
+  # as its double: what the old rule played)
+  def float32 = ->(v) { Numo::SFloat[v][0] }
 
   HELD_CONSTANT_CASES.each do |name, build|
     it "plays #{name} from Constants as the numbers: unplanned, in C, and in the mirror" do
@@ -57,10 +59,9 @@ RSpec.describe('Plan: held Constants read as their numbers', :aggregate_failures
     end
   end
 
-  it 'differs from the numbers by float32 rounding under the old rule (the cases bite)' do
-    MB::Sound::GraphNode::Held.all = false
+  it 'differs from the numbers by float32 rounding, as the old rule played them (the cases bite)' do
     differ = HELD_CONSTANT_CASES.count { |_, build|
-      MB::Sound.with_seed(1) { unplanned(build.(number)) } != MB::Sound.with_seed(1) { unplanned(build.(constant)) }
+      MB::Sound.with_seed(1) { unplanned(build.(number)) } != MB::Sound.with_seed(1) { unplanned(build.(float32)) }
     }
     expect(differ).to be >= HELD_CONSTANT_CASES.length - 2 # (a decimator's rate and mix and a compressor's times may round alike)
   end
@@ -73,9 +74,8 @@ RSpec.describe('Plan: held Constants read as their numbers', :aggregate_failures
     expect(f).to be_a(MB::Sound::Filter::SVF)
     expect(f).to receive(:dynamic_process).with(anything, cutoff: 812.3, quality: 0.37).exactly(12).times.and_call_original
     exact = unplanned(g)
-    MB::Sound::GraphNode::Held.all = false
-    expect(unplanned(graph.())).not_to eq(exact)
-    MB::Sound::GraphNode::Held.all = true
+    f32 = MB::Sound::ArrayInput.new(data: [input], sample_rate: 48000).filter(:lowpass, cutoff: float32.(812.3), quality: float32.(0.37))
+    expect(unplanned(f32)).not_to eq(exact) # (the float32 numbers the old rule read)
     plan_compare { (MB::Sound::ArrayInput.new(data: [input], sample_rate: 48000) * 1).filter(:lowpass, cutoff: 812.3, quality: 0.37) * 1 }
   end
 

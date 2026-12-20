@@ -30,36 +30,13 @@ module MB
         # frequency): every knob and every real Constant ("holding =
         # constant", the maintainer's rule, 2026-12-19), so a knob or
         # Constant at rest plays bit for bit as the number written in its
-        # place.  With .all false, only a cell made from a number the code
-        # wrote (live knobs M1a: Knob::Cell#literal?) or a reader of one,
-        # as before (a switch kept for measuring; see plan_layer.md).  The
-        # plan marks its params' and inputs' registers by this (Plan::Op::
+        # place.  The plan marks its params' and inputs' registers by this (Plan::Op::
         # Param#held?, Op::Input#held?; FastPlan's REG_HELD and
         # REG_INPUT_HELD), and the nodes read .exact_value, so both sides
         # decide alike.
         def exact?(node)
-          if node.is_a?(Constant)
-            return @all ? true : false
-          end
-
-          knob = node.is_a?(Knob::Reader) ? node.knob : node
-          return false unless knob.is_a?(Knob)
-
-          @all || knob.cell&.literal? ? true : false
+          node.is_a?(Constant) || node.is_a?(Knob) || node.is_a?(Knob::Reader)
         end
-
-        # True (the default) when every knob and Constant is .exact?; false
-        # for cells made from numbers only (the rule before 2026-12-19,
-        # kept for measuring the difference).  Read when a plan compiles
-        # and when a node reads a param, so change it before building.
-        def all? = @all
-
-        # Sets .all? (see there).
-        def all=(on)
-          @all = on ? true : false
-        end
-
-        @all = true
 
         # The number +source+ held for the whole of the buffer last read
         # from it if it reads an .exact? node (directly or through Tee
