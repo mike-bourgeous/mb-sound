@@ -225,6 +225,23 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       expect(text).not_to include('turn :"raw/lp4/cutoff"')
     end
 
+    it 'M3b: a new instrument\'s inner numbers land with it where they share a path with the old one\'s' do
+      s = session
+      run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
+      4.times { s.process_buffer }
+      k = s.knob_named(:"bass/env/attack")
+      old = k.value
+      run(s, 'track :bass, UXB_RIFF, L.inst.acid')
+      new = k.cell.written
+      expect(new).not_to eq(old) # (the case: one path, two numbers)
+      expect(k.value).to eq(old) # (the playing build reads it until the launch point)
+      s.process_buffer while s.frame < 48000 * 2.5 # (past the next bar)
+      expect(s.knob_named(:"bass/env/attack")).to equal(k)
+      expect(k.value).to eq(new)
+      expect(k.cell.defined).to eq(new)
+      expect(k.edited?).to eq(false)
+    end
+
     it '8: knobs on a track with no panel says how to list its inner numbers' do
       s = session
       run(s, 'track(:raw, UXB_RIFF) { |midi| midi.synth { |v| v.hz.saw.lp4(800) * v.env(0.01, 0.1, 0.5, 0.2) } }')
