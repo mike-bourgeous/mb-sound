@@ -574,6 +574,14 @@ module MB
           nil
         end
 
+        # How a document's body reads the knob its header's `knob` line
+        # defines as +name+: the bare name, or knob(:"t1/release") for a
+        # name that isn't a Ruby identifier (a track's panel knob, a bound
+        # literal's :"bass/resonance"; the loader reads both).
+        def knob_reference(name)
+          name.to_s.match?(/\A[a-z_][A-Za-z0-9_]*\z/) ? name.to_s : "knob(#{name.to_sym.inspect})"
+        end
+
         def suggest(name, candidates)
           require 'did_you_mean'
           found = DidYouMean::SpellChecker.new(dictionary: candidates.map(&:to_s)).correct(name.to_s)

@@ -216,6 +216,21 @@ RSpec.describe(MB::Sound::GraphIO, :aggregate_failures) do
       expect(stable(io.dump(loaded))).to eq(stable(doc))
     end
 
+    # (train 123: a cue's warm-up of a track reading its panel knob
+    # :"t1/release" saved the body's use as `t1/release`, which loads as an
+    # undefined name t1)
+    it 'saves a knob whose name is a path as knob(:"t1/release") and loads it back' do
+      k = MB::Sound::GraphNode::Knob.new(:"t1/release", 0.12, range: 0.001..10.0, curve: :exp)
+      g = 110.hz.saw.lp4(800).adsr(0.01, 0.2, 0.8, k).lp4(k * 4000)
+      doc = io.dump(g, name: 'k')
+      expect(doc).to include('knob :"t1/release", (0.001..10.0).at(0.12), curve: :exp')
+      expect(doc).to include('knob(:"t1/release")')
+      expect(doc).not_to match(%r{[^"]t1/release})
+      d = io.document_of(io.load(doc))
+      expect(d.knob_nodes[:"t1/release"].length).to eq(1)
+      expect(d.knob_nodes[:"t1/release"][0].spec).to eq(k.spec)
+    end
+
     it 'overrides knob values on load and turns them with Document#set' do
       doc = io.dump(graph, name: 'k')
       loaded = io.load(doc, params: { cut: 2000 })
