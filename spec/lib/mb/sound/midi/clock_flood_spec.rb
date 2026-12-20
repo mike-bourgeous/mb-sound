@@ -14,27 +14,27 @@ require_relative '../../../../support/midi_list_source'
 RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
   let(:ev) { MB::Sound::MIDI::Event }
 
-  RATE = 48000
-  BUFFER = 256
+  CLOCK_FLOOD_SAMPLE_RATE = 48000
+  CLOCK_FLOOD_BUFFER = 256
 
   # A MIDI::Input stand-in with JACK frame stamps, giving each read the
   # messages of one buffer, prepared before rendering (so its own cost
   # isn't measured): +clocks+ timing clocks a second, and a few notes.
-  class FloodInput
+  class ClockFloodInput
     attr_reader :sent
 
     def initialize(clocks:, buffers:, notes:)
       @reads = Array.new(buffers) { [] }
       if clocks > 0
-        step = Rational(RATE, clocks)
+        step = Rational(CLOCK_FLOOD_SAMPLE_RATE, clocks)
         f = 0r
-        while f < buffers * BUFFER
-          @reads[(f / BUFFER).floor] << [f.floor, "\xF8".b]
+        while f < buffers * CLOCK_FLOOD_BUFFER
+          @reads[(f / CLOCK_FLOOD_BUFFER).floor] << [f.floor, "\xF8".b]
           f += step
         end
       end
       notes.each do |frame, bytes|
-        list = @reads[frame / BUFFER]
+        list = @reads[frame / CLOCK_FLOOD_BUFFER]
         idx = list.index { |fr, _| fr > frame } || list.length
         list.insert(idx, [frame, bytes.pack('C*')])
       end
@@ -47,25 +47,25 @@ RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
     end
 
     def frame_times? = true
-    def frame_rate = RATE.to_f
+    def frame_rate = CLOCK_FLOOD_SAMPLE_RATE.to_f
     def port = 'fake kronos'
     def close; end
     def closed? = false
   end
 
   # Notes played into the input: [frame, bytes]
-  NOTES = [[24000, [0x90, 60, 100]], [30000, [0x80, 60, 64]], [60100, [0x90, 64, 90]], [96000, [0x80, 64, 0]]].freeze
+  CLOCK_FLOOD_NOTES = [[24000, [0x90, 60, 100]], [30000, [0x80, 60, 64]], [60100, [0x90, 64, 90]], [96000, [0x80, 64, 0]]].freeze
 
-  # Arms :pad on input 'kronos' fed by a FloodInput, records a take, and
+  # Arms :pad on input 'kronos' fed by a ClockFloodInput, records a take, and
   # renders +buffers+ buffers.  Returns the take, the mix, the
-  # FloodInput, the seconds per buffer, and the objects allocated per
+  # ClockFloodInput, the seconds per buffer, and the objects allocated per
   # buffer (both over the rendering only).
   def play(clocks, buffers: 500)
     MB::Sound.seed(5)
     out = MB::Sound::NullOutput.new(channels: 2, sleep: false)
     s = MB::Sound::Session.new(master_gain: 1, output: out, transport: MB::Sound::Sequence::Transport.new(bpm: 120), channels: 2,
-                               buffer_size: BUFFER, realtime: false, raise_errors: true)
-    fake = FloodInput.new(clocks: clocks, buffers: buffers + 10, notes: NOTES)
+                               buffer_size: CLOCK_FLOOD_BUFFER, realtime: false, raise_errors: true)
+    fake = ClockFloodInput.new(clocks: clocks, buffers: buffers + 10, notes: CLOCK_FLOOD_NOTES)
     b = MB::Sound::Take.console_binding
     take = MB::Sound::Take.new(session: s)
     mix = []
@@ -103,7 +103,7 @@ RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
     expect((flood_mix[0] - clean_mix[0]).abs.max).to eq(0)
 
     # The take holds the notes alone; its size doesn't depend on the clock
-    expect(flood_take.midi['kronos'].map { |_, _, bytes| bytes }).to eq(NOTES.map(&:last))
+    expect(flood_take.midi['kronos'].map { |_, _, bytes| bytes }).to eq(CLOCK_FLOOD_NOTES.map(&:last))
     a = tmp_path('clean_take.rb')
     f = tmp_path('flood_take.rb')
     expect { clean_take.save(a); flood_take.save(f) }.to output(/Saved the take/).to_stdout
