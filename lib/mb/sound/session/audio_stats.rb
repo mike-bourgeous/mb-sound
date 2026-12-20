@@ -56,12 +56,24 @@ module MB
         FORGET_SECONDS = 2.0
 
         class << self
-          # True: realtime Sessions start their AudioStats when their render
-          # thread starts (bin/sound.rb sets it for the console with
-          # MB_SOUND_AUDIO_STATS=1: off by default while the copies cost the
-          # render thread over 1% of a buffer).  False by default: scripts,
-          # renders, and specs measure nothing unless asked.
+          # What realtime Sessions measure from when their render thread
+          # starts: :master (the master only), :all (the master and every
+          # track), or false (nothing; the default: scripts, renders, and
+          # specs measure nothing unless asked).  bin/sound.rb sets it from
+          # MB_SOUND_AUDIO_STATS (.console_mode).
           attr_accessor :console
+
+          # The console's mode for MB_SOUND_AUDIO_STATS +value+: :master
+          # when unset (the master costs the render thread about 0.25% of a
+          # 256-frame buffer), :all for "1" or "all" (every track too: about
+          # 1-1.7% with 8 tracks, over the 1% budget), false for "0".
+          def console_mode(value)
+            case value.to_s.strip.downcase
+            when '0', 'off', 'false' then false
+            when '1', 'all' then :all
+            else :master
+            end
+          end
         end
         self.console = false
 
@@ -90,10 +102,15 @@ module MB
 
         attr_reader :channels, :sample_rate
 
+        # True when tracks are measured besides the master.
+        def tracks? = @tracks
+
         # +channels+ and +sample_rate+ of the Session's mix; +buffer_size+
         # (frames) sizes the slots (larger buffers reallocate them);
         # +worker+ false leaves #drain to the caller (specs).
-        def initialize(channels:, sample_rate:, buffer_size:, rows: ROWS, worker: true, ring_seconds: RING_SECONDS)
+        # +tracks+ false measures the master only (#add does nothing).
+        def initialize(channels:, sample_rate:, buffer_size:, rows: ROWS, worker: true, ring_seconds: RING_SECONDS, tracks: true)
+          @tracks = tracks ? true : false
           @channels = channels
           @sample_rate = sample_rate.to_f
           @rate = sample_rate.round
@@ -163,6 +180,7 @@ module MB
         # nil) at session frame +frame+, as the mix gets them.  Only Symbol
         # names are kept (unnamed players reach the master only).
         def add(name, c, data, frame, length, ramp)
+          return unless @tracks
           slot = @cur or return
           return unless name.is_a?(Symbol) && c < @channels
 
@@ -593,18 +611,22 @@ module MB
       end
 
       # A Session's AudioStats (see there): `session.audio_stats = true`
-      # starts measuring (bin/sound.rb does for the console), false stops.
+      # (or :all) measures the master and every track, :master the master
+      # only, false stops (bin/sound.rb's console: AudioStats.console).
       module AudioStatsHooks
         # The Session's AudioStats, or nil.
         attr_reader :audio_stats
 
-        # Starts (true) or stops (false/nil) the per-second levels.
+        # Starts (true or :all, :master) or stops (false/nil) the per-second
+        # levels.
         def audio_stats=(on)
           old = @audio_stats
           if on
-            return if old && !old.closed?
+            tracks = on != :master
+            return if old && !old.closed? && old.tracks? == tracks
 
-            @audio_stats = AudioStats.new(channels: @channels, sample_rate: sample_rate, buffer_size: buffer_size)
+            old&.close
+            @audio_stats = AudioStats.new(channels: @channels, sample_rate: sample_rate, buffer_size: buffer_size, tracks: tracks)
           else
             @audio_stats = nil
             old&.close

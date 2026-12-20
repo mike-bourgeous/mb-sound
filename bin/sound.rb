@@ -89,15 +89,16 @@ MB::Sound::Starter.start
 startup_step.('Warming up the sound engine') { MB::Sound.warm_up }
 startup_step.('Warming up the terminal UI') { MB::Sound::UI.warm_up }
 
-# Per-second levels of what the console plays (master and each track: RMS,
-# peak, short-term LUFS, spectral tilt; the last ten minutes), measured on a
-# worker thread from copies the render thread makes, and written beside the
-# take's lines by `take.save_debug` and `debug_dump` (MB::Sound::Session::AudioStats).
-# Off unless MB_SOUND_AUDIO_STATS=1: the copies cost the render thread about
-# 1% of a 256-frame buffer with 8 tracks, over its budget (knobs-fx2-analytics).
-# (After the warm-ups: their sandboxes measure nothing.)
-MB::Sound::Session::AudioStats.console = ENV['MB_SOUND_AUDIO_STATS'] == '1'
-MB::Sound::Session.existing&.then { |s| s.audio_stats = true if s.realtime? && s.render_thread&.alive? } if MB::Sound::Session::AudioStats.console
+# Per-second levels of what the console plays (RMS, peak, short-term LUFS,
+# spectral tilt; the last ten minutes), measured on a worker thread from copies
+# the render thread makes, and written beside the take's lines by
+# `take.save_debug` and `debug_dump` (MB::Sound::Session::AudioStats).
+# MB_SOUND_AUDIO_STATS: unset, the master only (about 0.25% of a 256-frame
+# buffer on the render thread); 1 or all, every track too (about 1-1.7% with 8
+# tracks, over the 1% budget); 0, off.  (After the warm-ups: their sandboxes
+# measure nothing.)
+MB::Sound::Session::AudioStats.console = MB::Sound::Session::AudioStats.console_mode(ENV['MB_SOUND_AUDIO_STATS'])
+MB::Sound::Session.existing&.then { |s| s.audio_stats = MB::Sound::Session::AudioStats.console if s.realtime? && s.render_thread&.alive? } if MB::Sound::Session::AudioStats.console
 
 # Clears the screen; once, a dim line saying clear_set empties the set; with
 # an argument (`clear :form`), what clears that instead (see

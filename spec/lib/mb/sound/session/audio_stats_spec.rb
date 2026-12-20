@@ -176,9 +176,10 @@ RSpec.describe(MB::Sound::Session::AudioStats) do
     out = MB::Sound::NullOutput.new(channels: 2, sample_rate: rate, buffer_size: n, sleep: :virtual)
     live = MB::Sound::Session.new(output: out, transport: MB::Sound::Sequence::Transport.new(bpm: 120), buffer_size: n, raise_errors: true)
     old = described_class.console
-    described_class.console = true
+    described_class.console = :master
     live.add(220.hz.triangle.at(-6.db), name: :tone)
     expect(live.audio_stats).to be_a(described_class)
+    expect(live.audio_stats.tracks?).to eq(false)
 
     quiet = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sample_rate: rate, buffer_size: n, sleep: :virtual),
                                    transport: MB::Sound::Sequence::Transport.new(bpm: 120), buffer_size: n, raise_errors: true)
@@ -189,6 +190,31 @@ RSpec.describe(MB::Sound::Session::AudioStats) do
     described_class.console = old
     live&.close
     quiet&.close
+  end
+
+  # knobs-fx2-levels: the master alone costs the render thread about
+  # 0.25% of a 256-frame buffer, every track about 1-1.7% with 8 tracks
+  it 'measures the master only in the console by default; MB_SOUND_AUDIO_STATS=1 or all adds every track, 0 turns it off' do
+    expect(described_class.console_mode(nil)).to eq(:master)
+    expect(described_class.console_mode('')).to eq(:master)
+    expect(described_class.console_mode('1')).to eq(:all)
+    expect(described_class.console_mode('all')).to eq(:all)
+    expect(described_class.console_mode('0')).to eq(false)
+  end
+
+  it 'leaves the tracks out with :master, and switches modes' do
+    session.audio_stats = :master
+    stats = session.audio_stats
+    expect(stats.tracks?).to eq(false)
+    session.add(220.hz.triangle.at(-6.db), name: :tone)
+    (1.2 * rate / n).ceil.times { session.process_buffer(n) }
+    expect(stats.rows(partial: true).map { |r| r.buses.keys }.uniq).to eq([%i[master]])
+    expect(stats.stats[:skipped_adds]).to eq(0)
+
+    session.audio_stats = true # (every track: a new AudioStats)
+    expect(session.audio_stats).not_to equal(stats)
+    expect(session.audio_stats.tracks?).to eq(true)
+    expect(stats.closed?).to eq(true)
   end
 
   context 'in a take (Take#save_debug)' do
