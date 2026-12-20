@@ -56,6 +56,14 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
       k = s.knobs[kn] or return nil
       spec = k.spec
       pos = spec.position(k.value.to_f).to_f
+      if spec.param&.type == :duration
+        # (a tempo-length time's cell takes lengths: twice or half the
+        # length, as an arrow's detents step through them; live knobs M3b
+        # item 8 with every track's inner numbers)
+        w = pos > 0.7 ? k.value.to_f / 2 : k.value.to_f * 2
+        d = MB::Sound::Sequence::Duration.new(Rational(w).rationalize(Rational(1, 1_000_000)))
+        return "turn #{kn.inspect}, #{MB::Sound::RubyValue.text(d) || d.inspect}"
+      end
       return "turn #{kn.inspect}, #{spec.value(pos > 0.7 ? pos - 0.3 : pos + 0.3).to_f}"
     end
     b = n.binds[name]
