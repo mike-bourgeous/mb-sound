@@ -99,7 +99,10 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
         # and since live knobs M3 the accent's cable on the decay, a cell,
         # with no accented note in the line)
         marked = results.select { |n, name, _, _| n.masked[name] }.map { |n, name, _, _| "#{n.label} #{name}" }
-        expect(marked).to contain_exactly('glide time', 'acid_env release', 'acid_env accent.amount')
+        # (and since live knobs M3b, every wire into a sum has a level:
+        # the accent's and the accent sweep's into the amp sum and the
+        # cutoff's octaves are marked the same way)
+        expect(marked.uniq).to contain_exactly('glide time', 'acid_env release', 'acid_env accent.amount', 'diode accent.level', 'diode accent_sweep.level')
       end
     ensure
       s&.close

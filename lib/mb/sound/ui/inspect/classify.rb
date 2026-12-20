@@ -50,6 +50,7 @@ module MB
             'GraphNode::Multiplier' => 'arithmetic', 'GraphNode::Mixer' => 'arithmetic', 'GraphNode::ProcNode' => 'arithmetic',
             'GraphNode::BinaryOperation' => 'arithmetic', 'GraphNode::QualityResonance' => 'arithmetic', 'GraphNode::NoteFrequency' => 'note plumbing',
             'GraphNode::MapNode' => 'arithmetic', # (a cable written in code: its amount is the parameter's, live knobs M1a)
+            'GraphNode::Strip' => 'arithmetic', # (a sum: its levels are the wires', live knobs M3b)
             'GraphNode::Silence' => 'sequencing', 'GraphNode::NodeSequence' => 'sequencing',
             'GraphNode::Ports::Port' => 'ports', 'Notes::EnvelopeInputs' => 'note plumbing', 'Notes::EnvelopeInputs::Port' => 'note plumbing',
             'Notes::Frequency' => 'note plumbing', 'Notes::Number' => 'note plumbing', 'Notes::Trigger' => 'note plumbing',
@@ -89,7 +90,7 @@ module MB
             GraphNode::Reverb GraphNode::Chorus GraphNode::MultitapDelay GraphNode::FeedbackLoop GraphNode::Dynamics
             GraphNode::Dynamics::Crossover::Band GraphNode::Decimator GraphNode::Sounding GraphNode::Limiter GraphNode::DelayNetwork
           ].freeze
-          ARITHMETIC = %w[GraphNode::Multiplier GraphNode::Mixer GraphNode::ProcNode GraphNode::BinaryOperation GraphNode::MapNode].freeze
+          ARITHMETIC = %w[GraphNode::Multiplier GraphNode::Mixer GraphNode::Strip GraphNode::ProcNode GraphNode::BinaryOperation GraphNode::MapNode].freeze
           TRIGGERS = %w[Notes::Trigger Notes::KeyTrigger Notes::LegatoTrigger GraphNode::Dust].freeze
           # (always control signals, wherever they are)
           CONTROL = %w[

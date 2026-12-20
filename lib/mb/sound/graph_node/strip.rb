@@ -54,6 +54,16 @@ module MB
           @levels = []
           @offset_value = nil
           @offset_at = nil
+          @has_offset = false
+          @handed = false
+          @declared = nil
+          @declared_n = nil
+          @declared_offset = nil
+          @folded_into = nil
+          @folded_names = nil
+          @slot_cells = nil # (Session::Container#attach_slot)
+          @declared_cells = nil
+          @container_path = nil
           wires.each { |node, level| wire!(node, level, branch: branches[node]) }
           offset!(offset, at: offset_at) unless offset.nil?
         end

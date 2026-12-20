@@ -160,7 +160,7 @@ module MB
           MB::Sound::GraphNode::Mixer MB::Sound::GraphNode::ProcNode MB::Sound::GraphNode::BinaryOperation
           MB::Sound::GraphNode::NoteFrequency MB::Sound::GraphNode::QualityResonance MB::Sound::Notes::Frequency
           MB::Sound::Synth::Output MB::Sound::GraphNodeInput MB::Sound::Notes::NoteEnvelope::GmTime
-          MB::Sound::GraphNode::MapNode
+          MB::Sound::GraphNode::MapNode MB::Sound::GraphNode::Strip
         ].freeze
 
         # Section rows listed at most (a big graph's tail is left out).
@@ -1068,7 +1068,9 @@ module MB
           # knobs M3 made its amount a cell)
           if clip && !accented_notes?(clip)
             n.params.values.each_key do |name|
-              out[name] = 'moves only accented notes; the clip has none'.freeze if name.to_s.end_with?('accent.amount')
+              # (and since live knobs M3b a sum's levels on the accent and
+              # the accent sweep: `acc * 0.36 + sweep * 0.112 + 0.55`)
+              out[name] = 'moves only accented notes; the clip has none'.freeze if name.to_s.match?(/(\A|\/)accent(_sweep)?(\[\d+\])?\.(amount|level)\z/)
             end
           end
           out.freeze
@@ -1238,7 +1240,7 @@ module MB
           'MB::Sound::GraphNode::Reverb' => 'fx', 'MB::Sound::GraphNode::Chorus' => 'fx', 'MB::Sound::GraphNode::FeedbackLoop' => 'fx',
           'MB::Sound::GraphNode::Dynamics' => 'dynamics',
           'MB::Sound::Synth' => 'voices',
-          'MB::Sound::GraphNode::ChannelMixer' => 'mix', 'MB::Sound::GraphNode::ChannelMixer::Output' => 'mix', 'MB::Sound::GraphNode::Mixer' => 'mix', 'MB::Sound::GraphNode::Multiplier' => 'mix',
+          'MB::Sound::GraphNode::ChannelMixer' => 'mix', 'MB::Sound::GraphNode::ChannelMixer::Output' => 'mix', 'MB::Sound::GraphNode::Mixer' => 'mix', 'MB::Sound::GraphNode::Strip' => 'mix', 'MB::Sound::GraphNode::Multiplier' => 'mix',
           'MB::Sound::GraphNode::Knob' => 'control', 'MB::Sound::GraphNode::Knob::Reader' => 'control', 'MB::Sound::GraphNode::Constant' => 'control',
           'MB::Sound::Notes::Node' => 'control', 'MB::Sound::GraphNode::Drift' => 'mod', 'MB::Sound::GraphNode::Dust' => 'mod',
         }.freeze

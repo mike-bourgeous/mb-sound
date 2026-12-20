@@ -87,6 +87,14 @@ module MB
           [@base, @amount].each { |v| check_rate(v) if v.respond_to?(:sample) }
           @copier = FrozenCopy.new
           @two = nil
+          @fills = nil
+          @complex = false
+          @composed_into = nil
+          @folded_into = nil
+          @folded_names = nil
+          @slot_cells = nil # (Session::Container#attach_slot)
+          @declared_cells = nil
+          @container_path = nil
           @node_type_name = 'around'
         end
 
@@ -149,9 +157,9 @@ module MB
           new(source, base: mid, amount: half, curve: :linear, spelling: :at, arithmetic: true)
         end
 
-        # True while a designed sound builds (a container whose every
-        # declared parameter is a cell; Session::Container#inner) and at the
-        # console (live mode: `bg :wah, 220.hz.saw.lp4(lfo * 1500 + 250)`
+        # True while a track's sound builds (a container is current: its
+        # inner numbers are cells once it is designed, and a `with` reaches
+        # them either way) and at the console (live mode: `bg :wah, 220.hz.saw.lp4(lfo * 1500 + 250)`
         # builds its graph before `bg` names it; the maintainer's K10,
         # 2026-12-19): there an operator with a number makes a map node
         # (.operator) and a sum of signals a Strip (.sum), so their
@@ -160,8 +168,12 @@ module MB
         # scripts, the golden set's songs, specs); both compute the same
         # samples.
         def self.operands_here?
-          return true if MB::Sound.live? && !Thread.current[:mb_sound_plain_operands]
-          defined?(MB::Sound::Session::Container) && !!MB::Sound::Session::Container.current&.inner
+          return false if Thread.current[:mb_sound_plain_operands]
+          return true if MB::Sound.live?
+          # (any track's build: a container is current; its cells come where
+          # it is inner or a `with` writes them, but the shapes are the same
+          # either way, so a `with` reaches a level an undesigned track has)
+          defined?(MB::Sound::Session::Container) && !MB::Sound::Session::Container.current.nil?
         end
 
         # Runs the block with operators building today's Multiplier and

@@ -954,6 +954,16 @@ module GraphSweep
           c.sig(220).lp4(c.mod(-1, 1).at(400.hz..1600.hz)) * c.mod(-1, 1).around(0.2, 0.1)
       }],
 
+      # A mixer strip (live knobs M3b: sums where operands are knobs, a
+      # level per wire, an offset where the code added it, a lone wire),
+      # with a moving level and offset
+      ['mixer strip (levels, offset, a lone wire)', ->(c) {
+        s = MB::Sound::GraphNode::Strip.new([[c.sig(110), 0.6], [c.sig(165), c.mod(0.2, 0.9)], [c.sig(220).lp4(900), -0.25]],
+                                             offset: c.mod(-0.1, 0.1), offset_at: 1, sample_rate: c.sig(55).sample_rate)
+        lone = MB::Sound::GraphNode::Strip.new([[c.sig(330), c.mod(0.5, 1.5)]], sample_rate: s.sample_rate, lone: true)
+        s.lp4(c.mod(300, 900), resonance: 0.3) + lone * 0.3
+      }],
+
       # Metadata on every node, inner ones too (metadata-2: metadata never
       # acts as data; meta_invariance_spec.rb compares every factory with
       # and without it)

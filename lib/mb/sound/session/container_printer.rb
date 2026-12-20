@@ -336,7 +336,8 @@ module MB
         # the code didn't make, `lfo * 0.5` for a wire whose level was
         # turned, `env * 1500 + 300` for a knob the code didn't write.
         class PrintedCall
-          include GraphNode
+          # (Recipe.graph_object?: printed as a call)
+          def printed_call? = true
 
           # +node+ * +v+ as a printed operand.
           def self.scaled(node, v, like)
@@ -355,9 +356,7 @@ module MB
             pc
           end
 
-          def sample(_count) = raise('a printed call is never sampled')
-          def sample_rate = 48000.0
-          def sources = {}
+          def named? = false
         end
 
         # The value to print for +o+'s parameter +name+ (its cell's, a

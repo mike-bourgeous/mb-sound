@@ -835,7 +835,7 @@ module MB
             n.wires.each_with_index do |w, i|
               lv = slot_value(n, :"level[#{i}]")
               src = GraphNode.climb_tee_tree(w)
-              if Container.affine?(src) && lv.is_a?(Numeric) && lv != 0
+              if Container.affine?(src) && !src.named? && lv.is_a?(Numeric) && lv != 0
                 affine_walk(src, f * lv, consts, terms, done, depth + 1)
               else
                 terms << [src, n, :"level[#{i}]", f]
@@ -846,7 +846,9 @@ module MB
             consts << [n, :base, f, n.spelling == :at || b != 0] if b.is_a?(Numeric)
             a = slot_value(n, :amount)
             src = GraphNode.climb_tee_tree(n.source_node)
-            if Container.affine?(src) && a.is_a?(Numeric) && a != 0
+            # (a node the code named is one source, `.named('Accent sweep')`:
+            # its numbers stay its own)
+            if Container.affine?(src) && !src.named? && a.is_a?(Numeric) && a != 0
               affine_walk(src, f * a, consts, terms, done, depth + 1)
             else
               terms << [src, n, :amount, f]
@@ -978,6 +980,12 @@ module MB
         # (env, keytrack, lfo), else its class's word.
         def self.source_word(src, depth = 0)
           n = GraphNode.climb_tee_tree(src)
+          if n.respond_to?(:named?) && n.named? && !n.is_a?(GraphNode::Knob) && !n.is_a?(GraphNode::Knob::Reader)
+            # (a node the code named, `.named('Accent sweep')`: by its name,
+            # as a path word; live knobs M3b)
+            w = n.graph_node_name.to_s.downcase.gsub(/[^a-z0-9]+/, '_').gsub(/\A_+|_+\z/, '')
+            return w unless w.empty?
+          end
           # (a knob through arithmetic, `300 + bright * 2000`: a macro's
           # cable, named by the knob's leaf; live knobs M3)
           k = n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
