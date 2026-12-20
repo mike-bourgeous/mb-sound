@@ -300,7 +300,8 @@ module MB
         def inspect
           if kind == :set && @session
             a = @session.arrangement
-            return "#<GraphIO::Document #{name.inspect} set: tracks #{a.tracks.keys.join(', ')}; scenes #{a.scenes.keys.join(', ')}#{'; a flow (play_form doc.form)' if @form}>"
+            scenes = "; scenes #{a.scenes.keys.join(', ')}" unless a.scenes.empty?
+            return "#<GraphIO::Document #{name.inspect} set: tracks #{a.tracks.keys.join(', ')}#{scenes}#{'; a flow (play_form doc.form)' if @form}>"
           end
           "#<GraphIO::Document #{name.inspect} inputs: #{@inputs.inspect} params: #{param_values.inspect}>"
         end

@@ -210,6 +210,15 @@ RSpec.describe('set documents', :aggregate_failures) do
     expect(RecipeHelpers.max_diff(ref, got)).to eq(0)
   end
 
+  # The M3 UX test: a set with no scenes printed "scenes " with nothing
+  # after it.
+  it 'leaves the scenes out of a loaded set\'s inspect when it has none' do
+    a = session
+    within(a) { MB::Sound.track :drone, 55.hz.triangle.at(-24.db) }
+    doc = io.load(io.dump(a.arrangement, name: 'bare'), session: session)
+    expect(doc.inspect).to eq('#<GraphIO::Document "bare" set: tracks drone>')
+  end
+
   # fixes-15 (the maintainer's 2026-11-16 note: a second demo raised a
   # NoMethodError from Knob::Spec#clamp): knob lines loaded into a session
   # that has those knobs give them their new ranges and typed values, read
