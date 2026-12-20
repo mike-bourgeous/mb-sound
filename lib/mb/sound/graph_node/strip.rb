@@ -34,8 +34,11 @@ module MB
         # before wire +offset_at+ (0 first, wires.length last).  +branches+
         # ({ node => sampler branch }) hands over branches another node
         # read already (see #folded_from).
-        def initialize(wires, offset: nil, offset_at: nil, sample_rate:, stop_early: nil, branches: {})
+        def initialize(wires, offset: nil, offset_at: nil, sample_rate:, stop_early: nil, branches: {}, lone: false)
           super([], sample_rate: sample_rate, stop_early: stop_early)
+          # (one wire standing where the code wrote no sum: no fill of 0
+          # first, so the wire's samples pass exactly, -0.0 too)
+          @lone = lone
           @levels = []
           @offset_value = nil
           @offset_at = nil
@@ -181,8 +184,12 @@ module MB
         # added first: the Mixer's own paths (and its C kernel) compute
         # it.
         def plain?
-          @levels.all?(Numeric) && (@offset_value.nil? || !@has_offset) && (!@has_offset || @offset_at == 0)
+          !@lone && @levels.all?(Numeric) && (@offset_value.nil? || !@has_offset) && (!@has_offset || @offset_at == 0)
         end
+
+        # True for a strip of one wire where the code wrote no sum (see
+        # FourPole#input_strip!).
+        def lone? = @lone
 
         def sources
           s = super
@@ -236,6 +243,11 @@ module MB
           return super if plain?
 
           keys = @gains.keys
+          if @lone
+            m = keys[0]
+            l = @levels[0]
+            return l.is_a?(Numeric) ? (l == 1 ? p[m] : p[m] * l) : p[m] * plan_value(p, l)
+          end
           complex = plan_complex_buffer?
           at = @has_offset ? (@offset_at || 0) : nil
           acc = if at == 0 && @offset_value.nil?
@@ -307,6 +319,17 @@ module MB
               added = true
             }
             add_offset.() if at == 0
+            if @lone && inputs.length == 1
+              v, i = inputs[0]
+              g = lv[i]
+              if g.is_a?(Numeric)
+                g == 1 ? (retbuf[true] = v) : (BufferHelper.fill(retbuf, g).inplace * v)
+              else
+                retbuf[true] = g[0...v.length]
+                retbuf.inplace * v
+              end
+              inputs = []
+            end
             inputs.each do |v, i|
               add_offset.() if !added && i >= at
               tmp = @tmpbuf[0...v.length]

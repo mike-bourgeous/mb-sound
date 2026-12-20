@@ -927,6 +927,9 @@ module MB
         # <key>/<input>/<wire>.level (:"lead/lp4/input/saw.level"), at 1
         # where the code wrote none (printing nothing while at 1).
         def adopt_strip(node, key, kind, done, replan, split)
+          # (a lone wire into lp4's input: a strip of one, so it has a level
+          # too; his answer, live knobs M3b)
+          node.input_strip! if @inner && node.respond_to?(:input_strip!) && !affine_root(node.sources[:input])
           node.sources.each do |input, src|
             next if node.declared.key?(input)
             a = affine_root(src) or next
@@ -961,7 +964,8 @@ module MB
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?
-          if w.nil? || w.match?(/\A(\*|\+|-|\/|\*\*)\z/)
+          product = n.is_a?(GraphNode::Multiplier) || n.is_a?(GraphNode::BinaryOperation) || (n.is_a?(GraphNode::Mixer) && !n.is_a?(GraphNode::Strip))
+          if (w.nil? && product) || w&.match?(/\A(\*|\+|-|\/|\*\*)\z/)
             # (a product or power of signals, `env * velocity`, `2 ** x`: named
             # by its first signal, live knobs M3b; never by its operator)
             first = (n.respond_to?(:sources) ? n.sources.values : []).find { |x|

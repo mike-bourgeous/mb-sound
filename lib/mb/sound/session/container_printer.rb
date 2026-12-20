@@ -181,7 +181,21 @@ module MB
             end
             changed = true
           end
-          changed ? c.dup.tap { |d| d.args = args; d.kwargs = kwargs } : c
+          c = c.dup.tap { |d| d.args = args; d.kwargs = kwargs } if changed
+          lone_level(o, c)
+        end
+
+        # Call +c+ of a node whose audio input is a strip of one wire (a
+        # level the code didn't write: FourPole#input_strip!) with the
+        # level on its receiver once it isn't 1 (`(saw * 0.5).lp4(900)`).
+        def lone_level(o, c)
+          src = o.sources[:input] or return c
+          st = GraphNode.climb_tee_tree(src)
+          return c unless st.is_a?(GraphNode::Strip) && st.lone? && c.receiver.equal?(st.wires[0])
+          lv = value_of(st, :"level[0]")
+          return c if lv.nil? || same?(lv, 1.0)
+          num = lv.is_a?(Float) && lv == lv.round && lv.abs < 1e15 ? lv.round : MB::M.sigfigs(lv, 6)
+          c.dup.tap { |d| d.receiver = PrintedCall.scaled(c.receiver, num, c) }
         end
 
         # True if written arithmetic +o+ (a map node of an operator or a
