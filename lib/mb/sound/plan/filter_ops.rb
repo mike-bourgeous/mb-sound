@@ -39,8 +39,10 @@ module MB
 
           def opcode = :svf
 
+          # (a holding knob's or Constant's register gives its number, as
+          # in C: GraphNode::Held)
           def run_ruby(env, count)
-            par = ->(v) { v.is_a?(Const) ? v.parts[0] : env.fetch(v) }
+            par = ->(v) { number_or_buffer(env, v) }
             f = @filter
             c = par.(@cutoff)
             q = par.(@quality)

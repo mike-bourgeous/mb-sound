@@ -55,15 +55,25 @@ module MB
 
           def opcode = :dynamics
 
+          # How many of the signals are times (in samples; the rest are live
+          # controls): MB_PLAN_DYN_TIMES.
+          TIMES = 5
+
           def run_ruby(env, count)
             at = ->(v) {
               next v.value.to_f if v.is_a?(Const)
               buf = env.fetch(v)
               buf.nil? ? nil : (buf.length > count ? buf[0...count] : buf)
             }
+            # (times, snapped as numbers' are, and controls: a holding knob's
+            # or Constant's number, as in C)
+            par = ->(v, k) {
+              h = v.is_a?(Value) && held_number(env, v)
+              h ? (k < TIMES ? MB::Sound::Length.snap(h) : h) : at.(v)
+            }
             outs = Array.new(@channels.length) { Numo::SFloat.zeros(count) }
             d = @dynamics
-            GraphNode::Dynamics.process_ruby(outs, @channels.map(&at), @sides.map(&at), d.plan_curve, d.plan_params, @times.map(&at),
+            GraphNode::Dynamics.process_ruby(outs, @channels.map(&at), @sides.map(&at), d.plan_curve, d.plan_params, @times.each_with_index.map { |v, k| par.(v, k) },
               d.instance_variable_get(:@state), d.instance_variable_get(:@delay))
             dsts.each_with_index { |v, c| env[v] = outs[c] }
           end

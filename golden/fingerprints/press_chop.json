@@ -108,5 +108,5 @@
     [11.541,2.68]
   ],
   "stereo": {"width":-60.0,"band_width":[-60.0,-60.0,-60.0],"correlation":1.0,"segment_width":[-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0,-60.0]},
-  "source": {"command":"bundle exec ruby -Ilib bin/songs/press_and_chop.rb -q -f -o press_chop.flac -b 8","commit":"dc2011912a","rendered":"2026-12-03T06:17:51Z","render_seconds":0.0}
+  "source": {"command":"bundle exec ruby -Ilib bin/songs/press_and_chop.rb -q -f -o press_chop.flac -b 8","commit":"53727f888f","rendered":"2026-12-20T17:59:30Z","render_seconds":1.9}
 }

@@ -149,9 +149,22 @@ module MB
           end
 
           n = x.length
+          # (a knob or Constant that held one number for the whole buffer:
+          # that number, as the number written in its place, and as plans
+          # read it; GraphNode::Held)
+          r = held_or(r, @rate, n)
+          m = held_or(m, @mix, n)
           @buf = Numo::SFloat.zeros(n) if @buf.nil? || @buf.length != n
           out = Kernels.decimate(@buf, x, r, @state, @rng, @sample_rate, @jitter, @mode)
-          m == 1.0 ? out : self.class.mix(out, x, m)
+          @mix.is_a?(Numeric) && m == 1.0 ? out : self.class.mix(out, x, m) # (a node's mix blends, as plans do)
+        end
+
+        # +data+ (a setting read from +node+ for +n+ samples), or the number
+        # +node+ held for the whole buffer (Held.exact_value).
+        private def held_or(data, node, n)
+          return data unless data.is_a?(Numo::NArray) && data.length >= n
+
+          Held.exact_value(node) || data
         end
 
         # Blends crushed +out+ (modified in place) with the +input+ by

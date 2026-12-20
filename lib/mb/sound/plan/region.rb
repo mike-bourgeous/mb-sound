@@ -214,7 +214,7 @@ module MB
           @extras = @multi ? @program.ops.grep(Op::Output).sort_by(&:index).freeze : nil
           @frame_list = @multi ? Array.new(@extras.length + 1) : nil
           @inputs = Array.new(@input_ops.length)
-          @params = Array.new(@param_ops.length)
+          @params = Array.new(@program.param_slots)
           # (the params' C-readable states: a holding knob's or Constant's
           # value is read in C each block, no Ruby call; #gather_params)
           @param_states = @param_ops.map { |op| !op.dst.complex? && op.constant.respond_to?(:plan_param_state) ? op.constant.plan_param_state : nil }
@@ -617,6 +617,7 @@ module MB
           mismatch = false
           inputs = @inputs
           ops = @input_ops
+          params = @params
           shared = @installation.shared&.buffers
 
           i = 0
@@ -652,6 +653,19 @@ module MB
                 read << handles[j].sample(count)
                 j += 1
               end
+            end
+
+            # (a knob's or Constant's number while it held for the block,
+            # for operands that take one: Op::Input#held?, read right after
+            # the buffer, as Held.exact_value reads it unplanned; a Tee
+            # branch gives nil unless it read in lockstep)
+            if op.held?
+              held = if @via_shared[i]
+                       @installation.shared.held(op.source)
+                     else
+                       (@direct[i] ? op.source : handles[0]).held_value
+                     end
+              params[op.held_index] = buf && buf.length >= count ? held : nil
             end
 
             if buf.nil? || buf.empty?
@@ -714,7 +728,6 @@ module MB
           # advanced only up to the Sounding's end when planned)
           return :short if min < count
 
-          params = @params
           pops = @param_ops
           # (holding knobs and Constants in C, live-params-4; the rest, and
           # anything moving, through #plan_param)
@@ -854,10 +867,16 @@ module MB
                 h.replay = read[j].nil? ? GraphNode::Tee::Branch::ENDED : read[j] if j < read.length
               end
             end
+            # (a held input's number as gathered, so the nodes read it as
+            # the program did: Op::Input#held?)
+            if op.held?
+              held = @params[op.held_index] || false
+              op.handles.each { |h| h.replay_held = held if h.respond_to?(:replay_held=) }
+            end
           end
           run_unfused(count, replaying: true)
         ensure
-          @input_ops&.each { |op| op.handles.each { |h| h.replay = nil } }
+          @input_ops&.each { |op| op.handles.each { |h| h.replay = nil; h.replay_held = nil if h.respond_to?(:replay_held=) } }
         end
 
         # Runs the region's nodes themselves for this block (see

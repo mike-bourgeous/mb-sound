@@ -2064,6 +2064,13 @@ module MB
         return nil if missing_input?(freq, phase, width, pulses, resets, targets, scan, fb, fb_gain, out_gain)
         return nil if pivot_missing?(pivot)
 
+        # (a knob or Constant that held one number for the whole buffer, at
+        # an input that takes a number: that number, as the number written
+        # in its place, and as plans read it; GraphNode::Held)
+        freq = held_input(freq, @frequency, count)
+        phase = held_input(phase, @phase_mod, count)
+        scan = held_input(scan, @scan, count)
+
         if @ports
           state = @state
           state.frame_phase = state.phase.dup # (with its grid; see BandLimit.sync_pulses)
@@ -2072,6 +2079,14 @@ module MB
         end
 
         compute(count, freq, phase, width, pulses, resets, targets, jumps, jump_phase, scan, fb, fb_gain, out_gain, pivot)
+      end
+
+      # +data+ read from +node+ for +count+ samples, or the number +node+
+      # held for the whole buffer (GraphNode::Held.exact_value).
+      private def held_input(data, node, count)
+        return data unless data.is_a?(Numo::NArray) && data.length >= count
+
+        GraphNode::Held.exact_value(node) || data
       end
 
       # The samples of #sample_frame from inputs already read (the inputs

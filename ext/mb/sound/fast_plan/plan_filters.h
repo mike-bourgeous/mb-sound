@@ -80,6 +80,7 @@ void mb_plan_wavetable_segment(VALUE tinfo, float *out, size_t length, const str
 // +obj+ is the GraphNode::Dynamics (its @params, @plan_curve, @state, and
 // @delay are read each block).  Raises on bad objects.
 #define MB_PLAN_DYN_SIGNALS 8
+#define MB_PLAN_DYN_TIMES 5 // (the first five signals are times in samples)
 struct mb_signal;
 void mb_plan_dynamics(float *const *out, long nch, const struct mb_signal *in, const struct mb_signal *side, long nside, const struct mb_signal *tim, VALUE obj, size_t n);
 

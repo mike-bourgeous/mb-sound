@@ -68,10 +68,13 @@
 
 // Register kinds (Plan::Program::REG_KINDS).  REG_HELD is a param whose
 // number, while it holds (a Numeric in params), operands that take a
-// number read as that double (a knob: GraphNode::Held), so a holding knob
-// plays bit for bit as the number written in its place; its register is
-// filled as REG_PARAM's is, for every other reader.
-enum { REG_SLOT = 0, REG_INPUT = 1, REG_PARAM = 2, REG_OUT = 3, REG_HELD = 4 };
+// number read as that double (a knob or Constant: GraphNode::Held), so a
+// holding knob plays bit for bit as the number written in its place; its
+// register is filled as REG_PARAM's is, for every other reader.
+// REG_INPUT_HELD is a boundary input from a knob or Constant: its buffer as
+// REG_INPUT's, and its number (a Float while it holds, else nil) at
+// params[the slot word] (Plan::Op::Input#held_index), read as REG_HELD's.
+enum { REG_SLOT = 0, REG_INPUT = 1, REG_PARAM = 2, REG_OUT = 3, REG_HELD = 4, REG_INPUT_HELD = 5 };
 
 // Opcodes (Plan::Program::OPCODES)
 enum {
@@ -301,6 +304,21 @@ static inline void tone_signal(struct mb_signal *s, const struct regs *R, int r,
 	}
 }
 
+// A tone input that takes a number (frequency, phase modulation, scan): a
+// holding knob's or Constant's register gives its number, as the number
+// written in its place would (Tone#sample_frame's held inputs).
+static inline void tone_param(struct mb_signal *s, const struct regs *R, int r, double scalar, size_t start)
+{
+	double v;
+	if (reg_held(R, r, &v)) {
+		s->ptr = NULL;
+		s->step = 1;
+		s->scalar = v;
+	} else {
+		tone_signal(s, R, r, scalar, start);
+	}
+}
+
 // The value of a tone input at sample i as a Ruby Float (Tone#input_at).
 static inline VALUE tone_input_at(const struct regs *R, int r, double scalar, size_t i)
 {
@@ -308,6 +326,14 @@ static inline VALUE tone_input_at(const struct regs *R, int r, double scalar, si
 		return DBL2NUM(R->c[r] ? R->p[r][2 * i] : R->p[r][i]);
 	}
 	return DBL2NUM(scalar);
+}
+
+// tone_input_at for an input that takes a number (see tone_param).
+static inline VALUE tone_param_at(const struct regs *R, int r, double scalar, size_t i)
+{
+	double v;
+	if (reg_held(R, r, &v)) return DBL2NUM(v);
+	return tone_input_at(R, r, scalar, i);
 }
 
 // FastSound.oscillate's loop (fast_sound.c ruby_oscillate) on one segment.
@@ -487,7 +513,7 @@ static void run_tone(const int32_t *op, const struct regs *R, const double *sc, 
 	VALUE bl_state = kernel == TONE_SYNTH ? rb_ivar_get(state, id_blep) : Qnil;
 	VALUE noise = kernel == TONE_NAIVE || kernel == TONE_WAVETABLE ? rb_ivar_get(state, id_noise) : Qnil;
 	VALUE table_state = kernel == TONE_WAVETABLE ? rb_ivar_get(state, id_table) : Qnil;
-	VALUE tinfo = kernel == TONE_WAVETABLE && n > 0 ? rb_funcall(tone, id_plan_wavetable, 1, tone_input_at(R, fr, freq_s, 0)) : Qnil;
+	VALUE tinfo = kernel == TONE_WAVETABLE && n > 0 ? rb_funcall(tone, id_plan_wavetable, 1, tone_param_at(R, fr, freq_s, 0)) : Qnil;
 	Check_Type(phase_state, T_ARRAY);
 
 	const float *reset = rr >= 0 ? R->p[rr] : NULL;
@@ -513,8 +539,8 @@ static void run_tone(const int32_t *op, const struct regs *R, const double *sc, 
 		if (stop > start) {
 			size_t len = stop - start;
 			struct mb_signal f, p, w;
-			tone_signal(&f, R, fr, freq_s, start);
-			tone_signal(&p, R, pr, pm_s, start);
+			tone_param(&f, R, fr, freq_s, start);
+			tone_param(&p, R, pr, pm_s, start);
 
 			if (kernel == TONE_SYNTH) {
 				struct mb_signal o = { .scalar = pivot_s, .ptr = NULL, .step = 0 };
@@ -525,7 +551,7 @@ static void run_tone(const int32_t *op, const struct regs *R, const double *sc, 
 			} else if (kernel == TONE_WAVETABLE) {
 				struct mb_signal sw;
 				tone_signal(&w, R, wr, has_width ? width_s : 0.5, start);
-				tone_signal(&sw, R, scr, scan_s, start);
+				tone_param(&sw, R, scr, scan_s, start);
 				float *seg = out + start;
 				mb_plan_wavetable_segment(tinfo, seg, len, &f, &p, &w, has_width || wr >= 0, &sw, adv, rndadv, g, off, dc,
 						phase_state, table_state, noise);
@@ -548,11 +574,11 @@ static void run_tone(const int32_t *op, const struct regs *R, const double *sc, 
 		// phase, band-limited step)
 		VALUE target = tr >= 0 && R->p[tr] ? tone_input_at(R, tr, 0, stop) : Qnil;
 		rb_funcall(tone, id_plan_reset, 5,
-				tone_input_at(R, fr, freq_s, stop),
-				tone_input_at(R, pr, pm_s, stop),
+				tone_param_at(R, fr, freq_s, stop),
+				tone_param_at(R, pr, pm_s, stop),
 				has_width || wr >= 0 ? tone_input_at(R, wr, width_s, stop) : Qnil,
 				target,
-				kernel == TONE_WAVETABLE ? tone_input_at(R, scr, scan_s, stop) : Qnil);
+				kernel == TONE_WAVETABLE ? tone_param_at(R, scr, scan_s, stop) : Qnil);
 		if (kernel == TONE_WAVETABLE) {
 			// A reset may pick another key zone
 			tinfo = rb_funcall(tone, id_plan_wavetable, 1, Qnil);
@@ -588,13 +614,15 @@ static void run_tone(const int32_t *op, const struct regs *R, const double *sc, 
 
 	// state.last_freq and last_width (Tone#sample_c)
 	VALUE freq_v = rb_ary_entry(obj, 2);
-	rb_ivar_set(state, id_last_freq, fr >= 0 ? DBL2NUM(R->p[fr][(n - 1) * (R->c[fr] ? 2 : 1)]) : freq_v);
+	double held_f;
+	rb_ivar_set(state, id_last_freq, reg_held(R, fr, &held_f) ? DBL2NUM(held_f) : fr >= 0 ? DBL2NUM(R->p[fr][(n - 1) * (R->c[fr] ? 2 : 1)]) : freq_v);
 	VALUE width_v = rb_ary_entry(obj, 3);
 	rb_ivar_set(state, id_last_width, wr >= 0 ? DBL2NUM(R->p[wr][(n - 1) * (R->c[wr] ? 2 : 1)]) : width_v);
 	// and last_scan (a wavetable's scan position; the sound-design
 	// screen's live displays read it, ui-wave-perf-1)
 	if (kernel == TONE_WAVETABLE && n > 0) {
-		rb_ivar_set(state, id_last_scan, DBL2NUM(scr >= 0 ? (double)R->p[scr][(n - 1) * (R->c[scr] ? 2 : 1)] : scan_s));
+		double held_s;
+		rb_ivar_set(state, id_last_scan, DBL2NUM(reg_held(R, scr, &held_s) ? held_s : scr >= 0 ? (double)R->p[scr][(n - 1) * (R->c[scr] ? 2 : 1)] : scan_s));
 	}
 
 	RB_GC_GUARD(obj);
@@ -978,7 +1006,7 @@ static void bind_registers(const struct plan_words *pw, VALUE inputs, VALUE para
 		cplx[r] = e[2] != 0;
 		held[r] = 0;
 		hv[r] = 0.0;
-		if (slot >= pw->nslots) rb_raise(rb_eArgError, "Bad plan slot %d", slot);
+		if (kind != REG_INPUT_HELD && slot >= pw->nslots) rb_raise(rb_eArgError, "Bad plan slot %d", slot);
 
 		switch (kind) {
 			case REG_SLOT:
@@ -989,6 +1017,18 @@ static void bind_registers(const struct plan_words *pw, VALUE inputs, VALUE para
 			case REG_INPUT: {
 				VALUE v = rb_ary_entry(inputs, idx);
 				ptrs[r] = NIL_P(v) ? NULL : buffer_for(v, cplx[r], n, "input", idx);
+				break;
+			}
+
+			case REG_INPUT_HELD: {
+				VALUE v = rb_ary_entry(inputs, idx);
+				ptrs[r] = NIL_P(v) ? NULL : buffer_for(v, cplx[r], n, "input", idx);
+				if (slot < 0 || slot >= RARRAY_LEN(params)) rb_raise(rb_eArgError, "Bad plan held input number %d", slot);
+				VALUE h = rb_ary_entry(params, slot);
+				if (ptrs[r] && !cplx[r] && RB_FLOAT_TYPE_P(h)) {
+					held[r] = 1;
+					hv[r] = RFLOAT_VALUE(h);
+				}
 				break;
 			}
 
@@ -1137,6 +1177,8 @@ static void svf_operands(const int32_t *op, size_t pc, const struct regs *R, lon
 		if (r >= nregs || (r >= 0 && (cplx[r] || !ptrs[r]))) rb_raise(rb_eArgError, "Bad plan SVF parameter register at word %zu", pc);
 		prm[k].p = r >= 0 ? ptrs[r] : NULL;
 		prm[k].scalar = sc[op[7] + k];
+		// (a holding knob or Constant: its number, as a number written there)
+		if (reg_held(R, r, &prm[k].scalar)) prm[k].p = NULL;
 	}
 	*obj = rb_ary_entry(objects, op[6]);
 	*remember = sc[op[7] + 3] != 0;
@@ -1356,6 +1398,20 @@ static void op_signal(struct mb_signal *s, const struct regs *R, long nregs, int
 	}
 }
 
+// op_signal for an operand that takes a number: a holding knob's or
+// Constant's register gives its number, as the number written in its
+// place would (GraphNode::Held); +time+: a length in samples, snapped as
+// Length::Source#constant_samples snaps a number.
+static void op_param(struct mb_signal *s, const struct regs *R, long nregs, int r, double scalar, size_t pc, _Bool time)
+{
+	op_signal(s, R, nregs, r, scalar, pc);
+	double v;
+	if (reg_held(R, r, &v)) {
+		s->ptr = NULL;
+		s->scalar = time ? length_snap(v) : v;
+	}
+}
+
 // OP_DYNAMICS: dst, nch, object, sc, nside, nch input registers, nch - 1
 // more destination registers (channels 1 and up; channel 0 is dst), nside
 // side registers, then MB_PLAN_DYN_SIGNALS signal registers (times, then
@@ -1385,7 +1441,7 @@ static void run_dynamics(const int32_t *op, size_t pc, const struct regs *R, lon
 		op_signal(&in[c], R, nregs, ins[c], 0.0, pc);
 	}
 	for (long k = 0; k < nside; k++) op_signal(&side[k], R, nregs, sides[k], 0.0, pc);
-	for (long k = 0; k < MB_PLAN_DYN_SIGNALS; k++) op_signal(&tim[k], R, nregs, times[k], sc[op[4] + k], pc);
+	for (long k = 0; k < MB_PLAN_DYN_SIGNALS; k++) op_param(&tim[k], R, nregs, times[k], sc[op[4] + k], pc, k < MB_PLAN_DYN_TIMES);
 	mb_plan_dynamics(out, nch, in, side, nside, tim, rb_ary_entry(objects, op[3]), n);
 }
 
@@ -1468,8 +1524,8 @@ static void run_decimate(const int32_t *op, size_t pc, const struct regs *R, lon
 	const double *s = sc + op[6];
 	struct mb_signal in, rate, mix;
 	op_signal(&in, R, nregs, op[2], 0.0, pc);
-	op_signal(&rate, R, nregs, op[3], s[0], pc);
-	op_signal(&mix, R, nregs, op[4], s[1], pc);
+	op_param(&rate, R, nregs, op[3], s[0], pc, 0);
+	op_param(&mix, R, nregs, op[4], s[1], pc, 0);
 	mb_plan_decimate(R->p[op[1]], &in, &rate, s[2] != 0 ? &mix : NULL, rb_ary_entry(objects, op[5]), n);
 }
 
@@ -1488,8 +1544,8 @@ static void run_resonator(const int32_t *op, size_t pc, const struct regs *R, lo
 	const double *s = sc + op[6];
 	struct mb_signal in, freq, decay;
 	op_signal(&in, R, nregs, op[2], 0.0, pc);
-	op_signal(&freq, R, nregs, op[3], s[0], pc);
-	op_signal(&decay, R, nregs, op[4], s[1], pc);
+	op_param(&freq, R, nregs, op[3], s[0], pc, 0);
+	op_param(&decay, R, nregs, op[4], s[1], pc, 1);
 	mb_plan_resonator(R->p[op[1]], &in, &freq, &decay, op[7], rb_ary_entry(objects, op[5]), n);
 }
 
@@ -1510,7 +1566,9 @@ static void run_unison(const int32_t *op, size_t pc, const struct regs *R, long 
 	float *D = R->p[op[1]];
 	const float *det = R->p[op[2]];
 	const float *F = fr >= 0 ? R->p[fr] : NULL;
-	const double frac = sc[op[4]], f_scalar = sc[op[4] + 1];
+	const double frac = sc[op[4]];
+	double f_scalar = sc[op[4] + 1];
+	if (reg_held(R, fr, &f_scalar)) F = NULL; // (a holding knob or Constant: its number)
 
 	float last = 0.0f;
 	double ratio = 0.0;
@@ -2108,6 +2166,7 @@ static VALUE ruby_enums(VALUE self)
 	rb_hash_aset(h, ID2SYM(rb_intern("reg_param")), INT2NUM(REG_PARAM));
 	rb_hash_aset(h, ID2SYM(rb_intern("reg_out")), INT2NUM(REG_OUT));
 	rb_hash_aset(h, ID2SYM(rb_intern("reg_held")), INT2NUM(REG_HELD));
+	rb_hash_aset(h, ID2SYM(rb_intern("reg_held_input")), INT2NUM(REG_INPUT_HELD));
 	rb_hash_aset(h, ID2SYM(rb_intern("fill")), INT2NUM(OP_FILL));
 	rb_hash_aset(h, ID2SYM(rb_intern("mul")), INT2NUM(OP_MUL));
 	rb_hash_aset(h, ID2SYM(rb_intern("muls")), INT2NUM(OP_MULS));

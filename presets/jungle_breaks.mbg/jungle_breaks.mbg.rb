@@ -1,10 +1,10 @@
 # mb-sound graph document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 17,
+graph 31,
   name: "jungle_breaks",
   kind: :synth,
-  saved: "2026-12-02T07:16:53Z",
-  mb_sound: "0.12.0.usegit (0254da3)",
+  saved: "2026-12-20T07:25:01Z",
+  mb_sound: "0.12.0.usegit (ce76dfa)",
   from: "bin/synths/jungle.rb",
   description: "90s jungle breaks: a sliced two-bar funk break on key zones (one slice per key, each cutting the last) at 12 bits, through tape softclip.",
   meta: { origin: "From bin/synths/jungle.rb, first made by Nev Ashdown (Skylark Junction), a fictional 90s atmospheric jungle producer, for the song \"Memory Card\" (bin/songs/memory_card.rb) in the persona panel experiment of 2026-10-13 (research branch research-persona-jungle)." },
@@ -12,7 +12,7 @@ graph 17,
 inputs midi: :notes
 param :cutoff, (20.0..16000.0).at(16000.0), description: "Lowpass cutoff in Hz (breaks 16000, pad 2400)"
 param :grit, (0.0..1.0).at(0.25), description: "Breaks crusher wet share 0..1 (0.25)"
-asset "assets/jungle_record.flac", sha256: "6772405fde6acae6f75093713830660279f00f0912a910217c743a363d26f7e4"
+asset "assets/jungle_record.flac", sha256: "37dd3d1f8581832e19736dc4904bc7d9bf45ddf91a93ab3a7c38aa3a3410ff8f"
 
 (Sampler::Instrument.new { |i|
   i.region(Sample["assets/jungle_record.flac"].slices(at: [0.n16, 1.n16, 2.n16, 3.n16, 4.n16, 5.n16, 6.n16, 7.n16, 8.n16, 9.n16, 10.n16, 11.n16, 12.n16, 13.n16, 14.n16, 15.n16, 16.n16, 17.n16, 18.n16, 19.n16, 20.n16, 21.n16, 22.n16, 23.n16, 24.n16, 25.n16, 26.n16, 27.n16, 28.n16, 29.n16, 30.n16, 31.n16]).name(k: 0..1, h: 2..3, s: 4..5, sk: 4..7, g: 7..7, kk: 10..11, s2: 12..15, k2: 16..19, s3: 20..23, full: 0..31)[:k], keys: 2..12, root: 3.0)

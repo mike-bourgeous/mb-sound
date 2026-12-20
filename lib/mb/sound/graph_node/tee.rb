@@ -212,6 +212,17 @@ module MB
           # For internal use by Tee: the last shared frame this branch read.
           attr_accessor :frame
 
+          # For internal use by Tee: the written samples [start, stop] of
+          # this branch's last read from the CircularBuffer, or nil when it
+          # last read a shared frame (see Tee#held_value_for).
+          attr_accessor :held_window
+
+          # For internal use by the plan layer: the number the source held
+          # for the #replay buffer (false if it moved; nil: not given, the
+          # Tee answers as before), so the replayed read's #held_value is
+          # the region's (see Plan::Region#replay_unfused).
+          attr_accessor :replay_held
+
           # For internal use by the plan layer (MB::Sound::Plan::Region): a
           # buffer the next #sample returns instead of reading the Tee, so
           # a region that already read its boundary inputs can run its nodes
@@ -242,6 +253,10 @@ module MB
             @trace = Internal.creation_trace(skip: TRACE_SKIP)
             @sources = { tee: @tee }
             @rate = nil
+            @held_window = nil
+            @replay_held = nil
+            @replayed = false
+            @replayed_held = nil
             @node_type_name = 'Branch'
           end
 
@@ -268,8 +283,12 @@ module MB
           def sample(count)
             if (r = @replay)
               @replay = nil
+              @replayed = !@replay_held.nil?
+              @replayed_held = @replay_held || nil
+              @replay_held = nil
               return r.equal?(ENDED) ? nil : r
             end
+            @replayed = false
 
             raise BranchDestroyedError, "Branch #{index} has been destroyed." unless @reader
 
@@ -340,6 +359,7 @@ module MB
           # settable value, or this branch's last buffer isn't the source's
           # last (resampled, replayed, buffered, or another frame).
           def held_value
+            return @replayed_held if @replayed
             return nil if @rate && @rate != @tee.sample_rate
 
             @tee.held_value_for(self)
@@ -446,6 +466,16 @@ module MB
           @buffered = false
           @copying = false
           @views = nil # a FrozenView, made when first needed
+
+          # The numbers the source held (GraphNode::Held), so a branch knows
+          # the number of the buffer it read however it read it: the
+          # current shared frame's, and runs [start, number or nil] over
+          # the samples written to the CircularBuffer (@cbuf_pos of them;
+          # see #held_value_for)
+          @holds = nil
+          @frame_held = nil
+          @cbuf_pos = 0
+          @held_runs = []
         end
 
         # Adds a new branch to the Tee and returns it.
@@ -493,12 +523,26 @@ module MB
         # For internal use by Branch#held_value: the source's held number
         # when +branch+'s last read was the source's last buffer (one
         # branch, or every branch in lockstep on the current frame).
+        #
+        # A branch whose last read came from the CircularBuffer (buffered,
+        # lagging, or a Tee without shared frames) gets the number its
+        # source held over every sample of that read, if it held one
+        # number throughout (the runs written with the samples), so a
+        # branch reads a Tee'd knob or Constant's number as the plan's
+        # shared input does, wherever it reads it.
         def held_value_for(branch)
-          return nil unless @source.respond_to?(:held_value)
+          @holds = @source.respond_to?(:held_value) if @holds.nil?
+          return nil unless @holds
           return @source.held_value if @branches.count == 1
-          return nil if @buffered || !Tee.shared || branch.frame != @frame || branch.reader.overflowed?
+          return nil if branch.reader.overflowed?
 
-          @source.held_value
+          if (w = branch.held_window)
+            held_in(w[0], w[1])
+          else
+            return nil if @buffered || !Tee.shared || branch.frame != @frame
+
+            @frame_held
+          end
         end
 
         def internal_sample(branch, count)
@@ -510,6 +554,7 @@ module MB
             return switch_to_buffer(branch, count) if count != @frame_count
 
             branch.frame = @frame
+            branch.held_window = nil
             return frame_data_for_branch
           end
 
@@ -527,6 +572,7 @@ module MB
           return switch_to_buffer(branch, count) if @frame_data.length < count
 
           branch.frame = @frame
+          branch.held_window = nil
           frame_data_for_branch
 
         rescue BranchBufferOverflow
@@ -611,6 +657,7 @@ module MB
           # new generation (see FrozenView)
           @frame_data = buf.frozen? ? buf : (@views ||= FrozenView.new).of(buf)
           @frame_snapshot = buf.to_binary if Tee.shared_check && !@copying
+          @frame_held = source_held
         end
 
         # The shared buffer, or a copy for each branch once a Tee has been
@@ -655,7 +702,7 @@ module MB
           @frame_snapshot = nil
 
           if @frame_data
-            @cbuf.write(@frame_data)
+            cbuf_write(@frame_data, @frame_held)
             @branches.each do |b|
               b.reader.discard(@frame_data.length) if b.frame >= @frame && !b.reader.overflowed?
             end
@@ -682,14 +729,53 @@ module MB
             if buf.nil? || buf.empty?
               @done = true
             else
-              @cbuf.write(buf)
+              cbuf_write(buf, source_held)
             end
           end
 
           data = r.empty? ? nil : r.read(MB::M.min(r.length, count))
+          if data
+            stop = @cbuf_pos - r.length
+            w = (branch.held_window ||= [0, 0])
+            w[0] = stop - data.length
+            w[1] = stop
+          else
+            branch.held_window = nil
+          end
 
           resume_lockstep
           data
+        end
+
+        # The number the source held for the buffer it just gave (nil if it
+        # moved or holds no number; GraphNode::Held).
+        def source_held
+          (@holds = @source.respond_to?(:held_value)) if @holds.nil?
+          @holds ? @source.held_value : nil
+        end
+
+        # Writes +buf+ (the source's next samples, holding +held+ or nil) to
+        # the CircularBuffer, noting the run of held numbers it belongs to;
+        # runs no reader can still read are dropped.
+        def cbuf_write(buf, held)
+          @cbuf.write(buf)
+          last = @held_runs.last
+          @held_runs << [@cbuf_pos, held] unless last && last[1].eql?(held)
+          @cbuf_pos += buf.length
+          oldest = @cbuf_pos - @cbuf.buffer_size
+          @held_runs.shift while @held_runs.length > 1 && @held_runs[1][0] <= oldest
+        end
+
+        # The number the source held over written samples +start+ to
+        # +stop+ (exclusive), or nil if it moved there or held none.
+        def held_in(start, stop)
+          runs = @held_runs
+          k = runs.length - 1
+          k -= 1 while k >= 0 && runs[k][0] > start
+          return nil if k < 0
+          return nil if k + 1 < runs.length && runs[k + 1][0] < stop
+
+          runs[k][1]
         end
 
         # Goes back to sharing buffers once every branch has read everything
