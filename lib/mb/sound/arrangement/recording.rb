@@ -24,6 +24,23 @@ module MB
           @mutex.synchronize { (@captures ||= {}).dup }
         end
 
+        # Keeps +clips+ ({ name => Sequence::Clip or Kit }) among the
+        # captures under those names (a loaded set's `captures` line;
+        # replacing a capture of the same name), each named after its key.
+        # Returns #captures.
+        def keep_captures(clips)
+          clips.each do |k, v|
+            unless k.is_a?(Symbol) && (v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit))
+              raise ArgumentError, "captures takes names and clips (captures lead_1: clip; got #{k.inspect} => #{v.class})"
+            end
+          end
+          @mutex.synchronize {
+            @captures ||= {}
+            clips.each { |k, v| @captures[k] = v.respond_to?(:name) && v.name == k ? v : v.named(k) }
+          }
+          captures
+        end
+
         # The armed tracks: a Hash from name to the MIDI input's name (nil
         # for the default input).
         def armed

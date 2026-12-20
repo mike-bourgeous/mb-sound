@@ -123,4 +123,70 @@ RSpec.describe('set documents: what plays', :aggregate_failures) do
       expect(k.cell.defined).to eq(0)
     end
   end
+
+  describe 'captures (his hardware test: a captured clip missing after loading the set)' do
+    let(:ev) { MB::Sound::MIDI::Event }
+
+    # A session whose :larp track captured two clips from a stand-in
+    # keyboard (the second with the mod wheel as a lane).
+    def captured
+      s = session
+      notes = [[60, 2.1r, 2.35r], [64, 2.6r, 2.9r], [67, 3.3r, 4.5r]]
+      events = notes.flat_map { |n, on, off| [ev.parse([0x90, n, 100], time: on), ev.parse([0x80, n, 64], time: off)] } + [ev.parse([0xb0, 1, 64], time: 2.5r)]
+      s.midi_in.input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events.sort_by(&:time)))
+      b = MB::Sound::Take.console_binding
+      con = ->(code) { MB::Sound::Session.with_context(session: s) { b.eval(code) } }
+      con.('track(:larp, q: 1) { |c| c.number * c.gate }')
+      con.('arm :larp')
+      con.('bg :clock, 0.constant, on: :now')
+      200.times { s.process_buffer }
+      con.('capture :larp, 1')
+      60.times { s.process_buffer }
+      con.('capture :larp, 2, cc: true')
+      200.times { s.process_buffer }
+      [s, con]
+    end
+
+    it 'saves them and loads them back into captures, when no track plays them' do
+      s, con = captured
+      expect(s.arrangement.captures.keys).to eq(%i[larp_1 larp_2])
+      # (as he did: stop, disarm, untrack the track that played them)
+      con.('disarm :larp')
+      con.('stop :larp')
+      con.('untrack :larp')
+      4.times { s.process_buffer }
+      text = io.dump(s.arrangement, name: 'caps')
+      expect(text).to match(/^larp_1 = events\(/)
+      expect(text).to match(/^larp_2 = events\(/)
+      expect(text).to include("\ncaptures larp_1: larp_1, larp_2: larp_2\n")
+      expect(text).to include('controls: {')
+
+      s2 = session
+      MB::Sound::Session.with_context(session: s2) { io.load(text, session: s2) }
+      caps = s2.arrangement.captures
+      expect(caps.keys).to eq(%i[larp_1 larp_2])
+      %i[larp_1 larp_2].each do |k|
+        expect(caps[k].to_ruby).to eq(s.arrangement.captures[k].to_ruby)
+        expect(caps[k].name).to eq(k)
+      end
+      expect(io.dump(s2.arrangement, name: 'caps').sub(/saved: "[^"]*"/, '')).to eq(text.sub(/saved: "[^"]*"/, ''))
+    end
+
+    it 'prints a capture a track plays once, the track and captures naming it' do
+      s, = captured
+      text = io.dump(s.arrangement, name: 'caps')
+      expect(text.scan(/^larp_2 = /).length).to eq(1)
+      expect(text).to match(/^track\(:larp, larp_2, q: 1\)/)
+      s2 = session
+      MB::Sound::Session.with_context(session: s2) { io.load(text, session: s2) }
+      expect(s2.arrangement.tracks[:larp].clip).to equal(s2.arrangement.captures[:larp_2])
+    end
+
+    it 'keeps clips given to captures in the console' do
+      s = session
+      MB::Sound::Session.with_context(session: s) { MB::Sound.captures(riff: MB::Sound.seq(MB::Sound::C4, MB::Sound::E4).n8.loop) }
+      expect(s.arrangement.captures[:riff].name).to eq(:riff)
+      expect { MB::Sound::Session.with_context(session: s) { MB::Sound.captures(riff: 3) } }.to raise_error(ArgumentError, /captures takes names and clips/)
+    end
+  end
 end

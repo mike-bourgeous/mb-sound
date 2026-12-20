@@ -300,9 +300,18 @@ module MB
 
       # The clips recorded by #rec and #capture (a Hash from name, like
       # :lead_1, to Sequence::Clip), to play elsewhere (`scene :verse,
-      # lead: captures[:lead_2]`).  Also available as #recorded_clips.
-      def captures
-        Session.current.arrangement.captures
+      # lead: captures[:lead_2]`).  Given names and clips, keeps them among
+      # the captures (replacing any of the same name), as a saved set's
+      # `captures` line does (sets keep their captures).  Also available as
+      # #recorded_clips.
+      #
+      # Example (bin/sound.rb):
+      #     captures                       # => { lead_1: ..., lead_2: ... }
+      #     bg :keys, captures[:lead_2]    # a capture on another track
+      #     captures riff: seq(C4, E4, G4).loop
+      def captures(**clips)
+        arr = Session.current.arrangement
+        clips.empty? ? arr.captures : arr.keep_captures(clips)
       end
       alias recorded_clips captures
 

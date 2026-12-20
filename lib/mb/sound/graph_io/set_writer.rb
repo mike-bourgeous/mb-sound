@@ -31,9 +31,10 @@ module MB
       # clips and kits scenes play, scenes, mute groups, sections declared
       # outside a flow, the form playing (else the one built last), and the
       # metadata the set and its named pieces carry (`meta` lines at the
-      # end; Meta).  Not
+      # end; Meta), the session's captures (a `captures` line after the
+      # clips), and knobs following a node as `turn` lines.  Not
       # saved: what is playing, the journal, undo, markers, snapshots, and
-      # recorded MIDI (takes keep those).  Scene blocks print as their
+      # the MIDI log (takes keep those).  Scene blocks print as their
       # source when they hold only Loader::SCENE_COMMANDS (`scene(:gap) {
       # meter 2, 4 }`); others go through MB::Sound.live_error (DumpError
       # in scripts; left out with a warning live).  goto Procs and graphs
@@ -170,6 +171,7 @@ module MB
           body.concat(settings)
           # Clips first: patches and graphs may use them by name
           body.concat(clips)
+          body.concat(capture_lines)
           body.concat(master)
           body.concat(buses)
           body.concat(tracks)
@@ -772,6 +774,12 @@ module MB
             v = root.is_a?(MIDI::ClipSource) ? root.clip : nil
             list << v if v && !list.any? { |x| x.equal?(v) }
           end
+          # (the session's captures, oldest first: a capture lives in
+          # `captures` whether or not a track still plays it; knobs fixes 2,
+          # his hardware test: a captured clip missing after loading the set)
+          @arrangement.captures.each_value do |v|
+            list << v if (v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit)) && !list.any? { |x| x.equal?(v) }
+          end
           # (a track's generator clip in the place of the clip it was built
           # from, so a loaded set's clips keep their order; Generators.track_clip)
           list = list.each_with_index.sort_by { |c, i| [GraphNode::Recipe.call_of(Library::Generators.given_clip(c) || c)&.seq || 0, i] }.map(&:first)
@@ -791,6 +799,18 @@ module MB
             expr[0] = "#{name} = #{expr[0]}"
             @clip_lines[c] = vars + expr
           }
+        end
+
+        # The `captures` line (format 35): the session's captures by name,
+        # each the clip variable #clips printed (`captures lead_1: lead_1,
+        # lead_2: lead_2`), so a loaded set has them in `captures` again,
+        # whether or not a track plays them.  Empty without captures.
+        def capture_lines
+          pairs = @arrangement.captures.filter_map { |k, v| (n = @clip_names[v]) && "#{RubyValue.key(k)} #{n}" }
+          return [] if pairs.empty?
+          line = "captures #{pairs.join(', ')}"
+          return [line] if line.length <= 120
+          ['captures(', *pairs.map { |p| "  #{p}," }, ')']
         end
 
         def unique(name)

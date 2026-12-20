@@ -204,6 +204,12 @@ module MB
       # SetWriter#follow_lines), and such a knob's line holds its
       # definition or default; older mb-sound refuses `turn` in sets, and
       # older sets saved the sampled value, which still loads as a value.
+      # Format 35 (knobs fixes 2, his hardware test: "The clip I recorded
+      # from the keyboard UI did not show up in the clips list after
+      # loading the set"): set documents keep the session's captures, each
+      # a clip variable, and a `captures lead_1: lead_1, ...` line puts
+      # them back in `captures`; older mb-sound refuses `captures`, and
+      # older sets had none.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -242,6 +248,7 @@ module MB
         32 => :controller_bindings,
         33 => :saved_definitions,
         34 => :knob_follows,
+        35 => :set_captures,
       }.freeze
       FORMAT = FORMATS.keys.max
 
