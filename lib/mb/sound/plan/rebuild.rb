@@ -136,6 +136,19 @@ module MB
       class Deferral
         attr_reader :lock, :mode
 
+        # How long (seconds) #apply goes on installing finished builds in
+        # one span once it has installed one, when it isn't told how much
+        # time the span has to spare: the rest land in the next spans.  A
+        # Synth's lanes finish as one job (Worker), and installing 18 of the
+        # init voice's at once took 2.0-2.5 ms of one block on the Mac
+        # (knobs-m4-fuse), over the budget at 16 voices.
+        APPLY_SLICE = 0.0005
+
+        # The shortest and longest slices #apply takes (seconds), however
+        # little or much time the span has to spare.
+        APPLY_SLICE_MIN = 0.00025
+        APPLY_SLICE_MAX = 0.001
+
         def initialize(lock, mode: :thread)
           raise ArgumentError, "Unknown deferral mode #{mode.inspect}" unless [:thread, :next_span].include?(mode)
 
@@ -180,9 +193,16 @@ module MB
           @mutex.synchronize { @building == 0 }
         end
 
-        # Installs every finished build (called at the start of a span, on
-        # the thread that renders, with the lock held).
-        def apply
+        # Installs finished builds (called at the start of a span, on the
+        # thread that renders, with the lock held): every one, or in +:thread+
+        # mode as many as fit in a slice after the first, the rest at the
+        # next spans.  The slice is a third of +spare+ (seconds the previous
+        # buffer left of its time, when the caller knows it; a buffer's load
+        # moves, so a light one doesn't open a long slice) between
+        # APPLY_SLICE_MIN and APPLY_SLICE_MAX, else APPLY_SLICE: a light
+        # render lands a Synth's lanes in a span or two, one near its budget
+        # a few at a time.
+        def apply(spare = nil)
           unless @next_span.empty?
             list = @next_span
             @next_span = []
@@ -193,9 +213,16 @@ module MB
           end
           return if @ready.empty?
 
+          deadline = nil
           until @ready.empty?
+            # (at least one a span; the rest wait for the next: APPLY_SLICE)
+            break if deadline && MB::U.clock_now > deadline
+
             job = @ready.pop
             next if job.cancelled?
+
+            # (:next_span stays deterministic: every build at once)
+            deadline ||= MB::U.clock_now + (spare ? (spare / 3).clamp(APPLY_SLICE_MIN, APPLY_SLICE_MAX) : APPLY_SLICE) if @mode == :thread
 
             @seconds += job.seconds if job.seconds
             if job.installation.adopt(job)
@@ -263,7 +290,8 @@ module MB
           # a knob of every voice makes stale in one block): the builds of
           # graphs that play first (Rebuild#later), each batch's builds
           # back to back, sharing what identical lanes share (Rebuild#run's
-          # +cores+), delivered together so its lanes land in one span.
+          # +cores+), delivered together (Deferral#apply installs them over
+          # as many spans as its APPLY_SLICE takes).
           def run(first)
             d = first.deferral
             jobs = [first]
@@ -317,7 +345,7 @@ module MB
                       raise if d.closed?
                     end
                   end
-                  # (each batch lands together; see Deferral#apply)
+                  # (each batch is delivered together; see Deferral#apply)
                   batch.each { |job| d.deliver(job) }
                   jobs -= batch
                 end

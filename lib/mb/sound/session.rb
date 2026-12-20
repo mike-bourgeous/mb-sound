@@ -1660,7 +1660,9 @@ module MB
         # Plan rebuilds finished elsewhere land here, between blocks, and
         # graphs rendered in this span defer theirs (see Plan::Rebuild)
         deferral = plan_deferral
-        deferral&.apply
+        # (finished builds install in what the last buffer left of its
+        # time: Plan::Deferral#apply)
+        deferral&.apply(@load && @load < 1 ? (1 - @load) * count / sample_rate : (@load ? 0.0 : nil))
         Thread.current[:mb_sound_plan_deferral] = deferral
 
         # Held places stay held, graphs started meanwhile too
