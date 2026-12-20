@@ -97,8 +97,16 @@ module MB
           # (spec_helper) and with MB_SOUND_CHECK_STRUCTURE=1; off by
           # default.
           attr_accessor :structure_check
+
+          # True (default) to bring a cached node set (#graph_node_set) up
+          # to date by following the structural changes to its own nodes
+          # (GraphNode::NodeSet#follow), false to list the graph again
+          # after any change (before knobs-fx2-landing; for comparing).
+          # MB_SOUND_FOLLOW_STRUCTURE=0 turns it off.
+          attr_accessor :follow_structure
         end
         self.structure_check = !['', '0', nil].include?(ENV['MB_SOUND_CHECK_STRUCTURE'])
+        self.follow_structure = ENV['MB_SOUND_FOLLOW_STRUCTURE'] != '0'
 
         # Spans between structure checks (see Strip.structure_check).
         STRUCTURE_CHECK_SPANS = 16
@@ -364,7 +372,16 @@ module MB
             !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) }
           }
           upstream = {}
-          shared.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
+          set = node_set_of(input, structure)
+          shared.each do |n|
+            # (through the cached sources where the set has them: no walk
+            # from each shared branch on the render thread)
+            if set
+              set.each_upstream(n) { |u| upstream[u.__id__] = true }
+            else
+              n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) }
+            end
+          end
           shared.reject! { |n| upstream[n.__id__] }
 
           p.asleep_reads = [graphs, structure, watch, shared]
@@ -394,23 +411,49 @@ module MB
         # [nodes, ids], kept while +structure+ (GraphNode.structure_changes)
         # stays (a Tee gaining a branch doesn't change what a graph reads
         # through its sources).
+        #
+        # A graph listed before follows the structural changes to its own
+        # nodes since (GraphNode::NodeSet#follow), so a change touching a
+        # few nodes (a live cable landing in every lane) lists those, not
+        # every node of every Session graph again on the render thread
+        # (knobs-fx2-landing: 14-16 ms of a 5.3 ms block at each wire and
+        # unwire in the maintainer's 2026-12-20 test, notes 17-18).
         def graph_node_set(graph, structure)
           entry = @graph_node_sets[graph]
           return entry[1] if entry && entry[0] == structure
 
-          # (listed already where it was built; see GraphNodeInput#prime_node_set)
-          primed = graph.respond_to?(:primed_node_set) && graph.primed_node_set(structure)
-          if primed
-            @graph_node_sets[graph] = [structure, primed]
-            return primed
+          set = entry && entry[2]
+          if set && Strip.follow_structure && (changed = GraphNode.structure_changed_since(entry[0])) && set.follow(changed)
+            pair = [set.nodes, set.ids]
+            @graph_node_sets[graph] = [structure, pair, set]
+            return pair
+          end
+
+          # (listed already where it was built; see GraphNodeInput#prime)
+          set = graph.respond_to?(:primed_node_set) && graph.primed_node_set(structure)
+          # (a GraphNodeInput's graph is GraphNode.graph from it; master and
+          # bus chains, and slot contents, list several roots' graphs)
+          set ||= GraphNode::NodeSet.of(graph) if graph.is_a?(GraphNodeInput)
+          if set
+            pair = [set.nodes, set.ids]
+            @graph_node_sets[graph] = [structure, pair, set.followable? ? set : nil]
+            return pair
           end
 
           nodes = graph.graph(include_tees: true)
           GraphNode.watch_structure(nodes)
           ids = {}
-          nodes.each { |n| ids[n.__id__] = true }
+          nodes.each { |n| ids[n.__id__] = n }
           @graph_node_sets[graph] = [structure, [nodes, ids]]
           [nodes, ids]
+        end
+
+        # The GraphNode::NodeSet #graph_node_set keeps for +graph+ at
+        # +structure+, or nil (a graph of several roots, or one whose
+        # sources loop).
+        def node_set_of(graph, structure)
+          entry = @graph_node_sets[graph]
+          entry && entry[0] == structure ? entry[2] : nil
         end
 
         # Raises UnannouncedStructureChange if a cached node set (see
