@@ -27,4 +27,21 @@ RSpec.describe(MB::Sound::RecordMethods, :aggregate_failures) do
     console('disarm :lead')
     expect { console('capture :lead') }.not_to output(/stays armed/).to_stdout
   end
+
+  # (his hardware test, 2026-12-20: after `capture :larp` he looked for
+  # the clip with `clips`; the line names it, before it lands)
+  it 'names the clip each capture makes, two queued in one bar too' do
+    allow(MB::Sound).to receive(:attach_session_midi) # (live: no device opened)
+    events = [ev.parse([0x90, 60, 100], time: 0.1r), ev.parse([0x80, 60, 64], time: 0.5r)]
+    session.midi_in(nil).input = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events))
+    console('track(:lead, q: 1) { |c| c.number * c.gate }')
+    console('arm :lead')
+    60.times { session.process_buffer(800) }
+    allow(MB::Sound).to receive(:live?).and_return(true)
+    expect { console('capture :lead') }.to output(/\A\e\[2mcapture :lead: captures\[:lead_1\] holds the clip from its launch point \(bg :name, captures\[:lead_1\] plays it on another track; save keeps it with the set\); the loop plays on :lead/).to_stdout
+    expect { console('capture :lead') }.to output(/captures\[:lead_2\] holds the clip/).to_stdout
+    200.times { session.process_buffer(800) }
+    expect(session.arrangement.captures.keys).to eq(%i[lead_1 lead_2])
+    expect { console('capture :lead') }.to output(/captures\[:lead_3\] holds/).to_stdout
+  end
 end

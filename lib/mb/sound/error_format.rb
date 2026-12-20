@@ -155,7 +155,13 @@ module MB
       }
       # (`unarm` is disarm's alias since desktop-notes-5; the un- words
       # that aren't commands come from Help::Opposites)
-      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES }.freeze
+      # (his hardware test, 2026-12-20: `clips` twice after `capture
+      # :larp`, looking for the captured clip)
+      CLIPS = ->(*) {
+        'captures (the clips capture and rec made: captures[:lead_2], to play with bg :name, captures[:lead_2]), ' \
+          'tracks (each track and its clip), or ui.show :clips (the clip matrix)'
+      }
+      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, clips: CLIPS }.freeze
 
       # The word guess for console word +name+ (WORD_GUESSES, then
       # Help::Opposites' un- words), or nil.

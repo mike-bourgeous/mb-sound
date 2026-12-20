@@ -293,7 +293,7 @@ module MB
         attach_recording_midi(session, input, names)
         session = Session.current # (opening live MIDI may switch outputs; see #arm)
         r = session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
-        capture_monitor_note(session, names) if r && !(r.respond_to?(:empty?) && r.empty?)
+        capture_monitor_note(session, names, r) if r && !(r.respond_to?(:empty?) && r.empty?)
         r
       end
       alias capture_midi capture
@@ -313,18 +313,28 @@ module MB
 
       private
 
-      # After a capture into tracks that stay armed with their monitors
-      # (by design: the performer plays on over the loop), says so and
-      # names how to stop either (ux-friction-5).
-      def capture_monitor_note(session, names)
+      # After a capture: where its clip will be (live; his hardware test,
+      # 2026-12-20: he looked for the clip with `clips`), and for tracks
+      # that stay armed with their monitors (by design: the performer
+      # plays on over the loop), that and how to stop either
+      # (ux-friction-5).  +entries+ are the :capture journal entries.
+      def capture_monitor_note(session, names, entries)
         return if Session.context&.replaying?
         arr = session.arrangement
         names = arr.armed.keys if names.empty?
         live = names.select { |n| arr.arms[n]&.monitoring? }
-        return if live.empty?
-        list = live.map(&:inspect).join(', ')
-        Internal.console_puts("\e[2mcapture #{list}: the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
-                              "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)\e[0m")
+        clips = Array(entries).filter_map { |e| e.data.is_a?(Hash) && e.data[:as] }
+        where = nil
+        if MB::Sound.live? && !clips.empty?
+          refs = clips.map { |c| "captures[#{c.inspect}]" }
+          where = "#{refs.join(', ')} #{refs.length == 1 ? 'holds' : 'hold'} the clip from its launch point (bg :name, #{refs.first} plays it on another track; save keeps it with the set)"
+        end
+        return if live.empty? && where.nil?
+
+        list = (live.empty? ? names : live).map(&:inspect).join(', ')
+        monitor = live.empty? ? nil : "the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
+                                      "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)"
+        Internal.console_puts("\e[2mcapture #{list}: #{[where, monitor].compact.join('; ')}\e[0m")
       end
 
       # Gives the session's MIDI input live input unless it replays a take

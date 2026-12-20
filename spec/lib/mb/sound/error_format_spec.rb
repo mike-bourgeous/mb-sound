@@ -72,6 +72,12 @@ RSpec.describe(MB::Sound::ErrorFormat) do
                                                '(the launch point is a keyword: on: :now, :beat, :bar, or bars; in: 2.bars; at: a bar)?)')
     end
 
+    # (his hardware test, 2026-12-20: `clips` twice after `capture :larp`)
+    it 'points clips at captures' do
+      e = (MB::Sound.module_eval('clips') rescue $!)
+      expect(described_class.summary(e)).to start_with("NameError: undefined local variable or method 'clips' (did you mean captures (the clips capture and rec made: captures[:lead_2]")
+    end
+
     # (Help loads lazily: the un- words came from Help::Opposites only once
     # something had loaded help, so the hint above depended on spec order)
     it 'names the working form of an un- word before help has loaded' do

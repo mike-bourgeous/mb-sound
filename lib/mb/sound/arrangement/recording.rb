@@ -489,7 +489,17 @@ module MB
           placeholder = Sequence::Clip.new([], length: length || @session.transport.bar_length, loop: true, performed: true).named(:"#{tr.name}_rec")
           set_track(tr, placeholder, close, fade: nil, slot: false)
 
-          data = { length: length || :phrase, from: from && @session.stamp(from), cc: cc || nil }.compact
+          # (the clip's name, taken now so the console can say where the
+          # clip will be (his hardware test, 2026-12-20: he looked for it
+          # with `clips`); captures queued before it lands take the next
+          # ones, and one undone before landing leaves its number unused)
+          as = @mutex.synchronize {
+            @captures ||= {}
+            @capture_names ||= Set.new
+            n = (1..).find { |i| k = :"#{tr.name}_#{i}"; !@captures.key?(k) && !@capture_names.include?(k) }
+            :"#{tr.name}_#{n}".tap { |k| @capture_names << k }
+          }
+          data = { length: length || :phrase, from: from && @session.stamp(from), cc: cc || nil, as: as }.compact
           @session.change(:capture, tr.name, early(tr, close), data: data) { |t|
             len = length || phrase_length(hub, close)
             raise ArgumentError, "Nothing played on #{hub} to capture" if len.nil?
@@ -507,9 +517,10 @@ module MB
 
             name = @mutex.synchronize {
               @captures ||= {}
-              n = (1..).find { |i| !@captures.key?(:"#{tr.name}_#{i}") }
-              @captures[:"#{tr.name}_#{n}"] = clip.named(:"#{tr.name}_#{n}")
-              @captures[:"#{tr.name}_#{n}_cc"] = moves.named(:"#{tr.name}_#{n}_cc") if moves
+              @capture_names&.delete(as)
+              key = @captures.key?(as) ? :"#{tr.name}_#{(1..).find { |i| !@captures.key?(:"#{tr.name}_#{i}") }}" : as
+              @captures[key] = clip.named(key)
+              @captures[:"#{key}_cc"] = moves.named(:"#{key}_cc") if moves
               tr.clip = clip if tr.clip.equal?(placeholder)
               slot_index_unlocked(tr.name, clip, true) # (ClipMatrix)
               clip.name
