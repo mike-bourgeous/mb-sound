@@ -1111,8 +1111,9 @@ RSpec.describe(MB::Sound::Take) do
     path = take.autosave!(every: 0.02, dir: dir)
     expect(Dir[File.join(dir, 'autosave_*.rb')].length).to eq(described_class::AUTOSAVE_KEEP - 1)
     expect(File.basename(path)).to match(/\Aautosave_\d+_\d+_\d+\.rb\z/)
-    deadline = MB::U.clock_now + 5
-    sleep 0.01 until File.exist?(path) || MB::U.clock_now > deadline
+    # (the first write waits for the versions lookup autosave! starts: at
+    # most STATUS_TIMEOUT; versions_spec has the race this closed)
+    wait_until!('the first autosave', timeout: MB::Sound::Take::Versions::STATUS_TIMEOUT + 5) { File.exist?(path) }
     expect(File.read(path)).to eq(take.to_ruby)
     File.delete(path)
     take.stop_autosave
