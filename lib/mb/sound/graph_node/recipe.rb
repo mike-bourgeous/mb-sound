@@ -258,8 +258,12 @@ module MB
           end
 
           # True for objects that recipes are about.
+          # (an object answering #printed_call? is a stand-in only printed,
+          # never sampled: a call the code didn't make, Session::Container::
+          # PrintedCall's `lfo * 0.5` for a level turned on a wire written
+          # without one)
           def graph_object?(obj)
-            obj.is_a?(GraphNode) || obj.is_a?(Channels) || obj.is_a?(MB::Sound::Notes) ||
+            obj.is_a?(GraphNode) || obj.is_a?(Channels) || obj.is_a?(MB::Sound::Notes) || obj.respond_to?(:printed_call?) ||
               obj.is_a?(MB::Sound::Filter) || obj.is_a?(MB::Sound::Sequence::Clip) || obj.is_a?(MultiOutput) ||
               obj.is_a?(MB::Sound::Sequence::Kit) || obj.is_a?(MB::Sound::Wavetable::KeyMap) ||
               obj.is_a?(MB::Sound::Sequence::Rhythm) || obj.is_a?(MB::Sound::Sequence::Groove)

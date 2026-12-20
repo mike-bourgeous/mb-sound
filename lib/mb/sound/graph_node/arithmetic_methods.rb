@@ -11,6 +11,8 @@ module MB
           ArithmeticMethods.check_pitch(:+, self, other)
           if (m = MapNode.operator(self, :+, other)) then return m end
           if (n = @coerced_number) && (m = MapNode.left_operator(n, :+, other)) then return m end
+          # (two signals where operands are knobs: a Strip, a level per wire; live knobs M3b)
+          if !n && other.respond_to?(:sample) && (m = MapNode.sum(self, :+, other)) then return m end
           # FIXME: this fails to set up the tee correctly when adding a node on the left; see bin/songs/stereo_drone.rb
           Mixer.new([self, other], sample_rate: self.sample_rate)
         end
@@ -21,6 +23,7 @@ module MB
           ArithmeticMethods.check_pitch(:-, self, other)
           if (m = MapNode.operator(self, :-, other)) then return m end
           if (n = @coerced_number) && (m = MapNode.left_operator(n, :-, other)) then return m end
+          if !n && other.respond_to?(:sample) && (m = MapNode.sum(self, :-, other)) then return m end
           Mixer.new([self, [other, -1]], sample_rate: self.sample_rate)
         end
 

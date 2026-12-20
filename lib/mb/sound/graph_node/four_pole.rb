@@ -122,6 +122,22 @@ module MB
           { input: @source, cutoff: @cutoff, resonance: @resonance, drive: @drive }.select { |_, v| v.respond_to?(:sample) }
         end
 
+        # Gives the audio input a mixer strip of its one wire (live knobs
+        # M3b: every wire into a declared input has a level, at 1): the
+        # strip reads the branch this filter read, so the graph keeps its
+        # shape and its samples.  Returns the strip, or nil when the input
+        # already is a strip.  (Session::Container while it adopts, before
+        # plans are built.)
+        def input_strip!
+          orig = GraphNode.climb_tee_tree(@source)
+          return nil if orig.is_a?(Strip)
+
+          strip = Strip.new([[orig, 1.0]], sample_rate: @sample_rate, branches: { orig => @source }.compare_by_identity, lone: true)
+          @source = strip.get_sampler
+          Plan.changed(self, structure: true) if defined?(Plan) && Plan.respond_to?(:changed)
+          strip
+        end
+
         def sample(count)
           data = @source.sample(count)
           return nil if data.nil? || data.empty?

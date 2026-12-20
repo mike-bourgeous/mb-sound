@@ -59,6 +59,10 @@ module MB
           @source ||= @source_node.get_sampler
         end
 
+        # True for a map node a container built as a slot between a cell and
+        # the number it stands for (Container#slot_node): never adopted.
+        def derived? = @spelling == :derived
+
         # True for the map node of written arithmetic (a plain `at(lo..hi)`
         # or an operator with a number, live knobs M3), whose numbers are
         # cells only where they drive a declared parameter (a cable on its
@@ -83,6 +87,14 @@ module MB
           [@base, @amount].each { |v| check_rate(v) if v.respond_to?(:sample) }
           @copier = FrozenCopy.new
           @two = nil
+          @fills = nil
+          @complex = false
+          @composed_into = nil
+          @folded_into = nil
+          @folded_names = nil
+          @slot_cells = nil # (Session::Container#attach_slot)
+          @declared_cells = nil
+          @container_path = nil
           @node_type_name = 'around'
         end
 
@@ -139,20 +151,36 @@ module MB
         # the range's center, the amount half its span, so `lfo.at(400..2000)`
         # is a cable around a knob at 1200 by 800, the same samples as
         # `lfo * 800 + 1200` (the same float steps), printed back as written.
-        def self.at_numbers(source, lo, hi)
+        def self.at_numbers(source, lo, hi, branch: nil)
           half = (hi - lo) / 2.0
           mid = (lo + hi) / 2.0
-          new(source, base: mid, amount: half, curve: :linear, spelling: :at, arithmetic: true)
+          new(source, base: mid, amount: half, curve: :linear, spelling: :at, arithmetic: true, branch: branch)
         end
 
-        # True while a designed sound builds (a container whose every
-        # declared parameter is a cell; Session::Container#inner): there an
-        # operator with a number makes a map node (.operator), so its
-        # operands turn (live knobs M3).  Elsewhere arithmetic builds
-        # today's Multiplier and Mixer (the golden set, songs, kits until
-        # M5 declares their insides).
+        # True while a track's sound builds (a container is current: its
+        # inner numbers are cells once it is designed, and a `with` reaches
+        # them either way) and at the console (live mode: `bg :wah, 220.hz.saw.lp4(lfo * 1500 + 250)`
+        # builds its graph before `bg` names it; the maintainer's K10,
+        # 2026-12-19): there an operator with a number makes a map node
+        # (.operator) and a sum of signals a Strip (.sum), so their
+        # operands turn once a container adopts them (live knobs M3, M3b).
+        # Elsewhere arithmetic builds today's Multiplier and Mixer (song
+        # scripts, the golden set's songs, specs); both compute the same
+        # samples.
         def self.operands_here?
-          defined?(MB::Sound::Session::Container) && !!MB::Sound::Session::Container.current&.inner
+          return false if Thread.current[:mb_sound_plain_operands]
+          return true if MB::Sound.live?
+          # (any track's build: a container is current; its cells come where
+          # it is inner or a `with` writes them, but the shapes are the same
+          # either way, so a `with` reaches a level an undesigned track has)
+          defined?(MB::Sound::Session::Container) && !MB::Sound::Session::Container.current.nil?
+        end
+
+        # Runs the block with operators building today's Multiplier and
+        # Mixer even at the console (library code whose graphs must stay
+        # as they were: a spec's reference render).
+        def self.plain_operands
+          Internal.with_local(:mb_sound_plain_operands, true) { yield }
         end
 
         # True for a plain real number an operator may hold as a cell
@@ -176,18 +204,95 @@ module MB
           c = number.to_f
           case op
           when :*
-            return nil if MapNode.arithmetic_node?(node)
+            # (on arithmetic too: `(env * 1500 + 250) * 2` scales what it
+            # reads, the Multiplier's one multiply; the container composes
+            # the chain into one knob and a cable per source, live knobs M3b)
             new(node, base: 0.0, amount: c, curve: :linear, spelling: :ops, arithmetic: true)
           when :+, :-
             c = -c if op == :-
             if node.is_a?(MapNode) && node.composable?
               node.composed(c)
-            elsif MapNode.arithmetic_node?(node)
-              nil
+            elsif node.is_a?(Strip) && node.unread? && !node.offset?
+              Strip.with_offset(node, c)
             else
               new(node, base: c, amount: 1.0, curve: :linear, spelling: :ops, arithmetic: true)
             end
           end
+        end
+
+        # The Strip for +left+ +op+ (:+ or :-) +right+, two signals, while
+        # operands are knobs (see .operands_here?), or nil for today's
+        # Mixer.  The left side's wires join the strip when nothing reads
+        # it yet (a strip, `x * a`, `x * a + b`: their numbers become the
+        # strip's levels and offset), and so does a right side `y * c`; any
+        # other side is one wire at level 1 (or -1 subtracted).  The sum is
+        # the Mixer's, in its float steps (see Strip).
+        def self.sum(left, op, right)
+          return nil unless operands_here?
+          return nil unless left.respond_to?(:get_sampler) && right.respond_to?(:get_sampler)
+          return nil if [left, right].any? { |n| n.is_a?(GraphNode::Channels) || (n.is_a?(MB::Sound::Pitch) && !n.is_a?(MB::Sound::Tone)) || n.is_a?(Array) }
+          return nil if left.equal?(right)
+
+          sign = op == :- ? -1.0 : 1.0
+          l = left
+          r = right
+          lkind = if l.is_a?(Strip) && l.unread? && (l.offset.nil? || l.offset.is_a?(Numeric)) then :strip
+                  elsif l.is_a?(MapNode) && l.wire_ready? then :map
+                  end
+          rkind = r.is_a?(MapNode) && r.composable? ? :map : nil
+          lsrc = case lkind
+                 when :strip then l.wires
+                 when :map then [l.source_node]
+                 else [l]
+                 end
+          rsrc = rkind == :map ? r.source_node : r
+          # (a node wired twice: a Mixer sums its gains, a strip doesn't)
+          return nil if (lsrc + [rsrc]).uniq(&:object_id).length != lsrc.length + 1
+
+          wires = []
+          offset = nil
+          offset_at = nil
+          branches = {}.compare_by_identity
+          folds = [] # [node, { param => [strip param, factor] }]
+          case lkind
+          when :strip
+            w, b = l.handed_over
+            wires.concat(w)
+            b.each { |n, br| branches[n] = br }
+            unless l.offset.nil?
+              offset = l.offset
+              offset_at = l.offset_at
+            end
+            names = { offset: [:offset, 1.0] }
+            w.length.times { |i| names[:"level[#{i}]"] = [:"level[#{i}]", 1.0] }
+            folds << [l, names]
+          when :map
+            src, br = l.hand_over
+            wires << [src, l.amount]
+            branches[src] = br
+            if l.base != 0
+              offset = l.base
+              offset_at = 1
+              folds << [l, { amount: [:"level[0]", 1.0], base: [:offset, 1.0] }]
+            else
+              folds << [l, { amount: [:"level[0]", 1.0] }]
+            end
+          else
+            wires << [l, 1.0]
+          end
+
+          if rkind == :map
+            src, br = r.hand_over
+            wires << [src, sign * r.amount]
+            branches[src] = br
+            folds << [r, { amount: [:"level[#{wires.length - 1}]", sign] }]
+          else
+            wires << [r, sign]
+          end
+
+          s = Strip.new(wires, offset: offset, offset_at: offset_at, sample_rate: left.sample_rate, branches: branches)
+          folds.each { |n, names| n.folded_into = s; n.folded_names = names }
+          s
         end
 
         # True if +node+ is itself arithmetic (a map node, a sum, a product,
@@ -206,9 +311,33 @@ module MB
         # True if `self + b` can be one map node with this one's source
         # and amount (an operator's `x * a`, base 0, nothing reading it yet).
         def composable?
-          @spelling == :ops && @curve == :linear && @base.is_a?(Numeric) && @base == 0 &&
-            @amount.is_a?(Numeric) && instance_variable_get(:@internal_tee).nil?
+          wire_ready? && @base == 0
         end
+
+        # True if this map node can be a strip's wire (see .sum): written
+        # arithmetic with numbers (`x * a`, `x * a + b`), linear, nothing
+        # reading it yet, and its branch not handed on.
+        def wire_ready?
+          @spelling == :ops && @curve == :linear && @base.is_a?(Numeric) && @amount.is_a?(Numeric) &&
+            instance_variable_get(:@internal_tee).nil? && !@source.nil? && @composed_into.nil? && @folded_into.nil?
+        end
+
+        # Hands this node's source and branch to a strip (.sum): this one
+        # takes a new branch if it is used after all.  Returns [source,
+        # branch].
+        def hand_over
+          branch = @source
+          @source = nil
+          [@source_node, branch]
+        end
+
+        # The node this one's source is (not its branch).
+        def source_node = @source_node
+
+        # The strip this map node went into as a wire (see .sum), and how
+        # its parameters map there ({ amount: [:"level[1]", factor] }: its
+        # written number is the strip's times factor), for printing.
+        attr_accessor :folded_into, :folded_names
 
         # `self + b` as one map node (see .operator): the new node takes
         # this one's branch; this one takes a new branch if used after all.
@@ -234,7 +363,8 @@ module MB
           when :-
             return nil unless plain_number?(number) && operands_here?
             return nil if node.is_a?(GraphNode::Channels) || (node.is_a?(MB::Sound::Pitch) && !node.is_a?(MB::Sound::Tone))
-            return nil if arithmetic_node?(node)
+            # (on arithmetic too, `2000 - env * 1500`: the Mixer's c + x * -1;
+            # the container composes it, live knobs M3b)
             new(node, base: number.to_f, amount: -1.0, curve: :linear, spelling: :ops, arithmetic: true)
           end
         end
@@ -328,7 +458,13 @@ module MB
           base = read(@base, n)
           return nil if base.nil?
 
-          s = s.real if s.is_a?(Numo::SComplex) || s.is_a?(Numo::DComplex)
+          if s.is_a?(Numo::SComplex) || s.is_a?(Numo::DComplex)
+            # (written arithmetic keeps a complex signal complex, as the
+            # Multiplier and Mixer it replaces did; a cable on a parameter
+            # reads its real part)
+            return sample_complex(s, amount, base, n) if @spelling == :ops && @curve == :linear
+            s = s.real
+          end
           t = Numo::SFloat.zeros(n)
           t[true] = s
           t.inplace!
@@ -365,7 +501,7 @@ module MB
 
         def plan_describe(p)
           s = p[source]
-          s = s.real if s.complex?
+          s = s.real if s.complex? && !(@spelling == :ops && @curve == :linear)
           t = s * plan_operand(p, @amount)
           return t if @curve == :linear && @base.is_a?(Numeric) && @base == 0
           return t + plan_operand(p, @base) if @curve == :linear
@@ -379,7 +515,23 @@ module MB
           [source, @base, @amount].select { |v| v.respond_to?(:sample) }
         end
 
+        # :complex once written arithmetic has passed a complex signal
+        # through (see #sample).
+        def plan_output_type
+          @complex ? :complex : :real
+        end
+
         private
+
+        # Written arithmetic on a complex signal: the source times the
+        # amount, plus the base, kept complex (the Multiplier's and Mixer's
+        # steps).
+        def sample_complex(s, amount, base, n)
+          @complex = true
+          t = s * (amount.is_a?(Numeric) ? amount : amount[0...n])
+          return t if base.is_a?(Numeric) && base == 0
+          t + (base.is_a?(Numeric) ? base : base[0...n])
+        end
 
         def plan_operand(p, v)
           return p.const(v.to_f) if v.is_a?(Numeric)

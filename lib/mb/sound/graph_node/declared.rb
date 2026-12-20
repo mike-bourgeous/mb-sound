@@ -213,10 +213,27 @@ module MB
           # made, so the node still prints as written, `env(0.002, 0.3, 0,
           # 0.2)`, not with `.set_time(:attack, knob(...))` chains; ux-test of
           # live knobs M3, friction 6 and bug 3)
-          Recipe.quietly { instance_exec(node, &d.writer) }
+          Recipe.quietly { instance_exec(Declared.length_seconds(cell, node), &d.writer) }
           (@declared_cells ||= {})[name] = cell
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)
           self
+        end
+
+        # +node+ (a reader of +cell+) as the node a parameter reads: a cell
+        # holding a tempo length (a :duration knob, in whole notes; a time
+        # written `1.n8`, Session::Container#length_param) in seconds at the
+        # current tempo: the reader times a Sequence::TempoNode of a whole
+        # note in seconds, so a turn and a tempo change both land at the
+        # next block without a rebuild or a re-plan (live knobs M3b item 8;
+        # his "decay time should never be a rebuild trigger").  Both are
+        # plan params, so the product is planned (a TempoNode counting the
+        # reader, `count:`, isn't: 1.3x a designed voice's cost); measured
+        # bit for bit against the fixed length it replaced at 97, 120, and
+        # 143 bpm.  Any other cell's reader as it is.
+        def self.length_seconds(cell, node)
+          return node unless cell.respond_to?(:spec) && cell.spec.param&.type == :duration
+
+          node * MB::Sound::Sequence::TempoNode.new(MB::Sound::Sequence::Duration.new(1), mode: :seconds)
         end
 
         # The cell (GraphNode::Knob) parameter +name+ reads, or nil: the
@@ -286,8 +303,11 @@ module MB
 
         def to_s
           v = value
-          text = if !v.nil? then Knob.number(MB::M.sigfigs(v, 6))
-                 elsif written.nil? then '(not a live parameter here)'
+          w = written
+          text = if !v.nil? && cell&.spec&.param&.type == :duration then MB::Sound::RubyValue.text(Session::Container.length(v))
+                 elsif !v.nil? then Knob.number(MB::M.sigfigs(v, 6))
+                 elsif w.is_a?(MB::Sound::Sequence::Duration) then MB::Sound::RubyValue.text(w)
+                 elsif w.nil? then '(not a live parameter here)'
                  else '(a signal)'
                  end
           "#{path || "#{label} #{name}"} #{text}"

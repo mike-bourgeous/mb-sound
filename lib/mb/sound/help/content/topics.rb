@@ -1647,7 +1647,8 @@ module MB
         state of every track, `go` launches one at its launch point
         (`on:`, `in:`, `at: bar(n)`).  Every command is one undo step,
         and `undo` takes back one at a time (at the next bar; `undo on:
-        :now` at once), also a redefinition that never got to play: three
+        :now` at once; an undo of a turn lands at once anyway), also a
+        redefinition that never got to play: three
         quick `track :bass` lines before the bar, then `undo`, plays the
         second; `redo!` steps forward again.
         Each track keeps the clips it has played as numbered slots (the
@@ -1695,7 +1696,8 @@ module MB
         again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
         nudge:, clock:, and lead: (give one, or nil for the default).
         `untrack :clap` removes a track from the set (it stops on the next
-        beat, no long fade; undo brings it back; d twice in the tracks
+        beat, no long fade; its knobs and their bindings go with it, its
+        level stays; undo brings it all back; d twice in the tracks
         pane).  `clear_set` stops
         everything and takes out the whole set (tracks, scenes, flow,
         knobs, buses, master chain; tempo and key stay), one undo step;
@@ -1931,7 +1933,10 @@ module MB
         MIDI learn: `learn :cut` (or a parameter, `learn
         :"pad/filter/cutoff"`) binds the next panel control moved on any
         device (a keyboard's knob or slider, a BCF2000 fader, a controller
-        on the default input); `unlearn :cut` forgets it.  It is the set's
+        on the default input) and says what it caught (`learned :cut:
+        KRONOS knob 3 (cc 79)`, and the knob that control moved until
+        then), or a play control it passed by; `unlearn :cut` forgets it.
+        It is the set's
         binding, saved with the set as an `assign` line naming what was
         learned (`assign :"pad/filter/cutoff", cc: 24, input: "KRONOS"`;
         type one to name a controller outright, channels counting from 1:
@@ -1997,6 +2002,16 @@ module MB
         `compare :wah` and `revert :wah` go back to the code's numbers, or
         to what `update! :wah` wrote; a saved set keeps both, the
         definition in its code and the edit on a knob line.
+        Longer arithmetic is one knob plus one cable per source: in
+        `lp4(e * 1500 + lfo * 200 + 400)` the knob is at 400, `env.amount`
+        1500, `lfo.amount` 200; `2000 - e * 1500` is the knob at 2000 and
+        `env.amount` -1500; `(e * 1500 + 250) * 2` the knob at 500 and
+        `env.amount` 3000.  Every wire into a sum or into a filter's input
+        has a level, at 1 where none was written (`turn
+        :"wah/lp4/input/saw.level", 0.5`).  An amount reaches over the
+        whole range of what it moves.  A graph typed at the console gets
+        the same knobs: `bg :wah, 220.hz.saw.lp4(0.5.hz.lfo * 1500 + 250)`
+        has `:"wah/lp4/cutoff"` and `:"wah/lp4/cutoff/lfo.amount"`.
 
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,

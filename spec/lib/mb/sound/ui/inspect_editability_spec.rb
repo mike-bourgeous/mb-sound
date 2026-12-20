@@ -173,7 +173,11 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
         end
         next if row.any? { |x| down[x] }
         scaled = down.keys.any? { |m|
-          m.is_a?(MB::Sound::GraphNode::Multiplier) && (u = upstream.((sources[m] || []).reject { |x| down[x] })) && row.any? { |x| u[x] }
+          # (a Multiplier scaling the row's signal, or a Strip whose level
+          # on the row's wire scales it: every track's sums have levels,
+          # cells since live knobs M3b, the tine pianos' sines into theirs)
+          (m.is_a?(MB::Sound::GraphNode::Multiplier) || m.is_a?(MB::Sound::GraphNode::Strip)) &&
+            (u = upstream.((sources[m] || []).reject { |x| down[x] })) && row.any? { |x| u[x] }
         }
         out << [w[:nodes][i].label, leaf] unless scaled
       end
