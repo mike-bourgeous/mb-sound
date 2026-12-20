@@ -105,6 +105,23 @@ RSpec.describe('the MOD page', :aggregate_failures) do
     expect(m.bindings[:encoders].transform_values(&:knob)).to eq(faders) # (DESIGN's columns again)
   end
 
+  # (a restyle is a partial upload that engages the motors: under
+  # ring_styles :design only when the faders move anyway)
+  it 'reports its rings as an encoder change, not a page change' do
+    s, _side, m, = setup
+    reasons = []
+    m.on_rings { |kinds, reason, _| reasons << [reason, kinds[1]] }
+    press(:page3, shift: true)
+    expect(reasons).to eq([[:encoders, %i[pan mod]]])
+    run(s) { wire :"lead/filter/drive", 1.hz.lfo, 0.5 }
+    at(m, 10.6)
+    press(:page3, shift: true)
+    expect(reasons.map(&:first)).to eq(%i[encoders encoders encoders])
+    expect(reasons.last[1]).not_to eq(%i[pan mod])
+    press(:page2)
+    expect(reasons.last[0]).to eq(:page)
+  end
+
   it 'turns a cable\'s amount from its encoder as one journaled turn' do
     s, _side, m, = setup
     press(:page3, shift: true)

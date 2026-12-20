@@ -179,11 +179,14 @@ module MB
         # mutes or unmutes it (SHIFT: `unwire`), upper key N shows it on
         # and toggles it too, and holding a source key (lower 1-4:
         # MOD_SOURCES) while a fader moves patches that source into the
-        # fader's param (`wire`, at SessionSide#cable_amount).
+        # fader's param (`wire`, at SessionSide#cable_amount).  The
+        # encoders change without the faders moving, so under ring_styles
+        # :design the rings keep their styles (a restyle is a partial
+        # upload that engages the motors); :pages restyles them.
         def mod=(on)
           on ? (@mod = true) : mod_off
           @mod_offset = 0
-          enqueue { refresh }
+          enqueue { refresh(:encoders) }
         end
 
         # The cables the MOD page lists (SessionSide::Cable), as last read.
@@ -1895,7 +1898,7 @@ module MB
         # track's cables changed (a `wire` or `unwire` at the console).
         def poll_mod
           now = side_cables
-          refresh if now.map(&:path) != @mod_cables.map(&:path)
+          refresh(:encoders) if now.map(&:path) != @mod_cables.map(&:path)
           @mod_cables = now.freeze
           (1..7).each do |n|
             id = UPPER_IDS[n]
@@ -1935,7 +1938,7 @@ module MB
             @mod_offset = 0
             say('MOD off: DESIGN\'s encoders')
           end
-          enqueue { refresh }
+          enqueue { refresh(:encoders) }
         end
 
         # Leaves the MOD page: source keys let go, their lights off (the
@@ -1975,7 +1978,7 @@ module MB
           act_job(:mod) do
             r = @side.run(line)
             say(r.is_a?(String) ? r : line) # (unwire returns the path)
-            refresh
+            refresh(:encoders)
           end
           true
         end
@@ -1997,7 +2000,7 @@ module MB
             act_job(:mod) do
               @side.run(line)
               say("#{label} -> #{b.label}: #{line}")
-              refresh
+              refresh(:encoders)
             end
           end
           nil
