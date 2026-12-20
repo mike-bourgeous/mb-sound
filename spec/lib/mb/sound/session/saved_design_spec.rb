@@ -179,4 +179,61 @@ RSpec.describe('a saved set with designed tracks, reloaded in a fresh process', 
     expect(r['saved']).to be > r['compared_rms'] * 1.2
     expect(r['turned_rms']).to be_within(r['compared_rms'] * 0.02).of(r['compared_rms'])
   end
+
+  # A set a designed track saved before format 33 (made by knobs-m3b's
+  # code, 74a66d1cc): a knob line for every cell, the code's numbers.
+  OLD_DESIGNED_SET = <<~'MBG'
+    graph 32, name: "old_designed", kind: :set, saved: "2026-12-20T08:04:14Z", mb_sound: "0.12.0.usegit (74a66d1)"
+    knob :"a/amp_env/attack", (0.0001.seconds..10000.ms).at(10.ms), clamp: false, description: "Attack time"
+    knob :"a/amp_env/decay", (0.0001.seconds..30000.ms).at(100.ms), clamp: false, description: "Decay time"
+    knob :"a/amp_env/sustain", (0.0..1.0).at(0.7), description: "Sustain level (of the peak)"
+    knob :"a/amp_env/release", (0.0001.seconds..30000.ms).at(500.ms), clamp: false, description: "Release time"
+    knob :"a/lp4/cutoff", (20.hz..20000.hz).at(5000.hz), description: "Cutoff frequency"
+    knob :"a/lp4/resonance", (0.0..1.0).at(0.0), description: "Resonance (1 at the edge of self-oscillation)"
+    knob :"a/lp4/drive", (0.0..16.0).at(0.0), description: "Saturation level: tanh(drive x) / drive (0 linear)"
+
+    bpm 120
+    key :c, :major
+    riff = seq(A2, C3, E3, G3, key: :c).n8.loop.named(:riff)
+    track(:a, riff) { |v|
+      v.hz.saw.lp4(300) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.5
+    }
+  MBG
+
+  # Loads +text+ into a new Session playing track :a; returns it.
+  def load_old(text)
+    MB::Sound.rewind
+    @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+    MB::Sound::GraphIO.load(text, session: @session)
+    MB::Sound::Session.with_context(session: @session) { MB::Sound.bg(:a) }
+    4.times { @session.process_buffer }
+    @session
+  end
+
+  it 'loads an older set (format 32) saved with a designed track as saved, and saves it again as format 33' do
+    s = load_old(OLD_DESIGNED_SET)
+    cut = s.knob_named(:"a/lp4/cutoff")
+    rel = s.knob_named(:"a/amp_env/release")
+    expect([cut.value, rel.value]).to eq([5000, 0.5])
+    expect([cut.cell.defined, rel.cell.defined]).to eq([300, 0.2]) # (the code's numbers: the definitions)
+    expect(s.designed_track?(:a)).to eq(true) # (as it was saved)
+    lp4 = s.container?(:a).entry(:"lp4/cutoff").nodes.map(&:first).first
+    expect(lp4.cell_of(:cutoff)).to equal(cut) # (the playing build reads it)
+
+    text = MB::Sound::GraphIO.dump(s.arrangement, name: 'again')
+    expect(text).to start_with("# mb-sound set document").and include("graph #{MB::Sound::GraphIO::FORMAT},")
+    expect(text).to include('lp4(300)', 'amp_env(0.01, 0.1, 0.7, 0.2)')
+    expect(text.scan(/^knob :"a\/[^"]+"/)).to contain_exactly('knob :"a/lp4/cutoff"', 'knob :"a/amp_env/release"')
+  end
+
+  it 'loads an older set whose designed envelope printed as set_time(..., knob(...)) chains, playing its knob' do
+    text = OLD_DESIGNED_SET.sub('v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.5', 'v.amp_env(0.01, 0.1, 0.7, 0.2).set_time(:release, knob(:"a/amp_env/release")) * 0.5')
+    s = load_old(text)
+    rel = s.knob_named(:"a/amp_env/release")
+    expect(rel.value).to eq(0.5)
+    env = s.container?(:a).entry(:"amp_env/release").nodes.map(&:first).first
+    expect(env.cell_of(:release)).to equal(rel)
+    expect(s.knob_named(:"a/lp4/cutoff").value).to eq(5000)
+  end
+
 end

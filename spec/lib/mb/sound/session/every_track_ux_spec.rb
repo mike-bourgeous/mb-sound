@@ -213,6 +213,18 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       expect(s.knob_named(:"bass/lp4/drive").cell).not_to be_nil
     end
 
+    it 'M3b: ruby :name on an undesigned track of code prints its definitions in place and turn lines for its edits' do
+      s = session
+      run(s, 'track(:raw, UXB_RIFF) { |midi| midi.synth { |v| v.hz.saw.lp4(800) * v.env(0.01, 0.1, 0.5, 0.2) } }; bg :raw, UXB_RIFF')
+      4.times { s.process_buffer }
+      run(s, 'turn :"raw/lp4/cutoff", 1200; update! :raw; turn :"raw/env/release", 0.4')
+      4.times { s.process_buffer }
+      text = printed(s, 'ruby :raw')
+      expect(text).to include('lp4(1200)', 'env(0.01, 0.1, 0.5, 0.2)')
+      expect(text).to include('turn :"raw/env/release", ')
+      expect(text).not_to include('turn :"raw/lp4/cutoff"')
+    end
+
     it '8: knobs on a track with no panel says how to list its inner numbers' do
       s = session
       run(s, 'track(:raw, UXB_RIFF) { |midi| midi.synth { |v| v.hz.saw.lp4(800) * v.env(0.01, 0.1, 0.5, 0.2) } }')
