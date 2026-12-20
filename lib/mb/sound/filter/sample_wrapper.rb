@@ -419,6 +419,9 @@ module MB
           end
         end
 
+        # The SVF inputs that take a number (see .call_filter).
+        SVF_NUMBERS = %i[cutoff quality gain].freeze
+
         # Calls #process (if no inputs are given) or #dynamic_process (if
         # there are extra inputs) on the given +filter+ with the given +data+
         # and extra +inputs+, handling nil and short reads.
@@ -449,6 +452,22 @@ module MB
               sampled.each_key do |name|
                 v = sampled[name]
                 sampled[name] = v[0...minlen] if v.length != minlen
+              end
+            end
+
+            # (an SVF's cutoff, quality, or gain from a knob or Constant
+            # that held one number for the whole buffer: that number, as the
+            # number written in its place, and as plans read it;
+            # GraphNode::Held)
+            if filter.is_a?(SVF)
+              n = data.length
+              inputs.each do |name, inp|
+                next unless SVF_NUMBERS.include?(name)
+
+                v = sampled[name]
+                next unless v.length >= n && (h = GraphNode::Held.exact_value(inp))
+
+                sampled[name] = h
               end
             end
 

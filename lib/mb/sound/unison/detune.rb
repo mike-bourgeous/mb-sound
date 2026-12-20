@@ -285,7 +285,11 @@ module MB
           n = d.length
           unless f.is_a?(Numeric)
             n = f.length if f.length < n
-            f = f[0...n] if f.length > n
+            # (a knob or Constant that held one number for the whole buffer:
+            # that number, as the number written in its place, and as plans
+            # read it; GraphNode::Held)
+            h = f.length >= count ? GraphNode::Held.exact_value(@frequency) : nil
+            f = h || (f.length > n ? f[0...n] : f)
           end
           d = d[0...n] if d.length > n
 

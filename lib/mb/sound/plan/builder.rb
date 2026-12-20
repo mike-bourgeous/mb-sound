@@ -176,6 +176,22 @@ module MB
           emit(Op::LengthSamples.new(value(:real), node, a, b))
         end
 
+        # A length in seconds +a+ (a real Value) as samples at +rate+: a
+        # held param's or input's (#held?) through #length_samples, so the
+        # held number reaches the kernel as a number written there would
+        # (Length::Source#constant_samples); any other Value's product
+        # (a Mul) as the node's buffer is computed.
+        def seconds_to_samples(a, rate)
+          held?(a) ? length_samples(a, rate) : a * rate
+        end
+
+        # True if +v+ is a held param's or boundary input's Value (a knob
+        # or Constant whose number operands that take one read while it
+        # holds: Op::Param#held?, Op::Input#held?).
+        def held?(v)
+          v.is_a?(Value) && (v.op.is_a?(Op::Param) || v.op.is_a?(Op::Input)) && v.op.held?
+        end
+
         # a + b (see Op::Add).
         def add(a, b)
           binary(Op::Add, a, b)

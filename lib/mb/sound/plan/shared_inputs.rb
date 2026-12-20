@@ -34,6 +34,7 @@ module MB
           @installations = installations.compact
           @installations.each { |inst| inst.shared = self }
           @buffers = {}.compare_by_identity
+          @held = {}.compare_by_identity # source => the number it held this block, or false (GraphNode::Held)
           @views = {}.compare_by_identity # source => GraphNode::FrozenView
           @sources = []
           @branches = []
@@ -42,6 +43,13 @@ module MB
           @guarded = false
           @windows = []
           @blocks = 0
+        end
+
+        # The number shared source +src+ held for this block (a Float), or
+        # nil (it moved, or holds no number; GraphNode::Held), as its lanes'
+        # regions read it (Op::Input#held?).
+        def held(src)
+          @held[src] || nil
         end
 
         # The buffers of the current block (source => buffer) while a block
@@ -82,6 +90,7 @@ module MB
             # Shared read-only, as the Tee would share it
             buf = (@views[src] ||= GraphNode::FrozenView.new).of(buf) if buf && !buf.frozen?
             bufs[src] = buf
+            @held[src] = (src.respond_to?(:held_value) && src.held_value) || false
             i += 1
           end
         end
@@ -117,7 +126,7 @@ module MB
           return unless @active
 
           if @guarded
-            @branches.each { |list| list.each { |b| b.replay = nil } }
+            @branches.each { |list| list.each { |b| b.replay = nil; b.replay_held = nil } }
             @guarded = false
           end
           @active = false
@@ -137,7 +146,8 @@ module MB
           base = @windows.empty? ? @buffers : @windows[0][0]
           @sources.each_with_index do |src, i|
             buf = base[src]
-            @branches[i].each { |b| b.replay = buf }
+            held = @held[src]
+            @branches[i].each { |b| b.replay = buf; b.replay_held = held }
           end
           @windows.each { |outer, views| swap_replays(outer, views) }
         end
@@ -157,6 +167,7 @@ module MB
         # Recomputes which sources are shared (see the class description).
         def refresh
           @buffers.clear
+          @held.clear
           @views.clear
           @sources = []
           @branches = []

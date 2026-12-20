@@ -16,7 +16,10 @@ module MB
         # specs compare them with FastPlan.constants).
         # (:held: a param whose number operands that take one read as the
         # double while it holds; Op::Param#held?)
-        REG_KINDS = { slot: 0, input: 1, param: 2, out: 3, held: 4 }.freeze
+        # (:held_input: a boundary input from a knob or Constant whose
+        # number, while it holds, the region passes beside its buffer, at
+        # params[its slot word]; Op::Input#held?)
+        REG_KINDS = { slot: 0, input: 1, param: 2, out: 3, held: 4, held_input: 5 }.freeze
         OPCODES = { fill: 1, mul: 2, muls: 3, add: 4, adds: 5, div: 6, divs: 7, pow: 8, part: 9, tone: 10, copy: 11, shape: 12, note_freq: 13, events: 14, keep: 15, envelope: 16, smooth: 17, max: 18, powf: 19, svf: 20, four_pole: 21, biquad: 22, clip: 23, exp: 24, time_scale: 25, sample_hold: 26, unary: 27, tap: 28, dynamics: 29, mix: 30, decimate: 31, pan_gain: 32, resonator: 33, unison: 34, derivative: 35, integral: 36, filter_bank: 37, length_samples: 38 }.freeze
 
         attr_reader :ops, :inputs, :params, :output
@@ -30,6 +33,9 @@ module MB
           @ops = ops.freeze
           @inputs = inputs.freeze
           @params = params.freeze
+          # (held inputs' numbers follow the params: Op::Input#held_index)
+          @held_inputs = inputs.select(&:held?).freeze
+          @held_inputs.each_with_index { |op, k| op.held_index = params.length + k }
           @output = output
           @title = title
           @lowered = nil
@@ -38,6 +44,16 @@ module MB
           @signature = nil
           @scale_core = nil
           @mirror_tolerance = nil
+        end
+
+        # The boundary inputs whose numbers the region passes while they
+        # hold (Op::Input#held?), in input order.
+        attr_reader :held_inputs
+
+        # The length of the params Array the program reads: its params,
+        # then one number (or nil) per held input (Op::Input#held_index).
+        def param_slots
+          @params.length + @held_inputs.length
         end
 
         # ScaleMatch.core of this program (kept: LaneGroups#refresh asks
@@ -115,6 +131,7 @@ module MB
           case kind
           when :input then "in#{idx}"
           when :param, :held then "p#{idx}"
+          when :held_input then "in#{idx}"
           when :out then 'out'
           else "r#{idx}"
           end
@@ -146,6 +163,10 @@ module MB
             when Op::Input
               buf = inputs[op.index]
               env[op.dst] = buf && buf.length > count ? buf[0...count] : buf
+              # (a held input's number, for operands that take one; FastPlan's REG_INPUT_HELD)
+              if buf && op.held? && (h = params[op.held_index]).is_a?(Float)
+                (env[Op::HELD] ||= {}.compare_by_identity)[op.dst] = h
+              end
             when Op::Param
               v = params[op.index]
               if v.is_a?(Numeric)
@@ -222,11 +243,13 @@ module MB
             @order = []
             @free = []
             @nslots = 0
+            @held_word = {}.compare_by_identity # held input Value => its params index
 
             allocate
             words = [@order.length, @nslots]
             @order.each do |v|
               kind, idx, complex, slot = @regs[v]
+              slot = @held_word.fetch(v) if kind == :held_input
               words.push(REG_KINDS.fetch(kind), idx, complex ? 1 : 0, slot || -1)
             end
             @program.ops.each { |op| words.concat(encode(op)) }
@@ -254,7 +277,10 @@ module MB
               v = op.dst
               case op
               when Op::Input
-                define(v, :input, op.index, nil)
+                # (a held input's slot word gives where its number is in
+                # the params, not a slot)
+                define(v, op.held? ? :held_input : :input, op.index, nil)
+                @held_word[v] = op.held_index if op.held?
               when Op::Param
                 # Params are filled before the ops run, so their slots are
                 # their own for the whole program

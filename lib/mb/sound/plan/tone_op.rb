@@ -112,14 +112,21 @@ module MB
             reset = @reset && env[@reset] # nil once the input ended
             @tone.plan_fast_shapes = @fast
             env[@dst] = @tone.compute(
-              count, input(env, @frequency), input(env, @phase_mod), @width && input(env, @width),
-              nil, reset, @target && input(env, @target), nil, nil, @scan && input(env, @scan), nil, nil, @gain && input(env, @gain)
+              count, param(env, @frequency), param(env, @phase_mod), @width && input(env, @width),
+              nil, reset, @target && input(env, @target), nil, nil, @scan && param(env, @scan), nil, nil, @gain && input(env, @gain)
             )
           ensure
             @tone.plan_fast_shapes = nil
           end
 
           private
+
+          # #input for an input that takes a number (frequency, phase
+          # modulation, scan): a holding knob's or Constant's number, as in C
+          # (GraphNode::Held).
+          def param(env, v)
+            (v.is_a?(Value) && held_number(env, v)) || input(env, v)
+          end
 
           # A Const's number, or a Value's buffer (the real parts of a
           # complex one, which is what the C kernels read).
