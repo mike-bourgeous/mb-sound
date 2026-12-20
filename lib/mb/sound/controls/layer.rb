@@ -76,6 +76,7 @@ module MB
           @set = [].freeze
           @set_index = {}.freeze
           @learning = nil
+          @learns = 0
           @state = {}
           @toggles = {}
           @moved_by = {}
@@ -224,7 +225,7 @@ module MB
         # device, from session frame +from_frame+ on (a set binding).
         # Returns self.
         def learn(target, from_frame: nil, bits: nil)
-          @lock.synchronize { @learning = [target.to_sym, from_frame, bits] }
+          @lock.synchronize { @learning = [target.to_sym, from_frame, bits, @learns += 1] } # (the count: what a learn passed by is said once a learn)
           self
         end
 
@@ -287,20 +288,28 @@ module MB
           ctrl = dev&.profile&.control_for(e, decoder)
           role = ctrl ? ctrl.role : default_role(e, decoder, dev)
           unless role == :panel
-            # (a play control moved while a learn waits: said once, with
-            # the re-role that makes it learnable; keys are just playing)
-            if @learning && ctrl && ctrl.kind != :keys && name
-              once([:learn_play, name, ctrl.id], "#{ctrl.name || ctrl.id} is a play control on #{name}, so learn passes it by; " \
-                                                 "surface #{name.inspect}, roles: { #{ctrl.id}: :panel } makes it learnable")
+            # (a play control moved while a learn waits: said once a learn,
+            # with the re-role that makes it learnable; keys are just
+            # playing)
+            if (l = @learning)
+              if ctrl && ctrl.kind != :keys && name
+                once([:learn_play, name, ctrl.id, l[3]], "#{ctrl.name || ctrl.id} is a play control on #{name}, so learn passes it by; " \
+                                                             "surface #{name.inspect}, roles: { #{ctrl.id}: :panel } makes it learnable")
+              elsif ctrl.nil? && (t == :bend || t == :channel_pressure)
+                what = t == :bend ? 'pitch bend' : 'aftertouch'
+                once([:learn_play, name, t, l[3]], "#{what} on #{name || 'the default input'} plays the notes, so learn passes it by " \
+                                                       '(it takes knobs, sliders, faders, and switches)')
+              end
             end
             return
           end
 
           addr = Address.of(e)
           if (l = @learning) && (l[1].nil? || f >= l[1]) && (learned = ctrl ? ctrl.address : learned_address(e, addr, decoder, l[2]))
+            was = bound_elsewhere(name, learned, l[0])
             assign(l[0], learned, device: name, button: ctrl&.button, bits: l[2] == 7 && learned.kind == :cc ? 7 : nil)
             @lock.synchronize { @learning = nil if @learning.equal?(l) }
-            say("learned #{l[0].inspect}: #{[name, ctrl&.name || learned.label].compact.join(' ')}")
+            say(learned_line(l[0], name, ctrl, learned, was))
           end
 
           b = resolve(dev, name, e, addr, ctrl, decoder) or return
@@ -376,15 +385,16 @@ module MB
           d = @devices[name.to_s] or return false
           return false unless e.type == :move || e.type == :press
           unless (e.control&.fader? || e.control&.encoder?) && e.control.index <= 7 # (column 8: the master)
-            once([:learn_surface, name.to_s, e.control&.id], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders 1-7 " \
-                                                             "(fader 8 is the master; its keys are the frame's)") if e.control
+            once([:learn_surface, name.to_s, e.control&.id, l[3]], "#{e.control&.name || e.id} on #{d.name} isn't learned: learn takes its faders and encoders 1-7 " \
+                                                                       "(fader 8 is the master; its keys are the frame's)") if e.control
             return false
           end
           return false unless e.type == :move
           c = d.profile&.control?(e.id) or return false
+          was = bound_elsewhere(d.name, c.address, l[0])
           assign(l[0], c.address, device: d.name)
           @lock.synchronize { @learning = nil if @learning.equal?(l) }
-          say("learned #{l[0].inspect}: #{d.name} #{c.name}")
+          say(learned_line(l[0], d.name, c, c.address, was))
           true
         end
 
@@ -411,6 +421,28 @@ module MB
         end
 
         def state(device, address) = (@state[[device, address.key]] ||= {})
+
+        # The knobs other than +target+ whose set bindings hold +address+
+        # on device +device+ (a learn taking that control over).
+        def bound_elsewhere(device, address, target)
+          @set.select { |b| b.device == device && same_address?(b.address, address) && b.target != target }.map(&:target).uniq
+        end
+
+        # What a learn says when it catches a control: the knob, the
+        # device, the control and its address, and the knobs the control
+        # moved until then (+was+).
+        #
+        #     learned :"pad/cutoff": KRONOS knob 3 (cc 24)
+        #     learned :cut: cc 74 (ch 1) on the default input, which moved :res until now
+        def learned_line(target, device, ctrl, address, was)
+          where = if ctrl&.name && device then "#{device} #{ctrl.name} (#{address.label})"
+                  elsif device then "#{device} #{address.label}"
+                  else "#{address.label} on the default input"
+                  end
+          text = +"learned #{target.inspect}: #{where}"
+          text << ", which moved #{was.map(&:inspect).join(', ')} until now" unless was.empty?
+          text
+        end
 
         # Raises for device +name+ when it is no device here but one is
         # nearly it (a typo: `input: 'KRONSO'`); a name nothing is near

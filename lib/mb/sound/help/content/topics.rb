@@ -1933,7 +1933,10 @@ module MB
         MIDI learn: `learn :cut` (or a parameter, `learn
         :"pad/filter/cutoff"`) binds the next panel control moved on any
         device (a keyboard's knob or slider, a BCF2000 fader, a controller
-        on the default input); `unlearn :cut` forgets it.  It is the set's
+        on the default input) and says what it caught (`learned :cut:
+        KRONOS knob 3 (cc 79)`, and the knob that control moved until
+        then), or a play control it passed by; `unlearn :cut` forgets it.
+        It is the set's
         binding, saved with the set as an `assign` line naming what was
         learned (`assign :"pad/filter/cutoff", cc: 24, input: "KRONOS"`;
         type one to name a controller outright, channels counting from 1:
