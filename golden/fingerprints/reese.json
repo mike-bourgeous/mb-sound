@@ -39,5 +39,5 @@
     [5.163,7.48]
   ],
   "stereo": {"width":-10.35,"band_width":[-10.0,-10.49,-9.12],"correlation":0.8312,"segment_width":[-8.78,-8.6,-11.31,-9.85,-12.21,-10.68,-10.77,-10.01,-10.58,-9.97,-11.51,-14.36]},
-  "source": {"command":"bundle exec ruby -Ilib golden/render_piece.rb reese reese.flac","commit":"dc2011912a","rendered":"2026-12-03T06:19:26Z","render_seconds":0.0}
+  "source": {"command":"bundle exec ruby -Ilib golden/render_piece.rb reese reese.flac","commit":"53727f888f","rendered":"2026-12-20T17:59:40Z","render_seconds":1.3}
 }

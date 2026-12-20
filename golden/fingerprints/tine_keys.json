@@ -42,5 +42,5 @@
     [3.744,7.95]
   ],
   "stereo": {"width":-15.48,"band_width":[-15.4,-15.48,-21.63],"correlation":0.9452,"segment_width":[-15.37,-15.71,-15.6,-15.45,-15.25,-15.39,-15.72,-15.63,-15.38,-15.32,-16.5,-12.72,-12.72,-12.72,-12.72,-12.72,-12.72,-12.72,-12.72,-12.72]},
-  "source": {"command":"bundle exec ruby -Ilib golden/render_piece.rb tine_keys tine_keys.flac","commit":"dc2011912a","rendered":"2026-12-03T06:19:30Z","render_seconds":0.0}
+  "source": {"command":"bundle exec ruby -Ilib golden/render_piece.rb tine_keys tine_keys.flac","commit":"53727f888f","rendered":"2026-12-20T17:59:42Z","render_seconds":1.7}
 }
