@@ -51,10 +51,18 @@ module MB
         end
 
         # The position of +v+ (a number, or a Numo::DFloat) on the span
-        # +lo+..+hi+ along +curve+ (the inverse of .value).
+        # +lo+..+hi+ along +curve+ (the inverse of .value).  On an :exp
+        # span a value at 0 or past it (a time of 0 s on a knob of 0.1 ms
+        # to 10 s, which a clamp: false param holds) is at the end nearer
+        # 0: no log of 0, so a ramp or a crossfade out of it starts there
+        # and a controller picks it up at the bottom (knobs-fixes-1, his
+        # "attack curve jumps too quickly at the start").
         def self.position(v, lo, hi, curve)
           if curve == :exp
-            v.is_a?(Numo::NArray) ? Numo::NMath.log(v / lo) / Math.log(hi / lo) : Math.log(v.to_f / lo) / Math.log(hi / lo)
+            return exp_position(v, lo, hi) if v.is_a?(Numo::NArray)
+
+            x = v.to_f / lo
+            x <= 0 ? exp_edge(lo, hi) : Math.log(x) / Math.log(hi / lo)
           elsif curve == :fader
             if v.is_a?(Numo::NArray)
               x = (v - lo) / (hi - lo)
@@ -67,6 +75,18 @@ module MB
             v.is_a?(Numo::NArray) ? (v - lo) / (hi - lo) : (v.to_f - lo) / (hi - lo)
           end
         end
+
+        # (.position) An :exp position for a Numo::DFloat of values.
+        def self.exp_position(v, lo, hi)
+          x = v / lo
+          p = Numo::NMath.log(x) / Math.log(hi / lo)
+          out = x.le(0)
+          p[out] = exp_edge(lo, hi) if out.any?
+          p
+        end
+
+        # (.position) The :exp span's end nearer 0: 0.0 for lo, 1.0 for hi.
+        def self.exp_edge(lo, hi) = lo.abs <= hi.abs ? 0.0 : 1.0
 
         def initialize(lo:, hi:, curve: :linear)
           lo = lo.to_f

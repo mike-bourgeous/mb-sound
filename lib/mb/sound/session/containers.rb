@@ -842,6 +842,18 @@ module MB
           r = param.magnitude_range
           return param.with(default: param.typed(value)) if r.nil? || r.cover?(value)
 
+          # (a time of 0 s, or a value past 0, on an exponential range of a
+          # param that may leave it (clamp: false, an envelope's attack):
+          # the range stays, so a hand on it moves evenly in ratio from 0.1
+          # ms, and the cell holds the code's number exactly; the knob is at
+          # the bottom: Param::Scale.position.  knobs-fixes-1, his "attack
+          # curve jumps too quickly at the start from the kronos control":
+          # widened to 0..10 s, linear, a 7-bit slider's first step was 79
+          # ms)
+          if param.curve == :exp && !param.clamp && value * r.begin <= 0
+            return param.with(default: param.typed(value))
+          end
+
           lo = [r.begin, value].min
           hi = [r.end, value].max
           hi = lo + 1.0 if hi <= lo
