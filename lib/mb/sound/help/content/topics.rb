@@ -1984,16 +1984,19 @@ module MB
         between numbers), and Alt-Up/Alt-Down step it and run the line
         again, landing where the line lands (`help :ui` has the keys).
 
-        A designed track (`design :wah`) has a knob for every number its
-        code gives a filter or an envelope, by path (`knobs :wah` lists
-        them), and arithmetic with numbers is cables around them (its
+        Every track has a knob for every number its code gives a filter
+        or an envelope, by path, designed or not (`knobs :wah, :all` lists
+        them; `knobs :wah` its panel, `knobs :all` everything), and
+        arithmetic with numbers is cables around them (its
         operands turn): with `e = v.env(0.002, 0.3, 0, 0.2)`,
         `v.hz.saw.lp4(e * 1500 + 250)` is the cutoff knob at 250, `turn
         :"wah/lp4/cutoff", 400`, and the envelope's amount,
         `turn :"wah/lp4/cutoff/env.amount", 1800`; `lfo.at(0.1..0.6)` is
         the knob at the center, 0.35, and the amount half the span, 0.25.
         `ruby :wah` prints them back as written (`e * 1800 + 400`), and
-        `compare :wah` and `revert :wah` go back to the code's numbers.
+        `compare :wah` and `revert :wah` go back to the code's numbers, or
+        to what `update! :wah` wrote; a saved set keeps both, the
+        definition in its code and the edit on a knob line.
 
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,
@@ -3358,7 +3361,8 @@ module MB
         definition.  Every track compares, reverts, and writes this way,
         designed or not: a kit's, a genre patch's, or a library
         instrument's knobs are its panel (`turn :"drums/kick/decay", 0.4`,
-        then `compare :drums`), its inner numbers open with `design`.  On
+        then `compare :drums`), and its inner numbers are knobs too
+        (`knobs :drums, :all`).  On
         the control surface: hold COMPARE, REVERT on a column, REV ALL,
         and hold SAVE to write.  `ruby :lead` prints the
         voice as code with every value in place (its panel as `param`

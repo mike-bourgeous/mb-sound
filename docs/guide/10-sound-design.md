@@ -81,8 +81,10 @@ while you work.
   setting; Left and Right turn it (Shift for fine steps).
 - Enter types a value, `0` puts back the default, `m` learns a MIDI
   controller.
-- A number written in the code (not a knob yet) shows dim; Left and
-  Right make it a knob and turn it, the same sound until you move it.
+- A number the code gives a filter or an envelope is a knob already
+  (every track's are: `knobs :lead, :all` lists them).  Another number
+  written in the code (not a knob yet) shows dim; Left and Right make it
+  a knob and turn it, the same sound until you move it.
 - `P` shows only the knobs, side by side, like a front panel.
 - `design off` puts the screen back.
 
