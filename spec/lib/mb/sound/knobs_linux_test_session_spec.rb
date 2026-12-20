@@ -239,4 +239,38 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
       expect(out).not_to include('input:')
     end
   end
+
+  # His `preset :m2_try` at the end of the take: the load re-ran the
+  # designed track's code in the same console, and the container still
+  # held jungle_keys' cells from before acid replaced it.
+  it 'lists only the knobs the session still has when a saved set re-runs a track (preset :m2_try)' do
+    dir = File.dirname(tmp_path('presets/x'))
+    FileUtils.mkdir_p(dir)
+    allow(MB::Sound::GraphIO).to receive(:presets_dir).and_return(dir)
+    allow(MB::Sound::GraphIO).to receive(:user_presets_dir).and_return(dir)
+    MB::Sound::Library.reload!
+
+    s = session
+    said { run(s, 'track :lead, L.inst.jungle_keys') }
+    run(s, 'design :lead')
+    render(s, 0.5)
+    run(s, 'turn :"lead/env[1]/attack", 8.33486')
+    run(s, 'turn :"lead/decay", 15.025')
+    render(s, 0.5)
+    said { run(s, 'track :lead, L.inst.acid') }
+    render(s, 4.5)
+    said { run(s, 'design :lead') }
+    run(s, 'bind :lead, saw: :phase, on: :now')
+    render(s, 0.5)
+    run(s, 'turn :"lead/phase", 0.01514')
+    render(s, 4.5)
+    said { run(s, 'save :m2_try, set') }
+    said { run(s, 'track :lead, L.inst.bar') }
+    render(s, 4.5)
+
+    out = said { run(s, 'preset :m2_try') }
+    expect(out).to include('kept your edit: phase 0.01514')
+    expect(out).not_to include('env[1]')
+    expect(out).not_to include('amp_env')
+  end
 end

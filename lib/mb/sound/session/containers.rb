@@ -419,8 +419,15 @@ module MB
             done[k] = true if seen.include?(e.path)
 
             unless seen.include?(e.path)
-              if k.edited? || c.defined != c.written
-                dropped << Dropped.new(path: Name.join(@name, e.path), was: k.latest_value, now: nil,
+              # (a knob no longer in the Session was dropped with an
+              # earlier instrument or by this re-run, which said so; and
+              # each knob is named once, by its own name: the maintainer's
+              # `preset :m2_try` listed jungle_keys' `lead/env[1]/attack`
+              # after acid had replaced it, and `lead/amp_env/decay` with
+              # `turn :"lead/decay"`; his Linux test of M2/M3)
+              next unless @session.knob_named(k.name).equal?(k)
+              if (k.edited? || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
+                dropped << Dropped.new(path: k.name, was: k.latest_value, now: nil,
                                        reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
               end
               next
