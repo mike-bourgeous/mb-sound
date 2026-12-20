@@ -268,6 +268,7 @@ module MB
         @skip_generation = nil
         @lane_runs = nil
         @skip_position = nil
+        @rendered_clock = nil
         @grid_offset = nil
         @zeros = nil
         @skippable_base = nil
@@ -556,6 +557,15 @@ module MB
       # whose Synth isn't playing by it (Knob::MemberCable#fused?).
       def rendered_frames
         @skip_position
+      end
+
+      # True if this Synth rendered a buffer in the last +within+ seconds
+      # (MB::U.clock_now): a live member cable plans the lanes of Synths
+      # that play now in C as it lands, leaving older builds a Session
+      # keeps (for undo) to the plan worker (Knob::MemberCable#prepare!).
+      def rendered_lately?(within = 0.5)
+        c = @rendered_clock
+        !c.nil? && MB::U.clock_now - c <= within
       end
 
       # The indices of lanes that may be skipped while idle: with
@@ -1218,6 +1228,7 @@ module MB
       # at a different note at 367/368 than at 800, and the note went to
       # another lane).
       def sample_lanes(count)
+        @rendered_clock = MB::U.clock_now
         data = sample_lanes_whole(count)
         tap = @output_tap
         tap.write(data) if tap

@@ -330,6 +330,10 @@ module MB
           def plan_lanes(list, locked)
             leaves = [@knob, @amount].select { |k| k.is_a?(Knob) }
             list.each do |l|
+              # (a build no Session plays now reads nothing until it plays,
+              # and the worker rebuilds it before then: Synth#rendered_lately?)
+              next if l.synth && !l.synth.rendered_lately?
+
               locked.call { l.plan = Plan.install(l.map, lanes: false, leaves: leaves, transient: true) }
             end
           end
