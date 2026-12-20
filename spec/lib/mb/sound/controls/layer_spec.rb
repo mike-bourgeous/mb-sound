@@ -17,7 +17,7 @@ RSpec.describe(MB::Sound::Controls::Layer) do
   def sent(address, value, time) = address.messages(value).map { |bytes| ev.parse(bytes, time: time.to_r) }
   def device_input(*events) = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*events.flatten))
   def render(s, frames) = (frames / 800).times { s.process_buffer(800) }
-  def kronos = controls::Profile.kronos
+  def kronos = controls::Profile.kronos_127 # (the addresses below are Setup 127's)
 
   describe MB::Sound::Controls::Address do
     it 'names every kind as people type it and sends values the Session decodes back on the same address' do

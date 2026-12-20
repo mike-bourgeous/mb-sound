@@ -409,6 +409,10 @@ module MB
             raise ArgumentError, "#{address.label} is #{dn}'s #{ctrl.name || ctrl.id}, a play control (it plays the armed track): " \
                                  "assign takes panel controls; surface #{name.inspect}, roles: { #{ctrl.id}: :panel } re-roles it for the set"
           end
+          if ctrl.nil? && d&.profile&.rest == :play
+            kinds = d.profile.panel.map { |c| "#{c.kind}s" }.uniq.join(', ')
+            raise ArgumentError, "#{address.label} is none of #{dn}'s panel controls (#{kinds}): the rest of what it sends plays the armed track"
+          end
           return if ctrl || !%i[note bend pressure].include?(address.kind)
           return if d&.profile && address.kind != :note
           what = address.kind == :note ? 'a key' : address.label
@@ -434,9 +438,11 @@ module MB
 
         # A device without a profile (or a control its profile lacks):
         # controllers, NRPNs, RPNs, and pairs are panel controls; notes,
-        # bend, and pressure play.
+        # bend, and pressure play.  A profile with rest: :play plays all
+        # of them.
         def default_role(e, decoder, dev)
           return :play unless e.type == :cc || e.type == :param
+          return :play if dev&.profile&.rest == :play
           return :play if dev&.profile && e.type == :cc && e.note == 64 # (sustain stays with the notes)
           return nil if e.type == :cc && decoder&.claims?(e.channel.to_i, e.note)
           :panel

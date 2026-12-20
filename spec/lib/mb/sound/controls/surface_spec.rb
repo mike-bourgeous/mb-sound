@@ -60,7 +60,7 @@ RSpec.describe('the control surface in the controller layer', :aggregate_failure
     wait_for('the turn') { (s.knobs[:"pad/x"].latest_value - 12_000 / 16_383.0).abs < 0.002 }
 
     # (a keyboard beside it: a device of its own, the surface stays)
-    expect { MB::Sound.surface('KB', profile: MB::Sound::Controls::Profile.kronos, follow: :pad) }
+    expect { MB::Sound.surface('KB', profile: MB::Sound::Controls::Profile.kronos_127, follow: :pad) }
       .to output(/No MIDI source matches "KB"/).to_stderr # (no such port here: its input opens unconnected)
     expect(s.controls.devices.keys).to contain_exactly('mbspec_bcf', 'KB')
     expect(con.link).not_to be_nil

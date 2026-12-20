@@ -42,23 +42,35 @@ module MB
       # #unassigned, with the reason: it turns nothing, and #notes says
       # why.  Ruby data (#to_ruby, .parse): saved, never run.
       #
-      #     Controls::Profile.kronos.control(:knob1)   # => knob 1 (panel, cc 74)
-      #     Controls::Profile.kronos.play.map(&:id)    # => [:keys, :joystick_x, ...]
-      #     Controls::Profile.kronos.notes             # => [..., "knob 8: unassigned (collides with the damper (CC 64))", ...]
+      #     Controls::Profile.kronos.control(:knob1)       # => knob 1 (panel, cc 22, unverified)
+      #     Controls::Profile.kronos.play.map(&:id)        # => [:keys, :bend, :aftertouch, :sustain, ...]
+      #     Controls::Profile.kronos.rest                  # => :play (its joysticks, whatever they send)
+      #     Controls::Profile.kronos_127.notes             # => [..., "knob 8: unassigned (collides with the damper (CC 64))", ...]
       class Profile
         attr_reader :name, :controls
 
         # The device's controls that turn nothing ({ id => reason }).
         attr_reader :unassigned
 
+        # The role of what the device sends on no control's address:
+        # :panel (a controller, NRPN, or RPN it doesn't know is a panel
+        # control, as on a device without a profile) or :play (everything
+        # but its panel controls plays, as a keyboard whose joysticks
+        # change per program).
+        attr_reader :rest
+
         # +controls+: Controls; +name+ for people (and the device's input
         # name when it is one); +ports+ a Regexp of the MIDI port names it
         # is (nil: named, never guessed); +unassigned+ { id => reason } for
-        # the device's controls that turn nothing.
-        def initialize(name:, controls:, ports: nil, unassigned: {})
+        # the device's controls that turn nothing; +rest+ the role of
+        # what the device sends on no control's address (:panel, the
+        # default, or :play).
+        def initialize(name:, controls:, ports: nil, unassigned: {}, rest: :panel)
+          raise ArgumentError, "rest: is :play or :panel (got #{rest.inspect})" unless ROLES.include?(rest)
           @name = name.to_s.freeze
           @controls = controls.freeze
           @ports = ports
+          @rest = rest
           @unassigned = unassigned.to_h { |id, why| [id.to_sym, why.to_s.freeze] }.freeze
           @by_id = controls.to_h { |c| [c.id, c] }.freeze
           raise ArgumentError, "#{name}: two controls named #{dup_id.inspect}" if (dup_id = controls.map(&:id).tally.find { |_, n| n > 1 }&.first)
@@ -115,7 +127,7 @@ module MB
         def with_roles(roles)
           return self if roles.nil? || roles.empty?
           roles.each_key { |id| control(id) }
-          Profile.new(name: @name, ports: @ports, unassigned: @unassigned, controls: @controls.map { |c| roles.key?(c.id) ? c.with(role: roles[c.id]) : c })
+          Profile.new(name: @name, ports: @ports, unassigned: @unassigned, rest: @rest, controls: @controls.map { |c| roles.key?(c.id) ? c.with(role: roles[c.id]) : c })
         end
 
         # The controls as Ruby data (`control :knob1, role: :panel, kind:
@@ -123,6 +135,7 @@ module MB
         # line each, as .parse reads them back.
         def to_ruby
           lines = ["profile #{@name.inspect}"]
+          lines << "rest #{@rest.inspect}" unless @rest == :panel
           @controls.each do |c|
             opts = ["role: #{c.role.inspect}", "kind: #{c.kind.inspect}", c.address.to_ruby]
             opts << 'motor: true' if c.motor
@@ -140,11 +153,11 @@ module MB
         def self.parse(text, path = '(profile)')
           b = Builder.new
           MB::Term::DataFile.replay(b, MB::Term::DataFile.parse(text, path, calls: CALLS), path)
-          new(name: b.name || 'device', controls: b.controls, unassigned: b.reasons)
+          new(name: b.name || 'device', controls: b.controls, unassigned: b.reasons, rest: b.rest_role)
         end
 
         # A profile file's calls (MB::Term::DataFile).
-        CALLS = { nil => %i[profile control unassigned] }.freeze
+        CALLS = { nil => %i[profile control unassigned rest] }.freeze
 
         # Reads a profile file's calls.
         class Builder
@@ -153,13 +166,18 @@ module MB
           # The unassigned controls read ({ id => reason }).
           def reasons = @unassigned
 
+          # The role read for the rest (:panel unless a `rest` line says).
+          def rest_role = @rest || :panel
+
           def initialize
             @name = nil
             @controls = []
             @unassigned = {}
+            @rest = nil
           end
 
           def profile(name) = @name = name
+          def rest(role) = @rest = role.to_sym
           def unassigned(id, reason) = @unassigned[id.to_sym] = reason
 
           def control(id, role:, kind:, channel: nil, motor: false, button: nil, slot: nil, verified: true, **address)
@@ -171,8 +189,48 @@ module MB
         def to_s = "#<Controls::Profile #{@name}: #{panel.length} panel, #{play.length} play controls>"
         alias inspect to_s
 
-        # The maintainer's KRONOS in External mode with his External Setup
-        # 127 (`profile: :kronos`), verified on the unit 2026-12-19 from a
+        # The maintainer's KRONOS in External mode with the External Setup
+        # he made for mb-sound in slot 126 (`profile: :kronos`; the
+        # default for a port named KRONOS), all on channel 1, from his
+        # setup (2026-12-19) and NOT yet seen in a take (verified: false
+        # on everything but the keys).  Panel: knobs 1-8 on CC 22-29;
+        # sliders 1-8 on CC 14, 15, 30, 31, 85, 86, 87, 89, and the master
+        # slider on CC 90 (a ninth column, right of the eight); switches
+        # 1-16 on CC 102-117, momentary (as seen in slot 127's take).
+        # Play: the keys, pitch bend, channel pressure, the sustain
+        # (continuous, a half-pedal), sostenuto, and soft pedals (CC 64,
+        # 66, 67), and the expression pedal (CC 4); and everything else it
+        # sends (rest: :play), since the joysticks and other controllers
+        # change per program: they reach the armed track as sources
+        # (`midi.cc(1)`), never a binding.
+        def self.kronos
+          @kronos ||= begin
+            u = { verified: false }
+            cc = ->(n) { Address.new(kind: :cc, number: n) }
+            sliders = [14, 15, 30, 31, 85, 86, 87, 89]
+            list = [
+              Control.new(id: :keys, role: :play, kind: :keys, address: Address.new(kind: :note)),
+              Control.new(id: :bend, role: :play, kind: :axis, address: Address.new(kind: :bend), name: 'pitch bend', **u),
+              Control.new(id: :aftertouch, role: :play, kind: :pressure, address: Address.new(kind: :pressure), **u),
+              Control.new(id: :sustain, role: :play, kind: :pedal, address: cc.(64), name: 'sustain pedal (continuous)', **u),
+              Control.new(id: :sostenuto, role: :play, kind: :pedal, address: cc.(66), name: 'sostenuto pedal', **u),
+              Control.new(id: :soft, role: :play, kind: :pedal, address: cc.(67), name: 'soft pedal', **u),
+              Control.new(id: :expression, role: :play, kind: :pedal, address: cc.(4), name: 'expression pedal', **u),
+              *(1..8).map { |i| Control.new(id: :"knob#{i}", role: :panel, kind: :knob, address: cc.(21 + i), slot: i - 1, name: "knob #{i}", **u) },
+              *sliders.each_with_index.map { |n, i|
+                Control.new(id: :"slider#{i + 1}", role: :panel, kind: :slider, address: cc.(n), slot: i, name: "slider #{i + 1}", **u)
+              },
+              Control.new(id: :master_slider, role: :panel, kind: :slider, address: cc.(90), slot: 8, name: 'master slider', **u),
+              *(1..16).map { |i|
+                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :momentary, name: "switch #{i}", **u)
+              },
+            ]
+            new(name: 'KRONOS', controls: list, ports: /kronos/i, rest: :play)
+          end
+        end
+
+        # His earlier KRONOS layout, External Setup 127 (`profile:
+        # :kronos_127`), verified on the unit 2026-12-19 from a
         # take of every control (all on channel 1): knobs 1-5 send CC 74,
         # 71, 79, 76, 83; sliders 1-4, 6-8 send CC 73, 75, 70, 72, 12, 11,
         # 4; switches 1-16 send CC 102-117 (momentary: on at the press, off
@@ -188,8 +246,8 @@ module MB
         # controller on the unit; the foot pedal's address is unknown (CC
         # 4, its usual one, is slider 8 here).  Slider N and knob N share
         # column N (the BCF2000's fader and encoder rule).
-        def self.kronos
-          @kronos ||= begin
+        def self.kronos_127
+          @kronos_127 ||= begin
             u = { verified: false }
             cc = ->(n) { Address.new(kind: :cc, number: n) }
             knobs = { 1 => 74, 2 => 71, 3 => 79, 4 => 76, 5 => 83 }
@@ -251,8 +309,9 @@ module MB
         def self.named(name)
           case name.to_sym
           when :kronos then kronos
+          when :kronos_127 then kronos_127
           when :bcf2000, :bcf then bcf2000
-          else raise ArgumentError, "no controller profile #{name.inspect} (shipped: :kronos, :bcf2000)"
+          else raise ArgumentError, "no controller profile #{name.inspect} (shipped: :kronos, :kronos_127, :bcf2000)"
           end
         end
       end

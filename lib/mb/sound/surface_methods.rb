@@ -18,8 +18,10 @@ module MB
       def self.profiles = { bcf: [BControl::PORTS, -> { BControl::Profile.new }], generic: [Surface::Generic::NEVER, -> { Surface::Generic.new }] }
 
       # Keyboards' controller-layer profiles by name (`surface 'KRONOS'`
-      # picks :kronos by its port name; Controls::Profile).
-      def self.device_profiles = { kronos: -> { Controls::Profile.kronos } }
+      # picks :kronos by its port name; any port takes one by name, as a
+      # MIDI merger carrying the KRONOS: `surface 'mioXL', profile:
+      # :kronos`; Controls::Profile).
+      def self.device_profiles = { kronos: -> { Controls::Profile.kronos }, kronos_127: -> { Controls::Profile.kronos_127 } }
 
       # Every profile `surface` takes, the surfaces' and the keyboards'.
       def self.profile_names = profiles.keys + device_profiles.keys
@@ -754,6 +756,7 @@ module MB
       #
       #     surface 'KRONOS', profile: :kronos       # its panel follows the track its notes play
       #     arm :lead, input: 'KRONOS'
+      #     surface 'mioXL', profile: :kronos        # the KRONOS (and pedals) merged on another port: name its profile
       #     surface 'KRONOS', follow: :design        # or DESIGN's track, as the BCF2000
       #     surface 'KRONOS', roles: { ribbon: :panel }
       #     surface 'KRONOS', off: true

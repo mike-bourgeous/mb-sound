@@ -209,7 +209,7 @@ RSpec.describe('live knobs M2 flags') do
   end
 
   it 'flag 5: every KRONOS and BCF2000 control has a role and an address the layer holds' do
-    [controls::Profile.kronos, controls::Profile.bcf2000].each do |profile|
+    [controls::Profile.kronos, controls::Profile.kronos_127, controls::Profile.bcf2000].each do |profile|
       expect(profile.controls).not_to be_empty
       # (one move turns one thing: no two controls on one address; a
       # device control on another's address is unassigned, with why)
