@@ -769,7 +769,9 @@ RSpec.describe('set documents', :aggregate_failures) do
       # (it never replaces a preset, as save doesn't)
       expect { expect(MB::Sound.set.save(:gig_a)).to eq(nil) }.to output(/gig_a/).to_stderr
     }
-    expect(File.read(paths[0]).gsub('gig_a', 'gig_b')).to eq(File.read(paths[1]))
+    # (the saved: times may straddle a second under load: spec:quick on
+    # knobs-fx2-sums, 20:13:59 and 20:14:00)
+    expect(stable(File.read(paths[0]).gsub('gig_a', 'gig_b'))).to eq(stable(File.read(paths[1])))
   end
 
   it 'has console names that collide with nothing' do
