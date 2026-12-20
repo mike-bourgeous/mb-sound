@@ -103,7 +103,8 @@ module MB
           else
             c.comparing.delete(key)
             state.live.each { |k, v| set_edit(k, v, :compare) }
-            change(:compare, key, nil, data: { cables: state.cables.map(&:name) }) { |_t| state.cables.each { |cb| cb.on = true } } unless state.cables.empty?
+            # (a cable muted while compared stays muted: the last command wins)
+            change(:compare, key, nil, data: { cables: state.cables.map(&:name) }) { |_t| state.cables.each { |cb| cb.on = true unless cb.muted? } } unless state.cables.empty?
             "compare #{key.inspect}: back to your edits"
           end
         end
@@ -221,16 +222,49 @@ module MB
         # Takes the live cable at +path+ (:"lead/cutoff/lfo") out: one undo
         # step.  Returns its path, or raises naming the cables there are.
         def unwire_param(path)
-          s = Container.normal(path).to_s
-          knob_path, cname = s.rpartition('/').values_at(0, 2)
-          k = param_knob(knob_path.to_sym)
-          cb = k.cable(cname) or raise ArgumentError, "no cable #{path.inspect} (#{k.name.inspect} has #{k.cables.empty? ? 'none' : k.cables.map { |x| Name.join(k.name, x.name).inspect }.join(', ')})"
+          k, cb, cname = cable_at(path)
           command("unwire #{path.inspect}") {
             before = k.cables_state
             change(:unwire_param, k.name, nil, data: { cable: cname }) { |_t| k.remove_cable(cname) }
             note_undo_extra(k, before, before.reject { |c, _, _| c.equal?(cb) })
           }
           Name.join(k.name, cname)
+        end
+
+        # `mute`/`unmute` on a live cable's path (:"lead/cutoff/lfo"; live
+        # knobs M4, the maintainer's words, 2026-12-19: "a cable off,
+        # amount kept"): +on+ false switches it off, fading to its knob's
+        # value over one block, true switches it on again; its amount stays
+        # as it is, and turns while it is off.  One undo step, journaled
+        # (takes replay it); +at+ a LaunchPoint (or +start_time+, whole
+        # notes) for later.  COMPARE leaves a muted cable off, REVERT
+        # removes it as any live cable, `update!` keeps it muted.  Returns a
+        # line saying what it did, or raises naming the cables there are.
+        def cable_on(path, on, at: nil, start_time: nil)
+          k, cb, cname = cable_at(path)
+          word = on ? 'unmute' : 'mute'
+          full = Name.join(k.name, cname)
+          return "#{word} #{full.inspect}: #{on ? 'on' : 'muted'} already (amount #{cb.amount_text})" if cb.muted? == !on
+
+          time = start_time ? start_time.to_r : (at ? launch_time(at, [], default: nil) : nil)
+          command("#{word} #{full.inspect}") {
+            before = k.cables_state
+            change(:cable_on, k.name, time, data: { cable: cb.name, on: !!on }) { |_t| cb.muted = !on }
+            note_undo_extra(k, before, before.map { |c, o, d, m| c.equal?(cb) ? [c, !!on, d, !on] : [c, o, d, m] })
+          }
+          "#{word} #{full.inspect}: #{on ? 'on' : 'off'}, amount #{cb.amount_text}#{on ? '' : ' kept'}"
+        end
+
+        # True if +name+ names a live cable's path rather than a track or
+        # player (what `unwire`, `mute`, and `unmute` route to the cable):
+        # a Symbol with a slash that is no track's name, with two slashes
+        # or more (:"lead/cutoff/lfo", :"lead/lp4/cutoff/lfo"), or naming
+        # a cable of a knob (:"pad/lfo" on a Session knob :pad).
+        def cable_path?(name)
+          return false unless name.is_a?(Symbol) && name.to_s.include?('/') && !arrangement.tracks.key?(name)
+
+          base, _, leaf = name.to_s.rpartition('/')
+          name.to_s.count('/') >= 2 || !!knob_named(base.to_sym)&.cable(leaf)
         end
 
         # The Container of +name+: a track's (every track is one: live
@@ -246,6 +280,16 @@ module MB
           c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name } }
           v = c&.entry&.data&.[](:value)
           v.is_a?(Numeric) ? v : nil
+        end
+
+        # [knob, cable, its word] of the live cable at +path+
+        # (:"lead/cutoff/lfo"), or raises naming the cables there are.
+        def cable_at(path)
+          s = Container.normal(path).to_s
+          knob_path, cname = s.rpartition('/').values_at(0, 2)
+          k = param_knob(knob_path.to_sym)
+          cb = k.cable(cname) or raise ArgumentError, "no cable #{path.inspect} (#{k.name.inspect} has #{k.cables.empty? ? 'none' : k.cables.map { |x| Name.join(k.name, x.name).inspect }.join(', ')})"
+          [k, cb, cname]
         end
 
         private

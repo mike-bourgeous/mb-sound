@@ -125,10 +125,7 @@ module MB
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
         # (a cable's path typed as a String; other Strings name keyboard sources)
         names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(Session::Name[n].owner) ? n.to_sym : n }
-        cables, names = names.partition { |n|
-          n.is_a?(Symbol) && n.to_s.include?('/') && !Session.current.arrangement.tracks[n] &&
-            (n.to_s.count('/') >= 2 || Session.current.knob_named(n.to_s.rpartition('/').first.to_sym)&.cable(n.to_s.rpartition('/').last))
-        }
+        cables, names = names.partition { |n| Session.current.cable_path?(n) }
         unless cables.empty?
           r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}") { |s, _t| cables.map { |c| s.unwire_param(c) } }
           return r.length == 1 ? r.first : r if names.empty?

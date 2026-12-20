@@ -380,8 +380,21 @@ module MB
       # +at:+; see LaunchPoint) over +fade:+ bars.  Muted players sleep
       # (cost no CPU) and come back in time with the timeline.  Returns the
       # change's journal entry (an Array for several names).
+      #
+      # A live cable's path (its knob's path and the cable's word; see
+      # #wire) switches that cable off, fading over one block, its amount
+      # kept (it still turns): `unmute` switches it on again.  One undo
+      # step each, journaled; COMPARE leaves it muted, `revert` removes it
+      # as any live cable, `update!` keeps it muted.  Returns a line.
+      #
+      #     mute :"lead/cutoff/lfo"
+      #     unmute :"lead/cutoff/lfo", on: :bar
       def mute(*names, at: nil, on: nil, in: nil, fade: nil)
         point = LaunchPoint.of(binding) or return nil
+        cables, names = cable_names(names)
+        r = cables.empty? ? nil : cable_command(:mute, cables, point, fade)
+        return r if names.empty? && !cables.empty?
+
         (hint = SidechainMethods.mute_hint(names)) && puts(hint) # (trigger tracks: their level knob)
         strip_command(:mute, names, point, fade: fade)
       end
@@ -490,9 +503,14 @@ module MB
         }
       end
 
-      # Unmutes players (every muted player if none are named).  See #mute.
+      # Unmutes players (every muted player if none are named), or
+      # switches a muted live cable on again.  See #mute.
       def unmute(*names, at: nil, on: nil, in: nil, fade: nil)
         point = LaunchPoint.of(binding) or return nil
+        cables, names = cable_names(names)
+        r = cables.empty? ? nil : cable_command(:unmute, cables, point, fade)
+        return r if names.empty? && !cables.empty?
+
         strip_command(:unmute, names, point, fade: fade)
       end
 
@@ -630,7 +648,6 @@ module MB
       # live, a dim line says so.  Scheduled blocks (a context with a
       # time) skip the check.
       def strip_names_known?(command, names)
-        return false unless cable_mute_refused?(command, names)
         ctx = Session.context
         return true if ctx&.time || ctx&.batch || names.empty?
         session = Session.current
@@ -651,30 +668,24 @@ module MB
         true
       end
 
-      # False (after MB::Sound.live_error naming what works now) if
-      # +command+ is mute or unmute and a name in +names+ is a live
-      # cable's path (:"lead/cutoff/lfo": its knob's path, then the
-      # cable): muting a cable is a later milestone's (M4), and until then
-      # the mute would wait for a player of that name that never starts.
-      def cable_mute_refused?(command, names)
-        return true unless %i[mute unmute].include?(command)
+      # [cable paths, other names] of +names+ given to mute or unmute: a
+      # live cable's path (Session#cable_path?, the test unwire uses; a
+      # String path of a container's too) goes to its cable.
+      def cable_names(names)
         session = Session.current
-        names.each do |n|
-          next unless n.is_a?(Symbol) || n.is_a?(String)
-          nm = Session::Name[n.to_sym]
-          parent = nm.base
-          leaf = nm.leaf
-          owner = nm.owner
-          next if parent.nil? || Session::Name[parent].plain? || !session.container?(owner)
-          k = (session.param_knob(parent) rescue nil) or next
-          path = k.cable(leaf) ? Session::Name.join(k.name, leaf) : n.to_sym
-          MB::Sound.live_error(ArgumentError.new(
-            "#{command} #{n.to_sym.inspect}: cables don't #{command} yet; unwire #{path.inspect} removes it, " \
-            "and compare #{owner.to_sym.inspect} switches live cables off for a listen"
-          ))
-          return false
-        end
-        true
+        names = names.flatten.map { |n| n.is_a?(String) && n.include?('/') && session.container?(Session::Name[n].owner) ? n.to_sym : n }
+        names.partition { |n| session.cable_path?(n) }
+      end
+
+      # `mute`/`unmute` (+kind+) on live cables +paths+ at launch point
+      # +point+: one undo step.  Returns the line (an Array for several).
+      def cable_command(kind, paths, point, fade)
+        raise ArgumentError, "#{kind} #{paths.first.inspect}: a cable fades over one block; fade: is for tracks and players" if fade
+
+        r = session_command(nil, label: "#{kind} #{paths.map(&:inspect).join(', ')}") { |s, time|
+          paths.map { |p| s.cable_on(p, kind == :unmute, at: point.given? ? point : nil, start_time: point.given? ? nil : time) }
+        }
+        r.length == 1 ? r.first : r
       end
 
       # Runs a hold or unhold command (see #hold) like #strip_command.

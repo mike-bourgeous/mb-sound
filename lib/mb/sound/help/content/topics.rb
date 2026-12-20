@@ -3376,7 +3376,8 @@ module MB
         :"lead/cutoff", 0.3.hz.lfo, 1.oct` patches an LFO around a knob
         (any knob: `wire :cut, ...`; the units pick the curve: octaves in
         pitch, dB in dB, plain numbers linearly; `unwire :"lead/cutoff/lfo"`
-        takes it out).
+        takes it out; `mute :"lead/cutoff/lfo"` switches it off with its
+        amount kept, and `unmute` on again).
         `compare :lead` puts your edits at the sound's definition and live
         cables off, and back again (`compare :"lead/filter"` one section,
         `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
@@ -3394,7 +3395,7 @@ module MB
         is the code's; what it couldn't keep is listed with the line that
         puts it back).
       TEXT
-      commands :design, :ui, :knob, :turn, :learn, :bind, :compare, :revert, :update!, :param, :wire, :unwire
+      commands :design, :ui, :knob, :turn, :learn, :bind, :compare, :revert, :update!, :param, :wire, :unwire, :mute, :unmute
       note :sound_design_ui
       see :ui, :knobs, :cue, :presets
       example 'a live cable around a knob' do
