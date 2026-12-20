@@ -82,6 +82,7 @@ module MB
                   MB::Sound.track(name, instrument) or return nil
                   entry = MB::Sound.bg(name, clip)
                 }
+                arr.design_preview(name, clip, clip_text) if clip_text && entry
                 return opened(session, name, instrument, created, clip_text || clip_name(clip), true, entry)
               end
               MB::Sound.track(name, instrument) or return nil
@@ -91,6 +92,7 @@ module MB
             played = !session.playing_after_queue?(name) || values.any? { |v| v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit) }
             clip, clip_text = default_clip_text(name, instrument) unless clip
             entry = played ? MB::Sound.bg(name, clip) : nil
+            arr.design_preview(name, clip, clip_text) if clip_text && entry
             # (a track already playing opens its inner parameters now, not
             # at its next build: rebuilt, carrying its state, on the next
             # buffer as a designed track's rebuilds land)
@@ -109,8 +111,11 @@ module MB
             tr = Session.current.arrangement.tracks[name] or raise ArgumentError, "no track #{name.inspect}"
             clip = tr.clip
             text = clip && clip_name(clip)
+            preview = !clip
             clip, text = default_clip_text(name, Arrangement::InstrumentPatch.entry_of(tr.patch)) unless clip
-            [MB::Sound.bg(name, clip), text]
+            entry = MB::Sound.bg(name, clip)
+            Session.current.arrangement.design_preview(name, clip, text) if preview && entry
+            [entry, text]
           end
 
           # Puts back the screen that was up before `design` (ui off when

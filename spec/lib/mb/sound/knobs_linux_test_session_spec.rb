@@ -1,4 +1,5 @@
 require 'mb/sound/help'
+require 'stringio'
 
 # The maintainer's Linux test of live knobs M2/M3 (2026-12-19), its
 # Session-side notes: each example the console lines that found it, on an
@@ -35,13 +36,20 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
   def render(s, seconds) = (seconds * 48000 / 800).ceil.times { s.process_buffer(800) }
   def value(s, path) = s.knob_named(path)&.value
 
-  # What the block printed to $stdout and warned.
+  # The output's peak over +seconds+.
+  def peak(s, seconds)
+    (seconds * 48000 / 800).ceil.times.map { s.process_buffer(800).map { |c| c.abs.max }.max }.max
+  end
+
+  # What the block printed to $stdout and $stderr (live errors, warnings).
   def said
-    lines = []
-    allow($stdout).to receive(:puts) { |*l| lines.concat(l.flatten.map(&:to_s)) }
-    allow_any_instance_of(Object).to receive(:warn) { |_, *l| lines.concat(l.map(&:to_s)) }
+    out = StringIO.new
+    was = [$stdout, $stderr]
+    $stdout = $stderr = out
     yield
-    lines.join("\n")
+    out.string
+  ensure
+    $stdout, $stderr = was
   end
 
   describe 'track :x, <a different patch> (note 3)' do
@@ -108,5 +116,78 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
       render(s, 4.5)
       expect(value(s, :"lead/filter/cutoff")).to eq(1500)
     end
+  end
+
+  describe 'arm and design\'s preview note (note 2)' do
+    it 'stops the preview when a designed track is armed, one undo step' do
+      s = session
+      run(s, 'track :lead, L.inst.jungle_keys')
+      run(s, 'design :lead')
+      expect(peak(s, 1)).to be > 0.01
+      out = said { run(s, 'arm :lead') }
+      expect(out).to include('arm :lead: design\'s G4 (its role\'s note) stops')
+      expect(s.playing_after_queue?(:lead)).to eq(false)
+      render(s, 3) # (it rings out)
+      expect(peak(s, 1)).to be < 1e-3 # (-60 dB: a tail's last)
+      expect(s.arrangement.armed.keys).to eq([:lead])
+
+      said { run(s, 'undo') }
+      render(s, 4.5)
+      expect(s.arrangement.armed).to eq({})
+      expect(peak(s, 1)).to be > 0.01
+    end
+
+    it 'stops it on a track armed before design (his order: arm, design, arm)' do
+      s = session
+      run(s, 'track :lead, L.inst.jungle_keys')
+      run(s, 'arm :lead')
+      run(s, 'design :lead')
+      expect(peak(s, 1)).to be > 0.01
+      out = said { run(s, 'arm :lead') }
+      expect(out).to include('already armed', 'design\'s G4 (its role\'s note) stops')
+      render(s, 3)
+      expect(peak(s, 1)).to be < 1e-3 # (-60 dB: a tail's last)
+      expect(s.players.keys).to include(:"lead/live")
+    end
+
+    it 'leaves a track\'s own clip playing' do
+      s = session
+      run(s, 'track :lead, L.inst.jungle_keys')
+      run(s, 'design :lead, seq(C4, E4).n4.loop')
+      out = said { run(s, 'arm :lead') }
+      expect(out).not_to include('stops')
+      render(s, 1)
+      expect(s.playing_after_queue?(:lead)).to eq(true)
+      expect(peak(s, 1)).to be > 0.01
+    end
+  end
+
+  # His sequence from the take, offline: what kept sounding was design's
+  # preview clip on :lead (players: `lead: "lead: seq"`), through acid
+  # with jungle_keys' env carried; `bg :lead, seq(R).loop` stopped it.
+  it 'leaves nothing sounding after his swap, design, arm/disarm/arm (note 4)' do
+    s = session
+    run(s, 'track :lead, L.inst.jungle_keys')
+    run(s, 'arm :lead')
+    run(s, 'design :lead')
+    render(s, 0.5)
+    run(s, 'turn :"lead/env/attack", 6.29')
+    run(s, 'turn :"lead/env/sustain", 0.67')
+    render(s, 0.5)
+    said {
+      run(s, 'track :lead, L.inst.acid')
+      run(s, 'design :lead')
+      run(s, 'arm :lead')
+      run(s, 'disarm :lead')
+      run(s, 'arm :lead')
+    }
+    render(s, 8) # (acid lands at the next bar; the preview rings out)
+    expect(peak(s, 2)).to be < 1e-3
+    # (both causes gone: the preview stopped when the track was armed
+    # (note 2), and acid's own env, sustain 0, would have let its tied G4s
+    # fall silent anyway (note 3); with jungle_keys' attack 6.29 and
+    # sustain 0.67 carried, they held a near-pure 392 Hz)
+    expect(s.playing_after_queue?(:lead)).to eq(false)
+    expect(value(s, :"lead/env/attack")).to be_within(1e-9).of(0.002)
   end
 end

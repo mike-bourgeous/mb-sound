@@ -126,6 +126,21 @@ module MB
           armed.key?(name)
         end
 
+        # Notes that `design` plays +clip+ (+text+ says what, `G4 (its
+        # role's note)`) on track +name+ as its preview, a note looping
+        # because the track had no clip (UI::Design).  #arm stops it.
+        def design_preview(name, clip, text)
+          @mutex.synchronize { (@design_previews ||= {})[name] = [clip, text] }
+        end
+
+        # What `design` plays on track +name+ as its preview (see
+        # #design_preview), if that is what plays there now; else nil.
+        def design_preview_playing(name)
+          clip, text = @mutex.synchronize { (@design_previews ||= {})[name] }
+          return nil unless clip && clip.equal?(@mutex.synchronize { @tracks[name]&.clip }) && @session.playing_after_queue?(name)
+          text
+        end
+
 
         # Arms tracks: #record and #capture without names record into
         # them, and (+monitor: true+, the default) each track's patch also
@@ -145,6 +160,11 @@ module MB
           if Wire.stream?(input)
             wire = Wire.of(input, 'arm ..., input:') or return nil
           end
+          # (design's preview note stops: the keys play the track now,
+          # armed already or not; the maintainer's Linux test of M2/M3,
+          # note 2: "the design mono-note should stop playing if I arm the
+          # track")
+          previews = trs.filter_map { |tr| (text = design_preview_playing(tr.name)) && [tr.name, text] }.to_h
 
           # Tracks armed already as asked are left alone (ux-friction-5: the
           # maintainer's `arm :piano` twice rebuilt the monitor and printed
@@ -158,7 +178,10 @@ module MB
               list = same.map { |tr| tr.name.inspect }.join(', ')
               Internal.console_puts("\e[2marm #{list}: already armed#{monitor ? ' (its monitor plays)' : ''}; disarm #{list} stops it\e[0m") unless Session.context&.replaying?
             end
-            return nil if trs.empty?
+            if trs.empty?
+              @session.command("arm #{names.map(&:inspect).join(', ')}") { stop_design_previews(previews, @session.now) } unless previews.empty?
+              return nil
+            end
             names = trs.map(&:name)
           end
 
@@ -167,6 +190,7 @@ module MB
             before = undo_state
             time = @session.now
             entries = trs.map { |tr| arm_now(tr, monitor: monitor, input: wire ? nil : input, wire: wire, time: time).first }
+            stop_design_previews(previews, time)
             @session.note_undo_extra(self, before, undo_state)
           }
           entries = entries.map { |c| @session.journal[c.seq] }
@@ -350,6 +374,17 @@ module MB
             ))
           end
           tr
+        end
+
+        # Rings out the design previews +previews+ ({ track name => what
+        # it plays }; see #design_preview_playing) at timeline position
+        # +time+ (inside #arm's command, so undo plays them again), saying
+        # so at the console.
+        def stop_design_previews(previews, time)
+          previews.each do |name, text|
+            @session.remove(name, time: time, ring: true)
+            Internal.console_puts("\e[2marm #{name.inspect}: design's #{text} stops (the keys play #{name.inspect} now; bg #{name.inspect} plays it again)\e[0m") unless Session.context&.replaying?
+          end
         end
 
         # Arms track +tr+ (inside a command; see #arm): on MIDI input
