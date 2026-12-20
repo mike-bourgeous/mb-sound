@@ -67,6 +67,14 @@ module MB
         # the session's frames) or when the session's knobs change.
         SLOTS_EVERY = 0.25
 
+        # Seconds (of the session's frames) a learn waits for a panel
+        # control; then it stops with a line (knobs-fixes-1: a learn the
+        # sound pane's l key started waited silently and bound a slider
+        # moved 44 s later, his "env attack seemed to auto-bind").  Counted
+        # in frames from the learn's own frame, so a take's replay stops it
+        # where it stopped live.
+        LEARN_WAIT = 30
+
         attr_reader :session
 
         def initialize(session)
@@ -194,11 +202,22 @@ module MB
         end
 
         # Learns knob +target+ from the next panel control moved on any
-        # device, from session frame +from_frame+ on (a set binding).
-        # Returns self.
-        def learn(target, from_frame: nil, bits: nil)
-          @lock.synchronize { @learning = [target.to_sym, from_frame, bits] }
+        # device, from session frame +from_frame+ on (a set binding), until
+        # frame +until_frame+ (nil: no end; see LEARN_WAIT and
+        # #expire_learning).  Returns self.
+        def learn(target, from_frame: nil, bits: nil, until_frame: nil)
+          @lock.synchronize { @learning = [target.to_sym, from_frame, bits, until_frame] }
           self
+        end
+
+        # Stops a learn whose wait ended before session frame +frame+,
+        # saying so (each span, and before an event: #dispatch, #event).
+        def expire_learning(frame)
+          l = @learning or return
+          return unless l[3] && frame >= l[3]
+
+          @lock.synchronize { @learning = nil if @learning.equal?(l) }
+          say("learn #{l[0].inspect}: no panel control moved within #{LEARN_WAIT} s, so it stopped (learn #{l[0].inspect} again)")
         end
 
         # The knob waiting to be learned, or nil.
@@ -270,6 +289,7 @@ module MB
           end
 
           addr = Address.of(e)
+          expire_learning(f) if @learning
           if (l = @learning) && (l[1].nil? || f >= l[1]) && (learned = ctrl ? ctrl.address : learned_address(e, addr, decoder, l[2]))
             assign(l[0], learned, device: name, button: ctrl&.button, bits: l[2] == 7 && learned.kind == :cc ? 7 : nil)
             @lock.synchronize { @learning = nil if @learning.equal?(l) }
