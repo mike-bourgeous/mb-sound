@@ -1021,11 +1021,15 @@ module MB
       attr_reader :sync_switch
 
       # #param_info, with #sync's switch as param :sync (in place of the
-      # sync pulses' node) when +enabled:+ was a param or a knob.
+      # sync pulses' node) when +enabled:+ was a param or a knob: last, on
+      # or off, so the inspector's row and the surface's columns keep their
+      # order when turning it rebuilds the tone (his hardware test of live
+      # knobs M4, note 9: the sync pulses' node sat second while on, and an
+      # added key went last while off, so sync and the wave swapped faders).
       def param_info
         info = super
         return info unless @sync_switch
-        info.merge(sync: GraphNode::Traversable.describe_param(@sync_switch)).freeze
+        info.except(:sync).merge(sync: GraphNode::Traversable.describe_param(@sync_switch)).freeze
       end
 
       # Changes the waveform to a band-limited pulse that is high for +width+
