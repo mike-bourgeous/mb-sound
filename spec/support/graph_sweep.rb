@@ -963,6 +963,18 @@ module GraphSweep
         }
       }],
 
+      # A strip's offset added after its wires (knobs fixes 2: the printer
+      # read a Mixer's constant there, 0 for a strip, so night_bus's
+      # `sig4 + 1` and tunnel_vision's `... + lfo * 1.5 + 3.5` saved as
+      # `+ 0`), and one subtracted
+      ['mixer strip (an offset added or subtracted after the wires)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          a = c.sig(110) * 0.5 + c.sig(165) * 0.25 + 0.35
+          b = c.sig(220) + c.sig(330) - 0.125
+          (a + b * 0.2).lp4(c.mod(300, 900), resonance: 0.3)
+        }
+      }],
+
       # Metadata on every node, inner ones too (metadata-2: metadata never
       # acts as data; meta_invariance_spec.rb compares every factory with
       # and without it)

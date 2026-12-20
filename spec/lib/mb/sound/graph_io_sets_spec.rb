@@ -87,6 +87,28 @@ RSpec.describe('set documents', :aggregate_failures) do
     text.sub(/saved: "[^"]*"/, '')
   end
 
+  # knobs fixes 2: in a track's build sums are strips, and an offset added
+  # after a strip's wires printed as `+ 0` (the writer read a Mixer's
+  # constant), so re-saving night_bus and tunnel_vision lost `sig4 + 1` and
+  # `lfo * 1.5 + 3.5`
+  it 'saves an offset added or subtracted after a sum in a track' do
+    s = session
+    within(s) {
+      MB::Sound.track(:t, MB::Sound.seq(MB::Sound::C3, MB::Sound::G3).n4.loop) { |c|
+        c.synth(voices: 2) { |v|
+          lfo = v.lfo(1.n16)
+          v.hz.saw * (v.velocity * 4 + lfo * 1.5 + 3.5) * (v.velocity + v.number * 0.01 - 0.25) * 0.01
+        }
+      }
+    }
+    2.times { s.process_buffer }
+    text = io.dump(s.arrangement, name: 'sums')
+    expect(text).to include('(sig * 4 + lfo * 1.5 + 3.5) * (sig + v.number * 0.01 - 0.25) * 0.01')
+    loaded = session
+    io.load(text, session: loaded)
+    expect(stable(io.dump(loaded.arrangement, name: 'sums'))).to eq(stable(text))
+  end
+
   it 'saves a set as its console commands' do
     s = session
     within(s) { MB::Sound.seed(3); MB::Sound::GraphIOSetSpec.build }
@@ -747,7 +769,9 @@ RSpec.describe('set documents', :aggregate_failures) do
       # (it never replaces a preset, as save doesn't)
       expect { expect(MB::Sound.set.save(:gig_a)).to eq(nil) }.to output(/gig_a/).to_stderr
     }
-    expect(File.read(paths[0]).gsub('gig_a', 'gig_b')).to eq(File.read(paths[1]))
+    # (the saved: times may straddle a second under load: spec:quick on
+    # knobs-fx2-sums, 20:13:59 and 20:14:00)
+    expect(stable(File.read(paths[0]).gsub('gig_a', 'gig_b'))).to eq(stable(File.read(paths[1])))
   end
 
   it 'has console names that collide with nothing' do
