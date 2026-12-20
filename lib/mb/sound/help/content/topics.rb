@@ -2269,7 +2269,10 @@ module MB
         as they arrive (nothing follows an outside clock), so takes never
         hold them; bin/midi/midi_events.rb shows them.  A port sending
         more than a MIDI cable can (a MIDI loop) gets one line naming it
-        and its rate.
+        and its rate, and the console saves what was going on (pw-dump,
+        debug_dump, its history) to tmp/flood/ once.  Words naming the
+        same port (`arm :pad, input: 'Launchkey'` and `surface
+        'Launchkey MK3'`) share one input.
 
         RPNs and NRPNs (controllers 101/100 and 99/98 choosing a
         parameter, 6 and 38 its 14-bit value) are decoded into one value
