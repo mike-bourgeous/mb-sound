@@ -74,13 +74,18 @@ module MB
         # Rows the short-term loudness spans (3 s).
         SHORT_TERM_ROWS = 3
 
-        # A render buffer's copy (see AudioStats): +seq+ (its write count),
-        # +frame+, +count+, +pos+, +epoch+, the master's channel buffers,
-        # and the tracks written into it ({ name => Track }).
-        Slot = Struct.new(:seq, :frame, :count, :pos, :epoch, :master, :tracks, :capacity)
+        # Tracks measured at once (lanes; the master is lane 0).  A track
+        # unheard for FORGET_SECONDS gives its lane to the next new one;
+        # tracks past this many are left out (#stats counts their adds).
+        MAX_LANES = 64
 
-        # One track's buffers in a Slot, valid when +seq+ is the slot's.
-        Track = Struct.new(:seq, :bufs)
+        # A render buffer's copy (see AudioStats): +seq+ (its write count),
+        # +frame+, +count+, +pos+, +epoch+, +buf+ (the lanes, each
+        # +cap+ frames per channel, lane-major: lane l's channel c starts at
+        # (l * channels + c) * cap), +lanes+ (how many were copied), and
+        # +names+ (lane => the track written into it in this buffer, or
+        # nil; lane 0 is the master).
+        Slot = Struct.new(:seq, :frame, :count, :pos, :epoch, :buf, :lanes, :cap, :names)
 
         attr_reader :channels, :sample_rate
 
@@ -95,7 +100,20 @@ module MB
           @buffer_size = buffer_size
           n = (ring_seconds * @sample_rate / buffer_size).ceil
           n = 4 if n < 4
-          @slots = Array.new(n) { |i| Slot.new(-1, 0, 0, 0r, 0, Array.new(channels) { Numo::SFloat.zeros(buffer_size) }, {}, buffer_size) }
+          # Render thread state: the buffer being copied (@cur), the lanes
+          # it adds tracks into (@scratch: the same memory every buffer, so
+          # it stays in cache; copied into the slot at once at the end),
+          # and which track has which lane
+          @cap = buffer_size
+          @lane_cap = 9
+          @scratch = Numo::SFloat.zeros(@lane_cap * channels * @cap)
+          @lanes = 1
+          @lane_of = {} # name => lane
+          @lane_names = Array.new(MAX_LANES + 1) # (lane => name; 0 the master)
+          @lane_names[0] = :master
+          @lane_seq = Array.new(MAX_LANES + 1, -1) # (lane => the last buffer written)
+          @forget_buffers = (FORGET_SECONDS * @sample_rate / buffer_size).ceil
+          @slots = Array.new(n) { Slot.new(-1, 0, 0, 0r, 0, Numo::SFloat.zeros(@lane_cap * channels * @cap), 0, @cap, Array.new(MAX_LANES + 1)) }
           @written = 0 # (render thread only)
           @read = 0 # (worker only)
           @cur = nil
@@ -121,19 +139,16 @@ module MB
         # takes the next free slot, or drops the buffer if the worker is a
         # whole ring behind.
         def begin_buffer(frame, count, pos, epoch)
+          # (a buffer that never ended, e.g. a render error: its adds go)
+          Kernels.fill_range(@scratch, 0, @scratch.length, 0) if @cur
           w = @written
           if w - @read >= @slots.length
             @dropped += 1
             @cur = nil
             return
           end
+          grow_scratch(@lane_cap, count) if count > @cap # (a larger buffer than any before: once)
           slot = @slots[w % @slots.length]
-          if count > slot.capacity
-            # (a buffer larger than any before: new buffers, once)
-            slot.master = Array.new(@channels) { Numo::SFloat.zeros(count) }
-            slot.tracks.clear
-            slot.capacity = count
-          end
           slot.seq = w
           slot.frame = frame
           slot.count = count
@@ -150,43 +165,47 @@ module MB
           slot = @cur or return
           return unless name.is_a?(Symbol) && c < @channels
 
-          t = slot.tracks[name]
-          if t.nil? || t.bufs[0].length < slot.count
-            # (a track's first buffer in this slot: buffers once per slot)
-            t = slot.tracks[name] = Track.new(-1, Array.new(@channels) { Numo::SFloat.zeros(slot.capacity) })
-          end
-          unless t.seq == slot.seq
-            t.seq = slot.seq
-            i = 0
-            while i < @channels
-              Kernels.fill_range(t.bufs[i], 0, slot.count, 0)
-              i += 1
-            end
-          end
+          lane = @lane_of[name] || new_lane(name) or return @skipped_adds += 1
+          @lane_seq[lane] = slot.seq
           off = frame - slot.frame
           return @skipped_adds += 1 if off < 0 || off + length > slot.count
 
-          Kernels.add_at(t.bufs[c], off, data, length, ramp) or (@skipped_adds += 1)
+          Kernels.add_at(@scratch, (lane * @channels + c) * @cap + off, data, length, ramp) or (@skipped_adds += 1)
         end
 
         # The render thread, after a buffer: copies the master +mix+
-        # (+count+ frames) and hands the slot to the worker.
+        # (+count+ frames) into lane 0, the lanes into the slot (one
+        # sequential copy), and hands the slot to the worker.
         def end_buffer(mix, count)
           slot = @cur or return
           @cur = nil
           slot.count = count if count < slot.count
+          cap = @cap
           i = 0
           while i < @channels
             m = mix[i] || mix[0]
-            if m.is_a?(Numo::SFloat) && m.length >= count
-              Kernels.copy_range(slot.master[i], 0, m, 0, count) or Kernels.fill_range(slot.master[i], 0, count, 0)
-            else
-              Kernels.fill_range(slot.master[i], 0, count, 0)
+            unless m.is_a?(Numo::SFloat) && m.length >= count && Kernels.copy_range(@scratch, i * cap, m, 0, count)
+              Kernels.fill_range(@scratch, i * cap, i * cap + count, 0)
             end
             i += 1
           end
+          n = @lanes * @channels * cap
+          slot.buf = Numo::SFloat.zeros(@lane_cap * @channels * cap) if slot.buf.length < n # (more lanes or frames than before: once a slot)
+          Kernels.copy_range(slot.buf, 0, @scratch, 0, n)
+          # (the tracks' lanes zeroed for the next buffer while they are in
+          # cache; the master's is copied over)
+          Kernels.fill_range(@scratch, @channels * cap, n, 0) if @lanes > 1
+          slot.lanes = @lanes
+          slot.cap = cap
+          names = slot.names
+          seq = slot.seq
+          l = 1
+          while l < @lanes
+            names[l] = @lane_seq[l] == seq ? @lane_names[l] : nil
+            l += 1
+          end
           @buffers += 1
-          @written = slot.seq + 1
+          @written = seq + 1
         end
 
         # Measures the slots the render thread has handed over (the worker
@@ -199,7 +218,6 @@ module MB
             while @read < @written
               slot = @slots[@read % @slots.length]
               measure_slot(slot)
-              forget_tracks(slot)
               @read += 1
               n += 1
             end
@@ -297,6 +315,46 @@ module MB
 
         private
 
+        # A lane for track +name+ (the render thread): one unheard for
+        # FORGET_SECONDS, else a new one (growing the lanes, once per lane),
+        # or nil past MAX_LANES.
+        def new_lane(name)
+          seq = @cur.seq
+          lane = nil
+          l = 1
+          while l < @lanes
+            if seq - @lane_seq[l] > @forget_buffers
+              lane = l
+              break
+            end
+            l += 1
+          end
+          unless lane
+            return nil if @lanes > MAX_LANES - 1
+
+            grow_scratch(@lane_cap * 2 > MAX_LANES ? MAX_LANES : @lane_cap * 2, @cap) if @lanes == @lane_cap
+            lane = @lanes
+            @lanes += 1
+          end
+          @lane_of.delete(@lane_names[lane])
+          @lane_of[name] = lane
+          @lane_names[lane] = name
+          @lane_seq[lane] = -1
+          # (a reused lane's frames are this buffer's zeros already)
+          lane
+        end
+
+        # New render-thread lanes for +lanes+ lanes of +cap+ frames, keeping
+        # this buffer's frames so far (slot buffers follow in #end_buffer).
+        def grow_scratch(lanes, cap)
+          old = @scratch
+          old_cap = @cap
+          @scratch = Numo::SFloat.zeros(lanes * @channels * cap)
+          (@lanes * @channels).times { |k| Kernels.copy_range(@scratch, k * cap, old, k * old_cap, old_cap) }
+          @lane_cap = lanes
+          @cap = cap
+        end
+
         # The worker thread: reads every INTERVAL at a low priority, giving
         # the GVL to the render thread whenever it wants it.
         def start_worker
@@ -338,9 +396,11 @@ module MB
             k = @chunk - @fill
             n = k if k < n
 
-            stage(:master, slot.master, pos, n, slot.frame)
-            slot.tracks.each do |name, t|
-              stage(name, t.bufs, pos, n, slot.frame) if t.seq == slot.seq
+            l = 0
+            while l < slot.lanes
+              name = slot.names[l]
+              stage(l == 0 ? :master : name, slot, l, pos, n) if l == 0 || name
+              l += 1
             end
             @buses.each_value do |b|
               b.silence(@fill, n) unless b.staged == @fill + n
@@ -363,11 +423,12 @@ module MB
           @row[1] = from + (slot.pos - from) * k / count
         end
 
-        # Copies +n+ frames from +pos+ of +bufs+ into bus +name+'s chunk.
-        def stage(name, bufs, pos, n, frame)
+        # Copies +n+ frames from +pos+ of +slot+'s lane +lane+ into bus
+        # +name+'s chunk.
+        def stage(name, slot, lane, pos, n)
           b = @buses[name] ||= Bus.new(name, @channels, @sample_rate, @chunk, @fill)
-          b.copy(bufs, pos, n, @fill)
-          b.seen = frame + pos + n
+          b.copy(slot.buf, (lane * @channels) * slot.cap + pos, slot.cap, n, @fill)
+          b.seen = slot.frame + pos + n
         end
 
         # Measures every bus's staged frames.
@@ -401,14 +462,6 @@ module MB
           Row.new(frame: frame, pos: pos, epoch: epoch, frames: frames, buses: buses.freeze)
         end
 
-        # Drops the slot buffers of tracks not written in this slot for four
-        # laps of the ring (the worker owns +slot+ until it moves the read
-        # count past it), so players that come and go don't pile up.
-        def forget_tracks(slot)
-          limit = slot.seq - @slots.length * 4
-          slot.tracks.delete_if { |_, t| t.seq < limit } if slot.tracks.length > 0
-        end
-
         # One bus's measurements: staged chunks (SFloat per channel), their
         # filters (K-weighting and the tilt's octave bands, per channel),
         # and the sums of the row being measured.
@@ -434,11 +487,12 @@ module MB
             silence(0, fill) if fill > 0
           end
 
-          # Copies +n+ frames of +bufs+ from +pos+ into the chunk at +at+.
-          def copy(bufs, pos, n, at)
+          # Copies +n+ frames of each channel of +buf+ (channel c from
+          # +start+ + c * +stride+) into the chunk at +at+.
+          def copy(buf, start, stride, n, at)
             c = 0
             while c < @channels
-              Kernels.copy_range(@chunk[c], at, bufs[c], pos, n)
+              Kernels.copy_range(@chunk[c], at, buf, start + c * stride, n)
               c += 1
             end
             @staged = at + n
