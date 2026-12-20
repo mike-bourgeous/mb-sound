@@ -787,11 +787,62 @@ module MB
         path = "#{path}.rb" if path && File.extname(path).empty? # a take is a script (`take.save 'tmp/verse'` writes tmp/verse.rb)
         path ||= File.join(home || (repo && Internal.checkout_dir ? File.join(Internal.checkout_dir, 'sets') : self.class.data_dir), name)
         FileUtils.mkdir_p(File.dirname(path))
-        File.write(path, to_ruby(note: note, printed: printed))
-        File.chmod(0o755, path)
         what = printed ? " with #{count_of(self.printed[0].length, 'printed line')}" : ''
-        puts "Saved the take#{what}#{note ? " (#{note.lines.first.strip})" : ''} to \e[1m#{path}\e[0m"
+        saved = "Saved the take#{what}#{note ? " (#{note.lines.first.strip})" : ''} to \e[1m#{path}\e[0m"
+
+        # Every save waits for the uncommitted-changes lookup, so its
+        # versions header says dirty: true or false, not nil (the
+        # maintainer, 2026-12-20: "wait for the git version before
+        # saving").  The text is taken now; in the console the write waits
+        # in a background thread (at most STATUS_TIMEOUT), never the
+        # console's or the render thread; a script waits where it is.
+        lookup = Versions.prefetch
+        text = to_ruby(note: note, printed: printed)
+        unless lookup&.alive?
+          write_take_file(path, text)
+          puts saved
+          return path
+        end
+
+        if MB::Sound.live?
+          puts "\e[2mSaving the take to #{path} once the git version lookup finishes (at most #{Versions::STATUS_TIMEOUT} s)\e[0m"
+          t = Thread.new do
+            Thread.current.name = 'take save'
+            lookup.join(Versions::STATUS_TIMEOUT + 1)
+            write_take_file(path, with_known_versions(text))
+            puts saved
+          rescue StandardError => e
+            warn "#{cmd} to #{path} failed: #{e.class}: #{e.message}"
+          end
+          t.report_on_exception = false
+          (@saving ||= []) << t
+          @saving.select!(&:alive?)
+        else
+          lookup.join(Versions::STATUS_TIMEOUT + 1)
+          write_take_file(path, with_known_versions(text))
+          puts saved
+        end
         path
+      end
+
+      # Waits up to +timeout+ seconds for saves still waiting on the
+      # versions lookup (see #save) to write.  Returns true when none is
+      # left.
+      public def wait_for_saves(timeout = Versions::STATUS_TIMEOUT + 2)
+        deadline = MB::U.clock_now + timeout
+        (@saving || []).each { |t| t.join([deadline - MB::U.clock_now, 0].max) }
+        (@saving || []).none?(&:alive?)
+      end
+
+      def write_take_file(path, text)
+        File.write(path, text)
+        File.chmod(0o755, path)
+      end
+
+      # +text+ (a take's script) with its versions header line replaced by
+      # the versions known now.
+      def with_known_versions(text)
+        text.sub(/^  versions: .*,\n/) { "  versions: #{ruby_value(Versions.current)},\n" }
       end
 
       # "1 line", "3 lines".

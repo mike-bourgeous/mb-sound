@@ -266,5 +266,6 @@ rescue Exception => e # rubocop:disable Lint/RescueException (SystemExit and Int
   end
   raise
 ensure
+  MB::Sound::Take.active&.wait_for_saves # (a save waiting on the git version lookup still writes)
   MB::Sound::Take.active&.stop_autosave
 end
