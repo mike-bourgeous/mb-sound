@@ -28,13 +28,38 @@ module MB
       #                        machine (MIDI::Bridge)
       #   MIDI_DEVICE=name     a source to connect to instead of a virtual port
       #
+      # Timing messages (MIDI time code quarter frames 0xF1, clock 0xF8,
+      # tick 0xF9, active sensing 0xFE; .timing_message?) are dropped as
+      # they arrive, in the C thread, unless +realtime: true+ keeps them
+      # (the MIDI monitor scripts' --realtime): nothing in mb-sound follows
+      # an external clock, and a clock flood (12,000 a second from a MIDI
+      # loop, midi-clock-flood-1) would otherwise cost Ruby work per
+      # message, fill the history captures read, and be logged into takes
+      # one line per message.  Start, continue, stop, song position, and
+      # reset pass.  #timing_dropped counts what was dropped.
+      #
       # Example:
       #     input = MB::Sound::MIDI::Input.new(connect: 'Launchkey')
       #     input.read_raw  # => [[0.0, "\x90<d"], [0.012, "\x80<\x00"]] (RtMidi deltas)
       class Input
         include ConnectionWait
 
+        # The status bytes of timing messages (see the class comment and
+        # .timing_message?).
+        TIMING_STATUSES = [0xF1, 0xF8, 0xF9, 0xFE].freeze
+
         class << self
+          # True if +bytes+ (a String of one MIDI message, or an Array of
+          # bytes) is a timing message an input drops unless it keeps them
+          # (see the class comment): the Ruby mirror of the C inputs'
+          # filter (mb_midi_timing_message in mb_midi_read.h), for inputs
+          # without a C reader (a bridged device), MIDI::LiveSource reading
+          # stand-ins, and the Session's MIDI inputs.
+          def timing_message?(bytes)
+            status = bytes.is_a?(String) ? bytes.getbyte(0) : bytes[0]
+            status == 0xF8 || status == 0xFE || status == 0xF1 || status == 0xF9
+          end
+
           # True once an input has warned about a repeated JACK cycle.
           attr_accessor :repeats_reported
 
@@ -170,11 +195,12 @@ module MB
           # connected, else the waiting notice (.waiting_notice), a blank
           # line, and "Reading live MIDI (Ctrl-C quits)".  +note+ adds a
           # word to that line's parentheses (the charts' "all channels");
-          # +color+ (default ColorPolicy.color?) colors the notice.  The
+          # +color+ (default ColorPolicy.color?) colors the notice;
+          # +realtime+ keeps timing messages (see the class comment).  The
           # one wording of the bin/midi scripts' first lines (.reading_text;
           # a file's is "Reading MIDI from PATH").
-          def open_live(connect = nil, note: nil, color: nil)
-            input = new(connect: connect)
+          def open_live(connect = nil, note: nil, color: nil, realtime: false)
+            input = new(connect: connect, realtime: realtime)
             if input.connected_to
               puts reading_text(input.connected_to, api: input.api, note: note)
             else
@@ -228,9 +254,13 @@ module MB
         # (FastMIDI::Input; default 64 KiB; longer ones are dropped and
         # counted by #dropped); JACK input keeps messages up to 64 KiB.
         # +:from_env+ false ignores MIDI_DEVICE (for a caller that already
-        # chose the source, e.g. MIDI::SysExCapture).
-        def initialize(connect: nil, port_name: nil, api: nil, queue_size: 1024, max_message: nil, from_env: true)
+        # chose the source, e.g. MIDI::SysExCapture).  +:realtime+ true
+        # keeps timing messages (clock, active sensing, MIDI time code; see
+        # the class comment), which are dropped by default.
+        def initialize(connect: nil, port_name: nil, api: nil, queue_size: 1024, max_message: nil, from_env: true, realtime: false)
           @api = self.class.api(api)
+          @realtime = !!realtime
+          @timing_dropped = 0 # (a bridged input's; the C readers count their own)
           @wake_io = nil
           @wake_src = nil
           connect = ENV['MIDI_DEVICE'] if from_env && ENV['MIDI_DEVICE'] && !ENV['MIDI_DEVICE'].empty?
@@ -266,6 +296,7 @@ module MB
             @port_name = port_name || (@api == :core && connect.nil? ? client : 'midi_in')
             @input = self.class.rtmidi_quietly { FastMIDI::Input.new(@api, client, index, @port_name, queue_size, max_message) }
           end
+          @input.timing = @realtime if @input.respond_to?(:timing=)
 
           DeviceOutput.track(self, true)
         end
@@ -279,6 +310,7 @@ module MB
         # previous message received (across reads; 0 for the first message
         # since opening).  Never waits.
         def read_raw
+          return drop_timing(@input.read) if @api == :bridge
           return @input.read unless @api == :jack
 
           events = @input.read(false)
@@ -316,6 +348,32 @@ module MB
           0
         end
 
+        # True if this input keeps timing messages (+:realtime+; see the
+        # class comment).
+        def realtime?
+          @realtime
+        end
+
+        # Timing messages dropped so far (see the class comment).
+        def timing_dropped
+          case @api
+          when :jack then @input.stats[:timing]
+          when :bridge then @timing_dropped
+          else @input.respond_to?(:timing_dropped) ? @input.timing_dropped : 0
+          end
+        end
+
+        # +raw+ without its timing messages unless this input keeps them
+        # (a bridged input; the C readers drop them themselves).
+        def drop_timing(raw)
+          return raw if @realtime || raw.empty?
+
+          kept = raw.reject { |_, bytes| self.class.timing_message?(bytes) }
+          @timing_dropped += raw.length - kept.length
+          kept
+        end
+        private :drop_timing
+
         # (see #read_raw_into)
         def copy_into(list, raw)
           i = 0
@@ -343,6 +401,7 @@ module MB
 
           old = @input
           @input = FastAudio::JackMIDIInput.new(DeviceOutput.client_name, @port_name, @queue_bytes)
+          @input.timing = @realtime
           @rate = Jack.info[:sample_rate].to_f
           @jack_generation = Jack.generation
           old.close

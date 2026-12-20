@@ -104,7 +104,7 @@ RSpec.shared_context 'JACK MIDI out timing' do
   # (:unannounced_held says whether it happened).
   def play(clip, size:, bpm:, offset:, frames:, start: 1/16r, phase: nil, hold: nil, unannounced: nil, conceal: :silence)
     out = open(MB::Sound::DeviceOutput.new(channels: 1, buffer_size: size, latency: 0.15, adaptive: false, capture: 48000 * 4, conceal: conceal))
-    capture = open(MB::Sound::MIDI::Input.new) # our own midi_in: JACK frame times
+    capture = open(MB::Sound::MIDI::Input.new(realtime: true)) # our own midi_in: JACK frame times (keeping the active sensing probe below)
     session = open(MB::Sound::Session.new(master_gain: 1, output: out, transport: MB::Sound::Sequence::Transport.new(bpm: bpm),
                                          channels: 1, buffer_size: size, realtime: false, raise_errors: true))
     dest = MB::Sound.midi_out("#{ENV['JACK_CLIENT_NAME']}_synth", offset: offset)
