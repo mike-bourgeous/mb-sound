@@ -431,13 +431,42 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
       expect(d[-1]).to be_within(1e-6).of(0.25 + 0.5)
     end
 
-    it 'undoes turns at the next bar' do
+    it 'undoes a turn at once (knobs M3b item 9: a bar later it would land over what the hands did)' do
       k = session.knob(:cut, 800, range: 100..8000, smooth: 0)
       session.add(k * 1, name: :x, on: :now)
       render(session, 800)
       within(session) { MB::Sound.turn(:cut, 3000, over: 1.beat) }
       render(session, 48000)
-      steps = session.undo
+      steps = within(session) { MB::Sound.undo }
+      expect(steps.to_s).to eq('undo turn :cut lands 1:3.033')
+      d = render(session, 800)
+      expect(d[-1]).to eq(800)
+
+      within(session) { MB::Sound.redo! }
+      d = render(session, 800)
+      expect(d[-1]).to eq(3000)
+
+      # (a recall or an xfade: several knob changes, one step, at once too)
+      session.knob(:res, 0.2, smooth: 0)
+      session.snap(:a)
+      session.turn(:cut, 1000, smooth: 0)
+      session.turn(:res, 0.9, smooth: 0)
+      within(session) { MB::Sound.recall(:a) }
+      render(session, 800)
+      expect(session.knob_named(:cut).value).to eq(3000)
+      within(session) { MB::Sound.undo }
+      render(session, 800)
+      expect(session.knob_named(:cut).value).to eq(1000)
+      expect(session.knob_named(:res).value).to eq(0.9)
+    end
+
+    it 'undoes a turn at the launch point the undo names' do
+      k = session.knob(:cut, 800, range: 100..8000, smooth: 0)
+      session.add(k * 1, name: :x, on: :now)
+      render(session, 800)
+      within(session) { MB::Sound.turn(:cut, 3000, over: 1.beat) }
+      render(session, 48000)
+      steps = session.undo(on: :bar)
       expect(steps.first.to_s).to eq('undo turn :cut lands 2:1')
       d = render(session, 96000)
       expect(d[96000 - 48800 - 1]).to eq(3000)

@@ -1647,7 +1647,8 @@ module MB
         state of every track, `go` launches one at its launch point
         (`on:`, `in:`, `at: bar(n)`).  Every command is one undo step,
         and `undo` takes back one at a time (at the next bar; `undo on:
-        :now` at once), also a redefinition that never got to play: three
+        :now` at once; an undo of a turn lands at once anyway), also a
+        redefinition that never got to play: three
         quick `track :bass` lines before the bar, then `undo`, plays the
         second; `redo!` steps forward again.
         Each track keeps the clips it has played as numbered slots (the
@@ -1695,7 +1696,8 @@ module MB
         again (`track :pad, :tine_piano`), a track keeps its q:, fade:,
         nudge:, clock:, and lead: (give one, or nil for the default).
         `untrack :clap` removes a track from the set (it stops on the next
-        beat, no long fade; undo brings it back; d twice in the tracks
+        beat, no long fade; its knobs and their bindings go with it, its
+        level stays; undo brings it all back; d twice in the tracks
         pane).  `clear_set` stops
         everything and takes out the whole set (tracks, scenes, flow,
         knobs, buses, master chain; tempo and key stay), one undo step;
@@ -1931,7 +1933,10 @@ module MB
         MIDI learn: `learn :cut` (or a parameter, `learn
         :"pad/filter/cutoff"`) binds the next panel control moved on any
         device (a keyboard's knob or slider, a BCF2000 fader, a controller
-        on the default input); `unlearn :cut` forgets it.  It is the set's
+        on the default input) and says what it caught (`learned :cut:
+        KRONOS knob 3 (cc 79)`, and the knob that control moved until
+        then), or a play control it passed by; `unlearn :cut` forgets it.
+        It is the set's
         binding, saved with the set as an `assign` line naming what was
         learned (`assign :"pad/filter/cutoff", cc: 24, input: "KRONOS"`;
         type one to name a controller outright, channels counting from 1:

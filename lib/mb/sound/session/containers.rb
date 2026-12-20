@@ -1171,6 +1171,47 @@ module MB
           @containers_lock.synchronize { @containers.delete(name.to_sym) unless @container_tracks.include?(name.to_sym) }
         end
 
+        # Takes the container named +name+ out, designed or not (#untrack:
+        # the track's knobs go with it), in the running command, so undo
+        # puts the same Container back (its overrides and cables with it)
+        # and redo takes it out again.  Returns the Container, or nil.
+        def drop_container(name)
+          name = name.to_sym
+          was = @containers_lock.synchronize {
+            c = @containers.delete(name) or next nil
+            [c, @container_tracks.delete?(name) ? true : false]
+          }
+          note_undo_extra(ContainerDrop.new(self, name), was, nil) if was
+          was&.first
+        end
+
+        # The undo participant of #drop_container: puts a container back
+        # ([Container, designed?]) or takes it out (nil).
+        class ContainerDrop
+          def initialize(session, name)
+            @session = session
+            @name = name
+          end
+
+          def restore_undo_state(state)
+            @session.send(:restore_container, @name, state)
+          end
+        end
+
+        # (ContainerDrop's step)
+        def restore_container(name, state)
+          @containers_lock.synchronize {
+            if state
+              @containers[name] = state[0]
+              @container_tracks << name if state[1]
+            else
+              @containers.delete(name)
+              @container_tracks.delete(name)
+            end
+          }
+        end
+        private :restore_container
+
         # Opens track +name+'s inner parameters from its next build on:
         # every declared number of its sound a cell (see the module
         # description; UI::Design#open calls it).  Returns its Container.

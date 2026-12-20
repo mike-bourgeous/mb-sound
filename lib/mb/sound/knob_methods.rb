@@ -287,6 +287,9 @@ module MB
       # sound's own cc: and the device's columns, saved with the set as an `assign` line naming what was
       # learned (`assign :"pad/filter/cutoff", cc: 22, input: "KRONOS"`).
       # Play controls (keys, wheels, joystick, pedals) are never learned.
+      # It says what to move, then what it caught (the device, the control,
+      # its address, and the knob that control moved until then, if any),
+      # and once a learn each play control it passed by.
       # A control without a motor picks the value up; one with a motor
       # jumps.  An RPN or NRPN moved is learned as itself; a controller as
       # itself, which follows its 14-bit pair (1 with 33) once the input

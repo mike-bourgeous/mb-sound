@@ -84,7 +84,10 @@ module MB
 
       # Removes track +name+ from the set: it stops on the next beat (a
       # 5 ms declick, never a long fade) if it plays, its name is free again, and undo puts it back as it was (one undo
-      # step).  Its knobs, level, and routes stay.  A track a scene gives a
+      # step).  Its knobs go with it (their values, cells, and learned or
+      # assigned controllers: undo brings them back too), so a new track of
+      # that name starts from its own; its level, pan, and routes stay.  A
+      # track a scene gives a
       # value, or an armed one, is refused with why.  d in the tracks pane
       # (twice) does it too.
       #
@@ -548,7 +551,9 @@ module MB
       # Undoes the last change (a command, scene launch, mute, ...; or the
       # last +count+) by launching the state from before it, at the next bar
       # by default (+on: :now+ for right away; +on:+, +in:+, and +at:+ as in
-      # LaunchPoint).  Changes that haven't landed
+      # LaunchPoint).  An undo of a turn (or of several knob changes, a
+      # recall, an xfade) lands at once unless given a point, so it never
+      # lands a bar later over what your hands did since.  Changes that haven't landed
       # yet are cancelled instead.  Undo is itself undoable with #redo!.
       # Returns what was undone and where it lands.  Also available as
       # #undo_change.
