@@ -682,7 +682,9 @@ module MB
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
             return turn_keys(k, keys, curve, point, start_time)
           end
-          return turn_keys(k, { 0 => value.to_f }, nil, point, start_time) if gesture_for?(k, value, over, follow, point)
+          # (a tempo-length cell's gesture line gives a length: #gesture_line)
+          gv = value.is_a?(Sequence::Duration) && k.cell&.literal? && k.spec.param&.type == :duration ? value.whole_notes.to_f : value
+          return turn_keys(k, { 0 => gv.to_f }, nil, point, start_time) if gesture_for?(k, gv, over, follow, point)
           asked = !follow.nil?
           value = follow if asked
           given = value
@@ -1030,6 +1032,11 @@ module MB
           end
           fitted = Gesture.fit(steps, k.spec, tolerance: tolerance, stepped: k.stepped?)
           @render_lock.synchronize { g.fitted = fitted }
+          if k.cell&.literal? && k.spec.param&.type == :duration && fitted.curve.nil? && fitted.keys.length == 1 && fitted.keys[0][0] == 0
+            # (a tempo-length time's cell takes lengths only (#knob_value):
+            # one value as the length it is, `turn :"a/env/decay", 1.n4`)
+            return "turn #{g.name.inspect}, #{RubyValue.text(Container.length(fitted.keys[0][1]))}"
+          end
           fitted.to_ruby(g.name, per_sample: g.per_sample, rate: clock_rate)
         end
 

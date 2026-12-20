@@ -170,6 +170,18 @@ RSpec.describe('tempo-length envelope times as cells', :aggregate_failures) do
     expect(s.container?(:a).to_ruby).to include('.amp_env(1.n64, 1.n4, 0.5, 1.n4)')
   end
 
+  it 'writes a held gesture that ends on one length as a turn to that length, taken as the gesture' do
+    s, = designed
+    s.preview_turn(:"a/env/decay", 0.25)
+    line = s.gesture_line(:"a/env/decay")
+    expect(line).to eq('turn :"a/env/decay", 1.n4')
+    run(s) { eval(line) }
+    expect(s.knob_gestures).to eq({})
+    expect(s.journal.changes.last.data).to include(gesture: true)
+    s.process_buffer
+    expect(s.knob_named(:"a/env/decay").value).to eq(0.25)
+  end
+
   it 'refuses a plain number or seconds on a tempo-length time, naming both forms' do
     s, = designed
     expect { run(s) { turn :"a/env/decay", 0.3 } }.to raise_error(MB::Sound::Param::Error, /1\.n8.*seconds|seconds.*1\.n8/m)
