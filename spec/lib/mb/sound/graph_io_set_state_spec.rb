@@ -124,6 +124,91 @@ RSpec.describe('set documents: what plays', :aggregate_failures) do
     end
   end
 
+  describe 'what was playing (his "a hint now, then sets save their playing state")' do
+    PAD = "track :pad, seq(C3, G3).n4.loop.named(:pad_riff) do |v| v.hz.triangle * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3 end\n".freeze
+
+    def stable(text) = text.sub(/saved: "[^"]*"/, '')
+
+    def load(text)
+      s2 = session
+      doc = MB::Sound::Session.with_context(session: s2) { io.load(text, session: s2) }
+      4.times { s2.process_buffer }
+      [s2, doc]
+    end
+
+    it 'saves the tracks playing; a loaded set starts them at the next play, and not before' do
+      s = session
+      run(s, WAH + PAD)
+      run(s, 'bg :wah', buffers: 8)
+      text = io.dump(s.arrangement, name: 'hw')
+      expect(text).to include(%(graph #{io::FORMAT},))
+      expect(text).to end_with("\nplaying :wah\n")
+
+      s2, doc = load(text)
+      expect(s2.players).to be_empty
+      expect(io.loaded_set_line(doc)).to eq('Loaded set hw: tracks wah, pad; play starts :wah, as saved')
+      expect(MB::Sound::Session.with_context(session: s2) { MB::Sound.playing }).to eq([:wah])
+      # (saved again before it plays: still what the set plays)
+      expect(stable(io.dump(s2.arrangement, name: 'hw'))).to eq(stable(text))
+
+      status = MB::Sound::Session.with_context(session: s2) { MB::Sound.play }
+      expect(status.state).to eq(:started)
+      expect(status.detail).to eq('tracks :wah, as the set was playing when saved')
+      4.times { s2.process_buffer }
+      expect(s2.players.keys).to eq([:wah])
+      expect(stable(io.dump(s2.arrangement, name: 'hw'))).to eq(stable(text))
+
+      # (they start once: stopped, the next play names what to start)
+      run(s2, 'stop :wah, fade: 0', buffers: 8)
+      status = MB::Sound::Session.with_context(session: s2) { MB::Sound.play }
+      expect(status.state).to eq(:idle)
+      expect(status.detail).to eq('nothing to start: bg :name starts a track (:wah, :pad); or build a flow (flow do ... end)')
+    end
+
+    it 'names the stopped tracks and the scenes after loading a set that played nothing' do
+      s = session
+      run(s, WAH + "scene :drop, wah: :on\n")
+      text = io.dump(s.arrangement, name: 'quiet')
+      expect(text).not_to include('playing')
+      s2, doc = load(text)
+      expect(io.loaded_set_line(doc)).to eq('Loaded set quiet: tracks wah; scenes drop; stopped: bg :wah starts track :wah; go :drop launches a scene')
+      status = MB::Sound::Session.with_context(session: s2) { MB::Sound.play }
+      expect(status.to_s).to end_with('nothing to start: bg :wah starts track :wah; go :drop launches a scene; or build a flow (flow do ... end)')
+    end
+
+    it 'loads an older set stopped, naming what starts it' do
+      s = session
+      run(s, WAH)
+      run(s, 'bg :wah', buffers: 8)
+      text = io.dump(s.arrangement, name: 'old').sub(/graph \d+,/, 'graph 33,').sub(/^playing .*\n/, '')
+      s2, doc = load(text)
+      expect(s2.players).to be_empty
+      expect(io.loaded_set_line(doc)).to eq('Loaded set old: tracks wah; stopped: bg :wah starts track :wah')
+    end
+
+    it 'saves no playing line while a flow plays (the flow is saved, and play starts it)' do
+      s = session
+      run(s, WAH + "scene :a, wah: :on\nflow { a 4 }\n", buffers: 8)
+      text = io.dump(s.arrangement, name: 'f')
+      expect(text).not_to include('playing')
+      _, doc = load(text)
+      expect(io.loaded_set_line(doc)).to eq('Loaded set f: tracks wah; scenes a; play starts its flow')
+    end
+
+    it 'takes track names in the console: the next play starts them' do
+      s = session
+      run(s, WAH + PAD)
+      MB::Sound::Session.with_context(session: s) {
+        expect(MB::Sound.playing(:pad)).to eq([:pad])
+        expect { MB::Sound.playing(:nope) }.to raise_error(ArgumentError, /no track :nope/)
+        MB::Sound.play
+      }
+      4.times { s.process_buffer }
+      expect(s.players.keys).to eq([:pad])
+      expect(MB::Sound::Session.with_context(session: s) { MB::Sound.playing }).to eq([:pad])
+    end
+  end
+
   describe 'captures (his hardware test: a captured clip missing after loading the set)' do
     let(:ev) { MB::Sound::MIDI::Event }
 

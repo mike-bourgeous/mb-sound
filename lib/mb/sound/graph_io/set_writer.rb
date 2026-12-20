@@ -33,8 +33,9 @@ module MB
       # metadata the set and its named pieces carry (`meta` lines at the
       # end; Meta), the session's captures (a `captures` line after the
       # clips), and knobs following a node as `turn` lines.  Not
-      # saved: what is playing, the journal, undo, markers, snapshots, and
-      # the MIDI log (takes keep those).  Scene blocks print as their
+      # saved: the journal, undo, markers, snapshots, and
+      # the MIDI log (takes keep those); what was playing only as the
+      # `playing` line, which starts nothing until the next start.  Scene blocks print as their
       # source when they hold only Loader::SCENE_COMMANDS (`scene(:gap) {
       # meter 2, 4 }`); others go through MB::Sound.live_error (DumpError
       # in scripts; left out with a warning live).  goto Procs and graphs
@@ -182,6 +183,7 @@ module MB
           body.concat(mute_groups)
           body.concat(sections)
           body.concat(form)
+          body.concat(playing_lines)
           body.concat(meta_lines)
 
           unless @problems.empty?
@@ -799,6 +801,20 @@ module MB
             expr[0] = "#{name} = #{expr[0]}"
             @clip_lines[c] = vars + expr
           }
+        end
+
+        # The `playing` line (format 36; knobs fixes 2, his "sets save
+        # their playing state"): the tracks playing (after the changes
+        # queued), so the loaded set's next start plays them; with none
+        # playing, the ones a loaded set would still start
+        # (Arrangement#start_tracks).  None while a flow plays: the set
+        # saves the flow, and a start plays it.
+        def playing_lines
+          pb = @arrangement.playback
+          return [] if pb && !pb.ended?
+          names = @arrangement.tracks.keys.select { |n| @session.playing_after_queue?(n) }
+          names = @arrangement.start_tracks if names.empty?
+          names.empty? ? [] : ["playing #{names.map(&:inspect).join(', ')}"]
         end
 
         # The `captures` line (format 35): the session's captures by name,

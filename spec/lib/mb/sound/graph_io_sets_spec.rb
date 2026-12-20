@@ -727,7 +727,7 @@ RSpec.describe('set documents', :aggregate_failures) do
     }
     b = session
     doc = nil
-    within(b) { expect { doc = MB::Sound.preset(:gig) }.to output(/Loaded set gig: tracks bass, lead, drone; scenes intro, drop; play_form doc.form/).to_stdout }
+    within(b) { expect { doc = MB::Sound.preset(:gig) }.to output(/Loaded set gig: tracks bass, lead, drone; scenes intro, drop; play starts its flow\n/).to_stdout }
     expect(doc.session).to equal(b)
     expect(io.parse(path).kind).to eq(:set)
   end

@@ -210,6 +210,13 @@ module MB
       # a clip variable, and a `captures lead_1: lead_1, ...` line puts
       # them back in `captures`; older mb-sound refuses `captures`, and
       # older sets had none.
+      # Format 36 (knobs fixes 2, his "sets save their playing state",
+      # 2026-12-20, after his reloaded set played nothing): set documents
+      # end with a `playing :wah, :drums` line naming the tracks playing
+      # when saved (none while a flow plays: the flow is saved); a loaded
+      # set starts nothing until the next start (`play`, `start`, `go`,
+      # NAV Space), which starts them.  Older mb-sound refuses `playing`;
+      # older sets load stopped, as before.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -249,6 +256,7 @@ module MB
         33 => :saved_definitions,
         34 => :knob_follows,
         35 => :set_captures,
+        36 => :playing_state,
       }.freeze
       FORMAT = FORMATS.keys.max
 
@@ -601,6 +609,22 @@ module MB
           nil
         end
 
+        # The console's line after `preset` loads set document +doc+: its
+        # tracks and scenes, and what starts them (his hardware test,
+        # 2026-12-20: "Loaded set hw_test_1: tracks wah", then `play`
+        # said "nothing to start"): the tracks the next start plays, as
+        # saved (format 36), else TransportMethods.what_to_start.
+        def loaded_set_line(doc)
+          arr = doc.session.arrangement
+          scenes = arr.scenes.keys
+          start = arr.start_tracks
+          how = if !start.empty? then "play starts #{start.map(&:inspect).join(', ')}, as saved"
+                elsif doc.form then 'play starts its flow'
+                elsif !arr.tracks.empty? then "stopped: #{TransportMethods.what_to_start(arr).sub(/; or build a flow.*\z/, '')}"
+                end
+          "Loaded set #{doc.name}: tracks #{arr.tracks.keys.join(', ')}#{"; scenes #{scenes.join(', ')}" unless scenes.empty?}#{"; #{how}" if how}"
+        end
+
         # How a document's body reads the knob its header's `knob` line
         # defines as +name+: the bare name, or knob(:"t1/release") for a
         # name that isn't a Ruby identifier (a track's panel knob, a bound
@@ -892,8 +916,7 @@ module MB
         if doc.kind == :set
           raise ArgumentError, "a set takes no inputs (got #{inputs_and_params.keys.join(', ')})" unless inputs_and_params.empty?
           doc = GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks)
-          scenes = doc.session.arrangement.scenes.keys
-          puts "Loaded set #{doc.name}: tracks #{doc.session.arrangement.tracks.keys.join(', ')}#{"; scenes #{scenes.join(', ')}" unless scenes.empty?}#{'; play_form doc.form plays its flow' if doc.form}"
+          puts GraphIO.loaded_set_line(doc)
           return doc
         end
         if doc.rack?

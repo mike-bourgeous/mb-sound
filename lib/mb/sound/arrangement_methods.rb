@@ -84,6 +84,30 @@ module MB
       end
       alias define_track track
 
+      # The tracks playing now, or with nothing playing, those the next
+      # start (`play`, `start`, `go`, NAV Space) starts: a loaded set's
+      # tracks as they were playing when it was saved.  Given track names,
+      # the next start with nothing playing starts those (nothing starts
+      # now): the `playing` line a set document ends with (knobs fixes 2,
+      # his "sets save their playing state").  Returns the names.
+      #
+      # Example (bin/sound.rb):
+      #     preset :gig       # Loaded set gig: tracks drums, bass; play starts :drums, :bass, as saved
+      #     playing           # => [:drums, :bass]
+      #     play              # starts them
+      #     playing :drums    # the next play (with nothing playing) starts only :drums
+      def playing(*names)
+        session = Session.current
+        arr = session.arrangement
+        names = names.flatten
+        unless names.empty?
+          arr.start_tracks = names
+          return arr.start_tracks
+        end
+        now = arr.tracks.keys.select { |n| session.playing_after_queue?(n) }
+        now.empty? ? arr.start_tracks : now
+      end
+
       # How to start stopped track +name+ of +arrangement+: `bg :name
       # starts it`, and the scenes that play it (`go :drop`), for the hints
       # after `track` and `fx` on a stopped track and after loading a set.
