@@ -713,7 +713,7 @@ module MB
               now = k.value.to_f == k.value.round ? k.value.round : k.value
               return MB::Sound.live_error(ArgumentError.new("#{k.name.inspect} is read when #{rebuilds.join(', ')} build#{'s' if rebuilds.length == 1}, so it takes plain values (turn #{k.name.inspect}, #{now}): each turn rebuilds"))
             end
-            value = knob_value(k, value)
+            value = k.stepped_value(knob_value(k, value))
             check_turn_value(k, value)
             warn_clamp(k, value)
             # (to the value it has: a plain turn, nothing to rebuild)
@@ -731,6 +731,7 @@ module MB
           given = value
           value = knob_value(k, value, follow: asked)
           return nil if value.nil? && !given.nil? # (a unit value it can't read, refused live)
+          value = k.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
           check_turn_value(k, value)
           raise ArgumentError, "from: needs over: (a ramp)" if from && !over
           raise ArgumentError, "from: must be a number (got #{from.inspect})" unless from.nil? || (from.is_a?(Numeric) && from.real?)
@@ -783,7 +784,7 @@ module MB
             if rebuilds.empty?
               turn(k.name, value, at: point, start_time: start_time)
             else
-              v = knob_value(k, value)
+              v = k.stepped_value(knob_value(k, value))
               check_turn_value(k, v)
               warn_clamp(k, v)
               v = k.spec.clamp(v)

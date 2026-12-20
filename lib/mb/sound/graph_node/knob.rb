@@ -196,6 +196,38 @@ module MB
             MB::Sound::Param::Scale.value(pos, range.begin, range.end, curve)
           end
 
+          # True for a param of whole steps: its range is Integers
+          # (Param#stepped?: `param :sync, (0..1).at(0)`, `knob :n, 4,
+          # range: 1..8`), as the inspector's keys, the surface's encoder
+          # detents, and the value's digits already read it.  Which knobs
+          # hold only whole steps: GraphNode::Knob#steps?.
+          def stepped?
+            !!param&.stepped?
+          end
+
+          # How far past the midpoint between two steps (a fraction of a
+          # step) a controller must go before a stepped knob takes the next
+          # step (#stepped_value's +from+): a 0..1 switch turns on above 0.6
+          # and off below 0.4, so a fader resting near the middle doesn't
+          # flip it back and forth.
+          STEP_HYSTERESIS = 0.1
+
+          # +v+ as a #stepped? param's knob holds it (Knob#stepped_value):
+          # the nearest whole step (as a Float), else +v+ itself.  With +from+ (the value the
+          # knob holds now: a fader or slider moving it), it stays at +from+'s
+          # step until +v+ is more than STEP_HYSTERESIS past the midpoint
+          # (his hardware test of live knobs M4, notes 8-10: a fader gave
+          # the init voice's sync 0.29, 0.44, 0.82, all "on", each a rebuild).
+          def stepped_value(v, from: nil)
+            return v unless stepped? && v.is_a?(Numeric) && v.real? && v.finite?
+
+            if from.is_a?(Numeric) && from.finite?
+              n = from.round
+              return n.to_f if (v - n).abs <= 0.5 + STEP_HYSTERESIS
+            end
+            v.round.to_f
+          end
+
           # A range holding +value+ (for the hint when a default or a turn
           # is out of range): 0 to a round number above it, or from a
           # round number below it to 0.
@@ -633,6 +665,7 @@ module MB
           @learn_bits = nil
           @step_segment = nil # (the segment the last controller move made, and its position: steps add up from there)
           @step_position = nil
+          @step_value = nil # (a stepped knob's value from that move: Spec#stepped_value's +from+)
           @picked_up = false
           @cc_position = nil
           @cc_source = nil # (the control the last controller move came from: Move#cc)
@@ -679,6 +712,23 @@ module MB
 
         # The knob's Cell, or nil (see Cell).
         attr_reader :cell
+
+        # True if this knob holds only whole steps: a track's declared
+        # param (it has a #cell) whose range is Integers (Spec#stepped?:
+        # the init voice's `param :sync, (0..1).at(0)`).  Turns, faders,
+        # sliders, and encoders land on whole steps (#stepped_value).  A
+        # knob made by `knob` keeps every value its range holds, whatever
+        # its range's type (`knob :energy, 0, range: 0..1` is a level).
+        def steps?
+          !@cell.nil? && @spec.stepped?
+        end
+
+        # +v+ as this knob holds it: a whole step for a knob that #steps?
+        # (Spec#stepped_value, with +from+ for a controller's hysteresis),
+        # else +v+ itself.
+        def stepped_value(v, from: nil)
+          steps? ? @spec.stepped_value(v, from: from) : v
+        end
 
         # Sets the knob's Cell (+c+, or nil); its Session counts the change
         # (Session#knob_generation), since a cell decides whether a knob is on
@@ -1695,12 +1745,20 @@ module MB
         # The segment a controller move starts (nil if a :pickup controller
         # hasn't caught the knob yet).
         def move_segment(mv)
+          # (a stepped knob's step: the last controller move's while its
+          # segment plays, else where the knob is)
+          held = @segment.equal?(@step_segment) && @step_value ? @step_value : @value
           if mv.delta
             # (from the last controller move's position while its segment
             # plays, so steps in one burst add up exactly; else from where
             # the knob is; an end stays an end)
             base = @segment.equal?(@step_segment) && @step_position ? @step_position : @spec.position(@value).to_f
-            mv.position = (base + mv.delta).clamp(0.0, 1.0).to_f
+            mv.position = if steps?
+                            # (a stepped knob: a whole step a click)
+                            @spec.position(@spec.clamp(held.round + (mv.delta <=> 0))).to_f.clamp(0.0, 1.0)
+                          else
+                            (base + mv.delta).clamp(0.0, 1.0).to_f
+                          end
             @picked_up = true
           end
           if mv.cc != @cc_source
@@ -1720,7 +1778,8 @@ module MB
           end
           @picked_up = true
 
-          value = @spec.value(mv.position.clamp(0.0, 1.0))
+          value = stepped_value(@spec.value(mv.position.clamp(0.0, 1.0)), from: held)
+          @step_value = value
           frames = (@spec.smooth * @sample_rate).round
           seg = if frames > 1
                   Ramp.new(mv.start, frames, @spec.clamp(value), nil, nil)
