@@ -142,11 +142,12 @@ RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
       saved = ENV['MB_SOUND_CHECKOUT_TMP']
       ENV['MB_SOUND_CHECKOUT_TMP'] = inbox
       capture.reset!
-      capture.enabled = true
+      capture.install!
       ex.run
     ensure
       capture.wait
       capture.enabled = false
+      MB::Sound::MIDI::LiveSource.on_flood = nil
       capture.reset!
       saved ? ENV['MB_SOUND_CHECKOUT_TMP'] = saved : ENV.delete('MB_SOUND_CHECKOUT_TMP')
     end
@@ -181,6 +182,15 @@ RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
       (capture::MAX_CAPTURES + 1).times { expect { play(2_000, buffers: 300) }.to output(/a MIDI loop/).to_stderr }
       capture.wait(20)
       expect(Dir[File.join(inbox, 'flood', '*')].length).to eq(capture::MAX_CAPTURES)
+    end
+
+    it 'runs pw-dump through the process starter, and skips it where there is none' do
+      capture.pw_dump_command = %w[printf {"pw":1}]
+      expect(capture.pw_dump).to eq('{"pw":1}')
+      capture.pw_dump_command = ['mbspec-no-such-pw-dump']
+      expect(capture.pw_dump).to be_nil
+      capture.pw_dump_command = %w[false]
+      expect(capture.pw_dump).to be_nil
     end
 
     it 'saves nothing when off (scripts and specs)' do

@@ -154,6 +154,15 @@ module MB
         # True once this source has warned of a flood (see FLOOD_RATE).
         attr_reader :flood_warned
 
+        class << self
+          # Called (on the render thread) with the detector's numbers when
+          # a source floods (#check_flood: :port, :rate, :timing, :total,
+          # :span, :time); returns the folder a capture will be written to,
+          # or nil.  The console's MIDI::FloodCapture.install! sets it;
+          # nil (the default) saves nothing.
+          attr_accessor :on_flood
+        end
+
         # Starts keeping each message's JACK frame (the input's own 32-bit
         # stamp, when it has frame times) for #take_frame: for logs of what
         # arrived (MIDI::EventLog), not the render path.  Returns self.
@@ -286,8 +295,8 @@ module MB
         # second of stream time, the timing messages the input dropped
         # (MIDI::Input#timing_dropped), warning once if they came faster
         # than FLOOD_RATE (or the timing ones faster than
-        # TIMING_FLOOD_RATE), naming the port, and asking
-        # MIDI::FloodCapture to save the state of things (in the console):
+        # TIMING_FLOOD_RATE), naming the port, and calling .on_flood
+        # (the console saves the state of things: MIDI::FloodCapture):
         # a clock flood is dropped
         # cheaply, but whatever floods the port is worth fixing at its
         # source (a MIDI loop).  An offline render runs faster than real
@@ -315,8 +324,8 @@ module MB
           @flood_warned = true
           port = @input.respond_to?(:port) ? @input.port : @input.to_s
           share = timing > 0 ? ", #{(100r * timing / total).round}% of them clock or other timing messages (dropped)" : ''
-          # (the capture runs on a thread of its own: MIDI::FloodCapture)
-          dir = FloodCapture.request(port: port, rate: rate, timing: timing, total: total, span: span, time: to)
+          # (the console's capture, on a thread of its own: .on_flood)
+          dir = self.class.on_flood&.call(port: port, rate: rate, timing: timing, total: total, span: span, time: to)
           saved = dir ? "  Saving what was going on (pw-dump, debug_dump, console history) to #{dir}" : ''
           warn "MIDI input #{port} is receiving #{rate.round} messages a second#{share}: a MIDI loop?  bin/midi/midi_events.rb shows what arrives.#{saved}"
         end
