@@ -42,6 +42,9 @@ module MB
           body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
           lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k))}" } + body
           wires = knobs.reject { |k| panel.include?(k) }.flat_map { |k| k.cables.map { |cb| wire_text(k, cb) } }
+          # (a panel knob's member cables need the voice's own source, which
+          # the panel lines above the voice can't name: their wire lines)
+          wires = panel.flat_map { |k| k.cables.select(&:member?).map { |cb| wire_text(k, cb) } } + wires
           ["track #{@name.inspect} do |#{src ? 'midi' : 'clip'}|",
            *lines.map { |l| "  #{l}" }, 'end', *wires].join("\n")
         end
@@ -118,7 +121,7 @@ module MB
           v = v.round if v.is_a?(Float) && v == v.round && r.is_a?(Range) && [r.begin, r.end].compact.all?(Integer)
           decl = p.with(name: leaf.to_sym, default: p.typed(v))
           text = decl.to_ruby.sub(/\Aparam /, 'param(') + ')'
-          k.cables.reduce(text) { |t, cb| "#{source_text(cb)}.around(#{t}, #{amount_text(cb)})" }
+          k.cables.reject(&:member?).reduce(text) { |t, cb| "#{source_text(cb)}.around(#{t}, #{amount_text(cb)})" }
         end
 
         # A live cable on an inner cell as the `wire` line that makes it.
