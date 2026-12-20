@@ -67,7 +67,7 @@
  * Filters +buffer+ (SFloat, modified in place if marked inplace):
  *   four_pole(buffer, cutoff, resonance, state, sample_rate, k_max,
  *             compensation, drive, mix, curve = 0, drive_mode = 0, clip = 0,
- *             tuning = 0)
+ *             tuning = 0, drive_falls = 0)
  *
  * +cutoff+ (Hz) and +resonance+ (0..1, through the curve and times +k_max+
  * for the loop gain k) are Numerics or NArrays of the buffer's length (read
@@ -82,11 +82,14 @@
  * +tuning+ 0 is the hardware tuning (the cutoff is the frequency the
  * filter would oscillate at), 1..6 the musical tuning for the output taps lp4,
  * lp2, bp2, bp4, hp2, hp4 (fp_tuning_scale in mb_four_pole.h).
+ * +drive_falls+ 0 scales the :input and :stages drive's output by
+ * fp_drive_makeup (about the same level at every drive); 1 lets the level
+ * fall as 1 / drive (before 2026-12-20; the SQ-80 voice).
  */
 static VALUE ruby_four_pole(int argc, VALUE *argv, VALUE self)
 {
-	if (argc < 9 || argc > 13) {
-		rb_raise(rb_eArgError, "wrong number of arguments (given %d, expected 9..13)", argc);
+	if (argc < 9 || argc > 14) {
+		rb_raise(rb_eArgError, "wrong number of arguments (given %d, expected 9..14)", argc);
 	}
 	VALUE buffer = argv[0], cutoff = argv[1], resonance = argv[2], state = argv[3];
 	double rate = NUM2DBL(argv[4]);
@@ -106,6 +109,10 @@ static VALUE ruby_four_pole(int argc, VALUE *argv, VALUE self)
 	int drive_mode = argc > 10 ? NUM2INT(argv[10]) : FP_DRIVE_INPUT;
 	int clip = argc > 11 ? NUM2INT(argv[11]) : FP_CLIP_SOFT;
 	int tuning = argc > 12 ? NUM2INT(argv[12]) : 0;
+	int drive_falls = argc > 13 ? NUM2INT(argv[13]) : 0;
+	if (drive_falls != 0 && drive_falls != 1) {
+		rb_raise(rb_eArgError, "Drive falls must be 0 (makeup) or 1 (falling level)");
+	}
 	if (!fp_tuning_valid(tuning, 0)) {
 		rb_raise(rb_eArgError, "Four-pole tuning must be 0 (hardware) or 1..6 (musical, by output tap)");
 	}
@@ -153,7 +160,7 @@ static VALUE ruby_four_pole(int argc, VALUE *argv, VALUE self)
 	struct mb_fp_args args = {
 		.rate = rate, .k_max = k_max, .comp = comp, .drive = drive,
 		.mix = { m0, m1, m2, m3, m4 },
-		.curve = curve, .drive_mode = drive_mode, .clip = clip, .normalize = 0, .tuning = tuning,
+		.curve = curve, .drive_mode = drive_mode, .clip = clip, .normalize = 0, .tuning = tuning, .drive_falls = drive_falls,
 	};
 	double st[4] = { s0, s1, s2, s3 };
 	long fk = mb_flush_count_read(state, 4);
@@ -562,19 +569,20 @@ static VALUE ruby_phaser(VALUE self, VALUE out, VALUE x, VALUE sweep, VALUE cent
  * Filters +buffer+ (SFloat, modified in place if marked inplace):
  *   diode_ladder(buffer, cutoff, resonance, state, sample_rate, k_max,
  *                compensation, drive, curve = 0, drive_mode = 0, clip = 0,
- *                normalize = 1, tuning = 0)
+ *                normalize = 1, tuning = 0, drive_falls = 0)
  *
  * The arguments are four_pole's without the output mix (the output is the
  * fourth stage); +k_max+ is lp4's (3.9, or 5 with self-oscillation), scaled
  * by DL_SCALE here.  +drive_mode+ 0 (input) or 2 (feedback).  +normalize+
  * 1 matches the compensation and saturation to lp4's (and, with the
  * hardware tuning, the cutoff to lp4's hardware tuning); +tuning+ 0 is the
- * hardware tuning, FP_TUNING_DIODE (7) the musical tuning.
+ * hardware tuning, FP_TUNING_DIODE (7) the musical tuning.  +drive_falls+
+ * as four_pole's (the :input drive's makeup, or none).
  */
 static VALUE ruby_diode_ladder(int argc, VALUE *argv, VALUE self)
 {
-	if (argc < 8 || argc > 13) {
-		rb_raise(rb_eArgError, "wrong number of arguments (given %d, expected 8..13)", argc);
+	if (argc < 8 || argc > 14) {
+		rb_raise(rb_eArgError, "wrong number of arguments (given %d, expected 8..14)", argc);
 	}
 	VALUE buffer = argv[0], cutoff = argv[1], resonance = argv[2], state = argv[3];
 	double rate = NUM2DBL(argv[4]);
@@ -594,6 +602,10 @@ static VALUE ruby_diode_ladder(int argc, VALUE *argv, VALUE self)
 	int clip = argc > 10 ? NUM2INT(argv[10]) : FP_CLIP_SOFT;
 	int normalize = argc > 11 ? NUM2INT(argv[11]) : 1;
 	int tuning = argc > 12 ? NUM2INT(argv[12]) : 0;
+	int drive_falls = argc > 13 ? NUM2INT(argv[13]) : 0;
+	if (drive_falls != 0 && drive_falls != 1) {
+		rb_raise(rb_eArgError, "Drive falls must be 0 (makeup) or 1 (falling level)");
+	}
 	if (!fp_tuning_valid(tuning, 1)) {
 		rb_raise(rb_eArgError, "Diode ladder tuning must be 0 (hardware) or 7 (musical)");
 	}
@@ -635,7 +647,7 @@ static VALUE ruby_diode_ladder(int argc, VALUE *argv, VALUE self)
 	struct mb_fp_args args = {
 		.rate = rate, .k_max = k_max, .comp = comp, .drive = drive,
 		.mix = { 0, 0, 0, 0, 1 },
-		.curve = curve, .drive_mode = drive_mode, .clip = clip, .normalize = normalize, .tuning = tuning,
+		.curve = curve, .drive_mode = drive_mode, .clip = clip, .normalize = normalize, .tuning = tuning, .drive_falls = drive_falls,
 	};
 	double st[4] = { s0, s1, s2, s3 };
 	long fk = mb_flush_count_read(state, 4);

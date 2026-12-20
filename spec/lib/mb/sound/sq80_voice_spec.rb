@@ -38,7 +38,7 @@ RSpec.describe(MB::Sound::SQ80Methods) do
       end
       octaves = mods.reduce(0.0) { |sum, (src, amount)| src.around(sum, amount, curve: :linear) }
       cut = octaves.around(cutoff, 1.oct) * v.brightness
-      drive_opts = drive_mode.to_sym == :input ? { drive: drive, drive_mode: :input } : { drive: drive, drive_mode: :feedback, clip: :soft }
+      drive_opts = drive_mode.to_sym == :input ? { drive: drive, drive_mode: :input, drive_makeup: false } : { drive: drive, drive_mode: :feedback, clip: :soft }
       env4 = v.sq80_env(l1: 63, l2: 54, l3: 46, t1: 2, t2: 30, t3: 42, t4: 32, lv: 36, lv_curve: :exp, second_release: second_release)
       ((osc1 * 0.45 + osc2 * 0.35 + osc3 * env1 * 0.4)
         .lp4(cut.clip(20, 18000), resonance: v.reso(reso), **drive_opts) * env4)

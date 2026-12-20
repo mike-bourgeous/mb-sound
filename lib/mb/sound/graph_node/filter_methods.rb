@@ -270,8 +270,11 @@ module MB
         # sets how strongly (level growing about linearly to ~0.22 peak at 1;
         # Filter::FourPole.self_oscillate_gain), with the drive's saturation
         # (+drive:+ 1 unless given) setting the level.  +drive:+
-        # (nil = linear) is the saturation level (unity gain for small
-        # signals, limited above about 1 / drive), and +drive_mode:+ where it
+        # (nil = linear) adds saturation at about the same level (a saw at
+        # -6 dBFS stays within about 1 dB from 0 to 16; denser or quieter
+        # sounds come out about as loud as that saw once saturated, and a
+        # resonant peak is tamed by it; +drive_makeup: false+ lets the level
+        # fall as 1 / drive, as before 2026-12-20), and +drive_mode:+ where it
         # acts: :input (default; the cascade input), :stages (every stage,
         # OTA style), or :feedback (only the resonance feedback, MS-20
         # style; +clip: :soft+ or :hard), the last two with drive 1 unless
@@ -306,7 +309,7 @@ module MB
         #     play 110.hz.saw.at(0.3).lp4(1200, resonance: 0.1.hz.lfo.triangle.at(0.7..1), self_oscillate: true)
         def lp4(
           cutoff, resonance: nil, quality: nil, mode: :lp4, drive: nil, self_oscillate: false, compensation: nil,
-          resonance_curve: :db, drive_mode: :input, clip: :soft, normalize: true, tuning: :musical
+          resonance_curve: :db, drive_mode: :input, drive_makeup: true, clip: :soft, normalize: true, tuning: :musical
         )
           raise ArgumentError, 'Give lp4 resonance: or quality:, not both' if resonance && quality
 
@@ -322,7 +325,7 @@ module MB
           f = MB::Sound::Filter::FourPole.new(
             mode: mode, drive: drive, self_oscillate: self_oscillate, compensation: compensation,
             resonance_curve: resonance_curve, drive_mode: drive_mode, clip: clip, normalize: normalize,
-            tuning: tuning, sample_rate: sample_rate
+            tuning: tuning, drive_makeup: drive_makeup, sample_rate: sample_rate
           )
           # Musical tuning: each filter's own gain q at the cutoff.  Hardware
           # tuning: the normalized diode ladder takes lp4's knob for a Q (same

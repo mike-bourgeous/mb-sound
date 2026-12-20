@@ -127,7 +127,11 @@ RSpec.describe(MB::Sound::Filter::FourPole) do
       expect { MB::Sound::FastFilter.four_pole(*args, -1) }.to raise_error(ArgumentError, /curve/)
       expect { MB::Sound::FastFilter.four_pole(*args, 0, 3) }.to raise_error(ArgumentError, /Drive mode/)
       expect { MB::Sound::FastFilter.four_pole(*args, 0, 0, 2) }.to raise_error(ArgumentError, /Clip/)
-      expect { MB::Sound::FastFilter.four_pole(*args, 0, 0, 0, 0, 0) }.to raise_error(ArgumentError, /arguments/)
+      expect { MB::Sound::FastFilter.four_pole(*args, 0, 0, 0, 0, 0, 0) }.to raise_error(ArgumentError, /arguments/)
+      expect { MB::Sound::FastFilter.four_pole(*args, 0, 0, 0, 0, 2) }.to raise_error(ArgumentError, /Drive falls/)
+      expect { FP.process_ruby(*args, 0, 0, 0, 0, 2) }.to raise_error(ArgumentError, /Drive falls/)
+      expect { MB::Sound::FastFilter.diode_ladder(noise, 1000, 0.5, [0.0] * 4, 48000, 3.9, 0.375, 1.0, 0, 0, 0, 1, 7, -1) }.to raise_error(ArgumentError, /Drive falls/)
+      expect { FP.diode_process_ruby(noise, 1000, 0.5, [0.0] * 4, 48000, 3.9, 0.375, 1.0, 0, 0, 0, 1, 7, 2) }.to raise_error(ArgumentError, /Drive falls/)
       expect { MB::Sound::FastFilter.four_pole(*args, 0, 0, 0, 7) }.to raise_error(ArgumentError, /tuning/)
       expect { MB::Sound::FastFilter.four_pole(*args, 0, 0, 0, -1) }.to raise_error(ArgumentError, /tuning/)
       expect { FP.process_ruby(*args, 0, 0, 0, 7) }.to raise_error(ArgumentError, /tuning/)
@@ -460,6 +464,81 @@ RSpec.describe(MB::Sound::Filter::FourPole) do
         b = FP.new(cutoff: 500, resonance: 0.9, drive: 2, drive_mode: mode, clip: clip, self_oscillate: true)
         expect(a.dynamic_process(input, cutoff: fc, resonance: 0.9)).to eq(MB::Sound::Kernels.with(:ruby) { b.dynamic_process(input, cutoff: fc, resonance: 0.9) })
         expect(a.state).to eq(b.state)
+      end
+    end
+
+    # The maintainer's hardware test (2026-12-20): turning lp4's drive up
+    # "gets quieter" (a 110 Hz saw at -6 dBFS through lp4(1200) fell from
+    # -11.3 dB RMS at drive 0 to -24.9 at 16, the saturator's output capped
+    # at 1 / drive).  The output makeup keeps it within about 1 dB.
+    describe 'level (drive_makeup)' do
+      let(:saw) {
+        n = 48000
+        Numo::SFloat.cast((Numo::DFloat.new(n).seq * (110.0 / 48000) % 1.0) * 2 - 1) * 0.5
+      }
+
+      def rms_db(out)
+        tail = Numo::DFloat.cast(out[12000..])
+        10 * Math.log10((tail**2).mean)
+      end
+
+      [[:lp4, :input], [:lp4, :stages], [:diode, :input]].each do |mode, drive_mode|
+        it "keeps a -6 dBFS saw within 1 dB from drive 0 to 16 (#{mode}, :#{drive_mode})" do
+          ref = rms_db(FP.new(cutoff: 1200, mode: mode).process(saw))
+          [0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16].each do |d|
+            level = rms_db(FP.new(cutoff: 1200, mode: mode, drive: d, drive_mode: drive_mode).process(saw))
+            expect(level).to be_within(1.0).of(ref), "drive #{d}: #{level.round(2)} dB against #{ref.round(2)}"
+          end
+        end
+      end
+
+      it 'lets the level fall as 1 / drive with drive_makeup: false (the SQ-80 voice)' do
+        ref = rms_db(FP.new(cutoff: 1200).process(saw))
+        expect(rms_db(FP.new(cutoff: 1200, drive: 16, drive_makeup: false).process(saw))).to be < ref - 12
+        expect(FP.new(drive: 16, drive_makeup: false)).not_to be_drive_makeup
+        expect(FP.new.to_s).not_to include('falling')
+        expect(FP.new(drive: 2, drive_makeup: false).to_s).to include('falling')
+      end
+
+      it 'changes no sample up to drive 1, nor with :feedback drive' do
+        [[0.5, :input], [1, :input], [1, :stages], [4, :feedback], [16, :feedback]].each do |d, dm|
+          a = FP.new(cutoff: 900, resonance: 0.7, drive: d, drive_mode: dm).process(saw)
+          b = FP.new(cutoff: 900, resonance: 0.7, drive: d, drive_mode: dm, drive_makeup: false).process(saw)
+          expect(a).to eq(b), "drive #{d} #{dm}"
+        end
+      end
+
+      it 'has a makeup continuous at drive 1 (no step where it starts) and rising with drive' do
+        expect(FP.drive_makeup(1.0)).to eq(1.0)
+        expect(FP.drive_makeup(1.0 + 1e-9)).to be_within(1e-9).of(1.0)
+        gains = [1, 1.5, 2, 4, 8, 16].map { |d| FP.drive_makeup(d) }
+        expect(gains).to eq(gains.sort)
+        expect(20 * Math.log10(FP.drive_makeup(16))).to be_within(0.05).of(13.67)
+      end
+
+      it 'gives identical C and Ruby samples with and without the makeup, live and fixed drives' do
+        input = Numo::SFloat.new(4801).rand(-1.5, 1.5)
+        fc = Numo::SFloat.new(4801).seq(100, 3)
+        res = Numo::SFloat.new(4801).seq(0, 1.0 / 4800)
+        live = Numo::SFloat.linspace(-0.5, 12, 4801)
+        [0, 1].each do |falls|
+          [3.0, live].each do |drive|
+            [0, 1].each do |dm|
+              s1 = [0.0] * 4
+              s2 = [0.0] * 4
+              c = MB::Sound::FastFilter.four_pole(input.dup, fc, res, s1, 48000, 3.9, 0.375, drive, FP::MODES[:lp4], 1, dm, 0, 1, falls)
+              ruby = FP.process_ruby(input.dup, fc, res, s2, 48000, 3.9, 0.375, drive, FP::MODES[:lp4], 1, dm, 0, 1, falls)
+              expect(c).to eq(ruby)
+              expect(s1).to eq(s2)
+            end
+            s3 = [0.0] * 4
+            s4 = [0.0] * 4
+            c = MB::Sound::FastFilter.diode_ladder(input.dup, fc, res, s3, 48000, 3.9, 0.375, drive, 1, 0, 0, 1, 7, falls)
+            ruby = FP.diode_process_ruby(input.dup, fc, res, s4, 48000, 3.9, 0.375, drive, 1, 0, 0, 1, 7, falls)
+            expect(c).to eq(ruby)
+            expect(s3).to eq(s4)
+          end
+        end
       end
     end
   end

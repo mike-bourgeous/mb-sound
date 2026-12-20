@@ -314,7 +314,7 @@ static void pf_fp_read(struct pf_fp_lane *f, VALUE filter, const double *cfg)
 		.rate = rate, .k_max = cfg[0], .comp = cfg[1], .drive = cfg[2],
 		.mix = { cfg[3], cfg[4], cfg[5], cfg[6], cfg[7] },
 		.curve = (int)cfg[8], .drive_mode = (int)cfg[9], .clip = (int)cfg[10], .normalize = (int)cfg[11],
-		.tuning = (int)cfg[13],
+		.tuning = (int)cfg[13], .drive_falls = (int)cfg[14],
 	};
 	f->args = args;
 	f->diode = cfg[12] != 0;
@@ -322,7 +322,7 @@ static void pf_fp_read(struct pf_fp_lane *f, VALUE filter, const double *cfg)
 			args.curve < FP_CURVE_LINEAR || args.curve > FP_CURVE_SELF_OSC_DB ||
 			args.drive_mode < FP_DRIVE_INPUT || args.drive_mode > FP_DRIVE_FEEDBACK || (f->diode && args.drive_mode == FP_DRIVE_STAGES) ||
 			args.clip < FP_CLIP_SOFT || args.clip > FP_CLIP_HARD ||
-			!fp_tuning_valid(args.tuning, f->diode)) {
+			!fp_tuning_valid(args.tuning, f->diode) || (args.drive_falls != 0 && args.drive_falls != 1)) {
 		rb_raise(rb_eArgError, "Bad plan four-pole settings");
 	}
 
@@ -407,7 +407,7 @@ void mb_plan_four_pole_lanes(int lanes, float *const *d, const float *const *a, 
 
 	if (nfp > 0) {
 		struct mb_fp_cache cc[nfp];
-		double pi_over_rate[nfp], fc_max[nfp], inv_drive[nfp];
+		double pi_over_rate[nfp], fc_max[nfp], inv_drive[nfp], makeup[nfp];
 		_Bool driven[nfp];
 		for (size_t j = 0; j < nfp; j++) {
 			const struct mb_fp_args *args = &f[fp_lane[j]].args;
@@ -415,6 +415,7 @@ void mb_plan_four_pole_lanes(int lanes, float *const *d, const float *const *a, 
 			pi_over_rate[j] = M_PI / args->rate;
 			fc_max[j] = args->rate * FP_MAX_CUTOFF_RATIO;
 			inv_drive[j] = args->drive > 0 ? 1.0 / args->drive : 0.0;
+			makeup[j] = mb_fp_makeup(args, args->drive);
 			driven[j] = args->drive > 0;
 		}
 
@@ -443,7 +444,7 @@ void mb_plan_four_pole_lanes(int lanes, float *const *d, const float *const *a, 
 				for (size_t j = 0; j < nfp; j++) {
 					size_t l = fp_lane[j];
 					const struct mb_fp_coef *c = steady[j] ? &cc[j].c : &FC[k * nfp + j];
-					X[k * nfp + j] = mb_fp_step(&f[l].args, c, inv_drive[j], driven[j], X[k * nfp + j], f[l].st);
+					X[k * nfp + j] = mb_fp_step(&f[l].args, c, inv_drive[j], makeup[j], driven[j], X[k * nfp + j], f[l].st);
 					mb_fp_flush_tick(&f[l].fk, f[l].st);
 				}
 			}
