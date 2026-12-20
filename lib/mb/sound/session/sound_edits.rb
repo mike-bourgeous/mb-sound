@@ -178,8 +178,9 @@ module MB
         # A live cable (see GraphNode::Knob::Cable): +source+ moves
         # parameter +path+ around its knob by +amount+, the units picking
         # the curve (+curve:+ overrides), from the next block, without a
-        # re-plan.  One undo step.  Returns the cable's path.
-        def wire_param(path, source, amount, curve: nil)
+        # re-plan.  One undo step.  +start_time+ (whole notes; a scheduled
+        # block's time) lands it then.  Returns the cable's path.
+        def wire_param(path, source, amount, curve: nil, start_time: nil)
           # (by its ends, `lfo.at(400.hz..1600.hz)`: the knob goes to the
           # range's center and the cable's amount is half its span, as in
           # code; ux-test of live knobs M1a)
@@ -211,21 +212,22 @@ module MB
           end
           cable = GraphNode::Knob::Cable.new(name: cname, source: src, amount: amount_knob || amt, curve: curve)
           command("wire #{path.inspect}") {
-            knob_change(k, nil, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
+            knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
             before = k.cables_state
-            change(:wire_param, k.name, nil, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
+            change(:wire_param, k.name, start_time, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
             note_undo_extra(k, before, k.cables_state + [[cable, true, false]])
           }
           Name.join(k.name, cname)
         end
 
         # Takes the live cable at +path+ (:"lead/cutoff/lfo") out: one undo
-        # step.  Returns its path, or raises naming the cables there are.
-        def unwire_param(path)
+        # step; +start_time+ as #wire_param's.  Returns its path, or raises
+        # naming the cables there are.
+        def unwire_param(path, start_time: nil)
           k, cb, cname = cable_at(path)
           command("unwire #{path.inspect}") {
             before = k.cables_state
-            change(:unwire_param, k.name, nil, data: { cable: cname }) { |_t| k.remove_cable(cname) }
+            change(:unwire_param, k.name, start_time, data: { cable: cname }) { |_t| k.remove_cable(cname) }
             note_undo_extra(k, before, before.reject { |c, _, _| c.equal?(cb) })
           }
           Name.join(k.name, cname)

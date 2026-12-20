@@ -107,6 +107,24 @@ RSpec.describe('mute and unmute on a live cable', :aggregate_failures) do
     expect(e.lands.pos).to eq(1)
   end
 
+  # (a scheduled block runs ahead of its time: wire and unwire landed when
+  # it ran, half a beat early here, and the block's unwire raised on its
+  # nil result, so nothing in the block happened)
+  it 'mutes, wires, and unwires from a scheduled block, where the block\'s time lands them' do
+    s = designed
+    run(s) { wire :"lead/cutoff", 0.3.hz.lfo, 1.oct; wire :"lead/filter/drive", 1.hz.lfo, 0.5 }
+    cb = s.knob_named(:"lead/cutoff").cable(:lfo)
+    run(s) { at_bar(2) { mute :"lead/cutoff/lfo"; unwire :"lead/filter/drive/lfo"; wire :"lead/attack", 2.hz.lfo, 0.01 } }
+    s.process_buffer while s.transport.position < 1 && s.frame < 48000 * 3
+    expect(cb.muted?).to eq(false)
+    s.process_buffer
+    expect(cb.muted?).to eq(true)
+    expect(s.knob_named(:"lead/filter/drive").cables).to be_empty
+    expect(s.knob_named(:"lead/attack").cables.map(&:name)).to eq([:lfo])
+    expect(s.journal.changes.select { |x| %i[cable_on unwire_param wire_param].include?(x.kind) }.last(3).map { |x| [x.kind, x.lands.pos] })
+      .to contain_exactly([:cable_on, 1], [:unwire_param, 1], [:wire_param, 1])
+  end
+
   it 'leaves a muted cable muted through COMPARE, also one muted while compared' do
     s = designed
     run(s) { turn :"lead/filter/drive", 2.0; wire :"lead/cutoff", 0.3.hz.lfo, 1.oct; wire :"lead/filter/drive", 1.hz.lfo, 3.db }

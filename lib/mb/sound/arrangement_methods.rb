@@ -685,7 +685,7 @@ module MB
         r = session_command(nil, label: "#{kind} #{paths.map(&:inspect).join(', ')}") { |s, time|
           paths.map { |p| s.cable_on(p, kind == :unmute, at: point.given? ? point : nil, start_time: point.given? ? nil : time) }
         }
-        r.length == 1 ? r.first : r
+        r.is_a?(Array) && r.length == 1 ? r.first : r # (nil in a batch: it runs later)
       end
 
       # Runs a hold or unhold command (see #hold) like #strip_command.
