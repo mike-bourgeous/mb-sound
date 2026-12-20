@@ -795,6 +795,8 @@ module GraphSweep
       ['master :vinyl', ->(c) { c.stereo_sig.master(:vinyl) }],
       ['master :club, air: :dynamic and :band', ->(c) { c.stereo_sig.master(:club, air: :dynamic) + c.stereo_sig.master(:club, air: :band, clip: true) }],
       ['resample and oversample', ->(c) { c.sig.resample(44100) + c.sig.oversample(2) { |n| n.softclip } }],
+      # (live-params-6: a knob read at another rate, inside an oversampled lp4)
+      ['knob inside oversample', ->(c) { c.sig.lp4(MB::Sound::GraphNode::Knob.new(:over, 900, range: 50..4000, curve: :exp)).oversample(2) }],
       ['MixSource (master chain input)', ->(c) { MixFeeder.new(c.stereo_sig) { |mix| mix.softclip.filter(:highpass, cutoff: 50).mixdown } }],
       ['BusTap (bus and track readers; silence outside a Session, see buses_spec)', ->(c) { c.sig.duck(:sweep_drums, only: :kick) + MB::Sound.bus(:sweep_bus).mixdown + c.sig.compress(sidechain: MB::Sound.bus(:sweep_bus)) }],
 
@@ -942,6 +944,14 @@ module GraphSweep
         slot = out.owner_slot
         slot.queue(slot.build(->(x) { x * c.mod(0.2, 0.6) }), 300, mode: :fade, step: 1.0 / 500)
         out
+      }],
+
+      # Cables written in code (live knobs M1a: GraphNode::MapNode, by
+      # around and by a typed at(lo..hi)), in pitch, dB, and linearly
+      ['map node (around, at by its ends)', ->(c) {
+        cut = c.mod(-1, 1).around(c.mod(300, 900), 0.5.oct)
+        c.sig(110).lp4(cut, resonance: 0.3) * c.mod(-1, 1).around(0.5, 3.db) +
+          c.sig(220).lp4(c.mod(-1, 1).at(400.hz..1600.hz)) * c.mod(-1, 1).around(0.2, 0.1)
       }],
 
       # Metadata on every node, inner ones too (metadata-2: metadata never

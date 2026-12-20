@@ -74,8 +74,12 @@ module MB
           # instead (clips and kits of MIDI files).
           FILE_DATA = Set[:midi_clip, :midi_kit].freeze
 
-          def initialize(root, inputs: {}, seeds: false, knobs: {}, knob_nodes: {}, assets: nil, define_racks: false, rack_defs: nil)
+          # +values+ (a Proc of an object and its Call, returning a Call)
+          # puts live values in place of recorded ones: a container's
+          # parameters (live knobs M1a; Session::Container#to_ruby).
+          def initialize(root, inputs: {}, seeds: false, knobs: {}, knob_nodes: {}, assets: nil, define_racks: false, rack_defs: nil, values: nil)
             @root = root
+            @values = values
             @define_racks = define_racks
             @shared_rack_defs = rack_defs
             @assets = assets
@@ -473,6 +477,7 @@ module MB
             return unrecorded(o, indent, arith) unless c
 
             c = live_call(o, c)
+            c = @values.call(o, c) if @values
             if @seeds == :marked && FILE_DATA.include?(c.name)
               # Graph documents keep what a MIDI file gave, not the file
               # (midi-import-1): its clip as events, its kit as clip rows

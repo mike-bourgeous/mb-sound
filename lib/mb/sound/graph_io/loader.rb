@@ -1109,7 +1109,10 @@ module MB
           return @bound[name] if @bound&.key?(name)
           return @knob_nodes[name][0] if @document.params[name][:knob]
 
-          c = @knobs[name].constant.named(name.to_s)
+          # (a param's unit rides on its Constant: `param :fenv, ..., unit: "oct"`
+          # moves a map node's cable in pitch; GraphNode::MapNode.curve_of)
+          unit = @document.params[name][:unit]
+          c = (unit ? @knobs[name].constant(unit: unit) : @knobs[name].constant).named(name.to_s)
           c.param_of = @document # (a named bg player's knob may take it over: TrackKnobs.follow_params)
           (@knob_nodes[name] ||= []) << c
           c

@@ -17,16 +17,39 @@ module MB
         include SampleRateHelper
         node_traits memory: :short
 
+        # Declared parameters (live knobs M1a; see GraphNode::Declared): in a
+        # container each is a cell the filter reads per sample, turned
+        # without a re-plan.  The drive is the saturation level (0 linear;
+        # Filter::FourPole), a cell in the kernel's live-drive mode, kept at
+        # least MIN_LIVE_DRIVE in the modes that always saturate, as #lp4
+        # keeps a live drive.
+        include Declared
+        param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: 0, description: 'Cutoff frequency'
+        param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: 'Resonance (1 at the edge of self-oscillation)'
+        param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
+          description: 'Saturation level: tanh(drive x) / drive (0 linear)',
+          read: -> { @drive || @filter.drive.to_f },
+          write: ->(node) {
+            if @filter.self_oscillate? || @filter.drive_mode != :input
+              node = node.aclip(MB::Sound::Filter::FourPole::MIN_LIVE_DRIVE, Float::INFINITY)
+            end
+            @drive = node.get_sampler
+            check_rate(@drive)
+          }
+
         # The MB::Sound::Filter::FourPole holding the state and options (not
         # +filter+, which is the DSL method that adds another filter).
         def kernel_filter = @filter
 
-        # The cutoff and resonance: numbers or graph nodes.
-        attr_reader :cutoff, :resonance
+        # The cutoff and resonance: numbers or graph nodes.  Given a value
+        # (`lp4(1500).resonance(0.3)`), they say where it goes instead
+        # (Declared.reader_given).
+        def cutoff(*given) = given.empty? ? @cutoff : Declared.reader_given(self, :cutoff, given)
+        def resonance(*given) = given.empty? ? @resonance : Declared.reader_given(self, :resonance, given)
 
         # A live drive (a graph node's sampler branch), or nil for the
         # filter's own drive (a number).
-        attr_reader :drive
+        def drive(*given) = given.empty? ? @drive : Declared.reader_given(self, :drive, given)
 
         # Filters +source+ with +filter+ (a MB::Sound::Filter::FourPole),
         # whose cutoff and resonance are set by +cutoff+ and +resonance+,
@@ -40,9 +63,9 @@ module MB
           @filter = filter
           @filter.sample_rate = @sample_rate if @filter.sample_rate != @sample_rate
 
-          @cutoff = self.class.param(cutoff, 'Cutoff', pitch: true)
-          @resonance = self.class.param(resonance, 'Resonance')
-          @drive = drive.nil? ? nil : self.class.param(drive, 'Drive')
+          @cutoff = self.class.coerce_param(cutoff, 'Cutoff', pitch: true)
+          @resonance = self.class.coerce_param(resonance, 'Resonance')
+          @drive = drive.nil? ? nil : self.class.coerce_param(drive, 'Drive')
           if @drive.is_a?(Numeric)
             @filter.drive = @drive
             @drive = nil
@@ -60,7 +83,7 @@ module MB
         # A parameter as a Float or a graph node's sampler branch.  With
         # +pitch+, a Pitch gives its frequency (a constant, or a node that
         # follows the tuning for Notes).
-        def self.param(value, name, pitch: false)
+        def self.coerce_param(value, name, pitch: false)
           if pitch && value.is_a?(MB::Sound::Pitch) && !value.is_a?(MB::Sound::Tone)
             value = value.constant? ? value.frequency : value.freq
           end
@@ -232,7 +255,9 @@ module MB
 
         # A parameter's value for this buffer: a number, or the node's
         # buffer fitted to +count+ (padded with its last value; a node that
-        # ended keeps its last value).
+        # ended keeps its last value).  A knob that held one number for the
+        # whole buffer gives that number (the double, as the number written
+        # in its place; GraphNode::Held.exact_value, as plans read it).
         def read(key, value, count)
           return value if value.is_a?(Numeric)
 
@@ -241,6 +266,10 @@ module MB
 
           data = data.real if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
           @last[key] = data[-1].to_f
+
+          if data.length >= count && (held = Held.exact_value(value))
+            return held
+          end
 
           if data.length > count
             data = data[0...count]

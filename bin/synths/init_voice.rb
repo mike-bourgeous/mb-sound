@@ -12,6 +12,13 @@
 #       |  sync (OSC2 restarts with OSC1)            |
 #     OSC2 (wave2 morph, tune2 semitones) ----------+
 #
+# The filter's cutoff is its own parameter (live knobs M1a): the cutoff knob
+# with two cables written around it, key tracking (half an octave per
+# octave, `v.keytrack.around(cutoff, 0.5.oct)`) and the filter envelope
+# (`env.around(..., fenv)`, fenv in octaves), so on a track every number of
+# the voice turns live: the panel (`turn :"lead/cutoff", 900.hz`), and one
+# zoom in, the filter named "filter" (`turn :"lead/filter/drive", 2`).
+#
 # - The oscillators read the library's :basic_norm wavetable, scanning sine
 #   (0), triangle (1/3), square (2/3), saw (1): one band-limited
 #   oscillator per morph (mipmapped tables pick their levels by pitch, so
@@ -68,6 +75,10 @@ module MB::Sound
     glide: [0.0, 0.0..2.0, 'Glide between notes in seconds, 0: off'],
   }.freeze
 
+  # Units of the init voice's plain-number knobs, where a cable reads them
+  # (fenv: octaves, so the filter envelope moves the cutoff in pitch).
+  INIT_UNITS = { fenv: 'oct' }.freeze
+
   # The output level: about -20.3 LUFS through the default master on a
   # held-note lead phrase (InitVoice measurement in the script's spec),
   # like the library's other synth presets.
@@ -82,7 +93,9 @@ module MB::Sound
     raise ArgumentError, "Unknown init voice knob#{'s' if bad.length > 1} #{bad.join(', ')} (#{INIT_KNOBS.keys.join(', ')})" unless bad.empty?
     k = INIT_KNOBS.to_h { |name, (default, _, _)|
       v = knobs[name].nil? ? default : knobs[name]
-      [name, (name == :sync ? v.to_i : v.to_f).constant.named(name.to_s)]
+      # (fenv in octaves: the envelope's cable moves the cutoff in pitch;
+      # GraphNode::MapNode picks its curve by the amount's unit)
+      [name, (name == :sync ? v.to_i : v.to_f).constant(unit: INIT_UNITS[name]).named(name.to_s)]
     }
     wave1, wave2, tune2, mix, fm, am, sync = k.values_at(:wave1, :wave2, :tune2, :mix, :fm, :am, :sync)
     cutoff, reso, fenv, fdecay = k.values_at(:cutoff, :reso, :fenv, :fdecay)
@@ -94,9 +107,9 @@ module MB::Sound
       osc2 = f.transpose(tune2).wavetable(:basic_norm, scan: wave2).fm(osc1 * v.freq * fm).sync(osc1, enabled: sync)
         .gain(1 - am + osc1 * am).named('osc2')
       oscs = osc1 * (1 - mix) + osc2 * mix
-      cut = cutoff * 2 ** ((v.number - 60) / 24.0) * v.filter_env(0.002, fdecay, 0, release, depth: fenv)
+      env = v.env(0.002, fdecay, 0, release) # (velocity scales it 0.5..1)
       amp = v.amp_env(attack, decay, sustain, release)
-      oscs.lp4(cut, resonance: reso) * amp * INIT_VOICE_LEVEL
+      oscs.lp4(env.around(v.keytrack.around(cutoff, 0.5.oct), fenv), resonance: reso).named('filter') * amp * INIT_VOICE_LEVEL
     }
   end
 

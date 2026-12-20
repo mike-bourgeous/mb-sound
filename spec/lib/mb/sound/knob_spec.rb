@@ -243,6 +243,27 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
 
     after { session.close }
 
+    # (live-params-6: a knob put under an oversampled filter by knobs
+    # everywhere raised SampleRateSupportError)
+    it 'reads at another rate inside an oversampled graph, holding as its number and following a turn on its own frames' do
+      a = new_session
+      b = new_session
+      k = b.knob(:cut, 1200, range: 20..20000, smooth: 0)
+      a.add(MB::Sound.noise(seed: 3).lp4(1200).oversample(2), name: :x)
+      b.add(MB::Sound.noise(seed: 3).lp4(k).oversample(2), name: :x)
+      expect(render(b, 4000)).to eq(render(a, 4000))
+      b.turn(:cut, 300)
+      moved = render(b, 8000)[4000..]
+      still = render(a, 8000)[4000..]
+      # (a 300 Hz lowpass: far less of the noise than at 1200 Hz)
+      rms = ->(x) { Math.sqrt((Numo::DFloat.cast(x)**2).mean) }
+      expect(rms.(moved)).to be < rms.(still) * 0.7
+      expect(b.knobs[:cut].get_sampler.tap { _1.sample_rate = 96000 }.sample_rate).to eq(96000)
+    ensure
+      a&.close
+      b&.close
+    end
+
     it 'prints knob readers back as knob(:name) in to_ruby' do
       # 2026-10-12: they printed as a free input (`lp4(input)`)
       within(session) do
@@ -326,6 +347,29 @@ RSpec.describe(MB::Sound::GraphNode::Knob) do
       expect(results[0].abs.max).to be > 0.1
       results.each { |r| expect(r).to eq(results[0]) }
     ensure
+      MB::Sound::Plan.lanes = old
+    end
+
+    it "leaves a Synth lane's knob readers alone while the lane sleeps through a whole block" do
+      # research-knobs-s1's idle gap: every sleeping lane advanced its
+      # readers every block (40 reader advances, about 630 Ruby calls, on
+      # an idle designed voice); their next read starts at the knob's next
+      # span anyway, so only a lane waking inside a block advances them
+      old = MB::Sound::Plan.lanes
+      MB::Sound::Plan.lanes = false
+      s = new_session(transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      s.knob(:x, 0.5, smooth: 0)
+      clip = MB::Sound.seq(MB::Sound::C4.n16, *([MB::Sound::Rest.n1] * 8))
+      syn = within(s) { clip.synth(voices: 2) { |v| ((v.hz.asaw * 0.001 + MB::Sound.knob(:x)) * v.env(0.001, 0.05, 0, 0.05)).proc { |x| x } } }
+      s.add(syn, name: :a, on: :now)
+      render(s, 48_000, 800) # (the note, then every lane asleep)
+      expect(syn.skippable_lanes).not_to be_empty
+      advanced = 0
+      allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:advance).and_wrap_original { |m, *a| advanced += 1; m.call(*a) }
+      render(s, 48_000, 800)
+      expect(advanced).to eq(0)
+    ensure
+      s&.close
       MB::Sound::Plan.lanes = old
     end
 

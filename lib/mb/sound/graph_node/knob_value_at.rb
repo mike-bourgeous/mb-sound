@@ -66,7 +66,7 @@ module MB
               end
               return @value if frame.nil? || frame < @next_frame
 
-              memo = pos && @decisions[pos]
+              memo = pos && @decisions&.[](pos)
               return memo if memo
 
               [@segment.dup, @pending.map(&:dup), @value, @next_frame]
@@ -112,9 +112,10 @@ module MB
           # Session for takes.  Returns +value+.
           def decide(pos, value)
             @lock.synchronize {
-              return @decisions[pos] if @decisions.key?(pos)
-              @decisions.shift while @decisions.length >= DECISIONS
-              @decisions[pos] = value
+              d = (@decisions ||= {})
+              return d[pos] if d.key?(pos)
+              d.shift while d.length >= DECISIONS
+              d[pos] = value
             }
             @session&.log_decision(name, pos, value)
             value

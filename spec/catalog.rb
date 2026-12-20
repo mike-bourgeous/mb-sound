@@ -70,7 +70,7 @@ module Catalog
   # aliases are folded into its line), in the order listed.
   GROUPS = {
     'Synthesis and oscillators' => %i[tone freq within phase_table wavetable waveshape ping resonate adsr],
-    'Arithmetic and math' => %i[+ - * / ** coerce at abs aabs real imag arg floor ceil round log log2 log10 ring],
+    'Arithmetic and math' => %i[+ - * / ** coerce at around abs aabs real imag arg floor ceil round log log2 log10 ring],
     'Filters and EQ' => %i[filter lp1 hp1 lp4 diode formant filter_bank peq peq_series bandpass_series hilbert_iir clip_rate inertia smooth derivative integral],
     'Distortion and shaping' => %i[softclip asoftclip clip aclip quantize aquantize decimate crush ease aease shape_db ashape_db chebyshev sample_hold torn_woofer wavesets],
     'Delays, reverb, chorus, tremolo, feedback' => %i[delay feedback_delay multitap haas ping_pong dual_delay tape_echo reverb convolve chorus phaser flanger rotary tremolo freq_shift feedback],

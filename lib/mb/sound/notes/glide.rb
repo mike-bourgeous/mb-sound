@@ -100,6 +100,18 @@ module MB
           MB::Sound::Curve.back_k(overshoot)
         end
 
+        # Declared parameters (live knobs M1a; GraphNode::Declared): the
+        # glide time in seconds (nil for :gm and :length glides: no cell).
+        include GraphNode::Declared
+        param :time, -> { (0.0.seconds..2.0.seconds).at(0.05.seconds) }, role: :time, place: 0, clamp: false,
+          description: 'Glide time between notes',
+          read: -> { @time_node || @seconds },
+          write: ->(n) {
+            @time = n
+            @seconds = nil
+            @time_node = n.get_sampler
+          }
+
         def initialize(stream, time:, legato: false, from: nil, overshoot: nil, shape: nil, cycles: nil, resume: false, notes: nil, sample_rate: 48000, marks: false)
           super(stream, notes: notes, sample_rate: sample_rate, marks: marks)
 

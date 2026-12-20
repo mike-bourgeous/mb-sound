@@ -2511,6 +2511,19 @@ module MB
         device; `unwire midi('jack-keyboard')` takes it out.  A stream of
         the keyboard's input itself (`midi.arp`) can't go back into it:
         `arm :lead, input: midi.arp(:up)` plays it on a track.
+
+        A parameter path and a node make a live cable instead (a sound
+        you are designing, or a named console player): `wire
+        :"lead/cutoff", 0.3.hz.lfo, 1.oct` moves the cutoff an octave each
+        way around its knob, in every voice, from the next block.  By its
+        ends, `wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)` turns
+        the knob to the middle and the amount to half the span.  The units
+        pick the curve: `1.oct` in pitch, `3.db` in dB, plain numbers
+        linearly.  A second cable on the same knob is `lfo[1]`
+        (:"lead/cutoff/lfo[1]"); a cable's amount is a knob too (`turn
+        :"lead/cutoff/lfo.amount", 2.oct`).  `unwire :"lead/cutoff/lfo"`
+        takes it out; `compare :lead` switches live cables off for a
+        listen (help :inspector).
       TEXT
       commands :wire, :unwire, :wires
       note :arrangement
@@ -2941,8 +2954,8 @@ module MB
         pitch and vibrato, the attack (onset, rise, clicks, flat tops,
         perceived pitch), amplitude modulation by band, top-octave
         movement, moving resonances and combs, and a bleed screen (a
-        reason to look, not a verdict); `compare 'orig.wav', fit` gives
-        the L3 distance term by term (`compare 'orig.wav', 'a' => a, 'b'
+        reason to look, not a verdict); `distance 'orig.wav', fit` gives
+        the L3 distance term by term (`distance 'orig.wav', 'a' => a, 'b'
         => b` ranks them); `look 'orig.wav', fit, path: 'x.png'` writes
         waveform, first-50-ms, spectrogram, and top-octave images with
         labeled axes to read before changing a sound.
@@ -2964,7 +2977,7 @@ module MB
         `m.to_ruby`, `m.plot('match.png')`); `sig.convolve('hall.wav')`
         plays the impulse itself.
       TEXT
-      commands :freq_estimate, :peaks, :autocorrelate, :crosscorrelate, :peak_correlation, :analyze_form, :loudness, :analyze, :compare, :look, :reverb_match, :bar_stats, :compare_bars
+      commands :freq_estimate, :peaks, :autocorrelate, :crosscorrelate, :peak_correlation, :analyze_form, :loudness, :analyze, :distance, :look, :reverb_match, :bar_stats, :compare_bars
       note :structure, :analysis, :bar_stats
       see :loudness, :plots
     end
@@ -3265,10 +3278,43 @@ module MB
         an LFO or envelope moves it to, an LFO's shape with a marker at its
         phase, an envelope's playhead; an oscillator with no cheap cycle
         (FM, sync, noise) shows one period of the voice's output.
+
+        A track `design` opens is live all the way in: every number its
+        voice's filters, envelopes, wavetables, glides, and cables hold is
+        a knob by its path, turned at the next block with nothing rebuilt.
+        The panel is the instrument's params (`turn :"lead/cutoff",
+        900.hz`), one zoom in the nodes the code names (`turn
+        :"lead/filter/drive", 2`: the init voice's lp4 is
+        `.named("filter")`) or by their method (`:"lead/env/attack"`; the
+        second lp4 is `lp4[1]`, counting from 0; one lp4 on a stereo
+        signal is one path for both sides), and a cable written in
+        the code has its amount (`:"lead/filter/cutoff/env.amount"` is the
+        init voice's fenv).  A console player is the same (`bg :wah,
+        ...`, then `turn :"wah/lp4/resonance", 0.5`).  `wire
+        :"lead/cutoff", 0.3.hz.lfo, 1.oct` patches an LFO around a knob
+        (any knob: `wire :cut, ...`; the units pick the curve: octaves in
+        pitch, dB in dB, plain numbers linearly; `unwire :"lead/cutoff/lfo"`
+        takes it out).
+        `compare :lead` puts your edits at the sound's definition and live
+        cables off, and back again (`compare :"lead/filter"` one section,
+        `except:` keeps some); `revert :"lead/fenv"` (or `revert :lead`)
+        goes back to the definition; `update! :lead` makes your edits the
+        definition.  On the control surface: hold COMPARE, REVERT on a
+        column, REV ALL, and hold SAVE to write.  `ruby :lead` prints the
+        voice as code with every value in place (its panel as `param`
+        lines); run it from your file and the track plays it, keeping your
+        edits to the panel and named nodes (a number the new code changes
+        is the code's; what it couldn't keep is listed with the line that
+        puts it back).
       TEXT
-      commands :design, :ui, :knob, :turn, :learn, :bind
+      commands :design, :ui, :knob, :turn, :learn, :bind, :compare, :revert, :update!, :param, :wire, :unwire
       note :sound_design_ui
       see :ui, :knobs, :cue, :presets
+      example 'a live cable around a knob' do
+        knob :try_cut, (100.hz..8000.hz).at(600.hz)
+        bg :try, 55.hz.saw.at(-14.db).lp4(knob(:try_cut), resonance: 0.3)
+        wire :try_cut, 0.3.hz.lfo, 1.oct
+      end
     end
 
     Help.topic :hand_tune, 'Hand-tuning a fitted sound', group: :look do

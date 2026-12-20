@@ -52,6 +52,9 @@ module MB
             raise ArgumentError, "Track names are Symbols (got #{name.inspect})" unless name.is_a?(Symbol)
             session = Session.current
             arr = session.arrangement
+            # (the track under your hands is a container: its numbers are
+            # cells you turn by path; live knobs M1a, Session::Containers)
+            session.container_track!(name)
             clip, instrument = split(values)
             existing = arr.tracks[name]
             created = existing.nil?

@@ -1,0 +1,89 @@
+# DESIGN's keys on a designed track (live knobs M1a, plan.md section 4 "On
+# the unit"): hold COMPARE flips the sound's edits to its definition and
+# back, A/B latches it, REVERT on a column and REV ALL revert, SAVE held
+# writes the edits into the definition (update!), each a journaled console
+# line.  A real Session and SessionSide; the model on a virtual clock.
+RSpec.describe('DESIGN keys on a designed track', :aggregate_failures) do
+  let(:now) { [10.0] }
+  let(:clock) { -> { now[0] } }
+  let(:profile) { MB::Sound::BControl::Profile.new }
+  let(:model) { MB::Sound::Surface::Model.new(profile.controls, shift: :user4, quiet: 0.5, guard: 0.25, clock: clock, sink: ->(*) {}) }
+
+  before do
+    @sessions = []
+    allow(MB::Sound::UI).to receive(:show).and_return(nil)
+    allow(MB::Sound::UI).to receive(:off).and_return(nil)
+    allow(MB::Sound::UI::Design).to receive(:terminal?).and_return(true)
+  end
+
+  after do
+    MB::Sound::UI::Inspect.target = nil
+    MB::Sound::UI::Design.instance_variable_set(:@open, false)
+    MB::Sound::UI::Design.instance_variable_set(:@last, nil)
+    @sessions.each(&:close)
+    MB::Sound.rewind
+  end
+
+  def at(m, t)
+    now[0] = t
+    model.tick(t)
+    m.tick(t)
+  end
+
+  def press(id)
+    model.input(id, :press)
+    yield if block_given?
+    model.input(id, :release)
+  end
+
+  it 'compares, reverts, and writes through the container' do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false))
+    @sessions << s
+    MB::Sound::Session.with_context(session: s) { MB::Sound.design(:lead, MB::Sound.seq(MB::Sound::A3).n8.loop) }
+    4.times { s.process_buffer }
+    MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"lead/cutoff", 900.hz); MB::Sound.turn(:"lead/filter/drive", 2.0) }
+    2.times { s.process_buffer }
+    side = MB::Sound::Surface::SessionSide.new(s)
+    out = []
+    m = MB::Sound::Surface::Mapper.new(model, side, track: :lead, worker: false, clock: clock, out: ->(t) { out << t })
+    cutoff = s.knob_named(:"lead/cutoff")
+    drive = s.knob_named(:"lead/filter/drive")
+    expect(side.diff(:lead).keys).to include(:"lead/cutoff", :"lead/filter/drive")
+    expect(side.idle_actions(:lead)).to be_nil
+
+    press(:lower3) do
+      s.process_buffer
+      expect(cutoff.value).to eq(1200.0)
+      expect(drive.value).to eq(0.0)
+      expect(model.led_state(:lower3)).to eq(:on)
+    end
+    s.process_buffer
+    expect(cutoff.value).to eq(900.0)
+    expect(drive.value).to eq(2.0)
+
+    press(:lower6) # (A/B latched)
+    s.process_buffer
+    expect(cutoff.value).to eq(1200.0)
+    press(:lower6)
+    s.process_buffer
+    expect(cutoff.value).to eq(900.0)
+
+    model.input(:lower7, :press) # (SAVE held: WRITE)
+    at(m, 10.6)
+    at(m, 11.05)
+    model.input(:lower7, :release)
+    expect(drive.cell.defined).to eq(2.0)
+    expect(drive.edited?).to eq(false)
+    expect(m.message.to_s).to include('update! :lead')
+
+    MB::Sound::Session.with_context(session: s) { MB::Sound.turn(:"lead/filter/drive", 4.0) }
+    s.process_buffer
+    press(:lower5) # (REV ALL)
+    s.process_buffer
+    expect(drive.value).to eq(2.0)
+    lines = s.journal.changes.map(&:line).compact
+    expect(s.journal.changes.count { |e| e.kind == :turn && e.data.is_a?(Hash) && e.data[:compare] }).to be >= 8
+    expect(lines).not_to be_nil
+  end
+end

@@ -108,7 +108,27 @@ module MB
               env.fetch(operand)
             end
           end
+
+          # The number +operand+ (a Value) holds in this block (a held
+          # param's, see Param#held?; FastPlan's REG_HELD), or nil: the
+          # mirror's side of what operands that take a number read.
+          def held_number(env, operand)
+            held = env[HELD]
+            held && held[operand]
+          end
+
+          # A parameter an op takes as a number or a register: a Const's
+          # number, a held param's number (#held_number), else its buffer.
+          def number_or_buffer(env, operand)
+            return operand.parts[0] if operand.is_a?(Const)
+
+            held_number(env, operand) || env.fetch(operand)
+          end
         end
+
+        # The key of Program#run_ruby's env under which held params' numbers
+        # are (a Hash of Value => Float; see Base#held_number).
+        HELD = :held
 
         # A boundary input: a node outside the region (or one the region
         # mustn't fuse), read through the handles the region's nodes already
@@ -164,10 +184,18 @@ module MB
             super(dst, node)
             @constant = constant
             @index = index
+            @held = dst.real? && GraphNode::Held.exact?(constant)
+          end
+
+          # True if the number this param holds over a block is read as that
+          # number (the double) by operands that take a number (a knob; see
+          # GraphNode::Held.exact?): its register is REG_HELD.
+          def held?
+            @held
           end
 
           def expression
-            "param #{@index}: #{Plan.node_label(@constant)} (#{@constant.value_string})"
+            "param #{@index}: #{Plan.node_label(@constant)} (#{@constant.value_string})#{' held' if @held}"
           end
 
           def opcode
@@ -239,6 +267,32 @@ module MB
 
           def numo(out, b)
             out * b
+          end
+        end
+
+        # A length in seconds as samples (+a+ times the sample rate +b+, a
+        # Const): Mul's float product, and for a held param (Param#held?)
+        # the held number times the rate, in double, so an envelope reads a
+        # holding knob's time exactly as Length::Source#constant_samples
+        # reads a number (Envelope#plan_length).  Not a Mul, so folds and
+        # ScaleMatch leave it alone.
+        class LengthSamples < Binary
+          def initialize(dst, node, a, b)
+            super
+            raise ArgumentError, 'A length scale is a real Value times a Const' unless a.is_a?(Value) && a.real? && b.is_a?(Const) && b.real?
+          end
+
+          def symbol = '*'
+          def opcode = :length_samples
+
+          def numo(out, b)
+            out * b
+          end
+
+          def run_ruby(env, count)
+            super
+            h = held_number(env, @a)
+            env[HELD][@dst] = h * @b.parts[0] if h
           end
         end
 

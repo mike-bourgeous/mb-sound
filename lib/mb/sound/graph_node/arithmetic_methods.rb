@@ -53,6 +53,23 @@ module MB
           Multiplier.new([self, other], sample_rate: self.sample_rate)
         end
 
+        # Moves +base+ by this node times +amount+, the units picking the curve.
+        #
+        # A cable (live knobs M1a; a GraphNode::MapNode): an amount in
+        # octaves moves in pitch (`base * 2 ** (self * octaves)`), in dB in
+        # dB, and a plain or Hz amount linearly (`base + self * amount`);
+        # +curve:+ (:linear, :pitch, :db) overrides.  A track's knob passed as
+        # the base is the parameter's knob, and the amount is a knob of its
+        # own in a track (:"lead/cutoff/lfo.amount"), so both turn live.
+        # `at(400.hz..1600.hz)` makes the same node from its ends.
+        #
+        #     110.hz.saw.lp4(0.3.hz.lfo.around(800.hz, 1.oct))          # 400..1600 Hz
+        #     v.hz.saw.lp4(v.env(0.01, 0.4, 0, 0.3).around(600.hz, 3.oct))
+        #     sig * 4.hz.lfo.around(-6.db, 3.db)                         # tremolo in dB
+        def around(base, amount, curve: nil)
+          MapNode.new(self, base: base, amount: amount, curve: curve)
+        end
+
         # Scales this node by a number or node, or maps -1..1 onto a Range.  The
         # meaning Tone#at gives full-scale signals: a number or a graph node
         # multiplies (`self * amplitude`), and a Range `a..b` maps -1..1 onto it
@@ -67,6 +84,9 @@ module MB
         def at(amplitude)
           case amplitude
           when Range
+            mapped = MapNode.at_range(self, amplitude)
+            return mapped if mapped
+
             lo, hi = amplitude.begin, amplitude.end
             unless lo.is_a?(Numeric) && hi.is_a?(Numeric) && lo.real? && hi.real?
               if lo.is_a?(Sequence::Duration) || hi.is_a?(Sequence::Duration)

@@ -68,7 +68,26 @@ module MB
       #     wire :keys, riff.stream.echo(1.n8, 3, pitch: 7.st), on: :bar
       #     wire midi('jack-keyboard')              # into the keyboard's input
       #     wire midi('jack-keyboard').arp(:up, 16) # arpeggiated
-      def wire(name = nil, stream = nil, monitor: true, at: nil, on: nil, in: nil)
+      #
+      # A parameter path and a graph node make a live cable (live knobs
+      # M1a): the node moves the parameter around its knob by +amount+,
+      # the units picking the curve (`1.oct` in pitch, `3.db` in dB, plain
+      # and Hz amounts linearly; +curve:+ overrides), from the next block,
+      # broadcast to every voice.  Its amount is a parameter of its own
+      # (:"lead/cutoff/lfo.amount").  An edit: COMPARE switches it off,
+      # REVERT removes it, `update!` keeps it.  One undo step.  By its
+      # ends (`lfo.at(400.hz..1600.hz)`, no amount), the knob turns to the
+      # range's middle and the amount is half its span.  A second cable on
+      # one knob is `lfo[1]`.
+      #
+      #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
+      #     wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)
+      #     unwire :"lead/cutoff/lfo"
+      def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
+        name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
+        if name.is_a?(Symbol) && stream.respond_to?(:sample) && (name.to_s.include?('/') || !amount.nil?)
+          return session_command(nil, label: "wire #{name.inspect}") { |s, _t| s.wire_param(name, stream, amount, curve: curve) }
+        end
         if stream.nil? && (target = keyboard_wire_target(name, 'wire'))
           return target == :refused ? nil : keyboard_wire(target)
         end
@@ -83,6 +102,17 @@ module MB
       # into the keyboard's input out (see #wire); bare `unwire` leaves
       # those.
       def unwire(*names, at: nil, on: nil, in: nil)
+        # (a live cable's path, :"lead/cutoff/lfo": see #wire)
+        # (a cable's path typed as a String; other Strings name keyboard sources)
+        names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(Session::Name[n].owner) ? n.to_sym : n }
+        cables, names = names.partition { |n|
+          n.is_a?(Symbol) && n.to_s.include?('/') && !Session.current.arrangement.tracks[n] &&
+            (n.to_s.count('/') >= 2 || Session.current.knob_named(n.to_s.rpartition('/').first.to_sym)&.cable(n.to_s.rpartition('/').last))
+        }
+        unless cables.empty?
+          r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}") { |s, _t| cables.map { |c| s.unwire_param(c) } }
+          return r.length == 1 ? r.first : r if names.empty?
+        end
         keyboard, tracks = names.partition { |n| !n.is_a?(Symbol) && !n.is_a?(Array) }
         unless keyboard.empty?
           r = keyboard_unwire(keyboard)

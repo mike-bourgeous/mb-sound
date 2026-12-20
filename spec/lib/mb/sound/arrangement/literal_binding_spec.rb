@@ -707,20 +707,21 @@ RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
       MB::Sound.bg(:growl, MB::Sound.seq(MB::Sound::E3, MB::Sound::G3).n4.loop)
     end
     4.times { s.process_buffer }
-    MB::Sound::Session.with_context(session: s) { MB::Sound.bind(:growl, filter_env: :attack, on: :now) }
+    # (the init voice's filter envelope is `v.env(...)` since live knobs M1a)
+    MB::Sound::Session.with_context(session: s) { MB::Sound.bind(:growl, env: :attack, on: :now) }
     20.times { s.process_buffer }
-    expect(s.knobs.keys).to include(:"growl/filter_env_attack")
-    expect(s.knobs[:"growl/attack"].value).not_to eq(s.knobs[:"growl/filter_env_attack"].value) # (the amp env's own knob, untouched)
+    expect(s.knobs.keys).to include(:"growl/env_attack")
+    expect(s.knobs[:"growl/attack"].value).not_to eq(s.knobs[:"growl/env_attack"].value) # (the amp env's own knob, untouched)
     tr = s.arrangement.tracks[:growl]
-    expect(tr.patch.literal_bindings.map { |b| b.respond_to?(:knob) ? b.knob : b }.inspect).to include('filter_env_attack')
+    expect(tr.patch.literal_bindings.map { |b| b.respond_to?(:knob) ? b.knob : b }.inspect).to include('env_attack')
 
     # The inspector offers the same knob and says so on the line
     roots = MB::Sound::UI::Inspect.roots(s.ui_graphs[:growl])
-    env = described_class.nodes(roots).find { |n| n.is_a?(MB::Sound::Envelope) && (described_class.target(roots, n, :sustain) rescue nil)&.call_name == :filter_env }
+    env = described_class.nodes(roots).find { |n| n.is_a?(MB::Sound::Envelope) && (described_class.target(roots, n, :sustain) rescue nil)&.call_name == :env }
     t = described_class.target(roots, env, :sustain)
     name, qualified = described_class.knob_name(:growl, t, roots)
-    expect([name, qualified]).to eq([:"growl/filter_env_sustain", true])
-    expect(described_class.line(:growl, t, as: name)).to eq('bind :growl, filter_env: :sustain, as: :"growl/filter_env_sustain"')
+    expect([name, qualified]).to eq([:"growl/env_sustain", true])
+    expect(described_class.line(:growl, t, as: name)).to eq('bind :growl, env: :sustain, as: :"growl/env_sustain"')
   end
 
   # take-friction-2 (the maintainer's note of 2026-12-13: "this said it

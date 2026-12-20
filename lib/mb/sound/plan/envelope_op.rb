@@ -59,12 +59,17 @@ module MB
             @envelope.plan_shapes
           end
 
+          # (times, the hold, curves, and levels from a holding knob read as
+          # its number, times snapped as numbers are, as in C; inputs as
+          # their buffers)
           def run_ruby(env, count)
             val = ->(v) { v.is_a?(Const) ? v.value.to_f : (v.nil? ? nil : env.fetch(v)) }
+            par = ->(v) { v.is_a?(Value) && (h = held_number(env, v)) ? h : val.(v) }
+            time = ->(v) { v.is_a?(Value) && (h = held_number(env, v)) ? MB::Sound::Length.snap(h) : val.(v) }
             out = Numo::SFloat.zeros(count)
             MB::Sound::Envelope.process_ruby(
               out, @envelope.plan_state,
-              @times.map(&val), @curves.map(&val), @levels.map(&val), val.(@hold),
+              @times.map(&time), @curves.map(&par), @levels.map(&par), time.(@hold),
               INPUTS.map { |k| val.(@inputs[k]) }, config, shapes
             )
             env[@dst] = out

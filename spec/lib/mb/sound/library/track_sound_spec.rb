@@ -164,6 +164,34 @@ RSpec.describe MB::Sound::Library::TrackSound do
     end
   end
 
+  # (live knobs M1a's UX test, bug 5: the save's rebuild printed ":lead
+  # kept your edit: filter/drive 1.99526" and started unnamed nodes' edits
+  # fresh, as a re-run of new code does)
+  it 'saves a designed track quietly, its edits playing on, and says what the entry leaves out' do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false))
+    @sessions << s
+    s.container_track!(:lead)
+    MB::Sound::Session.with_context(session: s) do
+      MB::Sound.track(:lead, MB::Sound::L.inst.init)
+      MB::Sound.bg(:lead, clip.())
+      run(s, 2)
+      MB::Sound.turn(:"lead/filter/drive", 6.db, smooth: 0)
+      MB::Sound.turn(:"lead/env/attack", 0.01, smooth: 0)
+      MB::Sound.turn(:"lead/cutoff", 700.hz, smooth: 0)
+      MB::Sound.wire(:"lead/filter/drive", 1.hz.lfo, 3.db)
+      run(s, 2)
+      expect { MB::Sound.save(:lead_tuned, :lead) }.to output(
+        /\ASaved lead_tuned \(preset :init tuned: cutoff\) to .*; not in it: env\/attack, filter\/drive, filter\/drive\/lfo \(inner edits and live cables play on here\)\n\z/
+      ).to_stdout
+      run(s, 2)
+      expect(described_class.entry(:lead).name).to eq(:lead_tuned)
+      expect(s.knob_named(:"lead/env/attack").value).to eq(0.01) # (an unnamed node's edit too: the entry plays what played)
+      expect(s.knob_named(:"lead/filter/drive").value).to be_within(1e-9).of(6.db.to_f)
+      expect(s.knob_named(:"lead/filter/drive").cable(:lfo)).not_to be_nil
+    end
+  end
+
   it 'steps to the next and previous entries of a kind on a shelf, wrapping around' do
     e = MB::Sound::L.inst.clean_reese
     list = lib.index.entries(kind: :instrument, shadowed: true).select { |x| x.shelf.name == e.shelf.name }.uniq { |x| [x.family, x.name] }.sort_by { |x| [x.name.to_s, x.family.to_s] }

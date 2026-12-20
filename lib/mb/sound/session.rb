@@ -23,6 +23,9 @@ require_relative 'session/clip_swaps'
 require_relative 'session/scheduler'
 require_relative 'session/graph_view'
 require_relative 'session/knobs'
+require_relative 'session/containers'
+require_relative 'session/container_printer'
+require_relative 'session/sound_edits'
 require_relative 'session/clocks'
 require_relative 'session/gestures'
 require_relative 'session/decisions'
@@ -97,6 +100,8 @@ module MB
       include Seeks
       include GraphView
       include Knobs
+      include Containers
+      include SoundEdits
       include Clocks
       include Gestures
       include Decisions
@@ -480,6 +485,7 @@ module MB
         init_faders
         init_undo
         init_knobs
+        init_containers
         init_clocks
         @smoothed_gestures = Gestures::Smoothed.new
         @replayed_gestures = nil

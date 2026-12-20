@@ -744,6 +744,17 @@ module MB
       alias tone hz
       alias pitch hz
 
+      # Key tracking as a source: the held note's distance from C4 in
+      # octaves, (note - 60) / 12, so a cable of 1 octave follows the keys
+      # fully and 0.5 octave half as much (live knobs M1a; the maintainer's
+      # name, 2026-12-19).  The same node every call (and #mod_sum's
+      # :key).
+      #
+      #     v.hz.saw.lp4(v.keytrack.around(800.hz, 0.5.oct))   # half an octave per octave
+      def keytrack
+        memo(:key_octaves) { ((number - 60.0) * (1.0 / 12)).named('key octaves') }
+      end
+
       # A filter cutoff in Hz following the notes (a Notes::Cutoff), for
       # GraphNode#filter's +cutoff:+: +base+ (Hz, a Pitch, or a node) ×
       # brightness (CC 74, ±2 octaves around 64; GM, on unless +gm: false+
@@ -1322,7 +1333,7 @@ module MB
         case source
         when :velocity, :vel then velocity
         when :velocity_x, :vel_x then memo(:velocity_x) { (velocity * velocity).named('velocity²') }
-        when :key, :keyboard then memo(:key_octaves) { ((number - 60.0) * (1.0 / 12)).named('key octaves') }
+        when :key, :keyboard then keytrack
         when :wheel, :mod then mod
         when :pressure, :channel_pressure then pressure
         when :poly_pressure, :key_pressure then poly_pressure

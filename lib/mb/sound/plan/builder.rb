@@ -169,6 +169,13 @@ module MB
           binary(Op::Mul, a, b)
         end
 
+        # A length in seconds +a+ (a real Value) as samples at +rate+ (see
+        # Op::LengthSamples).
+        def length_samples(a, rate)
+          a, b = operands(a, rate)
+          emit(Op::LengthSamples.new(value(:real), node, a, b))
+        end
+
         # a + b (see Op::Add).
         def add(a, b)
           binary(Op::Add, a, b)

@@ -56,9 +56,29 @@ module MB
         k
       end
 
-      # Lists the knobs: name => "800 Hz (100..8000 exp) cc74".
-      def knobs
-        Session.current.knob_info
+      # Lists the knobs: name => "800 Hz (100..8000 exp) cc74".  With a
+      # sound's name (a track, a player), or a section's path, only its
+      # knobs:
+      #
+      #     knobs :lead
+      #     knobs :"lead/filter"
+      def knobs(name = nil)
+        info = Session.current.knob_info
+        return info if name.nil?
+
+        path = Session::Container.normal(name)
+        mine = info.select { |k, _| k.to_s.start_with?("#{path}/") }
+        # (a section of a sound you are designing: every path under it,
+        # the panel's knobs it reads included: lead/filter/cutoff)
+        owner, rest = path.split('/', 2)
+        if rest && (c = Session.current.container?(owner.to_sym))
+          under = c.entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rest}/") }
+          mine = under.to_h { |e| [Session::Name.join(owner, e.path), info[e.knob.name]] }.compact.merge(mine)
+        end
+        return mine unless mine.empty?
+
+        owners = info.keys.filter_map { |k| n = Session::Name[k]; n.owner unless n.plain? }.uniq
+        raise ArgumentError, "knobs #{name.to_sym.inspect}: no knobs under #{name.to_sym.inspect}#{GraphIO.suggest(name.to_sym.inspect, owners.map(&:inspect))} (knobs lists them all)"
       end
 
       # Turns knob +name+ (see Session::Knobs#turn): to a number (right
@@ -83,6 +103,7 @@ module MB
       #
       #     turn :kick, tune: 48.2, decay: 0.41
       def turn(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, follow: nil, smooth: nil, **keys)
+        name = name.to_sym if name.is_a?(String) # (a path typed as a String: "lead/cutoff")
         point = LaunchPoint.of(binding) or return nil
         if (pairs = track_turn(name, value, keys))
           raise ArgumentError, "turn #{name.inspect}, #{keys.keys.first}: ...: follow: turns one knob (give each knob its node: turn #{name.inspect}, #{keys.keys.first}: node)" unless follow.nil?
@@ -108,6 +129,78 @@ module MB
         }
       end
       alias move turn
+
+      # A parameter of the sound a track's code builds (live knobs M1a):
+      # its front panel, as a graph document's `param` lines are (and with
+      # their arguments: a value or a ranged value, +description:+,
+      # +unit:+, ...).  In a track's code it is the track's knob
+      # :"lead/cutoff" (made at the value, kept through a re-run of the
+      # code unless the code changes the number), read where the code
+      # passes it; elsewhere a number that plays the same.  `ruby :lead`
+      # prints a designed track's code with these lines.
+      #
+      #     track :lead do |midi|
+      #       cutoff = param :cutoff, (20.0..20000.0).at(1200.0)
+      #       synth(midi) { |v| v.hz.saw.lp4(v.keytrack.around(cutoff, 0.5.oct)) * v.amp_env }
+      #     end
+      def param(name, value, **options)
+        raise ArgumentError, "param names a parameter with a Symbol and gives its value: param :cutoff, (20.0..20000.0).at(1200.0) (got #{name.inspect})" unless name.is_a?(Symbol)
+        decl = MB::Sound::Param.declare(name, value, **options)
+        track, session = Arrangement::TrackKnobs.current
+        k = session && Arrangement::TrackKnobs.knob_for(session, track, decl)
+        # (the knob itself: each node reading it takes a reader of its own,
+        # as a graph document's param uses do, so a synth's lanes don't
+        # share a Tee of one reader, which would let idle lanes sleep and
+        # sound otherwise)
+        return k if k
+
+        number = MB::Sound::Param.magnitude(decl.default).to_f
+        (decl.unit ? number.constant(unit: decl.unit) : number.constant).named(name.to_s)
+      end
+
+      # COMPARE (live knobs M1a; the maintainer's word, 2026-12-18): the
+      # edits of a sound you are designing (+name+: a track `design`
+      # opened or a named console player, :lead; a section, :"lead/filter";
+      # one parameter) at their definition, its live cables off; again,
+      # back to the edits.  +except:+ leaves parameters as they are.  A
+      # preview: in the journal and takes, never an undo step.  Returns a
+      # line.
+      #
+      #     compare :lead                          # and again to return
+      #     compare :"lead/filter"                 # one section
+      #     compare :lead, except: :"lead/cutoff"  # every edit but one
+      def compare(name = nil, *rest, except: nil, **kwargs)
+        name = name.to_sym if name.is_a?(String) && rest.empty? && kwargs.empty?
+        unless name.nil? || (name.is_a?(Symbol) && rest.empty? && kwargs.empty?)
+          # (analysis's compare is `distance` since live knobs M1a)
+          raise ArgumentError, "compare flips a sound's edits (compare :lead); to measure how far sounds are apart, distance #{[name, *rest].map(&:inspect).join(', ')}"
+        end
+        name ||= UI::Design.last or raise ArgumentError, 'compare names a sound you are designing: compare :lead'
+        Session.current.compare_sound(name, except: except)
+      end
+
+      # REVERT: puts the parameters of +names+ (sounds, sections, or
+      # parameters; see #compare) back to their definition and takes out
+      # their live cables.  One undo step.  Returns a line.
+      #
+      #     revert :"lead/fenv"
+      #     revert :lead
+      def revert(*names)
+        names = [UI::Design.last].compact if names.empty?
+        raise ArgumentError, 'revert names a sound or a parameter: revert :lead, revert :"lead/cutoff"' if names.empty?
+        session_command(nil, label: "revert #{names.map(&:inspect).join(', ')}") { |s, _t| s.revert_sound(*names) }
+      end
+
+      # `update!` (WRITE on the unit; the maintainer's name, 2026-12-18):
+      # the edits of +name+ (a sound or a section) become its definition,
+      # the values COMPARE and REVERT return to and a re-run of its code
+      # keeps; with +values+, turns those first (`update! :lead, cutoff:
+      # 600.hz`).  It changes the definition in the session; `save` keeps it
+      # in the library.  One undo step.  Returns a line.
+      def update!(name = nil, **values)
+        name ||= UI::Design.last or raise ArgumentError, 'update! names a sound: update! :lead'
+        session_command(nil, label: "update! #{name.inspect}") { |s, _t| s.update_sound!(name, **values) }
+      end
 
       # Makes a recorded knob gesture (a held key in the racks pane: the
       # last one, or the last on knob +name+) its fitted curve on purpose:
@@ -236,9 +329,17 @@ module MB
       end
 
       def knob_name(name)
+        name = name.to_sym if name.is_a?(String)
         k = ValueSource.knob_of(name)
         return k.name if k
-        (name.is_a?(Symbol) && Session.current.full_knob_name(name)) || name
+        s = Session.current
+        # (a container's parameter path: :"wah/lp4[0]/resonance", or one
+        # naming the panel's knob, :"lead/filter/cutoff"; live knobs M1a)
+        if name.is_a?(Symbol) && name.to_s.include?('/') && !s.knob_named(name)
+          k = (s.param_knob(name) rescue nil)
+          return k.name if k
+        end
+        (name.is_a?(Symbol) && s.full_knob_name(name)) || name
       end
 
       # Points knobs at the session's MIDI input (see

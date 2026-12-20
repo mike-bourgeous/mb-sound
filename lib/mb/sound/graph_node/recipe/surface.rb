@@ -48,8 +48,8 @@ module MB
               reason: 'readers, state, and plumbing (the setters that chain are recorded)',
               names: %i[
                 at_rate attack attack_time choke decay decay_time gate hold kernel_config level level_of lift loop_node
-                names octaves preset_name release release_node release_time reset retrigger_mode retrigger_peak segment_names
-                segments stage sustain sustain_level time trigger velocity velocity_high velocity_low velocity_peak
+                names octaves preset_name release release_node release_time reset restore_state retrigger_mode retrigger_peak
+                segment_names segments stage sustain sustain_level time trigger velocity velocity_high velocity_low velocity_peak
                 velocity_scale
               ],
             },

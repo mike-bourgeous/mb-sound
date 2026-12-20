@@ -125,6 +125,23 @@ module MB
       include GraphNode::SampleRateHelper
       node_traits memory: :short, idle_check: :sleep_ready?
 
+      # Declared parameters (live knobs M1a; GraphNode::Declared): the
+      # attack, decay, and release times and the sustain level of an ADSR
+      # envelope, as given (a NoteEnvelope's times before GM2 scaling).  In
+      # a container each is a cell the envelope reads (times as nodes of
+      # seconds, through the GM2 scaling a NoteEnvelope applies).  A
+      # multi-segment envelope declares none of them here (nil: no cell);
+      # its segments become a family later (plan.md M5).
+      include GraphNode::Declared
+      param :attack, -> { (0.0001.seconds..10.0.seconds).at(0.01.seconds) }, role: :time, clamp: false, place: 0,
+        description: 'Attack time', read: -> { declared_time(0) }, write: ->(n) { set_time(@names[0], n) }
+      param :decay, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: 1,
+        description: 'Decay time', read: -> { declared_time(1) }, write: ->(n) { set_time(@names[1], n) }
+      param :sustain, -> { (0.0..1.0).at(0.7) }, role: :level, place: 2, description: 'Sustain level (of the peak)',
+        read: -> { multi? ? nil : @levels[@names[@release_node - 1]] }, write: ->(n) { set_level(@names[@release_node - 1], n) }
+      param :release, -> { (0.0001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, place: 3,
+        description: 'Release time', read: -> { declared_time(@release_node) }, write: ->(n) { set_time(@names[@release_node], n) }
+
       # Seconds a choke takes to release to 0 (linearly).
       CHOKE_TIME = 0.003
 
@@ -1521,8 +1538,8 @@ module MB
         times, curves, levels, inputs, config, _hold, shapes = args
         @names.each_with_index do |s, i|
           times[i] = read_length(s, @times[s], count) if @times[s].node?
-          curves[i] = read_param(curve_key(s), @curves[s], count) unless @curves[s].is_a?(Numeric)
-          levels[i] = read_param(level_key(s), @levels[s], count) unless @levels[s].is_a?(Numeric)
+          curves[i] = read_param(curve_key(s), @curves[s], count, held: true) unless @curves[s].is_a?(Numeric)
+          levels[i] = read_param(level_key(s), @levels[s], count, held: true) unless @levels[s].is_a?(Numeric)
         end
         hold = args[5]
         hold = read_length(:hold, @hold || default_hold, count) if hold.nil?
@@ -1608,15 +1625,36 @@ module MB
 
       # Reads a length source in samples (a number or NArray).  Lengths from
       # nodes that ended keep their last value.
+      #
+      # A knob that held one number for the whole buffer gives that number
+      # in samples as a number length gives it (Length::Source#
+      # constant_samples: the double, snapped), so a cell plays bit for bit
+      # as the time it replaced (GraphNode::Held.exact_value; plans read it
+      # alike, Plan::Op::LengthSamples).
       def read_length(key, source, count)
-        fit(key, source.samples(count, @sample_rate), count)
+        data = source.samples(count, @sample_rate)
+        out = fit(key, data, count)
+        return out unless source.node? && data.respond_to?(:length) && data.length >= count
+
+        held = GraphNode::Held.exact_value(source.node)
+        return out if held.nil?
+
+        Length.snap(source.unit == :seconds ? held * @sample_rate : held.to_f)
       end
 
       # Reads a parameter (a number or a node's buffer).  Nodes that ended
-      # keep their last value.
-      def read_param(key, value, count)
+      # keep their last value.  With +held+ (curves and levels), a knob
+      # that held one number for the whole buffer gives that number (see
+      # #read_length).
+      def read_param(key, value, count, held: false)
         return value unless value.respond_to?(:sample)
-        fit(key, value.sample(count), count)
+
+        data = value.sample(count)
+        out = fit(key, data, count)
+        if held && data.respond_to?(:length) && data.length >= count && (h = GraphNode::Held.exact_value(value))
+          return h
+        end
+        out
       end
 
       # Reads an input (nil, a number, or a node's buffer).  Inputs that end
@@ -1782,6 +1820,26 @@ module MB
       def segment_seconds(source)
         return nil if source.node? && source.tempo_node.nil?
         Length.seconds(source.length, sample_rate: @sample_rate).to_f
+      end
+
+      # Segment +index+'s time as given for the declared parameters (a
+      # NoteEnvelope's before GM2 scaling; see #preview_time_source): a
+      # number of seconds or a node, else nil (a multi-segment envelope, or
+      # a time in tempo lengths, which isn't live yet).
+      def declared_time(index)
+        return nil if multi?
+        # (a one-shot without a gate releases at a hold computed from its
+        # fixed times: a cell there would hold it only MIN_HOLD; one-shots
+        # wait for M5, with kits and their hold made a parameter too)
+        return nil if @gate.nil?
+        name = @names[index]
+        t = respond_to?(:base_times, true) && @base_times&.key?(name) ? @base_times[name] : @times[name].length
+        return t.to_f if t.is_a?(Numeric)
+        return t if t.respond_to?(:sample) && !t.is_a?(MB::Sound::Length)
+        if (t.is_a?(MB::Sound::Length::Seconds) || t.is_a?(MB::Sound::Length::Samples)) && t.fixed?
+          return MB::Sound::Length.seconds(t, sample_rate: @sample_rate).to_f
+        end
+        nil
       end
 
       # Checks a level parameter: a number or graph node (a sampler branch).

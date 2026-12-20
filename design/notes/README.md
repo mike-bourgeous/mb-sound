@@ -173,7 +173,7 @@ RPNs, NRPNs, 14-bit pairs decode into `:param` Events (`MIDI::ParamDecoder`).
 
 ### [Sound-matching analysis](analysis.md)
 
-`analyze(sound)`, `compare(target, fit)`, `look(a, b, path:)` (`AnalysisMethods`; `MB::Sound::Analysis`, `lib/mb/sound/analysis/`, pure Ruby + Numo) read a sound the way round 3 of the voice-match study learned to: pitch contour and per-cycle pitch envelope, level and brightness envelopes, the attack window, amplitude modulation by band (the measure that best predicted the maintainer's picks), top-octave movement, moving resonances and combs, a bleed screen, PNG images to read, the L3 distance term by term with `Analysis.rank`, and `Preferences` (does a distance agree with a listener's picks?).
+`analyze(sound)`, `distance(target, fit)`, `look(a, b, path:)` (`AnalysisMethods`; `MB::Sound::Analysis`, `lib/mb/sound/analysis/`, pure Ruby + Numo) read a sound the way round 3 of the voice-match study learned to: pitch contour and per-cycle pitch envelope, level and brightness envelopes, the attack window, amplitude modulation by band (the measure that best predicted the maintainer's picks), top-octave movement, moving resonances and combs, a bleed screen, PNG images to read, the L3 distance term by term with `Analysis.rank`, and `Preferences` (does a distance agree with a listener's picks?).
 
 ### [Bar statistics](bar_stats.md)
 

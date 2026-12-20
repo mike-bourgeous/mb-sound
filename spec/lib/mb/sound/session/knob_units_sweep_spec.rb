@@ -40,7 +40,7 @@ RSpec.describe('typed values on shipped preset knobs', :aggregate_failures) do
             session.turn(k.name, target.seconds, smooth: 0)
             counts[:seconds] += 1
           else
-            expect { session.turn(k.name, 440.hz) }.to raise_error(MB::Sound::Param::Error, /holds plain numbers .* not a frequency; .*nothing was changed/), where
+            expect { session.turn(k.name, 440.hz) }.to raise_error(MB::Sound::Param::Error, /holds (?:plain numbers|oct) .* not a frequency; .*nothing was changed/), where # (the init voice's fenv says its unit: oct)
             session.process_buffer
             expect(k.value).to eq(before), where
             expect(k.state_at(session.frame).first).not_to eq(:follow), where

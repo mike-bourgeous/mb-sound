@@ -311,10 +311,14 @@ module MB
             @frame = nil
             @node_type_name = 'Knob'
             @held = nil
+            @rate = nil
+            @steady = nil
+            @steady_value = nil
           end
 
           def sample(count)
             return nil if count == 0
+            return sample_at_rate(count) if @rate
             v = @knob.read(next_frame_for(count), count)
             if v.is_a?(Numo::NArray)
               @held = nil
@@ -340,7 +344,34 @@ module MB
           end
 
           def sample_rate
-            @knob.sample_rate
+            @rate || @knob.sample_rate
+          end
+
+          # Reads the knob at another rate than its Session's (inside an
+          # oversampled or resampled part of a graph; live-params-6: a knob
+          # everywhere put under an oversampled lp4 raised
+          # SampleRateSupportError): each buffer of +count+ frames at that
+          # rate reads the knob's frames for the same span of time, a
+          # holding knob as its number, a moving one held per sample.
+          def sample_rate=(rate)
+            rate = rate.to_f
+            @rate = rate == @knob.sample_rate ? nil : rate
+            self
+          end
+
+          private def sample_at_rate(count)
+            n = [(count * @knob.sample_rate / @rate).round, 1].max
+            v = @knob.read(next_frame_for(n), n)
+            unless v.is_a?(Numo::NArray)
+              @held = v.to_f
+              buf = @steady
+              return buf if buf && buf.length == count && @steady_value.eql?(v)
+              @steady_value = v
+              return @steady = Numo::SFloat.new(count).fill(v).freeze
+            end
+            @held = nil
+            idx = (Numo::DFloat.new(count).seq * (v.length.to_f / count)).floor.clip(0, v.length - 1)
+            v[Numo::Int32.cast(idx)]
           end
 
           # Port type of the output (see GraphNode::Traversable#port_type).
@@ -391,6 +422,7 @@ module MB
           # This block's value (a Float while the knob holds still over the
           # block) or its buffer.
           def plan_param(count)
+            return sample_at_rate(count) if @rate
             @knob.read(next_frame_for(count), count)
           end
 
@@ -534,9 +566,9 @@ module MB
           @steady_value = nil
           # Reused render buffers (two, alternating), their frozen views,
           # and scratch for ramps and follows (see #render; dropouts-2)
-          @render_bufs = [nil, nil]
+          @render_bufs = nil # (made on the first span rendered into a buffer: a knob at rest never needs them)
           @render_flip = 0
-          @render_views = FrozenView.new
+          @render_views = nil
           @ramp_t = nil
           @ramp_scratch = nil
           @follow_buf = nil
@@ -553,15 +585,51 @@ module MB
           @lock = Mutex.new
           @node_type_name = 'Knob'
           @self_reader = nil
-          @decisions = {} # timeline position => value decided there (see ValueAt)
+          @decisions = nil # timeline position => value decided there (see ValueAt; made on the first)
           @stepped = nil # read through #choose (see #stepped?)
           @implicit = false
           @build_value = nil
+          @cell = nil
+          @cables = nil
         end
 
         # True for a knob a live graph read before it was defined
         # (Session::Knobs#knob: 0.5 of 0..1 until `knob :x, ...` defines it).
         attr_accessor :implicit
+
+        # A parameter's cell (live knobs M1a; Session::Container): what
+        # the code wrote and what the sound's definition holds, beside the
+        # knob's own value (live), so COMPARE, REVERT, and `update!` work
+        # in situ (the maintainer's answer 1, 2026-12-18: "the baseline
+        # lives in each parameter").  Nil for a knob that isn't a cell.
+        Cell = Struct.new(:container, :path, :kind, :written, :defined, :next_written, keyword_init: true) do
+          # The paths of the kinds a re-run carries (plan.md §1): the
+          # panel, nodes named in the code, cables under them; role paths
+          # (:"wah/lp4/resonance") start fresh.
+          def kept? = kind == :panel || kind == :named
+
+          def role? = kind == :role
+
+          # True for a cell made from a number the code wrote at a declared
+          # parameter (Session::Container#cell: a named or role path), which
+          # plans and nodes read as that number while it holds
+          # (GraphNode::Held.exact?); a panel cell is the instrument's knob,
+          # read as knobs are.
+          def literal? = kind == :named || kind == :role
+        end
+
+        # The knob's Cell, or nil (see Cell).
+        attr_accessor :cell
+
+        # True if this cell's value now differs from its definition (see
+        # Cell): an edit COMPARE flips, REVERT undoes, and `update!` keeps.
+        def edited?
+          c = @cell or return false
+          d = c.defined
+          v = latest_value
+          return false unless d.is_a?(Numeric) && v.is_a?(Numeric)
+          (v - d).abs > 1e-9 * [d.abs, 1.0].max
+        end
 
         # Changes the Spec (keeping the value and anything in progress),
         # e.g. when a knob is defined again.  +options+ as for Spec.
@@ -680,7 +748,41 @@ module MB
         end
 
         def inspect
-          "#<Knob #{name.inspect} #{latest_value_string}#{state_suffix}>"
+          "#<Knob #{name.inspect} #{typed_shown? ? latest_typed_string : latest_value_string}#{state_suffix}>"
+        end
+
+        # +v+ (a number this knob holds; its latest value by default) as the
+        # console types it in the knob's unit, as `ruby :lead` prints it
+        # (live knobs M1a's UX test): 900.hz for a frequency, 2.oct for
+        # octaves, 3.db for an amount in dB, a gain that is exactly a tenth
+        # of a dB as 6.db; else the number (Knob.number).
+        def typed_text(v = latest_value)
+          return v.inspect unless v.is_a?(Numeric)
+          n = Knob.number(v)
+          case MB::Sound::Param.implied_unit(@spec, name)
+          when 'Hz' then "#{n}.hz"
+          when 'oct' then "#{n}.oct"
+          when 'dB' then "#{n}.db"
+          else
+            t = MB::Sound::RubyValue.number(v.to_f, gains: true)
+            t.end_with?('.db') ? t : n
+          end
+        end
+
+        # True for a container's knobs (its cells, its cables' amounts:
+        # Session::Container), which show their values as typed
+        # (#typed_text).
+        def typed_shown?
+          return true if @cell
+          n = MB::Sound::Session::Name[name]
+          !!(!n.plain? && @session.respond_to?(:container?) && @session.container?(n.owner))
+        end
+
+        # #latest_value_string in the knob's unit (#typed_text), for a
+        # container's knobs (#typed_shown?).
+        def latest_typed_string
+          v, note = @session.respond_to?(:knob_wait) ? @session.knob_wait(self) : [latest_value, nil]
+          "#{typed_text(v)}#{" (#{note})" if note}"
         end
 
         # #value_string of the value the knob is heading to, with when it
@@ -740,6 +842,12 @@ module MB
         # after #read for it): plans read the knob in C while it holds for
         # the span (see #plan_param_state).
         def begin_span(frame, count)
+          # (a knob at rest keeps its state from the last span: nothing to
+          # render, plans read its number in C; research-knobs-s1 measured
+          # 0.85 us a held knob a block otherwise, 2-3 points on an idle
+          # designed voice)
+          return if resting?
+
           out = read(frame, count)
           if out.is_a?(Numo::NArray)
             @param_state[0] = 0
@@ -751,9 +859,21 @@ module MB
 
         # Ends the span (see #begin_span): plans read it in Ruby until the
         # next, so a copy read between spans (the render pane's) reads it
-        # at its own frames.
+        # at its own frames.  A knob at rest (#resting?) keeps its number:
+        # it is the same at every frame.
         def end_span
-          @param_state[0] = 0
+          @param_state[0] = 0 unless resting?
+        end
+
+        # True while the knob holds one number with nothing that could move
+        # it by itself: a hold, no segment waiting, no live cable, no MIDI
+        # controller it follows or is learning, not redirected, and plans
+        # already reading that number (see #begin_span).  A turn (a new
+        # segment), a cable, or a controller wakes it.
+        def resting?
+          s = @segment
+          @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @cables.nil? && @midi.nil? && !@learning && @joined.nil? &&
+            @param_state[1] == s.value
         end
 
         # The number held for the last buffer read as a node (see
@@ -1077,6 +1197,7 @@ module MB
             if frame >= @next_frame
               skip_to(frame) if frame > @next_frame
               out = render(frame, count)
+              out = with_cables(out, frame, count) if @cables # (live cables: knob_cables.rb)
               @span_frame = frame
               @span_count = count
               @span_out = out
@@ -1190,7 +1311,7 @@ module MB
           end
 
           @next_frame = frame + count
-          @render_views.of(out)
+          (@render_views ||= FrozenView.new).of(out)
         end
 
         # One of two reused SFloats of +count+ samples for #render, which
@@ -1199,8 +1320,9 @@ module MB
         # a new generation each span: GraphNode::FrozenView).
         def render_buffer(count)
           @render_flip ^= 1
-          buf = @render_bufs[@render_flip]
-          buf = @render_bufs[@render_flip] = Numo::SFloat.zeros(count) if buf.nil? || buf.length != count
+          bufs = (@render_bufs ||= [nil, nil])
+          buf = bufs[@render_flip]
+          buf = bufs[@render_flip] = Numo::SFloat.zeros(count) if buf.nil? || buf.length != count
           buf
         end
 

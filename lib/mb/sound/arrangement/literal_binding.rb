@@ -988,8 +988,29 @@ module MB
       # => param }; +nth+ which of the patch's calls of that method; +as+
       # the knob's name; +range+ its range.  Returns the journal entry of
       # the swap.
+      # Why bind isn't needed for +what+ ({ method => param }) on track
+      # +name+ when it is a designed track (a container) whose node made by
+      # that method declares the param: the `turn` line that works now.
+      # Nil otherwise.
+      def live_param_line(name, what, nth)
+        c = @session.container_track(name) or return nil
+        return nil unless what.is_a?(Hash) && what.length == 1
+        m, p = what.first
+        hits = c.entries.values.select { |e|
+          e.knob && e.nodes.any? { |n, pn| pn == p.to_sym && GraphNode::Recipe.record_of(n)&.call&.name == m.to_sym }
+        }
+        e = hits[nth.to_i] or return nil
+        k = e.knob
+        "#{k.name.inspect} is live already (a designed sound's parameters turn without a bind): turn #{k.name.inspect}, #{GraphNode::Knob.number(k.latest_value)}"
+      end
+
       def bind_literal(name, what, nth: 0, as: nil, range: nil, point: LaunchPoint::NONE, fade: nil)
         tr = tracks[name] or return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect}#{track_hint}"))
+        # (a designed track's declared parameters are live already: the
+        # turn that works now, not a rebuild; live knobs M1a)
+        if (live = live_param_line(name, what, nth))
+          return MB::Sound.live_error(LiteralBinding::Error.new("bind #{name.inspect}, #{what.inspect}: #{live}"))
+        end
         unless tr.patch?
           return MB::Sound.live_error(LiteralBinding::Error.new("#{name} plays a graph, not a patch: nothing to rebuild (track #{name.inspect} { |clip| ... } makes one)"))
         end

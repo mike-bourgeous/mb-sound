@@ -37,7 +37,7 @@ module MB
     # Bleed, Comparison (L3) and Ranking, Preferences (does a distance
     # agree with a listener's picks?), Look (PNG images for reading), and
     # Report (all of it for one sound).  Entry points: Analysis.analyze,
-    # .compare, .rank, .look (console: analyze, compare, look).
+    # .compare, .rank, .look (console: analyze, distance, look).
     module Analysis
       # A mono Numo::DFloat of +data+: a Numo array, an Array of channels
       # (averaged), or an Array of numbers.

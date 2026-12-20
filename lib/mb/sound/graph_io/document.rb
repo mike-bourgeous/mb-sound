@@ -326,12 +326,32 @@ module MB
 
         # The document text.  Raises GraphIO::DumpError if part of the graph
         # can't be written (the writer's FIXMEs).
+        # +specs+ ({ param => spec }) with the unit of the Constant named
+        # after each param where the spec gives none (a script's knob as
+        # `2.0.constant(unit: 'oct').named('fenv')`: `param :fenv, ...,
+        # unit: "oct"`, so a map node's cable keeps its curve; live knobs M1a).
+        def with_constant_units(specs)
+          return specs if specs.empty?
+          roots = @graph.respond_to?(:graph) ? [@graph] : Array(@graph).select { |g| g.respond_to?(:graph) }
+          roots = @graph.outputs if roots.empty? && @graph.respond_to?(:outputs)
+          units = {}
+          roots.each { |r|
+            r.graph.each { |n|
+              next unless n.is_a?(GraphNode::Constant) && n.named? && n.unit
+              units[n.instance_variable_get(:@graph_node_name).to_s.to_sym] ||= n.unit
+            }
+          }
+          specs.to_h { |k, spec| [k, spec[:unit] || !units[k] ? spec : spec.merge(unit: units[k])] }
+        end
+
         def to_s
           plain = @params.reject { |_, spec| spec[:knob] }
           knobs = plain.transform_keys(&:to_s).transform_values { |s| s[:value] }
           knob_nodes = (@doc&.knob_nodes || {}).each_with_object({}.compare_by_identity) { |(n, nodes), h| nodes.each { |node| h[node] = n.to_s } }
           graph_knobs, knob_problems = self.graph_knobs
-          graph_knobs.each { |name, k| knob_nodes[k] = name.to_s }
+          # (a graph reading a track's panel knob, :"t1/release", reads it as
+          # knob(:"t1/release"): train 123's cue warm-up loaded `t1/release`)
+          graph_knobs.each { |name, k| knob_nodes[k] = GraphIO.knob_reference(name) }
           writer = GraphNode::Recipe::RubyWriter.new(@graph, inputs: @inputs, seeds: :marked, knobs: knobs, knob_nodes: knob_nodes, assets: @assets, define_racks: true)
           body = writer.to_s
           writer.problems.concat(knob_problems)
@@ -351,6 +371,7 @@ module MB
           lines.shift while lines.first&.start_with?('# inputs:')
           used = writer.knobs_used
           knob_params = plain.select { |k, _| used.include?(k.to_s) }
+          knob_params = with_constant_units(knob_params)
           baked = plain.reject { |k, _| used.include?(k.to_s) }.transform_values { |s| s[:value] }
           options = @options.merge(baked)
 
@@ -362,7 +383,7 @@ module MB
           header << GraphIO.inputs_line(writer.inputs.to_h { |n, o| [n, known[n.to_sym] || GraphIO.input_type(o)] }) unless writer.inputs.empty?
           knob_params.each { |k, spec| header << param_line(writer, k, spec) }
           graph_knobs.each do |name, k|
-            next unless used.include?(name.to_s)
+            next unless used.include?(knob_nodes[k])
             header.concat(knob_lines(writer, k))
           end
           header.concat(slot_lines)

@@ -28,6 +28,8 @@ module MB
         SETTINGS = {
           'tween' => { 0 => 'keyframe values are data (a Tween steps through numbers or Pitches); tween a knob instead' },
           'constant' => { self: 'the number of a constant node: a param is already one, so write the param' },
+          'oct' => { self: 'an amount in octaves (0.5.oct) is a unit value; a param of octaves is a plain number with unit: "oct", ' \
+                           'whose unit a map node reads (the init voice\'s fenv)' },
           'events' => { :* => "a clip's events are data (starts, lengths, velocities, lane values): numbers, not nodes" },
           'lowpass' => { quality: 'a Pitch filter object (3000.hz.lowpass) computes its coefficients from numbers; use ' \
                                   'filter(:lowpass, cutoff:, quality:) for params' },

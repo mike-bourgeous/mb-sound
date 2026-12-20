@@ -190,6 +190,7 @@ module MB
         # :"bass/q") stands for the full one when that knob exists, with a
         # one-line note the first time (#full_knob_name).
         def control_name(name)
+          name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String: "lead/cutoff")
           return name unless name.is_a?(Symbol)
           return name if @knob_lock.synchronize { @knobs.key?(name) }
           full_knob_name(name) || primary_control(name) || name
@@ -304,6 +305,7 @@ module MB
         # The knob named +name+ (or the control it stands for: see
         # #control_name), raising with suggestions if there is none.
         def knob!(name)
+          name = name.to_sym if name.is_a?(String) && name.include?('/')
           known = ValueSource.knob_of(name)
           return known if known
           name = control_name(name)
@@ -313,6 +315,27 @@ module MB
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # Parameter names a performer types for resonance (`lead/filter/q`),
+        # suggested by #path_suggestions.
+        PATH_SYNONYMS = { 'q' => 'resonance', 'quality' => 'resonance', 'res' => 'resonance', 'reso' => 'resonance', 'emphasis' => 'resonance' }.freeze
+
+        # Up to +max+ of +candidates+ (knob names or paths) near path
+        # +name+ (:"lead/filter/cuttoff"), closest last segment first and
+        # the shortest path among equals (:"lead/cutoff" before
+        # :"lead/filter/cutoff"), case ignored; PATH_SYNONYMS count as
+        # their word.  Empty when no last segment is close.
+        def path_suggestions(name, candidates, max: 3)
+          leaf = Name[name.to_sym].leaf.to_s.downcase
+          leaf = PATH_SYNONYMS.fetch(leaf, leaf)
+          limit = [1, leaf.length / 3].max
+          scored = candidates.map(&:to_s).uniq.filter_map { |c|
+            next if c == name.to_s
+            d = DidYouMean::Levenshtein.distance(leaf, Name[c.to_sym].leaf.to_s.downcase)
+            [d, c.length, c] if d <= limit
+          }
+          scored.sort.first(max).map { |_, _, c| c.to_sym }
         end
 
         # The knobs (a Hash from name to GraphNode::Knob).
@@ -948,7 +971,8 @@ module MB
         # A listing of the knobs: name => "800 Hz (100..8000 exp) cc74 -> 3000".
         def knob_info
           knobs.transform_values { |k|
-            parts = [k.latest_value_string, "(#{GraphNode::Knob.number(k.range.begin)}..#{GraphNode::Knob.number(k.range.end)}#{k.spec.curve == :linear ? '' : " #{k.spec.curve}"})"]
+            # (a container's cell in its unit, as `ruby` prints it: 6.db)
+            parts = [k.typed_shown? ? k.latest_typed_string : k.latest_value_string, "(#{GraphNode::Knob.number(k.range.begin)}..#{GraphNode::Knob.number(k.range.end)}#{k.spec.curve == :linear ? '' : " #{k.spec.curve}"})"]
             parts << MIDI::ParamNumber.text(k.cc) if k.cc
             parts << '(7-bit)' if k.cc && k.bits == 7
             parts << 'following 14-bit pairs' if k.following_pair?
@@ -1065,6 +1089,9 @@ module MB
           names = @knob_lock.synchronize { @knobs.keys }
           how = define ? "; `knob #{name.inspect}, value, range: lo..hi` makes one" : ''
           return " (no knobs yet#{how})" if names.empty?
+          # (a path, :"pad/sw2/frequency": the sound's own knobs, not the
+          # session's, closest last segment first; ux-test of live knobs M1a)
+          return path_suggestion(name, names) if name.to_s.include?('/') && !Name[name.to_sym].then { |x| x.level? || x.auto? || x.key? || x.pan? }
           # (a track param's short name, `turn :cutoff, 900`: name its
           # track's knob; the console's spelling is `turn :bass, cutoff: 900`)
           owned = names.select { |n| x = Session::Name[n] rescue nil; x && x.leaf.to_s == name.to_s && x.owner != x.leaf }
@@ -1074,6 +1101,25 @@ module MB
                    "`turn #{first.owner.inspect}, #{first.leaf}: value` turns #{owned.length == 1 ? 'it' : 'the first'}#{how})"
           end
           " (knobs: #{names.map(&:inspect).join(', ')}#{how})#{Form.suggest(name, names)}"
+        end
+
+        # #knob_suggestion for a path: the knobs of its owner (its first
+        # segment) when there are a few, the nearest by #path_suggestions,
+        # and `knobs :owner` when there are many.
+        def path_suggestion(name, names)
+          owner = Name[name.to_sym].owner
+          own = names.select { |n| n.to_s.start_with?("#{owner}/") }
+          c = container?(owner.to_sym)
+          paths = (own + (c ? c.paths.map { |p| Name.join(owner, p) } : [])).uniq
+          near = path_suggestions(name, paths)
+          listed = if own.empty?
+                     " (#{owner.to_sym.inspect} has no knobs)"
+                   elsif own.length <= 8
+                     " (#{owner.to_sym.inspect}'s knobs: #{own.map(&:inspect).join(', ')})"
+                   else
+                     " (#{owner.to_sym.inspect} has #{own.length} knobs: knobs #{owner.to_sym.inspect} lists them)"
+                   end
+          "#{listed}#{near.empty? ? '' : "\nDid you mean?  #{near.map(&:inspect).join("\n                ")}"}"
         end
 
         # Queues a change to knob +k+ at +time+ (now if nil), calling the
@@ -1112,9 +1158,17 @@ module MB
           r = k.range
           return if value.between?(r.begin, r.end)
           n = GraphNode::Knob.method(:number)
+          t = k.method(:typed_text) # (in the knob's unit, as typed: 30.db, 50000.hz)
           desc = k.spec.param.description
-          message = "turn #{k.name.inspect}, #{n.(value)}: limited to #{n.(value.to_f.clamp(r.begin, r.end))} (knob #{k.name.inspect} goes #{n.(r.begin)}..#{n.(r.end)}#{"; #{desc}" if desc}; " \
-                    "knob #{k.name.inspect}, #{n.(k.spec.default)}, range: #{widened(r, value)} widens it)"
+          # (an exponential knob can't reach 0 or below: no range widens it
+          # there; ux-test of live knobs M1a)
+          widen = if k.spec.curve == :exp && value <= 0
+                    "its curve is exponential, so it stays above 0"
+                  else
+                    "knob #{k.name.inspect}, #{n.(k.spec.default)}, range: #{widened(r, value)} widens it"
+                  end
+          message = "turn #{k.name.inspect}, #{t.(value)}: limited to #{t.(value.to_f.clamp(r.begin, r.end))} (knob #{k.name.inspect} goes #{n.(r.begin)}..#{n.(r.end)}#{"; #{desc}" if desc}; " \
+                    "#{widen})"
           MB::Sound.live_error(Param::Error.new(message)) unless MB::Sound.live?
           # (every time, for a screen running the turn: the inspector's
           # turn line says "limited to" after the warning's first time;
@@ -1141,6 +1195,13 @@ module MB
         # +follow+ (a turn's follow:) follows it as a signal instead.
         def knob_value(k, value, follow: false)
           t = Param.type_of(value)
+          unit = Param.implied_unit(k.spec, k.name) || Container.time_unit(k)
+          # (a knob that says its unit takes values in it: an amount in
+          # octaves takes 3.oct, one in dB 3.db, as `wire` and `around`
+          # take them; ux-test of live knobs M1a)
+          return value.to_octaves.to_f if unit == 'oct' && value.is_a?(MB::Sound::Interval)
+          return value.semitones.to_f if %w[st semitones].include?(unit) && value.is_a?(MB::Sound::Interval)
+          return value.db_value if unit == 'dB' && value.is_a?(MB::Sound::Decibels)
           # (a gain like -6.db turning a plain-number knob, e.g. a level:
           # the knob holds the Float gain, so set documents print a number
           # its range can read; omnibus17)
@@ -1149,7 +1210,6 @@ module MB
           # (a node tagged as a frequency, v.freq: a signal to follow)
           return value if follow || (value.respond_to?(:sample) && !value.is_a?(MB::Sound::Pitch))
           return Param.magnitude(value).to_f if t == k.spec.param.type
-          unit = Param.implied_unit(k.spec, k.name)
           return value.frequency.to_f if unit == 'Hz' && value.is_a?(MB::Sound::Pitch)
           if unit == 's' && value.is_a?(MB::Sound::Length)
             return Length.seconds(value, sample_rate: output_open? ? sample_rate : 48000, transport: @transport).to_f

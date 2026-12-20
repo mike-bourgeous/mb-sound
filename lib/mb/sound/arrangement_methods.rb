@@ -613,6 +613,7 @@ module MB
       # live, a dim line says so.  Scheduled blocks (a context with a
       # time) skip the check.
       def strip_names_known?(command, names)
+        return false unless cable_mute_refused?(command, names)
         ctx = Session.context
         return true if ctx&.time || ctx&.batch || names.empty?
         session = Session.current
@@ -628,6 +629,32 @@ module MB
             next
           end
           MB::Sound.live_error(ArgumentError.new("#{command} #{n.inspect}: no track, player, bus, or mute group #{n.inspect}#{hint} (tracks lists them)"))
+          return false
+        end
+        true
+      end
+
+      # False (after MB::Sound.live_error naming what works now) if
+      # +command+ is mute or unmute and a name in +names+ is a live
+      # cable's path (:"lead/cutoff/lfo": its knob's path, then the
+      # cable): muting a cable is a later milestone's (M4), and until then
+      # the mute would wait for a player of that name that never starts.
+      def cable_mute_refused?(command, names)
+        return true unless %i[mute unmute].include?(command)
+        session = Session.current
+        names.each do |n|
+          next unless n.is_a?(Symbol) || n.is_a?(String)
+          nm = Session::Name[n.to_sym]
+          parent = nm.base
+          leaf = nm.leaf
+          owner = nm.owner
+          next if parent.nil? || Session::Name[parent].plain? || !session.container?(owner)
+          k = (session.param_knob(parent) rescue nil) or next
+          path = k.cable(leaf) ? Session::Name.join(k.name, leaf) : n.to_sym
+          MB::Sound.live_error(ArgumentError.new(
+            "#{command} #{n.to_sym.inspect}: cables don't #{command} yet; unwire #{path.inspect} removes it, " \
+            "and compare #{owner.to_sym.inspect} switches live cables off for a listen"
+          ))
           return false
         end
         true
