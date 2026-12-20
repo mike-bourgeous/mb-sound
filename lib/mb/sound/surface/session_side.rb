@@ -504,12 +504,15 @@ module MB
         # own.  Read from the knob names, never by walking the graph (the
         # inspector's walk held the GVL up to ~100 ms on a page change,
         # measured beside a playing song).
+        # Not the sound's inner numbers (cells of its nodes: every track's
+        # since live knobs M3b), so macro N stays the panel's Nth knob.
         def macro_knob(track, i)
           t = track.to_sym
           n = -1
-          session.knobs.each_key do |k|
+          session.knobs.each do |k, knob|
             nm = Session::Name[k]
             next unless nm.owner == t && !nm.plain? && !STRIP_LEAVES.include?(nm.leaf)
+            next unless Session::Knobs.panel_knob?(knob)
 
             n += 1
             return k if n == i

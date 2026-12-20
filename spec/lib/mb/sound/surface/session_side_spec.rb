@@ -113,8 +113,11 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound.level(:bass, -6.db)
     end
     side = described_class.new(s)
-    own = s.knobs.keys.select { |k| MB::Sound::Session::Name[k].owner == :bass && !described_class::STRIP_LEAVES.include?(MB::Sound::Session::Name[k].leaf) }
+    own = s.listed_knobs.keys.select { |k| MB::Sound::Session::Name[k].owner == :bass && !described_class::STRIP_LEAVES.include?(MB::Sound::Session::Name[k].leaf) }
     expect(own).not_to be_empty
+    # (not its inner numbers, cells, every track's since live knobs M3b:
+    # macro N stays the panel's Nth knob)
+    expect(s.knobs.keys.grep(%r{\Abass/\w+(\[\d+\])?/})).not_to be_empty
     expect((0...own.length).map { |i| side.macro_knob(:bass, i) }).to eq(own)
     expect(side.macro_knob(:bass, own.length)).to be_nil
     expect(side.macro_knob(:nothing, 0)).to be_nil
