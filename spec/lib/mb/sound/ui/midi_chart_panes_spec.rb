@@ -129,8 +129,8 @@ RSpec.describe('UI MIDI chart panes', :aggregate_failures) do
     expect(log_lines[0][1]).to eq('0.00   cc 1 Mod Wheel = 0 ch1 file')
     expect(log_lines[2][1]).to eq(log_lines[0][1])
     expect(log_lines[2].grep(/cc 1 Mod Wheel = 39 ch1 file/)).not_to be_empty
-    expect(session.midi_log.map(&:last)).to include([0xF8])
-    expect(log_lines[2].join("\n")).not_to include('F8') # (realtime messages are left out)
+    expect(session.midi_log.map(&:last)).not_to include([0xF8]) # (the Session's inputs drop clock: midi-clock-flood-1)
+    expect(log_lines[2].join("\n")).not_to include('F8')
     expect(session.midi_chart.cc(1)).to eq(39)
     poll.close
   ensure

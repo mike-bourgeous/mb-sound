@@ -213,7 +213,10 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
       said = []
       allow(MB::Sound::Internal).to receive(:console_puts) { |t| said << t }
       s = MB::Sound.surface('mbspec_unit', api: :jack, profile: :bcf, setup: false)
-      expect(s.link.input).to be_a(MB::Sound::MIDI::Input) # (a private method of the link once hid it)
+      # (a private method of the link once hid it; a reader of the port
+      # shared with the console's inputs on it: MIDI::Input::Share)
+      expect(s.link.input).to be_a(MB::Sound::MIDI::Input::Share::Reader)
+      expect(s.link.input.input).to be_a(MB::Sound::MIDI::Input)
       @surface.close
       @surface = nil
       wait_until!('the watch to see it go', timeout: 5, poll: 0.01) { said.any? { |t| t.include?('went away') } }

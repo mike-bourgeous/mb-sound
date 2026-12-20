@@ -427,7 +427,7 @@ module MB
             readers.flat_map { |r|
               start = r.cursor
               r.next(duration).filter_map { |e|
-                e.at(from + (e.time - start)) if e.is_a?(MIDI::Event)
+                e.at(from + (e.time - start)) if e.is_a?(MIDI::Event) && !(e.type == :system && MIDI::Input.timing_message?(e.bytes))
               }
             }.sort_by.with_index { |e, i| [e.time, i] }
           }
@@ -554,8 +554,11 @@ module MB
             label = reader.equal?(@reader) ? :input : (@labels[@extras.key(reader)] || :extra)
             drop = @wire_held && label == :wire
             reader.next(Rational(count, rate)).each { |e|
-              # (parameters are decoded again from the span; see #param_decoder)
-              next if drop || !e.is_a?(MIDI::Event) || e.type == :param
+              # (parameters are decoded again from the span; see
+              # #param_decoder; timing messages, MIDI::Input.timing_message?,
+              # have no reader here, so they are never stamped, tapped, or
+              # logged into takes: midi-clock-flood-1)
+              next if drop || !e.is_a?(MIDI::Event) || e.type == :param || (e.type == :system && MIDI::Input.timing_message?(e.bytes))
               off = ((e.time - start) * rate).floor.clamp(0, count - 1)
               st = Stamped.new(frame: frame + off, pos: Sequence::Transport.position_at(from, off, per_sample), epoch: epoch, event: e.at(Rational(frame + off, rate)))
               (@span_sources ||= {}.compare_by_identity)[st] = label unless label == :input
@@ -696,6 +699,10 @@ module MB
             ep, pos, bytes = @replay[@replay_index]
             break if ep > epoch || (ep == epoch && (standing ? pos > from : pos >= to))
             @replay_index += 1
+
+            # (takes saved before midi-clock-flood-1 may hold clock: it
+            # played nothing then, and #input_events drops it now)
+            next if MIDI::Input.timing_message?(bytes)
 
             off = ep == epoch && !standing ? Sequence::Transport.frame_at(pos, from, per_sample).clamp(0, count - 1) : 0
             MIDI::Event.parse_all(bytes).each do |e|

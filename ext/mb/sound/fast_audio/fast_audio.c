@@ -3859,6 +3859,8 @@ struct jack_midi {
 	_Atomic size_t messages; // messages that went through
 	_Atomic size_t dropped; // messages that didn't fit (queue or port buffer)
 	_Atomic size_t repeated; // messages of a repeated cycle, not queued again
+	_Atomic size_t timing; // input: timing messages dropped (see #timing=)
+	_Atomic int drop_timing; // input: drop timing messages (mb_midi_timing_message; #timing=)
 	_Atomic size_t too_large; // output messages larger than the port buffer holds
 	_Atomic size_t max_message; // output: the port buffer's room for one event, last cycle
 	_Atomic size_t message_cap; // output, #cap_message (specs): a smaller room than the port's, 0 for none
@@ -3990,12 +3992,19 @@ static void midi_in_process(struct mb_jack_unit *unit, uint32_t nframes)
 
 	size_t wp = atomic_load_explicit(&m->write_pos, memory_order_relaxed);
 	size_t rp = atomic_load_explicit(&m->read_pos, memory_order_acquire);
+	size_t start = wp;
+	int drop_timing = atomic_load_explicit(&m->drop_timing, memory_order_relaxed);
+	size_t timing = 0;
 
 	for (uint32_t i = 0; i < count; i++) {
 		uint32_t time;
 		const uint8_t *bytes;
 		size_t size;
 		if (mb_jack_midi_get(buffer, i, &time, &bytes, &size) != 0 || size == 0) {
+			continue;
+		}
+		if (drop_timing && mb_midi_timing_message(bytes, size)) {
+			timing++;
 			continue;
 		}
 		if (size > MIDI_MAX_MESSAGE || m->capacity - (wp - rp) < MIDI_HEADER + size) {
@@ -4012,6 +4021,13 @@ static void midi_in_process(struct mb_jack_unit *unit, uint32_t nframes)
 		ring_put(m, wp + MIDI_HEADER, bytes, size);
 		wp += MIDI_HEADER + size;
 		atomic_fetch_add_explicit(&m->messages, 1, memory_order_relaxed);
+	}
+
+	if (timing != 0) {
+		atomic_fetch_add_explicit(&m->timing, timing, memory_order_relaxed);
+	}
+	if (wp == start) {
+		return; // (only timing messages, or nothing fit: no reader to wake)
 	}
 
 	atomic_store_explicit(&m->write_pos, wp, memory_order_release);
@@ -4650,6 +4666,9 @@ static VALUE jack_midi_stats(VALUE self)
 	rb_hash_aset(h, ID2SYM(rb_intern("dropped")), SIZET2NUM(atomic_load(&m->dropped)));
 	rb_hash_aset(h, ID2SYM(rb_intern("repeated")), SIZET2NUM(atomic_load(&m->repeated)));
 	rb_hash_aset(h, ID2SYM(rb_intern("queued")), SIZET2NUM(midi_queued(m)));
+	if (!m->output) {
+		rb_hash_aset(h, ID2SYM(rb_intern("timing")), SIZET2NUM(atomic_load(&m->timing)));
+	}
 	if (m->output) {
 		struct mb_midi_timed *t = m->timed;
 		rb_hash_aset(h, ID2SYM(rb_intern("too_large")), SIZET2NUM(atomic_load(&m->too_large)));
@@ -4958,6 +4977,31 @@ static VALUE jack_midi_stall(VALUE self, VALUE microseconds, VALUE every)
 	return Qnil;
 }
 
+/*
+ * call-seq:
+ *   timing = keep
+ *
+ * Whether this input keeps timing messages (MIDI time code quarter frames,
+ * clock, tick, active sensing; see mb_midi_timing_message): true (the
+ * default) queues every message; false drops them on JACK's thread,
+ * counted in #stats[:timing], so a clock flood never reaches Ruby.
+ * MB::Sound::MIDI::Input sets it from its +:timing+ option.
+ */
+static VALUE jack_midi_set_timing(VALUE self, VALUE keep)
+{
+	struct jack_midi *m = get_jack_midi(self);
+	atomic_store(&m->drop_timing, RTEST(keep) ? 0 : 1);
+	return keep;
+}
+
+/*
+ * True if this input keeps timing messages (see #timing=).
+ */
+static VALUE jack_midi_timing(VALUE self)
+{
+	return atomic_load(&get_jack_midi(self)->drop_timing) ? Qfalse : Qtrue;
+}
+
 static void init_jack_midi(VALUE fast_audio)
 {
 	VALUE input = rb_define_class_under(fast_audio, "JackMIDIInput", rb_cObject);
@@ -4975,6 +5019,8 @@ static void init_jack_midi(VALUE fast_audio)
 	rb_define_method(input, "stats", jack_midi_stats, 0);
 	rb_define_method(input, "repeated", jack_midi_repeated, 0);
 	rb_define_method(input, "stall", jack_midi_stall, 2);
+	rb_define_method(input, "timing=", jack_midi_set_timing, 1);
+	rb_define_method(input, "timing?", jack_midi_timing, 0);
 
 	VALUE output = rb_define_class_under(fast_audio, "JackMIDIOutput", rb_cObject);
 	rb_define_alloc_func(output, jack_midi_alloc);

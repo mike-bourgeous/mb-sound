@@ -39,4 +39,21 @@ static inline void mb_midi_list_store(VALUE list, long idx, VALUE time, const vo
 	rb_ary_store(list, idx, rb_ary_new_from_args(2, time, str));
 }
 
+// True for a timing message (midi-clock-flood-1): MIDI time code quarter
+// frames (0xF1), timing clock (0xF8), tick (0xF9), and active sensing
+// (0xFE), the messages RtMidi's ignoreTypes(midiTime, midiSense) drops.
+// A MIDI::Input that doesn't keep them (#timing, false by default) drops
+// them in its device thread, before Ruby sees them: a clock flood (a MIDI
+// loop sent 12,000 a second) costs Ruby nothing.  Start, continue, stop,
+// song position, and reset pass.  The Ruby mirror is
+// MB::Sound::MIDI::Input.timing_message?.
+static inline int mb_midi_timing_message(const unsigned char *data, size_t size)
+{
+	if (size == 0) {
+		return 0;
+	}
+	unsigned char s = data[0];
+	return s == 0xF8 || s == 0xFE || s == 0xF1 || s == 0xF9;
+}
+
 #endif
