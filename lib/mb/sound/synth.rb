@@ -392,6 +392,9 @@ module MB
         # out branches nothing reads
         unread = ->(b) { unread_branch?(b) }
         @plans = @lanes.map { |outs| Plan.install(outs, lanes: false, unread: unread) }
+        # (a change reaching every lane rebuilds them as one job on the plan
+        # worker, landing together: Plan::Worker)
+        @plans.each { |p| p&.batch = self }
 
         # Channel-wide controllers read by several lanes' regions are
         # sampled once per buffer and handed to every region (see

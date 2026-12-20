@@ -290,12 +290,14 @@ module MB
               # (its Synth rendered since the cable landed: the lane sleeps
               # and its plan reads the old reader when it wakes)
               r = l.synth&.rendered_frames
-              waiting = true if r && r != l.rendered
+              playing = r && r != l.rendered
+              waiting = true if playing
               inst = region.installation
               next if kicked&.key?(inst)
 
               (kicked ||= {}.compare_by_identity)[inst] = true
-              Plan.start_rebuild(inst, @knob.session&.plan_deferral_now)
+              # (a build no Session plays waits behind those that play)
+              Plan.start_rebuild(inst, @knob.session&.plan_deferral_now, later: !playing)
             end
             return false if waiting
 

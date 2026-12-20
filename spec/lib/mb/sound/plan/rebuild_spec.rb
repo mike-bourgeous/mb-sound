@@ -227,7 +227,9 @@ RSpec.describe('Plan rebuilds') do
       job = Object.new
       job.define_singleton_method(:deferral) { d }
       job.define_singleton_method(:cancelled?) { false }
-      job.define_singleton_method(:run) { |slicer| started << true; loop { sleep 0.001; slicer.call } }
+      job.define_singleton_method(:batch_key) { job }
+      job.define_singleton_method(:later) { false }
+      job.define_singleton_method(:run) { |slicer, _cores = nil| started << true; loop { sleep 0.001; slicer.call } }
       MB::Sound::Plan::Worker.submit(job)
       started.pop
       lock.enter

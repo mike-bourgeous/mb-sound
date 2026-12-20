@@ -40,6 +40,10 @@ module MB
         # The exception the build raised, or nil.
         attr_reader :error
 
+        # True for a build of a graph no Session plays now: the worker
+        # runs it after the others (see Plan.start_rebuild).
+        attr_accessor :later
+
         def initialize(installation, deferral)
           @installation = installation
           @deferral = deferral
@@ -49,6 +53,13 @@ module MB
           @layout = nil
           @error = nil
           @seconds = nil
+          @later = false
+        end
+
+        # What the worker runs this build together with (see
+        # Installation#batch): the installation's batch, else itself.
+        def batch_key
+          @installation.batch || @installation
         end
 
         # Stops the build (at its next slice) and makes #adopt ignore it.
@@ -66,7 +77,12 @@ module MB
         # Finds the new layout and compiles its new regions (as
         # Installation#precompile does, replanning around nodes that turn
         # out unsupported), calling +slicer+ (if any) between steps.
-        def run(slicer = nil)
+        # +cores+ (a Hash, optional) is shared by the builds of one batch
+        # (Worker): a program whose signature an earlier build of the batch
+        # compiled leaves its ScaleMatch core to be asked for (LaneGroups
+        # asks only for programs no exact signature matched, and identical
+        # lanes match each other).
+        def run(slicer = nil, cores = nil)
           started = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
           inst = @installation
           shadow = Installation.new(inst.roots, engine: inst.engine, check: inst.check, dry_run: true, unread: inst.unread)
@@ -83,8 +99,17 @@ module MB
               prog = r.compile(start: false)
               if prog
                 slicer&.call
-                prog.signature if inst.engine == :c
-                prog.scale_core
+                if inst.engine == :c
+                  sig = prog.signature
+                  if cores
+                    prog.scale_core unless cores.key?(sig)
+                    cores[sig] = true
+                  else
+                    prog.scale_core
+                  end
+                else
+                  prog.scale_core
+                end
               end
               slicer&.call
             end
@@ -231,13 +256,22 @@ module MB
             @thread.report_on_exception = true
           end
 
-          # Runs +job+ in slices holding its Deferral's lock (see Rebuild).
-          def run(job)
-            d = job.deferral
-            return if job.cancelled? || d.closed?
+          # Runs +first+ (a Rebuild) and every build queued for its
+          # Deferral by the time the worker holds the Deferral's lock, in
+          # slices holding the lock (see Rebuild), as one job per batch
+          # (Installation#batch: a Synth's lanes, which a change reaching
+          # a knob of every voice makes stale in one block): the builds of
+          # graphs that play first (Rebuild#later), each batch's builds
+          # back to back, sharing what identical lanes share (Rebuild#run's
+          # +cores+), delivered together so its lanes land in one span.
+          def run(first)
+            d = first.deferral
+            jobs = [first]
+            return if d.closed?
 
             lock = d.lock
             deadline = nil
+            current = first
             # (whether this thread holds the lock: the process ending kills
             # this thread wherever it is, and between a slice's exit and
             # enter, Monitor#synchronize's own exit raised ThreadError
@@ -248,7 +282,7 @@ module MB
             # still building))
             held = false
             slicer = lambda do
-              raise Cancelled if job.cancelled? || d.closed?
+              raise Cancelled if current.cancelled? || d.closed?
               next if MB::U.clock_now < deadline
 
               held = false
@@ -262,16 +296,56 @@ module MB
               lock.enter
               held = true
               deadline = MB::U.clock_now + SLICE
+              # (the rest of what the render thread queued while it held
+              # the lock: a change reaching every lane of a Synth makes
+              # them stale in one block)
+              jobs.concat(take(d))
+              batches = jobs.group_by(&:batch_key).values
+              batches = batches.sort_by.with_index { |b, i| [b.all?(&:later) ? 1 : 0, i] }
               # (builds allocate in bursts: no major GC stopping the render
               # thread meanwhile; see GCQuiet)
-              GCQuiet.during { job.run(slicer) }
+              GCQuiet.during do
+                batches.each do |batch|
+                  cores = {}
+                  batch.each do |job|
+                    next if job.cancelled?
+
+                    current = job
+                    begin
+                      job.run(slicer, cores)
+                    rescue Cancelled
+                      raise if d.closed?
+                    end
+                  end
+                  # (each batch lands together; see Deferral#apply)
+                  batch.each { |job| d.deliver(job) }
+                  jobs -= batch
+                end
+              end
             ensure
               lock.exit if held
             end
           rescue StandardError => e
             warn "Plan rebuild failed on the worker thread: #{e.class}: #{e.message}" unless e.is_a?(Cancelled)
           ensure
-            d&.deliver(job)
+            jobs&.each { |job| d&.deliver(job) }
+          end
+
+          # The builds queued for Deferral +d+ (others go back on the
+          # queue, in order).
+          def take(d)
+            mine = []
+            others = []
+            until @queue.empty?
+              job = begin
+                @queue.pop(true)
+              rescue ThreadError
+                break
+              end
+              (job.deferral.equal?(d) ? mine : others) << job
+            end
+            others.each { |job| @queue << job }
+            mine
           end
         end
 

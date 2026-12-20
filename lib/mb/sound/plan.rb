@@ -252,13 +252,15 @@ module MB
         # cable whose lane sleeps, or whose voice no Session plays
         # (Knob::MemberCable#fused?).  A rebuild already on its way, or a
         # change that must rebuild where the graph plays (Installation#stale?
-        # true under a deferral), is left alone.
-        def start_rebuild(inst, deferral)
+        # true under a deferral), is left alone.  +later+: the worker builds
+        # it after the builds of graphs that play now (a build no Session
+        # plays).
+        def start_rebuild(inst, deferral, later: false)
           return unless inst.stale_here?
           return if inst.job && deferral && inst.job.deferral.equal?(deferral)
 
           if deferral
-            with_deferral(deferral) { inst.stale? }
+            with_deferral(deferral) { inst.stale?(later: later) }
           else
             inst.rebuild
           end
