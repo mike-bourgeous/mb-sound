@@ -212,8 +212,12 @@ RSpec.describe('the MOD page', :aggregate_failures) do
   it 'leaves the MOD page on a focus change, and refuses the MOD key with no track' do
     s, _side, m, = setup
     press(:page3, shift: true)
+    model.input(:lower4, :press) # (LFO 2 held as the focus changes)
+    expect(model.led_state(:lower4)).to eq(:on)
     press(:user2) # (FOCUS right: PERFORM)
     expect(m.mod?).to eq(false)
+    expect(model.led_state(:lower4)).to eq(:off)
+    model.input(:lower4, :release)
     expect(s.knob_named(:"lead/cutoff").cable(:lfo).muted?).to eq(false)
 
     m2 = MB::Sound::Surface::Mapper.new(MB::Sound::Surface::Model.new(profile.controls, shift: :user4, clock: clock, sink: ->(*) {}),

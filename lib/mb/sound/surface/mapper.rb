@@ -181,10 +181,8 @@ module MB
         # MOD_SOURCES) while a fader moves patches that source into the
         # fader's param (`wire`, at SessionSide#cable_amount).
         def mod=(on)
-          @mod = !!on
+          on ? (@mod = true) : mod_off
           @mod_offset = 0
-          @mod_held.clear
-          @mod_patched.clear
           enqueue { refresh }
         end
 
@@ -212,8 +210,7 @@ module MB
 
           end_compare
           @focus = @focuses[i]
-          @mod = false
-          @mod_held.clear
+          mod_off
           @page_index = 0
           @view = :columns
           @offset = 0
@@ -1934,13 +1931,22 @@ module MB
             @mod_offset += 7
             say("MOD: cables #{@mod_offset + 1}-#{[@mod_offset + 7, n].min} of #{n}")
           else
-            @mod = false
+            mod_off
             @mod_offset = 0
-            @mod_held.clear
-            @mod_patched.clear
             say('MOD off: DESIGN\'s encoders')
           end
           enqueue { refresh }
+        end
+
+        # Leaves the MOD page: source keys let go, their lights off (the
+        # refresh after puts DESIGN's lights back).
+        def mod_off
+          return unless @mod
+
+          @mod = false
+          @mod_held.each_key { |id| @model.led(id, :off) if @model.controls.key?(id) }
+          @mod_held.clear
+          @mod_patched.clear
         end
 
         # A key on the MOD page: a source key held (MOD_SOURCES), push N
