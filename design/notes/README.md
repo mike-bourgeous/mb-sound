@@ -30,7 +30,7 @@ Guards: `meta_guard_spec.rb` (raw facts only in interpreters, description and pr
 
 ### [Plan layer (fused regions)](plan_layer.md)
 
-`lib/mb/sound/plan.rb` + `plan/` (executor `ext/mb/sound/fast_plan`) runs connected regions of a graph as one op list per block in C, installed automatically by `Synth` and `Session#add`: an as-if transformation (the same samples bit for bit, the user's graph untouched, node state kept in the nodes), with lane groups across same-shape regions and rebuilds off the render thread.  Nodes join through `Plan::Describable` (`plan_describe`, `plan_inputs`, snapshots); call `Plan.changed(node)` after structural edits, and `Plan.explain(graph)` says why nodes stay unfused.  `MB_SOUND_PLAN=0`, `MB_SOUND_KERNELS=fast_plan=ruby` (the Ruby mirror), `MB_SOUND_PLAN_CHECK=1`; specs use `plan_compare`, `rake plan:changed` decides on the 21-size sweep.
+`lib/mb/sound/plan.rb` + `plan/` (executor `ext/mb/sound/fast_plan`) runs connected regions of a graph as one op list per block in C, installed automatically by `Synth` and `Session#add`: an as-if transformation (the same samples bit for bit, the user's graph untouched, node state kept in the nodes), with lane groups across same-shape regions and rebuilds off the render thread (a Synth's lanes as one job).  Nodes join through `Plan::Describable` (`plan_describe`, `plan_inputs`, snapshots); call `Plan.changed(node)` after structural edits, and `Plan.explain(graph)` says why nodes stay unfused.  `MB_SOUND_PLAN=0`, `MB_SOUND_KERNELS=fast_plan=ruby` (the Ruby mirror), `MB_SOUND_PLAN_CHECK=1`; specs use `plan_compare`, `rake plan:changed` decides on the 21-size sweep.
 
 ### [Feedback loops](feedback_loops.md)
 
