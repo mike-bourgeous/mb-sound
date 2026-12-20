@@ -48,6 +48,7 @@ require_relative 'session/buses'
 require_relative 'session/racks'
 require_relative 'session/slots'
 require_relative 'session/ui_feed'
+require_relative 'session/audio_stats'
 require_relative 'session/warming'
 require_relative 'session/carry'
 require_relative 'session/set_clear'
@@ -120,6 +121,7 @@ module MB
       include TransportPause
       include SafetyLimiter
       include UIFeed
+      include AudioStatsHooks
       include Warming
       include Buses # (strip rules and steps, undo subjects: registered, so include order doesn't matter)
       include Cue
@@ -468,6 +470,7 @@ module MB
         @last_carry = nil # (the last swap's Carry::Plan; see #last_carry)
         @spills = 0 # (see #spills)
         @taps = []
+        @audio_stats = nil # (per-second levels; AudioStats)
         @master_chains = []
         @order = []
         @next_serial = 0
@@ -1466,6 +1469,9 @@ module MB
         # at 256 frames); callers of #process_buffer keep what it returns
         @reuse_mix = Thread.current.equal?(@thread)
         @write_frame = @frame # (MidiOuts)
+        # (per-second levels: copies only; see AudioStats)
+        stats = @audio_stats
+        stats&.begin_buffer(@frame, count, @transport.position, epoch)
 
         mix = @render_lock.synchronize {
           # A seek (or its undo) landing inside the buffer splits it: the
@@ -1545,6 +1551,7 @@ module MB
         write_output(pause_faded(monitored(cue_frame(safety_limited(mix), count)))) # with CUE (see Cue); pauses fade (PauseFade); a gone output: Reconnect
         record_mix(mix, @frame - count)
         call_taps(mix)
+        stats&.end_buffer(mix, count)
         @ui_feed&.publish(self, mix, count, @load)
         mix
       end
@@ -1823,6 +1830,7 @@ module MB
         midi_inputs.each_value { |m| m.input = nil unless m.replaying? }
         @scheduler.close
         @plan_deferral&.close
+        @audio_stats&.close
         @output&.close
         close_file_readers
         # (the graphs stay; see Strip.structure_check)
@@ -2629,6 +2637,7 @@ module MB
               d = d.real if d.is_a?(Numo::SComplex) || d.is_a?(Numo::DComplex)
               len = MB::M.min(d.length, frames)
               r = pans ? pans[c] : ramp
+              @audio_stats&.add(p.name, c, d, base + offset, len, r) # (a copy for the per-second levels)
               # (Kernels.add_at: the same float steps without views)
               next if Kernels.add_at(m, offset, d, len, r)
               d = d[0...len]
@@ -2818,6 +2827,9 @@ module MB
       def start_thread
         return if @thread&.alive?
         return if Reconnector.waiting?(self) # (it starts the thread once the output is back)
+
+        # The console measures what it plays (AudioStats.console)
+        self.audio_stats = true if @realtime && AudioStats.console && @audio_stats.nil?
 
         @thread = Thread.new do
           # Scheduled like audio work, so a busy machine (e.g. waking the

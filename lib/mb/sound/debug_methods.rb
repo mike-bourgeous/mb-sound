@@ -20,6 +20,8 @@ module MB
       # A superset of `take.save_debug`: take.rb is what save_debug writes
       # (what the console printed and each line's wall time as comments; the
       # plain take if that fails), the other files the state around it.
+      # With the per-second levels on (Session::AudioStats), take.rb has
+      # them as `# levels` comments and levels.txt as a table.
       #
       # An installed gem writes to the user data directory's tmp/debug/
       # instead (Internal.scratch_dir).  +quiet+ leaves out the "Wrote"
@@ -65,6 +67,12 @@ module MB
            '', 'screen:', (s.respond_to?(:to_text) ? s.to_text : '')].flatten.join("\n")
         end
         part.('take.rb') { DebugMethods.take_ruby(Take.active) }
+        part.('levels.txt') do
+          stats = session&.audio_stats
+          next 'no levels (the console measures them with MB_SOUND_AUDIO_STATS=1)' unless stats
+          start = Take.active&.start_frame || 0
+          Session::AudioStats.table(stats.rows(from: start, partial: true), sample_rate: stats.sample_rate, start: start, transport: session.transport)
+        end
         part.('midi.txt') do
           next 'no session' unless session
           n = session.midi_log_length
