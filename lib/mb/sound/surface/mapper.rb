@@ -456,7 +456,9 @@ module MB
             # poll; before, only the next refresh changed it)
             @idle_track = !@side.playing_now?(@track) if @track && !@focus.tracks? && @side.respond_to?(:playing_now?)
             @focus.tracks? ? poll_tracks : poll_values
+            poll_master
           end
+          level_said(now) if @level_moved && now - @level_moved >= GAP
           if @focus.tracks? && now - @last_state >= STATE_POLL
             @last_state = now
             enqueue { poll_state }
@@ -1182,6 +1184,7 @@ module MB
           if c.fader?
             @side.level_position = v
             @dim = nil
+            @level_moved = @clock.call # (a line once the hand leaves it: #level_said)
             return
           end
           case @focus.tracks? ? master_encoder : :phones
@@ -1547,6 +1550,31 @@ module MB
           enqueue { refresh }
         end
 
+        # The master fader follows the listening level, whatever set it:
+        # a console `monitor_gain`, the play screen's volume keys, or a
+        # setup whose snapshot came back after the level went out (the
+        # unit's old position taken as shown; faders 1-7 are put back by
+        # #poll_values, column 8 was not).  A held fader waits (Model#set).
+        # knobs-fixes-1, his "it is very quiet": nothing moved fader 8 after
+        # the setup, so his first touch set the level wherever it rested.
+        def poll_master
+          return if page&.eight
+
+          v = @side.level_position
+          return if v.nil? || ((@model.value(:fader8) || -1) - v).abs <= 0.5 / 1024
+
+          @model.set(:fader8, v)
+        end
+
+        # One console line per listening-level gesture (fader 8), GAP after
+        # its last move, so a take's printed lines show where it went
+        # (monitor_gain never reaches a take).
+        def level_said(_now)
+          @level_moved = nil
+          text = @side.respond_to?(:level_text) ? @side.level_text : format('%.2f', @side.level_position.to_f)
+          say("listening level #{text} (fader 8)")
+        end
+
         def dim
           if @dim
             @side.level_position = @dim
@@ -1558,6 +1586,7 @@ module MB
             @side.level_position = down
             @model.led(:lower8, :on)
           end
+          say("listening level #{@side.respond_to?(:level_text) ? @side.level_text : format('%.2f', @side.level_position.to_f)} (DIM #{@dim ? 'on' : 'off'})")
           @model.set(:fader8, @side.level_position, jump: true) unless page&.eight
         end
 
