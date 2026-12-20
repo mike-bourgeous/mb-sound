@@ -22,10 +22,11 @@ RSpec.describe(MB::Sound::GraphNode::NodeSet, :aggregate_failures) do
 
   def node(name, *inputs) = node_class.new(name, inputs)
 
-  # Changes +n+'s inputs and announces it, as Plan.changed does.
+  # Changes +n+'s inputs and announces it, as Plan.changed(n, structure:
+  # :follow) does (only n's own sources changed).
   def edit(n, inputs)
     n.inputs = inputs
-    MB::Sound::GraphNode.structure_changed(n)
+    MB::Sound::GraphNode.structure_changed(n, only: true)
   end
 
   def fresh_ids(root) = MB::Sound::GraphNode.graph(root).map(&:__id__).sort
@@ -73,13 +74,19 @@ RSpec.describe(MB::Sound::GraphNode::NodeSet, :aggregate_failures) do
     expect(set.follow(MB::Sound::GraphNode.structure_changed_since(count))).to be_nil
   end
 
-  it 'says nil for changes older than it remembers' do
+  it 'says nil for changes older than it remembers, and for a change that may have changed other nodes\' sources' do
     count = MB::Sound::GraphNode.structure_changes
     n = node(:n)
     MB::Sound::GraphNode.watch_structure([n])
-    (MB::Sound::GraphNode::STRUCTURE_LOG + 1).times { MB::Sound::GraphNode.structure_changed(n) }
+    (MB::Sound::GraphNode::STRUCTURE_LOG + 1).times { MB::Sound::GraphNode.structure_changed(n, only: true) }
     expect(MB::Sound::GraphNode.structure_changed_since(count)).to be_nil
     expect(MB::Sound::GraphNode.structure_changed_since(count + 1).length).to eq(MB::Sound::GraphNode::STRUCTURE_LOG)
+
+    count = MB::Sound::GraphNode.structure_changes
+    MB::Sound::GraphNode.structure_changed(n, only: true)
+    expect(MB::Sound::GraphNode.structure_changed_since(count)).to eq([n.__id__])
+    MB::Sound::GraphNode.structure_changed(n) # (Plan.changed(n): structure: true)
+    expect(MB::Sound::GraphNode.structure_changed_since(count)).to be_nil
   end
 
   # The sweep: random edits to random graphs (inputs from lower-numbered
@@ -104,9 +111,14 @@ RSpec.describe(MB::Sound::GraphNode::NodeSet, :aggregate_failures) do
         batches += 1
         changed = MB::Sound::GraphNode.structure_changed_since(count)
         count = MB::Sound::GraphNode.structure_changes
+        before = set.ids.keys
         if set.follow(changed)
           expect(set.ids.keys.sort).to eq(fresh_ids(root)), "seed #{seed}: followed set differs from a fresh walk"
           expect(set.nodes.map(&:__id__).sort).to eq(set.ids.keys.sort)
+          # (what it says it gained and lost)
+          expect((before - set.removed.map(&:__id__) + set.added.map(&:__id__)).sort).to eq(set.ids.keys.sort)
+          expect(set.added.map(&:__id__) & before).to be_empty
+          expect(set.removed.map(&:__id__) - before).to be_empty
         else
           gave_up += 1
           set = described_class.of(root)

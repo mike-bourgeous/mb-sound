@@ -81,8 +81,8 @@ RSpec.describe('a live cable landing in a Session with a kept graph', :aggregate
       expect(n).to eq(0), "#{code}: #{n} walks of a whole graph on the render thread"
       # (the node sets it followed are each graph's nodes now)
       expect { s.send(:check_structure!) }.not_to raise_error
-      cached = s.instance_variable_get(:@kept_graphs).each_value.flat_map(&:asleep_reads).last
-      expect(cached).to eq(fresh_asleep_reads(s))
+      cached = s.instance_variable_get(:@kept_graphs).each_value.flat_map { |k| k.asleep_reads.last }
+      expect(cached.map(&:__id__).sort).to eq(fresh_asleep_reads(s).map(&:__id__).sort)
     end
     expect(k.cables).to be_empty
     expect(fresh_asleep_reads(s)).to eq(before)

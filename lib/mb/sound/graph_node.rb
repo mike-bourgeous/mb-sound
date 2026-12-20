@@ -272,32 +272,41 @@ module MB
         nil
       end
 
-      # Called by Plan.changed for a structural change to +node+.
-      def self.structure_changed(node)
+      # Called by Plan.changed for a structural change to +node+.  +only+
+      # says that only +node+'s own #sources changed (Plan.changed with
+      # +structure: :follow+: one input replaced), so caches of node sets
+      # may follow it edge by edge (.structure_changed_since); any other
+      # change may have changed other nodes' #sources too (e.g. a
+      # ClipSource announcing new knobs that its MIDI::Stream lists as
+      # sources), so those caches list their graphs again.
+      def self.structure_changed(node, only: false)
         return nil unless @structure_watch.key?(node)
 
         @structure_lock.synchronize {
           @structure_changes += 1
           log = @structure_log
-          log << node.__id__
+          log << (only ? node.__id__ : nil)
           log.shift if log.length > STRUCTURE_LOG
         }
         nil
       end
 
       # The __ids__ of the nodes whose structural changes came after change
-      # number +count+ (see .structure_changes), oldest first, or nil if
-      # more came since than the last STRUCTURE_LOG are remembered.  So a
-      # cache of a graph's node set can follow the changes to its own nodes
-      # instead of walking the whole graph again (Session::Strip, notes
-      # 17-18 of the maintainer's 2026-12-20 test: a live cable landing made
-      # the render thread walk every Session graph, 14-16 ms).
+      # number +count+ (see .structure_changes), oldest first, if each of
+      # them changed only that node's own #sources (.structure_changed's
+      # +only+), else nil (also if more came since than the last
+      # STRUCTURE_LOG are remembered).  So a cache of a graph's node set
+      # can follow a live cable's changes to its own nodes instead of
+      # walking the whole graph again (Session::Strip, notes 17-18 of the
+      # maintainer's 2026-12-20 test: a live cable landing made the render
+      # thread walk every Session graph, 14-16 ms).
       def self.structure_changed_since(count)
         @structure_lock.synchronize {
           n = @structure_changes - count
           next nil if n < 0 || n > @structure_log.length
 
-          @structure_log.last(n)
+          list = @structure_log.last(n)
+          list.include?(nil) ? nil : list
         }
       end
 

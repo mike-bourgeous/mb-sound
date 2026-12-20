@@ -55,7 +55,7 @@ module MB
       # (alloc-2).  Kept as a GraphNode::NodeSet for the
       # GraphNode.structure_changes count it was listed at.
       def prime_node_set(structure = GraphNode.structure_changes)
-        @node_set = [structure, GraphNode::NodeSet.of(self)].freeze
+        @node_set = [structure, GraphNode::NodeSet.of(self, refs: true)].freeze
         nil
       end
 
@@ -78,7 +78,7 @@ module MB
       # the graph: #synths, nodes' #prime_render (e.g. Drums::Voice), and #prime_node_set (alloc-2).
       def prime
         structure = GraphNode.structure_changes
-        set = GraphNode::NodeSet.of(self)
+        set = GraphNode::NodeSet.of(self, refs: true)
         nodes = set.nodes
         @synths ||= nodes.grep(MB::Sound::Synth).freeze
         nodes.each { |n| n.prime_render if !n.equal?(self) && n.respond_to?(:prime_render) }

@@ -30,16 +30,39 @@ module MB
         # loop before it gives up.
         LOOP_CHECK_LIMIT = 4096
 
-        # The nodes, in .graph's order with later additions at the end.
-        attr_reader :nodes
+        EMPTY = [].freeze
+        private_constant :EMPTY
+
+        # The nodes, in .graph's order with later additions at the end
+        # (listed again when asked after a #follow changed them, so a
+        # follow costs what changed).
+        def nodes
+          if @stale_list
+            seen = {}
+            ids = @ids
+            @nodes = (@nodes + @pending).select { |n| id = n.__id__; ids[id].equal?(n) && !seen.key?(id) && (seen[id] = true) }
+            @pending = []
+            @stale_list = false
+          end
+          @nodes
+        end
 
         # The nodes by __id__ (__id__ => node).
         attr_reader :ids
 
-        # Lists the nodes of the graph from +root+ (anything with #sources).
-        def self.of(root)
+        # The nodes the last #follow listed and those it took out (Arrays;
+        # empty before one).
+        attr_reader :added, :removed
+
+        # Lists the nodes of the graph from +root+ (anything with #sources),
+        # with +refs+ counting the edges into each node now (else at the
+        # first #follow: on the thread that builds a graph, so the thread
+        # that renders it doesn't).
+        def self.of(root, refs: false)
           list, sources = GraphNode.graph_with_sources(root, true)
-          new(root, list, sources)
+          set = new(root, list, sources)
+          set.send(:refs) if refs
+          set
         end
 
         # +nodes+ as GraphNode.graph lists them from +root+, and +sources+
@@ -48,10 +71,14 @@ module MB
         def initialize(root, nodes, sources)
           @root = GraphNode.graph_key(root, true)
           @nodes = nodes
+          @pending = []
+          @stale_list = false
           @ids = {}
           nodes.each { |n| @ids[n.__id__] = n }
           @sources = sources
           @refs = nil
+          @added = EMPTY
+          @removed = EMPTY
           GraphNode.watch_structure(nodes)
         end
 
@@ -67,9 +94,12 @@ module MB
         # is then left half changed: walk the graph again).
         def follow(changed)
           return nil unless @sources
+
+          @added = EMPTY
+          @removed = EMPTY
           return self if changed.empty?
 
-          refs = (@refs ||= count_refs)
+          refs = self.refs
           sources = @sources
           ids = @ids
           added = []
@@ -105,14 +135,18 @@ module MB
           # (a node may have gone and come back in one batch: it keeps its
           # place)
           unless removed.empty?
-            @nodes = @nodes.select { |n| sources.key?(n) }
+            # (not those listed and taken out again in this batch)
+            @removed = removed.keys.select { |n| ids.key?(n.__id__) }
             removed.each_key { |n| ids.delete(n.__id__) }
+            @stale_list = true
           end
           fresh = added.select { |n| sources.key?(n) && !ids.key?(n.__id__) }.uniq(&:__id__)
           unless fresh.empty?
-            @nodes = @nodes + fresh
             fresh.each { |n| ids[n.__id__] = n }
             GraphNode.watch_structure(fresh)
+            @added = fresh
+            @pending.concat(fresh)
+            @stale_list = true
           end
           self
         end
@@ -137,10 +171,12 @@ module MB
         private
 
         # How many edges from listed nodes reach each node.
-        def count_refs
+        def refs
+          return @refs if @refs || @sources.nil?
+
           refs = Hash.new(0)
           @sources.each_value { |list| list.each { |s| refs[s] += 1 } }
-          refs
+          @refs = refs
         end
 
         def same_list?(a, b)
