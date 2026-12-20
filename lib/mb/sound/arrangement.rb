@@ -318,8 +318,11 @@ module MB
       # now over the session's four-bar stop fade), its name freed now, one
       # undo step through Session#change (undo puts the track back as it
       # was, playing again if it played).  Its
-      # knobs, level, mute, and routes stay (undo finds them; a new track of
-      # that name takes them).  Refused, with why, for a track a scene
+      # knobs go with it (the knobs named under it, their cells, its
+      # container, and the set bindings moving them; undo brings them back
+      # with their values), so a new track of the name starts from its own;
+      # its level, pan, mute, and routes stay (a new track of that name
+      # takes them).  Refused, with why, for a track a scene
       # gives a value or that is armed.  Returns the journal entry of the
       # stop, or true when it wasn't playing (nil when refused, in live
       # mode).
@@ -335,15 +338,40 @@ module MB
         end
         removal = TrackRemoval.new(self, @session, name)
         result = true
+        knobs = untrack_knob_names(name)
         Session.with_context(session: @session) do
           @session.command("untrack #{name.inspect}") do
             result = MB::Sound.stop(name, on: :beat, fade: @session.declick_bars) if @session.playing_after_queue?(name)
             removal.restore_undo_state(nil)
             @session.note_undo_extra(removal, tr, nil)
+            # (his answer before live knobs M4: untrack clears the track's
+            # knobs, so a new track of the name starts from its own values;
+            # the playing graph keeps reading them until it stops)
+            @session.drop_knobs(knobs)
+            @session.drop_bindings(knobs)
+            @session.drop_container(name)
           end
         end
         result.nil? ? true : result
       end
+
+      # The Session knobs #untrack takes out with track +name+: those named
+      # under it (its cells, panel, and `knob :"name/x"` knobs), but not
+      # its strip's (level, automation level, key level, pan: they stay
+      # with the name, like its mute and routes), knobs other players read,
+      # and knobs the scenes name.
+      def untrack_knob_names(name)
+        prefix = "#{name}/"
+        own = @session.knobs.keys.select { |kn|
+          next false unless kn.is_a?(Symbol) && kn.name.start_with?(prefix)
+          nm = Session::Name[kn]
+          !(nm.owner == name && (nm.level? || nm.auto? || nm.key? || nm.pan?))
+        }
+        return [] if own.empty?
+        read = @session.knob_readers.reject { |p, _| p == name || p.to_s.start_with?(prefix) }.values.flatten + scene_knob_names
+        own - read
+      end
+      private :untrack_knob_names
 
       # The undo participant of #untrack: puts track +name+ back (a Track)
       # or takes it out (nil), its name claimed or freed.

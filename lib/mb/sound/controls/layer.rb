@@ -193,6 +193,33 @@ module MB
           gone
         end
 
+        # Takes the set bindings moving any of knobs +targets+ out (an
+        # untracked track's; Session#drop_bindings).  Returns them.
+        def take_bindings(targets)
+          ts = targets.map(&:to_sym)
+          gone = nil
+          @lock.synchronize do
+            gone, keep = @set.partition { |b| ts.include?(b.target) }
+            @set = keep.freeze
+            reindex
+          end
+          gone
+        end
+
+        # Puts +bindings+ (taken by #take_bindings) back as they were, each
+        # replacing what holds its address or knob on its device now.
+        def put_bindings(bindings)
+          @lock.synchronize do
+            set = @set
+            bindings.each { |b|
+              set = set.reject { |x| x.device == b.device && (same_address?(x.address, b.address) || x.target == b.target) } + [b]
+            }
+            @set = set.freeze
+            reindex
+          end
+          bindings
+        end
+
         # Learns knob +target+ from the next panel control moved on any
         # device, from session frame +from_frame+ on (a set binding).
         # Returns self.

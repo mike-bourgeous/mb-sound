@@ -49,6 +49,32 @@ module MB
           gone
         end
 
+        # Takes the set bindings moving knobs +names+ out (#untrack: the
+        # track's knobs go with it), and a learn waiting for one, in the
+        # running command, so undo puts the same bindings back and redo
+        # takes them out again.  Returns the bindings taken.
+        def drop_bindings(names)
+          names = names.map(&:to_sym)
+          names.each { |n| @controls.stop_learning(n) }
+          gone = @controls.take_bindings(names)
+          note_undo_extra(BindingDrop.new(@controls, names), gone, []) unless gone.empty?
+          gone
+        end
+
+        # The undo participant of #drop_bindings: puts the bindings of a
+        # state back (a list of Controls::Binding), or takes those moving
+        # its knobs out (an empty list).
+        class BindingDrop
+          def initialize(controls, names)
+            @controls = controls
+            @names = names
+          end
+
+          def restore_undo_state(state)
+            state.empty? ? @controls.take_bindings(@names) : @controls.put_bindings(state)
+          end
+        end
+
         # Notes that a binding changed (+label+, the line that did it): undo
         # doesn't step bindings back, so the next #undo says so instead of
         # reaching past them to an older change (#binding_changes_since_undo).
