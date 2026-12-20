@@ -190,4 +190,28 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
     expect(s.playing_after_queue?(:lead)).to eq(false)
     expect(value(s, :"lead/env/attack")).to be_within(1e-9).of(0.002)
   end
+
+  describe 'arm with no such track (note 12)' do
+    it 'makes no track and names what does' do
+      s = session
+      out = said { run(s, 'arm :lead') }
+      expect(out).to include('No track :lead to record into', 'arm doesn\'t make tracks: track :lead, ... makes one, or design :lead (on the init voice)')
+      expect(s.arrangement.tracks).to eq({})
+    end
+
+    it 'suggests a track by its spelling' do
+      s = session
+      run(s, 'track :lead, L.inst.jungle_keys')
+      out = said { run(s, 'arm :leed') }
+      expect(out).to include('(tracks: :lead)', 'Did you mean?  :lead')
+      expect(s.arrangement.tracks.keys).to eq([:lead])
+    end
+
+    it 'has design say plainly that it makes a new init-voice track' do
+      s = session
+      r = run(s, 'design :h')
+      expect(r.to_s).to start_with('design :h: no track :h, so this designs a new init voice, plays')
+      said { run(s, 'stop :h, fade: 0') }
+    end
+  end
 end

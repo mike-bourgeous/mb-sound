@@ -155,7 +155,7 @@ module MB
         def arm(*names, monitor: true, input: nil)
           names = names.flatten
           raise ArgumentError, 'Name the tracks to arm' if names.empty?
-          trs = names.map { |n| recording_track(n) or return nil }
+          trs = names.map { |n| recording_track(n, arm: true) or return nil }
           wire = nil
           if Wire.stream?(input)
             wire = Wire.of(input, 'arm ..., input:') or return nil
@@ -357,11 +357,15 @@ module MB
 
         # The track to record into (or wire: +wire+ true), or nil (after
         # live_error).
-        def recording_track(name, wire: false)
+        def recording_track(name, wire: false, arm: false)
           tr = tracks[name]
           if tr.nil?
             known = tracks.keys
-            return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect} to #{wire ? 'wire' : 'record into'}#{known.empty? ? '' : " (tracks: #{known.map(&:inspect).join(', ')})#{Form.suggest(name, known)}"}"))
+            # (arm makes no track: a typo would arm a new one; the
+            # maintainer's Linux test of M2/M3, note 12, "It's probably
+            # safer not to create a track e.g. if there was a typo")
+            hint = arm && name.is_a?(Symbol) ? "; arm doesn't make tracks: track #{name.inspect}, ... makes one, or design #{name.inspect} (on the init voice)" : ''
+            return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect} to #{wire ? 'wire' : 'record into'}#{known.empty? ? '' : " (tracks: #{known.map(&:inspect).join(', ')})"}#{hint}#{Form.suggest(name, known) unless known.empty?}"))
           end
           unless tr.patch?
             # (ux-friction-10: the maintainer's `track :q, rec` then `arm :q`
