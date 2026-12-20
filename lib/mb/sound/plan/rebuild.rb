@@ -85,7 +85,7 @@ module MB
         def run(slicer = nil, cores = nil)
           started = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
           inst = @installation
-          shadow = Installation.new(inst.roots, engine: inst.engine, check: inst.check, dry_run: true, unread: inst.unread)
+          shadow = Installation.new(inst.roots, engine: inst.engine, check: inst.check, dry_run: true, unread: inst.unread, leaves: inst.leaves)
           shadow.shadow_of(inst, @snapshot, slicer)
           current = @snapshot[:regions]
           shadow.find_layout(current)

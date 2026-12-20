@@ -42,14 +42,30 @@ module MB
         # touched, landing together; see Plan::Worker), or nil.
         attr_accessor :batch
 
+        # True for a plan that runs its nodes only until another
+        # installation plans them (a live member cable's map node, in C,
+        # while its lane's plan follows it; Knob::MemberCable#prepare!):
+        # other installations plan those nodes as if it weren't there
+        # (#planned_elsewhere?), and uninstall it when they install a region
+        # holding one of them (#commit).
+        attr_accessor :transient
+
+        # Nodes the layout doesn't look behind (their sources aren't
+        # traversed; see #sources_of), as a Hash, or nil.
+        attr_reader :leaves
+
         # +unread+ (optional): a predicate telling Tee branches that nothing
-        # reads (see #live_branches).
-        def initialize(roots, engine:, check:, dry_run: false, unread: nil)
+        # reads (see #live_branches).  +leaves+ (optional): nodes whose
+        # sources the layout leaves alone (a member cable's knobs, which
+        # the cable's own plan reads but whose graphs are planned where
+        # they play).
+        def initialize(roots, engine:, check:, dry_run: false, unread: nil, leaves: nil)
           @roots = roots
           @engine = engine
           @check = check
           @dry_run = dry_run
           @unread = unread
+          @leaves = leaves.is_a?(Hash) || leaves.nil? ? leaves : leaves.to_h { |n| [n, true] }.compare_by_identity
           @regions = []
           @excluded = {}
           @unsupported = {}.compare_by_identity
@@ -93,6 +109,7 @@ module MB
           # Nodes a build elsewhere found unsupported (see #commit)
           @found = nil
           @batch = nil
+          @transient = false
           # plan_inputs per consumer while #assign runs (see #edge_inputs)
           @edge_inputs = nil
         end
@@ -537,15 +554,16 @@ module MB
           # installation took over 32 lane nodes the lanes had left out,
           # then rebuilt 18 times as their envelopes ended)
           ex = node.instance_variable_get(:@plan_excluded)
-          return "left out by another installation (#{ex.exclusion_reason(node)})" if ex && !ex.equal?(@owner || self) && ex.excludes?(node)
+          return "left out by another installation (#{ex.exclusion_reason(node)})" if ex && !ex.equal?(@owner || self) && !ex.transient && ex.excludes?(node)
 
           node.plan_unsupported_reason
         end
 
-        # True if +node+ belongs to a region of another installation.
+        # True if +node+ belongs to a region of another installation (not a
+        # transient one: see #transient).
         def planned_elsewhere?(node)
           owner = node.instance_variable_get(:@plan_region) || node.instance_variable_get(:@plan_member)
-          !!owner && !owner.installation.equal?(@owner || self)
+          !!owner && !owner.installation.equal?(@owner || self) && !owner.installation.transient
         end
 
         # For internal use by Plan::Rebuild: makes this (new, dry run)
@@ -670,7 +688,22 @@ module MB
             r.carry_counts(planned, unfused) if planned
           end
           unless @dry_run
+            # (transient plans whose nodes a new region takes go: #transient)
+            yielded = nil
+            @regions.each do |r|
+              next if kept.key?(r)
+
+              r.members.each do |m|
+                owner = m.instance_variable_get(:@plan_region) || m.instance_variable_get(:@plan_member)
+                inst = owner&.installation
+                next unless inst&.transient && !inst.equal?(self)
+
+                yielded ||= []
+                yielded << inst unless yielded.any? { |y| y.equal?(inst) }
+              end
+            end
             @regions.each { |r| r.install unless kept.key?(r) }
+            yielded&.each(&:uninstall)
             watch
           end
           @generation += 1
@@ -789,6 +822,8 @@ module MB
 
           # (Multi-output nodes have no #sample of their own: their outputs
           # read them; see MultiDescribable)
+          return EMPTY_LIST if @leaves&.key?(obj)
+
           list = []
           s.each_value { |v| list << v if !v.is_a?(Numeric) && (v.respond_to?(:sample) || v.is_a?(GraphNode::Tee) || v.is_a?(MultiDescribable)) }
           list
@@ -859,7 +894,7 @@ module MB
           return false if planned_elsewhere?(node)
 
           ex = node.instance_variable_get(:@plan_excluded)
-          return false if ex && !ex.equal?(@owner || self) && ex.excludes?(node)
+          return false if ex && !ex.equal?(@owner || self) && !ex.transient && ex.excludes?(node)
 
           node.plan_unsupported_reason.nil?
         end

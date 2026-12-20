@@ -190,11 +190,15 @@ module MB
         # a Synth passes false and groups its lanes' regions together), and
         # returns the Installation (nil when plans are off or nothing could
         # be planned).  +unread+ is a predicate for Tee branches that nothing
-        # reads (see Installation#live_branches).
-        def install(*outputs, check: self.check, lanes: self.lanes, unread: nil)
+        # reads (see Installation#live_branches), +leaves+ nodes whose
+        # sources the layout leaves alone, and +transient+ makes a plan
+        # that other installations take its nodes from (see
+        # Installation#transient).
+        def install(*outputs, check: self.check, lanes: self.lanes, unread: nil, leaves: nil, transient: false)
           return nil unless enabled
 
-          inst = Installation.new(outputs.flatten.flat_map { |o| o.respond_to?(:outputs) ? o.outputs.to_a : [o] }, engine: engine, check: check, unread: unread)
+          inst = Installation.new(outputs.flatten.flat_map { |o| o.respond_to?(:outputs) ? o.outputs.to_a : [o] }, engine: engine, check: check, unread: unread, leaves: leaves)
+          inst.transient = transient
           inst.build
           inst.precompile
           return (inst.uninstall; nil) if inst.regions.empty?

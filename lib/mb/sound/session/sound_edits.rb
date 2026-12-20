@@ -258,7 +258,7 @@ module MB
           decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
           amount_knob = knob(aname, nil, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
           cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k))
-          if cable.prepare! == 0
+          if cable.prepare!(locked: method(:with_render_lock)) == 0
             raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
           end
           command("wire #{path.inspect}") {

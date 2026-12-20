@@ -118,7 +118,9 @@ module MB
           # place, and its +amount+ reader.
           # +synth+ is the lane's Synth (nil if not known) and +rendered+ its
           # Synth#rendered_frames when the cable landed (see #fused?).
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered)
+          # +plan+ is the map node's own transient plan (see #prepare!), or
+          # nil.
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -201,8 +203,19 @@ module MB
           # Builds the lanes' map nodes and readers without touching the
           # graph (off the render thread, before the change lands: see
           # #attach!).  Returns the number of lanes.
-          def prepare!(fade_in: true)
+          #
+          # With +locked+ (a method running a block under the Session's
+          # render lock, Session#with_render_lock), each lane's map node gets
+          # a plan of its own (transient: Plan::Installation#transient),
+          # built one lane at a time under the lock, so the reader it
+          # replaces follows it in C until the lane's rebuild fuses it into
+          # the lane's plan and drops this one (knobs-m4-fuse: a Ruby
+          # follow cost +37% a block at 16 and 32 voices and made 30
+          # objects a lane a block, a minor GC every ~100 blocks; this one
+          # +17-30% and about none).
+          def prepare!(fade_in: true, locked: nil)
             @prepared = prepare_all(fade_in)
+            plan_lanes(@prepared, locked) if locked
             @prepared.length
           end
 
@@ -311,6 +324,15 @@ module MB
           end
 
           private
+
+          # (each lane's map node planned on its own, the knobs it reads left
+          # to where they play; see #prepare!)
+          def plan_lanes(list, locked)
+            leaves = [@knob, @amount].select { |k| k.is_a?(Knob) }
+            list.each do |l|
+              locked.call { l.plan = Plan.install(l.map, lanes: false, leaves: leaves, transient: true) }
+            end
+          end
 
           # (every lane's new nodes, one fresh Notes per lane)
           def prepare_all(fade_in)
