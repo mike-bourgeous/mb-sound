@@ -162,8 +162,8 @@ A generator is a looping Clip whose events per cycle are a pure function of (see
 
 `lib/mb/sound/midi/` is pull-based (only live input reads a clock): Sources (`FileSource`, `ClipSource`, `LiveSource`) make `MIDI::Event`s, `MIDI::Stream`s share them and make transform views (`echo`, `arp`, `chord`, `lock`, ...), `Notes` (`v`) turns them into signal nodes, `Synth` allocates voices through `MIDI::Allocator` lanes.
 `MIDI::Param`s are read once per decision; `MIDI::Lock` maps keys into scales; `midi_clip`/`midi_kit` import MIDI files as exact clips; `save_midi` exports.
-Live MIDI uses JACK ports when a server answers, else RtMidi, or a bridged device (`MIDI::Bridge`); specs use synthetic MIDI files.
-MIDI out: `track :k, midi_out('KRONOS', channel: 1)` plays a synth; `MIDI::Ports` finds ports by name (`midi_ports`).
+Live MIDI uses JACK ports when a server answers, else RtMidi, or a bridged device (`MIDI::Bridge`); inputs drop clock unless `realtime: true`.
+MIDI out: `track :k, midi_out('KRONOS', channel: 1)` plays a synth; `midi_ports` lists ports (`MIDI::Ports`).
 Channels and programs count from 1 (`MIDI::Channel`); Events stay 0-based.
 RPNs, NRPNs, 14-bit pairs decode into `:param` Events (`MIDI::ParamDecoder`).
 
