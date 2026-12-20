@@ -75,6 +75,55 @@ RSpec.describe(MB::Sound::Take::Versions) do
     { :@dirty_known => known, :@dirty => value, :@prefetch => thread }.each { |k, v| vs.instance_variable_set(k, v) }
   end
 
+  # knobs fixes-2 (the maintainer, 2026-12-20: "wait for the git version
+  # before saving"): every take.save, not only autosaves, waits for the
+  # lookup, at most STATUS_TIMEOUT; in the console the write waits in a
+  # background thread, so the console's thread never does.  The old code
+  # wrote `dirty: nil` at once.
+  context 'when a take saves before the uncommitted-changes lookup is done' do
+    let(:vs) { described_class }
+    let(:gate) { Queue.new }
+    let(:take) { MB::Sound::Take.new(session: session) }
+
+    around do |ex|
+      known, value, thread = %i[@dirty_known @dirty @prefetch].map { |k| vs.instance_variable_get(k) }
+      vs.instance_variable_set(:@dirty_known, false)
+      vs.instance_variable_set(:@prefetch, nil)
+      ex.run
+    ensure
+      gate << :go
+      vs.instance_variable_get(:@prefetch)&.join(5)
+      { :@dirty_known => known, :@dirty => value, :@prefetch => thread }.each { |k, v| vs.instance_variable_set(k, v) }
+    end
+
+    before { allow(vs).to receive(:lookup_dirty) { gate.pop(timeout: 10); false } } # (a slow git status)
+
+    it 'waits where it is in a script, and writes the answer' do
+      path = tmp_path('saved.rb')
+      opener = Thread.new { sleep 0.3; gate << :go }
+      expect { take.save(path) }.to output(/Saved the take to/).to_stdout
+      opener.join
+      expect(File.read(path)[/^  versions: .*$/]).to include('dirty: false')
+    end
+
+    it 'returns at once in the console and writes from a background thread once the answer is known' do
+      allow(MB::Sound).to receive(:live?).and_return(true)
+      path = tmp_path('saved_live.rb')
+      text = take.to_ruby
+      expect {
+        started = MB::U.clock_now
+        expect(take.save(path)).to eq(path)
+        expect(MB::U.clock_now - started).to be < 2
+        expect(File.exist?(path)).to eq(false)
+        gate << :go
+        expect(take.wait_for_saves).to eq(true)
+      }.to output(/once the git version lookup finishes.*Saved the take to/m).to_stdout
+      saved = File.read(path)
+      expect(saved[/^  versions: .*$/]).to include('dirty: false')
+      expect(saved.sub(/^  versions: .*$/, '')).to eq(text.sub(/^  versions: .*$/, ''))
+    end
+  end
+
   it 'writes the versions into the take header as Ruby that reads back as the same Hash' do
     t = MB::Sound::Take.new(session: session)
     text = t.to_ruby

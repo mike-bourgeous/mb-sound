@@ -28,8 +28,12 @@ module MB
         MAX_MONITOR_GAIN = 1.0
 
         # What a louder request says (the trim is set to 0 dB).
+        # (knobs fixes-2: the maintainer's note, "should also point at
+        # track level and pre-mastering-chain level")
         LOUDER_NOTE = 'The monitor trim only turns down (0 dB at most, so live output never clips from it); ' \
-                      'set it to 0 dB.  For more level, raise the system or audio interface volume'
+                      'set it to 0 dB.  For more level, raise a track (level :lead, 3.db), ' \
+                      'the mix before the master chain (master_gain 3.db), ' \
+                      'or the system or audio interface volume'
 
         # Seconds between clip warnings.
         MONITOR_WARN_SECONDS = 10

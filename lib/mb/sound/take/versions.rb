@@ -13,7 +13,7 @@ module MB
       # starting git; nil for an installed gem), +dirty+ whether the
       # checkout had uncommitted changes to tracked files when the process
       # first looked (nil until that lookup finishes, or when git can't
-      # tell; an autosave waits for it, a save never does), +mb_sound+ the gem version,
+      # tell; every save and autosave waits for it, off the console's thread), +mb_sound+ the gem version,
       # +graph_format+ GraphIO::FORMAT, +library_format+ Library::FORMAT.
       module Versions
         # The keys that decide whether a replay warns (+dirty+ is shown,
@@ -28,8 +28,8 @@ module MB
         class << self
           # The running code's versions as a Hash (see Versions).  Never
           # waits: +dirty+ is #prefetch's answer when it has one, else nil
-          # (unknown; a save, an autosave while playing included, never
-          # starts or joins the `git status`).  +dirty: false+ leaves it nil.
+          # (unknown: Take#save and #autosave! join #prefetch's lookup
+          # before they write).  +dirty: false+ leaves it nil.
           def current(dirty: true)
             v = {
               commit: commit,

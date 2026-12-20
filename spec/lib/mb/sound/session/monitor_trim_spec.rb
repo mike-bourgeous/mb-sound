@@ -90,7 +90,7 @@ RSpec.describe(MB::Sound::Session::MonitorTrim) do
     expect(MB::Sound::Session::MonitorTrim::MAX_MONITOR_GAIN).to eq(1)
     expect {
       MB::Sound::Session.monitor_gain = 6.db
-    }.to output(/Monitor trim \+6\.0 dB asked: .*0 dB.*raise the system or audio interface volume/).to_stderr
+    }.to output(/Monitor trim \+6\.0 dB asked: .*0 dB.*raise a track \(level :lead, 3\.db\), the mix before the master chain \(master_gain 3\.db\), or the system or audio interface volume/).to_stderr
     expect(MB::Sound::Session.monitor_gain).to eq(1)
 
     out = out_class.new(channels: 2, sleep: false)
