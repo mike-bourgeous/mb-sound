@@ -58,6 +58,7 @@ Changes that touch DSP (nodes, kernels, filters, oscillators, envelopes, effects
 | tunnel_vision | DnB | `tunnel_vision.rb -b 16` | neuro roller: reese, buses, sends, drum bus, master |
 | acid | electronica | `acid_song.rb -b 8` | diode-ladder 303 voice, accents, slides |
 | reese | DnB | `preset :dnb_reese` on a bass line, 4 bars at 174 | a graph document, unison, lp4 |
+| cables | electronica | a 4-voice saw through lp4 on an arpeggio, 4 bars at 120 | map nodes written in code: an LFO by its ends (`at(400.hz..1600.hz)`), key tracking and velocity `around` a cutoff |
 | tine_keys | lo-fi | `preset :tine_piano` on soft chords, 4 bars at 96 | FM tine with pickup drive |
 
 No SQ-80 patch is in the set while the demo ban stands (a guard spec checks it).
@@ -131,6 +132,7 @@ Set size and render cost (one render pass of the 17 pieces at PARALLEL=2 on the 
 | acid | 16 s | 3 s |
 | reese | 6 s | 2 s |
 | tine_keys | 10 s | 3 s |
+| cables | 8 s | 1.4 s (added later; on the Linux 7950X, not the Mac) |
 
 Calibration (`golden/calibration/calibrate.rb` over all 17 pieces, ambient then at `-s 30`, at 757f233e plus the guard code; every distance per piece and change in `golden/calibration/results.json`):
 - Changes known to be inaudible: a second render (all 17 bit-identical: the pieces are deterministic), 128-sample render buffers instead of 800 (14 of 17 renders differ in samples), Gaussian noise 80 dB under each render's RMS, +0.1 dB.  Changes known to be audible: +1 dB; lp4/diode `tuning: :hardware` (the SQ-80 suspect); every lp4/diode cutoff x1.1 (+1.65 semitones).  The tuning and cutoff changes alter only the 9 pieces that use lp4 or the diode.
