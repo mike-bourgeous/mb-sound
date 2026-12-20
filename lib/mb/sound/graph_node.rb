@@ -274,14 +274,50 @@ module MB
 
       # Called by Plan.changed for a structural change to +node+.
       def self.structure_changed(node)
-        @structure_changes += 1 if @structure_watch.key?(node)
+        return nil unless @structure_watch.key?(node)
+
+        @structure_lock.synchronize {
+          @structure_changes += 1
+          log = @structure_log
+          log << node.__id__
+          log.shift if log.length > STRUCTURE_LOG
+        }
         nil
       end
 
+      # The __ids__ of the nodes whose structural changes came after change
+      # number +count+ (see .structure_changes), oldest first, or nil if
+      # more came since than the last STRUCTURE_LOG are remembered.  So a
+      # cache of a graph's node set can follow the changes to its own nodes
+      # instead of walking the whole graph again (Session::Strip, notes
+      # 17-18 of the maintainer's 2026-12-20 test: a live cable landing made
+      # the render thread walk every Session graph, 14-16 ms).
+      def self.structure_changed_since(count)
+        @structure_lock.synchronize {
+          n = @structure_changes - count
+          next nil if n < 0 || n > @structure_log.length
+
+          @structure_log.last(n)
+        }
+      end
+
+      # The structural changes .structure_changed_since remembers.
+      STRUCTURE_LOG = 1024
+
       @structure_changes = 0
       @structure_watch = ObjectSpace::WeakMap.new
+      @structure_log = []
+      @structure_lock = Mutex.new
 
       def self.graph(node, include_tees: true)
+        graph_with_sources(node, include_tees)[0]
+      end
+
+      # .graph's list, and the Hash of each listed node's sources (as
+      # .graph_source_list gives them) it walked, or nil for a graph whose
+      # #sources form a loop (walked by .graph_by_paths).  For caches that
+      # follow later changes edge by edge (Session::Strip#graph_node_set).
+      def self.graph_with_sources(node, include_tees)
         root = graph_key(node, include_tees)
 
         # Depth-first walk for the nodes, their sources, and a topological
@@ -299,7 +335,7 @@ module MB
             frame[1] = i + 1
             s = list[i]
             if sources.include?(s)
-              return graph_by_paths(node, include_tees: include_tees) if open[s]
+              return [graph_by_paths(node, include_tees: include_tees), nil] if open[s]
             else
               sources[s] = graph_source_list(s, include_tees)
               open[s] = true
@@ -342,7 +378,7 @@ module MB
           level = following
         end
 
-        result
+        [result, sources]
       end
 
       # The key .graph uses for +s+: whole Floats as Integers, and (without
@@ -565,6 +601,7 @@ require_relative 'graph_node/room_smash'
 require_relative 'graph_node/proc_node'
 require_relative 'graph_node/tee'
 require_relative 'graph_node/branch_watch'
+require_relative 'graph_node/node_set'
 require_relative 'graph_node/multitap_delay'
 require_relative 'graph_node/delay_network'
 require_relative 'graph_node/feedback_loop'
