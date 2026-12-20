@@ -46,6 +46,32 @@ RSpec.describe('a saved set with designed tracks, reloaded in a fresh process', 
     File.read(path)
   end
 
+  # Saves a set whose track :a was never designed (every track's inner
+  # numbers are cells: live knobs M3b): its lp4 cutoff turned to 5000 and
+  # written into the definition with `update!`, then its release turned
+  # to 0.5 (an edit only).
+  def save_updated_set(path)
+    MB::Sound.rewind
+    @session = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+    MB::Sound::Session.with_context(session: @session) {
+      MB::Sound.instance_eval {
+        track(:a, RIFF_SAVED) { |v| v.hz.saw.lp4(300) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.5 }
+        bg :a
+      }
+    }
+    4.times { @session.process_buffer }
+    MB::Sound::Session.with_context(session: @session) {
+      MB::Sound.instance_eval {
+        turn :"a/lp4/cutoff", 5000
+        update! :a
+        turn :"a/amp_env/release", 0.5
+      }
+    }
+    4.times { @session.process_buffer }
+    File.write(path, MB::Sound::GraphIO.dump(@session.arrangement, name: 'saved_design'))
+    File.read(path)
+  end
+
   # Loads the set at +path+ in a new Ruby process and reports what plays.
   SAVED_DESIGN_CHILD = <<~'RUBY'
     require 'mb/sound/dsl'
@@ -93,6 +119,38 @@ RSpec.describe('a saved set with designed tracks, reloaded in a fresh process', 
     $stdout = STDOUT
     puts "RESULT #{JSON.generate(out)}"
   RUBY
+
+  # Runs SAVED_DESIGN_CHILD on the set at +path+; returns its RESULT.
+  def run_child(path)
+    script = tmp_path('child.rb')
+    File.write(script, SAVED_DESIGN_CHILD)
+    env = { 'MB_SOUND_USER_PRESETS' => File.dirname(path), 'MB_SOUND_PRESETS' => File.dirname(path) }
+    out, status = Open3.capture2e(env, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), script, path)
+    expect(status).to be_success, out
+    JSON.parse(out[/^RESULT (.*)$/, 1] || '{}')
+  end
+
+  it 'keeps an update! made before saving: the code prints the definition, a knob line the edit (live knobs M3b, K14)' do
+    path = tmp_path('presets/saved_design.mbg.rb')
+    FileUtils.mkdir_p(File.dirname(path))
+    text = save_updated_set(path)
+    expect(text).to include('lp4(5000)') # (the definition update! wrote, in the code)
+    expect(text).not_to include('knob :"a/lp4/cutoff"') # (live at its definition: no knob line)
+    expect(text).to include('amp_env(0.01, 0.1, 0.7, 0.2)') # (the release's definition)
+    expect(text).to match(/^knob :"a\/amp_env\/release", .*at\(500\.ms\)/) # (its live edit)
+    expect(text.scan(/^knob /).length).to eq(1) # (the other cells play their definitions: no lines)
+
+    r = run_child(path)
+    expect(r['cutoff']).to eq(5000)
+    expect(r['cell']).to eq(true)
+    expect(r['ruby']).to include('lp4(5000)')
+    expect(r['ruby']).to include('amp_env(0.01, 0.1, 0.7, 0.5)')
+    # (COMPARE and REVERT go to the definition update! wrote, not to the
+    # number the code first had)
+    expect(r['compared']).to eq([5000, 0.2])
+    expect(r['back']).to eq([5000, 0.5])
+    expect(r['reverted']).to eq([5000, 0.2])
+  end
 
   it 'plays and turns as saved, COMPAREs and REVERTs to the code, and prints what plays' do
     path = tmp_path('presets/saved_design.mbg.rb')

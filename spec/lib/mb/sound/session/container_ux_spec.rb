@@ -150,8 +150,11 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
 
     it 'lists a sound\'s or a section\'s knobs with knobs :name' do
       s = designed
-      expect(run(s) { knobs :lead }.keys).to include(:"lead/cutoff", :"lead/filter/drive")
-      expect(run(s) { knobs :lead }.keys).to all(satisfy { |k| k.to_s.start_with?('lead/') })
+      # (the panel first; its inner numbers at the :all zoom, live knobs M3b)
+      expect(run(s) { knobs :lead }.keys).to include(:"lead/cutoff")
+      expect(run(s) { knobs :lead }.keys).not_to include(:"lead/filter/drive")
+      expect(run(s) { knobs :lead, :all }.keys).to include(:"lead/cutoff", :"lead/filter/drive")
+      expect(run(s) { knobs :lead, :all }.keys).to all(satisfy { |k| k.to_s.start_with?('lead/') })
       section = run(s) { knobs :"lead/filter" }
       expect(section.keys).to include(:"lead/filter/cutoff", :"lead/filter/resonance", :"lead/filter/drive", :"lead/filter/cutoff/env.amount")
       expect(section[:"lead/filter/cutoff"]).to start_with('1200.hz (20..20000 exp)')

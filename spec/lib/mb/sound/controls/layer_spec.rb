@@ -99,6 +99,23 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       expect(s.controls.slot_of('KRONOS', :slider1)).to eq(:"pad/a")
       expect(s.controls.slot_of('KRONOS', :switch1)).to be_nil # (switches have no column: learn them)
     end
+
+    it 'keeps its columns on the panel when the track\'s inner numbers are cells (live knobs M3b)' do
+      s = new_session
+      s.knob(:"lead/a", 0.5, smooth: 0)
+      s.controls.device('KRONOS', profile: kronos)
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.track(:lead, MB::Sound.seq(MB::Sound::C4).n4.loop) { |m|
+          MB::Sound::Notes.new(m).hz.saw.lp4(900, resonance: 0.3) * MB::Sound.knob(:"lead/b", 0.5) * 0.5
+        }
+        s.arrangement.arm(:lead, input: 'KRONOS')
+      }
+      render(s, 4800)
+      expect(s.knob_named(:"lead/lp4/cutoff")&.cell).not_to be_nil # (an inner number, a cell)
+      expect(s.controls.slot_of('KRONOS', :slider1)).to eq(:"lead/a")
+      expect(s.controls.slot_of('KRONOS', :knob2)).to eq(:"lead/b")
+      expect(s.controls.slot_of('KRONOS', :slider3)).to be_nil
+    end
   end
 
   describe 'switch bindings' do

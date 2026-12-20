@@ -553,12 +553,16 @@ module MB
           list[c.slot]
         end
 
-        # Track +t+'s panel knobs in the order its patch made them.
+        # Track +t+'s panel knobs in the order its patch made them: not its
+        # inner numbers (cells of its nodes, :"t/lp4/cutoff"; live knobs
+        # M3b), so slider N turns the same panel knob however many cells
+        # the build made.
         def panel_knobs(t)
           list = []
-          @session.knobs.each_key do |k|
+          @session.knobs.each do |k, knob|
             nm = Session::Name[k]
             next unless nm.owner == t && !nm.plain? && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf)
+            next unless Session::Knobs.panel_knob?(knob)
             list << k
           end
           list.freeze

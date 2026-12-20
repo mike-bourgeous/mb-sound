@@ -20,6 +20,7 @@ module MB
           :@delay, :@delay_buf, :@time_node, :@time_buf, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
           :@glide_bufs, # (scratch, see Glide#fill)
           :@curves, # (Glide's list of curves, fixed)
+          :@declared_cells, :@container_path, # (live knobs: cells a container attached, knobs and paths, not state)
         ].freeze
 
         def plan_inputs

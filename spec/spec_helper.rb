@@ -271,6 +271,17 @@ RSpec.configure do |config|
     ExampleDefaults.reset
   end
 
+  # An example or group tagged `every_track: false` runs with M1b's rule
+  # (a track's inner numbers are cells once designed: the switch back,
+  # Session::Containers.every_track), for the specs of binding a number in
+  # a track's code (live knobs M3b: every track's are cells otherwise).
+  config.before(:each, every_track: false) do
+    MB::Sound::Session::Containers.every_track = false
+  end
+  config.before(:context, every_track: false) do
+    MB::Sound::Session::Containers.every_track = false
+  end
+
   # rspec-expectations config goes here. You can use an alternate
   # assertion/expectation library such as wrong or the stdlib/minitest
   # assertions if you prefer.

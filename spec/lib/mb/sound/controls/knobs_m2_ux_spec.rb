@@ -118,7 +118,7 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     expect(s.controls.devices['KRONOS'].profile.name).to eq('KRONOS')
   end
 
-  it 'bug 7: design on a playing track opens its inner parameters now, not at its next build' do
+  it 'bug 7: design on a playing track opens its inner parameters now, not at its next build', every_track: false do
     s = session
     run(s, <<~RUBY)
       riff = seq(A2, C3).n8.loop.named(:riff)

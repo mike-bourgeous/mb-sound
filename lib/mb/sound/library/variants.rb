@@ -191,11 +191,14 @@ module MB
               d = params[pname].default
               next if d.nil?
               settings[leaf] = cell.defined unless same?(cell.defined, MB::Sound::Param.magnitude(d).to_f)
-            when :named
+            when :named, :role
               b = cell.base.nil? ? cell.written : cell.base
               # (an edit there too: the cell the with makes takes the set's
-              # knob line, its live value)
-              settings[leaf] = cell.defined unless same?(cell.defined, b) && !k.edited?
+              # knob line, its live value; an unnamed node's by its path,
+              # :"env/attack", since every track's inner numbers are cells
+              # and values never go unsaved: live knobs M3b, his K16; a new
+              # instrument's value landing at its launch isn't an edit)
+              settings[leaf] = cell.defined unless same?(cell.defined, b) && !Variants.edited?(k, session)
             end
           end
           return nil if settings.empty? && own.empty?
@@ -227,6 +230,16 @@ module MB
         def same?(a, b)
           return a == b unless a.is_a?(Numeric) && b.is_a?(Numeric)
           (a - b).abs <= 1e-9 * [a.abs, b.abs, 1.0].max
+        end
+
+        # True if cell knob +k+ will be away from its definition: its
+        # value now, or a turn queued for later (a new instrument's values
+        # landing at its launch point) in +session+.
+        def edited?(k, session)
+          q = session.respond_to?(:queued_turn_value) ? session.queued_turn_value(k) : nil
+          return k.edited? if q.nil?
+          d = k.cell&.defined
+          d.is_a?(Numeric) && !same?(q, d)
         end
       end
     end

@@ -58,12 +58,21 @@ module MB
 
       # Lists the knobs: name => "800 Hz (100..8000 exp) cc74".  With a
       # sound's name (a track, a player), or a section's path, only its
-      # knobs:
+      # knobs.  Every track's inner numbers are knobs too (its nodes'
+      # settings, :"lead/lp4/cutoff"): :all lists them, which the first
+      # zoom (the panel) leaves out; a section lists everything under it.
       #
       #     knobs :lead
+      #     knobs :lead, :all
+      #     knobs :all
       #     knobs :"lead/filter"
-      def knobs(name = nil)
-        info = Session.current.knob_info
+      def knobs(name = nil, zoom = nil)
+        session = Session.current
+        if zoom.nil? && name == :all && !session.knobs.key?(:all) && !session.arrangement.tracks.key?(:all) && !session.container?(:all)
+          name = nil
+          zoom = :all
+        end
+        info = session.knob_info(zoom)
         return info if name.nil?
 
         path = Session::Container.normal(name)
@@ -72,16 +81,22 @@ module MB
         # the panel's knobs it reads included: lead/filter/cutoff)
         owner, rest = path.split('/', 2)
         if rest && (c = Session.current.container?(owner.to_sym))
+          all = session.knob_info(:all)
           under = c.entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rest}/") }
-          mine = under.to_h { |e| [Session::Name.join(owner, e.path), info[e.knob.name]] }.compact.merge(mine)
+          mine = under.to_h { |e| [Session::Name.join(owner, e.path), all[e.knob.name]] }.compact.merge(all.select { |k, _| k.to_s.start_with?("#{path}/") })
         end
         return mine unless mine.empty?
+        # (only inner numbers: the panel is empty, so say how to see them)
+        unless zoom == :all || (inner = session.knob_info(:all).count { |k, _| k.to_s.start_with?("#{path}/") }) == 0
+          raise ArgumentError, "knobs #{name.to_sym.inspect}: no panel knobs (its code declares no param); " \
+                               "its #{inner} inner #{inner == 1 ? 'number' : 'numbers'}: knobs #{name.to_sym.inspect}, :all"
+        end
 
-        # (a track with no knobs: its code declares no param; ux-test of
-        # live knobs M1b, friction 8)
-        if !rest && Session.current.arrangement.tracks.key?(owner.to_sym) && !Session.current.inner_track?(owner.to_sym)
-          raise ArgumentError, "knobs #{name.to_sym.inspect}: #{name.to_sym.inspect} has no knobs (its code declares no param); " \
-                               "design #{name.to_sym.inspect} opens its inner parameters (every number its code wrote) as knobs"
+        # (a track with no knobs: its code declares no param and no number
+        # a knob turns; ux-test of live knobs M1b, friction 8)
+        if !rest && Session.current.arrangement.tracks.key?(owner.to_sym)
+          raise ArgumentError, "knobs #{name.to_sym.inspect}: #{name.to_sym.inspect} has no knobs (its code declares no param, " \
+                               "and no number in it is one a knob turns yet)"
         end
         owners = info.keys.filter_map { |k| n = Session::Name[k]; n.owner unless n.plain? }.uniq
         raise ArgumentError, "knobs #{name.to_sym.inspect}: no knobs under #{name.to_sym.inspect}#{GraphIO.suggest(name.to_sym.inspect, owners.map(&:inspect))} (knobs lists them all)"

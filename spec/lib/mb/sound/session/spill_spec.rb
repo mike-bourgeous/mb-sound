@@ -65,7 +65,7 @@ RSpec.describe('Session spill-over', :aggregate_failures) do
     s&.close
   end
 
-  it 'replays a take with adopted and spilled rebuilds bit for bit' do
+  it 'replays a take with adopted and spilled rebuilds bit for bit', every_track: false do
     verb = 'c.synth(voices: 2) { |v| v.hz.saw.lp4(1200.hz, resonance: 0.25) * v.amp_env(0.05, 0.2, 0.5, 0.3) }'
     lines = {
       0 => ["track(:lead) { |c| #{verb}.reverb(room_size: 0.7, decay: 2, mix: 0.5) }", 'bg :lead, seq(E3, G3, R, R).n4.loop'],

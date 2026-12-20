@@ -50,7 +50,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
 
   def rms_db(x) = 20 * Math.log10(Math.sqrt((x**2).mean) + 1e-30)
 
-  it 'carries a bound literal\'s rebuild mid-note: the same samples as no rebuild, bit for bit' do
+  it 'carries a bound literal\'s rebuild mid-note: the same samples as no rebuild, bit for bit', every_track: false do
     plain, = play
     bound, plan = play(->(_) { MB::Sound.bind(:lead, lp4: :resonance) })
     expect(plan).to be_full
@@ -66,7 +66,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
   # before the bar landed only the first; the second was planned against
   # the graph the first replaces, and Session#add_now drops a rebuild whose
   # graph is gone): the second follows the first, carrying from it.
-  it 'lands both of two rebuilds queued for one launch point, carrying through both bit for bit' do
+  it 'lands both of two rebuilds queued for one launch point, carrying through both bit for bit', every_track: false do
     plain, = play
     knobs = nil
     both, plan = play(->(s) {
@@ -153,7 +153,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
       s&.close
     end
 
-    it 'lands a fully carried rebuild on the next buffer while the track is designed, else at its launch point' do
+    it 'lands a fully carried rebuild on the next buffer while the track is designed, else at its launch point', every_track: false do
       # (designing a playing track rebuilds it to open its inner parameters,
       # fully carried, on the next buffer; a bind is then refused: its
       # numbers turn already)

@@ -97,9 +97,13 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
         # (his case: the glide, which never slides on legato(0.5) eighths,
         # and the filter env's release under the amp env's 8 ms are marked;
         # and since live knobs M3 the accent's cable on the decay, a cell,
-        # with no accented note in the line)
+        # with no accented note in the line; since every track's inner
+        # numbers are cells, live knobs M3b, operators in a library
+        # instrument build as in a designed sound, and the accent's sum on
+        # the decay is arithmetic on arithmetic, a signal until K15's
+        # chains compose on knobs-m3b: no row turns it here)
         marked = results.select { |n, name, _, _| n.masked[name] }.map { |n, name, _, _| "#{n.label} #{name}" }
-        expect(marked).to contain_exactly('glide time', 'acid_env release', 'acid_env accent.amount')
+        expect(marked).to contain_exactly('glide time', 'acid_env release')
       end
     ensure
       s&.close

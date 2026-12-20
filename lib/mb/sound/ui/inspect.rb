@@ -802,6 +802,9 @@ module MB
           cls.plumbing.each do |_, n|
             k = ValueSource.knob_of(n)
             next unless k&.name
+            # (a node's own setting as a cell, every track's inner numbers
+            # since live knobs M3b: its row shows it, not the panel's knobs)
+            next if k.cell&.literal?
             knobs << k.name unless knobs.include?(k.name)
             readers[k.name] ||= n if n.is_a?(GraphNode::Knob::Reader)
           end

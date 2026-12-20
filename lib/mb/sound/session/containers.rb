@@ -297,8 +297,19 @@ module MB
           if lane0 && idx > 0
             mine = keys.map { |n, k| [n.class, k] }
             unless mine == lane0
-              raise ArgumentError, "#{@name}: voice #{idx} builds other parameters than voice 0 (#{(mine - lane0).first(3).map { |c, k| "#{k} (#{c.name.split('::').last})" }.join(', ')}), " \
-                                   'so its knobs can\'t be shared'
+              if mine.map(&:first) == lane0.map(&:first)
+                # (the same nodes in the same order, counted from another
+                # place: a lane built after the patch's counting ended, a
+                # live monitor's, numbers its calls on; voice 0's keys)
+                keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }
+              else
+                # (a voice of another shape keeps its numbers: its knobs
+                # can't be shared with voice 0's, and since every track's
+                # inner numbers are cells (live knobs M3b) a refusal would
+                # refuse the track; the other voices turn)
+                @lock.synchronize { (@uneven ||= Set.new) << idx }
+                return
+              end
             end
           end
           adopt_keyed(keys, replan: replan, order: order)
@@ -405,7 +416,12 @@ module MB
         # fresh at the new code's values.  Returns a Rerun: what was kept,
         # and what couldn't be (Dropped), each with the line that puts it
         # back.
-        def rerun!(defer: false)
+        #
+        # With +panel: :carry+ (a track `design` didn't open) the panel's
+        # knobs are TrackKnobs' to carry, as before every track's inner
+        # numbers were cells: their cells only learn the new code's
+        # numbers, nothing turns, and nothing is said about them.
+        def rerun!(defer: false, panel: nil)
           dropped = []
           kept = []
           turns = []
@@ -417,6 +433,14 @@ module MB
             next unless c && c.container.equal?(self)
             next if done[k] && seen.include?(e.path)
             done[k] = true if seen.include?(e.path)
+            if panel == :carry && c.kind == :panel
+              unless c.next_written.nil?
+                c.written = c.next_written
+                c.defined = c.written
+                c.next_written = nil
+              end
+              next
+            end
 
             unless seen.include?(e.path)
               if k.edited? || c.defined != c.written
@@ -436,6 +460,7 @@ module MB
               c.written = new
               c.defined = new
               c.next_written = nil
+              fit!(k, new) if c.literal? && new.is_a?(Numeric)
               turns << [k, new] unless same?(k.latest_value, new)
             elsif c.role? && edited && !@same_sound
               dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
@@ -457,22 +482,32 @@ module MB
         # A new instrument on the track (see Arrangement#track): every
         # cell's definition becomes what the new build wrote, edits and all
         # (its knobs start at its values: TrackKnobs), nothing said.
+        # Returns { knob => value } for the inner cells (not the panel's,
+        # TrackKnobs' own) whose values move to the new build's numbers,
+        # which land with the new instrument (live knobs M3b: they are
+        # shared by path with the build playing until then).
         def reset!
+          moves = {}.compare_by_identity
           entries.each_value do |e|
-            c = e.knob&.cell
+            k = e.knob
+            c = k&.cell
             next unless c&.container.equal?(self)
             c.written = c.next_written unless c.next_written.nil?
             c.defined = c.written
             c.next_written = nil
+            next unless c.literal? && c.written.is_a?(Numeric)
+            fit!(k, c.written)
+            moves[k] = c.written unless same?(k.latest_value, c.written)
           end
           comparing.clear
-          self
+          moves
         end
 
-        # The same instrument or code again on an undesigned track (see
-        # Arrangement#track): a cell whose code wrote a new number takes it
-        # as its definition (the code wins), the rest keep theirs; the
-        # knobs' values are TrackKnobs' to carry, so nothing turns and
+        # The same instrument or code again on a track whose inner numbers
+        # aren't cells (Containers.every_track off, the track not designed;
+        # see Arrangement#track): a cell whose code wrote a new number
+        # takes it as its definition (the code wins), the rest keep theirs;
+        # the knobs' values are TrackKnobs' to carry, so nothing turns and
         # nothing is said.
         def sync!
           entries.each_value do |e|
@@ -584,6 +619,19 @@ module MB
         def same?(a, b)
           return a == b unless a.is_a?(Numeric) && b.is_a?(Numeric)
           (a - b).abs <= 1e-9 * [a.abs, b.abs, 1.0].max
+        end
+
+        # Widens cell knob +k+'s range to hold +value+ (a new build's
+        # number, base unit), as #cell makes a new one (a new instrument's
+        # attack of 0 on a knob made for another's 0.0001..10 exponential:
+        # its landing turn was refused; live knobs M3b).
+        def fit!(k, value)
+          r = k.spec.param.magnitude_range
+          return if r.nil? || r.cover?(value)
+          p = Container.widened(k.spec.param, value)
+          k.respec(range: p.range, curve: p.curve)
+        rescue StandardError
+          nil
         end
 
         def adopt_nodes(order, _lane, replan:)
@@ -919,6 +967,16 @@ module MB
       # knob, and plans read knobs as float32 registers until the double
       # scalar C path (Linux's pass) reads a holding cell exactly.
       module Containers
+        class << self
+          # True (the default since live knobs M3b, his K2/K4) when every
+          # track's inner numbers are cells from its first build; false
+          # puts back M1b's rule (cells once `design` opens a track, or
+          # where a `with` writes them).  The switch back for his review,
+          # not public API.
+          attr_accessor :every_track
+        end
+        self.every_track = true
+
         # Sets up the containers (Session#initialize: every Session has its
         # instance variables from the start; ivar_layout_spec).
         def init_containers
@@ -949,9 +1007,10 @@ module MB
           @containers_lock.synchronize { @containers.delete(name.to_sym) unless @container_tracks.include?(name.to_sym) }
         end
 
-        # Opens track +name+'s inner parameters from its next build on:
-        # every declared number of its sound a cell (see the module
-        # description; UI::Design#open calls it).  Returns its Container.
+        # Marks track +name+ designed (UI::Design#open: the sound screen
+        # opened it; `ruby :name` prints its built graph with its values in
+        # place) and returns its Container.  Its inner numbers are cells
+        # whether or not it is designed (live knobs M3b).
         def container_track!(name)
           @containers_lock.synchronize { @container_tracks << name.to_sym }
           c = container(name)
@@ -960,12 +1019,14 @@ module MB
         end
 
         # The Container of track +name+ (every track is one: live knobs
-        # M1b), or nil for no name.  Its panel is the track's knobs; its
-        # inner numbers are cells once it is designed (#container_track!).
+        # M1b), or nil for no name.  Its panel is the track's knobs, and
+        # every inner number of its sound a cell, designed or not (live
+        # knobs M3b, his K2/K4: "every track's inner numbers are knobs
+        # now"; listings show them at their "all" zoom).
         def container_track(name)
           return nil if name.nil?
           c = container(name)
-          c.inner = true if !c.inner && @containers_lock.synchronize { @container_tracks.include?(name.to_sym) }
+          c.inner = true if !c.inner && (Containers.every_track || @containers_lock.synchronize { @container_tracks.include?(name.to_sym) })
           c
         end
 
@@ -977,8 +1038,8 @@ module MB
           c
         end
 
-        # True if track +name+'s inner numbers are cells (designed).
-        def inner_track?(name)
+        # True if `design` opened track +name+ (see #container_track!).
+        def designed_track?(name)
           @containers_lock.synchronize { @container_tracks.include?(name.to_sym) }
         end
 

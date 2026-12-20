@@ -98,10 +98,10 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
       _, *ref = run(->(_s) { MB::Sound.track(:t) { |c| MB::Sound.preset(n, midi: c, **defaults) }; MB::Sound.bg(:t, clip) }, buffers: 30)
       s, *got = run(->(_s) { MB::Sound.track(:t, n); MB::Sound.bg(:t, clip) }, buffers: 30)
       knobbed = defaults.keys.select { |k| doc.declarations[k].numeric? } # (choice params, dnb_reese's slope, are given, not knobs)
-      expect(s.knobs.keys).to eq(knobbed.map { |k| MB::Sound::Session::Name.param(:t, k) })
+      expect(s.listed_knobs.keys).to eq(knobbed.map { |k| MB::Sound::Session::Name.param(:t, k) })
       expect(got).to eq(ref)
       expect(ref[0].abs.max).to be > 0.001
-      expect(s.knobs.values.map(&:value)).to eq(doc.declarations.values_at(*knobbed).map { |p| MB::Sound::Param.magnitude(p.default).to_f })
+      expect(s.listed_knobs.values.map(&:value)).to eq(doc.declarations.values_at(*knobbed).map { |p| MB::Sound::Param.magnitude(p.default).to_f })
     end
   end
 
@@ -115,10 +115,10 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
       _, *ref = run(->(_s) { MB::Sound.track(:t) { |c| patches.public_send(n, c) }; MB::Sound.bg(:t, clip) }, buffers: 40)
       s, *got = run(->(_s) { MB::Sound.track(:t, MB::Sound::L.inst.genre_patch[n]); MB::Sound.bg(:t, clip) }, buffers: 40)
       names = MB::Sound::Genre::PATCH_KNOBS[n].keys
-      expect(s.knobs.keys).to eq(names.map { |k| MB::Sound::Session::Name.param(:t, k) })
+      expect(s.listed_knobs.keys).to eq(names.map { |k| MB::Sound::Session::Name.param(:t, k) })
       expect(got).to eq(ref)
       expect(ref[0].abs.max).to be > 0.001
-      expect(s.knobs.values.map(&:value)).to eq(names.map { |k| MB::Sound::Genre.patch_defaults(n).fetch(k).to_f })
+      expect(s.listed_knobs.values.map(&:value)).to eq(names.map { |k| MB::Sound::Genre.patch_defaults(n).fetch(k).to_f })
     end
   end
 
@@ -135,12 +135,12 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     names = MB::Sound::Genre::PATCH_KNOBS[:house_bass].keys.map { |k| MB::Sound::Session::Name.param(:t, k) }
     _, *ref = run(->(_s) { MB::Sound.track(:t, entry); MB::Sound.bg(:t, BASS_RIFF) }, buffers: 40)
     s, *got = run(->(_s) { MB::Sound.track(:t) { |c| entry.(c) }; MB::Sound.bg(:t, BASS_RIFF) }, buffers: 40)
-    expect(s.knobs.keys).to eq(names)
+    expect(s.listed_knobs.keys).to eq(names)
     expect(got).to eq(ref)
 
     # A setting the call gives is no knob
     s, = run(->(_s) { MB::Sound.track(:t) { |c| entry.(c, cutoff: 300) }; MB::Sound.bg(:t, BASS_RIFF) }, buffers: 2)
-    expect(s.knobs.keys).to eq(names - [:"t/cutoff"])
+    expect(s.listed_knobs.keys).to eq(names - [:"t/cutoff"])
 
     # The take's lines: the entry, then a block calling it in each voice;
     # turning the cutoff is heard
@@ -153,7 +153,7 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
     }
     _, plain = turned.(false)
     s, moved = turned.(true)
-    expect(s.knobs.keys).to eq(names)
+    expect(s.listed_knobs.keys).to eq(names)
     expect(plain[0...20 * 800]).to eq(moved[0...20 * 800])
     expect((moved[30 * 800..] - plain[30 * 800..]).abs.max).to be > 0.01
   end
@@ -372,7 +372,7 @@ RSpec.describe(MB::Sound::Arrangement::TrackKnobs, :aggregate_failures) do
       MB::Sound.preset(:funk_bass, midi: BASS_RIFF) # (a graph nothing plays)
       MB::Sound.bg(:a, BASS_RIFF)
     }, buffers: 4)
-    expect(s.knobs.keys).to contain_exactly(:cut, :"a/resonance", :"pad/resonance", :"pad/glide", :"pad/lfo_depth", :"pad/lfo_bars", :"pad/low_cut")
+    expect(s.listed_knobs.keys).to contain_exactly(:cut, :"a/resonance", :"pad/resonance", :"pad/glide", :"pad/lfo_depth", :"pad/lfo_bars", :"pad/low_cut")
   end
 
   # bg presets get param knobs like tracks (library-2; the maintainer,

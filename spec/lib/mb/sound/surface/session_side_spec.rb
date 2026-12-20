@@ -449,7 +449,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
         # (surface-friction-2: a :rebuild literal without its knob yet binds
         # on its first touch, *; phases last on their page)
         source: ['mix*', 'detune*', 'glide', 'spread*', 'count#', 'layout#', 'normalize#', 'detune_mode#', 'saw phase*', 'unison phase#'],
-        amp: %w[attack* decay* sustain* release* gm#],
+        amp: %w[attack decay sustain release gm#], # (cells, live without a bind: every track's inner numbers are, live knobs M3b)
         # (live-params-2: filter types and in-place switches are plumbing,
         # no longer entries)
         fx: ['lowpass cutoff', 'lowpass quality*', 'sweep', 'highpass cutoff*', 'highpass quality*', 'amount*']
@@ -982,7 +982,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       expect(sent.map(&:first).uniq).to eq([:encoder1]) # (only the ring following the hand's fader)
     end
 
-    it "keeps a kit's fixed params off the controls, skips its pages with nothing that turns, lists them, and turns the kit's tune" do
+    it "keeps a kit's fixed params off the controls, skips its pages with nothing that turns, lists them, and turns the kit's tune", every_track: false do
       s = session do
         MB::Sound.track(:drums, MB::Sound::L.kit.fit909_kick.tune(-4))
         MB::Sound.bg(:drums, MB::Sound.grid(kick: 'x...x...').loop, on: :now)

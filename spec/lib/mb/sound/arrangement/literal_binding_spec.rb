@@ -8,7 +8,7 @@ require_relative '../../../../support/ui_helpers'
 # them, undo brings the literal back, takes replay it.  Also the recipe
 # keys (Recipe.counting, .key_of, .substituting) it names calls with, and
 # the inspector's Enter on a literal param.
-RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures) do
+RSpec.describe(MB::Sound::Arrangement::LiteralBinding, :aggregate_failures, every_track: false) do
   LEAD = ->(c) { c.synth(voices: 2) { |v| v.hz.saw.lp4(1200.hz, resonance: 0.25) * v.amp_env(0.05, 0.2, 0.5, 0.3) } }
 
   after { MB::Sound.rewind }

@@ -449,18 +449,27 @@ module MB
         # and REVERT go back to the code; on a re-run the code wins).
         # Before, it played the code's numbers with its knobs connected to
         # nothing until `design` again (ux-test of live knobs M3, bugs 2-3).
+        #
+        # From format 33 (:saved_definitions) every track's inner numbers
+        # are cells and its code holds their definitions: a knob line
+        # below one of its nodes is that cell's live value (an unnamed
+        # node's too), on any track, and nothing opens designed.
         def reopen_designed(body)
           names = @document.params.filter_map { |n, spec| n.to_s if spec[:knob] }
           return if names.empty?
 
+          definitions = GraphIO.since?(@document.format || GraphIO::FORMAT, :saved_definitions)
           body.each do |s|
-            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track && s.block.is_a?(Prism::BlockNode)
+            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
+            next unless definitions || s.block.is_a?(Prism::BlockNode)
             arg = s.arguments&.arguments&.first
             next unless arg.is_a?(Prism::SymbolNode)
 
             prefix = "#{arg.unescaped}/"
             cells = names.select { |n| n.start_with?(prefix) && n.delete_prefix(prefix).include?('/') }
-            @session.container_track!(arg.unescaped).saved!(cells) unless cells.empty?
+            next if cells.empty?
+            c = definitions ? @session.container_track(arg.unescaped) : @session.container_track!(arg.unescaped)
+            c.saved!(cells)
           end
         end
 

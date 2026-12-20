@@ -165,7 +165,7 @@ RSpec.describe MB::Sound::Library::TrackSound do
       expect(MB::Sound.revert(:"bass/glide")).to eq('revert: 1 back to the definition')
       run(s, 2)
       expect(s.knobs[:"bass/glide"].value).to eq(0.035)
-      expect(edits(s).keys).to eq(%i[cutoff sweep])
+      expect(edits(s).keys).to contain_exactly(:cutoff, :sweep) # (in path order: the inner cells come first since live knobs M3b)
       expect(MB::Sound.revert(:bass)).to eq('revert: 2 back to the definition')
       run(s, 2)
       expect(s.knobs[:"bass/cutoff"].value).to eq(83.0)

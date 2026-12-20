@@ -159,6 +159,7 @@ module MB
           @knob_nodes = @knobs.each_with_object({}.compare_by_identity) { |(n, k), h| h[k] = GraphIO.knob_reference(n) }
           @used = Set.new(@knobs.keys.map(&:to_s))
           @strip_knobs = Set.new # (level and pan knobs saved on their track's line: #strip_options)
+          @placed = Set.new.compare_by_identity # (cells whose definitions the code printed: #definitions)
         end
 
         def text
@@ -187,7 +188,7 @@ module MB
           header << '# mb-sound set document: a Ruby subset that MB::Sound.preset and'
           header << '# MB::Sound::GraphIO.load read without running it (no eval).'
           header << graph_line(@lit, {})
-          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) }
+          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) || at_definition?(k) }
           header.concat(clocks)
           (@assets&.entries || []).each do |e|
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
@@ -222,31 +223,34 @@ module MB
         # other tracks (their code or knob lines hold their values).
         def edit_turns(name)
           tr = @arrangement.tracks[name] or return []
-          return [] unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
           c = @session.container?(name) or return []
+          unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+            # (a track of code: its cells away from the definitions its code
+            # printed, which a set carries as knob lines; live knobs M3b)
+            return c.knobs.select { |k| k.cell&.container.equal?(c) && k.cell.literal? && !at_definition?(k) }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
+          end
           c.panel_scan
           c.knobs.select { |k| k.cell&.container.equal?(c) && k.edited? }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
         end
 
         # True for a cell inside a library track's sound (a node's
-        # parameter, :"lead/filter/drive"), whose definition the track's
-        # `with` prints (Library::Variants.text): it gets no knob line
-        # unless it is edited and named (its live value then loads over the
-        # cell the `with` makes).  An edit of an unnamed node's parameter
-        # isn't saved: role paths are for typing and takes (plan.md §1).
+        # parameter, :"lead/filter/drive", or an unnamed node's,
+        # :"lead/lp4/drive"), whose definition the track's `with` prints
+        # (Library::Variants.text): it gets no knob line unless it is
+        # edited (its live value then loads over the cell the `with`
+        # makes).
         def variant_cell?(k)
           c = k.cell or return false
           return false if c.kind == :panel
           track = c.container.name
           tr = @arrangement.tracks[track] or return false
           return false unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
-          # (written with update! too: it vanished without a word; ux-test
-          # of live knobs M1b, bug 1)
-          if c.kind == :role && (k.edited? || (c.defined.is_a?(Numeric) && c.written.is_a?(Numeric) && (c.defined - c.written).abs > 1e-9 * [c.written.abs, 1.0].max))
-            @warnings << "track #{track.inspect}: #{k.name.inspect} (an unnamed node's parameter) isn't saved at #{k.typed_text}: " \
-                         "only a library instrument's panel and named nodes save (it plays on in this session)"
-          end
-          !(k.edited? && c.kind == :named)
+          # (an unnamed node's too, by its path: live knobs M3b, his K16,
+          # "I do want the current values preserved either in the code or
+          # as knobs"; before, its edits and update! went unsaved with a
+          # warning; a new instrument's value queued for its launch is no
+          # edit)
+          !Library::Variants.edited?(k, @session)
         end
 
         # The set's metadata (Session#metadata; Meta), last so the song
@@ -425,7 +429,7 @@ module MB
             clip_text = own ? [@clip_names[own]] : []
             fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
               # A trigger track (SidechainMethods#sidechain): its patch as a block
-              block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}")
+              block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}", values: definitions(name))
             elsif tr.patch && (sym = instrument_symbol(tr.patch, name))
               # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch),
               # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
@@ -441,10 +445,10 @@ module MB
               graph_statement(["track #{name.inspect}", *clip_text].join(', '), voice, opts.map { |k, v| "#{k}: #{lit(v)}" })
             elsif tr.patch
               opts[:trigger] = true if tr.trigger
-              block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}")
+              block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name))
             else
               opts[:trigger] = true if tr.trigger
-              graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" })
+              graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name))
             end
           }
         end
@@ -602,7 +606,7 @@ module MB
         # prints the call with the block's own parameter names.  Seeds come
         # from the save's running random state (see #to_s).  Returns
         # the lines, or none with a problem if the block raised.
-        def block_statement(name, args, kwargs, block, block_args, what)
+        def block_statement(name, args, kwargs, block, block_args, what, values: nil)
           call = GraphNode::Recipe::Call.new(MB::Sound, name, args, kwargs, block, :build, nil, nil, 0, nil, nil)
           # (a track's patch wrapper: its user block, built in its context)
           inner = block.respond_to?(:patch_block) ? block.patch_block : block
@@ -614,7 +618,7 @@ module MB
           # recipe is this call prints as the statement
           holder = Sequence::Clip.new([])
           holder.instance_variable_set(:@graph_recipe, GraphNode::Recipe::Record.new(holder, call))
-          writer = writer_for(holder, {})
+          writer = writer_for(holder, {}, values: values)
           vars, expr = writer.parts
           collect(writer, what)
           vars + expr
@@ -624,8 +628,8 @@ module MB
         end
 
         # `head graph, opts` with the graph's variables first.
-        def graph_statement(head, graph, opts)
-          writer = writer_for(graph, {})
+        def graph_statement(head, graph, opts, values: nil)
+          writer = writer_for(graph, {}, values: values)
           vars, expr = writer.parts
           collect(writer, head)
           expr = expr.dup
@@ -634,11 +638,40 @@ module MB
           vars + expr
         end
 
-        def writer_for(root, inputs)
+        def writer_for(root, inputs, values: nil)
           named = (@clip_names || {}).each_with_object({}) { |(obj, n), h| h[n] = obj unless inputs.values.any? { |i| i.equal?(obj) } || root.equal?(obj) }
           GraphNode::Recipe::RubyWriter.new(
-            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets
+            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets, values: values
           )
+        end
+
+        # The RubyWriter +values:+ hook printing track +name+'s cells at
+        # their definitions (Session::Container#definition_values; live
+        # knobs M3b, his K14: "the saved document prints each value's
+        # definition (what update! set) into the code"), noting in
+        # @placed the cells whose definitions the code holds; nil for a
+        # track without a container.
+        def definitions(name)
+          c = @session.container?(name) or return nil
+          c.definition_values(@placed)
+        end
+
+        # True for a cell of a track's sound (a node's parameter,
+        # :"a/lp4/cutoff") that plays its definition, which the code
+        # printed holds (#definitions): it needs no knob line, and loads at
+        # its definition (format 33).  A cell away from its definition, or
+        # one with a controller, live cables, or a move under way, keeps
+        # its knob line (its live value).
+        def at_definition?(k)
+          c = k.cell or return false
+          return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
+          return false if k.cc || !k.cables.empty? || k.moving?
+          settled = @session.queued_turn_value(k) || k.settled_value
+          return false if settled && k.moves_after_next_frame?
+          v = settled || k.target
+          d = c.defined
+          return false unless v.is_a?(Numeric) && d.is_a?(Numeric) && v.to_f == d.to_f
+          (c.written.is_a?(Numeric) && c.written.to_f == d.to_f && c.next_written.nil?) || @placed.include?(k)
         end
 
         # Adds a writer's FIXMEs (problems) and warnings, and complains about

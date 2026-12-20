@@ -187,6 +187,17 @@ module MB
       # in keys and move into the session's; older mb-sound refuses `key`
       # in sets, and older sets start in whatever key the session has.
       #
+      # Format 33 (live knobs M3b, his K14, 2026-12-19: "the saved document
+      # prints each value's definition (what update! set) into the code
+      # and keeps the live value on its knob line"): a set's track code
+      # holds each inner number's definition, and a knob line carries a
+      # track's inner number only where its live value differs (or a
+      # controller, a cable, or a move holds it); a cell without a line
+      # loads at its definition.  Older sets load as before: their code's
+      # numbers the definitions, their knob lines the live values (a set
+      # saved with a designed track had a line for every cell), and the
+      # tracks with inner knob lines open designed.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -222,6 +233,7 @@ module MB
         30 => :set_keys,
         31 => :entry_variants,
         32 => :controller_bindings,
+        33 => :saved_definitions,
       }.freeze
       FORMAT = FORMATS.keys.max
 

@@ -50,7 +50,8 @@ module SessionGuard
         out << "tracks #{set.tracks.keys.map(&:inspect).join(', ')}" unless set.tracks.empty?
         out << "scenes #{set.scenes.keys.map(&:inspect).join(', ')}" unless set.scenes.empty?
       end
-      names = session.names.to_h
+      # (a track's inner numbers, cells, go with it: live knobs M3b)
+      names = session.names.to_h.reject { |n, k| k == :knob && session.knob_named(n)&.cell&.literal? }
       out << "names #{names.map { |n, k| "#{n.inspect} (#{k})" }.join(', ')}" unless names.empty?
       players = session.players
       out << "players #{players.keys.map(&:inspect).join(', ')}" unless players.empty?

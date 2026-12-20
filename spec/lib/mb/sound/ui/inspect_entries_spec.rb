@@ -35,7 +35,7 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     entries.group_by { |e| [info.nodes[e.row].section, info.nodes[e.row].voice] }
   end
 
-  it "lists an instrument's knobs, literals, defaults, and counts, each with a stable id, a range, and a short unique label" do
+  it "lists an instrument's knobs, literals, defaults, and counts, each with a stable id, a range, and a short unique label", every_track: false do
     s, g, es = setup(:clean_reese)
     expect(es.map(&:kind).uniq).to contain_exactly(:declared, :written, :default, :structural)
     expect(es.map(&:id).uniq.length).to eq(es.length)
@@ -88,7 +88,7 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(kick.select(&:focus).map(&:label)).to contain_exactly('tune', 'decay', 'level')
   end
 
-  it 'writes through one journaled line: a literal binds and turns, then is a live knob, marked touched' do
+  it 'writes through one journaled line: a literal binds and turns, then is a live knob, marked touched', every_track: false do
     s, g, es = setup(:clean_reese, clip: MB::Sound.seq(MB::Sound::C3).n4.loop)
     attack = es.find { |e| e.label == 'attack' }
     take = MB::Sound::Take.new(session: s)

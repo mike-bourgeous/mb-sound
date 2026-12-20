@@ -838,7 +838,7 @@ module MB
           # (and a track of your own code, designed or not: its params stay
           # `param` lines inside its block, as you wrote them; ux-test of
           # live knobs M1b, friction 13)
-          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && (c.inner || own_code_track?(arr, sym)) && !kit_track?(arr, sym) && (code = c.to_ruby)
+          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && (session.designed_track?(sym) || own_code_track?(arr, sym)) && !kit_track?(arr, sym) && (code = c.to_ruby)
             return code
           end
           return set_piece(arr, sym) if arr.tracks.key?(sym)

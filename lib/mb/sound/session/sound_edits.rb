@@ -52,8 +52,7 @@ module MB
           return k if k
 
           near = path_suggestions(name, c ? c.paths.map { |p| Name.join(owner, p) } : knobs.keys)
-          inner = c.nil? || c.inner || !rest&.include?('/') ? '' : " (#{owner.to_sym.inspect}'s inner parameters open with design #{owner.to_sym.inspect})"
-          raise ArgumentError, "no parameter #{name.inspect}#{near.empty? ? '' : " (did you mean #{near.map(&:inspect).join(', ')}?)"}#{inner}"
+          raise ArgumentError, "no parameter #{name.inspect}#{near.empty? ? '' : " (did you mean #{near.map(&:inspect).join(', ')}?)"}"
         end
 
         # [container, knobs] for +name+: a container (:lead: every cell),
@@ -171,22 +170,9 @@ module MB
             note_undo_extra(c, before, c.undo_state)
           }
           return "update! #{name.inspect}: nothing new (it plays as defined)" if written.empty?
-          "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition#{unsaved_note(c, written)}"
+          "update! #{name.inspect}: #{written.length} #{written.length == 1 ? 'parameter' : 'parameters'} written into the definition"
         end
 
-        # For `update!`: the written parameters of a library track's
-        # unnamed nodes (+written+, knob names), which a saved set leaves
-        # out (only its panel and named nodes print in its `with`; ux-test
-        # of live knobs M1b, bug 1), as "; not saved with a set: ...".
-        def unsaved_note(c, written)
-          tr = @arrangement&.tracks&.[](c.name) or return ''
-          return '' unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
-          role = written.select { |n| (k = knob_named(n)) && k.cell&.kind == :role }
-          return '' if role.empty?
-          paths = role.map { |n| n.to_s.delete_prefix("#{c.name}/") }
-          " (#{paths.join(', ')}: #{role.length == 1 ? 'an unnamed node' : 'unnamed nodes'} of a library instrument, not saved with a set; it plays here)"
-        end
-        private :unsaved_note
 
         # A live cable (see GraphNode::Knob::Cable): +source+ moves
         # parameter +path+ around its knob by +amount+, the units picking

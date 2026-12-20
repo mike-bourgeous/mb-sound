@@ -102,17 +102,25 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       expect(split.entry(:"lp4/resonance").knob).to equal(s.knob_named(:"split/lp4/resonance"))
     end
 
-    it 'refuses a lane of another shape (build order is identity)' do
+    # (build order is identity: every track's inner numbers are cells
+    # since M3b, so a voice of another shape keeps its numbers rather than
+    # refusing the track; voice 0's turn)
+    it 'leaves a lane of another shape its numbers, and plays the track' do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
-      s.container_track!(:odd)
-      expect {
-        run(s) { track(:odd) { |clip| synth(clip, voices: 2) { |v, i| i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) } } }
-      }.to raise_error(/voice 1 builds other parameters/)
+      run(s) { track(:odd) { |clip| synth(clip, voices: 2) { |v, i| i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) } }; bg :odd, CONTAINER_RIFF }
+      2.times { s.process_buffer }
+      k = s.knob_named(:"odd/lp4/cutoff")
+      expect(k&.cell).not_to be_nil
+      lp4s = s.container?(:odd).entry(:"lp4/cutoff").nodes.map(&:first)
+      expect(lp4s).not_to be_empty
+      expect(lp4s.map { |n| n.cell_of(:cutoff) }.uniq).to eq([k])
+      expect(s.knob_named(:"odd/lp4[1]/cutoff")).to be_nil # (voice 1's second lp4: no path)
     end
 
-    # (every track is a container since M1b: its panel is its knobs)
-    it 'leaves tracks nobody designs as they were: inner numbers stay numbers' do
+    # (every track is a container since M1b: its panel is its knobs; with
+    # Containers.every_track off, M1b's rule: no inner cells undesigned)
+    it 'leaves tracks nobody designs as they were: inner numbers stay numbers', every_track: false do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
       run(s) { track :plain, CONTAINER_RIFF, :init; bg :plain }

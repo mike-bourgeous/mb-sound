@@ -202,7 +202,9 @@ module MB
         # tracks' lines (track-strip-2: the demos' faders moved onto
         # track level:).
         def set_knob_names
-          @knob_lock.synchronize { @knobs.keys }.reject { |n| track_strip_knob?(n) }
+          # (and a track's inner numbers, cells, which count with it too:
+          # live knobs M3b)
+          @knob_lock.synchronize { @knobs.to_a }.filter_map { |n, k| n unless track_strip_knob?(n) || !Knobs.panel_knob?(k) }
         end
 
         # True if +name+ names a track's level, automation level, key
@@ -373,6 +375,33 @@ module MB
         # The knobs (a Hash from name to GraphNode::Knob).
         def knobs
           @knob_lock.synchronize { @knobs.dup }
+        end
+
+        # The zooms of a knob listing (`knobs`, `knobs :lead, :all`): nil
+        # the panel (every knob but a sound's inner numbers), :all every
+        # knob, inner cells too (live knobs M3b: every track's inner
+        # numbers are cells, :"lead/lp4/cutoff", too many to list first).
+        ZOOMS = [nil, :all].freeze
+
+        # True for a knob a listing shows at its first zoom (see ZOOMS):
+        # anything but a sound's inner number (a cell of a named node or a
+        # node by its DSL word).
+        def self.panel_knob?(k)
+          c = k.cell
+          c.nil? || !c.literal?
+        end
+
+        # The knobs at +zoom+ (see ZOOMS), a Hash from name to knob.
+        def listed_knobs(zoom = nil)
+          check_zoom(zoom)
+          all = knobs
+          zoom == :all ? all : all.select { |_, k| Knobs.panel_knob?(k) }
+        end
+
+        # Raises for a zoom that isn't one of ZOOMS.
+        def check_zoom(zoom)
+          return if ZOOMS.include?(zoom)
+          raise ArgumentError, "a knob listing's zoom is :all (every inner number too), or none for the panel (got #{zoom.inspect})"
         end
 
         # The knob named +name+, or nil: no copy of the whole Hash (#knobs)
@@ -652,7 +681,7 @@ module MB
             # (ux-friction-1 round 2: the maintainer's `turn :'a/envelope'`
             # with no value, after `turn :'a/drive'` said only "got nil")
             return MB::Sound.live_error(ArgumentError.new(
-              "turn #{k.name.inspect} takes a value: it is at #{knob_info[k.name]} now (turn #{k.name.inspect}, #{GraphNode::Knob.number(k.range.end)} sets it)"
+              "turn #{k.name.inspect} takes a value: it is at #{knob_info(:all)[k.name]} now (turn #{k.name.inspect}, #{GraphNode::Knob.number(k.range.end)} sets it)"
             ))
           end
           if !build && @arrangement&.build_knob?(k.name) && !(rebuilds = @arrangement.build_knob_tracks(k.name)).empty?
@@ -1030,8 +1059,8 @@ module MB
         end
 
         # A listing of the knobs: name => "800 Hz (100..8000 exp) cc74 -> 3000".
-        def knob_info
-          knobs.transform_values { |k|
+        def knob_info(zoom = nil)
+          listed_knobs(zoom).transform_values { |k|
             # (a container's cell in its unit, as `ruby` prints it: 6.db)
             parts = [k.typed_shown? ? k.latest_typed_string : k.latest_value_string, "(#{GraphNode::Knob.number(k.range.begin)}..#{GraphNode::Knob.number(k.range.end)}#{k.spec.curve == :linear ? '' : " #{k.spec.curve}"})"]
             parts << MIDI::ParamNumber.text(k.cc) if k.cc
@@ -1198,8 +1227,9 @@ module MB
 
         # More for #path_suggestion when the path names a track's insides
         # (ux-test of live knobs M1b, friction 4 and 7): a kit voice by
-        # another of its names (`drums/hat/decay` is the closed hat), or
-        # an inner parameter of a track not designed yet.
+        # another of its names (`drums/hat/decay` is the closed hat), or,
+        # with Containers.every_track off, an inner parameter of a track
+        # not designed yet.
         def path_hint(name)
           parts = Name[name.to_sym].parts.map(&:to_s)
           owner = parts.first.to_sym
@@ -1213,7 +1243,9 @@ module MB
               return "; #{parts[1]} is #{voice} in a with, and its knobs are named so: #{path.inspect}" if knob_named(path)
             end
           end
-          return '' if parts.length < 3 || inner_track?(owner)
+          # (inner parameters that aren't cells yet: Containers.every_track
+          # switched off, the track not designed)
+          return '' if parts.length < 3 || Containers.every_track || container?(owner)&.inner
           "; design #{owner.inspect} opens its inner parameters (every number its code wrote) as knobs"
         end
 

@@ -559,6 +559,16 @@ module MB
         # (the strip's level and pan: Session::Faders, as the commands set them)
         @session.level(name, level) unless level.nil?
         @session.pan(name, pan) unless pan.nil?
+        # (a redefined instrument: its container keeps the edits a re-run
+        # keeps and says what it couldn't; live knobs M1a)
+        # A new instrument (or other settings given on its line) starts its
+        # knobs at its own values (the maintainer, 2026-10-30: "Always
+        # reset"), so its cells' definition is the new one, said nowhere
+        # (live knobs M1b: every track is a container).
+        # (its inner numbers' new values land with the new instrument, as
+        # its param knobs do: TrackKnobs' landings; live knobs M3b)
+        box = old && (patch || entry) && @session.container_track(name)
+        box.reset!.each { |k, v| landings[k] = v unless landings.key?(k) } if box && reset
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, landings, carry: !reset, unread: unread) }
         elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
@@ -577,18 +587,12 @@ module MB
           @session.command("track #{name.inspect} redefined") { @session.note_undo_extra(self, before, undo_state); drop_track_knobs(name, unread) } if before && old
           take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
         end
-        # (a redefined instrument: its container keeps the edits a re-run
-        # keeps and says what it couldn't; live knobs M1a)
-        # A new instrument (or other settings given on its line) starts its
-        # knobs at its own values (the maintainer, 2026-10-30: "Always
-        # reset"), so its cells' definition is the new one, said nowhere
-        # (live knobs M1b: every track is a container).
-        if old && (patch || entry) && (c = @session.container_track(name))
-          # (an undesigned track's panel is its knobs, whose values
-          # TrackKnobs carries: the cells only learn the new code's numbers)
-          if reset then c.reset!
-          elsif c.inner then Session::Container.say(c.rerun!)
-          else c.sync!
+        # (a track design didn't open: its panel's knobs are TrackKnobs' to
+        # carry, said nowhere; its inner numbers follow the re-run rules;
+        # live knobs M3b)
+        if box && !reset
+          if box.inner then Session::Container.say(box.rerun!(panel: @session.designed_track?(name) ? nil : :carry))
+          else box.sync!
           end
         end
         name
@@ -736,7 +740,8 @@ module MB
       end
 
       # Rebuilds playing track +name+ so its inner parameters open now
-      # (`design :bass` on a track already playing:
+      # (`design :bass` on a track already playing whose inner numbers
+      # aren't cells yet, Session::Containers.every_track switched off:
       # Session#container_track! takes effect from a build on), carrying
       # its state: one Session#command, one undo step.  Returns the
       # Change, or nil when the track isn't there.
@@ -848,10 +853,14 @@ module MB
       def drop_track_knobs(name, names)
         return if names.empty?
         dropped = @session.drop_knobs(names)
-        return if dropped.empty?
+        # (a cell at its definition, an inner number the new code doesn't
+        # write any more, goes without a word: nothing of yours is lost;
+        # the container's re-run names edited ones; live knobs M3b)
+        said = dropped.reject { |_, k| k.cell&.literal? && !k.edited? && k.cables.empty? }
+        return if said.empty?
         # (said in scripts and set loads too, take-friction-3: a load's
         # drops went unnoticed)
-        line = "track #{name.inspect}: its new patch doesn't read #{dropped.keys.map(&:inspect).join(', ')}: dropped (undo brings them back)"
+        line = "track #{name.inspect}: its new patch doesn't read #{said.keys.map(&:inspect).join(', ')}: dropped (undo brings them back)"
         $stdout.puts(MB::Sound.live? ? "\e[2m#{line}\e[0m" : line)
       end
 
@@ -2055,7 +2064,15 @@ module MB
       # nil if it can't be known before playing (a node).
       def envelope_attack(env)
         t = env.attack_time rescue nil
-        return t if t || !env.respond_to?(:base_times)
+        return t if t
+        # (a cell, the attack as a knob: every track's inner numbers are;
+        # live knobs M3b): its value now, as given
+        # (a new instrument's lands with it: its definition, the attack as
+        # given)
+        k = env.respond_to?(:cell_of) ? env.cell_of(:attack) : nil
+        d = k&.cell&.literal? ? (k.cell.next_written || k.cell.defined) : k&.latest_value
+        return d.to_f if d.is_a?(Numeric)
+        return nil unless env.respond_to?(:base_times)
 
         base = env.base_times[env.names[0]]
         return nil unless base.is_a?(Numeric) || (base.is_a?(Length) && !(base.respond_to?(:node) && base.node))

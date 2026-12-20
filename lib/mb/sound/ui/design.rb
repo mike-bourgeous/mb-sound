@@ -59,8 +59,10 @@ module MB
               raise ArgumentError, "#{why}: fix it and run track #{name.inspect} again, or design #{name.inspect}, :init designs the init voice there"
             end
             # (the track under your hands is a container: its numbers are
-            # cells you turn by path; live knobs M1a, Session::Containers)
-            was_inner = session.inner_track?(name)
+            # cells you turn by path; live knobs M1a, Session::Containers;
+            # every track's are since M3b, unless Containers.every_track is
+            # switched off)
+            was_inner = !!session.container?(name)&.inner && arr.tracks.key?(name)
             session.container_track!(name)
             clip, instrument = split(values)
             existing = arr.tracks[name]

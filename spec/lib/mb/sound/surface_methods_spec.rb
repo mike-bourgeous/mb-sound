@@ -74,8 +74,11 @@ RSpec.describe(MB::Sound::SurfaceMethods, :aggregate_failures) do
     # and skipped, named on one line; surface-friction-2)
     MB::Sound::Session.with_context(session: s) { mapper.page = 1 }
     filt = draw(118, 24)
-    expect(filt[1]).to eq('DESIGN  SOURCE columns (kick, not playing)')
-    expect(filt).to include('fixed: name; nothing turns on FILTER (14 fixed), AMP (4 fixed)')
+    # (the kick's filter turns since every track's inner numbers are cells:
+    # live knobs M3b; before, FILTER was skipped as all fixed)
+    expect(filt[1]).to eq('DESIGN  FILTER fits (kick, not playing)')
+    expect(filt.find { |l| l.start_with?('encoders') }).to start_with('encoders  env sus  env2 sus')
+    expect(filt).to include('fixed: env decay, env2 dec, hp cut, hp q, lp cut, lp q, low cut, low q, env att, env rel, env2 att, env2 rel')
   ensure
     s&.close
     MB::Sound.rewind
