@@ -165,6 +165,16 @@ RSpec.describe('session fuzzing') do
         'at_bar(1) { cue :t2, seq(A4, C5).n8.loop }',
       ], 1,
     ],
+    # (train 123's batch, seed 817008: the cue's warm-up copy read the
+    # track's live release knob :"t1/release" and saved it as `t1/release`,
+    # which loads as an undefined name t1)
+    'a cue warmed with a track panel knob whose name is a path (seed 817008)' => [
+      :warm, ['bpm 112', 'knob :busy, 0.5'], [
+        'track :t1, L.inst.jungle.jungle_sub, q: 1/4r',
+        'at_bar(1, beat: 3) { fx :t1, [:juno1, L.fx.room.limit(ceiling: -3.db)] }',
+        'at_bar(2) { cue :t1, seq(A4, C5).n8.loop }',
+      ], 1,
+    ],
     # (omnibus16: generative-g4's FUZZ_BASE=41 FUZZ=150 seeds 52, 82, 127;
     # a render's end bar under a followed tempo LFO came from the tempo at
     # its last buffer's start, 1-2 frames off at 367-frame buffers)
