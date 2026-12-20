@@ -631,6 +631,41 @@ module MB
           end
         end
 
+        # One live cable for the MOD page (live knobs M4): +path+ the
+        # cable's (:"lead/cutoff/lfo", what `mute` and `unwire` take),
+        # +amount+ the name of its amount's knob (what an encoder turns;
+        # nil for a fixed amount), +on+ false while muted or switched off,
+        # +muted+ true while `mute` holds it, +text+ its word and amount in
+        # its units ("lfo 1 oct").
+        Cable = Data.define(:path, :amount, :on, :muted, :text)
+
+        # Every live cable on track +track+'s container (each of its knobs'
+        # cables, in the order the knobs were made, then wired), as Cables;
+        # [] for no such track.
+        def cables(track)
+          c = container(track) or return []
+          c.knobs.flat_map do |k|
+            k.cables.map do |cb|
+              amt = cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil
+              Cable.new(path: Session::Name.join(k.name, cb.name), amount: amt, on: cb.on?, muted: cb.muted?, text: "#{cb.name} #{cb.amount_text}")
+            end
+          end
+        rescue StandardError
+          []
+        end
+
+        # The amount a cable patched from the unit starts at on knob +name+
+        # (live knobs M4; the encoder then turns it), as Ruby: an octave on
+        # a frequency, else a quarter of the knob's range.
+        def cable_amount(name)
+          k = session.knob_named(name) or return '1'
+          return '1.oct' if Param.implied_unit(k.spec, k.name) == 'Hz'
+
+          r = k.spec.range
+          span = r.is_a?(Range) && r.begin.is_a?(Numeric) && r.end.is_a?(Numeric) ? (r.end - r.begin).to_f.abs : 1.0
+          RubyValue.number(span / 4.0)
+        end
+
         # Actions of DESIGN's keys that have nothing to act on for track
         # +track+, and why: [[action, ...], "why"], or nil when every key
         # acts (surface-friction-3).  COMPARE, REVERT, and WRITE act on

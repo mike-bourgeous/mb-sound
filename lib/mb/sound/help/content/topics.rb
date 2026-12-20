@@ -2438,6 +2438,13 @@ module MB
         inspector's /; `surface.across :decay` puts one setting of every
         drum voice on the columns; on a kit, a note you play shows its
         voice's pages (`surface.follow_notes = false` keeps the page).
+        MOD (SHIFT + page 3 in DESIGN; again: the next seven, then off):
+        the track's live cables on the encoders, each turning its amount
+        (`wire`), the faders staying on their page; push N mutes or
+        unmutes cable N (upper key N lit while it plays, a press toggles
+        it too), SHIFT + push N unwires it; hold a source key on the lower
+        row (1 velocity, 2 key, 3 LFO 1, 4 LFO 2) and move a fader to
+        patch that source into its setting.
         PERFORM and MIX/CUE (the FOCUS keys, user top-left and top-right, cycle DESIGN,
         PERFORM, MIX; both held: PERFORM; their lights on/off, off/on,
         on/on): the bank's seven tracks on the columns, faders their
