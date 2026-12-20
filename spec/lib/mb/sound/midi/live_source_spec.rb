@@ -339,7 +339,7 @@ RSpec.describe(MB::Sound::MIDI::LiveSource, :aggregate_failures) do
         attr_accessor :timing_dropped
         def port = 'keys:in'
       }
-      [[3000, nil], [5000, /\AMIDI input keys:in is receiving 49\d\d messages a second, 98% of them clock or other timing messages \(dropped\): a MIDI loop\?/]].each do |rate, warning|
+      [[1000, nil], [5000, /\AMIDI input keys:in is receiving 49\d\d messages a second, 98% of them clock or other timing messages \(dropped\): a MIDI loop\?/]].each do |rate, warning|
         inp = counted.new
         inp.timing_dropped = 0
         src = MB::Sound::MIDI::LiveSource.new(inp, timing: :asap)

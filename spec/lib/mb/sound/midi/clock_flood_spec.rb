@@ -34,7 +34,7 @@ RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
         end
       end
       notes.each do |frame, bytes|
-        list = @reads[frame / CLOCK_FLOOD_BUFFER]
+        list = @reads[frame / CLOCK_FLOOD_BUFFER] or next
         idx = list.index { |fr, _| fr > frame } || list.length
         list.insert(idx, [frame, bytes.pack('C*')])
       end
@@ -79,7 +79,11 @@ RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
       GC.start
       a0 = GC.stat(:total_allocated_objects)
       t0 = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
-      buffers.times { mix << s.process_buffer.map(&:dup) }
+      buffers.times {
+        b0 = MB::U.clock_now
+        mix << s.process_buffer.map(&:dup)
+        (@block_times ||= []) << MB::U.clock_now - b0
+      }
       t = (Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID) - t0) / buffers
       allocated = (GC.stat(:total_allocated_objects) - a0).fdiv(buffers)
     end
@@ -126,6 +130,64 @@ RSpec.describe('a MIDI clock flood into an armed track', :aggregate_failures) do
     expect(allocs[:flood].min - allocs[:clean].min).to be < 5, "objects per buffer: #{allocs}"
     ratio = times[:flood].min / times[:clean].min
     expect(ratio).to be < 1.25, "render time per buffer: flood #{(times[:flood].min * 1e3).round(3)} ms, clean #{(times[:clean].min * 1e3).round(3)} ms"
+  end
+
+  # The maintainer: "Why not add an automatic pw-dump, debug_dump, and Pry
+  # history dump ... if mb-sound detects this flood condition?"
+  describe 'the flood capture' do
+    let(:capture) { MB::Sound::MIDI::FloodCapture }
+    let(:inbox) { tmp_path('checkout_tmp') }
+
+    around(:each) do |ex|
+      saved = ENV['MB_SOUND_CHECKOUT_TMP']
+      ENV['MB_SOUND_CHECKOUT_TMP'] = inbox
+      capture.reset!
+      capture.enabled = true
+      ex.run
+    ensure
+      capture.wait
+      capture.enabled = false
+      capture.reset!
+      saved ? ENV['MB_SOUND_CHECKOUT_TMP'] = saved : ENV.delete('MB_SOUND_CHECKOUT_TMP')
+    end
+
+    it 'saves pw-dump, debug_dump, and the detector\'s numbers once, on a thread of its own, the render never waiting for it' do
+      dump_threads = []
+      allow(capture).to receive(:pw_dump) { dump_threads << Thread.current; sleep 0.3; "[{\"id\": 0}]\n" }
+      @block_times = []
+      render_thread = Thread.current
+      expect { play(30_000, buffers: 700) }.to output(%r{a MIDI loop\?.*Saving what was going on \(pw-dump, debug_dump, console history\) to #{Regexp.escape(inbox)}/flood/\d{8}_\d{6}_1\n\z}m).to_stderr
+      expect(capture.wait(20)).to eq(true)
+      dirs = Dir[File.join(inbox, 'flood', '*')]
+      expect(dirs.length).to eq(1) # (once, though the flood went on)
+      expect(capture.count).to eq(1)
+      files = Dir.children(dirs[0]).sort
+      expect(files).to include('flood.txt', 'pw-dump.json', 'pry_history.txt', 'debug')
+      expect(File.read(File.join(dirs[0], 'flood.txt'))).to include('MIDI flood on fake kronos', '"kronos"', 'thresholds: 4000 messages or 1200 timing messages a second')
+      expect(File.exist?(File.join(dirs[0], 'debug', 'midi.txt'))).to eq(true)
+      expect(dump_threads.length).to eq(1)
+      expect(dump_threads[0]).not_to equal(render_thread)
+      # (the 0.3 s pw-dump never held up a buffer)
+      expect(@block_times.max).to be < 0.1
+    end
+
+    it 'fires for a clock ten times faster than any tempo, below the message rate, and stops at its cap' do
+      allow(capture).to receive(:pw_dump).and_return(nil)
+      expect { play(2_000) }.to output(/receiving 20\d\d messages a second, 100% of them clock/).to_stderr
+      capture.wait(20)
+      expect(Dir[File.join(inbox, 'flood', '*')].length).to eq(1)
+      expect(File.exist?(File.join(Dir[File.join(inbox, 'flood', '*')][0], 'pw-dump.json'))).to eq(false) # (no PipeWire: skipped)
+
+      (capture::MAX_CAPTURES + 1).times { expect { play(2_000, buffers: 300) }.to output(/a MIDI loop/).to_stderr }
+      capture.wait(20)
+      expect(Dir[File.join(inbox, 'flood', '*')].length).to eq(capture::MAX_CAPTURES)
+    end
+
+    it 'saves nothing when off (scripts and specs)' do
+      capture.enabled = false
+      expect { play(30_000, buffers: 300) }.to output(/a MIDI loop\?  bin\/midi\/midi_events.rb shows what arrives\.\n\z/).to_stderr
+      expect(Dir.exist?(File.join(inbox, 'flood'))).to eq(false)
+    end
   end
 
   it 'replays a take saved with clock in it as it played, skipping the clock' do
