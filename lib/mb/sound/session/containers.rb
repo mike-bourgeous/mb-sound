@@ -324,6 +324,7 @@ module MB
           keyed = {}.compare_by_identity
           order.filter_map { |n|
             next unless n.is_a?(GraphNode::Declared)
+            next if n.is_a?(GraphNode::MapNode) && n.derived? # (a slot this container made: never a path)
             next if n.container_path && !n.container_path.to_s.start_with?("#{@name}/") # (another container's)
             twin = channel_copies(n).find { |m| keyed.key?(m) }
             keyed[n] = twin ? keyed[twin] : key_of(n, counts)
@@ -373,6 +374,13 @@ module MB
         # counted in build order.
         def key_of(node, counts = Hash.new(0))
           return node.instance_variable_get(:@graph_node_name).to_s if node.named?
+          if node.is_a?(GraphNode::Strip)
+            # (a sum: its word is `sum`, counted in build order, never its
+            # operator's)
+            ord = counts['sum']
+            counts['sum'] += 1
+            return ord == 0 ? 'sum' : "sum[#{ord}]"
+          end
 
           call = GraphNode::Recipe.record_of(node)&.call
           # (a channel copy's record is the bundle's `[0]`: its word is the
@@ -622,6 +630,14 @@ module MB
               adopt_param(node, d, "#{key}/#{d.name}", named ? :named : :role, done, replan, split)
             end
             adopt_strip(node, key, named ? :named : :role, done, replan, split)
+          end
+          keys.each do |node, key|
+            # (a sum feeding no declared parameter or input, a voice's mix
+            # of two oscillators: its wires' levels by its own key,
+            # :"lead/sum/saw.level"; his answer, every wire into a sum has
+            # a level, live knobs M3b)
+            next unless node.is_a?(GraphNode::Strip) && !done.key?(node) && !node.lone? && @inner
+            adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true)
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
@@ -920,6 +936,10 @@ module MB
           when :linear then span_param(param, a)
           end
         end
+
+        # How a path under +node+ is named (Knob::Cell#kind): :named for a
+        # node the code named, else :role.
+        def kind_for(node) = node.named? ? :named : :role
 
         # The levels on +node+'s audio inputs (live knobs M3, M3b; plan.md
         # section 1: "into an audio input, a cable is a level on that
