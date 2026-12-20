@@ -214,4 +214,29 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
       said { run(s, 'stop :h, fade: 0') }
     end
   end
+
+  describe 'arm with a MIDI input\'s name where a track goes (note 14)' do
+    def fake_inputs(*names)
+      row = ->(name) { MB::Sound::MIDI::Ports.send(:rows, [name], :alsa, :in).first }
+      allow(MB::Sound::MIDI::Ports).to receive(:list).with(:in).and_return(names.map(&row))
+    end
+
+    it 'suggests input:' do
+      s = session
+      fake_inputs('Midi Through:Midi Through Port-0 14:0', 'mioXL:mioXL Korg KRONOS 20:1')
+      run(s, 'track :pad, L.inst.jungle_keys')
+      out = said { run(s, "arm :pad, 'mioXL Korg KRONOS'") }
+      expect(out).to include('"mioXL Korg KRONOS" names a MIDI input, not a track', '(arm :pad, input: "mioXL Korg KRONOS")')
+      expect(s.arrangement.armed).to eq({})
+    end
+
+    it 'says No track for a String naming no input' do
+      s = session
+      fake_inputs('Midi Through:Midi Through Port-0 14:0')
+      run(s, 'track :pad, L.inst.jungle_keys')
+      out = said { run(s, "arm :pad, 'KRONOS'") }
+      expect(out).to include('No track "KRONOS"')
+      expect(out).not_to include('input:')
+    end
+  end
 end
