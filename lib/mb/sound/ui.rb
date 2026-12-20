@@ -584,7 +584,7 @@ module MB
       def self.run_line(code, session, from: nil)
         take = Take.active
         b = Take.console_binding
-        from ||= Thread.current[:mb_sound_ui_from]
+        from ||= Session.context&.line_from
         Session.with_context(session: session) do
           take&.session_ok?(session) ? take.line(code, b, from: from) : b.eval(code, '(ui)', 1)
         end
@@ -592,12 +592,8 @@ module MB
 
       # Runs the block with .run_line's lines marked as from +text+ ('ui
       # key l': a screen key's action), on this thread.
-      def self.from_key(text)
-        was = Thread.current[:mb_sound_ui_from]
-        Thread.current[:mb_sound_ui_from] = text
-        yield
-      ensure
-        Thread.current[:mb_sound_ui_from] = was
+      def self.from_key(text, &block)
+        Session.with_context_fields(line_from: text, &block)
       end
 
       # Where +error+ came from in the user's code (see
