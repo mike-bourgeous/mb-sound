@@ -1994,6 +1994,16 @@ module MB
         the knob at the center, 0.35, and the amount half the span, 0.25.
         `ruby :wah` prints them back as written (`e * 1800 + 400`), and
         `compare :wah` and `revert :wah` go back to the code's numbers.
+        Longer arithmetic is one knob plus one cable per source: in
+        `lp4(e * 1500 + lfo * 200 + 400)` the knob is at 400, `env.amount`
+        1500, `lfo.amount` 200; `2000 - e * 1500` is the knob at 2000 and
+        `env.amount` -1500; `(e * 1500 + 250) * 2` the knob at 500 and
+        `env.amount` 3000.  Every wire into a sum or into a filter's input
+        has a level, at 1 where none was written (`turn
+        :"wah/lp4/input/saw.level", 0.5`).  An amount reaches over the
+        whole range of what it moves.  A graph typed at the console gets
+        the same knobs: `bg :wah, 220.hz.saw.lp4(0.5.hz.lfo * 1500 + 250)`
+        has `:"wah/lp4/cutoff"` and `:"wah/lp4/cutoff/lfo.amount"`.
 
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,

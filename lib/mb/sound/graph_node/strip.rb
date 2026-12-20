@@ -24,8 +24,20 @@ module MB
       #
       # Plans describe it with the Mixer's ops (a fill, then a multiply and
       # an add per wire), levels and the offset read as parameters; a
-      # dedicated C op is the Linux pass (the contract is these steps: see
-      # #plan_describe).
+      # dedicated C op is the Linux pass, and these steps are its contract
+      # (#plan_describe and #combine mirror them):
+      #
+      # - every level a number and the offset a number added first: the
+      #   Mixer's own steps (Kernels.mix);
+      # - else `out = 0` (complex if a wire is), then for each wire in
+      #   order the offset where it sits (before wire offset_at), and
+      #   `out += level * wire` (a level that is the number 1 adds the wire
+      #   alone; a cell multiplies, 1.0 exactly), the offset last if it
+      #   sits after every wire;
+      # - a lone wire (FourPole#input_strip!): `out = level * wire`, no
+      #   fill;
+      # - ending as the Mixer's (a ringing sum lasts until every wire that
+      #   can end has; levels and the offset are steady).
       class Strip < Mixer
         include Declared
 
