@@ -23,8 +23,11 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
       @rows_read = 0
     end
 
-    def add(bytes, seconds)
-      @rows << [nil, 0, 0r, bytes.freeze].freeze
+    # Timing messages each input dropped ({ name => count }; MidiLogView).
+    attr_accessor :timing_dropped
+
+    def add(bytes, seconds, input: nil)
+      @rows << [input, 0, 0r, bytes.freeze].freeze
       @frames << (seconds * 48_000).round
       self
     end
@@ -98,6 +101,49 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     3.times { |i| log.add([0xF8], t + 2 + i * 0.02) }
     lines = draw(90, 12, state, t + 2.05)
     expect(lines.count { |l| l.include?(' clock ') && l.include?('F8') }).to eq(3)
+  end
+
+  # (his hardware test of live knobs M4, note 2: "would be nice if MIDI
+  # EVENTS panel showed which device an event came from")
+  it 'shows which input each row came from once a named input sends, in a short device column' do
+    log.add([0x90, 60, 100], 1.0, input: 'KRONOS').add([0xB0, 7, 90], 1.1, input: 'Midi-Bridge:BCF2000 8:(capture_0) BCF2000 MIDI 1')
+    log.add([0x80, 60, 0], 1.2).add([0xB0, 14, 3], 1.3, input: 'mioXL Korg KRONOS')
+    state = {}
+    lines = draw(100, 10, state)
+    expect(lines[2]).to match(/\Adevice  +time +since ch +kind/)
+    fmt = fmt_class.new(width: 92)
+    expect(lines[3]).to eq("KRONOS  #{fmt.row([0x90, 60, 100], time: 1.0, delta: nil).plain}")
+    expect(lines[4]).to start_with('BCF2000 ').and include('cc              7    90 Volume')
+    expect(lines[5]).to start_with('midi    ').and include('note off')
+    expect(lines[6]).to start_with('mioXL   ')
+    expect(ui::Panes::MidiEvents.device_tag(nil)).to eq('midi')
+    expect(ui::Panes::MidiEvents.device_tag('a_long_device_name')).to eq('a_long_')
+
+    # (too narrow for it: the rows as before)
+    lines = draw(39, 8, {})
+    expect(lines[3]).not_to start_with('KRONOS')
+  end
+
+  # (his answer, 2026-12-20: timing messages stay dropped at the inputs;
+  # the monitor's r key shows "clock dropped, about 52/s")
+  it 'shows what each input dropped of the timing messages while r lists them' do
+    log.add([0x90, 60, 100], 1.0, input: 'KRONOS')
+    log.timing_dropped = { 'KRONOS' => 1000 }
+    state = {}
+    clock = 100.0
+    allow(MB::U).to receive(:clock_now) { clock }
+    expect(draw(100, 8, state)[1]).not_to include('dropped')
+
+    expect(pane.key_realtime(state)).to include('listing', 'what each input drops')
+    expect(draw(100, 8, state)[1]).to include('KRONOS clock dropped: 1000')
+    clock = 101.0
+    log.timing_dropped = { 'KRONOS' => 1052, nil => 3 }
+    expect(draw(100, 8, state)[1]).to include('KRONOS clock dropped, about 52/s', 'midi clock dropped: 3')
+    clock = 103.5
+    expect(draw(100, 8, state)[1]).to include('KRONOS clock dropped: 1052, none lately')
+
+    expect(pane.key_realtime(state)).to include('summarizing')
+    expect(draw(100, 8, state)[1]).not_to include('dropped')
   end
 
   it 'pauses with Space, counts what arrives meanwhile, and resumes' do
@@ -207,6 +253,13 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     # log with clock is checked above)
     expect(text).not_to include('BPM', 'clock running')
     expect(text).not_to match(/ clock +F8/)
+
+    # (what the inputs dropped: Session#midi_timing_dropped, by input name)
+    src = MIDIListSource.new
+    def src.timing_dropped = 52
+    session.midi_in('KRONOS').input = MB::Sound::MIDI::Stream.new(src)
+    expect(session.midi_timing_dropped).to eq({ 'KRONOS' => 52 })
+    expect(snap.midi_log.timing_dropped).to eq({ 'KRONOS' => 52 })
   ensure
     session&.close
   end
