@@ -348,16 +348,32 @@ module MB
         # Lines for people: every device and its focus (and its profile's
         # unassigned controls, with why), then every set binding.
         def lines
-          out = @devices.values.flat_map { |d|
-            n = d.profile ? "#{d.profile.panel.length} panel, #{d.profile.play.length} play controls" : 'no profile'
-            now = (d.follow == :notes || d.follow == :design) && !d.surface ? focus_track(d, fresh: true) : nil
-            follows = d.follow == :notes && !d.surface && now.nil? ? ':notes (no track armed on it)' : "#{d.follow.inspect}#{" (#{now.inspect})" if now}"
-            ["#{d.name || '(default input)'}: #{n}; panel follows #{follows}#{' (surface)' if d.surface}",
-             *d.profile&.notes.to_a.map { |l| "  #{l}" }] # (its unassigned controls, and why)
-          }
+          out = @devices.values.flat_map { |d| device_lines(d) }
           out.concat(@set.map { |b| b.device.nil? || @devices.key?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
           out << "learning #{learning.inspect}: move a panel control" if learning
           out
+        end
+
+        # Device +d+'s lines of #lines (a Device, or a device's name): what
+        # it is, its controls, what its panel follows, and its notes.
+        def device_lines(d)
+          d = @devices[device_name(d).to_s] unless d.is_a?(Device)
+          return [] unless d
+
+          n = d.profile ? "#{d.profile.panel.length} panel, #{d.profile.play.length} play controls" : 'no profile'
+          now = (d.follow == :notes || d.follow == :design) && !d.surface ? focus_track(d, fresh: true) : nil
+          follows = d.follow == :notes && !d.surface && now.nil? ? ':notes (no track armed on it)' : "#{d.follow.inspect}#{" (#{now.inspect})" if now}"
+          ["#{d.name || '(default input)'}: #{Layer.kind_of(d)}, #{n}; panel follows #{follows}",
+           *d.profile&.notes.to_a.map { |l| "  #{l}" }] # (its unassigned controls, and why)
+        end
+
+        # What device +d+ is, for the status (knobs-fixes-1, his "Why does
+        # it say 'none connected'?"): a motor surface, a surface, a
+        # keyboard (a profile with keys), or a controller.
+        def self.kind_of(d)
+          controls = d.profile&.controls.to_a
+          return controls.any?(&:motor) ? 'motor surface' : 'surface' if d.surface
+          controls.any? { |c| c.kind == :keys } ? 'keyboard' : 'controller'
         end
 
         # A surface's model event (Surface::Event) from device +name+'s
