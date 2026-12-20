@@ -243,6 +243,7 @@ RSpec.describe MB::Sound::Library::Bench do
 
     it 'defaults to the main checkout\'s tmp/listening, so worktree sets outlive the worktree' do
       env = ENV.delete('MB_SOUND_BENCH_DIR')
+      ENV.delete('MB_SOUND_CHECKOUT_TMP') # (the default; spec_helper sets it; EnvRestore puts it back)
       main = MB::Sound::Internal.main_checkout(bench.checkout_dir)
       expect(main).not_to be_nil
       expect(File.directory?(File.join(main, '.git'))).to be(true)

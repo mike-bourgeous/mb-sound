@@ -35,13 +35,43 @@ RSpec.describe(MB::Sound::Take::Versions) do
     text = t.to_ruby
     expect(MB::U.clock_now - started).to be < 2
     expect(text[/^  versions: .*$/]).to include('dirty: nil')
-    expect(vs.prefetch).to eq(nil) # (one lookup at a time)
+    expect(vs.prefetch).to equal(prefetch) # (one lookup at a time: the running one)
     gate << :go
     prefetch.join(5)
     expect(t.to_ruby[/^  versions: .*$/]).to include('dirty: true')
   ensure
     gate << :go
     prefetch&.join(5)
+    { :@dirty_known => known, :@dirty => value, :@prefetch => thread }.each { |k, v| vs.instance_variable_set(k, v) }
+  end
+
+  # known-failures-1: take_spec's autosave example compared the autosave
+  # with take.to_ruby read a moment later, and failed under load when the
+  # `git status` autosave! started finished in between (the file said
+  # `dirty: nil`, to_ruby `dirty: false`).  The autosave thread now joins
+  # that lookup before its first write.  The gate holds the lookup open:
+  # the old code wrote `dirty: nil` at once, every time.
+  it 'has an autosave wait for the lookup it started, so every autosave has its answer' do
+    vs = described_class
+    known, value, thread = %i[@dirty_known @dirty @prefetch].map { |k| vs.instance_variable_get(k) }
+    gate = Queue.new
+    vs.instance_variable_set(:@dirty_known, false)
+    vs.instance_variable_set(:@prefetch, nil)
+    allow(vs).to receive(:lookup_dirty) { gate.pop(timeout: 10); false } # (a slow git status)
+    t = MB::Sound::Take.new(session: session)
+    path = t.autosave!(every: 0, dir: tmp_path('auto'))
+    saver = t.instance_variable_get(:@autosave)
+    waiting = ->(th) { th.backtrace.to_a.any? { |l| l.include?('join') } }
+    wait_until!('the first autosave, or the autosave thread waiting on the lookup') { File.exist?(path) || waiting.(saver) }
+    expect(File.exist?(path)).to eq(false), "written before the lookup finished: #{File.exist?(path) && File.read(path)[/^  versions: .*$/]}"
+    gate << :go
+    wait_until!('the first autosave') { File.exist?(path) }
+    expect(File.read(path)[/^  versions: .*$/]).to include('dirty: false')
+    expect(File.read(path)).to eq(t.to_ruby)
+  ensure
+    t&.stop_autosave(save: false)
+    gate << :go
+    vs.instance_variable_get(:@prefetch)&.join(5)
     { :@dirty_known => known, :@dirty => value, :@prefetch => thread }.each { |k, v| vs.instance_variable_set(k, v) }
   end
 

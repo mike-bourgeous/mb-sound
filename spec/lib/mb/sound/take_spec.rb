@@ -1076,6 +1076,7 @@ RSpec.describe(MB::Sound::Take) do
   end
 
   it 'saves to tmp/takes with take.save :tmp, even with a set home' do
+    ENV.delete('MB_SOUND_CHECKOUT_TMP') # (the default; spec_helper sets it; EnvRestore puts it back)
     expect(described_class.tmp_dir).to end_with('/tmp/takes')
     allow(described_class).to receive(:tmp_dir).and_return(tmp_path('tmp_takes'))
     take.home = tmp_path('sets')
@@ -1110,8 +1111,9 @@ RSpec.describe(MB::Sound::Take) do
     path = take.autosave!(every: 0.02, dir: dir)
     expect(Dir[File.join(dir, 'autosave_*.rb')].length).to eq(described_class::AUTOSAVE_KEEP - 1)
     expect(File.basename(path)).to match(/\Aautosave_\d+_\d+_\d+\.rb\z/)
-    deadline = MB::U.clock_now + 5
-    sleep 0.01 until File.exist?(path) || MB::U.clock_now > deadline
+    # (the first write waits for the versions lookup autosave! starts: at
+    # most STATUS_TIMEOUT; versions_spec has the race this closed)
+    wait_until!('the first autosave', timeout: MB::Sound::Take::Versions::STATUS_TIMEOUT + 5) { File.exist?(path) }
     expect(File.read(path)).to eq(take.to_ruby)
     File.delete(path)
     take.stop_autosave
@@ -1122,6 +1124,7 @@ RSpec.describe(MB::Sound::Take) do
   end
 
   it 'gives the user data directory per platform' do
+    ENV.delete('MB_SOUND_CHECKOUT_TMP') # (the default; spec_helper sets it; EnvRestore puts it back)
     expect(described_class.data_dir).to end_with('mb-sound/takes')
   end
 

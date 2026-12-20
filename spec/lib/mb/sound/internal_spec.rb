@@ -13,6 +13,7 @@ RSpec.describe(MB::Sound::Internal) do
     it 'follows XDG_DATA_HOME off macOS', if: RbConfig::CONFIG['host_os'] !~ /darwin/ do
       old = ENV['XDG_DATA_HOME']
       ENV['XDG_DATA_HOME'] = '/x/data'
+      ENV.delete('MB_SOUND_CHECKOUT_TMP') # (it moves takes; spec_helper sets it; EnvRestore puts it back)
       expect(described_class.user_data_dir('presets')).to eq('/x/data/mb-sound/presets')
       expect(MB::Sound::GraphIO.user_presets_dir).to eq('/x/data/mb-sound/presets') unless ENV['MB_SOUND_USER_PRESETS']
       expect(MB::Sound::Take.data_dir).to eq('/x/data/mb-sound/takes')
@@ -22,6 +23,10 @@ RSpec.describe(MB::Sound::Internal) do
   end
 
   describe '.checkout_dir and .scratch_dir' do
+    # (the defaults, which MB_SOUND_CHECKOUT_TMP overrides for takes:
+    # spec_helper sets it; EnvRestore puts it back)
+    before { ENV.delete('MB_SOUND_CHECKOUT_TMP') }
+
     it 'names this checkout and its tmp/ when mb-sound runs from one (as the specs do)' do
       expect(described_class.checkout_dir).to eq(described_class::GEM_ROOT)
       expect(described_class.scratch_dir('debug')).to eq(File.join(described_class::GEM_ROOT, 'tmp', 'debug'))
