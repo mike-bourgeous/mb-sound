@@ -573,6 +573,16 @@ module MB
                 live = live_constant(o)
                 return c.dup.tap { |d| d.receiver = live } if live != c.receiver
               end
+            when Strip
+              # (a strip's offset added after its wires is its offset, not
+              # the Mixer's constant, which stays 0 there: `x * 4 + y * 1.5
+              # + 3.5` printed `+ 0`, so night_bus and tunnel_vision lost
+              # numbers on a save; knobs fixes 2.  An offset a cell holds is
+              # a node: the container prints it, Session::Container)
+              if [:+, :-].include?(c.name) && c.args.length == 1 && c.args[0].is_a?(Numeric) && !c.receiver.is_a?(Numeric) && o.offset.is_a?(Numeric)
+                live = c.name == :- ? -o.offset : o.offset
+                return c.dup.tap { |d| d.args = [live] } if live != c.args[0]
+              end
             when Multiplier, Mixer
               if [:*, :+, :-].include?(c.name) && c.args.length == 1 && c.args[0].is_a?(Numeric) && !c.receiver.is_a?(Numeric)
                 live = c.name == :- ? -o.constant : o.constant
