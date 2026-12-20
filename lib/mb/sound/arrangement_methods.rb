@@ -548,7 +548,9 @@ module MB
       # Undoes the last change (a command, scene launch, mute, ...; or the
       # last +count+) by launching the state from before it, at the next bar
       # by default (+on: :now+ for right away; +on:+, +in:+, and +at:+ as in
-      # LaunchPoint).  Changes that haven't landed
+      # LaunchPoint).  An undo of a turn (or of several knob changes, a
+      # recall, an xfade) lands at once unless given a point, so it never
+      # lands a bar later over what your hands did since.  Changes that haven't landed
       # yet are cancelled instead.  Undo is itself undoable with #redo!.
       # Returns what was undone and where it lands.  Also available as
       # #undo_change.

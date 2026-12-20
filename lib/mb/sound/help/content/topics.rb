@@ -1647,7 +1647,8 @@ module MB
         state of every track, `go` launches one at its launch point
         (`on:`, `in:`, `at: bar(n)`).  Every command is one undo step,
         and `undo` takes back one at a time (at the next bar; `undo on:
-        :now` at once), also a redefinition that never got to play: three
+        :now` at once; an undo of a turn lands at once anyway), also a
+        redefinition that never got to play: three
         quick `track :bass` lines before the bar, then `undo`, plays the
         second; `redo!` steps forward again.
         Each track keeps the clips it has played as numbered slots (the
