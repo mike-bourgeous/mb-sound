@@ -547,6 +547,14 @@ module MB
         @exact_lanes = !!exact unless @grid_started
       end
 
+      # The frames this Synth has rendered (its own time; advanced by
+      # every buffer it renders, sleeping lanes or not), or nil without
+      # idle skipping.  A member cable tells a lane that sleeps from one
+      # whose Synth isn't playing by it (Knob::MemberCable#fused?).
+      def rendered_frames
+        @skip_position
+      end
+
       # The indices of lanes that may be skipped while idle: with
       # +:skip_idle+ on (the default), lanes whose graphs have no node that
       # blocks sleeping (reverbs, FIR filters, tempo-following nodes:

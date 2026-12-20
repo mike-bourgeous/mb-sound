@@ -116,7 +116,9 @@ module MB
           # One lane's wiring: the +node+ reading the knob as parameter
           # +pname+, the reader it read (+old+), the +map+ node put in its
           # place, and its +amount+ reader.
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate)
+          # +synth+ is the lane's Synth (nil if not known) and +rendered+ its
+          # Synth#rendered_frames when the cable landed (see #fused?).
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -220,10 +222,10 @@ module MB
           # Wires one more lane (a voice built after the cable: a re-run,
           # a new instrument with the same parameter), before its plans
           # install, so nothing follows.
-          def add_lane(node, pname, stream, rate)
+          def add_lane(node, pname, stream, rate, synth = nil)
             return unless @lanes
 
-            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false) or return
+            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return
             commit_lane(l, follow: false)
             l
           end
@@ -248,11 +250,12 @@ module MB
           end
 
           # True once no plan reads the readers the lanes read before the
-          # cable landed (they follow the map nodes until then): no
-          # installed region holds any of them (a rebuild without them
-          # landed: Plan.holding_region), and none was read in the span
-          # before +frame+.  Polled by the knob each span
-          # (Knob#follows_begin).
+          # cable landed (they follow the map nodes until then).  A lane is
+          # done when no installed region holds its old reader (a rebuild
+          # without it landed: Plan.holding_region), or when it wasn't read
+          # in the span before +frame+ and its Synth hasn't rendered since
+          # the cable landed (a build no Session plays now).  Polled by the
+          # knob each span (Knob#follows_begin).
           #
           # A sleeping lane (an idle voice Synth#skip_lane skips) reads
           # nothing, yet its plan still holds the old reader and reads it
@@ -261,10 +264,12 @@ module MB
           # lanes slept stopped following before any rebuild landed, and
           # under Plan.rebuilds :background its first notes played without
           # it (max 0.32 off; voices whose lanes run in lane groups never
-          # sleep, which is why M4's chords stayed exact).  The rebuild such
-          # a lane waits for starts here (Plan.start_rebuild), on the
-          # Session's plan worker where it has one, as it does for a build
-          # of the voice that no Session plays.
+          # sleep, which is why M4's chords stayed exact).  A lane still
+          # held but unread starts the rebuild it waits for here
+          # (Plan.start_rebuild), on the Session's plan worker where it has
+          # one, so a sleeping lane fuses without waiting for a note and a
+          # build that isn't playing is rebuilt before it plays again
+          # without holding the knob back meanwhile.
           def fused?(frame)
             prev = @prev_frame
             @prev_frame = frame
@@ -276,9 +281,16 @@ module MB
             list.each do |l|
               region = Plan.holding_region(l.old)
               read = (c = l.old.last_clock) && c >= prev
-              waiting = true if region || read
-              next unless region && !read
+              if read
+                waiting = true
+                next
+              end
+              next unless region
 
+              # (its Synth rendered since the cable landed: the lane sleeps
+              # and its plan reads the old reader when it wakes)
+              r = l.synth&.rendered_frames
+              waiting = true if r && r != l.rendered
               inst = region.installation
               next if kicked&.key?(inst)
 
@@ -301,8 +313,8 @@ module MB
           # (every lane's new nodes, one fresh Notes per lane)
           def prepare_all(fade_in)
             notes = {}.compare_by_identity
-            @lanes_of.call.filter_map { |node, pname, stream, rate|
-              prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in)
+            @lanes_of.call.filter_map { |node, pname, stream, rate, synth|
+              prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth)
             }
           end
 
@@ -312,7 +324,7 @@ module MB
           def notes_for(stream, rate) = MB::Sound::Notes.new(stream, sustain: false, sample_rate: rate)
 
           # (a lane's new nodes; nil for a node that doesn't read the knob)
-          def prepare_lane(node, pname, stream, rate, notes, fade_in)
+          def prepare_lane(node, pname, stream, rate, notes, fade_in, synth = nil)
             old = node.declared_value(pname)
             return nil unless Declared.knob_of(old).equal?(@knob)
 
@@ -320,11 +332,12 @@ module MB
             ar = AmountReader.new(@amount, on: @on, fade_in: fade_in && @on)
             m = MapNode.new(src, base: @knob, amount: ar, curve: @curve)
             m.container_path = Session::Name.join(@knob.name, @name)
-            Lane.new(node, pname, GraphNode.climb_tee_tree(old), m, ar, stream, rate)
+            Lane.new(node, pname, GraphNode.climb_tee_tree(old), m, ar, stream, rate, synth)
           end
 
           # (puts a prepared lane's map node in its reader's place)
           def commit_lane(l, follow: true)
+            l.rendered = l.synth&.rendered_frames
             l.old.follow!(l.map) if follow && l.old.is_a?(Reader)
             Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) }
             Plan.changed(l.node, structure: follow ? :follow : true)

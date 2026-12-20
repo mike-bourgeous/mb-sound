@@ -333,7 +333,7 @@ module MB
                 next unless cb.member? && cb.attached?
 
                 # (a second cable on the knob nests around the first: on its map node's base)
-                l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate)
+                l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
                 at = [l.map, :base] if l
               end
             end
