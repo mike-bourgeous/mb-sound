@@ -1,0 +1,272 @@
+module MB
+  module Sound
+    module GraphNode
+      class Knob
+        # A reader of a member cable's amount knob for one lane (live knobs
+        # M4; see MemberCable): the lane's map node reads the amount through
+        # it, so the cable can fade off and on by itself, keeping the
+        # amount.  It holds for plans as its knob does (Knob#add_state_mirror
+        # copies the knob's plan state each span), so a cable that is on
+        # and settled reads exactly what a reader of the amount reads (a
+        # written cable's), in C; off and settled it holds 0.
+        class AmountReader < Reader
+          def initialize(knob, on: true, fade_in: false)
+            super(knob)
+            @st = Numo::DFloat[0, 0]
+            @target = on ? 1.0 : 0.0
+            @level = fade_in ? 0.0 : @target
+            knob.add_state_mirror(self)
+          end
+
+          # One consumer (the lane's map node): no Tee.
+          def get_sampler = self
+
+          def plan_param_state = @st
+
+          # True while it fades (from or to off).
+          def fading? = @level != @target
+
+          # Switches the cable on or off: a fade over the next read.
+          def on=(v)
+            @target = v ? 1.0 : 0.0
+            @st[0] = 0 if fading?
+          end
+
+          # Copies the amount knob's plan state (Knob#begin_span, #end_span):
+          # read in C as the knob is while on, 0 while off, in Ruby while
+          # it fades.
+          def mirror(state)
+            if fading?
+              @st[0] = 0
+            elsif @level == 1.0
+              @st[1] = state[1]
+              @st[0] = state[0]
+            else
+              @st[1] = 0.0
+              @st[0] = 1
+            end
+          end
+
+          # Stops copying the knob's state (the cable left the graph).
+          def release!
+            @knob.remove_state_mirror(self)
+          end
+
+          def plan_param(count)
+            faded(super, count)
+          end
+
+          def sample(count)
+            v = super
+            return v if v.nil?
+
+            out = faded(v, count)
+            return out if out.is_a?(Numo::NArray)
+
+            (@zeros = Numo::SFloat.zeros(count).freeze) if @zeros.nil? || @zeros.length != count
+            @zeros
+          end
+
+          private
+
+          def faded(v, count)
+            unless fading?
+              return v if @level == 1.0
+
+              @held = 0.0
+              return 0.0
+            end
+            ramp = Numo::SFloat.linspace(@level, @target, count)
+            @level = @target
+            mirror(@knob.plan_param_state)
+            @held = nil
+            v.is_a?(Numo::NArray) ? ramp * v : ramp * v.to_f
+          end
+        end
+
+        # A live cable from a source inside the voice to a parameter its
+        # lanes read (live knobs M4; plan.md §1, "a source inside the group
+        # cables member to member, one map node per lane"):
+        #
+        #     wire :"lead/lp4/cutoff", :velocity, 2.oct
+        #
+        # Each lane gets its own map node (GraphNode::MapNode, the node a
+        # cable written in code is: `v.velocity.around(cutoff, 2.oct)`),
+        # reading that lane's source, the knob as its base, and the cable's
+        # amount knob (:"lead/lp4/cutoff/velocity.amount") through an
+        # AmountReader, in place of the knob's reader.  So a live cable plays
+        # what the written one plays, bit for bit, once its fade-in (the
+        # landing span) is over.
+        #
+        # Landing never waits for a re-plan: the reader the lane's current
+        # plan reads follows the new map node (Reader#follow!), so the plan
+        # keeps running, fused, with the cable in it, while the plan worker
+        # fuses the map node off the render thread (Plan.changed with
+        # +structure: :follow+); once no plan reads the old reader the knob
+        # holds for plans again (#fused?).
+        #
+        # It lives in the knob's cables (Knob#cables) beside the broadcast
+        # ones (Cable), so COMPARE switches it off, REVERT removes it, and
+        # `update!` keeps it, as for those; it never moves the knob's own
+        # value (#active? is false there).
+        class MemberCable
+          # One lane's wiring: the +node+ reading the knob as parameter
+          # +pname+, the reader it read (+old+), the +map+ node put in its
+          # place, and its +amount+ reader.
+          Lane = Struct.new(:node, :pname, :old, :map, :amount)
+
+          # Per-note sources a member cable takes by name, each a method of
+          # a lane's Notes (velocity, key tracking in octaves from C4, poly
+          # or channel aftertouch).
+          SOURCES = {
+            velocity: :velocity, keytrack: :keytrack, key: :keytrack, aftertouch: :aftertouch, pressure: :aftertouch,
+          }.freeze
+
+          attr_reader :name, :word, :amount, :curve, :knob
+          attr_accessor :defined
+
+          # +knob+ the parameter's knob (a cell), +name+ the cable's word
+          # under it (:velocity, or :"velocity[1]"), +word+ the source's
+          # (a SOURCES key), +amount+ its amount knob, +curve+ :linear,
+          # :pitch, or :db, +lanes+ a callable returning the [node, param
+          # name, lane Notes maker] triples to wire (see #attach!).
+          def initialize(knob:, name:, word:, amount:, curve:, lanes:)
+            @knob = knob
+            @name = name.to_sym
+            @word = word.to_sym
+            @amount = amount
+            @curve = curve
+            @lanes_of = lanes
+            @lanes = nil
+            @on = true
+            @defined = false
+            @prev_frame = nil
+          end
+
+          def member? = true
+
+          # Never moves the knob's own value (see the class description).
+          def active? = false
+
+          def on? = @on
+
+          # Switches it off (fading to the knob's value over a span, its
+          # amount kept) or on.
+          def on=(v)
+            @on = !!v
+            @lanes&.each { |l| l.amount.on = @on }
+          end
+
+          def amount_value
+            @amount.is_a?(Knob) ? @amount.latest_value : @amount
+          end
+
+          # The source as code (`ruby :lead` prints `wire ..., :velocity, ...`).
+          def source_text = @word.inspect
+
+          def attached? = !@lanes.nil?
+
+          # The lanes wired (see Lane).
+          def lanes = @lanes || []
+
+          # Wires a map node into every lane (+fade_in+: from silence over
+          # the first span).  Call with the Session's render lock held.
+          # Builds the lanes' map nodes and readers without touching the
+          # graph (off the render thread, before the change lands: see
+          # #attach!).  Returns the number of lanes.
+          def prepare!(fade_in: true)
+            @prepared = @lanes_of.call.filter_map { |node, pname, notes| prepare_lane(node, pname, notes, fade_in) }
+            @prepared.length
+          end
+
+          def attach!(fade_in: true)
+            return self if @lanes
+
+            list = @prepared || @lanes_of.call.filter_map { |node, pname, notes| prepare_lane(node, pname, notes, fade_in) }
+            @prepared = nil
+            @lanes = []
+            list.each { |l| commit_lane(l) }
+            @watched = @lanes.dup
+            @prev_frame = nil
+            @knob.follows_begin(self) unless @lanes.empty?
+            self
+          end
+
+          # Wires one more lane (a voice built after the cable: a re-run,
+          # a new instrument with the same parameter), before its plans
+          # install, so nothing follows.
+          def add_lane(node, pname, notes)
+            return unless @lanes
+
+            l = prepare_lane(node, pname, notes, false) or return
+            commit_lane(l, follow: false)
+          end
+
+          # Takes the map nodes out: each lane fades to the knob's value
+          # over a span (the plan running now keeps the map node until the
+          # worker's rebuild lands), then reads the knob again.  Call with
+          # the render lock held.
+          def detach!
+            list = @lanes or return self
+
+            @lanes = nil
+            list.each do |l|
+              l.amount.on = false
+              l.amount.release!
+              next unless l.node.declared_value(l.pname).equal?(l.map)
+
+              Recipe.quietly { l.node.instance_exec(@knob.get_sampler, &l.node.declared.fetch(l.pname).writer) }
+              Plan.changed(l.node, structure: :follow)
+            end
+            self
+          end
+
+          # True once no plan reads the readers the lanes read before the
+          # cable landed (they follow the map nodes until then): none of
+          # them was read in the span before +frame+.  Polled by the knob
+          # each span (Knob#follows_begin).
+          def fused?(frame)
+            prev = @prev_frame
+            @prev_frame = frame
+            return false if prev.nil?
+
+            list = @watched || []
+            done = list.all? { |l| (c = l.old.last_clock).nil? || c < prev }
+            if done
+              list.each { |l| l.old.unfollow! if l.old.follow.equal?(l.map) }
+              @watched = nil
+            end
+            done
+          end
+
+          def to_s
+            n = Knob.number(amount_value)
+            "#{@name} #{@curve == :pitch ? "#{n} oct" : (@curve == :db ? "#{n} dB" : n)}#{@on ? '' : ' (off)'}"
+          end
+
+          private
+
+          # (a lane's new nodes; nil for a node that doesn't read the knob)
+          def prepare_lane(node, pname, notes, fade_in)
+            old = node.declared_value(pname)
+            return nil unless Declared.knob_of(old).equal?(@knob)
+
+            src = notes.public_send(SOURCES.fetch(@word))
+            ar = AmountReader.new(@amount, on: @on, fade_in: fade_in && @on)
+            m = MapNode.new(src, base: @knob, amount: ar, curve: @curve)
+            m.container_path = Session::Name.join(@knob.name, @name)
+            Lane.new(node, pname, GraphNode.climb_tee_tree(old), m, ar)
+          end
+
+          # (puts a prepared lane's map node in its reader's place)
+          def commit_lane(l, follow: true)
+            l.old.follow!(l.map) if follow && l.old.is_a?(Reader)
+            Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) }
+            Plan.changed(l.node, structure: follow ? :follow : true)
+            @lanes << l
+          end
+        end
+      end
+    end
+  end
+end

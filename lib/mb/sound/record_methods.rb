@@ -103,9 +103,19 @@ module MB
       #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
       #     wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)
       #     unwire :"lead/cutoff/lfo"
+      #
+      # A per-note source by name (:velocity, :keytrack, :aftertouch)
+      # patches member to member (live knobs M4): each voice's own source
+      # moves that voice's parameter, one map node per voice, landing in
+      # the next block with a one-block fade and no re-plan there; it then
+      # plays exactly as the same cable written in code
+      # (`v.velocity.around(cutoff, 2.oct)`).
+      #
+      #     wire :"lead/cutoff", :velocity, 2.oct
+      #     unwire :"lead/cutoff/velocity"
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
         name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
-        if name.is_a?(Symbol) && stream.respond_to?(:sample) && (name.to_s.include?('/') || !amount.nil?)
+        if name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
           return session_command(nil, label: "wire #{name.inspect}") { |s, _t| s.wire_param(name, stream, amount, curve: curve) }
         end
         if stream.nil? && (target = keyboard_wire_target(name, 'wire'))

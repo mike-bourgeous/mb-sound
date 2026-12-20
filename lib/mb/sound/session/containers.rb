@@ -111,7 +111,7 @@ module MB
           # (weak: a container never keeps a build alive; research-knobs-s1
           # found every build's synth kept, 430 KB a lane each)
           @lane_keys = ObjectSpace::WeakKeyMap.new
-          @adopted = ObjectSpace::WeakKeyMap.new # (synths whose lanes were adopted as they built)
+          @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted as they built; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
           @comparing = nil
@@ -313,6 +313,14 @@ module MB
             end
           end
           adopt_keyed(keys, replan: replan, order: order)
+        end
+
+        # The Synths whose lanes this container adopted (live ones and
+        # older builds still alive).
+        def synths
+          list = []
+          @adopted.each { |syn, _| list << syn }
+          list
         end
 
         # The nodes of +roots+' graphs in build order (inputs before the

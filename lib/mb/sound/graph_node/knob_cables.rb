@@ -90,6 +90,10 @@ module MB
             end
           end
 
+          # False: a broadcast cable moves the knob's own value, every
+          # reader the same (Knob::MemberCable moves each member's).
+          def member? = false
+
           def to_s
             "#{@name} #{@curve == :pitch ? "#{Knob.number(amount_value)} oct" : (@curve == :db ? "#{Knob.number(amount_value)} dB" : Knob.number(amount_value))}#{@on ? '' : ' (off)'}"
           end
@@ -102,23 +106,26 @@ module MB
 
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
+          cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
             @cables = (@cables || []) + [cable]
-            @span_frame = nil # (the next read renders the span with it)
+            cables_changed
           }
           cable
         end
 
         # Removes the cable named +cname+, returning it (nil if none).
         def remove_cable(cname)
-          @lock.synchronize {
+          c = @lock.synchronize {
             c = (@cables || []).find { |x| x.name == cname.to_sym } or return nil
             @cables = @cables - [c]
             @cables = nil if @cables.empty?
-            @span_frame = nil
+            cables_changed
             c
           }
+          c.detach! if c.member?
+          c
         end
 
         # The cable named +cname+, or nil.
@@ -133,10 +140,13 @@ module MB
 
         # Puts back cables_state +state+.
         def restore_cables(state)
+          # (member cables wire their lanes in and out: Knob::MemberCable)
+          (@cables || []).each { |c| c.detach! if c.member? && c.attached? && state.none? { |x, _, _| x.equal?(c) } }
+          state.each { |c, _, _| c.attach! if c.member? && !c.attached? }
           @lock.synchronize {
             @cables = state.map { |c, on, defined| c.on = on; c.defined = defined; c }
             @cables = nil if @cables.empty?
-            @span_frame = nil
+            cables_changed
           }
         end
 
@@ -148,11 +158,19 @@ module MB
 
         private
 
+        # (the broadcast cables apart, and the next read renders the span
+        # with them; called with the lock held)
+        def cables_changed
+          b = @cables&.reject(&:member?)
+          @broadcast = b.nil? || b.empty? ? nil : b
+          @span_frame = nil
+        end
+
         # +out+ (a span's value: a Float or a frozen buffer) moved by the
         # knob's active cables, limited to its range (as Knob#mod limits),
         # or +out+ as it is without any.
         def with_cables(out, frame, count)
-          list = @cables
+          list = @broadcast
           return out if list.nil? || list.none?(&:active?)
 
           buf = (@cable_bufs ||= [nil, nil])

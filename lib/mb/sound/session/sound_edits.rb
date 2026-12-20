@@ -179,6 +179,8 @@ module MB
         # the curve (+curve:+ overrides), from the next block, without a
         # re-plan.  One undo step.  Returns the cable's path.
         def wire_param(path, source, amount, curve: nil)
+          return wire_member(path, source, amount, curve: curve) if source.is_a?(Symbol)
+
           # (by its ends, `lfo.at(400.hz..1600.hz)`: the knob goes to the
           # range's center and the cable's amount is half its span, as in
           # code; ux-test of live knobs M1a)
@@ -216,6 +218,83 @@ module MB
             note_undo_extra(k, before, k.cables_state + [[cable, true, false]])
           }
           Name.join(k.name, cname)
+        end
+
+        # A live member-to-member cable (live knobs M4; see
+        # GraphNode::Knob::MemberCable): per-note source +word+ (:velocity,
+        # :keytrack, :aftertouch) of each voice moves parameter +path+
+        # around its knob by +amount+ in that voice, one map node per lane,
+        # the units picking the curve (+curve:+ overrides).  The lanes'
+        # nodes are built here, off the render thread; they land in the
+        # next span, fading in over it, with no re-plan on the render
+        # thread.  One undo step.  Returns the cable's path.
+        def wire_member(path, word, amount, curve: nil)
+          sources = GraphNode::Knob::MemberCable::SOURCES
+          unless sources.key?(word)
+            raise ArgumentError, "wire #{path.inspect}: #{word.inspect} isn't a per-note source (#{sources.keys.map(&:inspect).join(', ')}); " \
+                                 "a graph node moves every voice alike (wire #{path.inspect}, 0.3.hz.lfo, 1.oct)"
+          end
+          raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: give an amount (wire #{path.inspect}, #{word.inspect}, 1.oct)" if amount.nil?
+
+          k = param_knob(path)
+          curve = GraphNode::MapNode.curve_of(amount, curve)
+          amt = GraphNode::MapNode.operand(amount, 'amount')
+          raise ArgumentError, "wire #{path.inspect}: the amount is a number or a unit value for now (got a node)" unless amt.is_a?(Numeric)
+
+          n = 0
+          n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
+          cname = n == 0 ? word.to_s : "#{word}[#{n}]"
+          aname = Name.join(k.name, "#{cname}.amount")
+          m = [8.0, amt.abs].max
+          decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
+          amount_knob = knob(aname, nil, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
+          cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k))
+          if cable.prepare! == 0
+            raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
+          end
+          command("wire #{path.inspect}") {
+            before = k.cables_state
+            change(:wire_param, k.name, nil, data: { cable: cname, source: word, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
+            note_undo_extra(k, before, k.cables_state + [[cable, true, false]])
+          }
+          Name.join(k.name, cname)
+        end
+
+        # The lanes a member cable on knob +k+ wires (see
+        # GraphNode::Knob::MemberCable#prepare!): a callable returning
+        # [node, parameter name, a fresh Notes of the node's lane] for
+        # every declared parameter of a voice of +k+'s container that reads
+        # +k+.  (A fresh Notes per cable: the lane's own source nodes may
+        # be fused into its plan, where another reader would advance their
+        # stream twice.)
+        def member_lanes(k)
+          owner = k.name.to_s.split('/', 2).first.to_sym
+          ->() {
+            c = sound_container(owner)
+            next [] unless c
+
+            out = []
+            c.synths.each do |syn|
+              graphs = syn.lane_graphs or next
+              graphs.each_with_index do |g, idx|
+                notes = nil
+                g.each do |node|
+                  next unless node.is_a?(GraphNode::Declared)
+
+                  node.declared.each do |pname, d|
+                    next if d.option? || !d.writer
+
+                    v = node.declared_value(pname)
+                    next unless GraphNode::Declared.knob_of(v).equal?(k)
+
+                    notes ||= MB::Sound::Notes.new(syn.lanes[idx], sustain: false, sample_rate: syn.sample_rate)
+                    out << [node, pname, notes]
+                  end
+                end
+              end
+            end
+            out
+          }
         end
 
         # Takes the live cable at +path+ (:"lead/cutoff/lfo") out: one undo

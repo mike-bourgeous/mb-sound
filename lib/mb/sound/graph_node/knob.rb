@@ -333,6 +333,7 @@ module MB
 
           def sample(count)
             return nil if count == 0
+            return follow_read(count) if @follow
             return sample_at_rate(count) if @rate
             v = @knob.read(next_frame_for(count), count)
             if v.is_a?(Numo::NArray)
@@ -437,8 +438,44 @@ module MB
           # This block's value (a Float while the knob holds still over the
           # block) or its buffer.
           def plan_param(count)
+            return follow_read(count) if @follow
             return sample_at_rate(count) if @rate
             @knob.read(next_frame_for(count), count)
+          end
+
+          # The node this reader passes on instead of its knob (a member
+          # cable's map node on this reader's lane; live knobs M4), or nil.
+          attr_reader :follow
+
+          # Reads +node+ in place of the knob from the next read on, until
+          # #unfollow!: a plan compiled when this reader fed its node keeps
+          # running, with the cable, until a rebuild elsewhere fuses the
+          # map node that took this reader's place (see
+          # Knob::MemberCable).  The knob stops holding for plans meanwhile
+          # (Knob#follows_begin), so every block calls #plan_param.
+          def follow!(node)
+            raise ArgumentError, "#{name}: a reader at another rate can't follow a cable yet" if @rate
+            @follow = node
+            @held = nil
+            self
+          end
+
+          # The Session frame of the span this reader last read (nil
+          # before the first or outside a Session).
+          def last_clock = @clock
+
+          # Stops following (see #follow!).
+          def unfollow!
+            @follow = nil
+            self
+          end
+
+          # (see #follow!: the followed node's samples, the reader's own
+          # frames kept counting)
+          private def follow_read(count)
+            next_frame_for(count)
+            @held = nil
+            @follow.sample(count)
           end
 
           # The knob's (see Knob#plan_param_state).
@@ -608,6 +645,9 @@ module MB
           @build_value = nil
           @cell = nil
           @cables = nil
+          @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
+          @follows = nil
+          @state_mirrors = nil
         end
 
         # True for a knob a live graph read before it was defined
@@ -874,13 +914,54 @@ module MB
           # designed voice)
           return if resting?
 
+          poll_follows(frame) if @follows
           out = read(frame, count)
-          if out.is_a?(Numo::NArray)
+          if out.is_a?(Numo::NArray) || @follows
+            # (a reader following a member cable's map node until it fuses
+            # is read in Ruby: Reader#follow!)
             @param_state[0] = 0
           else
             @param_state[1] = out.to_f
             @param_state[0] = 1
           end
+          @state_mirrors&.each { |m| m.mirror(@param_state) }
+        end
+
+        # Member cables whose lanes still follow (Knob::MemberCable): the
+        # knob stops holding for plans until they fuse.  +watch+ is
+        # polled each span (#poll_follows) and removed when it says so.
+        def follows_begin(watch)
+          @lock.synchronize { @follows = (@follows || []) + [watch] }
+          @param_state[0] = 0
+          self
+        end
+
+        # Readers made for a cable's amount (Knob::AmountReader) that copy
+        # this knob's plan state each span (+reader+ #mirror), so they hold
+        # in C as the knob does yet can fade on their own.
+        def add_state_mirror(reader)
+          @lock.synchronize { @state_mirrors = (@state_mirrors || []) + [reader] }
+          reader.mirror(@param_state)
+          self
+        end
+
+        def remove_state_mirror(reader)
+          @lock.synchronize {
+            @state_mirrors = (@state_mirrors || []) - [reader]
+            @state_mirrors = nil if @state_mirrors.empty?
+          }
+          self
+        end
+
+        private def poll_follows(frame)
+          list = @follows
+          done = list.select { |w| w.fused?(frame) }
+          return if done.empty?
+
+          @lock.synchronize {
+            @follows = @follows - done
+            @follows = nil if @follows.empty?
+          }
         end
 
         # Ends the span (see #begin_span): plans read it in Ruby until the
@@ -888,7 +969,10 @@ module MB
         # at its own frames.  A knob at rest (#resting?) keeps its number:
         # it is the same at every frame.
         def end_span
-          @param_state[0] = 0 unless resting?
+          return if resting?
+
+          @param_state[0] = 0
+          @state_mirrors&.each { |m| m.mirror(@param_state) }
         end
 
         # True while the knob holds one number with nothing that could move
@@ -898,7 +982,7 @@ module MB
         # segment), a cable, or a controller wakes it.
         def resting?
           s = @segment
-          @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @cables.nil? && @midi.nil? && !@learning && @joined.nil? &&
+          @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @broadcast.nil? && @follows.nil? && @midi.nil? && !@learning && @joined.nil? &&
             @param_state[1] == s.value
         end
 
@@ -1229,7 +1313,7 @@ module MB
             if frame >= @next_frame
               skip_to(frame) if frame > @next_frame
               out = render(frame, count)
-              out = with_cables(out, frame, count) if @cables # (live cables: knob_cables.rb)
+              out = with_cables(out, frame, count) if @broadcast # (live cables: knob_cables.rb)
               @span_frame = frame
               @span_count = count
               @span_out = out

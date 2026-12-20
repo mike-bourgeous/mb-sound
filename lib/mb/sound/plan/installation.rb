@@ -169,6 +169,23 @@ module MB
           note_change(node)
         end
 
+        # Called by Plan.changed with +structure: :follow+: an input of
+        # +node+ was replaced by a node the old input passes on until the
+        # plans follow (Knob::Reader#follow!), so the region holding +node+
+        # rebuilds (elsewhere where a realtime render defers it) while its
+        # program keeps running: it isn't held unfused (#held?).  A node no
+        # region here holds changes as #note_change says.
+        def input_followed(node)
+          r = @region_of&.[](node)
+          return note_change(node) unless r
+
+          @stale = true
+          @changes += 1
+          @changed[node] = @changes
+          (@soft ||= {}.compare_by_identity)[node] = @changes
+          nil
+        end
+
         # The changes noted since the last build (a counter; see
         # #note_change).
         attr_reader :changes
@@ -650,11 +667,12 @@ module MB
 
           # Changes after +since+ stay
           @changed.delete_if { |_, n| n <= since } unless @changed.empty?
+          @soft&.delete_if { |_, n| n <= since }
           @all_changed = nil if @all_changed && @all_changed <= since
           @urgent = nil if @urgent && @urgent <= since
           @held.clear
           @hold_all = !@all_changed.nil?
-          @changed.each_key { |n| (r = @region_of[n]) && (@held[r] = true) }
+          @changed.each_key { |n| (r = @region_of[n]) && !@soft&.key?(n) && (@held[r] = true) }
           @stale = @changes > since
         end
 

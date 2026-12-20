@@ -127,6 +127,8 @@ module MB
         end
 
         def source_text(cb)
+          return cb.source_text if cb.respond_to?(:source_text) # (a member cable's source by name: :velocity)
+
           GraphNode::Recipe::RubyWriter.new(GraphNode.climb_tee_tree(cb.source)).to_s.lines(chomp: true).drop_while { |l| l.start_with?('#') }.join(' ')
         end
 

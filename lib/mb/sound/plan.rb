@@ -208,7 +208,12 @@ module MB
         # installations covering +node+ rebuild their plans before their
         # next block; a settings change (+structure: false+: a sample rate,
         # a Multiplier's constant, a Mixer gain) only recompiles the region
-        # computing +node+.  +structure: :ended+ says only that +node+
+        # computing +node+.  +structure: :follow+ says that an input of
+        # +node+ changed to a node its old input now passes on
+        # (Knob::Reader#follow!: a live member cable, live knobs M4), so the
+        # region's program stays right until the rebuild lands: it keeps
+        # running, fused, and only that region rebuilds, off the render
+        # thread where one renders.  +structure: :ended+ says only that +node+
         # stopped reading inputs that ended (a ringing sum dropping a
         # summand, an envelope's ended parameter): installations rebuild
         # only the region computing +node+ (see Installation#inputs_ended).
@@ -220,6 +225,8 @@ module MB
           list.keys.each do |inst|
             if structure == :ended
               inst.inputs_ended(node)
+            elsif structure == :follow
+              inst.input_followed(node)
             elsif structure
               inst.stale!
             else
