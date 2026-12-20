@@ -2829,7 +2829,7 @@ module MB
         return if Reconnector.waiting?(self) # (it starts the thread once the output is back)
 
         # The console measures what it plays (AudioStats.console)
-        self.audio_stats = true if @realtime && AudioStats.console && @audio_stats.nil?
+        self.audio_stats = AudioStats.console if @realtime && AudioStats.console && @audio_stats.nil?
 
         @thread = Thread.new do
           # Scheduled like audio work, so a busy machine (e.g. waking the

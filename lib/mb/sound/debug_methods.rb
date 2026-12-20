@@ -69,7 +69,7 @@ module MB
         part.('take.rb') { DebugMethods.take_ruby(Take.active) }
         part.('levels.txt') do
           stats = session&.audio_stats
-          next 'no levels (the console measures them with MB_SOUND_AUDIO_STATS=1)' unless stats
+          next 'no levels (the console measures the master unless MB_SOUND_AUDIO_STATS=0; =1 adds every track)' unless stats
           start = Take.active&.start_frame || 0
           Session::AudioStats.table(stats.rows(from: start, partial: true), sample_rate: stats.sample_rate, start: start, transport: session.transport)
         end
