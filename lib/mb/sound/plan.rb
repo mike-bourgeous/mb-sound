@@ -213,12 +213,14 @@ module MB
         # (Knob::Reader#follow!: a live member cable, live knobs M4), so the
         # region's program stays right until the rebuild lands: it keeps
         # running, fused, and only that region rebuilds, off the render
-        # thread where one renders.  +structure: :ended+ says only that +node+
+        # thread where one renders; and only +node+'s own #sources changed,
+        # so Session::Strip's node sets follow it edge by edge
+        # (GraphNode.structure_changed's +only+).  +structure: :ended+ says only that +node+
         # stopped reading inputs that ended (a ringing sum dropping a
         # summand, an envelope's ended parameter): installations rebuild
         # only the region computing +node+ (see Installation#inputs_ended).
         def changed(node, structure: true)
-          GraphNode.structure_changed(node) if structure
+          GraphNode.structure_changed(node, only: structure == :follow) if structure
           list = watch[node]
           return nil unless list
 

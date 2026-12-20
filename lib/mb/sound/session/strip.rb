@@ -97,8 +97,16 @@ module MB
           # (spec_helper) and with MB_SOUND_CHECK_STRUCTURE=1; off by
           # default.
           attr_accessor :structure_check
+
+          # True (default) to bring a cached node set (#graph_node_set) up
+          # to date by following the structural changes to its own nodes
+          # (GraphNode::NodeSet#follow), false to list the graph again
+          # after any change (before knobs-fx2-landing; for comparing).
+          # MB_SOUND_FOLLOW_STRUCTURE=0 turns it off.
+          attr_accessor :follow_structure
         end
         self.structure_check = !['', '0', nil].include?(ENV['MB_SOUND_CHECK_STRUCTURE'])
+        self.follow_structure = ENV['MB_SOUND_FOLLOW_STRUCTURE'] != '0'
 
         # Spans between structure checks (see Strip.structure_check).
         STRUCTURE_CHECK_SPANS = 16
@@ -337,15 +345,23 @@ module MB
         # alone.  Before (ux-fix-2), every new branch anywhere rebuilt every
         # such cache by walking every graph, each buffer while a scene was
         # built: up to 45 ms of a 10.7 ms buffer at night_bus_flow's drop.
+        #
+        # After a structural change that every node set followed
+        # (#graph_node_set), the counts change by what the sets gained and
+        # lost (#asleep_index), and only branches of Tees with a branch
+        # among those are checked again here, so a live cable landing in
+        # every lane costs what it changed, not what the graphs hold
+        # (knobs-fx2-landing: listing and checking all of them took 5-10 ms
+        # of a 5.3 ms block at 16 voices after the walks were gone).
         def asleep_reads(p)
           graphs = span_graphs
           structure = GraphNode.structure_changes
           cache = p.asleep_reads
-          return cache[3] if cache && cache[0].equal?(graphs) && cache[1] == structure && cache[2].current?
+          return cache[5] if cache && cache[0].equal?(graphs) && cache[1] == structure && cache[2].current?
 
           input = p.input
           counts, members = asleep_index(graphs, structure)
-          own, own_set = graph_node_set(input, structure)
+          own_set = graph_node_ids(input, structure)
           # Nodes in another graph than this one
           mine = members.key?(input)
           other = ->(n) { id = n.__id__; (counts[id] || 0) - (mine && own_set[id] ? 1 : 0) > 0 }
@@ -358,35 +374,125 @@ module MB
           # `x * 0.1 + lfo * 0.1` while another played `x` left its own
           # `lfo` branch unread, and unmuting it after a second raised
           # BranchBufferOverflow
-          branches = own.select { |n| n.is_a?(GraphNode::Tee::Branch) && n.reader }
-          watch = GraphNode::BranchWatch.new(branches.map(&:owner_tee)) # (before reading their branches)
-          shared = branches.select { |n|
-            !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) }
-          }
-          upstream = {}
-          shared.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
-          shared.reject! { |n| upstream[n.__id__] }
+          qualifies = ->(n) { !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) } }
+          followed = cache && cache[0].equal?(graphs) && cache[2].current? && followed_asleep_reads(cache, input, structure)
+          if followed
+            branches, watch, tees, gone = followed
+            candidates = cache[4].reject { |n| gone&.key?(n) || tees.key?(n.owner_tee) }
+            branches.each { |n| candidates << n if tees.key?(n.owner_tee) && qualifies.(n) }
+          else
+            branches = graph_node_set(input, structure)[0].select { |n| n.is_a?(GraphNode::Tee::Branch) && n.reader }
+            watch = GraphNode::BranchWatch.new(branches.map(&:owner_tee)) # (before reading their branches)
+            candidates = branches.select(&qualifies)
+          end
+          shared = candidates.dup
+          unless shared.empty?
+            upstream = {}
+            set = node_set_of(input, structure)
+            shared.each do |n|
+              # (through the cached sources where the set has them: no walk
+              # from each shared branch on the render thread)
+              if set
+                set.each_upstream(n) { |u| upstream[u.__id__] = true }
+              else
+                n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) }
+              end
+            end
+            shared.reject! { |n| upstream[n.__id__] }
+          end
 
-          p.asleep_reads = [graphs, structure, watch, shared]
+          # (shared last: specs read it as #last)
+          p.asleep_reads = [graphs, structure, watch, branches, candidates, shared]
           shared
+        end
+
+        # For #asleep_reads: what changed for +cache+ (a graph's last
+        # [graphs, structure, watch, branches, candidates, shared]) if the
+        # index and the graph's own node set followed exactly the changes
+        # since it (#asleep_index, #graph_node_set): [branches now, the
+        # BranchWatch, the Tees whose branches' counts may have changed
+        # (identity Hash), the branches the graph lost (identity Hash or
+        # nil)], else nil.
+        def followed_asleep_reads(cache, input, structure)
+          return nil unless Strip.follow_structure && cache[4]
+
+          index = @asleep_index
+          return nil unless index && index[1] == structure && index[3] == cache[1]
+
+          entry = @graph_node_sets[input]
+          return nil unless entry && entry[0] == structure && entry[3] == cache[1]
+
+          branches = cache[3]
+          watch = cache[2]
+          tees = index[4]
+          gone = nil
+          added = entry[4]
+          removed = entry[5]
+          unless added.empty? && removed.empty?
+            tees = tees.dup
+            unless removed.empty?
+              gone = {}.compare_by_identity
+              removed.each do |n|
+                next unless n.is_a?(GraphNode::Tee::Branch)
+
+                gone[n] = true
+                tees[n.owner_tee] = true
+              end
+              branches = branches.reject { |n| gone.key?(n) } unless gone.empty?
+            end
+            fresh = added.select { |n| n.is_a?(GraphNode::Tee::Branch) && n.reader }
+            unless fresh.empty?
+              fresh.each { |n| tees[n.owner_tee] = true }
+              branches += fresh
+              watch = GraphNode::BranchWatch.new(branches.map(&:owner_tee))
+            end
+          end
+          [branches, watch, tees, gone]
         end
 
         # How many of +graphs+ (#span_graphs) hold each node (by __id__),
         # and the graphs as an identity Hash: [counts, members], kept while
         # the graphs and +structure+ (GraphNode.structure_changes) stay.
+        # When every graph's node set followed the changes since the last
+        # index (#graph_node_set), the counts change by what each set
+        # gained and lost, and the index keeps the Tees with a branch among
+        # those for #asleep_reads.
         def asleep_index(graphs, structure)
           index = @asleep_index
           return index[2] if index && index[0].equal?(graphs) && index[1] == structure
+
+          if index && index[0].equal?(graphs) && Strip.follow_structure
+            counts, members = index[2]
+            entries = members.each_key.map { |g| node_set_entry(g, structure) }
+            if entries.all? { |e| e[0] == structure && e[3] == index[1] }
+              tees = {}.compare_by_identity
+              entries.each do |e|
+                e[4].each do |n|
+                  id = n.__id__
+                  counts[id] = (counts[id] || 0) + 1
+                  tees[n.owner_tee] = true if n.is_a?(GraphNode::Tee::Branch)
+                end
+                e[5].each do |n|
+                  id = n.__id__
+                  c = (counts[id] || 0) - 1
+                  c > 0 ? counts[id] = c : counts.delete(id)
+                  tees[n.owner_tee] = true if n.is_a?(GraphNode::Tee::Branch)
+                end
+              end
+              @asleep_index = [graphs, structure, [counts, members], index[1], tees]
+              return [counts, members]
+            end
+          end
 
           members = {}.compare_by_identity
           graphs.each { |g| members[g] = true }
           counts = {}
           members.each_key do |g|
-            graph_node_set(g, structure)[1].each_key { |id| counts[id] = (counts[id] || 0) + 1 }
+            graph_node_ids(g, structure).each_key { |id| counts[id] = (counts[id] || 0) + 1 }
           end
           # Forget node sets of graphs that left (waiting graphs ask again)
           @graph_node_sets.select! { |g, _| members.key?(g) || @waiting_graphs.key?(g) }
-          @asleep_index = [graphs, structure, [counts, members]]
+          @asleep_index = [graphs, structure, [counts, members], nil, nil]
           [counts, members]
         end
 
@@ -394,34 +500,82 @@ module MB
         # [nodes, ids], kept while +structure+ (GraphNode.structure_changes)
         # stays (a Tee gaining a branch doesn't change what a graph reads
         # through its sources).
+        #
+        # A graph listed before follows the structural changes to its own
+        # nodes since (GraphNode::NodeSet#follow), so a change touching a
+        # few nodes (a live cable landing in every lane) lists those, not
+        # every node of every Session graph again on the render thread
+        # (knobs-fx2-landing: 14-16 ms of a 5.3 ms block at each wire and
+        # unwire in the maintainer's 2026-12-20 test, notes 17-18).
         def graph_node_set(graph, structure)
-          entry = @graph_node_sets[graph]
-          return entry[1] if entry && entry[0] == structure
+          entry = node_set_entry(graph, structure)
+          entry[1] || [entry[2].nodes, entry[2].ids]
+        end
 
-          # (listed already where it was built; see GraphNodeInput#prime_node_set)
-          primed = graph.respond_to?(:primed_node_set) && graph.primed_node_set(structure)
-          if primed
-            @graph_node_sets[graph] = [structure, primed]
-            return primed
+        # The ids Hash (__id__ => node) of #graph_node_set, without listing
+        # a followed set's nodes again (GraphNode::NodeSet#nodes).
+        def graph_node_ids(graph, structure)
+          entry = node_set_entry(graph, structure)
+          entry[1] ? entry[1][1] : entry[2].ids
+        end
+
+        # #graph_node_set's cache entry for +graph+ at +structure+:
+        # [structure, [nodes, ids] (nil where the NodeSet has them), the
+        # GraphNode::NodeSet (nil for a graph of several roots, or one
+        # whose sources loop), the structure it followed from (nil if
+        # listed afresh), the nodes it gained, the nodes it lost] (see
+        # #asleep_index).
+        def node_set_entry(graph, structure)
+          entry = @graph_node_sets[graph]
+          return entry if entry && entry[0] == structure
+
+          set = entry && entry[2]
+          if set && Strip.follow_structure && (changed = GraphNode.structure_changed_since(entry[0])) && set.follow(changed)
+            return @graph_node_sets[graph] = [structure, nil, set, entry[0], set.added, set.removed]
+          end
+
+          # (listed already where it was built; see GraphNodeInput#prime)
+          set = graph.respond_to?(:primed_node_set) && graph.primed_node_set(structure)
+          # (a GraphNodeInput's graph is GraphNode.graph from it; master and
+          # bus chains, and slot contents, list several roots' graphs)
+          set ||= GraphNode::NodeSet.of(graph) if graph.is_a?(GraphNodeInput)
+          if set
+            return @graph_node_sets[graph] = [structure, nil, set, nil, nil, nil] if set.followable?
+
+            return @graph_node_sets[graph] = [structure, [set.nodes, set.ids], nil, nil, nil, nil]
           end
 
           nodes = graph.graph(include_tees: true)
           GraphNode.watch_structure(nodes)
           ids = {}
-          nodes.each { |n| ids[n.__id__] = true }
-          @graph_node_sets[graph] = [structure, [nodes, ids]]
-          [nodes, ids]
+          nodes.each { |n| ids[n.__id__] = n }
+          @graph_node_sets[graph] = [structure, [nodes, ids], nil, nil, nil, nil]
+        end
+
+        # The GraphNode::NodeSet #graph_node_set keeps for +graph+ at
+        # +structure+, or nil (a graph of several roots, or one whose
+        # sources loop).
+        def node_set_of(graph, structure)
+          entry = @graph_node_sets[graph]
+          entry && entry[0] == structure ? entry[2] : nil
         end
 
         # Raises UnannouncedStructureChange if a cached node set (see
         # #graph_node_set) no longer matches its graph while
         # GraphNode.structure_changes hasn't moved (Strip.structure_check).
+        #
+        # Then the same for each cached #asleep_reads current in this span:
+        # it must read what a fresh listing reads (the caches follow
+        # structural changes since knobs-fx2-landing; see #asleep_index).
         def check_structure!
           structure = GraphNode.structure_changes
-          @graph_node_sets.each do |graph, (count, (nodes, ids))|
-            next unless count == structure
+          walked = {}.compare_by_identity
+          @graph_node_sets.each do |graph, entry|
+            next unless entry[0] == structure
 
-            now = graph.graph(include_tees: true)
+            nodes, ids = entry[1] || [entry[2].nodes, entry[2].ids]
+
+            now = walked[graph] = graph.graph(include_tees: true)
             next if now.length == nodes.length && now.all? { |n| ids.key?(n.__id__) }
 
             fresh = {}
@@ -434,7 +588,50 @@ module MB
                   "(#{added.length} added#{added.empty? ? '' : ": #{names.(added)}"}; #{removed.length} removed#{removed.empty? ? '' : ": #{names.(removed)}"}): " \
                   'call MB::Sound::Plan.changed(node) after changing a node\'s inputs, so caches of graph node sets (Session::Strip) refresh'
           end
+          check_asleep_reads!(structure, walked)
           nil
+        end
+
+        # For #check_structure!: compares each cached #asleep_reads that is
+        # current (this span's graphs, +structure+, its Tees' branches)
+        # with a fresh listing from walks (+walked+: graph => nodes, those
+        # already walked).
+        def check_asleep_reads!(structure, walked)
+          graphs = span_graphs
+          holders = @mutex.synchronize { @players.values }
+          holders.concat(@kept_graphs.values).concat(@waiting_graphs.values)
+          holders.select! { |p| (c = p.asleep_reads) && c[0].equal?(graphs) && c[1] == structure && c[2].current? }
+          return if holders.empty?
+
+          walk = ->(g) { walked[g] ||= g.graph(include_tees: true) }
+          members = {}.compare_by_identity
+          graphs.each { |g| members[g] = true }
+          counts = {}
+          members.each_key do |g|
+            ids = {}
+            walk.(g).each { |n| ids[n.__id__] = true }
+            ids.each_key { |id| counts[id] = (counts[id] || 0) + 1 }
+          end
+          holders.each do |p|
+            input = p.input
+            own = walk.(input)
+            own_set = {}
+            own.each { |n| own_set[n.__id__] = true }
+            mine = members.key?(input)
+            other = ->(n) { id = n.__id__; (counts[id] || 0) - (mine && own_set[id] ? 1 : 0) > 0 }
+            shared = own.select { |n|
+              n.is_a?(GraphNode::Tee::Branch) && n.reader && !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) }
+            }
+            upstream = {}
+            shared.each { |n| n.graph(include_tees: true).each { |u| upstream[u.__id__] = true unless u.equal?(n) } }
+            shared.reject! { |n| upstream[n.__id__] }
+            cached = p.asleep_reads[5]
+            next if cached.map(&:__id__).sort == shared.map(&:__id__).sort
+
+            raise UnannouncedStructureChange,
+                  "A cached list of what a sleeping, kept, or waiting graph reads (#{p.class.name.sub('MB::Sound::', '')}: #{cached.length} branches) " \
+                  "differs from a fresh listing (#{shared.length}): Session::Strip#asleep_reads followed a structural change wrongly"
+          end
         end
 
         # The inputs of the Session's graphs (players' and kept graphs', and
