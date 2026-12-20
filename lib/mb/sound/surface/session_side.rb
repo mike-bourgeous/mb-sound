@@ -424,7 +424,16 @@ module MB
           # marks it; Session#touched_knobs, the entries' +touched+)
           session.note_touched(k.name) if session.respond_to?(:note_touched)
           v = k.spec.value(pos.to_f.clamp(0.0, 1.0))
-          if build_now?(k.name)
+          build = build_now?(k.name)
+          if k.steps?
+            # (a stepped knob, the init voice's sync: whole steps, past the
+            # midpoint by Spec::STEP_HYSTERESIS before the next; from the
+            # gesture's last step, else the turn waiting to land, else the
+            # knob)
+            from = (build && @build_lock.synchronize { @build_moves[k.name] }) || pending_value(k) || k.latest_value
+            v = k.stepped_value(v, from: from)
+          end
+          if build
             @build_lock.synchronize { @build_moves[k.name] = v }
             return v
           end
@@ -439,6 +448,11 @@ module MB
           k = session.knob_named(name)
           full = k&.name || name
           v = @build_lock.synchronize { @build_moves.delete(full) }
+          # (a build knob's gesture that ends where it is, or where its turn
+          # waiting to land puts it: nothing to rebuild, no line; a fader
+          # resting on the init voice's sync between its steps)
+          return nil if v && k && v == (pending_value(k) || k.latest_value)
+
           code = v.nil? ? session.gesture_line(name) : "turn #{full.inspect}, #{UI::TurnGesture.number(v)}"
           return nil unless code
 

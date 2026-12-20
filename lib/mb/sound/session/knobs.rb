@@ -122,7 +122,7 @@ module MB
           k = nil
           @render_lock.synchronize {
             k = GraphNode::Knob.new(name, default, session: self, sample_rate: rate, frame: @frame, **spec)
-            @knob_lock.synchronize { @knobs[name] = k }
+            @knob_lock.synchronize { @knobs[name] = k; @knob_generation += 1 }
           }
           k
         end
@@ -175,7 +175,7 @@ module MB
           @render_lock.synchronize {
             k = GraphNode::Knob.new(name, IMPLICIT_DEFAULT, session: self, sample_rate: rate, frame: @frame, range: IMPLICIT_RANGE)
             k.implicit = true
-            @knob_lock.synchronize { @knobs[name] = k }
+            @knob_lock.synchronize { @knobs[name] = k; @knob_generation += 1 }
           }
           warn "knob #{name.inspect} wasn't defined: made it #{IMPLICIT_DEFAULT} of #{IMPLICIT_RANGE} for now; " \
             "`knob #{name.inspect}, value, range: lo..hi` sets it (what reads it keeps reading it)#{knob_suggestion(name)}"
@@ -420,10 +420,21 @@ module MB
           @knob_lock.synchronize { @knobs[name] }
         end
 
-        # The number of knobs, without a copy (the controller layer's
-        # column cache, on the render thread).
-        def knob_count
-          @knob_lock.synchronize { @knobs.length }
+        # A number that changes whenever a knob is added, removed, renamed,
+        # or takes a new cell (a track build or redefinition, an undo, a set
+        # swap), so a cache of which knobs a panel shows (the controller
+        # layer's columns) knows when to look again.  A count alone can stay
+        # the same across a swap (one instrument for another with as many
+        # knobs; the hardware test of live knobs M4, bug 4).
+        def knob_generation
+          @knob_lock.synchronize { @knob_generation }
+        end
+
+        # Notes a change #knob_generation counts that happened outside this
+        # Session's own knob Hash (a knob's cell set: GraphNode::Knob#cell=).
+        def knobs_changed!
+          @knob_lock.synchronize { @knob_generation += 1 }
+          nil
         end
 
         # Brings the standalone knobs in +sound+ (a graph, bundle, or Array
@@ -510,7 +521,7 @@ module MB
               next unless @names.claim(k.name, :knob)
               @render_lock.synchronize {
                 k.attach(self, frame: @frame, sample_rate: output_open? ? sample_rate : k.sample_rate)
-                @knob_lock.synchronize { @knobs[k.name] = k }
+                @knob_lock.synchronize { @knobs[k.name] = k; @knob_generation += 1 }
               }
               joined[k.name] = k
               fresh << k
@@ -543,7 +554,7 @@ module MB
         def prune_rack_knobs
           gone, groups, slots = racks.prune_knob_instances { |player| player_around?(player) }
           gone.each do |k|
-            removed = @knob_lock.synchronize { @knobs.delete(k.name) if @knobs[k.name].equal?(k) }
+            removed = @knob_lock.synchronize { (@knob_generation += 1; @knobs.delete(k.name)) if @knobs[k.name].equal?(k) }
             @names.release(k.name) if removed
           end
           groups.each { |g| @names.release(g) if @names.kind(g) == :knob_group || @names.kind(g) == :slot_group }
@@ -560,7 +571,7 @@ module MB
         def drop_knobs(names)
           dropped = {}
           names.each do |n|
-            k = @knob_lock.synchronize { @knobs.delete(n) } or next
+            k = @knob_lock.synchronize { @knob_generation += 1; @knobs.delete(n) } or next
             @names.release(n)
             dropped[n] = k
           end
@@ -573,7 +584,7 @@ module MB
         # reads.  Returns the names taken out.
         def forget_knobs(names)
           names.select { |n|
-            next false unless @knob_lock.synchronize { @knobs.delete(n) }
+            next false unless @knob_lock.synchronize { @knob_generation += 1; @knobs.delete(n) }
             @names.release(n)
             true
           }
@@ -596,9 +607,9 @@ module MB
           if k
             return if @knob_lock.synchronize { @knobs.key?(name) }
             @names.claim(name, :knob) or return
-            @knob_lock.synchronize { @knobs[name] = k }
+            @knob_lock.synchronize { @knobs[name] = k; @knob_generation += 1 }
           else
-            removed = @knob_lock.synchronize { @knobs.delete(name) }
+            removed = @knob_lock.synchronize { @knob_generation += 1; @knobs.delete(name) }
             @names.release(name) if removed
           end
         end
@@ -624,6 +635,7 @@ module MB
           @knob_lock.synchronize {
             @knobs.delete(old)
             @knobs[name] = k
+            @knob_generation += 1
             @snapshots.transform_values! { |snap| snap.key?(old) ? snap.to_h { |n, v| [n == old ? name : n, v] }.freeze : snap }
           }
           @names.release(old)
@@ -701,7 +713,7 @@ module MB
               now = k.value.to_f == k.value.round ? k.value.round : k.value
               return MB::Sound.live_error(ArgumentError.new("#{k.name.inspect} is read when #{rebuilds.join(', ')} build#{'s' if rebuilds.length == 1}, so it takes plain values (turn #{k.name.inspect}, #{now}): each turn rebuilds"))
             end
-            value = knob_value(k, value)
+            value = k.stepped_value(knob_value(k, value))
             check_turn_value(k, value)
             warn_clamp(k, value)
             # (to the value it has: a plain turn, nothing to rebuild)
@@ -719,6 +731,7 @@ module MB
           given = value
           value = knob_value(k, value, follow: asked)
           return nil if value.nil? && !given.nil? # (a unit value it can't read, refused live)
+          value = k.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
           check_turn_value(k, value)
           raise ArgumentError, "from: needs over: (a ramp)" if from && !over
           raise ArgumentError, "from: must be a number (got #{from.inspect})" unless from.nil? || (from.is_a?(Numeric) && from.real?)
@@ -771,7 +784,7 @@ module MB
             if rebuilds.empty?
               turn(k.name, value, at: point, start_time: start_time)
             else
-              v = knob_value(k, value)
+              v = k.stepped_value(knob_value(k, value))
               check_turn_value(k, v)
               warn_clamp(k, v)
               v = k.spec.clamp(v)
@@ -1186,6 +1199,7 @@ module MB
 
         def init_knobs
           @knobs = {}
+          @knob_generation = 0 # (see #knob_generation)
           @knob_list = [] # (see #advance_knobs)
           @snapshots = {}
           @knob_lock = Mutex.new

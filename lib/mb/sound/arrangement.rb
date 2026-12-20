@@ -950,7 +950,16 @@ module MB
         build = ->(&blk) {
           next GraphNode::Recipe.counting(&blk) unless track
           TrackKnobs.building(track, session) {
-            Session::Container.adopting(session&.container_track(track)) { GraphNode::Recipe.counting(&blk) }
+            # (the container of the Session the build runs in, as
+            # TrackKnobs.current names its knobs: a warm-up's sandbox
+            # builds into its own copy, never the track's.  Adopting into
+            # the track's put the sandbox's knobs, turned by
+            # Warming#warm_turns to a quarter or three quarters of their
+            # ranges, in the track's container beside its own, so `ruby
+            # :lead` printed each init param twice: his hardware test of
+            # live knobs M4)
+            owner = Session.context&.session || session
+            Session::Container.adopting(owner&.container_track(track)) { GraphNode::Recipe.counting(&blk) }
           }
         }
         wrapped = proc { |*a, **kw, &b| build.() { kw.empty? ? patch.call(*a, &b) : patch.call(*a, **kw, &b) } }
