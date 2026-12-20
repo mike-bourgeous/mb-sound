@@ -349,7 +349,9 @@ module MB
           knobs = plain.transform_keys(&:to_s).transform_values { |s| s[:value] }
           knob_nodes = (@doc&.knob_nodes || {}).each_with_object({}.compare_by_identity) { |(n, nodes), h| nodes.each { |node| h[node] = n.to_s } }
           graph_knobs, knob_problems = self.graph_knobs
-          graph_knobs.each { |name, k| knob_nodes[k] = name.to_s }
+          # (a graph reading a track's panel knob, :"t1/release", reads it as
+          # knob(:"t1/release"): train 123's cue warm-up loaded `t1/release`)
+          graph_knobs.each { |name, k| knob_nodes[k] = GraphIO.knob_reference(name) }
           writer = GraphNode::Recipe::RubyWriter.new(@graph, inputs: @inputs, seeds: :marked, knobs: knobs, knob_nodes: knob_nodes, assets: @assets, define_racks: true)
           body = writer.to_s
           writer.problems.concat(knob_problems)
@@ -381,7 +383,7 @@ module MB
           header << GraphIO.inputs_line(writer.inputs.to_h { |n, o| [n, known[n.to_sym] || GraphIO.input_type(o)] }) unless writer.inputs.empty?
           knob_params.each { |k, spec| header << param_line(writer, k, spec) }
           graph_knobs.each do |name, k|
-            next unless used.include?(name.to_s)
+            next unless used.include?(knob_nodes[k])
             header.concat(knob_lines(writer, k))
           end
           header.concat(slot_lines)

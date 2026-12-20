@@ -34,7 +34,8 @@ module MB
 
         # One parameter path: its +knob+ (the cell, or the knob a panel
         # param or `knob(:x)` passed in), its +kind+ (KINDS, or :signal for
-        # a parameter a signal drives: nothing to turn there yet), the
+        # a parameter a signal drives, :per_channel for one the code gave
+        # each channel its own number: nothing to turn there yet), the
         # +nodes+ reading it ([node, param name] pairs, every member's),
         # and the node's declaration.
         Entry = Struct.new(:path, :kind, :knob, :refs, :declaration, keyword_init: true) do
@@ -302,13 +303,57 @@ module MB
         end
 
         # [[node, key], ...] for the declared nodes of +order+ (see #key_of).
+        # The channel copies of one call (a bundle's `.lp4(800)`, run once
+        # per channel: a ChannelGroup) share their first copy's key, as a
+        # Synth's lanes do, so one turn reaches every channel (train 123:
+        # :dnb_reese's stereo lp4 made `lp4` and `lp4[1]`, each turning one
+        # side); a parameter the code gave per-channel numbers stays as
+        # written (see #per_channel?).
         def keys_for(order)
           counts = Hash.new(0)
+          keyed = {}.compare_by_identity
           order.filter_map { |n|
             next unless n.is_a?(GraphNode::Declared)
             next if n.container_path && !n.container_path.to_s.start_with?("#{@name}/") # (another container's)
-            [n, key_of(n, counts)]
+            twin = channel_copies(n).find { |m| keyed.key?(m) }
+            keyed[n] = twin ? keyed[twin] : key_of(n, counts)
+            [n, keyed[n]]
           }
+        end
+
+        # The other channel copies of +node+ (the members of its
+        # ChannelGroup of its class), or an empty Array.
+        def channel_copies(node)
+          group = node.channel_group or return EMPTY
+          group.members.select { |m| !m.equal?(node) && m.instance_of?(node.class) }
+        end
+        EMPTY = [].freeze
+        private_constant :EMPTY
+
+        # True if the channel copies of +node+ read parameter +name+
+        # differently (`.lp4(800, drive: channels(1, 2))`): one cell would
+        # lose the difference, so the parameter stays as the code wrote it
+        # (per-member cells are later: plan.md's shared core).
+        def per_channel?(node, name)
+          v = node.declared_value(name)
+          channel_copies(node).any? { |m| !same_reading?(v, m.declared_value(name)) }
+        end
+
+        # True if declared values +a+ and +b+ read one path alike: the same
+        # number, the same knob, the same map node, or both a signal
+        # (nothing to turn).
+        def same_reading?(a, b)
+          return a == b if a.nil? || b.nil? || a.is_a?(Numeric) || b.is_a?(Numeric)
+
+          ka = GraphNode::Declared.knob_of(a)
+          kb = GraphNode::Declared.knob_of(b)
+          return ka.equal?(kb) if ka || kb
+
+          ma = map_node_of(a)
+          mb = map_node_of(b)
+          return ma.equal?(mb) if ma || mb
+
+          a.respond_to?(:sample) && b.respond_to?(:sample)
         end
 
         # A node's key in its container: the name the code gave it
@@ -320,6 +365,9 @@ module MB
           return node.instance_variable_get(:@graph_node_name).to_s if node.named?
 
           call = GraphNode::Recipe.record_of(node)&.call
+          # (a channel copy's record is the bundle's `[0]`: its word is the
+          # call that made the bundle)
+          call = Arrangement::LiteralBinding.call_of(node.channel_group.bundle) if call&.name == :[] && node.channel_group&.bundle
           word = call&.name&.to_s || Container.word_of(node)
           ord = call&.ordinal
           unless ord
@@ -554,26 +602,41 @@ module MB
         def adopt_keyed(keys, replan:, order: nil)
           panel_readers(order) if order
           done = {}.compare_by_identity
+          split = per_channel(keys)
           keys.each do |node, key|
             next if node.is_a?(GraphNode::MapNode)
             node.container_path = Name.join(@name, key)
             named = node.named?
             node.declared.each_value do |d|
               next if d.option?
-              adopt_param(node, d, "#{key}/#{d.name}", named ? :named : :role, done, replan)
+              adopt_param(node, d, "#{key}/#{d.name}", named ? :named : :role, done, replan, split)
             end
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
             node.container_path = Name.join(@name, key)
-            adopt_map(node, key, node.named? ? :named : :role, done, replan)
+            adopt_map(node, key, node.named? ? :named : :role, done, replan, split)
           end
+        end
+
+        # { node => [parameter names] } of +keys+' nodes whose channel
+        # copies read those parameters differently (see #per_channel?),
+        # found before any cell is attached.
+        def per_channel(keys)
+          split = {}.compare_by_identity
+          keys.each do |node, _|
+            next if channel_copies(node).empty?
+
+            names = node.declared.each_value.filter_map { |d| d.name if !d.option? && per_channel?(node, d.name) }
+            split[node] = names unless names.empty?
+          end
+          split
         end
 
         # One declared parameter +d+ of +node+ at +path+: an alias for a
         # knob passed in, a cell for a number, a map node chain's cells by
         # their cable paths, or a signal (nothing to turn).
-        def adopt_param(node, d, path, kind, done, replan)
+        def adopt_param(node, d, path, kind, done, replan, split)
           v = node.declared_value(d.name)
           return if v.nil?
 
@@ -582,7 +645,7 @@ module MB
           if o.nil? && !@inner
             # (a panel-only container: only the chains a with reaches)
             m = map_node_of(v)
-            adopt_chain(m, path, kind, done, replan) if m
+            adopt_chain(m, path, kind, done, replan, split) if m
             return
           end
           unless o.nil?
@@ -601,10 +664,12 @@ module MB
             take_override(path, put_back: o)
           end
 
-          if (k = GraphNode::Declared.knob_of(v))
+          if split[node]&.include?(d.name)
+            note(path, :per_channel, nil, node, d)
+          elsif (k = GraphNode::Declared.knob_of(v))
             note(path, :alias, k, node, d, panel: true)
           elsif (m = map_node_of(v))
-            adopt_chain(m, path, kind, done, replan)
+            adopt_chain(m, path, kind, done, replan, split)
           elsif v.respond_to?(:sample)
             note(path, :signal, nil, node, d)
           elsif v.is_a?(Numeric)
@@ -617,7 +682,7 @@ module MB
         # A map node chain driving parameter +path+: the innermost base is
         # the parameter's knob (+path+), and each map node a cable named
         # by its source (+path+/env, its amount +path+/env.amount).
-        def adopt_chain(m, path, kind, done, replan)
+        def adopt_chain(m, path, kind, done, replan, split)
           names = Hash.new(0)
           while m
             done[m] = true
@@ -626,19 +691,19 @@ module MB
             names[src] += 1
             cable = n == 0 ? "#{path}/#{src}" : "#{path}/#{src}[#{n}]"
             m.container_path ||= Name.join(@name, cable)
-            adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan)
+            adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan, split)
             inner = map_node_of(m.base)
-            break adopt_param(m, m.declared[:base], path, kind, done, replan) unless inner
+            break adopt_param(m, m.declared[:base], path, kind, done, replan, split) unless inner
             m = inner
           end
         end
 
         # A map node not driving any declared parameter: its base and
         # amount by its own key.
-        def adopt_map(m, key, kind, done, replan)
+        def adopt_map(m, key, kind, done, replan, split)
           done[m] = true
-          adopt_param(m, m.declared[:base], "#{key}/base", kind, done, replan)
-          adopt_param(m, m.declared[:amount], "#{key}/amount", kind, done, replan)
+          adopt_param(m, m.declared[:base], "#{key}/base", kind, done, replan, split)
+          adopt_param(m, m.declared[:amount], "#{key}/amount", kind, done, replan, split)
         end
 
         # The MapNode +v+ is (through Tees), or nil.
