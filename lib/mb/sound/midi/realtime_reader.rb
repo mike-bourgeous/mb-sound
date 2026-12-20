@@ -36,10 +36,13 @@ module MB
         LIVE_LATENCY = 10r / 1000
 
         # +:note+ and +:color+ go to MIDI::Input.open_live for live input
-        # (what it prints).  +:fast+ reads a file or event log as fast as it
-        # can instead of in real time (#elapsed then follows the file).
-        def initialize(input = nil, poll: 0.002, note: nil, color: nil, fast: false)
-          @source = RealtimeReader.source(input, latency: LIVE_LATENCY, note: note, color: color)
+        # (what it prints), and +:realtime+ (true keeps the timing messages
+        # a live input drops by default: clock, active sensing, MIDI time
+        # code; the monitor's notices read them).  +:fast+ reads a file or
+        # event log as fast as it can instead of in real time (#elapsed then
+        # follows the file).
+        def initialize(input = nil, poll: 0.002, note: nil, color: nil, fast: false, realtime: false)
+          @source = RealtimeReader.source(input, latency: LIVE_LATENCY, note: note, color: color, realtime: realtime)
           @owned_input = @source.input unless @source.is_a?(FileSource)
           @fast = fast && @source.is_a?(FileSource)
           @input_name = input
@@ -54,15 +57,15 @@ module MB
         # .midi; an EventLogSource for a .jsonl MIDI event log), else a LiveSource (:exact timing, +:latency+ as
         # LiveSource takes it: nil for one read) on a live input opened
         # with MIDI::Input.open_live(+input+) (part of a source's name, or
-        # nil for a port to connect to; +:note+ and +:color+ as open_live
-        # takes them), which the caller closes with the source's #input
-        # (see #close).  RealtimeReader and MidiViewer (bin/midi's chart
-        # screens) read their input through this.
-        def self.source(input, latency: nil, note: nil, color: nil)
+        # nil for a port to connect to; +:note+, +:color+, and +:realtime+
+        # as open_live takes them), which the caller closes with the
+        # source's #input (see #close).  RealtimeReader and MidiViewer
+        # (bin/midi's chart screens) read their input through this.
+        def self.source(input, latency: nil, note: nil, color: nil, realtime: false)
           if file?(input)
             EventLog.path?(input) ? EventLogSource.new(input) : FileSource.new(input)
           else
-            LiveSource.new(Input.open_live(input, note: note, color: color), timing: :exact, latency: latency)
+            LiveSource.new(Input.open_live(input, note: note, color: color, realtime: realtime), timing: :exact, latency: latency)
           end
         end
 

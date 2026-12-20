@@ -289,7 +289,8 @@ RSpec.describe(MB::Sound::MIDI::LiveSource, :aggregate_failures) do
 
     it 'opens and closes its own MIDI::Input' do
       fake = FakeLiveInput.new
-      expect(MB::Sound::MIDI::Input).to receive(:new).with(connect: 'Launchkey', api: :alsa).and_return(fake)
+      # (by name, through the port its source shares: MIDI::Input::Share)
+      expect(MB::Sound::MIDI::Input).to receive(:shared).with(connect: 'Launchkey', api: :alsa).and_return(fake)
       src = MB::Sound::MIDI::LiveSource.new(connect: 'Launchkey', api: :alsa)
       expect(src.input).to equal(fake)
       src.close
@@ -306,6 +307,59 @@ RSpec.describe(MB::Sound::MIDI::LiveSource, :aggregate_failures) do
       src = MB::Sound::MIDI::LiveSource.new(input, timing: :asap)
       input.push([0.0, on + cc])
       expect(src.read(0, buffer).map(&:type)).to eq([:note_on, :cc])
+    end
+  end
+
+  # midi-clock-flood-1: timing messages from an input that doesn't keep
+  # them (anything but a MIDI::Input with realtime: true) are dropped
+  # before stamping, and an RtMidi-style input's deltas carry over them
+  describe 'timing messages' do
+    let(:clock) { "\xF8".b }
+
+    it 'drops them, keeping the times of the rest exact across reads' do
+      plain = FakeLiveInput.new
+      clocked = FakeLiveInput.new
+      a = MB::Sound::MIDI::LiveSource.new(plain)
+      b = MB::Sound::MIDI::LiveSource.new(clocked)
+      [a, b].each { |s| read_buffer(s, 0) }
+      plain.push([0.0, on])
+      clocked.push([0.0, on], [0.002, clock], [0.001, "\xFE".b])
+      expect(read_buffer(b, 1).map(&:time)).to eq(read_buffer(a, 1).map(&:time))
+      # (the dropped deltas, 3 ms, carry into the next read's first message)
+      plain.push([0.007, cc], [0.001, off])
+      clocked.push([0.004, cc], [0.0005, clock], [0.0005, off], [0.002, clock])
+      got = (2..4).flat_map { |n| read_buffer(b, n) }
+      want = (2..4).flat_map { |n| read_buffer(a, n) }
+      expect(got.map { |e| [e.type, e.time] }).to eq(want.map { |e| [e.type, e.time] })
+      expect(got.map(&:type)).to eq([:note_on, :cc, :note_off])
+    end
+
+    it 'warns once when the port floods, counting what the input dropped, naming the port' do
+      counted = Class.new(FakeLiveInput) {
+        attr_accessor :timing_dropped
+        def port = 'keys:in'
+      }
+      [[1000, nil], [5000, /\AMIDI input keys:in is receiving 49\d\d messages a second, 98% of them clock or other timing messages \(dropped\): a MIDI loop\?/]].each do |rate, warning|
+        inp = counted.new
+        inp.timing_dropped = 0
+        src = MB::Sound::MIDI::LiveSource.new(inp, timing: :asap)
+        run = -> {
+          (0..400).each do |n|
+            inp.timing_dropped += (rate * buffer).round - 1
+            inp.push([0.0, cc])
+            read_buffer(src, n)
+          end
+        }
+        warning ? expect(&run).to(output(warning).to_stderr) : expect(&run).not_to(output.to_stderr)
+        expect(src.flood_warned).to eq(!warning.nil?)
+      end
+    end
+
+    it 'keeps them from an input that keeps them' do
+      def input.realtime? = true
+      src = MB::Sound::MIDI::LiveSource.new(input, timing: :asap)
+      input.push([0.0, clock], [0.001, on])
+      expect(read_buffer(src, 0).map(&:type)).to eq([:system, :note_on])
     end
   end
 
@@ -330,7 +384,7 @@ RSpec.describe(MB::Sound::MIDI::LiveSource, :aggregate_failures) do
 
     it 'opens a live stream with Stream.live' do
       fake = FakeLiveInput.new
-      expect(MB::Sound::MIDI::Input).to receive(:new).with(connect: 'keys').and_return(fake)
+      expect(MB::Sound::MIDI::Input).to receive(:shared).with(connect: 'keys').and_return(fake)
       stream = MB::Sound::MIDI::Stream.live(connect: 'keys', timing: :asap, latency: 0.01)
       expect(stream.source.timing).to eq(:asap)
 
