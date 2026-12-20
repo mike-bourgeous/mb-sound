@@ -2358,7 +2358,7 @@ module MB
         A keyboard is a hand on the same panel: `surface 'KRONOS',
         profile: :kronos` gives each of its controls a role.  Its keys,
         joystick, vector joystick, ribbon, SW1/SW2, damper, foot switch,
-        foot pedal, and aftertouch play the track armed on it (`arm :lead,
+        and aftertouch play the track armed on it (`arm :lead,
         input: 'KRONOS'`), as sources (`v.mod`, `midi.cc(1)`); its knobs and
         sliders turn that track's panel, slider N and knob N on column N
         (the track's knobs in the order its code made them), picking a
@@ -2370,9 +2370,12 @@ module MB
         which wins over a device's columns: one move turns one thing.  On
         the BCF2000 `learn :x` then a fader or encoder (columns 1-7)
         binds it, and that column shows and turns :x from then on.  The
-        KRONOS profile is from memory, not yet checked on the unit: its
-        knobs send cc 22-29, sliders cc 102-109, switches cc 110-117 and
-        85-90, 14, 15 here.
+        KRONOS profile is External Setup 127, checked on the unit: knobs
+        1-5 send cc 74, 71, 79, 76, 83; sliders 1-4 and 6-8 cc 73, 75, 70,
+        72, 12, 11, 4; switches cc 102-117.  Controls that turn nothing
+        (silent in that setup, or knob 8 on the damper's cc 64) are listed
+        under `surface`, with why; its play controls besides the keys are
+        not yet seen from the unit.
         DESIGN, the first focus: the track `design :bass` shows (or
         `surface.focus :design, track: :bass`) on the controls, one
         inspector section a page (page keys 1-4: SOURCE FILTER AMP MOD,
