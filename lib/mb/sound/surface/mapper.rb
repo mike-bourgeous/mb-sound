@@ -316,8 +316,9 @@ module MB
 
           if @mod && !@focus.tracks? && (c = @model.controls[id])
             return MOD_SOURCES[id][0] if MOD_SOURCES.key?(id)
-            return 'ON/OFF' if c.role == :upper && c.index <= 7
-            return 'MUTE' if c.role == :push && c.index <= 7
+            has = c.index <= 7 && @mod_cables[@mod_offset + c.index - 1]
+            return has ? 'ON/OFF' : nil if c.role == :upper && c.index <= 7
+            return has ? 'MUTE' : nil if c.role == :push && c.index <= 7
           end
           return 'MOD' if id == MOD_KEY && !@focus.tracks? && @mod
           if (a = @focus.keys[id])
