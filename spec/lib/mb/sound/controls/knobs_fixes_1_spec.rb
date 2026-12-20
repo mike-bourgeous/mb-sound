@@ -52,4 +52,16 @@ RSpec.describe('knobs fix round 1: devices', :aggregate_failures) do
     expect(v.status).to eq(v.inspect)
     expect(v).to respond_to(:reload, :off, :model)
   end
+
+  # (his take: `learn :'lead/filter/resonance', input: 'KRONOS'` raised
+  # "unknown keyword: :input")
+  it 'says what learn does when given input:, and binds nothing' do
+    s = session
+    run(s, 'knob :x, 0.5')
+    expect { run(s, "learn :x, input: 'KRONOS'") }
+      .to raise_error(ArgumentError, "learn takes the next panel control moved on any device, so it has no input: (learn :x, then move one on KRONOS); " \
+                                     "to bind on KRONOS alone by its address: assign :x, cc: 71, input: \"KRONOS\" (surface \"KRONOS\" lists its controls)")
+    expect { run(s, 'learn :x, channel: 2') }.to raise_error(ArgumentError, /unknown keyword: :channel \(learn takes bits: 7 or 14\)/)
+    expect(s.controls.learning).to be_nil
+  end
 end
