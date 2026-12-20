@@ -772,12 +772,7 @@ module MB
         # maintainer's "Stepped musical values").
         def knob_ranged(t, range = nil)
           v = t.value
-          if range.nil? && v.is_a?(Sequence::Duration)
-            lengths = Param.musical_lengths
-            lo = [lengths.first, v].min_by(&:whole_notes)
-            hi = [lengths.last, v].max_by(&:whole_notes)
-            return Param::Ranged.new(range: lo..hi, default: v)
-          end
+          return Param.musical_knob_range(v) if range.nil? && v.is_a?(Sequence::Duration)
           Param.for_value(t.param, v, range || kit_range(t), method: t.call_name)
         end
 

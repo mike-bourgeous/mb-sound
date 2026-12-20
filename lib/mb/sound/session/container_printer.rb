@@ -377,9 +377,17 @@ module MB
               when MB::Sound::Interval then was.to_octaves.to_f
               when MB::Sound::Decibels then was.to_f
               when MB::Sound::Pitch then was.constant? ? was.frequency.to_f : nil
+              when MB::Sound::Sequence::Duration then was.whole_notes.to_f
               when Numeric then was.to_f
               end
           !n.nil? && v.is_a?(Numeric) && same?(n, v.to_f)
+        end
+
+        # Whole notes +v+ (a tempo-length cell's value) as the length it
+        # is (1.n4, 3.n16 printed 1.n8.dotted; Rationals within a
+        # millionth, as UI::KnobTurns.value_text reads them).
+        def self.length(v)
+          MB::Sound::Sequence::Duration.new(Rational(v.to_f).rationalize(Rational(1, 1_000_000)))
         end
 
         # +v+ printed in the type the code wrote +was+ in (800.hz, 0.5.oct,
@@ -391,6 +399,7 @@ module MB
           when MB::Sound::Interval then v.to_f.oct
           when MB::Sound::Decibels then v.to_f > 0 ? MB::Sound::Decibels.new(20 * Math.log10(v.to_f)) : v.to_f
           when MB::Sound::Pitch then v.to_f.hz
+          when MB::Sound::Sequence::Duration then Container.length(v)
           else
             if o.is_a?(GraphNode::MapNode) && d.name == :amount && o.curve == :pitch then v.to_f.oct
             else v.to_f

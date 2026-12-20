@@ -196,6 +196,21 @@ module MB
           (@musical_lengths + [value]).sort_by { |d| Param.magnitude(d) }
         end
 
+        # The ranged default of a knob holding tempo length +value+ (a
+        # Sequence::Duration): the musical lengths' span, 1/64 to a bar
+        # (`(1.n64..1.n1).at(3.n16)`, held in whole notes, :exp), widened to
+        # hold the value.  Knobs hold numbers, so the range is continuous;
+        # .musical_lengths' list is what a turn of one detent steps through
+        # (UI::KnobTurns.turned).  A bound tempo literal's knob
+        # (Arrangement::LiteralBinding.knob_ranged) and a designed sound's
+        # tempo-length time (a cell, Session::Container) both use it.
+        def musical_knob_range(value)
+          lengths = musical_lengths
+          lo = [lengths.first, value].min_by(&:whole_notes)
+          hi = [lengths.last, value].max_by(&:whole_notes)
+          Ranged.new(range: lo..hi, default: value)
+        end
+
         # The ranged default of .value_range alone.
         def for_value(name, value, range = nil, method: nil)
           value_range(name, value, range, method: method).first
