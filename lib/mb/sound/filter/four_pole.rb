@@ -52,9 +52,19 @@ module MB
       #   saturation sets the amplitude.  (Until 2026-10-07 it raised k_max
       #   to 4.3 on the normal curves: oscillation from 0.74 on the dB
       #   curve, 0.93 linear, and only -20 dB at the top.)
-      # - +drive:+ (nil or 0 for linear) is the saturation level, tanh(drive
-      #   × v) / drive: unity gain for small signals, saturating above about
-      #   1 / drive.  +drive_mode:+ says where: :input (default) on the
+      # - +drive:+ (nil or 0 for linear) is the saturation amount: more
+      #   drive adds saturation at about the same level.  The saturator is
+      #   tanh(drive × v) / drive (unity gain for small signals, saturating
+      #   above about 1 / drive), and with :input and :stages drive the
+      #   output gets a makeup gain (.drive_makeup: 1 up to drive 1, then
+      #   rising to +13.7 dB at 16), so a saw at -6 dBFS keeps its level
+      #   within about 1 dB from drive 0 to 16 (2026-12-20; before, the
+      #   level fell as 1 / drive: -13.6 dB at 16).  A quieter or denser
+      #   input still comes out about as loud as that saw once it is
+      #   saturated (a chord at the same peak up to +3.9 dB at 16), and a
+      #   resonant peak is tamed by saturation as before (drive lowers it).
+      #   +drive_makeup: false+ is the falling level (the SQ-80 voice keeps
+      #   it).  +drive_mode:+ says where: :input (default) on the
       #   cascade's input; :stages in every OTA stage (and the input), as
       #   each stage's drive current saturates; :feedback only on the
       #   resonance feedback (y4 - c x; +clip: :soft+ tanh or :hard, a clamp
@@ -121,6 +131,11 @@ module MB
 
         # The CEM3379's passband compensation (6 dB bass loss at k = 4).
         COMPENSATION = 0.375
+
+        # The level whose saturation the drive's makeup undoes (see
+        # .drive_makeup; fast_filter's FP_DRIVE_MAKEUP_LEVEL), fitted so a
+        # 110 Hz saw at -6 dBFS through lp4(1200) keeps its level.
+        DRIVE_MAKEUP_LEVEL = 0.31
 
         # Lowest cutoff in Hz, and highest as a fraction of the sample rate
         # (the kernel clamps to these).
@@ -219,11 +234,17 @@ module MB
         attr_reader :sample_rate, :cutoff, :resonance, :mode, :drive, :compensation, :k_max,
           :resonance_curve, :drive_mode, :clip, :tuning
 
+        # Whether :input and :stages drive gets its output makeup (about the
+        # same level at every drive; see .drive_makeup).  False: the level
+        # falls as 1 / drive (the SQ-80 voice).
+        def drive_makeup? = @drive_makeup
+
         # Creates a filter at +cutoff+ Hz with +resonance+ 0..1 (see the
         # class description for the options).
         def initialize(
           cutoff: 1000.0, resonance: 0.0, mode: :lp4, drive: nil, self_oscillate: false, compensation: nil,
-          resonance_curve: :db, drive_mode: :input, clip: :soft, normalize: true, tuning: :musical, sample_rate: 48000
+          resonance_curve: :db, drive_mode: :input, clip: :soft, normalize: true, tuning: :musical, drive_makeup: true,
+          sample_rate: 48000
         )
           raise ArgumentError, "Unknown four-pole mode #{mode.inspect} (use one of #{MODES.keys.join(', ')})" unless MODES.include?(mode)
           raise ArgumentError, "Unknown resonance curve #{resonance_curve.inspect} (use :db or :linear)" unless RESONANCE_CURVES.include?(resonance_curve)
@@ -239,6 +260,7 @@ module MB
           @tuning_number = Tuning.number(mode, tuning)
           @resonance_curve = resonance_curve
           @drive_mode = drive_mode
+          @drive_makeup = !!drive_makeup
           @clip = clip
           @self_oscillate = !!self_oscillate
           @k_max = @self_oscillate ? SELF_OSCILLATE_K : MAX_K
@@ -314,9 +336,9 @@ module MB
           samples = samples.real if samples.is_a?(Numo::SComplex) || samples.is_a?(Numo::DComplex)
           drive = drive.real if drive.is_a?(Numo::SComplex) || drive.is_a?(Numo::DComplex)
           out = if diode?
-                  Kernels.diode_ladder(samples, cutoff, resonance, @state, @sample_rate, @k_max, @compensation, drive, *kernel_options, diode_normalize, @tuning_number)
+                  Kernels.diode_ladder(samples, cutoff, resonance, @state, @sample_rate, @k_max, @compensation, drive, *kernel_options, diode_normalize, @tuning_number, drive_falls)
                 else
-                  Kernels.four_pole(samples, cutoff, resonance, @state, @sample_rate, @k_max, @compensation, drive, @mix, *kernel_options, @tuning_number)
+                  Kernels.four_pole(samples, cutoff, resonance, @state, @sample_rate, @k_max, @compensation, drive, @mix, *kernel_options, @tuning_number, drive_falls)
                 end
           remember(cutoff, resonance)
           out
@@ -468,7 +490,7 @@ module MB
         end
 
         def to_s
-          drive = @drive > 0 ? ", drive #{@drive}#{@drive_mode == :input ? '' : " #{@drive_mode}"}#{@clip == :hard ? ' hard' : ''}" : ''
+          drive = @drive > 0 ? ", drive #{@drive}#{@drive_mode == :input ? '' : " #{@drive_mode}"}#{@clip == :hard ? ' hard' : ''}#{@drive_makeup ? '' : ' falling'}" : ''
           "#{@mode}(#{@cutoff.round(2)} Hz, r=#{@resonance.round(3)}#{@resonance_curve == :linear ? ' linear' : ''}#{drive}#{@self_oscillate ? ', self-osc' : ''}#{@tuning == :musical ? '' : ", #{@tuning} tuning"})"
         end
 
@@ -476,7 +498,7 @@ module MB
         # arguments, the same operations in the same order, and the same
         # samples (specs check every sample).  Returns a new SFloat (the C
         # version filters an inplace SFloat in place).
-        def self.process_ruby(buffer, cutoff, resonance, state, sample_rate, k_max, comp, drive, mix, curve = 0, drive_mode = 0, clip = 0, tuning = 0)
+        def self.process_ruby(buffer, cutoff, resonance, state, sample_rate, k_max, comp, drive, mix, curve = 0, drive_mode = 0, clip = 0, tuning = 0, drive_falls = 0)
           rate = sample_rate.to_f
           raise ArgumentError, 'Sample rate must be positive and finite' unless rate > 0 && rate.finite?
           k_max = k_max.to_f
@@ -487,6 +509,7 @@ module MB
           raise ArgumentError, 'Resonance curve must be 0 (linear), 1 (dB), 2 (self-oscillating linear), or 3 (self-oscillating dB)' unless [0, 1, 2, 3].include?(curve)
           raise ArgumentError, 'Drive mode must be 0 (input), 1 (stages), or 2 (feedback)' unless [0, 1, 2].include?(drive_mode)
           raise ArgumentError, 'Clip must be 0 (soft) or 1 (hard)' unless [0, 1].include?(clip)
+          raise ArgumentError, 'Drive falls must be 0 (makeup) or 1 (falling level)' unless [0, 1].include?(drive_falls)
           raise ArgumentError, 'Four-pole tuning must be 0 (hardware) or 1..6 (musical, by output tap)' unless (0..6).include?(tuning)
           raise ArgumentError, 'Four-pole state must have four elements' unless state.is_a?(Array) && (state.length == 4 || state.length == 5)
           raise ArgumentError, 'Four-pole mix must have five elements' unless mix.is_a?(Array) && mix.length == 5
@@ -509,6 +532,7 @@ module MB
           pi_over_rate = Math::PI / rate
           fc_max = rate * MAX_CUTOFF_RATIO
           inv_drive = drive > 0 ? 1.0 / drive : 0.0
+          makeup = kernel_makeup(drive, drive_mode, drive_falls)
           driven = drive > 0
 
           last_fc = Float::NAN
@@ -531,6 +555,7 @@ module MB
               if d != drive
                 drive = d
                 inv_drive = d > 0 ? 1.0 / d : 0.0
+                makeup = kernel_makeup(d, drive_mode, drive_falls)
                 driven = d > 0
               end
             end
@@ -621,7 +646,7 @@ module MB
             y4 = v + s3
             s3 = y4 + v
 
-            out[i] = m0 * u + m1 * y1 + m2 * y2 + m3 * y3 + m4 * y4
+            out[i] = (m0 * u + m1 * y1 + m2 * y2 + m3 * y3 + m4 * y4) * makeup
 
             if (fk += 1) >= SVF::FLUSH_GRID
               fk = 0
@@ -642,7 +667,7 @@ module MB
         # ladder, +mode: :diode+): four_pole's arguments without the mix,
         # the same operations in the same order (see fast_filter.c for the
         # model).  Returns a new SFloat.
-        def self.diode_process_ruby(buffer, cutoff, resonance, state, sample_rate, k_max, comp, drive, curve = 0, drive_mode = 0, clip = 0, normalize = 1, tuning = 0)
+        def self.diode_process_ruby(buffer, cutoff, resonance, state, sample_rate, k_max, comp, drive, curve = 0, drive_mode = 0, clip = 0, normalize = 1, tuning = 0, drive_falls = 0)
           rate = sample_rate.to_f
           raise ArgumentError, 'Sample rate must be positive and finite' unless rate > 0 && rate.finite?
           k_max = k_max.to_f
@@ -654,6 +679,7 @@ module MB
           raise ArgumentError, 'Diode ladder drive mode must be 0 (input) or 2 (feedback)' unless [0, 2].include?(drive_mode)
           raise ArgumentError, 'Clip must be 0 (soft) or 1 (hard)' unless [0, 1].include?(clip)
           raise ArgumentError, 'Normalize must be 0 (off) or 1 (on)' unless [0, 1].include?(normalize)
+          raise ArgumentError, 'Drive falls must be 0 (makeup) or 1 (falling level)' unless [0, 1].include?(drive_falls)
           raise ArgumentError, 'Diode ladder tuning must be 0 (hardware) or 7 (musical)' unless [0, Tuning.number(:diode, :musical)].include?(tuning)
           raise ArgumentError, 'Diode ladder state must have four elements' unless state.is_a?(Array) && (state.length == 4 || state.length == 5)
 
@@ -683,6 +709,7 @@ module MB
           sat_drive = drive
           sat_inv = inv_drive
           headroom = 1.0
+          makeup = kernel_makeup(drive, drive_mode, drive_falls)
           g = 0.0
           r1 = r2 = r3 = r4 = 1.0
           a1 = a2 = a3 = 0.0
@@ -709,6 +736,7 @@ module MB
                   sat_drive = drive
                   sat_inv = inv_drive
                 end
+                makeup = kernel_makeup(sat_drive, drive_mode, drive_falls)
               end
             end
 
@@ -734,6 +762,7 @@ module MB
                   headroom = diode_headroom(k)
                   sat_drive = drive / headroom
                   sat_inv = headroom * inv_drive
+                  makeup = kernel_makeup(sat_drive, drive_mode, drive_falls)
                 end
               end
 
@@ -793,7 +822,7 @@ module MB
             s2 = 2.0 * y3 - s2
             s3 = 2.0 * y4 - s3
 
-            out[i] = y4
+            out[i] = y4 * makeup
 
             if (fk += 1) >= SVF::FLUSH_GRID
               fk = 0
@@ -816,6 +845,27 @@ module MB
           !(d >= 0.0) || !d.finite? ? 0.0 : d
         end
         private_class_method :live_drive
+
+        # The drive's output makeup (fast_filter's fp_drive_makeup; see the
+        # class description's +drive:+): 1 up to drive 1, then
+        # (d L / tanh(d L)) (tanh(L) / L) with L = DRIVE_MAKEUP_LEVEL and the
+        # kernel's saturator (.tanh), so the level a saw at -6 dBFS loses to
+        # the saturator's 1 / drive cap comes back.  Continuous at drive 1
+        # (no step where it starts): +0.7 dB at 2, +2.9 at 4, +7.7 at 8,
+        # +13.7 at 16.
+        def self.drive_makeup(d)
+          return 1.0 unless d > 1.0
+
+          dl = d * DRIVE_MAKEUP_LEVEL
+          (dl / tanh(dl)) * (tanh(DRIVE_MAKEUP_LEVEL) / DRIVE_MAKEUP_LEVEL)
+        end
+
+        # The kernels' makeup for drive +d+ (mb_fp_makeup): 1 for :feedback
+        # drive (mode 2) and with +drive_falls+ 1.
+        def self.kernel_makeup(d, drive_mode, drive_falls)
+          drive_falls == 1 || drive_mode == 2 ? 1.0 : drive_makeup(d)
+        end
+        private_class_method :kernel_makeup
 
         # The diode ladder's dB resonance curve: k / DIODE_CURVE_K for
         # resonance +r+ (0..1).  Like .resonance_curve, the gain at the
@@ -1185,6 +1235,10 @@ module MB
         private_class_method :signal_input
 
         private
+
+        # The kernels' drive_falls argument: 0 with the drive's makeup, 1 for
+        # the falling level (+drive_makeup: false+).
+        def drive_falls = @drive_makeup ? 0 : 1
 
         # The kernel's curve, drive mode, and clip arguments.
         def kernel_options

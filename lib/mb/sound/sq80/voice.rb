@@ -161,7 +161,9 @@ module MB
             end
 
             cut = octave_mods(cutoff, mods) * v.brightness
-            drive_opts = drive_mode == :input ? { drive: drive, drive_mode: :input } : { drive: drive, drive_mode: :feedback, clip: :soft }
+            # (drive_makeup: false: the voice keeps lp4's falling drive level
+            # from before 2026-12-20, so its patches sound as they did)
+            drive_opts = drive_mode == :input ? { drive: drive, drive_mode: :input, drive_makeup: false } : { drive: drive, drive_mode: :feedback, clip: :soft }
 
             env4 = v.sq80_env(**s[:env4], second_release: second_release)
 
