@@ -412,7 +412,10 @@ module MB
           when GraphNode::FourPole then node.kernel_filter.mode == :diode ? 'diode' : 'lp4'
           when GraphNode::MapNode then 'around'
           when MB::Sound::Envelope then 'env'
-          else node.class.name.split('::').last.gsub(/([a-z])([A-Z])/, '\1_\2').downcase
+          # (an anonymous class, a spec's or a script's own node: no name to
+          # make a word of; every track's sums have wires named so since
+          # live knobs M3b)
+          else (node.class.name || 'node').split('::').last.gsub(/([a-z])([A-Z])/, '\1_\2').downcase
           end
         end
 
@@ -748,7 +751,7 @@ module MB
               note(path, kind, k, node, d)
               return
             end
-            raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{v.class.name.split('::').last})" unless map_node_of(v)
+            raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{(v.class.name || "node").split('::').last})" unless map_node_of(v)
             take_override(path, put_back: o)
           end
 
