@@ -167,8 +167,11 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
       4.times { s.process_buffer }
       paths = s.container?(:st).entries.keys.map(&:to_s)
       expect(paths).to include('lp4/input/saw.level', 'lp4/input/square.level')
-      expect(paths.grep(/sine/)).to eq([]) # (a wire written without a level keeps the sum's)
+      # (a wire written without a level gets one at 1: his answer, live knobs M3b)
+      expect(s.knob_named(:"st/lp4/input/sine.level").value).to eq(1)
+      expect(s.knob_named(:"st/lp4/input/sine.level").range).to eq(0.0..2.0)
       expect(s.knob_named(:"st/lp4/input/square.level").value).to eq(0.4)
+      expect(MB::Sound::Session.with_context(session: s) { s.container?(:st).to_ruby }).not_to include('sine * 1')
       MB::Sound::Session.with_context(session: s) { s.turn(:"st/lp4/input/square.level", 0.1) }
       4.times { s.process_buffer }
       expect(MB::Sound::Session.with_context(session: s) { s.container?(:st).to_ruby }).to include('square * 0.1')
@@ -188,22 +191,23 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
     end
   end
 
-  # (ux-test of live knobs M3, bugs 4-6: as map nodes these made a knob
-  # named by its operator, `lp4/cutoff/*.amount` or `+.amount`, with the
-  # envelope's depth not turnable, and `(x * a + b) * c` a cutoff knob at
-  # 0 Hz.  How such chains compose is the maintainer's design item 3;
-  # until then they build today's nodes.)
-  describe 'shapes it doesn\'t compose' do
-    SHAPES_M3 = {
-      inv: ->(e, _l) { 2000 - e * 1500 },
-      two: ->(e, l) { e * 1500 + l * 200 + 400 },
-      chain: ->(e, _l) { (e * 1500 + 250) * 2 },
-      twice: ->(e, _l) { e * 1500 * 2 + 250 },
-      again: ->(e, _l) { e * 1500 + 250 + 100 },
+  # (ux-test of live knobs M3, bugs 4-6, and the maintainer's answer of
+  # 2026-12-19, design item 3 / K15: arithmetic on arithmetic composes into
+  # one knob, the constant part, plus one cable per source with its own
+  # amount, printing back as written; live knobs M3b.)
+  describe 'chains of arithmetic' do
+    SHAPES_M3B = {
+      inv: [->(e, _l) { 2000 - e * 1500 }, { 'lp4/cutoff' => 2000, 'lp4/cutoff/env.amount' => -1500 }],
+      two: [->(e, l) { e * 1500 + l * 200 + 400 }, { 'lp4/cutoff' => 400, 'lp4/cutoff/env.amount' => 1500, 'lp4/cutoff/lfo.amount' => 200 }],
+      chain: [->(e, _l) { (e * 1500 + 250) * 2 }, { 'lp4/cutoff' => 500, 'lp4/cutoff/env.amount' => 3000 }],
+      twice: [->(e, _l) { e * 1500 * 2 + 250 }, { 'lp4/cutoff' => 250, 'lp4/cutoff/env.amount' => 3000 }],
+      again: [->(e, _l) { e * 1500 + 250 + 100 }, { 'lp4/cutoff' => 350, 'lp4/cutoff/env.amount' => 1500 }],
+      first: [->(e, l) { 400 + e * 1500 + l * 200 }, { 'lp4/cutoff' => 400, 'lp4/cutoff/env.amount' => 1500, 'lp4/cutoff/lfo.amount' => 200 }],
+      bare: [->(e, l) { e * 1500 + l + 300 }, { 'lp4/cutoff' => 300, 'lp4/cutoff/env.amount' => 1500, 'lp4/cutoff/lfo.amount' => 1 }],
     }.freeze
 
-    SHAPES_M3.each do |name, shape|
-      it "builds today's nodes for #{name}: no knob named by an operator, no cutoff at 0 Hz, the same samples" do
+    SHAPES_M3B.each do |name, (shape, want)|
+      it "composes #{name} into one knob and a cable per source, the same samples as today's nodes" do
         MB::Sound.rewind
         s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
         @sessions << s
@@ -215,10 +219,9 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
         }
         4.times { s.process_buffer }
         paths = s.container?(name).entries.keys.map(&:to_s)
-        expect(paths.grep(%r{[*+]|(\A|/)-})).to eq([])
-        expect(s.container?(name).entry(:"lp4/cutoff").knob).to be_nil # (a signal drives it: nothing to turn, as before M3)
-        expect(s.knob_named(:"#{name}/lp4/cutoff")).to be_nil
-        expect(paths).to include('lp4/resonance', 'env/attack')
+        expect(paths.grep(%r{[*+]|(\A|/)-|multiplier|mixer|strip})).to eq([])
+        got = want.keys.to_h { |p| [p, s.knob_named(:"#{name}/#{p}")&.value] }
+        expect(got.transform_values { |v| v&.round(9) }).to eq(want.transform_values(&:to_f))
 
         make = -> { e = 0.5.hz.lfo.lp4(3); 220.hz.saw.lp4(shape.(e, 2.hz.lfo)) }
         MB::Sound.rewind
@@ -228,6 +231,45 @@ RSpec.describe('operands as map nodes', :aggregate_failures) do
         t = make.()
         expect(mine).to eq(Array.new(8) { t.sample(256).to_a }.flatten)
       end
+    end
+
+    it 'turns a chain\'s knob and amounts and prints them back as written' do
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.instance_eval {
+          track(:ch, RIFF_M3) { |v| e = v.env(0.002, 0.3, 0, 0.2); v.hz.saw.lp4((e * 1500 + 250) * 2, resonance: 0.8 - 2.hz.lfo * 0.2) * 0.5 }
+          design :ch
+        }
+      }
+      4.times { s.process_buffer }
+      MB::Sound::Session.with_context(session: s) {
+        s.turn(:"ch/lp4/cutoff", 600)
+        s.turn(:"ch/lp4/cutoff/env.amount", 3600)
+        s.turn(:"ch/lp4/resonance/lfo.amount", -0.1)
+      }
+      4.times { s.process_buffer }
+      t = MB::Sound::Session.with_context(session: s) { s.container?(:ch).to_ruby }
+      expect(t).to include('* 1800 + 300) * 2', '0.8 - ').and match(/lfo\.lp4|lfo/)
+      expect(t).to include('* 0.1')
+    end
+
+    it 'gives a chain\'s amount a range from the span of the parameter it moves' do
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+      @sessions << s
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.instance_eval {
+          track(:sp, RIFF_M3) { |v| v.hz.saw.lp4(v.env(0.002, 0.3, 0, 0.2) * 0 + 900, resonance: 0.3 + 2.hz.lfo * 0.1) * 0.5 }
+          design :sp
+        }
+      }
+      4.times { s.process_buffer }
+      amt = s.knob_named(:"sp/lp4/cutoff/env.amount")
+      expect(amt.value).to eq(0)
+      expect(amt.range.end.to_f).to be_within(1).of(19980) # (lp4's cutoff spans 20..20000 Hz: never stuck at 0)
+      expect(s.knob_named(:"sp/lp4/resonance/lfo.amount").range.end.to_f).to eq(1.0) # (resonance 0..1)
     end
   end
 end
