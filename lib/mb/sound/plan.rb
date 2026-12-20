@@ -238,6 +238,33 @@ module MB
           nil
         end
 
+        # The installed Region that computes +node+ (holds it as a member
+        # or root), or nil.
+        def holding_region(node)
+          r = node.instance_variable_get(:@plan_member) || node.instance_variable_get(:@plan_region)
+          r&.installed? ? r : nil
+        end
+
+        # Starts the rebuild installation +inst+ owes (a change it hasn't
+        # followed yet) now, rather than when its graph next plays: on
+        # +deferral+ (a Session's Plan::Deferral, the worker where it
+        # renders in real time) if given, else at once.  For a live member
+        # cable whose lane sleeps, or whose voice no Session plays
+        # (Knob::MemberCable#fused?).  A rebuild already on its way, or a
+        # change that must rebuild where the graph plays (Installation#stale?
+        # true under a deferral), is left alone.
+        def start_rebuild(inst, deferral)
+          return unless inst.stale_here?
+          return if inst.job && deferral && inst.job.deferral.equal?(deferral)
+
+          if deferral
+            with_deferral(deferral) { inst.stale? }
+          else
+            inst.rebuild
+          end
+          nil
+        end
+
         # Marks +node+ as observed (true) or not (false): an observed node
         # is never fused into a region, so its #sample runs and anything
         # that wraps or spies on it sees every buffer (per-node plots,

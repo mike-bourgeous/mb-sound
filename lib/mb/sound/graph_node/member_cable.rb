@@ -248,21 +248,48 @@ module MB
           end
 
           # True once no plan reads the readers the lanes read before the
-          # cable landed (they follow the map nodes until then): none of
-          # them was read in the span before +frame+.  Polled by the knob
-          # each span (Knob#follows_begin).
+          # cable landed (they follow the map nodes until then): no
+          # installed region holds any of them (a rebuild without them
+          # landed: Plan.holding_region), and none was read in the span
+          # before +frame+.  Polled by the knob each span
+          # (Knob#follows_begin).
+          #
+          # A sleeping lane (an idle voice Synth#skip_lane skips) reads
+          # nothing, yet its plan still holds the old reader and reads it
+          # when a note wakes the lane: before (knobs-fx2-exact) an unread
+          # reader counted as fused, so a cable wired while the init voice's
+          # lanes slept stopped following before any rebuild landed, and
+          # under Plan.rebuilds :background its first notes played without
+          # it (max 0.32 off; voices whose lanes run in lane groups never
+          # sleep, which is why M4's chords stayed exact).  The rebuild such
+          # a lane waits for starts here (Plan.start_rebuild), on the
+          # Session's plan worker where it has one, as it does for a build
+          # of the voice that no Session plays.
           def fused?(frame)
             prev = @prev_frame
             @prev_frame = frame
             return false if prev.nil?
 
             list = @watched || []
-            done = list.all? { |l| (c = l.old.last_clock).nil? || c < prev }
-            if done
-              list.each { |l| l.old.unfollow! if l.old.follow.equal?(l.map) }
-              @watched = nil
+            waiting = false
+            kicked = nil
+            list.each do |l|
+              region = Plan.holding_region(l.old)
+              read = (c = l.old.last_clock) && c >= prev
+              waiting = true if region || read
+              next unless region && !read
+
+              inst = region.installation
+              next if kicked&.key?(inst)
+
+              (kicked ||= {}.compare_by_identity)[inst] = true
+              Plan.start_rebuild(inst, @knob.session&.plan_deferral_now)
             end
-            done
+            return false if waiting
+
+            list.each { |l| l.old.unfollow! if l.old.follow.equal?(l.map) }
+            @watched = nil
+            true
           end
 
           def to_s

@@ -1766,6 +1766,14 @@ module MB
       end
       private :plan_deferral
 
+      # The Plan::Deferral for plan rebuilds on this thread now (see
+      # #plan_deferral; nil: rebuild at once), for rebuilds started outside
+      # a graph's own block (Plan.start_rebuild from a member cable's poll,
+      # Knob::MemberCable#fused?).
+      def plan_deferral_now
+        plan_deferral
+      end
+
       # The Plan::Deferral this Session's renders defer plan rebuilds to
       # (stats and specs), or nil before one did.
       def plan_deferral_used
