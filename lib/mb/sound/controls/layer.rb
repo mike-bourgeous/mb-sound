@@ -90,7 +90,7 @@ module MB
           @moved_by = {}
           @slots = {}
           @span_sound = nil # (the sound bindings, once a span: #sound_for)
-          @sound_cache = nil # ([knob count, controller generation, list]: #sound_list)
+          @sound_cache = nil # ([knob generation, controller generation, list]: #sound_list)
           @span_armed = nil # (the armed tracks, once a span: #focus_track)
           @said = Set.new # (what #once said)
         end
@@ -586,7 +586,7 @@ module MB
         # (GraphNode::Knob.controller_generation), so a busy span costs no
         # copy of every knob.
         def sound_list
-          n = @session.knob_count
+          n = @session.knob_generation
           g = GraphNode::Knob.controller_generation
           c = @sound_cache
           return c[2] if c && c[0] == n && c[1] == g
@@ -637,7 +637,7 @@ module MB
         def slot_target(d, c, fresh: false)
           return nil unless c.slot
           t = focus_track(d, fresh: fresh) or return nil
-          n = @session.knob_count
+          n = @session.knob_generation
           cached = @slots[t]
           list = if cached && cached[0] == n
                    cached[1]

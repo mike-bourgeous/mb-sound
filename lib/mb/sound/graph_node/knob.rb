@@ -678,7 +678,15 @@ module MB
         end
 
         # The knob's Cell, or nil (see Cell).
-        attr_accessor :cell
+        attr_reader :cell
+
+        # Sets the knob's Cell (+c+, or nil); its Session counts the change
+        # (Session#knob_generation), since a cell decides whether a knob is on
+        # a panel (Session::Knobs.panel_knob?).
+        def cell=(c)
+          @cell = c
+          @session.knobs_changed! if @session.respond_to?(:knobs_changed!)
+        end
 
         # True if this cell's value now differs from its definition (see
         # Cell): an edit COMPARE flips, REVERT undoes, and `update!` keeps.
