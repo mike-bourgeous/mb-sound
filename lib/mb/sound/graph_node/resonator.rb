@@ -118,9 +118,9 @@ module MB
             count = x.length
           end
 
-          f = @freq.is_a?(Numeric) ? @freq : read_param(:freq, count) { @freq.sample(count) }
+          f = @freq.is_a?(Numeric) ? @freq : read_param(:freq, count, @freq) { @freq.sample(count) }
           return nil if f.nil?
-          d = @decay_source.node? ? read_param(:decay, count) { @decay_source.samples(count, @sample_rate) } : @decay_source.samples(count, @sample_rate)
+          d = @decay_source.node? ? read_param(:decay, count, @decay_source.node, @decay_source) { @decay_source.samples(count, @sample_rate) } : @decay_source.samples(count, @sample_rate)
           return nil if d.nil?
 
           @buf = Numo::SFloat.zeros(count) if @buf.nil? || @buf.length != count
@@ -167,12 +167,21 @@ module MB
         # A frequency or decay node's buffer (the block reads it) fitted to
         # +count+: padded with its last value when short, and its last value
         # (a Float) once it has ended; nil if it ended before giving any.
-        def read_param(key, count)
+        #
+        # A knob or Constant that held one number for the whole buffer
+        # (+node+: GraphNode::Held.exact_value) gives that number, as the
+        # number written in its place would (+length+, the decay's
+        # Length::Source: in samples, snapped as #constant_samples snaps
+        # it), as plans read it.
+        def read_param(key, count, node = nil, length = nil)
           data = yield
           return @last[key] if data.nil? || data.empty?
 
           data = data.real if data.is_a?(Numo::SComplex) || data.is_a?(Numo::DComplex)
           @last[key] = data[-1].to_f
+          if node && data.length >= count && (h = Held.exact_value(node))
+            return length ? Length.snap(length.unit == :seconds ? h * @sample_rate : h.to_f) : h
+          end
           return data if data.length == count
           return data[0...count] if data.length > count
 
@@ -230,7 +239,7 @@ module MB
           src = @decay_source
           decay =
             if src.node?
-              plan_param(p, :decay, src.node) { |v| src.unit == :seconds ? v * @sample_rate : v }
+              plan_param(p, :decay, src.node) { |v| src.unit == :seconds ? p.seconds_to_samples(v, @sample_rate) : v }
             else
               src.constant_samples(@sample_rate)
             end

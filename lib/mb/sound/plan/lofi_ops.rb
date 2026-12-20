@@ -41,12 +41,14 @@ module MB
               buf = env.fetch(v)
               buf.length > count ? buf[0...count] : buf
             }
+            # (the rate and mix: a holding knob's or Constant's number, as in C)
+            par = ->(v) { (v.is_a?(Value) && held_number(env, v)) || at.(v) }
             d = @decimator
             x = at.(@a)
-            out = GraphNode::Decimator.process_ruby(Numo::SFloat.zeros(count), x, at.(@rate),
+            out = GraphNode::Decimator.process_ruby(Numo::SFloat.zeros(count), x, par.(@rate),
               d.instance_variable_get(:@state), d.instance_variable_get(:@rng),
               d.instance_variable_get(:@sample_rate), d.jitter, d.instance_variable_get(:@mode))
-            out = GraphNode::Decimator.mix(out, x, at.(@mix)) if @mix
+            out = GraphNode::Decimator.mix(out, x, par.(@mix)) if @mix
             env[@dst] = out
           end
         end

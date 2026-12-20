@@ -158,10 +158,26 @@ module MB
             @reason = reason
             @index = index
             @optional = optional
+            @held = dst.real? && GraphNode::Held.exact?(source)
+            @held_index = nil
           end
 
+          # True if the node read is a knob or Constant whose number, while
+          # it holds for the block, operands that take a number read as that
+          # number (GraphNode::Held.exact?), as a held Param's: the region
+          # passes the number beside the buffer (params[#held_index]), and
+          # its register is REG_INPUT_HELD.
+          def held?
+            @held
+          end
+
+          # Where in the params the region gives a held input's number (a
+          # Float while it holds, else nil): after the program's params, in
+          # input order (Program#initialize sets it).
+          attr_accessor :held_index
+
           def expression
-            "input #{@index}#{@optional ? ' (optional)' : ''}: #{Plan.node_label(@source)} [#{@reason}]"
+            "input #{@index}#{@optional ? ' (optional)' : ''}: #{Plan.node_label(@source)} [#{@reason}]#{' held' if @held}"
           end
 
           def opcode

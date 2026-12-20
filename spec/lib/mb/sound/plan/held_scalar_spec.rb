@@ -5,8 +5,8 @@
 # read a cell that holds for the block as its number, the double, planned
 # (FastPlan's REG_HELD registers, the mirror's Op::HELD numbers) and
 # unplanned (GraphNode::Held.exact_value), where a knob's float32 buffer
-# would differ.  A turn lands at the next block with no re-plan.  Other
-# knobs and Constants read as before.
+# would differ.  A turn lands at the next block with no re-plan.  Since
+# 2026-12-19 every knob and Constant reads so (held_constants_spec.rb).
 RSpec.describe('Plan cells read as their numbers', :aggregate_failures) do
   after { MB::Sound.rewind }
 
@@ -122,18 +122,24 @@ RSpec.describe('Plan cells read as their numbers', :aggregate_failures) do
     end
   end
 
-  it 'marks only literal cells\' params held in the listing (not other knobs or Constants)' do
-    s = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 1, buffer_size: HELD_SCALAR_BUFFER), realtime: false, buffer_size: HELD_SCALAR_BUFFER)
-    MB::Sound::Session.with_context(session: s) do
-      cell = MB::Sound.knob(:held_cell, (20.0..20000.0).at(800.0))
-      cell.cell = MB::Sound::GraphNode::Knob::Cell.new(path: :held_cell, kind: :role, written: 800.0, defined: 800.0)
-      plain = MB::Sound.knob(:held_plain, (0.0..1.0).at(0.3))
-      listing = MB::Sound::Plan.explain(110.hz.saw.lp4(cell, resonance: plain, drive: 0.5.constant))
-      expect(listing).to match(/param \d+: GraphNode::Knob::Reader\S* \(800\) held/)
-      expect(listing).to match(/param \d+: GraphNode::Knob::Reader\S* \(0\.3\) +#/)
-      expect(listing).to match(/param \d+: GraphNode::Constant\S* \(500m\) +#/)
+  # (every knob and Constant since 2026-12-19, held_constants_spec.rb;
+  # GraphNode::Held.all false keeps the earlier rule, only literal cells)
+  [[true, 'every knob\'s and Constant\'s params held in the listing'], [false, 'only literal cells\' params held under the earlier rule']].each do |all, what|
+    it "marks #{what}" do
+      MB::Sound::GraphNode::Held.all = all
+      s = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 1, buffer_size: HELD_SCALAR_BUFFER), realtime: false, buffer_size: HELD_SCALAR_BUFFER)
+      MB::Sound::Session.with_context(session: s) do
+        cell = MB::Sound.knob(:held_cell, (20.0..20000.0).at(800.0))
+        cell.cell = MB::Sound::GraphNode::Knob::Cell.new(path: :held_cell, kind: :role, written: 800.0, defined: 800.0)
+        plain = MB::Sound.knob(:held_plain, (0.0..1.0).at(0.3))
+        listing = MB::Sound::Plan.explain(110.hz.saw.lp4(cell, resonance: plain, drive: 0.5.constant))
+        expect(listing).to match(/param \d+: GraphNode::Knob::Reader\S* \(800\) held/)
+        expect(listing).to match(all ? /param \d+: GraphNode::Knob::Reader\S* \(0\.3\) held/ : /param \d+: GraphNode::Knob::Reader\S* \(0\.3\) +#/)
+        expect(listing).to match(all ? /param \d+: GraphNode::Constant\S* \(500m\) held/ : /param \d+: GraphNode::Constant\S* \(500m\) +#/)
+      end
+    ensure
+      MB::Sound::GraphNode::Held.all = true
+      s&.close
     end
-  ensure
-    s&.close
   end
 end

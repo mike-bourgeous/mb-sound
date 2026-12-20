@@ -521,7 +521,7 @@ module MB
           times = @times.values.map { |src|
             if src.node?
               v = p.optional(src.node)
-              src.unit == :seconds ? v * @sample_rate : v
+              src.unit == :seconds ? p.seconds_to_samples(v, @sample_rate) : v
             else
               src.constant_samples(@sample_rate)
             end
@@ -612,10 +612,29 @@ module MB
 
           times = (@times_list ||= [])
           times.clear
-          @times.each_value { |s| times << fit(s.samples(n, @sample_rate) || 0, n) }
-          @controls.each_value { |c| times << (c.respond_to?(:sample) ? hold_control(c, n) : c) }
+          # (a knob or Constant that held one number for the whole buffer:
+          # that number, a time in samples snapped, as the number written in
+          # its place, and as plans read it; GraphNode::Held)
+          @times.each_value { |s| times << held_time(s, fit(s.samples(n, @sample_rate) || 0, n), n) }
+          @controls.each_value { |c| times << (c.respond_to?(:sample) ? held_control(c, hold_control(c, n), n) : c) }
           @params ||= kernel_params
           Kernels.compand(outs, data, sides, @transfer.table, @params, times, @state, @delay)
+        end
+
+        # Time +data+ read from Length::Source +s+, or the number its node
+        # held for the whole buffer in samples (see #process).
+        def held_time(s, data, n)
+          return data unless s.node? && data.is_a?(Numo::NArray) && data.length >= n && (h = Held.exact_value(s.node))
+
+          Length.snap(s.unit == :seconds ? h * @sample_rate : h.to_f)
+        end
+
+        # Control +data+ read from +c+, or the number +c+ held for the whole
+        # buffer (see #process).
+        def held_control(c, data, n)
+          return data unless data.is_a?(Numo::NArray) && data.length >= n
+
+          Held.exact_value(c) || data
         end
 
         # +n+ samples of live control +c+ (a sampler) for the kernel: an

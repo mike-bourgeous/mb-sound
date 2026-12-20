@@ -186,12 +186,9 @@ module MB
         v = p.optional(source.node)
         boundary = v.op.is_a?(Plan::Op::Input)
         v = v.real if v.complex?
-        if source.unit == :seconds
-          # (a knob's held seconds as exact samples, as #read_length reads
-          # them; any other node's product as before)
-          held = v.op.is_a?(Plan::Op::Param) && v.op.held?
-          v = held ? p.length_samples(v, @sample_rate) : v * @sample_rate
-        end
+        # (a knob's or Constant's held seconds as exact samples, as
+        # #read_length reads them; any other node's product as before)
+        v = p.seconds_to_samples(v, @sample_rate) if source.unit == :seconds
         p.keep_last(v, @last, key) if boundary
         v
       end

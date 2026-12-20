@@ -42,7 +42,7 @@ module MB
               Numo::DFloat.cast(Numo::SFloat.cast(buf))
             }
             x = read.(@detune) * MB::Sound::Unison::Detune::LOG_SEMITONE
-            f = @frequency.is_a?(Const) ? @frequency.value.to_f : read.(@frequency)
+            f = @frequency.is_a?(Const) ? @frequency.value.to_f : (held_number(env, @frequency) || read.(@frequency)) # (a holding knob or Constant: its number, as in C)
             env[@dst] = Numo::SFloat.cast(f * Numo::NMath.exp(x * @fraction))
           end
         end

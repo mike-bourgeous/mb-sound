@@ -46,14 +46,18 @@ module MB
               buf = env.fetch(v)
               buf.length > count ? buf[0...count] : buf
             }
+            # (the frequency and decay: a holding knob's or Constant's
+            # number, as in C)
+            par = ->(v) { (v.is_a?(Value) && held_number(env, v)) || at.(v) }
+            decay = (@decay.is_a?(Value) && (h = held_number(env, @decay))) ? MB::Sound::Length.snap(h) : at.(@decay) # (snapped as a number's)
             r = @resonator
             out = Numo::SFloat.zeros(count)
             state = r.instance_variable_get(:@state)
             rate = r.instance_variable_get(:@sample_rate)
             if modal?
-              GraphNode::ModalResonator.process_ruby(out, at.(@a), at.(@freq), at.(@decay), r.instance_variable_get(:@table), state, rate)
+              GraphNode::ModalResonator.process_ruby(out, at.(@a), par.(@freq), decay, r.instance_variable_get(:@table), state, rate)
             else
-              GraphNode::Resonator.process_ruby(out, at.(@a), at.(@freq), at.(@decay), state, rate,
+              GraphNode::Resonator.process_ruby(out, at.(@a), par.(@freq), decay, state, rate,
                 r.instance_variable_get(:@cos_phase), r.instance_variable_get(:@sin_phase))
             end
             env[@dst] = out
