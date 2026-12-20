@@ -134,6 +134,32 @@ RSpec.describe(MB::Sound::Session::AudioStats) do
     expect(counts).to all(be <= 1) # (none per buffer: at most the measuring's own)
   end
 
+  it 'gives the lane of a track unheard for FORGET_SECONDS to a new one, and leaves out tracks past MAX_LANES' do
+    stub_const("#{described_class}::MAX_LANES", 3) # (the master and two tracks)
+    stub_const("#{described_class}::FORGET_SECONDS", 0.5)
+    stats = attach
+    m = 480 # (seconds of whole buffers)
+    d = Numo::SFloat.new(m).fill(0.25)
+    mix = [d, d]
+    frame = 0
+    play = lambda { |seconds, tracks|
+      (seconds * rate / m).times do
+        stats.begin_buffer(frame, m, 0r, 0)
+        tracks.each { |t| 2.times { |c| stats.add(t, c, d, frame, m, nil) } }
+        stats.end_buffer(mix, m)
+        stats.drain
+        frame += m
+      end
+    }
+    play.(1, %i[a b c])
+    expect(stats.stats[:skipped_adds]).to be > 0 # (:c: no lane left)
+    play.(1, %i[a])
+    play.(1, %i[a c]) # (:b's lane, unheard for a second)
+    rows = stats.rows(partial: true)
+    expect(rows.map { |r| r.buses.keys }).to eq([%i[master a b], %i[master a], %i[master a c]])
+    expect(rows.last.buses[:c][0, 2]).to eq(rows.last.buses[:a][0, 2]) # (a reused lane starts from zeros: the same RMS and peak)
+  end
+
   it 'measures with its worker thread, which ends with the Session' do
     session.audio_stats = true
     stats = session.audio_stats

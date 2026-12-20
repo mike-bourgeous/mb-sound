@@ -676,7 +676,10 @@ module MB
       # it ran kept as comments (see Take::Output): each line's output
       # under it (`# printed: ...`), and what other threads printed
       # between lines at its timeline position (`# printed at 59/40r:
-      # ...`).  For debugging hand-offs: the code, and so the
+      # ...`).  With the session's per-second levels on (the console's:
+      # Session::AudioStats), each second's RMS, peak, short-term LUFS, and
+      # tilt for the master and each track go in as `# levels` comments
+      # before the line typed after it.  For debugging hand-offs: the code, and so the
       # replay, is the same as #save's; plain #save leaves the output out
       # (the maintainer, 2026-12-06: "others' takes ... don't have to
       # include all the output").  Returns the path.
