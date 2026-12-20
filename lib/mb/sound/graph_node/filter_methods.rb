@@ -309,7 +309,7 @@ module MB
         #     play 110.hz.saw.at(0.3).lp4(1200, resonance: 0.1.hz.lfo.triangle.at(0.7..1), self_oscillate: true)
         def lp4(
           cutoff, resonance: nil, quality: nil, mode: :lp4, drive: nil, self_oscillate: false, compensation: nil,
-          resonance_curve: :db, drive_mode: :input, clip: :soft, normalize: true, tuning: :musical, drive_makeup: true
+          resonance_curve: :db, drive_mode: :input, drive_makeup: true, clip: :soft, normalize: true, tuning: :musical
         )
           raise ArgumentError, 'Give lp4 resonance: or quality:, not both' if resonance && quality
 
