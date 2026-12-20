@@ -118,7 +118,8 @@ module MB
           keys = mapper.respond_to?(:keys_note) ? mapper.keys_note : nil
           out << [[keys, :dim]] if keys
           shifted = mapper.focus.pages[4]
-          out << [["SHIFT + page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}", :dim]] if shifted
+          mod = !mapper.focus.tracks? && mapper.respond_to?(:mod?) ? "SHIFT + page key 3: MOD (live cables)#{'  ' if shifted}" : ''
+          out << [["#{mod}#{"SHIFT + page key 4: #{shifted.name.to_s.upcase.tr('_', ' ')}" if shifted}", :dim]] if shifted || !mod.empty?
           out
         end
 

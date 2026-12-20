@@ -149,7 +149,48 @@ module MB
           save: 'SAVE', save_over: 'SAVE OVER', reset: 'RESET',
         }.freeze
 
+        # The MOD page's source keys (live knobs M4, plan.md: "to patch,
+        # hold a source key (velocity, key, LFO 1-2) and move a target's
+        # fader"): key => [label, the source as `wire` takes it].  LFO 1
+        # and 2 are a new LFO per patch at these rates until shared LFOs
+        # exist (his question); velocity and key are the Symbol sources
+        # `wire` takes from knobs-m4 on.
+        MOD_SOURCES = {
+          lower1: ['VEL', ':velocity'],
+          lower2: ['KEY', ':keytrack'],
+          lower3: ['LFO 1', '0.5.hz.lfo'],
+          lower4: ['LFO 2', '5.hz.lfo'],
+        }.freeze
+
+        # SHIFT + this page key shows the MOD page (again: the next seven
+        # cables, then DESIGN's encoders back).
+        MOD_KEY = :page3
+
         attr_reader :model, :side, :focuses, :focus, :page_index, :view, :track, :bindings, :message, :messages, :diffs, :bank, :selected
+
+        # True while the MOD page shows (see #mod=): DESIGN's faders, the
+        # track's live cables on the encoders.
+        def mod? = @mod
+
+        # Shows the MOD page (true) or DESIGN's encoders again (false):
+        # what SHIFT + page 3 does (#mod_key).  The faders keep the
+        # section page showing (page keys still choose it); encoder N is
+        # the Nth live cable on the track's sound (its amount), push N
+        # mutes or unmutes it (SHIFT: `unwire`), upper key N shows it on
+        # and toggles it too, and holding a source key (lower 1-4:
+        # MOD_SOURCES) while a fader moves patches that source into the
+        # fader's param (`wire`, at SessionSide#cable_amount).  The
+        # encoders change without the faders moving, so under ring_styles
+        # :design the rings keep their styles (a restyle is a partial
+        # upload that engages the motors); :pages restyles them.
+        def mod=(on)
+          on ? (@mod = true) : mod_off
+          @mod_offset = 0
+          enqueue { refresh(:encoders) }
+        end
+
+        # The cables the MOD page lists (SessionSide::Cable), as last read.
+        def mod_cables = @mod_cables
 
         # True while the current focus watches (faders show what is heard).
         def watching? = !!@watch[@focus.name]
@@ -172,6 +213,7 @@ module MB
 
           end_compare
           @focus = @focuses[i]
+          mod_off
           @page_index = 0
           @view = :columns
           @offset = 0
@@ -203,7 +245,8 @@ module MB
         # where it came from: [kind, source], source :mapping (the page's
         # `ring:`), :set (the set's rings table), :param (the param's own
         # kind, RingStyle.kind), :generic (nothing better), :unbound (no
-        # param), :frame (the master column's encoder 8: a level).
+        # param), :frame (the master column's encoder 8: a level), :mod (a
+        # cable's amount on the MOD page: centered).
         # +b+ and +p+: another page's encoder bindings and Page (see
         # #aligned_ring_kinds).
         def ring_kinds(b = nil, p = page)
@@ -214,6 +257,9 @@ module MB
 
             eb = b[n]
             next [n, %i[generic unbound]] unless eb
+            # (the MOD page: a cable's amount moves its param either way
+            # from where the fader puts it)
+            next [n, %i[pan mod]] if @mod && !@focus.tracks?
 
             if (k = p&.rings&.[](n))
               next [n, [k, :mapping]]
@@ -268,6 +314,13 @@ module MB
                   end
           return frame if frame
 
+          if @mod && !@focus.tracks? && (c = @model.controls[id])
+            return MOD_SOURCES[id][0] if MOD_SOURCES.key?(id)
+            has = c.index <= 7 && @mod_cables[@mod_offset + c.index - 1]
+            return has ? 'ON/OFF' : nil if c.role == :upper && c.index <= 7
+            return has ? 'MUTE' : nil if c.role == :push && c.index <= 7
+          end
+          return 'MOD' if id == MOD_KEY && !@focus.tracks? && @mod
           if (a = @focus.keys[id])
             return ROLES.fetch(a) { a.to_s.upcase }
           end
@@ -380,6 +433,11 @@ module MB
           @switched_at = -Float::INFINITY
           @filter_seen = nil
           @motor_at = {}
+          @mod = false
+          @mod_offset = 0
+          @mod_held = {}
+          @mod_patched = {}
+          @mod_cables = [].freeze
           @rings_out = rings_out
           @ring_table = ring_table
           @lock = Mutex.new
@@ -594,7 +652,8 @@ module MB
           view = p&.kind == :section && page_entries(p.section).length <= 7 ? 'fits' : @view.to_s
           name = 'ACROSS' if @across && p&.kind == :section
           note = view_note
-          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})#{"  #{note}" if note}"
+          mod = @mod ? "  MOD #{@mod_cables.length} #{@mod_cables.length == 1 ? 'cable' : 'cables'}" : ''
+          "#{@focus.name.to_s.upcase}  #{name} #{view} (#{@track}#{', not playing' if @idle_track})#{mod}#{"  #{note}" if note}"
         end
 
         # The mapping as Ruby (every focus).
@@ -654,6 +713,10 @@ module MB
           f = faders.transform_values { |b| @side.binding_text(b) }
           f[8] = level_text if level_text && !faders.key?(8)
           e = encoders.transform_values { |b| @side.binding_text(b) }
+          if @mod
+            # (a muted or switched-off cable's amount still shows: "off 1 oct")
+            e.each_key { |n| (c = @mod_cables[@mod_offset + n - 1]) && !c.on && (e[n] = "off #{e[n]}") }
+          end
           @texts = { faders: f.freeze, encoders: e.freeze }.freeze
         end
 
@@ -761,6 +824,17 @@ module MB
           end
           faders.compact!
           encoders.compact!
+          if @mod && p && @track
+            # (the MOD page: the faders stay the section's, the encoders
+            # are the track's live cables, each its amount)
+            @mod_cables = side_cables.freeze
+            @mod_offset = 0 if @mod_offset >= @mod_cables.length
+            encoders = {}
+            (1..7).each do |n|
+              c = @mod_cables[@mod_offset + n - 1] or next
+              encoders[n] = SessionSide::Binding.new(knob: c.amount, label: mod_label(c), param: nil)
+            end
+          end
           overlay!(faders, encoders)
           # (everything read from the session or worked out from it comes
           # first: a read that fails leaves the frame showing as it was,
@@ -868,7 +942,9 @@ module MB
             id = :"page#{i}"
             next unless @model.controls.key?(id)
 
-            state = if i - 1 == @page_index || (i == 4 && @page_index >= 4)
+            state = if @mod && id == MOD_KEY
+                      :fast
+                    elsif i - 1 == @page_index || (i == 4 && @page_index >= 4)
                       @view == :wide ? :slow : :on
                     else
                       :off
@@ -979,7 +1055,9 @@ module MB
             master(c, e.value)
             return
           end
-          b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[n] } or return
+          b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[n] }
+          return mod_patch(b) if @mod && c.fader? && !@mod_held.empty?
+          return unless b
           return touch_unbound(b, e.value) unless b.knob
           if c.fader? && @focus.tracks? && watching? && !@latched[@focus.name][n]
             # (a watched fader: a grab after a real move latches it out of watch)
@@ -998,7 +1076,7 @@ module MB
           end
           # (the column's other control on the same param follows: a ring at
           # once, a motor fader once the encoder is still: #follow_faders)
-          if @view == :columns && !@focus.tracks? # (a track focus's encoder is another param)
+          if @view == :columns && !@focus.tracks? && !@mod # (a track focus's encoder is another param; MOD's a cable)
             if c.fader?
               @model.set(ENCODER_IDS[n], e.value)
             else
@@ -1247,6 +1325,8 @@ module MB
               enqueue { refresh }
               return
             end
+            return mod_key if e.shift && id == MOD_KEY && !@focus.tracks?
+
             i = 4 if i == 3 && e.shift
             choose_page(i)
             return
@@ -1256,6 +1336,7 @@ module MB
             return
           end
           return track_press(e) if @focus.tracks?
+          return if @mod && mod_press(e)
 
           keys = e.shift ? @focus.shift_keys : @focus.keys
           action = keys[id] or return
@@ -1264,6 +1345,11 @@ module MB
 
         def release(e)
           @user_held.delete(e.id)
+          if @mod_held.delete(e.id)
+            @mod_patched.delete_if { |(id, _), _| id == e.id }
+            @model.led(e.id, :off) if @model.controls.key?(e.id)
+            return
+          end
           a = @focus.keys[e.id]
           end_compare if a == :compare
         end
@@ -1675,7 +1761,7 @@ module MB
           return refuse(:key, line) if line.include?('nothing to compare')
 
           @compare = [:container, track]
-          @model.led(:lower3, latched ? :fast : :on) if @model.controls.key?(:lower3)
+          @model.led(:lower3, latched ? :fast : :on) if @model.controls.key?(:lower3) && !@mod # (MOD: LFO 1's key)
           @model.led(:lower6, :fast) if latched && @model.controls.key?(:lower6)
           say(latched ? "B: #{track} as defined (A/B again: your edits)" : "#{track} as defined while held")
         end
@@ -1688,7 +1774,7 @@ module MB
           # (back to what they show outside a compare: lit while the track
           # differs from its saved sound; #poll_diff)
           lit = @diffs.empty? ? :off : :on
-          @model.led(:lower3, @focus.keys[:lower3] && DIFF_LIT.include?(@focus.keys[:lower3]) ? lit : :off) if @model.controls.key?(:lower3)
+          @model.led(:lower3, @focus.keys[:lower3] && DIFF_LIT.include?(@focus.keys[:lower3]) ? lit : :off) if @model.controls.key?(:lower3) && !@mod
           @model.led(:lower6, @focus.keys[:lower6] && DIFF_LIT.include?(@focus.keys[:lower6]) ? lit : :off) if @model.controls.key?(:lower6)
           say('A: the tuned sound')
         end
@@ -1783,6 +1869,8 @@ module MB
           @diffs = d
           publish_idle(@side.respond_to?(:idle_actions) ? @side.idle_actions(@track) : nil)
           b = @lock.synchronize { @bindings[:faders] }
+          return poll_mod if @mod
+
           (1..7).each do |n|
             id = UPPER_IDS[n]
             next unless @model.controls.key?(id) && @focus.keys[id] == :revert
@@ -1801,6 +1889,136 @@ module MB
 
             @model.led(id, d.empty? ? :off : :on)
           end
+        end
+
+        # (on the worker, with #poll_diff) The MOD page's lights and list:
+        # upper key N on while cable N plays (off muted or compared), a
+        # held source key on, the rest of the focus's lit keys as
+        # #poll_diff lights them; the encoders gathered again when the
+        # track's cables changed (a `wire` or `unwire` at the console).
+        def poll_mod
+          now = side_cables
+          refresh(:encoders) if now.map(&:path) != @mod_cables.map(&:path)
+          @mod_cables = now.freeze
+          (1..7).each do |n|
+            id = UPPER_IDS[n]
+            next unless @model.controls.key?(id)
+
+            c = @mod_cables[@mod_offset + n - 1]
+            @model.led(id, c&.on ? :on : :off)
+          end
+          MOD_SOURCES.each_key { |id| @model.led(id, @mod_held.key?(id) ? :on : :off) if @model.controls.key?(id) }
+          b = @lock.synchronize { @bindings }
+          publish_texts(b[:faders], b[:encoders], (@side.level_text if !page&.eight && @side.respond_to?(:level_text)))
+          return if @compare
+
+          @focus.keys.each do |id, action|
+            next unless DIFF_LIT.include?(action) && @model.controls.key?(id) && !MOD_SOURCES.key?(id)
+
+            @model.led(id, @diffs.empty? ? :off : :on)
+          end
+        end
+
+        # SHIFT + MOD_KEY: the MOD page, then its next seven cables, then
+        # DESIGN's encoders again.
+        def mod_key
+          return refuse(:key, NO_TRACK) unless @track
+
+          n = side_cables.length
+          if !@mod
+            @mod = true
+            @mod_offset = 0
+            say("MOD: #{n == 0 ? 'no live cables yet' : "#{n} live #{n == 1 ? 'cable' : 'cables'} on the encoders"} " \
+                "(hold #{MOD_SOURCES.values.map(&:first).join(', ')} on lower 1-4 and move a fader to patch)")
+          elsif @mod_offset + 7 < n
+            @mod_offset += 7
+            say("MOD: cables #{@mod_offset + 1}-#{[@mod_offset + 7, n].min} of #{n}")
+          else
+            mod_off
+            @mod_offset = 0
+            say('MOD off: DESIGN\'s encoders')
+          end
+          enqueue { refresh(:encoders) }
+        end
+
+        # Leaves the MOD page: source keys let go, their lights off (the
+        # refresh after puts DESIGN's lights back).
+        def mod_off
+          return unless @mod
+
+          @mod = false
+          @mod_held.each_key { |id| @model.led(id, :off) if @model.controls.key?(id) }
+          @mod_held.clear
+          @mod_patched.clear
+        end
+
+        # A key on the MOD page: a source key held (MOD_SOURCES), push N
+        # (or upper key N) muting or unmuting cable N, SHIFT + push N
+        # unwiring it.  True when the press was the MOD page's.
+        def mod_press(e)
+          c = e.control or return false
+          if MOD_SOURCES.key?(e.id)
+            label = MOD_SOURCES[e.id][0]
+            @mod_held[e.id] = MOD_SOURCES[e.id]
+            @model.led(e.id, :on) if @model.controls.key?(e.id)
+            note("#{label} held: move a fader to patch #{label} into its param")
+            return true
+          end
+          return false unless %i[push upper].include?(c.role) && c.index.between?(1, 7)
+          return false if e.shift && c.role == :upper
+
+          cable = @mod_cables[@mod_offset + c.index - 1]
+          unless cable
+            refuse(:key, "no cable on encoder #{c.index} (hold #{MOD_SOURCES.values.map(&:first).join(', ')} and move a fader to patch one)")
+            return true
+          end
+          line = if e.shift then "unwire #{cable.path.inspect}"
+                 else "#{cable.muted ? 'unmute' : 'mute'} #{cable.path.inspect}"
+                 end
+          act_job(:mod) do
+            r = @side.run(line)
+            say(r.is_a?(String) ? r : line) # (unwire returns the path)
+            refresh(:encoders)
+          end
+          true
+        end
+
+        # A fader moved while source keys are held on the MOD page: each
+        # held source patched once into the fader's param (a `wire` line,
+        # at SessionSide#cable_amount); the fader's own param doesn't turn
+        # (the motor takes it back once the hand lets go).
+        def mod_patch(b)
+          return refuse(:key, 'nothing on that fader to patch into') unless b
+          return refuse(:key, "#{b.label}: not a knob yet (turn it once, then patch)") unless b.knob
+
+          @mod_held.each do |id, (label, source)|
+            key = [id, b.knob]
+            next if @mod_patched[key]
+
+            @mod_patched[key] = true
+            line = "wire #{b.knob.inspect}, #{source}, #{@side.cable_amount(b.knob)}"
+            act_job(:mod) do
+              @side.run(line)
+              say("#{label} -> #{b.label}: #{line}")
+              refresh(:encoders)
+            end
+          end
+          nil
+        end
+
+        # The track's live cables (SessionSide#cables; none from a side
+        # without them).
+        def side_cables
+          @side.respond_to?(:cables) ? @side.cables(@track) : []
+        end
+
+        # An encoder's label on the MOD page: the param the cable moves and
+        # the cable's word ("cutoff lfo").
+        def mod_label(c)
+          n = Session::Name[c.path]
+          "#{Session::Name[n.base].leaf} #{n.leaf}"
+        rescue StandardError
+          c.path.to_s
         end
 
         # Focus key actions lit while the track differs from its saved

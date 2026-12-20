@@ -116,7 +116,7 @@ module MB
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
         name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
         if name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
-          return session_command(nil, label: "wire #{name.inspect}") { |s, _t| s.wire_param(name, stream, amount, curve: curve) }
+          return session_command(nil, label: "wire #{name.inspect}") { |s, t| s.wire_param(name, stream, amount, curve: curve, start_time: t) }
         end
         if stream.nil? && (target = keyboard_wire_target(name, 'wire'))
           return target == :refused ? nil : keyboard_wire(target)
@@ -135,13 +135,10 @@ module MB
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
         # (a cable's path typed as a String; other Strings name keyboard sources)
         names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(Session::Name[n].owner) ? n.to_sym : n }
-        cables, names = names.partition { |n|
-          n.is_a?(Symbol) && n.to_s.include?('/') && !Session.current.arrangement.tracks[n] &&
-            (n.to_s.count('/') >= 2 || Session.current.knob_named(n.to_s.rpartition('/').first.to_sym)&.cable(n.to_s.rpartition('/').last))
-        }
+        cables, names = names.partition { |n| Session.current.cable_path?(n) }
         unless cables.empty?
-          r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}") { |s, _t| cables.map { |c| s.unwire_param(c) } }
-          return r.length == 1 ? r.first : r if names.empty?
+          r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}") { |s, t| cables.map { |c| s.unwire_param(c, start_time: t) } }
+          return r.is_a?(Array) && r.length == 1 ? r.first : r if names.empty? # (nil in a scheduled block: it runs later)
         end
         keyboard, tracks = names.partition { |n| !n.is_a?(Symbol) && !n.is_a?(Array) }
         unless keyboard.empty?

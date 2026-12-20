@@ -143,6 +143,7 @@ module MB
             @lanes_of = lanes
             @lanes = nil
             @on = true
+            @muted = false
             @defined = false
             @prev_frame = nil
           end
@@ -153,6 +154,26 @@ module MB
           def active? = false
 
           def on? = @on
+
+          # True while `mute` holds it off (Session#cable_on), as a
+          # broadcast cable's.
+          def muted? = @muted
+
+          # Mutes it (off, its amount kept) or unmutes it.
+          def muted=(v)
+            @muted = !!v
+            self.on = !@muted
+          end
+
+          # The amount in its units ("2.0 oct"), as a broadcast cable's.
+          def amount_text
+            n = Knob.number(amount_value)
+            case @curve
+            when :pitch then "#{n} oct"
+            when :db then "#{n} dB"
+            else n.to_s
+            end
+          end
 
           # Switches it off (fading to the knob's value over a span, its
           # amount kept) or on.
@@ -245,8 +266,7 @@ module MB
           end
 
           def to_s
-            n = Knob.number(amount_value)
-            "#{@name} #{@curve == :pitch ? "#{n} oct" : (@curve == :db ? "#{n} dB" : n)}#{@on ? '' : ' (off)'}"
+            "#{@name} #{amount_text}#{@muted ? ' (muted)' : (@on ? '' : ' (off)')}"
           end
 
           private

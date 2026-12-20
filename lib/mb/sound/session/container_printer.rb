@@ -41,10 +41,11 @@ module MB
           writer = GraphNode::Recipe::RubyWriter.new(root, inputs: inputs, knob_nodes: knob_nodes, values: method(:print_values))
           body = writer.to_s.lines(chomp: true).drop_while { |l| l.start_with?('# inputs:') }
           lines = panel.map { |k| "#{leaf.(k)} = #{param_text(k, leaf.(k))}" } + body
-          wires = knobs.reject { |k| panel.include?(k) }.flat_map { |k| k.cables.map { |cb| wire_text(k, cb) } }
-          # (a panel knob's member cables need the voice's own source, which
-          # the panel lines above the voice can't name: their wire lines)
-          wires = panel.flat_map { |k| k.cables.select(&:member?).map { |cb| wire_text(k, cb) } } + wires
+          # (a muted cable on the panel too: code has no muted cable, so
+          # its wire and mute lines follow the block; and a panel knob's
+          # member cables, which need the voice's own source the panel
+          # lines above the voice can't name)
+          wires = knobs.flat_map { |k| k.cables.select { |cb| !panel.include?(k) || cb.muted? || cb.member? }.flat_map { |cb| cable_lines(k, cb) } }
           ["track #{@name.inspect} do |#{src ? 'midi' : 'clip'}|",
            *lines.map { |l| "  #{l}" }, 'end', *wires].join("\n")
         end
@@ -59,7 +60,7 @@ module MB
           return nil if list.empty?
 
           turns = list.map { |e| "turn #{Name.join(@name, e.path).inspect}, #{e.knob.typed_text}" }
-          wires = list.flat_map { |e| e.knob.cables.map { |cb| wire_text(e.knob, cb) } }
+          wires = list.flat_map { |e| e.knob.cables.flat_map { |cb| cable_lines(e.knob, cb) } }
           [*turns, *wires].join("\n")
         end
 
@@ -87,7 +88,7 @@ module MB
           # that doesn't close a block)
           start = body.rindex { |l| l.match?(/\A[^\s#})\]]/) && !l.start_with?('end') } || 0
           body[start] = "bg #{@name.inspect}, #{body[start]}"
-          wires = knobs.flat_map { |k| k.cables.map { |cb| wire_text(k, cb) } }
+          wires = knobs.flat_map { |k| k.cables.flat_map { |cb| cable_lines(k, cb) } }
           [*body, *wires].join("\n")
         end
 
@@ -121,12 +122,21 @@ module MB
           v = v.round if v.is_a?(Float) && v == v.round && r.is_a?(Range) && [r.begin, r.end].compact.all?(Integer)
           decl = p.with(name: leaf.to_sym, default: p.typed(v))
           text = decl.to_ruby.sub(/\Aparam /, 'param(') + ')'
-          k.cables.reject(&:member?).reduce(text) { |t, cb| "#{source_text(cb)}.around(#{t}, #{amount_text(cb)})" }
+          k.cables.reject { |cb| cb.muted? || cb.member? }.reduce(text) { |t, cb| "#{source_text(cb)}.around(#{t}, #{amount_text(cb)})" }
         end
 
         # A live cable on an inner cell as the `wire` line that makes it.
         def wire_text(k, cb)
           "wire #{k.name.inspect}, #{source_text(cb)}, #{amount_text(cb)}"
+        end
+
+        # A live cable's lines: its `wire` line, and a muted one's `mute`
+        # line after it (live knobs M4; `wire ..., on: false` would read as
+        # `wire`'s launch point).
+        def cable_lines(k, cb)
+          return [wire_text(k, cb)] unless cb.muted?
+
+          [wire_text(k, cb), "mute #{Name.join(k.name, cb.name).inspect}"]
         end
 
         def source_text(cb)
