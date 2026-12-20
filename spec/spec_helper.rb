@@ -109,6 +109,12 @@ ENV['MB_SOUND_TUNER_WORKER'] ||= '0'
 # (and Bench sets given no directory, which otherwise go to the main
 # checkout's tmp/listening: Library::Bench.default_root)
 ENV['MB_SOUND_BENCH_DIR'] = File.join(SpecTmp::ROOT, 'listening')
+# (and everything else the console keeps in the main checkout's tmp/:
+# takes, the tuner's files, dropout probes; set whatever the shell had, so
+# the suite's results don't depend on who runs it: known-failures-1, eight
+# examples of the defaults failed in every run from a shell that set it.
+# An example of the defaults deletes it; EnvRestore puts it back)
+ENV['MB_SOUND_CHECKOUT_TMP'] = File.join(SpecTmp::ROOT, 'checkout-tmp')
 require_relative 'support/spec_buffers'
 require_relative 'support/library_files'
 require_relative 'support/slow_tier'

@@ -11,8 +11,9 @@ module MB
       #
       # +commit+ is the checkout's HEAD (read from git's files, never by
       # starting git; nil for an installed gem), +dirty+ whether the
-      # checkout had uncommitted changes to tracked files when the take
-      # was first saved (nil when unknown), +mb_sound+ the gem version,
+      # checkout had uncommitted changes to tracked files when the process
+      # first looked (nil until that lookup finishes, or when git can't
+      # tell; an autosave waits for it, a save never does), +mb_sound+ the gem version,
       # +graph_format+ GraphIO::FORMAT, +library_format+ Library::FORMAT.
       module Versions
         # The keys that decide whether a replay warns (+dirty+ is shown,
@@ -67,9 +68,12 @@ module MB
 
           # Looks up #dirty in a background thread (the console's take
           # calls this when it starts autosaving, so the first save does
-          # not wait for git).
+          # not wait for git).  Returns the lookup's thread (one already
+          # running too), or nil once the answer is known: Take#autosave!'s
+          # thread joins it before its first write.
           def prefetch
-            return if @dirty_known || @prefetch&.alive?
+            return if @dirty_known
+            return @prefetch if @prefetch&.alive?
             t = @prefetch = Thread.new { dirty }
             t.name = 'take versions'
             t.report_on_exception = false

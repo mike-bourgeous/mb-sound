@@ -697,13 +697,19 @@ module MB
       # autosaves.  Started by bin/sound.rb.  Returns the path.
       def autosave!(every: AUTOSAVE_SECONDS, dir: self.class.data_dir)
         stop_autosave(save: false)
-        Versions.prefetch
+        lookup = Versions.prefetch
         FileUtils.mkdir_p(dir)
         @autosave_path = File.join(dir, "autosave_#{Time.now.strftime('%Y%m%d_%H%M%S')}_#{Process.pid}.rb")
         Dir[File.join(dir, 'autosave_*.rb')].sort_by { |f| File.mtime(f) rescue Time.at(0) }.reverse.drop(AUTOSAVE_KEEP - 1).each { |f| File.delete(f) rescue nil }
         path = @autosave_path
         @autosave = Thread.new do
           Thread.current.name = 'take autosave'
+          # (known-failures-1: the first write waits for the versions
+          # lookup it started, so no autosave says `dirty: nil` and the
+          # next one `dirty: false` from a `git status` that finished in
+          # between; take_spec's autosave example raced it under load.
+          # Only this background thread waits, at most STATUS_TIMEOUT.)
+          lookup&.join(Versions::STATUS_TIMEOUT + 1)
           loop do
             sleep every
             write_autosave(path)
