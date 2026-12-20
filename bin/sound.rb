@@ -89,6 +89,14 @@ MB::Sound::Starter.start
 startup_step.('Warming up the sound engine') { MB::Sound.warm_up }
 startup_step.('Warming up the terminal UI') { MB::Sound::UI.warm_up }
 
+# Per-second levels of what the console plays (master and each track: RMS,
+# peak, short-term LUFS, spectral tilt; the last ten minutes), measured on a
+# worker thread from copies the render thread makes, and written beside the
+# take's lines by `take.save_debug` and `debug_dump` (MB::Sound::Session::AudioStats).
+# MB_SOUND_AUDIO_STATS=0 turns them off.  (After the warm-ups: their sandboxes measure nothing.)
+MB::Sound::Session::AudioStats.console = ENV['MB_SOUND_AUDIO_STATS'] != '0'
+MB::Sound::Session.existing&.then { |s| s.audio_stats = true if s.realtime? && s.render_thread&.alive? } if MB::Sound::Session::AudioStats.console
+
 # Clears the screen; once, a dim line saying clear_set empties the set; with
 # an argument (`clear :form`), what clears that instead (see
 # MB::Sound::Internal.console_clear)

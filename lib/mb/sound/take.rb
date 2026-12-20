@@ -210,6 +210,10 @@ module MB
       # default fades, sample rate, the root random generator, and when.
       attr_reader :start
 
+      # The session frame the take began on (its lines' and levels' seconds
+      # count from it).
+      attr_reader :start_frame
+
       # A directory for saved takes that overrides the default (see #save);
       # a standalone set (e.g. a song script) sets it to keep its takes with
       # it.
@@ -243,6 +247,7 @@ module MB
         @printed_between = 0 # (lines from other threads since the last console line began)
         @printed_last_line = @printed_last_between = nil # (the last Entry kept of each group: dropped lines count on it)
         @line_seqs = {} # (line id => the last printed seq before it began)
+        @levels_heard = false # (#levels_before: the last levels row written had sound)
       end
 
       # Decisions made during the take by params read ahead of time (see
@@ -594,8 +599,11 @@ module MB
           out << "  # began, in wall-clock seconds since the take began; `# took 1.84 s` its wall time\n"
           out << "  # from its start until the console's next prompt; `# raised:` the error it raised.\n"
           out << "  # (the oldest #{dropped} printed line#{dropped == 1 ? ' was' : 's were'} dropped: a take keeps #{Output::LIMIT})\n" if dropped > 0
+          levels = levels_rows
+          levels_header(out, levels) if levels
         end
         lines.each do |l|
+          levels_before(out, levels, l.issued&.frame) if levels
           printed_between(out, between, seqs[l.id]) if printed
           if l.skipped
             out << "  # skipped (foreground): #{l.code.lines.first.to_s.strip}\n"
@@ -615,6 +623,7 @@ module MB
           took_line(out, l) if printed
           printed_lines(out, by_line[l.id]) if printed
         end
+        levels_before(out, levels, nil) if levels
         printed_between(out, between, nil) if printed
         out << "end.main(ARGV, __FILE__)\n"
         out
@@ -797,6 +806,43 @@ module MB
       # "1 line", "3 lines".
       def count_of(n, noun)
         "#{n} #{noun}#{n == 1 ? '' : 's'}"
+      end
+
+      # The session's per-second levels since the take began
+      # (Session::AudioStats rows, the second being measured included), or
+      # nil when it measures none.  #save_debug writes them.
+      def levels_rows
+        stats = session.audio_stats or return nil
+        stats.rows(from: @start_frame, partial: true)
+      rescue StandardError => e
+        warn "take.save_debug: the levels left out (#{e.class}: #{e.message})"
+        nil
+      end
+
+      # The comment explaining the `# levels` rows.
+      def levels_header(out, rows)
+        out << "  # Levels each second (Session::AudioStats; a replay ignores them): `# levels <seconds since\n"
+        out << "  # the take began>, <timeline position>, { bus => [rms dBFS, peak dBFS, short-term LUFS (3 s),\n"
+        out << "  # tilt dB/octave] }` before the line typed after that second, the master first (after its\n"
+        out << "  # chain), then each track as it reaches the mix (after fade, level, pan, mute); a bus silent\n"
+        out << "  # all second is left out.  The arguments read as Ruby: Session::AudioStats.read(file).\n"
+        out << "  # (#{rows.length} second#{rows.length == 1 ? '' : 's'} measured; the newest #{Session::AudioStats::ROWS} are kept)\n"
+        @levels_heard = false
+      end
+
+      # Writes (and takes from +rows+) the `# levels` rows of the seconds
+      # that ended by session frame +upto+ (all for nil): a silent second
+      # only after one with sound (where the sound stopped).
+      def levels_before(out, rows, upto)
+        rate = session.audio_stats&.sample_rate || 48000.0
+        while (r = rows.first) && (upto.nil? || r.frame + r.frames <= upto)
+          rows.shift
+          heard = !r.buses.empty?
+          if heard || @levels_heard
+            out << Session::AudioStats.comment(r, start: @start_frame, sample_rate: rate, epoch: r.epoch - @start_epoch)
+          end
+          @levels_heard = heard
+        end
       end
 
       # Writes when line +l+ began and its wall time as comments (see

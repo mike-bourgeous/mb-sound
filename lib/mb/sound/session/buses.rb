@@ -1145,6 +1145,7 @@ module MB
             # (+post+: this side's post-fader product, +ramp+ times its pan
             # gain when panned; Faders#pan_ramps)
             post = pans && c < 2 ? pans[c] : ramp
+            @audio_stats&.add(p.name, c, d, @frame + offset, len, post) # (a copy for the per-second levels; Session::AudioStats)
             next if meter.nil? && deliver_fast(d, len, post, reader, m, stem&.[](c), tap&.[](c), sends, c, offset)
             raw = d[0...len]
             d = post ? raw * post[0...len] : raw
