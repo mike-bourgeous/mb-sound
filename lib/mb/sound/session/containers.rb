@@ -614,7 +614,7 @@ module MB
           done = {}.compare_by_identity
           split = per_channel(keys)
           keys.each do |node, key|
-            next if node.is_a?(GraphNode::MapNode)
+            next if node.is_a?(GraphNode::MapNode) || node.is_a?(GraphNode::Strip)
             node.container_path = Name.join(@name, key)
             named = node.named?
             node.declared.each_value do |d|
@@ -625,6 +625,7 @@ module MB
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
+            next if node.derived?
             # (written arithmetic driving no parameter keeps its numbers:
             # an output level, an AM depth; live knobs M3)
             next if node.arithmetic?
@@ -684,6 +685,8 @@ module MB
             note(path, :per_channel, nil, node, d)
           elsif (k = GraphNode::Declared.knob_of(v))
             note(path, :alias, k, node, d, panel: true)
+          elsif (a = affine_root(v))
+            adopt_affine(a, path, kind, done, replan, split, param || d.param_for(node), node: node, d: d)
           elsif (m = map_node_of(v))
             adopt_chain(m, path, kind, done, replan, split, param || d.param_for(node))
           elsif v.respond_to?(:sample)
@@ -711,47 +714,225 @@ module MB
             names[src] += 1
             cable = n == 0 ? "#{path}/#{src}" : "#{path}/#{src}[#{n}]"
             m.container_path ||= Name.join(@name, cable)
-            adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan, split)
+            adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan, split, param: Container.amount_param(param, m))
+            if (a = affine_root(m.base))
+              # (a base written as arithmetic: its knob and cables compose,
+              # live knobs M3b)
+              break adopt_affine(a, path, kind, done, replan, split, param, names: names)
+            end
             inner = map_node_of(m.base)
             break adopt_param(m, m.declared[:base], path, kind, done, replan, split, param: param) unless inner
             m = inner
           end
         end
 
-        # The levels on +node+'s audio inputs (live knobs M3, plan.md section
-        # 1: "into an audio input, a cable is a level on that input's mixer
-        # strip"): each wire of a sum into an input that isn't a declared
-        # parameter, written as an operator with a number (`saw * 0.6 +
-        # square * 0.4` into lp4), is a cell at <key>/<input>/<wire>.level,
-        # the wire's map node's amount (:"lead/lp4/input/saw.level").
-        def adopt_strip(node, key, kind, done, replan, split)
-          node.sources.each do |input, src|
-            next if node.declared.key?(input)
-            words = Hash.new(0)
-            strip_wires(src).each do |w|
-              next if done.key?(w)
-              word = Container.source_word(w.source)
-              n = words[word]
-              words[word] += 1
-              done[w] = true
-              path = "#{key}/#{input}/#{n == 0 ? word : "#{word}[#{n}]"}.level"
-              w.container_path ||= Name.join(@name, path.delete_suffix('.level'))
-              adopt_param(w, w.declared[:amount], path, kind, done, replan, split)
+        # The written arithmetic +v+ is (through Tees: a linear map node of
+        # an operator or a plain `at(lo..hi)`, or a Strip), or nil.
+        def affine_root(v)
+          return nil unless v.respond_to?(:sample)
+          n = GraphNode.climb_tee_tree(v)
+          Container.affine?(n) ? n : nil
+        end
+
+        # True for written arithmetic the container composes (see
+        # #adopt_affine).
+        def self.affine?(n)
+          (n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.curve == :linear && n.amount.is_a?(Numeric) && !n.derived?) ||
+            n.is_a?(GraphNode::Strip)
+        end
+
+        # Written arithmetic +root+ driving parameter +path+ (its
+        # declaration +param+), composed into one knob plus one cable per
+        # source (the maintainer's answer, 2026-12-19, design item 3 / K15):
+        # `2000 - env * 1500` is the knob at 2000 and env's amount -1500,
+        # `env * 1500 + lfo * 200 + 400` the knob at 400 with env's 1500 and
+        # lfo's 200, `(env * 1500 + 250) * 2` the knob at 500 and env's
+        # 3000.  Each exposed value is a cell; the number it stands for in
+        # the arithmetic (a map node's base or amount, a strip's offset or
+        # level) reads the cell straight where it is the same number, else
+        # through a slot that is exact while the cell holds its written
+        # value (#slot_node), so the arithmetic plays its float steps.  With
+        # +input:+, the strip's levels feed an audio input: each wire is a
+        # level (`lp4/input/saw.level`) and no knob is made.
+        def adopt_affine(root, path, kind, done, replan, split, param, node: nil, d: nil, names: nil, input: false)
+          consts = []
+          terms = []
+          affine_walk(root, 1.0, consts, terms, done)
+          return if terms.empty? && consts.empty?
+
+          unless input
+            k_slot = consts.find { |c| c[3] && c[2] == 1.0 } || consts.find { |c| c[3] } || consts.find { |c| c[2] == 1.0 } || consts.first
+            if k_slot.nil? && root.is_a?(GraphNode::Strip) && !root.offset?
+              # (a sum of cables with no number added: the knob is an
+              # offset at 0 added last, exact)
+              root.offset!(0.0)
+              k_slot = [root, :offset, 1.0, false]
+              consts << k_slot
+            end
+            if k_slot
+              total = consts.sum { |n, nm, f, _| slot_number(n, nm) * f }
+              if (o = take_override(path))
+                total = o.to_f
+              end
+              kk = cell(path, param, total, kind)
+              attach_slot(k_slot, kk, total) unless kk.nil?
+              note(path, kind, kk, k_slot[0], d || k_slot[0].declared[k_slot[1]])
+            end
+          end
+
+          names ||= Hash.new(0)
+          terms.each do |src, n, nm, f|
+            word = Container.source_word(src)
+            i = names[word]
+            names[word] += 1
+            leaf = i == 0 ? word : "#{word}[#{i}]"
+            cable = "#{path}/#{leaf}"
+            ap = "#{cable}.#{input ? 'level' : 'amount'}"
+            n.container_path ||= Name.join(@name, cable)
+            v = slot_value(n, nm)
+            if (k = GraphNode::Declared.knob_of(v))
+              # (a panel knob as the amount: the cable's amount is it)
+              note(ap, :alias, k, n, n.declared[nm], panel: true) if f == 1.0
+              next
+            end
+            next unless v.is_a?(Numeric)
+
+            amt = v * f
+            ak = cell(ap, input ? Container.level_param(amt) : Container.span_param(param, amt), amt, kind)
+            next if ak.nil?
+            attach_slot([n, nm, f], ak, amt)
+            note(ap, kind, ak, n, n.declared[nm])
+          end
+        end
+
+        # Walks written arithmetic +n+ (scaled by +f+): its numbers added
+        # (+consts+: [node, param, factor, written?]) and its sources
+        # (+terms+: [source, node, param, factor]), each node marked done.
+        def affine_walk(n, f, consts, terms, done, depth = 0)
+          n = GraphNode.climb_tee_tree(n)
+          raise ArgumentError, "#{@name}: arithmetic nested too deep to compose" if depth > 32
+          done[n] = true
+          case n
+          when GraphNode::Strip
+            consts << [n, :offset, f, true] if n.offset? && slot_number?(n, :offset)
+            n.wires.each_with_index do |w, i|
+              lv = slot_value(n, :"level[#{i}]")
+              src = GraphNode.climb_tee_tree(w)
+              if Container.affine?(src) && lv.is_a?(Numeric) && lv != 0
+                affine_walk(src, f * lv, consts, terms, done, depth + 1)
+              else
+                terms << [src, n, :"level[#{i}]", f]
+              end
+            end
+          when GraphNode::MapNode
+            b = slot_value(n, :base)
+            consts << [n, :base, f, n.spelling == :at || b != 0] if b.is_a?(Numeric)
+            a = slot_value(n, :amount)
+            src = GraphNode.climb_tee_tree(n.source_node)
+            if Container.affine?(src) && a.is_a?(Numeric) && a != 0
+              affine_walk(src, f * a, consts, terms, done, depth + 1)
+            else
+              terms << [src, n, :amount, f]
             end
           end
         end
 
-        # The wires of a sum into an audio input (+src+, through Tees and
-        # sums with gains of 1) that are levels: map nodes of an operator
-        # with a number (base 0, a number amount).
-        def strip_wires(src, depth = 0)
-          n = GraphNode.climb_tee_tree(src)
-          return [n] if n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.spelling == :ops && n.base.is_a?(Numeric) && n.base == 0 && n.amount.is_a?(Numeric)
-          return [] unless n.is_a?(GraphNode::Mixer) && depth < 16
+        # The number (or node) slot +nm+ of +n+ stands for: its cell's
+        # written value where this container attached one (#attach_slot),
+        # else what the code wrote.
+        def slot_value(n, nm)
+          m = n.instance_variable_get(:@slot_cells)&.[](nm)
+          return m[3] if m
+          n.declared_value(nm)
+        end
 
-          gains = n.instance_variable_get(:@gains)
-          samps = n.instance_variable_get(:@orig_to_samp)
-          n.summands.flat_map { |m| gains[samps[m]] == 1 ? strip_wires(m, depth + 1) : [] }
+        def slot_number?(n, nm) = slot_value(n, nm).is_a?(Numeric)
+
+        def slot_number(n, nm)
+          v = slot_value(n, nm)
+          v.is_a?(Numeric) ? v : 0.0
+        end
+
+        # Has slot +s+ ([node, param, factor]) read cell +k+, exposed at
+        # +exposed+ (the slot's number times factor): straight for a
+        # factor of 1, else through #slot_node.  Notes the mapping on the
+        # node for printing (@slot_cells: { param => [knob, factor,
+        # exposed, written] }).
+        def attach_slot(s, k, exposed)
+          n, nm, f = s
+          map = n.instance_variable_get(:@slot_cells) || n.instance_variable_set(:@slot_cells, {})
+          return if map[nm] # (adopted already: this build's lanes share it)
+
+          w = slot_number(n, nm)
+          map[nm] = [k, f, exposed, w]
+          # (straight where the slot is the exposed number; else the knob's
+          # change lands on this one number, scaled: other numbers added
+          # in the arithmetic stay as written)
+          node = f == 1.0 && w == exposed ? k.get_sampler : slot_node(k, f, exposed, w)
+          n.attach_cell(nm, k, node)
+        end
+
+        # A slot reading cell +k+ scaled by 1 / +f+: `w + (k - exposed) / f`,
+        # as two map nodes, so it is exactly +w+ (the code's number) while
+        # the cell holds +exposed+ (`(env * 1500 + 250) * 2`: the knob 500
+        # sets the 250 as 250 + (knob - 500) / 2).
+        def slot_node(k, f, exposed, w)
+          d = GraphNode::MapNode.new(k.get_sampler, base: -exposed, amount: 1.0, curve: :linear, spelling: :derived, arithmetic: true)
+          GraphNode::MapNode.new(d, base: w, amount: 1.0 / f, curve: :linear, spelling: :derived, arithmetic: true)
+        end
+
+        # An amount's declaration for a linear cable on +param+ (live knobs
+        # M3b, the maintainer's answer: "an amount's range comes from the
+        # span of the parameter it moves"): -span..span of the parameter's
+        # range, widened to hold +amount+; a parameter without a range
+        # guesses (four times the amount).
+        def self.span_param(param, amount)
+          r = param&.magnitude_range
+          m = r ? (r.end - r.begin).abs : 0.0
+          m = [amount.abs * 4, 1.0].max unless m.finite? && m > 0
+          m = amount.abs if amount.abs > m
+          MB::Sound::Param.declare(:amount, (-m..m).at(amount))
+        end
+
+        # A level's declaration (a wire into a sum on an audio input): 0..2,
+        # widened to hold +level+ (-2..2 for a wire subtracted).
+        def self.level_param(level)
+          m = [2.0, level.abs].max
+          MB::Sound::Param.declare(:level, ((level < 0 ? -m : 0.0)..m).at(level))
+        end
+
+        # The amount's declaration for map node +m+ on +param+ (a cable
+        # written with `around` or `at`): for a pitch curve, plus or minus
+        # the parameter's span in octaves; for a linear one, its span (see
+        # .span_param); dB as the map node declares it.  nil keeps the
+        # map node's own.
+        def self.amount_param(param, m)
+          a = m.amount
+          return nil unless a.is_a?(Numeric) && param
+          r = param.magnitude_range or return nil
+          case m.curve
+          when :pitch
+            return nil unless r.begin > 0 && r.end > r.begin
+            o = Math.log2(r.end / r.begin)
+            o = a.abs if a.abs > o
+            MB::Sound::Param.declare(:amount, (-o..o).at(a))
+          when :linear then span_param(param, a)
+          end
+        end
+
+        # The levels on +node+'s audio inputs (live knobs M3, M3b; plan.md
+        # section 1: "into an audio input, a cable is a level on that
+        # input's mixer strip"): a sum into an input that isn't a declared
+        # parameter (a Strip) gives each wire a level cell,
+        # <key>/<input>/<wire>.level (:"lead/lp4/input/saw.level"), at 1
+        # where the code wrote none (printing nothing while at 1).
+        def adopt_strip(node, key, kind, done, replan, split)
+          node.sources.each do |input, src|
+            next if node.declared.key?(input)
+            a = affine_root(src) or next
+            next if done.key?(a)
+            adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true)
+          end
         end
 
         # A map node not driving any declared parameter: its base and
@@ -771,7 +952,7 @@ module MB
 
         # The word naming a cable by its source: the source's DSL call
         # (env, keytrack, lfo), else its class's word.
-        def self.source_word(src)
+        def self.source_word(src, depth = 0)
           n = GraphNode.climb_tee_tree(src)
           # (a knob through arithmetic, `300 + bright * 2000`: a macro's
           # cable, named by the knob's leaf; live knobs M3)
@@ -780,6 +961,14 @@ module MB
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?
+          if w.nil? || w.match?(/\A(\*|\+|-|\/|\*\*)\z/)
+            # (a product or power of signals, `env * velocity`, `2 ** x`: named
+            # by its first signal, live knobs M3b; never by its operator)
+            first = (n.respond_to?(:sources) ? n.sources.values : []).find { |x|
+              x.respond_to?(:sample) && !GraphNode.climb_tee_tree(x).is_a?(GraphNode::Constant)
+            }
+            return source_word(first, depth + 1) if first && !first.equal?(src) && depth < 8
+          end
           w || word_of(n)
         end
 

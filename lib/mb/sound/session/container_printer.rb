@@ -133,11 +133,11 @@ module MB
         # in place (see #to_ruby): each declared parameter whose cell this
         # container made, where the call takes it.
         def print_values(o, c)
-          # (`x * a` composed into `x * a + b`: its amount is the composed
-          # node's; live knobs M3)
-          o = o.composed_into if o.is_a?(GraphNode::MapNode) && o.composed_into && c.name == :*
+          return c if o.is_a?(PrintedCall)
+          if (o.is_a?(GraphNode::MapNode) || o.is_a?(GraphNode::Strip)) && arithmetic_print?(o)
+            return print_arithmetic(o, c)
+          end
           return c unless o.is_a?(GraphNode::Declared) && o.container_path&.to_s&.start_with?("#{@name}/")
-          return print_arithmetic(o, c) if o.is_a?(GraphNode::MapNode) && o.arithmetic?
 
           args = c.args.dup
           kwargs = c.kwargs.dup
@@ -184,39 +184,166 @@ module MB
           changed ? c.dup.tap { |d| d.args = args; d.kwargs = kwargs } : c
         end
 
-        # The recorded operator or plain `at(lo..hi)` +c+ of map node +o+
-        # (written arithmetic, live knobs M3) with its cells' values in
-        # place: `* a` its amount, `+ b` and `- b` its base, `at(lo..hi)`
-        # its base minus and plus its amount.
+        # True if written arithmetic +o+ (a map node of an operator or a
+        # plain `at`, a strip) has a number this container holds as a cell,
+        # through the strips and map nodes it went into (see #value_of).
+        def arithmetic_print?(o)
+          return false if o.is_a?(GraphNode::MapNode) && !(o.arithmetic? && o.curve == :linear) && o.spelling != :ops
+          f = final_of(o)
+          f[0].instance_variable_get(:@slot_cells)&.any? { |_, m| m[0].cell&.container.equal?(self) } ||
+            (f[0].is_a?(GraphNode::Declared) && f[0].container_path&.to_s&.start_with?("#{@name}/"))
+        end
+
+        # The node +o+'s numbers went into (a strip it is a wire of, the map
+        # node `x * a + b` composed into) and the parameter mapping there
+        # ({ param => [param there, factor] }).
+        def final_of(o)
+          map = nil
+          n = o
+          16.times do
+            nxt, names = if n.respond_to?(:folded_into) && n.folded_into
+                           [n.folded_into, n.folded_names]
+                         elsif n.is_a?(GraphNode::MapNode) && n.composed_into
+                           [n.composed_into, { amount: [:amount, 1.0], base: [:base, 1.0] }]
+                         end
+            break unless nxt
+            map = map.nil? ? names : map.to_h { |k, (nm, fc)| names.key?(nm) ? [k, [names[nm][0], fc * names[nm][1]]] : [k, [nm, fc]] }
+            n = nxt
+          end
+          [n, map]
+        end
+
+        # The number +o+'s parameter +name+ stands for now (the code's
+        # number with this container's turns in it), or nil where no cell
+        # of this container holds it.
+        def value_of(o, name)
+          n, map = final_of(o)
+          fc = 1.0
+          if map
+            m = map[name] or return nil
+            name, fc = m
+          end
+          slot = n.instance_variable_get(:@slot_cells)&.[](name)
+          if slot
+            k, f, exposed, w = slot
+            return nil unless k.cell&.container.equal?(self) || k.cell.nil?
+            v = k.latest_value
+            v = f == 1.0 && w == exposed ? v : w + (v - exposed) / f
+            return v * fc
+          end
+          v = print_value(n, name)
+          v && v * fc
+        end
+
+        # The recorded operator, sum, or plain `at(lo..hi)` +c+ of written
+        # arithmetic +o+ with its numbers as they play now: `* a` an amount
+        # or a level, `+ b` and `- b` a base or an offset, `at(lo..hi)` its
+        # base minus and plus its amount, a wire written without a level
+        # with one (`+ lfo * 0.5`) once it isn't 1, and a number the code
+        # didn't write (the knob of `env * 1500` alone) added after.
         def print_arithmetic(o, c)
           num = ->(v) { v.is_a?(Float) && v == v.round && v.abs < 1e15 ? v.round : MB::M.sigfigs(v, 6) }
-          case c.name
-          when :at
-            b = print_value(o, :base)
-            a = print_value(o, :amount)
-            return c if b.nil? && a.nil?
-            b ||= o.base
-            a ||= o.amount
-            return c unless b.is_a?(Numeric) && a.is_a?(Numeric)
-            r = c.args.first
-            return c if r.is_a?(Range) && written_same?(r.begin, b - a) && written_same?(r.end, b + a)
-            c.dup.tap { |d| d.args = [num.(b - a)..num.(b + a)] }
-          when :*, :+, :-
-            r = c.receiver
-            if c.args.length == 1 && r.is_a?(GraphNode::Constant) && r.instance_variable_get(:@coerced_number)
-              # (a number on the left, `250 + env * 1500`: the receiver)
-              v = print_value(o, c.name == :* ? :amount : :base) or return c
-              return c if written_same?(r.constant, v)
-              return c.dup.tap { |d| d.receiver = GraphNode::Constant.new(num.(v), sample_rate: r.sample_rate) }
-            end
-            return c unless c.args.length == 1 && c.args[0].is_a?(Numeric)
-            v = print_value(o, c.name == :* ? :amount : :base) or return c
-            v = -v if c.name == :-
-            return c if written_same?(c.args[0], v)
-            c.dup.tap { |d| d.args = [num.(v)] }
-          else
-            c
+          c = case c.name
+              when :at
+                b = value_of(o, :base)
+                a = value_of(o, :amount)
+                return c if b.nil? && a.nil?
+                b ||= o.base
+                a ||= o.amount
+                return c unless b.is_a?(Numeric) && a.is_a?(Numeric)
+                r = c.args.first
+                return c if r.is_a?(Range) && written_same?(r.begin, b - a) && written_same?(r.end, b + a)
+                return c.dup.tap { |d| d.args = [num.(b - a)..num.(b + a)] }
+              when :*, :+, :-
+                print_operator(o, c, num)
+              else
+                c
+              end
+          extra_offset(o, c, num)
+        end
+
+        def print_operator(o, c, num)
+          r = c.receiver
+          if c.args.length == 1 && r.is_a?(GraphNode::Constant) && r.instance_variable_get(:@coerced_number) && o.is_a?(GraphNode::MapNode)
+            # (a number on the left, `250 + env * 1500`, `2000 - x`: the receiver)
+            v = value_of(o, c.name == :* ? :amount : :base) or return c
+            return c if written_same?(r.constant, v)
+            return c.dup.tap { |d| d.receiver = GraphNode::Constant.new(num.(v), sample_rate: r.sample_rate) }
           end
+          return c unless c.args.length == 1
+          arg = c.args[0]
+          if arg.is_a?(Numeric)
+            v = if o.is_a?(GraphNode::Strip)
+                  value_of(o, :offset)
+                else
+                  value_of(o, c.name == :* ? :amount : :base)
+                end
+            return c if v.nil?
+            v = -v if c.name == :-
+            return c if written_same?(arg, v)
+            return c.dup.tap { |d| d.args = [num.(v)] }
+          end
+          return c unless o.is_a?(GraphNode::Strip) && %i[+ -].include?(c.name)
+
+          # (a sum's wires written without a number: their levels, printed
+          # once they aren't 1)
+          wires = o.wires
+          d = c
+          ri = wires.index { |w| w.equal?(arg) }
+          if ri
+            lv = value_of(o, :"level[#{ri}]")
+            lv = -lv if lv && c.name == :-
+            d = d.dup.tap { |x| x.args = [PrintedCall.scaled(arg, num.(lv), c)] } if lv && !same?(lv, 1.0)
+          end
+          li = wires.index { |w| w.equal?(r) }
+          if li
+            lv = value_of(o, :"level[#{li}]")
+            d = d.dup.tap { |x| x.receiver = PrintedCall.scaled(r, num.(lv), c) } if lv && !same?(lv, 1.0)
+          end
+          d
+        end
+
+        # A number the container added that the code didn't write (the knob
+        # of `env * 1500` alone, a sum of cables' offset), printed after the
+        # call once it isn't 0.
+        def extra_offset(o, c, num)
+          return c unless o.instance_variable_get(:@slot_cells)
+          name = o.is_a?(GraphNode::Strip) ? :offset : :base
+          return c if o.is_a?(GraphNode::Strip) ? (c.name == :+ && c.args[0].is_a?(Numeric)) : (c.name != :*)
+          return c if o.is_a?(GraphNode::Strip) && !o.instance_variable_get(:@slot_cells).key?(:offset)
+          return c if o.respond_to?(:folded_into) && o.folded_into
+          return c if o.is_a?(GraphNode::Strip) && o.offset_at != o.wires.length
+          v = value_of(o, name)
+          return c if v.nil? || same?(v, 0.0)
+          v.negative? ? PrintedCall.wrap(c, :-, num.(-v)) : PrintedCall.wrap(c, :+, num.(v))
+        end
+
+        # A stand-in for printing only (never sampled): a recorded call
+        # the code didn't make, `lfo * 0.5` for a wire whose level was
+        # turned, `env * 1500 + 300` for a knob the code didn't write.
+        class PrintedCall
+          include GraphNode
+
+          # +node+ * +v+ as a printed operand.
+          def self.scaled(node, v, like)
+            make(like.dup.tap { |d| d.receiver = node; d.name = :*; d.args = [v]; d.kwargs = {}; d.block = nil })
+          end
+
+          # Call +c+ (as written) followed by +op+ +v+.
+          def self.wrap(c, op, v)
+            inner = make(c)
+            c.dup.tap { |d| d.receiver = inner; d.name = op; d.args = [v]; d.kwargs = {}; d.block = nil }
+          end
+
+          def self.make(call)
+            pc = allocate
+            pc.instance_variable_set(:@graph_recipe, GraphNode::Recipe::Record.new(pc, call))
+            pc
+          end
+
+          def sample(_count) = raise('a printed call is never sampled')
+          def sample_rate = 48000.0
+          def sources = {}
         end
 
         # The value to print for +o+'s parameter +name+ (its cell's, a
