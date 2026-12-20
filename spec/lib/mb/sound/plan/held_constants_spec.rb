@@ -67,7 +67,9 @@ RSpec.describe('Plan: held Constants read as their numbers', :aggregate_failures
   end
 
   it 'filters with an SVF at the cutoff and quality doubles, planned and unplanned' do
-    input = Numo::SFloat.cast(Numo::DFloat.new(3072).rand(-1, 1))
+    # (longer than plan:full's block sweep, 5166 samples: an input that ends
+    # mid-sweep leaves a block unfused)
+    input = Numo::SFloat.cast(Numo::DFloat.new(8192).rand(-1, 1))
     graph = -> { MB::Sound::ArrayInput.new(data: [input], sample_rate: 48000).filter(:lowpass, cutoff: 812.3, quality: 0.37) }
     g = graph.()
     f = g.instance_variable_get(:@base_filter)
