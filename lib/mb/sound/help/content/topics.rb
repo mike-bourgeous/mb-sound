@@ -2308,9 +2308,16 @@ module MB
         the keys pane shows the last one (`in D2 38 v64 ch1 ...`);
         `ui.show :midi_events` is a MIDI monitor (every event with its time
         to the millisecond, the time since the one before, names, and
-        bytes; clock and sensing summarized; Enter on it, then Space
-        pauses and the arrows scroll back).  MIDI
-        input is read once a track is armed or `midi` is opened.
+        bytes; Enter on it, then Space pauses and the arrows scroll
+        back).  MIDI input is read once a track is armed or `midi` is
+        opened.  Clock, active sensing, and MIDI time code are dropped
+        as they arrive (nothing follows an outside clock), so takes never
+        hold them; bin/midi/midi_events.rb shows them.  A port sending
+        more than a MIDI cable can (a MIDI loop) gets one line naming it
+        and its rate, and the console saves what was going on (pw-dump,
+        debug_dump, its history) to tmp/flood/ once.  Words naming the
+        same port (`arm :pad, input: 'Launchkey'` and `surface
+        'Launchkey MK3'`) share one input.
 
         RPNs and NRPNs (controllers 101/100 and 99/98 choosing a
         parameter, 6 and 38 its 14-bit value) are decoded into one value
@@ -2799,7 +2806,8 @@ module MB
         as their official names: `saw` as `ramp`), and `ruby :bass` prints
         what a name plays: a player's graph, a track's line as `ruby set`
         has it (a bus's, a knob's, a rack's too); `save` writes a
-        graph document (or the whole set) and never replaces one (`save!`
+        graph document (or the whole set: `save :gig, set`, or `set.save
+        :gig` as `take.save` saves a take) and never replaces one (`save!`
         does; `bump: true` saves `:name_v2`; `tags:` and `about:` describe
         it for `find`), `preset` loads one with new inputs and params.
         `save :warm_reese, :bass` keeps the library instrument track :bass

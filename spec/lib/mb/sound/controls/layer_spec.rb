@@ -156,6 +156,48 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       expect(s.controls.bindings).to eq([])
       expect(k.cc).to be_nil
     end
+
+    # (knobs-fixes-1, his note 6: the sound pane's l key started `learn
+    # :"lead/env/attack"`, which waited unseen and bound a KRONOS slider
+    # moved 44 s later: "env attack seemed to auto-bind")
+    it 'stops a learn nothing took within LEARN_WAIT seconds of frames, saying so, and binds nothing after' do
+      s = new_session
+      said = []
+      s.define_singleton_method(:controls_say) { |t| said << t }
+      expect(MB::Sound::Controls::Layer::LEARN_WAIT).to eq(30)
+      stub_const('MB::Sound::Controls::Layer::LEARN_WAIT', 2) # (the wait, short enough to render)
+      wait = MB::Sound::Controls::Layer::LEARN_WAIT
+      s.knob(:cut, 0.5, smooth: 0)
+      s.learn(:cut)
+      s.midi_in.input = device_input(ev.cc_raw(74, 100, time: Rational(wait + 2)))
+      render(s, ((wait + 1) * 48000).round)
+      expect(s.controls.learning).to be_nil
+      expect(said.grep(/learn :cut: no panel control moved within #{wait} s, so it stopped/).length).to eq(1)
+      render(s, 2 * 48000)
+      expect(s.controls.binding(:cut)).to be_nil # (the slider moved after the wait binds nothing)
+
+      t = new_session
+      t.knob(:cut, 0.5, smooth: 0)
+      t.learn(:cut)
+      t.midi_in.input = device_input(ev.cc_raw(74, 100, time: Rational(wait - 1)))
+      render(t, ((wait + 1) * 48000).round)
+      expect(t.controls.binding(:cut).to_ruby).to eq('assign :cut, cc: 74, channel: 1') # (within the wait: learned)
+    end
+
+    it 'shows the learn waiting on the status row (the transport pane)' do
+      draw = ->(**f) {
+        grid = MB::Term::Cells.new(100, 1)
+        MB::Sound::UI::Panes::Transport.new.draw(MB::Sound::UI::Canvas.new(grid, 0, 0, 100, 1), MB::Sound::UI::Snapshot.fake(**f), {})
+        grid.to_text(:none).lines.first.to_s
+      }
+      expect(draw.(learning: :"lead/env/attack")).to include('learning lead/env/attack')
+      expect(draw.()).not_to include('learning')
+      s = new_session
+      s.knob(:cut, 0.5)
+      s.learn(:cut)
+      render(s, 1600)
+      expect(s.controls.learning).to eq(:cut) # (what the snapshot reads)
+    end
   end
 
   describe 'set documents' do

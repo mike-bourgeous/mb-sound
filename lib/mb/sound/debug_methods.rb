@@ -22,8 +22,9 @@ module MB
       # plain take if that fails), the other files the state around it.
       #
       # An installed gem writes to the user data directory's tmp/debug/
-      # instead (Internal.scratch_dir).
-      def debug_dump(dir = nil, exception: nil)
+      # instead (Internal.scratch_dir).  +quiet+ leaves out the "Wrote"
+      # line (MIDI::FloodCapture prints its own).
+      def debug_dump(dir = nil, exception: nil, quiet: false)
         dir ||= File.join(Internal.scratch_dir('debug'), Time.now.strftime('%Y%m%d_%H%M%S'))
         FileUtils.mkdir_p(File.join(dir, 'graphs'))
         session = Session.existing
@@ -72,7 +73,7 @@ module MB
         part.('threads.txt') do
           Thread.list.map { |t| "#{t.name || t.inspect} (#{t.status})\n  #{(t.backtrace || []).first(30).join("\n  ")}" }.join("\n\n")
         end
-        puts "Wrote #{dir}"
+        puts "Wrote #{dir}" unless quiet
         dir
       end
     end

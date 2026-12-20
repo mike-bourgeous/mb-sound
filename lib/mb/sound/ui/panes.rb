@@ -250,7 +250,16 @@ module MB
                 state[:queue] = "#{(s.queue * 1000.0 / s.sample_rate).round} ms".freeze
               end
               x = c.text(x, 0, -'  queue ', :dim)
-              c.text(x, 0, state[:queue], :warn)
+              x = c.text(x, 0, state[:queue], :warn)
+            end
+            # (a learn waiting for a panel control: knobs-fixes-1, a learn
+            # the sound pane's l key started waited unseen)
+            if (l = s.learning)
+              unless state[:learning_of].equal?(l)
+                state[:learning_of] = l
+                state[:learning] = "  learning #{l}".freeze
+              end
+              c.text(x, 0, state[:learning], :warn)
             end
           end
         end

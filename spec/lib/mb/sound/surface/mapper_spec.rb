@@ -52,6 +52,50 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(side.calls.last).to eq([:level, 0.5])
   end
 
+  # (knobs-fixes-1, his "it is very quiet" on Linux: fader 8 is the
+  # listening level; nothing put it back after the setup's snapshot or a
+  # console change, so his first touch set the level where it rested)
+  describe 'the master fader and the listening level' do
+    it 'follows the listening level whatever set it, at the next poll' do
+      mapper
+      at(11.0)
+      sent.clear
+      side.level_position = 0.3 # (a console monitor_gain, the volume keys)
+      at(11.2)
+      expect(model.value(:fader8)).to eq(0.3)
+      expect(sent.select { |id, w, _| id == :fader8 && w == :value }.map(&:last)).to eq([0.3])
+      at(11.4)
+      expect(sent.count { |id, _, _| id == :fader8 }).to eq(1) # (once)
+    end
+
+    it 'puts fader 8 back at the level after a snapshot answered with the old position (the setup)' do
+      mapper
+      at(11.0)
+      sent.clear
+      model.expect_snapshot(0.3)
+      model.input(:fader8, :value, 0.2) # (the unit's old position, answered after the level went out)
+      at(11.4) # (the snapshot's window ends)
+      at(11.6)
+      expect(model.value(:fader8)).to eq(0.8)
+      expect(sent.select { |id, w, _| id == :fader8 && w == :value }.map(&:last)).to eq([0.8])
+      expect(side.calls).not_to include([:level, 0.2]) # (a snapshot is no move)
+    end
+
+    it 'prints one line per fader-8 gesture, GAP after its last move, and one per DIM press' do
+      mapper
+      at(11.0)
+      [0.5, 0.55, 0.6].each_with_index { |v, i| at(11.0 + i * 0.05); model.input(:fader8, :value, v) }
+      at(11.5)
+      expect(out.grep(/listening level/)).to eq([])
+      at(11.8)
+      expect(out.grep(/listening level/)).to eq(['surface: listening level 0.60 (fader 8)'])
+      at(13.0)
+      expect(out.grep(/listening level/).length).to eq(1)
+      press(:lower8)
+      expect(out.grep(/listening level/).last).to match(/\(DIM on\)/)
+    end
+  end
+
   # (surface-friction-2: every gesture on a param that couldn't turn
   # printed the same "No knob ..." and its did-you-mean in the console)
   it 'says an error from a move once per param and cause, again after a page change, never raising into the link' do

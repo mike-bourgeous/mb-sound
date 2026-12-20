@@ -1084,7 +1084,7 @@ module MB
 
           def key_learn(state)
             cell = picked(state) or return no_knob_note
-            [*flush(state), PaneKeys::Run["learn #{cell[0].inspect}", "learn #{cell[0]}: turn a controller"]]
+            [*flush(state), PaneKeys::Run["learn #{cell[0].inspect}", "learn #{cell[0]}: move a panel control within #{Controls::Layer::LEARN_WAIT} s"]]
           end
 
           # The tuner a step back (+event+ :back or :restart), its screen

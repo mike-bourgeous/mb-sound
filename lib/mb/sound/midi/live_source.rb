@@ -101,7 +101,9 @@ module MB
           raise ArgumentError, "Unknown MIDI timing #{timing.inspect} (#{TIMINGS.join(', ')})" unless TIMINGS.include?(@timing)
 
           @owned = input.nil?
-          @input = input || Input.new(connect: connect, **input_options)
+          # (a source opened by name shares its port with every other
+          # opener of that source: Input::Share)
+          @input = input || Input.shared(connect: connect, **input_options)
           @output = output
           if latency
             latency = Length.seconds(latency)
@@ -122,12 +124,44 @@ module MB
           @latency = nil
           @read_length = 0r
           @frames = nil
+          @timing_carry = 0 # (see #drop_timing)
+          @flood_from = nil # (see #check_flood)
+          @flood_count = 0
+          @flood_dropped = 0
+          @flood_timing = 0
+          @flood_warned = false
 
           @node_type_name = 'MIDI Live'
         end
 
         # Frames #keep_frames! keeps at most (the oldest drop).
         MAX_FRAMES = 4096
+
+        # Messages a second (timing messages the input dropped included)
+        # above which the source warns once that its port is flooded (see
+        # #check_flood): more than a MIDI cable carries (31,250 baud: about
+        # 3,100 single-byte messages a second), so only a loop or a device
+        # in trouble reaches it (midi-clock-flood-1: a loop sent 12,000
+        # clocks a second).
+        FLOOD_RATE = 4000
+
+        # Timing messages a second (clock, active sensing, MIDI time code)
+        # above which the port counts as flooded too: clock at ten times
+        # 300 BPM is 1,200 a second (24 a beat); MIDI time code runs at 120
+        # quarter frames a second, active sensing at about 3.
+        TIMING_FLOOD_RATE = 1200
+
+        # True once this source has warned of a flood (see FLOOD_RATE).
+        attr_reader :flood_warned
+
+        class << self
+          # Called (on the render thread) with the detector's numbers when
+          # a source floods (#check_flood: :port, :rate, :timing, :total,
+          # :span, :time); returns the folder a capture will be written to,
+          # or nil.  The console's MIDI::FloodCapture.install! sets it;
+          # nil (the default) saves nothing.
+          attr_accessor :on_flood
+        end
 
         # Starts keeping each message's JACK frame (the input's own 32-bit
         # stamp, when it has frame times) for #take_frame: for logs of what
@@ -234,6 +268,8 @@ module MB
         def read_events(from, to)
           @read_length = to - from if @timing == :asap
           raw = @closed ? [] : @input.read_raw
+          check_flood(to, raw.length) unless @flood_warned
+          raw = drop_timing(raw)
           stamp(raw, from, to).each_with_index do |time, idx|
             time = @last_time if @last_time && time < @last_time
             @last_time = time
@@ -253,6 +289,81 @@ module MB
 
           count = @pending.bsearch_index { |e| e.time >= to } || @pending.length
           @pending.shift(count)
+        end
+
+        # Counts +count+ messages read before stream time +to+ and, once a
+        # second of stream time, the timing messages the input dropped
+        # (MIDI::Input#timing_dropped), warning once if they came faster
+        # than FLOOD_RATE (or the timing ones faster than
+        # TIMING_FLOOD_RATE), naming the port, and calling .on_flood
+        # (the console saves the state of things: MIDI::FloodCapture):
+        # a clock flood is dropped
+        # cheaply, but whatever floods the port is worth fixing at its
+        # source (a MIDI loop).  An offline render runs faster than real
+        # time, so it can only underestimate the rate.
+        def check_flood(to, count)
+          if @flood_from.nil?
+            @flood_from = to
+            @flood_dropped = timing_dropped
+            return
+          end
+          @flood_count += count
+          span = to - @flood_from
+          return if span < 1
+
+          dropped = timing_dropped
+          timing = dropped - @flood_dropped + @flood_timing
+          total = @flood_count + dropped - @flood_dropped
+          rate = total / span
+          @flood_from = to
+          @flood_count = 0
+          @flood_timing = 0
+          @flood_dropped = dropped
+          return if rate <= FLOOD_RATE && timing / span <= TIMING_FLOOD_RATE
+
+          @flood_warned = true
+          port = @input.respond_to?(:port) ? @input.port : @input.to_s
+          share = timing > 0 ? ", #{(100r * timing / total).round}% of them clock or other timing messages (dropped)" : ''
+          # (the console's capture, on a thread of its own: .on_flood)
+          dir = self.class.on_flood&.call(port: port, rate: rate, timing: timing, total: total, span: span, time: to)
+          saved = dir ? "  Saving what was going on (pw-dump, debug_dump, console history) to #{dir}" : ''
+          warn "MIDI input #{port} is receiving #{rate.round} messages a second#{share}: a MIDI loop?  bin/midi/midi_events.rb shows what arrives.#{saved}"
+        end
+
+        # Timing messages the input dropped so far (0 for an input that
+        # doesn't count them).
+        def timing_dropped
+          @input.respond_to?(:timing_dropped) ? @input.timing_dropped.to_i : 0
+        end
+
+        # +raw+ without timing messages (clock, active sensing, MIDI time
+        # code; MIDI::Input.timing_message?) unless the input keeps them
+        # (MIDI::Input#realtime?): MIDI::Input's C readers drop them as they
+        # arrive, and this drops them from stand-ins (anything else with
+        # #read_raw) before any per-message work.  An RtMidi-style input's
+        # dropped deltas carry into the next kept message's, so kept times
+        # stay exact.
+        def drop_timing(raw)
+          return raw if raw.empty? || (@input.respond_to?(:realtime?) && @input.realtime?)
+
+          i = 0
+          i += 1 while i < raw.length && !Input.timing_message?(raw[i][1])
+          return raw if i == raw.length && @timing_carry == 0
+
+          deltas = !@input.frame_times?
+          kept = []
+          raw.each do |stamp, bytes|
+            if Input.timing_message?(bytes)
+              @timing_carry += stamp if deltas
+              @flood_timing += 1 unless @flood_warned
+            elsif @timing_carry != 0
+              kept << [stamp + @timing_carry, bytes]
+              @timing_carry = 0
+            else
+              kept << [stamp, bytes]
+            end
+          end
+          kept
         end
 
         # Stream times (Rationals, before the late and monotonic clamps) for

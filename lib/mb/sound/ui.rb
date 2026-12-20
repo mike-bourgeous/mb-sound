@@ -577,13 +577,23 @@ module MB
       # Runs console +code+ for a UI action (KEYS mode's Enter capture,
       # step entry's swap) in +session+'s context, as a line of the
       # console's take when that take records +session+, so a replay of
-      # the take repeats it where it landed.  Returns the result.
-      def self.run_line(code, session)
+      # the take repeats it where it landed.  +from+ says what ran it
+      # ('surface', 'ui key l'; the take saves it as a comment: Take::Line).
+      # Within .from_key (a screen key's action) it is that key's.  Returns
+      # the result.
+      def self.run_line(code, session, from: nil)
         take = Take.active
         b = Take.console_binding
+        from ||= Session.context&.line_from
         Session.with_context(session: session) do
-          take&.session_ok?(session) ? take.line(code, b) : b.eval(code, '(ui)', 1)
+          take&.session_ok?(session) ? take.line(code, b, from: from) : b.eval(code, '(ui)', 1)
         end
+      end
+
+      # Runs the block with .run_line's lines marked as from +text+ ('ui
+      # key l': a screen key's action), on this thread.
+      def self.from_key(text, &block)
+        Session.with_context_fields(line_from: text, &block)
       end
 
       # Where +error+ came from in the user's code (see

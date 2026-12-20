@@ -9,6 +9,8 @@ end
 require_relative 'midi/marks'
 require_relative 'midi/connection_wait'
 require_relative 'midi/input'
+require_relative 'midi/input_share'
+require_relative 'flood_capture'
 require_relative 'midi/output'
 require_relative 'midi/feedback'
 require_relative 'midi/bridge'

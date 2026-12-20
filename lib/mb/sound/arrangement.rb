@@ -305,6 +305,14 @@ module MB
       # DemoMethods), or nil.
       attr_accessor :demo_document
 
+      # Saves this set as preset +name+: `set.save :gig` is `save :gig,
+      # set` (GraphIOMethods#save: the same file, messages, options, and
+      # return), beside `take.save` (the maintainer's Linux test of M2/M3,
+      # note 10: "set.save would mirror take.save").
+      def save(name, **opts)
+        MB::Sound.save(name, self, **opts)
+      end
+
       # The tracks (a Hash from name to Track).
       def tracks
         @mutex.synchronize { @tracks.dup }
@@ -587,18 +595,11 @@ module MB
         # (the strip's level and pan: Session::Faders, as the commands set them)
         @session.level(name, level) unless level.nil?
         @session.pan(name, pan) unless pan.nil?
-        # (a redefined instrument: its container keeps the edits a re-run
-        # keeps and says what it couldn't; live knobs M1a)
-        # A new instrument (or other settings given on its line) starts its
-        # knobs at its own values (the maintainer, 2026-10-30: "Always
-        # reset"), so its cells' definition is the new one, said nowhere
-        # (live knobs M1b: every track is a container).
-        # (its inner numbers' new values land with the new instrument, as
-        # its param knobs do: TrackKnobs' landings; live knobs M3b)
-        box = old && (patch || entry) && @session.container_track(name)
-        box.reset!.each { |k, v| landings[k] = v unless landings.key?(k) } if box && reset
+        # (a new instrument's cells start at its numbers, turned where it
+        # lands in its command: Container#reset!)
+        cells = reset && old ? @session.container_track(name) : nil
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
-          defer.call { change_instrument(tr, entry, before, landings, carry: !reset, unread: unread) }
+          defer.call { change_instrument(tr, entry, before, landings, carry: !reset, unread: unread, cells: cells) }
         elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           # A redefined patch block rebuilds the playing graph, carrying its
           # state where it can and spilling over the rest (carry-1; the
@@ -612,15 +613,27 @@ module MB
           # step (fix-undo-stop-slot, SessionFuzz seed 790005): undo puts
           # its patch back instead of reaching past it to the command
           # before (there, a stop, so a later `resume` warned)
-          @session.command("track #{name.inspect} redefined") { @session.note_undo_extra(self, before, undo_state); drop_track_knobs(name, unread) } if before && old
+          @session.command("track #{name.inspect} redefined") {
+            cells&.reset!&.land(@session)
+            @session.note_undo_extra(self, before, undo_state)
+            drop_track_knobs(name, unread)
+          } if before && old
           take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
         end
-        # (a track design didn't open: its panel's knobs are TrackKnobs' to
-        # carry, said nowhere; its inner numbers follow the re-run rules;
-        # live knobs M3b)
-        if box && !reset
-          if box.inner then Session::Container.say(box.rerun!(panel: @session.designed_track?(name) ? nil : :carry))
-          else box.sync!
+        # (a redefined instrument: its container keeps the edits a re-run
+        # keeps and says what it couldn't; live knobs M1a)
+        # A new instrument (or other settings given on its line) starts its
+        # knobs at its own values (the maintainer, 2026-10-30: "Always
+        # reset"), so its cells' definition is the new one, said nowhere
+        # (live knobs M1b: every track is a container).
+        if old && (patch || entry) && (c = @session.container_track(name))
+          # (an undesigned track's panel is its knobs, whose values
+          # TrackKnobs carries: the cells only learn the new code's numbers;
+          # a track design didn't open keeps its panel's values that way
+          # while its inner numbers follow the re-run rules, live knobs M3b)
+          if reset then c.reset! unless cells # (else in the command above)
+          elsif c.inner then Session::Container.say(c.rerun!(panel: @session.designed_track?(name) ? nil : :carry))
+          else c.sync!
           end
         end
         name
@@ -801,12 +814,14 @@ module MB
       # The same instrument again (a new version of a fit patch, retune;
       # InstrumentPatch.same_instrument?) carries the running state where
       # it maps (+carry:+), as a redefined patch block does; another one
-      # spills.
-      def change_instrument(tr, entry, before, landings = {}, carry: false, unread: [])
+      # spills.  +cells+, the track's Container for a new instrument,
+      # turns its cells to the new numbers there too (Container#reset!).
+      def change_instrument(tr, entry, before, landings = {}, carry: false, unread: [], cells: nil)
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
           c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: carry, spill: true)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
           landings.each { |k, v| @session.turn(k.name, v, start_time: time, build: true) unless v == k.value }
+          cells&.reset!&.land(@session, time)
           @session.note_undo_extra(self, before, undo_state)
           drop_track_knobs(tr.name, unread)
         }

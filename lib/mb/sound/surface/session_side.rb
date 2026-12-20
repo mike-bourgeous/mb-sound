@@ -48,6 +48,10 @@ module MB
         # in dB.
         LEVEL_FLOOR_DB = -48.0
 
+        # What a take says ran the surface's lines (Take::Line#from; its
+        # gestures' turns, its keys' actions): `# from: surface`.
+        FROM = 'surface'
+
         # +session+: a Session (default: the current one, read at each call).
         def initialize(session = nil)
           @session = session
@@ -324,7 +328,7 @@ module MB
             if binding.entry && !v.nil?
               UI::Inspect.write(session, binding.entry, v)
             else
-              UI.run_line(binding.bind, session)
+              UI.run_line(binding.bind, session, from: FROM)
             end
           end
           kn = binding.bind_knob
@@ -439,7 +443,7 @@ module MB
           return nil unless code
 
           before = k&.latest_value
-          UI.run_line(code, session)
+          UI.run_line(code, session, from: FROM)
           # (a build knob's turn waits for the launch point: #pending_value)
           if v && k && k.latest_value == before
             to = Float(UI::TurnGesture.number(v))
@@ -576,7 +580,7 @@ module MB
 
         # Runs console Ruby +code+ as the screen runs a pane's line
         # (journaled where the command is).  Returns its result.
-        def run(code) = UI.run_line(code, session)
+        def run(code) = UI.run_line(code, session, from: FROM)
 
         # The library entry track +track+ plays, or nil.
         def entry(track) = Library::TrackSound.entry(track, session: session)

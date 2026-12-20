@@ -1912,8 +1912,18 @@ module MB
           # flash at once; sd-ux-fixes-1, the review's #10, where the jump's
           # "AMP amp env" stayed 3.5 s and a build knob got turned as decay)
           @flash = nil if @flash && (r.nil? || (r.is_a?(Array) && r.none?(String))) && hint != (pane.respond_to?(:enter_hint) ? pane.enter_hint(@states[name]) : nil)
-          pane_result(name, r)
+          UI.from_key(key_from(name, action)) { pane_result(name, r) } # (its lines say the key in a take: # from: ui :sound key l)
           sync_mode_arm
+        end
+
+        # What ran a pane key's lines, for a take (Take::Line#from): "ui
+        # :sound key l", the key read back from the pane's keymaps, else
+        # the action's name.
+        def key_from(name, action)
+          pane = @panes[name]
+          maps = [(pane.mode_keymap if pane.respond_to?(:mode_keymap)), (pane.keymap if pane.respond_to?(:keymap))].compact
+          key = maps.lazy.map { |m| m.bindings.key(action) }.find(&:itself)
+          "ui #{name.inspect} #{key ? "key #{key}" : action}"
         end
 
         # What a pane key or tick returned (one or an Array, in order):

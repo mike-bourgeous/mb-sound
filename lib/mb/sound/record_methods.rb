@@ -33,6 +33,16 @@ module MB
       # see #wire).  Returns the :arm journal entries.  Also available as
       # #arm_track.
       def arm(*names, monitor: true, input: nil)
+        # (a MIDI input's name where a track goes: the maintainer's `arm
+        # :pad, 'mioXL Korg KRONOS'`, which said only `No track "mioXL Korg
+        # KRONOS"`; his Linux test of M2/M3, note 14)
+        if input.nil? && (port = names.flatten.find { |n| RecordMethods.input_name?(n) })
+          tracks = names.flatten - [port]
+          return MB::Sound.live_error(ArgumentError.new(
+            "arm: #{port.inspect} names a MIDI input, not a track; the input goes in input: " \
+            "(arm #{tracks.empty? ? ':track' : tracks.map(&:inspect).join(', ')}, input: #{port.inspect})"
+          ))
+        end
         input = Internal.midi_port_text(input, :in) or return nil if input.is_a?(Regexp)
         attach_session_midi(Session.current, input) unless Arrangement::Wire.stream?(input)
         # (the session current after opening live MIDI, which may have
@@ -43,6 +53,16 @@ module MB
         r
       end
       alias arm_track arm
+
+      # True if +name+ is a String naming a MIDI input (MIDI::Ports'
+      # matching, as `input:` finds one) and no track (see #arm).
+      def self.input_name?(name)
+        return false unless name.is_a?(String) && !name.strip.empty?
+        return false if Session.current.arrangement.tracks.key?(name.to_sym)
+        MIDI::Ports.matching(MIDI::Ports.list(:in).reject(&:own), name).any?
+      rescue StandardError
+        false
+      end
 
       # Wires a MIDI stream into track +name+'s instrument at the track's
       # launch point (+on:+, +in:+, +at:+, else its +q:+): the stream

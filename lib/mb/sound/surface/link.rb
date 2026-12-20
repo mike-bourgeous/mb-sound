@@ -31,7 +31,9 @@ module MB
         def initialize(profile, connect, api: nil, run: true, clock: nil)
           @profile = profile
           @clock = clock || -> { MB::U.clock_now }
-          @input = MIDI::Input.new(connect: connect, api: api, from_env: false, max_message: 1 << 20, queue_size: 4096)
+          # (sharing the source's port with the console's live inputs on it:
+          # MIDI::Input::Share)
+          @input = MIDI::Input.shared(connect: connect, api: api, from_env: false, max_message: 1 << 20, queue_size: 4096)
           unless @input.connected_to
             @input.close
             gone = MIDI::Bridge.hubs.find { |h| h['device'] == 'gone' && h['in'].to_s.include?(connect.to_s) }

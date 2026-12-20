@@ -194,6 +194,13 @@ struct midi_input {
 	atomic_size_t read_pos;  // (Ruby's)
 	int wake[2];             // the pipe: [read end, write end], or -1
 	atomic_int wake_pending; // a byte is in the pipe (or about to be)
+
+	// Timing messages (mb_midi_timing_message): dropped here unless kept
+	// (#timing=), counted, and their deltas carried into the next kept
+	// message's, so the kept messages' times stay exact
+	atomic_int drop_timing;
+	atomic_size_t timing;
+	double skipped_delta;    // (RtMidi's thread)
 };
 
 // Copies +n+ bytes into the ring at +pos+ (wrapping).
@@ -225,6 +232,13 @@ static void input_callback(double delta, const unsigned char *message, size_t si
 	if (size == 0) {
 		return;
 	}
+	if (atomic_load_explicit(&in->drop_timing, memory_order_relaxed) && mb_midi_timing_message(message, size)) {
+		in->skipped_delta += delta;
+		atomic_fetch_add_explicit(&in->timing, 1, memory_order_relaxed);
+		return;
+	}
+	delta += in->skipped_delta;
+	in->skipped_delta = 0;
 	size_t wp = atomic_load_explicit(&in->write_pos, memory_order_relaxed);
 	size_t rp = atomic_load_explicit(&in->read_pos, memory_order_acquire);
 	if (size > in->buf_size || in->ring_size - (wp - rp) < RING_HEADER + size) {
@@ -327,8 +341,9 @@ static struct midi_input *get_input(VALUE self)
  * FastMIDI.input_ports), connects to that source and names our port
  * +port_name+; with nil, creates a virtual port named +port_name+ that
  * other programs (DAWs, connection managers) connect to.  +queue_size+
- * messages are buffered between #read calls.  SysEx is received; MIDI
- * clock and active sensing are ignored.  Messages longer than +max_message+
+ * messages are buffered between #read calls.  SysEx is received; timing
+ * messages (MIDI time code, clock, tick, active sensing) are dropped unless
+ * #timing= keeps them.  Messages longer than +max_message+
  * bytes (1 to 16 MiB) are dropped by #read and counted by #dropped.
  */
 static VALUE input_initialize(int argc, VALUE *argv, VALUE self)
@@ -361,6 +376,9 @@ static VALUE input_initialize(int argc, VALUE *argv, VALUE self)
 	}
 	in->buf_size = buf_size;
 	atomic_store(&in->dropped, 0);
+	atomic_store(&in->drop_timing, 1);
+	atomic_store(&in->timing, 0);
+	in->skipped_delta = 0;
 
 	// The ring between RtMidi's thread and #read: +queue+ messages of 64
 	// bytes, and room for one of the longest
@@ -401,7 +419,10 @@ static VALUE input_initialize(int argc, VALUE *argv, VALUE self)
 		rb_raise(cError, "Opening the MIDI input port failed (see RtMidi's message above)");
 	}
 
-	rtmidi_in_ignore_types(device, false, true, true);
+	// (timing messages come through, and input_callback drops them unless
+	// #timing= keeps them: RtMidi's own ignoreTypes can't change while
+	// messages arrive without losing their deltas)
+	rtmidi_in_ignore_types(device, false, false, false);
 	rtmidi_in_set_callback(device, input_callback, in);
 	if (!device->ok) {
 		input_release(in);
@@ -505,6 +526,47 @@ static VALUE input_wake_fd(VALUE self)
 static VALUE input_dropped(VALUE self)
 {
 	return SIZET2NUM(atomic_load(&get_input(self)->dropped));
+}
+
+/*
+ * call-seq:
+ *   timing = keep
+ *
+ * Whether this input keeps timing messages (MIDI time code quarter frames,
+ * clock, tick, active sensing; see mb_midi_timing_message): false (the
+ * default) drops them on RtMidi's thread, counted by #timing_dropped (the
+ * next kept message's delta includes theirs); true keeps them.
+ */
+static VALUE input_set_timing(VALUE self, VALUE keep)
+{
+	atomic_store(&get_input(self)->drop_timing, RTEST(keep) ? 0 : 1);
+	return keep;
+}
+
+/* True if this input keeps timing messages (see #timing=). */
+static VALUE input_timing(VALUE self)
+{
+	return atomic_load(&get_input(self)->drop_timing) ? Qfalse : Qtrue;
+}
+
+/* Timing messages dropped so far (see #timing=). */
+static VALUE input_timing_dropped(VALUE self)
+{
+	return SIZET2NUM(atomic_load(&get_input(self)->timing));
+}
+
+/*
+ * call-seq:
+ *   FastMIDI.timing_message?(bytes) -> true or false
+ *
+ * True if +bytes+ (a String) is a timing message the inputs drop (see
+ * Input#timing=): for the spec comparing MB::Sound::MIDI::Input.timing_message?,
+ * its Ruby mirror.
+ */
+static VALUE fast_midi_timing_message(VALUE self, VALUE bytes)
+{
+	StringValue(bytes);
+	return mb_midi_timing_message((const unsigned char *)RSTRING_PTR(bytes), (size_t)RSTRING_LEN(bytes)) ? Qtrue : Qfalse;
 }
 
 /* The longest message #read returns, in bytes (see Input.new). */
@@ -696,6 +758,7 @@ void Init_fast_midi(void)
 	rb_define_module_function(fast_midi, "compiled_apis", ruby_compiled_apis, 0);
 	rb_define_module_function(fast_midi, "input_ports", ruby_input_ports, 2);
 	rb_define_module_function(fast_midi, "output_ports", ruby_output_ports, 2);
+	rb_define_module_function(fast_midi, "timing_message?", fast_midi_timing_message, 1);
 
 	VALUE input = rb_define_class_under(fast_midi, "Input", rb_cObject);
 	rb_define_alloc_func(input, input_alloc);
@@ -704,6 +767,9 @@ void Init_fast_midi(void)
 	rb_define_method(input, "read_into", input_read_into, 1);
 	rb_define_method(input, "wake_fd", input_wake_fd, 0);
 	rb_define_method(input, "dropped", input_dropped, 0);
+	rb_define_method(input, "timing=", input_set_timing, 1);
+	rb_define_method(input, "timing?", input_timing, 0);
+	rb_define_method(input, "timing_dropped", input_timing_dropped, 0);
 	rb_define_method(input, "max_message", input_max_message, 0);
 	rb_define_method(input, "api", input_api, 0);
 	rb_define_method(input, "ports", input_ports, 0);

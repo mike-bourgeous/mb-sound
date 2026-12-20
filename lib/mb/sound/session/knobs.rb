@@ -972,7 +972,10 @@ module MB
           end
           return learn(name, stream: knob_midi, bits: bits) unless knob_midi.is_a?(MidiInput)
 
-          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| @controls.learn(k.name, from_frame: @landing_frame || @frame, bits: bits) }
+          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t|
+            from = @landing_frame || @frame
+            @controls.learn(k.name, from_frame: from, bits: bits, until_frame: from + (Controls::Layer::LEARN_WAIT * sample_rate).round)
+          }
           binding_changed("learn #{k.name.inspect}")
           k
         end
@@ -1302,6 +1305,12 @@ module MB
         def warn_clamp(k, value)
           r = k.range
           return if value.between?(r.begin, r.end)
+          # (a cell turned to the number its code wrote, outside the range of
+          # a param that may leave it, `clamp: false`: an attack of 0 on its
+          # exponential range from 0.1 ms, which the cell holds exactly; a
+          # new instrument's cells land at its numbers, Container#reset!)
+          w = k.cell&.written
+          return if k.spec.param && !k.spec.param.clamp && w.is_a?(Numeric) && (value - w).abs <= 1e-12 * [w.abs, 1.0].max
           n = GraphNode::Knob.method(:number)
           t = k.method(:typed_text) # (in the knob's unit, as typed: 30.db, 50000.hz)
           desc = k.spec.param.description

@@ -314,7 +314,17 @@ module MB
       #     learn :"pad/filter/cutoff"   # move a knob, a slider, a fader
       #     learn :cut, bits: 14         # a controller sending 14-bit pairs
       #     unlearn :"pad/filter/cutoff"
-      def learn(name, bits: nil)
+      def learn(name, bits: nil, **others)
+        if others.key?(:input)
+          # (his take, knobs-fixes-1: `learn :x, input: 'KRONOS'` raised
+          # "unknown keyword: :input"; learn has no device filter)
+          dev = others[:input]
+          raise ArgumentError, "learn takes the next panel control moved on any device, so it has no input: " \
+                               "(learn #{name.inspect}, then move one on #{dev}); to bind on #{dev} alone by its address: " \
+                               "assign #{name.inspect}, cc: 71, input: #{dev.to_s.inspect} (surface #{dev.to_s.inspect} lists its controls)"
+        end
+        raise ArgumentError, "unknown keyword#{'s' if others.length > 1}: #{others.keys.map(&:inspect).join(', ')} (learn takes bits: 7 or 14)" unless others.empty?
+
         Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
         k = session.knob!(knob_name(name))

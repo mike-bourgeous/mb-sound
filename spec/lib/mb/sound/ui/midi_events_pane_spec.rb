@@ -201,7 +201,11 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     state = {}
     pane.draw(ui::Canvas.new(grid, 0, 0, 100, 10), snap, state)
     text = grid.to_text(:none)
-    expect(text).to include('clock 120.0 BPM', 'note on        62   v90 D4', 'ch3  cc             74    33 Brightness          B2 4A 21', '-- clock running, about 120.0 BPM')
+    expect(text).to include('note on        62   v90 D4', 'ch3  cc             74    33 Brightness          B2 4A 21')
+    # (the Session's inputs drop clock from every source, so its log has
+    # none to summarize: midi-clock-flood-1; the pane's own summary of a
+    # log with clock is checked above)
+    expect(text).not_to include('BPM', 'clock running')
     expect(text).not_to match(/ clock +F8/)
   ensure
     session&.close
