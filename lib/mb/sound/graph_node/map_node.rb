@@ -169,7 +169,7 @@ module MB
         # samples.
         def self.operands_here?
           return false if Thread.current[:mb_sound_plain_operands]
-          return true if MB::Sound.live?
+          return true if MB::Sound.live? || Thread.current[:mb_sound_knob_operands]
           # (any track's build: a container is current; its cells come where
           # it is inner or a `with` writes them, but the shapes are the same
           # either way, so a `with` reaches a level an undesigned track has)
@@ -181,6 +181,12 @@ module MB
         # as they were: a spec's reference render).
         def self.plain_operands
           Internal.with_local(:mb_sound_plain_operands, true) { yield }
+        end
+
+        # Runs the block with operators building map nodes and strips as at
+        # the console (a spec's sweep of the node types).
+        def self.knob_operands
+          Internal.with_local(:mb_sound_knob_operands, true) { yield }
         end
 
         # True for a plain real number an operator may hold as a cell

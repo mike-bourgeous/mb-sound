@@ -1083,12 +1083,6 @@ module MB
         # (env, keytrack, lfo), else its class's word.
         def self.source_word(src, depth = 0)
           n = GraphNode.climb_tee_tree(src)
-          if n.respond_to?(:named?) && n.named? && !n.is_a?(GraphNode::Knob) && !n.is_a?(GraphNode::Knob::Reader)
-            # (a node the code named, `.named('Accent sweep')`: by its name,
-            # as a path word; live knobs M3b)
-            w = n.graph_node_name.to_s.downcase.gsub(/[^a-z0-9]+/, '_').gsub(/\A_+|_+\z/, '')
-            return w unless w.empty?
-          end
           # (a knob through arithmetic, `300 + bright * 2000`: a macro's
           # cable, named by the knob's leaf; live knobs M3)
           k = n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
@@ -1096,8 +1090,20 @@ module MB
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?
+          operator = w&.match?(/\A(\*|\+|-|\/|\*\*)\z/)
+          # (a name the code gave, `E3.saw.named(:sw2)`, a recorded call)
+          named_here = n.respond_to?(:named?) && n.named? && GraphNode::Recipe.config_of(n).any? { |c| c.name == :named }
+          return w if w && !operator && !named_here # (the DSL word the code called: env, keytrack, lfo)
+
+          if n.respond_to?(:named?) && n.named?
+            # (a node the code named, or a library method named inside, made
+            # by an operator, `.named('Accent sweep')`: by its name, as a
+            # path word; live knobs M3b)
+            nw = n.graph_node_name.to_s.downcase.gsub(/[^a-z0-9]+/, '_').gsub(/\A_+|_+\z/, '')
+            return nw unless nw.empty?
+          end
           product = n.is_a?(GraphNode::Multiplier) || n.is_a?(GraphNode::BinaryOperation) || (n.is_a?(GraphNode::Mixer) && !n.is_a?(GraphNode::Strip))
-          if (w.nil? && product) || w&.match?(/\A(\*|\+|-|\/|\*\*)\z/)
+          if (w.nil? && product) || operator
             # (a product or power of signals, `env * velocity`, `2 ** x`: named
             # by its first signal, live knobs M3b; never by its operator)
             first = (n.respond_to?(:sources) ? n.sources.values : []).find { |x|

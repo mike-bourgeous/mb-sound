@@ -42,6 +42,7 @@ RSpec.describe(MB::Sound::Session::Context, :aggregate_failures) do
     mb_sound_render_lives: 'the RENDER pane\'s Plot::Live per drawn area on the thread that draws a render\'s pictures (its worker)',
     mb_sound_mixer_ring: 'Mixer.with_ring: how sums built in the block end',
     mb_sound_plain_operands: 'MapNode.plain_operands: operators in the block build today\'s Multiplier and Mixer even at the console',
+    mb_sound_knob_operands: 'MapNode.knob_operands: operators in the block build map nodes and strips as at the console',
     mb_sound_bound_document_params: 'Arrangement::LiteralBinding: bound graph document params',
     mb_wavetable_shape: 'wavetable shape cache of this thread',
     mb_sound_synth_lane: 'Synth.with_lane: the lane a voice block builds',
