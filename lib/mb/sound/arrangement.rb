@@ -305,6 +305,14 @@ module MB
       # DemoMethods), or nil.
       attr_accessor :demo_document
 
+      # Saves this set as preset +name+: `set.save :gig` is `save :gig,
+      # set` (GraphIOMethods#save: the same file, messages, options, and
+      # return), beside `take.save` (the maintainer's Linux test of M2/M3,
+      # note 10: "set.save would mirror take.save").
+      def save(name, **opts)
+        MB::Sound.save(name, self, **opts)
+      end
+
       # The tracks (a Hash from name to Track).
       def tracks
         @mutex.synchronize { @tracks.dup }

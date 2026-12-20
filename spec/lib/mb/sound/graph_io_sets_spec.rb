@@ -728,6 +728,24 @@ RSpec.describe('set documents', :aggregate_failures) do
     expect(io.parse(path).kind).to eq(:set)
   end
 
+  it 'saves sets with set.save :name, as save :name, set does' do
+    dir = File.dirname(tmp_path('presets/x'))
+    FileUtils.mkdir_p(dir)
+    allow(io).to receive(:presets_dir).and_return(dir)
+    allow(io).to receive(:user_presets_dir).and_return(dir)
+    MB::Sound::Library.reload!
+    a = session
+    paths = []
+    within(a) {
+      MB::Sound::GraphIOSetSpec.build(drums: false)
+      expect { paths << MB::Sound.set.save(:gig_a, about: 'one') }.to output(/Saved gig_a to .*gig_a.mbg.rb/).to_stdout
+      expect { paths << MB::Sound.save(:gig_b, MB::Sound.set, about: 'one') }.to output(/Saved gig_b to .*gig_b.mbg.rb/).to_stdout
+      # (it never replaces a preset, as save doesn't)
+      expect { expect(MB::Sound.set.save(:gig_a)).to eq(nil) }.to output(/gig_a/).to_stderr
+    }
+    expect(File.read(paths[0]).gsub('gig_a', 'gig_b')).to eq(File.read(paths[1]))
+  end
+
   it 'has console names that collide with nothing' do
     require 'pry'
     %i[set current_set].each do |n|
