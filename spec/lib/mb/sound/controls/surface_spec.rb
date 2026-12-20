@@ -64,6 +64,6 @@ RSpec.describe('the control surface in the controller layer', :aggregate_failure
       .to output(/No MIDI source matches "KB"/).to_stderr # (no such port here: its input opens unconnected)
     expect(s.controls.devices.keys).to contain_exactly('mbspec_bcf', 'KB')
     expect(con.link).not_to be_nil
-    expect(con.status).to include('controllers:', 'KB: 32 panel, 13 play controls', 'assign :"pad/x", nrpn: 130, channel: 16, input: "mbspec_bcf"')
+    expect(con.status).to include('controllers:', 'KB: 28 panel, 12 play controls', 'knob 8: unassigned (collides with the damper (CC 64))', 'assign :"pad/x", nrpn: 130, channel: 16, input: "mbspec_bcf"')
   end
 end

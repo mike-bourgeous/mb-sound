@@ -50,11 +50,14 @@ RSpec.describe(MB::Sound::Controls::Layer) do
   describe MB::Sound::Controls::Profile do
     it 'saves roles as Ruby data and reads them back' do
       text = kronos.to_ruby
-      expect(text).to include('control :knob1, role: :panel, kind: :knob, cc: 22, slot: 0, verified: false')
+      expect(text).to include('control :knob1, role: :panel, kind: :knob, cc: 74, slot: 0')
+      expect(text).to include('unassigned :knob8, "collides with the damper (CC 64)"')
       expect(text).to include('control :joystick_x, role: :play, kind: :axis, bend: true, verified: false')
       back = controls::Profile.parse(text)
       expect(back.controls.map { |c| [c.id, c.role, c.kind, c.address, c.motor, c.button, c.slot, c.verified] })
         .to eq(kronos.controls.map { |c| [c.id, c.role, c.kind, c.address, c.motor, c.button, c.slot, c.verified] })
+      expect(back.unassigned).to eq(kronos.unassigned)
+      expect(back.notes).to eq(kronos.notes)
       expect { controls::Profile.parse("knob :x\n") }.to raise_error(StandardError) # (only profile and control calls)
     end
 
@@ -148,12 +151,12 @@ RSpec.describe(MB::Sound::Controls::Layer) do
         s.assign(:"pad/attack", cc: 7, channel: 2)
         MB::Sound::GraphIO::SetWriter.new(s.arrangement).to_s
       }
-      expect(text).to include("assign :\"pad/cutoff\", cc: 24, input: \"KRONOS\"\n", "assign :\"pad/attack\", cc: 7, channel: 2\n")
+      expect(text).to include("assign :\"pad/cutoff\", cc: 79, input: \"KRONOS\"\n", "assign :\"pad/attack\", cc: 7, channel: 2\n")
 
       t = new_session
       MB::Sound::Session.with_context(session: t) { MB::Sound::GraphIO.load(text, session: t) }
       b = t.controls.binding(:"pad/cutoff")
-      expect([b.device, b.address.to_ruby, b.control, b.takeover]).to eq(['KRONOS', 'cc: 24', nil, nil])
+      expect([b.device, b.address.to_ruby, b.control, b.takeover]).to eq(['KRONOS', 'cc: 79', nil, nil])
       t.controls.device('KRONOS', profile: kronos)
       b = t.controls.binding(:"pad/cutoff")
       expect([b.control.id, b.takeover]).to eq([:knob3, :pickup])

@@ -46,7 +46,7 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     s.knob(:"pad/cutoff", 0.0, range: 0.0..1.0, smooth: 0)
     lead = s.knob(:"lead/tune2", 0.0, range: 0.0..1.0, smooth: 0)
     run(s, "surface 'KRONOS', follow: :lead") # (column 1 would turn lead/tune2 from knob 1)
-    run(s, "assign :\"pad/cutoff\", cc: 22, input: 'KRONOS'")
+    run(s, "assign :\"pad/cutoff\", cc: 74, input: 'KRONOS'") # (knob 1's)
     expect(s.controls.bindings.map(&:device)).to eq(['kronos'])
     s.midi_in('kronos').input = device_input((0..10).map { |i| sent(kronos.control(:knob1).address, i / 10.0, i / 100r) })
     render(s, 9600)
@@ -188,6 +188,21 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     render(s, 4800)
     expect(said).to eq(['SW1 is a play control on KRONOS, so learn passes it by; surface "KRONOS", roles: { sw1: :panel } makes it learnable'])
     expect(s.controls.learning).to eq(:x)
+  end
+
+  it 'K8: the KRONOS profile is his External Setup 127, and its status names the controls that turn nothing, and why' do
+    s = session
+    run(s, "surface 'KRONOS', profile: :kronos")
+    expect(%i[knob1 knob2 knob3 knob4 knob5].map { |id| kronos.control(id).address.number }).to eq([74, 71, 79, 76, 83])
+    expect(%i[slider1 slider2 slider3 slider4 slider6 slider7 slider8].map { |id| kronos.control(id).address.number }).to eq([73, 75, 70, 72, 12, 11, 4])
+    expect((1..16).map { |i| kronos.control(:"switch#{i}").address.number }).to eq((102..117).to_a)
+    expect(kronos.panel + [kronos.control(:keys)]).to all(have_attributes(verified: true))
+    expect { kronos.control(:knob8) }.to raise_error(ArgumentError, /KRONOS's knob 8 is unassigned: collides with the damper \(CC 64\)/)
+    expect { kronos.control(:foot_pedal) }.to raise_error(ArgumentError, /foot pedal is unassigned: address unknown: CC 4.*slider 8/)
+    expect(kronos.control(:damper).address.number).to eq(64)
+    expect(s.control_lines).to include('  knob 8: unassigned (collides with the damper (CC 64))',
+                                       '  foot pedal: unassigned (address unknown: CC 4, its usual controller, is slider 8)')
+    expect(run(s, 'surface.status')).to include('knob 8: unassigned (collides with the damper (CC 64))')
   end
 
   it 'friction 6, 7: the panel names the track it follows, and follow: a typo is refused' do

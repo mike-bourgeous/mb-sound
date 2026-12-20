@@ -325,14 +325,15 @@ module MB
           sent
         end
 
-        # Lines for people: every device and its focus, then every set
-        # binding.
+        # Lines for people: every device and its focus (and its profile's
+        # unassigned controls, with why), then every set binding.
         def lines
-          out = @devices.values.map { |d|
+          out = @devices.values.flat_map { |d|
             n = d.profile ? "#{d.profile.panel.length} panel, #{d.profile.play.length} play controls" : 'no profile'
             now = (d.follow == :notes || d.follow == :design) && !d.surface ? focus_track(d, fresh: true) : nil
             follows = d.follow == :notes && !d.surface && now.nil? ? ':notes (no track armed on it)' : "#{d.follow.inspect}#{" (#{now.inspect})" if now}"
-            "#{d.name || '(default input)'}: #{n}; panel follows #{follows}#{' (surface)' if d.surface}"
+            ["#{d.name || '(default input)'}: #{n}; panel follows #{follows}#{' (surface)' if d.surface}",
+             *d.profile&.notes.to_a.map { |l| "  #{l}" }] # (its unassigned controls, and why)
           }
           out.concat(@set.map { |b| b.device.nil? || @devices.key?(b.device) ? b.to_ruby : "#{b.to_ruby}   (waiting for #{b.device})" })
           out << "learning #{learning.inspect}: move a panel control" if learning

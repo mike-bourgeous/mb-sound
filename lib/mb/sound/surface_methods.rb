@@ -293,7 +293,8 @@ module MB
                                  "#{"; did you mean :#{near.first}?" unless near.empty?}"
           end
           d = Session.current.controls.device(name, profile: profile, follow: follow, roles: roles)
-          Internal.console_puts("#{name}: #{d.profile ? "#{d.profile.panel.length} panel controls, #{d.profile.play.length} play" : 'no profile'}; its panel follows #{d.follow.inspect}") if MB::Sound.live?
+          Internal.console_puts("#{name}: #{d.profile ? "#{d.profile.panel.length} panel controls, #{d.profile.play.length} play" : 'no profile'}; its panel follows #{d.follow.inspect}" \
+                                "#{d.profile&.notes.to_a.map { |l| "\n  #{l}" }.join}") if MB::Sound.live?
           d
         end
 
