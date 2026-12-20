@@ -313,6 +313,31 @@ module MB
             end
           end
           adopt_keyed(keys, replan: replan, order: order)
+          wire_member_cables(synth, idx, order)
+        end
+
+        # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
+        # the knobs lane +idx+ of +synth+ reads reach it as it builds
+        # (a re-run, a new instrument with the same parameter), before its
+        # plans install.
+        def wire_member_cables(synth, idx, order)
+          order.each do |node|
+            next unless node.is_a?(GraphNode::Declared)
+
+            node.declared.each do |pname, d|
+              next if d.option? || !d.writer
+
+              kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
+              at = [node, pname]
+              kn.cables.each do |cb|
+                next unless cb.member? && cb.attached?
+
+                # (a second cable on the knob nests around the first: on its map node's base)
+                l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate)
+                at = [l.map, :base] if l
+              end
+            end
+          end
         end
 
         # The Synths whose lanes this container adopted (live ones and

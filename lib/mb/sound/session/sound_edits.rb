@@ -262,11 +262,10 @@ module MB
 
         # The lanes a member cable on knob +k+ wires (see
         # GraphNode::Knob::MemberCable#prepare!): a callable returning
-        # [node, parameter name, a fresh Notes of the node's lane] for
-        # every declared parameter of a voice of +k+'s container that reads
-        # +k+.  (A fresh Notes per cable: the lane's own source nodes may
-        # be fused into its plan, where another reader would advance their
-        # stream twice.)
+        # [node, parameter name, the lane's note stream, its sample rate]
+        # for every declared parameter of a voice of +k+'s container that
+        # reads +k+, the map nodes of member cables already on +k+
+        # included (their base: a second cable nests around the first).
         def member_lanes(k)
           owner = k.name.to_s.split('/', 2).first.to_sym
           ->() {
@@ -277,22 +276,19 @@ module MB
             c.synths.each do |syn|
               graphs = syn.lane_graphs or next
               graphs.each_with_index do |g, idx|
-                notes = nil
                 g.each do |node|
                   next unless node.is_a?(GraphNode::Declared)
 
                   node.declared.each do |pname, d|
                     next if d.option? || !d.writer
+                    next unless GraphNode::Declared.knob_of(node.declared_value(pname)).equal?(k)
 
-                    v = node.declared_value(pname)
-                    next unless GraphNode::Declared.knob_of(v).equal?(k)
-
-                    notes ||= MB::Sound::Notes.new(syn.lanes[idx], sustain: false, sample_rate: syn.sample_rate)
-                    out << [node, pname, notes]
+                    out << [node, pname, syn.lanes[idx], syn.sample_rate]
                   end
                 end
               end
             end
+            k.cables.each { |cb| cb.member? && cb.lanes.each { |l| out << [l.map, :base, l.stream, l.rate] } }
             out
           }
         end

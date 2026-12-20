@@ -116,7 +116,7 @@ module MB
           # One lane's wiring: the +node+ reading the knob as parameter
           # +pname+, the reader it read (+old+), the +map+ node put in its
           # place, and its +amount+ reader.
-          Lane = Struct.new(:node, :pname, :old, :map, :amount)
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -131,8 +131,9 @@ module MB
           # +knob+ the parameter's knob (a cell), +name+ the cable's word
           # under it (:velocity, or :"velocity[1]"), +word+ the source's
           # (a SOURCES key), +amount+ its amount knob, +curve+ :linear,
-          # :pitch, or :db, +lanes+ a callable returning the [node, param
-          # name, lane Notes maker] triples to wire (see #attach!).
+          # :pitch, or :db, +lanes+ a callable returning [node, param name,
+          # the lane's note stream, its sample rate] for each lane's node
+          # to wire (see #attach!).
           def initialize(knob:, name:, word:, amount:, curve:, lanes:)
             @knob = knob
             @name = name.to_sym
@@ -178,14 +179,14 @@ module MB
           # graph (off the render thread, before the change lands: see
           # #attach!).  Returns the number of lanes.
           def prepare!(fade_in: true)
-            @prepared = @lanes_of.call.filter_map { |node, pname, notes| prepare_lane(node, pname, notes, fade_in) }
+            @prepared = prepare_all(fade_in)
             @prepared.length
           end
 
           def attach!(fade_in: true)
             return self if @lanes
 
-            list = @prepared || @lanes_of.call.filter_map { |node, pname, notes| prepare_lane(node, pname, notes, fade_in) }
+            list = @prepared || prepare_all(fade_in)
             @prepared = nil
             @lanes = []
             list.each { |l| commit_lane(l) }
@@ -198,11 +199,12 @@ module MB
           # Wires one more lane (a voice built after the cable: a re-run,
           # a new instrument with the same parameter), before its plans
           # install, so nothing follows.
-          def add_lane(node, pname, notes)
+          def add_lane(node, pname, stream, rate)
             return unless @lanes
 
-            l = prepare_lane(node, pname, notes, false) or return
+            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false) or return
             commit_lane(l, follow: false)
+            l
           end
 
           # Takes the map nodes out: each lane fades to the knob's value
@@ -249,8 +251,21 @@ module MB
 
           private
 
+          # (every lane's new nodes, one fresh Notes per lane)
+          def prepare_all(fade_in)
+            notes = {}.compare_by_identity
+            @lanes_of.call.filter_map { |node, pname, stream, rate|
+              prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in)
+            }
+          end
+
+          # (a Notes of its own on a lane's note stream: the lane's own
+          # source nodes may be fused in its plan, where a second reader
+          # would advance their stream twice)
+          def notes_for(stream, rate) = MB::Sound::Notes.new(stream, sustain: false, sample_rate: rate)
+
           # (a lane's new nodes; nil for a node that doesn't read the knob)
-          def prepare_lane(node, pname, notes, fade_in)
+          def prepare_lane(node, pname, stream, rate, notes, fade_in)
             old = node.declared_value(pname)
             return nil unless Declared.knob_of(old).equal?(@knob)
 
@@ -258,7 +273,7 @@ module MB
             ar = AmountReader.new(@amount, on: @on, fade_in: fade_in && @on)
             m = MapNode.new(src, base: @knob, amount: ar, curve: @curve)
             m.container_path = Session::Name.join(@knob.name, @name)
-            Lane.new(node, pname, GraphNode.climb_tee_tree(old), m, ar)
+            Lane.new(node, pname, GraphNode.climb_tee_tree(old), m, ar, stream, rate)
           end
 
           # (puts a prepared lane's map node in its reader's place)

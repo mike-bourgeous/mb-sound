@@ -160,5 +160,30 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       run(l) { revert :lead }
       expect(k.cables.length).to eq(1)
     end
+    it 'takes a second cable on the same knob (nested around the first), and reaches voices built after it (a re-run)' do
+      l = chord(:lp4, written: false)
+      blocks(l, 4)
+      run(l) { wire :"lead/lp4/cutoff", :velocity, 2.oct; wire :"lead/lp4/cutoff", :keytrack, 0.5.oct }
+      blocks(l, 4)
+      k = l.knob_named(:"lead/lp4/cutoff")
+      expect(k.cables.map(&:name)).to eq([:velocity, :keytrack])
+      expect(k.cables.map { |cb| cb.lanes.length }.uniq.length).to eq(1)
+      before = k.cables.first.lanes.length
+      # (the same code run again: a new synth, its lanes adopted)
+      run(l) {
+        track(:lead) { |c|
+          c.synth(voices: 4, seed: 3) { |v| v.hz.saw.lp4(900) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.1 }
+        }
+      }
+      blocks(l, 8)
+      k = l.knob_named(:"lead/lp4/cutoff")
+      expect(k.cables.map(&:name)).to eq([:velocity, :keytrack])
+      expect(k.cables.first.lanes.length).to be > before
+      live = l.container_track(:lead).synths.max_by { |syn| syn.notes.count { |n| !n.voice_idle? } }
+      lp4s = live.lane_graphs.flat_map { |g| g.grep(MB::Sound::GraphNode::FourPole) }
+      expect(lp4s).not_to be_empty
+      expect(lp4s.map { |f| f.declared_value(:cutoff).class }.uniq).to eq([MB::Sound::GraphNode::MapNode])
+    end
   end
 end
+
