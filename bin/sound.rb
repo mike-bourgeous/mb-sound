@@ -186,7 +186,7 @@ MB::Sound::UI::ReplHistory.install!
 
 # A flooded MIDI port (a MIDI loop's clock) saves pw-dump, debug_dump, and
 # the console history to tmp/flood/ once (MB::Sound::MIDI::FloodCapture)
-MB::Sound::MIDI::FloodCapture.enabled = true
+MB::Sound::MIDI::FloodCapture.install!
 
 # Lines other threads print while a line is being typed at the plain prompt
 # (dropout notices, MIDI notices, warnings) go above the prompt, and the line

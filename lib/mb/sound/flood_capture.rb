@@ -1,5 +1,4 @@
 require 'fileutils'
-require 'open3'
 
 module MB
   module Sound
@@ -24,8 +23,11 @@ module MB
       #
       # The work runs on a thread of its own, never the render thread
       # (which only queues the request), once per flooded source, at most
-      # MAX_CAPTURES a process.  Off unless .enabled (bin/sound.rb turns it
-      # on), so scripts and specs never write into his inbox.
+      # MAX_CAPTURES a process.  Off unless .install! (bin/sound.rb) set
+      # LiveSource.on_flood to .request and .enabled, so scripts and specs
+      # never write into his inbox.  (It lives outside lib/mb/sound/midi/:
+      # LiveSource, in the audio and MIDI I/O layer, only calls its hook;
+      # spec/lib/mb/sound/audio_io_boundary_spec.rb.)
       module FloodCapture
         # The most captures in one process.
         MAX_CAPTURES = 3
@@ -55,6 +57,14 @@ module MB
           attr_writer :pw_dump_command
 
           def pw_dump_command = @pw_dump_command || %w[pw-dump]
+
+          # Turns capturing on for this process: LiveSource's flood hook
+          # calls .request (bin/sound.rb).
+          def install!
+            LiveSource.on_flood = method(:request)
+            @enabled = true
+            self
+          end
 
           # Asks for a capture of +info+ (a Hash: :port, :rate, :timing,
           # :total, :span, :time; see LiveSource#check_flood).  Returns
@@ -148,7 +158,9 @@ module MB
           # `pw-dump`'s output, or nil when it isn't there or PipeWire
           # doesn't answer.
           def pw_dump
-            out, status = Open3.capture2(*pw_dump_command, err: File::NULL) if command?(pw_dump_command.first)
+            return nil unless command?(pw_dump_command.first)
+
+            out, _, status = Starter.capture(*pw_dump_command, err: :null, timeout: PW_DUMP_TIMEOUT)
             status&.success? && !out.to_s.strip.empty? ? out : nil
           rescue SystemCallError, IOError
             nil
