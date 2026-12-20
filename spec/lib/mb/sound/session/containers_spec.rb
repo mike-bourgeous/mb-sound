@@ -77,6 +77,31 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       expect(lanes.map { |n| n.cell_of(:drive) }.uniq.length).to eq(1)
     end
 
+    # (train 123: :dnb_reese's stereo unison through one lp4 call made two
+    # lp4s, and `turn :"bass/lp4[1]/drive"` reached the right channel only)
+    it 'shares one cell among the channel copies of one call, unless the code gave them numbers per channel' do
+      allow(MB::Sound).to receive(:live?).and_return(true) # (players typed at the console are containers)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
+      @sessions << s
+      run(s) { bg :wide, MB::Sound::Notes.new(CONTAINER_RIFF).hz.ramp.stereo.lp4(800, drive: 2) }
+      run(s) { bg :split, MB::Sound::Notes.new(CONTAINER_RIFF).hz.ramp.stereo.lp4(800, drive: channels(1, 2)) }
+      2.times { s.process_buffer }
+
+      wide = s.container?(:wide)
+      expect(wide.entries.keys).to include(:"lp4/drive")
+      expect(wide.entries.keys).not_to include(:"lp4[1]/drive")
+      copies = wide.entry(:"lp4/drive").nodes.map(&:first).uniq
+      expect(copies.length).to eq(2)
+      expect(copies.map { |n| n.cell_of(:drive) }.uniq.length).to eq(1)
+
+      # (each channel its own drive: not a cell, so neither side loses its number)
+      split = s.container?(:split)
+      expect(split.entries.keys).not_to include(:"lp4[1]/drive")
+      expect(split.entry(:"lp4/drive")).to have_attributes(kind: :per_channel, knob: nil)
+      expect(split.entry(:"lp4/drive").nodes.map { |n, _| n.declared_value(:drive) }).to contain_exactly(1, 2)
+      expect(split.entry(:"lp4/resonance").knob).to equal(s.knob_named(:"split/lp4/resonance"))
+    end
+
     it 'refuses a lane of another shape (build order is identity)' do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s

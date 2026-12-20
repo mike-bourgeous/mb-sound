@@ -3286,7 +3286,8 @@ module MB
         900.hz`), one zoom in the nodes the code names (`turn
         :"lead/filter/drive", 2`: the init voice's lp4 is
         `.named("filter")`) or by their method (`:"lead/env/attack"`; the
-        second lp4 is `lp4[1]`, counting from 0), and a cable written in
+        second lp4 is `lp4[1]`, counting from 0; one lp4 on a stereo
+        signal is one path for both sides), and a cable written in
         the code has its amount (`:"lead/filter/cutoff/env.amount"` is the
         init voice's fenv).  A console player is the same (`bg :wah,
         ...`, then `turn :"wah/lp4/resonance", 0.5`).  `wire
