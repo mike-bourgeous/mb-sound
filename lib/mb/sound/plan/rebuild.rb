@@ -238,20 +238,35 @@ module MB
 
             lock = d.lock
             deadline = nil
+            # (whether this thread holds the lock: the process ending kills
+            # this thread wherever it is, and between a slice's exit and
+            # enter, Monitor#synchronize's own exit raised ThreadError
+            # "current fiber not owner", which the rescue below swallowed
+            # along with the kill, so the thread went back to its queue and
+            # the process hung at exit (knobs-fx2-exact: every offline
+            # render under Plan.rebuilds :background whose worker was
+            # still building))
+            held = false
             slicer = lambda do
               raise Cancelled if job.cancelled? || d.closed?
               next if MB::U.clock_now < deadline
 
+              held = false
               lock.exit
               Thread.pass
               lock.enter
+              held = true
               deadline = MB::U.clock_now + SLICE
             end
-            lock.synchronize do
+            begin
+              lock.enter
+              held = true
               deadline = MB::U.clock_now + SLICE
               # (builds allocate in bursts: no major GC stopping the render
               # thread meanwhile; see GCQuiet)
               GCQuiet.during { job.run(slicer) }
+            ensure
+              lock.exit if held
             end
           rescue StandardError => e
             warn "Plan rebuild failed on the worker thread: #{e.class}: #{e.message}" unless e.is_a?(Cancelled)

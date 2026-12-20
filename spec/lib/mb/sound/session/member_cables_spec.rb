@@ -185,5 +185,106 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(lp4s.map { |f| f.declared_value(:cutoff).class }.uniq).to eq([MB::Sound::GraphNode::MapNode])
     end
   end
-end
 
+  # The init voice (presets/init.mbg.rb, written as a track block), whose
+  # idle lanes sleep (no lane groups: Synth#skip_lane), unlike #chord's.
+  # Knobs fixes 2 (knobs-fx2-exact): under Plan.rebuilds :background a cable
+  # landed before the first note said it had fused once the sleeping
+  # lanes stopped reading their old readers, though no rebuild had landed,
+  # and their plans then read the knob without the cable from the first
+  # note on (max 0.32 off).
+  INIT_VOICE = <<~'RUBY'
+    track :lead, CLIP do |midi|
+      wave1 = param(:wave1, (0.0..1.0).at(1.0))
+      wave2 = param(:wave2, (0.0..1.0).at(1.0))
+      tune2 = param(:tune2, (-24.0..24.0).at(0.07))
+      mix = param(:mix, (0.0..1.0).at(0.5))
+      fm = param(:fm, (0.0..4.0).at(0.0))
+      am = param(:am, (0.0..1.0).at(0.0))
+      sync = param(:sync, (0..1).at(0))
+      cutoff = param(:cutoff, (20.0..20000.0).at(1200.0))
+      reso = param(:reso, (0.0..1.0).at(0.2))
+      fenv = param(:fenv, (0.0..6.0).at(2.0))
+      fdecay = param(:fdecay, (0.001..10.0).at(0.4))
+      attack = param(:attack, (0.001..10.0).at(0.005))
+      decay = param(:decay, (0.001..10.0).at(0.3))
+      sustain = param(:sustain, (0.0..1.0).at(0.7))
+      release = param(:release, (0.001..10.0).at(0.3))
+      glide = param(:glide, (0.0..2.0).at(0.0))
+      synth(midi, voices: 8) { |v|
+        f = v.hz.glide(glide)
+        osc1 = f.wavetable(:basic_norm, scan: wave1).named("osc1")
+        osc2 = f.transpose(tune2).wavetable(:basic_norm, scan: wave2).fm(osc1 * v.freq * fm).sync(osc1, enabled: sync).gain(1 - am + osc1 * am).named("osc2")
+        oscs = osc1 * (1 - mix) + osc2 * mix
+        env = v.env(0.002, fdecay, 0, release)
+        amp = v.amp_env(attack, decay, sustain, release)
+        oscs.lp4(env.around(v.keytrack.around(BASE, 0.5.oct), fenv), resonance: reso).named("filter") * amp * 1.8
+      }.at(-5.0.db)
+    end
+  RUBY
+
+  # +count+ blocks of a chord of 8 notes at 8 velocities after a rest of
+  # 93.75 blocks on the init voice, the cable written in code (+written+)
+  # or wired live before the first block, with Plan.rebuilds +mode+; the
+  # block gets the Session after them, before it closes.
+  def init_chord(written:, mode:, count: 130)
+    MB::Sound.rewind
+    MB::Sound::Plan.rebuilds = mode
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    @sessions << s
+    code = INIT_VOICE.sub('BASE', written ? 'v.velocity.around(cutoff, 2.oct)' : 'cutoff')
+    MB::Sound.with_seed(9) {
+      MB::Sound::Session.with_context(session: s) {
+        chord = (0...8).map { |i| 36 + 3 * i }
+        vels = (0...8).map { |i| 0.3 + 0.7 * i / 7 }
+        clip = MB::Sound.seq(MB::Sound.rest, chord).n4.loop
+        clip = clip.velocity(vels) rescue clip
+        MB::Sound.module_exec(clip) { |c| binding.tap { |b| b.local_variable_set(:clip, c) }.eval(code.sub('CLIP', 'clip')) }
+        MB::Sound.bg(:lead)
+      }
+    }
+    out = count.times.map { |i|
+      run(s) { wire :"lead/cutoff", :velocity, 2.oct } if i == 0 && !written
+      s.process_buffer.map(&:dup)
+    }
+    yield s if block_given?
+    s.close
+    @sessions.delete(s)
+    out
+  end
+
+  describe 'on a voice whose idle lanes sleep (the init voice)' do
+    it 'plays as the written cable bit for bit in every rebuild mode, and keeps following until a rebuild lands' do
+      w = init_chord(written: true, mode: :next_span)
+      expect(w[94..].flatten(1).map { |c| c.abs.max }.max).to be > 0.1
+
+      %i[next_span inline background].each do |mode|
+        l = init_chord(written: false, mode: mode)
+        first = l.each_index.find { |i| l[i] != w[i] }
+        expect(first).to be_nil, "#{mode}: differs from block #{first}"
+      end
+
+      # The worker holds its builds (a busy machine: none lands): the
+      # sleeping lanes' plans still hold their old readers, so the cable
+      # keeps following them, and their notes play it
+      held = []
+      allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job }
+      l = init_chord(written: false, mode: :background) { |s|
+        k = s.knob_named(:"lead/cutoff")
+        expect(k.resting?).to eq(false)
+        expect(k.cables.first.lanes.map { |ln| ln.old.follow }.compact).not_to be_empty
+      }
+      expect(held).not_to be_empty
+      first = l.each_index.find { |i| l[i] != w[i] }
+      expect(first).to be_nil, "worker held: differs from block #{first}"
+    end
+
+    it 'fuses its sleeping lanes and a build no Session plays, and the knob holds again' do
+      init_chord(written: false, mode: :next_span, count: 40) { |s|
+        k = s.knob_named(:"lead/cutoff")
+        expect(k.resting?).to eq(true)
+        expect(k.cables.first.lanes.map { |ln| ln.old.follow }.compact).to be_empty
+      }
+    end
+  end
+end
