@@ -693,6 +693,13 @@ module MB
       # #setup_idle_skipping).
       SKIP_GRID = QuietRun::GRID
 
+      # A sleeping lane's @skip_generation after a carrying rebuild
+      # (Session::Carry#carry_skip_generations): the generation of the new
+      # graph's source when the old graph's sleeping lane carried over.
+      # The lane sleeps on through that source's start (one jump), and
+      # wakes on any later jump, as the old lane would have (#wake_offset).
+      CarriedSleep = Data.define(:generation)
+
       # Idle lane skipping (+:skip_idle+, on by default).  A lane is skipped
       # (its graph isn't sampled, and it outputs zeros) from a point of the
       # SKIP_GRID (every 800 samples of the synth's own time) where
@@ -1069,7 +1076,13 @@ module MB
       # offset Notes nodes give it), or nil if it stays asleep.
       def wake_offset(idx, o, count)
         lane = @allocator.lanes[idx]
-        return o if lane.generation != @skip_generation[idx]
+        if (gen = lane.generation) != (skip = @skip_generation[idx])
+          return o unless skip.is_a?(CarriedSleep) && gen - skip.generation <= 1
+
+          # (a lane asleep in the graph a carrying rebuild replaced sleeps
+          # on through its new source's start, which is a jump)
+          @skip_generation[idx] = gen if gen != skip.generation
+        end
 
         clock = @clock_node[idx]
         from = clock.cursor
