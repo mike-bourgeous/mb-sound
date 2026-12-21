@@ -61,6 +61,12 @@ module RelationFuzz
     # by the sum's one printed call (printed_metas_match? counts calls)
     '(331.hz.square.pwm(0.434).at(0.5) * (RelationFuzz.sweep("limit (true peak, unlinked) after squeeze") + ' \
     'RelationFuzz.sweep("filter(:highpass) modulated")).filter(:highpass, cutoff: 3.hz.lfo.at(752.442..3094.592), quality: 2.32))',
+    # train 127, seed 818598 (:meta): metadata given to the shared sum
+    # after the build moved its variable after the one built from it, so
+    # to_ruby printed the sum inline six times and loaded six copies of
+    # its metadata (RubyWriter#emit_scope prints a variable's variables
+    # first)
+    'RelationFuzz.sweep("hot shapers (bright input past the limits)").then { |x| stereo(x, x * -0.5) }.balance(0.053, law: :balance_6db)',
   ].freeze
 
   Expr = Struct.new(:kind, :args, :kids) do
