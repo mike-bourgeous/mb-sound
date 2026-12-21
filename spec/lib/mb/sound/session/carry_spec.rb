@@ -324,11 +324,11 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
   # graph's first block, because its sleep's stream generation was the old
   # source's, 2 after a clip swap, and the new source's start made 1; its
   # paused free-running oscillators ran on from the landing, so the next
-  # note started at another phase.  A glide time node (here a constant;
-  # in the seed, every track's glide time cell) isn't planned, so the lane
-  # may sleep.)
+  # note started at another phase.  In the seed it was every track's glide
+  # time cell, which plans since knobs-glide-plan; glide times from note
+  # lengths (:length) still aren't planned, so here the lane may sleep.)
   it 'keeps a lane asleep across a rebuild after a clip swap, bit for bit at its next note' do
-    patch = ->(c) { c.synth(voices: 1) { |v| v.hz.glide(0.05.constant, legato: true).sine.free(true) * v.amp_env(0.002, 0.05, 0.6, 0.02) } }
+    patch = ->(c) { c.synth(voices: 1) { |v| v.hz.glide(:length, legato: true).sine.free(true) * v.amp_env(0.002, 0.05, 0.6, 0.02) } }
     later = MB::Sound.seq(MB::Sound::R.n2, MB::Sound::E3.n8, MB::Sound::R.n4.d).loop
     runs = [nil, CARRY_REBUILD].map do |act|
       MB::Sound.rewind

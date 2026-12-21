@@ -44,6 +44,7 @@ module MB
           @ops = []
           @inputs = []
           @params = []
+          @feed_inputs = []
           @node_stack = []
           @next_id = 0
         end
@@ -122,6 +123,25 @@ module MB
 
           @resolver.call(self, handle, node, true, optional)
         end
+
+        # A boundary input (see #boundary) the describing node reads in its
+        # own feed (Notes::Node#plan_feed, Ruby before the program runs)
+        # rather than in an op: each block, after the boundary inputs are
+        # read and before the feeds run, the region hands the node the
+        # buffer and, while it holds, its number (#plan_feed_input; a knob
+        # or Constant, Op::Input#held?), as the node's own #sample would
+        # have read them.  E.g. Notes::Glide's time node, read on a note-on's
+        # sample.  Returns the input's Value (nothing else need read it).
+        def feed_input(handle)
+          v = boundary(handle)
+          raise Unsupported.new(node, "a feed input that isn't a boundary input (#{v.inspect})") unless v.is_a?(Value) && v.op.is_a?(Op::Input)
+
+          @feed_inputs << [node, v.op] unless @feed_inputs.any? { |n, op| n.equal?(node) && op.equal?(v.op) }
+          v
+        end
+
+        # Pairs of [node, Op::Input] from #feed_input, in the order asked.
+        attr_reader :feed_inputs
 
         # A Const for +value+ (forced complex with +complex: true+, as a
         # node whose buffer has been promoted to complex computes).

@@ -109,6 +109,7 @@ module MB
           write: ->(n) {
             @time = n
             @seconds = nil
+            @time_held = nil
             @time_node = n.get_sampler
           }
 
@@ -182,6 +183,7 @@ module MB
           @gliding = false
           @had_note = false
           @time_buf = nil
+          @time_held = nil
           @segment_start = nil
           @position = nil
           @start = nil
@@ -196,8 +198,13 @@ module MB
 
         def sample(count)
           if @time_node
-            @time_buf = @time_node.sample(count.round)
+            n = count.round
+            @time_buf = @time_node.sample(n)
             return nil if @time_buf.nil?
+
+            # (a knob or Constant holding for the buffer: its number, as the
+            # number written in its place; planned, Region#gather's)
+            @time_held = @time_buf.length >= n ? GraphNode::Held.exact_value(@time_node) : nil
           end
           super
         end
@@ -448,7 +455,7 @@ module MB
                       @hint_seconds || 0
 
                     elsif @time_node
-                      @time_buf[MB::M.min(@segment_start, @time_buf.length - 1)]
+                      @time_held || @time_buf[MB::M.min(@segment_start, @time_buf.length - 1)]
                     else
                       @seconds
                     end
