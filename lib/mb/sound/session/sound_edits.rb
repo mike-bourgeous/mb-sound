@@ -223,7 +223,9 @@ module MB
             knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
             before = k.cables_state
             change(:wire_param, k.name, start_time, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
-            note_undo_extra(k, before, k.cables_state + [[cable, true, false]])
+            # (the state before and this cable: the change may have added
+            # it already, and redo! put it back twice; knobs fixes 3)
+            note_undo_extra(k, before, before + [[cable, true, false, false]])
           }
           Name.join(k.name, cname)
         end
@@ -264,7 +266,9 @@ module MB
           command("wire #{path.inspect}") {
             before = k.cables_state
             change(:wire_param, k.name, start_time, data: { cable: cname, source: word, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
-            note_undo_extra(k, before, k.cables_state + [[cable, true, false]])
+            # (the state before and this cable: the change may have added
+            # it already, and redo! put it back twice; knobs fixes 3)
+            note_undo_extra(k, before, before + [[cable, true, false, false]])
           }
           Name.join(k.name, cname)
         end

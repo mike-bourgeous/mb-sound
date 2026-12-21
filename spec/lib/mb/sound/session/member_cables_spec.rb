@@ -148,6 +148,31 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(k.cables_state).to eq([])
     end
 
+    # Knobs fixes 3 (found replaying his second hardware test): wire's
+    # redo state was the knob's cables read after the change had added the
+    # cable, plus the cable, so redo! put it back twice
+    it 'comes back once at redo!, a member cable and a broadcast one, and plays as before the undo' do
+      l = chord(:lp4, written: false)
+      blocks(l, 4)
+      run(l) { wire :"lead/lp4/cutoff", :velocity, 2.oct; wire :"lead/lp4/cutoff", 0.5.hz.lfo, 0.5.oct }
+      blocks(l, 40)
+      k = l.knob_named(:"lead/lp4/cutoff")
+      expect(k.cables.map(&:name)).to eq([:velocity, :lfo])
+      run(l) { undo; undo }
+      blocks(l, 4)
+      expect(k.cables).to be_empty
+      run(l) { redo! }
+      blocks(l, 4)
+      expect(k.cables.map(&:name)).to eq([:velocity])
+      run(l) { redo! }
+      blocks(l, 4)
+      expect(k.cables.map(&:name)).to eq([:velocity, :lfo])
+      expect(k.cables.first.lanes.length).to eq(k.cables.first.lanes.uniq.length)
+      run(l) { undo }
+      blocks(l, 4)
+      expect(k.cables.map(&:name)).to eq([:velocity])
+    end
+
     it 'unwire fades it out: the voices play as if it were never wired, from the block after' do
       w = render(:around, written: false, count: 51)
       l = render(:around, written: false, count: 51, at: {
