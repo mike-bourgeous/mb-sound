@@ -293,7 +293,7 @@ struct pf_fp_lane {
 	VALUE filter, state;
 	struct mb_fp_args args;
 	_Bool diode;
-	double st[4];
+	double st[5]; // the four stages and the :bias DC blocker's
 	long fk; // samples since the last flush grid point (see MB_FLUSH_GRID)
 };
 
@@ -302,8 +302,8 @@ static void pf_fp_read(struct pf_fp_lane *f, VALUE filter, const double *cfg)
 	f->filter = filter;
 	f->state = rb_ivar_get(filter, id_state);
 	Check_Type(f->state, T_ARRAY);
-	if (RARRAY_LEN(f->state) != 4 && RARRAY_LEN(f->state) != 5) {
-		rb_raise(rb_eArgError, "Four-pole state must have four elements (five with the flush grid count)");
+	if (RARRAY_LEN(f->state) < 4 || RARRAY_LEN(f->state) > 6) {
+		rb_raise(rb_eArgError, "Four-pole state must have four elements (five with the flush grid count, six with the :bias DC blocker's)");
 	}
 	double rate = NUM2DBL(rb_ivar_get(filter, id_sample_rate));
 	if (!(rate > 0) || !isfinite(rate)) {
@@ -320,7 +320,7 @@ static void pf_fp_read(struct pf_fp_lane *f, VALUE filter, const double *cfg)
 	f->diode = cfg[12] != 0;
 	if (!isfinite(args.k_max) || !isfinite(args.comp) || !(args.drive >= 0) || !isfinite(args.drive) ||
 			args.curve < FP_CURVE_LINEAR || args.curve > FP_CURVE_SELF_OSC_DB ||
-			args.drive_mode < FP_DRIVE_INPUT || args.drive_mode > FP_DRIVE_FEEDBACK || (f->diode && args.drive_mode == FP_DRIVE_STAGES) ||
+			args.drive_mode < FP_DRIVE_INPUT || args.drive_mode > FP_DRIVE_BIAS || (f->diode && args.drive_mode == FP_DRIVE_STAGES) ||
 			args.clip < FP_CLIP_SOFT || args.clip > FP_CLIP_HARD ||
 			!fp_tuning_valid(args.tuning, f->diode) || (args.drive_falls != 0 && args.drive_falls != 1)) {
 		rb_raise(rb_eArgError, "Bad plan four-pole settings");
@@ -329,6 +329,7 @@ static void pf_fp_read(struct pf_fp_lane *f, VALUE filter, const double *cfg)
 	for (int j = 0; j < 4; j++) {
 		f->st[j] = mb_finite_entry(f->state, j);
 	}
+	f->st[4] = args.drive_mode == FP_DRIVE_BIAS && RARRAY_LEN(f->state) > 5 ? mb_finite_entry(f->state, 5) : 0.0;
 	f->fk = mb_flush_count_read(f->state, 4);
 }
 
@@ -340,6 +341,9 @@ static void pf_fp_write(struct pf_fp_lane *f, const struct mb_plan_param *fc, co
 		rb_ary_store(f->state, j, rb_float_new(f->st[j]));
 	}
 	rb_ary_store(f->state, 4, rb_float_new((double)f->fk));
+	if (f->args.drive_mode == FP_DRIVE_BIAS) {
+		rb_ary_store(f->state, 5, rb_float_new(f->st[4]));
+	}
 
 	if (n > 0) {
 		rb_ivar_set(f->filter, id_cutoff, rb_float_new(mb_plan_param_at(fc, n - 1)));

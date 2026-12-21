@@ -215,7 +215,7 @@ struct four_pole_state {
 	double pi_over_rate, fc_max, inv_drive, makeup;
 	struct mb_fp_cache fcc;
 	struct mb_dl_cache dcc;
-	double st[4];
+	double st[5]; // the four stages and the :bias DC blocker's
 	long fk;
 	double last_fc, last_res;
 };
@@ -317,8 +317,8 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 	f->filter = filter;
 	f->state = rb_ivar_get(filter, id_lp_state);
 	Check_Type(f->state, T_ARRAY);
-	if (RARRAY_LEN(f->state) != 4 && RARRAY_LEN(f->state) != 5) {
-		rb_raise(rb_eArgError, "Four-pole state must have four elements (five with the flush grid count)");
+	if (RARRAY_LEN(f->state) < 4 || RARRAY_LEN(f->state) > 6) {
+		rb_raise(rb_eArgError, "Four-pole state must have four elements (five with the flush grid count, six with the :bias DC blocker's)");
 	}
 	double rate = NUM2DBL(rb_ivar_get(filter, id_lp_sample_rate));
 	if (!(rate > 0) || !isfinite(rate)) {
@@ -334,7 +334,7 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 	f->diode = cfg[12] != 0;
 	if (!isfinite(args.k_max) || !isfinite(args.comp) || !(args.drive >= 0) || !isfinite(args.drive) ||
 			args.curve < FP_CURVE_LINEAR || args.curve > FP_CURVE_SELF_OSC_DB ||
-			args.drive_mode < FP_DRIVE_INPUT || args.drive_mode > FP_DRIVE_FEEDBACK || (f->diode && args.drive_mode == FP_DRIVE_STAGES) ||
+			args.drive_mode < FP_DRIVE_INPUT || args.drive_mode > FP_DRIVE_BIAS || (f->diode && args.drive_mode == FP_DRIVE_STAGES) ||
 			args.clip < FP_CLIP_SOFT || args.clip > FP_CLIP_HARD ||
 			!fp_tuning_valid(args.tuning, f->diode) || (args.drive_falls != 0 && args.drive_falls != 1)) {
 		rb_raise(rb_eArgError, "Bad loop four-pole settings");
@@ -342,6 +342,7 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 	for (int j = 0; j < 4; j++) {
 		f->st[j] = mb_finite_entry(f->state, j);
 	}
+	f->st[4] = args.drive_mode == FP_DRIVE_BIAS && RARRAY_LEN(f->state) > 5 ? mb_finite_entry(f->state, 5) : 0.0;
 	f->fk = mb_flush_count_read(f->state, 4);
 	f->pi_over_rate = M_PI / rate;
 	f->fc_max = rate * FP_MAX_CUTOFF_RATIO;
@@ -387,6 +388,9 @@ static void four_pole_write(struct four_pole_state *f)
 		rb_ary_store(f->state, j, rb_float_new(f->st[j]));
 	}
 	rb_ary_store(f->state, 4, rb_float_new((double)f->fk));
+	if (f->args.drive_mode == FP_DRIVE_BIAS) {
+		rb_ary_store(f->state, 5, rb_float_new(f->st[4]));
+	}
 	if (!isnan(f->last_fc) || !isnan(f->last_res)) {
 		rb_ivar_set(f->filter, id_lp_cutoff, rb_float_new(f->last_fc));
 		rb_ivar_set(f->filter, id_lp_resonance, rb_float_new(f->last_res));

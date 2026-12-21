@@ -277,8 +277,13 @@ module MB
         # fall as 1 / drive, as before 2026-12-20), and +drive_mode:+ where it
         # acts: :input (default; the cascade input), :stages (every stage,
         # OTA style), or :feedback (only the resonance feedback, MS-20
-        # style; +clip: :soft+ or :hard), the last two with drive 1 unless
-        # given (a node drive, e.g. a knob, is read per sample).  +mode:+
+        # style; +clip: :soft+ or :hard), those two with drive 1 unless
+        # given (a node drive, e.g. a knob, is read per sample); two
+        # prototypes for an A/B (2026-12-20): :output (the ladder stays
+        # linear and its output saturates, so the resonance survives and
+        # the grit sits above the cutoff) and :bias (:input with an
+        # asymmetric saturator and the DC blocked after, so a saw keeps its
+        # even harmonics instead of turning square).  +mode:+
         # picks another tap mix: :lp2, :bp2, :bp4, :hp2,
         # :hp4, or :diode (a TB-303-style diode ladder; see #diode).
         #
@@ -317,7 +322,7 @@ module MB
           # need saturation (self-oscillation, :stages, :feedback) keep it at
           # least Filter::FourPole::MIN_LIVE_DRIVE, where a number 0 means 1
           live_drive = drive.respond_to?(:sample) ? drive : nil
-          if live_drive && (self_oscillate || drive_mode != :input)
+          if live_drive && MB::Sound::Filter::FourPole.needs_saturation?(drive_mode, self_oscillate)
             live_drive = live_drive.aclip(MB::Sound::Filter::FourPole::MIN_LIVE_DRIVE, Float::INFINITY)
           end
           drive = nil if live_drive

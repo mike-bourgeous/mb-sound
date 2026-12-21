@@ -124,6 +124,14 @@ RSpec.describe(MB::Sound::Plan::Loop) do
         input + (a * 0.4 + b * 0.3)
       }
     },
+    'lp4 and diode ladders with :output and :bias drive (knobs fix round 3)' => ->(s) {
+      s.input.feedback { |fb, input|
+        d = fb.delay(173.samples, smoothing: false)
+        a = d.lp4(1500, resonance: 0.6, drive: 1.7.hz.lfo.at(0.5..6), drive_mode: :bias)
+        b = d.diode(1800, resonance: 0.5, drive: 3, drive_mode: :output)
+        input + (a * 0.4 + b * 0.3)
+      }
+    },
     'a gain node on a parallel path (latency per sample)' => ->(s) {
       s.input(3, 0.1).feedback { |fb, input|
         d = fb.delay(90.25.samples, smoothing: false)
