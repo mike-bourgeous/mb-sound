@@ -218,7 +218,7 @@ module MB
             c = -c if op == :-
             if node.is_a?(MapNode) && node.composable?
               node.composed(c)
-            elsif node.is_a?(Strip) && node.unread? && !node.offset?
+            elsif node.is_a?(Strip) && !node.lone? && !node.offset?
               Strip.with_offset(node, c)
             else
               new(node, base: c, amount: 1.0, curve: :linear, spelling: :ops, arithmetic: true)
@@ -242,7 +242,8 @@ module MB
           sign = op == :- ? -1.0 : 1.0
           l = left
           r = right
-          lkind = if l.is_a?(Strip) && l.unread? && (l.offset.nil? || l.offset.is_a?(Numeric)) then :strip
+          # (a strip folds whether or not something reads it yet: Strip#handed_over)
+          lkind = if l.is_a?(Strip) && !l.lone? && (l.offset.nil? || l.offset.is_a?(Numeric)) then :strip
                   elsif l.is_a?(MapNode) && l.wire_ready? then :map
                   end
           rkind = r.is_a?(MapNode) && r.composable? ? :map : nil

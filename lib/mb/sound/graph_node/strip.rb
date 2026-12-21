@@ -138,10 +138,20 @@ module MB
         # Hands this strip's wires and offset to a new strip (`(a + b) + c`
         # as one strip: see MapNode.sum): the new one reads the branches
         # this one read, so no branch is left unread; this one takes new
-        # branches if it is sampled after all.
+        # branches if it is sampled after all.  A strip something reads
+        # already (or that handed its branches on before) hands over new
+        # branches of its wires and keeps its own, so `(a + b) + c` is one
+        # strip whether or not `a + b` was read first: the graph doesn't
+        # depend on the order the code ran (K40, knobs fixes 3: a script
+        # folding `mix + 1` before reading `mix`, its printed code reading
+        # it first, built two graphs).
         def handed_over
-          @handed = true
           w = wires.zip(@levels).map { |n, l| [n, l.is_a?(Numeric) ? l : GraphNode.climb_tee_tree(l)] }
+          if @handed || !instance_variable_get(:@internal_tee).nil?
+            return [w, @orig_to_samp.keys.each_with_object({}.compare_by_identity) { |n, h| h[n] = n.get_sampler }]
+          end
+
+          @handed = true
           [w, @orig_to_samp.dup]
         end
 
@@ -368,7 +378,19 @@ module MB
           end
         end
 
-        # A strip that handed its wires over (#handed_over) and is sampled
+        # A strip that handed its wires over (#handed_over) takes new
+        # branches as soon as something reads it, while the graph builds:
+        # taken at its first sample instead, after a fold's strip had read
+        # its share of the wires' first block, they started a block late
+        # (K40, knobs fixes 3: a script's `mix + 1` before `mix` was read;
+        # strip_spec "folds a strip whether or not something read it first").
+        def get_sampler
+          resample_handed if @handed
+          super
+        end
+        public :get_sampler
+
+        # A strip that handed its wires over (#handed_over) and is read
         # anyway reads new branches.
         def resample_handed
           @handed = false
