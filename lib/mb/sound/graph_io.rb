@@ -881,12 +881,26 @@ module MB
       # ... end` on a shelf; see Library::FileLoader) loads like a rack
       # document.  Names resolve through the shelves in search order (see
       # Library.shelves).
+      #
+      # A library entry works as its name (`preset L.set.knobs_test`, as
+      # `preset :knobs_test`); a document's entry loads that very file, even
+      # when another shelf's document of its name comes first.
       def preset(name, trust: nil, session: nil, seeds: :saved, racks: nil, **inputs_and_params)
+        if name.is_a?(Library::Entry)
+          entry = name
+          unless entry.family == :preset
+            raise ArgumentError, "preset loads documents, racks, and library instruments; #{entry.head_path} is a :#{entry.family} entry, used where a #{entry.family} goes"
+          end
+          name = entry.name
+          entry_path = entry.location if entry.location && File.file?(entry.location)
+        end
         # (a take replay keeps what its skipped saves would have written,
         # first in search order, as the save came last: Take::Replay::Saves)
         kept = Take::Replay.saves_for(Session.existing)&.document(name)
         if kept
           path = kept
+        elsif entry_path
+          path = entry_path
         elsif name.to_s.include?('/') || name.to_s.end_with?('.rb')
           path = name.to_s
         else

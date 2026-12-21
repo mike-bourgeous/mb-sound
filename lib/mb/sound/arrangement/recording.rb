@@ -370,6 +370,28 @@ module MB
           bars * bar
         end
 
+        # What :capture journal +entry+ keeps, as [from, to, bars, phrase]:
+        # Stamps of the span's start and its launch point, its length in
+        # bars, and true when it is the last phrase (no length given; as
+        # played so far on +input+'s hub, else the track's armed input), or
+        # nil if the launch point isn't known.  For the console's line
+        # (hardware test 2 of live knobs M4, note 9: "I still do not know
+        # what time range capture captures").
+        def capture_span(entry, input = nil)
+          d = entry.data
+          return nil unless d.is_a?(Hash) && entry.lands&.pos
+
+          tr = tracks[entry.subject]
+          close = entry.lands.pos + (tr&.ahead || 0)
+          phrase = !d[:length].is_a?(Numeric)
+          len = phrase ? phrase_length(@session.midi_in(input || armed[entry.subject]), close) : d[:length].to_r
+          return nil if len.nil?
+
+          to = @session.stamp(close)
+          from = @session.stamp(d[:from]&.pos || close - len)
+          [from, to, (len / to.bar_length), phrase]
+        end
+
         private
 
         # The track to record into (or wire: +wire+ true), or nil (after

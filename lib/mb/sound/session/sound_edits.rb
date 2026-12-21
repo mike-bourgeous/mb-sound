@@ -371,14 +371,46 @@ module MB
         end
 
         # [knob, cable, its word] of the live cable at +path+
-        # (:"lead/cutoff/lfo"), or raises naming the cables there are.
+        # (:"lead/cutoff/lfo"), or raises naming the cables there are.  A
+        # path that names a parameter itself (:"lead/filter/drive", whose
+        # two slashes look like a cable's path) raises saying so, with its
+        # cables (hardware test 2 of live knobs M4, note 4: it said "no
+        # parameter :lead/filter").
         def cable_at(path)
           s = Container.normal(path).to_s
           knob_path, cname = s.rpartition('/').values_at(0, 2)
-          k = param_knob(knob_path.to_sym)
-          cb = k.cable(cname) or raise ArgumentError, "no cable #{path.inspect} (#{k.name.inspect} has #{k.cables.empty? ? 'none' : k.cables.map { |x| Name.join(k.name, x.name).inspect }.join(', ')})"
+          k = begin
+            param_knob(knob_path.to_sym)
+          rescue ArgumentError
+            not_a_cable!(path)
+            raise
+          end
+          unless (cb = k.cable(cname))
+            not_a_cable!(path)
+            raise ArgumentError, "no cable #{path.inspect} (#{k.name.inspect} has #{cable_list(k)})"
+          end
           [k, cb, cname]
         end
+
+        # Raises if +path+ names a parameter rather than one of its cables
+        # (see #cable_at).
+        def not_a_cable!(path)
+          name = Container.normal(path).to_sym
+          k = knob_named(name) || begin
+            param_knob(name)
+          rescue ArgumentError
+            nil
+          end
+          return unless k
+
+          raise ArgumentError, "#{k.name.inspect} is a parameter, not a cable; #{k.cables.empty? ? 'it has no cables' : "its cables: #{cable_list(k)} (name one: unwire #{Name.join(k.name, k.cables.first.name).inspect})"}"
+        end
+
+        # The cables of knob +k+ by path, for a message ("none" if none).
+        def cable_list(k)
+          k.cables.empty? ? 'none' : k.cables.map { |x| Name.join(k.name, x.name).inspect }.join(', ')
+        end
+        private :not_a_cable!, :cable_list
 
         private
 

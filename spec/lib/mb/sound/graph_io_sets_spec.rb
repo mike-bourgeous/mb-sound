@@ -752,6 +752,19 @@ RSpec.describe('set documents', :aggregate_failures) do
     within(b) { expect { doc = MB::Sound.preset(:gig) }.to output(/Loaded set gig: tracks bass, lead, drone; scenes intro, drop; play starts its flow\n/).to_stdout }
     expect(doc.session).to equal(b)
     expect(io.parse(path).kind).to eq(:set)
+
+    # (hardware test 2 of live knobs M4: `preset L.set.knobs_test` raised
+    # NoMethodError to_sym; `load L.set.knobs_test`, Ruby's Kernel#load,
+    # raised a TypeError with no hint)
+    entry = MB::Sound::L.set.gig
+    expect(entry).to be_a(MB::Sound::Library::Entry)
+    c = session
+    within(c) { expect { doc = MB::Sound.preset(entry) }.to output(/Loaded set gig: tracks bass, lead, drone/).to_stdout }
+    expect(doc.session).to equal(c)
+    expect { MB::Sound.preset(MB::Sound::L.fx.reverb.hall) }.to raise_error(ArgumentError, /preset loads documents, racks, and library instruments; L\.fx\.hall is a :reverb entry, used where a reverb goes/)
+    e = (MB::Sound.module_eval('load MB::Sound::L.set.gig') rescue $!)
+    expect(e).to be_a(TypeError)
+    expect(MB::Sound::ErrorFormat.summary(e)).to include("did you mean preset L.set.name (preset loads a library entry: sets, graphs, racks; load is Ruby's own file loader)")
   end
 
   it 'saves sets with set.save :name, as save :name, set does' do

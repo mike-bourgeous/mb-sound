@@ -233,15 +233,26 @@ module MB
           DEVICE = 7
           DEVICE_FROM = 40
 
-          # Input name +name+ as a short tag: its first word, a JACK
-          # "client:port" name's port ("Midi-Bridge:BCF2000" -> "BCF2000"),
-          # cut to DEVICE; "midi" for the default input (nil).
+          # Words that name no device in an input's name ("USB MIDI 1").
+          GENERIC_WORD = /\A(?:midi|port|in|out|input|output|\d+|\(.*\))\z/i
+
+          # Input name +name+ as a short tag, cut to DEVICE: a JACK
+          # "client:port" name's port ("Midi-Bridge:BCF2000 ..." ->
+          # "BCF2000"); else its last word that names something, so the
+          # ports of one interface differ ("mioXL Korg KRONOS" -> "KRONOS",
+          # not the interface's "mioXL": hardware test 2 of live knobs M4,
+          # note 6), with a port number after it ("USB MIDI 2" -> "USB 2");
+          # "midi" for the default input (nil).
           def self.device_tag(name)
             return 'midi' if name.nil?
 
-            w = name.to_s.strip.split(/\s+/).first.to_s
-            w = w.split(':').reject(&:empty?).last || w
-            w[0, DEVICE]
+            words = name.to_s.strip.split(/\s+/)
+            first = words.first.to_s
+            return (first.split(':').reject(&:empty?).last || first)[0, DEVICE] if first.include?(':')
+
+            i = words.rindex { |w| w !~ GENERIC_WORD } || 0
+            num = words[(i + 1)..].reverse.find { |w| w.match?(/\A\d+\z/) }
+            "#{words[i]}#{num ? " #{num}" : ''}"[0, DEVICE]
           end
 
           # Seconds of dropped-timing counts the rate is measured over
