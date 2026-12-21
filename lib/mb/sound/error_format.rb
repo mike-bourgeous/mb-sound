@@ -79,9 +79,20 @@ module MB
           suggestions.replace([hint])
         elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e) || command_keyword_guess(e))
           suggestions.replace([hint])
+        elsif (hint = load_entry_guess(e))
+          suggestions.replace([hint])
         end
         message = message.sub(/ for module MB::Sound\z/, '').sub(/ for module MB::Sound(?=\n)/, '')
         [message.rstrip, suggestions.uniq]
+      end
+
+      # `load L.set.knobs_test` (hardware test 2 of live knobs M4): Ruby's
+      # own Kernel#load refuses a library entry; preset loads it.
+      def load_entry_guess(e)
+        return nil unless e.is_a?(TypeError) && e.message.include?('of MB::Sound::Library::Entry into String')
+        return nil unless (e.backtrace_locations || []).first(3).any? { |l| l.label.to_s.match?(/(?:\A|#)load\z/) }
+
+        'preset L.set.name (preset loads a library entry: sets, graphs, racks; load is Ruby\'s own file loader)'
       end
 
       # Console guesses with no method of that name, and what they meant
