@@ -104,8 +104,8 @@ files:
     example: 18
     reason: the random-songs example checks every relation (buffer sizes, plans, timeline parts, warm-ups, carries and spills since carry-1, fx swaps since library-2, equal lengths since session-2) for 3 seeds, one picked by RSpec's seed from SessionFuzz::EVERYDAY_SEEDS (since fix-fuzz-1107, songs measured at 1-4 s of CPU alone; drawn from all seeds, 51 and 77 s at PARALLEL=8 went over, 2026-11-06); about 16 s alone in the Mac container and 31.8-41 s at PARALLEL=8 under load (x2.4-2.8 = 11.4-14.7 reference seconds, 2026-10-31), over the default 8; 37.7 s at PARALLEL=8 after wire-1 added a wire command (2026-11-01; a new command changes which song each seed draws), so example 18
   spec/lib/mb/sound/session/carry_sweep_spec.rb:
-    file: 52
-    reason: the slow tier rebuilds each of the 41 shipped instrument presets mid-note with its state carried and compares 154 buffers against no rebuild (two renders each); 74.8 s at x2.29 = 32.7 reference seconds in the Mac container's spec:full at PARALLEL=8, 2026-10-29 (sound-design-2); 89.4 and 91.7 s in the 2026-10-31 and 2026-11-01 batch runs, 45.4 reference seconds at the idle calibration x2.02 (fix-batch-1101; a preset's build is about 0.2 s, its two 160000-frame renders the rest); the everyday run keeps 4 presets
+    file: 62
+    reason: raised 52 -> 62 in train 127's fixes (2026-12-20); 56.2 s in the SLOW suite at PARALLEL=12 on the idle 7950X; alone in the Mac container with SLOW=1, paired back to back, live knobs (knobs-m4 + fixes) against master-ai fe1422911 took 122.4/100.5, 152.2/128.6, and 118.4/103.2 s (+15-22%, every one of the 92 examples slower); four presets built and played 200 buffers took +25% to build and +30% to render, and turning off every track's inner numbers (Containers.every_track = false) takes the build back to master's (+0.14 s a build with them), so the build half is the inner-number cells (6a7622d77) and the render half the knobs stack's other nodes (not isolated further).  Before, the slow tier rebuilds each of the 41 shipped instrument presets mid-note with its state carried and compares 154 buffers against no rebuild (two renders each); 74.8 s at x2.29 = 32.7 reference seconds in the Mac container's spec:full at PARALLEL=8, 2026-10-29 (sound-design-2); 89.4 and 91.7 s in the 2026-10-31 and 2026-11-01 batch runs, 45.4 reference seconds at the idle calibration x2.02 (fix-batch-1101; a preset's build is about 0.2 s, its two 160000-frame renders the rest); the everyday run keeps 4 presets
   spec/lib/mb/sound/buffer_size_invariance_spec.rb:
     file: 50
     example: 15
@@ -155,3 +155,9 @@ files:
   spec/bin/midi/sysex_spec.rb:
     file: 32
     reason: 10 examples running bin/midi/sysex.rb as real processes (usage and guesses, captures and paced sends against the dummy JACK server with a simulated device that answers each line; about 2 s of startup each, the slowest example 6.0 s); 27.1 s in a PARALLEL=4 quick run on the Linux desktop, 2026-12-12, against the default 20
+  spec/lib/mb/sound/controls/knobs_fx2_order_spec.rb:
+    example: 16
+    reason: new in knobs fix round 2 (ce4a7b164); its :slow example builds every library preset (about 100) as a track and turns each build knob of those that have them across its range and back, rebuilding each time; 9.9 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 26.1 and 27.2 s alone in the Mac container (x2.01, about 13 reference seconds); the build of each preset is the cost
+  spec/lib/mb/sound/surface/sync_switch_jack_spec.rb:
+    example: 14
+    reason: new in knobs fix round 2 (04a1d3f46); a fake BCF2000 on the JACK dummy sweeps the init voice's sync fader with 8.5 s of wall-clock settles by design (1.5 s proving a rest makes no turn, and twice 3.5 s for a rebuild that waits for the next 2 s bar at 120 BPM to land) plus the JACK client and two builds; 11.1 s in train 127's SLOW suite at PARALLEL=12 on the idle 7950X, 11.6 s twice alone in the Mac container (wall clock, so it doesn't scale with the host)
