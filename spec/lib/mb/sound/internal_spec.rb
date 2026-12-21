@@ -61,4 +61,41 @@ RSpec.describe(MB::Sound::Internal) do
       expect([e.text, e.severity, e.count]).to eq(['a device note', :note, 2])
     end
   end
+
+  # Hardware test 2 of live knobs M4: `dropouts` raised EEXIST from
+  # FileUtils.mkdir_p for tmp/dropout_probe, a folder that had held probes
+  # for ten days (on a network mount), and worked when typed again.
+  # FileUtils.mkdir_p raises when a mkdir says EEXIST and File.directory?
+  # (any failed stat reads false) still says no; the stub stands in for
+  # that stat.
+  describe '.mkdir_p' do
+    it 'makes a folder and its parents, and asks File.stat when a mkdir says one that read as missing exists' do
+      base = File.dirname(tmp_path('mk/x'))
+      FileUtils.mkdir_p(File.join(base, 'probe'))
+      flaky = File.join(base, 'probe')
+      allow(File).to receive(:directory?).and_call_original
+      allow(File).to receive(:directory?).with(flaky).and_return(false)
+
+      expect { FileUtils.mkdir_p(File.join(flaky, 'run-latency')) }.to raise_error(Errno::EEXIST) # (the premise)
+      expect(described_class.mkdir_p(File.join(flaky, 'run-latency'))).to eq(File.join(flaky, 'run-latency'))
+      expect(File.stat(File.join(flaky, 'run-latency')).directory?).to eq(true)
+      expect(described_class.mkdir_p(File.join(base, 'a/b/c'))).to eq(File.join(base, 'a/b/c'))
+      expect(Dir.exist?(File.join(base, 'a/b/c'))).to eq(true)
+
+      File.write(File.join(base, 'file'), '')
+      expect { described_class.mkdir_p(File.join(base, 'file')) }.to raise_error(Errno::EEXIST, /file is there but is not a directory/)
+      expect { described_class.mkdir_p(File.join(base, 'file/sub')) }.to raise_error(SystemCallError)
+    end
+
+    it 'lets a latency probe start its files under a folder whose stat failed' do
+      base = File.dirname(tmp_path('mk2/x'))
+      FileUtils.mkdir_p(File.join(base, 'dropout_probe'))
+      flaky = File.join(base, 'dropout_probe')
+      allow(File).to receive(:directory?).and_call_original
+      allow(File).to receive(:directory?).with(flaky).and_return(false)
+      probe = MB::Sound::LatencyProbe.start(dir: File.join(flaky, 'console-latency'), memory: 4 << 20, memory_touch: 16_384, cpu_iterations: 2000)
+      probe.stop
+      expect(File.exist?(File.join(flaky, 'console-latency', 'seconds.csv'))).to eq(true)
+    end
+  end
 end
