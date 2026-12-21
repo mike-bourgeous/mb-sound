@@ -124,9 +124,26 @@ module MB
         # cells (+names+: :"a/lp4/cutoff", a designed track saved; the
         # loader's #reopen_designed): the build makes each a cell at the
         # code's number with the knob's value live, unnamed nodes' too.
-        def saved!(names)
-          @lock.synchronize { names.each { |n| @saved << n.to_s } }
+        #
+        # +written+ ({ name => number }, format 37's `written:`) is the
+        # number the code wrote at each path when the set was saved: a
+        # build whose code writes another number there keeps the code's,
+        # and the line is listed (#mismatches, said at the console) rather
+        # than landing on a node it wasn't turned on (K40 E, knobs fixes 3).
+        def saved!(names, written: {})
+          @lock.synchronize {
+            names.each { |n| @saved << n.to_s }
+            written.each { |n, v| (@saved_written ||= {})[n.to_s] = v }
+          }
           self
+        end
+
+        # The saved knob lines a build of this container didn't apply,
+        # because the code writes another number at their paths than the
+        # set was saved against (Dropped: what the code writes now, what the
+        # line was saved against, the `turn` that puts the value back).
+        def mismatches
+          @lock.synchronize { (@mismatches || []).dup }
         end
 
         # Runs the block (a save playing the entry it just wrote,
@@ -1237,6 +1254,13 @@ module MB
           if k
             c = k.cell
             saved = c.nil? && @lock.synchronize { @saved.delete?(kname.to_s) }
+            if saved && (sw = @lock.synchronize { @saved_written&.delete(kname.to_s) }) && written.is_a?(Numeric) && !same?(sw, written)
+              # (the code writes another number here than the line was
+              # saved against: the line was turned on another node, or the
+              # code changed; the code's number plays, the line is listed)
+              mismatch!(k, kname, path, param, written, sw, kind, base)
+              return k
+            end
             if c.nil? && (kind != :role || saved) && Arrangement::TrackKnobs.written_value(k).nil?
               # (a set document's knob line for the path: the live value of
               # a cell the track's build now makes; live knobs M1b; an
@@ -1256,6 +1280,23 @@ module MB
           k = @session.knob(kname, nil, param: p) or return nil
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
           k
+        end
+
+        # Knob +k+ (a set's knob line for +path+, saved against +saved+)
+        # becomes the cell at the code's number +written+ instead of its
+        # line's value, and the line is listed (see #mismatches).
+        def mismatch!(k, kname, path, param, written, saved, kind, base)
+          was = k.latest_value
+          k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+          retype(k, param, written)
+          fit!(k, written)
+          @session.turn(kname, written) unless same?(was, written)
+          line = "turn #{kname.inspect}, #{number(was, k)}"
+          d = Dropped.new(path: kname, was: was, now: written,
+                          reason: "the set's #{number(was, k)} was saved where the code wrote #{number(saved, k)}, and the code here writes #{number(written, k)}: not applied",
+                          line: line)
+          @lock.synchronize { (@mismatches ||= []) << d }
+          Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
         end
 
         # A new build's declaration +param+ for an existing cell +k+ of

@@ -217,6 +217,12 @@ module MB
       # set starts nothing until the next start (`play`, `start`, `go`,
       # NAV Space), which starts them.  Older mb-sound refuses `playing`;
       # older sets load stopped, as before.
+      # Format 37 (knobs fixes 3, K40 C + E, decided on his delegation
+      # 2026-12-21): a set's knob line for a track's inner cell carries
+      # `written:`, the number the code wrote at that path when it was
+      # saved; a load whose code writes another number there lists the
+      # line and plays the code's number (Session::Container#mismatches).
+      # Older mb-sound refuses `written:`; older sets load unchecked.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -257,6 +263,7 @@ module MB
         34 => :knob_follows,
         35 => :set_captures,
         36 => :playing_state,
+        37 => :route_paths,
       }.freeze
       FORMAT = FORMATS.keys.max
 

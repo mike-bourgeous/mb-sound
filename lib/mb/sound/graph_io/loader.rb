@@ -469,7 +469,11 @@ module MB
             cells = names.select { |n| n.start_with?(prefix) && n.delete_prefix(prefix).include?('/') }
             next if cells.empty?
             c = definitions ? @session.container_track(arg.unescaped) : @session.container_track!(arg.unescaped)
-            c.saved!(cells)
+            # (each line's `written:`, the code's number it was saved
+            # against: a cell whose code writes another number now keeps
+            # the code's, and the line is listed; K40 E)
+            written = cells.to_h { |n| [n, @document.params.dig(n.to_sym, :written)] }.compact
+            c.saved!(cells, written: written)
           end
         end
 
@@ -671,12 +675,12 @@ module MB
               raise error(node, 'knob needs a name and a value (knob :cut, (100.hz..8000.hz).at(800.hz))') unless name.is_a?(Symbol) && args.length == 2
               value, kwargs = unpack_ranged(node, name, value, kwargs)
               raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value)
-              keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : [])
+              keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : []) + (@document.kind == :set ? Document::SET_KNOB_KEYS : [])
               unknown = kwargs.keys - keys
               raise error(node, "unknown knob option#{'s' if unknown.length > 1} #{unknown.join(', ')} (#{keys.join(', ')}#{'; share: and follow: are for rack documents\' knobs' if (unknown & Document::RACK_KNOB_KEYS).any?})") unless unknown.empty?
               raise error(node, "#{name} is declared twice") if @document.params.key?(name)
               spec = begin
-                GraphNode::Knob::Spec.new(name: name, default: value, **kwargs.except(*Document::RACK_KNOB_KEYS))
+                GraphNode::Knob::Spec.new(name: name, default: value, **kwargs.except(*Document::RACK_KNOB_KEYS, *Document::SET_KNOB_KEYS))
               rescue ArgumentError => e
                 raise error(node, "knob #{name}: #{e.message}")
               end

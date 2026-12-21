@@ -31,6 +31,12 @@ module MB
         # MB::Sound::RackMethods#rack_knob).
         RACK_KNOB_KEYS = %i[share follow].freeze
 
+        # Options only a set document's knob lines take: `written:`, the
+        # number the track's code wrote at an inner cell's path when the
+        # set was saved (format 37, K40 E; Loader#reopen_designed checks it
+        # against the code's number at that path).
+        SET_KNOB_KEYS = %i[written].freeze
+
         # Keys of the `graph` line that decide something: data, validated
         # as before, read by the loader and the tools (#header).  The
         # document's name and kind, a rack document's constructor, baked
@@ -458,7 +464,7 @@ module MB
         # With +follow+ true (a set document saving the knob's follow as a
         # `turn` line; SetWriter#follow_lines) the line holds the knob's
         # definition (a cell's), else its default, with no comment.
-        def knob_lines(writer, knob, queued: nil, follow: false)
+        def knob_lines(writer, knob, queued: nil, follow: false, written: nil)
           lines = []
           settled = queued || knob.settled_value
           value = settled || (knob.moving? ? knob.value : knob.target)
@@ -481,6 +487,7 @@ module MB
           parts.delete('curve: :fader') if nm.level? || nm.auto? || nm.key?
           desc = @params.dig(knob.name, :description) || spec.param.description
           parts << "description: #{writer.literal(desc)}" if desc
+          parts << "written: #{writer.literal(written)}" unless written.nil?
           lines << "knob #{parts.join(', ')}"
         end
 
