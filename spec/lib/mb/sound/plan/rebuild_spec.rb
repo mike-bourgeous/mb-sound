@@ -258,7 +258,10 @@ RSpec.describe('Plan rebuilds') do
     RUBY
     Dir.mktmpdir do |dir|
       out = File.join(dir, 'out')
-      pid = Process.spawn(RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', code, out: out, err: out)
+      # The child runs outside Valgrind, so `rake memcheck`'s
+      # RUBY_FREE_AT_EXIT=1 buys nothing there and only adds Ruby's
+      # "Free at exit is experimental" warning to its output.
+      pid = Process.spawn({ 'RUBY_FREE_AT_EXIT' => nil }, RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', code, out: out, err: out)
       status = nil
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 30
       until (status = Process.wait2(pid, Process::WNOHANG)&.last) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
