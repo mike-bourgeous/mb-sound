@@ -226,7 +226,9 @@ module MB
         # program changes; only the inputs SharedInputs may share do (the
         # new branch isn't a planned input of these lanes, so the source
         # stops being sampled once for them until a rebuild plans its
-        # reader), so this bumps #branch_generation and nothing rebuilds.
+        # reader), and a region that read the source itself, skipping the
+        # Tee, reads its branch again (Region#refresh_direct): this bumps
+        # #branch_generation and nothing rebuilds.
         # Before (knobs-fixes-3, his second hardware test, cause D): a
         # second aftertouch cable on a knob made a new Notes#aftertouch
         # whose branches of the channel pressure Tee rebuilt and compiled
@@ -247,6 +249,9 @@ module MB
           r = @region_of&.[](node)
           if r.nil? || (@transient && @roots.any? { |o| o.equal?(node) })
             @branch_generation += 1
+            # (a region reading the source itself, the Tee skipped, reads
+            # its branch again: Region#refresh_direct)
+            @regions&.each { |reg| reg.refresh_direct(node) }
             return nil
           end
 

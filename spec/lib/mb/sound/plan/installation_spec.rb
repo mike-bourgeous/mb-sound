@@ -12,6 +12,49 @@ RSpec.describe(MB::Sound::Plan::Installation) do
 
   let(:src) { PlanSpecHelpers::Source }
 
+  # Knobs fixes 3 (the round's adversarial review): a Tee gaining a branch
+  # rebuilds nothing where no region computes its source
+  # (Installation#branch_added), but a region reading that source itself
+  # (the Tee skipped: Region#direct_source) must go back to its branch, or
+  # the source runs twice a block
+  describe 'a boundary source gaining a reader' do
+    def build
+      s = src.new(seed: 3)
+      [s, ((s * 0.5 + 0.25) * 0.7 - 0.1).softclip(0.5, 1.0) * 0.9]
+    end
+
+    it 'keeps planned and unplanned alike, sample for sample, without a rebuild' do
+      s1, r1 = build
+      s2, r2 = build
+      inst = MB::Sound::Plan.install(r1)
+      expect(inst.regions.flat_map { |r| r.instance_variable_get(:@direct) }.compact).to eq([s1])
+      3.times { expect(r1.sample(256)).to eq(r2.sample(256)) }
+      b1 = s1.get_sampler
+      b2 = s2.get_sampler
+      expect(inst.stale_here?).to eq(false)
+      expect(inst.regions.flat_map { |r| r.instance_variable_get(:@direct) }.compact).to eq([])
+      4.times do
+        expect(r1.sample(256)).to eq(r2.sample(256))
+        expect(b1.sample(256)).to eq(b2.sample(256))
+      end
+      expect(s1.position).to eq(s2.position)
+    end
+
+    it 'keeps a Session player\'s source in step when a second player reads it' do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120),
+                                 channels: 1, master_gain: 1, realtime: false, buffer_size: 512, raise_errors: true)
+      a = src.new(seed: 3)
+      s.add(((a * 0.5 + 0.25) * 0.7 - 0.1).softclip(0.5, 1.0) * 0.9, name: :a, on: :now)
+      10.times { s.process_buffer(512) }
+      before = a.position
+      s.add(a * 0.1, name: :b, on: :now)
+      10.times { s.process_buffer(512) }
+      expect(a.position - before).to eq(10 * 512)
+    ensure
+      s&.close
+    end
+  end
+
   describe 'region finding' do
     it 'fuses a chain into one region whose root is the output' do
       g = (src.new(seed: 1) * 2 + src.new(seed: 2) * 3) * 0.5

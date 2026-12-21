@@ -567,6 +567,23 @@ module MB
           end
         end
 
+        # Called (Installation#branch_added) when Tee +node+, or the
+        # source of a Tee, gained a branch: an input read directly (its
+        # source sampled, the Tee skipped: #direct_source) whose Tee now
+        # has a reader outside this region goes back to reading its branch,
+        # so the Tee samples the source once for both (before, the source
+        # ran twice a block until a rebuild; found by the adversarial
+        # review of knobs fixes 3).  No rebuild, no compile.
+        def refresh_direct(node)
+          d = @direct or return
+          src = node.is_a?(GraphNode::Tee) ? node.sources[:input] : node
+          return unless d.any? { |x| x && (x.equal?(src) || x.equal?(node)) }
+
+          @direct = @input_ops.map { |op| direct_source(op) }
+          nil
+        end
+        public :refresh_direct
+
         # The node a region may read directly for boundary input +op+:
         # its handles are every branch of one Tee on that node (so nothing
         # else reads the Tee; unread branches don't count, see
