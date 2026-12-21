@@ -936,7 +936,7 @@ module MB
               k_slot = [root, :offset, 1.0, false]
               consts << k_slot
             end
-            if k_slot
+            if k_slot && !slot_taken?(k_slot, path)
               total = consts.sum { |n, nm, f, _| slot_number(n, nm) * f }
               # (a `with` value is the cell's written value; the slot keeps
               # the code's number as its reference)
@@ -963,6 +963,11 @@ module MB
               next
             end
             next unless v.is_a?(Numeric)
+            # (a slot an earlier root adopted already, a nested strip keyed
+            # before the strip that wires it in, `tone + (a * h2 + b * h3)`:
+            # it reads that root's cell, so a second cell here would be a
+            # knob that turns nothing; train 127, sine_sub's sum[2]/sine[1])
+            next if slot_taken?([n, nm, f], ap)
 
             amt = v * f
             o = take_override(ap)
@@ -1021,6 +1026,15 @@ module MB
         def slot_number(n, nm)
           v = slot_value(n, nm)
           v.is_a?(Numeric) ? v : 0.0
+        end
+
+        # True if slot +s+ ([node, param, factor]) reads the cell of a path
+        # other than +path+ (see #attach_slot: the first adoption keeps
+        # the slot; adopting the same path again still updates its cell).
+        def slot_taken?(s, path)
+          map = s[0].instance_variable_get(:@slot_cells) or return false
+          k = map[s[1]]&.first or return false
+          k.name != Name.join(@name, Container.normal(path))
         end
 
         # Has slot +s+ ([node, param, factor]) read cell +k+, exposed at

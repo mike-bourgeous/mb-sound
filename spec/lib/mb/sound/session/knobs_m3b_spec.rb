@@ -70,6 +70,43 @@ RSpec.describe('live knobs M3b', :aggregate_failures) do
     expect(MB::Sound::Session.with_context(session: s) { s.container?(:one).to_ruby }).to include('(clip.hz.saw * 0.5).lp4(900)').or include('saw * 0.5).lp4(900)')
   end
 
+  # Train 127 (sine_sub, funk_talkbox, ambient_gong): a sum keyed before
+  # the sum that wires it in got its levels twice, once by its own key and
+  # once by the outer sum's walk; the second set of knobs turned nothing
+  # (the slot keeps its first cell), and giving the preset again dropped
+  # them as unread.
+  it 'makes one knob per level of a sum wired into another sum, each one heard' do
+    build = lambda do
+      s = session
+      MB::Sound::Session.with_context(session: s) {
+        MB::Sound.instance_eval {
+          track(:nest) { |c|
+            c.synth { |v|
+              tone = v.hz.sine + v.hz.saw.lp4(300) * 0.5
+              (tone + (v.hz.transpose(12).sine * 0.2 + v.hz.transpose(19).sine * 0.1)) * 0.3
+            }
+          }
+          bg :nest, RIFF_M3B
+        }
+      }
+      4.times { s.process_buffer }
+      s
+    end
+    render = ->(s) { SpecBuffers.join(Array.new(8) { m = s.process_buffer; (m.is_a?(Array) ? m[0] : m).dup }) }
+    s = build.()
+    levels = s.knobs.keys.grep(/\Anest\/.*\.level\z/)
+    base = render.(s)
+    expect(base.abs.max).to be > 0.01
+    # (the saw's level into lp4, the outer sum's sine and lp4, the inner
+    # sum's two sines: not the inner sines again under the outer key)
+    expect(levels.length).to eq(5)
+    levels.each do |name|
+      t = build.()
+      MB::Sound::Session.with_context(session: t) { t.turn(name, 0, on: :now) }
+      expect((render.(t) - base).abs.max).to be > 1e-3, "#{name} turns nothing"
+    end
+  end
+
   it 'ranges a pitch cable\'s amount over the parameter\'s span in octaves' do
     s = session
     MB::Sound::Session.with_context(session: s) {
