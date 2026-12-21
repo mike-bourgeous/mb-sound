@@ -448,7 +448,7 @@ module MB
         #     filter                      # a node the code named
         #     filter/cutoff/env           # the envelope in the filter's cutoff
         #     amp_env                     # a recorded call at the output
-        #     kick/sum, snare/env[2]      # inside a kit voice
+        #     kick/mix, snare/env[2]      # inside a kit voice
         #
         # Signal inputs are transparent (a node in the filter's input is
         # `filter/lp4`); nodes of one word at one place are numbered
@@ -506,7 +506,7 @@ module MB
             inner = ->(_port) { [sc, pre] }
             if n.is_a?(MB::Sound::Drums::Voice)
               # (a kit voice: its library name anchors what it plays,
-              # :"drums/kick/sum/resonator.level")
+              # :"drums/kick/mix/resonator.level")
               vs = sc + [n.name.to_s]
               tops[GraphNode.climb_tee_tree(n.graph)] = true
               inner = ->(_) { [vs, []] }
@@ -568,9 +568,11 @@ module MB
 
         # The word of an unnamed declared node in a route: its recorded
         # call's (`lp4`, `env`, `amp_env`; a channel copy's, the call that
-        # made its bundle), a sum's `sum`, else its class's (.word_of).
+        # made its bundle), a sum's `mix` (his K18, 2026-12-20: "use mix for
+        # mix levels", `lead/mix/lp4.level`; `sum` before format 37), else
+        # its class's (.word_of).
         def self.route_word(node)
-          return 'sum' if node.is_a?(GraphNode::Strip)
+          return 'mix' if node.is_a?(GraphNode::Strip)
           call = GraphNode::Recipe.record_of(node)&.call
           call = Arrangement::LiteralBinding.call_of(node.channel_group.bundle) if call&.name == :[] && node.channel_group&.bundle
           call&.name&.to_s || Container.word_of(node)
@@ -989,7 +991,7 @@ module MB
           keys.each do |node, key|
             # (a sum feeding no declared parameter or input, a voice's mix
             # of two oscillators: its wires' levels by its own key,
-            # :"lead/sum/saw.level"; his answer, every wire into a sum has
+            # :"lead/mix/saw.level"; his answer, every wire into a sum has
             # a level, live knobs M3b)
             next unless node.is_a?(GraphNode::Strip) && !done.key?(node) && !node.lone? && @inner
             adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true)

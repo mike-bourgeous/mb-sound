@@ -438,11 +438,34 @@ module MB
             # take-friction-3, Arrangement::TrackKnobs.owning)
             owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
+            legacy_osc_levels if @legacy_paths
           end
           @document.knob_nodes = @knob_nodes
           @document.session = @session
           @loaded = true
           @document
+        end
+
+        # The init voice's crossfade `mix` (OSC1 0 .. OSC2 1) became two
+        # levels, level1 and level2 (his K18, 2026-12-20: "Give osc1 and
+        # osc2 independent gains"; format 37): a set before it with a
+        # track's `mix` knob line whose track has those levels turns them
+        # to 1 - mix and mix, and takes the old knob out.
+        def legacy_osc_levels
+          @document.params.each do |name, spec|
+            next unless spec[:knob]
+            owner, leaf = name.to_s.split('/', 2)
+            next unless leaf == 'mix' && owner
+            l1 = :"#{owner}/level1"
+            l2 = :"#{owner}/level2"
+            next if @document.params.key?(l1) || @document.params.key?(l2)
+            next unless (m = @session.knob_named(name)) && @session.knob_named(l1) && @session.knob_named(l2)
+
+            v = m.latest_value.to_f
+            @session.turn(l1, 1.0 - v, smooth: 0)
+            @session.turn(l2, v, smooth: 0)
+            @session.forget_knobs([name])
+          end
         end
 
         # Marks every track's container of a set before format 37 as

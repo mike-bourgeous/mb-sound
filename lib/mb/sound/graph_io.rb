@@ -223,7 +223,7 @@ module MB
       # saved; a load whose code writes another number there lists the
       # line and plays the code's number (Session::Container#mismatches).
       # And inner paths route from names (Session::Container#keys_for:
-      # `lead/filter/cutoff/env/attack`, `drums/kick/sum/resonator.level`,
+      # `lead/filter/cutoff/env/attack`, `drums/kick/mix/resonator.level`,
       # where the rule before named them by call order, `lead/env/attack`,
       # `drums/sum[1]/...`).  Older mb-sound refuses `written:`; older sets
       # load unchecked, their inner paths in knob, wire, assign, and turn

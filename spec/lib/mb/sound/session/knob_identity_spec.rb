@@ -3,7 +3,7 @@
 #
 # C: an inner node's path is its route from the nearest name downstream
 # (a node the code named, a kit voice, else the output) plus the
-# parameters the route enters: `filter/cutoff/env/attack`, `kick/sum/...`.
+# parameters the route enters: `filter/cutoff/env/attack`, `kick/mix/...`.
 # Typed paths may be the shortest unique ending of a route.
 #
 # E: a set's knob line for a track's inner cell carries the number the code
@@ -127,7 +127,7 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
       all = kit_cells(MB::Sound.grid(16, kick: 'X...............', snare: '....X...........', clap: '........X.......', rim: '..x.............', hat: 'x.x.x.x.x.x.x.x.'))
       expect(kick).not_to be_empty
       expect(kick.keys).to all(start_with('kick/'))
-      expect(kick).to include('kick/sum/resonator.level' => 1.3)
+      expect(kick).to include('kick/mix/resonator.level' => 1.3)
       expect(all.slice(*kick.keys)).to eq(kick)
       expect(all.keys.map { |k| k.split('/').first }.uniq.sort).to include('clap', 'kick', 'snare')
     end
@@ -207,6 +207,30 @@ RSpec.describe('inner knob identity (K40)', :aggregate_failures) do
         again = MB::Sound::GraphIO.dump(l.arrangement, name: 'k40_old')
         expect(again).to include('knob :"a/filter/cutoff/env/attack"')
         expect(again).to match(/^graph 37,/)
+      end
+    ensure
+      s&.close
+    end
+  end
+
+  describe 'K18: the init voice\'s oscillator levels' do
+    it 'gives each oscillator its own level, and loads a set before format 37 with the old mix knob as the two levels' do
+      s = k40_session
+      k40_run(s) { track :lead, K40_RIFF, :init; bg :lead }
+      expect(s.knobs[:"lead/level1"].value).to eq(0.5)
+      expect(s.knobs[:"lead/level2"].value).to eq(0.5)
+      expect(s.knobs.key?(:"lead/mix")).to eq(false)
+      expect(k40_cells(s, :lead)).to include('filter/input/osc1.level' => 1.0, 'filter/input/osc2.level' => 1.0)
+      text = MB::Sound::GraphIO.dump(s.arrangement, name: 'k18')
+      s.close
+      old = text.sub(/^graph 37,/, 'graph 36,')
+                .gsub(/^knob :"lead\/level[12]".*\n/, '')
+                .sub("\n\n", "\nknob :\"lead/mix\", (0.0..1.0).at(0.8), description: \"OSC1 0 .. OSC2 1\"\n\n")
+      expect(old).to include('knob :"lead/mix"')
+      k40_load(old) do |l|
+        expect(l.knobs[:"lead/level1"].value).to be_within(1e-12).of(0.2)
+        expect(l.knobs[:"lead/level2"].value).to be_within(1e-12).of(0.8)
+        expect(l.knobs.key?(:"lead/mix")).to eq(false)
       end
     ensure
       s&.close
