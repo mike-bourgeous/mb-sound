@@ -184,6 +184,22 @@ module MB
           @running || @delivered.any?(false)
         end
 
+        # Called at a block boundary (Installation#adopt between spans,
+        # LaneGroups#check at a Synth's piece): the group's last block is
+        # over, so a member its owner never read in it (a lane that ended)
+        # has no block to hand off, and the group's block no longer counts
+        # as in progress.  Without it a member left unread kept the block
+        # "in progress" into the next ones: a rebuilt member's new region
+        # took SKIP_BLOCK for a block delivered a block earlier, its new
+        # group ran a second time when its root asked, and a lane grouped
+        # with it computed that block twice, playing one block early
+        # (knobs-m4's install slice landed a Synth's lanes over two spans;
+        # rebuild_spec's :background example).
+        def end_block
+          @delivered.fill(true) unless @running
+          nil
+        end
+
         # True while the group is running a block (#run).
         def running?
           @running
@@ -442,6 +458,9 @@ module MB
         # Regroups if an installation changed since the last grouping.
         # Returns true if it regrouped.
         def check
+          # (called at the start of each piece the owner renders: the last
+          # block is over; see LaneGroup#end_block)
+          @groups.each(&:end_block)
           return false unless @installations.any?(&:stale?) || generations_changed? || @groups.any?(&:dissolved?)
 
           refresh

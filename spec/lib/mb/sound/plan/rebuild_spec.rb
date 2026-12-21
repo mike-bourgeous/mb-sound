@@ -158,6 +158,26 @@ RSpec.describe('Plan rebuilds') do
       expect(binaries(planned)).to eq(binaries(unplanned))
     end
 
+    it 'gives the unplanned samples when a Synth\'s lane builds land over two spans (:background, one and then the rest)' do
+      # (Deferral#apply's install slice, made deterministic: the first span
+      # with builds installs one, every later span all of them.  A lane
+      # that ended left its old lane group's block "in progress", so a
+      # rebuilt lane grouped with the first one ran its block twice;
+      # LaneGroup#end_block)
+      stub_const('MB::Sound::Plan::Deferral::APPLY_SLICE_MIN', -1.0)
+      stub_const('MB::Sound::Plan::Deferral::APPLY_SLICE_MAX', 1.0)
+      first = true
+      allow_any_instance_of(MB::Sound::Plan::Deferral).to receive(:apply).and_wrap_original do |m, *_|
+        ready = !m.receiver.instance_variable_get(:@ready).empty?
+        m.call(first && ready ? -3.0 : 3.0)
+        first = false if ready
+      end
+      _, _, planned = render_song(true, rebuilds: :background, wait: true)
+      expect(@deferral.adopted).to be > 5
+      _, _, unplanned = render_song(false)
+      expect(binaries(planned)).to eq(binaries(unplanned))
+    end
+
     it 'gives the same samples wherever the builds land (:background without waiting)' do
       # (The worker gets the render lock only between buffers here, so the
       # builds land after varying numbers of buffers)

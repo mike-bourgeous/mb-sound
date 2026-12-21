@@ -330,6 +330,9 @@ module MB
 
           @rebuilds += 1
           @shared&.guard!
+          # (between blocks: no block of the old regions' groups is still
+          # to be read; see LaneGroup#end_block)
+          @regions.each { |r| r.lane_group&.end_block }
           commit(layout, job.since, @regions)
           @lane_groups&.refresh
           true
