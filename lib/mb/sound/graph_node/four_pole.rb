@@ -30,7 +30,7 @@ module MB
           description: 'Saturation at about the same level (0 linear)',
           read: -> { @drive || @filter.drive.to_f },
           write: ->(node) {
-            if @filter.self_oscillate? || @filter.drive_mode != :input
+            if MB::Sound::Filter::FourPole.needs_saturation?(@filter.drive_mode, @filter.self_oscillate?)
               node = node.aclip(MB::Sound::Filter::FourPole::MIN_LIVE_DRIVE, Float::INFINITY)
             end
             @drive = node.get_sampler

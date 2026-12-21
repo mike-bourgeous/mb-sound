@@ -71,7 +71,17 @@ module MB
       #   with a short knee), so the passband stays clean while the
       #   resonance clips and buzzes (the Korg MS-20's diode-clipper idea on
       #   this 4-pole; not an MS-20 filter emulation).  :stages and
-      #   :feedback default to drive 1.  Measurements and renders:
+      #   :feedback default to drive 1.  Two prototypes for an A/B
+      #   (2026-12-20; the hardware test heard :input drive "square off"
+      #   a saw and seem to lower the cutoff as the resonant peak
+      #   collapsed): :output keeps the ladder linear and saturates its
+      #   output (a self-oscillating loop clips softly at drive 1), so
+      #   the resonance survives and the new harmonics sit above the
+      #   cutoff; :bias is :input with the saturator's zero moved by
+      #   DRIVE_BIAS (asymmetric, so a clipped saw keeps its even
+      #   harmonics), the rectified DC blocked at 5 Hz on the output (a
+      #   sixth state element).  Both take the makeup and the diode
+      #   ladder.  Measurements and renders:
       #   `README.md` in the private Bench set four_pole (round 2).
       # - +mode:+ picks an output tap mix (Oberheim Xpander style): :lp4
       #   (default), :lp2, :bp2, :bp4, :hp2, :hp4.  Compensation only
@@ -206,7 +216,17 @@ module MB
         SELF_OSCILLATE_CURVES = { linear: 2, db: 3 }.freeze
 
         # Drive modes (the kernel's +drive_mode+): where the saturation is.
-        DRIVE_MODES = { input: 0, stages: 1, feedback: 2 }.freeze
+        DRIVE_MODES = { input: 0, stages: 1, feedback: 2, output: 3, bias: 4 }.freeze
+
+        # Drive modes whose filter needs saturation, so they default to
+        # drive 1 (and a live drive keeps at least MIN_LIVE_DRIVE).
+        SATURATING_DRIVE_MODES = [:stages, :feedback].freeze
+
+        # drive_mode :bias's bias (in signal units, before the drive) and
+        # its DC blocker's angular frequency (5 Hz; mb_four_pole.h's
+        # FP_DRIVE_BIAS_AMOUNT and FP_DC_BLOCK_W).
+        DRIVE_BIAS = 0.1
+        DC_BLOCK_W = 2.0 * Math::PI * 5.0
 
         # Cutoff tunings (see FourPole::Tuning): :musical (default) keeps the
         # cutoff at the -6 dB edge without resonance and on the resonant
@@ -248,10 +268,10 @@ module MB
         )
           raise ArgumentError, "Unknown four-pole mode #{mode.inspect} (use one of #{MODES.keys.join(', ')})" unless MODES.include?(mode)
           raise ArgumentError, "Unknown resonance curve #{resonance_curve.inspect} (use :db or :linear)" unless RESONANCE_CURVES.include?(resonance_curve)
-          raise ArgumentError, "Unknown drive mode #{drive_mode.inspect} (use :input, :stages, or :feedback)" unless DRIVE_MODES.include?(drive_mode)
+          raise ArgumentError, "Unknown drive mode #{drive_mode.inspect} (use :input, :stages, :feedback, :output, or :bias)" unless DRIVE_MODES.include?(drive_mode)
           raise ArgumentError, "Unknown clip #{clip.inspect} (use :soft or :hard)" unless CLIPS.include?(clip)
           raise ArgumentError, 'clip: only applies to drive_mode: :feedback' if clip != :soft && drive_mode != :feedback
-          raise ArgumentError, 'The diode ladder takes drive_mode: :input or :feedback' if mode == :diode && drive_mode == :stages
+          raise ArgumentError, 'The diode ladder takes drive_mode: :input, :feedback, :output, or :bias' if mode == :diode && drive_mode == :stages
           raise ArgumentError, "Unknown tuning #{tuning.inspect} (use :musical or :hardware)" unless TUNINGS.include?(tuning)
 
           @mode = mode
@@ -265,7 +285,7 @@ module MB
           @self_oscillate = !!self_oscillate
           @k_max = @self_oscillate ? SELF_OSCILLATE_K : MAX_K
 
-          drive = 1.0 if (@self_oscillate || drive_mode != :input) && (drive.nil? || drive == 0)
+          drive = 1.0 if self.class.needs_saturation?(drive_mode, @self_oscillate) && (drive.nil? || drive == 0)
           @drive = drive.nil? || drive == false ? 0.0 : Float(drive)
           raise ArgumentError, "Drive must be a positive number or nil (got #{drive.inspect})" unless @drive >= 0 && @drive.finite?
 
@@ -353,6 +373,9 @@ module MB
           dc = value * (1.0 + passband_compensation(k) * k) / (1.0 + k)
           @state = [dc, dc, dc, dc]
           @state[0] += SELF_OSCILLATE_SEED if @self_oscillate
+          # (:bias's DC blocker settles on the steady output, after the
+          # flush grid count)
+          @state.push(0.0, dc * @mix.sum) if @drive_mode == :bias
           self
         end
 
@@ -507,16 +530,17 @@ module MB
           drive = drive_arr ? 0.0 : drive.to_f
           raise ArgumentError, 'Filter parameters must be finite (and drive not negative)' unless k_max.finite? && comp.finite? && drive >= 0 && drive.finite?
           raise ArgumentError, 'Resonance curve must be 0 (linear), 1 (dB), 2 (self-oscillating linear), or 3 (self-oscillating dB)' unless [0, 1, 2, 3].include?(curve)
-          raise ArgumentError, 'Drive mode must be 0 (input), 1 (stages), or 2 (feedback)' unless [0, 1, 2].include?(drive_mode)
+          raise ArgumentError, 'Drive mode must be 0 (input), 1 (stages), 2 (feedback), 3 (output), or 4 (bias)' unless (0..4).include?(drive_mode)
           raise ArgumentError, 'Clip must be 0 (soft) or 1 (hard)' unless [0, 1].include?(clip)
           raise ArgumentError, 'Drive falls must be 0 (makeup) or 1 (falling level)' unless [0, 1].include?(drive_falls)
           raise ArgumentError, 'Four-pole tuning must be 0 (hardware) or 1..6 (musical, by output tap)' unless (0..6).include?(tuning)
-          raise ArgumentError, 'Four-pole state must have four elements' unless state.is_a?(Array) && (state.length == 4 || state.length == 5)
+          raise ArgumentError, 'Four-pole state must have four elements' unless state.is_a?(Array) && (4..6).cover?(state.length)
           raise ArgumentError, 'Four-pole mix must have five elements' unless mix.is_a?(Array) && mix.length == 5
 
           m0, m1, m2, m3, m4 = mix.map(&:to_f)
           s0, s1, s2, s3 = state.first(4).map { |v| v = v.to_f; v.finite? ? v : 0.0 }
           fk = SVF.flush_count(state, 4) # (the flush grid; see SVF::FLUSH)
+          sdc = dc_state(state, drive_mode)
 
           data = Numo::SFloat.cast(buffer)
           raise ArgumentError, "Only 1D NArrays may be processed (got #{data.ndim} dimensions)" unless data.ndim == 1
@@ -534,6 +558,7 @@ module MB
           inv_drive = drive > 0 ? 1.0 / drive : 0.0
           makeup = kernel_makeup(drive, drive_mode, drive_falls)
           driven = drive > 0
+          self_osc = curve >= 2
 
           last_fc = Float::NAN
           last_res = Float::NAN
@@ -606,9 +631,18 @@ module MB
 
             ga_ = gb_ = gc_ = gd_ = g_
 
-            if driven
+            if drive_mode == 3
+              if self_osc
+                # (a self-oscillating loop clips softly at drive 1)
+                r = g4 * u + sum - comp * x
+                kt = k * secant(r, 0)
+                u = (x * (1.0 + comp * kt) - kt * sum) / (1.0 + kt * g4)
+              end
+            elsif driven
               if drive_mode == 0
                 u = tanh(u * drive) * inv_drive
+              elsif drive_mode == 4
+                u = (tanh((u + DRIVE_BIAS) * drive) - tanh(DRIVE_BIAS * drive)) * inv_drive
               elsif drive_mode == 2
                 r = g4 * u + sum - comp * x
                 sec = secant(r * drive, clip)
@@ -646,7 +680,14 @@ module MB
             y4 = v + s3
             s3 = y4 + v
 
-            out[i] = (m0 * u + m1 * y1 + m2 * y2 + m3 * y3 + m4 * y4) * makeup
+            y = m0 * u + m1 * y1 + m2 * y2 + m3 * y3 + m4 * y4
+            if drive_mode == 3
+              y = tanh(y * drive) * inv_drive if driven
+            elsif drive_mode == 4
+              sdc += DC_BLOCK_W / rate * (y - sdc)
+              y -= sdc
+            end
+            out[i] = y * makeup
 
             if (fk += 1) >= SVF::FLUSH_GRID
               fk = 0
@@ -654,11 +695,13 @@ module MB
               s1 = SVF.flush_value(s1)
               s2 = SVF.flush_value(s2)
               s3 = SVF.flush_value(s3)
+              sdc = SVF.flush_value(sdc)
             end
           end
 
           [s0, s1, s2, s3].each_with_index { |s, j| state[j] = s }
           state[4] = fk.to_f
+          state[5] = sdc if drive_mode == 4
 
           Kernels.inplace_result(buffer, out)
         end
@@ -676,15 +719,17 @@ module MB
           drive = drive_arr ? 0.0 : drive.to_f
           raise ArgumentError, 'Filter parameters must be finite (and drive not negative)' unless k_max.finite? && comp.finite? && drive >= 0 && drive.finite?
           raise ArgumentError, 'Resonance curve must be 0 (linear), 1 (dB), 2 (self-oscillating linear), or 3 (self-oscillating dB)' unless [0, 1, 2, 3].include?(curve)
-          raise ArgumentError, 'Diode ladder drive mode must be 0 (input) or 2 (feedback)' unless [0, 2].include?(drive_mode)
+          raise ArgumentError, 'Diode ladder drive mode must be 0 (input), 2 (feedback), 3 (output), or 4 (bias)' unless [0, 2, 3, 4].include?(drive_mode)
           raise ArgumentError, 'Clip must be 0 (soft) or 1 (hard)' unless [0, 1].include?(clip)
           raise ArgumentError, 'Normalize must be 0 (off) or 1 (on)' unless [0, 1].include?(normalize)
           raise ArgumentError, 'Drive falls must be 0 (makeup) or 1 (falling level)' unless [0, 1].include?(drive_falls)
           raise ArgumentError, 'Diode ladder tuning must be 0 (hardware) or 7 (musical)' unless [0, Tuning.number(:diode, :musical)].include?(tuning)
-          raise ArgumentError, 'Diode ladder state must have four elements' unless state.is_a?(Array) && (state.length == 4 || state.length == 5)
+          raise ArgumentError, 'Diode ladder state must have four elements' unless state.is_a?(Array) && (4..6).cover?(state.length)
 
           s0, s1, s2, s3 = state.first(4).map { |v| v = v.to_f; v.finite? ? v : 0.0 }
           fk = SVF.flush_count(state, 4) # (the flush grid; see SVF::FLUSH)
+          sdc = dc_state(state, drive_mode)
+          self_osc = curve >= 2
 
           data = Numo::SFloat.cast(buffer)
           raise ArgumentError, "Only 1D NArrays may be processed (got #{data.ndim} dimensions)" unless data.ndim == 1
@@ -801,9 +846,18 @@ module MB
             p4 = (s3 + g * p3) * r4
 
             u = (x * in_gain - k * p4) * inv
-            if driven
+            if drive_mode == 3
+              if self_osc
+                # (a self-oscillating loop clips softly at drive 1)
+                fb = p4 + q4 * u - dcomp * x
+                kt = k * secant(fb, 0)
+                u = (x * (1.0 + dcomp * kt) - kt * p4) / (1.0 + kt * q4)
+              end
+            elsif driven
               if drive_mode == 0
                 u = tanh(u * sat_drive) * sat_inv
+              elsif drive_mode == 4
+                u = (tanh((u + DRIVE_BIAS) * sat_drive) - tanh(DRIVE_BIAS * sat_drive)) * sat_inv
               else
                 fb = p4 + q4 * u - dcomp * x
                 sec = secant(fb * drive, clip) # (not t: that is the prewarped cutoff)
@@ -822,6 +876,12 @@ module MB
             s2 = 2.0 * y3 - s2
             s3 = 2.0 * y4 - s3
 
+            if drive_mode == 3
+              y4 = tanh(y4 * sat_drive) * sat_inv if driven
+            elsif drive_mode == 4
+              sdc += DC_BLOCK_W / rate * (y4 - sdc)
+              y4 -= sdc
+            end
             out[i] = y4 * makeup
 
             if (fk += 1) >= SVF::FLUSH_GRID
@@ -830,13 +890,24 @@ module MB
               s1 = SVF.flush_value(s1)
               s2 = SVF.flush_value(s2)
               s3 = SVF.flush_value(s3)
+              sdc = SVF.flush_value(sdc)
             end
           end
 
           [s0, s1, s2, s3].each_with_index { |s, j| state[j] = s }
           state[4] = fk.to_f
+          state[5] = sdc if drive_mode == 4
 
           Kernels.inplace_result(buffer, out)
+        end
+
+        # Whether a filter with +drive_mode+ (and +self_oscillate+) needs
+        # saturation, so a missing drive means 1 (see MIN_LIVE_DRIVE).
+        # :output's self-oscillating loop clips at drive 1 by itself, but a
+        # live drive keeps the floor there too (harmless: the floor is near
+        # linear).
+        def self.needs_saturation?(drive_mode, self_oscillate)
+          !!self_oscillate || SATURATING_DRIVE_MODES.include?(drive_mode)
         end
 
         # A live drive sample as the kernels read it (mb_fp_drive_update):
@@ -845,6 +916,16 @@ module MB
           !(d >= 0.0) || !d.finite? ? 0.0 : d
         end
         private_class_method :live_drive
+
+        # The :bias DC blocker's state from a kernel state Array (its sixth
+        # element; 0 in the other drive modes, which never write it).
+        def self.dc_state(state, drive_mode)
+          return 0.0 unless drive_mode == 4 && state.length > 5
+
+          v = state[5].to_f
+          v.finite? ? v : 0.0
+        end
+        private_class_method :dc_state
 
         # The drive's output makeup (fast_filter's fp_drive_makeup; see the
         # class description's +drive:+): 1 up to drive 1, then

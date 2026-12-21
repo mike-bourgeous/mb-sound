@@ -171,6 +171,10 @@ module GraphSweep
         c.sig.lp4(c.mod(200, 3000), resonance: 0.7, drive: c.mod(0, 4)) + c.sig.lp4(900, resonance: 0.8, drive: c.mod(0, 3), drive_mode: :stages) +
           c.sig.diode(1200, resonance: 0.6, drive: c.mod(0.5, 3)) + c.sig.diode(1200, resonance: 0.6, drive: c.mod(0, 3), normalize: false, drive_mode: :feedback, clip: :hard)
       }],
+      ['lp4 and diode live drive nodes, :output and :bias (knobs fix round 3)', ->(c) {
+        c.sig.lp4(c.mod(200, 3000), resonance: 0.7, drive: c.mod(0, 8), drive_mode: :output) + c.sig.lp4(900, resonance: 0.8, drive: c.mod(0, 8), drive_mode: :bias) +
+          c.sig.diode(1200, resonance: 0.6, drive: c.mod(0, 8), drive_mode: :output) + c.sig.diode(1200, resonance: 0.6, drive: c.mod(0.5, 8), drive_mode: :bias)
+      }],
     ]
     modes + drives + others
   end
