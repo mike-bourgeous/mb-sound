@@ -320,6 +320,43 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
     expect(fixed - MB::Sound::Session::Carry::SYNTH_STATE).to eq([])
   end
 
+  # (SessionFuzz seed 331786: a lane asleep at the rebuild woke on the new
+  # graph's first block, because its sleep's stream generation was the old
+  # source's, 2 after a clip swap, and the new source's start made 1; its
+  # paused free-running oscillators ran on from the landing, so the next
+  # note started at another phase.  A glide time node (here a constant;
+  # in the seed, every track's glide time cell) isn't planned, so the lane
+  # may sleep.)
+  it 'keeps a lane asleep across a rebuild after a clip swap, bit for bit at its next note' do
+    patch = ->(c) { c.synth(voices: 1) { |v| v.hz.glide(0.05.constant, legato: true).sine.free(true) * v.amp_env(0.002, 0.05, 0.6, 0.02) } }
+    later = MB::Sound.seq(MB::Sound::R.n2, MB::Sound::E3.n8, MB::Sound::R.n4.d).loop
+    runs = [nil, CARRY_REBUILD].map do |act|
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:lead, &patch)
+        MB::Sound.bg(:lead, MB::Sound.seq(MB::Sound::R.n2, MB::Sound::C3.n8, MB::Sound::R.n4.d).loop)
+      end
+      s.process_buffer while s.frame < 3200
+      MB::Sound::Session.with_context(session: s) { MB::Sound.swap(:lead, later) } # (lands at bar 2:1)
+      s.process_buffer while s.frame < 100_000
+      MB::Sound::Session.with_context(session: s) { act.call(s) } if act # (lands at bar 3:1, asleep)
+      s.process_buffer while s.frame < 288_000
+      if act
+        expect(s.last_carry).to be_full
+        synth = MB::Sound::Session::Carry.graph_nodes(s.ui_graphs.fetch(:lead).instance_variable_get(:@nodes)).grep(MB::Sound::Synth).first
+        expect(synth.instance_variable_get(:@skippable)).to eq([true]) # (or the lane never sleeps: not this case)
+      end
+      Numo::DFloat.cast(out.captured[0])[0...288_000]
+    ensure
+      s&.close
+    end
+    expect(runs[0][240_000...246_000].abs.max).to be > 0.1 # (the note after the rebuild)
+    expect(runs[1]).to eq(runs[0])
+  end
+
   # (ux-notes-1, the maintainer's note of 2026-10-31: "now the clip is
   # playing at double speed": his patch redefinition read the clip in two
   # places, `it.tone ... cutoff: it.hz + 150`, after one; the new clip

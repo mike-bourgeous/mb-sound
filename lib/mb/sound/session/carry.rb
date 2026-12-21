@@ -385,11 +385,43 @@ module MB
           SYNTH_STREAM_TIMES.each do |iv|
             n.instance_variable_set(iv, n.instance_variable_get(iv).map { |t| time.(t) })
           end
+          carry_skip_generations(o, n, a, b)
           # The mix highpass (Synth +:highpass+, the DC filter of SoundFont
           # instruments): its integrator states, so a rebuild doesn't step
           # the offset it was removing
           carry_highpass(o, n)
           shift
+        end
+
+        # Moves Synth +o+'s sleeping lanes' stream generations (the
+        # @skip_generation copied with SYNTH_STATE, of +o+'s allocator +a+)
+        # to +n+'s allocator +b+: a lane asleep since its stream's last jump
+        # stays asleep through the new source's start, and one whose stream
+        # jumped since it fell asleep still wakes (Synth#wake_offset).
+        # Generations count each source's own jumps, so the old ones meant
+        # nothing to a new source: a rebuild of a track whose clip a tweak
+        # had swapped (the old source at generation 2, the new one's start
+        # making 1) woke every sleeping lane on its first block, and its
+        # paused oscillators ran on from the swap where the uninterrupted
+        # lanes stayed paused (SessionFuzz seed 331786, once every track's
+        # glide time became a cell, which Glide doesn't plan, so
+        # jungle_sub's lane was skippable).  A new source hasn't started
+        # yet (its start is a jump: MIDI::ClipSource#timeline_start), so a
+        # carried lane holds a Synth::CarriedSleep until it has.
+        def carry_skip_generations(o, n, a, b)
+          old = o.instance_variable_get(:@skip_generation) or return
+          same = stream_root(a.stream).equal?(stream_root(b.stream))
+          moved = old.each_with_index.map { |g, i|
+            nl = b.lanes[i]
+            if g != a.lanes[i].generation
+              :jumped # (never a generation: the lane wakes)
+            elsif same
+              nl.generation
+            else
+              Synth::CarriedSleep.new(nl.generation)
+            end
+          }
+          n.instance_variable_set(:@skip_generation, moved)
         end
 
         # Copies the states of Synth +o+'s highpass filters (Synth
