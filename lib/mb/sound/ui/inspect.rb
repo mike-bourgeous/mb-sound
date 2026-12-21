@@ -51,16 +51,18 @@ module MB
         # +notes+ (frozen Strings): the node's commentary (`meta.notes`,
         # Meta::Carrier#note), shown quoted as text (metadata-2).
         NodeInfo = Data.define(:key, :label, :role, :count, :params, :preview, :knobs, :live, :binds, :section, :what, :dest, :voice, :channels, :param_knobs,
-                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries) do
+                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries, :columns) do
           # (+link+: for a TRACK FX row, the number of the insert's effect
           # it belongs to, 1 for the first; Arrangement::Fx.insert_nodes)
           # (+entries+: the row's settings as Entry records, in the
           # inspector's order, defaults included: live-params-1's gatherer
           # view for sound design screens and control surfaces; empty for
           # plumbing rows)
+          # (+columns+: { param => [page, column] }, both from 1, for the
+          # params the section's pages hold: Slots)
           def initialize(key:, label:, role:, count:, params:, preview:, knobs:, live: nil, binds: {}.freeze, section: nil, what: nil, dest: [].freeze,
                          voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze, link: nil,
-                         entries: [].freeze)
+                         entries: [].freeze, columns: {}.freeze)
             super
           end
 
@@ -123,15 +125,17 @@ module MB
         # +idle+ is true when the track is not playing: the info is of
         # what it will play (Arrangement#idle_graph).
         InspectInfo = Data.define(:track, :tracks, :knobs, :nodes, :node, :code, :error, :loose, :hidden, :voices, :voice, :unfit, :document, :voice_knobs,
-                                  :build_knobs, :instrument, :idle, :insert_knobs) do
+                                  :build_knobs, :instrument, :idle, :insert_knobs, :slots) do
           # (+insert_knobs+: { knob name => effect number } for the +loose+
           # knobs a track's effect insert reads, TRACK FX's, such as a
           # delay's feedback amount read through arithmetic)
+          # (+slots+: where each control belongs, on every page and device: a
+          # Slots::Table)
           def initialize(track:, tracks:, knobs:, nodes:, node:, code:, error:, loose: nil, hidden: {}.freeze, voices: [].freeze, voice: nil, unfit: 0, document: nil,
-                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false, insert_knobs: {}.freeze)
+                         voice_knobs: {}.freeze, build_knobs: [].freeze, instrument: nil, idle: false, insert_knobs: {}.freeze, slots: Slots::EMPTY)
             super(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: node, code: code, error: error, loose: loose || knobs,
                   hidden: hidden, voices: voices, voice: voice, unfit: unfit, document: document, voice_knobs: voice_knobs, build_knobs: build_knobs,
-                  instrument: instrument, idle: idle, insert_knobs: insert_knobs)
+                  instrument: instrument, idle: idle, insert_knobs: insert_knobs, slots: slots)
           end
 
           # The selected NodeInfo, or nil.
@@ -259,10 +263,11 @@ module MB
             unread = unread_insert_knobs(session, track, entry)
             knobs, loose, ins = unread.empty? ? [entry[:knobs], entry[:loose], entry[:insert_knobs]] :
                                   [(entry[:knobs] + unread.keys).freeze, (entry[:loose] + unread.keys).freeze, entry[:insert_knobs].merge(unread).freeze]
-            InspectInfo.new(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: sel, code: entry[:code], error: nil,
-                            loose: loose, hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
-                            voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
-                            idle: idle, insert_knobs: ins)
+            info = InspectInfo.new(track: track, tracks: tracks, knobs: knobs, nodes: nodes, node: sel, code: entry[:code], error: nil,
+                                   loose: loose, hidden: entry[:hidden], voices: voices, voice: voice, unfit: entry[:unfit], document: entry[:document],
+                                   voice_knobs: entry[:voice_knobs], build_knobs: build_knobs_of(session, track, entry), instrument: instrument_of(session, track),
+                                   idle: idle, insert_knobs: ins)
+            with_slots(session, track, entry, info)
           rescue StandardError => e
             info = InspectInfo.new(track: track, tracks: tracks || [].freeze, knobs: entry&.[](:knobs) || [].freeze, nodes: entry&.[](:nodes) || [].freeze,
                                    node: nil, code: entry&.[](:code), error: "#{e.class}: #{e.message}".freeze)
@@ -421,6 +426,37 @@ module MB
             # (the inspector keeps working without entries; the entries
             # sweep in inspect_entries_spec finds a track left without)
             nodes
+          end
+
+          # +info+ with its Slots::Table (kept with the graph's entries until
+          # they, or which knobs the Session has, change) and each row's
+          # columns.
+          def with_slots(session, track, entry, info)
+            return info unless session.respond_to?(:knob_generation) && entry[:entries]
+
+            n = session.knob_generation
+            hit = entry[:slots]
+            unless hit && hit[0].equal?(entry[:entries]) && hit[1] == n && hit[2] == info.insert_knobs
+              tr = session.arrangement.tracks[track]
+              instrument = tr && Arrangement::InstrumentPatch.entry_of(tr.patch)&.head_path&.to_s
+              hit = entry[:slots] = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], instrument: instrument)]
+            end
+            table = hit[3]
+            info.with(slots: table, nodes: info.nodes.map { |x| x.section.nil? || x.section == :plumbing ? x : x.with(columns: columns_of(x, table)) }.freeze)
+          end
+
+          # { param => [page, column] } of row +n+ in +table+: the page that
+          # shows its section.
+          def columns_of(n, table)
+            found = {}
+            (n.params.values.keys | n.entries.map { |e| e.label.to_s.split.last.to_sym }).each do |p|
+              e = n.entries.find { |x| x.label.to_s == p.to_s || x.label.to_s.split.last == p.to_s }
+              k = e&.name || n.knob_of(p) or next
+              places = table.places(k)
+              at = (Slots::STAGES.include?(p) && places.find { |sec, i, c| sec == :amp && i.zero? && Slots::STAGES[(c - 1) % 4] == p && (n.what == 'amp env') == (c > 4) }) || places.first
+              found[p] = [at[1] + 1, at[2]].freeze if at
+            end
+            found.freeze
           end
 
           # The Entries of +entry+'s rows (UI::Inspect::Entry), kept per
@@ -909,6 +945,8 @@ module MB
             knobs: knobs.freeze, loose: knobs.reject { |k| shown[k] }.freeze, hidden: cls.hidden, voices: voices, unfit: cls.unfit.length,
             insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,
             code: code.empty? ? nil : code, capped: capped, voice_knobs: cls.voice_knobs, build_knobs: build_knobs.freeze,
+            # (a kit's voices as its design has them, playing or not: Slots)
+            design_voices: (cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)).filter_map { |n| n.design_voices if n.respond_to?(:design_voices) }.flatten.uniq.then { |v| v.empty? ? nil : v.freeze },
             document: (Arrangement::LiteralBinding.document(roots) rescue nil)&.name&.then { |n| "#{n}".freeze }, # (a new String: a name from document text carries GraphIO::FileGuard's mark)
           }
         end
@@ -1317,3 +1355,4 @@ end
 require_relative 'inspect/classify'
 require_relative 'inspect/entries'
 require_relative 'inspect/filter'
+require_relative 'inspect/slots'

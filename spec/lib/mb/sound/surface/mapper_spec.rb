@@ -8,7 +8,7 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
   let(:profile) { MB::Sound::BControl::Profile.new }
   let(:sent) { [] }
   let(:model) { MB::Sound::Surface::Model.new(profile.controls, shift: :user4, quiet: 0.5, guard: 0.25, clock: clock, sink: ->(c, w, v) { sent << [c.id, w, v] }) }
-  let(:side) { MapperSpec::Side.new }
+  let(:side) { TracksMapperSpec::Side.new }
   let(:out) { [] }
   let(:mapper) do
     m = described_class.new(model, side, track: :bass, worker: false, clock: clock, out: ->(t) { out << t })
@@ -30,11 +30,11 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     model.input(:user4, :release) if shift
   end
 
-  it 'puts a section page on the columns, fader coarse and encoder fine on one param, the master on column 8' do
-    expect(mapper.title).to eq('DESIGN  FILTER columns (bass)')
+  it 'puts a section page on the columns, all eight, fader coarse and encoder fine on one param' do
+    expect(mapper.title).to eq('DESIGN  FILTER 1/2 (bass)')
     expect(mapper.columns.first(3)).to eq([[1, 'p1', 'p1'], [2, 'p2', 'p2'], [3, 'p3', 'p3']])
-    expect(mapper.columns.last).to eq([8, nil, nil])
-    expect(model.value(:fader8)).to eq(0.8) # (the listening level)
+    expect(mapper.columns.last).to eq([8, 'p8', 'p8'])
+    expect(model.value(:fader8)).to eq(0.5) # (p8's, not the listening level)
     expect(model.led_state(:page2)).to eq(:on)
     expect(model.led_state(:page1)).to eq(:off)
     expect(model.led_state(:user1)).to eq(:on) # (the focus code: DESIGN on, off)
@@ -48,14 +48,72 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     at(11.7)
     expect(side.calls.last).to eq([:commit, :"bass/p2"]) # (one journaled line, GAP after the last move)
 
-    model.input(:fader8, :value, 0.5)
-    expect(side.calls.last).to eq([:level, 0.5])
+    model.input(:fader8, :value, 0.3)
+    expect(side.calls.last).to eq([:preview, :"bass/p8", 0.3])
+    expect(side.level).to eq(0.8)
+  end
+
+  # His words, 2026-12-20: "The 8th fader on the BCF going to level feels
+  # like a pretty big loss in the sound design focus; maybe changing level
+  # could be a shift action with no motor feedback."
+  describe 'SHIFT + fader 8' do
+    def shift(on) = model.input(:user4, on ? :press : :release)
+
+    it 'moves the listening level by as much as the fader moves, no motor, and one line; the param stays' do
+      mapper
+      at(11.0)
+      sent.clear
+      shift(true)
+      [0.55, 0.6, 0.7].each_with_index { |v, i| at(11.1 + i * 0.05); model.input(:fader8, :value, v) }
+      expect(side.level).to be_within(1e-9).of(1.0) # (0.8 and 0.2 more)
+      model.input(:fader8, :value, 0.8) # (past the end: it stays there)
+      model.input(:fader8, :value, 0.7) # (and comes back at once)
+      expect(side.level).to be_within(1e-9).of(0.9)
+      expect(side.calls.grep_v([:level, anything]).select { |c| c[0] == :preview }).to eq([])
+      expect(sent.select { |id, w, _| id == :fader8 && w == :value }).to eq([])
+      at(12.0)
+      expect(out.grep(/listening level/)).to eq(['surface: listening level 0.90 (SHIFT + fader 8)'])
+    end
+
+    it 'turns nothing with what is left of the move when SHIFT is let go first, then goes back to its param' do
+      mapper
+      at(11.0)
+      shift(true)
+      at(11.1)
+      model.input(:fader8, :value, 0.6)
+      shift(false)
+      sent.clear
+      [0.65, 0.7, 0.72].each_with_index { |v, i| at(11.2 + i * 0.1); model.input(:fader8, :value, v) }
+      expect(side.level).to be_within(1e-9).of(0.9)
+      expect(side.calls.select { |c| %i[preview commit].include?(c[0]) }).to eq([])
+      at(12.5)
+      expect(sent.select { |id, _, _| id == :fader8 }).to eq([]) # (a hand may still be on it)
+      at(11.4 + described_class::HANDS + 0.01)
+      expect(sent.select { |id, w, _| id == :fader8 && w == :value }.last).to eq([:fader8, :value, 0.5])
+      at(14.0)
+      model.input(:fader8, :value, 0.4)
+      expect(side.calls.last).to eq([:preview, :"bass/p8", 0.4])
+    end
+
+    it 'sends the faders that changed while SHIFT held the motors off again when it is let go' do
+      mapper
+      at(11.0)
+      shift(true)
+      side.positions[:"bass/p3"] = 0.9 # (an undo, SHIFT + user key 1)
+      (1..40).each { |i| at(11.0 + i * 0.05) }
+      expect(model.value(:fader3)).to be_within(0.001).of(0.9)
+      sent.clear
+      shift(false)
+      expect(sent.select { |_, w, _| w == :value }.map { |id, _, v| [id, v.round(3)] }).to eq([[:fader3, 0.9]])
+    end
   end
 
   # (knobs-fixes-1, his "it is very quiet" on Linux: fader 8 is the
   # listening level; nothing put it back after the setup's snapshot or a
   # console change, so his first touch set the level where it rested)
   describe 'the master fader and the listening level' do
+    before { mapper.focus = :mix } # (the master's column in a track focus)
+
     it 'follows the listening level whatever set it, at the next poll' do
       mapper
       at(11.0)
@@ -140,15 +198,15 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
   it 'says in its title when the track is not playing, following a launch and a stop within a poll' do
     side.playing = false
     mapper.page = 1
-    expect(mapper.title).to eq('DESIGN  FILTER columns (bass, not playing)')
+    expect(mapper.title).to eq('DESIGN  FILTER 1/2 (bass, not playing)')
     side.playing = true # (launched: a player now)
     at(10.05) # (the next poll: before, only a page change said so)
-    expect(mapper.title).to eq('DESIGN  FILTER columns (bass)')
+    expect(mapper.title).to eq('DESIGN  FILTER 1/2 (bass)')
     side.playing = false
     at(10.06)
-    expect(mapper.title).to eq('DESIGN  FILTER columns (bass)') # (polls come every POLL seconds)
+    expect(mapper.title).to eq('DESIGN  FILTER 1/2 (bass)') # (polls come every POLL seconds)
     at(10.05 + described_class::POLL + 0.01)
-    expect(mapper.title).to eq('DESIGN  FILTER columns (bass, not playing)')
+    expect(mapper.title).to eq('DESIGN  FILTER 1/2 (bass, not playing)')
   end
 
   it 'gathers its pages again when the track\'s graph or patch changed (a bind, a new instrument): a bind before showed nothing new' do
@@ -182,20 +240,106 @@ RSpec.describe(MB::Sound::Surface::Mapper) do
     expect(sent.select { |id, _, _| id == :fader4 }).to eq([])
   end
 
-  it 'opens a page wide on its key pressed again, then columns again; a page that fits says so' do
+  it 'goes to a section\'s next page on its lit key tapped, and opens another section where it was left' do
     mapper
     at(11.0)
     press(:page2)
-    expect(mapper.view).to eq(:wide)
-    expect(mapper.columns.first(3)).to eq([[1, 'p1', 'p8'], [2, 'p2', 'p9'], [3, 'p3', 'p10']])
-    expect(mapper.columns[3]).to eq([4, 'p4', nil])
-    expect(model.led_state(:page2)).to eq(:slow)
+    expect(mapper.title).to eq('DESIGN  FILTER 2/2 (bass)')
+    expect(mapper.columns.first(3)).to eq([[1, 'p9', 'p9'], [2, 'p10', 'p10'], [3, nil, nil]])
+    press(:page1)
+    expect(mapper.title).to eq('DESIGN  SOURCE (bass)')
+    press(:page1)
+    expect(mapper.message).to eq('SOURCE: one page')
     press(:page2)
-    expect(mapper.view).to eq(:columns)
-    press(:page1)
-    expect(mapper.title).to eq('DESIGN  SOURCE fits (bass)')
-    press(:page1)
-    expect(mapper.message).to eq('SOURCE fits (1 params)')
+    expect(mapper.title).to eq('DESIGN  FILTER 2/2 (bass)')
+    press(:page2)
+    expect(mapper.title).to eq('DESIGN  FILTER 1/2 (bass)')
+  end
+
+  describe 'the menu under a held page key' do
+    let(:lit) { ->(ids) { ids.to_h { |id| [id, model.led_state(id)] }.reject { |_, s| s == :off } } }
+    let(:rows) { described_class::MENU_KEYS }
+
+    it 'shows the section\'s pages on the two rows and jumps there, two presses to any; letting go then changes nothing' do
+      mapper
+      at(11.0)
+      side.diffs = { :"bass/p2" => [0.1, 0.5] }
+      at(12.0)
+      before = lit.(rows)
+      expect(before).to include(upper2: :on, lower3: :on)
+      calls = side.calls.length
+      model.input(:page2, :press)
+      expect(mapper.title).to eq('DESIGN  FILTER 1/2 (bass)') # (nothing moves at the press)
+      expect(lit.(rows)).to eq(upper1: :slow, upper2: :on)
+      expect(mapper.role(:upper2)).to eq('FILTER 2')
+      at(12.6) # (a poll meanwhile leaves the menu's lights)
+      expect(lit.(rows)).to eq(upper1: :slow, upper2: :on)
+      model.input(:upper2, :press)
+      expect(mapper.title).to eq('DESIGN  FILTER 2/2 (bass)')
+      model.input(:upper2, :release)
+      model.input(:lower1, :press) # (PREV, outside the menu)
+      model.input(:lower1, :release)
+      expect(mapper.message).to eq('no page on lower row 1')
+      model.input(:page2, :release)
+      expect(mapper.title).to eq('DESIGN  FILTER 2/2 (bass)')
+      expect(side.calls.drop(calls).map(&:first) & %i[run step]).to eq([])
+      at(13.5)
+      expect(lit.(rows)).to eq(lower3: :on, lower5: :on, lower6: :on) # (p9 and p10 are as saved)
+    end
+
+    it 'puts MOD\'s pages on the upper row and FX\'s on the lower under page key 4, and a tap goes through both' do
+      side.define_singleton_method(:sections) { |_t| { mod: [binding(1)], fx: (2..12).map { |i| binding(i) } } }
+      m = mapper
+      m.page = 3
+      at(11.0)
+      model.input(:page4, :press)
+      expect(lit.(rows)).to eq(upper1: :slow, lower1: :on, lower2: :on)
+      model.input(:lower2, :press)
+      model.input(:lower2, :release)
+      model.input(:page4, :release)
+      expect(m.title).to eq('DESIGN  FX 2/2 (bass)')
+      expect(model.led_state(:page4)).to eq(:on)
+      press(:page4)
+      expect(m.title).to eq('DESIGN  MOD (bass)')
+      press(:page4)
+      expect(m.title).to eq('DESIGN  FX 1/2 (bass)')
+    end
+
+    it 'holds SAVE and COMPARE back while it is up, and a focus change puts the rows\' lights back' do
+      mapper
+      at(11.0)
+      calls = side.calls.length
+      model.input(:page2, :press)
+      %i[lower7 lower3].each { |id| model.input(id, :press) }
+      at(12.1)
+      %i[lower7 lower3].each { |id| model.input(id, :release) }
+      expect(side.calls.drop(calls).select { |c| c[0] == :run }).to eq([])
+      mapper.focus = :perform
+      expect(lit.(rows)).to eq({})
+      model.input(:page2, :release)
+      expect(mapper.focus.name).to eq(:perform)
+      expect(mapper.page_index).to eq(0)
+    end
+  end
+
+  it 'keeps SHIFT + lower 8 for motors in every focus; upper 8 is a column\'s REVERT in DESIGN, WATCH in a track focus' do
+    mapper
+    at(11.0)
+    press(:lower8, shift: true)
+    expect(mapper.message).to eq('motors off in DESIGN')
+    expect(model.motors?).to eq(false)
+    press(:lower8, shift: true)
+    expect(model.motors?).to eq(true)
+    press(:upper8)
+    expect(side.calls.last).to eq([:run, 'revert :"bass/p8"'])
+    expect(mapper).not_to be_watching
+    mapper.focus = :mix
+    press(:upper8)
+    expect(mapper).to be_watching
+    press(:lower8, shift: true)
+    expect(mapper.message).to eq('motors off in MIX')
+    press(:upper8, shift: true) # (as before)
+    expect(mapper.message).to eq('motors on in MIX')
   end
 
   it 'reverts a column, lights the columns whose param differs from the definition, and runs the preset row' do
