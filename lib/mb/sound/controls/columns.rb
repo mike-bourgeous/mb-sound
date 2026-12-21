@@ -1,0 +1,201 @@
+module MB
+  module Sound
+    module Controls
+      # What a keyboard's knobs and sliders turn: the page of the track its
+      # panel follows, column by column as a control surface's DESIGN shows it
+      # and the inspector numbers it (UI::Inspect::Slots), so slider 5 is
+      # the attack where fader 5 is (live knobs M5; the maintainer on his
+      # KRONOS, 2026-12-20: "the slider order/position did not match the
+      # inspector order/position, so I have no idea where the attack slider
+      # is").
+      #
+      # The page is the surface's while its DESIGN shows the track; else the
+      # last one shown or picked in the inspector (a row, a kit's voice);
+      # else ENV, or the first that has something.  A drum played on the
+      # device brings its voice's page.
+      #
+      # Finding the page walks the track's graph, so it never runs on the
+      # render thread of a playing Session: a worker finds it, and what each
+      # device's columns are lands as a change (Layer#columns), a line of
+      # the running take, so a take's sliders turn on replay exactly what
+      # they turned.  The render thread only reads the last landed columns.
+      class ColumnFinder
+        # A device's columns: +track+, +title+ ("AMP ENV"), +names+ (eight
+        # knob names or nils), +serials+ (a number a column that changes
+        # when its knob does: a control with no motor picks the new one up).
+        Columns = Data.define(:track, :title, :names, :serials) do
+          def same?(track, title, names) = self.track == track && self.title == title && self.names == names
+
+          # "lead AMP ENV: 5 attack, 6 decay, ..." for people.
+          def to_s
+            list = names.each_with_index.filter_map { |n, i| "#{i + 1} #{Session::Name[n].leaf}" if n }
+            "#{track} #{title}: #{list.empty? ? 'nothing' : list.join(', ')}"
+          end
+        end
+
+        # Seconds after a device's control last moved during which a drum
+        # played on it doesn't change its page (Surface::Model::HELD: a hand
+        # on the kick's decay keeps it).
+        HELD = 1.5
+
+        # What the columns were found from (see #stale?).
+        Seen = Struct.new(:track, :generation, :page, :target)
+
+        def initialize(layer)
+          @layer = layer
+          @session = layer.session
+          @seen = {}
+          @pages = {}.freeze # ({ track => [section, page index] }: the page last shown)
+          @surface = nil # (the track a surface's DESIGN shows, with its columns)
+          @lock = Mutex.new
+          @side = nil
+          @wanted = {} # ({ device name => [device, note or nil] }, for the worker)
+          @looking = false # (the worker runs)
+          @want_lock = Mutex.new
+          @kits = {}.freeze # ({ track => { note => voice } })
+          @voice = {}.freeze # ({ device name => the voice whose page it shows })
+          @picked = UI::Inspect.target # (rows picked from here on)
+        end
+
+        # A surface's DESIGN shows +names+ (eight knob names or nils) of
+        # track +track+, page +page+ ([section, index]; nil for a filtered
+        # view) titled +title+: the keyboards on that track follow.  Nil
+        # when it shows none.
+        def show(track, page = nil, title = nil, names = nil)
+          @surface = track && [track, title, names].freeze
+          return unless track
+
+          @pages = @pages.merge(track => page.freeze).freeze if page
+          @layer.panel_devices.each { |d| put(d, track, title, names) if @layer.device_track(d) == track }
+        end
+
+        # True when device +d+ on track +t+ needs its columns found again: it
+        # follows another track, the knobs changed, or another page was
+        # picked.  (Render thread.)
+        def stale?(d, t)
+          return false if t.nil? || @surface&.first == t && @seen[d.name]&.track == t
+
+          s = @seen[d.name]
+          s.nil? || s.track != t || s.generation != @session.knob_generation || !s.page.equal?(@pages[t]) || !s.target.equal?(UI::Inspect.target)
+        end
+
+        # True when note +n+ plays a drum of kit track +t+ whose page device
+        # +d+ doesn't show (render thread: reads what the last look kept).
+        def kit?(d, t, n)
+          return false if @surface&.first == t
+
+          v = @kits[t]&.[](n)
+          !v.nil? && v != @voice[d.name]
+        end
+
+        # Has device +d+'s columns found: now in a Session without a render
+        # thread, else soon, on a worker.  +note+: a drum played.
+        def look(d, note = nil)
+          return find!(d, note) unless @session.realtime?
+
+          @want_lock.synchronize do
+            @wanted[d.name] = [d, note || @wanted[d.name]&.last]
+            next if @looking
+
+            @looking = true
+            Thread.new { work }.name = 'panel columns'
+          end
+          nil
+        end
+
+        # Device +d+'s columns as they are now, found on this thread:
+        # [track, title, names], or nil without a track.
+        def now(d, note = nil)
+          t = @layer.device_track(d) or return nil
+          return @surface if @surface&.first == t
+
+          @lock.synchronize do
+            side = (@side ||= Surface::SessionSide.new(@session))
+            pages = side.pages(t)
+            sec, i = pick(t, pages, side, note)
+            c = sec && pages[sec][i]
+            @voice = @voice.merge(d.name => c&.voice).freeze unless @voice[d.name] == c&.voice
+            voices = (pages[:source] || []).filter_map(&:voice).uniq
+            @kits = @kits.merge(t => voices.empty? ? nil : (0..127).filter_map { |n| (v = side.voice_for_note(t, n)) && [n, v] }.to_h.freeze).freeze
+            next [t, 'KNOBS', panel(t)] unless c
+
+            [t, UI::Inspect::Slots.full_title(sec, c.title), c.bindings.map { |b| b&.knob }]
+          end
+        end
+
+        private
+
+        # The first eight knobs named under +t+, in the order they were made:
+        # a panel of knobs that is no track (`knob :"pad/a", ...`, `follow:
+        # :pad`).
+        def panel(t)
+          list = @session.knobs.filter_map { |k, v|
+            nm = Session::Name[k]
+            k if nm.owner == t && !nm.plain? && !Surface::SessionSide::STRIP_LEAVES.include?(nm.leaf) && Session::Knobs.panel_knob?(v)
+          }.first(8)
+          list + [nil] * (8 - list.length)
+        end
+
+        # (the worker: every look asked for, those asked meanwhile too)
+        def work
+          Thread.current.report_on_exception = false
+          loop do
+            _, (d, note) = @want_lock.synchronize { @wanted.empty? ? (@looking = false; nil) : @wanted.shift }
+            break unless d
+
+            find!(d, note)
+          end
+        end
+
+        def find!(d, note)
+          gen = @session.knob_generation
+          target = UI::Inspect.target
+          t, title, names = now(d, note)
+          @seen[d.name] = Seen.new(t, gen, @pages[t], target)
+          put(d, t, title, names) if t
+        rescue StandardError => e
+          @layer.trouble(d, e)
+        end
+
+        # The page of track +t+ to show: [section, index], or nil.
+        def pick(t, pages, side, note)
+          v = note && side.voice_for_note(t, note)
+          here = (v && voice_page(pages, v)) || picked(t, pages, side) || @pages[t]
+          here = nil unless here && (c = pages[here[0]]&.[](here[1])) && !c.empty?
+          here ||= %i[amp source filter mod fx track_fx].each { |sec| i = pages[sec]&.index { |c| !c.empty? } and break [sec, i] }
+          return nil unless here[0].is_a?(Symbol) && here[1].is_a?(Integer)
+
+          @pages = @pages.merge(t => here.freeze).freeze unless @pages[t] == here
+          here
+        end
+
+        def voice_page(pages, v) = (i = pages[:source]&.index { |c| c.voice == v }) && [:source, i]
+
+        # The page of the row (or a kit's voice) picked in the inspector
+        # since the last look, or nil.
+        def picked(t, pages, side)
+          target = UI::Inspect.target
+          return nil if target.nil? || target.equal?(@picked) || target[:track] != t
+
+          @picked = target
+          return side.row_page(t, target[:node]) if target[:node]
+
+          target[:voice] && voice_page(pages, target[:voice])
+        end
+
+        # Lands columns as device +d+'s, when they differ from what it has:
+        # in a take, as a line of it (UI.run_line), which its replay runs.
+        def put(d, track, title, names)
+          return if @layer.columns_of(d.name)&.same?(track, title, names)
+          return @layer.set_columns(d.name, track, title, names) unless @session.realtime?
+
+          if Take.active&.session_ok?(@session)
+            UI.run_line("MB::Sound::Session.current.controls.columns(#{d.name.inspect}, #{track.inspect}, #{title.inspect}, #{names.inspect})", @session, from: 'panel columns')
+          else
+            @layer.columns(d.name, track, title, names)
+          end
+        end
+      end
+    end
+  end
+end

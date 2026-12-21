@@ -64,6 +64,7 @@ module MB
           @gatherer = UI::Inspect::Gatherer.new
           @sections = {}
           @pages = {}
+          @rows = {}
           @voices = {}
           # (build knobs moved during a gesture: knob => the last value;
           # #preview on the link's thread, #commit on the mapper's worker)
@@ -99,6 +100,20 @@ module MB
         def pages(track)
           all_sections(track)
           @pages[track] || {}
+        end
+
+        # The page of row +node+ (InspectInfo#nodes' index) of track
+        # +track+: [section, index], or nil.
+        def row_page(track, node)
+          all_sections(track)
+          @rows[track]&.[](node)
+        end
+
+        # Tells the controller layer what DESIGN's columns hold (keyboards on
+        # the track follow; Controls::ColumnFinder#show); +track+ nil when it
+        # shows none.
+        def show_page(track, page = nil, title = nil, names = nil)
+          session.controls.show_page(track, page, title, names) if session.respond_to?(:controls)
         end
 
         # A kit track +track+'s drum voices with rows in the inspector
@@ -213,6 +228,7 @@ module MB
             }.freeze
           }.freeze
           @pages[track] = pages
+          @rows[track] = info.nodes.map { |n| (at = n.columns.each_value.min) && [n.section, at[0] - 1].freeze }.freeze
           UI::Inspect::SECTIONS.filter_map { |sec|
             list = (pages[sec] || []).flat_map { |c| c.bindings.compact }.uniq { |b| b.knob || b.entry&.id }
             list += fixed[sec].each_with_index.sort_by { |(link, phase, rel, _), i| [link, phase, rel, i] }.map { |(_, _, _, b), _| b }

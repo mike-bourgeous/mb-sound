@@ -39,6 +39,10 @@ module MB
         module Slots
           COLUMNS = 8
 
+          # Where a setting on no column sorts (NodeInfo#columns' [page,
+          # column]): after the others.
+          NO_COLUMN = [Float::INFINITY, 0].freeze
+
           # One control on a column: +name+ its knob (or the one its first
           # touch makes), +id+ its Entry's id (nil for a knob on no row),
           # +label+ what the column says.
@@ -55,26 +59,21 @@ module MB
           end
 
           # A track's pages by section: { section => [Page, ...] }, frozen.
-          Table = Data.define(:pages) do
+          # +index+ the places of each knob (#places).
+          Table = Data.define(:pages, :index) do
             # Section +sec+'s pages ([] for none).
             def section(sec) = pages.fetch(sec, NO_PAGES)
 
             # Every place of knob +name+: [[section, page index, column],
             # ...], the shared envelope columns both.
-            def places(name)
-              pages.flat_map { |sec, list|
-                list.each_with_index.flat_map { |p, i|
-                  p.slots.each_index.filter_map { |c| [sec, i, c + 1] if p.slots[c]&.name == name }
-                }
-              }
-            end
+            def places(name) = index.fetch(name, NO_PAGES)
 
             # The page index of SOURCE with drum voice +v+, or nil.
             def voice_page(v) = section(:source).index { |p| p.voice == v }
           end
 
           NO_PAGES = [].freeze
-          EMPTY = Table.new(pages: {}.freeze)
+          EMPTY = Table.new(pages: {}.freeze, index: {}.freeze)
 
           # The envelope stages, by column.
           STAGES = %i[attack decay sustain release].freeze
@@ -111,21 +110,32 @@ module MB
           # The Table for +info+ (an InspectInfo with entries) of a track in
           # +session+.  +design_voices+: a kit's voices, in its definition's
           # order (all of them, playing or not; nil for a synth).
-          # +instrument+: what the places are remembered for.
-          def build(info, session, design_voices: nil, instrument: nil)
-            b = Builder.new(info, session, design_voices)
+          # +instrument+: what the places are remembered for.  +own+ false
+          # leaves the instrument's knobs that no row shows out (the ones
+          # there are the next patch's).
+          def build(info, session, design_voices: nil, instrument: nil, own: true)
+            b = Builder.new(info, session, design_voices, own)
             pages = LOCK.synchronize do
               all = MEMORY[session] ||= {}
               b.pages((all[info.track] ||= {})[instrument] ||= {})
             end
-            Ractor.make_shareable(Table.new(pages: pages))
+            index = {}
+            pages.each { |sec, list| list.each_with_index { |p, i| p.slots.each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c + 1] if s } } }
+            Ractor.make_shareable(Table.new(pages: pages, index: index))
+          end
+
+          # A page's +title+ with its section's before it ("AMP ENV"; FILTER's
+          # own say it already).
+          def full_title(sec, title)
+            s = SECTION_TITLES[sec]
+            title.start_with?(s) ? title : "#{s} #{title}"
           end
 
           def numbered(title, i) = i.zero? ? title : "#{title} #{i + 1}"
 
           # Works a track's Table out (see Slots).
           class Builder
-            def initialize(info, session, design_voices)
+            def initialize(info, session, design_voices, own)
               @info = info
               @session = session
               @voices = design_voices
@@ -144,7 +154,7 @@ module MB
                   @entry[k] = e
                 end
               end
-              @own = session.knobs.select { |k, _| (nm = Session::Name[k]).owner == info.track && !nm.plain? && !amounts[k] }
+              @own = !own ? {} : session.knobs.select { |k, _| (nm = Session::Name[k]).owner == info.track && !nm.plain? && !amounts[k] }
               @placed = {}
             end
 

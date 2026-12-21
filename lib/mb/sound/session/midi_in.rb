@@ -130,6 +130,9 @@ module MB
           midi_inputs.each_value { |m| m.replay([], base_epoch: epoch) unless m.replaying? }
         end
 
+        # True in replay mode (#replay_midi!).
+        def midi_replaying? = @replay_mode
+
         # Ends replay mode (see #replay_midi!): inputs read live input again
         # once it is attached (e.g. by the console's MidiMethods#midi).
         def end_replay_midi!

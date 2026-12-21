@@ -151,6 +151,13 @@ module MB
             }
           end
 
+          # The shown rows of section +sec+ in their columns' order (Slots):
+          # as a control surface pages through them, then those without a
+          # column.
+          def section_rows(sec, rows = shown)
+            rows.select { |i| nodes[i].section == sec }.sort_by { |i| [nodes[i].columns.each_value.min || Slots::NO_COLUMN, i] }
+          end
+
           # True when the nodes are in sections (data from Classify).
           def sections? = nodes.any?(&:section)
         end
@@ -195,7 +202,17 @@ module MB
           # player name or nil: the clip matrix's track, else the first)
           # and +node:+ (an index or nil: the first node with a preview),
           # set by the inspector pane's keys on the painter thread.
-          attr_accessor :target
+          attr_reader :target
+
+          # (a keyboard's panel may follow the row picked:
+          # Controls::ColumnFinder)
+          def target=(t)
+            @target = t
+            s = Session.current
+            s.controls.look_again if s.respond_to?(:controls) && !s.controls.devices.empty?
+          rescue StandardError
+            nil
+          end
         end
 
         # Gathers InspectInfos, keeping what only changes when the graph
@@ -437,26 +454,49 @@ module MB
             n = session.knob_generation
             hit = entry[:slots]
             unless hit && hit[0].equal?(entry[:entries]) && hit[1] == n && hit[2] == info.insert_knobs
-              tr = session.arrangement.tracks[track]
-              instrument = tr && Arrangement::InstrumentPatch.entry_of(tr.patch)&.head_path&.to_s
-              hit = entry[:slots] = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], instrument: instrument)]
+              # (a new patch waiting for its launch point: the graph playing
+              # keeps the places it has, and the new one's knobs, made
+              # already, get theirs once it plays)
+              waiting = !info.idle && session.queued(track).any? { |e| e.kind == :bg }
+              if !waiting || hit.nil?
+                patch = session.arrangement.tracks[track]&.patch
+                instrument = waiting ? :waiting : Arrangement::InstrumentPatch.entry_of(patch)&.head_path&.to_s
+                hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], instrument: instrument, own: !waiting)]
+                entry[:slots] = hit unless waiting
+              end
             end
             table = hit[3]
-            info.with(slots: table, nodes: info.nodes.map { |x| x.section.nil? || x.section == :plumbing ? x : x.with(columns: columns_of(x, table)) }.freeze)
+            rows = (hit[4] ||= info.nodes.map { |x| x.section.nil? || x.section == :plumbing ? nil : row_columns(x, table) })
+            info.with(slots: table, nodes: info.nodes.each_with_index.map { |x, i| rows[i] ? with_columns(x, *rows[i]) : x }.freeze)
           end
 
-          # { param => [page, column] } of row +n+ in +table+: the page that
-          # shows its section.
-          def columns_of(n, table)
-            found = {}
-            (n.params.values.keys | n.entries.map { |e| e.label.to_s.split.last.to_sym }).each do |p|
+          # [section, { param => [page, column] }] of row +n+: the columns of
+          # the params it shows, in the section whose page has them (the
+          # second envelope is AMP's, beside the amp envelope), or nil
+          # without any.
+          def row_columns(n, table)
+            at = {}
+            n.params.values.each_key do |p|
               e = n.entries.find { |x| x.label.to_s == p.to_s || x.label.to_s.split.last == p.to_s }
-              k = e&.name || n.knob_of(p) or next
-              places = table.places(k)
-              at = (Slots::STAGES.include?(p) && places.find { |sec, i, c| sec == :amp && i.zero? && Slots::STAGES[(c - 1) % 4] == p && (n.what == 'amp env') == (c > 4) }) || places.first
-              found[p] = [at[1] + 1, at[2]].freeze if at
+              places = table.places(e&.name || n.knob_of(p))
+              # (a knob on both envelopes: this one's column)
+              at[p] = places.find { |_, _, c| places.length > 1 && (n.what == 'amp env') == (c > 4) } || places.first
             end
-            found.freeze
+            at.compact!
+            return nil if at.empty?
+
+            sec = Slots::SECOND.include?(n.what) && at.any? { |p, (s, i, c)| s == :amp && i.zero? && Slots::STAGES[c - 1] == p } ? :amp : n.section
+            [sec, at.select { |_, (s, _, _)| s == sec }.transform_values { |_, i, c| [i + 1, c].freeze }.freeze]
+          end
+
+          # Row +n+ in section +sec+ with its +columns+ (#row_columns); one
+          # moved there says whose its settings are ("filter attack", beside
+          # the amp envelope's "attack").
+          def with_columns(n, sec, columns)
+            return n.with(columns: columns) if sec == n.section
+
+            word = n.what.delete_suffix(' env')
+            n.with(section: sec, columns: columns, entries: n.entries.map { |e| e.with(label: "#{word} #{e.label.split.last}".freeze) }.freeze)
           end
 
           # The Entries of +entry+'s rows (UI::Inspect::Entry), kept per

@@ -48,7 +48,8 @@ RSpec.describe('knobs fix round 1: devices', :aggregate_failures) do
     v = run(s, "surface 'KRONOS', profile: :kronos, follow: :lead")
     expect(v.inspect).to start_with("KRONOS: keyboard, #{kronos.panel.length} panel, #{kronos.play.length} play controls; panel follows :lead")
     expect(v.inspect).not_to include('controllers:')
-    expect(v.inspect.lines.length).to eq(1 + kronos.notes.length)
+    expect(v.inspect.lines.last).to match(/\A  knobs and sliders 1-8: lead /) # (what they hold: live knobs M5)
+    expect(v.inspect.lines.length).to eq(2 + kronos.notes.length)
     expect(v.status).to eq(v.inspect)
     expect(v).to respond_to(:reload, :off, :model)
   end

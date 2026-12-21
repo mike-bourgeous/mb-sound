@@ -479,6 +479,7 @@ module MB
         # Stops listening and the worker.
         def close
           @model.off_event(@listener)
+          @side.show_page(nil) if @side.respond_to?(:show_page)
           if @jobs
             @jobs << :stop
             @worker&.join(2)
@@ -895,11 +896,29 @@ module MB
           context_changed(:frame, [@focus.name, @track, @page_index, @sub, @across, @sections])
           @left_off = left_off_line(p)
           publish_texts(faders, encoders)
+          show_keyboards(p, list)
           page_lights
           @diffs = {}
           # (before the diff's lights: a failing read must not keep the rings)
           @rings_out.call(rings, reason || :page, aligned_ring_kinds) if rings
           poll_diff
+        end
+
+        # Tells keyboards on the track what the columns hold, before a set
+        # binding covers one (SessionSide#show_page).
+        def show_keyboards(p, pages)
+          return unless @side.respond_to?(:show_page)
+          return @side.show_page(nil) unless p&.kind == :section && @track && (c = pages&.[](@sub))
+
+          here = @across || UI::Inspect.filter ? nil : page_place(p)
+          @side.show_page(@track, here, here ? UI::Inspect::Slots.full_title(here[0], c.title) : c.title, c.bindings.map { |b| b&.knob })
+        end
+
+        # The [section, page index] showing (the FX page's list goes on into
+        # the section after it).
+        def page_place(p)
+          n = (@pages[p.section] || NO_PAGES).length
+          @sub < n ? [p.section, @sub] : [PAGE_FOLLOWS[p.section], @sub - n]
         end
 
         # (on the worker, every DIFF_POLL) DESIGN follows the track the
@@ -999,6 +1018,7 @@ module MB
         # A track focus: faders the bank's tracks' levels, encoders the page's.
         def refresh_tracks(reason = :encoders)
           p = page
+          @side.show_page(nil) if @side.respond_to?(:show_page)
           faders = {}
           encoders = {}
           bank_tracks.each do |n, t|
