@@ -64,7 +64,17 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
         d = MB::Sound::Sequence::Duration.new(Rational(w).rationalize(Rational(1, 1_000_000)))
         return "turn #{kn.inspect}, #{MB::Sound::RubyValue.text(d) || d.inspect}"
       end
-      return "turn #{kn.inspect}, #{spec.value(pos > 0.7 ? pos - 0.3 : pos + 0.3).to_f}"
+      to = spec.value(pos > 0.7 ? pos - 0.3 : pos + 0.3).to_f
+      if k.steps?
+        # (a stepped param holds whole steps (04a1d3f46: the init voice's
+        # sync is a 0/1 switch), so 0.3 of the way from 0 holds 0: the
+        # turn is the nearest step past it, at least one step away;
+        # train 127)
+        at = k.value.to_f
+        to = k.stepped_value(to)
+        to = at + (pos > 0.7 ? -1 : 1) if to == at
+      end
+      return "turn #{kn.inspect}, #{to}"
     end
     b = n.binds[name]
     return nil unless b&.line && v.value.is_a?(Numeric)
