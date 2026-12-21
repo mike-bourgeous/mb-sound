@@ -126,15 +126,40 @@ RSpec.describe(MB::Sound::Controls::Layer) do
       s.controls.device('KRONOS', profile: kronos)
       sw1 = kronos.control(:switch1).address
       sw2 = kronos.control(:switch2).address
-      s.assign(:"t/m", sw1, input: 'KRONOS')
-      s.assign(:"t/t", sw2, input: 'KRONOS', button: :toggle)
-      expect(s.controls.binding(:"t/m").button).to eq(:momentary) # (the profile's)
+      s.assign(:"t/m", sw1, input: 'KRONOS', button: :momentary)
+      s.assign(:"t/t", sw2, input: 'KRONOS')
+      expect(s.controls.binding(:"t/t").button).to eq(:toggle) # (the profile's)
       s.midi_in('KRONOS').input = device_input(sent(sw1, 1.0, 0.01), sent(sw2, 1.0, 0.01), sent(sw2, 0.0, 0.02),
                                                sent(sw1, 0.0, 0.06), sent(sw2, 1.0, 0.07), sent(sw2, 0.0, 0.08))
       render(s, 2400) # 0.05 s
       expect([m.value, t.value]).to eq([1.0, 1.0])
       render(s, 4800)
       expect([m.value, t.value]).to eq([0.0, 0.0])
+    end
+  end
+
+  # Knobs fixes 3 (his word, 2026-12-20: "just toggle for the two rows of
+  # 8 on the kronos panel"): the KRONOS sends its panel switches
+  # momentary, and both profiles bind them as toggles.
+  describe 'the KRONOS panel switches' do
+    %i[kronos kronos_127].each do |name|
+      it "flip a knob at each press, a release changing nothing (#{name})" do
+        prof = controls::Profile.public_send(name)
+        expect((1..16).map { |i| prof.control(:"switch#{i}").button }.uniq).to eq([:toggle])
+        expect(prof.control(:sw1)&.button).to eq(:momentary) if name == :kronos_127
+        s = new_session
+        k = s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
+        s.controls.device('KRONOS', profile: prof)
+        a = prof.control(:switch9).address
+        s.assign(:"t/sw", a, input: 'KRONOS')
+        s.midi_in('KRONOS').input = device_input(sent(a, 1.0, 0.01), sent(a, 0.0, 0.03), sent(a, 1.0, 0.11), sent(a, 0.0, 0.13))
+        render(s, 2400) # 0.05 s: pressed and released once
+        expect(k.value).to eq(1.0)
+        render(s, 2400) # 0.10 s
+        expect(k.value).to eq(1.0)
+        render(s, 4800) # 0.20 s: the second press
+        expect(k.value).to eq(0.0)
+      end
     end
   end
 

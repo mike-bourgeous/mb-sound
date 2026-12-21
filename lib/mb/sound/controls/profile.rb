@@ -196,7 +196,10 @@ module MB
         # on everything but the keys).  Panel: knobs 1-8 on CC 22-29;
         # sliders 1-8 on CC 14, 15, 30, 31, 85, 86, 87, 89, and the master
         # slider on CC 90 (a ninth column, right of the eight); switches
-        # 1-16 on CC 102-117, momentary (as seen in slot 127's take).
+        # 1-16 on CC 102-117, sent momentary (on at the press, off at the
+        # release, as seen in slot 127's take) and bound as toggles (each
+        # press flips; his word, 2026-12-20: "just toggle for the two rows
+        # of 8 on the kronos panel").
         # Play: the keys, pitch bend, channel pressure, the sustain
         # (continuous, a half-pedal), sostenuto, and soft pedals (CC 64,
         # 66, 67), and the expression pedal (CC 4); and everything else it
@@ -222,7 +225,7 @@ module MB
               },
               Control.new(id: :master_slider, role: :panel, kind: :slider, address: cc.(90), slot: 8, name: 'master slider', **u),
               *(1..16).map { |i|
-                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :momentary, name: "switch #{i}", **u)
+                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :toggle, name: "switch #{i}", **u)
               },
             ]
             new(name: 'KRONOS', controls: list, ports: /kronos/i, rest: :play)
@@ -234,7 +237,8 @@ module MB
         # take of every control (all on channel 1): knobs 1-5 send CC 74,
         # 71, 79, 76, 83; sliders 1-4, 6-8 send CC 73, 75, 70, 72, 12, 11,
         # 4; switches 1-16 send CC 102-117 (momentary: on at the press, off
-        # at the release); the keys send notes.  NOT verified (nothing came
+        # at the release; bound as toggles, each press flips, his word
+        # 2026-12-20); the keys send notes.  NOT verified (nothing came
         # from them in the take: verified: false): the joystick, vector
         # joystick, ribbon, SW1/SW2, damper (half-damper: continuous), foot
         # switch, and aftertouch, all play, on their usual controllers (the
@@ -265,7 +269,7 @@ module MB
               *knobs.map { |i, n| Control.new(id: :"knob#{i}", role: :panel, kind: :knob, address: cc.(n), slot: i - 1, name: "knob #{i}") },
               *sliders.map { |i, n| Control.new(id: :"slider#{i}", role: :panel, kind: :slider, address: cc.(n), slot: i - 1, name: "slider #{i}") },
               *(1..16).map { |i|
-                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :momentary, name: "switch #{i}")
+                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :toggle, name: "switch #{i}")
               },
               Control.new(id: :damper, role: :play, kind: :pedal, address: cc.(64), name: 'damper (half-damper)', **u),
               Control.new(id: :foot_switch, role: :play, kind: :switch, address: cc.(82), button: :momentary, name: 'foot switch', **u),

@@ -249,7 +249,7 @@ RSpec.describe('live knobs M2: the UX fixes', :aggregate_failures) do
     expect((1..8).map { |i| k.control(:"knob#{i}").address.number }).to eq((22..29).to_a)
     expect((1..8).map { |i| k.control(:"slider#{i}").address.number }).to eq([14, 15, 30, 31, 85, 86, 87, 89])
     expect([k.control(:master_slider).address.number, k.control(:master_slider).slot]).to eq([90, 8])
-    expect((1..16).map { |i| k.control(:"switch#{i}") }).to all(have_attributes(kind: :button, button: :momentary))
+    expect((1..16).map { |i| k.control(:"switch#{i}") }).to all(have_attributes(kind: :button, button: :toggle)) # (his word, 2026-12-20: toggles)
     expect((1..16).map { |i| k.control(:"switch#{i}").address.number }).to eq((102..117).to_a)
     expect(k.panel.length).to eq(8 + 9 + 16)
     expect(k.play.map(&:id)).to eq(%i[keys bend aftertouch sustain sostenuto soft expression])
