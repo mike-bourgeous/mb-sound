@@ -94,6 +94,26 @@ RSpec.describe('MB::Sound::Notes fast paths', :check_shared) do
     end
   end
 
+  it "keeps a note frequency's value at its last sample when its steady buffer is reused after a restore" do
+    # (a carry's spill-over hands an old node a new one's fresh snapshot
+    # while its steady cache stays: the cached buffer must still set #value,
+    # as the plan's keep op and #compute do; plan check once caught the
+    # difference in carry_spec's spilled rebuild)
+    ev = MB::Sound::MIDI::Event
+    [true, false].each do |fast|
+      MB::Sound::Kernels.set(notes_fast: fast ? :c : :ruby)
+      notes = MB::Sound::Notes.new(MIDIListSource.new(ev.note_on(64, 1, time: 0r), ev.cc(99, 0, time: 1000r)))
+      freq = MB::Sound::Notes::Frequency.new(notes.number)
+      fresh = freq.plan_snapshot
+      2.times { freq.sample(128) }
+      buf = freq.sample(128)
+      expect(buf).to be_frozen if fast # (the steady path)
+      freq.plan_restore(fresh)
+      out = freq.sample(128)
+      expect(freq.value).to eq(out[-1]), "notes_fast #{fast}"
+    end
+  end
+
   it 'gives the same samples for a looping clip through seeks' do
     clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E3, MB::Sound::G3.n4, MB::Sound::B3).n8.loop
 
