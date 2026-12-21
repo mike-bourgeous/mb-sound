@@ -299,6 +299,7 @@ Boundary guard: `spec/lib/mb/sound/audio_io_boundary_spec.rb` treats the audio I
 - Total latency by profile (`bin/audio_load_check.rb`, the maintainer's old Mac): `:default` 45-56 ms, `:low` 16-19 ms, `:safe` about 110 ms.
 - Resampling with libsamplerate's fastest sinc: about 0.8 % CPU for stereo.
 - Ruby timeslices: a busy Ruby thread at the default 100 ms timeslice gave 131 underruns in 10 s on the maintainer's Mac; 0 with `RUBY_THREAD_TIMESLICE=10` (`bin/audio_check.rb --busy`).
+- Below 10 ms the timeslice changes nothing on Ruby 4.0 (knobs fixes 3, Mac, YJIT, a realtime Session at 256 frames with 8 held voices, console commands on the main thread): the render thread still waited 10.8-11.8 ms for the GVL during `ruby :lead` at `RUBY_THREAD_TIMESLICE` 10, 4, and 2, and with the main thread at priority -2 the same, since Ruby hands the GVL over only at its 10 ms timer tick.  Yielding while a console line evaluates (`MB_SOUND_CONSOLE_YIELD=all`, UI::ConsoleYield) cut that wait to about 2 ms, with `wire` itself about twice as long.
 
 ### Holding :low
 
