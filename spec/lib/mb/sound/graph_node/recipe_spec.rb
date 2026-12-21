@@ -223,6 +223,21 @@ RSpec.describe(MB::Sound::GraphNode::Recipe, :aggregate_failures) do
   end
 
   describe 'printing' do
+    # (train 127, relation fuzz seed 818598: the metadata's later call
+    # moved the sum's variable after the one built from it, which printed
+    # the sum inline at each use and loaded that many copies)
+    it 'prints a variable before the variables built from it, metadata given later or not' do
+      hot = 110.hz.saw * 10 + 110.hz.square
+      x = hot.clip(-0.9, 0.9) + hot.softclip(0.5, 0.9)
+      out = MB::Sound.stereo(x, x * -0.5).balance(0.05)
+      hot.with_meta({ a: 1 })
+      expect(out.to_ruby).to eq(<<~RUBY.chomp)
+        sig = (110.hz.saw * 10 + 110.hz.square).with_meta({ a: 1 })
+        sig2 = sig.clip(-0.9, 0.9) + sig.softclip(0.5, 0.9)
+        stereo(sig2, sig2 * -0.5).balance(0.05)
+      RUBY
+    end
+
     it 'prints chains as written, with units' do
       g = 220.hz.saw.filter(:lowpass, cutoff: 800, quality: 2).delay(250.ms).softclip * -6.db
       expect(g.to_ruby).to eq('220.hz.saw.filter(:lowpass, cutoff: 800, quality: 2).delay(250.ms).softclip * -6.db')

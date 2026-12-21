@@ -243,8 +243,18 @@ module MB
                 # trailing comment, GraphIO::Comments)
                 comment_notes(o).to_a.length > 1
             }
-            vars.sort_by.with_index { |o, i| [order_key(o), i] }.each do |o|
-              next if @names.key?(o)
+            # (each variable after the variables its code reads: a call
+            # made on an object later, `.with_meta` or `.named`, moves its
+            # order key past objects built from it, and a variable printed
+            # after one that reads it was printed inline there instead,
+            # once per reader; relation fuzz seed 818598)
+            var_set = Set.new(vars).compare_by_identity
+            emit = nil
+            emit = ->(o, visiting) {
+              next if @names.key?(o) || visiting.include?(o)
+
+              visiting << o
+              vars_read(o, scope, var_set).each { |d| emit.(d, visiting) }
               # The name first: in `noise = noise()`, the right side must
               # see the new local (see #call_text)
               name = unique(local_name(o) || base_name(o))
@@ -252,8 +262,29 @@ module MB
               text = expr(o, top: true, indent: indent)
               lines << "#{indent}#{name} = #{text}"
               @names[o] = name
-            end
+            }
+            vars.sort_by.with_index { |o, i| [order_key(o), i] }.each { |o| emit.(o, Set.new.compare_by_identity) }
             lines
+          end
+
+          # The variables of +var_set+ that +o+'s code reads in +scope+
+          # (through objects printed inline, not through other variables).
+          def vars_read(o, scope, var_set)
+            found = []
+            seen = Set.new.compare_by_identity
+            walk = nil
+            walk = ->(x) {
+              c = Recipe.call_of(x, scope)
+              ds = c.nil? ? unrecorded_deps(x) : (c.scope == scope ? deps(x, c) : [])
+              ds.each do |d|
+                next if seen.include?(d) || d.equal?(o)
+
+                seen << d
+                var_set.include?(d) ? found << d : walk.(d)
+              end
+            }
+            walk.(o)
+            found
           end
 
           # Counts references to objects of +scope+ from +roots+, and finds
