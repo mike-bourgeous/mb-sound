@@ -86,7 +86,7 @@ MB::Sound::Starter.start
 
 # Compile common node types before anything plays (YJIT is on via the shebang and MB::Sound::JIT),
 # and the dashboard band's painter (`ui`)
-startup_step.('Warming up the sound engine') { MB::Sound.warm_up }
+startup_step.('Warming up the sound engine') { MB::Sound.warm_up(cables: true) } # (cables: live patching; knobs fixes 3)
 startup_step.('Warming up the terminal UI') { MB::Sound::UI.warm_up }
 
 # Per-second levels of what the console plays (RMS, peak, short-term LUFS,

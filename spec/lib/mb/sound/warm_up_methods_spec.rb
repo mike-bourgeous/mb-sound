@@ -42,6 +42,21 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
     end
   end
 
+  # (knobs fixes 3, cause Y: the first `wire`, a second cable, `undo`, and
+  # `arm` compiled on the render thread at his first patch)
+  it 'patches a playing init voice with cables, undo, and arm in a closed sandbox, printing nothing' do
+    sessions = []
+    allow(MB::Sound::Session).to receive(:new).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |s| sessions << s } }
+    wires = []
+    allow_any_instance_of(MB::Sound::Session).to receive(:wire_member).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |r| wires << r } }
+    expect { MB::Sound.send(:warm_up_cables, 256) }.not_to output.to_stdout
+    expect(wires).to eq([:"warm_lead/cutoff/velocity", :"warm_lead/filter/drive/aftertouch", :"warm_lead/filter/drive/aftertouch[1]", :"warm_bass/cutoff/keytrack"])
+    expect(sessions.length).to eq(1)
+    expect(sessions[0]).to be_closed
+    expect(sessions[0].realtime?).to eq(false)
+    expect(sessions[0].frame).to be > 100 * 256
+  end
+
   # (fixes-22: a fresh console's first live buffer compiled these on the
   # render thread, 18-26 ms against the 11 ms :low queue)
   it 'runs the live output stages (safety limiter, monitor trim, fades) in closed offline Sessions' do
