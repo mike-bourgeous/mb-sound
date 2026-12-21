@@ -109,6 +109,7 @@ module MB
           @out_alt = nil
           @out_views_alt = nil
           @feeders = nil
+          @feed_inputs = nil # (see Builder#feed_input)
           @started = nil
           @pads = nil
           @recompile = nil
@@ -238,6 +239,7 @@ module MB
             @feeders << f if f && @feeders.none? { |x| x.equal?(f) }
           end
           @feeders = Plan.group_feeders(@feeders)
+          @feed_inputs = b.feed_inputs.empty? ? nil : b.feed_inputs.freeze
 
           @started = false
           start_tones if start
@@ -482,6 +484,8 @@ module MB
             return :done
           end
 
+          give_feed_inputs if @feed_inputs
+
           k = 0
           while k < feeders.length
             feeders[k].plan_feed(count)
@@ -546,6 +550,22 @@ module MB
         end
 
         private
+
+        # Hands each node that reads a boundary input in its feed
+        # (Builder#feed_input) the block's buffer and, while it holds, its
+        # number (the double Region#gather passes held operands), before
+        # the feeds run.
+        def give_feed_inputs
+          inputs = @inputs
+          params = @params
+          list = @feed_inputs
+          k = 0
+          while k < list.length
+            node, op = list[k]
+            node.plan_feed_input(op.source, inputs[op.index], op.held? ? params[op.held_index] : nil)
+            k += 1
+          end
+        end
 
         # The node a region may read directly for boundary input +op+:
         # its handles are every branch of one Tee on that node (so nothing

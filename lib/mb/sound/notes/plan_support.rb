@@ -17,7 +17,7 @@ module MB
           :@step, :@step_count, :@step_rate, :@rate_r, :@outs, :@bufs,
           :@node_type_name, :@graph_node_name, :@named, :@graph_recipe, :@graph_io_document, :@channel_group,
           :@feedback_sources, :@internal_tee, :@handled_spies, :@curve, :@gm_time,
-          :@delay, :@delay_buf, :@time_node, :@time_buf, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
+          :@delay, :@delay_buf, :@time_node, :@time_buf, :@time_held, :@spec, :@first_fill, :@uniform, :@render_offset, :@segment_start, :@adding, :@from,
           :@glide_bufs, # (scratch, see Glide#fill)
           :@curves, # (Glide's list of curves, fixed)
           :@declared_cells, :@container_path, # (live knobs: cells a container attached, knobs and paths, not state)
@@ -549,10 +549,32 @@ module MB
 
       class Glide
         def plan_unsupported_reason
-          return 'a glide time node (not planned yet)' if @time_node
           return 'glide times from note lengths (not planned yet)' if @lengths
 
           super
+        end
+
+        # A time node (a track's glide time cell, an LFO) is a boundary
+        # input the feed reads (Builder#feed_input): a note-on reads it on
+        # its own sample, as #sample does, before the program runs.
+        def plan_inputs
+          @time_node ? [@time_node] : []
+        end
+
+        def plan_boundary_inputs
+          plan_inputs
+        end
+
+        def plan_describe(p)
+          p.feed_input(@time_node) if @time_node
+          super
+        end
+
+        # The time node's buffer for the block and, while it holds, its
+        # number (see Builder#feed_input and #glide_samples).
+        def plan_feed_input(_source, buf, held)
+          @time_buf = buf
+          @time_held = held
         end
 
         private

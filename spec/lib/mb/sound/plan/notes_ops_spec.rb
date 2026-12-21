@@ -131,6 +131,13 @@ RSpec.describe('Plan: Notes nodes and envelopes') do
     it 'matches a curve glide (rendered samples)' do
       compare { |v| v.hz.glide(20.ms, shape: :elastic).sine * 0.5 }
     end
+
+    # (a moving time node: its buffer read on each note-on's sample, a
+    # boundary input the feed reads, Builder#feed_input)
+    it 'matches a glide whose time is a moving node' do
+      r = compare { |v| v.hz.glide(3.hz.lfo.at(0.005..0.06)).sine * 0.5 }
+      expect(r.regions.flat_map(&:members).grep(MB::Sound::Notes::Glide)).not_to be_empty
+    end
   end
 
   describe 'Frequency' do
