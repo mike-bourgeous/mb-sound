@@ -579,11 +579,14 @@ module MB
         hint = "its effects stay through a new #{entry || voice ? 'instrument' : 'patch'}: give fx: with it (fx: :off) or change them first (fx #{name.inspect}, ...)" if fx.equal?(KEEP_FX) && kept
         made = [] # (the knobs the new patch makes or reuses: TrackKnobs.collecting)
         ok = nil
+        build_reads = nil # (the build knobs the new build reads: #unread_track_knobs)
         knobs_before = @session.knobs.keys
         begin
           TrackKnobs.collecting(made) {
-            ok = defer.call {
-              (playing || ahead) && source ? check_build(name, patch, source, fx: kept, hint: hint) : check_patch(name, patch, source, fx: kept, hint: hint)
+            build_reads, ok = reading_build_knobs(name) {
+              defer.call {
+                (playing || ahead) && source ? check_build(name, patch, source, fx: kept, hint: hint) : check_patch(name, patch, source, fx: kept, hint: hint)
+              }
             }
           }
         rescue PatchCheck::PatchError => e
@@ -598,7 +601,9 @@ module MB
         @mutex.synchronize { @failed_tracks.delete(name) }
         # (the knobs named under the track that its new patch doesn't read:
         # dropped with the redefinition, one undo step; take-friction-2)
-        unread = had&.patch? && patch ? unread_track_knobs(name, @checked_build&.graph || @checked_graph, clip || had.clip) - made : []
+        unread = had&.patch? && patch ? unread_track_knobs(name, @checked_build&.graph || @checked_graph, clip || had.clip, build_reads) - made : []
+        # (and the knobs the new patch made: undo takes them out with it)
+        fresh = had&.patch? && patch ? @session.knobs.keys - knobs_before : []
         @checked_graph = nil
         raise ArgumentError, "A trigger track's sound goes only to its readers (duck(#{name.inspect})); it takes no to: or send:" if trigger && (to || send || pre_send || pre_mute_send)
         return nil unless @session.names.claim(name, :track)
@@ -626,13 +631,13 @@ module MB
         # lands in its command: Container#reset!)
         cells = reset && old ? @session.container_track(name) : nil
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
-          defer.call { change_instrument(tr, entry, before, landings, carry: !reset, unread: unread, cells: cells) }
+          defer.call { change_instrument(tr, entry, before, landings, carry: !reset, unread: unread, fresh: fresh, cells: cells) }
         elsif patch && !entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           # A redefined patch block rebuilds the playing graph, carrying its
           # state where it can and spilling over the rest (carry-1; the
           # maintainer, 2026-10-30: "Immediately or within 1 beat if working
           # on sound design; at the launch point if working from cue")
-          redefine_patch(tr, before, unread: unread)
+          redefine_patch(tr, before, unread: unread, fresh: fresh)
         else
           # (not playing after all: the knobs take their values now)
           landings.each { |k, v| k.set(v, frame: k.next_frame) unless v == k.value }
@@ -643,7 +648,7 @@ module MB
           @session.command("track #{name.inspect} redefined") {
             cells&.reset!&.land(@session)
             @session.note_undo_extra(self, before, undo_state)
-            drop_track_knobs(name, unread)
+            drop_track_knobs(name, unread, fresh)
           } if before && old
           take_over_player(tr) if old.nil? && @session.playing_after_queue?(name)
         end
@@ -825,11 +830,11 @@ module MB
 
       # Rebuilds track +tr+'s playing graph for its redefined patch block
       # (see #track): one Session#command, one undo step.
-      def redefine_patch(tr, before, unread: [])
+      def redefine_patch(tr, before, unread: [], fresh: [])
         @session.command("track #{tr.name.inspect} redefined") {
           rebuild_track(tr, LaunchPoint::NONE, nil, carry: true, spill: true)
           @session.note_undo_extra(self, before, undo_state)
-          drop_track_knobs(tr.name, unread)
+          drop_track_knobs(tr.name, unread, fresh)
         }
       end
 
@@ -843,14 +848,14 @@ module MB
       # it maps (+carry:+), as a redefined patch block does; another one
       # spills.  +cells+, the track's Container for a new instrument,
       # turns its cells to the new numbers there too (Container#reset!).
-      def change_instrument(tr, entry, before, landings = {}, carry: false, unread: [], cells: nil)
+      def change_instrument(tr, entry, before, landings = {}, carry: false, unread: [], fresh: [], cells: nil)
         @session.command("track #{tr.name.inspect} -> #{entry.head_path}") {
           c = rebuild_track(tr, LaunchPoint::NONE, nil, carry: carry, spill: true)
           time = c&.time || resolve(tr.q || @quant, tr, LaunchPoint::NONE)
           landings.each { |k, v| @session.turn(k.name, v, start_time: time, build: true) unless v == k.value }
           cells&.reset!&.land(@session, time)
           @session.note_undo_extra(self, before, undo_state)
-          drop_track_knobs(tr.name, unread)
+          drop_track_knobs(tr.name, unread, fresh)
         }
       end
 
@@ -868,23 +873,33 @@ module MB
       # names, knobs following a MIDI controller (#controlled?), and knobs
       # the loading document's knob lines made (TrackKnobs.owning).  Nothing when the build is unknown (a probe build that
       # didn't fit the patch).
-      def unread_track_knobs(name, graph, clip)
+      #
+      # +build_reads+ are the build knobs the new build read (see
+      # BuildKnobs#reading_build_knobs); nil counts every build knob a
+      # build of the track ever read (#build_knobs_of).  A live cable's
+      # amount knob stays while the knob its cable moves stays.  Before
+      # (knobs fixes 3, his second hardware test, cause O), the init
+      # voice's build knob `sync` and the cable amounts survived an
+      # instrument swap (the amounts one swap more), shifting the KRONOS
+      # sliders by one.
+      def unread_track_knobs(name, graph, clip, build_reads = nil)
         return [] unless graph
         prefix = "#{name}/"
         own = @session.knobs.keys.select { |kn| kn.is_a?(Symbol) && kn.name.start_with?(prefix) && !@session.track_strip_knob?(kn) }
         return [] if own.empty?
 
-        read = knob_names_in([graph]) + build_knobs_of(name)
+        read = knob_names_in([graph]) + (build_reads || build_knobs_of(name))
         read += knob_names_in(clip.param_nodes) if clip.respond_to?(:param_nodes)
         read += @session.knob_readers.reject { |p, _| p == name || p.to_s.start_with?(prefix) }.values.flatten
         read += scene_knob_names
-        # (a live cable's amount rides on the knob the cable moves: kept
-        # while its cable is; live knobs M1a)
-        read += own.flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
         # (the user's: a set document's knob lines while it loads, and
         # knobs that follow a MIDI controller, learned, bound, or waiting
         # to learn; take-friction-3)
-        own.reject { |kn| read.include?(kn) || TrackKnobs.owned?(kn) || controlled?(kn) }
+        kept = ->(kn) { read.include?(kn) || TrackKnobs.owned?(kn) || controlled?(kn) }
+        # (a live cable's amount rides on the knob the cable moves: kept
+        # while that knob is; live knobs M1a)
+        amounts = own.select(&kept).flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
+        own.reject { |kn| kept.(kn) || amounts.include?(kn) }
       end
 
       # True if Session knob +name+ follows a MIDI controller (learned,
@@ -919,8 +934,12 @@ module MB
       # Drops knobs +names+ of track +name+ (see #unread_track_knobs) in
       # the running command, so undo puts them back, values and learned
       # controllers with them (Session::Knobs#drop_knobs), and says so at
-      # the console.
-      def drop_track_knobs(name, names)
+      # the console.  The knobs +fresh+ (names) that the new patch made
+      # are noted in the same step, so undo takes them out again (knobs
+      # fixes 3: after undoing a swap to acid, acid's knobs stayed first on
+      # the panel ahead of the old patch's).
+      def drop_track_knobs(name, names, fresh = [])
+        @session.note_made_knobs(fresh)
         return if names.empty?
         dropped = @session.drop_knobs(names)
         # (a cell at its definition, an inner number the new code doesn't

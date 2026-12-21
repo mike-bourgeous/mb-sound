@@ -17,10 +17,29 @@ module MB
       module BuildKnobs
         # Notes that track +track+'s patch read knob +name+ while building.
         def note_build_knob(track, name)
+          if (r = Thread.current[:mb_sound_build_reads]) && r[0] == track
+            r[1] << name unless r[1].include?(name)
+          end
           @build_knob_lock.synchronize {
             list = (@build_knobs[name] ||= [])
             list << track unless list.include?(track)
           }
+        end
+
+        # Runs the block (a build of track +track+'s patch on this thread)
+        # and returns the build knobs it read (names, in order), with the
+        # block's value: [names, value].  So a new instrument's build says
+        # which build knobs it reads itself, where #build_knobs_of has what
+        # every build of the track read since it began (knobs fixes 3, his
+        # second hardware test, cause O: the init voice's `sync` stayed on
+        # the panel through every instrument swap).
+        def reading_build_knobs(track)
+          was = Thread.current[:mb_sound_build_reads]
+          r = Thread.current[:mb_sound_build_reads] = [track, []]
+          value = yield
+          [r[1], value]
+        ensure
+          Thread.current[:mb_sound_build_reads] = was
         end
 
         # Forgets that track +track+'s patch read knob +name+ while building

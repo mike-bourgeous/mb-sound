@@ -579,6 +579,15 @@ module MB
           dropped
         end
 
+        # Notes knobs +names+ as made by the running command (a track's new
+        # instrument; Arrangement#drop_track_knobs): undo takes them out
+        # and redo puts them back, as #drop_knobs does the other way.
+        def note_made_knobs(names)
+          made = names.filter_map { |n| (k = knob_named(n)) && [n, k] }.to_h
+          note_undo_extra(KnobDrop.new(self), made.transform_values { nil }, made) unless made.empty?
+          made
+        end
+
         # Takes knobs +names+ out of the Session with no undo step: knobs a
         # refused build made (Arrangement#track's check), which nothing
         # reads.  Returns the names taken out.
