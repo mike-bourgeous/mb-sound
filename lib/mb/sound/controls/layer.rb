@@ -671,7 +671,7 @@ module MB
           st = state(b.device, b.address)
           if b.button
             on = addr.value_of(e) >= 0.5
-            pos = switch_position(b, k, on) or return
+            pos = switch_position(b, k, on, f) or return
             st[:in] = pos
             k.controller_move(f, pos, takeover: :jump, source: [b.device, b.address.key])
             return
@@ -698,14 +698,22 @@ module MB
         # A switch binding's knob position for a press (+on+ true) or a
         # release: momentary, the range's end while on and its start when
         # off; toggle, each press flips between them (a release does
-        # nothing).  Nil when nothing changes.
-        def switch_position(b, k, on)
+        # nothing).  Nil when nothing changes.  A toggle flips from where the
+        # knob is; what the last press set counts instead only while that
+        # press (at frame +f+) hasn't reached the knob yet (two presses in
+        # one block).  So a console turn, an undo, or a rebind to another
+        # knob is read from the knob (knobs fixes 3, the round's
+        # adversarial review: a press after those did nothing).
+        def switch_position(b, k, on, f = nil)
           if b.button == :toggle
             return nil unless on
             key = [b.device, b.address.key]
-            prev = @toggles.fetch(key) { k.spec.position(k.latest_value).to_f >= 0.5 }
-            @toggles[key] = !prev
-            @toggles[key] ? 1.0 : 0.0
+            last = @toggles[key]
+            pending = last && last[1].equal?(k) && f && last[2] && last[2] >= k.next_frame
+            prev = pending ? last[0] : k.spec.position(k.latest_value).to_f >= 0.5
+            target = !prev
+            @toggles[key] = [target, k, f]
+            target ? 1.0 : 0.0
           else
             on ? 1.0 : 0.0
           end

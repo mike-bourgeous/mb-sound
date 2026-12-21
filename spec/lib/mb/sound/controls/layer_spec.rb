@@ -163,6 +163,32 @@ RSpec.describe(MB::Sound::Controls::Layer) do
     end
   end
 
+  # (the round's adversarial review: the toggle's state was kept apart
+  # from the knob, so after a console turn or a rebind a press did nothing)
+  describe 'a toggle switch after the knob moved another way' do
+    def press(a, *times) = times.flat_map { |t| [sent(a, 1.0, t), sent(a, 0.0, t + 0.002)] }
+
+    it 'flips from where the knob is: after a console turn, after a rebind, and twice within one block' do
+      prof = controls::Profile.kronos
+      s = new_session
+      k = s.knob(:"t/sw", 0.0, range: 0.0..1.0, smooth: 0)
+      k2 = s.knob(:"t/b", 0.0, range: 0.0..1.0, smooth: 0)
+      s.controls.device('KRONOS', profile: prof)
+      a = prof.control(:switch9).address
+      s.assign(:"t/sw", a, input: 'KRONOS')
+      s.midi_in('KRONOS').input = device_input(press(a, 0.01, 0.31, 0.61, 0.6105))
+      render(s, 4800) # 0.1 s: the first press
+      expect(k.value).to eq(1.0)
+      s.turn(:"t/sw", 0.0)
+      render(s, 14400) # 0.4 s: the second press (0.31 s), after the knob went back to 0
+      expect(k.value).to eq(1.0)
+      s.assign(:"t/b", a, input: 'KRONOS')
+      render(s, 19200) # 0.8 s: two presses within one block (0.61 s) on the new knob
+      expect(k2.value).to eq(0.0)
+      expect(k.value).to eq(1.0)
+    end
+  end
+
   describe 'learn, unlearn, and the journal' do
     it 'learns on the default input, names the binding in the :cc journal entry, and unlearn forgets it and the knob\'s cc:' do
       s = new_session
