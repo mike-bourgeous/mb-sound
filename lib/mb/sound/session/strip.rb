@@ -436,8 +436,11 @@ module MB
           # the graph on the render thread)
           unless watch.current?
             tees = tees.dup
-            watch.moved_tees.each { |t| tees[t] = true }
-            watch = GraphNode::BranchWatch.new(branches.map(&:owner_tee))
+            # (the new watch first, so a branch added in between is
+            # compared, not absorbed)
+            later = GraphNode::BranchWatch.new(branches.map(&:owner_tee))
+            watch.moved_tees(later).each { |t| tees[t] = true }
+            watch = later
           end
           unless added.empty? && removed.empty?
             tees = tees.dup

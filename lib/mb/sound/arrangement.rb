@@ -603,7 +603,9 @@ module MB
         # dropped with the redefinition, one undo step; take-friction-2)
         unread = had&.patch? && patch ? unread_track_knobs(name, @checked_build&.graph || @checked_graph, clip || had.clip, build_reads) - made : []
         # (and the knobs the new patch made: undo takes them out with it)
-        fresh = had&.patch? && patch ? @session.knobs.keys - knobs_before : []
+        # (its own names only: a knob another thread made meanwhile, a learn
+        # or the next scene's, isn't the swap's)
+        fresh = had&.patch? && patch ? (@session.knobs.keys - knobs_before).select { |kn| kn.is_a?(Symbol) && kn.name.start_with?("#{name}/") } : []
         @checked_graph = nil
         raise ArgumentError, "A trigger track's sound goes only to its readers (duck(#{name.inspect})); it takes no to: or send:" if trigger && (to || send || pre_send || pre_mute_send)
         return nil unless @session.names.claim(name, :track)

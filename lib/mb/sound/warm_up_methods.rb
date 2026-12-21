@@ -281,7 +281,10 @@ module MB
         # let the worker's builds finish)
         s.plan_rebuilds = :background
         play = ->(n) { n.times { s.process_buffer(buffer); sleep 0.003 } }
-        Take.discarding do
+        # (a take only if one is running: Take.discarding would make the
+        # default Session here, before the console sets it up)
+        quiet = ->(&b) { Take.active ? Take.discarding(&b) : b.call }
+        quiet.call do
           Session.with_context(session: s) do
             GraphNode::Recipe.quietly do
               track(:warm_lead, L.inst.init)

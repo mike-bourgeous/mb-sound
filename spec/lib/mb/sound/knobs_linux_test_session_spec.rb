@@ -265,11 +265,16 @@ RSpec.describe('live knobs: the Linux test, Session side', :aggregate_failures) 
     run(s, 'turn :"lead/phase", 0.01514')
     render(s, 4.5)
     said { run(s, 'save :m2_try, set') }
-    said { run(s, 'track :lead, L.inst.bar') }
+    # (bar doesn't read the bound phase: the swap drops it, as it drops
+    # every knob the new patch doesn't read (knobs fixes 3, cause O; before,
+    # bind's test build had put it among the build knobs every patch
+    # counted as read, so it stayed), and the set puts it back at its value)
+    swap = said { run(s, 'track :lead, L.inst.bar') }
+    expect(swap).to include(':"lead/phase"')
     render(s, 4.5)
 
     out = said { run(s, 'preset :m2_try') }
-    expect(out).to include('kept your edit: phase 0.01514')
+    expect(s.knob_named(:"lead/phase").value).to eq(0.01514)
     expect(out).not_to include('env[1]')
     expect(out).not_to include('amp_env')
   end
