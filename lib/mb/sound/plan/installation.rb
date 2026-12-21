@@ -28,6 +28,11 @@ module MB
         # SharedInputs can tell when to recompute.
         attr_reader :generation
 
+        # Counts Tee branches added at this installation's boundary (see
+        # #branch_added): only which inputs SharedInputs may share changed,
+        # so it recomputes sharing without a rebuild or a regroup.
+        attr_reader :branch_generation
+
         # How many times the installation rebuilt after it was first built
         # (for stats and specs; see #rebuild).
         attr_reader :rebuilds
@@ -73,6 +78,7 @@ module MB
           @watched = {}.compare_by_identity
           @stale = false
           @generation = 0
+          @branch_generation = 0
           @rebuilds = 0
           @shared = nil
           @retired = {}.compare_by_identity
@@ -211,6 +217,40 @@ module MB
           @changed[node] = @changes
           (@soft ||= {}.compare_by_identity)[node] = @changes
           nil
+        end
+
+        # Called by Plan.changed with +structure: :branch+: Tee +node+ (or
+        # the Tee's source +node+) gained a reader, a new branch.  Where no
+        # region here computes +node+ (it is read at the boundary: a
+        # channel-wide controller every lane reads, Notes#pressure), no
+        # program changes; only the inputs SharedInputs may share do (the
+        # new branch isn't a planned input of these lanes, so the source
+        # stops being sampled once for them until a rebuild plans its
+        # reader), so this bumps #branch_generation and nothing rebuilds.
+        # Before (knobs-fixes-3, his second hardware test, cause D): a
+        # second aftertouch cable on a knob made a new Notes#aftertouch
+        # whose branches of the channel pressure Tee rebuilt and compiled
+        # every lane's plans on the render thread (50 ms at 8 voices).
+        #
+        # A transient installation (a live cable's map node planned alone,
+        # read through its knob reader's follow; see #transient) whose root
+        # gains a branch keeps its plan too: the new branch belongs to the
+        # node the cable was written into (GraphNode::FourPole's drive
+        # writer takes a sampler), which reads it only in the layout that
+        # fuses the map node and drops this installation; until then the
+        # follow is the root's one reader.
+        #
+        # A node computed inside a region (a member, or a root elsewhere)
+        # gains a reader that reads it whether or not the region runs
+        # (#note_change): a structural change, as before.
+        def branch_added(node)
+          r = @region_of&.[](node)
+          if r.nil? || (@transient && @roots.any? { |o| o.equal?(node) })
+            @branch_generation += 1
+            return nil
+          end
+
+          note_change(nil)
         end
 
         # The changes noted since the last build (a counter; see

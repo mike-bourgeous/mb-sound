@@ -223,8 +223,14 @@ module MB
         # stopped reading inputs that ended (a ringing sum dropping a
         # summand, an envelope's ended parameter): installations rebuild
         # only the region computing +node+ (see Installation#inputs_ended).
+        # +structure: :branch+ says that Tee +node+ (or a Tee's source)
+        # gained a branch (Tee#add_branch): installations that read it only
+        # at their boundary recompute their shared inputs and nothing else
+        # (see Installation#branch_added).
         def changed(node, structure: true)
-          GraphNode.structure_changed(node, only: structure == :follow) if structure
+          # (a new branch changes no node's #sources: the node sets follow
+          # it as they follow a :follow change)
+          GraphNode.structure_changed(node, only: structure == :follow || structure == :branch) if structure
           list = watch[node]
           return nil unless list
 
@@ -233,6 +239,8 @@ module MB
               inst.inputs_ended(node)
             elsif structure == :follow
               inst.input_followed(node)
+            elsif structure == :branch
+              inst.branch_added(node)
             elsif structure
               inst.stale!
             else

@@ -47,4 +47,47 @@ RSpec.describe('Session::Strip following a structural change', :aggregate_failur
       s&.close
     end
   end
+  # Knobs fixes 3 (cause D): a live cable's new Notes#aftertouch takes a
+  # branch of a Tee the Session's graphs read (Tee#add_branch announces it
+  # with Plan.changed's structure: :branch), then lands in an awake graph
+  # as a :follow change: the caches follow both without walking a graph,
+  # and say what a fresh listing says.
+  [true, false].each do |follow|
+    it "follows a Tee gaining a branch, then an awake graph reading it (follow_structure #{follow})" do
+      was = MB::Sound::Session::Strip.follow_structure
+      MB::Sound::Session::Strip.follow_structure = follow
+      s = new_session
+      lfo = 3.hz.lfo
+      around = 0.5.hz.lfo.around(0.25, 0.1)
+      s.add(around * 0.5, name: :a)
+      s.add(lfo * 0.25, name: :b)
+      s.add(lfo * 0.125, name: :c)
+      4.times { s.process_buffer(800) }
+      s.mute(:b)
+      4.times { s.process_buffer(800) }
+      b = sleeper(s, :b)
+      expect(b.asleep).to eq(true)
+      expect(b.asleep_reads.last.length).to eq(1) # (its branch of the LFO :c also reads)
+
+      walks = 0
+      allow(MB::Sound::GraphNode).to receive(:graph_with_sources).and_wrap_original { |m, *a, **k| walks += 1; m.call(*a, **k) }
+      check = MB::Sound::Session::Strip.structure_check
+      MB::Sound::Session::Strip.structure_check = false
+      branch = lfo.get_sampler
+      2.times { s.process_buffer(800) }
+      expect(b.asleep_reads.last.length).to eq(1)
+      MB::Sound::GraphNode::Recipe.quietly { around.instance_exec(branch, &around.declared.fetch(:base).writer) }
+      MB::Sound::Plan.changed(around, structure: :follow)
+      2.times { s.process_buffer(800) }
+      MB::Sound::Session::Strip.structure_check = check
+      allow(MB::Sound::GraphNode).to receive(:graph_with_sources).and_call_original
+
+      expect(b.asleep_reads.last.length).to eq(1)
+      follow ? expect(walks).to(eq(0)) : expect(walks).to(be > 0)
+      expect { s.send(:check_structure!) }.not_to raise_error
+    ensure
+      MB::Sound::Session::Strip.follow_structure = was
+      s&.close
+    end
+  end
 end

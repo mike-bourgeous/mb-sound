@@ -495,8 +495,10 @@ module MB
           if (made = Thread.current[:mb_sound_tee_new_branches])
             made[branch] = true
           end
-          Plan.changed(self)
-          Plan.changed(@source)
+          # (a new reader: plans that only read this Tee at their boundary
+          # needn't rebuild; see Plan::Installation#branch_added)
+          Plan.changed(self, structure: :branch)
+          Plan.changed(@source, structure: :branch)
 
           branch
         end

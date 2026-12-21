@@ -99,6 +99,35 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect(k.cables.first.lanes.map { |ln| ln.old.follow }.compact).to be_empty
     end
 
+    # Knobs fixes 3 (his second hardware test, cause D): a second
+    # aftertouch cable on a knob made a new Notes#aftertouch, whose new
+    # branches of the channel pressure Tee every fused lane already read
+    # rebuilt and compiled every lane's plans on the render thread (50 ms
+    # at 8 voices), and the Strip walked every Session graph (15 ms)
+    it 'lands a second aftertouch cable on a knob without a rebuild on the render thread or a graph walk' do
+      l = chord(:lp4, written: false)
+      blocks(l, 4)
+      run(l) { wire :"lead/lp4/cutoff", :aftertouch, 1.oct }
+      blocks(l, 40)
+      k = l.knob_named(:"lead/lp4/cutoff")
+      expect(k.resting?).to eq(true)
+      structural = 0
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:note_change).and_wrap_original { |m, node| structural += 1 if node.nil?; m.call(node) }
+      rebuilt = 0
+      allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:rebuild).and_wrap_original { |m, **kw| rebuilt += 1; m.call(**kw) }
+      walks = 0
+      # (a node set that can't follow the changes lists its graph again)
+      allow(MB::Sound::GraphNode).to receive(:structure_changed_since).and_wrap_original { |m, *a| r = m.call(*a); walks += 1 if r.nil?; r }
+      run(l) { wire :"lead/lp4/cutoff", :aftertouch, 0.5.oct }
+      blocks(l, 4)
+      expect(structural).to eq(0)
+      expect(rebuilt).to eq(0)
+      expect(walks).to eq(0)
+      expect(k.cables.map(&:name)).to eq([:aftertouch, :"aftertouch[1]"])
+      blocks(l, 40)
+      expect(k.resting?).to eq(true)
+    end
+
     it 'refuses a source that isn\'t per-note, and a path no voice reads' do
       l = chord(:around, written: false)
       expect { run(l) { wire :"lead/around/base", :wobble, 0.2 } }.to raise_error(ArgumentError, /isn't a per-note source.*:velocity/)

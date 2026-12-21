@@ -375,7 +375,7 @@ module MB
           # `lfo` branch unread, and unmuting it after a second raised
           # BranchBufferOverflow
           qualifies = ->(n) { !other.(n) && n.owner_tee.branches.any? { |b| !b.equal?(n) && other.(b) } }
-          followed = cache && cache[0].equal?(graphs) && cache[2].current? && followed_asleep_reads(cache, input, structure)
+          followed = cache && cache[0].equal?(graphs) && followed_asleep_reads(cache, input, structure)
           if followed
             branches, watch, tees, gone = followed
             candidates = cache[4].reject { |n| gone&.key?(n) || tees.key?(n.owner_tee) }
@@ -428,6 +428,17 @@ module MB
           gone = nil
           added = entry[4]
           removed = entry[5]
+          # Tees of this graph that gained or lost a branch (a live cable's
+          # new Notes#aftertouch reading the channel pressure Tee every
+          # lane reads; knobs-fixes-3, cause D): only their branches are
+          # checked again, as for those whose branches the sets followed
+          # (before, any such branch listed and checked every branch of
+          # the graph on the render thread)
+          unless watch.current?
+            tees = tees.dup
+            watch.moved_tees.each { |t| tees[t] = true }
+            watch = GraphNode::BranchWatch.new(branches.map(&:owner_tee))
+          end
           unless added.empty? && removed.empty?
             tees = tees.dup
             unless removed.empty?

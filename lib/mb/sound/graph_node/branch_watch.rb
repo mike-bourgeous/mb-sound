@@ -18,7 +18,14 @@ module MB
         def initialize(tees)
           @tees = tees.uniq(&:__id__).freeze
           @changes = Tee.branch_changes
-          @sum = version_sum
+          @versions = @tees.map(&:branch_version).freeze
+          @sum = @versions.sum
+        end
+
+        # The watched Tees that gained or lost a branch since #initialize
+        # (an Array, empty while #current?).
+        def moved_tees
+          @tees.each_index.reject { |i| @tees[i].branch_version == @versions[i] }.map { |i| @tees[i] }
         end
 
         # The Tees watched.
