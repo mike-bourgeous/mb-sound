@@ -195,6 +195,9 @@ RSpec.configure do |config|
   # A thread holding a realtime Session's render lock never waits for a
   # song form's lock (the deadlock of fixes-17): checked in specs
   MB::Sound::Form::Playback::Lock.check = true
+  # A Session looks only at the knobs something woke; one that moves
+  # without a wake raises in specs (Session::Knobs.walk; live knobs M5)
+  MB::Sound::Session::Knobs.walk = :check
 
   # Examples tagged :check_shared raise if a node modifies a buffer that a
   # Tee shares among its branches (see MB::Sound::GraphNode::Tee)

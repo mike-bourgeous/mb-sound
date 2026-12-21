@@ -26,6 +26,15 @@ RSpec.describe('render-path allocations') do
     MB::Sound::Session.new(output: output, transport: transport, channels: 2, buffer_size: 128, realtime: false, raise_errors: true)
   }
 
+  # (as played: the specs' check of sleeping knobs allocates each block)
+  around do |example|
+    walk = MB::Sound::Session::Knobs.walk
+    MB::Sound::Session::Knobs.walk = :woken
+    example.run
+  ensure
+    MB::Sound::Session::Knobs.walk = walk
+  end
+
   after { session.close }
 
   def ctx(&block)

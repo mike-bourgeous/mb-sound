@@ -681,6 +681,8 @@ module MB
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
+          @awake = true # (see #wake; its first span puts its number into its plan state)
+          @walk_order = 0
         end
 
         # True for a knob a live graph read before it was defined
@@ -804,6 +806,7 @@ module MB
             @param_state[0] = 0
             @session = session
             @sample_rate = sample_rate.to_f
+            wake
           }
           self
         end
@@ -811,7 +814,7 @@ module MB
         # Reads +knob+ instead where this knob is read directly (#sample),
         # after its readers were rebound to it (see Reader#rebind).
         def redirect(knob)
-          @joined = knob
+          @lock.synchronize { @joined = knob; wake }
           (@self_reader ||= Reader.new(self)).rebind(knob)
           self
         end
@@ -989,8 +992,11 @@ module MB
         # knob stops holding for plans until they fuse.  +watch+ is
         # polled each span (#poll_follows) and removed when it says so.
         def follows_begin(watch)
-          @lock.synchronize { @follows = (@follows || []) + [watch] }
-          @param_state[0] = 0
+          @lock.synchronize {
+            @follows = (@follows || []) + [watch]
+            @param_state[0] = 0
+            wake
+          }
           self
         end
 
@@ -1024,20 +1030,49 @@ module MB
 
         # Ends the span (see #begin_span): plans read it in Ruby until the
         # next, so a copy read between spans (the render pane's) reads it
-        # at its own frames.  A knob at rest (#resting?) keeps its number:
-        # it is the same at every frame.
+        # at its own frames.  A knob at rest (#resting?) keeps its number,
+        # the same at every frame, and goes to sleep: true then, and the
+        # Session leaves it out of its walk until something wakes it (#wake).
         def end_span
-          return if resting?
+          return true if @lock.synchronize { resting? ? (@awake = false; true) : false }
 
           @param_state[0] = 0
           @state_mirrors&.each { |m| m.mirror(@param_state) }
+          false
+        end
+
+        # False while the knob sleeps: it rests (#resting?), and its Session
+        # doesn't look at it each block (Session::Knobs#advance_knobs;
+        # looking cost 0.7 us a cell a block, a quarter of a 128-frame
+        # block at 1,000 cells: live knobs M5, spike 1).
+        def awake? = @awake
+
+        # The knob's place in its Session's walk (Session::Knobs; the render
+        # thread's).
+        attr_accessor :walk_order
+
+        # True if the knob sleeps though it doesn't rest: something changed
+        # it without waking it (Session::Knobs.walk = :check).
+        def missed_wake?
+          @lock.synchronize { !@awake && !resting? }
+        end
+
+        # Puts the knob back in its Session's walk.  Every write of a state
+        # #resting? reads calls this inside the same @lock block, after the
+        # write: #end_span decides under that lock too, so a wake from
+        # another thread is never lost.
+        private def wake
+          return if @awake
+
+          @awake = true
+          @session&.knob_woken(self)
         end
 
         # True while the knob holds one number with nothing that could move
         # it by itself: a hold, no segment waiting, no live cable, no MIDI
         # controller it follows or is learning, not redirected, and plans
         # already reading that number (see #begin_span).  A turn (a new
-        # segment), a cable, or a controller wakes it.
+        # segment), a cable, or a controller wakes it (#wake).
         def resting?
           s = @segment
           @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @broadcast.nil? && @follows.nil? && @midi.nil? && !@learning && @joined.nil? &&
@@ -1268,6 +1303,7 @@ module MB
             @midi = stream.is_a?(Session::MidiInput) ? stream : (stream && MIDI::Stream.for(stream).reader)
             @picked_up = false
             @cc_position = nil
+            wake
           }
           Knob.controllers_changed!
           pair_on_source
@@ -1296,7 +1332,7 @@ module MB
         def learn(from_frame: nil, bits: nil)
           raise ArgumentError, "Knob #{name.inspect} isn't listening to MIDI (see #listen)" if @midi.nil?
           raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})" unless [nil, 7, 14].include?(bits)
-          @lock.synchronize { @learning = true; @learn_from = from_frame; @learn_bits = bits; @picked_up = false; @cc_position = nil }
+          @lock.synchronize { @learning = true; @learn_from = from_frame; @learn_bits = bits; @picked_up = false; @cc_position = nil; wake }
           self
         end
 
@@ -1438,6 +1474,7 @@ module MB
             idx = @pending.bsearch_index { |s| s.start > seg.start } || @pending.length
             @pending.insert(idx, seg)
             @picked_up = false unless seg.is_a?(Move)
+            wake
           }
           self
         end
@@ -1633,6 +1670,7 @@ module MB
             mv = Move.new(f, position&.to_f, source, delta, takeover)
             idx = @pending.bsearch_index { |s| s.start > mv.start } || @pending.length
             @pending.insert(idx, mv)
+            wake
           }
           self
         end

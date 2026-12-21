@@ -188,6 +188,7 @@ module MB
           b = @cables&.reject(&:member?)
           @broadcast = b.nil? || b.empty? ? nil : b
           @span_frame = nil
+          wake
         end
 
         # +out+ (a span's value: a Float or a frozen buffer) moved by the

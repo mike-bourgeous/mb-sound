@@ -10,13 +10,31 @@ module MB
       # undoable, replayed exactly by takes).  Knob names share the
       # Session's namespace with tracks and mute groups (see Names).
       #
-      # The Session advances every knob once per buffer, before its players
-      # render, so readers in any number of graphs (asleep or not) see the
-      # same values, and ramps land on the same frames at any buffer size.
+      # The Session advances the knobs that move once per buffer (those at
+      # rest sleep; see #advance_knobs), before its players render, so
+      # readers in any number of graphs (asleep or not) see the same values,
+      # and ramps land on the same frames at any buffer size.
       #
       # Snapshots (#snap, #recall, #xfade) remember and morph between the
       # values of every knob.
       module Knobs
+        # Which knobs a Session looks at each block (#advance_knobs):
+        # :woken, those something woke (GraphNode::Knob#wake); :check, the
+        # same, raising when a sleeping knob doesn't rest (a missed wake) or
+        # the walk lost one (the specs run so); :all, every knob, to compare
+        # against.  Env MB_SOUND_KNOB_WALK.
+        WALKS = %i[woken check all].freeze
+
+        class << self
+          attr_reader :walk
+
+          def walk=(mode)
+            raise ArgumentError, "a knob walk is one of #{WALKS.map(&:inspect).join(', ')} (got #{mode.inspect})" unless WALKS.include?(mode)
+            @walk = mode
+          end
+        end
+        self.walk = (ENV['MB_SOUND_KNOB_WALK'] || 'woken').to_sym
+
         # The subject of a knob change for undo snapshots (knob names share
         # the namespace with tracks, but a raw `bg :name` player could use
         # one).
@@ -428,6 +446,13 @@ module MB
         # knobs; the hardware test of live knobs M4, bug 4).
         def knob_generation
           @knob_lock.synchronize { @knob_generation }
+        end
+
+        # Puts knob +k+ back in the walk (GraphNode::Knob#wake; any thread,
+        # with the knob's lock held, so this takes no other lock).
+        def knob_woken(k)
+          @woken_knobs << k
+          nil
         end
 
         # Notes a change #knob_generation counts that happened outside this
@@ -1209,7 +1234,10 @@ module MB
         def init_knobs
           @knobs = {}
           @knob_generation = 0 # (see #knob_generation)
-          @knob_list = [] # (see #advance_knobs)
+          @awake_knobs = [] # (see #advance_knobs)
+          @woken_knobs = Thread::Queue.new # (see #knob_woken)
+          @walked_knobs = nil # (the @knobs Hash and generation @awake_knobs was made from)
+          @walked_generation = nil
           @snapshots = {}
           @knob_lock = Mutex.new
           @knob_frame = nil
@@ -1301,19 +1329,84 @@ module MB
           }
         end
 
-        # Advances every knob over the span [+frame+, +frame+ + +count+)
+        # Advances the knobs over the span [+frame+, +frame+ + +count+)
         # before players read them (called by #render_span).  Nodes that
         # knobs follow keep their own time across seeks (they count from
         # the turn; see GraphNode::Knob#follow).
-        def end_knob_spans
-          @knob_list.each(&:end_span)
-        end
-
+        #
+        # Only the knobs awake are looked at: one at rest keeps its number
+        # in its plan state, which plans read in C, and sleeps until a turn,
+        # a controller, a cable, or anything else that could move it wakes
+        # it (GraphNode::Knob#wake, #knob_woken).  So a set pays for what
+        # moves, not for what it holds.
         def advance_knobs(frame, count)
           @knob_frame = frame
-          list = @knob_list # (a reused copy, taken under the lock; dropouts-2)
-          @knob_lock.synchronize { list.clear; @knobs.each_value { |k| list << k } }
-          list.each { |k| k.begin_span(frame, count) }
+          gather_awake_knobs
+          @awake_knobs.each { |k| k.begin_span(frame, count) }
+        end
+
+        # Ends the span of the knobs awake (woken meanwhile too: plans read
+        # those in Ruby until the next span); those that came to rest leave
+        # the walk.
+        def end_knob_spans
+          gather_awake_knobs
+          list = @awake_knobs
+          kept = 0
+          list.each do |k|
+            next if k.end_span
+            list[kept] = k
+            kept += 1
+          end
+          list.pop while list.length > kept
+        end
+
+        # Brings @awake_knobs (the render thread's, in the order of the
+        # knobs Hash) up to date: made again when knobs came or went, else
+        # the knobs woken since.
+        def gather_awake_knobs
+          return check_awake_knobs if Knobs.walk == :check
+
+          list_awake_knobs(Knobs.walk == :all)
+        end
+
+        def list_awake_knobs(all = false)
+          list = @awake_knobs
+          if all || !@walked_knobs.equal?(@knobs) || @walked_generation != @knob_generation
+            # (the queue first: a knob woken from here on is found awake
+            # below, waits in the queue, or both)
+            @woken_knobs.clear
+            @knob_lock.synchronize {
+              @walked_knobs = all ? nil : @knobs
+              @walked_generation = @knob_generation
+              list.clear
+              i = 0
+              @knobs.each_value { |k|
+                k.walk_order = i
+                i += 1
+                list << k if all || k.awake?
+              }
+            }
+          end
+          until @woken_knobs.empty?
+            k = @woken_knobs.pop
+            next unless @knob_lock.synchronize { @knobs[k.name].equal?(k) } # (dropped since)
+            at = list.bsearch_index { |x| x.walk_order >= k.walk_order } || list.length
+            list.insert(at, k) unless list[at].equal?(k)
+          end
+        end
+
+        # #list_awake_knobs, checked against every knob (Knobs.walk =
+        # :check).
+        def check_awake_knobs
+          knobs, generation = @knob_lock.synchronize { [@knobs.values, @knob_generation] }
+          awake = knobs.select { |k|
+            raise "Knob #{k.name.inspect} doesn't rest but sleeps: what changed it didn't call GraphNode::Knob#wake" if k.missed_wake?
+            k.awake?
+          }
+          list_awake_knobs
+          lost = awake.reject { |k| @awake_knobs.any? { |x| x.equal?(k) } }
+          return if lost.empty? || generation != @walked_generation
+          raise "The knob walk lost #{lost.map { |k| k.name.inspect }.join(', ')} (Session::Knobs#list_awake_knobs)"
         end
 
         def check_turn_value(k, value)
