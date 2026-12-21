@@ -293,7 +293,7 @@ module MB
         attach_recording_midi(session, input, names)
         session = Session.current # (opening live MIDI may switch outputs; see #arm)
         r = session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
-        capture_monitor_note(session, names, r) if r && !(r.respond_to?(:empty?) && r.empty?)
+        capture_monitor_note(session, names, r, input) if r && !(r.respond_to?(:empty?) && r.empty?)
         r
       end
       alias capture_midi capture
@@ -327,16 +327,17 @@ module MB
       # that stay armed with their monitors (by design: the performer
       # plays on over the loop), that and how to stop either
       # (ux-friction-5).  +entries+ are the :capture journal entries.
-      def capture_monitor_note(session, names, entries)
+      def capture_monitor_note(session, names, entries, input = nil)
         return if Session.context&.replaying?
         arr = session.arrangement
         names = arr.armed.keys if names.empty?
         live = names.select { |n| arr.arms[n]&.monitoring? }
-        clips = Array(entries).filter_map { |e| e.data.is_a?(Hash) && e.data[:as] }
+        entries = Array(entries).select { |e| e.data.is_a?(Hash) && e.data[:as] }
         where = nil
-        if MB::Sound.live? && !clips.empty?
-          refs = clips.map { |c| "captures[#{c.inspect}]" }
-          where = "#{refs.join(', ')} #{refs.length == 1 ? 'holds' : 'hold'} the clip from its launch point (bg :name, #{refs.first} plays it on another track; save keeps it with the set)"
+        if MB::Sound.live? && !entries.empty?
+          refs = entries.map { |e| "captures[#{e.data[:as].inspect}]" }
+          spans = entries.each_with_index.map { |e, i| "#{refs[i]} #{capture_span_text(arr, e, input)}" }
+          where = "#{spans.join('; ')} (bg :name, #{refs.first} plays it on another track; save keeps it with the set)"
         end
         return if live.empty? && where.nil?
 
@@ -344,6 +345,22 @@ module MB
         monitor = live.empty? ? nil : "the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
                                       "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)"
         Internal.console_puts("\e[2mcapture #{list}: #{[where, monitor].compact.join('; ')}\e[0m")
+      end
+
+      # "holds the 8 bars before 50:1 (42:1-50:1, the last phrase; capture
+      # :larp, 4 keeps the last 4)" for :capture journal +entry+ (see
+      # Arrangement#capture_span; hardware test 2 of live knobs M4, note 9:
+      # "holds the clip from its launch point" read as starting there).
+      def capture_span_text(arr, entry, input)
+        from, to, bars, phrase = arr.capture_span(entry, input)
+        return 'holds the clip from before its launch point' if to.nil?
+
+        n = bars.denominator == 1 ? bars.to_i : bars.to_f.round(2)
+        text = "holds the #{n} bar#{'s' unless n == 1} before #{to} (#{from}-#{to}"
+        return "#{text})" unless phrase
+
+        other = n.is_a?(Integer) && n > 1 ? n / 2 : 2
+        "#{text}, the last phrase; capture #{entry.subject.inspect}, #{other} keeps the last #{other})"
       end
 
       # Gives the session's MIDI input live input unless it replays a take
