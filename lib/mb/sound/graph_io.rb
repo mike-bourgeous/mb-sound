@@ -222,7 +222,15 @@ module MB
       # `written:`, the number the code wrote at that path when it was
       # saved; a load whose code writes another number there lists the
       # line and plays the code's number (Session::Container#mismatches).
-      # Older mb-sound refuses `written:`; older sets load unchecked.
+      # And inner paths route from names (Session::Container#keys_for:
+      # `lead/filter/cutoff/env/attack`, `drums/kick/sum/resonator.level`,
+      # where the rule before named them by call order, `lead/env/attack`,
+      # `drums/sum[1]/...`).  Older mb-sound refuses `written:`; older sets
+      # load unchecked, their inner paths in knob, wire, assign, and turn
+      # lines, scene and section values, and a library track's `with`
+      # read by the old rule against the loaded build and given their
+      # routes (Container#legacy!, Loader#legacy_paths), so they save again
+      # in the new form.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this

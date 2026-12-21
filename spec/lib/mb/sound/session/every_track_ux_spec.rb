@@ -229,14 +229,14 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       s = session
       run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
       4.times { s.process_buffer }
-      k = s.knob_named(:"bass/env/attack")
+      k = s.knob_named(:"bass/env/decay")
       old = k.value
       run(s, 'track :bass, UXB_RIFF, L.inst.acid')
       new = k.cell.written
       expect(new).not_to eq(old) # (the case: one path, two numbers)
       expect(k.value).to eq(old) # (the playing build reads it until the launch point)
       s.process_buffer while s.frame < 48000 * 2.5 # (past the next bar)
-      expect(s.knob_named(:"bass/env/attack")).to equal(k)
+      expect(s.knob_named(:"bass/env/decay")).to equal(k)
       expect(k.value).to eq(new)
       expect(k.cell.defined).to eq(new)
       expect(k.edited?).to eq(false)

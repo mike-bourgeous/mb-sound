@@ -161,6 +161,10 @@ module MB
           # lines change the tempo where they land (documents before
           # format 9, read as tempo: and tempo; see GraphIO::FORMAT)
           @old_tempo = false
+          # Whether a set's inner paths name cells by the rule before K40
+          # (documents before format 37: names, else call ordinals; see
+          # #legacy_tracks)
+          @legacy_paths = false
           # Whether scales without a root are fixed on the key at load
           # (documents before format 12, whose rootless scales didn't follow
           # the session key; see GraphIO::FORMAT)
@@ -409,6 +413,7 @@ module MB
           @inputs = {}
           Session.with_context(session: @session, **issuing_context) do
             bind_params
+            legacy_tracks(body) if @legacy_paths
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
             @document.clocks.each { |n, spec| @session.define_clock(n, spec[:base], speed: spec[:speed] || 1) }
@@ -438,6 +443,17 @@ module MB
           @document.session = @session
           @loaded = true
           @document
+        end
+
+        # Marks every track's container of a set before format 37 as
+        # naming its inner cells by the rule before K40
+        # (Session::Container#legacy!), before anything builds.
+        def legacy_tracks(body)
+          body.each do |s|
+            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
+            arg = s.arguments&.arguments&.first
+            @session.container_track(arg.unescaped).legacy! if arg.is_a?(Prism::SymbolNode)
+          end
         end
 
         # Opens again the block tracks the set saved designed (`design :a`:
@@ -631,6 +647,7 @@ module MB
               @old_ring = !GraphIO.since?(version, :ring_all_typed_inputs)
               @old_shift = !GraphIO.since?(version, :clip_shift)
               @old_tempo = !GraphIO.since?(version, :tempo_live)
+              @legacy_paths = !GraphIO.since?(version, :route_paths)
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
@@ -910,6 +927,7 @@ module MB
             @fx_lambdas = nil
           end
           check_limits(node, MB::Sound, name, args, kwargs)
+          args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
           b = node.block
           if b && !b.is_a?(Prism::BlockNode)
             raise error(b, "#{name} takes a literal block here")
@@ -984,6 +1002,25 @@ module MB
             raise
           rescue StandardError => e
             raise error(node, "#{name} raised #{e.class}: #{e.message}")
+          end
+        end
+
+        # The arguments of set command +name+ with the inner paths a set
+        # before format 37 (:route_paths) wrote by the rule before K40
+        # (:"a/env[1]/attack") as their routes now
+        # (Session::Container#translate, against the track's build): a
+        # `wire`, `assign`, or `turn` line's path (a turn's source knob
+        # too), and scene and section values by path.
+        def legacy_paths(name, args, kwargs)
+          tr = ->(p) {
+            next p unless p.is_a?(Symbol) && p.to_s.include?('/')
+            c = @session.container?(Session::Name[p].owner.to_sym)
+            c&.legacy? ? c.translate(p) : p
+          }
+          case name
+          when :wire, :assign, :turn then [args.map(&tr), kwargs]
+          when :scene, :section then [args, kwargs.transform_keys(&tr)]
+          else [args, kwargs]
           end
         end
 
