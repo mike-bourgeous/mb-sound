@@ -322,7 +322,7 @@ module MB
         def read_while_asleep(p, frames)
           return if frames <= 0
 
-          asleep_reads(p).each { |b| b.pass(frames) }
+          asleep_reads(p).each { |b| b.pass(frames, sample_rate) }
         end
 
         # What sleeping player +p+ (or a kept graph; see #read_kept_graphs)
@@ -763,7 +763,10 @@ module MB
           w = @waiting_graphs.delete(input) unless @waiting_graphs.empty?
           return unless w && offset > 0
 
-          asleep_reads(w).each { |b| b.internal_raw_sample(offset) }
+          asleep_reads(w).each { |b|
+            # (the node may run faster than the Session, inside `.oversample`)
+            b.internal_raw_sample((offset * b.owner_tee.sample_rate / sample_rate).round)
+          }
         end
 
         # Notes that player +p+ has left the Session's players (stopped,

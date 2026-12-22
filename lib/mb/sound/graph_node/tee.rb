@@ -342,15 +342,17 @@ module MB
             @tee.internal_sample(self, count)
           end
 
-          # Reads on over +frames+ of the source's frames for a graph that
-          # doesn't play (Session::Strip#read_while_asleep).  A resampled
-          # branch gives another number for them (what is left of one waits
-          # for the next call): read as its own, a muted or stopped graph with
-          # a part inside `.oversample` fell behind the playing one.
-          def pass(frames)
-            return sample(frames) unless resampled?
+          # Reads on over +frames+ at +rate+ (the Session's) for a graph that
+          # doesn't play (Session::Strip#read_while_asleep).  This branch may
+          # give another number for them: it, or the node it shares, is inside
+          # `.oversample`.  What is left of one waits for the next call.
+          # Read as its own, a muted or stopped graph fell behind the playing
+          # one.
+          def pass(frames, rate)
+            own = sample_rate
+            return sample(frames) if own == rate
 
-            @passing = (@passing || 0r) + frames * @rate.to_r / @tee.sample_rate.to_r
+            @passing = (@passing || 0r) + frames * own.to_r / rate.to_r
             n = @passing.floor
             @passing -= n
             sample(n) if n > 0

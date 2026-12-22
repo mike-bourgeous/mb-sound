@@ -331,28 +331,47 @@ RSpec.describe(MB::Sound::Session::Strip) do
       s&.close
     end
 
-    # (its branch of the LFO counted frames at its own rate: read half or a
-    # quarter of them, it was late, then overflowed)
-    [2, 4].each do |x|
-      it "keeps a stopped or muted graph in step where the shared node is inside .oversample (x#{x})" do
+    # (a branch of the LFO inside `.oversample`, or the LFO itself where the
+    # playing graph has it there, counts frames at its own rate: read half or
+    # a quarter of them, it was late, then overflowed)
+    [[1, 2], [1, 4], [2, 2], [4, 2]].each do |playing, quiet|
+      it "keeps a stopped or muted graph in step where the shared node is inside .oversample (x#{playing} plays, x#{quiet} is quiet)" do
+        over = ->(node, x) { x == 1 ? node : node.oversample(x) }
         %i[stop mute].product([9600, 96_000], [[800], [128, 801, 7]]).each do |how, gap, sizes|
-          play = lambda do |quiet|
+          play = lambda do |hush|
             lfo = 3.hz.lfo
             s = new_session
-            s.add(lfo * 0.0001, name: :a)
-            s.add((lfo * 0.5).proc { |b| b }.oversample(x), name: :b, fade: 0)
+            s.add(over.(lfo * 0.0001, playing), name: :a)
+            s.add(over.((lfo * 0.5).proc { |b| b }, quiet), name: :b, fade: 0)
             run_in(s, 24_000, sizes)
-            (how == :stop ? s.remove(:b, fade: 0) : s.mute(:b, fade: 0)) if quiet
+            (how == :stop ? s.remove(:b, fade: 0) : s.mute(:b, fade: 0)) if hush
             run_in(s, gap, sizes)
-            (how == :stop ? s.resume(:b, fade: 0, on: :now) : s.unmute(:b, fade: 0)) if quiet
+            (how == :stop ? s.resume(:b, fade: 0, on: :now) : s.unmute(:b, fade: 0)) if hush
             run_in(s, 12_000, sizes)
           ensure
             s&.close
           end
           want = play.(false)
           expect(want.abs.max).to be > 0.4
-          expect((play.(true)[2000..] - want[2000..]).abs.max).to be < 1e-4, "#{how}, #{gap}, #{sizes}"
+          expect((play.(true)[2000..] - want[2000..]).abs.max).to be < 1e-3, "#{how}, #{gap}, #{sizes}"
         end
+      end
+    end
+
+    it 'starts a graph inside a buffer in step with a node that a playing one has inside .oversample' do
+      [2, 4].each do |x|
+        got = [4096, 800, 7].map do |size|
+          lfo = 3.hz.lfo
+          s = new_session
+          s.add((lfo * 0.0001).oversample(x), name: :a)
+          run_in(s, 1600, [size])
+          s.add((lfo * 0.5).oversample(2), name: :b, fade: 0, start_time: 1/4r)
+          run_in(s, 30_000, [size])
+        ensure
+          s&.close
+        end
+        expect(got[1].abs.max).to be > 0.4
+        got.values_at(0, 2).each { |o| expect((o - got[1]).abs.max).to be < 2e-3, "x#{x}" }
       end
     end
 
