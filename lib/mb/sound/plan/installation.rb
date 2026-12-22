@@ -138,7 +138,7 @@ module MB
 
         # True if some root of this installation ended.
         def any_ended?
-          !@ended_roots.empty?
+          !@ended_roots.empty? && @ended_roots.value?(true)
         end
 
         def rejoin_root(root)

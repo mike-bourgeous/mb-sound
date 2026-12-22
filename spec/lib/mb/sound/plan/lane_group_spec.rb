@@ -284,7 +284,7 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
             inside ? sources[changed].hook = change : change.call
           end
           bufs = [graphs[i].sample(size)&.to_a]
-          again.times { bufs << graphs[i].sample(size)&.to_a } if bufs[0].nil?
+          again.times { bufs << graphs[i].sample(size)&.to_a } if bufs[0].nil? || bufs[0].length < size
           [i, bufs]
         }
       }
