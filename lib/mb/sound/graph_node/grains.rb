@@ -23,6 +23,38 @@ module MB
         # carried by adoption, #carry_adopt)
         node_traits memory: :short, random: :catch_up_grains, carry: :adopt
 
+        # (GraphNode's: its outputs are the graph's channels, never it)
+        def channel_group = nil
+
+        # Settings (GraphNode::Declared): each grain reads them as it starts.
+        include Declared
+        {
+          density: [-> { (0.5.hz..500.0.hz).at(20.0.hz) }, :time, 'Grains a second'],
+          size: [-> { (0.001.seconds..2.0.seconds).at(0.1.seconds) }, :time, "A grain's length"],
+          position: [-> { (0.0..1.0).at(0.0) }, :shape, 'Where in the sample grains start (0..1)'],
+          scan: [-> { (-4.0..4.0).at(1.0) }, :time, 'Speed the position moves at (1 the sample\'s own)'],
+          spread: [-> { (0.0..1.0).at(0.0) }, :shape, 'How far around the position grains start'],
+          pitch: [-> { (-48.0..48.0).at(0.0) }, :pitch, 'Pitch in semitones'],
+          pitch_spread: [-> { (0.0..24.0).at(0.0) }, :pitch, 'How far around the pitch grains play, in semitones'],
+          pan_spread: [-> { (0.0..1.0).at(0.5) }, :mix, 'How wide grains are placed'],
+          reverse: [-> { (0.0..1.0).at(0.0) }, :shape, 'Share of grains played backward'],
+          jitter: [-> { (0.0..1.0).at(1.0) }, :time, 'How uneven the time between grains is'],
+        }.each do |name, (declaration, role, text)|
+          param name, declaration, role: role, description: text, clamp: false, read: -> { @inputs[name] }, write: ->(n) { @inputs[name] = Held.source(n, @sample_rate) }
+        end
+        param :freq, -> { (20.0.hz..20000.0.hz).at(440.0.hz) }, role: :pitch, description: 'Pitch grains play at, where it is fixed',
+          read: -> { (f = @inputs[:freq]).is_a?(Numeric) || Declared.knob_of(f) ? f : nil }, write: ->(n) { @inputs[:freq] = Held.source(n, @sample_rate) }
+        option :window, -> { Granular::WINDOWS.keys }, role: :shape, default: :hann, description: "A grain's envelope",
+          read: -> { @window_shape.is_a?(Symbol) ? @window_shape : nil }, write: ->(w) { use_window(w) }
+        option :normalize, [:power, :amplitude, false], role: :level, description: 'How overlapping grains are kept level',
+          read: -> { { 1 => :power, 2 => :amplitude, 0 => false }[@normalize] }, write: ->(n) { @normalize = NORMALIZE.fetch(n); use_window(@window_shape) }
+        option :interpolation, -> { MB::Sound::Wavetable::INTERPOLATIONS.keys }, role: :tone, tier: :swap, description: 'How samples are read between points'
+        option :mips, [:default, true, false], role: :tone, tier: :swap, description: 'Whether high grains read band-limited copies'
+        exempt :trigger, 'starts a grain: a signal'
+        exempt :sample, 'the sound, not a number'
+        exempt :max_grains, 'how many are kept: a cost'
+        exempt :seed, 'a new seed is a new take'
+
         # One output channel (0 left, 1 right).
         class Output
           include GraphNode
@@ -120,10 +152,8 @@ module MB
             jitter: input(jitter, :number),
           }
 
-          @window_shape = window
-          @window = Granular.window(window)
           @normalize = NORMALIZE.fetch(normalize) { raise ArgumentError, "normalize: is true/:power, :amplitude, or false (got #{normalize.inspect})" }
-          @mean_square = @normalize == 2 ? @window[0...-1].mean.to_f : Granular.mean_square(@window)
+          use_window(window)
           @interpolation = (interpolation || sample.interpolation || MB::Sound::Sampler::INTERPOLATION).to_sym
           MB::Sound::Wavetable::INTERPOLATIONS.fetch(@interpolation) { raise ArgumentError, "Unknown interpolation #{interpolation.inspect}" }
           @mips = mips.nil? ? (sample.mips.nil? ? :default : sample.mips) : mips
@@ -192,11 +222,20 @@ module MB
 
         private
 
+        # Plays grains through window +shape+ from the next block.
+        def use_window(shape)
+          @window_shape = shape
+          @window = Granular.window(shape)
+          @mean_square = @normalize == 2 ? @window[0...-1].mean.to_f : Granular.mean_square(@window)
+          @config = nil
+        end
+
         def compute(count)
           values = INPUTS.map { |k|
             v = @inputs[k]
             next v if v.nil? || v.is_a?(Numeric)
-            b = v.sample(count)
+            b = Held.read(v, count)
+            next b if b.is_a?(Numeric)
             return nil if b.nil? || b.empty?
             raise ArgumentError, 'Grain inputs must give the buffer size asked for' if b.length != count
             b

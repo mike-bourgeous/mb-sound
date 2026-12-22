@@ -2564,10 +2564,7 @@ module MB
       # +node+ as a declared parameter's source: a knob's reader as it is
       # (read through a Tee it would be samples, not its number).
       def setting_source(node)
-        return fixup_source(node) unless node.is_a?(GraphNode::Knob::Reader)
-
-        node.sample_rate = @sample_rate if node.sample_rate != @sample_rate
-        node
+        node.is_a?(GraphNode::Knob::Reader) ? GraphNode::Held.source(node, @sample_rate) : fixup_source(node)
       end
 
       # Runs the block, which takes a setting's new value (a number or a

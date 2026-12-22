@@ -1,5 +1,13 @@
 # (oscillators, envelopes, and players: live knobs M5; see SettingStates)
 SettingStates::FREE_PHASE = 'a free tone goes on from the phase the turn left it at'
+
+SettingStates::OTHER_DRAWS = 'its random draws went another way meanwhile'
+
+# A second of a saw gliding up, for what plays samples.
+def SettingStates.tone_sample
+  @tone_sample ||= MB::Sound::Sample.new([Numo::SFloat.cast((Numo::DFloat.new(48000).seq / 48000.0).then { |t| t * 150 + t**2 * 200 }.then { |x| (x - x.floor) * 1.6 - 0.8 })], sample_rate: 48000)
+end
+
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'saw') { |v| v.hz.saw.pwm(0.3).gain(0.4) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'sine') { |v| v.hz.sine.fm_feedback(0.12, gain: 0.8) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'pm') { |v| v.hz.sine.pm(v.hz.sine * 0.3).named(:pm) }
@@ -10,3 +18,9 @@ SettingStates.example('MB::Sound::Notes::KeyedTone', 'sync') { |v| v.hz.saw.sync
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'fm', leaves: { 'fm/lfo/frequency' => SettingStates::FREE_PHASE }) { |v| v.hz.sine.fm(v.hz.sine, 300).log_fm(6.hz.lfo, 0.3).named(:fm) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'noisy') { |v| v.hz.saw.noise(1e-5, seed: 4).named(:noisy) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'tri_table') { |v| v.hz.wavetable(:basic, scan: 1.2, scan_wrap: true).pwm(0.3).at(0.5).named(:tri_table) }
+SettingStates.example('MB::Sound::GraphNode::Drift', 'lp4/cutoff/drift', leaves: %w[rate walk jitter].to_h { |n| ["lp4/cutoff/drift/#{n}", SettingStates::OTHER_DRAWS] }) { |v| v.hz.saw.lp4(MB::Sound.drift(9, range: 0.3..1.0, jitter: 0.2, hold: 0.1, walk: 0.5, seed: 3) * 1500) }
+SettingStates.example('MB::Sound::GraphNode::Dust', 'dust') { |v| MB::Sound.dust(80, min_gap: 0.002, seed: 5).ping(900, decay: 0.05) }
+SettingStates.example('MB::Sound::GraphNode::Wavetable', 'phase_table', silent: { 'phase_table/wrap' => 'its phase stays in 0..1' }) { |v| v.hz.phasor.phase_table(:basic, scan: 1.2) }
+SettingStates.example('MB::Sound::GraphNode::HarmonicTable', 'harmonics') { |v| v.hz.harmonics([1, 0.5, 0.2]) }
+SettingStates.example('MB::Sound::GraphNode::Sounding', 'sounding') { |v| v.hz.saw * (v.hz.saw * v.env(0.001, 0.03, 0, 0.01)).sounding(hold: 0.05, fade: 0.05) }
+SettingStates.example('MB::Sound::GraphNode::Grains', 'grains', leaves: { 'grains/density' => SettingStates::OTHER_DRAWS, 'grains/jitter' => SettingStates::OTHER_DRAWS, 'grains/scan' => 'the position it moved to stays' }) { |v| SettingStates.tone_sample.grains(density: 60, size: 0.05, position: 0.3, spread: 0.1, pitch_spread: 1, reverse: 0.2, seed: 6).mono }

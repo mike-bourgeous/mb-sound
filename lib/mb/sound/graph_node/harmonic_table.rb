@@ -29,6 +29,24 @@ module MB
         # (its phase, tables, and crossfade: #carry_adopt)
         node_traits memory: :short, carry: :adopt
 
+        include Declared
+        param :frequency, -> { (20.0.hz..20000.0.hz).at(440.0.hz) }, role: :pitch, place: { nil => nil }, description: 'Pitch, where it is fixed',
+          read: -> { @frequency if @frequency.is_a?(Numeric) || Declared.knob_of(@frequency) }, write: ->(n) { @frequency = Held.source(n, @sample_rate) }
+        # (read once every :update samples: a value, not a node a harmonic)
+        param :amplitude, -> { (0.0..1.0).at(0.0) }, per: :harmonic, count: -> { @spectrum.is_a?(Array) ? @spectrum.length : 0 }, role: :level, deliver: true,
+          place: ->(i) { [0, i] }, description: 'Level', read: ->(i) { @spectrum[i] },
+          write: ->(v, i) { @spectrum[i] = v.is_a?(Numeric) ? v.to_f : Held.source(v, @sample_rate) }
+        option :interpolation, -> { MB::Sound::Wavetable::INTERPOLATIONS.keys }, role: :tone, tier: :swap, description: 'How samples are read between points'
+        exempt :phases, "the harmonics' starting phases: data"
+        exempt :update, 'how often the table is rebuilt: a cost'
+        exempt :spectrum, 'the list the harmonics are declared from, or a block'
+
+        # (GraphNode::Declared: a node in the list is its harmonic's level)
+        def port_parameter(port)
+          i = port[/\Aharmonic_(\d+)\z/, 1]
+          i ? :"harmonic[#{i.to_i - 1}]/amplitude" : super
+        end
+
         # The default number of samples between table rebuilds (about 11 ms
         # at 48 kHz).  Each rebuild builds a two-frame Wavetable (about 100 us
         # for 32 harmonics with YJIT; the spectra and half means in C, the
@@ -113,10 +131,10 @@ module MB
         def sample(count)
           freq = @frequency
           if freq.respond_to?(:sample)
-            freq = freq.sample(count)
-            return nil if freq.nil? || freq.empty?
+            freq = Held.read(freq, count)
+            return nil if freq.nil? || (!freq.is_a?(Numeric) && freq.empty?)
 
-            count = freq.length
+            count = freq.length unless freq.is_a?(Numeric)
           end
 
           values = node_amplitudes(count)

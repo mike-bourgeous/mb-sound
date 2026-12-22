@@ -68,6 +68,10 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     'noise in an oscillator' => ['saw/noise', 1e-3, 1e-3, /\.noise\(0\.001, seed: 4\)/, ->(v) { v.hz.saw.noise(1e-5, seed: 4) }],
     'a start phase' => ['saw/phase', 0.3, 0.3, %r{turn :"x/saw/phase", 0\.3}, ->(v) { v.hz.saw.with_phase(0.1) }],
     "an LFO's rate" => ['lfo/frequency', 11, 11.0, %r{turn :"x/lfo/frequency", 11}, ->(v) { v.hz.saw * 5.hz.lfo }],
+    "a drift's rate" => ['lp4/cutoff/drift/rate', 4, 4.0, /drift\(4, range: 0\.3\.\.1/, ->(v) { v.hz.saw.lp4(MB::Sound.drift(9, range: 0.3..1.0, seed: 3) * 1500) }],
+    "a drift's lowest value" => ['lp4/cutoff/drift/low', 0.1, 0.1, /drift\(9, range: 0\.1\.\.1/, ->(v) { v.hz.saw.lp4(MB::Sound.drift(9, range: 0.3..1.0, seed: 3) * 1500) }],
+    'how a drift joins its points' => ['lp4/cutoff/drift/smooth', :step, 0.0, /drift\(.*smooth: :step/, ->(v) { v.hz.saw.lp4(MB::Sound.drift(9, range: 0.3..1.0, seed: 3) * 1500) }],
+    'a harmonic' => ['harmonics/harmonic[1]/amplitude', 0.1, 0.1, /harmonics\(\[1, 0\.1, 0\.2\]/, ->(v) { v.hz.harmonics([1, 0.5, 0.2]) }],
   }.freeze
 
   SOURCE_TURNS.each do |what, (path, value, held, code, patch)|

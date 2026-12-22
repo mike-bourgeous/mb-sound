@@ -28,6 +28,8 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     'MB::Sound::GraphNode::FilterBank' => { bands: nil },
     'MB::Sound::Envelope' => { segments: nil, curve: :'segment.curve', shape: :'segment.shape' },
     'MB::Sound::Notes::Glide' => { stream: nil, notes: nil },
+    'MB::Sound::GraphNode::Drift' => { range: :low },
+    'MB::Sound::GraphNode::Dust' => { range: :low },
     'MB::Sound::Tone' => { fm_index: :'fm.index' },
   }.freeze
 
