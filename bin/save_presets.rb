@@ -13,7 +13,8 @@
 # prototype patches, grit a param), the library voices, and Kez Volta's
 # "N109" sounds (bin/synths/halftime.rb), and instruments from songs
 # (bin/synths/song_voices.rb: converted songs and the persona panel's
-# later rounds); each
+# later rounds), and the club voices (bin/synths/club_voices.rb: house,
+# techno, and garage); each
 # document's description says what it sounds like (the scripts'
 # <script>_description) and its metadata where it came from (`meta: {
 # origin: }`, the scripts' <script>_origin; fixes-21: library listings
@@ -42,6 +43,7 @@ require_relative 'synths/init_voice'
 require_relative 'synths/library_voices'
 require_relative 'synths/halftime'
 require_relative 'synths/song_voices'
+require_relative 'synths/club_voices'
 
 module MB::Sound
   # Command-line options giving a patch's curated knobs (a Hash: name =>
@@ -166,6 +168,7 @@ module MB::Sound
     noise_bands: 5.5,
     notch_reese: 0.8,
     nylon_pluck: 5.3,
+    organ_bass: -3.8,
     organ_reso: 0.2,
     partial_keys: -0.7,
     plain_strings: 9.1,
@@ -309,6 +312,11 @@ module MB::Sound
   # halftime sounds.
   LIBRARY_PRESET_SONG_VOICES = SONG_VOICES.keys.freeze
 
+  # House, techno, and garage instruments (bin/synths/club_voices.rb,
+  # library-pack-1, 2026-12-22), saved in this process like the halftime
+  # sounds; their knobs carry curves and units.
+  LIBRARY_PRESET_CLUB_VOICES = CLUB_VOICES.keys.freeze
+
   # The patch tables saved in this process with their tags in the header
   # and every knob a param: [table, builder, script, description, origin]
   # (the builder takes the MIDI and the patch name, the description and
@@ -316,10 +324,11 @@ module MB::Sound
   LIBRARY_PATCH_TABLES = [
     [HALFTIME_PATCHES, :halftime_patch, 'bin/synths/halftime.rb', :halftime_description, :halftime_origin],
     [SONG_VOICES, :song_voice, 'bin/synths/song_voices.rb', :song_voices_description, :song_voices_origin],
+    [CLUB_VOICES, :club_voice, 'bin/synths/club_voices.rb', :club_voices_description, :club_voices_origin],
   ].freeze
 
   def self.library_preset_names
-    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_EFFECTS.keys +
+    LIBRARY_PRESET_PATCHES.keys + LIBRARY_PRESET_VOICES + LIBRARY_PRESET_HALFTIME + LIBRARY_PRESET_SONG_VOICES + LIBRARY_PRESET_CLUB_VOICES + LIBRARY_PRESET_EFFECTS.keys +
       LIBRARY_PRESET_RACKS.keys + LIBRARY_PRESET_SETS.keys + LIBRARY_PRESET_FITS.keys
   end
 
@@ -393,7 +402,7 @@ module MB::Sound
       MB::Sound.with_seed(0) do
         Dir.chdir(root) do
           midi = Notes.new(LIBRARY_PRESET_MIDI)
-          params = s[:knobs].to_h { |k, (value, range, about)| [k, { value: value, range: range, description: about }] }
+          params = s[:knobs].to_h { |k, (value, range, about, options)| [k, { value: value, range: range, description: about, **options.to_h }] }
           GraphIO.save(
             File.join(dir, "#{name}#{GraphIO::EXTENSION}"), library_level(public_send(builder, midi, name), name),
             inputs: { midi: midi }, params: params, options: { patch: name }, from: script, kind: :synth,

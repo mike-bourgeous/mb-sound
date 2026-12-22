@@ -1,0 +1,130 @@
+#!/usr/bin/env -S RUBY_THREAD_TIMESLICE=10 MB_SOUND_YJIT=1 ruby
+# Club voices: finished, playable instruments for house, techno, and garage,
+# from library nodes only.  Each patch is also a library preset
+# (bin/save_presets.rb saves it with its knobs as params), so
+# `track :bass, :organ_bass`, `L.inst.organ_bass`, and
+# `preset :organ_bass, midi: clip, perc: 1` all play it, and on a track every
+# knob is a track knob (:"bass/perc").
+#
+# Every patch follows velocity in level and brightness, and the mod wheel
+# (CC 1) and aftertouch do the same thing, whichever the keyboard sends:
+# they open the sound further (on the bleep they bring in vibrato).  Decays
+# are to -60 dB, so a note seems about a third as long as its decay knob
+# says.  The one-voice patches glide between touching notes, without
+# restarting their oscillators.
+#
+# Patches (-p):
+#   organ_bass   drawbars through a lowpass, a twelfth pinging at the strike
+#                and a key click; low for bass lines, higher for stabs
+#
+# Usage:
+#     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
+#     bin/synths/club_voices.rb -p organ_bass --perc 1 song.mid bass.flac
+#
+# Snippets (bin/sound.rb):
+#     bpm 126
+#     track :bass, seq(C2, R, C2, Eb2, R, C2, R, Bb1).n16.loop, :organ_bass; bg :bass
+#     turn :"bass/cutoff", 300 => 5000, 8.bars
+
+require 'bundler/setup'
+require 'mb-sound'
+
+module MB::Sound
+  # Knob options for times and frequencies: a turn moves them by ratio.
+  CLUB_HZ = { curve: :exp, unit: 'Hz' }.freeze
+  CLUB_SECONDS = { curve: :exp, unit: 's' }.freeze
+  CLUB_RATIO = { curve: :exp }.freeze
+
+  # The hand on the sound: the mod wheel plus aftertouch of either kind,
+  # 0..1, for the voice +v+ (a Notes).
+  def self.club_hand(v)
+    (v.cc(1) + v.aftertouch).aclip(0, 1)
+  end
+
+  # organ_bass's drawbars (harmonics of the note) and its percussion.
+  CLUB_ORGAN_BARS = [1.0, 0.85, 0.25, 0.5, 0, 0.28, 0, 0.32, 0, 0.12, 0, 0.14, 0, 0.04, 0, 0.12, 0, 0, 0, 0.05, 0, 0, 0, 0.06].freeze
+  CLUB_ORGAN_PING = [0, 0, 1.0, 0, 0, 0.6, 0, 0, 0.3, 0, 0, 0.35].freeze
+
+  # The patches: +:about+ (the preset's description), +:tags+, +:knobs+ ({
+  # name => [default, range, description, options] }: the preset's params;
+  # the options are a Param's, such as its curve), and +:build+, a Proc of
+  # the MIDI source and the knobs (named Constants or nodes).
+  CLUB_VOICES = {
+    organ_bass: {
+      about: 'An organ bass: drawbars through a lowpass, the twelfth pinging at the strike, a key click, a soft clip; ' \
+             'four voices, so it plays bass lines low down and organ stabs higher up',
+      tags: %i[bass organ house garage],
+      knobs: {
+        cutoff: [1500.0, 150.0..9000.0, 'Lowpass at C2 before the strike opens it (follows the keys by half)', CLUB_HZ],
+        perc: [0.7, 0.0..1.5, 'Percussion: the twelfth pinging at the strike'],
+        click: [0.35, 0.0..1.0, 'Key click'],
+        decay: [0.9, 0.1..5.0, 'Seconds the level takes to fall to its held share', CLUB_SECONDS],
+        hold: [0.3, 0.0..1.0, 'Level kept while the key is held: 0 a pluck, 1 an organ'],
+        drive: [1.5, 0.5..6.0, 'Gain into the soft clipper', CLUB_RATIO],
+      },
+      build: ->(midi, k) {
+        bars = wavetable_of(CLUB_ORGAN_BARS)
+        ping = wavetable_of(CLUB_ORGAN_PING)
+        synth(midi, voices: 4) { |v|
+          vel = v.velocity
+          hand = club_hand(v)
+          perc = v.hz.wavetable(ping) * v.env(0.001, 0.3, 0, 0.05, gm: false).sensitivity(0.3..1) * k[:perc]
+          click = noise.filter(:bandpass, cutoff: 2400, quality: 0.8) * v.env(0.0005, 0.03, 0, 0.01, gm: false).sensitivity(0..1) * k[:click]
+          strike = v.env(0.001, 0.25, 0, 0.05, gm: false).sensitivity(0..1)
+          cut = k[:cutoff] * 2 ** ((v.number - 36) / 24.0 + strike * 1.6 + vel * 1.2 - 0.9 + hand * 2)
+          amp = v.env(0.002, k[:decay], k[:hold], 0.07, gm: false).sensitivity(0.35..1)
+          tone = (v.hz.wavetable(bars) + perc) * amp * 1.1 + click
+          (tone * k[:drive] * (hand + 1)).lp4(cut.aclip(40, 16000), resonance: 0.1).softclip(0.45, 0.95)
+        }
+      },
+    },
+  }.freeze
+
+  # Patch +patch+ (a CLUB_VOICES name) playing +midi+ (Notes, a Clip, a MIDI
+  # file, or a Stream), its knobs from +knobs+ (numbers or nodes; numbers
+  # become Constants named after the knob, so a saved document has them as
+  # params).
+  def self.club_voice(midi, patch = :organ_bass, **knobs)
+    s = CLUB_VOICES.fetch(patch) { raise ArgumentError, "Unknown club voice #{patch.inspect} (#{CLUB_VOICES.keys.join(', ')})" }
+    extra = knobs.keys - s[:knobs].keys
+    raise ArgumentError, "Club voice #{patch} has no knob #{extra.map(&:inspect).join(', ')} (#{s[:knobs].keys.join(', ')})" unless extra.empty?
+
+    k = s[:knobs].to_h { |name, (default, _range, _description)|
+      value = knobs[name].nil? ? default : knobs[name]
+      [name, value.is_a?(Numeric) ? value.to_f.constant.named(name.to_s) : value]
+    }
+    s[:build].call(midi, k)
+  end
+
+  # The description of +patch+ (the preset's).
+  def self.club_voices_description(patch)
+    "#{CLUB_VOICES.fetch(patch)[:about]}."
+  end
+
+  # Where the voices came from, for the documents' metadata (`meta: {
+  # origin: }`; library listings and help leave it out).
+  def self.club_voices_origin(_patch = nil)
+    'From bin/synths/club_voices.rb, library-pack-1, 2026-12-22.'
+  end
+
+  if main_script?(__FILE__)
+    knob_names = CLUB_VOICES.values.flat_map { |s| s[:knobs].keys }.uniq
+    synth_script(
+      description: ->(p) { club_voices_description(p.patch) },
+      origin: method(:club_voices_origin),
+      patch: [:organ_bass, Symbol, '-p', 'Patch to play', CLUB_VOICES.keys],
+      **knob_names.to_h { |n|
+        users = CLUB_VOICES.select { |_, s| s[:knobs].key?(n) }
+        specs = users.values.map { |s| s[:knobs][n] }
+        lo = specs.map { |s| s[1].begin }.min
+        hi = specs.map { |s| s[1].end }.max
+        [n, [nil, Float, "#{specs.first[2]} (#{users.map { |name, s| "#{name} #{s[:knobs][n][0]}" }.join(', ')})", lo..hi]]
+      },
+    ) { |midi, p|
+      s = CLUB_VOICES.fetch(p.patch)
+      bad = knob_names.reject { |n| p[n].nil? || s[:knobs].key?(n) }
+      raise ScriptRunner::InputError, "#{p.patch} has no #{bad.map { |n| "--#{n.to_s.tr('_', '-')}" }.join(', ')} (its knobs: #{s[:knobs].keys.join(', ')})" unless bad.empty?
+      club_voice(midi, p.patch, **s[:knobs].keys.to_h { |n| [n, p[n]] })
+    }
+  end
+end

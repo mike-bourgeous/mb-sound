@@ -150,6 +150,35 @@ RSpec.describe('bin/save_presets.rb') do
     end
   end
 
+  MB::Sound::LIBRARY_PRESET_CLUB_VOICES.each do |name|
+    it "loads the #{name} club voice preset and plays it like club_voices.rb's #{name}, saved again and reloaded too" do
+      s = MB::Sound::CLUB_VOICES.fetch(name)
+      file = MB::Sound.library_preset_file(io.library_presets_dir, name)
+      doc = io.parse(file)
+      expect(doc.inputs).to eq([:midi])
+      expect(doc.kind).to eq(:synth)
+      expect(doc.description).to eq(MB::Sound.club_voices_description(name))
+      expect(doc.description).not_to match(provenance_words)
+      expect(doc.meta[:origin]).to include('library-pack-1')
+      expect(doc.header[:tags]).to eq(s[:tags])
+      expect(doc.params.keys).to eq(s[:knobs].keys)
+      expect(doc.declarations.values_at(*s[:knobs].select { |_, k| k[3]&.key?(:curve) }.keys).map(&:curve)).to all(eq(:exp))
+
+      midi = -> { MB::Sound::Notes.new(midi_file) }
+      direct = MB::Sound.with_seed(0) { MB::Sound.library_level(MB::Sound.club_voice(midi.(), name), name) }
+      expected = render_buffers(direct, 40)
+      expect(render_buffers(io.load(file, inputs: { midi: midi.() }), 40)).to eq(expected)
+      expect(expected.flatten.compact.map { |b| b.abs.max }.max).to be > 0
+
+      # A knob turned, saved, and loaded back plays the same
+      knob = s[:knobs].keys.first
+      turned = -> { MB::Sound.with_seed(0) { MB::Sound.preset(name, midi: midi.(), knob => s[:knobs][knob][1].end) } }
+      again = tmp_path("#{name}_again#{io::EXTENSION}")
+      MB::Sound.with_seed(0) { io.save(again, turned.()) }
+      expect(render_buffers(MB::Sound.with_seed(0) { io.load(again, inputs: { midi: midi.() }) }, 40)).to eq(render_buffers(turned.(), 40))
+    end
+  end
+
   MB::Sound::LIBRARY_PRESET_EFFECTS.each do |name, (script, params, builder, options)|
     it "loads the #{name} effect and plays it like its method" do
       file = MB::Sound.library_preset_file(io.library_presets_dir, name)
@@ -250,7 +279,7 @@ RSpec.describe('bin/save_presets.rb') do
       expect(trim.abs).to be <= 0.25, "#{name} on #{key}: #{lufs.round(2)} LUFS, #{peak.round(2)} dBTP"
     end
     expect(MB::Sound::LIBRARY_LEVELS.keys - MB::Sound::LIBRARY_PRESET_PATCHES.keys - MB::Sound::LIBRARY_PRESET_VOICES - MB::Sound::LIBRARY_PRESET_HALFTIME -
-           MB::Sound::LIBRARY_PRESET_SONG_VOICES).to eq([])
+           MB::Sound::LIBRARY_PRESET_SONG_VOICES - MB::Sound::LIBRARY_PRESET_CLUB_VOICES).to eq([])
   end
 
   it 'loads presets by name with `preset`, taking params' do
