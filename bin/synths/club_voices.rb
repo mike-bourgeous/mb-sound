@@ -30,6 +30,8 @@
 #                sixteenths: one repeated note keeps changing
 #   bleep        a pure tone that drops onto each note, sine to square, with
 #                an echo: one voice
+#   clang        tuned metal percussion: every key another hit, soft ones
+#                short and dull, hard ones long and bright
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -334,6 +336,33 @@ module MB::Sound
           amp = v.env(0.002, k[:decay], k[:hold], 0.06, gm: false).sensitivity(0.4..1).legato
           f.transpose(drop * k[:blip]).wavetable(waves, scan: shape).reset(v.trigger(legato: true)) * amp * 0.8
         }.ping_pong(3.n16, feedback: k[:echo] * 0.7, wet: k[:echo] * 0.8, spread: 0.7, low_cut: 300, high_cut: 4500)
+      },
+    },
+
+    clang: {
+      about: 'A metallic percussion voice: two FM tones at an odd interval, multiplied, with a noise tick; every key is ' \
+             'another pitch, soft hits short and dull, hard ones longer and brighter, so a pattern plays itself',
+      tags: %i[metallic percussion techno fm],
+      knobs: {
+        metal: [1.42, 1.0..3.0, 'Second tone over the note: 1 a tom, 1.42 a bell, 2.7 a pipe'],
+        bright: [3.0, 0.0..10.0, 'Clang at the strike (velocity scales it)'],
+        decay: [0.5, 0.05..4.0, 'Seconds a full hit rings (soft ones are shorter; the wheel lengthens them)', CLUB_SECONDS],
+        noise: [0.4, 0.0..1.5, 'Noise tick at the strike'],
+        tone: [350.0, 60.0..3000.0, 'Highpass in Hz: thins it out', CLUB_HZ],
+        width: [0.5, 0.0..1.0, 'Stereo width'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 6) { |v|
+          length = k[:decay] * (v.velocity * 0.8 + 0.2) * 2 ** (club_hand(v) * 2.5)
+          index = k[:bright] * v.env(0.0, length * 0.8, 0, 0.05, gm: false).sensitivity(0..1)
+          second = v.freq * k[:metal]
+          low = v.hz.transpose(12).sine.pm(((second * 2).tone.sine * index).radians)
+          high = (second * 3.86).tone.sine.pm(((v.freq * 5.52).tone.sine * index * 0.7).radians) * v.env(0.0, length * 0.6, 0, 0.05, gm: false).no_velocity
+          ring = low * high * 0.8
+          tick = noise.filter(:bandpass, cutoff: 6500, quality: 0.8) * v.env(0.0, 0.02, 0, 0.01, gm: false).no_velocity * k[:noise]
+          amp = v.env(0.0005, length, 0, 0.05, gm: false).sensitivity(0..1)
+          channels((low * 0.7 + ring + tick) * amp, (high * 0.5 + ring + low * 0.35 + tick) * amp)
+        }.softclip(0.4, 0.95).width(k[:width]).filter(:highpass, cutoff: k[:tone], quality: 0.7)
       },
     },
   }.freeze
