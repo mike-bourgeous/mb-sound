@@ -422,6 +422,29 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(knob.()).to eq([:c, 4])
   end
 
+  it 'keeps the knobs of a sum into a declared input that is no setting on this node' do
+    klass = Class.new do
+      include MB::Sound::GraphNode
+      include MB::Sound::GraphNode::SampleRateHelper
+      include MB::Sound::GraphNode::Declared
+      node_traits memory: :none
+      param :pull, -> { (0.0..1.0).at(0.5) }, role: :mod, read: -> { nil }, write: ->(n) { @pull = n }
+      attr_reader :sample_rate
+
+      def initialize(input, pull)
+        @input = input.get_sampler
+        @pull = pull.get_sampler
+        @sample_rate = input.sample_rate
+        @node_type_name = 'Pulled'
+      end
+
+      def sources = { input: @input, pull: @pull }
+      def sample(n) = (x = @input.sample(n)) && (y = @pull.sample(n)) && x * y
+    end
+    s = playing(nil, patch: ->(c) { MB::Sound.synth(c, voices: 1) { |v| klass.new(v.hz.saw, v.env(0.01, 0.1, 0.4, 0.1) * 0.6 + v.hz.sine * 0.2).named('p') } })
+    expect(cells(s).keys.map(&:to_s).grep(/pull.*amount/)).to contain_exactly('p/pull/env.amount', 'p/pull/sine.amount')
+  end
+
   it 'plays, saves, and loads sums and blends before a builder, and names shared by unlike nodes' do
     env = ->(v) { v.amp_env(0.01, 0.2, 0.5, 0.2) }
     {
