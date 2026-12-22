@@ -111,9 +111,9 @@ module MB
         exempt :detect, 'a signal'
         exempt :omit_every, :reverse_every, 'one of every n, or a of every b: a pair, not a number'
 
-        # Call +c+ with its counts whole and its band as it is, for printing
-        # (Session::Container).  (A band turned upside down passes nothing:
-        # a sliver.)
+        # Call +c+ with its counts whole and its band, for printing
+        # (Session::Container).  (A band turned upside down passes nothing,
+        # and the call takes none: a line says it.)
         def print_setting_call(c, values)
           return nil unless c.name == :wavesets
           kwargs = c.kwargs.dup
@@ -121,8 +121,13 @@ module MB
             v = values[k]&.round
             kwargs[k] = v if v && v != (c.kwargs[k] || default)
           }
-          lo, hi = @band
-          kwargs[:band] = (lo > 0 ? lo : nil)..(hi.finite? ? [hi, lo + 1e-3].max : nil) if @band
+          if (r = c.kwargs[:band]).is_a?(Range)
+            was = %i[band_low band_high].map { |n| cell_of(n)&.cell&.written }
+            fit_pair(values, :band_low, :band_high, *was) { |lo, hi| lo.nil? || hi.nil? || lo < hi }
+            low = turned_value(values, :band_low)
+            high = turned_value(values, :band_high)
+            kwargs[:band] = (low || r.begin)..(high || r.end) if low || high
+          end
           c.dup.tap { |d| d.kwargs = kwargs }
         end
 

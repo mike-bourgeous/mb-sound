@@ -305,13 +305,16 @@ module MB
 
         # Call +c+ with the range and unit as they play, for printing
         # (Session::Container).
-        def print_setting_call(c, _values)
+        def print_setting_call(c, values)
           return nil if c.block || !%i[integral integrate accumulate].include?(c.name)
-          c.dup.tap { |d|
-            d.kwargs = c.kwargs.dup
-            d.kwargs[:range] = @range.begin..(@range.end && @range.begin ? [@range.begin, @range.end].max : @range.end) if @range
-            d.kwargs[:per] = @unit if @unit != (c.kwargs[:per] || :second)
-          }
+          r = c.kwargs[:range]
+          kwargs = c.kwargs.dup
+          if r.is_a?(Range)
+            fit_pair(values, :low, :high, r.begin&.to_f, r.end&.to_f) { |lo, hi| lo.nil? || hi.nil? || lo <= hi }
+            kwargs[:range] = (turned_value(values, :low) || r.begin)..(turned_value(values, :high) || r.end)
+          end
+          kwargs[:per] = values[:per] if values[:per] && values[:per] != (c.kwargs[:per] || :second)
+          c.dup.tap { |d| d.kwargs = kwargs }
         end
 
         # Plan layer (see MB::Sound::Plan and Plan::Op::Integral): the sum

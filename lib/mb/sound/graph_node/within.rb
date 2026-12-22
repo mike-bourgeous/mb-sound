@@ -68,12 +68,14 @@ module MB
 
         # Call +c+ with an end that turned as its frequency, for printing
         # (Session::Container).
-        def print_setting_call(c, _values)
+        def print_setting_call(c, values)
           return nil unless c.name == :within && c.args[0].is_a?(Range)
           r = c.args[0]
-          low = @turned[0] ? @lo.hz : r.begin
-          high = @turned[1] || @turned[0] && @hi == @lo ? @hi.hz : r.end
-          c.dup.tap { |d| d.args = [Range.new(low, high, r.exclude_end? && @hi > @lo)] }
+          was = %i[low high].map { |n| cell_of(n)&.cell&.written }
+          fit_pair(values, :low, :high, *was) { |lo, hi| lo.nil? || hi.nil? || lo <= hi }
+          low = turned_value(values, :low)
+          high = turned_value(values, :high)
+          c.dup.tap { |d| d.args = [Range.new(low ? low.hz : r.begin, high ? high.hz : r.end, r.exclude_end?)] }
         end
 
         def sample(count)

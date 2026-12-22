@@ -323,7 +323,9 @@ module MB
 
         # Call +c+ of +o+ with the settings the node itself writes into it
         # (Envelope#print_setting_call), once any is away from the code's,
-        # or nil.
+        # or nil.  The node writes the +values+ it is given (a definition's,
+        # or what plays), never its own numbers, and takes out of them those
+        # the call has no way to say: they print as lines.
         def setting_call(o, c)
           values = {}
           moved = false

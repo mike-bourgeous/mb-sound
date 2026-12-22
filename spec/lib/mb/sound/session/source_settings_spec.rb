@@ -158,6 +158,34 @@ RSpec.describe('live knobs M5: settings of oscillators, envelopes, and players',
     expect(e.velocity_peak(1)).to eq(1)
   end
 
+  # What a node printed was its own number now, not the definition's, and
+  # `antialias` off printed another word, whose paths no knob line named.
+  it 'saves the definition update! made beside a later turn, under the same paths' do
+    {
+      ->(v) { (v.hz.saw * 1.3).softclip(0.4, 0.83) } => ['softclip/threshold', 0.7, 0.2, 'softclip(0.7, 0.83)'],
+      ->(v) { v.hz.saw.clip(-0.4, 0.8) } => ['clip/max', 0.5, 0.3, 'clip(-0.4, 0.5)'],
+      ->(v) { v.hz.saw.ease(:sine, in: -0.9..0.8, out: -1..1) } => ['ease/in_high', 0.3, 0.5, 'ease(:sine, in: -0.9..0.3, out: -1..1)'],
+      ->(v) { v.hz.square.integral(leak: 0.013, range: -0.0006..0.0005) * 500 } => ['integral/low', -0.0001, -0.0003, 'range: -0.0001..0.0005'],
+      ->(_v) { 3.hz.lfo.at(50..900).within(100.hz..200.hz).tone.saw } => ['within/low', 150, 120, /within\(150(\.0)?\.hz\.\.200(\.0)?\.hz\)/],
+      ->(v) { v.hz.saw.lp4(40.hz.square.sample_hold(range: 200..3000, seed: 3)) } => ['lp4/cutoff/sample_hold/low', 300, 400, 'range: 300.0..3000'],
+    }.each do |patch, (path, defined, now, code)|
+      s = playing(patch, 2)
+      name = :"x/#{path}"
+      run(s) { turn name, defined; }
+      play(s, 2)
+      run(s) { update! :x }
+      run(s) { turn name, now }
+      play(s, 2)
+      l, text = reload(s)
+      expect(text).to match(code.is_a?(Regexp) ? code : Regexp.new(Regexp.escape(code))), text.lines.last(8).join
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(l.knob_named(name).latest_value).to be_within(1e-9).of(now)
+      run(l) { revert :x }
+      play(l, 2)
+      expect(l.knob_named(name).latest_value).to be_within(1e-9).of(defined)
+    end
+  end
+
   # Declaring an input that is only sometimes a setting once took the amounts
   # of a sum there away (digibrass's pitch envelope, an envelope's hold).
   it 'keeps a knob for every number in a sum into an oscillator or an envelope' do

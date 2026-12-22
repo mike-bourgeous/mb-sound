@@ -476,6 +476,34 @@ module MB
 
         # The path a container gave this node (:"lead/filter"), or nil.
         attr_accessor :container_path
+
+        private
+
+        # For #print_setting_call: +values+' number for setting +name+ where it
+        # isn't what the code wrote, or nil.
+        def turned_value(values, name)
+          v = values[name]
+          return nil if v.nil?
+          was = cell_of(name)&.cell&.written
+          was.is_a?(Numeric) && v.is_a?(Numeric) && (was - v).abs <= 1e-9 * [v.abs, 1.0].max ? nil : v
+        end
+
+        # For #print_setting_call: takes out of +values+ those of settings
+        # +a+ and +b+ that the call would refuse together (a limit below its
+        # threshold; the block says which pairs it takes), +was_a+ and
+        # +was_b+ being the code's: what is taken out prints as a line of its
+        # own (`turn`, a knob line), where any pair plays.
+        def fit_pair(values, a, b, was_a, was_b)
+          x = values.fetch(a, was_a)
+          y = values.fetch(b, was_b)
+          return if yield(x, y)
+          if yield(was_a, y) then values.delete(a)
+          elsif yield(x, was_b) then values.delete(b)
+          else
+            values.delete(a)
+            values.delete(b)
+          end
+        end
       end
 
       # One declared parameter of one node (GraphNode::Declared#[]): its

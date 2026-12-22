@@ -173,7 +173,7 @@ module MB
       param :velocity_high, ->(e) { e.velocity_bounds.at(e.velocity_high) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the hardest note',
         read: -> { @velocity.nil? ? nil : @velocity_high }, write: ->(v) { take_setting { @velocity_high = v.to_f } }
       option :velocity_scale, %i[linear db], role: :level, tier: :note, place: NO_PLACE, description: 'How velocity runs between them',
-        read: -> { @velocity.nil? ? nil : @velocity_scale }, write: ->(s) { set_velocity_scale(s) }
+        read: -> { @velocity.nil? ? nil : @velocity_scale }, write: ->(s) { take_setting { @velocity_scale = s } }
       param :octaves, -> { (0.0..8.0).at(2.0) }, role: :mod, deliver: true, description: 'How far it opens a filter, in octaves',
         read: -> { @octaves.is_a?(Numeric) || @octaves.respond_to?(:sample) ? @octaves : nil }, write: ->(v) { take_setting { @octaves = v.is_a?(Numeric) ? v.to_f : v.get_sampler } }
       param :hold, -> { (0.001.seconds..30.0.seconds).at(0.3.seconds) }, role: :time, clamp: false, description: 'Time from the strike to the release, without a gate',

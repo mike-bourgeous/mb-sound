@@ -61,7 +61,7 @@ module MB
           read: -> { @curve_options[:cycles]&.to_f }, write: ->(v) { turn_curve(:cycles, v) }
         option :edges, ->(node) { node.edge_choices }, role: :shape, description: 'What the curve does past its ends', read: -> { @edges }, write: ->(e) { @edges = e; refresh }
         option :symmetric, [false, true], role: :shape, description: 'The same curve below zero, upside down', read: -> { @symmetric }, write: ->(on) { @symmetric = on; refresh }
-        option :antialias, [true, false], role: :tone, place: [:antialias], description: 'Antialiased (half a sample late), or plain', write: ->(on) { @antialias = on; refresh }
+        option :antialias, [true, false], role: :tone, place: { nil => :antialias, aease: nil, ashape_curve: nil }, description: 'Antialiased (half a sample late), or plain', write: ->(on) { @antialias = on; refresh }
         exempt :range, :input, :output, 'their ends: in_low, in_high, out_low, out_high'
         exempt :written, 'how the call said its curve'
 
@@ -178,21 +178,29 @@ module MB
           self
         end
 
-        # Call +c+ with its ranges, curve, and antialiasing as they are, for
-        # printing (Session::Container): `ease(:sine, in: -1.0..1.0)`, `aease`
-        # without antialiasing.
+        # Call +c+ with its ranges and curve, for printing
+        # (Session::Container): `ease(:sine, in: -1.0..1.0)`.
         def print_setting_call(c, values)
-          words = { ease: true, shape_curve: true, aease: false, ashape_curve: false }
-          return nil unless words.key?(c.name)
-          c.dup.tap { |d|
-            d.name = @antialias ? :ease : :aease if words[c.name] != @antialias
-            d.args = [@curve_name, *c.args.drop(1)] if values[:curve] && @curve_name != (c.args[0] || :smoothstep)
-            d.kwargs = c.kwargs.except(:antialias)
-            { in: @input, out: @output }.each { |k, x|
-              was = c.kwargs[k] || c.kwargs[:range] || (0.0..1.0)
-              d.kwargs[k] = x unless CurveShaper.range(was, k.to_s) == x
-            }
+          return nil unless %i[ease shape_curve aease ashape_curve].include?(c.name)
+          kwargs = c.kwargs.dup
+          %i[in out].each { |k|
+            was = CurveShaper.range(c.kwargs[k] || c.kwargs[:range] || (0.0..1.0), k.to_s)
+            low, high = %i[low high].map { |e| :"#{k}_#{e}" }
+            fit_pair(values, low, high, was.begin, was.end) { |lo, hi| k == :out || lo != hi }
+            lo = turned_value(values, low)
+            hi = turned_value(values, high)
+            kwargs[k] = (lo || was.begin)..(hi || was.end) if lo || hi
           }
+          # (an overshoot and cycles the curve takes together, else a line)
+          options = { overshoot: c.kwargs[:overshoot], cycles: c.kwargs[:cycles] }
+          fit_pair(values, :overshoot, :cycles, *options.values) { |o, n|
+            both = { overshoot: o, cycles: n }.compact
+            both.empty? || CurveShaper.playable(@curve_name, both).then { |x| both.all? { |k, v| x[k] == v } }
+          }
+          options.each_key { |k| (v = turned_value(values, k)) && kwargs[k] = v }
+          args = c.args
+          args = [values[:curve], *args.drop(1)] if values[:curve] && values[:curve] != (args[0] || :smoothstep)
+          c.dup.tap { |d| d.args = args; d.kwargs = kwargs }
         end
 
         # (a builder's settings are its own to show, chebyshev's amounts)
