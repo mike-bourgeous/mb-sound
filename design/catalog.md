@@ -238,13 +238,13 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 
 ### Perform
 
-- `:knobs` Knobs and snapshots: knob knobs turn snap snaps recall xfade learn unlearn smooth_gesture
+- `:knobs` Knobs and snapshots: knob knobs turn snap snaps recall xfade learn unlearn assign unassign smooth_gesture
 - `:mixing` Levels, mute, solo, master: level pan key_level mute unmute solo unsolo mutes master master_gain monitor_gain
 - `:mastering` Mastering presets and loudness targets: masters master render
 - `:buses` Buses, sends, sidechains: bus buses feed routes sidechain sidechains
 - `:cue` CUE: audition in the phones, then launch: cue launch uncue cues cue_output cue_mix
 - `:racks` Racks: reusable graphs with typed ports: rack racks mrack irack arack lrack modrack
-- `:midi` MIDI: midi midi_file midi_stream synth per_voice close_midi mod_sum mod_scale sysex .gate .trigger .velocity .amp_env .hz ...
+- `:midi` MIDI: midi midi_file midi_stream synth per_voice close_midi sysex .gate .trigger .velocity .amp_env .hz .cutoff .reso ...
 - `:sysex` SysEx dumps: sysex
 - `:surface` Control surface: surface
 - `:midi_out` MIDI out: tracks on synths and programs: midi_out midi_ports
@@ -257,7 +257,7 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 ### Record and keep
 
 - `:record` Recording and takes: take arm disarm unarm armed hold unhold rec capture captures rec_audio stop_rec_audio recordings render ...
-- `:presets` Saving graphs and sets: ruby save preset presets set named_proc
+- `:presets` Saving graphs and sets: ruby save preset presets set playing named_proc
 - `:meta` Metadata: where things came from: meta metas
 - `:library` The library: find, heads, shelves: find audition shelves save save! collect promote promote! struck
 
@@ -268,5 +268,5 @@ Methods of every node (`node.lp4(800)`; `lib/mb/sound/graph_node/*_methods.rb`);
 - `:loudness` Loudness: loudness render bar_stats
 - `:now` Help and what is going on: help now lesson players knobs scenes tracks mutes changes markers ruby debug_dump dropouts latency
 - `:ui` Dashboard band and tiled screen: ui off pane layout keys fg jobs
-- `:inspector` Sound design: the patch inspector: design ui knob turn learn bind compare revert update! param wire unwire
+- `:inspector` Sound design: the patch inspector: design ui knob turn learn bind compare revert update! param wire unwire mute unmute
 - `:hand_tune` Hand-tuning a fitted sound: tuner tune save_fit fit_saves restore_fit fit_patch ab retune refine audition

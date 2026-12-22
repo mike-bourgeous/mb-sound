@@ -165,7 +165,7 @@ RSpec.describe MB::Sound::Library::TrackSound do
       expect(MB::Sound.revert(:"bass/glide")).to eq('revert: 1 back to the definition')
       run(s, 2)
       expect(s.knobs[:"bass/glide"].value).to eq(0.035)
-      expect(edits(s).keys).to eq(%i[cutoff sweep])
+      expect(edits(s).keys).to contain_exactly(:cutoff, :sweep) # (in path order: the inner cells come first since live knobs M3b)
       expect(MB::Sound.revert(:bass)).to eq('revert: 2 back to the definition')
       run(s, 2)
       expect(s.knobs[:"bass/cutoff"].value).to eq(83.0)
@@ -193,11 +193,11 @@ RSpec.describe MB::Sound::Library::TrackSound do
       MB::Sound.wire(:"lead/filter/drive", 1.hz.lfo, 3.db)
       run(s, 2)
       expect { MB::Sound.save(:lead_tuned, :lead) }.to output(
-        /\ASaved lead_tuned \(preset :init tuned: cutoff\) to .*; not in it: env\/attack, filter\/drive, filter\/drive\/lfo \(inner edits and live cables play on here\)\n\z/
+        /\ASaved lead_tuned \(preset :init tuned: cutoff\) to .*; not in it: filter\/cutoff\/env\/attack, filter\/drive, filter\/drive\/lfo \(inner edits and live cables play on here\)\n\z/
       ).to_stdout
       run(s, 2)
       expect(described_class.entry(:lead).name).to eq(:lead_tuned)
-      expect(s.knob_named(:"lead/env/attack").value).to eq(0.01) # (an unnamed node's edit too: the entry plays what played)
+      expect(s.knob_named(:"lead/filter/cutoff/env/attack").value).to eq(0.01) # (an unnamed node's edit too: the entry plays what played)
       expect(s.knob_named(:"lead/filter/drive").value).to be_within(1e-9).of(6.db.to_f)
       expect(s.knob_named(:"lead/filter/drive").cable(:lfo)).not_to be_nil
     end

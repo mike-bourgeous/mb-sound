@@ -104,10 +104,12 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
 
     it 'learn an NRPN as itself, never its selection or Data Entry controllers' do
       k = session.knob(:cut, 0.5, takeover: :jump, smooth: 0)
-      k.listen(session.midi_in)
       session.learn(:cut)
       12.times { session.process_buffer(800) }
-      expect(k.cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: [1, 23] }))
+      # (a set binding in the controller layer, on the channel it came on;
+      # live knobs M2: the knob's own cc: stays the sound's)
+      expect(session.controls.binding(:cut).address).to eq(MB::Sound::Controls::Address.from({ nrpn: [1, 23] }, channel: 1))
+      expect(k.cc).to be_nil
       expect(session.knob_info[:cut]).to include('nrpn 151 (1:23)')
     end
 
@@ -118,30 +120,30 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
       learned = ->(**opts) {
         s = session_with(events)
         k = s.knob(:mod, 0.5, takeover: :jump, smooth: 0)
-        k.listen(s.midi_in)
         s.learn(:mod, **opts)
         8.times { s.process_buffer(800) }
         [s, k]
       }
       s, k = learned.()
-      expect(k.cc).to eq(1)
-      expect(k.bits).to be_nil
+      b = s.controls.binding(:mod)
+      expect([b.address, b.bits]).to eq([MB::Sound::Controls::Address.new(kind: :cc, number: 1, channel: 1), nil])
       expect(k.value).to be_within(1e-12).of(((40 << 7) | 50) / 16383.0) # (the pair, from its 2nd change)
       expect(s.knob_info[:mod]).to include('cc1 following 14-bit pairs')
-      expect(k.spec.call_args(cc: k.cc, bits: k.bits).join(', ')).to eq(':mod, 0.5, cc: 1, takeover: :jump, smooth: 0.0')
+      expect(b.to_ruby).to eq('assign :mod, cc: 1, channel: 1')
       s.close
 
       s, k = learned.(bits: 7)
-      expect([k.cc, k.bits]).to eq([1, 7])
+      b = s.controls.binding(:mod)
+      expect([b.address.to_ruby, b.bits]).to eq(['cc: 1, channel: 1', 7])
       expect(k.value).to be_within(1e-12).of(40 / 127.0)
       expect(s.knob_info[:mod]).to include('cc1 (7-bit)')
       expect(s.knob_info[:mod]).not_to include('following')
-      expect(k.spec.call_args(cc: k.cc, bits: k.bits).join(', ')).to eq(':mod, 0.5, cc: 1, bits: 7, takeover: :jump, smooth: 0.0')
+      expect(b.to_ruby).to eq('assign :mod, cc: 1, channel: 1, bits: 7')
       s.close
 
       s, k = learned.(bits: 14)
-      expect(k.cc).to eq(MB::Sound::MIDI::ParamNumber.of([1, 33]))
-      expect(s.midi_in.param_decoder.pair?(1)).to eq(true) # (opted in for the knob)
+      expect(s.controls.binding(:mod).address).to eq(MB::Sound::Controls::Address.from([1, 33], channel: 1))
+      expect(s.midi_in.param_decoder.pair?(1)).to eq(true) # (opted in for the binding)
       expect(k.value).to be_within(1e-12).of(((40 << 7) | 50) / 16383.0)
       expect(s.knob_info[:mod]).to include('cc 1+33 Mod Wheel')
       expect { s.learn(:mod, bits: 12) }.to raise_error(ArgumentError, /7 or 14/)
@@ -153,12 +155,11 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
       events = (0...3).flat_map { |i| t = Rational(10 + i * 21, 1000); [cc(1, 40, t), cc(33, i * 10, t)] }
       events << cc(33, 99, 200/1000r) << cc(1, 40, 200/1000r) # (an LSB first, after the learn)
       s = session_with(events)
-      k = s.knob(:mod, 0.5, takeover: :jump, smooth: 0)
-      k.listen(s.midi_in)
+      s.knob(:mod, 0.5, takeover: :jump, smooth: 0)
       3.times { s.process_buffer(800) }
       s.learn(:mod)
       8.times { s.process_buffer(800) }
-      expect(k.cc).to eq(1)
+      expect(s.controls.binding(:mod).address.to_ruby).to eq('cc: 1, channel: 1')
     ensure
       s&.close
     end
@@ -308,10 +309,9 @@ RSpec.describe('MIDI parameters in a Session', :aggregate_failures) do
     it 'is caught by learn, shown in the history with its last step, and written to an event log line per step' do
       s = session_with(burst(10/1000r, 4, +1) + burst(60/1000r, 1, -1))
       k = s.knob(:cut, 0.5, takeover: :jump, smooth: 0)
-      k.listen(s.midi_in)
       s.learn(:cut)
       4.times { s.process_buffer(800) }
-      expect(k.cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: 2 }))
+      expect(s.controls.binding(:cut).address.to_ruby).to eq('nrpn: 2, channel: 1')
       expect(k.value).to eq(0.5 + 3 / 128.0) # (learned at the first step, which counts as a controller learned moves the knob; 4 up, 1 down)
       rows = []
       s.midi_chart.recent(4) { |*r| rows << r }

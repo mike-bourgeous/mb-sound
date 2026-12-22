@@ -196,6 +196,38 @@ module MB
             MB::Sound::Param::Scale.value(pos, range.begin, range.end, curve)
           end
 
+          # True for a param of whole steps: its range is Integers
+          # (Param#stepped?: `param :sync, (0..1).at(0)`, `knob :n, 4,
+          # range: 1..8`), as the inspector's keys, the surface's encoder
+          # detents, and the value's digits already read it.  Which knobs
+          # hold only whole steps: GraphNode::Knob#steps?.
+          def stepped?
+            !!param&.stepped?
+          end
+
+          # How far past the midpoint between two steps (a fraction of a
+          # step) a controller must go before a stepped knob takes the next
+          # step (#stepped_value's +from+): a 0..1 switch turns on above 0.6
+          # and off below 0.4, so a fader resting near the middle doesn't
+          # flip it back and forth.
+          STEP_HYSTERESIS = 0.1
+
+          # +v+ as a #stepped? param's knob holds it (Knob#stepped_value):
+          # the nearest whole step (as a Float), else +v+ itself.  With +from+ (the value the
+          # knob holds now: a fader or slider moving it), it stays at +from+'s
+          # step until +v+ is more than STEP_HYSTERESIS past the midpoint
+          # (his hardware test of live knobs M4, notes 8-10: a fader gave
+          # the init voice's sync 0.29, 0.44, 0.82, all "on", each a rebuild).
+          def stepped_value(v, from: nil)
+            return v unless stepped? && v.is_a?(Numeric) && v.real? && v.finite?
+
+            if from.is_a?(Numeric) && from.finite?
+              n = from.round
+              return n.to_f if (v - n).abs <= 0.5 + STEP_HYSTERESIS
+            end
+            v.round.to_f
+          end
+
           # A range holding +value+ (for the hint when a default or a turn
           # is out of range): 0 to a round number above it, or from a
           # round number below it to 0.
@@ -288,13 +320,28 @@ module MB
         # A MIDI controller move landing on frame +start+: +position+ (0..1)
         # from controller +cc+.
         # (+delta+: a step of a stepping parameter, a fraction of the range
-        # to move from where the knob is; +position+ nil then)
-        Move = Struct.new(:start, :position, :cc, :delta)
+        # to move from where the knob is; +position+ nil then; +takeover+:
+        # the controller's own, :pickup or :jump, nil for the knob's: a
+        # control without a motor picks up whatever the knob says, live
+        # knobs M2)
+        Move = Struct.new(:start, :position, :cc, :delta, :takeover)
 
         # How far one unit step of a stepping parameter moves a knob
         # without its own +step:+ (Spec): 1/128 of its range, so an encoder
         # sending one step per click turns it across in 128 clicks.
         PARAM_STEP = 1/128r
+
+        @controller_generation = 0
+        class << self
+          # Counts changes to any knob's own controller (cc:, bits:, a
+          # stream it listens to): the controller layer keeps its list of
+          # the sound's bindings until it moves (Controls::Layer).
+          attr_reader :controller_generation
+
+          # Notes a change to a knob's controller (see
+          # .controller_generation).
+          def controllers_changed! = @controller_generation += 1
+        end
 
         # Reads a knob for one consumer (see Knob#get_sampler): the values of
         # the buffer its Session is rendering, or (outside a Session) the
@@ -318,6 +365,7 @@ module MB
 
           def sample(count)
             return nil if count == 0
+            return follow_read(count) if @follow
             return sample_at_rate(count) if @rate
             v = @knob.read(next_frame_for(count), count)
             if v.is_a?(Numo::NArray)
@@ -422,8 +470,44 @@ module MB
           # This block's value (a Float while the knob holds still over the
           # block) or its buffer.
           def plan_param(count)
+            return follow_read(count) if @follow
             return sample_at_rate(count) if @rate
             @knob.read(next_frame_for(count), count)
+          end
+
+          # The node this reader passes on instead of its knob (a member
+          # cable's map node on this reader's lane; live knobs M4), or nil.
+          attr_reader :follow
+
+          # Reads +node+ in place of the knob from the next read on, until
+          # #unfollow!: a plan compiled when this reader fed its node keeps
+          # running, with the cable, until a rebuild elsewhere fuses the
+          # map node that took this reader's place (see
+          # Knob::MemberCable).  The knob stops holding for plans meanwhile
+          # (Knob#follows_begin), so every block calls #plan_param.
+          def follow!(node)
+            raise ArgumentError, "#{name}: a reader at another rate can't follow a cable yet" if @rate
+            @follow = node
+            @held = nil
+            self
+          end
+
+          # The Session frame of the span this reader last read (nil
+          # before the first or outside a Session).
+          def last_clock = @clock
+
+          # Stops following (see #follow!).
+          def unfollow!
+            @follow = nil
+            self
+          end
+
+          # (see #follow!: the followed node's samples, the reader's own
+          # frames kept counting)
+          private def follow_read(count)
+            next_frame_for(count)
+            @held = nil
+            @follow.sample(count)
           end
 
           # The knob's (see Knob#plan_param_state).
@@ -575,13 +659,16 @@ module MB
           @follow_range = nil
           @cc = @spec.cc
           @bits = @spec.bits
+          Knob.controllers_changed! if @cc
           @midi = nil
           @learning = nil
           @learn_bits = nil
           @step_segment = nil # (the segment the last controller move made, and its position: steps add up from there)
           @step_position = nil
+          @step_value = nil # (a stepped knob's value from that move: Spec#stepped_value's +from+)
           @picked_up = false
           @cc_position = nil
+          @cc_source = nil # (the control the last controller move came from: Move#cc)
           @lock = Mutex.new
           @node_type_name = 'Knob'
           @self_reader = nil
@@ -591,6 +678,9 @@ module MB
           @build_value = nil
           @cell = nil
           @cables = nil
+          @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
+          @follows = nil
+          @state_mirrors = nil
         end
 
         # True for a knob a live graph read before it was defined
@@ -621,7 +711,32 @@ module MB
         end
 
         # The knob's Cell, or nil (see Cell).
-        attr_accessor :cell
+        attr_reader :cell
+
+        # True if this knob holds only whole steps: a track's declared
+        # param (it has a #cell) whose range is Integers (Spec#stepped?:
+        # the init voice's `param :sync, (0..1).at(0)`).  Turns, faders,
+        # sliders, and encoders land on whole steps (#stepped_value).  A
+        # knob made by `knob` keeps every value its range holds, whatever
+        # its range's type (`knob :energy, 0, range: 0..1` is a level).
+        def steps?
+          !@cell.nil? && @spec.stepped?
+        end
+
+        # +v+ as this knob holds it: a whole step for a knob that #steps?
+        # (Spec#stepped_value, with +from+ for a controller's hysteresis),
+        # else +v+ itself.
+        def stepped_value(v, from: nil)
+          steps? ? @spec.stepped_value(v, from: from) : v
+        end
+
+        # Sets the knob's Cell (+c+, or nil); its Session counts the change
+        # (Session#knob_generation), since a cell decides whether a knob is on
+        # a panel (Session::Knobs.panel_knob?).
+        def cell=(c)
+          @cell = c
+          @session.knobs_changed! if @session.respond_to?(:knobs_changed!)
+        end
 
         # True if this cell's value now differs from its definition (see
         # Cell): an edit COMPARE flips, REVERT undoes, and `update!` keeps.
@@ -641,6 +756,7 @@ module MB
           [@segment, *@pending].each { |seg| seg.terms = nil if seg.is_a?(Ramp) }
           if options.key?(:cc) || options.key?(:bits)
             @cc = @spec.cc
+            Knob.controllers_changed!
             @bits = @spec.bits
             pair_on_source
           end
@@ -856,13 +972,54 @@ module MB
           # designed voice)
           return if resting?
 
+          poll_follows(frame) if @follows
           out = read(frame, count)
-          if out.is_a?(Numo::NArray)
+          if out.is_a?(Numo::NArray) || @follows
+            # (a reader following a member cable's map node until it fuses
+            # is read in Ruby: Reader#follow!)
             @param_state[0] = 0
           else
             @param_state[1] = out.to_f
             @param_state[0] = 1
           end
+          @state_mirrors&.each { |m| m.mirror(@param_state) }
+        end
+
+        # Member cables whose lanes still follow (Knob::MemberCable): the
+        # knob stops holding for plans until they fuse.  +watch+ is
+        # polled each span (#poll_follows) and removed when it says so.
+        def follows_begin(watch)
+          @lock.synchronize { @follows = (@follows || []) + [watch] }
+          @param_state[0] = 0
+          self
+        end
+
+        # Readers made for a cable's amount (Knob::AmountReader) that copy
+        # this knob's plan state each span (+reader+ #mirror), so they hold
+        # in C as the knob does yet can fade on their own.
+        def add_state_mirror(reader)
+          @lock.synchronize { @state_mirrors = (@state_mirrors || []) + [reader] }
+          reader.mirror(@param_state)
+          self
+        end
+
+        def remove_state_mirror(reader)
+          @lock.synchronize {
+            @state_mirrors = (@state_mirrors || []) - [reader]
+            @state_mirrors = nil if @state_mirrors.empty?
+          }
+          self
+        end
+
+        private def poll_follows(frame)
+          list = @follows
+          done = list.select { |w| w.fused?(frame) }
+          return if done.empty?
+
+          @lock.synchronize {
+            @follows = @follows - done
+            @follows = nil if @follows.empty?
+          }
         end
 
         # Ends the span (see #begin_span): plans read it in Ruby until the
@@ -870,7 +1027,10 @@ module MB
         # at its own frames.  A knob at rest (#resting?) keeps its number:
         # it is the same at every frame.
         def end_span
-          @param_state[0] = 0 unless resting?
+          return if resting?
+
+          @param_state[0] = 0
+          @state_mirrors&.each { |m| m.mirror(@param_state) }
         end
 
         # True while the knob holds one number with nothing that could move
@@ -880,7 +1040,7 @@ module MB
         # segment), a cable, or a controller wakes it.
         def resting?
           s = @segment
-          @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @cables.nil? && @midi.nil? && !@learning && @joined.nil? &&
+          @param_state[0] == 1 && s.is_a?(Hold) && @pending.empty? && @broadcast.nil? && @follows.nil? && @midi.nil? && !@learning && @joined.nil? &&
             @param_state[1] == s.value
         end
 
@@ -945,6 +1105,21 @@ module MB
         # The source node while following one (else nil).
         def following
           @segment.is_a?(Follow) ? @segment.source : nil
+        end
+
+        # What the knob follows once the changes queued so far land: the
+        # node given to #follow (a Knob for a knob followed by name, not the
+        # branch or reader it samples) and the Follow's map (nil for a
+        # plain follow), or nil when it ends up holding a value.  Printers
+        # and documents write it as the `turn` that makes the follow
+        # (knobs fixes 2, his hardware test's note 14: a followed LFO
+        # printed and saved as one sampled number).
+        def follow_source
+          seg = @lock.synchronize { @pending.reverse_each.find { |s| s.is_a?(Hold) || s.is_a?(Ramp) || s.is_a?(Follow) } || @segment }
+          return nil unless seg.is_a?(Follow)
+          src = GraphNode.climb_tee_tree(seg.source)
+          src = src.knob if src.is_a?(Reader)
+          [src, seg.map]
         end
 
         # The value the knob holds once the changes landing on its next
@@ -1094,6 +1269,7 @@ module MB
             @picked_up = false
             @cc_position = nil
           }
+          Knob.controllers_changed!
           pair_on_source
           self
         end
@@ -1135,6 +1311,7 @@ module MB
         def cc=(number)
           number = MIDI::ParamNumber.of(number)
           @lock.synchronize { @cc = number; @bits = nil if number.is_a?(MIDI::ParamNumber); @learning = false; @picked_up = false; @cc_position = nil }
+          Knob.controllers_changed!
           pair_on_source
         end
 
@@ -1144,6 +1321,7 @@ module MB
         def bits=(bits)
           cc, b = Spec.bits_of(@cc, bits)
           @lock.synchronize { @cc = cc; @bits = b; @picked_up = false; @cc_position = nil }
+          Knob.controllers_changed!
           pair_on_source
           bits
         end
@@ -1158,9 +1336,12 @@ module MB
         end
 
         # The MIDI::ParamDecoder of the input this knob listens to (a
-        # Session input's, or its stream's), or nil.
+        # Session input's, or its stream's; a Session knob with its own
+        # controller and no stream of its own, which the controller layer
+        # serves: its Session's knob input's), or nil.
         def midi_params
           m = @midi
+          m = @session.knob_midi if m.nil? && @cc && @session && !@session.closed?
           return m.param_decoder if m.is_a?(Session::MidiInput)
           m.respond_to?(:stream) && m.stream.respond_to?(:param_decoder) ? m.stream.param_decoder : nil
         end
@@ -1205,7 +1386,7 @@ module MB
             if frame >= @next_frame
               skip_to(frame) if frame > @next_frame
               out = render(frame, count)
-              out = with_cables(out, frame, count) if @cables # (live cables: knob_cables.rb)
+              out = with_cables(out, frame, count) if @broadcast # (live cables: knob_cables.rb)
               @span_frame = frame
               @span_count = count
               @span_out = out
@@ -1439,6 +1620,46 @@ module MB
           c
         end
 
+        # Queues a controller move landing on session frame +frame+ (the
+        # controller layer's, Controls::Layer: one binding per event, on
+        # the event's own frame): +position+ 0..1 in the knob's scale, or
+        # +delta+ (a step, a fraction of the range from where it is);
+        # +takeover+ the control's (:pickup without a motor, :jump with
+        # one; nil: the knob's); +source+ names the control (a move from
+        # another control must pick the knob up again).  Returns self.
+        def controller_move(frame, position, delta: nil, takeover: nil, source: nil)
+          @lock.synchronize {
+            f = frame < @next_frame ? @next_frame : frame
+            mv = Move.new(f, position&.to_f, source, delta, takeover)
+            idx = @pending.bsearch_index { |s| s.start > mv.start } || @pending.length
+            @pending.insert(idx, mv)
+          }
+          self
+        end
+        public :controller_move
+
+        # True if controller event +e+ (a MIDI::Event: :cc, or a decoded
+        # :param) is this knob's +cc+: a plain controller, an RPN or NRPN,
+        # or a controller 0..31 following its 14-bit pair while +decoder+
+        # (the input's MIDI::ParamDecoder, or nil) holds it as one.
+        def controller_match?(e, decoder = midi_params)
+          cc = @cc
+          return false if cc.nil?
+          return false unless e.type == :cc || e.type == :param
+          if cc.is_a?(MIDI::ParamNumber)
+            cc.match?(e)
+          elsif @bits.nil? && cc.is_a?(Integer) && cc < 32
+            if e.type == :param
+              e.param.kind == :cc14 && e.note == cc
+            else
+              e.note == cc && !(decoder && decoder.decodes_pair?(e.channel.to_i, cc))
+            end
+          else
+            e.type == :cc && e.note == cc
+          end
+        end
+        public :controller_match?
+
         # Reads controller events for frames [+frame+, +frame+ + +count+)
         # and queues them as Moves: plain controllers, and decoded RPNs,
         # NRPNs, and 14-bit pairs (:param Events, full resolution) for a
@@ -1539,18 +1760,32 @@ module MB
         # The segment a controller move starts (nil if a :pickup controller
         # hasn't caught the knob yet).
         def move_segment(mv)
+          # (a stepped knob's step: the last controller move's while its
+          # segment plays, else where the knob is)
+          held = @segment.equal?(@step_segment) && @step_value ? @step_value : @value
           if mv.delta
             # (from the last controller move's position while its segment
             # plays, so steps in one burst add up exactly; else from where
             # the knob is; an end stays an end)
             base = @segment.equal?(@step_segment) && @step_position ? @step_position : @spec.position(@value).to_f
-            mv.position = (base + mv.delta).clamp(0.0, 1.0).to_f
+            mv.position = if steps?
+                            # (a stepped knob: a whole step a click)
+                            @spec.position(@spec.clamp(held.round + (mv.delta <=> 0))).to_f.clamp(0.0, 1.0)
+                          else
+                            (base + mv.delta).clamp(0.0, 1.0).to_f
+                          end
             @picked_up = true
+          end
+          if mv.cc != @cc_source
+            # (another control: it picks the knob up for itself)
+            @cc_source = mv.cc
+            @cc_position = nil
+            @picked_up = false unless mv.delta
           end
           prev = @cc_position
           @cc_position = mv.position
 
-          unless @picked_up || @spec.takeover == :jump
+          unless @picked_up || (mv.takeover || @spec.takeover) == :jump
             here = @spec.position(@value)
             crossed = prev && ((prev - here) * (mv.position - here) <= 0)
             return nil unless crossed || (mv.position - here).abs <= 0.5 / 127
@@ -1558,7 +1793,8 @@ module MB
           end
           @picked_up = true
 
-          value = @spec.value(mv.position.clamp(0.0, 1.0))
+          value = stepped_value(@spec.value(mv.position.clamp(0.0, 1.0)), from: held)
+          @step_value = value
           frames = (@spec.smooth * @sample_rate).round
           seg = if frames > 1
                   Ramp.new(mv.start, frames, @spec.clamp(value), nil, nil)

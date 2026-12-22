@@ -56,7 +56,25 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
       k = s.knobs[kn] or return nil
       spec = k.spec
       pos = spec.position(k.value.to_f).to_f
-      return "turn #{kn.inspect}, #{spec.value(pos > 0.7 ? pos - 0.3 : pos + 0.3).to_f}"
+      if spec.param&.type == :duration
+        # (a tempo-length time's cell takes lengths: twice or half the
+        # length, as an arrow's detents step through them; live knobs M3b
+        # item 8 with every track's inner numbers)
+        w = pos > 0.7 ? k.value.to_f / 2 : k.value.to_f * 2
+        d = MB::Sound::Sequence::Duration.new(Rational(w).rationalize(Rational(1, 1_000_000)))
+        return "turn #{kn.inspect}, #{MB::Sound::RubyValue.text(d) || d.inspect}"
+      end
+      to = spec.value(pos > 0.7 ? pos - 0.3 : pos + 0.3).to_f
+      if k.steps?
+        # (a stepped param holds whole steps (04a1d3f46: the init voice's
+        # sync is a 0/1 switch), so 0.3 of the way from 0 holds 0: the
+        # turn is the nearest step past it, at least one step away;
+        # train 127)
+        at = k.value.to_f
+        to = k.stepped_value(to)
+        to = at + (pos > 0.7 ? -1 : 1) if to == at
+      end
+      return "turn #{kn.inspect}, #{to}"
     end
     b = n.binds[name]
     return nil unless b&.line && v.value.is_a?(Numeric)
@@ -95,9 +113,19 @@ RSpec.describe('UI inspector: every turn is heard or says why not', :aggregate_f
       end
       if instrument == 'L.inst.acid'
         # (his case: the glide, which never slides on legato(0.5) eighths,
-        # and the filter env's release under the amp env's 8 ms are marked)
+        # and the filter env's release under the amp env's 8 ms are marked;
+        # and since live knobs M3 the accent's cable on the decay, a cell,
+        # with no accented note in the line)
         marked = results.select { |n, name, _, _| n.masked[name] }.map { |n, name, _, _| "#{n.label} #{name}" }
-        expect(marked).to contain_exactly('glide time', 'acid_env release')
+        # (and since live knobs M3b, every wire into a sum has a level:
+        # the accent's and the accent sweep's into the amp sum and the
+        # cutoff's octaves are marked the same way)
+        # (with every track's inner numbers cells, knobs-m3b-saved's merge:
+        # the decay's chain shows its base cell as the decay, heard; the
+        # accent's amount on it, a cell, isn't on the row yet: OPEN for the
+        # inspector's chains, `turn :"bass/acid_env/decay/accent.amount"`
+        # reaches it)
+        expect(marked.uniq).to contain_exactly('glide time', 'acid_env release', 'diode accent.level', 'diode accent_sweep.level')
       end
     ensure
       s&.close

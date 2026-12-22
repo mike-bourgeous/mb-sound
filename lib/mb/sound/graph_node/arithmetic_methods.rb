@@ -9,6 +9,10 @@ module MB
         def +(other)
           return MIDI::Param::Expr.new(:+, self, other) if other.is_a?(MIDI::Param::Base) # (a knob combined with cc(1): a param)
           ArithmeticMethods.check_pitch(:+, self, other)
+          if (m = MapNode.operator(self, :+, other)) then return m end
+          if (n = @coerced_number) && (m = MapNode.left_operator(n, :+, other)) then return m end
+          # (two signals where operands are knobs: a Strip, a level per wire; live knobs M3b)
+          if !n && other.respond_to?(:sample) && (m = MapNode.sum(self, :+, other)) then return m end
           # FIXME: this fails to set up the tee correctly when adding a node on the left; see bin/songs/stereo_drone.rb
           Mixer.new([self, other], sample_rate: self.sample_rate)
         end
@@ -17,6 +21,9 @@ module MB
         def -(other)
           return MIDI::Param::Expr.new(:-, self, other) if other.is_a?(MIDI::Param::Base) # (a knob combined with cc(1): a param)
           ArithmeticMethods.check_pitch(:-, self, other)
+          if (m = MapNode.operator(self, :-, other)) then return m end
+          if (n = @coerced_number) && (m = MapNode.left_operator(n, :-, other)) then return m end
+          if !n && other.respond_to?(:sample) && (m = MapNode.sum(self, :-, other)) then return m end
           Mixer.new([self, [other, -1]], sample_rate: self.sample_rate)
         end
 
@@ -50,18 +57,24 @@ module MB
         # Multiplies this node by +other+ (a number or a node; a Multiplier).
         def *(other)
           return MIDI::Param::Expr.new(:*, self, other) if other.is_a?(MIDI::Param::Base) # (a knob combined with cc(1): a param)
+          if (m = MapNode.operator(self, :*, other)) then return m end
+          if (n = @coerced_number) && (m = MapNode.left_operator(n, :*, other)) then return m end
           Multiplier.new([self, other], sample_rate: self.sample_rate)
         end
 
         # Moves +base+ by this node times +amount+, the units picking the curve.
         #
-        # A cable (live knobs M1a; a GraphNode::MapNode): an amount in
-        # octaves moves in pitch (`base * 2 ** (self * octaves)`), in dB in
-        # dB, and a plain or Hz amount linearly (`base + self * amount`);
-        # +curve:+ (:linear, :pitch, :db) overrides.  A track's knob passed as
-        # the base is the parameter's knob, and the amount is a knob of its
-        # own in a track (:"lead/cutoff/lfo.amount"), so both turn live.
-        # `at(400.hz..1600.hz)` makes the same node from its ends.
+        # A cable: this node (an LFO, an envelope, a key) moves a value
+        # around its base.  An amount in octaves moves in pitch (`base * 2
+        # ** (self * octaves)`), in dB in dB, and a plain or Hz amount
+        # linearly (`base + self * amount`); +curve:+ (:linear, :pitch, :db)
+        # overrides.  In a designed track (`design :lead`) the base is the
+        # parameter's knob and the amount a knob of its own
+        # (:"lead/lp4/cutoff/env.amount"), so both turn live.
+        # `at(400.hz..1600.hz)` makes the same cable from its ends, and so
+        # does arithmetic with numbers there: `env * 1500 + 250` into a
+        # cutoff is the knob at 250 and the envelope's amount 1500 (the
+        # operands turn, and `ruby :lead` prints them as written).
         #
         #     110.hz.saw.lp4(0.3.hz.lfo.around(800.hz, 1.oct))          # 400..1600 Hz
         #     v.hz.saw.lp4(v.env(0.01, 0.4, 0, 0.3).around(600.hz, 3.oct))
@@ -73,8 +86,10 @@ module MB
         # Scales this node by a number or node, or maps -1..1 onto a Range.  The
         # meaning Tone#at gives full-scale signals: a number or a graph node
         # multiplies (`self * amplitude`), and a Range `a..b` maps -1..1 onto it
-        # (`self * (b - a) / 2 + (a + b) / 2`).  Tones keep their own #at,
-        # applied inside the oscillator.  Bad values (a Range of Durations,
+        # (`self * (b - a) / 2 + (a + b) / 2`, a GraphNode::MapNode whose
+        # base is the center and amount half the span: in a designed track
+        # both turn, `:"lead/lp4/cutoff"` and `:"lead/lp4/cutoff/lfo.amount"`).
+        # Tones keep their own #at, applied inside the oscillator.  Bad values (a Range of Durations,
         # which only Tones take, or anything else) go through
         # MB::Sound.live_error, returning this node unchanged in live mode.
         #
@@ -95,9 +110,9 @@ module MB
               return at_error("A Range for #at needs two real numbers (got #{amplitude.inspect})")
             end
 
-            half = (hi - lo) / 2.0
-            mid = (lo + hi) / 2.0
-            mid == 0 ? self * half : self * half + mid
+            # (live knobs M3: a map node, the knob at the center and the
+            # amount half the span; the same samples as `self * half + mid`)
+            MapNode.at_numbers(self, lo, hi)
 
           when Sequence::Duration
             at_error("#at takes a number, a graph node, or a Range of numbers, not a Duration (#{amplitude})")
@@ -289,7 +304,11 @@ module MB
         # Lets numbers come first in signal arithmetic (`0.5 * node`; a
         # Constant).
         def coerce(numeric)
-          [numeric.constant(sample_rate: self.sample_rate), self]
+          k = numeric.constant(sample_rate: self.sample_rate)
+          # (a number on the left: the Constant's operator makes a map node
+          # in a designed sound; MapNode.left_operator, live knobs M3)
+          k.instance_variable_set(:@coerced_number, numeric) if MapNode.plain_number?(numeric) && MapNode.operands_here?
+          [k, self]
         end
 
         private

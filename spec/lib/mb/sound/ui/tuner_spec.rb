@@ -128,7 +128,7 @@ RSpec.describe(MB::Sound::UI::Panes::Tuner, :aggregate_failures) do
 
     # (tuner-fixes-1: a turn the fit's file doesn't hold; w asks first, S
     # saves it, then w leaves)
-    ui.run_line('turn :"kick/mix", 0.3', @session)
+    ui.run_line('turn :"kick/level2", 0.3', @session)
     2.times { @session.process_buffer } # (the turn lands on a frame)
     expect(wait_until { MB::Sound::HandTune.unsaved(@session, :kick).length == 1 }).to eq(true)
     # (S and w act on the inspected track, which reaches the screen with

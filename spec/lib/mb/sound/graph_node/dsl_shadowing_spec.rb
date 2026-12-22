@@ -8,6 +8,7 @@ RSpec.describe('GraphNode DSL shadowing', :aggregate_failures) do
   # Deliberate overrides of DSL names, by the class that defines them.
   ALLOWED = {
     'MB::Sound::GraphNode::Knob#get_sampler' => 'a new Knob::Reader per consumer instead of a Tee (the Session advances knobs once per span)',
+    'MB::Sound::GraphNode::Knob::AmountReader#get_sampler' => "itself: made for one consumer, its lane's map node (a member cable, live knobs M4), so no Tee sits between them",
     'MB::Sound::GraphNode::NodeSequence#and_then' => 'appends to the same sequence instead of nesting NodeSequences',
     'MB::Sound::Pitch#freq' => 'a Pitch is a frequency: its Hz as a node (the DSL converts note numbers to Hz)',
     'MB::Sound::Note#freq' => 'the note\'s Hz in the current tuning (the DSL would read the sine as a note number)',

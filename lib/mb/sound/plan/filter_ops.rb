@@ -219,6 +219,7 @@ module MB
             [
               f.instance_variable_get(:@k_max), f.instance_variable_get(:@compensation), @drive.is_a?(Const) ? @drive.parts[0].to_f : f.instance_variable_get(:@drive),
               *f.instance_variable_get(:@mix), curve, drive_mode, clip, f.normalize? ? 1 : 0, f.diode? ? 1 : 0, f.instance_variable_get(:@tuning_number),
+              f.send(:drive_falls),
             ]
           end
 

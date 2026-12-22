@@ -20,10 +20,13 @@ module MB
       # A superset of `take.save_debug`: take.rb is what save_debug writes
       # (what the console printed and each line's wall time as comments; the
       # plain take if that fails), the other files the state around it.
+      # With the per-second levels on (Session::AudioStats), take.rb has
+      # them as `# levels` comments and levels.txt as a table.
       #
       # An installed gem writes to the user data directory's tmp/debug/
-      # instead (Internal.scratch_dir).
-      def debug_dump(dir = nil, exception: nil)
+      # instead (Internal.scratch_dir).  +quiet+ leaves out the "Wrote"
+      # line (MIDI::FloodCapture prints its own).
+      def debug_dump(dir = nil, exception: nil, quiet: false)
         dir ||= File.join(Internal.scratch_dir('debug'), Time.now.strftime('%Y%m%d_%H%M%S'))
         FileUtils.mkdir_p(File.join(dir, 'graphs'))
         session = Session.existing
@@ -64,6 +67,12 @@ module MB
            '', 'screen:', (s.respond_to?(:to_text) ? s.to_text : '')].flatten.join("\n")
         end
         part.('take.rb') { DebugMethods.take_ruby(Take.active) }
+        part.('levels.txt') do
+          stats = session&.audio_stats
+          next 'no levels (the console measures the master unless MB_SOUND_AUDIO_STATS=0; =1 adds every track)' unless stats
+          start = Take.active&.start_frame || 0
+          Session::AudioStats.table(stats.rows(from: start, partial: true), sample_rate: stats.sample_rate, start: start, transport: session.transport)
+        end
         part.('midi.txt') do
           next 'no session' unless session
           n = session.midi_log_length
@@ -72,7 +81,7 @@ module MB
         part.('threads.txt') do
           Thread.list.map { |t| "#{t.name || t.inspect} (#{t.status})\n  #{(t.backtrace || []).first(30).join("\n  ")}" }.join("\n\n")
         end
-        puts "Wrote #{dir}"
+        puts "Wrote #{dir}" unless quiet
         dir
       end
     end

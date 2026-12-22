@@ -187,6 +187,51 @@ module MB
       # in keys and move into the session's; older mb-sound refuses `key`
       # in sets, and older sets start in whatever key the session has.
       #
+      # Format 33 (live knobs M3b, his K14, 2026-12-19: "the saved document
+      # prints each value's definition (what update! set) into the code
+      # and keeps the live value on its knob line"): a set's track code
+      # holds each inner number's definition, and a knob line carries a
+      # track's inner number only where its live value differs (or a
+      # controller, a cable, or a move holds it); a cell without a line
+      # loads at its definition.  Older sets load as before: their code's
+      # numbers the definitions, their knob lines the live values (a set
+      # saved with a designed track had a line for every cell), and the
+      # tracks with inner knob lines open designed.
+      # Format 34 (knobs fixes 2, his hardware test's note 14, 2026-12-20:
+      # a drive following an LFO saved as one sampled number): set
+      # documents hold `turn` lines after the tracks and wires for knobs
+      # following a node (`turn :"wah/lp4/drive", 3.beats.hz.lfo.at(0..1)`;
+      # SetWriter#follow_lines), and such a knob's line holds its
+      # definition or default; older mb-sound refuses `turn` in sets, and
+      # older sets saved the sampled value, which still loads as a value.
+      # Format 35 (knobs fixes 2, his hardware test: "The clip I recorded
+      # from the keyboard UI did not show up in the clips list after
+      # loading the set"): set documents keep the session's captures, each
+      # a clip variable, and a `captures lead_1: lead_1, ...` line puts
+      # them back in `captures`; older mb-sound refuses `captures`, and
+      # older sets had none.
+      # Format 36 (knobs fixes 2, his "sets save their playing state",
+      # 2026-12-20, after his reloaded set played nothing): set documents
+      # end with a `playing :wah, :drums` line naming the tracks playing
+      # when saved (none while a flow plays: the flow is saved); a loaded
+      # set starts nothing until the next start (`play`, `start`, `go`,
+      # NAV Space), which starts them.  Older mb-sound refuses `playing`;
+      # older sets load stopped, as before.
+      # Format 37 (knobs fixes 3, K40 C + E, decided on his delegation
+      # 2026-12-21): a set's knob line for a track's inner cell carries
+      # `written:`, the number the code wrote at that path when it was
+      # saved; a load whose code writes another number there lists the
+      # line and plays the code's number (Session::Container#mismatches).
+      # And inner paths route from names (Session::Container#keys_for:
+      # `lead/filter/cutoff/env/attack`, `drums/kick/mix/resonator.level`,
+      # where the rule before named them by call order, `lead/env/attack`,
+      # `drums/sum[1]/...`).  Older mb-sound refuses `written:`; older sets
+      # load unchecked, their inner paths in knob, wire, assign, and turn
+      # lines, scene and section values, and a library track's `with`
+      # read by the old rule against the loaded build and given their
+      # routes (Container#legacy!, Loader#legacy_paths), so they save again
+      # in the new form.
+      #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
       # table.
@@ -221,6 +266,12 @@ module MB
         29 => :clip_keys,
         30 => :set_keys,
         31 => :entry_variants,
+        32 => :controller_bindings,
+        33 => :saved_definitions,
+        34 => :knob_follows,
+        35 => :set_captures,
+        36 => :playing_state,
+        37 => :route_paths,
       }.freeze
       FORMAT = FORMATS.keys.max
 
@@ -573,6 +624,22 @@ module MB
           nil
         end
 
+        # The console's line after `preset` loads set document +doc+: its
+        # tracks and scenes, and what starts them (his hardware test,
+        # 2026-12-20: "Loaded set hw_test_1: tracks wah", then `play`
+        # said "nothing to start"): the tracks the next start plays, as
+        # saved (format 36), else TransportMethods.what_to_start.
+        def loaded_set_line(doc)
+          arr = doc.session.arrangement
+          scenes = arr.scenes.keys
+          start = arr.start_tracks
+          how = if !start.empty? then "play starts #{start.map(&:inspect).join(', ')}, as saved"
+                elsif doc.form then 'play starts its flow'
+                elsif !arr.tracks.empty? then "stopped: #{TransportMethods.what_to_start(arr).sub(/; or build a flow.*\z/, '')}"
+                end
+          "Loaded set #{doc.name}: tracks #{arr.tracks.keys.join(', ')}#{"; scenes #{scenes.join(', ')}" unless scenes.empty?}#{"; #{how}" if how}"
+        end
+
         # How a document's body reads the knob its header's `knob` line
         # defines as +name+: the bare name, or knob(:"t1/release") for a
         # name that isn't a Ruby identifier (a track's panel knob, a bound
@@ -829,12 +896,26 @@ module MB
       # ... end` on a shelf; see Library::FileLoader) loads like a rack
       # document.  Names resolve through the shelves in search order (see
       # Library.shelves).
+      #
+      # A library entry works as its name (`preset L.set.knobs_test`, as
+      # `preset :knobs_test`); a document's entry loads that very file, even
+      # when another shelf's document of its name comes first.
       def preset(name, trust: nil, session: nil, seeds: :saved, racks: nil, **inputs_and_params)
+        if name.is_a?(Library::Entry)
+          entry = name
+          unless entry.family == :preset
+            raise ArgumentError, "preset loads documents, racks, and library instruments; #{entry.head_path} is a :#{entry.family} entry, used where a #{entry.family} goes"
+          end
+          name = entry.name
+          entry_path = entry.location if entry.location && File.file?(entry.location)
+        end
         # (a take replay keeps what its skipped saves would have written,
         # first in search order, as the save came last: Take::Replay::Saves)
         kept = Take::Replay.saves_for(Session.existing)&.document(name)
         if kept
           path = kept
+        elsif entry_path
+          path = entry_path
         elsif name.to_s.include?('/') || name.to_s.end_with?('.rb')
           path = name.to_s
         else
@@ -864,7 +945,7 @@ module MB
         if doc.kind == :set
           raise ArgumentError, "a set takes no inputs (got #{inputs_and_params.keys.join(', ')})" unless inputs_and_params.empty?
           doc = GraphIO.load(path, trust: trust, session: session || Session.current, seeds: seeds, racks: racks)
-          puts "Loaded set #{doc.name}: tracks #{doc.session.arrangement.tracks.keys.join(', ')}; scenes #{doc.session.arrangement.scenes.keys.join(', ')}#{'; play_form doc.form plays its flow' if doc.form}"
+          puts GraphIO.loaded_set_line(doc)
           return doc
         end
         if doc.rack?

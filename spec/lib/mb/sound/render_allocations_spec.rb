@@ -113,6 +113,21 @@ RSpec.describe('render-path allocations') do
       expect_budget(objects: 40, bytes: 3_500) # (master-ai before alloc-2: 87.9 objects, 4.5 kB; alloc-2: 42.7, 3.2 kB; dropouts-2: 30.7, 2.6 kB)
     end
 
+    # (knobs-fx2-analytics: the console's per-second levels copy each
+    # buffer on the render thread; their worker, drained here between
+    # buffers outside the window, measures elsewhere)
+    it 'a small song with the console\'s per-second levels (Session::AudioStats\' copies)' do
+      start_song
+      stats = MB::Sound::Session::AudioStats.new(channels: 2, sample_rate: session.sample_rate, buffer_size: 128, worker: false)
+      session.instance_variable_set(:@audio_stats, stats)
+      ctx { 1500.times { session.process_buffer; stats.drain } }
+      m = ctx { AllocationBudget.measure(buffers: 200) { session.process_buffer } }
+      puts "\n\e[1m#{RSpec.current_example.description}\e[0m\n#{m.report}" if ENV['ALLOC_REPORT']
+      expect(stats.stats[:dropped]).to eq(0)
+      expect(m.objects_per_buffer).to be <= 40, m.report
+      expect(m.top(30).map(&:first).grep(/audio_stats/)).to be_empty, m.report
+    end
+
     it 'a routed mix: a bus with a reverb, sends, a ducked bass, a master limiter' do
       ctx do
         MB::Sound.bus(:verb) { |sig| sig.reverb(:room, mix: 1) }

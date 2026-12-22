@@ -75,11 +75,14 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       expect(s.knob_named(:"lead/filter/drive/lfo.amount").value).to eq(6.0)
     end
 
-    it 'refuses mute and unmute on a cable path with what works now, leaving the cable on' do
+    # (M1a refused these until M4 built them: cable_mute_spec.rb)
+    it 'mutes and unmutes the cable a cable path names, never a player of that name that never starts' do
       s = designed
       run(s) { wire :"lead/cutoff", 0.3.hz.lfo, 1.oct }
-      expect { run(s) { mute :"lead/cutoff/lfo" } }.to raise_error(ArgumentError, /cables don't mute yet; unwire :"lead\/cutoff\/lfo" removes it, and compare :lead switches live cables off/)
-      expect { run(s) { unmute :"lead/cutoff/lfo" } }.to raise_error(ArgumentError, /cables don't unmute yet/)
+      run(s) { mute :"lead/cutoff/lfo" }
+      expect(s.knob_named(:"lead/cutoff").cable(:lfo).on?).to eq(false)
+      expect(s.strip_info[:muted]).to eq([])
+      run(s) { unmute :"lead/cutoff/lfo" }
       expect(s.knob_named(:"lead/cutoff").cable(:lfo).on?).to eq(true)
       expect(s.strip_info[:muted]).to eq([])
     end
@@ -91,7 +94,7 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       run(s) { wire :"pad/f/cutoff", 0.25.hz.lfo, 2.oct }
       s.process_buffer
       code = said { run(s) { ruby :pad } }
-      expect(code).to eq("bg :pad, (C3.saw + E3.saw.named(:sw2)).lp4(400.0).named(:f).at(-18.db)\nwire :\"pad/f/cutoff\", 0.25.hz.lfo, 2.0.oct")
+      expect(code).to eq("bg :pad, (C3.saw + E3.saw.named(:sw2)).lp4(400).named(:f).at(-18.db)\nwire :\"pad/f/cutoff\", 0.25.hz.lfo, 2.0.oct")
 
       # (local variables first, the bg line on the last expression)
       run(s) { a = MB::Sound::C3.saw.lp4(900); bg :dly, (a + a.delay(0.1)).at(-18.db) }
@@ -139,19 +142,23 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       s = designed
       expect { run(s) { turn :"lead/cutof", 900.hz } }.to raise_error(ArgumentError) { |e|
         expect(e.message).to start_with('No knob :"lead/cutof" (:lead has ')
-        expect(e.message).to include('knobs :lead lists them')
+        expect(e.message).to include('knobs :lead, :all lists them') # (its inner numbers too: live knobs M3b)
         expect(e.message).not_to include('knobs: :"lead/wave1"')
       }
       t = live_session
       run(t) { bg :pad, (MB::Sound::C3.saw + MB::Sound::E3.saw.named(:sw2)).lp4(1200).named(:f).at(-18.db) }
       t.process_buffer
-      expect { run(t) { turn :"pad/sw2/frequency", 330 } }.to raise_error(ArgumentError, /\ANo knob :"pad\/sw2\/frequency" \(:pad's knobs: :"pad\/f\/cutoff", :"pad\/f\/resonance", :"pad\/f\/drive"\)\z/)
+      expect { run(t) { turn :"pad/sw2/frequency", 330 } }.to raise_error(ArgumentError, /\ANo knob :"pad\/sw2\/frequency" \(:pad's knobs: :"pad\/f\/cutoff", :"pad\/f\/resonance", :"pad\/f\/drive", :"pad\/f\/input\/saw.level", :"pad\/f\/input\/sw2.level"\)\z/)
+      # (since live knobs M3b each wire into the sum has a level, the named one by its name)
     end
 
     it 'lists a sound\'s or a section\'s knobs with knobs :name' do
       s = designed
-      expect(run(s) { knobs :lead }.keys).to include(:"lead/cutoff", :"lead/filter/drive")
-      expect(run(s) { knobs :lead }.keys).to all(satisfy { |k| k.to_s.start_with?('lead/') })
+      # (the panel first; its inner numbers at the :all zoom, live knobs M3b)
+      expect(run(s) { knobs :lead }.keys).to include(:"lead/cutoff")
+      expect(run(s) { knobs :lead }.keys).not_to include(:"lead/filter/drive")
+      expect(run(s) { knobs :lead, :all }.keys).to include(:"lead/cutoff", :"lead/filter/drive")
+      expect(run(s) { knobs :lead, :all }.keys).to all(satisfy { |k| k.to_s.start_with?('lead/') })
       section = run(s) { knobs :"lead/filter" }
       expect(section.keys).to include(:"lead/filter/cutoff", :"lead/filter/resonance", :"lead/filter/drive", :"lead/filter/cutoff/env.amount")
       expect(section[:"lead/filter/cutoff"]).to start_with('1200.hz (20..20000 exp)')
@@ -218,7 +225,7 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       run(s) { turn :"lead/glide", 1.n32, smooth: 0 }
       s.process_buffer
       expect(s.knob_named(:"lead/fdecay").value).to eq(0.25) # (120 BPM)
-      expect(s.knob_named(:"lead/env/attack").value).to eq(0.0625)
+      expect(s.knob_named(:"lead/filter/cutoff/env/attack").value).to eq(0.0625)
       expect(s.knob_named(:"lead/glide").value).to eq(0.0625)
       expect(s.container?(:lead).to_ruby).to match(/fdecay = param\(:fdecay, \(0\.001\.\.10\.0\)\.at\(0\.25\), curve: :exp,/)
     end

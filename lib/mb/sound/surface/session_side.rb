@@ -48,6 +48,10 @@ module MB
         # in dB.
         LEVEL_FLOOR_DB = -48.0
 
+        # What a take says ran the surface's lines (Take::Line#from; its
+        # gestures' turns, its keys' actions): `# from: surface`.
+        FROM = 'surface'
+
         # +session+: a Session (default: the current one, read at each call).
         def initialize(session = nil)
           @session = session
@@ -324,7 +328,7 @@ module MB
             if binding.entry && !v.nil?
               UI::Inspect.write(session, binding.entry, v)
             else
-              UI.run_line(binding.bind, session)
+              UI.run_line(binding.bind, session, from: FROM)
             end
           end
           kn = binding.bind_knob
@@ -420,7 +424,16 @@ module MB
           # marks it; Session#touched_knobs, the entries' +touched+)
           session.note_touched(k.name) if session.respond_to?(:note_touched)
           v = k.spec.value(pos.to_f.clamp(0.0, 1.0))
-          if build_now?(k.name)
+          build = build_now?(k.name)
+          if k.steps?
+            # (a stepped knob, the init voice's sync: whole steps, past the
+            # midpoint by Spec::STEP_HYSTERESIS before the next; from the
+            # gesture's last step, else the turn waiting to land, else the
+            # knob)
+            from = (build && @build_lock.synchronize { @build_moves[k.name] }) || pending_value(k) || k.latest_value
+            v = k.stepped_value(v, from: from)
+          end
+          if build
             @build_lock.synchronize { @build_moves[k.name] = v }
             return v
           end
@@ -435,11 +448,16 @@ module MB
           k = session.knob_named(name)
           full = k&.name || name
           v = @build_lock.synchronize { @build_moves.delete(full) }
+          # (a build knob's gesture that ends where it is, or where its turn
+          # waiting to land puts it: nothing to rebuild, no line; a fader
+          # resting on the init voice's sync between its steps)
+          return nil if v && k && v == (pending_value(k) || k.latest_value)
+
           code = v.nil? ? session.gesture_line(name) : "turn #{full.inspect}, #{UI::TurnGesture.number(v)}"
           return nil unless code
 
           before = k&.latest_value
-          UI.run_line(code, session)
+          UI.run_line(code, session, from: FROM)
           # (a build knob's turn waits for the launch point: #pending_value)
           if v && k && k.latest_value == before
             to = Float(UI::TurnGesture.number(v))
@@ -504,12 +522,15 @@ module MB
         # own.  Read from the knob names, never by walking the graph (the
         # inspector's walk held the GVL up to ~100 ms on a page change,
         # measured beside a playing song).
+        # Not the sound's inner numbers (cells of its nodes: every track's
+        # since live knobs M3b), so macro N stays the panel's Nth knob.
         def macro_knob(track, i)
           t = track.to_sym
           n = -1
-          session.knobs.each_key do |k|
+          session.knobs.each do |k, knob|
             nm = Session::Name[k]
             next unless nm.owner == t && !nm.plain? && !STRIP_LEAVES.include?(nm.leaf)
+            next unless Session::Knobs.panel_knob?(knob)
 
             n += 1
             return k if n == i
@@ -573,7 +594,7 @@ module MB
 
         # Runs console Ruby +code+ as the screen runs a pane's line
         # (journaled where the command is).  Returns its result.
-        def run(code) = UI.run_line(code, session)
+        def run(code) = UI.run_line(code, session, from: FROM)
 
         # The library entry track +track+ plays, or nil.
         def entry(track) = Library::TrackSound.entry(track, session: session)
@@ -622,6 +643,41 @@ module MB
             MB::Sound.audition(e)
             "auditioning #{track}'s preset"
           end
+        end
+
+        # One live cable for the MOD page (live knobs M4): +path+ the
+        # cable's (:"lead/cutoff/lfo", what `mute` and `unwire` take),
+        # +amount+ the name of its amount's knob (what an encoder turns;
+        # nil for a fixed amount), +on+ false while muted or switched off,
+        # +muted+ true while `mute` holds it, +text+ its word and amount in
+        # its units ("lfo 1 oct").
+        Cable = Data.define(:path, :amount, :on, :muted, :text)
+
+        # Every live cable on track +track+'s container (each of its knobs'
+        # cables, in the order the knobs were made, then wired), as Cables;
+        # [] for no such track.
+        def cables(track)
+          c = container(track) or return []
+          c.knobs.flat_map do |k|
+            k.cables.map do |cb|
+              amt = cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil
+              Cable.new(path: Session::Name.join(k.name, cb.name), amount: amt, on: cb.on?, muted: cb.muted?, text: "#{cb.name} #{cb.amount_text}")
+            end
+          end
+        rescue StandardError
+          []
+        end
+
+        # The amount a cable patched from the unit starts at on knob +name+
+        # (live knobs M4; the encoder then turns it), as Ruby: an octave on
+        # a frequency, else a quarter of the knob's range.
+        def cable_amount(name)
+          k = session.knob_named(name) or return '1'
+          return '1.oct' if Param.implied_unit(k.spec, k.name) == 'Hz'
+
+          r = k.spec.range
+          span = r.is_a?(Range) && r.begin.is_a?(Numeric) && r.end.is_a?(Numeric) ? (r.end - r.begin).to_f.abs : 1.0
+          RubyValue.number(span / 4.0)
         end
 
         # Actions of DESIGN's keys that have nothing to act on for track

@@ -50,7 +50,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
 
   def rms_db(x) = 20 * Math.log10(Math.sqrt((x**2).mean) + 1e-30)
 
-  it 'carries a bound literal\'s rebuild mid-note: the same samples as no rebuild, bit for bit' do
+  it 'carries a bound literal\'s rebuild mid-note: the same samples as no rebuild, bit for bit', every_track: false do
     plain, = play
     bound, plan = play(->(_) { MB::Sound.bind(:lead, lp4: :resonance) })
     expect(plan).to be_full
@@ -66,7 +66,7 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
   # before the bar landed only the first; the second was planned against
   # the graph the first replaces, and Session#add_now drops a rebuild whose
   # graph is gone): the second follows the first, carrying from it.
-  it 'lands both of two rebuilds queued for one launch point, carrying through both bit for bit' do
+  it 'lands both of two rebuilds queued for one launch point, carrying through both bit for bit', every_track: false do
     plain, = play
     knobs = nil
     both, plan = play(->(s) {
@@ -130,7 +130,9 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
   # 2026-10-30: "Immediately or within 1 beat if working on sound design")
   describe 'timing in sound design' do
     # The frame where the rebuild +act+ (run after 3200 frames) swapped,
-    # in a Session playing CARRY_LEAD, designing it if +design+.
+    # in a Session playing CARRY_LEAD, designing it if +design+ (from the
+    # start: designing a playing track rebuilds it to open its inner
+    # parameters, which lands before +act+).
     def swap_frame(act, design:)
       MB::Sound.rewind
       out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
@@ -138,8 +140,9 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
       MB::Sound::Session.with_context(session: s) do
         MB::Sound.track(:lead, &CARRY_LEAD)
         MB::Sound.bg(:lead, CARRY_CLIP)
-        s.process_buffer while s.frame < 3200
         MB::Sound::UI::Design.open(:lead) if design
+        s.process_buffer while s.frame < 3200
+        s.instance_variable_set(:@last_carry, nil)
         act.call(s)
         s.process_buffer while s.frame < 100_000 && s.last_carry.nil?
         entry = s.journal.entries.reverse.find { |e| e.kind == :bg && e.subject == :lead }
@@ -150,12 +153,15 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
       s&.close
     end
 
-    it 'lands a fully carried bind on the next buffer while the track is designed, else at its launch point' do
-      bind = ->(_) { MB::Sound.bind(:lead, lp4: :resonance) }
-      frame, plan = swap_frame(bind, design: true)
+    it 'lands a fully carried rebuild on the next buffer while the track is designed, else at its launch point', every_track: false do
+      # (designing a playing track rebuilds it to open its inner parameters,
+      # fully carried, on the next buffer; a bind is then refused: its
+      # numbers turn already)
+      redefine = ->(_) { MB::Sound.track(:lead, &CARRY_LEAD) }
+      frame, plan = swap_frame(redefine, design: true)
       expect(plan).to be_full
       expect(frame).to eq(3200) # (the next buffer)
-      frame, = swap_frame(bind, design: false)
+      frame, = swap_frame(->(_) { MB::Sound.bind(:lead, lp4: :resonance) }, design: false)
       expect(frame).to eq(CARRY_SWAP)
     end
 
@@ -312,6 +318,43 @@ RSpec.describe(MB::Sound::Session::Carry, :aggregate_failures) do
     fixed = src.scan(/(@\w+) = .* unless @grid_started$/).flatten.map(&:to_sym).uniq
     expect(fixed).to include(:@exact_lanes, :@grid_offset)
     expect(fixed - MB::Sound::Session::Carry::SYNTH_STATE).to eq([])
+  end
+
+  # (SessionFuzz seed 331786: a lane asleep at the rebuild woke on the new
+  # graph's first block, because its sleep's stream generation was the old
+  # source's, 2 after a clip swap, and the new source's start made 1; its
+  # paused free-running oscillators ran on from the landing, so the next
+  # note started at another phase.  In the seed it was every track's glide
+  # time cell, which plans since knobs-glide-plan; glide times from note
+  # lengths (:length) still aren't planned, so here the lane may sleep.)
+  it 'keeps a lane asleep across a rebuild after a clip swap, bit for bit at its next note' do
+    patch = ->(c) { c.synth(voices: 1) { |v| v.hz.glide(:length, legato: true).sine.free(true) * v.amp_env(0.002, 0.05, 0.6, 0.02) } }
+    later = MB::Sound.seq(MB::Sound::R.n2, MB::Sound::E3.n8, MB::Sound::R.n4.d).loop
+    runs = [nil, CARRY_REBUILD].map do |act|
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      MB::Sound::Session.with_context(session: s) do
+        MB::Sound.track(:lead, &patch)
+        MB::Sound.bg(:lead, MB::Sound.seq(MB::Sound::R.n2, MB::Sound::C3.n8, MB::Sound::R.n4.d).loop)
+      end
+      s.process_buffer while s.frame < 3200
+      MB::Sound::Session.with_context(session: s) { MB::Sound.swap(:lead, later) } # (lands at bar 2:1)
+      s.process_buffer while s.frame < 100_000
+      MB::Sound::Session.with_context(session: s) { act.call(s) } if act # (lands at bar 3:1, asleep)
+      s.process_buffer while s.frame < 288_000
+      if act
+        expect(s.last_carry).to be_full
+        synth = MB::Sound::Session::Carry.graph_nodes(s.ui_graphs.fetch(:lead).instance_variable_get(:@nodes)).grep(MB::Sound::Synth).first
+        expect(synth.instance_variable_get(:@skippable)).to eq([true]) # (or the lane never sleeps: not this case)
+      end
+      Numo::DFloat.cast(out.captured[0])[0...288_000]
+    ensure
+      s&.close
+    end
+    expect(runs[0][240_000...246_000].abs.max).to be > 0.1 # (the note after the rebuild)
+    expect(runs[1]).to eq(runs[0])
   end
 
   # (ux-notes-1, the maintainer's note of 2026-10-31: "now the clip is

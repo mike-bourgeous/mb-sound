@@ -87,6 +87,28 @@ RSpec.describe('set documents', :aggregate_failures) do
     text.sub(/saved: "[^"]*"/, '')
   end
 
+  # knobs fixes 2: in a track's build sums are strips, and an offset added
+  # after a strip's wires printed as `+ 0` (the writer read a Mixer's
+  # constant), so re-saving night_bus and tunnel_vision lost `sig4 + 1` and
+  # `lfo * 1.5 + 3.5`
+  it 'saves an offset added or subtracted after a sum in a track' do
+    s = session
+    within(s) {
+      MB::Sound.track(:t, MB::Sound.seq(MB::Sound::C3, MB::Sound::G3).n4.loop) { |c|
+        c.synth(voices: 2) { |v|
+          lfo = v.lfo(1.n16)
+          v.hz.saw * (v.velocity * 4 + lfo * 1.5 + 3.5) * (v.velocity + v.number * 0.01 - 0.25) * 0.01
+        }
+      }
+    }
+    2.times { s.process_buffer }
+    text = io.dump(s.arrangement, name: 'sums')
+    expect(text).to include('(sig * 4 + lfo * 1.5 + 3.5) * (sig + v.number * 0.01 - 0.25) * 0.01')
+    loaded = session
+    io.load(text, session: loaded)
+    expect(stable(io.dump(loaded.arrangement, name: 'sums'))).to eq(stable(text))
+  end
+
   it 'saves a set as its console commands' do
     s = session
     within(s) { MB::Sound.seed(3); MB::Sound::GraphIOSetSpec.build }
@@ -210,6 +232,15 @@ RSpec.describe('set documents', :aggregate_failures) do
     expect(RecipeHelpers.max_diff(ref, got)).to eq(0)
   end
 
+  # The M3 UX test: a set with no scenes printed "scenes " with nothing
+  # after it.
+  it 'leaves the scenes out of a loaded set\'s inspect when it has none' do
+    a = session
+    within(a) { MB::Sound.track :drone, 55.hz.triangle.at(-24.db) }
+    doc = io.load(io.dump(a.arrangement, name: 'bare'), session: session)
+    expect(doc.inspect).to eq('#<GraphIO::Document "bare" set: tracks drone>')
+  end
+
   # fixes-15 (the maintainer's 2026-11-16 note: a second demo raised a
   # NoMethodError from Knob::Spec#clamp): knob lines loaded into a session
   # that has those knobs give them their new ranges and typed values, read
@@ -234,7 +265,9 @@ RSpec.describe('set documents', :aggregate_failures) do
   # fixes-16: a knob following another holds the float32 value its buffer
   # read, which lands just past a range end without an exact float32
   # ((-0.3..0.3).at(0.30000001192092896)); the saved line failed to load.
-  # Declarations print values limited to their range.
+  # Declarations print values limited to their range.  Since format 34
+  # (knobs fixes 2, his note 14) the follow saves as its turn line and the
+  # knob line holds the knob's default, so the loaded knob follows again.
   it 'saves a knob following another at its range ends so that it loads' do
     [[-0.3, -0.3..0.3], [0.3, -0.3..0.3], [0.1, 0.0..0.1]].each do |at, range|
       s = session
@@ -245,10 +278,12 @@ RSpec.describe('set documents', :aggregate_failures) do
       }
       4.times { s.process_buffer }
       text = io.dump(s.arrangement, name: 'k')
-      expect(text).to include("knob :dst, (#{range}).at(#{at})")
+      expect(text).to include("knob :dst, (#{range}).at(0")
+      expect(text).to include("\nturn :dst, :src\n")
       loaded = session
       expect { io.load(text, session: loaded) }.not_to raise_error
-      expect(loaded.knobs[:dst].value).to eq(at)
+      loaded.process_buffer
+      expect(loaded.knobs[:dst].value).to be_within(1e-6).of(at)
     end
   end
 
@@ -714,9 +749,42 @@ RSpec.describe('set documents', :aggregate_failures) do
     }
     b = session
     doc = nil
-    within(b) { expect { doc = MB::Sound.preset(:gig) }.to output(/Loaded set gig: tracks bass, lead, drone; scenes intro, drop; play_form doc.form/).to_stdout }
+    within(b) { expect { doc = MB::Sound.preset(:gig) }.to output(/Loaded set gig: tracks bass, lead, drone; scenes intro, drop; play starts its flow\n/).to_stdout }
     expect(doc.session).to equal(b)
     expect(io.parse(path).kind).to eq(:set)
+
+    # (hardware test 2 of live knobs M4: `preset L.set.knobs_test` raised
+    # NoMethodError to_sym; `load L.set.knobs_test`, Ruby's Kernel#load,
+    # raised a TypeError with no hint)
+    entry = MB::Sound::L.set.gig
+    expect(entry).to be_a(MB::Sound::Library::Entry)
+    c = session
+    within(c) { expect { doc = MB::Sound.preset(entry) }.to output(/Loaded set gig: tracks bass, lead, drone/).to_stdout }
+    expect(doc.session).to equal(c)
+    expect { MB::Sound.preset(MB::Sound::L.fx.reverb.hall) }.to raise_error(ArgumentError, /preset loads documents, racks, and library instruments; L\.fx\.hall is a :reverb entry, used where a reverb goes/)
+    e = (MB::Sound.module_eval('load MB::Sound::L.set.gig') rescue $!)
+    expect(e).to be_a(TypeError)
+    expect(MB::Sound::ErrorFormat.summary(e)).to include("did you mean preset L.set.name (preset loads a library entry: sets, graphs, racks; load is Ruby's own file loader)")
+  end
+
+  it 'saves sets with set.save :name, as save :name, set does' do
+    dir = File.dirname(tmp_path('presets/x'))
+    FileUtils.mkdir_p(dir)
+    allow(io).to receive(:presets_dir).and_return(dir)
+    allow(io).to receive(:user_presets_dir).and_return(dir)
+    MB::Sound::Library.reload!
+    a = session
+    paths = []
+    within(a) {
+      MB::Sound::GraphIOSetSpec.build(drums: false)
+      expect { paths << MB::Sound.set.save(:gig_a, about: 'one') }.to output(/Saved gig_a to .*gig_a.mbg.rb/).to_stdout
+      expect { paths << MB::Sound.save(:gig_b, MB::Sound.set, about: 'one') }.to output(/Saved gig_b to .*gig_b.mbg.rb/).to_stdout
+      # (it never replaces a preset, as save doesn't)
+      expect { expect(MB::Sound.set.save(:gig_a)).to eq(nil) }.to output(/gig_a/).to_stderr
+    }
+    # (the saved: times may straddle a second under load: spec:quick on
+    # knobs-fx2-sums, 20:13:59 and 20:14:00)
+    expect(stable(File.read(paths[0]).gsub('gig_a', 'gig_b'))).to eq(stable(File.read(paths[1])))
   end
 
   it 'has console names that collide with nothing' do

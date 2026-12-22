@@ -215,7 +215,7 @@ RSpec.describe('every track a container (live knobs M1b)', :aggregate_failures) 
 
     it 'refuses a with naming a path the entry does not have, with the paths it has' do
       s = session
-      expect { run(s, 'track :t, EVERY_RIFF, L.inst.init.with(filter: { drve: 6.db })') }.to raise_error(ArgumentError, /filter: \{ drve: \}.*filter\/drive/m)
+      expect { run(s, 'track :t, EVERY_RIFF, L.inst.init.with(filter: { drve: 6.db })') }.to raise_error(ArgumentError, /filter: \{ drve: \}.*did you mean filter: \{ drive: \}/m)
       expect { MB::Sound::L.inst.init.with(cutof: 900.hz) }.to raise_error(ArgumentError, /cutoff/)
       expect { MB::Sound::L.inst.init.with(filter: { drive: 6.db }).call(EVERY_RIFF) }.to raise_error(ArgumentError, /a track holds/)
     end

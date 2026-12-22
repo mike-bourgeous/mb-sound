@@ -59,13 +59,13 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       c = s.container?(:lead)
       paths = c.entries.keys
       expect(paths).to include(:"filter/drive", :"filter/cutoff", :"filter/cutoff/env.amount", :"filter/cutoff/keytrack.amount",
-                               :"env/attack", :"env/sustain", :"amp_env/release", :cutoff, :glide)
+                               :"filter/cutoff/env/attack", :"filter/cutoff/env/sustain", :"amp_env/release", :cutoff, :glide)
       expect(c.entry(:"filter/cutoff").knob.name).to eq(:"lead/cutoff") # (the panel's knob: one cell)
       expect(c.entry(:"filter/cutoff/env.amount").knob.name).to eq(:"lead/fenv")
       expect(s.knob_named(:"lead/filter/drive").cell).to have_attributes(kind: :named, written: 0.0, defined: 0.0)
-      expect(s.knob_named(:"lead/env/attack").cell.kind).to eq(:role)
+      expect(s.knob_named(:"lead/filter/cutoff/env/attack").cell.kind).to eq(:role)
       expect(s.param_knob(:"lead/filter/cutoff")).to equal(s.knob_named(:"lead/cutoff"))
-      expect(s.param_knob(:"lead/env[0]/attack")).to equal(s.knob_named(:"lead/env/attack"))
+      expect(s.param_knob(:"lead/env[0]/attack")).to equal(s.knob_named(:"lead/filter/cutoff/env/attack"))
       expect { s.param_knob(:"lead/filter/drve") }.to raise_error(ArgumentError, /filter\/drive/)
     end
 
@@ -102,17 +102,25 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       expect(split.entry(:"lp4/resonance").knob).to equal(s.knob_named(:"split/lp4/resonance"))
     end
 
-    it 'refuses a lane of another shape (build order is identity)' do
+    # (build order is identity: every track's inner numbers are cells
+    # since M3b, so a voice of another shape keeps its numbers rather than
+    # refusing the track; voice 0's turn)
+    it 'leaves a lane of another shape its numbers, and plays the track' do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
-      s.container_track!(:odd)
-      expect {
-        run(s) { track(:odd) { |clip| synth(clip, voices: 2) { |v, i| i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) } } }
-      }.to raise_error(/voice 1 builds other parameters/)
+      run(s) { track(:odd) { |clip| synth(clip, voices: 2) { |v, i| i == 0 ? v.hz.saw.lp4(800) : v.hz.saw.lp4(800).lp4(900) } }; bg :odd, CONTAINER_RIFF }
+      2.times { s.process_buffer }
+      k = s.knob_named(:"odd/lp4/cutoff")
+      expect(k&.cell).not_to be_nil
+      lp4s = s.container?(:odd).entry(:"lp4/cutoff").nodes.map(&:first)
+      expect(lp4s).not_to be_empty
+      expect(lp4s.map { |n| n.cell_of(:cutoff) }.uniq).to eq([k])
+      expect(s.knob_named(:"odd/lp4[1]/cutoff")).to be_nil # (voice 1's second lp4: no path)
     end
 
-    # (every track is a container since M1b: its panel is its knobs)
-    it 'leaves tracks nobody designs as they were: inner numbers stay numbers' do
+    # (every track is a container since M1b: its panel is its knobs; with
+    # Containers.every_track off, M1b's rule: no inner cells undesigned)
+    it 'leaves tracks nobody designs as they were: inner numbers stay numbers', every_track: false do
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false)
       @sessions << s
       run(s) { track :plain, CONTAINER_RIFF, :init; bg :plain }
@@ -241,8 +249,8 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
       expect(s.knob_named(:"lead/filter/drive").value).to eq(2.0)          # named: kept
       expect(s.knob_named(:"lead/cutoff").cable(:lfo)).not_to be_nil       # the cable's target stays
       s.process_buffer
-      expect(s.knob_named(:"lead/env/attack").value).to eq(0.002)          # unnamed: fresh, listed
-      expect(lines.join("\n")).to include('lead/env/attack', 'turn :"lead/env/attack", 0.01')
+      expect(s.knob_named(:"lead/filter/cutoff/env/attack").value).to eq(0.002)          # unnamed: fresh, listed
+      expect(lines.join("\n")).to include('lead/filter/cutoff/env/attack', 'turn :"lead/filter/cutoff/env/attack", 0.01')
       expect(s.knob_named(:"lead/filter/cutoff/keytrack.amount").value).to eq(0.6)
       lines.clear
       run(s) { instance_eval(changed) }
@@ -293,6 +301,36 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
           expect(kept).to eq(k.cell.kept?), "round #{round}: #{name} (#{k.cell.kind}) #{kept ? 'kept' : 'dropped'}"
         end
       end
+    end
+  end
+
+  describe 'a time of 0 s in the code (knobs-fixes-1, his "attack curve jumps too quickly at the start from the kronos control")' do
+    it 'keeps the attack knob exponential from 0.1 ms, holding the code\'s 0 exactly, and ramps out of it without NaN' do
+      MB::Sound.rewind
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      @sessions << s
+      run(s) { track :lead, CONTAINER_RIFF, MB::Sound::L.inst.jungle_keys; design :lead }
+      s.process_buffer while s.frame < 1600
+      k = s.knobs[:"lead/env/attack"]
+      expect(k.value).to eq(0.0) # (the code's adsr(0, ...))
+      expect(k.spec.curve).to eq(:exp)
+      expect(k.spec.range.begin).to be <= 0.0001
+      expect(k.spec.position(k.value)).to eq(0.0)
+      # (a 7-bit slider: its first steps stay short; widened to 0..10 s
+      # linear, the first was 79 ms and the 13th a second)
+      expect(k.spec.value(1 / 127.0)).to be < 0.001
+      expect(k.spec.value(13 / 127.0)).to be < 0.0005
+      expect(k.spec.value(64 / 127.0)).to be_between(0.01, 0.1)
+      # (a turn glides out of 0 on the knob's curve: no NaN reaches the voice)
+      p = described_class.widened(MB::Sound::Envelope.declared[:attack].param.with(name: :x), 0.0)
+      x = s.knob(:"x/attack", nil, param: p.with(name: :"x/attack"))
+      r = x.get_sampler
+      x.set(0.5, frame: 0)
+      buf = r.sample(800)
+      expect(buf.to_a.none?(&:nan?)).to eq(true)
+      expect(buf[0]).to be_within(1e-4).of(0.0001)
+      expect(buf[-1]).to eq(0.5)
     end
   end
 

@@ -2,6 +2,7 @@ require 'json'
 require 'fileutils'
 require 'time'
 
+require_relative 'internal'
 require_relative 'dropout_probe/analysis'
 require_relative 'dropout_probe/report'
 require_relative 'dropout_probe/gc_log'
@@ -343,7 +344,7 @@ module MB
       # Writes the JSON log, the CSV of dropouts, and the report text.
       def save
         p = paths
-        FileUtils.mkdir_p(File.dirname(p[:json]))
+        Internal.mkdir_p(File.dirname(p[:json]))
         r = Report.new(self)
         File.write(p[:json], JSON.pretty_generate(r.to_h) + "\n")
         File.write(p[:csv], r.csv)

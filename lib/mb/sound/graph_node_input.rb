@@ -52,18 +52,15 @@ module MB
       # Lists the graph's nodes (with Tees) for Session::Strip#graph_node_set
       # on the thread that builds the graph (Session#add), so the render
       # thread doesn't walk a new scene's graphs while they wait to land
-      # (alloc-2).  Kept as [structure, [nodes, ids]] for the
+      # (alloc-2).  Kept as a GraphNode::NodeSet for the
       # GraphNode.structure_changes count it was listed at.
-      def prime_node_set(nodes = nil, structure = GraphNode.structure_changes)
-        nodes ||= graph(include_tees: true)
-        GraphNode.watch_structure(nodes)
-        ids = {}
-        nodes.each { |n| ids[n.__id__] = true }
-        @node_set = [structure, [nodes, ids]].freeze
+      def prime_node_set(structure = GraphNode.structure_changes)
+        @node_set = [structure, GraphNode::NodeSet.of(self, refs: true)].freeze
         nil
       end
 
-      # The [nodes, ids] #prime_node_set listed, if listed at +structure+.
+      # The GraphNode::NodeSet #prime_node_set listed, if listed at
+      # +structure+.
       def primed_node_set(structure)
         s = @node_set
         s && s[0] == structure ? s[1] : nil
@@ -81,10 +78,11 @@ module MB
       # the graph: #synths, nodes' #prime_render (e.g. Drums::Voice), and #prime_node_set (alloc-2).
       def prime
         structure = GraphNode.structure_changes
-        nodes = graph(include_tees: true)
+        set = GraphNode::NodeSet.of(self, refs: true)
+        nodes = set.nodes
         @synths ||= nodes.grep(MB::Sound::Synth).freeze
         nodes.each { |n| n.prime_render if !n.equal?(self) && n.respond_to?(:prime_render) }
-        prime_node_set(nodes, structure)
+        @node_set = [structure, set].freeze
         nil
       end
 

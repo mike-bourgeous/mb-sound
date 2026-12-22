@@ -6,7 +6,8 @@ module MB
       # the painter thread by Poll from public APIs that never take the
       # render lock.  Frozen plain data.
       Slow = Data.define(:tracks, :scenes, :scene, :queued, :recording, :armed, :form, :knob_specs, :buses, :routes, :landed, :clips, :midi,
-                         :matrix, :racks, :clocks, :inspector, :render_source, :cue_heard, :stopped, :build_knobs, :knob_users, :editor) do
+                         :matrix, :racks, :clocks, :inspector, :render_source, :cue_heard, :stopped, :build_knobs, :knob_users, :editor,
+                         :inner_knobs) do
         # (The fields ux-1 r3 added default to empty: +buses+ BusInfos,
         # +routes+ (player => { to:, send: { bus => level } }), +landed+
         # LandedInfos (newest last), +clips+ ClipInfos, +midi+ a MidiInfo;
@@ -23,10 +24,12 @@ module MB
         # +knob_users+ { player name => [knob names] } the knobs each
         # player's graph reads (Session#knob_readers) with the build knobs
         # each track's patch read; clip-editor-1: +editor+ an EditorInfo
-        # while a pane needs :edit, else nil)
+        # while a pane needs :edit, else nil; live knobs M3b: +inner_knobs+
+        # the names of the tracks' inner numbers, cells, which the knobs
+        # pane leaves out at its first zoom)
         def initialize(tracks:, scenes:, scene:, queued:, recording:, armed:, form:, knob_specs:, buses: [].freeze, routes: {}.freeze,
                        landed: [].freeze, clips: [].freeze, midi: nil, matrix: nil, racks: [].freeze, clocks: [].freeze, inspector: nil, render_source: nil,
-                       cue_heard: false, stopped: [].freeze, build_knobs: [].freeze, knob_users: {}.freeze, editor: nil)
+                       cue_heard: false, stopped: [].freeze, build_knobs: [].freeze, knob_users: {}.freeze, editor: nil, inner_knobs: Set.new.freeze)
           super
         end
 
@@ -224,10 +227,13 @@ module MB
       # snapshot, read without a lock; nil without a Session);
       # midi-events-1: +midi_log+ (a MidiLogView on the Session's MIDI log,
       # the same object every snapshot; nil without a Session).
+      # knobs-fixes-1: +learning+ (the knob a learn waits for, a Symbol, or
+      # nil: the status row shows it while it waits).
       Snapshot = Data.define(
         :seq, :time, :frame, :pos, :bar, :beat, :bpm, :bar_length, :playing, :paused,
         :sample_rate, :buffer_size, :load, :load_max, :parts, :master, :scope,
-        :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding, :queue, :queue_base, :midi_chart, :midi_log
+        :underruns, :knobs, :slow, :latency, :bus_levels, :send_levels, :notes, :sounding, :queue, :queue_base, :midi_chart, :midi_log,
+        :learning
       ) do
         # Defaults for every field (a stopped transport at bar 1).
         def self.defaults
@@ -236,6 +242,7 @@ module MB
             sample_rate: 48000, buffer_size: 800, load: nil, load_max: nil, parts: [].freeze, master: nil, scope: nil,
             underruns: nil, knobs: [].freeze, slow: Slow.empty, latency: 0.0,
             bus_levels: nil, send_levels: nil, notes: [].freeze, sounding: nil, queue: nil, queue_base: nil, midi_chart: nil, midi_log: nil,
+            learning: nil,
           }
         end
 
@@ -700,7 +707,8 @@ module MB
             sounding: nil,
             queue: queue_base && out.queue_limit, queue_base: queue_base,
             midi_chart: session.respond_to?(:midi_chart) ? session.midi_chart : nil,
-            midi_log: midi_log_view(session)
+            midi_log: midi_log_view(session),
+            learning: session.respond_to?(:controls) ? session.controls.learning : nil
           )
         end
 

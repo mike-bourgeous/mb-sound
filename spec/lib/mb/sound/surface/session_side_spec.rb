@@ -113,8 +113,11 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       MB::Sound.level(:bass, -6.db)
     end
     side = described_class.new(s)
-    own = s.knobs.keys.select { |k| MB::Sound::Session::Name[k].owner == :bass && !described_class::STRIP_LEAVES.include?(MB::Sound::Session::Name[k].leaf) }
+    own = s.listed_knobs.keys.select { |k| MB::Sound::Session::Name[k].owner == :bass && !described_class::STRIP_LEAVES.include?(MB::Sound::Session::Name[k].leaf) }
     expect(own).not_to be_empty
+    # (not its inner numbers, cells, every track's since live knobs M3b:
+    # macro N stays the panel's Nth knob)
+    expect(s.knobs.keys.grep(%r{\Abass/\w+(\[\d+\])?/})).not_to be_empty
     expect((0...own.length).map { |i| side.macro_knob(:bass, i) }).to eq(own)
     expect(side.macro_knob(:bass, own.length)).to be_nil
     expect(side.macro_knob(:nothing, 0)).to be_nil
@@ -449,7 +452,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
         # (surface-friction-2: a :rebuild literal without its knob yet binds
         # on its first touch, *; phases last on their page)
         source: ['mix*', 'detune*', 'glide', 'spread*', 'count#', 'layout#', 'normalize#', 'detune_mode#', 'saw phase*', 'unison phase#'],
-        amp: %w[attack* decay* sustain* release* gm#],
+        amp: %w[attack decay sustain release gm#], # (cells, live without a bind: every track's inner numbers are, live knobs M3b)
         # (live-params-2: filter types and in-place switches are plumbing,
         # no longer entries)
         fx: ['lowpass cutoff', 'lowpass quality*', 'sweep', 'highpass cutoff*', 'highpass quality*', 'amount*']
@@ -909,19 +912,21 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       now = [100.0]
       said = []
       model, _side, mapper = design_mapper(s, :bass, said, now)
-      expect(mapper.columns.first(3).map { _2 }).to eq(['sine phase*', 'saw phase*', nil])
+      # (the saw's row first since every track's inner numbers are cells:
+      # the sine's level on the sum is a cell, its row after; live knobs M3b)
+      expect(mapper.columns.first(3).map { _2 }).to eq(['saw phase*', 'sine phase*', nil])
 
       gesture(s, model, mapper, now, 1, [0.3])
       expect(said.grep(/is knob :"bass\/phase"/).length).to eq(1)
       run(s, 40) # (the rebuild lands)
       mapper.send(:refresh)
-      # (the saw's phase stays: its would-be knob's name was the bound one's)
-      expect(mapper.columns.first(3).map { _2 }).to eq(['sine phase~', 'saw phase*', nil])
+      # (the sine's phase stays: its would-be knob's name was the bound one's)
+      expect(mapper.columns.first(3).map { _2 }).to eq(['saw phase~', 'sine phase*', nil])
       gesture(s, model, mapper, now, 2, [0.6])
-      expect(said.grep(/is knob :"bass\/saw_phase"/).length).to eq(1)
+      expect(said.grep(/is knob :"bass\/sine_phase"/).length).to eq(1)
       run(s, 40)
       mapper.send(:refresh)
-      expect(mapper.columns.first(2).map { _2 }).to eq(['sine phase~', 'saw phase~'])
+      expect(mapper.columns.first(2).map { _2 }).to eq(['saw phase~', 'sine phase~'])
 
       # (a bound phase is read while the track builds: a gesture is one
       # plain turn at its end, a rebuild, never a ramp it can't take)
@@ -973,16 +978,16 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       end
       gesture.(1, [4915]) # (first touches: both phases bound, rebuilt)
       gesture.(2, [9830])
-      gesture.(2, [6547]) # (the saw phase left at 0.39962 by the hand; its knob 0.3996)
-      expect(s.knob_named(:"bass/saw_phase").value).to eq(0.3996)
+      gesture.(2, [6547]) # (the sine phase, second since live knobs M3b, left at 0.39962 by the hand; its knob 0.3996)
+      expect(s.knob_named(:"bass/sine_phase").value).to eq(0.3996)
       sent.clear
-      gesture.(1, [6554, 7537, 8547]) # (the sine phase: its rebuild lands within the 4 s)
+      gesture.(1, [6554, 7537, 8547]) # (the saw phase: its rebuild lands within the 4 s)
       expect(s.knob_named(:"bass/phase").value).to eq(0.5217)
       expect(sent.select { |id, _| id.to_s.start_with?('fader') }).to eq([])
       expect(sent.map(&:first).uniq).to eq([:encoder1]) # (only the ring following the hand's fader)
     end
 
-    it "keeps a kit's fixed params off the controls, skips its pages with nothing that turns, lists them, and turns the kit's tune" do
+    it "keeps a kit's fixed params off the controls, skips its pages with nothing that turns, lists them, and turns the kit's tune", every_track: false do
       s = session do
         MB::Sound.track(:drums, MB::Sound::L.kit.fit909_kick.tune(-4))
         MB::Sound.bg(:drums, MB::Sound.grid(kick: 'x...x...').loop, on: :now)

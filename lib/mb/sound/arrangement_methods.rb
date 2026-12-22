@@ -76,15 +76,53 @@ module MB
            Internal.user_call?(caller_locations(1, 1).first) && !session.playing_after_queue?(name)
           # (ux-friction-1 round 2: his third take redefined a stopped
           # track's voice and saw only `=> :test`, like round 1's fx)
-          $stdout.puts "\e[2mtrack #{name.inspect}: #{name.inspect} isn't playing, so its new sound plays from its next launch (bg #{name.inspect}, clip, its scene, or launch)\e[0m"
+          # (his hardware test, 2026-12-20: the hint offered `launch`, whose
+          # one-argument form launches the cue; bg :name alone starts it)
+          $stdout.puts "\e[2mtrack #{name.inspect}: #{name.inspect} isn't playing, so its new sound plays from its next launch: #{ArrangementMethods.start_hint(session.arrangement, name)}\e[0m"
         end
         result
       end
       alias define_track track
 
+      # The tracks playing now, or with nothing playing, those the next
+      # start (`play`, `start`, `go`, NAV Space) starts: a loaded set's
+      # tracks as they were playing when it was saved.  Given track names,
+      # the next start with nothing playing starts those (nothing starts
+      # now): the `playing` line a set document ends with (knobs fixes 2,
+      # his "sets save their playing state").  Returns the names.
+      #
+      # Example (bin/sound.rb):
+      #     preset :gig       # Loaded set gig: tracks drums, bass; play starts :drums, :bass, as saved
+      #     playing           # => [:drums, :bass]
+      #     play              # starts them
+      #     playing :drums    # the next play (with nothing playing) starts only :drums
+      def playing(*names)
+        session = Session.current
+        arr = session.arrangement
+        names = names.flatten
+        unless names.empty?
+          arr.start_tracks = names
+          return arr.start_tracks
+        end
+        now = arr.tracks.keys.select { |n| session.playing_after_queue?(n) }
+        now.empty? ? arr.start_tracks : now
+      end
+
+      # How to start stopped track +name+ of +arrangement+: `bg :name
+      # starts it`, and the scenes that play it (`go :drop`), for the hints
+      # after `track` and `fx` on a stopped track and after loading a set.
+      def self.start_hint(arrangement, name)
+        scenes = arrangement.scenes.select { |_, sc| (v = sc.values[name]) && !%i[off cut keep].include?(v) && v != false && !v.is_a?(Numeric) }.keys
+        go = scenes.empty? ? '' : " (or #{scenes.first(3).map { |n| "go #{n.inspect}" }.join(', ')})"
+        "bg #{name.inspect} starts it#{go}"
+      end
+
       # Removes track +name+ from the set: it stops on the next beat (a
       # 5 ms declick, never a long fade) if it plays, its name is free again, and undo puts it back as it was (one undo
-      # step).  Its knobs, level, and routes stay.  A track a scene gives a
+      # step).  Its knobs go with it (their values, cells, and learned or
+      # assigned controllers: undo brings them back too), so a new track of
+      # that name starts from its own; its level, pan, and routes stay.  A
+      # track a scene gives a
       # value, or an armed one, is refused with why.  d in the tracks pane
       # (twice) does it too.
       #
@@ -164,7 +202,7 @@ module MB
           # couldn't tell anything had happened until his next `bg :pluck`)
           tr = arrangement.tracks[name]
           what = tr&.fx ? Arrangement::Fx.label(tr.fx) : 'no effect'
-          $stdout.puts "\e[2mfx #{name.inspect}: #{name.inspect} isn't playing, so #{what} plays from its next launch (bg #{name.inspect}, its scene, or launch)\e[0m" unless Session.current.playing_after_queue?(name)
+          $stdout.puts "\e[2mfx #{name.inspect}: #{name.inspect} isn't playing, so #{what} plays from its next launch: #{ArrangementMethods.start_hint(arrangement, name)}\e[0m" unless Session.current.playing_after_queue?(name)
         end
         result
       rescue Arrangement::Fx::Error => e
@@ -377,8 +415,21 @@ module MB
       # +at:+; see LaunchPoint) over +fade:+ bars.  Muted players sleep
       # (cost no CPU) and come back in time with the timeline.  Returns the
       # change's journal entry (an Array for several names).
+      #
+      # A live cable's path (its knob's path and the cable's word; see
+      # #wire) switches that cable off, fading over one block, its amount
+      # kept (it still turns): `unmute` switches it on again.  One undo
+      # step each, journaled; COMPARE leaves it muted, `revert` removes it
+      # as any live cable, `update!` keeps it muted.  Returns a line.
+      #
+      #     mute :"lead/cutoff/lfo"
+      #     unmute :"lead/cutoff/lfo", on: :bar
       def mute(*names, at: nil, on: nil, in: nil, fade: nil)
         point = LaunchPoint.of(binding) or return nil
+        cables, names = cable_names(names)
+        r = cables.empty? ? nil : cable_command(:mute, cables, point, fade)
+        return r if names.empty? && !cables.empty?
+
         (hint = SidechainMethods.mute_hint(names)) && puts(hint) # (trigger tracks: their level knob)
         strip_command(:mute, names, point, fade: fade)
       end
@@ -487,9 +538,14 @@ module MB
         }
       end
 
-      # Unmutes players (every muted player if none are named).  See #mute.
+      # Unmutes players (every muted player if none are named), or
+      # switches a muted live cable on again.  See #mute.
       def unmute(*names, at: nil, on: nil, in: nil, fade: nil)
         point = LaunchPoint.of(binding) or return nil
+        cables, names = cable_names(names)
+        r = cables.empty? ? nil : cable_command(:unmute, cables, point, fade)
+        return r if names.empty? && !cables.empty?
+
         strip_command(:unmute, names, point, fade: fade)
       end
 
@@ -548,12 +604,26 @@ module MB
       # Undoes the last change (a command, scene launch, mute, ...; or the
       # last +count+) by launching the state from before it, at the next bar
       # by default (+on: :now+ for right away; +on:+, +in:+, and +at:+ as in
-      # LaunchPoint).  Changes that haven't landed
+      # LaunchPoint).  An undo of a turn (or of several knob changes, a
+      # recall, an xfade) lands at once unless given a point, so it never
+      # lands a bar later over what your hands did since.  Changes that haven't landed
       # yet are cancelled instead.  Undo is itself undoable with #redo!.
       # Returns what was undone and where it lands.  Also available as
       # #undo_change.
+      #
+      # Bindings (#learn, #assign, #unassign, #unlearn) are not undo steps:
+      # an undo right after them undoes nothing and says so (unlearn or
+      # unassign takes one back); the next undo reaches the change before.
       def undo(count = 1, at: nil, on: nil, in: nil)
         point = LaunchPoint.of(binding) or return nil
+        skipped = Session.current.binding_changes_since_undo
+        unless skipped.empty?
+          before = Session.current.undo_steps.last
+          return MB::Sound.live_error(ArgumentError.new(
+            "undo: undone nothing: the last changes were bindings (#{skipped.join('; ')}), which undo doesn't step back " \
+            "(unlearn or unassign takes one back)#{"; undo again undoes #{before}" if before}"
+          ))
+        end
         steps = Session.current.undo(count, at: point)
         steps && (steps.length == 1 ? steps.first : steps)
       end
@@ -613,7 +683,6 @@ module MB
       # live, a dim line says so.  Scheduled blocks (a context with a
       # time) skip the check.
       def strip_names_known?(command, names)
-        return false unless cable_mute_refused?(command, names)
         ctx = Session.context
         return true if ctx&.time || ctx&.batch || names.empty?
         session = Session.current
@@ -634,30 +703,24 @@ module MB
         true
       end
 
-      # False (after MB::Sound.live_error naming what works now) if
-      # +command+ is mute or unmute and a name in +names+ is a live
-      # cable's path (:"lead/cutoff/lfo": its knob's path, then the
-      # cable): muting a cable is a later milestone's (M4), and until then
-      # the mute would wait for a player of that name that never starts.
-      def cable_mute_refused?(command, names)
-        return true unless %i[mute unmute].include?(command)
+      # [cable paths, other names] of +names+ given to mute or unmute: a
+      # live cable's path (Session#cable_path?, the test unwire uses; a
+      # String path of a container's too) goes to its cable.
+      def cable_names(names)
         session = Session.current
-        names.each do |n|
-          next unless n.is_a?(Symbol) || n.is_a?(String)
-          nm = Session::Name[n.to_sym]
-          parent = nm.base
-          leaf = nm.leaf
-          owner = nm.owner
-          next if parent.nil? || Session::Name[parent].plain? || !session.container?(owner)
-          k = (session.param_knob(parent) rescue nil) or next
-          path = k.cable(leaf) ? Session::Name.join(k.name, leaf) : n.to_sym
-          MB::Sound.live_error(ArgumentError.new(
-            "#{command} #{n.to_sym.inspect}: cables don't #{command} yet; unwire #{path.inspect} removes it, " \
-            "and compare #{owner.to_sym.inspect} switches live cables off for a listen"
-          ))
-          return false
-        end
-        true
+        names = names.flatten.map { |n| n.is_a?(String) && n.include?('/') && session.container?(Session::Name[n].owner) ? n.to_sym : n }
+        names.partition { |n| session.cable_path?(n) }
+      end
+
+      # `mute`/`unmute` (+kind+) on live cables +paths+ at launch point
+      # +point+: one undo step.  Returns the line (an Array for several).
+      def cable_command(kind, paths, point, fade)
+        raise ArgumentError, "#{kind} #{paths.first.inspect}: a cable fades over one block; fade: is for tracks and players" if fade
+
+        r = session_command(nil, label: "#{kind} #{paths.map(&:inspect).join(', ')}") { |s, time|
+          paths.map { |p| s.cable_on(p, kind == :unmute, at: point.given? ? point : nil, start_time: point.given? ? nil : time) }
+        }
+        r.is_a?(Array) && r.length == 1 ? r.first : r # (nil in a batch: it runs later)
       end
 
       # Runs a hold or unhold command (see #hold) like #strip_command.

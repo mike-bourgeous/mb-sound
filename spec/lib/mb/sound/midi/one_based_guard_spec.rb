@@ -14,6 +14,13 @@ require 'mb/sound/help'
 
 module OneBasedGuard
   NAMES = %i[channel program bank].freeze
+  # Runs the block with a fresh offline Session current, closing it after.
+  def self.in_session
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), channels: 1, realtime: false)
+    MB::Sound::Session.with_context(session: s) { yield s }
+  ensure
+    s&.close
+  end
   # (an output that drops what MIDI::Feedback writes)
   NULL_OUT = Object.new.tap { |o| o.define_singleton_method(:write) { |_m| nil } }
   # (channels also names audio channel counts everywhere; only these
@@ -169,6 +176,11 @@ RSpec.describe('MIDI channels and programs count from 1 (guard)', :aggregate_fai
     path = nil
     file = -> { path ||= MidiWriter.write(tmp_path('one.mid'), tracks: [{ channel: 0, notes: [[0, 480, 60, 100]] }]) }
     {
+      'MB::Sound::Controls::Address#initialize(channel)' => ->(n) { MB::Sound::Controls::Address.new(kind: :cc, number: 1, channel: n) },
+      'MB::Sound::Controls::Address.from(channel)' => ->(n) { MB::Sound::Controls::Address.from(cc: 1, channel: n) },
+      'MB::Sound::Controls::Profile::Builder#control(channel)' => ->(n) { MB::Sound::Controls::Profile::Builder.new.control(:k, role: :panel, kind: :knob, cc: 1, channel: n) },
+      'MB::Sound::KnobMethods#assign(channel)' => ->(n) { OneBasedGuard.in_session { |s| s.knob(:k, 0.5); MB::Sound.assign(:k, cc: 1, channel: n) } },
+      'MB::Sound::Session::ControllerLayer#assign(channel)' => ->(n) { OneBasedGuard.in_session { |s| s.knob(:k, 0.5); s.assign(:k, cc: 1, channel: n) } },
       'MB::Sound::MidiMethods#cc(channel)' => ->(n) { MB::Sound.cc(1, channel: n) },
       'MB::Sound::MIDI::Param::CC#initialize(channel)' => ->(n) { MB::Sound::MIDI::Param::CC.new(1, channel: n) },
       'MB::Sound::MidiMethods#midi_clip(channel)' => ->(n) { MB::Sound.midi_clip(file.call, channel: n) },

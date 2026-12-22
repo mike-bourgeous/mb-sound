@@ -93,7 +93,7 @@ RSpec.describe('MB::Sound::HandTune.save_fit', :aggregate_failures) do
     expect(Dir[File.join(MB::Sound::FitPatch.dir, 'versions', 'lead_fit-*')].map { |f| File.read(f) }).to include(text)
   end
 
-  it 'makes a turned bound number of the code a param where the code writes it' do
+  it 'makes a turned bound number of the code a param where the code writes it', every_track: false do
     lines = { 0 => [SV_TUNE], 10 => ['bind :lead, amp_env: :decay'], 20 => ['turn :"lead/decay", 0.45'], 30 => ['save_fit :lead'] }
     expect { perform(lines, buffers: 40) }.to output(/new params from bound numbers: decay/).to_stdout
     text = File.read(fit_file)

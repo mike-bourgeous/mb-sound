@@ -579,7 +579,9 @@ RSpec.describe(MB::Sound::Plan::LaneGroup) do
         { mode: :lp4 }, { mode: :hp4 }, { mode: :bp2, drive: 2, drive_mode: :input },
         { drive: 1.5, drive_mode: :stages }, { drive: 2, drive_mode: :feedback, clip: :hard },
         { mode: :diode }, { mode: :diode, drive: 2 }, { mode: :diode, drive: 1, drive_mode: :feedback },
-        { self_oscillate: true },
+        { self_oscillate: true }, { drive: 3, drive_mode: :output }, { drive: 3, drive_mode: :bias },
+        { mode: :diode, drive: 3, drive_mode: :output }, { mode: :diode, drive: 3, drive_mode: :bias },
+        { drive_mode: :output, self_oscillate: true },
       ]
       compare_lanes(settings.length) { |i, src|
         cutoff = PlanSpecHelpers::Source.new(seed: i + 2, scale: 1500, offset: 2000)

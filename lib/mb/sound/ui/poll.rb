@@ -124,7 +124,10 @@ module MB
             recording: recording,
             armed: armed,
             form: form_info(arr.playback),
-            knob_specs: knobs.transform_values(&:spec).freeze,
+            # (the panel's: not the tracks' inner numbers, cells, which the
+            # knobs pane leaves to `knobs :name, :all`; live knobs M3b)
+            knob_specs: knobs.select { |_, k| Session::Knobs.panel_knob?(k) }.transform_values(&:spec).freeze,
+            inner_knobs: knobs.filter_map { |n, k| n unless Session::Knobs.panel_knob?(k) }.to_set.freeze,
             buses: bus_infos(s),
             routes: (s.routes.freeze rescue {}.freeze),
             landed: landed,

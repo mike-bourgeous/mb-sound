@@ -4,7 +4,8 @@ module MB
       # Undo and redo for a Session's changes (see Changes): every console
       # command (#bg, #stop, #swap, #resume, #master, #mute, scene launches,
       # ...) is one undo step, and undoing it launches the state from before
-      # it, at the next bar by default (+on: :now+ for right away).  Undo is
+      # it, at the next bar by default (+on: :now+ for right away; a step
+      # that only turned knobs lands at once).  Undo is
       # itself a change, so it is logged, quantized, and redoable.
       #
       # A step whose changes haven't landed yet is cancelled instead (right
@@ -151,7 +152,8 @@ module MB
 
         # Undoes the last undo step (or the last +count+), landing at the
         # launch point (+on:+, +in:+, +at:+; see LaunchPoint; the next bar
-        # by default, +on: :now+ for right away).
+        # by default, +on: :now+ for right away; at once by default for a
+        # step that only turned knobs, see #knob_step?).
         # Returns the steps that redo them (whose labels say what was undone
         # and where it lands), or nil if there is nothing to undo.
         def undo(count = 1, at: nil, on: nil, in: nil, start_time: nil)
@@ -361,8 +363,23 @@ module MB
           # (the launch point: restores land there, and changes issued again
           # whose own time has passed)
           point = nil
-          point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: :bar) }
+          # (a step of knob changes alone, a turn, a recall, an xfade,
+          # lands at once unless the undo names its point: the hands may
+          # have moved the knob since, and a bar later the undo would land
+          # over them; knobs M3b item 9, his answer of 2026-12-19.
+          # Structural steps keep the bar.)
+          # (so does one whose changes are all knobs while nothing plays, a
+          # track given an instrument while stopped: no bar is coming, and
+          # the set saved meanwhile held the undone sound's numbers)
+          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) }) ? :now : :bar
+          point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           time = landed.empty? && !start_time ? nil : point_time.call
+
+          # (the knobs' kinds and ranges first: a value turned back within
+          # the other sound's range was limited to it, acid's decay of 3.5 s
+          # to house_bass's 1 whole note)
+          first_back = step.extras.select { |participant, _, _| participant.is_a?(Container::SoundStep) }
+          first_back.each { |participant, before, _| participant.restore_undo_state(before) }
 
           restores = []
           reissues = step.cancelled ? step.cancelled.dup : []
@@ -403,12 +420,20 @@ module MB
           end
 
           extras = step.extras.map { |participant, before, after|
-            participant.restore_undo_state(before)
+            participant.restore_undo_state(before) unless participant.is_a?(Container::SoundStep)
             [participant, after, before]
           }
 
           label = step.label.start_with?("#{verb == 'undo' ? 'redo' : 'undo'} ") ? step.label.sub(/\A\w+ /, '') : "#{verb} #{step.label}"
           Step.new(label: label, changes: restores, extras: extras, cancelled: waiting.empty? ? nil : waiting, line: Take.current_line_id)
+        end
+
+        # True if +step+ changes knobs and nothing else (turns and their
+        # undos; no Set-level extras, no cancelled changes of other
+        # commands): #revert_step lands it at once by default.
+        def knob_step?(step)
+          !step.changes.empty? && step.extras.empty? && (step.cancelled.nil? || step.cancelled.empty?) &&
+            step.changes.all? { |c| knob_change?(c) }
         end
 
         # The change +c+ is now: itself, or the change an undo or redo

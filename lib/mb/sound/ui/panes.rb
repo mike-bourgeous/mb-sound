@@ -250,7 +250,16 @@ module MB
                 state[:queue] = "#{(s.queue * 1000.0 / s.sample_rate).round} ms".freeze
               end
               x = c.text(x, 0, -'  queue ', :dim)
-              c.text(x, 0, state[:queue], :warn)
+              x = c.text(x, 0, state[:queue], :warn)
+            end
+            # (a learn waiting for a panel control: knobs-fixes-1, a learn
+            # the sound pane's l key started waited unseen)
+            if (l = s.learning)
+              unless state[:learning_of].equal?(l)
+                state[:learning_of] = l
+                state[:learning] = "  learning #{l}".freeze
+              end
+              c.text(x, 0, state[:learning], :warn)
             end
           end
         end
@@ -940,7 +949,7 @@ module MB
 
             state[:snap] = s
             c = turn_line_canvas(c, state) if state[:mode]
-            knobs = state[:track] ? track_list(state, s) : s.knobs
+            knobs = state[:track] ? track_list(state, s) : panel_list(s)
             if knobs.empty?
               c.puts [state[:track] ? "#{state[:track]}: no knobs now (Esc back)" : 'no knobs', :dim]
               return
@@ -965,6 +974,20 @@ module MB
             k = n == 0 ? nil : knobs[state[:pick]]
             note = k ? "#{k.name} (Left Right turn, Enter a value, 0 default)" : 'no knobs'
             out.empty? ? note : [*out, note]
+          end
+
+          # Snapshot +s+'s knobs at the first zoom: not the tracks' inner
+          # numbers (cells, :"bass/lp4/cutoff": every track's since live
+          # knobs M3b; `knobs :bass, :all` lists them), kept while the
+          # snapshot's list is the same.
+          def panel_list(s)
+            inner = s.slow.inner_knobs
+            return s.knobs if inner.empty?
+            c = @panel_list
+            return c[2] if c && c[0].equal?(s.knobs) && c[1].equal?(inner)
+            list = s.knobs.reject { |k| inner.include?(k.name) }.freeze
+            @panel_list = [s.knobs, inner, list]
+            list
           end
 
           # The knobs of track +name+ in snapshot +s+ (KnobValues, in the
@@ -1048,7 +1071,7 @@ module MB
           # all of the snapshot's.
           def listed(state)
             s = state[:snap] or return [].freeze
-            state[:track] ? track_list(state, s) : s.knobs
+            state[:track] ? track_list(state, s) : panel_list(s)
           end
 
           # Knobs.of_track for the state's track, kept while the snapshot's

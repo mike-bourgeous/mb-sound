@@ -105,7 +105,7 @@ enum {
 	OP_MULADD,    // dst, a, b, c          dst = a + b * c (two roundings, as OP_MUL then OP_ADD)
 	OP_MULSADD,   // dst, a, b, sc         dst = a + (float)c * b (as OP_MULS then OP_ADD)
 	OP_BIQUAD,    // dst, a, obj, fc, q, type, sc   dst = Filter::Cookbook (direct form biquad) on a, coefficients per sample as its dynamic kernel (mb_biquad.h; obj: the Cookbook; fc, q: a register or -1 - scalar index; sc: sample rate, dB gain or NaN)
-	OP_FOUR_POLE, // dst, a, obj, fc, res, sc, drv  dst = Filter::FourPole (four-pole or diode ladder) on a (mb_four_pole.h; obj: the Filter::FourPole; fc, res: a register or -1 - scalar index; sc: 14 settings as fast_plan's OP_FOUR_POLE; drv: a live drive register or -1)
+	OP_FOUR_POLE, // dst, a, obj, fc, res, sc, drv  dst = Filter::FourPole (four-pole or diode ladder) on a (mb_four_pole.h; obj: the Filter::FourPole; fc, res: a register or -1 - scalar index; sc: 15 settings as fast_plan's OP_FOUR_POLE; drv: a live drive register or -1)
 	OP_FREQ_SHIFT, // dst, a, obj, hz, mix, sc  dst = GraphNode::FrequencyShifter on a (mb_freq_shift.h; obj: the node's state DFloat, read and written in place; hz, mix: a register or -1 - scalar index; sc: sign, sample rate, M, then the 2 M allpass coefficients)
 	OP_COUNT,
 
@@ -212,10 +212,10 @@ struct four_pole_state {
 	VALUE filter, state;
 	struct mb_fp_args args;
 	_Bool diode, driven;
-	double pi_over_rate, fc_max, inv_drive;
+	double pi_over_rate, fc_max, inv_drive, makeup;
 	struct mb_fp_cache fcc;
 	struct mb_dl_cache dcc;
-	double st[4];
+	double st[5]; // the four stages and the :bias DC blocker's
 	long fk;
 	double last_fc, last_res;
 };
@@ -317,8 +317,8 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 	f->filter = filter;
 	f->state = rb_ivar_get(filter, id_lp_state);
 	Check_Type(f->state, T_ARRAY);
-	if (RARRAY_LEN(f->state) != 4 && RARRAY_LEN(f->state) != 5) {
-		rb_raise(rb_eArgError, "Four-pole state must have four elements (five with the flush grid count)");
+	if (RARRAY_LEN(f->state) < 4 || RARRAY_LEN(f->state) > 6) {
+		rb_raise(rb_eArgError, "Four-pole state must have four elements (five with the flush grid count, six with the :bias DC blocker's)");
 	}
 	double rate = NUM2DBL(rb_ivar_get(filter, id_lp_sample_rate));
 	if (!(rate > 0) || !isfinite(rate)) {
@@ -328,25 +328,27 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 		.rate = rate, .k_max = cfg[0], .comp = cfg[1], .drive = cfg[2],
 		.mix = { cfg[3], cfg[4], cfg[5], cfg[6], cfg[7] },
 		.curve = (int)cfg[8], .drive_mode = (int)cfg[9], .clip = (int)cfg[10], .normalize = (int)cfg[11],
-		.tuning = (int)cfg[13],
+		.tuning = (int)cfg[13], .drive_falls = (int)cfg[14],
 	};
 	f->args = args;
 	f->diode = cfg[12] != 0;
 	if (!isfinite(args.k_max) || !isfinite(args.comp) || !(args.drive >= 0) || !isfinite(args.drive) ||
 			args.curve < FP_CURVE_LINEAR || args.curve > FP_CURVE_SELF_OSC_DB ||
-			args.drive_mode < FP_DRIVE_INPUT || args.drive_mode > FP_DRIVE_FEEDBACK || (f->diode && args.drive_mode == FP_DRIVE_STAGES) ||
+			args.drive_mode < FP_DRIVE_INPUT || args.drive_mode > FP_DRIVE_BIAS || (f->diode && args.drive_mode == FP_DRIVE_STAGES) ||
 			args.clip < FP_CLIP_SOFT || args.clip > FP_CLIP_HARD ||
-			!fp_tuning_valid(args.tuning, f->diode)) {
+			!fp_tuning_valid(args.tuning, f->diode) || (args.drive_falls != 0 && args.drive_falls != 1)) {
 		rb_raise(rb_eArgError, "Bad loop four-pole settings");
 	}
 	for (int j = 0; j < 4; j++) {
 		f->st[j] = mb_finite_entry(f->state, j);
 	}
+	f->st[4] = args.drive_mode == FP_DRIVE_BIAS && RARRAY_LEN(f->state) > 5 ? mb_finite_entry(f->state, 5) : 0.0;
 	f->fk = mb_flush_count_read(f->state, 4);
 	f->pi_over_rate = M_PI / rate;
 	f->fc_max = rate * FP_MAX_CUTOFF_RATIO;
 	f->driven = args.drive > 0;
 	f->inv_drive = args.drive > 0 ? 1.0 / args.drive : 0.0;
+	f->makeup = mb_fp_makeup(&f->args, args.drive);
 	mb_fp_cache_init(&f->fcc);
 	mb_dl_cache_init(&f->dcc, &f->args);
 	f->last_fc = NAN;
@@ -357,7 +359,7 @@ static void four_pole_read(struct four_pole_state *f, VALUE filter, const double
 // kernels read their drive signals; delays-2).
 static inline void four_pole_drive(struct four_pole_state *f, double d)
 {
-	if (mb_fp_drive_update(&f->args, d, &f->inv_drive, &f->driven) && f->diode) {
+	if (mb_fp_drive_update(&f->args, d, &f->inv_drive, &f->makeup, &f->driven) && f->diode) {
 		mb_dl_drive_update(&f->dcc, &f->args);
 	}
 }
@@ -372,7 +374,7 @@ static inline double four_pole_step(struct four_pole_state *f, double fc, double
 		y = mb_dl_step(&f->args, &f->dcc.c, f->driven, x, f->st);
 	} else {
 		mb_fp_coef_update(&f->fcc, &f->args, fc, res, f->pi_over_rate, f->fc_max);
-		y = mb_fp_step(&f->args, &f->fcc.c, f->inv_drive, f->driven, x, f->st);
+		y = mb_fp_step(&f->args, &f->fcc.c, f->inv_drive, f->makeup, f->driven, x, f->st);
 	}
 	mb_fp_flush_tick(&f->fk, f->st);
 	f->last_fc = fc;
@@ -386,6 +388,9 @@ static void four_pole_write(struct four_pole_state *f)
 		rb_ary_store(f->state, j, rb_float_new(f->st[j]));
 	}
 	rb_ary_store(f->state, 4, rb_float_new((double)f->fk));
+	if (f->args.drive_mode == FP_DRIVE_BIAS) {
+		rb_ary_store(f->state, 5, rb_float_new(f->st[4]));
+	}
 	if (!isnan(f->last_fc) || !isnan(f->last_res)) {
 		rb_ivar_set(f->filter, id_lp_cutoff, rb_float_new(f->last_fc));
 		rb_ivar_set(f->filter, id_lp_resonance, rb_float_new(f->last_res));
@@ -861,7 +866,7 @@ static VALUE ruby_run(VALUE self, VALUE words, VALUE scalars, VALUE objects, VAL
 					p->st = (int)ibiquad;
 					biquad_read(&biquads[ibiquad++], obj, type, rate, sc[o[7] + 1]);
 				} else {
-					if (o[6] < 0 || o[6] + 14 > nscalars) rb_raise(rb_eArgError, "Bad loop four-pole scalars at word %zu", q);
+					if (o[6] < 0 || o[6] + 15 > nscalars) rb_raise(rb_eArgError, "Bad loop four-pole scalars at word %zu", q);
 					if (o[7] >= 0) {
 						REG(o[7]);
 						p->kreg[2] = o[7];

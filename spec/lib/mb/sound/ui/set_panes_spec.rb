@@ -488,11 +488,15 @@ RSpec.describe('UI round 4 panes', :aggregate_failures) do
       @tiles, @term = ui_tiles(:tiles, rows: 30, cols: 100, session: @session)
       expect(@term.wait_for('t> ')).to eq(true)
       @tiles.send(:run_pane_line, ui::PaneKeys::Run['turn :space, 0.7', 'space 0.7'])
-      expect(@term.wait_for('turn :space, 0.7')).to eq(true), @term.text
-      expect(@term.text).to include('# space 0.7')
+      # (the flash first, on the status row, then the REPL pane's rows:
+      # Reline's reading thread prints those after the call returns, so
+      # the flash, which says "turn :space, 0.7" too, may be painted first;
+      # waiting for that text alone matched the flash under load)
+      expect(@term.wait_for(/space 0\.7  \(turn :space, 0\.7\)/)).to eq(true), @term.text
+      expect(@term.wait_for(/^# space 0\.7 .*\n^turn :space, 0\.7 /)).to eq(true), @term.text
       expect(@session.journal.changes.map(&:kind)).to include(:turn)
       @tiles.send(:run_pane_line, ui::PaneKeys::Run['turn :nope_not_a_knob, 1', 'nope'])
-      expect(@term.wait_for('ArgumentError')).to eq(true), @term.text
+      expect(@term.wait_for(/^ArgumentError/)).to eq(true), @term.text
     end
 
     # (ux-notes-1, the maintainer's note: "Something printed a bunch of knob

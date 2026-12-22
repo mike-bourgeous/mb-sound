@@ -2000,8 +2000,6 @@ v.key_trigger
 v.cutoff
 v.reso
 v.lfo
-v.mod_sum
-mod_scale
 poly_pressure
 aftertouch
 MIDI::Allocator

@@ -40,6 +40,10 @@ module MB
         # The exception the build raised, or nil.
         attr_reader :error
 
+        # True for a build of a graph no Session plays now: the worker
+        # runs it after the others (see Plan.start_rebuild).
+        attr_accessor :later
+
         def initialize(installation, deferral)
           @installation = installation
           @deferral = deferral
@@ -49,6 +53,13 @@ module MB
           @layout = nil
           @error = nil
           @seconds = nil
+          @later = false
+        end
+
+        # What the worker runs this build together with (see
+        # Installation#batch): the installation's batch, else itself.
+        def batch_key
+          @installation.batch || @installation
         end
 
         # Stops the build (at its next slice) and makes #adopt ignore it.
@@ -66,10 +77,15 @@ module MB
         # Finds the new layout and compiles its new regions (as
         # Installation#precompile does, replanning around nodes that turn
         # out unsupported), calling +slicer+ (if any) between steps.
-        def run(slicer = nil)
+        # +cores+ (a Hash, optional) is shared by the builds of one batch
+        # (Worker): a program whose signature an earlier build of the batch
+        # compiled leaves its ScaleMatch core to be asked for (LaneGroups
+        # asks only for programs no exact signature matched, and identical
+        # lanes match each other).
+        def run(slicer = nil, cores = nil)
           started = Process.clock_gettime(Process::CLOCK_THREAD_CPUTIME_ID)
           inst = @installation
-          shadow = Installation.new(inst.roots, engine: inst.engine, check: inst.check, dry_run: true, unread: inst.unread)
+          shadow = Installation.new(inst.roots, engine: inst.engine, check: inst.check, dry_run: true, unread: inst.unread, leaves: inst.leaves)
           shadow.shadow_of(inst, @snapshot, slicer)
           current = @snapshot[:regions]
           shadow.find_layout(current)
@@ -83,8 +99,17 @@ module MB
               prog = r.compile(start: false)
               if prog
                 slicer&.call
-                prog.signature if inst.engine == :c
-                prog.scale_core
+                if inst.engine == :c
+                  sig = prog.signature
+                  if cores
+                    prog.scale_core unless cores.key?(sig)
+                    cores[sig] = true
+                  else
+                    prog.scale_core
+                  end
+                else
+                  prog.scale_core
+                end
               end
               slicer&.call
             end
@@ -110,6 +135,19 @@ module MB
       # build itself on the rendering thread).
       class Deferral
         attr_reader :lock, :mode
+
+        # How long (seconds) #apply goes on installing finished builds in
+        # one span once it has installed one, when it isn't told how much
+        # time the span has to spare: the rest land in the next spans.  A
+        # Synth's lanes finish as one job (Worker), and installing 18 of the
+        # init voice's at once took 2.0-2.5 ms of one block on the Mac
+        # (knobs-m4-fuse), over the budget at 16 voices.
+        APPLY_SLICE = 0.0005
+
+        # The shortest and longest slices #apply takes (seconds), however
+        # little or much time the span has to spare.
+        APPLY_SLICE_MIN = 0.00025
+        APPLY_SLICE_MAX = 0.001
 
         def initialize(lock, mode: :thread)
           raise ArgumentError, "Unknown deferral mode #{mode.inspect}" unless [:thread, :next_span].include?(mode)
@@ -155,9 +193,16 @@ module MB
           @mutex.synchronize { @building == 0 }
         end
 
-        # Installs every finished build (called at the start of a span, on
-        # the thread that renders, with the lock held).
-        def apply
+        # Installs finished builds (called at the start of a span, on the
+        # thread that renders, with the lock held): every one, or in +:thread+
+        # mode as many as fit in a slice after the first, the rest at the
+        # next spans.  The slice is a third of +spare+ (seconds the previous
+        # buffer left of its time, when the caller knows it; a buffer's load
+        # moves, so a light one doesn't open a long slice) between
+        # APPLY_SLICE_MIN and APPLY_SLICE_MAX, else APPLY_SLICE: a light
+        # render lands a Synth's lanes in a span or two, one near its budget
+        # a few at a time.
+        def apply(spare = nil)
           unless @next_span.empty?
             list = @next_span
             @next_span = []
@@ -168,9 +213,16 @@ module MB
           end
           return if @ready.empty?
 
+          deadline = nil
           until @ready.empty?
+            # (at least one a span; the rest wait for the next: APPLY_SLICE)
+            break if deadline && MB::U.clock_now > deadline
+
             job = @ready.pop
             next if job.cancelled?
+
+            # (:next_span stays deterministic: every build at once)
+            deadline ||= MB::U.clock_now + (spare ? (spare / 3).clamp(APPLY_SLICE_MIN, APPLY_SLICE_MAX) : APPLY_SLICE) if @mode == :thread
 
             @seconds += job.seconds if job.seconds
             if job.installation.adopt(job)
@@ -231,32 +283,97 @@ module MB
             @thread.report_on_exception = true
           end
 
-          # Runs +job+ in slices holding its Deferral's lock (see Rebuild).
-          def run(job)
-            d = job.deferral
-            return if job.cancelled? || d.closed?
+          # Runs +first+ (a Rebuild) and every build queued for its
+          # Deferral by the time the worker holds the Deferral's lock, in
+          # slices holding the lock (see Rebuild), as one job per batch
+          # (Installation#batch: a Synth's lanes, which a change reaching
+          # a knob of every voice makes stale in one block): the builds of
+          # graphs that play first (Rebuild#later), each batch's builds
+          # back to back, sharing what identical lanes share (Rebuild#run's
+          # +cores+), delivered together (Deferral#apply installs them over
+          # as many spans as its APPLY_SLICE takes).
+          def run(first)
+            d = first.deferral
+            jobs = [first]
+            return if d.closed?
 
             lock = d.lock
             deadline = nil
+            current = first
+            # (whether this thread holds the lock: the process ending kills
+            # this thread wherever it is, and between a slice's exit and
+            # enter, Monitor#synchronize's own exit raised ThreadError
+            # "current fiber not owner", which the rescue below swallowed
+            # along with the kill, so the thread went back to its queue and
+            # the process hung at exit (knobs-fx2-exact: every offline
+            # render under Plan.rebuilds :background whose worker was
+            # still building))
+            held = false
             slicer = lambda do
-              raise Cancelled if job.cancelled? || d.closed?
+              raise Cancelled if current.cancelled? || d.closed?
               next if MB::U.clock_now < deadline
 
+              held = false
               lock.exit
               Thread.pass
               lock.enter
+              held = true
               deadline = MB::U.clock_now + SLICE
             end
-            lock.synchronize do
+            begin
+              lock.enter
+              held = true
               deadline = MB::U.clock_now + SLICE
+              # (the rest of what the render thread queued while it held
+              # the lock: a change reaching every lane of a Synth makes
+              # them stale in one block)
+              jobs.concat(take(d))
+              batches = jobs.group_by(&:batch_key).values
+              batches = batches.sort_by.with_index { |b, i| [b.all?(&:later) ? 1 : 0, i] }
               # (builds allocate in bursts: no major GC stopping the render
               # thread meanwhile; see GCQuiet)
-              GCQuiet.during { job.run(slicer) }
+              GCQuiet.during do
+                batches.each do |batch|
+                  cores = {}
+                  batch.each do |job|
+                    next if job.cancelled?
+
+                    current = job
+                    begin
+                      job.run(slicer, cores)
+                    rescue Cancelled
+                      raise if d.closed?
+                    end
+                  end
+                  # (each batch is delivered together; see Deferral#apply)
+                  batch.each { |job| d.deliver(job) }
+                  jobs -= batch
+                end
+              end
+            ensure
+              lock.exit if held
             end
           rescue StandardError => e
             warn "Plan rebuild failed on the worker thread: #{e.class}: #{e.message}" unless e.is_a?(Cancelled)
           ensure
-            d&.deliver(job)
+            jobs&.each { |job| d&.deliver(job) }
+          end
+
+          # The builds queued for Deferral +d+ (others go back on the
+          # queue, in order).
+          def take(d)
+            mine = []
+            others = []
+            until @queue.empty?
+              job = begin
+                @queue.pop(true)
+              rescue ThreadError
+                break
+              end
+              (job.deferral.equal?(d) ? mine : others) << job
+            end
+            others.each { |job| @queue << job }
+            mine
           end
         end
 

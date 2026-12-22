@@ -18,7 +18,23 @@ module MB
         def initialize(tees)
           @tees = tees.uniq(&:__id__).freeze
           @changes = Tee.branch_changes
-          @sum = version_sum
+          @versions = @tees.map(&:branch_version).freeze
+          @sum = @versions.sum
+        end
+
+        # The watched Tees whose branch versions in +later+ (a BranchWatch
+        # made after this one) differ from this one's: those that gained or
+        # lost a branch in between.  Compared with +later+'s own reading, so
+        # a branch added after +later+ was made shows as a change to it, not
+        # as nothing (the round's adversarial review of knobs fixes 3).
+        def moved_tees(later)
+          seen = later.version_map
+          @tees.each_index.select { |i| (v = seen[@tees[i]]).nil? || v != @versions[i] }.map { |i| @tees[i] }
+        end
+
+        # { Tee => its branch version when this watch was made }.
+        def version_map
+          @version_map ||= @tees.each_index.to_h { |i| [@tees[i], @versions[i]] }.compare_by_identity
         end
 
         # The Tees watched.

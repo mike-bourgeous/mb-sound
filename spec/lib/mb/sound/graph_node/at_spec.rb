@@ -44,9 +44,12 @@ RSpec.describe(MB::Sound::GraphNode::ArithmeticMethods, '#at') do
     expect(input(values).at(1..-1).sample(5).to_a).to eq([1.0, 0.5, 0.0, -0.5, -1.0])
   end
 
-  it 'makes only a Multiplier for a Range centered on zero' do
-    expect(input(values).at(-0.5..0.5)).to be_a(MB::Sound::GraphNode::Multiplier)
-    expect(input(values).at(0..1)).to be_a(MB::Sound::GraphNode::Mixer)
+  it 'makes a map node, the knob at the center and the amount half the span, adding nothing for a Range centered on zero (live knobs M3)' do
+    m = input(values).at(-0.5..0.5)
+    expect([m.class, m.base, m.amount]).to eq([MB::Sound::GraphNode::MapNode, 0.0, 0.5])
+    m = input(values).at(0..1)
+    expect([m.class, m.base, m.amount]).to eq([MB::Sound::GraphNode::MapNode, 0.5, 0.5])
+    expect(MB::Sound::Plan.explain(input(values).at(-0.5..0.5))).not_to include('+')
   end
 
   it 'matches Tone#at for a full-scale signal' do

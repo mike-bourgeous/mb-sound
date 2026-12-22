@@ -31,9 +31,11 @@ module MB
       # clips and kits scenes play, scenes, mute groups, sections declared
       # outside a flow, the form playing (else the one built last), and the
       # metadata the set and its named pieces carry (`meta` lines at the
-      # end; Meta).  Not
-      # saved: what is playing, the journal, undo, markers, snapshots, and
-      # recorded MIDI (takes keep those).  Scene blocks print as their
+      # end; Meta), the session's captures (a `captures` line after the
+      # clips), and knobs following a node as `turn` lines.  Not
+      # saved: the journal, undo, markers, snapshots, and
+      # the MIDI log (takes keep those); what was playing only as the
+      # `playing` line, which starts nothing until the next start.  Scene blocks print as their
       # source when they hold only Loader::SCENE_COMMANDS (`scene(:gap) {
       # meter 2, 4 }`); others go through MB::Sound.live_error (DumpError
       # in scripts; left out with a warning live).  goto Procs and graphs
@@ -123,7 +125,7 @@ module MB
           body =
             if (tr = @arrangement.tracks[name])
               own = track_clip(tr)
-              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name)
+              (own ? @clip_lines[own] : []) + tracks(only: name) + wire_lines(only: name) + edit_turns(name) + follow_lines(only: name)
             elsif @session.bus_definitions.key?(name)
               buses(only: name)
             elsif @knobs.key?(name)
@@ -159,6 +161,8 @@ module MB
           @knob_nodes = @knobs.each_with_object({}.compare_by_identity) { |(n, k), h| h[k] = GraphIO.knob_reference(n) }
           @used = Set.new(@knobs.keys.map(&:to_s))
           @strip_knobs = Set.new # (level and pan knobs saved on their track's line: #strip_options)
+          @placed = Set.new.compare_by_identity # (cells whose definitions the code printed: #definitions)
+          @followed = Set.new.compare_by_identity # (knobs whose follows print as turn lines: #follow_lines)
         end
 
         def text
@@ -168,14 +172,18 @@ module MB
           body.concat(settings)
           # Clips first: patches and graphs may use them by name
           body.concat(clips)
+          body.concat(capture_lines)
           body.concat(master)
           body.concat(buses)
           body.concat(tracks)
           body.concat(wire_lines)
+          body.concat(follow_lines)
+          body.concat(control_lines)
           body.concat(scenes)
           body.concat(mute_groups)
           body.concat(sections)
           body.concat(form)
+          body.concat(playing_lines)
           body.concat(meta_lines)
 
           unless @problems.empty?
@@ -186,7 +194,7 @@ module MB
           header << '# mb-sound set document: a Ruby subset that MB::Sound.preset and'
           header << '# MB::Sound::GraphIO.load read without running it (no eval).'
           header << graph_line(@lit, {})
-          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) }
+          @knobs.each_value { |k| header.concat(knob_lines(@lit, k)) unless @strip_knobs.include?(k.name) || at_definition?(k) }
           header.concat(clocks)
           (@assets&.entries || []).each do |e|
             header << "asset #{e.name.inspect}#{", sha256: #{e.sha256.inspect}" if e.sha256}"
@@ -211,7 +219,22 @@ module MB
           if c&.kind == :panel && (tr = @arrangement.tracks[c.container.name]) && tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
             queued = @session.queued_turn_value(knob)
           end
-          super(writer, knob, queued: queued)
+          super(writer, knob, queued: queued, follow: @followed&.include?(knob), written: saved_against(knob))
+        end
+
+        # The number the printed code writes at inner cell +knob+'s path,
+        # which its knob line carries as `written:` (K40 E, knobs fixes 3:
+        # a load that finds the code writing another number there lists
+        # the line and doesn't apply it), else nil (a panel knob, a
+        # session knob): the definition where the code (or a library
+        # track's `with`) prints it, else what the code wrote.
+        def saved_against(knob)
+          c = knob.cell or return nil
+          return nil unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
+          tr = @arrangement.tracks[c.container.name]
+          library = tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+          v = library || @placed.include?(knob) ? c.defined : c.written
+          v.is_a?(Numeric) ? v : nil
         end
 
         # The `turn` lines of library track +name+'s live edits (its
@@ -221,31 +244,34 @@ module MB
         # other tracks (their code or knob lines hold their values).
         def edit_turns(name)
           tr = @arrangement.tracks[name] or return []
-          return [] unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
           c = @session.container?(name) or return []
+          unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
+            # (a track of code: its cells away from the definitions its code
+            # printed, which a set carries as knob lines; live knobs M3b)
+            return c.knobs.select { |k| k.cell&.container.equal?(c) && k.cell.literal? && !k.follow_source && !at_definition?(k) }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
+          end
           c.panel_scan
-          c.knobs.select { |k| k.cell&.container.equal?(c) && k.edited? }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
+          c.knobs.select { |k| k.cell&.container.equal?(c) && k.edited? && !k.follow_source }.map { |k| "turn #{k.name.inspect}, #{k.typed_text}" }
         end
 
         # True for a cell inside a library track's sound (a node's
-        # parameter, :"lead/filter/drive"), whose definition the track's
-        # `with` prints (Library::Variants.text): it gets no knob line
-        # unless it is edited and named (its live value then loads over the
-        # cell the `with` makes).  An edit of an unnamed node's parameter
-        # isn't saved: role paths are for typing and takes (plan.md §1).
+        # parameter, :"lead/filter/drive", or an unnamed node's,
+        # :"lead/lp4/drive"), whose definition the track's `with` prints
+        # (Library::Variants.text): it gets no knob line unless it is
+        # edited (its live value then loads over the cell the `with`
+        # makes).
         def variant_cell?(k)
           c = k.cell or return false
           return false if c.kind == :panel
           track = c.container.name
           tr = @arrangement.tracks[track] or return false
           return false unless tr.patch && Arrangement::InstrumentPatch.entry_of(tr.patch)
-          # (written with update! too: it vanished without a word; ux-test
-          # of live knobs M1b, bug 1)
-          if c.kind == :role && (k.edited? || (c.defined.is_a?(Numeric) && c.written.is_a?(Numeric) && (c.defined - c.written).abs > 1e-9 * [c.written.abs, 1.0].max))
-            @warnings << "track #{track.inspect}: #{k.name.inspect} (an unnamed node's parameter) isn't saved at #{k.typed_text}: " \
-                         "only a library instrument's panel and named nodes save (it plays on in this session)"
-          end
-          !(k.edited? && c.kind == :named)
+          # (an unnamed node's too, by its path: live knobs M3b, his K16,
+          # "I do want the current values preserved either in the code or
+          # as knobs"; before, its edits and update! went unsaved with a
+          # warning; a new instrument's value queued for its launch is no
+          # edit)
+          !Library::Variants.edited?(k, @session)
         end
 
         # The set's metadata (Session#metadata; Meta), last so the song
@@ -424,7 +450,7 @@ module MB
             clip_text = own ? [@clip_names[own]] : []
             fx_vars + if tr.trigger && tr.patch && own.nil? && (opts.keys - %i[q fade nudge]).empty?
               # A trigger track (SidechainMethods#sidechain): its patch as a block
-              block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}")
+              block_statement(:sidechain, [name], opts, tr.patch, [probe_clip(name, tr)], "trigger track #{name.inspect}", values: definitions(name))
             elsif tr.patch && (sym = instrument_symbol(tr.patch, name))
               # A library instrument (`track :bass, :dnb_reese`; Arrangement::InstrumentPatch),
               # a kit given settings its knobs don't hold as Ruby (L.kit.tr909.transpose(2))
@@ -440,10 +466,10 @@ module MB
               graph_statement(["track #{name.inspect}", *clip_text].join(', '), voice, opts.map { |k, v| "#{k}: #{lit(v)}" })
             elsif tr.patch
               opts[:trigger] = true if tr.trigger
-              block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}")
+              block_statement(:track, [name, *(own ? [own] : [])], opts, tr.patch, [probe_clip(name, tr)], "track #{name.inspect}", values: definitions(name))
             else
               opts[:trigger] = true if tr.trigger
-              graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" })
+              graph_statement(["track #{name.inspect}", *clip_text].join(', '), tr.graph, opts.map { |k, v| "#{k}: #{lit(v)}" }, values: definitions(name))
             end
           }
         end
@@ -534,6 +560,66 @@ module MB
           }
         end
 
+        # The `turn` lines of knobs following a node (format 34; knobs
+        # fixes 2, his hardware test's note 14: `turn :"wah/lp4/drive",
+        # 3.beat.lfo.at(0..1)` saved as one sampled number): `turn
+        # :"wah/lp4/drive", 3.beats.hz.lfo.at(0..1)` after the tracks and
+        # wires, a knob followed by name as its name (`turn :cut, :sweep`).
+        # Loading turns them again, so the knob follows the same source
+        # from the load (a tempo LFO from its start, as a turn starts it).
+        # The knob's line then holds its definition (a cell's, else its
+        # default), and a cell at its definition has none.  A follow the
+        # document can't hold (through a map, like an xfade's; a source
+        # without Ruby) is a warning naming the knob and its source, and
+        # its knob line keeps the value it had when saved.
+        def follow_lines(only: nil)
+          @knobs.each_value.flat_map { |k|
+            next [] if only && Session::Name[k.name].owner != only
+            node, map = k.follow_source
+            next [] unless node
+
+            label = GraphNode::Knob.label_of(node)
+            if map
+              @warnings << "#{k.name.inspect} follows #{label} through a mapping set documents can't hold; it saves the value it had"
+              next []
+            end
+            if node.is_a?(GraphNode::Knob)
+              unless @knobs[node.name].equal?(node)
+                @warnings << "#{k.name.inspect} follows knob #{node.name.inspect}, which the set doesn't save; it saves the value it had"
+                next []
+              end
+              @followed << k
+              next ["turn #{k.name.inspect}, #{node.name.inspect}"]
+            end
+
+            writer = writer_for(node, {})
+            vars, expr = writer.parts
+            extra = writer.inputs.keys - (@clip_names || {}).values.map(&:to_s) - writer_given(writer)
+            unless writer.problems.empty? && extra.empty?
+              why = (writer.problems + extra.map { |n| "#{n} has no recipe" }).uniq.join('; ')
+              @warnings << "#{k.name.inspect} follows #{label}, which has no Ruby (#{why}); it saves the value it had"
+              next []
+            end
+            writer.warnings.each { |w| @warnings << "#{k.name.inspect}'s follow: #{w}" }
+            @followed << k
+            expr = expr.dup
+            expr[0] = "turn #{k.name.inspect}, #{expr[0]}"
+            vars + expr
+          }
+        end
+
+        # The set's controller bindings (live knobs M2; format 32): what
+        # `learn` and `assign` bound, as `assign` lines naming the address
+        # and the input (`assign :"pad/filter/cutoff", cc: 22, input:
+        # "KRONOS"`).  A sound's own cc: stays on its knob line.
+        def control_lines(only: nil)
+          return [] unless @session.respond_to?(:controls)
+          @session.controls.bindings.filter_map { |b|
+            next if only && Session::Name[b.target].owner != only
+            b.to_ruby
+          }
+        end
+
         # The Symbol naming the library instrument +patch+ plays (see
         # Arrangement::InstrumentPatch), if it names it back; nil for patch
         # blocks and bound literals (printed as their blocks).
@@ -589,7 +675,7 @@ module MB
         # prints the call with the block's own parameter names.  Seeds come
         # from the save's running random state (see #to_s).  Returns
         # the lines, or none with a problem if the block raised.
-        def block_statement(name, args, kwargs, block, block_args, what)
+        def block_statement(name, args, kwargs, block, block_args, what, values: nil)
           call = GraphNode::Recipe::Call.new(MB::Sound, name, args, kwargs, block, :build, nil, nil, 0, nil, nil)
           # (a track's patch wrapper: its user block, built in its context)
           inner = block.respond_to?(:patch_block) ? block.patch_block : block
@@ -601,7 +687,7 @@ module MB
           # recipe is this call prints as the statement
           holder = Sequence::Clip.new([])
           holder.instance_variable_set(:@graph_recipe, GraphNode::Recipe::Record.new(holder, call))
-          writer = writer_for(holder, {})
+          writer = writer_for(holder, {}, values: values)
           vars, expr = writer.parts
           collect(writer, what)
           vars + expr
@@ -611,8 +697,8 @@ module MB
         end
 
         # `head graph, opts` with the graph's variables first.
-        def graph_statement(head, graph, opts)
-          writer = writer_for(graph, {})
+        def graph_statement(head, graph, opts, values: nil)
+          writer = writer_for(graph, {}, values: values)
           vars, expr = writer.parts
           collect(writer, head)
           expr = expr.dup
@@ -621,11 +707,44 @@ module MB
           vars + expr
         end
 
-        def writer_for(root, inputs)
+        def writer_for(root, inputs, values: nil)
           named = (@clip_names || {}).each_with_object({}) { |(obj, n), h| h[n] = obj unless inputs.values.any? { |i| i.equal?(obj) } || root.equal?(obj) }
           GraphNode::Recipe::RubyWriter.new(
-            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets
+            root, inputs: named.merge(inputs.transform_keys(&:to_s)), seeds: :marked, knob_nodes: @knob_nodes, assets: @assets, values: values
           )
+        end
+
+        # The RubyWriter +values:+ hook printing track +name+'s cells at
+        # their definitions (Session::Container#definition_values; live
+        # knobs M3b, his K14: "the saved document prints each value's
+        # definition (what update! set) into the code"), noting in
+        # @placed the cells whose definitions the code holds; nil for a
+        # track without a container.
+        def definitions(name)
+          c = @session.container?(name) or return nil
+          c.definition_values(@placed)
+        end
+
+        # True for a cell of a track's sound (a node's parameter,
+        # :"a/lp4/cutoff") that plays its definition, which the code
+        # printed holds (#definitions): it needs no knob line, and loads at
+        # its definition (format 33).  A cell away from its definition, or
+        # one with a controller, live cables, or a move under way, keeps
+        # its knob line (its live value).
+        def at_definition?(k)
+          c = k.cell or return false
+          return false unless c.literal? && c.container && @arrangement.tracks.key?(c.container.name)
+          return false if k.cc || !k.cables.empty?
+          # (a follow saved as its turn line: the cell loads at its
+          # definition, the turn makes the follow; #follow_lines)
+          return c.defined.is_a?(Numeric) if @followed.include?(k)
+          return false if k.moving?
+          settled = @session.queued_turn_value(k) || k.settled_value
+          return false if settled && k.moves_after_next_frame?
+          v = settled || k.target
+          d = c.defined
+          return false unless v.is_a?(Numeric) && d.is_a?(Numeric) && v.to_f == d.to_f
+          (c.written.is_a?(Numeric) && c.written.to_f == d.to_f && c.next_written.nil?) || @placed.include?(k)
         end
 
         # Adds a writer's FIXMEs (problems) and warnings, and complains about
@@ -672,6 +791,12 @@ module MB
             v = root.is_a?(MIDI::ClipSource) ? root.clip : nil
             list << v if v && !list.any? { |x| x.equal?(v) }
           end
+          # (the session's captures, oldest first: a capture lives in
+          # `captures` whether or not a track still plays it; knobs fixes 2,
+          # his hardware test: a captured clip missing after loading the set)
+          @arrangement.captures.each_value do |v|
+            list << v if (v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit)) && !list.any? { |x| x.equal?(v) }
+          end
           # (a track's generator clip in the place of the clip it was built
           # from, so a loaded set's clips keep their order; Generators.track_clip)
           list = list.each_with_index.sort_by { |c, i| [GraphNode::Recipe.call_of(Library::Generators.given_clip(c) || c)&.seq || 0, i] }.map(&:first)
@@ -691,6 +816,32 @@ module MB
             expr[0] = "#{name} = #{expr[0]}"
             @clip_lines[c] = vars + expr
           }
+        end
+
+        # The `playing` line (format 36; knobs fixes 2, his "sets save
+        # their playing state"): the tracks playing (after the changes
+        # queued), so the loaded set's next start plays them; with none
+        # playing, the ones a loaded set would still start
+        # (Arrangement#start_tracks).  None while a flow plays: the set
+        # saves the flow, and a start plays it.
+        def playing_lines
+          pb = @arrangement.playback
+          return [] if pb && !pb.ended?
+          names = @arrangement.tracks.keys.select { |n| @session.playing_after_queue?(n) }
+          names = @arrangement.start_tracks if names.empty?
+          names.empty? ? [] : ["playing #{names.map(&:inspect).join(', ')}"]
+        end
+
+        # The `captures` line (format 35): the session's captures by name,
+        # each the clip variable #clips printed (`captures lead_1: lead_1,
+        # lead_2: lead_2`), so a loaded set has them in `captures` again,
+        # whether or not a track plays them.  Empty without captures.
+        def capture_lines
+          pairs = @arrangement.captures.filter_map { |k, v| (n = @clip_names[v]) && "#{RubyValue.key(k)} #{n}" }
+          return [] if pairs.empty?
+          line = "captures #{pairs.join(', ')}"
+          return [line] if line.length <= 120
+          ['captures(', *pairs.map { |p| "  #{p}," }, ')']
         end
 
         def unique(name)

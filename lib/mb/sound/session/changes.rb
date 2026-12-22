@@ -70,10 +70,13 @@ module MB
         # subject when it was issued (the state it would replace, for undo
         # if it is cancelled before it lands).  +reissued+ is the change an
         # undo or redo issued this cancelled change again as (see
-        # Undo#reissue_change).
+        # Undo#reissue_change).  +sound+ is [knob, value] for a turn a new
+        # sound queued to land with it, and for an undo's restore of a knob:
+        # what a line typed before it lands builds on
+        # (SoundEdits#landing_turn).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued,
+          :reissued, :sound,
           keyword_init: true
         )
 
@@ -84,7 +87,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :record, :stop_record, :pause, :play_on, :compare, :wire_param, :unwire_param].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :record, :stop_record, :pause, :play_on, :compare, :wire_param, :unwire_param, :cable_on].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal

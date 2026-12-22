@@ -166,9 +166,21 @@ module MB
           def shareable(e)
             v = e.value
             v = (Param.magnitude(v).to_f rescue nil) unless v.nil? || v.is_a?(Symbol) || v.equal?(true) || v.equal?(false) || (v.is_a?(Numeric) && !v.is_a?(GraphNode))
-            param = e.param && Ractor.shareable?(e.param) ? e.param : nil
+            param = e.param && (Ractor.shareable?(e.param) ? e.param : plain_param(e.param))
             id = Ractor.make_shareable(deep_dup(e.id))
             e.with(value: v, param: param, id: id, label: e.label && String.new(e.label).freeze, line: e.line && String.new(e.line).freeze, reason: e.reason && String.new(e.reason).freeze).freeze
+          end
+
+          # +p+ (a Param whose range or default holds unit values made at
+          # run time, a cell's: 800.hz, 10.ms) with plain numbers there, its
+          # type and unit kept, shareable; nil if it can't be.
+          def plain_param(p)
+            r = p.magnitude_range
+            d = p.default.nil? ? nil : Param.magnitude(p.default).to_f
+            q = p.with(range: r || p.range, default: d)
+            Ractor.shareable?(q) ? q : Ractor.make_shareable(q)
+          rescue StandardError
+            nil
           end
 
           # +x+ (nested Arrays) copied with plain leaves (Symbols, Integers,

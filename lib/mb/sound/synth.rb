@@ -268,6 +268,7 @@ module MB
         @skip_generation = nil
         @lane_runs = nil
         @skip_position = nil
+        @rendered_clock = nil
         @grid_offset = nil
         @zeros = nil
         @skippable_base = nil
@@ -392,6 +393,9 @@ module MB
         # out branches nothing reads
         unread = ->(b) { unread_branch?(b) }
         @plans = @lanes.map { |outs| Plan.install(outs, lanes: false, unread: unread) }
+        # (a change reaching every lane rebuilds them as one job on the plan
+        # worker, landing together: Plan::Worker)
+        @plans.each { |p| p&.batch = self }
 
         # Channel-wide controllers read by several lanes' regions are
         # sampled once per buffer and handed to every region (see
@@ -547,6 +551,23 @@ module MB
         @exact_lanes = !!exact unless @grid_started
       end
 
+      # The frames this Synth has rendered (its own time; advanced by
+      # every buffer it renders, sleeping lanes or not), or nil without
+      # idle skipping.  A member cable tells a lane that sleeps from one
+      # whose Synth isn't playing by it (Knob::MemberCable#fused?).
+      def rendered_frames
+        @skip_position
+      end
+
+      # True if this Synth rendered a buffer in the last +within+ seconds
+      # (MB::U.clock_now): a live member cable plans the lanes of Synths
+      # that play now in C as it lands, leaving older builds a Session
+      # keeps (for undo) to the plan worker (Knob::MemberCable#prepare!).
+      def rendered_lately?(within = 0.5)
+        c = @rendered_clock
+        !c.nil? && MB::U.clock_now - c <= within
+      end
+
       # The indices of lanes that may be skipped while idle: with
       # +:skip_idle+ on (the default), lanes whose graphs have no node that
       # blocks sleeping (reverbs, FIR filters, tempo-following nodes:
@@ -692,6 +713,13 @@ module MB
       # the synth sleeps as it did before the grid (see
       # #setup_idle_skipping).
       SKIP_GRID = QuietRun::GRID
+
+      # A sleeping lane's @skip_generation after a carrying rebuild
+      # (Session::Carry#carry_skip_generations): the generation of the new
+      # graph's source when the old graph's sleeping lane carried over.
+      # The lane sleeps on through that source's start (one jump), and
+      # wakes on any later jump, as the old lane would have (#wake_offset).
+      CarriedSleep = Data.define(:generation)
 
       # Idle lane skipping (+:skip_idle+, on by default).  A lane is skipped
       # (its graph isn't sampled, and it outputs zeros) from a point of the
@@ -1069,7 +1097,13 @@ module MB
       # offset Notes nodes give it), or nil if it stays asleep.
       def wake_offset(idx, o, count)
         lane = @allocator.lanes[idx]
-        return o if lane.generation != @skip_generation[idx]
+        if (gen = lane.generation) != (skip = @skip_generation[idx])
+          return o unless skip.is_a?(CarriedSleep) && gen - skip.generation <= 1
+
+          # (a lane asleep in the graph a carrying rebuild replaced sleeps
+          # on through its new source's start, which is a jump)
+          @skip_generation[idx] = gen if gen != skip.generation
+        end
 
         clock = @clock_node[idx]
         from = clock.cursor
@@ -1207,6 +1241,7 @@ module MB
       # at a different note at 367/368 than at 800, and the note went to
       # another lane).
       def sample_lanes(count)
+        @rendered_clock = MB::U.clock_now
         data = sample_lanes_whole(count)
         tap = @output_tap
         tap.write(data) if tap

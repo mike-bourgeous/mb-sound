@@ -28,6 +28,11 @@ module MB
         # SharedInputs can tell when to recompute.
         attr_reader :generation
 
+        # Counts Tee branches added at this installation's boundary (see
+        # #branch_added): only which inputs SharedInputs may share changed,
+        # so it recomputes sharing without a rebuild or a regroup.
+        attr_reader :branch_generation
+
         # How many times the installation rebuilt after it was first built
         # (for stats and specs; see #rebuild).
         attr_reader :rebuilds
@@ -37,14 +42,35 @@ module MB
         # groups its lanes' regions itself, or with Plan.lanes off.
         attr_accessor :lane_groups
 
+        # What this installation's rebuilds run together with on the plan
+        # worker (a Synth, for its lanes: one job for every lane a change
+        # touched, landing together; see Plan::Worker), or nil.
+        attr_accessor :batch
+
+        # True for a plan that runs its nodes only until another
+        # installation plans them (a live member cable's map node, in C,
+        # while its lane's plan follows it; Knob::MemberCable#prepare!):
+        # other installations plan those nodes as if it weren't there
+        # (#planned_elsewhere?), and uninstall it when they install a region
+        # holding one of them (#commit).
+        attr_accessor :transient
+
+        # Nodes the layout doesn't look behind (their sources aren't
+        # traversed; see #sources_of), as a Hash, or nil.
+        attr_reader :leaves
+
         # +unread+ (optional): a predicate telling Tee branches that nothing
-        # reads (see #live_branches).
-        def initialize(roots, engine:, check:, dry_run: false, unread: nil)
+        # reads (see #live_branches).  +leaves+ (optional): nodes whose
+        # sources the layout leaves alone (a member cable's knobs, which
+        # the cable's own plan reads but whose graphs are planned where
+        # they play).
+        def initialize(roots, engine:, check:, dry_run: false, unread: nil, leaves: nil)
           @roots = roots
           @engine = engine
           @check = check
           @dry_run = dry_run
           @unread = unread
+          @leaves = leaves.is_a?(Hash) || leaves.nil? ? leaves : leaves.to_h { |n| [n, true] }.compare_by_identity
           @regions = []
           @excluded = {}
           @unsupported = {}.compare_by_identity
@@ -52,6 +78,7 @@ module MB
           @watched = {}.compare_by_identity
           @stale = false
           @generation = 0
+          @branch_generation = 0
           @rebuilds = 0
           @shared = nil
           @retired = {}.compare_by_identity
@@ -87,6 +114,10 @@ module MB
           @resamples = nil
           # Nodes a build elsewhere found unsupported (see #commit)
           @found = nil
+          @batch = nil
+          @transient = false
+          # plan_inputs per consumer while #assign runs (see #edge_inputs)
+          @edge_inputs = nil
         end
 
         # Blocks run planned and unfused by every region this installation
@@ -138,15 +169,17 @@ module MB
         # realtime Session's render thread, see Plan.rebuilds) this is false
         # and starts the rebuild there instead: the regions the changes
         # touch run unfused (see #held?) until the new layout lands at a
-        # block boundary (see #adopt).
-        def stale?
+        # block boundary (see #adopt).  +later+ starts it behind the
+        # worker's other builds (a build no Session plays now; see
+        # Plan.start_rebuild).
+        def stale?(later: false)
           return false unless @stale
           return true if @urgent
 
           d = Plan.deferral
           return true unless d
 
-          defer(d)
+          defer(d, later)
           false
         end
 
@@ -167,6 +200,86 @@ module MB
           return if !@region_of&.key?(node) && planned_elsewhere?(node)
 
           note_change(node)
+        end
+
+        # Called by Plan.changed with +structure: :inputs+ (see
+        # Plan.changes_as): +node+'s own inputs were replaced by new
+        # nodes no plan holds (a live cable on an envelope time), or Tee
+        # +node+ lost the branch a dropped input read.  Only the region
+        # computing +node+, or the regions reading a branch of Tee +node+,
+        # rebuild (elsewhere where a realtime render defers it), and they
+        # run unfused until the new layout lands (#held?): the new inputs
+        # are read by the nodes themselves, and no program reads the
+        # dropped branch.  An installation that only reaches +node+ has
+        # nothing to rebuild, as for #inputs_ended.
+        def inputs_replaced(node)
+          if node.is_a?(GraphNode::Tee) && @regions
+            readers = @regions.select { |r| r.reads_tee?(node) }
+            unless readers.empty?
+              note_change(node)
+              readers.each { |r| @held[r] = true }
+              return nil
+            end
+          end
+          return if !@region_of&.key?(node) && planned_elsewhere?(node)
+
+          note_change(node)
+        end
+
+        # Called by Plan.changed with +structure: :follow+: an input of
+        # +node+ was replaced by a node the old input passes on until the
+        # plans follow (Knob::Reader#follow!), so the region holding +node+
+        # rebuilds (elsewhere where a realtime render defers it) while its
+        # program keeps running: it isn't held unfused (#held?).  A node no
+        # region here holds changes as #note_change says.
+        def input_followed(node)
+          r = @region_of&.[](node)
+          return note_change(node) unless r
+
+          @stale = true
+          @changes += 1
+          @changed[node] = @changes
+          (@soft ||= {}.compare_by_identity)[node] = @changes
+          nil
+        end
+
+        # Called by Plan.changed with +structure: :branch+: Tee +node+ (or
+        # the Tee's source +node+) gained a reader, a new branch.  Where no
+        # region here computes +node+ (it is read at the boundary: a
+        # channel-wide controller every lane reads, Notes#pressure), no
+        # program changes; only the inputs SharedInputs may share do (the
+        # new branch isn't a planned input of these lanes, so the source
+        # stops being sampled once for them until a rebuild plans its
+        # reader), and a region that read the source itself, skipping the
+        # Tee, reads its branch again (Region#refresh_direct): this bumps
+        # #branch_generation and nothing rebuilds.
+        # Before (knobs-fixes-3, his second hardware test, cause D): a
+        # second aftertouch cable on a knob made a new Notes#aftertouch
+        # whose branches of the channel pressure Tee rebuilt and compiled
+        # every lane's plans on the render thread (50 ms at 8 voices).
+        #
+        # A transient installation (a live cable's map node planned alone,
+        # read through its knob reader's follow; see #transient) whose root
+        # gains a branch keeps its plan too: the new branch belongs to the
+        # node the cable was written into (GraphNode::FourPole's drive
+        # writer takes a sampler), which reads it only in the layout that
+        # fuses the map node and drops this installation; until then the
+        # follow is the root's one reader.
+        #
+        # A node computed inside a region (a member, or a root elsewhere)
+        # gains a reader that reads it whether or not the region runs
+        # (#note_change): a structural change, as before.
+        def branch_added(node)
+          r = @region_of&.[](node)
+          if r.nil? || (@transient && @roots.any? { |o| o.equal?(node) })
+            @branch_generation += 1
+            # (a region reading the source itself, the Tee skipped, reads
+            # its branch again: Region#refresh_direct)
+            @regions&.each { |reg| reg.refresh_direct(node) }
+            return nil
+          end
+
+          note_change(nil)
         end
 
         # The changes noted since the last build (a counter; see
@@ -286,6 +399,9 @@ module MB
 
           @rebuilds += 1
           @shared&.guard!
+          # (between blocks: no block of the old regions' groups is still
+          # to be read; see LaneGroup#end_block)
+          @regions.each { |r| r.lane_group&.end_block }
           commit(layout, job.since, @regions)
           @lane_groups&.refresh
           true
@@ -510,15 +626,16 @@ module MB
           # installation took over 32 lane nodes the lanes had left out,
           # then rebuilt 18 times as their envelopes ended)
           ex = node.instance_variable_get(:@plan_excluded)
-          return "left out by another installation (#{ex.exclusion_reason(node)})" if ex && !ex.equal?(@owner || self) && ex.excludes?(node)
+          return "left out by another installation (#{ex.exclusion_reason(node)})" if ex && !ex.equal?(@owner || self) && !ex.transient && ex.excludes?(node)
 
           node.plan_unsupported_reason
         end
 
-        # True if +node+ belongs to a region of another installation.
+        # True if +node+ belongs to a region of another installation (not a
+        # transient one: see #transient).
         def planned_elsewhere?(node)
           owner = node.instance_variable_get(:@plan_region) || node.instance_variable_get(:@plan_member)
-          !!owner && !owner.installation.equal?(@owner || self)
+          !!owner && !owner.installation.equal?(@owner || self) && !owner.installation.transient
         end
 
         # For internal use by Plan::Rebuild: makes this (new, dry run)
@@ -643,18 +760,34 @@ module MB
             r.carry_counts(planned, unfused) if planned
           end
           unless @dry_run
+            # (transient plans whose nodes a new region takes go: #transient)
+            yielded = nil
+            @regions.each do |r|
+              next if kept.key?(r)
+
+              r.members.each do |m|
+                owner = m.instance_variable_get(:@plan_region) || m.instance_variable_get(:@plan_member)
+                inst = owner&.installation
+                next unless inst&.transient && !inst.equal?(self)
+
+                yielded ||= []
+                yielded << inst unless yielded.any? { |y| y.equal?(inst) }
+              end
+            end
             @regions.each { |r| r.install unless kept.key?(r) }
+            yielded&.each(&:uninstall)
             watch
           end
           @generation += 1
 
           # Changes after +since+ stay
           @changed.delete_if { |_, n| n <= since } unless @changed.empty?
+          @soft&.delete_if { |_, n| n <= since }
           @all_changed = nil if @all_changed && @all_changed <= since
           @urgent = nil if @urgent && @urgent <= since
           @held.clear
           @hold_all = !@all_changed.nil?
-          @changed.each_key { |n| (r = @region_of[n]) && (@held[r] = true) }
+          @changed.each_key { |n| (r = @region_of[n]) && !@soft&.key?(n) && (@held[r] = true) }
           @stale = @changes > since
         end
 
@@ -666,11 +799,16 @@ module MB
 
         # Starts a rebuild for Plan::Deferral +d+ (see #stale?), unless one
         # is running there.
-        def defer(d)
-          return if @job && @job.deferral.equal?(d)
+        def defer(d, later = false)
+          if @job && @job.deferral.equal?(d)
+            # (a build that plays now goes ahead of those that don't)
+            @job.later = false unless later
+            return
+          end
 
           @job&.cancel
           @job = Rebuild.new(self, d)
+          @job.later = later
           d.submit(@job)
         end
 
@@ -693,39 +831,48 @@ module MB
         # Visits every object reachable from the roots through #sources,
         # recording who reads what, in an order where readers come first.
         def traverse
-          @readers = Hash.new { |h, k| h[k] = [] }.compare_by_identity
-          @tees_of = Hash.new { |h, k| h[k] = [] }.compare_by_identity
-          @seen = {}.compare_by_identity
+          readers = @readers = Hash.new { |h, k| h[k] = [] }.compare_by_identity
+          tees_of = @tees_of = Hash.new { |h, k| h[k] = [] }.compare_by_identity
+          seen = @seen = {}.compare_by_identity
           @resamples = nil
           post = []
 
-          # An explicit stack (long chains could overflow Ruby's)
+          # An explicit stack (long chains could overflow Ruby's): objects,
+          # with whether each was expanded (its sources pushed) beside it
           stack = []
-          @roots.each { |r| stack.push([r, false]) }
+          expanded = []
+          @roots.each { |r| stack.push(r); expanded.push(false) }
           slicer = @slicer
           steps = 0
           until stack.empty?
             if slicer && (steps += 1) % 32 == 0
               slicer.call
             end
-            obj, expanded = stack.pop
-            if expanded
+            obj = stack.pop
+            if expanded.pop
               post << obj
               next
             end
-            next if @seen.key?(obj)
+            next if seen.key?(obj)
 
-            @seen[obj] = true
+            seen[obj] = true
             srcs = sources_of(obj)
             srcs.each do |s|
-              @readers[s] << obj unless @readers[s].any? { |r| r.equal?(obj) }
+              list = readers[s]
+              list << obj unless list.any? { |r| r.equal?(obj) }
               if s.is_a?(GraphNode::Tee)
-                src = s.sources[:input]
-                @tees_of[src] << s unless @tees_of[src].any? { |t| t.equal?(s) }
+                tl = tees_of[s.sources[:input]]
+                tl << s unless tl.any? { |t| t.equal?(s) }
               end
             end
-            stack.push([obj, true])
-            srcs.reverse_each { |s| stack.push([s, false]) unless @seen.key?(s) }
+            stack.push(obj)
+            expanded.push(true)
+            srcs.reverse_each do |s|
+              next if seen.key?(s)
+
+              stack.push(s)
+              expanded.push(false)
+            end
           end
 
           @order = post.reverse
@@ -747,7 +894,11 @@ module MB
 
           # (Multi-output nodes have no #sample of their own: their outputs
           # read them; see MultiDescribable)
-          s.each_value.select { |v| !v.is_a?(Numeric) && (v.respond_to?(:sample) || v.is_a?(GraphNode::Tee) || v.is_a?(MultiDescribable)) }
+          return EMPTY_LIST if @leaves&.key?(obj)
+
+          list = []
+          s.each_value { |v| list << v if !v.is_a?(Numeric) && (v.respond_to?(:sample) || v.is_a?(GraphNode::Tee) || v.is_a?(MultiDescribable)) }
+          list
         end
 
         # The readers of +node+ that aren't Tees or branches, each with the
@@ -791,28 +942,97 @@ module MB
           return false unless consumer.is_a?(Describing)
           return false if handle.is_a?(GraphNode::Tee::Branch) && handle.resampled?
 
-          consumer.plan_inputs.any? { |h| h.equal?(handle) } && consumer.plan_boundary_inputs.none? { |h| h.equal?(handle) }
+          inputs, boundary = edge_inputs(consumer)
+          inputs.any? { |h| h.equal?(handle) } && boundary.none? { |h| h.equal?(handle) }
         end
+
+        # (+consumer+'s #plan_inputs and #plan_boundary_inputs, asked once
+        # per #assign: many nodes build them from #sources each call)
+        def edge_inputs(consumer)
+          cache = @edge_inputs
+          return [consumer.plan_inputs, consumer.plan_boundary_inputs] unless cache
+
+          cache[consumer] ||= [consumer.plan_inputs, consumer.plan_boundary_inputs]
+        end
+
+        # True if +node+ may be fused: #candidate_reason is nil (the same
+        # tests, without building the reason).
+        def candidate?(node)
+          return false if @excluded.key?(node)
+          # (a multi-output node's output isn't Describing either: see
+          # MultiDescribable)
+          return false unless node.is_a?(Describing)
+          return false if Plan.observed?(node)
+          return false if planned_elsewhere?(node)
+
+          ex = node.instance_variable_get(:@plan_excluded)
+          return false if ex && !ex.equal?(@owner || self) && !ex.transient && ex.excludes?(node)
+
+          node.plan_unsupported_reason.nil?
+        end
+
+        # The region of +node+'s readers when every reader is accounted for
+        # and all of them are in one region, reading +node+ through
+        # fusable edges (see #consumers and #fusable_edge?), else nil.
+        def consumers_region(node)
+          readers = @readers
+          tees_of = @tees_of
+          internal = node.instance_variable_get(:@internal_tee)
+          tees = tees_of.key?(node) ? tees_of[node] : EMPTY_LIST
+          if internal && !tees.any? { |t| t.equal?(internal) } && !live_branches(internal).empty?
+            return nil # (branches nobody here reads)
+          end
+
+          region = nil
+          readers[node].each do |r|
+            next if r.is_a?(GraphNode::Tee) # counted through its branches
+
+            reg = fusable_edge?(r, node) ? @region_of[r] : nil
+            return nil unless reg && (region.nil? || reg.equal?(region))
+
+            region = reg
+          end
+
+          queue = tees.dup
+          seen = @seen
+          until queue.empty?
+            tee = queue.shift
+            live_branches(tee).each do |b|
+              rs = seen.key?(b) ? readers[b] : EMPTY_LIST
+              more = tees_of.key?(b) ? tees_of[b] : EMPTY_LIST
+              return nil if rs.empty? && more.empty?
+
+              rs.each do |r|
+                next if r.is_a?(GraphNode::Tee)
+
+                reg = fusable_edge?(r, b) ? @region_of[r] : nil
+                return nil unless reg && (region.nil? || reg.equal?(region))
+
+                region = reg
+              end
+              queue.concat(more)
+            end
+          end
+
+          region
+        end
+
+        EMPTY_LIST = [].freeze
+        private_constant :EMPTY_LIST
 
         def assign
           @region_of = {}.compare_by_identity
           regions = []
           roots = @roots.to_h { |r| [r, true] }.compare_by_identity
+          @edge_inputs = {}.compare_by_identity
 
           slicer = @slicer
           steps = 0
           @order.each do |node|
             slicer.call if slicer && (steps += 1) % 32 == 0
-            next if candidate_reason(node)
+            next unless candidate?(node)
 
-            region = nil
-            unless roots.key?(node)
-              cons, complete = consumers(node)
-              if complete && !cons.empty?
-                regs = cons.map { |c, h| fusable_edge?(c, h) ? @region_of[c] : nil }
-                region = regs[0] if regs[0] && regs.all? { |x| x.equal?(regs[0]) }
-              end
-            end
+            region = roots.key?(node) ? nil : consumers_region(node)
 
             if region
               region.add_member(node)
@@ -825,6 +1045,8 @@ module MB
 
           @regions = regions.select { |r| r.members.length >= Plan.min_nodes }
           (regions - @regions).each { |r| r.members.each { |n| @region_of.delete(n) } }
+        ensure
+          @edge_inputs = nil
         end
 
         # Registers this installation for Plan.changed on every node it

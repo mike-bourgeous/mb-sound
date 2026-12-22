@@ -640,6 +640,7 @@ module MB
         # layout; see GraphNode::IvarPreset)
         @musical_time = nil
         @range = nil
+        @range_cable = nil
         @amplitude = nil
         @in_or_at = nil
         @advance = nil
@@ -1020,11 +1021,15 @@ module MB
       attr_reader :sync_switch
 
       # #param_info, with #sync's switch as param :sync (in place of the
-      # sync pulses' node) when +enabled:+ was a param or a knob.
+      # sync pulses' node) when +enabled:+ was a param or a knob: last, on
+      # or off, so the inspector's row and the surface's columns keep their
+      # order when turning it rebuilds the tone (his hardware test of live
+      # knobs M4, note 9: the sync pulses' node sat second while on, and an
+      # added key went last while off, so sync and the wave swapped faders).
       def param_info
         info = super
         return info unless @sync_switch
-        info.merge(sync: GraphNode::Traversable.describe_param(@sync_switch)).freeze
+        info.except(:sync).merge(sync: GraphNode::Traversable.describe_param(@sync_switch)).freeze
       end
 
       # Changes the waveform to a band-limited pulse that is high for +width+
@@ -1250,6 +1255,39 @@ module MB
           @amplitude_set = true
         end
       end
+
+      # Hands this tone's plain `at(lo..hi)` range to a map node reading
+      # +branch+ (the branch a declared parameter reads it through), the
+      # tone at full scale (live knobs M3b; Session::Container while it
+      # adopts, before plans are built): the cable's knob is the range's
+      # center and its amount half the span, as plain `at(lo..hi)` on any
+      # node.  The oscillator applied the range in its own kernel steps, so
+      # the samples move by float32 rounding at most; that is why only a
+      # range driving a declared parameter moves out (an LFO inside an
+      # effect keeps its kernel's samples).  Returns the map node, or nil
+      # when the range isn't a plain `at(lo..hi)` this tone alone holds
+      # (playing, a phasor, a tempo range, a gain node after it).
+      def range_cable!(branch)
+        return @range_cable if @range_cable
+        return nil if @started || phasor? || @in_or_at || @musical_time || !@out_gain.nil?
+        return nil unless @amplitude_set && @range.is_a?(Range)
+        written = GraphNode::Recipe.config_of(self).reverse.find { |c| c.name == :at }
+        r = written&.args&.first
+        return nil unless r.is_a?(Range) && GraphNode::MapNode.plain_number?(r.begin) && GraphNode::MapNode.plain_number?(r.end)
+        return nil unless @range.begin == r.begin.to_f && @range.end == r.end.to_f
+
+        lo = @range.begin
+        hi = @range.end
+        configure do
+          @amplitude = 1.0
+          @range = -1.0..1.0
+          @amplitude_set = true
+        end
+        @range_cable = GraphNode::MapNode.at_numbers(self, lo, hi, branch: branch)
+      end
+
+      # The map node #range_cable! handed this tone's range to, or nil.
+      attr_reader :range_cable
 
       # Multiplies the tone's output by +gain+ (a number or a graph node,
       # e.g. an envelope; nil removes it) inside the oscillator, after #at

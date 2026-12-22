@@ -103,12 +103,23 @@ RSpec.describe('console command results') do
   describe '#track on a track that is not playing' do
     it "says live that the new sound plays from its next launch (ux-friction-1 round 2)" do
       allow(MB::Sound).to receive(:live?).and_return(true)
-      expect { within { MB::Sound.track(:t) { |v| v.hz.ramp } } }.to output(/track :t: :t isn't playing, so its new sound plays from its next launch \(bg :t, clip/).to_stdout
+      expect { within { MB::Sound.track(:t) { |v| v.hz.ramp } } }.to output(/track :t: :t isn't playing, so its new sound plays from its next launch: bg :t starts it\e/).to_stdout
       within { MB::Sound.bg(:t, MB::Sound.seq(MB::Sound::A4).n1.loop) }
       run(1600)
       expect { within { MB::Sound.track(:t) { |v| v.hz.saw } } }.not_to output.to_stdout
       allow(MB::Sound).to receive(:live?).and_return(false)
       expect { within { MB::Sound.track(:u) { |v| v.hz.ramp } } }.not_to output.to_stdout
+    end
+
+    # (his hardware test, 2026-12-20: the hint offered `launch :wah`,
+    # which launches a cue; `bg :wah` alone starts the track)
+    it 'names bg :name and the scenes that play it, never launch' do
+      allow(MB::Sound).to receive(:live?).and_return(true)
+      within { MB::Sound.scene(:drop, v: MB::Sound.seq(MB::Sound::A4).n4.loop, w: :off) }
+      expect { within { MB::Sound.track(:v) { |c| c.hz.ramp } } }.to output(/next launch: bg :v starts it \(or go :drop\)\e/).to_stdout
+      expect { within { MB::Sound.track(:w) { |c| c.hz.ramp } } }.to output(/next launch: bg :w starts it\e/).to_stdout
+      expect { within { MB::Sound.fx(:w, :juno1) } }.to output(/fx :w: :w isn't playing, so .* plays from its next launch: bg :w starts it\e/).to_stdout
+      expect { within { MB::Sound.track(:x) { |c| c.hz.ramp } } }.not_to output(/launch\)/).to_stdout
     end
   end
 

@@ -1824,8 +1824,10 @@ module MB
 
       # Segment +index+'s time as given for the declared parameters (a
       # NoteEnvelope's before GM2 scaling; see #preview_time_source): a
-      # number of seconds or a node, else nil (a multi-segment envelope, or
-      # a time in tempo lengths, which isn't live yet).
+      # number of seconds, a tempo length (a Sequence::Duration: in a
+      # container its cell holds the length and the envelope reads it in
+      # seconds at the current tempo, GraphNode::Declared#attach_cell), or
+      # a node, else nil (a multi-segment envelope, or a gateless one-shot).
       def declared_time(index)
         return nil if multi?
         # (a one-shot without a gate releases at a hold computed from its
@@ -1835,6 +1837,7 @@ module MB
         name = @names[index]
         t = respond_to?(:base_times, true) && @base_times&.key?(name) ? @base_times[name] : @times[name].length
         return t.to_f if t.is_a?(Numeric)
+        return t if t.is_a?(MB::Sound::Sequence::Duration)
         return t if t.respond_to?(:sample) && !t.is_a?(MB::Sound::Length)
         if (t.is_a?(MB::Sound::Length::Seconds) || t.is_a?(MB::Sound::Length::Samples)) && t.fixed?
           return MB::Sound::Length.seconds(t, sample_rate: @sample_rate).to_f

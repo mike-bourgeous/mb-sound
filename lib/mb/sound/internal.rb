@@ -545,6 +545,30 @@ module MB
         @checkout_tmp_dir = main && File.join(main, 'tmp')
       end
 
+      # Makes directory +path+ and its parents, as FileUtils.mkdir_p does,
+      # except when a mkdir says the directory exists while a moment
+      # before it read as no directory: FileUtils.mkdir_p raises EEXIST
+      # then (its File.directory? turns any failed stat into false), and
+      # this asks File.stat, which says what is there (a directory: fine)
+      # or raises its own error.  Hardware test 2 of live knobs M4:
+      # `dropouts` raised "EEXIST ... tmp/dropout_probe" for a folder that
+      # had held probes for ten days (on a network mount), and worked
+      # when typed again.  Something other than a directory in the way
+      # still raises, naming it.  Returns +path+.
+      def mkdir_p(path)
+        path = path.to_s
+        return path if File.directory?(path)
+
+        parent = File.dirname(path)
+        mkdir_p(parent) unless parent == path
+        begin
+          Dir.mkdir(path)
+        rescue Errno::EEXIST
+          raise Errno::EEXIST, "#{path} is there but is not a directory" unless File.stat(path).directory?
+        end
+        path
+      end
+
       # The folder +name+ of the handoff inbox: #checkout_tmp_dir/<name>
       # (the main checkout's tmp/, or $MB_SOUND_CHECKOUT_TMP), else the
       # user data directory's tmp/<name> for an installed gem.  Where

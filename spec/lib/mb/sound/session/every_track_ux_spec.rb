@@ -63,17 +63,31 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
   end
 
   describe 'bugs' do
-    it '1: an unnamed inner cell written with update! is named as not saved, in the set and by update!' do
+    # (it was named as not saved, in the set and by update!; since live
+    # knobs M3b values never go unsaved, his K16: the with takes it by its
+    # path, and an edit over it is a knob line)
+    it '1: an unnamed inner cell written with update! saves in the track\'s with, an edit over it as a knob line' do
       s = session
-      run(s, 'track :bass, UXB_RIFF, L.inst.house_bass')
-      run(s, 'design :bass; bg :bass, UXB_RIFF')
+      run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
       4.times { s.process_buffer }
       run(s, 'turn :"bass/lp4/drive", 6.db')
       s.process_buffer
-      expect(run(s, 'update! :bass')).to include('lp4/drive: an unnamed node of a library instrument, not saved with a set')
+      expect(run(s, 'update! :bass')).to eq('update! :bass: 1 parameter written into the definition')
+      run(s, 'turn :"bass/lp4/drive", 3.db')
+      s.process_buffer
       text = nil
-      expect { text = MB::Sound::GraphIO.dump(s.arrangement) }.to output(/lp4\/drive.*isn't saved at 6\.db/).to_stderr
-      expect(text).to include(%q{# WARNING(graph-io): track :bass: :"bass/lp4/drive" (an unnamed node's parameter) isn't saved at 6.db})
+      expect { text = MB::Sound::GraphIO.dump(s.arrangement) }.not_to output.to_stderr
+      expect(text).not_to include('WARNING')
+      expect(text).to match(/L\.inst\.house_bass\.with\(lp4: \{ drive: 1\.99526\d* \}\)|lp4: \{ drive: 6\.0\.db \}/)
+      expect(text).to match(%r{^knob :"bass/lp4/drive", })
+
+      s2 = session
+      MB::Sound::GraphIO.load(text, session: s2)
+      MB::Sound::Session.with_context(session: s2) { MB::Sound.bg(:bass, UXB_RIFF) }
+      4.times { s2.process_buffer }
+      k = s2.knob_named(:"bass/lp4/drive")
+      expect(k.value).to be_within(1e-9).of(3.db.to_f)
+      expect(k.cell.defined).to be_within(1e-9).of(6.db.to_f)
     end
 
     it '2: ruby :name on a designed kit prints its line and turns, Ruby that runs' do
@@ -192,13 +206,51 @@ RSpec.describe('every track a container: the M1b UX fixes', :aggregate_failures)
       run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
       s.process_buffer
       expect { run(s, 'turn :"drums/hat/decay", 0.1') }.to raise_error(ArgumentError, %r{hat is closed_hat in a with, and its knobs are named so: :"drums/closed_hat/decay"})
-      expect { run(s, 'turn :"bass/filter/drive", 6.db') }.to raise_error(ArgumentError, /design :bass opens its inner parameters/)
+      # (an inner parameter turns undesigned since live knobs M3b: a path
+      # naming none suggests one that is)
+      expect { run(s, 'turn :"bass/filter/drive", 6.db') }.to raise_error(ArgumentError, %r{knobs :bass, :all lists them\).*Did you mean\?\s+:"bass/lp4/drive"}m)
+      run(s, 'turn :"bass/lp4/drive", 6.db')
+      expect(s.knob_named(:"bass/lp4/drive").cell).not_to be_nil
     end
 
-    it '8: knobs on a track with none says what design opens' do
+    it 'M3b: ruby :name on an undesigned track of code prints its definitions in place and turn lines for its edits' do
+      s = session
+      run(s, 'track(:raw, UXB_RIFF) { |midi| midi.synth { |v| v.hz.saw.lp4(800) * v.env(0.01, 0.1, 0.5, 0.2) } }; bg :raw, UXB_RIFF')
+      4.times { s.process_buffer }
+      run(s, 'turn :"raw/lp4/cutoff", 1200; update! :raw; turn :"raw/env/release", 0.4')
+      4.times { s.process_buffer }
+      text = printed(s, 'ruby :raw')
+      expect(text).to include('lp4(1200)', 'env(0.01, 0.1, 0.5, 0.2)')
+      expect(text).to include('turn :"raw/env/release", ')
+      expect(text).not_to include('turn :"raw/lp4/cutoff"')
+    end
+
+    it 'M3b: a new instrument\'s inner numbers land with it where they share a path with the old one\'s' do
+      s = session
+      run(s, 'track :bass, UXB_RIFF, L.inst.house_bass; bg :bass, UXB_RIFF')
+      4.times { s.process_buffer }
+      k = s.knob_named(:"bass/env/decay")
+      old = k.value
+      run(s, 'track :bass, UXB_RIFF, L.inst.acid')
+      new = k.cell.written
+      expect(new).not_to eq(old) # (the case: one path, two numbers)
+      expect(k.value).to eq(old) # (the playing build reads it until the launch point)
+      s.process_buffer while s.frame < 48000 * 2.5 # (past the next bar)
+      expect(s.knob_named(:"bass/env/decay")).to equal(k)
+      expect(k.value).to eq(new)
+      expect(k.cell.defined).to eq(new)
+      expect(k.edited?).to eq(false)
+    end
+
+    it '8: knobs on a track with no panel says how to list its inner numbers' do
       s = session
       run(s, 'track(:raw, UXB_RIFF) { |midi| midi.synth { |v| v.hz.saw.lp4(800) * v.env(0.01, 0.1, 0.5, 0.2) } }')
-      expect { run(s, 'knobs :raw') }.to raise_error(ArgumentError, /:raw has no knobs.*design :raw opens its inner parameters/)
+      expect { run(s, 'knobs :raw') }.to raise_error(ArgumentError, /:raw: no panel knobs .*inner numbers: knobs :raw, :all/)
+      all = run(s, 'knobs :raw, :all')
+      expect(all.keys).to include(:"raw/lp4/cutoff", :"raw/env/attack")
+      expect(run(s, 'knobs :all').keys).to include(:"raw/lp4/cutoff")
+      expect(run(s, 'knobs').keys).not_to include(:"raw/lp4/cutoff")
+      expect { run(s, 'knobs :raw, :every') }.to raise_error(ArgumentError, /zoom is :all/)
     end
 
     it '9: a knob in Hz given semitones says the Hz they mean' do

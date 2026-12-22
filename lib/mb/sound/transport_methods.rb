@@ -66,6 +66,22 @@ module MB
         pb = arr.playback
         return Status.new(:playing, s.stamp(s.now), "flow #{pb}") if pb && !pb.ended?
 
+        # (a loaded set's tracks, as it was playing when saved: its
+        # `playing` line; knobs fixes 2, his "sets save their playing
+        # state", after his reload played nothing)
+        if s.idle? && !(names = arr.start_tracks).empty?
+          started = []
+          s.command('play') {
+            arr.take_start_tracks
+            names.each do |n|
+              tr = arr.tracks[n]
+              next if tr.nil? || (tr.patch? && tr.clip.nil?) # (no clip to play: as bg :name refuses)
+              started << n if arr.play(n, :on, at: point.given? ? point : nil)
+            end
+          }
+          return Status.new(:started, s.stamp(s.now), "tracks #{started.map(&:inspect).join(' ')}, as the set was playing when saved")
+        end
+
         if (f = TransportMethods.loaded_flow(arr))
           pb = arr.play_form(f, at: point) or return nil
           names = f.generative? ? f.sections.keys : f.steps.map(&:first).uniq
@@ -73,7 +89,26 @@ module MB
         end
 
         return Status.new(:playing, s.stamp(s.now), "players #{s.players.keys.map(&:inspect).join(' ')}") unless s.idle?
-        Status.new(:idle, s.stamp(s.now), 'nothing to start: build a flow (flow do ... end), demo, go :scene, or bg :name, sound')
+        Status.new(:idle, s.stamp(s.now), "nothing to start: #{TransportMethods.what_to_start(arr)}")
+      end
+
+      # What a stopped set can start, for #start's "nothing to start" and
+      # the line after loading a set (his hardware test, 2026-12-20: after
+      # reloading his set, `play` said "nothing to start" and named no
+      # track): its tracks (`bg :wah starts it`), its scenes (`go :drop`),
+      # else a flow, a demo, or a sound.
+      def self.what_to_start(arrangement)
+        tracks = arrangement.tracks.keys
+        scenes = arrangement.scenes.keys
+        parts = []
+        unless tracks.empty?
+          parts << (tracks.length == 1 ? "bg #{tracks[0].inspect} starts track #{tracks[0].inspect}" :
+                    "bg :name starts a track (#{tracks.first(6).map(&:inspect).join(', ')}#{', ...' if tracks.length > 6})")
+        end
+        parts << "go #{scenes[0].inspect} launches a scene#{" (#{scenes.first(6).map(&:inspect).join(', ')}#{', ...' if scenes.length > 6})" if scenes.length > 1}" unless scenes.empty?
+        return "#{parts.join('; ')}; or build a flow (flow do ... end)" unless parts.empty?
+
+        'build a flow (flow do ... end), demo, go :scene, or bg :name, sound'
       end
       alias start_playback start
 
@@ -159,7 +194,7 @@ module MB
         return true if paused?(session)
         pb = session.arrangement.playback
         return false if pb && !pb.ended?
-        session.idle? && !loaded_flow(session.arrangement).nil?
+        session.idle? && (!loaded_flow(session.arrangement).nil? || !session.arrangement.start_tracks.empty?)
       end
 
       # What #start says before it starts the loaded flow of +session+
@@ -167,6 +202,7 @@ module MB
       # do nothing (for NAV Space's flash).
       def self.start_note(session)
         return nil if paused?(session) || !would_start?(session)
+        return nil unless session.arrangement.start_tracks.empty? # (a loaded set's tracks start, not its flow)
         f = loaded_flow(session.arrangement) or return nil
         session.arrangement.start_note(f)
       end

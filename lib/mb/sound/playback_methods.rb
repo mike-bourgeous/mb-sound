@@ -228,6 +228,12 @@ module MB
           $stdout.puts "\e[2mbg#{" #{name.inspect}" if name}: #{sound.description}, as a player#{" (no track #{name.inspect}#{gone_text})" if name}; #{sound.note}\e[0m" if notice
         elsif gone
           $stdout.puts "\e[2mbg #{name.inspect}: a player, not a track #{name.inspect}#{gone_text}\e[0m"
+        elsif notice && name.is_a?(Symbol) && sound.is_a?(Sequence::Clip) && !sound.instrument && !Library::Generators.instrument(sound) &&
+              !Session.current.arrangement.tracks[name]
+          # (hardware test 2 of live knobs M4: `bg :wah2, captures[:larp_1]`
+          # with no track :wah2 played the clip on the default voice, beside
+          # :larp playing it on the same voice; he heard no new sound)
+          $stdout.puts "\e[2mbg #{name.inspect}: no track #{name.inspect}: the clip plays on the default voice (a soft saw); track #{name.inspect}, L.inst.x gives it its own\e[0m"
         end
         sound = Sequence::Clocked.apply(sound, clock) if clock
         raise ArgumentError, ':all is reserved for stop(:all)' if name == :all

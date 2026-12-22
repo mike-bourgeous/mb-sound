@@ -100,6 +100,9 @@ module MB
       # nothing (returns nil) without YJIT; otherwise returns the time taken
       # in seconds.
       #
+      # With +cables: true+ (the console), live cables, undo, and arm too
+      # (see #warm_up_cables; MB_SOUND_WARM_CABLES=0 leaves them out).
+      #
       # With +tracks: true+, builds the current session's patch tracks
       # instead (Arrangement#warm_up, before anything plays; a form started
       # in a realtime session does this itself) and returns a Hash of track
@@ -109,7 +112,7 @@ module MB
       #     warm_up
       #     warm_up(midi: true)
       #     warm_up(tracks: true)
-      def warm_up(calls: 200, buffer: 128, midi: false, tracks: false)
+      def warm_up(calls: 200, buffer: 128, midi: false, tracks: false, cables: false)
         return Session.current.arrangement.warm_up if tracks
         return nil unless JIT.compiling?
 
@@ -134,6 +137,7 @@ module MB
         warm_up_plans(buffer)
         warm_up_slots(buffer)
         warm_up_live_output
+        warm_up_cables if cables && ENV['MB_SOUND_WARM_CABLES'] != '0'
 
         if midi
           warm_up_notes(calls: [calls, 60].min, buffer: buffer)
@@ -229,8 +233,14 @@ module MB
       # own Transport: on the shared one its buffers moved the timeline
       # before the song started (to 4/125 at 128-frame buffers), so a song
       # script's loops waited for bar 2 and a one-bar `--ui` run was
-      # silent (fix-script-ui-meters).
+      # silent (fix-script-ui-meters).  The root random generator is left
+      # as it was (its Synths draw seeds; see #warm_up_cables).
       def warm_up_slots(buffer)
+        keeping_random_state { run_slot_warm_up(buffer) }
+      end
+
+      # (see #warm_up_slots)
+      def run_slot_warm_up(buffer)
         s = Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false, buffer_size: buffer), channels: 2, buffer_size: buffer,
                         transport: Sequence::Transport.new)
         Session.with_context(session: s) do
@@ -250,6 +260,79 @@ module MB
             end
           end
         end
+      ensure
+        s&.close
+      end
+
+      # Commands that patch a playing voice (knobs fixes 3, his second
+      # hardware test, cause Y): in a sandbox Session, the init voice on a
+      # fake keyboard (WarmUpMIDI) is armed, given a velocity cable and two
+      # aftertouch cables on one knob, muted, unmuted, unwired, undone and
+      # redone, and the keys moved to a second track, which is patched
+      # while the first sleeps (muted), rebuilds made by the plan worker
+      # and landing through a Plan::Deferral as live, so YJIT has compiled
+      # the cable landing, the follow and fuse, the undo steps, and arm
+      # before his first `wire`.  Cold, with YJIT, the first `wire` landed
+      # in a 28.7 ms block, drive's aftertouch in 36.3, and `undo` in 15.0
+      # (4.7 / 8.5 / 4.5 ms warm), and a first `arm` in 6.1 ms (3.1 warm).
+      # The commands' notices don't print (Internal.user_call?) and go to
+      # no take, and the root random generator is left as it was (the
+      # init voice's unseeded Synth draws a seed: before, every seed drawn
+      # later in a console depended on YJIT; knobs fixes 3, the round's
+      # second adversarial review, finding 15).  A velocity cable on the
+      # decay, an envelope time that keeps its knob itself, is wired and
+      # unwired too (its writer's own nodes; finding 13).  +buffer+: the
+      # console's default (the :default latency profile's).
+      def warm_up_cables(buffer = 256)
+        keeping_random_state { run_cable_warm_up(buffer) }
+      end
+
+      # (see #warm_up_cables)
+      def run_cable_warm_up(buffer)
+        s = Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false, buffer_size: buffer), channels: 2, buffer_size: buffer,
+                        transport: Sequence::Transport.new)
+        s.midi_in.input = MIDI::Stream.new(MIDI::LiveSource.new(WarmUpMIDI.new))
+        # (rebuilds run on the plan worker and land between buffers through
+        # a Plan::Deferral, as a live render thread's do: the short pauses
+        # let the worker's builds finish)
+        s.plan_rebuilds = :background
+        play = ->(n) { n.times { s.process_buffer(buffer); sleep 0.003 } }
+        # (a take only if one is running: Take.discarding would make the
+        # default Session here, before the console sets it up)
+        quiet = ->(&b) { Take.active ? Take.discarding(&b) : b.call }
+        quiet.call do
+          Session.with_context(session: s) do
+            GraphNode::Recipe.quietly do
+              track(:warm_lead, L.inst.init)
+              arm(:warm_lead)
+              play.(20)
+              [
+                -> { wire(:"warm_lead/cutoff", :velocity, 2.oct) },
+                -> { wire(:"warm_lead/decay", :velocity, 0.5) },
+                -> { unwire(:"warm_lead/decay/velocity") },
+                -> { wire(:"warm_lead/filter/drive", :aftertouch, 4) },
+                -> { wire(:"warm_lead/filter/drive", :aftertouch, 16) },
+                -> { mute(:"warm_lead/cutoff/velocity") },
+                -> { unmute(:"warm_lead/cutoff/velocity") },
+                -> { unwire(:"warm_lead/cutoff/velocity") },
+                -> { undo },
+                -> { undo },
+                -> { redo! },
+                -> { track(:warm_bass, L.inst.init) },
+                -> { arm(:warm_bass) },
+                # (a landing while another graph sleeps: the Strip's reads)
+                -> { mute(:warm_lead) },
+                -> { wire(:"warm_bass/cutoff", :keytrack, 1.oct) },
+                -> { unwire(:"warm_bass/cutoff/keytrack") },
+                -> { unmute(:warm_lead) },
+              ].each do |step|
+                step.call
+                play.(8)
+              end
+            end
+          end
+        end
+        nil
       ensure
         s&.close
       end

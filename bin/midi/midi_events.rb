@@ -104,7 +104,7 @@ MB::Sound.script(
   MB::Sound::CtrlC.quits do
     # (live input prints its own lines: where to connect, the sources, and
     # "Reading live MIDI ..."; MIDI::Input.open_live)
-    midi_in = MB::Sound::MIDI::RealtimeReader.new(input, color: color, fast: p.fast)
+    midi_in = MB::Sound::MIDI::RealtimeReader.new(input, color: color, fast: p.fast, realtime: true)
     out.puts MB::Sound::MIDI::Input.reading_text(nil, file: input) if midi_in.file?
     if p.save
       log = midi_in.log_to(p.save, script: File.basename($PROGRAM_NAME), names: p.names)

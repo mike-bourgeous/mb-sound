@@ -52,18 +52,27 @@ module MB
         # session current after that; arm-low-1)
         session = spec[:cc] ? attach_knob_input(Session.current, name) : Session.current
         k = session.knob(name, default, **spec)
-        k.listen(session.knob_midi) if k && spec[:cc] && !k.listening
+        session.listen_knob(k) if k && spec[:cc]
         k
       end
 
       # Lists the knobs: name => "800 Hz (100..8000 exp) cc74".  With a
       # sound's name (a track, a player), or a section's path, only its
-      # knobs:
+      # knobs.  Every track's inner numbers are knobs too (its nodes'
+      # settings, :"lead/lp4/cutoff"): :all lists them, which the first
+      # zoom (the panel) leaves out; a section lists everything under it.
       #
       #     knobs :lead
+      #     knobs :lead, :all
+      #     knobs :all
       #     knobs :"lead/filter"
-      def knobs(name = nil)
-        info = Session.current.knob_info
+      def knobs(name = nil, zoom = nil)
+        session = Session.current
+        if zoom.nil? && name == :all && !session.knobs.key?(:all) && !session.arrangement.tracks.key?(:all) && !session.container?(:all)
+          name = nil
+          zoom = :all
+        end
+        info = session.knob_info(zoom)
         return info if name.nil?
 
         path = Session::Container.normal(name)
@@ -72,16 +81,22 @@ module MB
         # the panel's knobs it reads included: lead/filter/cutoff)
         owner, rest = path.split('/', 2)
         if rest && (c = Session.current.container?(owner.to_sym))
+          all = session.knob_info(:all)
           under = c.entries.values.select { |e| e.knob && e.path.to_s.start_with?("#{rest}/") }
-          mine = under.to_h { |e| [Session::Name.join(owner, e.path), info[e.knob.name]] }.compact.merge(mine)
+          mine = under.to_h { |e| [Session::Name.join(owner, e.path), all[e.knob.name]] }.compact.merge(all.select { |k, _| k.to_s.start_with?("#{path}/") })
         end
         return mine unless mine.empty?
+        # (only inner numbers: the panel is empty, so say how to see them)
+        unless zoom == :all || (inner = session.knob_info(:all).count { |k, _| k.to_s.start_with?("#{path}/") }) == 0
+          raise ArgumentError, "knobs #{name.to_sym.inspect}: no panel knobs (its code declares no param); " \
+                               "its #{inner} inner #{inner == 1 ? 'number' : 'numbers'}: knobs #{name.to_sym.inspect}, :all"
+        end
 
-        # (a track with no knobs: its code declares no param; ux-test of
-        # live knobs M1b, friction 8)
-        if !rest && Session.current.arrangement.tracks.key?(owner.to_sym) && !Session.current.inner_track?(owner.to_sym)
-          raise ArgumentError, "knobs #{name.to_sym.inspect}: #{name.to_sym.inspect} has no knobs (its code declares no param); " \
-                               "design #{name.to_sym.inspect} opens its inner parameters (every number its code wrote) as knobs"
+        # (a track with no knobs: its code declares no param and no number
+        # a knob turns; ux-test of live knobs M1b, friction 8)
+        if !rest && Session.current.arrangement.tracks.key?(owner.to_sym)
+          raise ArgumentError, "knobs #{name.to_sym.inspect}: #{name.to_sym.inspect} has no knobs (its code declares no param, " \
+                               "and no number in it is one a knob turns yet)"
         end
         owners = info.keys.filter_map { |k| n = Session::Name[k]; n.owner unless n.plain? }.uniq
         raise ArgumentError, "knobs #{name.to_sym.inspect}: no knobs under #{name.to_sym.inspect}#{GraphIO.suggest(name.to_sym.inspect, owners.map(&:inspect))} (knobs lists them all)"
@@ -281,32 +296,50 @@ module MB
       end
       alias crossfade xfade
 
-      # Makes knob +name+ follow the next MIDI controller moved on live
-      # input (#midi_stream; see GraphNode::Knob#listen for :pickup and
-      # :jump takeover).  An RPN or NRPN moved is learned as itself, at
-      # full resolution (`cc: { nrpn: 151 }` when printed); a
-      # controller as itself (`cc: 1`), which follows its 14-bit pair (1
-      # with 33) by itself once the input shows they belong together.
-      # +bits: 14+ asks for the pair before any evidence (`cc: [1, 33]`),
-      # +bits: 7+ pins 7 bits (`cc: 1, bits: 7`).  Returns the knob.
+      # Binds parameter or knob +name+ to the next panel control moved on
+      # any MIDI input device (a KRONOS knob, a BCF2000 fader, a
+      # controller on the default input): the set's binding, over the
+      # sound's own cc: and the device's columns, saved with the set as an `assign` line naming what was
+      # learned (`assign :"pad/filter/cutoff", cc: 22, input: "KRONOS"`).
+      # Play controls (keys, wheels, joystick, pedals) are never learned.
+      # It says what to move, then what it caught (the device, the control,
+      # its address, and the knob that control moved until then, if any),
+      # and once a learn each play control it passed by.
+      # A control without a motor picks the value up; one with a motor
+      # jumps.  An RPN or NRPN moved is learned as itself; a controller as
+      # itself, which follows its 14-bit pair (1 with 33) once the input
+      # shows they belong together.  +bits: 14+ asks for the pair before
+      # any evidence, +bits: 7+ pins 7 bits.  Returns the knob.
       #
-      #     learn :cut             # the next controller (or NRPN) moved
-      #     learn :cut, bits: 14   # a controller sending 14-bit pairs
-      #     learn :cut, bits: 7    # never its pair
-      def learn(name, bits: nil)
+      #     learn :"pad/filter/cutoff"   # move a knob, a slider, a fader
+      #     learn :cut, bits: 14         # a controller sending 14-bit pairs
+      #     unlearn :"pad/filter/cutoff"
+      def learn(name, bits: nil, **others)
+        if others.key?(:input)
+          # (his take, knobs-fixes-1: `learn :x, input: 'KRONOS'` raised
+          # "unknown keyword: :input"; learn has no device filter)
+          dev = others[:input]
+          raise ArgumentError, "learn takes the next panel control moved on any device, so it has no input: " \
+                               "(learn #{name.inspect}, then move one on #{dev}); to bind on #{dev} alone by its address: " \
+                               "assign #{name.inspect}, cc: 71, input: #{dev.to_s.inspect} (surface #{dev.to_s.inspect} lists its controls)"
+        end
+        raise ArgumentError, "unknown keyword#{'s' if others.length > 1}: #{others.keys.map(&:inspect).join(', ')} (learn takes bits: 7 or 14)" unless others.empty?
+
         Session.current.knob!(knob_name(name)) # (raises for no such knob before live MIDI opens)
         session = attach_knob_input(Session.current, name) # (the session current after; see #knob)
         k = session.knob!(knob_name(name))
-        k.listen(session.knob_midi) unless k.listening
-        session.learn(k.name, bits: bits)
+        was = session.controls.learning
+        k = session.learn(k.name, bits: bits)
+        Internal.console_puts(learn_line(session, name, k.name, was)) if MB::Sound.live?
+        k
       end
 
-      # Forgets knob +name+'s MIDI controller (one #learn found, #bind_cc
-      # gave, or the knob's +cc:+ declared) and stops a learn still
-      # waiting, so no controller moves it until #learn or #bind_cc gives
-      # it one again (the opposite of #learn; Help::Opposites).  Saved
-      # documents then write the knob without its controller.  Returns the
-      # knob.
+      # Forgets parameter or knob +name+'s MIDI controllers (what #learn
+      # or #assign bound, the knob's own cc: from `knob :cut, cc: 74` or its code)
+      # and stops a learn still waiting, so no controller moves it until
+      # #learn, #assign, or `knob ..., cc:` gives it one again (the opposite of
+      # #learn; Help::Opposites).  Saved documents then write the knob
+      # without its controller.  Returns the knob.
       #
       # Example (bin/sound.rb):
       #     learn :cut      # turn a controller: it moves :cut
@@ -315,7 +348,52 @@ module MB
         Session.current.unlearn(knob_name(name))
       end
 
+      # Binds parameter or knob +name+ to a controller named outright on
+      # MIDI input +input+ (a device's name; the default input without):
+      # cc: 74, cc: [1, 33] (a 14-bit pair), nrpn: 129, rpn: 0, note: 36
+      # (a key or a button), with channel: 1-16 for one channel.  A set
+      # binding (#learn's, saved as this line), replacing what that
+      # address had on that input; +button+ :momentary (on while held),
+      # :toggle (each press flips), or :unit_toggle (each message flips: a
+      # switch that alternates by itself) makes a switch of it.  `knob :cut, cc:
+      # 74` still gives a knob its own controller (the sound's).  Returns
+      # the binding (it prints as this line).
+      #
+      #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
+      #     assign :"lead/sync", cc: 110, input: 'KRONOS', button: :toggle
+      def assign(name, input: nil, channel: nil, button: nil, bits: nil, **address)
+        Session.current.assign(knob_name(name), input: input&.to_s, channel: channel, button: button, bits: bits, **address)
+      end
+
+      # Removes what #assign or #learn bound to parameter or knob +name+
+      # (on +input+ only, if given), keeping the knob's own cc:.  Returns
+      # the bindings removed.
+      def unassign(name, input: nil)
+        Session.current.unassign(knob_name(name), input: input)
+      end
+
       private
+
+      # The line #learn says: what to move, on the devices here, what the
+      # name resolved to when it was a track's (its level), and the learn
+      # it replaced.
+      def learn_line(session, given, name, was)
+        words = { knob: 'knobs', slider: 'sliders', button: 'switches', fader: 'faders', encoder: 'encoders' }
+        where = session.controls.devices.values.map { |d|
+          if d.surface
+            "#{d.name} faders and encoders 1-7"
+          elsif d.profile
+            "#{d.name} #{d.profile.panel.map { |c| words[c.kind] || c.kind.to_s }.uniq.join(', ')}"
+          else
+            "a controller on #{d.name || 'the default input'}"
+          end
+        }
+        where = ['a controller on the default input'] if where.empty?
+        text = +"learn #{name.inspect}: move a panel control (#{where.join('; ')})"
+        text << "; #{given.inspect} is the track's level, #{name.inspect}" if given.is_a?(Symbol) && given != name && name.to_s == "#{given}/level"
+        text << "; stopped learning #{was.inspect}" if was && was != name
+        text
+      end
 
       # A knob name given to a command: a Symbol (a short alias of a knob's
       # full name resolves to it; Session::Knobs#full_knob_name), or a knob.
@@ -356,7 +434,7 @@ module MB
       # Session::Knobs#knob_midi), attaching live MIDI input to it.
       def listen_knob_midi(session, k)
         attach_knob_input(session, k.name)
-        k.listen(session.knob_midi) unless k.listening
+        session.listen_knob(k)
       end
 
       # Attaches live MIDI input to +session+'s knob input (see

@@ -22,6 +22,10 @@ module MB
 
         # The Session frame each row from +from+ on landed on.
         def frames(from) = @session.midi_log_frames(from)
+
+        # Timing messages each input dropped so far ({ input name => count };
+        # Session#midi_timing_dropped).
+        def timing_dropped = @session.respond_to?(:midi_timing_dropped) ? @session.midi_timing_dropped : {}
       end
 
       # What the :midi_events pane keeps for one placement (midi-events-1):
@@ -53,6 +57,9 @@ module MB
           @history = history
           @items = Array.new(history)
           @times = Array.new(history)
+          @sources = Array.new(history) # (each row's input name: #source)
+          @source = nil # (the input of the row being read: #pull)
+          @named = false
           @total = 0
           @start = 0
           @seen = nil
@@ -78,6 +85,15 @@ module MB
         def item(n) = @items[n % @history]
         def time(n) = @times[n % @history]
 
+        # The name of the MIDI input row +n+ came from (nil: the default
+        # input, or a notice; a decoded parameter or a burst: its last
+        # controller's input).
+        def source(n) = @sources[n % @history]
+
+        # True once a row came from a named input (the pane shows a device
+        # column from then on).
+        def named? = @named
+
         # Reads the rows +view+ logged since the last call (the last
         # HISTORY on the first), at +rate+ frames a second.
         def pull(view, rate)
@@ -90,6 +106,7 @@ module MB
           i = 0
           k = rows.length
           while i < k
+            @source = rows[i][0]
             bytes = rows[i][3]
             f = frames[i]
             t = f ? f / rate : 0.0
@@ -150,6 +167,9 @@ module MB
           j = @total % @history
           @items[j] = item
           @times[j] = t
+          src = item.is_a?(String) ? nil : @source
+          @sources[j] = src
+          @named ||= !src.nil?
           @total += 1
         end
 
@@ -192,8 +212,10 @@ module MB
         # Its keys (Enter on the focused pane): Space pauses (rows keep
         # arriving and are kept: the top row counts them) and resumes;
         # Up/Down, PgUp/PgDn, Home scroll back, End follows the newest
-        # again; c clears; r lists the timing messages too; n shows the
-        # next channel.
+        # again; c clears; r lists the timing messages too, and what each
+        # input drops of them ("KRONOS clock dropped, about 52/s"); n shows
+        # the next channel.  Once a row came from a named input, a short
+        # device column says which input each row came from.
         class MidiEvents < Pane
           include MidiChannelOption
 
@@ -203,6 +225,56 @@ module MB
           # still shows them).
           MIN_W = 24
           MIN_H = 3
+
+          # The device column's width (a short tag of the input a row came
+          # from: .device_tag), shown once a row came from a named input, in
+          # panes at least DEVICE_FROM wide (his hardware test of live knobs
+          # M4, note 2: the KRONOS and the BCF2000 looked alike).
+          DEVICE = 7
+          DEVICE_FROM = 40
+
+          # Words that name no device in an input's name ("USB MIDI 1").
+          GENERIC_WORD = /\A(?:midi|port|in|out|input|output|\d+|\(.*\))\z/i
+
+          # Input name +name+ as a short tag, cut to DEVICE: a JACK
+          # "client:port" name's port ("Midi-Bridge:BCF2000 ..." ->
+          # "BCF2000"); else, from an ALSA "Client:Port 28:0" name's port
+          # (its client:port numbers left out) or the whole name, its last
+          # word that names something, so the ports of one interface differ
+          # ("mioXL Korg KRONOS" -> "KRONOS", not the interface's "mioXL":
+          # hardware test 2 of live knobs M4, note 6), with a port number
+          # after it, kept whole when the word is cut ("USB MIDI 2" ->
+          # "USB 2", "Korg KRONOS MIDI 1" -> "KRONO 1"; a parenthesized
+          # "(port 2)" counts); "midi" for the default input (nil) or a
+          # blank name.  (Knobs fixes 3, the round's second adversarial
+          # review, findings 17 and 18: a blank name raised at draw time,
+          # and "...MIDI 1 28:0" gave "28:0", "(port 2)" gave "2)", and the
+          # cut dropped the port number.)
+          def self.device_tag(name)
+            text = name.to_s.strip
+            return 'midi' if text.empty?
+
+            words = text.split(/\s+/)
+            first = words.first
+            return (first.split(':').reject(&:empty?).last || first)[0, DEVICE] if first.include?(':')
+
+            text = text.sub(/\s+\d+:\d+\z/, '')
+            if (k = text.index(':')) && !text[(k + 1)..].strip.empty?
+              text = text[(k + 1)..]
+            end
+            words = text.tr('()', '  ').split(/\s+/).reject(&:empty?)
+            return 'midi' if words.empty?
+
+            i = words.rindex { |w| w !~ GENERIC_WORD } || 0
+            num = words[(i + 1)..].reverse.find { |w| w.match?(/\A\d+\z/) }
+            return words[i][0, DEVICE] unless num
+
+            "#{words[i][0, [DEVICE - num.length - 1, 1].max]} #{num}"[0, DEVICE]
+          end
+
+          # Seconds of dropped-timing counts the rate is measured over
+          # (#dropped_text).
+          DROP_WINDOW = 2.0
 
           mode_keys do
             group 'MIDI events'
@@ -214,7 +286,7 @@ module MB
             on [:home, 'g'], :scroll, :oldest, help: 'scroll back a row, a page; Home the oldest', label: ''
             on [:end, 'G'], :scroll, :newest, help: 'follow the newest rows again', label: 'End'
             on 'c', :clear, help: 'clear the rows'
-            on 'r', :realtime, help: 'list clock, active sensing, and MTC messages as rows (or summarize them)'
+            on 'r', :realtime, help: 'list clock, active sensing, and MTC messages as rows, and show how many the inputs drop (or summarize them)'
             on 'n', :next_channel, help: 'show the next channel (all, 1 to 16)'
           end
 
@@ -244,11 +316,15 @@ module MB
             l.pull(view, rate)
             l.tick(s.frame / rate)
             ch = channel_of(state)
-            fmt = formatter(state, c.w, ch)
+            dev = l.named? && c.w >= DEVICE_FROM
+            fmt = formatter(state, dev ? c.w - DEVICE - 1 : c.w, ch, dev)
             state[:anchor] = l.first if state[:anchor] && state[:anchor] < l.first # (scrolled back past what is kept)
 
             y = 0
             x = c.line(0, [l.summary.status, :dim])
+            if l.realtime && (dropped = dropped_text(view, state))
+              x = c.text(x, 0, "  #{dropped}", :warn)
+            end
             x = c.text(x, 0, "  #{MidiChannelOption.text(ch)}", :dim) if ch
             x = c.text(x, 0, "  PAUSED: #{l.arrived} new (Space)", :warn) if l.paused_at
             c.text(x, 0, '  scrolled back (End: newest)', :key) if state[:anchor]
@@ -271,7 +347,7 @@ module MB
             cache = state[:rows]
             (top - 1).downto(0) do |k|
               n = shown[k]
-              row = cache[n] ||= format_row(fmt, l, n, shown[k + 1])
+              row = cache[n] ||= format_row(fmt, l, n, shown[k + 1], dev)
               c.line(y + top - 1 - k, *row.segments)
               # (a row longer than a narrow pane: cut with the ellipsis,
               # where Canvas#line leaves out segments past the edge)
@@ -332,11 +408,45 @@ module MB
             'cleared'
           end
 
-          # r: list or summarize the timing messages.
+          # r: list or summarize the timing messages; while listed, the top
+          # row says how many each input drops as they arrive (MIDI::Input
+          # drops them unless opened with realtime: true; midi-clock-flood-1).
           def key_realtime(state)
             l = log(state)
             l.realtime = !l.realtime
-            l.realtime ? 'listing clock, sensing, and MTC messages (r: summarize them)' : 'summarizing clock, sensing, and MTC messages (r: list them)'
+            state[:drops] = nil
+            if l.realtime
+              'listing clock, sensing, and MTC messages that reach the log; the top row shows what each input drops (r: summarize them)'
+            else
+              'summarizing clock, sensing, and MTC messages (r: list them, and what the inputs drop)'
+            end
+          end
+
+          # What each input dropped of the timing messages, for the top row
+          # ("KRONOS clock dropped, about 52/s": his words; the count is
+          # every timing message, so active sensing's 3 a second and MTC
+          # count too), or nil when none did.  The rate is over the
+          # last DROP_WINDOW seconds of the painter's clock (counts read each
+          # draw while r lists them; the timeline may stand still).
+          def dropped_text(view, state)
+            counts = view.respond_to?(:timing_dropped) ? view.timing_dropped : nil
+            return nil if counts.nil? || counts.empty?
+
+            now = MB::U.clock_now
+            hist = (state[:drops] ||= [])
+            hist << [now, counts]
+            hist.shift while hist.length > 2 && now - hist[1][0] >= DROP_WINDOW
+            t0, c0 = hist.first
+            span = now - t0
+            counts.map { |name, n|
+              tag = MidiEvents.device_tag(name)
+              if span >= 0.5
+                per = ((n - c0.fetch(name, n)) / span).round
+                per > 0 ? "#{tag} clock dropped, about #{per}/s" : "#{tag} clock dropped: #{n}, none lately"
+              else
+                "#{tag} clock dropped: #{n}"
+              end
+            }.join(' · ')
           end
 
           # n: the next channel (all, 1..16, all).
@@ -355,12 +465,13 @@ module MB
 
           # The placement's EventFormat for width +w+ and channel +ch+ (a
           # new one, and an empty row cache, when either changes).
-          def formatter(state, w, ch)
+          def formatter(state, w, ch, dev = false)
             key = state[:fmt_key]
-            unless key && key[0] == w && key[1] == ch && state[:fmt]
+            unless key && key[0] == w && key[1] == ch && key[2] == dev && state[:fmt]
               state[:fmt] = MIDI::EventFormat.new(width: w)
-              state[:header] = state[:fmt].header
-              state[:fmt_key] = [w, ch].freeze
+              head = state[:fmt].header
+              state[:header] = dev ? MIDI::EventFormat::Row.new([['device'[0, DEVICE].ljust(DEVICE), :dim], ' ', *head.segments]) : head
+              state[:fmt_key] = [w, ch, dev].freeze
               state[:rows] = {}
             end
             rows = state[:rows]
@@ -369,15 +480,22 @@ module MB
           end
 
           # Row +n+ formatted, its time since row +before+ (an older row's
-          # number shown above it, or nil).
-          def format_row(fmt, l, n, before)
+          # number shown above it, or nil), after its input's tag when +dev+.
+          def format_row(fmt, l, n, before, dev = false)
             item = l.item(n)
             t = l.time(n)
-            return fmt.notice(item, time: t) if item.is_a?(String)
+            row =
+              if item.is_a?(String)
+                fmt.notice(item, time: t)
+              else
+                # (the time since the event above, skipping notices)
+                before = nil if before && l.item(before).is_a?(String)
+                fmt.row(item, time: t, delta: before ? MIDI::EventFormat.delta(l.time(before), t) : nil)
+              end
+            return row unless dev
 
-            # (the time since the event above, skipping notices)
-            before = nil if before && l.item(before).is_a?(String)
-            fmt.row(item, time: t, delta: before ? MIDI::EventFormat.delta(l.time(before), t) : nil)
+            tag = item.is_a?(String) ? '' : MidiEvents.device_tag(l.source(n))
+            MIDI::EventFormat::Row.new([[tag.ljust(DEVICE), :name], ' ', *row.segments])
           end
 
           # True if row +n+ shows on channel +ch+ (nil: all): notices and

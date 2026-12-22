@@ -190,11 +190,15 @@ module MB
         # a Synth passes false and groups its lanes' regions together), and
         # returns the Installation (nil when plans are off or nothing could
         # be planned).  +unread+ is a predicate for Tee branches that nothing
-        # reads (see Installation#live_branches).
-        def install(*outputs, check: self.check, lanes: self.lanes, unread: nil)
+        # reads (see Installation#live_branches), +leaves+ nodes whose
+        # sources the layout leaves alone, and +transient+ makes a plan
+        # that other installations take its nodes from (see
+        # Installation#transient).
+        def install(*outputs, check: self.check, lanes: self.lanes, unread: nil, leaves: nil, transient: false)
           return nil unless enabled
 
-          inst = Installation.new(outputs.flatten.flat_map { |o| o.respond_to?(:outputs) ? o.outputs.to_a : [o] }, engine: engine, check: check, unread: unread)
+          inst = Installation.new(outputs.flatten.flat_map { |o| o.respond_to?(:outputs) ? o.outputs.to_a : [o] }, engine: engine, check: check, unread: unread, leaves: leaves)
+          inst.transient = transient
           inst.build
           inst.precompile
           return (inst.uninstall; nil) if inst.regions.empty?
@@ -208,23 +212,137 @@ module MB
         # installations covering +node+ rebuild their plans before their
         # next block; a settings change (+structure: false+: a sample rate,
         # a Multiplier's constant, a Mixer gain) only recompiles the region
-        # computing +node+.  +structure: :ended+ says only that +node+
+        # computing +node+.  +structure: :follow+ says that an input of
+        # +node+ changed to a node its old input now passes on
+        # (Knob::Reader#follow!: a live member cable, live knobs M4), so the
+        # region's program stays right until the rebuild lands: it keeps
+        # running, fused, and only that region rebuilds, off the render
+        # thread where one renders; and only +node+'s own #sources changed,
+        # so Session::Strip's node sets follow it edge by edge
+        # (GraphNode.structure_changed's +only+).  +structure: :ended+ says only that +node+
         # stopped reading inputs that ended (a ringing sum dropping a
         # summand, an envelope's ended parameter): installations rebuild
         # only the region computing +node+ (see Installation#inputs_ended).
+        # +structure: :branch+ says that Tee +node+ (or a Tee's source)
+        # gained a branch (Tee#add_branch): installations that read it only
+        # at their boundary recompute their shared inputs and nothing else
+        # (see Installation#branch_added).  +structure: :inputs+ says that
+        # +node+'s own inputs were replaced by nodes no plan holds yet (a
+        # live cable written into a parameter the node keeps itself; see
+        # .changes_as): installations rebuild only the regions
+        # computing or reading it, which run unfused until then (see
+        # Installation#inputs_replaced).
         def changed(node, structure: true)
-          GraphNode.structure_changed(node) if structure
+          if structure == true && (local = Thread.current[:mb_sound_plan_changes_as])
+            # (gathered, announced as the caller says: .changes_as)
+            local[node] = true
+            return nil
+          end
+
+          # (a new branch changes no node's #sources: the node sets follow
+          # it as they follow a :follow change)
+          GraphNode.structure_changed(node, only: structure == :follow || structure == :branch || structure == :inputs) if structure
           list = watch[node]
           return nil unless list
 
           list.keys.each do |inst|
             if structure == :ended
               inst.inputs_ended(node)
+            elsif structure == :inputs
+              inst.inputs_replaced(node)
+            elsif structure == :follow
+              inst.input_followed(node)
+            elsif structure == :branch
+              inst.branch_added(node)
             elsif structure
               inst.stale!
             else
               inst.settings_changed(node)
             end
+          end
+          nil
+        end
+
+        # Runs the block, announcing the structural changes it makes
+        # (Plan.changed with +structure: true+) as +kind+ changes instead,
+        # once per node after it, with +node+'s (if given).  For a change
+        # whose reach the caller knows better than a node does (a live
+        # member cable written into a parameter, Knob::MemberCable):
+        # - +:inputs+: the block replaced inputs of +node+ with new nodes
+        #   (a map node written into an envelope time the envelope keeps
+        #   itself and reads through nodes of its own), and the nodes it
+        #   dropped lost a reader (a GM time controller's Tee its old
+        #   scaling's branch): only the regions computing or reading them
+        #   rebuild, held unfused until then (Installation#inputs_replaced);
+        # - +:follow+: the same, with the old inputs still passing on the
+        #   new ones (Knob::Reader#follow!) and the dropped branches kept
+        #   until the plans stop reading them (Tee.keeping_destroyed), so
+        #   the programs keep running fused while the worker rebuilds
+        #   (Installation#input_followed);
+        # - +:branch+: the block only destroyed branches no plan reads any
+        #   more (Installation#branch_added).
+        # New readers of planned nodes announce themselves as before
+        # (Tee#add_branch, +structure: :branch+).
+        #
+        # Before (knobs fixes 3, the round's second adversarial review,
+        # finding 13): such a cable announced a structural change for every
+        # lane, so each lane's installation rebuilt and compiled every
+        # region on the render thread (`wire :"lead/decay", :velocity,
+        # 0.5` on the init voice: a 29 ms block, 440 urgent changes).
+        def changes_as(kind, node = nil)
+          outer = Thread.current[:mb_sound_plan_changes_as]
+          local = Thread.current[:mb_sound_plan_changes_as] = {}.compare_by_identity
+          done = false
+          begin
+            result = yield
+            done = true
+            result
+          ensure
+            Thread.current[:mb_sound_plan_changes_as] = outer
+            local[node] = true if node
+            # (a block that raised announces what it changed as before)
+            local.each_key { |n| changed(n, structure: done ? kind : true) }
+          end
+        end
+
+        # An installation one of whose installed regions reads Tee branch
+        # +handle+ as a boundary input (its programs would read it next
+        # block), or nil (see GraphNode::Knob::MemberCable::Retiring).
+        def reading_installation(handle)
+          [handle, handle.owner_tee].each do |key|
+            list = watch[key] or next
+            list.keys.each do |inst|
+              return inst if inst.regions&.any? { |r| r.installed? && r.reads_handle?(handle) }
+            end
+          end
+          nil
+        end
+
+        # The installed Region that computes +node+ (holds it as a member
+        # or root), or nil.
+        def holding_region(node)
+          r = node.instance_variable_get(:@plan_member) || node.instance_variable_get(:@plan_region)
+          r&.installed? ? r : nil
+        end
+
+        # Starts the rebuild installation +inst+ owes (a change it hasn't
+        # followed yet) now, rather than when its graph next plays: on
+        # +deferral+ (a Session's Plan::Deferral, the worker where it
+        # renders in real time) if given, else at once.  For a live member
+        # cable whose lane sleeps, or whose voice no Session plays
+        # (Knob::MemberCable#fused?).  A rebuild already on its way, or a
+        # change that must rebuild where the graph plays (Installation#stale?
+        # true under a deferral), is left alone.  +later+: the worker builds
+        # it after the builds of graphs that play now (a build no Session
+        # plays).
+        def start_rebuild(inst, deferral, later: false)
+          return unless inst.stale_here?
+          return if inst.job && deferral && inst.job.deferral.equal?(deferral)
+
+          if deferral
+            with_deferral(deferral) { inst.stale?(later: later) }
+          else
+            inst.rebuild
           end
           nil
         end

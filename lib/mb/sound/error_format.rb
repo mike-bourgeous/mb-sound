@@ -66,6 +66,8 @@ module MB
           # (ux-notes-1: the maintainer's `swap :growl. seq(...)`, a period
           # for a comma after a name)
           suggestions.replace(["#{e.receiver.inspect}, #{e.name}(...) (a comma after #{e.receiver.inspect}, not a period)"])
+        elsif e.is_a?(NoMethodError) && (hint = REMOVED[e.name])
+          suggestions.replace([hint])
         elsif console && e.is_a?(NoMethodError) && (hint = GUESSES[e.name])
           # (Ruby's spelling suggestions for these, write and collect, lead
           # nowhere)
@@ -77,9 +79,20 @@ module MB
           suggestions.replace([hint])
         elsif e.instance_of?(ArgumentError) && (hint = arity_guess(e) || command_keyword_guess(e))
           suggestions.replace([hint])
+        elsif (hint = load_entry_guess(e))
+          suggestions.replace([hint])
         end
         message = message.sub(/ for module MB::Sound\z/, '').sub(/ for module MB::Sound(?=\n)/, '')
         [message.rstrip, suggestions.uniq]
+      end
+
+      # `load L.set.knobs_test` (hardware test 2 of live knobs M4): Ruby's
+      # own Kernel#load refuses a library entry; preset loads it.
+      def load_entry_guess(e)
+        return nil unless e.is_a?(TypeError) && e.message.include?('of MB::Sound::Library::Entry into String')
+        return nil unless (e.backtrace_locations || []).first(3).any? { |l| l.label.to_s.match?(/(?:\A|#)load\z/) }
+
+        'preset L.set.name (preset loads a library entry: sets, graphs, racks; load is Ruby\'s own file loader)'
       end
 
       # Console guesses with no method of that name, and what they meant
@@ -121,6 +134,14 @@ module MB
         'capture_audio(4.bars, on: :bar) (records what plays, the master bus, into a Sample), ' \
           'bounce(graph, 4.bars) (renders a graph offline into a Sample), or clip.bake(echo(...)) (a transform\'s notes written into a clip)'
       }
+      # (live knobs M3 removed mod_scale and mod_sum: their slots are
+      # `around` cables; ux-test of live knobs M3, friction 2, where Ruby
+      # suggested mod_samples): name => what replaced it.  Any receiver (a
+      # voice's `v.mod_scale`, the console's, a node's); help says it too.
+      MOD_SCALE = 'mod_scale is now around: env.around(300, 2.oct) (300 Hz moved up to 2 octaves by env; help :around)'
+      MOD_SUM = 'mod_sum is now around: lfo.around(0.5, 0.2) (0.5 moved by lfo times 0.2), or arithmetic, lfo * 0.2 + 0.5 (help :around)'
+      REMOVED = { mod_scale: MOD_SCALE, mod_octaves: MOD_SCALE, mod_sum: MOD_SUM, modulation_sum: MOD_SUM }.freeze
+
       GUESSES = {
         bake: BAKE_TRACK, freeze_track: BAKE_TRACK,
         attach: CLIP_ON_TRACK, note: NOTE_ON_TRACK, gain: FADER_ON_TRACK, trim: FADER_ON_TRACK, volume: FADER_ON_TRACK, vol: FADER_ON_TRACK, fader: FADER_ON_TRACK,
@@ -145,7 +166,13 @@ module MB
       }
       # (`unarm` is disarm's alias since desktop-notes-5; the un- words
       # that aren't commands come from Help::Opposites)
-      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES }.freeze
+      # (his hardware test, 2026-12-20: `clips` twice after `capture
+      # :larp`, looking for the captured clip)
+      CLIPS = ->(*) {
+        'captures (the clips capture and rec made: captures[:lead_2], to play with bg :name, captures[:lead_2]), ' \
+          'tracks (each track and its clip), or ui.show :clips (the clip matrix)'
+      }
+      WORD_GUESSES = { devices: DEVICES, audio_devices: DEVICES, clips: CLIPS }.freeze
 
       # The word guess for console word +name+ (WORD_GUESSES, then
       # Help::Opposites' un- words), or nil.
@@ -485,6 +512,11 @@ module MB
         elsif r.is_a?(Sequence::Duration) && Tone::WAVE_TYPES.include?(name)
           d = RubyValue.to_ruby(r)
           "#{d}.lfo.#{name} (the shape comes after .lfo; #{d}.hz.#{name} is a tone at that rate)"
+        elsif r.is_a?(Numeric) && !r.is_a?(Sequence::Duration) && %i[lfo lfo_hz].include?(name)
+          # (ux-test of live knobs M3, friction 8: `0.3.lfo` typed for a
+          # resonance LFO by habit)
+          n = RubyValue.text(r) rescue r.inspect
+          "#{n}.hz.lfo (an LFO's rate is a frequency: #{n}.hz.lfo; 2.bars.lfo follows the tempo)"
         elsif r.is_a?(Sequence::Duration) && DURATION_SECONDS.include?(name)
           # (fixes-20, a song writer's `2.bars.seconds`; Ruby suggested
           # "send".  Duration#seconds was removed 2026-10-11: `x.seconds`

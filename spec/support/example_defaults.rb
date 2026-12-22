@@ -25,5 +25,9 @@ module ExampleDefaults
     MB::Sound.seed(MB::Sound::Internal.default_seed) # random phases etc. don't depend on example order
     MB::Sound::Notes.control_smoothing = MB::Sound::Notes::CONTROL_SMOOTHING
     MB::Sound::Notes.bend_smoothing = MB::Sound::Notes::BEND_SMOOTHING
+    # (every track's inner numbers are cells; an example tagged
+    # `every_track: false` runs with M1b's rule, the switch back: the
+    # specs of binding a node's number, which a cell makes needless)
+    MB::Sound::Session::Containers.every_track = true
   end
 end

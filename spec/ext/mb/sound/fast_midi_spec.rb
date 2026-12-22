@@ -151,6 +151,42 @@ RSpec.describe('MB::Sound::FastMIDI', :aggregate_failures) do
       input&.close
     end
 
+    # midi-clock-flood-1: timing messages (MIDI time code, clock, tick,
+    # active sensing) are dropped in the callback unless kept, their
+    # deltas carried into the next message kept
+    it 'drops timing messages by default, counting them, and keeps the time between the messages kept' do
+      output
+      drop = open_input
+      keep = open_input('mbspec_receiver_rt')
+      keep.timing = true
+      expect([drop.timing?, keep.timing?]).to eq([false, true])
+      [drop, keep].each { |i| wait_for_connection(i) }
+      sleep 0.05
+      [drop, keep].each(&:read) # (the second input's connection probes)
+      mixed = [[0xF8], [0x90, 60, 100], [0xF8], [0xFE], [0xF1, 0x21], [0xF9], [0xFA], [0xF8], [0xB0, 1, 64], [0xFC], [0x80, 60, 0], [0xF8]]
+      kept = mixed.reject { |m| MB::Sound::MIDI::Input.timing_message?(m) }
+      mixed.each { |m| output.send_bytes(m.pack('C*')); sleep 0.004 }
+      all = wait_for(keep, mixed.length)
+      got = wait_for(drop, kept.length)
+      expect(all.map { |_, b| b.bytes }).to eq(mixed)
+      expect(got.map { |_, b| b.bytes }).to eq(kept)
+      expect(drop.timing_dropped).to eq(mixed.length - kept.length)
+      expect(keep.timing_dropped).to eq(0)
+
+      # Each kept message is as far after the first as it was with the
+      # timing messages between them (their deltas add up; the two
+      # inputs are separate clients stamping their own arrivals, measured
+      # up to 22 us apart, while a lost delta would be 4 ms)
+      times = ->(list) { list.each_with_object([0.0]) { |(d, _), acc| acc << acc.last + d }.drop(1) }
+      full = times.(all).zip(all).reject { |_, (_, b)| MB::Sound::MIDI::Input.timing_message?(b) }.map(&:first)
+      mine = times.(got)
+      expect(mine.zip(full).map { |a, b| ((a - mine[0]) - (b - full[0])).abs }.max).to be < 0.001
+      expect(mine.last - mine.first).to be > 0.02
+    ensure
+      drop&.close
+      keep&.close
+    end
+
     it 'receives SysEx' do
       output
       input = open_input

@@ -254,6 +254,7 @@ module MB
               @bus_order = nil
             }
           }
+          knobs_changed! # (the panel columns look again; Controls::Layer)
           return if @master_block.equal?(state.master_block) && @master_preset.equal?(state.master_preset)
 
           Session.with_context_fields(command: Undo::CommandGroup.new(self)) {

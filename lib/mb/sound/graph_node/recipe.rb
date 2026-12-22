@@ -258,8 +258,12 @@ module MB
           end
 
           # True for objects that recipes are about.
+          # (an object answering #printed_call? is a stand-in only printed,
+          # never sampled: a call the code didn't make, Session::Container::
+          # PrintedCall's `lfo * 0.5` for a level turned on a wire written
+          # without one)
           def graph_object?(obj)
-            obj.is_a?(GraphNode) || obj.is_a?(Channels) || obj.is_a?(MB::Sound::Notes) ||
+            obj.is_a?(GraphNode) || obj.is_a?(Channels) || obj.is_a?(MB::Sound::Notes) || obj.respond_to?(:printed_call?) ||
               obj.is_a?(MB::Sound::Filter) || obj.is_a?(MB::Sound::Sequence::Clip) || obj.is_a?(MultiOutput) ||
               obj.is_a?(MB::Sound::Sequence::Kit) || obj.is_a?(MB::Sound::Wavetable::KeyMap) ||
               obj.is_a?(MB::Sound::Sequence::Rhythm) || obj.is_a?(MB::Sound::Sequence::Groove)
@@ -838,7 +842,7 @@ module MB
           # (and a track of your own code, designed or not: its params stay
           # `param` lines inside its block, as you wrote them; ux-test of
           # live knobs M1b, friction 13)
-          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && (c.inner || own_code_track?(arr, sym)) && !kit_track?(arr, sym) && (code = c.to_ruby)
+          if arr.tracks.key?(sym) && (c = session.container_track(sym)) && (session.designed_track?(sym) || own_code_track?(arr, sym)) && !kit_track?(arr, sym) && (code = c.to_ruby)
             return code
           end
           return set_piece(arr, sym) if arr.tracks.key?(sym)

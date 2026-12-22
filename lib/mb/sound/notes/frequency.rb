@@ -81,6 +81,10 @@ module MB
           tuning = Tuning.current
 
           if @steady && @steady_n.match?(n) && @steady_note == tuning.note && @steady_frequency == tuning.frequency && steady_offsets?(offsets)
+            # (#value is the last sample of the last buffer here too: a
+            # restored snapshot, such as a carry's spill-over handing back
+            # a fresh node's state, sets @value but keeps this cache)
+            @value = @steady[-1]
             return @steady
           end
 

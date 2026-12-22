@@ -91,22 +91,22 @@ RSpec.describe('MB::Sound::Session#clear_set', :aggregate_failures) do
     run(1) {
       session.clear_set(label: 'swap sets') { MB::Sound.knob(:other, 0.25); MB::Sound.master { |mix| mix * 0.5 } }
     }
-    expect(session.knobs.keys).to eq([:other])
+    expect(session.listed_knobs.keys).to eq([:other])
     expect(session.undo_steps.last.label).to eq('swap sets')
 
     run(2) { MB::Sound.undo(on: :now) }
     expect(session.arrangement).to equal(arr)
-    expect(session.knobs.keys).to eq(%i[echo cut])
+    expect(session.listed_knobs.keys).to eq(%i[echo cut])
     run(2) { MB::Sound.redo!(on: :now) }
-    expect(session.knobs.keys).to eq([:other])
+    expect(session.listed_knobs.keys).to eq([:other])
     expect(session.master_info).not_to start_with('bypass')
 
     expect {
       run(1) { session.clear_set(label: 'broken') { MB::Sound.knob(:half_made, 0.5); raise ArgumentError, 'no such set' } }
     }.to raise_error(ArgumentError, 'no such set')
-    expect(session.knobs.keys).to eq([:half_made])
+    expect(session.listed_knobs.keys).to eq([:half_made])
     run(2) { MB::Sound.undo(on: :now) }
-    expect(session.knobs.keys).to eq([:other])
+    expect(session.listed_knobs.keys).to eq([:other])
   end
 
   # (ux-friction-3: he asked "How do I clear everything in

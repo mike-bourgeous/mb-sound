@@ -193,7 +193,7 @@ RSpec.describe(MB::Sound::Take) do
     live = SpecBuffers.join(out)
     expect(live.abs.max).to be > 0.3
     expect(session.arrangement.captures.keys).to eq([:lead_1, :bass_1])
-    expect(session.knobs[:cut].cc).to eq(74)
+    expect(session.controls.binding(:cut).address).to eq(MB::Sound::Controls::Address.new(kind: :cc, number: 74, channel: 1)) # (learn: the set's binding, live knobs M2)
     expect(session.journal.changes.map(&:kind)).to include(:learn, :rec, :capture, :cc)
     expect(t.midi[nil].length).to eq(events.length)
     expect(t.to_s).to include("#{events.length} MIDI events")
@@ -243,8 +243,8 @@ RSpec.describe(MB::Sound::Take) do
       out << session.process_buffer[0].dup
     end
     live = SpecBuffers.join(out)
-    expect(session.knobs[:cut].cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: [1, 23] }))
-    expect(session.knobs[:vol].cc).to eq(MB::Sound::MIDI::ParamNumber.of([7, 39]))
+    expect(session.controls.binding(:cut).address).to eq(MB::Sound::Controls::Address.from({ nrpn: [1, 23] }, channel: 1))
+    expect(session.controls.binding(:vol).address).to eq(MB::Sound::Controls::Address.from([7, 39], channel: 2))
     expect(session.knobs[:cut].value).to be_within(1e-12).of(((300 * 24 + 7) >> 7 << 7) / 16383.0) # (the last was a lone MSB: LSB 0)
     expect(session.knobs[:vol].value).to be_within(1e-12).of((9000 + 3 * 24) / 16383.0)
     expect(t.midi[nil].length).to eq(events.length) # (the controllers, not the decoded values)
@@ -286,7 +286,7 @@ RSpec.describe(MB::Sound::Take) do
       out << session.process_buffer[0].dup
     end
     live = SpecBuffers.join(out)
-    expect(session.knobs[:enc].cc).to eq(MB::Sound::MIDI::ParamNumber.of({ nrpn: 2 }))
+    expect(session.controls.binding(:enc).address).to eq(MB::Sound::Controls::Address.from({ nrpn: 2 }, channel: 1))
     expect(live.abs.max).to be > 0.05
 
     path = tmp_path('steps_take.rb')
@@ -378,6 +378,33 @@ RSpec.describe(MB::Sound::Take) do
     MB::Sound.seed(5)
     data = replay(t.replay, [800])
     expect((data[0...live.length] - live).abs.max).to eq(0)
+  ensure
+    MB::Sound::Take.instance_variable_set(:@current, before)
+  end
+
+  # (knobs-fixes-1: his take couldn't tell the surface's turn and COMPARE
+  # lines, or the sound pane's l key's learn, from lines he typed)
+  it 'marks lines a surface or a screen key ran with # from:, typed lines without, and replays them unchanged' do
+    b = MB::Sound::Take.console_binding
+    t = MB::Sound::Take.new(session: session)
+    before = MB::Sound::Take.active
+    MB::Sound::Take.instance_variable_set(:@current, t)
+    MB::Sound::Session.with_context(session: session) { t.line('knob :p, 0.5', b) }
+    MB::Sound::UI.run_line('turn :p, 0.25', session, from: MB::Sound::Surface::SessionSide::FROM)
+    MB::Sound::UI.from_key('ui :sound key l') { MB::Sound::UI.run_line('turn :p, 0.75', session) }
+    MB::Sound::UI.run_line('turn :p, 0.5', session) # (no key around it: no from)
+    4.times { session.process_buffer }
+    text = t.to_ruby
+    expect(text).to include("    turn :p, 0.25\n  RUBY\n  # from: surface\n", "    turn :p, 0.75\n  RUBY\n  # from: ui :sound key l\n")
+    expect(text.scan('# from:').length).to eq(2)
+    expect(t.to_ruby(printed: true).scan('# from:').length).to eq(2)
+    expect(t.lines.map(&:from)).to eq([nil, 'surface', 'ui :sound key l', nil])
+
+    # (what a screen's key says: the key its pane binds to the action)
+    tiles = MB::Sound::UI::Tiles.allocate
+    pane = MB::Sound::UI::Panes::Inspector.new
+    tiles.instance_variable_set(:@panes, { pane.name => pane })
+    expect(tiles.send(:key_from, pane.name, :learn)).to eq('ui :inspector key m')
   ensure
     MB::Sound::Take.instance_variable_set(:@current, before)
   end

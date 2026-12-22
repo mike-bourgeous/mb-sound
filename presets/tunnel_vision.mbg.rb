@@ -1,10 +1,10 @@
 # mb-sound set document: a Ruby subset that MB::Sound.preset and
 # MB::Sound::GraphIO.load read without running it (no eval).
-graph 30,
+graph 36,
   name: "tunnel_vision",
   kind: :set,
-  saved: "2026-12-14T20:00:46Z",
-  mb_sound: "0.12.0.usegit (f783f22)",
+  saved: "2026-12-21T05:40:02Z",
+  mb_sound: "0.12.0.usegit (db33c74)",
   from: "bin/songs/tunnel_vision.rb",
   description: "Set :tunnel_vision (\"Tunnel Vision\", drum & bass at 174 BPM in F minor, the buses demo): drums, Reese, sub, neuro, boom, riser, pad, pluck; a :hall bus (ducked by the kick) and an :echo bus with sends, the basses ducked by the drums' kick voice; scenes intro..tail; knobs :cut, :grit, :space, :air, :lift; its flow (play_form doc.form).  `demo :tunnel_vision` loads it.",
   meta: { origin: "From bin/songs/tunnel_vision.rb, Kez Volta's song in the persona panel experiment of 2026-10-13 (research branch research-persona-edm)." }
@@ -95,13 +95,13 @@ track(:neuro, send: { hall: 0.1 }, level: 0.85) { |clip|
     src = sig + pitch.transpose(12).square * 0.4
     lfo = v.lfo(1.n16, shape: :square, depth: 1.3)
     jump = 2 ** lfo
-    ladder = src.diode(600 * jump * 2 ** (v.env(0.002, 0.12, 0.6, 0.04, gm: false).legato * 2), resonance: 0.55)
-    ratio = (v.env(0.002, 0.12, 0.6, 0.04, gm: false).legato * 4 + lfo * 1.5 + 3.5).aclip(2, 9)
+    env = v.env(0.002, 0.12, 0.6, 0.04, gm: false).legato
+    ladder = src.diode(600 * jump * 2 ** (env * 2), resonance: 0.55)
+    ratio = (env * 4 + lfo * 1.5 + 3.5).aclip(2, 9)
     buzz = (pitch.pulse(0.3) + 1) * 0.5
     osc = noise
     talk = ladder.formant(:o, :a, :i, voice: :bass, morph: v.lfo(1.n8, shape: :triangle, unipolar: true) * 2) + pitch.saw.sync(nil, ratio: ratio).filter(:highpass, cutoff: 1200, quality: 0.7).filter(:lowpass, cutoff: 14000, quality: 0.7) * 0.16000000000000003 + osc.filter(:highpass, cutoff: 3000, quality: 0.7) * buzz * 0.15
     crushed = (talk * 3).softclip(0.3, 0.95).decimate(v.freq * 24, mix: grit)
-    env = v.env(0.002, 0.12, 0.6, 0.04, gm: false).legato
     crushed * env
   }.squeeze(:default, depth: 0.7, split: [250, 2500]).filter(:highpass, cutoff: 140, quality: 0.7).duck(:drums, only: :kick, amount: -8.db, release: 1.n16)
 }

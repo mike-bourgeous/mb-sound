@@ -27,10 +27,10 @@ module MB
         param :cutoff, -> { (20.0.hz..20000.0.hz).at(1000.0.hz) }, role: :tone, place: 0, description: 'Cutoff frequency'
         param :resonance, -> { (0.0..1.0).at(0.0) }, role: :tone, description: 'Resonance (1 at the edge of self-oscillation)'
         param :drive, -> { (0.0..16.0).at(0.0) }, role: :tone, off: 0.0,
-          description: 'Saturation level: tanh(drive x) / drive (0 linear)',
+          description: 'Saturation at about the same level (0 linear)',
           read: -> { @drive || @filter.drive.to_f },
           write: ->(node) {
-            if @filter.self_oscillate? || @filter.drive_mode != :input
+            if MB::Sound::Filter::FourPole.needs_saturation?(@filter.drive_mode, @filter.self_oscillate?)
               node = node.aclip(MB::Sound::Filter::FourPole::MIN_LIVE_DRIVE, Float::INFINITY)
             end
             @drive = node.get_sampler
@@ -120,6 +120,22 @@ module MB
 
         def sources
           { input: @source, cutoff: @cutoff, resonance: @resonance, drive: @drive }.select { |_, v| v.respond_to?(:sample) }
+        end
+
+        # Gives the audio input a mixer strip of its one wire (live knobs
+        # M3b: every wire into a declared input has a level, at 1): the
+        # strip reads the branch this filter read, so the graph keeps its
+        # shape and its samples.  Returns the strip, or nil when the input
+        # already is a strip.  (Session::Container while it adopts, before
+        # plans are built.)
+        def input_strip!
+          orig = GraphNode.climb_tee_tree(@source)
+          return nil if orig.is_a?(Strip)
+
+          strip = Strip.new([[orig, 1.0]], sample_rate: @sample_rate, branches: { orig => @source }.compare_by_identity, lone: true)
+          @source = strip.get_sampler
+          Plan.changed(self, structure: true) if defined?(Plan) && Plan.respond_to?(:changed)
+          strip
         end
 
         def sample(count)

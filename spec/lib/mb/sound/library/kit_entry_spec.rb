@@ -161,7 +161,7 @@ RSpec.describe MB::Sound::Library::KitEntry, :aggregate_failures do
       s, left = run(-> { MB::Sound.track(:drums, entry) }, grid, buffers: 2)
       expect(left.abs.max).to be > 0.001, entry.name.to_s
       names = entry.params.keys.map { |p| MB::Sound::Session::Name.param(:drums, p) }
-      expect(s.knobs.keys.grep(%r{\Adrums/})).to match_array(names), entry.name.to_s
+      expect(s.listed_knobs.keys.grep(%r{\Adrums/})).to match_array(names), entry.name.to_s
 
       # (each knob in the kit: its voices read the live ones as nodes, the
       # tune while building)

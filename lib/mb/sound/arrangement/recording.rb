@@ -24,6 +24,23 @@ module MB
           @mutex.synchronize { (@captures ||= {}).dup }
         end
 
+        # Keeps +clips+ ({ name => Sequence::Clip or Kit }) among the
+        # captures under those names (a loaded set's `captures` line;
+        # replacing a capture of the same name), each named after its key.
+        # Returns #captures.
+        def keep_captures(clips)
+          clips.each do |k, v|
+            unless k.is_a?(Symbol) && (v.is_a?(Sequence::Clip) || v.is_a?(Sequence::Kit))
+              raise ArgumentError, "captures takes names and clips (captures lead_1: clip; got #{k.inspect} => #{v.class})"
+            end
+          end
+          @mutex.synchronize {
+            @captures ||= {}
+            clips.each { |k, v| @captures[k] = v.respond_to?(:name) && v.name == k ? v : v.named(k) }
+          }
+          captures
+        end
+
         # The armed tracks: a Hash from name to the MIDI input's name (nil
         # for the default input).
         def armed
@@ -126,6 +143,21 @@ module MB
           armed.key?(name)
         end
 
+        # Notes that `design` plays +clip+ (+text+ says what, `G4 (its
+        # role's note)`) on track +name+ as its preview, a note looping
+        # because the track had no clip (UI::Design).  #arm stops it.
+        def design_preview(name, clip, text)
+          @mutex.synchronize { (@design_previews ||= {})[name] = [clip, text] }
+        end
+
+        # What `design` plays on track +name+ as its preview (see
+        # #design_preview), if that is what plays there now; else nil.
+        def design_preview_playing(name)
+          clip, text = @mutex.synchronize { (@design_previews ||= {})[name] }
+          return nil unless clip && clip.equal?(@mutex.synchronize { @tracks[name]&.clip }) && @session.playing_after_queue?(name)
+          text
+        end
+
 
         # Arms tracks: #record and #capture without names record into
         # them, and (+monitor: true+, the default) each track's patch also
@@ -140,11 +172,16 @@ module MB
         def arm(*names, monitor: true, input: nil)
           names = names.flatten
           raise ArgumentError, 'Name the tracks to arm' if names.empty?
-          trs = names.map { |n| recording_track(n) or return nil }
+          trs = names.map { |n| recording_track(n, arm: true) or return nil }
           wire = nil
           if Wire.stream?(input)
             wire = Wire.of(input, 'arm ..., input:') or return nil
           end
+          # (design's preview note stops: the keys play the track now,
+          # armed already or not; the maintainer's Linux test of M2/M3,
+          # note 2: "the design mono-note should stop playing if I arm the
+          # track")
+          previews = trs.filter_map { |tr| (text = design_preview_playing(tr.name)) && [tr.name, text] }.to_h
 
           # Tracks armed already as asked are left alone (ux-friction-5: the
           # maintainer's `arm :piano` twice rebuilt the monitor and printed
@@ -158,7 +195,10 @@ module MB
               list = same.map { |tr| tr.name.inspect }.join(', ')
               Internal.console_puts("\e[2marm #{list}: already armed#{monitor ? ' (its monitor plays)' : ''}; disarm #{list} stops it\e[0m") unless Session.context&.replaying?
             end
-            return nil if trs.empty?
+            if trs.empty?
+              @session.command("arm #{names.map(&:inspect).join(', ')}") { stop_design_previews(previews, @session.now) } unless previews.empty?
+              return nil
+            end
             names = trs.map(&:name)
           end
 
@@ -167,6 +207,7 @@ module MB
             before = undo_state
             time = @session.now
             entries = trs.map { |tr| arm_now(tr, monitor: monitor, input: wire ? nil : input, wire: wire, time: time).first }
+            stop_design_previews(previews, time)
             @session.note_undo_extra(self, before, undo_state)
           }
           entries = entries.map { |c| @session.journal[c.seq] }
@@ -329,15 +370,41 @@ module MB
           bars * bar
         end
 
+        # What :capture journal +entry+ keeps, as [from, to, bars, phrase]:
+        # Stamps of the span's start and its launch point, its length in
+        # bars, and true when it is the last phrase (no length given; as
+        # played so far on +input+'s hub, else the track's armed input), or
+        # nil if the launch point isn't known.  For the console's line
+        # (hardware test 2 of live knobs M4, note 9: "I still do not know
+        # what time range capture captures").
+        def capture_span(entry, input = nil)
+          d = entry.data
+          return nil unless d.is_a?(Hash) && entry.lands&.pos
+
+          tr = tracks[entry.subject]
+          close = entry.lands.pos + (tr&.ahead || 0)
+          phrase = !d[:length].is_a?(Numeric)
+          len = phrase ? phrase_length(@session.midi_in(input || armed[entry.subject]), close) : d[:length].to_r
+          return nil if len.nil?
+
+          to = @session.stamp(close)
+          from = @session.stamp(d[:from]&.pos || close - len)
+          [from, to, (len / to.bar_length), phrase]
+        end
+
         private
 
         # The track to record into (or wire: +wire+ true), or nil (after
         # live_error).
-        def recording_track(name, wire: false)
+        def recording_track(name, wire: false, arm: false)
           tr = tracks[name]
           if tr.nil?
             known = tracks.keys
-            return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect} to #{wire ? 'wire' : 'record into'}#{known.empty? ? '' : " (tracks: #{known.map(&:inspect).join(', ')})#{Form.suggest(name, known)}"}"))
+            # (arm makes no track: a typo would arm a new one; the
+            # maintainer's Linux test of M2/M3, note 12, "It's probably
+            # safer not to create a track e.g. if there was a typo")
+            hint = arm && name.is_a?(Symbol) ? "; arm doesn't make tracks: track #{name.inspect}, ... makes one, or design #{name.inspect} (on the init voice)" : ''
+            return MB::Sound.live_error(ArgumentError.new("No track #{name.inspect} to #{wire ? 'wire' : 'record into'}#{known.empty? ? '' : " (tracks: #{known.map(&:inspect).join(', ')})"}#{hint}#{Form.suggest(name, known) unless known.empty?}"))
           end
           unless tr.patch?
             # (ux-friction-10: the maintainer's `track :q, rec` then `arm :q`
@@ -350,6 +417,17 @@ module MB
             ))
           end
           tr
+        end
+
+        # Rings out the design previews +previews+ ({ track name => what
+        # it plays }; see #design_preview_playing) at timeline position
+        # +time+ (inside #arm's command, so undo plays them again), saying
+        # so at the console.
+        def stop_design_previews(previews, time)
+          previews.each do |name, text|
+            @session.remove(name, time: time, ring: true)
+            Internal.console_puts("\e[2marm #{name.inspect}: design's #{text} stops (the keys play #{name.inspect} now; bg #{name.inspect} plays it again)\e[0m") unless Session.context&.replaying?
+          end
         end
 
         # Arms track +tr+ (inside a command; see #arm): on MIDI input
@@ -450,7 +528,17 @@ module MB
           placeholder = Sequence::Clip.new([], length: length || @session.transport.bar_length, loop: true, performed: true).named(:"#{tr.name}_rec")
           set_track(tr, placeholder, close, fade: nil, slot: false)
 
-          data = { length: length || :phrase, from: from && @session.stamp(from), cc: cc || nil }.compact
+          # (the clip's name, taken now so the console can say where the
+          # clip will be (his hardware test, 2026-12-20: he looked for it
+          # with `clips`); captures queued before it lands take the next
+          # ones, and one undone before landing leaves its number unused)
+          as = @mutex.synchronize {
+            @captures ||= {}
+            @capture_names ||= Set.new
+            n = (1..).find { |i| k = :"#{tr.name}_#{i}"; !@captures.key?(k) && !@capture_names.include?(k) }
+            :"#{tr.name}_#{n}".tap { |k| @capture_names << k }
+          }
+          data = { length: length || :phrase, from: from && @session.stamp(from), cc: cc || nil, as: as }.compact
           @session.change(:capture, tr.name, early(tr, close), data: data) { |t|
             len = length || phrase_length(hub, close)
             raise ArgumentError, "Nothing played on #{hub} to capture" if len.nil?
@@ -468,9 +556,10 @@ module MB
 
             name = @mutex.synchronize {
               @captures ||= {}
-              n = (1..).find { |i| !@captures.key?(:"#{tr.name}_#{i}") }
-              @captures[:"#{tr.name}_#{n}"] = clip.named(:"#{tr.name}_#{n}")
-              @captures[:"#{tr.name}_#{n}_cc"] = moves.named(:"#{tr.name}_#{n}_cc") if moves
+              @capture_names&.delete(as)
+              key = @captures.key?(as) ? :"#{tr.name}_#{(1..).find { |i| !@captures.key?(:"#{tr.name}_#{i}") }}" : as
+              @captures[key] = clip.named(key)
+              @captures[:"#{key}_cc"] = moves.named(:"#{key}_cc") if moves
               tr.clip = clip if tr.clip.equal?(placeholder)
               slot_index_unlocked(tr.name, clip, true) # (ClipMatrix)
               clip.name

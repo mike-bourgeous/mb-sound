@@ -299,8 +299,10 @@ RSpec.describe(MB::Sound::UI::Feed, :aggregate_failures) do
       expect(slow.tracks.map(&:name)).to eq([:bass])
       expect(slow.scenes).to eq([:drop])
       expect(slow.queued.map { |q| [q.kind, q.subject] }).to eq([[:scene, :drop], [:bg, :bass]])
-      expect(slow.knob_specs.keys).to eq([:cut])
-      expect(refs.map(&:first)).to eq([:cut])
+      expect(slow.knob_specs.keys).to eq([:cut]) # (the panel's: the knobs pane lists them)
+      # (every knob's value, the track's inner numbers too, which the
+      # inspector shows on their rows: live knobs M3b)
+      expect(refs.map(&:first)).to eq([:cut, :"bass/amp_env/attack", :"bass/amp_env/decay", :"bass/amp_env/sustain", :"bass/amp_env/release"])
 
       121.times { session.process_buffer } # past bar 2
       slow, = described_class.new(session).call

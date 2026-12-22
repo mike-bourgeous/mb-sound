@@ -33,6 +33,16 @@ module MB
       # see #wire).  Returns the :arm journal entries.  Also available as
       # #arm_track.
       def arm(*names, monitor: true, input: nil)
+        # (a MIDI input's name where a track goes: the maintainer's `arm
+        # :pad, 'mioXL Korg KRONOS'`, which said only `No track "mioXL Korg
+        # KRONOS"`; his Linux test of M2/M3, note 14)
+        if input.nil? && (port = names.flatten.find { |n| RecordMethods.input_name?(n) })
+          tracks = names.flatten - [port]
+          return MB::Sound.live_error(ArgumentError.new(
+            "arm: #{port.inspect} names a MIDI input, not a track; the input goes in input: " \
+            "(arm #{tracks.empty? ? ':track' : tracks.map(&:inspect).join(', ')}, input: #{port.inspect})"
+          ))
+        end
         input = Internal.midi_port_text(input, :in) or return nil if input.is_a?(Regexp)
         attach_session_midi(Session.current, input) unless Arrangement::Wire.stream?(input)
         # (the session current after opening live MIDI, which may have
@@ -43,6 +53,16 @@ module MB
         r
       end
       alias arm_track arm
+
+      # True if +name+ is a String naming a MIDI input (MIDI::Ports'
+      # matching, as `input:` finds one) and no track (see #arm).
+      def self.input_name?(name)
+        return false unless name.is_a?(String) && !name.strip.empty?
+        return false if Session.current.arrangement.tracks.key?(name.to_sym)
+        MIDI::Ports.matching(MIDI::Ports.list(:in).reject(&:own), name).any?
+      rescue StandardError
+        false
+      end
 
       # Wires a MIDI stream into track +name+'s instrument at the track's
       # launch point (+on:+, +in:+, +at:+, else its +q:+): the stream
@@ -83,10 +103,20 @@ module MB
       #     wire :"lead/cutoff", 0.3.hz.lfo, 1.oct
       #     wire :"lead/cutoff", 0.3.hz.lfo.at(400.hz..1600.hz)
       #     unwire :"lead/cutoff/lfo"
+      #
+      # A per-note source by name (:velocity, :keytrack, :aftertouch)
+      # patches member to member (live knobs M4): each voice's own source
+      # moves that voice's parameter, one map node per voice, landing in
+      # the next block with a one-block fade and no re-plan there; it then
+      # plays exactly as the same cable written in code
+      # (`v.velocity.around(cutoff, 2.oct)`).
+      #
+      #     wire :"lead/cutoff", :velocity, 2.oct
+      #     unwire :"lead/cutoff/velocity"
       def wire(name = nil, stream = nil, amount = nil, monitor: true, curve: nil, at: nil, on: nil, in: nil)
         name = name.to_sym if name.is_a?(String) && name.include?('/') # (a path typed as a String)
-        if name.is_a?(Symbol) && stream.respond_to?(:sample) && (name.to_s.include?('/') || !amount.nil?)
-          return session_command(nil, label: "wire #{name.inspect}") { |s, _t| s.wire_param(name, stream, amount, curve: curve) }
+        if name.is_a?(Symbol) && (stream.respond_to?(:sample) || (stream.is_a?(Symbol) && name.to_s.include?('/'))) && (name.to_s.include?('/') || !amount.nil?)
+          return session_command(nil, label: "wire #{name.inspect}") { |s, t| s.wire_param(name, stream, amount, curve: curve, start_time: t) }
         end
         if stream.nil? && (target = keyboard_wire_target(name, 'wire'))
           return target == :refused ? nil : keyboard_wire(target)
@@ -105,13 +135,10 @@ module MB
         # (a live cable's path, :"lead/cutoff/lfo": see #wire)
         # (a cable's path typed as a String; other Strings name keyboard sources)
         names = names.map { |n| n.is_a?(String) && n.include?('/') && Session.current.container?(Session::Name[n].owner) ? n.to_sym : n }
-        cables, names = names.partition { |n|
-          n.is_a?(Symbol) && n.to_s.include?('/') && !Session.current.arrangement.tracks[n] &&
-            (n.to_s.count('/') >= 2 || Session.current.knob_named(n.to_s.rpartition('/').first.to_sym)&.cable(n.to_s.rpartition('/').last))
-        }
+        cables, names = names.partition { |n| Session.current.cable_path?(n) }
         unless cables.empty?
-          r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}") { |s, _t| cables.map { |c| s.unwire_param(c) } }
-          return r.length == 1 ? r.first : r if names.empty?
+          r = session_command(nil, label: "unwire #{cables.map(&:inspect).join(', ')}") { |s, t| cables.map { |c| s.unwire_param(c, start_time: t) } }
+          return r.is_a?(Array) && r.length == 1 ? r.first : r if names.empty? # (nil in a scheduled block: it runs later)
         end
         keyboard, tracks = names.partition { |n| !n.is_a?(Symbol) && !n.is_a?(Array) }
         unless keyboard.empty?
@@ -266,16 +293,25 @@ module MB
         attach_recording_midi(session, input, names)
         session = Session.current # (opening live MIDI may switch outputs; see #arm)
         r = session.arrangement.capture(*names, length: length, at: point, input: input, quantize: quantize, humanize: humanize, channel: channel, sustain: sustain, align: align, cc: cc)
-        capture_monitor_note(session, names) if r && !(r.respond_to?(:empty?) && r.empty?)
+        capture_monitor_note(session, names, r, input) if r && !(r.respond_to?(:empty?) && r.empty?)
         r
       end
       alias capture_midi capture
 
       # The clips recorded by #rec and #capture (a Hash from name, like
       # :lead_1, to Sequence::Clip), to play elsewhere (`scene :verse,
-      # lead: captures[:lead_2]`).  Also available as #recorded_clips.
-      def captures
-        Session.current.arrangement.captures
+      # lead: captures[:lead_2]`).  Given names and clips, keeps them among
+      # the captures (replacing any of the same name), as a saved set's
+      # `captures` line does (sets keep their captures).  Also available as
+      # #recorded_clips.
+      #
+      # Example (bin/sound.rb):
+      #     captures                       # => { lead_1: ..., lead_2: ... }
+      #     bg :keys, captures[:lead_2]    # a capture on another track
+      #     captures riff: seq(C4, E4, G4).loop
+      def captures(**clips)
+        arr = Session.current.arrangement
+        clips.empty? ? arr.captures : arr.keep_captures(clips)
       end
       alias recorded_clips captures
 
@@ -286,18 +322,45 @@ module MB
 
       private
 
-      # After a capture into tracks that stay armed with their monitors
-      # (by design: the performer plays on over the loop), says so and
-      # names how to stop either (ux-friction-5).
-      def capture_monitor_note(session, names)
+      # After a capture: where its clip will be (live; his hardware test,
+      # 2026-12-20: he looked for the clip with `clips`), and for tracks
+      # that stay armed with their monitors (by design: the performer
+      # plays on over the loop), that and how to stop either
+      # (ux-friction-5).  +entries+ are the :capture journal entries.
+      def capture_monitor_note(session, names, entries, input = nil)
         return if Session.context&.replaying?
         arr = session.arrangement
         names = arr.armed.keys if names.empty?
         live = names.select { |n| arr.arms[n]&.monitoring? }
-        return if live.empty?
-        list = live.map(&:inspect).join(', ')
-        Internal.console_puts("\e[2mcapture #{list}: the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
-                              "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)\e[0m")
+        entries = Array(entries).select { |e| e.data.is_a?(Hash) && e.data[:as] }
+        where = nil
+        if MB::Sound.live? && !entries.empty?
+          refs = entries.map { |e| "captures[#{e.data[:as].inspect}]" }
+          spans = entries.each_with_index.map { |e, i| "#{refs[i]} #{capture_span_text(arr, e, input)}" }
+          where = "#{spans.join('; ')} (bg :name, #{refs.first} plays it on another track; save keeps it with the set)"
+        end
+        return if live.empty? && where.nil?
+
+        list = (live.empty? ? names : live).map(&:inspect).join(', ')
+        monitor = live.empty? ? nil : "the loop plays on #{list} from its launch point, and #{live.length == 1 ? 'it stays' : 'they stay'} armed, " \
+                                      "so the keys play over it (disarm #{list} stops the live monitor; stop #{list} stops the loop)"
+        Internal.console_puts("\e[2mcapture #{list}: #{[where, monitor].compact.join('; ')}\e[0m")
+      end
+
+      # "holds the 8 bars before 50:1 (42:1-50:1, the last phrase; capture
+      # :larp, 4 keeps the last 4)" for :capture journal +entry+ (see
+      # Arrangement#capture_span; hardware test 2 of live knobs M4, note 9:
+      # "holds the clip from its launch point" read as starting there).
+      def capture_span_text(arr, entry, input)
+        from, to, bars, phrase = arr.capture_span(entry, input)
+        return 'holds the clip from before its launch point' if to.nil?
+
+        n = bars.denominator == 1 ? bars.to_i : bars.to_f.round(2)
+        text = "holds the #{n} bar#{'s' unless n == 1} before #{to} (#{from}-#{to}"
+        return "#{text})" unless phrase
+
+        other = n.is_a?(Integer) && n > 1 ? n / 2 : 2
+        "#{text}, the last phrase; capture #{entry.subject.inspect}, #{other} keeps the last #{other})"
       end
 
       # Gives the session's MIDI input live input unless it replays a take

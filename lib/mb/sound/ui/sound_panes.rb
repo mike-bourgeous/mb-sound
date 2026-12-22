@@ -228,7 +228,12 @@ module MB
             # (by name, kept while the snapshot's knob list is the same)
             knobs = state[:knobs_by_name] if state[:knobs_of].equal?(s.knobs)
             unless knobs
-              knobs = state[:knobs_by_name] = s.knobs.to_h { |k| [k.name, k] }
+              # (no pair Array per knob: a snapshot holds every track's
+              # inner numbers too since live knobs M3b, and a moving knob
+              # makes a new list every frame)
+              knobs = {}
+              s.knobs.each { |k| knobs[k.name] = k }
+              state[:knobs_by_name] = knobs
               state[:knobs_of] = s.knobs
             end
             list = pick_list(state, info)
@@ -1079,7 +1084,7 @@ module MB
 
           def key_learn(state)
             cell = picked(state) or return no_knob_note
-            [*flush(state), PaneKeys::Run["learn #{cell[0].inspect}", "learn #{cell[0]}: turn a controller"]]
+            [*flush(state), PaneKeys::Run["learn #{cell[0].inspect}", "learn #{cell[0]}: move a panel control within #{Controls::Layer::LEARN_WAIT} s"]]
           end
 
           # The tuner a step back (+event+ :back or :restart), its screen

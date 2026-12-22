@@ -21,22 +21,24 @@ RSpec.describe(MB::Sound::SQ80Methods) do
     MB::Sound.synth(midi, voices: voices) { |v|
       vibrato = v.lfo(5.2, shape: :tri, depth: 0.06, delay: 0.4, wheel: 0.35, pressure: 0.2)
       osc1 = v.hz.transpose(vibrato).wavetable(formant)
-      osc2 = v.hz.transpose(v.mod_sum(0.06, vibrato => 1)).wavetable(synth3)
+      osc2 = v.hz.transpose(vibrato.around(0.06, 1, curve: :linear)).wavetable(synth3)
       osc3 = v.hz.transpose(-12).wavetable(prime)
       env1 = v.sq80_env(l1: 63, l2: 18, l3: 0, t1: 0, t2: 14, t3: 20, t4: 16, lv: 30, cycle: true, restart: true, gm: false)
       env2 = v.sq80_env(l1: 63, l2: 36, l3: 24, t1: 4, t2: 28, t3: 38, t4: 30, lv: 24, t1v: 30, tk: 24, gm: false)
-      mods = { env2 => 3.oct, :key => 0.5, :velocity => 0.5.oct, :aftertouch => 1.5.oct }
+      # The filter's slots in octaves, summed linearly, then one 2 ** x on the cutoff
+      mods = { env2 => 3.0, v.keytrack => 0.5, v.velocity => 0.5, v.aftertouch => 1.5 }
       if flutter != 0
-        flutter_lfo = v.lfo(v.mod_scale(2.5, :poly_pressure => 2.5.oct), shape: :noise)
+        flutter_lfo = v.lfo(v.poly_pressure.around(2.5, 2.5.oct), shape: :noise)
           .filter(:lowpass, cutoff: 12, quality: 0.5) # the flutter's glide (omnibus9)
         mods[flutter_lfo] = v.poly_pressure * flutter.to_f
       end
       if chop != 0
         chopper = v.env([[1, 1.n32, 24], [0, 1.n32, -12], [0, 0.15]], release_at: 2, loop: 0, curve: :linear, sensitivity: 0, gm: false)
-        mods[chopper] = chop.to_f.oct
+        mods[chopper] = chop.to_f
       end
-      cut = v.mod_scale(cutoff, mods) * v.brightness
-      drive_opts = drive_mode.to_sym == :input ? { drive: drive, drive_mode: :input } : { drive: drive, drive_mode: :feedback, clip: :soft }
+      octaves = mods.reduce(0.0) { |sum, (src, amount)| src.around(sum, amount, curve: :linear) }
+      cut = octaves.around(cutoff, 1.oct) * v.brightness
+      drive_opts = drive_mode.to_sym == :input ? { drive: drive, drive_mode: :input, drive_makeup: false } : { drive: drive, drive_mode: :feedback, clip: :soft }
       env4 = v.sq80_env(l1: 63, l2: 54, l3: 46, t1: 2, t2: 30, t3: 42, t4: 32, lv: 36, lv_curve: :exp, second_release: second_release)
       ((osc1 * 0.45 + osc2 * 0.35 + osc3 * env1 * 0.4)
         .lp4(cut.clip(20, 18000), resonance: v.reso(reso), **drive_opts) * env4)

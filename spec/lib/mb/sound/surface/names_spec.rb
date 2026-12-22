@@ -56,7 +56,7 @@ RSpec.describe('Surface control names and the panel map') do
       upper row REVERT   REVERT   REVERT   REVERT   REVERT   REVERT   REVERT   WATCH
       lower row PREV     NEXT     COMPARE  AUDITION REV ALL  A/B      hold SAV DIM       │ user [●FOCUS left] [FOCUS right]
       faders    p1       p2       p3       p4       p5       p6       p7       level     │      [PLAY]        [SHIFT]
-      SHIFT + page key 4: FX
+      SHIFT + page key 3: MOD (live cables)  SHIFT + page key 4: FX
     TEXT
     expect(MB::Sound::Surface::PanelMap.text(mapper, width: 80)).to include("page keys [1 SOURCE]    [●2 FILTER]\n          [3 AMP]       [4 MOD]")
     perform = map_of(:perform)

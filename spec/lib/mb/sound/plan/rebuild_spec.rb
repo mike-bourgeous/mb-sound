@@ -158,6 +158,26 @@ RSpec.describe('Plan rebuilds') do
       expect(binaries(planned)).to eq(binaries(unplanned))
     end
 
+    it 'gives the unplanned samples when a Synth\'s lane builds land over two spans (:background, one and then the rest)' do
+      # (Deferral#apply's install slice, made deterministic: the first span
+      # with builds installs one, every later span all of them.  A lane
+      # that ended left its old lane group's block "in progress", so a
+      # rebuilt lane grouped with the first one ran its block twice;
+      # LaneGroup#end_block)
+      stub_const('MB::Sound::Plan::Deferral::APPLY_SLICE_MIN', -1.0)
+      stub_const('MB::Sound::Plan::Deferral::APPLY_SLICE_MAX', 1.0)
+      first = true
+      allow_any_instance_of(MB::Sound::Plan::Deferral).to receive(:apply).and_wrap_original do |m, *_|
+        ready = !m.receiver.instance_variable_get(:@ready).empty?
+        m.call(first && ready ? -3.0 : 3.0)
+        first = false if ready
+      end
+      _, _, planned = render_song(true, rebuilds: :background, wait: true)
+      expect(@deferral.adopted).to be > 5
+      _, _, unplanned = render_song(false)
+      expect(binaries(planned)).to eq(binaries(unplanned))
+    end
+
     it 'gives the same samples wherever the builds land (:background without waiting)' do
       # (The worker gets the render lock only between buffers here, so the
       # builds land after varying numbers of buffers)
@@ -210,6 +230,56 @@ RSpec.describe('Plan rebuilds') do
       expect(inst.rebuilds).to be >= 1
       expect(inst.regions).to include(kept)
       expect(kept.program).to equal(prog)
+    end
+  end
+
+  # knobs-fx2-exact: a process ending while the worker waited to take the
+  # lock back between slices hung at exit (Monitor#synchronize's exit
+  # raised ThreadError, which the worker's rescue swallowed with the kill,
+  # and the thread went back to its queue).  The child holds the lock
+  # while it exits, so the worker is always waiting there.
+  it 'lets the process end while a build waits between slices' do
+    code = <<~'RUBY'
+      require 'mb/sound'
+      lock = Monitor.new
+      d = MB::Sound::Plan::Deferral.new(lock)
+      started = Queue.new
+      job = Object.new
+      job.define_singleton_method(:deferral) { d }
+      job.define_singleton_method(:cancelled?) { false }
+      job.define_singleton_method(:batch_key) { job }
+      job.define_singleton_method(:later) { false }
+      job.define_singleton_method(:run) { |slicer, _cores = nil| started << true; loop { sleep 0.001; slicer.call } }
+      MB::Sound::Plan::Worker.submit(job)
+      started.pop
+      lock.enter
+      sleep 0.05
+      puts 'exiting'
+    RUBY
+    Dir.mktmpdir do |dir|
+      out = File.join(dir, 'out')
+      pid = Process.spawn(RbConfig.ruby, '-I', File.expand_path('../../../../../lib', __dir__), '-e', code, out: out, err: [:child, :out])
+      status = nil
+      # (one open file for both: `err: out` opened it again at offset 0, so
+      # stderr's lines and stdout's overwrote each other)
+      # (under `rake memcheck` the child runs in Valgrind too
+      # (--trace-children): loading mb-sound alone took 57 s in the Mac
+      # container)
+      limit = SPEC_MEMCHECK ? 300 : 30
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + limit
+      until (status = Process.wait2(pid, Process::WNOHANG)&.last) || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+        sleep 0.05
+      end
+      unless status
+        Process.kill(:KILL, pid)
+        Process.wait(pid)
+      end
+      expect(status).not_to be_nil, "the process didn't end within #{limit} s: #{File.read(out)}"
+      expect(status&.success?).to eq(true), File.read(out)
+      # (less the warning Ruby prints first under `rake memcheck`'s
+      # RUBY_FREE_AT_EXIT=1, which the child inherits; train 127)
+      text = File.read(out).sub(/\A.*ruby: warning: Free at exit is experimental and may be unstable\n/, '')
+      expect(text).to eq("exiting\n")
     end
   end
 end

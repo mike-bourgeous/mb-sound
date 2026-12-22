@@ -147,9 +147,9 @@ module MB
 
             mods = {}
             mods[env2] = filter[:env2] unless zero?(filter[:env2])
-            mods[:key] = filter[:key] unless zero?(filter[:key])
-            mods[:velocity] = filter[:velocity] unless zero?(filter[:velocity])
-            mods[:aftertouch] = filter[:aftertouch] unless zero?(filter[:aftertouch])
+            mods[v.keytrack] = filter[:key] unless zero?(filter[:key])
+            mods[v.velocity] = filter[:velocity] unless zero?(filter[:velocity])
+            mods[v.aftertouch] = filter[:aftertouch] unless zero?(filter[:aftertouch])
 
             # Oddity 1: each finger's pressure sets its own S&H flutter rate and depth
             mods[flutter_lfo(v)] = v.poly_pressure * (flutter.is_a?(Numeric) ? flutter.to_f : flutter) unless zero?(flutter)
@@ -160,8 +160,10 @@ module MB
               mods[chopper] = chop.is_a?(Numeric) ? chop.to_f.oct : chop
             end
 
-            cut = v.mod_scale(cutoff, mods) * v.brightness
-            drive_opts = drive_mode == :input ? { drive: drive, drive_mode: :input } : { drive: drive, drive_mode: :feedback, clip: :soft }
+            cut = octave_mods(cutoff, mods) * v.brightness
+            # (drive_makeup: false: the voice keeps lp4's falling drive level
+            # from before 2026-12-20, so its patches sound as they did)
+            drive_opts = drive_mode == :input ? { drive: drive, drive_mode: :input, drive_makeup: false } : { drive: drive, drive_mode: :feedback, clip: :soft }
 
             env4 = v.sq80_env(**s[:env4], second_release: second_release)
 
@@ -187,7 +189,7 @@ module MB
         # :flutter_pad, 2026-10-17: "seems like it's still not
         # interpolating").  Its range stays -1..1.
         def flutter_lfo(v)
-          v.lfo(v.mod_scale(2.5, :poly_pressure => 2.5.oct), shape: :noise)
+          v.lfo(v.poly_pressure.around(2.5, 2.5.oct), shape: :noise)
             .filter(:lowpass, cutoff: FLUTTER_GLIDE_HZ, quality: 0.5)
         end
 
@@ -197,7 +199,7 @@ module MB
           semis = o[:semitones]
           semis += transpose unless zero?(transpose)
           pitch = if o[:vibrato]
-            zero?(semis) ? v.hz.transpose(vibrato) : v.hz.transpose(v.mod_sum(semis, vibrato => 1))
+            zero?(semis) ? v.hz.transpose(vibrato) : v.hz.transpose(vibrato.around(semis, 1, curve: :linear))
           else
             zero?(semis) ? v.hz : v.hz.transpose(semis)
           end
@@ -205,11 +207,26 @@ module MB
           pitch.wavetable(table)
         end
 
+        # +base+ (Hz or a node) moved by each source × amount in octaves
+        # (Intervals, numbers, or nodes) of +mods+ ({ source node => amount }),
+        # the filter's mod slots: one pitch #around over the linear sum of
+        # the slots, so a single 2 ** x scales the base (rather than one per
+        # slot, as nested pitch arounds would).
+        def octave_mods(base, mods)
+          return base if mods.empty?
+
+          sum = mods.reduce(0.0) { |acc, (src, amount)|
+            amount = amount.to_octaves if amount.is_a?(Interval)
+            src.around(acc, amount, curve: :linear)
+          }
+          sum.around(base, 1.oct)
+        end
+
         # True if +x+ is the number 0 (nodes never are).
         def zero?(x)
           x.is_a?(Numeric) && x == 0
         end
-        private_class_method :osc, :zero?
+        private_class_method :osc, :octave_mods, :zero?
       end
     end
   end

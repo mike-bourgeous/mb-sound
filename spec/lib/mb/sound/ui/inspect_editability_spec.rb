@@ -63,6 +63,9 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # dotted eighth, a tempo length, binds since take-friction-3: a knob of
     # musical lengths.)
     [:pulse_bass, 'square', :width] => 'pwm width from a chained call',
+    # (an LFO's own phase, shown since every track's inner numbers are cells
+    # and the LFO's map node is a row of its own: live knobs M3b)
+    [:dnb_neuro, 'triangle', :phase] => 'LFO internals', [:funk_talkbox, 'triangle', :phase] => 'LFO internals',
     # A lowpass inside a feedback loop whose row's first node has a call
     # recorded without an ordinal (one of the copies; the others have
     # keys): to investigate.
@@ -170,7 +173,11 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
         end
         next if row.any? { |x| down[x] }
         scaled = down.keys.any? { |m|
-          m.is_a?(MB::Sound::GraphNode::Multiplier) && (u = upstream.((sources[m] || []).reject { |x| down[x] })) && row.any? { |x| u[x] }
+          # (a Multiplier scaling the row's signal, or a Strip whose level
+          # on the row's wire scales it: every track's sums have levels,
+          # cells since live knobs M3b, the tine pianos' sines into theirs)
+          (m.is_a?(MB::Sound::GraphNode::Multiplier) || m.is_a?(MB::Sound::GraphNode::Strip)) &&
+            (u = upstream.((sources[m] || []).reject { |x| down[x] })) && row.any? { |x| u[x] }
         }
         out << [w[:nodes][i].label, leaf] unless scaled
       end

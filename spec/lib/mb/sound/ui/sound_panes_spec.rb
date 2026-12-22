@@ -452,7 +452,7 @@ RSpec.describe('UI sound-design screen', :aggregate_failures) do
       labels = info.nodes.map(&:label)
       expect(labels).to include('lp4', 'highpass', 'softclip')
       lp4 = info.nodes.find { |n| n.label == 'lp4' }
-      expect(lp4.knobs).to contain_exactly(:cut, :"bass/resonance") # (:cut read through knob(:cut) * lfo)
+      expect(lp4.knobs).to contain_exactly(:cut, :"bass/resonance", :"bass/lp4/drive") # (:cut read through knob(:cut) * lfo; its drive a cell, live knobs M3b)
       expect(lp4.param_knobs).to eq({ cutoff: :cut })
       expect(lp4).to have_attributes(section: :filter, count: 1, channels: 2) # (one stereo lp4 per voice)
       shown = info.nodes.reject { |n| n.section == :plumbing }

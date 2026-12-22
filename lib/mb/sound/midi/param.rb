@@ -471,6 +471,11 @@ module MB
           def self.nodes(node)
             node = unwrap(node)
             case node
+            when GraphNode::Strip
+              extra = [*node.levels, node.offset].select { |x| x.respond_to?(:sample) }
+              [node] + node.summands.flat_map { |s| nodes(s) } + extra.flat_map { |x| nodes(x) }
+            when GraphNode::MapNode
+              [node] + [node.source_node, node.base, node.amount].select { |x| x.respond_to?(:sample) }.flat_map { |x| nodes(x) }
             when GraphNode::Mixer then [node] + node.summands.flat_map { |s| nodes(s) }
             when GraphNode::Multiplier then [node] + node.multiplicands.flat_map { |m| nodes(m) }
             when GraphNode::Knob::Reader then [node.knob]
@@ -483,7 +488,10 @@ module MB
           def self.check(node, what)
             nodes(node).each do |n|
               case n
-              when GraphNode::Mixer, GraphNode::Multiplier, GraphNode::Constant, GraphNode::Knob
+              when GraphNode::Mixer, GraphNode::Multiplier, GraphNode::Constant, GraphNode::Knob, GraphNode::MapNode
+                # (a map node and a strip, Mixer's subclass, are arithmetic
+                # built where operands are knobs: at the console, live
+                # knobs M3b)
                 next
               when Tone
                 f = unwrap(n.frequency)
@@ -522,6 +530,18 @@ module MB
             case node
             when GraphNode::Constant then node.constant
             when GraphNode::Knob, GraphNode::Knob::Reader then node.value_at(pos, frame: frame)
+            when GraphNode::Strip
+              num = ->(x) { x.respond_to?(:sample) ? eval(x, pos, frame) : x.to_f }
+              t = node.wires.each_with_index.sum(0.0) { |w, i| num.(node.levels[i]) * eval(w, pos, frame) }
+              node.offset.nil? ? t : t + num.(node.offset)
+            when GraphNode::MapNode
+              num = ->(x) { x.respond_to?(:sample) ? eval(x, pos, frame) : x.to_f }
+              s = eval(node.source_node, pos, frame).to_f * num.(node.amount)
+              case node.curve
+              when :pitch then num.(node.base) * 2**s
+              when :db then num.(node.base) * 10**(s / 20.0)
+              else num.(node.base) + s
+              end
             when GraphNode::Mixer
               node.summands.sum(node.constant.to_f) { |s| node[s] * eval(s, pos, frame) }
             when GraphNode::Multiplier

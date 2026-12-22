@@ -74,7 +74,13 @@ module MB
           # at whole note +time+, where the new definition lands (now when
           # nil), so the sound playing until then keeps its values.
           def land(session, time = nil)
-            turns.each { |k, v| session.turn(k.name, v, start_time: time) }
+            turns.each do |k, v|
+              # (a tempo length's cell keeps whole notes, and `turn` takes
+              # lengths only: as a plain number it was refused, and
+              # house_bass after acid kept acid's 7.n2 decay)
+              v = Sequence::Duration.new(v.to_f.rationalize) if v.is_a?(Numeric) && k.spec.param&.type == :duration
+              session.turn_with_sound(k, v, time)
+            end
             self
           end
 
@@ -105,18 +111,93 @@ module MB
           @name = name.to_sym
           @inner = inner
           @overrides = {}
+          @late = {}
+          @made = {}
+          @held_lines = {}
+          @prior = nil
+          @sound_step = nil
           @candidates = []
           @entries = {}
           @lock = Mutex.new
           # (weak: a container never keeps a build alive; research-knobs-s1
           # found every build's synth kept, 430 KB a lane each)
           @lane_keys = ObjectSpace::WeakKeyMap.new
-          @adopted = ObjectSpace::WeakKeyMap.new # (synths whose lanes were adopted as they built)
+          @adopted = ObjectSpace::WeakMap.new # (synths whose lanes were adopted as they built; live knobs M4 wires member cables into their lanes)
           @seen = nil
           @last_seen = []
           @comparing = nil
           @cables = []
           @same_sound = false
+          @saved = Set.new
+        end
+
+        # Notes knobs a set document's knob lines made for this container's
+        # cells (+names+: :"a/lp4/cutoff", a designed track saved; the
+        # loader's #reopen_designed): the build makes each a cell at the
+        # code's number with the knob's value live, unnamed nodes' too.
+        #
+        # +written+ ({ name => number }, format 37's `written:`) is the
+        # number the code wrote at each path when the set was saved: a
+        # build whose code writes another number there keeps the code's,
+        # and the line is listed (#mismatches, said at the console) rather
+        # than landing on a node it wasn't turned on (K40 E, knobs fixes 3).
+        def saved!(names, written: {})
+          @lock.synchronize {
+            names.each { |n| @saved << n.to_s }
+            written.each { |n, v| (@saved_written ||= {})[n.to_s] = v }
+          }
+          self
+        end
+
+        # The saved knob lines a build of this container didn't apply,
+        # because the code writes another number at their paths than the
+        # set was saved against (Dropped: what the code writes now, what the
+        # line was saved against, the `turn` that puts the value back).
+        def mismatches
+          @lock.synchronize { (@mismatches || []).dup }
+        end
+
+        # Marks this container's paths as a set saved before format 37
+        # names them (the rule before K40: names, else call ordinals, else
+        # build order; #legacy_keys_for): each build maps those keys to
+        # the routes that name the same nodes now, gives the set's knob
+        # lines (#saved!) and a library entry's `with` paths their new
+        # paths, and #translate does the same for the set's other lines.
+        # A new instrument (#reset!) ends it.  This is exactly as right as
+        # the old load was: the old lines were written from the live build.
+        def legacy!
+          @lock.synchronize { @legacy = true; @legacy_map ||= {}; @legacy_build ||= {} }
+          self
+        end
+
+        # True while this container reads paths by the rule before format
+        # 37 (see #legacy!).
+        def legacy? = @lock.synchronize { !!@legacy }
+
+        # +path+ (:"a/env[1]/attack", or relative) as the path the node it
+        # named before format 37 has now (:"a/filter/cutoff/env/attack"),
+        # the same Symbol form as given; +path+ itself when this container
+        # isn't #legacy? or its builds so far have no node of that old key.
+        def translate(path)
+          s = path.to_s
+          full = s.start_with?("#{@name}/")
+          rel = full ? s.delete_prefix("#{@name}/") : s
+          map = @lock.synchronize { @legacy ? @legacy_map.dup : nil } or return path
+          t = Container.translated(rel, map) or return path
+          t = full ? "#{@name}/#{t}" : t
+          path.is_a?(Symbol) ? t.to_sym : t
+        end
+
+        # +rel+ (a relative path by the rule before format 37) with its
+        # node key (its first segment) given its route from +map+ ({ old
+        # key => new key }), or nil when +map+ has no such key or it maps
+        # to itself.
+        def self.translated(rel, map)
+          head, rest = rel.split('/', 2)
+          return nil if rest.nil?
+          head = normal(head)
+          to = map[head] or return nil
+          to == head ? nil : "#{to}/#{rest}"
         end
 
         # Runs the block (a save playing the entry it just wrote,
@@ -148,21 +229,106 @@ module MB
         # result (#adopt).  Returns the block's value.
         def self.adopting(container)
           return yield if container.nil?
-          result = Internal.with_local(:mb_sound_container, container) {
-            container.begin_build
-            yield
+          container.building {
+            result = Internal.with_local(:mb_sound_container, container) { yield }
+            container.adopt(result) if result.respond_to?(:sample) || result.is_a?(Array) || result.respond_to?(:outputs)
+            result
           }
-          container.adopt(result) if result.respond_to?(:sample) || result.is_a?(Array) || result.respond_to?(:outputs)
-          container.end_build
+        end
+
+        # Runs the block as one build of the container's sound.  One that
+        # raises leaves the container as it was (#abandon_build).
+        def building
+          begin_build
+          result = yield
+          end_build
           result
+        rescue Exception # rubocop:disable Lint/RescueException
+          abandon_build
+          raise
+        end
+
+        # Puts back what the container held before its latest build, which
+        # was refused: its routes, and what its cells' code wrote (a number
+        # a refused `with` gave played the next time the track's line ran;
+        # review of knobs-exact-route-1, finding 4).  Nothing when that is
+        # done already.
+        def abandon_build
+          prior = @lock.synchronize { @prior.tap { @prior = @seen = nil } } or return
+          restore_sound(prior)
+        end
+
+        # What the container holds of its sound, for #restore_sound: its
+        # routes, and each cell's numbers and declaration (not the knobs'
+        # values: those are turns, with their own undo).
+        def sound_state
+          @lock.synchronize {
+            cells = {}.compare_by_identity
+            @entries.each_value do |e|
+              k = e.knob
+              c = k&.cell or next
+              cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec] if c.container.equal?(self)
+            end
+            { seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells }
+          }
+        end
+
+        # Puts back +state+ (#sound_state).
+        def restore_sound(state)
+          @lock.synchronize {
+            @last_seen = state[:seen]
+            @entries = state[:entries].transform_values { |e, kind, knob, declaration|
+              e.kind = kind
+              e.knob = knob
+              e.declaration = declaration
+              e
+            }
+          }
+          state[:cells].each do |k, (c, written, defined, next_written, base, spec)|
+            k.cell = c unless k.cell.equal?(c)
+            c.written = written
+            c.defined = defined
+            c.next_written = next_written
+            c.base = base
+            next if k.spec.equal?(spec)
+            pr = spec.param
+            k.respec(range: pr.range, curve: pr.curve, unit: pr.unit, default: pr.default, description: pr.description)
+          end
+          self
+        end
+
+        # The undo participant of a change of the track's sound (a new
+        # instrument or patch; Arrangement#track): puts back the
+        # container's state before or after it (#sound_state).
+        class SoundStep
+          def initialize(container)
+            @container = container
+          end
+
+          def restore_undo_state(state)
+            @container.restore_sound(state)
+          end
+        end
+
+        # The container's one SoundStep (Session#note_undo_extra knows a
+        # participant by identity).
+        def sound_step
+          @sound_step ||= SoundStep.new(self)
         end
 
         # Starts collecting the paths one build reads (see #end_build).
         def begin_build
+          prior = sound_state
           @lock.synchronize {
+            @prior = prior
             @seen = []
             @overrides = {}
+            @late = {}
+            @made = {}
+            @held_lines = {}
             @candidates = []
+            @legacy_build = {}
+            @legacy_overrides_done = nil
           }
         end
 
@@ -174,22 +340,66 @@ module MB
         # The paths the build just finished read (the latest definition's,
         # for #rerun!).  Raises ArgumentError for a `with` path no node of
         # the build has (Library::Variants: entries' paths resolve).
+        #
+        # A `with` path that is no route of the build is placed here, as
+        # the shortest ending of one (with(env: { attack: 0.3 }) for
+        # filter/cutoff/env/attack, as turns take it): only now is every
+        # route known, so a path that is a route itself is always that
+        # route's, whichever was adopted first (train 127: ladder_lead's
+        # `env/decay` went to its `lp4/cutoff/env/decay`, and a set saved
+        # with its own env turned didn't load).  An ending of two routes is
+        # refused naming both.
         def end_build
           panel_scan
-          missed = nil
+          missed = late = held = have = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
             @seen = nil
             missed = @overrides.reject { |_, o| o[:used] }
+            late = @late || {}
+            held = @held_lines || {}
+            have = @candidates.dup
             @overrides = {}
+            @late = {}
+            @held_lines = {}
           }
-          return if missed.empty?
-
-          have = @lock.synchronize { @candidates.dup }
+          routed = missed.filter_map { |p, o|
+            ends = late.keys.select { |c| c.end_with?("/#{p}") }
+            next if ends.empty?
+            if ends.length > 1
+              raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{ends.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
+                                          'give more of its route'
+            end
+            [p, ends.first, o[:value]]
+          }
+          missed = missed.except(*routed.map(&:first))
+          if missed.empty?
+            routed.each { |_, route, v| late[route].each { |place| place.call(v) } }
+            held.each_value(&:call)
+            return
+          end
           have = entries.keys if have.empty?
+          have = have.map(&:to_s)
+
           p = missed.keys.first
+          near = Container.ending_suggestions(p, have)
+          hint = near.empty? ? GraphIO.suggest(p.to_s, have) : " (did you mean #{near.map { |n| Container.nested_text(n) }.join(', or ')}?)"
           raise ArgumentError, "#{@name}: with(...) names #{Container.nested_text(p)}, which #{@name}'s sound doesn't have" \
-                               "#{GraphIO.suggest(p.to_s, have.map(&:to_s))} (a node named in its code takes a Hash: filter: { drive: 6.db })"
+                               "#{hint} (a node named in its code takes a Hash: filter: { drive: 6.db })"
+        end
+
+        # Up to 3 of paths +have+ whose last segments are near +path+ (as
+        # many segments as it has: `env/atack` is near
+        # `filter/cutoff/env/attack`), the nearest first.
+        def self.ending_suggestions(path, have, max: 3)
+          p = path.to_s
+          n = p.count('/') + 1
+          limit = [1, p.length / 4].max
+          have.filter_map { |c|
+            tail = c.split('/').last(n).join('/')
+            d = DidYouMean::Levenshtein.distance(p, tail)
+            [d, c.length, c] if d <= limit && c != p
+          }.sort.first(max).map(&:last)
         end
 
         # Values a `with` writes into this build by path ({ "filter/drive"
@@ -263,8 +473,29 @@ module MB
             graphs.each { |g| g.each { |n| inside[n] = true } }
           end
           return self unless @inner || overriding?
-          adopt_nodes(order.reject { |n| inside.key?(n) }, nil, replan: true)
+          lanes = synths.flat_map { |syn| (@lane_keys[syn] || []).map(&:last) }
+          adopt_nodes(order.reject { |n| inside.key?(n) }, nil, replan: true, taken: lanes)
           self
+        end
+
+        # +keys+ ([[node, key], ...]) with each unnamed node's key that a
+        # Synth's voice already holds (+taken+: lane 0's keys) numbered on
+        # at its place (`lp4` after the voice's `lp4` is `lp4[1]`), so a
+        # track's chain after its synth (`synth { ... }.lp4(3000)`) has
+        # cells of its own: before, both read the voice's.
+        def past_lanes(keys, taken)
+          return keys if taken.empty?
+          used = taken.to_set
+          keys.map { |n, k|
+            next [n, k] unless used.include?(k) && !(n.respond_to?(:named?) && n.named?)
+            place, _, leaf = k.rpartition('/')
+            word = leaf.sub(/\[\d+\]\z/, '')
+            i = leaf[/\[(\d+)\]\z/, 1].to_i
+            i += 1 while used.include?(Container.normal([place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')))
+            nk = [place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')
+            used << nk
+            [n, nk]
+          }
         end
 
         # True while the build has `with` values to place (#override).
@@ -287,11 +518,56 @@ module MB
           if lane0 && idx > 0
             mine = keys.map { |n, k| [n.class, k] }
             unless mine == lane0
-              raise ArgumentError, "#{@name}: voice #{idx} builds other parameters than voice 0 (#{(mine - lane0).first(3).map { |c, k| "#{k} (#{c.name.split('::').last})" }.join(', ')}), " \
-                                   'so its knobs can\'t be shared'
+              if mine.map(&:first) == lane0.map(&:first)
+                # (the same nodes in the same order, counted from another
+                # place: a lane built after the patch's counting ended, a
+                # live monitor's, numbers its calls on; voice 0's keys)
+                keys = keys.each_with_index.map { |(n, _), i| [n, lane0[i][1]] }
+              else
+                # (a voice of another shape keeps its numbers: its knobs
+                # can't be shared with voice 0's, and since every track's
+                # inner numbers are cells (live knobs M3b) a refusal would
+                # refuse the track; the other voices turn)
+                @lock.synchronize { (@uneven ||= Set.new) << idx }
+                return
+              end
             end
           end
+          legacy_paths!(keys, order) if idx == 0
           adopt_keyed(keys, replan: replan, order: order)
+          wire_member_cables(synth, idx, order)
+        end
+
+        # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
+        # the knobs lane +idx+ of +synth+ reads reach it as it builds
+        # (a re-run, a new instrument with the same parameter), before its
+        # plans install.
+        def wire_member_cables(synth, idx, order)
+          order.each do |node|
+            next unless node.is_a?(GraphNode::Declared)
+
+            node.declared.each do |pname, d|
+              next if d.option? || !d.writer
+
+              kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
+              at = [node, pname]
+              kn.cables.each do |cb|
+                next unless cb.member? && cb.attached?
+
+                # (a second cable on the knob nests around the first: on its map node's base)
+                l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
+                at = [l.map, :base] if l
+              end
+            end
+          end
+        end
+
+        # The Synths whose lanes this container adopted (live ones and
+        # older builds still alive).
+        def synths
+          list = []
+          @adopted.each { |syn, _| list << syn }
+          list
         end
 
         # The nodes of +roots+' graphs in build order (inputs before the
@@ -302,7 +578,27 @@ module MB
           seen.keys
         end
 
-        # [[node, key], ...] for the declared nodes of +order+ (see #key_of).
+        # [[node, key], ...] for the declared nodes of +order+: each keyed by
+        # its route (K40 C, knobs fixes 3, decided on his delegation from
+        # the comparison of names and graph structure): the nearest name
+        # downstream (a node the code named, `.named('filter')`; a kit
+        # voice's library name, :kick; else the output) and the parameters
+        # the route enters on the way, as cables are named:
+        #
+        #     filter                      # a node the code named
+        #     filter/cutoff/env           # the envelope in the filter's cutoff
+        #     amp_env                     # a recorded call at the output
+        #     kick/mix, snare/env[2]      # inside a kit voice
+        #
+        # Signal inputs are transparent (a node in the filter's input is
+        # `filter/lp4`); nodes of one word at one place are numbered
+        # depth-first from the output, inputs in port order (`env`, then
+        # `env[1]`, counted from 0).  A node two routes reach is named by
+        # the first.  So a path follows the graph's shape, not the order the
+        # code called things: a kit that built only the voices its scene
+        # plays, or code printed into a set document, names each node as
+        # the live build did (K40 b, his answer 2026-12-20).
+        #
         # The channel copies of one call (a bundle's `.lp4(800)`, run once
         # per channel: a ChannelGroup) share their first copy's key, as a
         # Synth's lanes do, so one turn reaches every channel (train 123:
@@ -310,11 +606,127 @@ module MB
         # side); a parameter the code gave per-channel numbers stays as
         # written (see #per_channel?).
         def keys_for(order)
+          route = Container.routes(order) { |n| keyable?(n) }
+          order.filter_map { |n| [n, route[n]] if keyable?(n) && route.key?(n) }
+        end
+
+        # True for a node this container keys: a declared node that isn't a
+        # derived map node (a slot this container made: never a path) or
+        # another container's.
+        def keyable?(n)
+          n.is_a?(GraphNode::Declared) &&
+            !(n.is_a?(GraphNode::MapNode) && n.derived?) &&
+            !(n.container_path && !n.container_path.to_s.start_with?("#{@name}/"))
+        end
+
+        # { node => route key } for the nodes of +order+ the block accepts
+        # (see #keys_for), walking depth-first from the nodes nothing in
+        # +order+ reads (the outputs, in order), through +order+'s nodes
+        # only (a Synth's lanes, keyed by their own walks, aren't counted
+        # here).
+        def self.routes(order)
+          inside = order.each_with_object({}.compare_by_identity) { |n, h| h[n] = true }
+          readers = {}.compare_by_identity
+          order.each do |n|
+            next unless n.respond_to?(:sources)
+            n.sources.each_value { |x| readers[x] = true unless x.is_a?(Numeric) }
+          end
+          roots = order.reject { |n| readers.key?(n) }
+          keys = {}.compare_by_identity
+          counts = Hash.new(0)
+          seen = {}.compare_by_identity
+          tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
+          # (each entry: node, anchor segments (names), route segments below them)
+          stack = roots.reverse.map { |r| [r, [], [], true] }
+          until stack.empty?
+            n, sc, pre, root = stack.pop
+            next if seen.key?(n)
+            seen[n] = true
+            srcs = n.respond_to?(:sources) ? n.sources.to_a : []
+            inner = ->(_port) { [sc, pre] }
+            if n.is_a?(MB::Sound::Drums::Voice)
+              # (a kit voice: its library name anchors what it plays,
+              # :"drums/kick/mix/resonator.level")
+              vs = sc + [n.name.to_s]
+              tops[GraphNode.climb_tee_tree(n.graph)] = true
+              inner = ->(_) { [vs, []] }
+            elsif yield(n)
+              copy = channel_twin(n, keys)
+              own = Container.anchor_name(n, tops)
+              if copy
+                key = keys[copy]
+              elsif own
+                key = sc + [own] # (a name is an anchor: never under a route)
+              else
+                w = Container.route_word(n)
+                place = (sc + pre + [w]).join('/')
+                i = counts[place]
+                counts[place] += 1
+                key = sc + pre + [i == 0 ? w : "#{w}[#{i}]"]
+              end
+              key = key.split('/') if key.is_a?(String)
+              keys[n] = key.join('/')
+              params = n.declared.keys
+              rel = own ? [own] : key.drop(sc.length)
+              through = own ? [own] : pre
+              map = n.is_a?(GraphNode::MapNode)
+              inner = ->(port) {
+                # (a parameter's input routes through it; a signal input,
+                # and a map node's base, are transparent)
+                params.include?(port) && !(map && port == :base) ? [sc, rel + [port.to_s]] : [sc, through]
+              }
+            elsif !root && (own = Container.anchor_name(n, tops))
+              # (a node the code named that has no parameters, a library
+              # method's named mix: an anchor for what feeds it; the output
+              # itself never is, so a named instrument keeps short paths)
+              ns = sc + [own]
+              inner = ->(_) { [ns, []] }
+            end
+            srcs.reverse_each { |port, x| stack << [x, *inner.(port), false] if inside.key?(x) && !seen.key?(x) }
+          end
+          keys
+        end
+
+        # The first channel copy of +n+ already keyed in +keys+, or nil.
+        def self.channel_twin(n, keys)
+          group = n.respond_to?(:channel_group) && n.channel_group or return nil
+          group.members.find { |m| !m.equal?(n) && m.instance_of?(n.class) && keys.key?(m) }
+        end
+
+        # The name +n+ anchors a route with: the name its code gave it
+        # when it is a path word (`.named('filter')`, `.named(:osc1)`), else
+        # nil.  A label (`'clip 20..16000'`, `'key octaves'`, `'Accent
+        # sweep'`: a library's words for a display) is no anchor: its node
+        # is named by its route as an unnamed one is.  Nor is a kit voice's
+        # graph top (+tops+; the voice's name is its anchor) or a Tee.
+        def self.anchor_name(n, tops)
+          return nil unless n.respond_to?(:named?) && n.named? && !tops.key?(n)
+          return nil if n.is_a?(GraphNode::Tee) || n.is_a?(GraphNode::Tee::Branch)
+          nm = n.instance_variable_get(:@graph_node_name).to_s
+          nm.match?(/\A[A-Za-z_]\w*\z/) ? nm : nil
+        end
+
+        # The word of an unnamed declared node in a route: its recorded
+        # call's (`lp4`, `env`, `amp_env`; a channel copy's, the call that
+        # made its bundle), a sum's `mix` (his K18, 2026-12-20: "use mix for
+        # mix levels", `lead/mix/lp4.level`; `sum` before format 37), else
+        # its class's (.word_of).
+        def self.route_word(node)
+          return 'mix' if node.is_a?(GraphNode::Strip)
+          call = GraphNode::Recipe.record_of(node)&.call
+          call = Arrangement::LiteralBinding.call_of(node.channel_group.bundle) if call&.name == :[] && node.channel_group&.bundle
+          call&.name&.to_s || Container.word_of(node)
+        end
+
+        # The keys today's rule before K40 gave the declared nodes of
+        # +order+ (#key_of: names, else call ordinals, else build order;
+        # flat), as [[node, key], ...]: a set saved before format 37 names
+        # its inner cells so (see #translate).
+        def legacy_keys_for(order)
           counts = Hash.new(0)
           keyed = {}.compare_by_identity
           order.filter_map { |n|
-            next unless n.is_a?(GraphNode::Declared)
-            next if n.container_path && !n.container_path.to_s.start_with?("#{@name}/") # (another container's)
+            next unless keyable?(n)
             twin = channel_copies(n).find { |m| keyed.key?(m) }
             keyed[n] = twin ? keyed[twin] : key_of(n, counts)
             [n, keyed[n]]
@@ -356,13 +768,21 @@ module MB
           a.respond_to?(:sample) && b.respond_to?(:sample)
         end
 
-        # A node's key in its container: the name the code gave it
-        # (.named('filter')), else its DSL word with its place among calls
-        # of that word in its scope (`lp4`, then `lp4[1]`: counted from 0,
-        # the maintainer's answer, 2026-12-19), else its class's word
-        # counted in build order.
+        # A node's key in its container by the rule before K40 (a set saved
+        # before format 37 names cells so; see #legacy_keys_for): the name
+        # the code gave it (.named('filter')), else its DSL word with its
+        # place among calls of that word in its scope (`lp4`, then `lp4[1]`:
+        # counted from 0, the maintainer's answer, 2026-12-19), else its
+        # class's word counted in build order.
         def key_of(node, counts = Hash.new(0))
           return node.instance_variable_get(:@graph_node_name).to_s if node.named?
+          if node.is_a?(GraphNode::Strip)
+            # (a sum: its word is `sum`, counted in build order, never its
+            # operator's)
+            ord = counts['sum']
+            counts['sum'] += 1
+            return ord == 0 ? 'sum' : "sum[#{ord}]"
+          end
 
           call = GraphNode::Recipe.record_of(node)&.call
           # (a channel copy's record is the bundle's `[0]`: its word is the
@@ -383,7 +803,10 @@ module MB
           when GraphNode::FourPole then node.kernel_filter.mode == :diode ? 'diode' : 'lp4'
           when GraphNode::MapNode then 'around'
           when MB::Sound::Envelope then 'env'
-          else node.class.name.split('::').last.gsub(/([a-z])([A-Z])/, '\1_\2').downcase
+          # (an anonymous class, a spec's or a script's own node: no name to
+          # make a word of; every track's sums have wires named so since
+          # live knobs M3b)
+          else (node.class.name || 'node').split('::').last.gsub(/([a-z])([A-Z])/, '\1_\2').downcase
           end
         end
 
@@ -395,7 +818,12 @@ module MB
         # fresh at the new code's values.  Returns a Rerun: what was kept,
         # and what couldn't be (Dropped), each with the line that puts it
         # back.
-        def rerun!(defer: false)
+        #
+        # With +panel: :carry+ (a track `design` didn't open) the panel's
+        # knobs are TrackKnobs' to carry, as before every track's inner
+        # numbers were cells: their cells only learn the new code's
+        # numbers, nothing turns, and nothing is said about them.
+        def rerun!(defer: false, panel: nil)
           dropped = []
           kept = []
           turns = []
@@ -405,38 +833,59 @@ module MB
             k = e.knob
             c = k&.cell
             next unless c && c.container.equal?(self)
+            # (a knob this line dropped, a kit's voice its clip doesn't
+            # play: nothing to turn; its raise lost the line's undo step)
+            next if seen.include?(e.path) && !@session.knob_named(k.name).equal?(k)
             next if done[k] && seen.include?(e.path)
             done[k] = true if seen.include?(e.path)
-
-            unless seen.include?(e.path)
-              if k.edited? || c.defined != c.written
-                dropped << Dropped.new(path: Name.join(@name, e.path), was: k.latest_value, now: nil,
-                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+            now = sound_value(k)
+            if panel == :carry && c.kind == :panel
+              unless c.next_written.nil?
+                c.written = c.next_written
+                c.defined = c.written
+                c.next_written = nil
               end
               next
             end
 
-            edited = !same?(k.latest_value, c.written) || !same?(c.defined, c.written)
+            unless seen.include?(e.path)
+              # (a knob no longer in the Session was dropped with an
+              # earlier instrument or by this re-run, which said so; and
+              # each knob is named once, by its own name: the maintainer's
+              # `preset :m2_try` listed jungle_keys' `lead/env[1]/attack`
+              # after acid had replaced it, and `lead/amp_env/decay` with
+              # `turn :"lead/decay"`; his Linux test of M2/M3)
+              next unless @session.knob_named(k.name).equal?(k)
+              if (!same?(now, c.defined) || c.defined != c.written) && dropped.none? { |d| d.path == k.name }
+                dropped << Dropped.new(path: k.name, was: now, now: nil,
+                                       reason: 'the new code has no such parameter', line: "turn #{k.name.inspect}, #{number(now, k)}")
+              end
+              next
+            end
+
+            edited = !same?(now, c.written) || !same?(c.defined, c.written)
             if c.next_written && !same?(c.next_written, c.written)
               new = c.next_written
-              if edited && !same?(k.latest_value, new)
-                dropped << Dropped.new(path: k.name, was: k.latest_value, now: new, reason: "the code changed it to #{number(new, k)}",
-                                       line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+              if edited && !same?(now, new)
+                dropped << Dropped.new(path: k.name, was: now, now: new, reason: "the code changed it to #{number(new, k)}",
+                                       line: "turn #{k.name.inspect}, #{number(now, k)}")
               end
               c.written = new
               c.defined = new
               c.next_written = nil
-              turns << [k, new] unless same?(k.latest_value, new)
+              fit!(k, new) if c.literal? && new.is_a?(Numeric)
+              turns << [k, new] unless same?(now, new)
             elsif c.role? && edited && !@same_sound
-              dropped << Dropped.new(path: k.name, was: k.latest_value, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
-                                     line: "turn #{k.name.inspect}, #{number(k.latest_value, k)}")
+              dropped << Dropped.new(path: k.name, was: now, now: c.written, reason: "an unnamed node starts fresh at #{number(c.written, k)}",
+                                     line: "turn #{k.name.inspect}, #{number(now, k)}")
               c.defined = c.written
-              turns << [k, c.written] unless same?(k.latest_value, c.written)
+              turns << [k, c.written] unless same?(now, c.written)
             elsif edited
-              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(k.latest_value, k)}"
+              kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(now, k)}"
             end
             c.next_written = nil
           end
+          prune(seen) { |e| e.knob&.cell&.container.equal?(self) && @session.knob_named(e.knob.name).equal?(e.knob) }
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
           entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" } }
@@ -445,24 +894,63 @@ module MB
         end
 
         # A new instrument on the track (see Arrangement#track): every
-        # cell's definition becomes what the new build wrote, edits and all
-        # (its knobs start at its values: TrackKnobs), nothing said.
+        # cell's definition becomes what the new build wrote, edits and
+        # all, nothing said.  Returns a Rerun whose turns start the cells
+        # the new build reads at its numbers (the panel's knobs start at
+        # its values through TrackKnobs); Arrangement#track lands them
+        # where the new instrument lands, in its command, so undo turns
+        # them back.  (The maintainer's Linux test of M2/M3, note 3: after
+        # `track :lead, L.inst.acid` the cells jungle_keys had made, its
+        # `lead/env/attack` among them, kept their values: "This is not
+        # the acid instrument's default settings".)
         def reset!
+          seen = @lock.synchronize { @legacy = false; @last_seen.to_set }
+          turns = []
           entries.each_value do |e|
-            c = e.knob&.cell
+            k = e.knob
+            c = k&.cell
             next unless c&.container.equal?(self)
             c.written = c.next_written unless c.next_written.nil?
             c.defined = c.written
             c.next_written = nil
+            next if c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
+            next unless c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric)
+            # (the knob's range widened to hold the new instrument's number;
+            # live knobs M3b)
+            fit!(k, c.written)
+            next if same?(sound_value(k), c.written)
+            turns << [k, c.written]
           end
           comparing.clear
-          self
+          prune(seen)
+          Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
         end
 
-        # The same instrument or code again on an undesigned track (see
-        # Arrangement#track): a cell whose code wrote a new number takes it
-        # as its definition (the code wins), the rest keep theirs; the
-        # knobs' values are TrackKnobs' to carry, so nothing turns and
+        # The value knob +k+ has in the sound the next line changes: the one
+        # a line before it queued to land with its own, else its latest.
+        def sound_value(k)
+          @session.landing_turn(k)&.first || k.latest_value
+        end
+
+        # Forgets the routes the latest build (its paths +seen+) doesn't
+        # have, but for the entries the block keeps (a voice of the same kit
+        # that this scene doesn't build, its cell still in the Session).
+        # An earlier instrument's routes stayed, so `turn
+        # :"lead/env/attack"` on init found no knob after a patch with an
+        # envelope of its own, and a set printed the old one's `with` under
+        # the new one (review of knobs-exact-route-1, findings 2 and 5).
+        def prune(seen)
+          entries.each { |path, e|
+            next if seen.include?(path) || (block_given? && yield(e))
+            @lock.synchronize { @entries.delete(path) }
+          }
+        end
+
+        # The same instrument or code again on a track whose inner numbers
+        # aren't cells (Containers.every_track off, the track not designed;
+        # see Arrangement#track): a cell whose code wrote a new number
+        # takes it as its definition (the code wins), the rest keep theirs;
+        # the knobs' values are TrackKnobs' to carry, so nothing turns and
         # nothing is said.
         def sync!
           entries.each_value do |e|
@@ -521,9 +1009,7 @@ module MB
         # (#rerun!).  Returns the Rerun, whose turns the caller lands where
         # the new graph lands (Rerun#land).
         def define!(nodes)
-          begin_build
-          adopt(nodes)
-          end_build
+          building { adopt(nodes) }
           rerun!(defer: true)
         end
 
@@ -551,6 +1037,25 @@ module MB
           entries.keys
         end
 
+        # The paths of this container (relative: cells' paths, and the
+        # cables' own paths, `filter/cutoff/env` of its amount) that +rest+
+        # is the ending of, at a segment (Session::Knobs#path_ending).
+        def ending_paths(rest)
+          route_paths.select { |p| p != rest && p.end_with?("/#{rest}") }
+        end
+
+        # True if +rest+ is a path of this container itself (see
+        # #ending_paths).
+        def path?(rest)
+          route_paths.include?(rest)
+        end
+
+        # Every relative path, the cables' own among them (Strings).
+        def route_paths
+          all = paths.map(&:to_s)
+          (all + all.filter_map { |p| p.sub(/\.(amount|level)\z/, '') if p.match?(/\.(amount|level)\z/) }).uniq
+        end
+
         # 's' if knob +k+ is passed straight into a declared time of its
         # container (the init voice's fdecay is its filter envelope's
         # decay): it takes musical lengths as the envelope's other times
@@ -576,8 +1081,85 @@ module MB
           (a - b).abs <= 1e-9 * [a.abs, b.abs, 1.0].max
         end
 
-        def adopt_nodes(order, _lane, replan:)
-          adopt_keyed(keys_for(order), replan: replan, order: order)
+        # Widens cell knob +k+'s range to hold +value+ (a new build's
+        # number, base unit), as #cell makes a new one (a new instrument's
+        # attack of 0 on a knob made for another's 0.0001..10 exponential:
+        # its landing turn was refused; live knobs M3b).
+        def fit!(k, value)
+          r = k.spec.param.magnitude_range
+          return if r.nil? || r.cover?(value)
+          p = Container.widened(k.spec.param, value)
+          k.respec(range: p.range, curve: p.curve)
+        rescue StandardError
+          nil
+        end
+
+        def adopt_nodes(order, _lane, replan:, taken: [])
+          keys = past_lanes(keys_for(order), taken)
+          legacy_paths!(keys, order)
+          adopt_keyed(keys, replan: replan, order: order)
+        end
+
+        # For a #legacy? container: maps the old keys of +order+'s nodes
+        # (#legacy_keys_for) to their routes (+keys+), and renames the set's
+        # knob lines (#saved!) and the build's `with` paths by it.
+        def legacy_paths!(keys, order)
+          return unless legacy?
+
+          old = legacy_keys_for(order).to_h { |n, k| [n, k] }.compare_by_identity
+          map = {}
+          keys.each { |n, k| map[Container.normal(old[n])] ||= k if old[n] }
+          renames = []
+          @lock.synchronize {
+            # (one map per build, the first node of an old key winning: a
+            # synth's voice and the chain after it shared one key under the
+            # old rule, and the voice adopts first; a later build's map
+            # stands for #translate; review 2, finding 6)
+            @legacy_build.merge!(map) { |_, a, _| a }
+            @legacy_map = @legacy_map.merge(@legacy_build)
+            done = (@legacy_overrides_done ||= Set.new)
+            prior = done.dup
+            @overrides = @overrides.to_h { |p, o|
+              next [p, o] if prior.include?(p)
+              t = Container.translated(p, @legacy_build) || p
+              done << t
+              [t, o]
+            }
+            # (each line's name once, all at once: a line already given its
+            # route keeps it, and the renames form a permutation; review 2,
+            # finding 2: renamed one after another, a pair of old keys that
+            # swapped landed both lines on one node)
+            translated = (@legacy_translated ||= Set.new)
+            before = translated.dup
+            @saved = @saved.to_set.map { |name|
+              next name if before.include?(name)
+              rel = name.delete_prefix("#{@name}/")
+              t = Container.translated(rel, @legacy_build) or next name
+              to = "#{@name}/#{t}"
+              translated << to
+              renames << [name, to]
+              to
+            }.to_set
+            renames.each { |from, to| @saved_written[to] = @saved_written.delete(from) if @saved_written&.key?(from) }
+          }
+          rename_permutation(renames)
+        end
+
+        # Renames Session knobs by +renames+ ([[from, to], ...]) all at
+        # once, through names of their own first, so a swap or a chain of
+        # names (a -> b, b -> c) moves each knob to its own new name.  A
+        # name a knob outside the renames holds already keeps that knob, and
+        # the renamed one stays where it was.
+        def rename_permutation(renames)
+          moving = renames.filter_map { |from, to| (k = @session.knob_named(from.to_sym)) && [k, from.to_sym, to.to_sym] }
+          return if moving.empty?
+          leaving = moving.map { |_, from, _| from }.to_set
+          moving.each_with_index { |(k, from, _), i| @session.rename_knob(k, :"#{from}~legacy#{i}", quiet: true) }
+          moving.each do |k, from, to|
+            held = @session.knob_named(to)
+            target = held && !leaving.include?(to) ? from : to
+            @session.rename_knob(k, target, quiet: true)
+          end
         end
 
         # The panel's knobs the graph reads anywhere (:"lead/glide" read by
@@ -604,16 +1186,29 @@ module MB
           done = {}.compare_by_identity
           split = per_channel(keys)
           keys.each do |node, key|
-            next if node.is_a?(GraphNode::MapNode)
+            next if node.is_a?(GraphNode::MapNode) || node.is_a?(GraphNode::Strip)
             node.container_path = Name.join(@name, key)
             named = node.named?
             node.declared.each_value do |d|
               next if d.option?
               adopt_param(node, d, "#{key}/#{d.name}", named ? :named : :role, done, replan, split)
             end
+            adopt_strip(node, key, named ? :named : :role, done, replan, split)
+          end
+          keys.each do |node, key|
+            # (a sum feeding no declared parameter or input, a voice's mix
+            # of two oscillators: its wires' levels by its own key,
+            # :"lead/mix/saw.level"; his answer, every wire into a sum has
+            # a level, live knobs M3b)
+            next unless node.is_a?(GraphNode::Strip) && !done.key?(node) && !node.lone? && @inner
+            adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true)
           end
           keys.each do |node, key|
             next unless node.is_a?(GraphNode::MapNode) && !done.key?(node)
+            next if node.derived?
+            # (written arithmetic driving no parameter keeps its numbers:
+            # an output level, an AM depth; live knobs M3)
+            next if node.arithmetic?
             node.container_path = Name.join(@name, key)
             adopt_map(node, key, node.named? ? :named : :role, done, replan, split)
           end
@@ -635,32 +1230,27 @@ module MB
 
         # One declared parameter +d+ of +node+ at +path+: an alias for a
         # knob passed in, a cell for a number, a map node chain's cells by
-        # their cable paths, or a signal (nothing to turn).
-        def adopt_param(node, d, path, kind, done, replan, split)
+        # their cable paths, or a signal (nothing to turn).  +param+ is the
+        # cell's declaration when it isn't +d+'s (a map node's base is the
+        # parameter the chain drives: see #adopt_chain).
+        def adopt_param(node, d, path, kind, done, replan, split, param: nil)
           v = node.declared_value(d.name)
           return if v.nil?
+          v = tone_cable(node, d, v) || v if @inner
 
           note_candidate(path)
-          o = take_override(path)
+          # (arithmetic and map nodes place an ending's value at their base:
+          # #adopt_affine, #adopt_chain)
+          late = ->(x) { place_override(node, d, path, kind, v, x, param) } unless affine_root(v) || map_node_of(v)
+          o = take_override(path, late: late)
           if o.nil? && !@inner
             # (a panel-only container: only the chains a with reaches)
             m = map_node_of(v)
-            adopt_chain(m, path, kind, done, replan, split) if m
+            adopt_chain(m, path, kind, done, replan, split, param || d.param_for(node)) if m
             return
           end
           unless o.nil?
-            if (pk = GraphNode::Declared.knob_of(v))
-              # (named: ux-test of live knobs M1b, friction 10)
-              leaf = pk.name.to_s.delete_prefix("#{@name}/")
-              raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
-            end
-            if v.is_a?(Numeric)
-              k = cell(path, d.param_for(node), o.to_f, kind, base: v.to_f)
-              node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
-              note(path, kind, k, node, d)
-              return
-            end
-            raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{v.class.name.split('::').last})" unless map_node_of(v)
+            return if place_override(node, d, path, kind, v, o, param)
             take_override(path, put_back: o)
           end
 
@@ -668,21 +1258,83 @@ module MB
             note(path, :per_channel, nil, node, d)
           elsif (k = GraphNode::Declared.knob_of(v))
             note(path, :alias, k, node, d, panel: true)
+          elsif (a = affine_root(v))
+            adopt_affine(a, path, kind, done, replan, split, param || d.param_for(node), node: node, d: d)
           elsif (m = map_node_of(v))
-            adopt_chain(m, path, kind, done, replan, split)
+            adopt_chain(m, path, kind, done, replan, split, param || d.param_for(node))
           elsif v.respond_to?(:sample)
             note(path, :signal, nil, node, d)
           elsif v.is_a?(Numeric)
-            k = cell(path, d.param_for(node), v.to_f, kind)
+            k = cell(path, param || d.param_for(node), v.to_f, kind)
+            node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
+            note(path, kind, k, node, d)
+          elsif v.is_a?(MB::Sound::Sequence::Duration)
+            # (a time written as a tempo length, `env(0.002, 1.n8, 0, 0.2)`:
+            # a cell holding the length in whole notes, read in seconds at
+            # the current tempo; live knobs M3b item 8)
+            k = cell(path, Container.length_param(d, v), v.whole_notes.to_f, kind)
             node.attach_cell(d.name, k, k.get_sampler) unless k.nil?
             note(path, kind, k, node, d)
           end
         end
 
+        # Places the `with` value +o+ at declared parameter +d+ of +node+
+        # (+path+), written +v+ in the code: true once its cell holds it,
+        # false for a map node chain or written arithmetic, a sum among it
+        # (its base takes it: #adopt_chain, #adopt_affine).  Raises where
+        # the panel or a signal holds the parameter.
+        def place_override(node, d, path, kind, v, o, param)
+          if (pk = GraphNode::Declared.knob_of(v))
+            # (named: ux-test of live knobs M1b, friction 10)
+            leaf = pk.name.to_s.delete_prefix("#{@name}/")
+            raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which the panel's #{leaf} holds: give it by its panel name, with(#{leaf}: #{GraphNode::Knob.number(o)})"
+          end
+          k = case v
+              when Numeric then cell(path, param || d.param_for(node), with_number(path, o), kind, base: v.to_f)
+              when MB::Sound::Sequence::Duration then cell(path, Container.length_param(d, v), Container.length_override(path, v, o), kind, base: v.whole_notes.to_f)
+              else
+                return false if affine_root(v) || map_node_of(v)
+                raise ArgumentError, "#{@name}: with(...) sets #{Container.nested_text(path)}, which a signal drives in its code (#{(v.class.name || 'node').split('::').last})"
+              end
+          node.attach_cell(d.name, k, k.get_sampler) unless k.nil? || node.cell_of(d.name).equal?(k)
+          note(path, kind, k, node, d)
+          true
+        end
+
+        # A `with` value +o+ for +path+, a parameter that holds a number.
+        def with_number(path, o)
+          return o.to_f if o.is_a?(Numeric)
+
+          raise ArgumentError, "#{@name}: with(...) gives #{Container.nested_text(path)} a tempo length (#{MB::Sound::RubyValue.text(o) || o.inspect}); its code wrote a number, so give one (a time in seconds: 0.2)"
+        end
+
+        # The declaration of a cell holding tempo length +v+ (a
+        # Sequence::Duration) written at declared parameter +d+: a knob
+        # over the musical lengths in whole notes (Param.musical_knob_range;
+        # one detent a straight, dotted, or triplet note), which
+        # GraphNode::Declared#attach_cell gives the node in seconds at the
+        # current tempo.
+        def self.length_param(d, v)
+          MB::Sound::Param.declare(d.name, MB::Sound::Param.musical_knob_range(v), description: d.description)
+        end
+
+        # A `with` value +o+ for +path+, a tempo-length time written +v+,
+        # in whole notes: a length; a number or seconds raise naming both
+        # forms (Session::Knobs.length_refusal).
+        def self.length_override(path, v, o)
+          return o.whole_notes.to_f if o.is_a?(MB::Sound::Sequence::Duration)
+
+          raise MB::Sound::Param::Error, Knobs.length_refusal(Container.nested_text(path), v, o)
+        end
+
         # A map node chain driving parameter +path+: the innermost base is
         # the parameter's knob (+path+), and each map node a cable named
-        # by its source (+path+/env, its amount +path+/env.amount).
-        def adopt_chain(m, path, kind, done, replan, split)
+        # by its source (+path+/env, its amount +path+/env.amount).  The
+        # knob keeps the driven parameter's declaration (+param+: its range
+        # and unit, lp4's resonance 0..1), whatever the map node's base
+        # would guess (ux-test of live knobs M3, bug 1: a resonance written
+        # `lfo.at(0.1..0.6)` got a knob of 0.35..20000 Hz).
+        def adopt_chain(m, path, kind, done, replan, split, param = nil)
           names = Hash.new(0)
           while m
             done[m] = true
@@ -691,10 +1343,297 @@ module MB
             names[src] += 1
             cable = n == 0 ? "#{path}/#{src}" : "#{path}/#{src}[#{n}]"
             m.container_path ||= Name.join(@name, cable)
-            adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan, split)
+            adopt_param(m, m.declared[:amount], "#{cable}.amount", kind, done, replan, split, param: Container.amount_param(param, m))
+            if (a = affine_root(m.base))
+              # (a base written as arithmetic: its knob and cables compose,
+              # live knobs M3b)
+              break adopt_affine(a, path, kind, done, replan, split, param, names: names)
+            end
             inner = map_node_of(m.base)
-            break adopt_param(m, m.declared[:base], path, kind, done, replan, split) unless inner
+            break adopt_param(m, m.declared[:base], path, kind, done, replan, split, param: param) unless inner
             m = inner
+          end
+        end
+
+        # An oscillator's plain `at(lo..hi)` read straight by declared
+        # parameter +d+ of +node+ (`resonance: 0.3.hz.lfo.at(0.1..0.6)`), as
+        # the map node Tone#range_cable! hands its range to, now what the
+        # parameter reads; else nil.  Only an oscillator this parameter
+        # alone reads: a shared LFO keeps its range.
+        def tone_cable(node, d, v)
+          return nil unless v.respond_to?(:sample) && !v.is_a?(GraphNode::MapNode)
+          t = GraphNode.climb_tee_tree(v)
+          return nil unless t.is_a?(MB::Sound::Tone) && t.respond_to?(:range_cable!)
+          return t.range_cable if t.range_cable
+          tee = t.instance_variable_get(:@internal_tee)
+          return nil unless v.is_a?(GraphNode::Tee::Branch) && tee && tee.branches.length == 1 && tee.branches[0].equal?(v)
+
+          m = t.range_cable!(v) or return nil
+          GraphNode::Recipe.quietly { node.instance_exec(m, &d.writer) }
+          Plan.changed(node, structure: true) if defined?(Plan) && Plan.respond_to?(:changed)
+          m
+        end
+
+        # The written arithmetic +v+ is (through Tees: a linear map node of
+        # an operator or a plain `at(lo..hi)`, or a Strip), or nil.
+        def affine_root(v)
+          return nil unless v.respond_to?(:sample)
+          n = GraphNode.climb_tee_tree(v)
+          Container.affine?(n) ? n : nil
+        end
+
+        # True for written arithmetic the container composes (see
+        # #adopt_affine).
+        def self.affine?(n)
+          (n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.curve == :linear && n.amount.is_a?(Numeric) && !n.derived?) ||
+            n.is_a?(GraphNode::Strip)
+        end
+
+        # Written arithmetic +root+ driving parameter +path+ (its
+        # declaration +param+), composed into one knob plus one cable per
+        # source (the maintainer's answer, 2026-12-19, design item 3 / K15):
+        # `2000 - env * 1500` is the knob at 2000 and env's amount -1500,
+        # `env * 1500 + lfo * 200 + 400` the knob at 400 with env's 1500 and
+        # lfo's 200, `(env * 1500 + 250) * 2` the knob at 500 and env's
+        # 3000.  Each exposed value is a cell; the number it stands for in
+        # the arithmetic (a map node's base or amount, a strip's offset or
+        # level) reads the cell straight where it is the same number, else
+        # through a slot that is exact while the cell holds its written
+        # value (#slot_node), so the arithmetic plays its float steps.  With
+        # +input:+, the strip's levels feed an audio input: each wire is a
+        # level (`lp4/input/saw.level`) and no knob is made.
+        def adopt_affine(root, path, kind, done, replan, split, param, node: nil, d: nil, names: nil, input: false)
+          consts = []
+          terms = []
+          affine_walk(root, 1.0, consts, terms, done)
+          return if terms.empty? && consts.empty?
+
+          unless input
+            k_slot = consts.find { |c| c[3] && c[2] == 1.0 } || consts.find { |c| c[3] } || consts.find { |c| c[2] == 1.0 } || consts.first
+            if k_slot.nil? && root.is_a?(GraphNode::Strip) && !root.offset?
+              # (a sum of cables with no number added: the knob is an
+              # offset at 0 added last, exact)
+              root.offset!(0.0)
+              k_slot = [root, :offset, 1.0, false]
+              consts << k_slot
+            end
+            if k_slot && !slot_taken?(k_slot, path)
+              total = consts.sum { |n, nm, f, _| slot_number(n, nm) * f }
+              # (a `with` value is the cell's written value; the slot keeps
+              # the code's number as its reference)
+              o = take_override(path, late: ->(x) { cell(path, param, with_number(path, x), kind, base: total) })
+              kk = cell(path, param, o.nil? ? total : with_number(path, o), kind, base: o.nil? ? nil : total)
+              attach_slot(k_slot, kk, total) unless kk.nil?
+              note(path, kind, kk, k_slot[0], d || k_slot[0].declared[k_slot[1]])
+            end
+          end
+
+          names ||= Hash.new(0)
+          terms.each do |src, n, nm, f|
+            word = Container.source_word(src)
+            i = names[word]
+            names[word] += 1
+            leaf = i == 0 ? word : "#{word}[#{i}]"
+            cable = "#{path}/#{leaf}"
+            ap = "#{cable}.#{input ? 'level' : 'amount'}"
+            n.container_path ||= Name.join(@name, cable)
+            v = slot_value(n, nm)
+            if (k = GraphNode::Declared.knob_of(v))
+              # (a panel knob as the amount: the cable's amount is it)
+              note(ap, :alias, k, n, n.declared[nm], panel: true) if f == 1.0
+              next
+            end
+            next unless v.is_a?(Numeric)
+            if (tw = twin_cell(n, nm))
+              # (a level another strip shares, folded from or into this one:
+              # its cell, review 2 of K40, finding 14)
+              k, f2, exposed = tw
+              attach_slot([n, nm, f2], k, exposed)
+              note(k.name.to_s.delete_prefix("#{@name}/"), k.cell&.kind || kind, k, n, n.declared[nm])
+              next
+            end
+            # (a slot an earlier root adopted already, a nested strip keyed
+            # before the strip that wires it in, `tone + (a * h2 + b * h3)`:
+            # it reads that root's cell, so a second cell here would be a
+            # knob that turns nothing; train 127, sine_sub's sum[2]/sine[1])
+            next if slot_taken?([n, nm, f], ap)
+
+            amt = v * f
+            ap_param = input ? Container.level_param(amt) : Container.span_param(param, amt)
+            o = take_override(ap, late: ->(x) { cell(ap, ap_param, with_number(ap, x), kind, base: amt) })
+            ak = cell(ap, ap_param, o.nil? ? amt : with_number(ap, o), kind, base: o.nil? ? nil : amt)
+            next if ak.nil?
+            attach_slot([n, nm, f], ak, amt)
+            note(ap, kind, ak, n, n.declared[nm])
+          end
+        end
+
+        # [knob, factor, exposed] of the cell the twin of strip +n+'s level
+        # +nm+ reads (GraphNode::Strip#twin_of), where it has one already and
+        # writes the same number; else nil.
+        def twin_cell(n, nm)
+          return nil unless n.respond_to?(:twin_of)
+          tw = n.twin_of(nm) or return nil
+          other, onm = tw
+          m = other.instance_variable_get(:@slot_cells)&.[](onm) or return nil
+          k, f, exposed, written = m
+          return nil unless k.cell&.container.equal?(self) && same?(written, slot_number(n, nm))
+          [k, f, exposed]
+        end
+
+        # Walks written arithmetic +n+ (scaled by +f+): its numbers added
+        # (+consts+: [node, param, factor, written?]) and its sources
+        # (+terms+: [source, node, param, factor]), each node marked done.
+        def affine_walk(n, f, consts, terms, done, depth = 0)
+          n = GraphNode.climb_tee_tree(n)
+          raise ArgumentError, "#{@name}: arithmetic nested too deep to compose" if depth > 32
+          done[n] = true
+          case n
+          when GraphNode::Strip
+            consts << [n, :offset, f, true] if n.offset? && slot_number?(n, :offset)
+            n.wires.each_with_index do |w, i|
+              lv = slot_value(n, :"level[#{i}]")
+              src = GraphNode.climb_tee_tree(w)
+              if Container.affine?(src) && !src.named? && lv.is_a?(Numeric) && lv != 0
+                affine_walk(src, f * lv, consts, terms, done, depth + 1)
+              else
+                terms << [src, n, :"level[#{i}]", f]
+              end
+            end
+          when GraphNode::MapNode
+            b = slot_value(n, :base)
+            consts << [n, :base, f, n.spelling == :at || b != 0] if b.is_a?(Numeric)
+            a = slot_value(n, :amount)
+            src = GraphNode.climb_tee_tree(n.source_node)
+            # (a node the code named is one source, `.named('Accent sweep')`:
+            # its numbers stay its own)
+            if Container.affine?(src) && !src.named? && a.is_a?(Numeric) && a != 0
+              affine_walk(src, f * a, consts, terms, done, depth + 1)
+            else
+              terms << [src, n, :amount, f]
+            end
+          end
+        end
+
+        # The number (or node) slot +nm+ of +n+ stands for: its cell's
+        # written value where this container attached one (#attach_slot),
+        # else what the code wrote.
+        def slot_value(n, nm)
+          m = n.instance_variable_get(:@slot_cells)&.[](nm)
+          return m[3] if m
+          n.declared_value(nm)
+        end
+
+        def slot_number?(n, nm) = slot_value(n, nm).is_a?(Numeric)
+
+        def slot_number(n, nm)
+          v = slot_value(n, nm)
+          v.is_a?(Numeric) ? v : 0.0
+        end
+
+        # True if slot +s+ ([node, param, factor]) reads the cell of a path
+        # other than +path+ (see #attach_slot: the first adoption keeps
+        # the slot; adopting the same path again still updates its cell).
+        def slot_taken?(s, path)
+          map = s[0].instance_variable_get(:@slot_cells) or return false
+          k = map[s[1]]&.first or return false
+          k.name != Name.join(@name, Container.normal(path))
+        end
+
+        # Has slot +s+ ([node, param, factor]) read cell +k+, exposed at
+        # +exposed+ (the slot's number times factor): straight for a
+        # factor of 1, else through #slot_node.  Notes the mapping on the
+        # node for printing (@slot_cells: { param => [knob, factor,
+        # exposed, written] }).
+        def attach_slot(s, k, exposed)
+          n, nm, f = s
+          map = n.instance_variable_get(:@slot_cells) || n.instance_variable_set(:@slot_cells, {})
+          return if map[nm] # (adopted already: this build's lanes share it)
+
+          w = slot_number(n, nm)
+          map[nm] = [k, f, exposed, w]
+          # (straight where the slot is the exposed number; else the knob's
+          # change lands on this one number, scaled: other numbers added
+          # in the arithmetic stay as written)
+          node = f == 1.0 && w == exposed ? k.get_sampler : slot_node(k, f, exposed, w)
+          n.attach_cell(nm, k, node)
+        end
+
+        # A slot reading cell +k+ scaled by 1 / +f+: `w + (k - exposed) / f`,
+        # as two map nodes, so it is exactly +w+ (the code's number) while
+        # the cell holds +exposed+ (`(env * 1500 + 250) * 2`: the knob 500
+        # sets the 250 as 250 + (knob - 500) / 2).
+        def slot_node(k, f, exposed, w)
+          # (one multiply where it is exact: a factor of a power of two, -1
+          # among them, scales by its inverse exactly, so the cell's written
+          # value gives the code's number back, `2000 - e * 1500`'s env
+          # amount; a plan does one op instead of three)
+          inv = 1.0 / f
+          if w * f == exposed && exposed * inv == w && Math.frexp(f.abs)[0] == 0.5
+            return GraphNode::MapNode.new(k.get_sampler, base: 0.0, amount: inv, curve: :linear, spelling: :derived, arithmetic: true)
+          end
+          d = GraphNode::MapNode.new(k.get_sampler, base: -exposed, amount: 1.0, curve: :linear, spelling: :derived, arithmetic: true)
+          GraphNode::MapNode.new(d, base: w, amount: inv, curve: :linear, spelling: :derived, arithmetic: true)
+        end
+
+        # An amount's declaration for a linear cable on +param+ (live knobs
+        # M3b, the maintainer's answer: "an amount's range comes from the
+        # span of the parameter it moves"): -span..span of the parameter's
+        # range, widened to hold +amount+; a parameter without a range
+        # guesses (four times the amount).
+        def self.span_param(param, amount)
+          r = param&.magnitude_range
+          m = r ? (r.end - r.begin).abs : 0.0
+          m = [amount.abs * 4, 1.0].max unless m.finite? && m > 0
+          m = amount.abs if amount.abs > m
+          MB::Sound::Param.declare(:amount, (-m..m).at(amount))
+        end
+
+        # A level's declaration (a wire into a sum on an audio input): 0..2,
+        # widened to hold +level+ (-2..2 for a wire subtracted).
+        def self.level_param(level)
+          m = [2.0, level.abs].max
+          MB::Sound::Param.declare(:level, ((level < 0 ? -m : 0.0)..m).at(level))
+        end
+
+        # The amount's declaration for map node +m+ on +param+ (a cable
+        # written with `around` or `at`): for a pitch curve, plus or minus
+        # the parameter's span in octaves; for a linear one, its span (see
+        # .span_param); dB as the map node declares it.  nil keeps the
+        # map node's own.
+        def self.amount_param(param, m)
+          a = m.amount
+          return nil unless a.is_a?(Numeric) && param
+          r = param.magnitude_range or return nil
+          case m.curve
+          when :pitch
+            return nil unless r.begin > 0 && r.end > r.begin
+            o = Math.log2(r.end / r.begin)
+            o = a.abs if a.abs > o
+            MB::Sound::Param.declare(:amount, (-o..o).at(a))
+          when :linear then span_param(param, a)
+          end
+        end
+
+        # How a path under +node+ is named (Knob::Cell#kind): :named for a
+        # node the code named, else :role.
+        def kind_for(node) = node.named? ? :named : :role
+
+        # The levels on +node+'s audio inputs (live knobs M3, M3b; plan.md
+        # section 1: "into an audio input, a cable is a level on that
+        # input's mixer strip"): a sum into an input that isn't a declared
+        # parameter (a Strip) gives each wire a level cell,
+        # <key>/<input>/<wire>.level (:"lead/lp4/input/saw.level"), at 1
+        # where the code wrote none (printing nothing while at 1).
+        def adopt_strip(node, key, kind, done, replan, split)
+          # (a lone wire into lp4's input: a strip of one, so it has a level
+          # too; his answer, live knobs M3b)
+          node.input_strip! if @inner && node.respond_to?(:input_strip!) && !affine_root(node.sources[:input])
+          node.sources.each do |input, src|
+            next if node.declared.key?(input)
+            a = affine_root(src) or next
+            next if done.key?(a)
+            adopt_affine(a, "#{key}/#{input}", kind, done, replan, split, nil, input: true)
           end
         end
 
@@ -715,11 +1654,36 @@ module MB
 
         # The word naming a cable by its source: the source's DSL call
         # (env, keytrack, lfo), else its class's word.
-        def self.source_word(src)
+        def self.source_word(src, depth = 0)
           n = GraphNode.climb_tee_tree(src)
+          # (a knob through arithmetic, `300 + bright * 2000`: a macro's
+          # cable, named by the knob's leaf; live knobs M3)
+          k = n.is_a?(GraphNode::Knob::Reader) ? n.knob : n
+          return Name[k.name].parts.last.to_s.sub(/\[\d+\]\z/, '') if k.is_a?(GraphNode::Knob) && k.name
           call = GraphNode::Recipe.record_of(n)&.call
           w = call&.name&.to_s
           w = 'lfo' if w.nil? && n.is_a?(MB::Sound::Tone) && n.respond_to?(:lfo?) && n.lfo?
+          operator = w&.match?(/\A(\*|\+|-|\/|\*\*)\z/)
+          # (a name the code gave, `E3.saw.named(:sw2)`, a recorded call)
+          named_here = n.respond_to?(:named?) && n.named? && GraphNode::Recipe.config_of(n).any? { |c| c.name == :named }
+          return w if w && !operator && !named_here # (the DSL word the code called: env, keytrack, lfo)
+
+          if n.respond_to?(:named?) && n.named?
+            # (a node the code named, or a library method named inside, made
+            # by an operator, `.named('Accent sweep')`: by its name, as a
+            # path word; live knobs M3b)
+            nw = n.graph_node_name.to_s.downcase.gsub(/[^a-z0-9]+/, '_').gsub(/\A_+|_+\z/, '')
+            return nw unless nw.empty?
+          end
+          product = n.is_a?(GraphNode::Multiplier) || n.is_a?(GraphNode::BinaryOperation) || (n.is_a?(GraphNode::Mixer) && !n.is_a?(GraphNode::Strip))
+          if (w.nil? && product) || operator
+            # (a product or power of signals, `env * velocity`, `2 ** x`: named
+            # by its first signal, live knobs M3b; never by its operator)
+            first = (n.respond_to?(:sources) ? n.sources.values : []).find { |x|
+              x.respond_to?(:sample) && !GraphNode.climb_tee_tree(x).is_a?(GraphNode::Constant)
+            }
+            return source_word(first, depth + 1) if first && !first.equal?(src) && depth < 8
+          end
           w || word_of(n)
         end
 
@@ -775,34 +1739,134 @@ module MB
           k = @session.knob_named(kname)
           if k
             c = k.cell
-            if c.nil? && kind != :role && Arrangement::TrackKnobs.written_value(k).nil?
+            return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
+            saved = c.nil? && @lock.synchronize { @saved.delete?(kname.to_s) }
+            sw = saved ? @lock.synchronize { @saved_written&.delete(kname.to_s) } : nil
+            if sw && base.nil? && ending?(path)
+              # (a `with` ending may still write this number: the line is
+              # compared once the build is over, #end_build)
+              line = sw
+              sw = nil
+              @lock.synchronize { @held_lines[path] = -> { mismatch!(k, kname, path, param, k.cell.written, line, kind, k.cell.base) unless same?(line, k.cell.written) } }
+            end
+            if sw && written.is_a?(Numeric) && !same?(sw, written)
+              # (the code writes another number here than the line was
+              # saved against: the line was turned on another node, or the
+              # code changed; the code's number plays, the line is listed)
+              mismatch!(k, kname, path, param, written, sw, kind, base)
+              return k
+            end
+            if c.nil? && (kind != :role || saved) && Arrangement::TrackKnobs.written_value(k).nil?
               # (a set document's knob line for the path: the live value of
-              # a cell the track's build now makes; live knobs M1b)
+              # a cell the track's build now makes; live knobs M1b; an
+              # unnamed node's too when the set saved the track designed,
+              # ux-test of live knobs M3, bugs 2-3)
               k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+              @lock.synchronize { @made[path] = :saved if @made }
               return k
             end
             return k unless c&.container.equal?(self) # (a knob of that name the user made: read it)
             c.next_written = written unless same?(c.written, written)
             c.base = base
+            retype(k, param, written)
             return k
           end
 
           p = Container.widened(param, written).with(name: kname)
           k = @session.knob(kname, nil, param: p) or return nil
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+          @lock.synchronize { @made[path] = :new if @made }
           k
+        end
+
+        # Has cell +k+, which this build already made or read at the code's
+        # number +base+, take the `with` value +written+ (an ending placed
+        # by #end_build): as if #cell had been given it at first.  False,
+        # changing nothing, for a cell that needs no such care (another
+        # lane's reading of the same value).
+        def rewrite!(k, path, param, written, base)
+          made = @lock.synchronize { @made&.[](path) }
+          c = k.cell
+          return true if made && same?(c.written, written)
+          return false if made && !same?(c.written, base)
+          if made.nil?
+            # (an earlier build's cell: its next number, as #cell notes it)
+            c.next_written = same?(c.written, written) ? nil : written
+            c.base = base
+            retype(k, param, written)
+            return true
+          end
+
+          c.written = c.defined = written
+          c.base = base
+          if made == :new
+            p = Container.widened(param, written)
+            k.respec(range: p.range, curve: p.curve, unit: p.unit, default: p.default)
+            k.set(k.spec.default, frame: @session.frame, smooth: 0)
+          end
+          true
+        end
+
+        # Knob +k+ (a set's knob line for +path+, saved against +saved+)
+        # becomes the cell at the code's number +written+ instead of its
+        # line's value, and the line is listed (see #mismatches).
+        def mismatch!(k, kname, path, param, written, saved, kind, base)
+          was = k.latest_value
+          k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+          retype(k, param, written)
+          fit!(k, written)
+          @session.turn(kname, written) unless same?(was, written)
+          line = "turn #{kname.inspect}, #{number(was, k)}"
+          d = Dropped.new(path: kname, was: was, now: written,
+                          reason: "the set's #{number(was, k)} was saved where the code wrote #{number(saved, k)}, and the code here writes #{number(written, k)}: not applied",
+                          line: line)
+          @lock.synchronize { (@mismatches ||= []) << d }
+          Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
+        end
+
+        # A new build's declaration +param+ for an existing cell +k+ of
+        # another kind (an instrument whose decay is a tempo length where
+        # the last one's was in seconds, or the other way): the knob takes
+        # the new kind's range and unit, so the new number lands on it
+        # (Container#reset!; live knobs M3b, every track's inner numbers
+        # with item 8's length cells).
+        def retype(k, param, written)
+          old = k.spec.param
+          return if param.nil? || old.nil? || param.type == old.type
+
+          p = Container.widened(param, written)
+          k.respec(range: p.range, curve: p.curve, unit: p.unit, default: p.default)
+        rescue StandardError
+          nil
         end
 
         # The `with` value for +path+ in this build (#override), marked
         # used, or nil.  +put_back+ unmarks it (a map node's path whose base
-        # takes it).
-        def take_override(path, put_back: nil)
+        # takes it).  Only a path given as this very route is taken here;
+        # +late+ (called with the value) places one given as an ending of
+        # it, once the build is over and every route is known (#end_build).
+        def take_override(path, put_back: nil, late: nil)
           key = Container.normal(path).to_s
           @lock.synchronize {
-            o = @overrides[key] or return nil
+            unless (o = @overrides[key])
+              (@late[key] ||= []) << late if late && ending_of?(key)
+              return nil
+            end
             o[:used] = put_back.nil?
             put_back.nil? ? o[:value] : nil
           }
+        end
+
+        # True if a `with` path of this build is the ending of +path+, and
+        # +path+ isn't given itself.
+        def ending?(path)
+          key = Container.normal(path).to_s
+          @lock.synchronize { !@overrides.key?(key) && ending_of?(key) }
+        end
+
+        # (see #ending?; +@lock+ held)
+        def ending_of?(key)
+          @overrides.each_key.any? { |kk| key.end_with?("/#{kk}") }
         end
 
         # Notes every knob the track's instrument made (TrackKnobs: its
@@ -828,6 +1892,18 @@ module MB
         def self.widened(param, value)
           r = param.magnitude_range
           return param.with(default: param.typed(value)) if r.nil? || r.cover?(value)
+
+          # (a time of 0 s, or a value past 0, on an exponential range of a
+          # param that may leave it (clamp: false, an envelope's attack):
+          # the range stays, so a hand on it moves evenly in ratio from 0.1
+          # ms, and the cell holds the code's number exactly; the knob is at
+          # the bottom: Param::Scale.position.  knobs-fixes-1, his "attack
+          # curve jumps too quickly at the start from the kronos control":
+          # widened to 0..10 s, linear, a 7-bit slider's first step was 79
+          # ms)
+          if param.curve == :exp && !param.clamp && value * r.begin <= 0
+            return param.with(default: param.typed(value))
+          end
 
           lo = [r.begin, value].min
           hi = [r.end, value].max
@@ -856,6 +1932,16 @@ module MB
       # knob, and plans read knobs as float32 registers until the double
       # scalar C path (Linux's pass) reads a holding cell exactly.
       module Containers
+        class << self
+          # True (the default since live knobs M3b, his K2/K4) when every
+          # track's inner numbers are cells from its first build; false
+          # puts back M1b's rule (cells once `design` opens a track, or
+          # where a `with` writes them).  The switch back for his review,
+          # not public API.
+          attr_accessor :every_track
+        end
+        self.every_track = true
+
         # Sets up the containers (Session#initialize: every Session has its
         # instance variables from the start; ivar_layout_spec).
         def init_containers
@@ -886,9 +1972,51 @@ module MB
           @containers_lock.synchronize { @containers.delete(name.to_sym) unless @container_tracks.include?(name.to_sym) }
         end
 
-        # Opens track +name+'s inner parameters from its next build on:
-        # every declared number of its sound a cell (see the module
-        # description; UI::Design#open calls it).  Returns its Container.
+        # Takes the container named +name+ out, designed or not (#untrack:
+        # the track's knobs go with it), in the running command, so undo
+        # puts the same Container back (its overrides and cables with it)
+        # and redo takes it out again.  Returns the Container, or nil.
+        def drop_container(name)
+          name = name.to_sym
+          was = @containers_lock.synchronize {
+            c = @containers.delete(name) or next nil
+            [c, @container_tracks.delete?(name) ? true : false]
+          }
+          note_undo_extra(ContainerDrop.new(self, name), was, nil) if was
+          was&.first
+        end
+
+        # The undo participant of #drop_container: puts a container back
+        # ([Container, designed?]) or takes it out (nil).
+        class ContainerDrop
+          def initialize(session, name)
+            @session = session
+            @name = name
+          end
+
+          def restore_undo_state(state)
+            @session.send(:restore_container, @name, state)
+          end
+        end
+
+        # (ContainerDrop's step)
+        def restore_container(name, state)
+          @containers_lock.synchronize {
+            if state
+              @containers[name] = state[0]
+              @container_tracks << name if state[1]
+            else
+              @containers.delete(name)
+              @container_tracks.delete(name)
+            end
+          }
+        end
+        private :restore_container
+
+        # Marks track +name+ designed (UI::Design#open: the sound screen
+        # opened it; `ruby :name` prints its built graph with its values in
+        # place) and returns its Container.  Its inner numbers are cells
+        # whether or not it is designed (live knobs M3b).
         def container_track!(name)
           @containers_lock.synchronize { @container_tracks << name.to_sym }
           c = container(name)
@@ -897,12 +2025,14 @@ module MB
         end
 
         # The Container of track +name+ (every track is one: live knobs
-        # M1b), or nil for no name.  Its panel is the track's knobs; its
-        # inner numbers are cells once it is designed (#container_track!).
+        # M1b), or nil for no name.  Its panel is the track's knobs, and
+        # every inner number of its sound a cell, designed or not (live
+        # knobs M3b, his K2/K4: "every track's inner numbers are knobs
+        # now"; listings show them at their "all" zoom).
         def container_track(name)
           return nil if name.nil?
           c = container(name)
-          c.inner = true if !c.inner && @containers_lock.synchronize { @container_tracks.include?(name.to_sym) }
+          c.inner = true if !c.inner && (Containers.every_track || @containers_lock.synchronize { @container_tracks.include?(name.to_sym) })
           c
         end
 
@@ -914,8 +2044,8 @@ module MB
           c
         end
 
-        # True if track +name+'s inner numbers are cells (designed).
-        def inner_track?(name)
+        # True if `design` opened track +name+ (see #container_track!).
+        def designed_track?(name)
           @containers_lock.synchronize { @container_tracks.include?(name.to_sym) }
         end
 

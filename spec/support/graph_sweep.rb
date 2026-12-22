@@ -171,6 +171,10 @@ module GraphSweep
         c.sig.lp4(c.mod(200, 3000), resonance: 0.7, drive: c.mod(0, 4)) + c.sig.lp4(900, resonance: 0.8, drive: c.mod(0, 3), drive_mode: :stages) +
           c.sig.diode(1200, resonance: 0.6, drive: c.mod(0.5, 3)) + c.sig.diode(1200, resonance: 0.6, drive: c.mod(0, 3), normalize: false, drive_mode: :feedback, clip: :hard)
       }],
+      ['lp4 and diode live drive nodes, :output and :bias (knobs fix round 3)', ->(c) {
+        c.sig.lp4(c.mod(200, 3000), resonance: 0.7, drive: c.mod(0, 8), drive_mode: :output) + c.sig.lp4(900, resonance: 0.8, drive: c.mod(0, 8), drive_mode: :bias) +
+          c.sig.diode(1200, resonance: 0.6, drive: c.mod(0, 8), drive_mode: :output) + c.sig.diode(1200, resonance: 0.6, drive: c.mod(0.5, 8), drive_mode: :bias)
+      }],
     ]
     modes + drives + others
   end
@@ -816,6 +820,12 @@ module GraphSweep
         n = c.notes
         n.hz.saw.lp4(n.cutoff(800, env: n.filt_env), resonance: n.reso(0.5)) * n.amp_env + n.hz.glide(0.01).square.filter(:lowpass, cutoff: 900, quality: n.quality(2)) * n.fm_env(gm: true)
       }],
+      # Glide times from nodes (knobs-glide-plan: a track's glide time is a
+      # cell, read by the planned feed as a boundary input): a moving node
+      # (its buffer on the note-on's sample) and a held Constant (its number)
+      ['glide time nodes', ->(c) {
+        c.notes.hz.glide(c.mod(0.0005, 0.004, 3)).square.at(0.3) + c.notes.hz.glide(0.0031.constant).saw.at(0.3)
+      }],
       ['notes lfo and fade-in', ->(c) { c.notes.lfo(5, delay: 0.002) + c.notes.lfo(3, shape: :noise) + c.notes.hz.vibrato(5).sine }],
       ['synth', ->(c) { c.clip.synth(voices: 2) { |v, _i| v.hz.saw.filter(:lowpass, cutoff: v.cutoff(1000)) * v.amp_env(0.001, 0.002, 0.5, 0.002) } }],
       ['synth stereo voices', ->(c) { c.clip.synth(voices: 2) { |v, _i| (v.hz.saw * v.env).pan(0.3) } }],
@@ -954,6 +964,27 @@ module GraphSweep
           c.sig(220).lp4(c.mod(-1, 1).at(400.hz..1600.hz)) * c.mod(-1, 1).around(0.2, 0.1)
       }],
 
+      # A mixer strip (live knobs M3b: sums where operands are knobs, a
+      # level per wire, an offset where the code added it), built by
+      # operators as at the console
+      ['mixer strip (levels, an offset between wires)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          (c.sig(110) * 0.6 + 0.05 + c.sig(165) * 0.4 - c.sig(220).lp4(900) * 0.25).lp4(c.mod(300, 900), resonance: 0.3)
+        }
+      }],
+
+      # A strip's offset added after its wires (knobs fixes 2: the printer
+      # read a Mixer's constant there, 0 for a strip, so night_bus's
+      # `sig4 + 1` and tunnel_vision's `... + lfo * 1.5 + 3.5` saved as
+      # `+ 0`), and one subtracted
+      ['mixer strip (an offset added or subtracted after the wires)', ->(c) {
+        MB::Sound::GraphNode::MapNode.knob_operands {
+          a = c.sig(110) * 0.5 + c.sig(165) * 0.25 + 0.35
+          b = c.sig(220) + c.sig(330) - 0.125
+          (a + b * 0.2).lp4(c.mod(300, 900), resonance: 0.3)
+        }
+      }],
+
       # Metadata on every node, inner ones too (metadata-2: metadata never
       # acts as data; meta_invariance_spec.rb compares every factory with
       # and without it)
@@ -1009,6 +1040,7 @@ module GraphSweep
 
   # Node classes the sweep doesn't build, with reasons.
   EXEMPT = {
+    'MB::Sound::GraphNode::Knob::AmountReader' => "a member cable's per-lane reader of its amount knob (live knobs M4), made only by `wire` with a per-note source; member_cables_spec runs it, bit for bit with a written cable",
     'MB::Sound::Envelope::PreviewGate' => "the envelope preview copy's one-note gate (a display render); envelope_view_spec runs it",
     'MB::Sound::DeviceInput' => 'sound card input; device_input_spec runs it',
     'MB::Sound::Mastering::Targeting::Tap' => "records a render's first pass at a preset's trim; mastering_spec's targeted renders run it",

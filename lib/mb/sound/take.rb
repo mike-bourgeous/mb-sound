@@ -59,7 +59,13 @@ module MB
       # +raised+ is the error the line raised to the prompt, as one line of
       # text (.raised_text; set by #note_raised, nil if none).  Only
       # #save_debug writes it (`# raised: TypeError: ...`; ux-friction-12).
-      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, keyword_init: true)
+      #
+      # +from+ says what ran a line that wasn't typed ('surface': the
+      # control surface's gesture or key; 'ui key l': a screen key), or
+      # nil for a typed one: saved as a `# from: surface` comment under the
+      # line (knobs-fixes-1, so a take tells typed lines apart; a replay
+      # ignores it).
+      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, :from, keyword_init: true)
 
       # Commands that play in the foreground or show things (they would
       # block or draw during a replay), skipped by replays: lines that start
@@ -204,6 +210,10 @@ module MB
       # default fades, sample rate, the root random generator, and when.
       attr_reader :start
 
+      # The session frame the take began on (its lines' and levels' seconds
+      # count from it).
+      attr_reader :start_frame
+
       # A directory for saved takes that overrides the default (see #save);
       # a standalone set (e.g. a song script) sets it to keep its takes with
       # it.
@@ -237,6 +247,7 @@ module MB
         @printed_between = 0 # (lines from other threads since the last console line began)
         @printed_last_line = @printed_last_between = nil # (the last Entry kept of each group: dropped lines count on it)
         @line_seqs = {} # (line id => the last printed seq before it began)
+        @levels_heard = false # (#levels_before: the last levels row written had sound)
       end
 
       # Decisions made during the take by params read ahead of time (see
@@ -293,7 +304,7 @@ module MB
       # Starts recording a console line (Pry's :before_eval hook).  Returns
       # the Line, or nil for a blank line (Enter on nothing changes nothing,
       # so takes leave it out; ux-friction-1: his take kept three).
-      def begin_line(code)
+      def begin_line(code, from: nil)
         if code.to_s.strip.empty?
           Session.set_context_fields(take_line: nil)
           Output.line_began(self, nil)
@@ -301,7 +312,7 @@ module MB
         end
         line = @mutex.synchronize {
           Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
-                   held: session.pause_held_frames, started: MB::U.clock_now)
+                   held: session.pause_held_frames, started: MB::U.clock_now, from: from&.to_s&.freeze)
         }
         @mutex.synchronize { @lines << line }
         @printed_lock.synchronize do
@@ -392,10 +403,10 @@ module MB
       end
 
       # Evaluates +code+ in +binding+ as a console line (for scripts and
-      # specs that perform without Pry, and the UI's lines).  Returns the
-      # result.
-      def line(code, binding)
-        l = begin_line(code)
+      # specs that perform without Pry, and the UI's lines; +from+ what ran
+      # it, see Line).  Returns the result.
+      def line(code, binding, from: nil)
+        l = begin_line(code, from: from)
         binding.eval(code)
       ensure
         finish_line(l)
@@ -588,11 +599,15 @@ module MB
           out << "  # began, in wall-clock seconds since the take began; `# took 1.84 s` its wall time\n"
           out << "  # from its start until the console's next prompt; `# raised:` the error it raised.\n"
           out << "  # (the oldest #{dropped} printed line#{dropped == 1 ? ' was' : 's were'} dropped: a take keeps #{Output::LIMIT})\n" if dropped > 0
+          levels = levels_rows
+          levels_header(out, levels) if levels
         end
         lines.each do |l|
+          levels_before(out, levels, l.issued&.frame) if levels
           printed_between(out, between, seqs[l.id]) if printed
           if l.skipped
             out << "  # skipped (foreground): #{l.code.lines.first.to_s.strip}\n"
+            out << "  # from: #{l.from}\n" if l.from
             took_line(out, l) if printed
             printed_lines(out, by_line[l.id]) if printed
             next
@@ -604,9 +619,11 @@ module MB
           out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}\n"
           l.code.each_line { |c| out << "    #{c.chomp}\n" }
           out << "  RUBY\n"
+          out << "  # from: #{l.from}\n" if l.from
           took_line(out, l) if printed
           printed_lines(out, by_line[l.id]) if printed
         end
+        levels_before(out, levels, nil) if levels
         printed_between(out, between, nil) if printed
         out << "end.main(ARGV, __FILE__)\n"
         out
@@ -659,7 +676,10 @@ module MB
       # it ran kept as comments (see Take::Output): each line's output
       # under it (`# printed: ...`), and what other threads printed
       # between lines at its timeline position (`# printed at 59/40r:
-      # ...`).  For debugging hand-offs: the code, and so the
+      # ...`).  With the session's per-second levels on (the console's:
+      # Session::AudioStats), each second's RMS, peak, short-term LUFS, and
+      # tilt for the master and each track go in as `# levels` comments
+      # before the line typed after it.  For debugging hand-offs: the code, and so the
       # replay, is the same as #save's; plain #save leaves the output out
       # (the maintainer, 2026-12-06: "others' takes ... don't have to
       # include all the output").  Returns the path.
@@ -779,16 +799,104 @@ module MB
         path = "#{path}.rb" if path && File.extname(path).empty? # a take is a script (`take.save 'tmp/verse'` writes tmp/verse.rb)
         path ||= File.join(home || (repo && Internal.checkout_dir ? File.join(Internal.checkout_dir, 'sets') : self.class.data_dir), name)
         FileUtils.mkdir_p(File.dirname(path))
-        File.write(path, to_ruby(note: note, printed: printed))
-        File.chmod(0o755, path)
         what = printed ? " with #{count_of(self.printed[0].length, 'printed line')}" : ''
-        puts "Saved the take#{what}#{note ? " (#{note.lines.first.strip})" : ''} to \e[1m#{path}\e[0m"
+        saved = "Saved the take#{what}#{note ? " (#{note.lines.first.strip})" : ''} to \e[1m#{path}\e[0m"
+
+        # Every save waits for the uncommitted-changes lookup, so its
+        # versions header says dirty: true or false, not nil (the
+        # maintainer, 2026-12-20: "wait for the git version before
+        # saving").  The text is taken now; in the console the write waits
+        # in a background thread (at most STATUS_TIMEOUT), never the
+        # console's or the render thread; a script waits where it is.
+        lookup = Versions.prefetch
+        text = to_ruby(note: note, printed: printed)
+        unless lookup&.alive?
+          write_take_file(path, text)
+          puts saved
+          return path
+        end
+
+        if MB::Sound.live?
+          puts "\e[2mSaving the take to #{path} once the git version lookup finishes (at most #{Versions::STATUS_TIMEOUT} s)\e[0m"
+          t = Thread.new do
+            Thread.current.name = 'take save'
+            lookup.join(Versions::STATUS_TIMEOUT + 1)
+            write_take_file(path, with_known_versions(text))
+            puts saved
+          rescue StandardError => e
+            warn "#{cmd} to #{path} failed: #{e.class}: #{e.message}"
+          end
+          t.report_on_exception = false
+          (@saving ||= []) << t
+          @saving.select!(&:alive?)
+        else
+          lookup.join(Versions::STATUS_TIMEOUT + 1)
+          write_take_file(path, with_known_versions(text))
+          puts saved
+        end
         path
+      end
+
+      # Waits up to +timeout+ seconds for saves still waiting on the
+      # versions lookup (see #save) to write.  Returns true when none is
+      # left.
+      public def wait_for_saves(timeout = Versions::STATUS_TIMEOUT + 2)
+        deadline = MB::U.clock_now + timeout
+        (@saving || []).each { |t| t.join([deadline - MB::U.clock_now, 0].max) }
+        (@saving || []).none?(&:alive?)
+      end
+
+      def write_take_file(path, text)
+        File.write(path, text)
+        File.chmod(0o755, path)
+      end
+
+      # +text+ (a take's script) with its versions header line replaced by
+      # the versions known now.
+      def with_known_versions(text)
+        text.sub(/^  versions: .*,\n/) { "  versions: #{ruby_value(Versions.current)},\n" }
       end
 
       # "1 line", "3 lines".
       def count_of(n, noun)
         "#{n} #{noun}#{n == 1 ? '' : 's'}"
+      end
+
+      # The session's per-second levels since the take began
+      # (Session::AudioStats rows, the second being measured included), or
+      # nil when it measures none.  #save_debug writes them.
+      def levels_rows
+        stats = session.audio_stats or return nil
+        stats.rows(from: @start_frame, partial: true)
+      rescue StandardError => e
+        warn "take.save_debug: the levels left out (#{e.class}: #{e.message})"
+        nil
+      end
+
+      # The comment explaining the `# levels` rows.
+      def levels_header(out, rows)
+        out << "  # Levels each second (Session::AudioStats; a replay ignores them): `# levels <seconds since\n"
+        out << "  # the take began>, <timeline position>, { bus => [rms dBFS, peak dBFS, short-term LUFS (3 s),\n"
+        out << "  # tilt dB/octave] }` before the line typed after that second, the master first (after its\n"
+        out << "  # chain), then each track as it reaches the mix (after fade, level, pan, mute); a bus silent\n"
+        out << "  # all second is left out.  The arguments read as Ruby: Session::AudioStats.read(file).\n"
+        out << "  # (#{rows.length} second#{rows.length == 1 ? '' : 's'} measured; the newest #{Session::AudioStats::ROWS} are kept)\n"
+        @levels_heard = false
+      end
+
+      # Writes (and takes from +rows+) the `# levels` rows of the seconds
+      # that ended by session frame +upto+ (all for nil): a silent second
+      # only after one with sound (where the sound stopped).
+      def levels_before(out, rows, upto)
+        rate = session.audio_stats&.sample_rate || 48000.0
+        while (r = rows.first) && (upto.nil? || r.frame + r.frames <= upto)
+          rows.shift
+          heard = !r.buses.empty?
+          if heard || @levels_heard
+            out << Session::AudioStats.comment(r, start: @start_frame, sample_rate: rate, epoch: r.epoch - @start_epoch)
+          end
+          @levels_heard = heard
+        end
       end
 
       # Writes when line +l+ began and its wall time as comments (see

@@ -17,6 +17,15 @@ module MB
       # matching none), a Proc making one].
       def self.profiles = { bcf: [BControl::PORTS, -> { BControl::Profile.new }], generic: [Surface::Generic::NEVER, -> { Surface::Generic.new }] }
 
+      # Keyboards' controller-layer profiles by name (`surface 'KRONOS'`
+      # picks :kronos by its port name; any port takes one by name, as a
+      # MIDI merger carrying the KRONOS: `surface 'mioXL', profile:
+      # :kronos`; Controls::Profile).
+      def self.device_profiles = { kronos: -> { Controls::Profile.kronos }, kronos_127: -> { Controls::Profile.kronos_127 } }
+
+      # Every profile `surface` takes, the surfaces' and the keyboards'.
+      def self.profile_names = profiles.keys + device_profiles.keys
+
       # What `surface` returns: the connected surface and its commands;
       # prints as its status.
       class Console
@@ -204,6 +213,9 @@ module MB
           off if @link
           Surface::WarmUp.run(pr) # (once per process, with YJIT: before a hand moves anything)
           @link = Surface::Link.new(pr, name, api: api)
+          # (the surface is a device of the controller layer: a learn can
+          # take its faders and encoders, set bindings show on them)
+          Session.current.controls.device(name, profile: controls_profile(pr), surface: true, follow: :design)
           start_restyler
           @args = { name: name, api: api, profile: learned ? pr : profile, track: track }
           @setup_failed = nil
@@ -241,6 +253,11 @@ module MB
                                         rings_out: ->(kinds, why, aligned) { restyler&.want(kinds, why, aligned) }, ring_table: -> { current_rings },
                                         motor_follow: @motor_follow)
           @mapper.follow_notes = @follow_notes
+          # (the controller layer: a learn takes a fader or encoder, a set
+          # binding shows its knob on that column; live knobs M2)
+          dev = @args && @args[:name]
+          @mapper.claim = ->(e) { Session.current.controls.surface_event(dev, e) }
+          @mapper.overlay = ->(id) { Session.current.controls.surface_target(dev, id) }
           @mapper.across = @across if @across
           motor_rate!
           @mapper.focus = i if i > 0
@@ -249,6 +266,74 @@ module MB
           @ticker = @link.on_tick { |now| @mapper&.tick(now) }
           @busy = @link.busy_while { @mapper&.following? }
           self
+        end
+
+        # Adds input device +name+ to the controller layer (live knobs M2):
+        # +profile+ its controls' roles and addresses (:kronos, or a
+        # Controls::Profile), +follow+ what its panel controls turn (:notes,
+        # the track its notes play, `arm :lead, input: 'KRONOS'`; :design,
+        # DESIGN's track; or a track name), +roles+ re-roles controls for
+        # the set ({ ribbon: :panel }).  Its notes and play controls go to
+        # the track armed on it, as any input's do; live MIDI from its
+        # port is attached.  Returns the Controls::Layer::Device.
+        def device(name, profile: nil, follow: nil, roles: nil)
+          session = Session.current
+          name = session.controls.device_name(name) # (ports match without case: 'kronos' is the KRONOS already here)
+          known = session.controls.devices.key?(name.to_s)
+          unless known || session.midi_inputs[name.to_s]&.input
+            begin
+              MB::Sound.send(:attach_live_midi, session, name.to_s)
+            rescue => e
+              Internal.console_puts("\e[2m#{name}: no live MIDI input yet (#{e.message}); its controls bind when it plays\e[0m") if MB::Sound.live?
+            end
+          end
+          if follow.is_a?(Symbol) && !%i[notes design].include?(follow) && !session.arrangement.tracks.key?(follow) &&
+             session.knobs.keys.none? { |k| k.to_s.start_with?("#{follow}/") } # (a panel of knobs without a track)
+            tracks = session.arrangement.tracks.keys
+            near = DidYouMean::SpellChecker.new(dictionary: tracks.map(&:to_s)).correct(follow.to_s)
+            raise ArgumentError, "follow: #{follow.inspect} is no track (:notes, :design, or a track: #{tracks.map(&:inspect).join(', ')})" \
+                                 "#{"; did you mean :#{near.first}?" unless near.empty?}"
+          end
+          Session.current.controls.device(name, profile: profile, follow: follow, roles: roles)
+          # (what it is and follows: the value `surface 'KRONOS', ...` returns
+          # shows it, DeviceView)
+        end
+
+        # What `surface 'KRONOS', ...` returns for a keyboard (or any
+        # controller-layer device): the console, shown as that device's
+        # lines alone (M2 friction: `surface 'KRONOS', follow: :design`
+        # printed the BCF2000's whole status too).  `surface` alone still
+        # shows everything.
+        class DeviceView < SimpleDelegator
+          def initialize(console, name)
+            super(console)
+            @device = name
+          end
+
+          def status = Session.current.controls.device_lines(@device).join("\n")
+          def inspect = status
+          def to_s = status
+          def pretty_print(q) = q.text(status)
+        end
+
+        # The controller layer's profile for surface profile +pr+ (a
+        # BControl::Profile, a learned Surface::Generic): every control a
+        # panel control on the address it sends.
+        def controls_profile(pr)
+          return Controls::Profile.bcf2000 if pr.is_a?(BControl::Profile)
+          return nil unless pr.is_a?(Surface::Generic)
+          list = pr.map.filter_map { |(kind, ch, n), id|
+            c = pr.control(id)
+            addr = case kind
+                   when :cc, :note then Controls::Address.new(kind: kind, number: n, channel: ch + 1)
+                   when :cc14 then Controls::Address.new(kind: :cc14, number: n, channel: ch + 1)
+                   when :nrpn, :rpn then Controls::Address.new(kind: kind, number: n, channel: ch + 1)
+                   when :bend then Controls::Address.new(kind: :bend, channel: ch + 1)
+                   end
+            addr && Controls::Control.new(id: id, role: :panel, kind: c.kind, address: addr, motor: pr.echo && (c.fader? || c.encoder?),
+                                          button: c.button? ? :momentary : nil, slot: c.button? ? nil : c.index - 1, name: c.name)
+          }
+          Controls::Profile.new(name: pr.name, controls: list)
         end
 
         # A map of the surface's controls by group and position with what
@@ -363,9 +448,22 @@ module MB
             @link.feedback.flush
           end
           @link&.close
+          Session.current.controls.forget_device(@args[:name]) if @link && @args
           @link = nil
           @setup_thread = nil
           @setup_line = nil
+          self
+        end
+
+        # Takes keyboard device +name+ out of the controller layer (`surface
+        # 'KRONOS', off: true`): its controls turn nothing; the set's
+        # bindings on it stay, waiting for it.  Returns self.
+        def device_off(name)
+          controls = Session.current.controls
+          n = controls.device_name(name)
+          raise ArgumentError, "no device #{name.inspect} (devices: #{controls.devices.keys.map(&:inspect).join(', ')})" unless controls.devices.key?(n)
+          return off if @link && @args && controls.device_name(@args[:name]) == n
+          controls.forget_device(n)
           self
         end
 
@@ -380,9 +478,20 @@ module MB
 
         # The status lines.
         def status
-          return 'surface: none connected (surface "BCF2000" connects one; help :surface)' unless @link
+          layer = Session.current.controls.lines
+          layer = layer.empty? ? '' : "controllers:\n#{layer.map { |l| "  #{l}" }.join("\n")}\n"
+          unless @link
+            # (no surface: the controllers alone, a "none connected" only
+            # when nothing else is here or a surface was asked for and is
+            # off; knobs-fixes-1, his "Why does it say 'none connected'?")
+            return 'surface: none connected (surface "BCF2000" connects one; help :surface)' if layer.empty? && !@args
+            return layer.chomp unless @args
+
+            return "#{layer}surface: #{@args[:name]} not connected (surface #{@args[:name].to_s.inspect} connects it again)"
+          end
 
           m = @link.model.snapshot
+          return short_status(m, layer) if set_up?
           lines = ["surface: #{@link.profile.name} on #{@link.name}#{' (gone: the port or bridge ended)' if @link.ended?}" \
                    "#{"; setup FAILED: #{@setup_failed[0, 160]} (no mapping runs; surface.reload tries again)" if @setup_failed}"]
           lines.concat(@link.profile.status.map { |l| "  #{l}" })
@@ -392,9 +501,30 @@ module MB
           lines << "  motors #{m[:motors] ? 'on' : 'off'}; #{@link.received} messages in, #{@link.feedback.sent} out" \
                    "#{"; #{m[:counts][:stray]} stray" if m[:counts][:stray].to_i > 0}"
           lines << "  last: #{m[:recent].last(4).map(&:to_s).join('; ')}" unless m[:recent].empty?
-          lines.join("\n")
+          lines.join("\n") + (layer.empty? ? '' : "\n#{layer.chomp}")
         end
         alias to_s status
+
+        # True once the surface's setup worked and it is still there.
+        def set_up?
+          @link && !@link.ended? && !@gone && @setup_failed.nil? && @setup_line && @setup_line.to_s.start_with?('sysex: sent')
+        end
+        private :set_up?
+
+        # The status once set up (M2 friction 5: the setup's seven lines
+        # long after it was set up): the controllers first, then the
+        # surface in a few lines.
+        def short_status(m, layer)
+          unit = @link.profile.status.first.to_s.delete_prefix("#{@link.profile.name}, ")
+          lines = ["surface: #{@link.profile.name} on #{@link.name}, set up#{" (#{unit})" unless unit.empty?}"]
+          lines << "  focus #{@mapper.title}#{"; #{@mapper.message}" if @mapper.message}" if @mapper
+          (r = @restyler&.status) and lines << "  #{r}"
+          lines << "  motors #{m[:motors] ? 'on' : 'off'}; #{@link.received} messages in, #{@link.feedback.sent} out" \
+                   "#{"; #{m[:counts][:stray]} stray" if m[:counts][:stray].to_i > 0}"
+          lines << "  last: #{m[:recent].last(4).map(&:to_s).join('; ')}" unless m[:recent].empty?
+          "#{layer}#{lines.join("\n")}"
+        end
+        private :short_status
 
         def inspect = status
         def pretty_print(q) = q.text(status)
@@ -605,17 +735,18 @@ module MB
           if profile.is_a?(Surface::Profile)
             profile
           elsif profile
-            entry = SurfaceMethods.profiles[profile.to_sym] or raise ArgumentError, "surface profiles are #{SurfaceMethods.profiles.keys.map(&:inspect).join(', ')} (got #{profile.inspect})"
+            entry = SurfaceMethods.profiles[profile.to_sym] or raise ArgumentError, "surface profiles are #{SurfaceMethods.profile_names.map(&:inspect).join(', ')} (got #{profile.inspect})"
             entry[1].call
           else
             entry = SurfaceMethods.profiles.values.find { |re, _| name.to_s.match?(re) } or
-              raise ArgumentError, "no surface profile for #{name.inspect}: name one (profile: #{SurfaceMethods.profiles.keys.map(&:inspect).join(', ')})"
+              raise ArgumentError, "no surface profile for #{name.inspect}: name one (profile: #{SurfaceMethods.profile_names.map(&:inspect).join(', ')})"
             entry[1].call
           end
         end
 
         def start_setup(full: true, then_focus: nil)
           link = @link
+          began = MB::U.clock_now
           @setup_thread = Thread.new do
             Thread.current.name = 'surface setup'
             Thread.current.report_on_exception = false
@@ -625,7 +756,10 @@ module MB
               @setup_line = line
               if setup_ok?(line)
                 @setup_failed = nil
-                Internal.console_puts("surface: #{link.name} is set up: #{link.profile.status.first}; #{line}")
+                # (it comes seconds later, among other lines' output: it
+                # names the line it answers and when; M2 UX friction 13)
+                Internal.console_puts("surface: #{link.name} is set up, #{format('%.1f', MB::U.clock_now - began)} s after " \
+                                      "`surface #{@args[:name].to_s.inspect}`: #{link.profile.status.first}; #{line}")
                 focus(:design, track: then_focus) if @link.equal?(link) && @mapper.nil?
               else
                 setup_failed(link, line)
@@ -661,11 +795,42 @@ module MB
       #
       #     surface 'BCF2000'
       #     surface.model.set(:fader1, 0.5)
-      def surface(name = nil, api: nil, profile: nil, setup: true, learned: nil)
+      #
+      # A keyboard or any input device with a controller profile joins the
+      # controller layer instead (live knobs M2): its panel controls
+      # (knobs, sliders, switches) turn the panel +follow+ names, with
+      # pickup; its play controls (keys, wheels, joystick, pedals,
+      # aftertouch) play the track armed on it.  Again with +follow:+ or
+      # +roles:+ it changes them; +off: true+ takes it out (the set's
+      # bindings on it wait for it).
+      #
+      #     surface 'KRONOS', profile: :kronos       # its panel follows the track its notes play
+      #     arm :lead, input: 'KRONOS'
+      #     surface 'mioXL', profile: :kronos        # the KRONOS (and pedals) merged on another port: name its profile
+      #     surface 'KRONOS', follow: :design        # or DESIGN's track, as the BCF2000
+      #     surface 'KRONOS', roles: { ribbon: :panel }
+      #     surface 'KRONOS', off: true
+      def surface(name = nil, api: nil, profile: nil, setup: true, learned: nil, follow: nil, roles: nil, off: false)
         c = SurfaceMethods.console
         return c if name.nil?
+        return c.device_off(name) if off
+        devices = Session.current.controls.devices
+        known = devices[Session.current.controls.device_name(name)]
+        profile ||= :kronos if profile.nil? && learned.nil? && Controls::Profile.kronos.ports.match?(name.to_s) && !known
+        if controls_device?(name, profile) || ((follow || roles) && known && !known.surface)
+          d = c.device(name, profile: profile, follow: follow, roles: roles)
+          return Console::DeviceView.new(c, d.name)
+        end
 
         c.connect(name, api: api, profile: profile, setup: setup, learned: learned)
+      end
+
+      private
+
+      # True if +profile+ names a controller-layer profile (a keyboard's,
+      # not a surface's).
+      def controls_device?(_name, profile)
+        profile.is_a?(Controls::Profile) || SurfaceMethods.device_profiles.key?(profile)
       end
     end
   end

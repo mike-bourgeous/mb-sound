@@ -4,6 +4,7 @@ require 'etc'
 require 'socket'
 require 'time'
 
+require_relative 'internal'
 require_relative 'fast_latency'
 require_relative 'process_stats'
 require_relative 'latency_probe/histogram'
@@ -335,7 +336,7 @@ module MB
       def save(dir = @dir, formats: %w[svg png txt])
         raise ArgumentError, 'Pass a directory to save the latency report in' unless dir
 
-        FileUtils.mkdir_p(dir)
+        Internal.mkdir_p(dir)
         if dir != @dir || !@files_started
           write_csv(File.join(dir, 'seconds.csv'), COLUMNS.map(&:to_s), rows)
           write_csv(File.join(dir, 'events.csv'), EVENT_COLUMNS, events.map { |e| event_row(e) })
@@ -592,7 +593,7 @@ module MB
       end
 
       def start_files
-        FileUtils.mkdir_p(@dir)
+        Internal.mkdir_p(@dir)
         File.write(File.join(@dir, 'seconds.csv'), COLUMNS.join(',') + "\n")
         File.write(File.join(@dir, 'events.csv'), EVENT_COLUMNS.join(',') + "\n")
         @files_started = true

@@ -208,7 +208,7 @@ module MB
             @branches << live.dup
           end
 
-          @generations = @installations.map(&:generation)
+          @generations = @installations.map { |inst| inst.generation + inst.branch_generation }
           self
         end
 
@@ -219,7 +219,8 @@ module MB
 
           i = 0
           while i < @installations.length
-            return true unless @installations[i].generation == @generations[i]
+            inst = @installations[i]
+            return true unless inst.generation + inst.branch_generation == @generations[i]
             i += 1
           end
           false

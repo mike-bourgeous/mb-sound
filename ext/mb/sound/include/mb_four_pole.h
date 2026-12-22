@@ -48,6 +48,8 @@
 #define FP_DRIVE_INPUT 0
 #define FP_DRIVE_STAGES 1
 #define FP_DRIVE_FEEDBACK 2
+#define FP_DRIVE_OUTPUT 3
+#define FP_DRIVE_BIAS 4
 #define FP_CLIP_SOFT 0
 #define FP_CLIP_HARD 1
 
@@ -91,6 +93,40 @@ static inline double fp_hard_secant(double x)
 	return 1.0 / a;
 }
 
+// The drive's level makeup (2026-12-20, the maintainer's hardware test:
+// turning lp4's drive up "gets quieter", since tanh_d(z) = tanh(d z) / d
+// caps the saturator's output at 1 / drive): the :input and :stages drive's
+// output is scaled by fp_drive_makeup(d), so a saw at -6 dBFS keeps its
+// level within about 1 dB from drive 0 to 16 while the saturation grows.
+// The makeup is d L / fp_tanh(d L), the saturator's loss at level L
+// (FP_DRIVE_MAKEUP_LEVEL, fitted on that saw), divided by its value at
+// drive 1, and 1 up to drive 1, so drive 1 and below (the self-oscillating
+// and :stages default) keep their samples and the curve has no step there.
+// It is applied to the filter's output, not inside the resonance loop
+// (scaling the saturator itself would raise the loop gain into
+// self-oscillation).  :feedback drive loses no level without resonance and
+// gets no makeup.  The SQ-80 voice keeps the falling level (drive_falls).
+#define FP_DRIVE_MAKEUP_LEVEL 0.31
+
+// drive_mode :output and :bias (knobs fix round 3, 2026-12-20, prototypes
+// for an A/B; the hardware test: input drive "squares off the audio and
+// loses the harmonics" and "seemed to decrease the cutoff").
+//
+// :output keeps the ladder linear and saturates its output, tanh(d y) / d
+// (with the makeup), so the resonance survives every drive and the
+// harmonics the saturator adds above the cutoff are the grit.  A
+// self-oscillating filter's loop gets the :feedback soft clip at drive 1
+// (fixed: the drive only moves the output saturator), so it stays bounded.
+//
+// :bias is :input with the saturator's zero moved: (tanh(d (u + B)) -
+// tanh(d B)) / d, B = FP_DRIVE_BIAS_AMOUNT (in signal units, so the
+// asymmetry grows with the drive instead of fading), so a clipped saw
+// becomes a pulse whose width isn't 50% and keeps its even harmonics.  The
+// rectified DC is taken off the output by a one-pole highpass at
+// FP_DC_BLOCK_HZ (its state is the fifth state, st[4]).
+#define FP_DRIVE_BIAS_AMOUNT 0.1
+#define FP_DC_BLOCK_W (2.0 * M_PI * 5.0)
+
 // 1 / i! for i = 0..13 (FourPole::EXP_TAYLOR in Ruby).
 static const double fp_exp_taylor[14] = {
 	1.0, 1.0, 0.5, 0.16666666666666666, 0.041666666666666664, 0.0083333333333333332,
@@ -110,6 +146,17 @@ static inline double fp_exp2(double y)
 		p = p * x + fp_exp_taylor[i];
 	}
 	return ldexp(p, (int)n);
+}
+
+// The drive's output makeup for drive +d+ (see FP_DRIVE_MAKEUP_LEVEL): 1
+// up to drive 1, then (d L / fp_tanh(d L)) (fp_tanh(L) / L).
+static inline double fp_drive_makeup(double d)
+{
+	if (!(d > 1.0)) {
+		return 1.0;
+	}
+	double dl = d * FP_DRIVE_MAKEUP_LEVEL;
+	return (dl / fp_tanh(dl)) * (fp_tanh(FP_DRIVE_MAKEUP_LEVEL) / FP_DRIVE_MAKEUP_LEVEL);
 }
 
 // The dB resonance curve: k / k_max for resonance r (0..1).  With G the
@@ -324,13 +371,25 @@ struct mb_fp_args {
 	int curve, drive_mode, clip;
 	int normalize;      // diode ladder only
 	int tuning;         // 0 hardware, else fp_tuning_scale's table (see FP_TUNING_DIODE and fp_tuning_valid)
+	int drive_falls;    // 1: no drive makeup (the level falls as 1 / drive, before 2026-12-20; the SQ-80 voice)
 };
 
+// The output makeup for drive +d+ with settings +args+ (fp_drive_makeup;
+// 1 for :feedback drive and with drive_falls).
+static inline double mb_fp_makeup(const struct mb_fp_args *args, double d)
+{
+	if (args->drive_falls || args->drive_mode == FP_DRIVE_FEEDBACK) {
+		return 1.0;
+	}
+	return fp_drive_makeup(d);
+}
+
 // Flushes states that are not finite or below FP_FLUSH to zero (on the
-// flush grid; see MB_FLUSH_GRID in mb_svf.h).
+// flush grid; see MB_FLUSH_GRID in mb_svf.h): the four stages and the
+// :bias DC blocker's (st[4], 0 in the other modes).
 static inline void mb_fp_flush(double *st4)
 {
-	for (int j = 0; j < 4; j++) {
+	for (int j = 0; j < 5; j++) {
 		if (!isfinite(st4[j]) || fabs(st4[j]) < FP_FLUSH) {
 			st4[j] = 0.0;
 		}
@@ -421,11 +480,25 @@ static inline void mb_fp_coef_update(struct mb_fp_cache *cc, const struct mb_fp_
 	}
 }
 
+// The :output saturator or the :bias DC blocker on a ladder's output +y+
+// (+d+ and +inv+ the saturator's drive and its inverse; st[4] the DC
+// blocker's state).
+static inline double mb_fp_post(const struct mb_fp_args *args, double *st, _Bool driven, double d, double inv, double y)
+{
+	if (args->drive_mode == FP_DRIVE_OUTPUT) {
+		return driven ? fp_tanh(y * d) * inv : y;
+	}
+	double dc = st[4] + FP_DC_BLOCK_W / args->rate * (y - st[4]);
+	st[4] = dc;
+	return y - dc;
+}
+
 // One sample +x+ through the four-pole cascade with coefficients +c+ and
-// states st[0..3] (+inv_drive+ is 1 / drive, +driven+ whether drive > 0);
-// returns the output (before rounding to float).  Also the lane-major plan
+// states st[0..4] (st[4]: the :bias DC blocker) (+inv_drive+ is 1 / drive, +makeup+ mb_fp_makeup's
+// output gain, +driven+ whether drive > 0); returns the output (before
+// rounding to float).  Also the lane-major plan
 // kernel's step (fast_plan's mb_plan_four_pole_lanes).
-static inline double mb_fp_step(const struct mb_fp_args *args, const struct mb_fp_coef *c, double inv_drive, _Bool driven, double x, double *st)
+static inline double mb_fp_step(const struct mb_fp_args *args, const struct mb_fp_coef *c, double inv_drive, double makeup, _Bool driven, double x, double *st)
 {
 	double s0 = st[0], s1 = st[1], s2 = st[2], s3 = st[3];
 	double g = c->g, G = c->G, one = c->one, G4 = c->G4, k = c->k, inv = c->inv, in_gain = c->in_gain;
@@ -438,9 +511,18 @@ static inline double mb_fp_step(const struct mb_fp_args *args, const struct mb_f
 	// Per-stage gains (all G unless the stages saturate)
 	double Ga = G, Gb = G, Gc = G, Gd = G;
 
-	if (driven) {
+	if (drive_mode == FP_DRIVE_OUTPUT) {
+		if (args->curve >= FP_CURVE_SELF_OSC_LINEAR) {
+			// (a self-oscillating loop clips softly at drive 1)
+			double r = G4 * u + sum - comp * x;
+			double kT = k * fp_tanh_secant(r);
+			u = (x * (1.0 + comp * kT) - kT * sum) / (1.0 + kT * G4);
+		}
+	} else if (driven) {
 		if (drive_mode == FP_DRIVE_INPUT) {
 			u = fp_tanh(u * drive) * inv_drive;
+		} else if (drive_mode == FP_DRIVE_BIAS) {
+			u = (fp_tanh((u + FP_DRIVE_BIAS_AMOUNT) * drive) - fp_tanh(FP_DRIVE_BIAS_AMOUNT * drive)) * inv_drive;
 		} else if (drive_mode == FP_DRIVE_FEEDBACK) {
 			double r = G4 * u + sum - comp * x;
 			double T = clip == FP_CLIP_HARD ? fp_hard_secant(r * drive) : fp_tanh_secant(r * drive);
@@ -485,14 +567,19 @@ static inline double mb_fp_step(const struct mb_fp_args *args, const struct mb_f
 	st[2] = s2;
 	st[3] = s3;
 
-	return args->mix[0] * u + args->mix[1] * y1 + args->mix[2] * y2 + args->mix[3] * y3 + args->mix[4] * y4;
+	double y = args->mix[0] * u + args->mix[1] * y1 + args->mix[2] * y2 + args->mix[3] * y3 + args->mix[4] * y4;
+	if (drive_mode >= FP_DRIVE_OUTPUT) {
+		y = mb_fp_post(args, st, driven, drive, inv_drive, y);
+	}
+	return y * makeup;
 }
 
 // A live drive (delays-2, 2026-10-31: a knob turns lp4's drive without a
 // rebuild): sets args->drive to +d+ (negative, NaN, or infinite: 0, linear)
-// with its inverse and whether it saturates, if it changed.  Returns
-// whether it changed.  The same values as a constant drive's.
-static inline _Bool mb_fp_drive_update(struct mb_fp_args *args, double d, double *inv_drive, _Bool *driven)
+// with its inverse, its output makeup, and whether it saturates, if it
+// changed.  Returns whether it changed.  The same values as a constant
+// drive's.
+static inline _Bool mb_fp_drive_update(struct mb_fp_args *args, double d, double *inv_drive, double *makeup, _Bool *driven)
 {
 	if (!(d >= 0.0) || !isfinite(d)) {
 		d = 0.0;
@@ -502,6 +589,7 @@ static inline _Bool mb_fp_drive_update(struct mb_fp_args *args, double d, double
 	}
 	args->drive = d;
 	*inv_drive = d > 0 ? 1.0 / d : 0.0;
+	*makeup = mb_fp_makeup(args, d);
 	*driven = d > 0;
 	return 1;
 }
@@ -516,12 +604,13 @@ static inline void mb_four_pole_run(const struct mb_fp_args *args_in, const floa
 	struct mb_fp_args a = *args_in;
 	const struct mb_fp_args *args = &a;
 	double rate = args->rate, drive = args->drive;
-	double st[4] = { st4[0], st4[1], st4[2], st4[3] };
+	double st[5] = { st4[0], st4[1], st4[2], st4[3], st4[4] };
 	struct mb_signal fc_in = *fc_sig, res_in = *res_sig;
 
 	double pi_over_rate = M_PI / rate;
 	double fc_max = rate * FP_MAX_CUTOFF_RATIO;
 	double inv_drive = drive > 0 ? 1.0 / drive : 0.0;
+	double makeup = mb_fp_makeup(args, drive);
 	_Bool driven = drive > 0;
 
 	// Coefficients, recomputed only when the cutoff or resonance changes
@@ -531,10 +620,10 @@ static inline void mb_four_pole_run(const struct mb_fp_args *args_in, const floa
 
 	for (size_t i = 0; i < length; i++) {
 		if (drive_sig) {
-			mb_fp_drive_update(&a, mb_signal_at(drive_sig, i), &inv_drive, &driven);
+			mb_fp_drive_update(&a, mb_signal_at(drive_sig, i), &inv_drive, &makeup, &driven);
 		}
 		mb_fp_coef_update(&cc, args, mb_signal_at(&fc_in, i), mb_signal_at(&res_in, i), pi_over_rate, fc_max);
-		out[i] = (float)mb_fp_step(args, &cc.c, inv_drive, driven, in[i], st);
+		out[i] = (float)mb_fp_step(args, &cc.c, inv_drive, makeup, driven, in[i], st);
 		mb_fp_flush_tick(fk, st);
 	}
 
@@ -542,16 +631,19 @@ static inline void mb_four_pole_run(const struct mb_fp_args *args_in, const floa
 	st4[1] = st[1];
 	st4[2] = st[2];
 	st4[3] = st[3];
+	st4[4] = st[4];
 }
 
 // The diode ladder's coefficients for one cutoff and resonance (see
 // mb_dl_coef_update): g, the Thomas algorithm's reciprocal pivots r1..r4
 // and back-substitution factors a1..a3, the response q1..q4 of the forward
 // pass to u, the loop gain k, 1 / (1 + k q4), the input gain, the
-// compensation (normalized or not), and the input saturator's drive and
-// its inverse (headroom included; the headroom kept for a live drive).
+// compensation (normalized or not), the input saturator's drive and its
+// inverse (headroom included; the headroom kept for a live drive), and the
+// drive's output makeup (mb_fp_makeup of the saturator's own drive, so the
+// headroom's lower saturation gets less makeup).
 struct mb_dl_coef {
-	double g, r1, r2, r3, r4, a1, a2, a3, q1, q2, q3, q4, k, inv, in_gain, dcomp, sat_drive, sat_inv, headroom;
+	double g, r1, r2, r3, r4, a1, a2, a3, q1, q2, q3, q4, k, inv, in_gain, dcomp, sat_drive, sat_inv, headroom, makeup;
 };
 
 // ...and the parameters they were computed for, with the prewarped cutoff
@@ -572,6 +664,7 @@ static inline void mb_dl_cache_init(struct mb_dl_cache *cc, const struct mb_fp_a
 	c->sat_drive = drive;
 	c->sat_inv = drive > 0 ? 1.0 / drive : 0.0;
 	c->headroom = 1.0;
+	c->makeup = mb_fp_makeup(args, drive);
 	c->g = 0;
 	c->r1 = c->r2 = c->r3 = c->r4 = 1;
 	c->a1 = c->a2 = c->a3 = 0;
@@ -611,6 +704,7 @@ static inline void mb_dl_coef_update(struct mb_dl_cache *cc, const struct mb_fp_
 				c->sat_drive = args->drive / headroom;
 				c->sat_inv = headroom * inv_drive;
 				c->headroom = headroom;
+				c->makeup = mb_fp_makeup(args, c->sat_drive);
 			}
 		}
 
@@ -644,7 +738,7 @@ static inline void mb_dl_coef_update(struct mb_dl_cache *cc, const struct mb_fp_
 }
 
 // One sample +x+ through the diode ladder with coefficients +c+ and states
-// st[0..3]; returns the output (before rounding to float).  Also the
+// st[0..4] (st[4]: the :bias DC blocker); returns the output (before rounding to float).  Also the
 // lane-major plan kernel's step.
 static inline double mb_dl_step(const struct mb_fp_args *args, const struct mb_dl_coef *c, _Bool driven, double x, double *st)
 {
@@ -660,9 +754,18 @@ static inline double mb_dl_step(const struct mb_fp_args *args, const struct mb_d
 	double p4 = (s3 + g * p3) * r4;
 
 	double u = (x * in_gain - k * p4) * inv;
-	if (driven) {
+	if (args->drive_mode == FP_DRIVE_OUTPUT) {
+		if (args->curve >= FP_CURVE_SELF_OSC_LINEAR) {
+			// (a self-oscillating loop clips softly at drive 1)
+			double fb = p4 + q4 * u - dcomp * x;
+			double kT = k * fp_tanh_secant(fb);
+			u = (x * (1.0 + dcomp * kT) - kT * p4) / (1.0 + kT * q4);
+		}
+	} else if (driven) {
 		if (args->drive_mode == FP_DRIVE_INPUT) {
 			u = fp_tanh(u * c->sat_drive) * c->sat_inv;
+		} else if (args->drive_mode == FP_DRIVE_BIAS) {
+			u = (fp_tanh((u + FP_DRIVE_BIAS_AMOUNT) * c->sat_drive) - fp_tanh(FP_DRIVE_BIAS_AMOUNT * c->sat_drive)) * c->sat_inv;
 		} else {
 			double fb = p4 + q4 * u - dcomp * x;
 			double T = args->clip == FP_CLIP_HARD ? fp_hard_secant(fb * drive) : fp_tanh_secant(fb * drive);
@@ -681,7 +784,10 @@ static inline double mb_dl_step(const struct mb_fp_args *args, const struct mb_d
 	st[2] = 2.0 * y3 - s2;
 	st[3] = 2.0 * y4 - s3;
 
-	return y4;
+	if (args->drive_mode >= FP_DRIVE_OUTPUT) {
+		y4 = mb_fp_post(args, st, driven, c->sat_drive, c->sat_inv, y4);
+	}
+	return y4 * c->makeup;
 }
 
 // After a live drive change (mb_fp_drive_update on +args+): the input
@@ -698,6 +804,7 @@ static inline void mb_dl_drive_update(struct mb_dl_cache *cc, const struct mb_fp
 		c->sat_drive = args->drive;
 		c->sat_inv = inv_drive;
 	}
+	c->makeup = mb_fp_makeup(args, c->sat_drive);
 }
 
 // Filters +length+ samples of +in+ into +out+ (may be the same buffer) with
@@ -710,20 +817,20 @@ static inline void mb_diode_ladder_run(const struct mb_fp_args *args_in, const f
 	struct mb_fp_args a = *args_in;
 	const struct mb_fp_args *args = &a;
 	double rate = args->rate;
-	double st[4] = { st4[0], st4[1], st4[2], st4[3] };
+	double st[5] = { st4[0], st4[1], st4[2], st4[3], st4[4] };
 	struct mb_signal fc_in = *fc_sig, res_in = *res_sig;
 
 	double pi_over_rate = M_PI / rate;
 	double fc_max = rate * FP_MAX_CUTOFF_RATIO;
 	_Bool driven = args->drive > 0;
-	double inv_drive = 0.0;
+	double inv_drive = 0.0, makeup = 1.0;
 
 	// Coefficients, recomputed only when the cutoff or resonance changes
 	struct mb_dl_cache cc;
 	mb_dl_cache_init(&cc, args);
 
 	for (size_t i = 0; i < length; i++) {
-		if (drive_sig && mb_fp_drive_update(&a, mb_signal_at(drive_sig, i), &inv_drive, &driven)) {
+		if (drive_sig && mb_fp_drive_update(&a, mb_signal_at(drive_sig, i), &inv_drive, &makeup, &driven)) {
 			mb_dl_drive_update(&cc, args);
 		}
 		mb_dl_coef_update(&cc, args, mb_signal_at(&fc_in, i), mb_signal_at(&res_in, i), pi_over_rate, fc_max);
@@ -735,6 +842,7 @@ static inline void mb_diode_ladder_run(const struct mb_fp_args *args_in, const f
 	st4[1] = st[1];
 	st4[2] = st[2];
 	st4[3] = st[3];
+	st4[4] = st[4];
 }
 
 #endif

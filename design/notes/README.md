@@ -30,7 +30,7 @@ Guards: `meta_guard_spec.rb` (raw facts only in interpreters, description and pr
 
 ### [Plan layer (fused regions)](plan_layer.md)
 
-`lib/mb/sound/plan.rb` + `plan/` (executor `ext/mb/sound/fast_plan`) runs connected regions of a graph as one op list per block in C, installed automatically by `Synth` and `Session#add`: an as-if transformation (the same samples bit for bit, the user's graph untouched, node state kept in the nodes), with lane groups across same-shape regions and rebuilds off the render thread.  Nodes join through `Plan::Describable` (`plan_describe`, `plan_inputs`, snapshots); call `Plan.changed(node)` after structural edits, and `Plan.explain(graph)` says why nodes stay unfused.  `MB_SOUND_PLAN=0`, `MB_SOUND_KERNELS=fast_plan=ruby` (the Ruby mirror), `MB_SOUND_PLAN_CHECK=1`; specs use `plan_compare`, `rake plan:changed` decides on the 21-size sweep.
+`lib/mb/sound/plan.rb` + `plan/` (executor `ext/mb/sound/fast_plan`) runs connected regions of a graph as one op list per block in C, installed automatically by `Synth` and `Session#add`: an as-if transformation (the same samples bit for bit, the user's graph untouched, node state kept in the nodes), with lane groups across same-shape regions and rebuilds off the render thread (a Synth's lanes as one job).  Nodes join through `Plan::Describable` (`plan_describe`, `plan_inputs`, snapshots); call `Plan.changed(node)` after structural edits, and `Plan.explain(graph)` says why nodes stay unfused.  `MB_SOUND_PLAN=0`, `MB_SOUND_KERNELS=fast_plan=ruby` (the Ruby mirror), `MB_SOUND_PLAN_CHECK=1`; specs use `plan_compare`, `rake plan:changed` decides on the 21-size sweep.
 
 ### [Feedback loops](feedback_loops.md)
 
@@ -86,7 +86,7 @@ Every node has `outputs`/`channel_count`; `GraphNode::Channels` is the bundle (`
 
 ### [Filter System](filters.md)
 
-`lib/mb/sound/filter/` has 14 filter classes.  Graph cookbook filters (`node.filter(:lowpass, cutoff:, quality:)`, `peq`) build `Filter::SVF`, whose parameters may move every sample (`structure: :biquad` for the old biquad), plus one-poles (`:lowpass1p`, `:highshelf1p`, ...) and opt-in `response: :matched` (no cramping near Nyquist); `sig.lp4(cutoff, resonance:)` is a CEM3379-style 4-pole (`filter(:lowpass, cutoff:, resonance:, slope: 12 | 24)`: lp4's knob on a 2-pole or lp4) and `sig.diode(...)` a TB-303-style ladder with the same knobs (`v.reso(...)` in voices); `sig.formant(:a, :o, morph:)` five vowel bandpasses.  Convention: where mb-sound departs from its hardware model the playable version is `:musical` (default) and the faithful one `:hardware`.  Filter states flush denormals on an 800-sample grid of their own time, so tails match at any buffer size.
+`lib/mb/sound/filter/` has 14 filter classes.  Graph cookbook filters (`node.filter(:lowpass, cutoff:, quality:)`, `peq`) build `Filter::SVF`, whose parameters may move every sample (`structure: :biquad` for the old biquad), plus one-poles (`:lowpass1p`, `:highshelf1p`, ...) and opt-in `response: :matched` (no cramping near Nyquist); `sig.lp4(cutoff, resonance:)` is a CEM3379-style 4-pole (`filter(:lowpass, cutoff:, resonance:, slope: 12 | 24)`: lp4's knob on a 2-pole or lp4) and `sig.diode(...)` a TB-303-style ladder with the same knobs (`v.reso(...)`; `drive:` keeps the level); `sig.formant(:a, :o, morph:)` five vowel bandpasses.  Convention: where mb-sound departs from its hardware model the playable version is `:musical` (default) and the faithful one `:hardware`.  Filter states flush denormals on an 800-sample grid of their own time, so tails match at any buffer size.
 
 ### [Filter banks (`GraphNode::FilterBank`)](filter_bank.md)
 
@@ -162,8 +162,8 @@ A generator is a looping Clip whose events per cycle are a pure function of (see
 
 `lib/mb/sound/midi/` is pull-based (only live input reads a clock): Sources (`FileSource`, `ClipSource`, `LiveSource`) make `MIDI::Event`s, `MIDI::Stream`s share them and make transform views (`echo`, `arp`, `chord`, `lock`, ...), `Notes` (`v`) turns them into signal nodes, `Synth` allocates voices through `MIDI::Allocator` lanes.
 `MIDI::Param`s are read once per decision; `MIDI::Lock` maps keys into scales; `midi_clip`/`midi_kit` import MIDI files as exact clips; `save_midi` exports.
-Live MIDI uses JACK ports when a server answers, else RtMidi, or a bridged device (`MIDI::Bridge`); specs use synthetic MIDI files.
-MIDI out: `track :k, midi_out('KRONOS', channel: 1)` plays a synth; `MIDI::Ports` finds ports by name (`midi_ports`).
+Live MIDI uses JACK ports when a server answers, else RtMidi, or a bridged device (`MIDI::Bridge`); inputs drop clock unless `realtime: true`.
+MIDI out: `track :k, midi_out('KRONOS', channel: 1)` plays a synth; `midi_ports` lists ports (`MIDI::Ports`).
 Channels and programs count from 1 (`MIDI::Channel`); Events stay 0-based.
 RPNs, NRPNs, 14-bit pairs decode into `:param` Events (`MIDI::ParamDecoder`).
 
@@ -258,10 +258,10 @@ Every terminal drawing goes one way: Plot builds cells into an `MB::Term` grid, 
 
 ### [Control surfaces (`MB::Sound::Surface`, `BControl::Profile`, `surface`)](control_surface.md)
 
-A control surface is four layers: a device profile at the edge (`Surface::Profile`; `BControl::Profile` for the BCF2000: controls, its generated base preset, decoding, feedback, quirks), the device-independent surface model (`Surface::Model`: values, gestures, quiet periods, motor guard, LEDs), the mapping (`Surface::Mapper`: focuses and pages as Ruby data, DESIGN first), and the session side through `Surface::SessionSide` (knob turns, the library).
-`Surface::Link` connects a profile to a device by port name (the MIDI bridge too); `MIDI::Feedback` sends NRPNs, pairs, CCs, and LED note-ons coalesced and rate-limited; `Surface::Generic` learns any other controller from what it sends.
-Encoder rings follow their params (`Surface::Restyler`, `surface.ring_styles`, `surface.rings`).
-Console: `surface 'BCF2000'`, `surface 'nano', profile: :generic` + `surface.learn`, `ui.show :surface`.
+A control surface is four layers: a device profile (`Surface::Profile`; `BControl::Profile` for the BCF2000), the device-independent model (`Surface::Model`: values, gestures, quiet periods, motor guard, LEDs), the mapping (`Surface::Mapper`: focuses and pages, DESIGN first), and the session side (`Surface::SessionSide`).
+`Surface::Link` connects a profile by port name; `MIDI::Feedback` sends values coalesced and rate-limited; `Surface::Generic` learns any controller; rings follow their params (`Surface::Restyler`).
+Every input device is a hand on one panel through the controller layer (`Session#controls`, live knobs M2): controls with roles (play or panel) and addresses, one binding an event (set over sound over the device's column), pickup without motors.
+Console: `surface 'BCF2000'`, `surface 'KRONOS', profile: :kronos`, `learn`, `assign`, `ui.show :surface`.
 
 ### [Scripts](scripts.md)
 

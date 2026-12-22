@@ -12,6 +12,107 @@ RSpec.describe(MB::Sound::Plan::Installation) do
 
   let(:src) { PlanSpecHelpers::Source }
 
+  # Knobs fixes 3 (the round's adversarial review): a Tee gaining a branch
+  # rebuilds nothing where no region computes its source
+  # (Installation#branch_added), but a region reading that source itself
+  # (the Tee skipped: Region#direct_source) must go back to its branch, or
+  # the source runs twice a block
+  describe 'a boundary source gaining a reader' do
+    def build
+      s = src.new(seed: 3)
+      [s, ((s * 0.5 + 0.25) * 0.7 - 0.1).softclip(0.5, 1.0) * 0.9]
+    end
+
+    it 'keeps planned and unplanned alike, sample for sample, without a rebuild' do
+      s1, r1 = build
+      s2, r2 = build
+      inst = MB::Sound::Plan.install(r1)
+      expect(inst.regions.flat_map { |r| r.instance_variable_get(:@direct) }.compact).to eq([s1])
+      3.times { expect(r1.sample(256)).to eq(r2.sample(256)) }
+      b1 = s1.get_sampler
+      b2 = s2.get_sampler
+      expect(inst.stale_here?).to eq(false)
+      4.times do
+        expect(r1.sample(256)).to eq(r2.sample(256))
+        expect(b1.sample(256)).to eq(b2.sample(256))
+      end
+      # (from the block after the branch came; see Region#refresh_direct)
+      expect(inst.regions.flat_map { |r| r.instance_variable_get(:@direct) }.compact).to eq([])
+      expect(s1.position).to eq(s2.position)
+    end
+
+    # (the round's second review, finding 12: the swap ran on the thread
+    # adding the branch, so a block between its read and its unfused
+    # replay replayed one read to only the first branch, and the others
+    # sampled the source again through the Tee)
+    it 'swaps its direct reads at the top of a block, never between a block\'s read and its replay' do
+      build = lambda {
+        s = src.new(seed: 3)
+        [s, ((s * 0.5) + (s * 0.25 - 0.1)).softclip(0.5, 1.0) * 0.9]
+      }
+      s1, r1 = build.()
+      s2, r2 = build.()
+      inst = MB::Sound::Plan.install(r1, check: true)
+      expect(inst.regions.flat_map { |r| r.instance_variable_get(:@direct) }.compact).to eq([s1])
+      2.times { expect(r1.sample(256)).to eq(r2.sample(256)) }
+      # (a reader added while the region's block runs, between its read and
+      # check mode's unfused replay of it, as another thread could)
+      b1 = nil
+      allow_any_instance_of(MB::Sound::Plan::Region).to receive(:gather).and_wrap_original { |m, *a| r = m.call(*a); b1 ||= s1.get_sampler; r }
+      expect(r1.sample(256)).to eq(r2.sample(256))
+      b2 = s2.get_sampler
+      3.times do
+        expect(r1.sample(256)).to eq(r2.sample(256))
+        expect(b1.sample(256)).to eq(b2.sample(256))
+      end
+      expect(s1.position).to eq(s2.position)
+    end
+
+    it 'keeps a Session player\'s source in step when a second player reads it' do
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 1, sleep: false), transport: MB::Sound::Sequence::Transport.new(bpm: 120),
+                                 channels: 1, master_gain: 1, realtime: false, buffer_size: 512, raise_errors: true)
+      a = src.new(seed: 3)
+      s.add(((a * 0.5 + 0.25) * 0.7 - 0.1).softclip(0.5, 1.0) * 0.9, name: :a, on: :now)
+      10.times { s.process_buffer(512) }
+      before = a.position
+      s.add(a * 0.1, name: :b, on: :now)
+      10.times { s.process_buffer(512) }
+      expect(a.position - before).to eq(10 * 512)
+    ensure
+      s&.close
+    end
+  end
+
+  # Knobs fixes 3 (the round's second adversarial review, finding 11): a
+  # Tee whose source is a branch (`y.get_sampler` for a branch y) told
+  # only y and its own Tee that it gained a reader; no installation holds a
+  # branch, so a fused source behind y kept its region (read from outside
+  # it, replanned, samples off)
+  describe 'a branch gaining a reader of its own' do
+    it 'rebuilds the region computing the source behind it, sample for sample with the unplanned twin' do
+      build = lambda {
+        s = src.new(seed: 3)
+        x = (s * 0.5 + 0.25) * 0.7
+        y = x.get_sampler
+        [s, y, ((y * 0.7) + (y * 0.3 - 0.1)).softclip(0.5, 1.0) * 0.9]
+      }
+      s1, y1, r1 = build.()
+      s2, y2, r2 = build.()
+      inst = MB::Sound::Plan.install(r1)
+      3.times { expect(r1.sample(256)).to eq(r2.sample(256)) }
+      z1 = y1.get_sampler
+      z2 = y2.get_sampler
+      expect(inst.stale_here?).to eq(true)
+      expect {
+        4.times do
+          expect(r1.sample(256)).to eq(r2.sample(256))
+          expect(z1.sample(256)).to eq(z2.sample(256))
+        end
+      }.not_to output.to_stderr
+      expect(s1.position).to eq(s2.position)
+    end
+  end
+
   describe 'region finding' do
     it 'fuses a chain into one region whose root is the output' do
       g = (src.new(seed: 1) * 2 + src.new(seed: 2) * 3) * 0.5

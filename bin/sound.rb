@@ -86,8 +86,19 @@ MB::Sound::Starter.start
 
 # Compile common node types before anything plays (YJIT is on via the shebang and MB::Sound::JIT),
 # and the dashboard band's painter (`ui`)
-startup_step.('Warming up the sound engine') { MB::Sound.warm_up }
+startup_step.('Warming up the sound engine') { MB::Sound.warm_up(cables: true) } # (cables: live patching; knobs fixes 3)
 startup_step.('Warming up the terminal UI') { MB::Sound::UI.warm_up }
+
+# Per-second levels of what the console plays (RMS, peak, short-term LUFS,
+# spectral tilt; the last ten minutes), measured on a worker thread from copies
+# the render thread makes, and written beside the take's lines by
+# `take.save_debug` and `debug_dump` (MB::Sound::Session::AudioStats).
+# MB_SOUND_AUDIO_STATS: unset, the master only (about 0.25% of a 256-frame
+# buffer on the render thread); 1 or all, every track too (about 1-1.7% with 8
+# tracks, over the 1% budget); 0, off.  (After the warm-ups: their sandboxes
+# measure nothing.)
+MB::Sound::Session::AudioStats.console = MB::Sound::Session::AudioStats.console_mode(ENV['MB_SOUND_AUDIO_STATS'])
+MB::Sound::Session.existing&.then { |s| s.audio_stats = MB::Sound::Session::AudioStats.console if s.realtime? && s.render_thread&.alive? } if MB::Sound::Session::AudioStats.console
 
 # Clears the screen; once, a dim line saying clear_set empties the set; with
 # an argument (`clear :form`), what clears that instead (see
@@ -184,6 +195,10 @@ MB::Sound::UI::Switch::LineSave.install!
 # (MB::Sound::UI::ReplHistory)
 MB::Sound::UI::ReplHistory.install!
 
+# A flooded MIDI port (a MIDI loop's clock) saves pw-dump, debug_dump, and
+# the console history to tmp/flood/ once (MB::Sound::MIDI::FloodCapture)
+MB::Sound::MIDI::FloodCapture.install!
+
 # Lines other threads print while a line is being typed at the plain prompt
 # (dropout notices, MIDI notices, warnings) go above the prompt, and the line
 # is drawn again below them (MB::Sound::UI::AbovePrompt)
@@ -262,5 +277,6 @@ rescue Exception => e # rubocop:disable Lint/RescueException (SystemExit and Int
   end
   raise
 ensure
+  MB::Sound::Take.active&.wait_for_saves # (a save waiting on the git version lookup still writes)
   MB::Sound::Take.active&.stop_autosave
 end

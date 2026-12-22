@@ -28,6 +28,15 @@ module MB
         # live-params-1), so a surface's focused view can show them.
         TOUCHED = PerSession.new(:touched_knobs)
 
+        # Why a time written as tempo length +now+ (a Sequence::Duration;
+        # its knob or path +what+, as text) refuses +value+ (a number or
+        # seconds), naming both forms (#knob_value, Container's `with`).
+        def self.length_refusal(what, now, value)
+          shown = RubyValue.text(now) || now.to_s
+          "#{what} is a tempo length (#{shown} now), so it takes lengths (turn #{what}, #{RubyValue.text(now * 2) || '1.n4'}), " \
+            "not #{value.is_a?(Numeric) ? 'a plain number' : 'seconds'}; for a time in seconds, write the time in seconds in the code instead of #{shown}; nothing was changed"
+        end
+
         # The knob names turned in this session (a frozen Set).
         def touched_knobs
           TOUCHED[self] || EMPTY_TOUCHED
@@ -113,7 +122,7 @@ module MB
           k = nil
           @render_lock.synchronize {
             k = GraphNode::Knob.new(name, default, session: self, sample_rate: rate, frame: @frame, **spec)
-            @knob_lock.synchronize { @knobs[name] = k }
+            @knob_lock.synchronize { @knobs[name] = k; @knob_generation += 1 }
           }
           k
         end
@@ -166,7 +175,7 @@ module MB
           @render_lock.synchronize {
             k = GraphNode::Knob.new(name, IMPLICIT_DEFAULT, session: self, sample_rate: rate, frame: @frame, range: IMPLICIT_RANGE)
             k.implicit = true
-            @knob_lock.synchronize { @knobs[name] = k }
+            @knob_lock.synchronize { @knobs[name] = k; @knob_generation += 1 }
           }
           warn "knob #{name.inspect} wasn't defined: made it #{IMPLICIT_DEFAULT} of #{IMPLICIT_RANGE} for now; " \
             "`knob #{name.inspect}, value, range: lo..hi` sets it (what reads it keeps reading it)#{knob_suggestion(name)}"
@@ -202,7 +211,9 @@ module MB
         # tracks' lines (track-strip-2: the demos' faders moved onto
         # track level:).
         def set_knob_names
-          @knob_lock.synchronize { @knobs.keys }.reject { |n| track_strip_knob?(n) }
+          # (and a track's inner numbers, cells, which count with it too:
+          # live knobs M3b)
+          @knob_lock.synchronize { @knobs.to_a }.filter_map { |n, k| n unless track_strip_knob?(n) || !Knobs.panel_knob?(k) }
         end
 
         # True if +name+ names a track's level, automation level, key
@@ -314,7 +325,52 @@ module MB
           # first used; Faders)
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
+          k ||= (full = path_ending(name)) && @knob_lock.synchronize { @knobs[full] }
+          if k.nil? && (held = panel_holding(name))
+            raise ArgumentError, "#{name.inspect} is held by the panel's #{held.name.inspect}: turn that"
+          end
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # The panel's knob that holds path +name+ of a sound
+        # (:"pad/env/release", where the code gave the envelope the
+        # instrument's release), or nil.
+        def panel_holding(name)
+          return nil unless name.is_a?(Symbol)
+          owner, rest = name.to_s.split('/', 2)
+          return nil if rest.nil? || owner.empty?
+          k = container?(owner.to_sym)&.entry(rest)&.knob
+          k if k && k.name != name && knob_named(k.name).equal?(k)
+        end
+
+        # A path that is the end of more than one of a sound's routes
+        # (:"lead/env/attack" with an envelope in the filter's cutoff and
+        # another in its input): the message lists the full routes.
+        class AmbiguousPath < ArgumentError; end
+
+        # The full path a typed path +name+ ends (K40, knobs fixes 3: paths
+        # route from names, `lead/filter/cutoff/env/attack`, and a path may
+        # be typed as the shortest ending that is unique in its sound,
+        # :"lead/env/attack" while one envelope is there), or nil when no
+        # path of +name+'s sound ends so, or +name+ is a full path itself.
+        # Raises AmbiguousPath, listing the full routes, when more than one
+        # does: never a silent pick.  A path ends another at a segment
+        # (`env/attack` ends `filter/cutoff/env/attack`, not
+        # `amp_env/attack`); a cable's path (:"lead/cutoff/env") ends a
+        # cable's.
+        def path_ending(name)
+          return nil unless name.is_a?(Symbol) || name.is_a?(String)
+          owner, rest = name.to_s.split('/', 2)
+          return nil if rest.nil? || rest.empty? || owner.empty?
+          c = container?(owner.to_sym) or return nil
+          rest = Container.normal(rest)
+          return nil if c.path?(rest) # (a route itself, never another's ending)
+          found = c.ending_paths(rest)
+          return nil if found.empty?
+          return Name.join(owner, found.first) if found.length == 1
+
+          raise AmbiguousPath, "#{name.to_sym.inspect} could be #{found.map { |f| Name.join(owner, f).inspect }.join(' or ')}: " \
+                               'type more of its route (the full path always works)'
         end
 
         # Parameter names a performer types for resonance (`lead/filter/q`),
@@ -326,16 +382,48 @@ module MB
         # the shortest path among equals (:"lead/cutoff" before
         # :"lead/filter/cutoff"), case ignored; PATH_SYNONYMS count as
         # their word.  Empty when no last segment is close.
+        #
+        # A cable's own path (:"wah/lp4/cutoff/env") suggests its amount
+        # first, and a cable's word alone or shortened at the parameter it
+        # moves (`.../amount`, `.../env.amt`, `.../lfo.amnt`) the amounts and
+        # levels there (ux-test of live knobs M3, friction 1).
         def path_suggestions(name, candidates, max: 3)
+          full = name.to_s
+          parent = full.rpartition('/').first
           leaf = Name[name.to_sym].leaf.to_s.downcase
           leaf = PATH_SYNONYMS.fetch(leaf, leaf)
           limit = [1, leaf.length / 3].max
           scored = candidates.map(&:to_s).uniq.filter_map { |c|
-            next if c == name.to_s
-            d = DidYouMean::Levenshtein.distance(leaf, Name[c.to_sym].leaf.to_s.downcase)
+            next if c == full
+            cleaf = Name[c.to_sym].leaf.to_s.downcase
+            d = if c.start_with?("#{full}.") then 0
+                elsif cleaf.include?('.') && c.rpartition('/').first == parent && Knobs.cable_leaf_near?(leaf, cleaf) then 1
+                else DidYouMean::Levenshtein.distance(leaf, cleaf)
+                end
             [d, c.length, c] if d <= limit
           }
           scored.sort.first(max).map { |_, _, c| c.to_sym }
+        end
+
+        # True if +leaf+ (typed) names cable leaf +cleaf+ (`env.amount`,
+        # `saw.level`): its word alone or shortened (`amount`, `amt`), or
+        # its source with the word shortened (`env.amt`).
+        def self.cable_leaf_near?(leaf, cleaf)
+          src, word = cleaf.split('.', 2)
+          return true if leaf == word || abbreviation?(leaf, word)
+
+          lsrc, lword = leaf.split('.', 2)
+          return false unless lword && DidYouMean::Levenshtein.distance(lsrc, src) <= [1, src.length / 3].max
+          lword == word || abbreviation?(lword, word)
+        end
+
+        # True if +short+ is +word+ shortened (`amt` for `amount`, `lvl` for
+        # `level`): its first letter, then the rest in order.
+        def self.abbreviation?(short, word)
+          return false if short.length < 2 || short.length >= word.length || short[0] != word[0]
+          i = 0
+          short.each_char { |ch| i = word.index(ch, i) or return false; i += 1 }
+          true
         end
 
         # The knobs (a Hash from name to GraphNode::Knob).
@@ -343,11 +431,55 @@ module MB
           @knob_lock.synchronize { @knobs.dup }
         end
 
+        # The zooms of a knob listing (`knobs`, `knobs :lead, :all`): nil
+        # the panel (every knob but a sound's inner numbers), :all every
+        # knob, inner cells too (live knobs M3b: every track's inner
+        # numbers are cells, :"lead/lp4/cutoff", too many to list first).
+        ZOOMS = [nil, :all].freeze
+
+        # True for a knob a listing shows at its first zoom (see ZOOMS):
+        # anything but a sound's inner number (a cell of a named node or a
+        # node by its DSL word).
+        def self.panel_knob?(k)
+          c = k.cell
+          c.nil? || !c.literal?
+        end
+
+        # The knobs at +zoom+ (see ZOOMS), a Hash from name to knob.
+        def listed_knobs(zoom = nil)
+          check_zoom(zoom)
+          all = knobs
+          zoom == :all ? all : all.select { |_, k| Knobs.panel_knob?(k) }
+        end
+
+        # Raises for a zoom that isn't one of ZOOMS.
+        def check_zoom(zoom)
+          return if ZOOMS.include?(zoom)
+          raise ArgumentError, "a knob listing's zoom is :all (every inner number too), or none for the panel (got #{zoom.inspect})"
+        end
+
         # The knob named +name+, or nil: no copy of the whole Hash (#knobs)
         # and nothing made (#knob! makes a track's strip knobs), for readers
         # that poll (a control surface, ten times a second).
         def knob_named(name)
           @knob_lock.synchronize { @knobs[name] }
+        end
+
+        # A number that changes whenever a knob is added, removed, renamed,
+        # or takes a new cell (a track build or redefinition, an undo, a set
+        # swap), so a cache of which knobs a panel shows (the controller
+        # layer's columns) knows when to look again.  A count alone can stay
+        # the same across a swap (one instrument for another with as many
+        # knobs; the hardware test of live knobs M4, bug 4).
+        def knob_generation
+          @knob_lock.synchronize { @knob_generation }
+        end
+
+        # Notes a change #knob_generation counts that happened outside this
+        # Session's own knob Hash (a knob's cell set: GraphNode::Knob#cell=).
+        def knobs_changed!
+          @knob_lock.synchronize { @knob_generation += 1 }
+          nil
         end
 
         # Brings the standalone knobs in +sound+ (a graph, bundle, or Array
@@ -434,7 +566,7 @@ module MB
               next unless @names.claim(k.name, :knob)
               @render_lock.synchronize {
                 k.attach(self, frame: @frame, sample_rate: output_open? ? sample_rate : k.sample_rate)
-                @knob_lock.synchronize { @knobs[k.name] = k }
+                @knob_lock.synchronize { @knobs[k.name] = k; @knob_generation += 1 }
               }
               joined[k.name] = k
               fresh << k
@@ -446,7 +578,7 @@ module MB
           end
 
           fresh.each { |k| follow_rack_knob(k) if k.rack_knob&.follow }
-          joined.each_value { |k| k.listen(knob_midi) if k.cc && !k.listening }
+          joined.each_value { |k| listen_knob(k) if k.cc }
           note_knob_readers(player, joined.keys) if player
           joined
         end
@@ -467,7 +599,7 @@ module MB
         def prune_rack_knobs
           gone, groups, slots = racks.prune_knob_instances { |player| player_around?(player) }
           gone.each do |k|
-            removed = @knob_lock.synchronize { @knobs.delete(k.name) if @knobs[k.name].equal?(k) }
+            removed = @knob_lock.synchronize { (@knob_generation += 1; @knobs.delete(k.name)) if @knobs[k.name].equal?(k) }
             @names.release(k.name) if removed
           end
           groups.each { |g| @names.release(g) if @names.kind(g) == :knob_group || @names.kind(g) == :slot_group }
@@ -484,7 +616,7 @@ module MB
         def drop_knobs(names)
           dropped = {}
           names.each do |n|
-            k = @knob_lock.synchronize { @knobs.delete(n) } or next
+            k = @knob_lock.synchronize { @knob_generation += 1; @knobs.delete(n) } or next
             @names.release(n)
             dropped[n] = k
           end
@@ -492,12 +624,21 @@ module MB
           dropped
         end
 
+        # Notes knobs +names+ as made by the running command (a track's new
+        # instrument; Arrangement#drop_track_knobs): undo takes them out
+        # and redo puts them back, as #drop_knobs does the other way.
+        def note_made_knobs(names)
+          made = names.filter_map { |n| (k = knob_named(n)) && [n, k] }.to_h
+          note_undo_extra(KnobDrop.new(self), made.transform_values { nil }, made) unless made.empty?
+          made
+        end
+
         # Takes knobs +names+ out of the Session with no undo step: knobs a
         # refused build made (Arrangement#track's check), which nothing
         # reads.  Returns the names taken out.
         def forget_knobs(names)
           names.select { |n|
-            next false unless @knob_lock.synchronize { @knobs.delete(n) }
+            next false unless @knob_lock.synchronize { @knob_generation += 1; @knobs.delete(n) }
             @names.release(n)
             true
           }
@@ -520,9 +661,9 @@ module MB
           if k
             return if @knob_lock.synchronize { @knobs.key?(name) }
             @names.claim(name, :knob) or return
-            @knob_lock.synchronize { @knobs[name] = k }
+            @knob_lock.synchronize { @knobs[name] = k; @knob_generation += 1 }
           else
-            removed = @knob_lock.synchronize { @knobs.delete(name) }
+            removed = @knob_lock.synchronize { @knob_generation += 1; @knobs.delete(name) }
             @names.release(name) if removed
           end
         end
@@ -539,7 +680,7 @@ module MB
         # Renames Session knob +k+ to +name+ (a rack's knobs becoming per
         # instance; see #adopt_knobs), keeping its value, readers, and
         # snapshot values.
-        def rename_knob(k, name)
+        def rename_knob(k, name, quiet: false)
           old = k.name
           return if old == name
           raise ArgumentError, "Knob #{name.inspect} exists already" if @knob_lock.synchronize { @knobs.key?(name) }
@@ -548,11 +689,12 @@ module MB
           @knob_lock.synchronize {
             @knobs.delete(old)
             @knobs[name] = k
+            @knob_generation += 1
             @snapshots.transform_values! { |snap| snap.key?(old) ? snap.to_h { |n, v| [n == old ? name : n, v] }.freeze : snap }
           }
           @names.release(old)
           k.respec(name: name)
-          puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live?
+          puts "Knob #{old.inspect} is #{name.inspect} now (rack #{k.rack_knob.rack_name.inspect} plays in more than one place)" if MB::Sound.live? && !quiet
         end
 
         # Makes rack knob +k+ follow the Session knob its +follow:+ names,
@@ -614,7 +756,7 @@ module MB
             # (ux-friction-1 round 2: the maintainer's `turn :'a/envelope'`
             # with no value, after `turn :'a/drive'` said only "got nil")
             return MB::Sound.live_error(ArgumentError.new(
-              "turn #{k.name.inspect} takes a value: it is at #{knob_info[k.name]} now (turn #{k.name.inspect}, #{GraphNode::Knob.number(k.range.end)} sets it)"
+              "turn #{k.name.inspect} takes a value: it is at #{knob_info(:all)[k.name]} now (turn #{k.name.inspect}, #{GraphNode::Knob.number(k.range.end)} sets it)"
             ))
           end
           if !build && @arrangement&.build_knob?(k.name) && !(rebuilds = @arrangement.build_knob_tracks(k.name)).empty?
@@ -625,7 +767,7 @@ module MB
               now = k.value.to_f == k.value.round ? k.value.round : k.value
               return MB::Sound.live_error(ArgumentError.new("#{k.name.inspect} is read when #{rebuilds.join(', ')} build#{'s' if rebuilds.length == 1}, so it takes plain values (turn #{k.name.inspect}, #{now}): each turn rebuilds"))
             end
-            value = knob_value(k, value)
+            value = k.stepped_value(knob_value(k, value))
             check_turn_value(k, value)
             warn_clamp(k, value)
             # (to the value it has: a plain turn, nothing to rebuild)
@@ -635,12 +777,15 @@ module MB
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
             return turn_keys(k, keys, curve, point, start_time)
           end
-          return turn_keys(k, { 0 => value.to_f }, nil, point, start_time) if gesture_for?(k, value, over, follow, point)
+          # (a tempo-length cell's gesture line gives a length: #gesture_line)
+          gv = value.is_a?(Sequence::Duration) && k.cell&.literal? && k.spec.param&.type == :duration ? value.whole_notes.to_f : value
+          return turn_keys(k, { 0 => gv.to_f }, nil, point, start_time) if gesture_for?(k, gv, over, follow, point)
           asked = !follow.nil?
           value = follow if asked
           given = value
           value = knob_value(k, value, follow: asked)
           return nil if value.nil? && !given.nil? # (a unit value it can't read, refused live)
+          value = k.stepped_value(value) # (a declared param of whole steps holds them: Knob#steps?)
           check_turn_value(k, value)
           raise ArgumentError, "from: needs over: (a ramp)" if from && !over
           raise ArgumentError, "from: must be a number (got #{from.inspect})" unless from.nil? || (from.is_a?(Numeric) && from.real?)
@@ -693,7 +838,7 @@ module MB
             if rebuilds.empty?
               turn(k.name, value, at: point, start_time: start_time)
             else
-              v = knob_value(k, value)
+              v = k.stepped_value(knob_value(k, value))
               check_turn_value(k, v)
               warn_clamp(k, v)
               v = k.spec.clamp(v)
@@ -886,32 +1031,47 @@ module MB
         def learn(name, stream: nil, bits: nil)
           k = knob!(name)
           raise ArgumentError, "bits: is 7 or 14 (got #{bits.inspect})" unless [nil, 7, 14].include?(bits)
-          explicit = !stream.nil?
-          stream ||= knob_midi
-          k.listen(stream) if k.listening.nil? || (explicit && !stream.equal?(k.listening))
-          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| k.learn(from_frame: @landing_frame || @frame, bits: bits) }
+          if stream
+            # (a stream outside the Session's inputs: the knob reads it itself)
+            k.listen(stream) unless stream.equal?(k.listening)
+            change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t| k.learn(from_frame: @landing_frame || @frame, bits: bits) }
+            return k
+          end
+          return learn(name, stream: knob_midi, bits: bits) unless knob_midi.is_a?(MidiInput)
+
+          change(:learn, k.name, now, data: bits ? { bits: bits } : {}) { |_t|
+            from = @landing_frame || @frame
+            @controls.learn(k.name, from_frame: from, bits: bits, until_frame: from + (Controls::Layer::LEARN_WAIT * sample_rate).round)
+          }
+          binding_changed("learn #{k.name.inspect}")
           k
         end
 
-        # Forgets knob +name+'s MIDI controller (learned, bound, or
-        # declared) and stops a learn still waiting (the opposite of
-        # #learn).  Through the change queue like #learn, so a take replays
-        # it on the same frame.  Returns the knob.
+        # Forgets knob +name+'s MIDI controllers (its set bindings, learned
+        # or assigned, and its own cc:) and stops a learn still waiting
+        # (the opposite of #learn).  Through the change queue like #learn,
+        # so a take replays it on the same frame.  Returns the knob.
         def unlearn(name)
           k = knob!(name)
-          change(:unlearn, k.name, now, data: {}) { |_t| k.cc = nil }
+          change(:unlearn, k.name, now, data: {}) { |_t|
+            @controls.unassign(k.name)
+            @controls.stop_learning(k.name)
+            k.cc = nil
+          }
+          binding_changed("unlearn #{k.name.inspect}")
           k
         end
 
-        # Makes knob +name+ follow MIDI controller +cc+ on #knob_midi (or
-        # +stream+): a number, an RPN or NRPN (`{ nrpn: 151 }` or `{ nrpn: [1, 23] }`), or a
-        # 14-bit pair (`[1, 33]`; MIDI::ParamNumber); +bits: 7+ pins a
-        # plain controller to 7 bits (else one 0..31 follows its 14-bit
-        # pair while the decoder holds it as one).  Returns the knob.
+        # Makes knob +name+ follow MIDI controller +cc+ (its own
+        # controller: the sound's binding in the controller layer, on the
+        # Session's inputs; on +stream+ if given): a number, an RPN or
+        # NRPN (`{ nrpn: 151 }` or `{ nrpn: [1, 23] }`), or a 14-bit pair
+        # (`[1, 33]`; MIDI::ParamNumber); +bits: 7+ pins a plain
+        # controller to 7 bits (else one 0..31 follows its 14-bit pair
+        # while the decoder holds it as one).  Returns the knob.
         def bind_cc(name, cc, stream: nil, bits: nil)
           k = knob!(name)
-          stream ||= knob_midi
-          k.listen(stream) if k.listening.nil?
+          stream ? (k.listen(stream) unless k.listening) : listen_knob(k)
           k.cc = cc
           k.bits = bits
           k
@@ -971,6 +1131,11 @@ module MB
           end
           fitted = Gesture.fit(steps, k.spec, tolerance: tolerance, stepped: k.stepped?)
           @render_lock.synchronize { g.fitted = fitted }
+          if k.cell&.literal? && k.spec.param&.type == :duration && fitted.curve.nil? && fitted.keys.length == 1 && fitted.keys[0][0] == 0
+            # (a tempo-length time's cell takes lengths only (#knob_value):
+            # one value as the length it is, `turn :"a/env/decay", 1.n4`)
+            return "turn #{g.name.inspect}, #{RubyValue.text(Container.length(fitted.keys[0][1]))}"
+          end
           fitted.to_ruby(g.name, per_sample: g.per_sample, rate: clock_rate)
         end
 
@@ -980,14 +1145,21 @@ module MB
         end
 
         # A listing of the knobs: name => "800 Hz (100..8000 exp) cc74 -> 3000".
-        def knob_info
-          knobs.transform_values { |k|
+        def knob_info(zoom = nil)
+          listed_knobs(zoom).transform_values { |k|
             # (a container's cell in its unit, as `ruby` prints it: 6.db)
             parts = [k.typed_shown? ? k.latest_typed_string : k.latest_value_string, "(#{GraphNode::Knob.number(k.range.begin)}..#{GraphNode::Knob.number(k.range.end)}#{k.spec.curve == :linear ? '' : " #{k.spec.curve}"})"]
             parts << MIDI::ParamNumber.text(k.cc) if k.cc
             parts << '(7-bit)' if k.cc && k.bits == 7
             parts << 'following 14-bit pairs' if k.following_pair?
-            parts << 'learning' if k.learning?
+            @controls.bindings.each { |b|
+              next unless b.target == k.name
+              parts << [b.device, MIDI::ParamNumber.text(b.address.kind == :cc ? b.address.number : MIDI::ParamNumber.new(kind: b.address.kind == :cc14 ? :cc14 : b.address.kind, number: b.address.number))].compact.join(' ') if %i[cc cc14 nrpn rpn].include?(b.address.kind)
+              parts << [b.device, b.address.label].compact.join(' ') unless %i[cc cc14 nrpn rpn].include?(b.address.kind)
+              parts << '(7-bit)' if b.bits == 7
+              parts << 'following 14-bit pairs' if b.address.kind == :cc && b.bits.nil? && b.address.number < 32 && midi_inputs[b.device]&.param_decoder&.then { |d| (0...16).any? { |ch| d.decodes_pair?(ch, b.address.number) } }
+            }
+            parts << 'learning' if k.learning? || @controls.learning == k.name
             parts << "-> #{GraphNode::Knob.number(MB::M.sigfigs(k.target, 4))}" if k.mode == :ramp
             parts << "following #{k.instance_variable_get(:@segment).label}" if k.mode == :follow
             parts << '(implicit: read before it was defined)' if k.implicit
@@ -1000,9 +1172,18 @@ module MB
         # nil.  Notes the first use of each short name (knobs are named in
         # full; console commands resolve the name before journaling it, so
         # listings, documents, and takes show the full name).
+        #
+        # A path typed as the shortest unique ending of a sound's route
+        # (:"lead/env/attack") is its full path here too, said nowhere
+        # (#path_ending; raises AmbiguousPath for an ending of two), so
+        # scenes and sections keep and save the full route (review 2 of
+        # K40, finding 3: they saved the ending as typed).
         def full_knob_name(name)
-          full = Name.full_name(name) or return nil
-          return nil unless @knob_lock.synchronize { @knobs.key?(full) }
+          full = Name.full_name(name)
+          unless full && @knob_lock.synchronize { @knobs.key?(full) }
+            e = name.is_a?(Symbol) && !@knob_lock.synchronize { @knobs.key?(name) } ? path_ending(name) : nil
+            return e && @knob_lock.synchronize { @knobs.key?(e) } ? e : nil
+          end
           @alias_noted ||= {}
           unless @alias_noted[name]
             @alias_noted[name] = true
@@ -1081,6 +1262,7 @@ module MB
 
         def init_knobs
           @knobs = {}
+          @knob_generation = 0 # (see #knob_generation)
           @knob_list = [] # (see #advance_knobs)
           @snapshots = {}
           @knob_lock = Mutex.new
@@ -1134,15 +1316,18 @@ module MB
                    elsif own.length <= 8
                      " (#{owner.to_sym.inspect}'s knobs: #{own.map(&:inspect).join(', ')})"
                    else
-                     " (#{owner.to_sym.inspect} has #{own.length} knobs: knobs #{owner.to_sym.inspect} lists them)"
+                     # (its inner numbers listed at the :all zoom: live knobs M3b)
+                     inner = own.any? { |n| (k = knob_named(n)) && !Knobs.panel_knob?(k) }
+                     " (#{owner.to_sym.inspect} has #{own.length} knobs: knobs #{owner.to_sym.inspect}#{inner ? ', :all' : ''} lists them)"
                    end
           "#{listed}#{path_hint(name)}#{near.empty? ? '' : "\nDid you mean?  #{near.map(&:inspect).join("\n                ")}"}"
         end
 
         # More for #path_suggestion when the path names a track's insides
         # (ux-test of live knobs M1b, friction 4 and 7): a kit voice by
-        # another of its names (`drums/hat/decay` is the closed hat), or
-        # an inner parameter of a track not designed yet.
+        # another of its names (`drums/hat/decay` is the closed hat), or,
+        # with Containers.every_track off, an inner parameter of a track
+        # not designed yet.
         def path_hint(name)
           parts = Name[name.to_sym].parts.map(&:to_s)
           owner = parts.first.to_sym
@@ -1156,7 +1341,9 @@ module MB
               return "; #{parts[1]} is #{voice} in a with, and its knobs are named so: #{path.inspect}" if knob_named(path)
             end
           end
-          return '' if parts.length < 3 || inner_track?(owner)
+          # (inner parameters that aren't cells yet: Containers.every_track
+          # switched off, the track not designed)
+          return '' if parts.length < 3 || Containers.every_track || container?(owner)&.inner
           "; design #{owner.inspect} opens its inner parameters (every number its code wrote) as knobs"
         end
 
@@ -1195,6 +1382,12 @@ module MB
         def warn_clamp(k, value)
           r = k.range
           return if value.between?(r.begin, r.end)
+          # (a cell turned to the number its code wrote, outside the range of
+          # a param that may leave it, `clamp: false`: an attack of 0 on its
+          # exponential range from 0.1 ms, which the cell holds exactly; a
+          # new instrument's cells land at its numbers, Container#reset!)
+          w = k.cell&.written
+          return if k.spec.param && !k.spec.param.clamp && w.is_a?(Numeric) && (value - w).abs <= 1e-12 * [w.abs, 1.0].max
           n = GraphNode::Knob.method(:number)
           t = k.method(:typed_text) # (in the knob's unit, as typed: 30.db, 50000.hz)
           desc = k.spec.param.description
@@ -1237,6 +1430,19 @@ module MB
         # a Length; else refused through MB::Sound.live_error (nil live).
         # +follow+ (a turn's follow:) follows it as a signal instead.
         def knob_value(k, value, follow: false)
+          if k.cell&.literal? && k.spec.param&.type == :duration && !follow
+            # (a tempo-length time's cell, `env(0.002, 1.n8, ...)`, takes
+            # lengths only: whether a time may cross between seconds and
+            # tempo lengths is open; live knobs M3b item 8.  A bound tempo
+            # literal's build knob, a panel cell, takes whole notes as it
+            # did: literal_binding_spec)
+            return Param.magnitude(value).to_f if value.is_a?(Sequence::Duration)
+            return value if value.respond_to?(:sample) && !value.is_a?(Length)
+
+            now = Sequence::Duration.new(Rational(k.latest_value.to_f).rationalize(Rational(1, 1_000_000)))
+            MB::Sound.live_error(Param::Error.new("turn #{k.name.inspect}, #{RubyValue.text(value) || value.inspect}: #{Knobs.length_refusal(k.name.inspect, now, value)}"))
+            return nil
+          end
           t = Param.type_of(value)
           unit = Param.implied_unit(k.spec, k.name) || Container.time_unit(k)
           # (a knob that says its unit takes values in it: an amount in
@@ -1379,9 +1585,13 @@ module MB
 
         # Puts knob +name+ back to +state+ (a KnobState) on the landing
         # frame: a held value (with the knob's declick glide) or the node
-        # it followed.
-        def restore_knob(name, state)
-          k = knob!(name)
+        # it followed.  +knob+ is the one it was when the restore was made:
+        # it may have left the Session since (the undo of a new instrument
+        # takes out the knobs it made at once, and the graph playing to the
+        # bar still reads them), and a knob a later line made by its name
+        # isn't the undo's.
+        def restore_knob(name, state, knob = nil)
+          k = knob || knob!(name)
           return if state.nil?
           frame = @landing_frame || @frame
           if state.mode == :follow
@@ -1401,9 +1611,18 @@ module MB
           knob_change?(c) ? KnobSubject.new(c.subject) : nil
         end
 
-        # Puts the knob back to before +original+ at +time+.
+        # Puts the knob back to before +original+ at +time+, or later, with an
+        # undo of the knob still waiting to land: undo of a line that ran the instrument again and
+        # then of the turn before it, inside one bar, put the turn back last
+        # (review 4 of knobs-exact-route-1).
         def restore_knob_change(subject, original, time)
-          change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, original.before) }
+          state = original.before
+          k = knob_named(subject.name)
+          waiting = k && landing_turn(k, undo: true)&.last
+          time = waiting if waiting && (time.nil? || time < waiting)
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k) }
+          c.sound = [k, state.value] if c.is_a?(Changes::Change) && k && state && state.mode != :follow && state.value.is_a?(Numeric)
+          c
         end
       end
     end

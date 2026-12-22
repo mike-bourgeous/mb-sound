@@ -103,12 +103,14 @@ module MB
           @read = nil
           @want = nil
           @direct = nil
+          @direct_stale = false # (see #refresh_direct)
           @via_shared = nil
           @out_class = nil
           @out = nil
           @out_alt = nil
           @out_views_alt = nil
           @feeders = nil
+          @feed_inputs = nil # (see Builder#feed_input)
           @started = nil
           @pads = nil
           @recompile = nil
@@ -238,6 +240,7 @@ module MB
             @feeders << f if f && @feeders.none? { |x| x.equal?(f) }
           end
           @feeders = Plan.group_feeders(@feeders)
+          @feed_inputs = b.feed_inputs.empty? ? nil : b.feed_inputs.freeze
 
           @started = false
           start_tones if start
@@ -482,6 +485,8 @@ module MB
             return :done
           end
 
+          give_feed_inputs if @feed_inputs
+
           k = 0
           while k < feeders.length
             feeders[k].plan_feed(count)
@@ -546,6 +551,61 @@ module MB
         end
 
         private
+
+        # Hands each node that reads a boundary input in its feed
+        # (Builder#feed_input) the block's buffer and, while it holds, its
+        # number (the double Region#gather passes held operands), before
+        # the feeds run.
+        def give_feed_inputs
+          inputs = @inputs
+          params = @params
+          list = @feed_inputs
+          k = 0
+          while k < list.length
+            node, op = list[k]
+            node.plan_feed_input(op.source, inputs[op.index], op.held? ? params[op.held_index] : nil)
+            k += 1
+          end
+        end
+
+        # Called (Installation#branch_added) when Tee +node+, or the
+        # source of a Tee, gained a branch: an input read directly (its
+        # source sampled, the Tee skipped: #direct_source) whose Tee now
+        # has a reader outside this region goes back to reading its branch,
+        # so the Tee samples the source once for both (before, the source
+        # ran twice a block until a rebuild; found by the adversarial
+        # review of knobs fixes 3).  No rebuild, no compile.  The reads
+        # change at the start of the region's next block (#gather), on the
+        # thread that renders: a change from another thread in the middle
+        # of a block left the unfused replay of the inputs already read
+        # (#replay_unfused) without the read of a direct source, so the
+        # other branches sampled it again through the Tee (the round's
+        # second review, finding 12).
+        def refresh_direct(node)
+          d = @direct or return
+          src = node.is_a?(GraphNode::Tee) ? node.sources[:input] : node
+          return unless d.any? { |x| x && (x.equal?(src) || x.equal?(node)) }
+
+          @direct_stale = true
+          nil
+        end
+        public :refresh_direct
+
+        # True if a boundary input of this region's program reads a branch
+        # of +tee+ (see Installation#inputs_replaced).
+        def reads_tee?(tee)
+          ops = @input_ops or return false
+          ops.any? { |op| op.handles.any? { |h| h.is_a?(GraphNode::Tee::Branch) && h.owner_tee.equal?(tee) } }
+        end
+        public :reads_tee?
+
+        # True if a boundary input of this region's program reads +handle+
+        # (a Tee branch; see GraphNode::Knob::MemberCable::Retiring).
+        def reads_handle?(handle)
+          ops = @input_ops or return false
+          ops.any? { |op| op.handles.any? { |h| h.equal?(handle) } }
+        end
+        public :reads_handle?
 
         # The node a region may read directly for boundary input +op+:
         # its handles are every branch of one Tee on that node (so nothing
@@ -612,6 +672,11 @@ module MB
         # buffer doesn't fit the program, or :short if an input gave a short
         # buffer (the block runs unfused).
         def gather(count)
+          if @direct_stale
+            # (see #refresh_direct)
+            @direct_stale = false
+            @direct = @input_ops.map { |op| direct_source(op) }
+          end
           min = count
           ended = false
           mismatch = false

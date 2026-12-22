@@ -357,7 +357,7 @@ module MB
             out << text[i]
             i += 1
           end
-          out.gsub(/ +([.,;:])/, '\1').gsub(/ {2,}/, ' ')
+          out.gsub(/ +([.,;:])(?=\s|\z|\))/, '\1').gsub(/ {2,}/, ' ')
         end
 
         # The index of the parenthesis closing the one at +i+, or nil.
@@ -641,6 +641,12 @@ module MB
         dict = (TOPICS.keys.map(&:to_s) + TOPIC_ALIASES.keys.map(&:to_s) + (index.console_methods + index.dsl_methods).map { |e| e.name.to_s } + UI::HelpIndex.names).uniq
         near = word.empty? ? [] : DidYouMean::SpellChecker.new(dictionary: dict).correct(word).first(5)
         doc.para("Nothing matches #{label}.")
+        # (a word that was removed says what replaced it; ux-test of live
+        # knobs M3, friction 2)
+        if (gone = ErrorFormat::REMOVED[word.delete_prefix('.').to_sym])
+          doc.para(gone)
+          near = []
+        end
         doc.rows(near.map { |n| ["help #{n}", 'did you mean?'] }) unless near.empty?
         doc.note('help /regex/ searches names and docs with a regular expression (help /reson|filter/); help.topics lists the topics.')
         doc

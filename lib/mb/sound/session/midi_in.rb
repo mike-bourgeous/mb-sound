@@ -100,6 +100,22 @@ module MB
           @midi_chart
         end
 
+        # Timing messages (clock, active sensing, MIDI time code) each MIDI
+        # input dropped as they arrived, so far: { input name => count }
+        # (nil the default input's name; MIDI::Input#timing_dropped,
+        # midi-clock-flood-1), inputs that count none left out.  For the
+        # terminal UI's MIDI monitor (its r key); reads counters only.
+        def midi_timing_dropped
+          inputs = @midi_lock.synchronize { @midi_inputs.dup }
+          out = {}
+          inputs.each do |name, m|
+            src = m.input.respond_to?(:source) ? m.input.source : nil
+            n = src.respond_to?(:timing_dropped) ? src.timing_dropped.to_i : 0
+            out[name] = n if n > 0
+          end
+          out
+        end
+
         # The number of events in #midi_log so far.
         def midi_log_length
           @midi_lock.synchronize { @midi_log.length }
@@ -124,7 +140,7 @@ module MB
         # The names of knobs listening to +input+ that follow controller
         # +cc+ (for :cc journal entries).
         def knobs_on_cc(input, cc)
-          knobs.values.select { |k| k.listening.equal?(input) && k.cc == cc }.map(&:name)
+          @controls.targets_on(input, cc)
         end
 
         private

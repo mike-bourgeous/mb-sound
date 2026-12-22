@@ -35,7 +35,7 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     entries.group_by { |e| [info.nodes[e.row].section, info.nodes[e.row].voice] }
   end
 
-  it "lists an instrument's knobs, literals, defaults, and counts, each with a stable id, a range, and a short unique label" do
+  it "lists an instrument's knobs, literals, defaults, and counts, each with a stable id, a range, and a short unique label", every_track: false do
     s, g, es = setup(:clean_reese)
     expect(es.map(&:kind).uniq).to contain_exactly(:declared, :written, :default, :structural)
     expect(es.map(&:id).uniq.length).to eq(es.length)
@@ -88,7 +88,7 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
     expect(kick.select(&:focus).map(&:label)).to contain_exactly('tune', 'decay', 'level')
   end
 
-  it 'writes through one journaled line: a literal binds and turns, then is a live knob, marked touched' do
+  it 'writes through one journaled line: a literal binds and turns, then is a live knob, marked touched', every_track: false do
     s, g, es = setup(:clean_reese, clip: MB::Sound.seq(MB::Sound::C3).n4.loop)
     attack = es.find { |e| e.label == 'attack' }
     take = MB::Sound::Take.new(session: s)
@@ -122,13 +122,15 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
   it "keeps a literal whose bind would take a bound literal's name as a setting of its own (a house bass's two phases)" do
     s, g, es = setup(->(c) { c.synth { |v| MB::Sound::L.inst.house_bass(v) } }, clip: MB::Sound.seq(MB::Sound::D1.n8).loop)
     phases = es.select { |e| e.label.end_with?('phase') }
-    expect(phases.map { |e| [e.label, e.name, e.state] }).to eq([['sine phase', :"x/phase", :rebuild], ['saw phase', :"x/saw_phase", :rebuild]])
+    # (the saw's row first since every track's inner numbers are cells:
+    # the sine's level on the sum is a cell, its row after; live knobs M3b)
+    expect(phases.map { |e| [e.label, e.name, e.state] }).to eq([['saw phase', :"x/phase", :rebuild], ['sine phase', :"x/sine_phase", :rebuild]])
     expect(s.knob_named(:"x/phase")).to be_nil # (a default bound while building: no knob until its bind)
     MB::Sound::Session.with_context(session: s) { inspect.write(s, phases[0], 0.25) }
     40.times { s.process_buffer }
     after = g.entries(s, :x).select { |e| e.label.end_with?('phase') }
-    expect(after.map { |e| [e.label, e.name] }).to eq([['sine phase', :"x/phase"], ['saw phase', :"x/saw_phase"]])
-    expect(after[1].line).to eq('bind :x, saw: :phase, as: :"x/saw_phase"')
+    expect(after.map { |e| [e.label, e.name] }).to eq([['saw phase', :"x/phase"], ['sine phase', :"x/sine_phase"]])
+    expect(after[1].line).to eq('bind :x, sine: :phase, as: :"x/sine_phase"')
   end
 
   # (surface-hands-on-2's sweep: braam's and sine_sub's graph documents
