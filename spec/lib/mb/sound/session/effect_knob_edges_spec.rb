@@ -89,4 +89,30 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       expect(back.left[-8000..].abs.max).to be < 1
     end
   end
+
+  describe 'a level handed over once a block' do
+    # The largest step between samples of a steady 110 Hz sine through
+    # +patch+: at rest just before +turn+, and in the half second from it.
+    def steps(path, to, block:, &patch)
+      n = 48000 / block
+      a = heard(->(_) { patch.call(110.hz.sine.at(0.3)) }, [*Array.new(n) { {} }, { path => to }], blocks: 2 * n, block: block).left
+      t = (n + 2) * block
+      step = ->(r) { (a[r][1..] - a[r][0..-2]).abs.max }
+      [step.(t - 4800...t - 1), step.(t - 1...t + 24000 - 2 * block), step.(t + 24000...a.length)]
+    end
+
+    { 'compress/makeup' => [6.db, ->(x) { x.compress(threshold: -20.db) }],
+      'expand/makeup' => [6.db, ->(x) { x.expand(threshold: -40.db) }],
+      'compand/makeup' => [6.db, ->(x) { x.compand([[-60.db, -40.db], [0.db, -10.db]]) }],
+      'room_smash/smash' => [0.5, ->(x) { x.room_smash }],
+      'squeeze/downward' => [0.5, ->(x) { x.squeeze }],
+      'limit/ceiling' => [-18.db, ->(x) { x.limit(ceiling: -12.db) }] }.each do |path, (to, patch)|
+      it "ramps across the block: #{path}" do
+        [800, 128].each do |b|
+          before, around, after = steps(path, to, block: b, &patch)
+          expect(around).to be < 1.6 * [before, after].max, "#{b}: a step of #{around} in the turn, #{before} before it, #{after} after"
+        end
+      end
+    end
+  end
 end

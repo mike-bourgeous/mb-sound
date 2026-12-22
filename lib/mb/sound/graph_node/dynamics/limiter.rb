@@ -61,6 +61,7 @@ module MB
             @ended = false
             @flushing = false
             @flushed = 0
+            @turns = 0
             reset_state
 
             super(@inputs.each_with_index.map { |input, idx| Output.new(owner: self, index: idx, input: input) })
@@ -118,8 +119,9 @@ module MB
           def reset_state
             nch = @inputs.length
             w = @lookahead + 1
-            @state = Numo::DFloat.zeros(@detectors + nch + 1)
+            @state = Numo::DFloat.zeros(@detectors + nch + 3)
             @state[0...@detectors] = 1.0
+            @state[@detectors + nch + 1] = Float::NAN # (the ceiling played last, then the turns it was at)
             @rings = Numo::DFloat.zeros(2 * @detectors * w + nch * @lookahead + nch * 12)
             @rings[0...(2 * @detectors * w)] = 1.0
             self
@@ -132,13 +134,14 @@ module MB
             raise ArgumentError, "Ceiling must be above zero (got #{ceiling.inspect})" unless c > 0
             @ceiling = c
             @release = release
+            @turns += 1 # (the next block ramps to the new ceiling)
             @params = nil
           end
 
           # Settings as the kernel reads them.
           def kernel_params
             release = Length.samples(@release, sample_rate: @sample_rate)
-            Numo::DFloat[@ceiling, release > 0 ? Math.exp(-1.0 / release) : 0.0, @lookahead, @true_peak ? 1 : 0, @link ? 1 : 0]
+            Numo::DFloat[@ceiling, release > 0 ? Math.exp(-1.0 / release) : 0.0, @lookahead, @true_peak ? 1 : 0, @link ? 1 : 0, @turns]
           end
 
           def to_s
@@ -172,12 +175,19 @@ module MB
             dl_base = sm_base + ndet * w
             hist_base = dl_base + nch * la
             counter = state[ndet + nch]
+            played = ndet + nch + 1 # (the ceiling, then the turns)
+            ramp = 0.0
+            if n > 0 && state[played + 1] != params[5]
+              state[played + 1] = params[5]
+              ramp = state[played].nan? ? 0.0 : state[played] - ceiling
+            end
             x_in = ins.map { |v| Dynamics.signal_values(v, n) }
             lv = Array.new(nch, 0.0)
             a = Array.new(nch, 0.0)
             gain = Array.new(ndet, 1.0)
 
             n.times do |i|
+              ceiling = params[0] + ramp * ((n - 1 - i).to_f / n) if ramp != 0
               wpos = (counter % w).to_i
               dpos = la > 0 ? (counter % la).to_i : 0
 
@@ -249,6 +259,7 @@ module MB
             end
 
             state[ndet + nch] = counter
+            state[played] = params[0] if n > 0
             outs
           end
         end

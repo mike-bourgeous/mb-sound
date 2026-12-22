@@ -345,6 +345,7 @@ module MB
           @ended = false
           @flushing = false
           @flushed = 0
+          @turns = 0
           @plan_curve = nil # (set later; see GraphNode::IvarPreset)
           @params = nil
           @times_list = nil # (reused by #process)
@@ -386,7 +387,10 @@ module MB
 
         # Clears the detector, gain, and lookahead delay.
         def reset_state
-          @state = Numo::DFloat.zeros(@detectors * 3 + 1)
+          # (each detector's three, the delay position, the makeup played last
+          # and the turns it was at)
+          @state = Numo::DFloat.zeros(@detectors * 3 + 3)
+          @state[@detectors * 3 + 1] = Float::NAN
           @delay = @lookahead > 0 ? Numo::DFloat.zeros(@inputs.length * @lookahead) : nil
           self
         end
@@ -608,6 +612,7 @@ module MB
           @description = description || transfer.to_s
           init_makeup(makeup, auto_makeup)
           @plan_curve = transfer.table
+          @turns += 1 # (the next block ramps to the new makeup)
           @params = kernel_params
         end
 
@@ -616,7 +621,7 @@ module MB
           Numo::DFloat[
             @detector == :rms ? 1 : 0, @min_gain, @max_gain, @makeup,
             @hold_up ? 1 : 0, @link ? 1 : 0, @lookahead, @auto_makeup ? @auto_share : 0,
-            @auto_reference, @auto_trim
+            @auto_reference, @auto_trim, @turns
           ]
         end
 
@@ -733,6 +738,8 @@ module MB
           last_glin = 1.0
           last_shift = nil
           last_scale = nil
+          played = ndet * 3 + 1 # (the makeup, then the turns)
+          ramp = 0.0
           gain = Array.new(ndet, 1.0)
           at = ->(sig, i) { sig.is_a?(Array) ? sig[i] : sig }
 
@@ -758,6 +765,10 @@ module MB
             end
             last_shift = shift
             last_scale = scale
+            if i == 0 && state[played + 1] != params[10]
+              state[played + 1] = params[10]
+              ramp = state[played].nan? ? 0.0 : state[played] - makeup
+            end
 
             ndet.times do |d|
               base = d * 3
@@ -796,6 +807,7 @@ module MB
               state[base + 1] = gs
 
               gdb = gs + makeup
+              gdb += ramp * ((n - 1 - i).to_f / n) if ramp != 0
               if gdb != last_gdb || mix != last_mix
                 last_gdb = gdb
                 last_mix = mix
@@ -818,6 +830,7 @@ module MB
           end
 
           state[ndet * 3] = pos.to_f
+          state[played] = makeup if n > 0
           outs
         end
 
