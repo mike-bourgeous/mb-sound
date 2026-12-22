@@ -10,7 +10,8 @@ RSpec.shared_examples 'pairs of settings' do |family, part|
     SettingStates.part(family, part).each_with_index do |e, i|
       mine = ->(p) { p == e.key || p.start_with?("#{e.key}/", "#{e.key}.") }
 
-      it "#{e.holder} (#{e.key}), every pair at its ends", render_budget: { seconds: 900, reason: 'every pair of settings turned in one Session' } do
+      # (a third of the examples every day, all in the slow tier)
+      it "#{e.holder} (#{e.key}), every pair at its ends", slow: i % 3 != 1, render_budget: { seconds: 900, reason: 'every pair of settings turned in one Session' } do
         [true, false].first(ENV['SLOW'] == '1' ? 2 : 1).each do |planned|
           turns, why = SettingPairs.sweep(SettingStates.code(e), Random.new(i), most: ENV['SLOW'] == '1' ? (planned ? 1500 : 400) : 60, planned: planned, prefix: mine)
           expect(why).to be_nil, "#{turns.inspect}#{', unplanned' unless planned}: #{why}"
