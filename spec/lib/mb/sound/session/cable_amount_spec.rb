@@ -70,6 +70,30 @@ RSpec.describe('the amount a live cable is wired with', :aggregate_failures) do
     expect(step.() { redo! }).to eq([1, 1.0])
   end
 
+  # (the new amount's range came at once and stayed: undo brought 300 Hz back
+  # as 100, or as 8)
+  it 'comes back with its range, from a smaller amount and from another unit' do
+    { [300.hz, 100.hz] => 300, [300.hz, 1.oct] => 300, [-1.oct, 300.hz] => -1 }.each do |(first, second), was|
+      s, = play({ 20 => proc { wire path, :velocity, first }, 30 => proc { unwire :"#{path}/velocity" }, 40 => proc { wire path, :velocity, second } }, count: 60)
+      range = s.knob_named(amount).range
+      2.times { run(s) { undo } }
+      3.times { s.process_buffer }
+      expect(s.knob_named(path).cables.length).to eq(1)
+      expect(value(s, amount)).to be_within(1e-9).of(was), "#{first.inspect}, then #{second.inspect}"
+      expect(s.knob_named(amount).range).to eq(play({ 20 => proc { wire path, :velocity, first } }, count: 24)[0].knob_named(amount).range)
+      2.times { run(s) { redo! } }
+      3.times { s.process_buffer }
+      expect(s.knob_named(amount).range).to eq(range)
+    end
+  end
+
+  it 'stays when a second cable of its name is refused' do
+    s, = play({ 5 => proc { at_bar(1.25r) { wire path, :velocity, 0.5.oct; wire path, :velocity, 1.oct } } }, count: 10)
+    expect { 200.times { s.process_buffer } }.to output(/has a cable named :velocity already/).to_stderr
+    expect(s.knob_named(path).cables.length).to eq(1)
+    expect(value(s, amount)).to be_within(1e-9).of(0.5)
+  end
+
   it 'is the new one for a cable every voice shares' do
     lfo = :"#{path}/lfo.amount"
     s, = play({ 20 => proc { wire path, 2.hz.lfo, 0.5.oct }, 30 => proc { unwire :"#{path}/lfo" }, 40 => proc { wire path, 3.hz.lfo, 1.oct } }, count: 60)
