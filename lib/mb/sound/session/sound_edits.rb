@@ -286,8 +286,8 @@ module MB
         # Queues the change that adds +cable+ to knob +k+, in the command
         # of a `wire` line.  A knob outlives its cable, so when an earlier
         # cable of this name left its amount knob (+kept+), that takes the
-        # new amount's declaration (+param+) and value as the cable lands:
-        # before, `wire path, :velocity, 0.7.oct`, `unwire`, and `wire path,
+        # new amount's declaration (+param+), and its value as the cable
+        # lands: before, `wire path, :velocity, 0.7.oct`, `unwire`, and `wire path,
         # :velocity, 0.9.oct` played 0.7.
         def land_cable(k, cable, start_time, data, kept: nil, param: nil)
           before = k.cables_state
@@ -299,13 +299,13 @@ module MB
               restore_knob(kept.name, state, kept)
             }
             note_undo_extra(KeptAmount.new(restore), [kept.spec.param, Knobs::KnobState.new(mode: mode, value: value)], [param, Knobs::KnobState.new(mode: :hold, value: amount)])
+            # (now, not at the landing: a `turn` of it after this line, in
+            # one at_bar block, is checked against it)
+            kept.respec(param: param)
           end
           change(:wire_param, k.name, start_time, data: data) { |_t|
             k.add_cable(cable) # (first: refused, it leaves the amount alone)
-            if param
-              kept.respec(param: param)
-              kept.set(amount, frame: @landing_frame || @frame, smooth: 0) # (from its first sample, as a new cable's)
-            end
+            kept.set(amount, frame: @landing_frame || @frame, smooth: 0) if param # (from its first sample, as a new cable's)
           }
           # (the state before and this cable: the change may have added it
           # already, and redo! put it back twice; knobs fixes 3)

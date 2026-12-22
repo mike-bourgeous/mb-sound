@@ -87,6 +87,15 @@ RSpec.describe('the amount a live cable is wired with', :aggregate_failures) do
     end
   end
 
+  it 'turns past the old range in the at_bar block that wires it' do
+    { [1.oct, 300.hz, 120] => 120, [300.hz, 1.oct, 1.5.oct] => 1.5 }.each do |(first, second, turned), now|
+      ops = { 5 => proc { wire path, :velocity, first }, 9 => proc { unwire :"#{path}/velocity" }, 15 => proc { at_bar(1.25r) { wire path, :velocity, second; turn amount, turned } } }
+      s, = play(ops, count: 250)
+      expect(s.knob_named(path).cables.length).to eq(1)
+      expect(value(s, amount)).to be_within(1e-9).of(now), "#{first.inspect}, then #{second.inspect}"
+    end
+  end
+
   it 'stays when a second cable of its name is refused' do
     s, = play({ 5 => proc { at_bar(1.25r) { wire path, :velocity, 0.5.oct; wire path, :velocity, 1.oct } } }, count: 10)
     expect { 200.times { s.process_buffer } }.to output(/has a cable named :velocity already/).to_stderr
