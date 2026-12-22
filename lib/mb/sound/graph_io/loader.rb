@@ -207,6 +207,11 @@ module MB
           @note_comments = nil # (#load: GraphIO::Comments, nil without comments)
           @comment_notes = true # (#read_header: false for documents before format 11)
           @arg_comments = nil
+          # (set as the document loads; here first, so every loader has one
+          # order of variables: Ruby warns about a class with 8 orders, and
+          # reads its variables slower)
+          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = nil
+          @started = @header = @bound = @file_context = nil
           raise ArgumentError, "trust: must be nil or :code (got #{trust.inspect})" unless trust.nil? || trust == :code
         end
 

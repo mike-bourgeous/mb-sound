@@ -28,6 +28,21 @@ module SettingStates
     EXAMPLES << Example.new(holder: holder, key: key, patch: patch, after: after, silent: silent, leaves: leaves, fixed_rate: fixed_rate)
   end
 
+  # { family => files its states run in } (spec/support/setting_examples/).
+  PARTS = { contract: 1, effects: 2, filters: 2, sources: 2 }.freeze
+
+  # Reads every family's examples (once), and returns { family => examples }.
+  def self.families
+    @families ||= Dir[File.expand_path('setting_examples/*.rb', __dir__)].sort.to_h { |f|
+      from = EXAMPLES.length
+      require f
+      [File.basename(f, '.rb').to_sym, EXAMPLES[from..]]
+    }
+  end
+
+  # The examples of +family+ that its spec file +part+ runs.
+  def self.part(family, part) = families.fetch(family).each_with_index.filter_map { |e, i| e if i % PARTS.fetch(family) == part }
+
   # Classes that inherit declarations but have no cells of their own, with
   # why, and an example that shows it.
   WITHOUT = {}
