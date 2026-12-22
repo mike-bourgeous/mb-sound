@@ -137,13 +137,35 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
     expect(punch.(comp) - punch.(neutral)).to be > 8
   end
 
-  # Round 11: no compressor makeup (round 8's half makeup lifted the
-  # center's one-shots to 1.35), and a transient shaper on the combined
-  # layers, neutral at 0 dB.
-  it 'stays under full scale at the center and every macro end' do
-    ([{}] + described_class::MACROS.keys.flat_map { |m| [{ m => -1.0 }, { m => 1.0 }] }).each do |k|
-      expect(collect(entry.(one, seed: 1, kick: k)).abs.max).to be < 1.0, k.inspect
+  # The maintainer on a two-step whose kick had lost its makeup gain: "The
+  # snare is quite a bit louder".  The kick had dropped 7.4 LU under the
+  # tr909's snare; the center now plays at the 909 kick's loudness.
+  it 'plays as loud as the tr909 kick, inside the headroom of the master' do
+    lufs = ->(x) { MB::Sound.loudness([x], sample_rate: 48000).lufs }
+    kick909 = lufs.(collect(MB::Sound.tr909(one, seed: 1)))
+    expect(lufs.(collect(entry.(one, seed: 1)))).to be_within(1).of(kick909)
+    room = 1 / MB::Sound::Session::DEFAULT_MASTER_GAIN
+    described_class::MACROS.keys.product([-1.0, 1.0]).each do |m, pos|
+      expect(collect(entry.(one, seed: 1, kick: { m => pos })).abs.max).to be < room * 0.7, "#{m} #{pos}"
     end
+  end
+
+  # The maintainer on a fitted hit at 6 bits: "Why does it sound
+  # quantized?"  The voice had lost 11 dB of level ahead of a quantizer
+  # with fixed steps, so the body was down to a few levels and stopped
+  # dead 100 ms in.  Soft hits lost their tails the same way.
+  it 'keeps the quantizer as fine under a soft hit as under a loud one' do
+    k = { snap: 0.0, tick: 0.0, room: 0.0, comp_ratio: 1.0, drive: 0.0, bias: 0.0, rate: 48000.0, length: 0.4, env1: 1.0, env2: 0.5, env2_time: 0.3 }
+    grain = lambda do |hit, bits|
+      src = MB::Sound.grid(16, kick: "#{hit}...............")
+      clean, crushed = [16.0, bits].map { |b| Numo::DFloat.cast(collect(entry.(src, seed: 1, kick: k.merge(bits: b)))[4800...9600]) }
+      20 * Math.log10(Math.sqrt((clean**2).mean / ((crushed - clean)**2).mean))
+    end
+    loud = grain.('X', 6.0)
+    expect(loud).to be > 12
+    %w[x 3 1].each { |hit| expect(grain.(hit, 6.0)).to be_within(2).of(loud), hit }
+    # (each bit is 6 dB)
+    expect(grain.('X', 8.0) - loud).to be_within(2).of(12)
   end
 
   it 'shapes the combined attack with shape_attack and leaves the sound alone at 0 dB' do

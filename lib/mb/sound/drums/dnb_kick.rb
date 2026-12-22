@@ -145,9 +145,12 @@ module MB
         # the body's peak, and at 1 the click should reach it.
         BEATER_GAIN = 8.0
 
-        # The voice's output level: with no compressor makeup the center
-        # peaks at 0.57 and every macro end under 0.81.
-        OUTPUT_GAIN = 0.8
+        # The voice's output level: the center plays as loud as the tr909's
+        # kick (-16.7 LUFS, one accented hit), so a kit balances without
+        # moving its other drums.  The compressor lets the first
+        # milliseconds through, so an accented hit peaks at 1.3 (up to 1.9
+        # at a macro's end); the master's gain leaves room for that.
+        OUTPUT_GAIN = 1.875
 
         # The knock's modes ([ratio, level, decay]): a struck membrane's,
         # without its fundamental (the body).
@@ -212,7 +215,7 @@ module MB
           out = Drums.mix(shaped * gate, Drums.mix(noises.reverse) * env)
           out = compressed(roomed(h, reshaped(out, k), k), k)
           out = out.filter(:lowshelf, cutoff: 180, quality: 0.7, gain: db(k[:weight]))
-          (out * OUTPUT_GAIN).aquantize(Drums.exp2(1 - k[:bits])).decimate(k[:rate], interpolation: :linear)
+          lofi(h, k, out * OUTPUT_GAIN)
         end
 
         # The linear gain of +decibels+ (a number or a node).
@@ -278,6 +281,14 @@ module MB
           wets = [tail * (k[:room_size] * -1 + 1), tail * k[:room_size]]
           rooms = ROOM_SIZES.zip(wets).map { |size, wet| x.reverb(room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0) }
           x + (rooms[0] + rooms[1]).filter(:highpass, cutoff: k[:room_tone], quality: 0.7)
+        end
+
+        # The sampler's lo-fi: +bits+ and +rate+.  The quantizer's steps
+        # follow the hit's velocity, as a sample recorded at full level and
+        # turned down does: a soft hit is as clean as a loud one, instead of
+        # losing its tail under one fixed step.
+        def lofi(h, k, x)
+          x.aquantize(h.velocity * Drums.exp2(1 - k[:bits])).decimate(k[:rate], interpolation: :linear)
         end
 
         # The compressor after the room, without makeup gain.
