@@ -136,6 +136,69 @@ RSpec.describe(MB::Sound::Plan::SharedInputs) do
     expect(render(make.call, blocks, unshared: true)).to eq(a)
   end
 
+  # shared-input-end-1: the shared input ends inside a block, so each lane's
+  # last block is short, and the Tee both channels read it through asks for
+  # the rest.  The lanes got the same short buffer again: "Tried to truncate
+  # inputs more than once" (which stopped the player), or up to 0.6 off.
+  {
+    'a unison' => ->(v, gate) { v.hz.unison(3, spread: 0.5) { |p| p.saw }.lp4(800) * (v.env(0.01, 0.2, 0.6, 0.3, gm: false) * gate) },
+    'channels of one signal' => ->(v, gate) {
+      x = (v.hz.saw * gate * v.env(0.01, 0.2, 0.6, 0.3, gm: false)).peq({ 400 => 6.db })
+      [x * 0.5, x.filter(:highpass, cutoff: 300) * 0.4]
+    },
+  }.each do |name, voice|
+    it "ends voices with a shared input that ends inside a block as unplanned (#{name})" do
+      old = MB::Sound::Plan.enabled
+      play = ->(planned, seconds, size) {
+        MB::Sound::Plan.enabled = planned
+        MB::Sound.rewind
+        MB::Sound.with_seed(1) {
+          gate = 0.7.constant.until(seconds)
+          clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E4, [MB::Sound::C4, MB::Sound::G4]).n16.loop
+          outs = clip.synth(voices: 4) { |v| instance_exec(v, gate, &voice) }.outputs
+          blocks = []
+          60.times do
+            blocks << outs.map { |o| o.sample(size)&.to_a }
+            break if blocks.last.any?(&:nil?)
+          end
+          [blocks, outs[0].graph.grep(MB::Sound::Synth).first]
+        }
+      }
+      [[0.301, 800], [0.31, 333], [0.3, 800]].each do |seconds, size|
+        ref, = play.(false, seconds, size)
+        got, synth = play.(true, seconds, size)
+        expect(synth.shared_inputs.blocks).to be > 0
+        expect(ref.last).to eq([nil, nil])
+        expect(got).to eq(ref), "#{seconds} s, blocks of #{size}"
+      end
+    ensure
+      MB::Sound::Plan.enabled = old
+      MB::Sound.rewind
+    end
+  end
+
+  it 'shows a window the part of a short buffer in it, and nil past its end' do
+    s = make_synth
+    s.sample(128)
+    shared = s.shared_inputs
+    src = shared.sources.first
+    allow(src).to receive(:sample).and_return(Numo::SFloat[1, 2, 3, 4, 5])
+    shared.begin_block(12)
+    branches = shared.instance_variable_get(:@branches)[0]
+    parts = [[0, 4], [4, 4], [8, 4]].map { |offset, count|
+      shared.window(offset, count) { Array.new(2) { shared.read(src, branches.first(1))&.to_a } }
+    }
+    expect(parts).to eq([[[1, 2, 3, 4], [1, 2, 3, 4]], [[5], nil], [nil, nil]])
+
+    # (a reader leaving the plans later in the block gets the rest too:
+    # nothing for the branch that read it, the buffer for another)
+    shared.guard!
+    expect(branches[0].sample(12)).to be_nil
+    expect(branches[1].sample(12).to_a).to eq([1, 2, 3, 4, 5])
+  ensure
+    shared&.end_block
+  end
+
   it 'is off with plans off' do
     old = MB::Sound::Plan.enabled
     MB::Sound::Plan.enabled = false

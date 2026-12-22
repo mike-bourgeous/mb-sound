@@ -125,7 +125,7 @@ A spied member of a region (`Plan.tapped?`) stays fused (`Op::Tap`): the region 
 
 ### Shared inputs
 
-`Plan::SharedInputs`: a Synth samples each controller read by the regions of several lanes (every branch of the node's Tee a region boundary input; lanes without resamplers; a lane's own nodes stay with the lane, which advances them itself while skipped) once per block in `#sample_lanes` and hands the buffer to every region (`Region#gather`), skipping ~100 Tee branch reads per fm_bass buffer.  Regions running unfused replay it, and a mid-block rebuild or disabled region puts it on every branch (`#guard!`) so no source advances twice.
+`Plan::SharedInputs`: a Synth samples each controller read by the regions of several lanes (every branch of the node's Tee a region boundary input; lanes without resamplers; a lane's own nodes stay with the lane, which advances them itself while skipped) once per block in `#sample_lanes` and hands the buffer to every region (`Region#gather`), skipping ~100 Tee branch reads per fm_bass buffer.  Regions running unfused replay it, and a mid-block rebuild or disabled region puts it on every branch (`#guard!`) so no source advances twice.  A source that ends inside a block gives a short buffer, and a Tee past a lane's region asks that lane for the rest: a branch gets the short buffer once and then nil, as from the source itself (`#read`, and `#guard!` for readers that leave the plans in the block).
 
 ### Lane groups
 

@@ -43,6 +43,8 @@ module MB
           @guarded = false
           @windows = []
           @blocks = 0
+          @count = 0
+          @taken = {}.compare_by_identity # branches that read a short buffer this block (#read)
         end
 
         # The number shared source +src+ held for this block (a Float), or
@@ -51,6 +53,29 @@ module MB
         def held(src)
           @held[src] || nil
         end
+
+        # The current block's (or #window's) buffer of shared source +src+
+        # for a region reading it through +handles+ (Tee branches).  A source
+        # that ended in the block gives a short buffer once, then nil, as it
+        # would itself: a Tee past the region asks again to fill the short
+        # block the region made of it, and given the short buffer twice, the
+        # region played past the end or raised.
+        def read(src, handles)
+          buf = @buffers[src]
+          return buf if buf.nil? || buf.length >= @count
+
+          first = handles[0]
+          return nil if @taken.key?(first) || (@guarded && first.replay.nil?)
+
+          handles.each do |h|
+            @taken[h] = true
+            h.replay = GraphNode::Tee::Branch::ENDED if @guarded
+          end
+          buf
+        end
+
+        # The samples asked for in the current block or #window.
+        attr_reader :count
 
         # The buffers of the current block (source => buffer) while a block
         # is active, else nil (read by Region#gather).
@@ -81,6 +106,8 @@ module MB
           return if @sources.empty?
 
           @active = true
+          @count = count
+          @taken.clear unless @taken.empty?
           @blocks += 1
           bufs = @buffers
           i = 0
@@ -104,8 +131,10 @@ module MB
 
           outer = @buffers
           views = {}.compare_by_identity
-          outer.each { |src, buf| views[src] = buf && (offset == 0 && buf.length == count ? buf : buf[offset...(offset + count)].freeze) }
+          outer.each { |src, buf| views[src] = window_of(buf, offset, count) }
+          outer_count = @count
           @buffers = views
+          @count = count
           @windows << [outer, views]
           # Replays #guard! left on branches hold the outer buffers: the
           # lane reads this window's part of them instead (protos-1: a lane
@@ -118,6 +147,7 @@ module MB
             swap_replays(views, outer) if @guarded
             @windows.pop
             @buffers = outer
+            @count = outer_count
           end
         end
 
@@ -147,7 +177,10 @@ module MB
           @sources.each_with_index do |src, i|
             buf = base[src]
             held = @held[src]
-            @branches[i].each { |b| b.replay = buf; b.replay_held = held }
+            @branches[i].each { |b|
+              b.replay = @taken.key?(b) ? GraphNode::Tee::Branch::ENDED : buf
+              b.replay_held = held
+            }
           end
           @windows.each { |outer, views| swap_replays(outer, views) }
         end
@@ -213,6 +246,15 @@ module MB
         end
 
         private
+
+        # The part of +buf+ a #window of +count+ samples from +offset+ shows:
+        # short where the source ended in it, nil after that.
+        def window_of(buf, offset, count)
+          return buf if buf.nil? || (offset == 0 && buf.length <= count)
+          return nil if offset >= buf.length
+
+          buf[offset...MB::M.min(offset + count, buf.length)].freeze
+        end
 
         def generations_changed?
           return true if @generations.nil?
