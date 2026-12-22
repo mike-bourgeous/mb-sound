@@ -119,8 +119,9 @@ RSpec.describe(MB::Sound::UI::Inspect::Entry, :aggregate_failures) do
   # (surface-friction-2: binding a house bass's sine phase took its saw
   # phase off the rows: the saw's would-be knob had the bound name, both
   # phases at 0, and the gatherer took it for the bound literal)
-  it "keeps a literal whose bind would take a bound literal's name as a setting of its own (a house bass's two phases)" do
-    s, g, es = setup(->(c) { c.synth { |v| MB::Sound::L.inst.house_bass(v) } }, clip: MB::Sound.seq(MB::Sound::D1.n8).loop)
+  it "keeps a literal whose bind would take a bound literal's name as a setting of its own (two free oscillators' phases)" do
+    # (oscillators notes don't restart: a restarted one's phase is a cell)
+    s, g, es = setup(->(c) { c.synth { |v| (v.hz.sine.free + v.hz.saw.free) * v.amp_env } }, clip: MB::Sound.seq(MB::Sound::D1.n8).loop)
     phases = es.select { |e| e.label.end_with?('phase') }
     # (the saw's row first since every track's inner numbers are cells:
     # the sine's level on the sum is a cell, its row after; live knobs M3b)
