@@ -1367,6 +1367,7 @@ module MB
           @knob_frame = frame
           list = @knob_list # (a reused copy, taken under the lock; dropouts-2)
           @knob_lock.synchronize { list.clear; @knobs.each_value { |k| list << k } }
+          list.each { |k| k.catch_up_cables(frame) } # (before any reads this span)
           list.each { |k| k.begin_span(frame, count) }
         end
 

@@ -332,7 +332,13 @@ module MB
         PARAM_STEP = 1/128r
 
         @controller_generation = 0
+        @cable_changes = 0
+
         class << self
+          # Counts changes to any knob's list of cables, for what is kept
+          # about their sources (Session::Strip#cable_reads).
+          attr_accessor :cable_changes
+
           # Counts changes to any knob's own controller (cc:, bits:, a
           # stream it listens to): the controller layer keeps its list of
           # the sound's bindings until it moves (Controls::Layer).

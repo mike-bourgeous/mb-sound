@@ -25,8 +25,9 @@ module MB
         # (`update!`; a cable written in code is a map node instead).
         class Cable
           attr_reader :name, :source, :amount, :curve
-          # +wired+ is its number in the order its knob's cables were wired.
-          attr_accessor :defined, :wired
+          # +wired+ is its number in the order its knob's cables were wired,
+          # +knob+ the knob it is on.
+          attr_accessor :defined, :wired, :knob
 
           def initialize(name:, source:, amount:, curve:, defined: false)
             @name = name.to_sym
@@ -46,6 +47,8 @@ module MB
 
           # Switches it on or off, fading over the next span.
           def on=(v)
+            catch_up if v && !active?
+            Knob.cable_changes += 1
             @on = !!v
             @target = @on ? 1.0 : 0.0
           end
@@ -88,6 +91,7 @@ module MB
               t.inplace!
               t = (t * ramp).not_inplace!
               @level = @target
+              Knob.cable_changes += 1 if @level == 0 # (it reads no more)
             end
             out[true] = base
             case @curve
@@ -103,6 +107,37 @@ module MB
               (out * e).not_inplace!
             end
           end
+
+          # Reads its source from where that is now, after spans in which it moved
+          # nothing: it waited for its bar, was muted, or was out with an unwire
+          # or its sound.  Where another cable or a track reads the same LFO
+          # (`$l`, or a `$l * 0.5` made earlier), it would play it late, and
+          # after a second stop the player (Tee::BranchBufferOverflow).  Called
+          # between spans.  Only what nothing else reads now moves on
+          # (Session::Strip#read_now): a graph that plays has branches that
+          # wait for others on purpose (beside `.oversample`, `.with_buffer`),
+          # and other cables of the same source may rest too, or be gone.
+          # Without a knob in a Session nothing can say what is read, and
+          # nothing moves (a cable is brought up as it goes on its knob).
+          def catch_up
+            session = @knob&.session or return
+            catch_up_from(@source, session.read_now(except: self), {}.compare_by_identity)
+          end
+
+          # #catch_up for +node+ and what it is made from; +read+ holds the
+          # branches that something reads now.
+          def catch_up_from(node, read, seen)
+            return if seen[node] || !node.respond_to?(:sources)
+            seen[node] = true
+            if node.is_a?(Tee::Branch)
+              node.catch_up
+              node = node.owner_tee
+              # (what it is made from is up to date)
+              return if node.branches.any? { |b| read.key?(b.__id__) }
+            end
+            node.sources.each_value { |s| (s.is_a?(Array) ? s : [s]).each { |n| catch_up_from(n, read, seen) } }
+          end
+          private :catch_up_from
 
           # False: a broadcast cable moves the knob's own value, every
           # reader the same (Knob::MemberCable moves each member's).
@@ -149,8 +184,40 @@ module MB
           }
         end
 
+        # Adds the Tee branches that this knob's own cables read (not the
+        # voices' MemberCables, which are in their graphs) to +set+, an
+        # identity Hash: those of cables that are on (or fading), but not of
+        # +except+.  With +now+ (the Session's frame, between spans) only if
+        # the knob has been read up to there.
+        def cable_branches(set, now: nil, except: nil)
+          return set if @broadcast.nil? || (now && !cables_read_to?(now))
+
+          @broadcast.each { |c|
+            next if c.equal?(except) || !c.active?
+
+            [c.source, *c.source.graph].each { |n| set[n] = true if n.is_a?(Tee::Branch) }
+          }
+          set
+        end
+
+        # True if it has cables of its own and was read up to +frame+.
+        def cables_read_to?(frame)
+          !@broadcast.nil? && !@next_frame.nil? && @next_frame >= frame
+        end
+
+        # Brings the cables up to where their sources are (Cable#catch_up) if
+        # this knob missed spans before +frame+: it was gone from the Session
+        # (`untrack`, then `undo`).  Called between spans.
+        def catch_up_cables(frame)
+          @broadcast.each(&:catch_up) if @broadcast && @next_frame && @next_frame < frame
+        end
+
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
+          unless cable.member?
+            cable.knob = self
+            cable.catch_up
+          end
           # (listed before it goes into the voices: two wires of one source
           # for the same bar leave nothing of the second there, and a voice
           # being built on another thread finds it waiting or listed)
@@ -212,6 +279,7 @@ module MB
           return (remove_cable(cname) if now && cable(cname).equal?(now)) if state.nil?
 
           c, muted = state
+          c.catch_up unless c.member? || cable(cname).equal?(c)
           later = @lock.synchronize {
             other = cable(cname)
             raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless other.nil? || other.equal?(c)
@@ -239,6 +307,7 @@ module MB
           b = @cables&.reject(&:member?)
           @broadcast = b.nil? || b.empty? ? nil : b
           @span_frame = nil
+          Knob.cable_changes += 1
         end
 
         # +out+ (a span's value: a Float or a frozen buffer) moved by the
