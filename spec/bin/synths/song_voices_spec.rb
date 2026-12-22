@@ -51,10 +51,10 @@ RSpec.describe('bin/synths/song_voices.rb') do
     # The converted song's lead and its echo (the init voice then had no
     # library trim).
     [:square_pluck, 'the converted song\'s lead', {}, ->(d) { SV.song_voice_effect(d, :dotted_ping_pong) }, ->(clip) {
-      (SV.init_voice(clip, wave1: 0.67, wave2: 0.67, tune2: 0.07, mix: 0.5, cutoff: 2000.0, reso: 0.1, fenv: 1.0, release: 0.015, decay: 1.5, sustain: 0.0) * -10.0.db).ping_pong(3.n8, feedback: 0.66, wet: 0.7943).swap
+      (SV.init_voice(clip, wave1: 0.67, wave2: 0.67, tune2: 0.07, level1: 0.5, level2: 0.5, cutoff: 2000.0, reso: 0.1, fenv: 1.0, release: 0.015, decay: 1.5, sustain: 0.0) * -10.0.db).ping_pong(3.n8, feedback: 0.66, wet: 0.7943).swap
     }, 1, 0, nil],
     [:plain_strings, 'a converted song\'s strings', {}, nil, ->(clip) {
-      SV.init_voice(clip, wave1: 1.0, wave2: 1.0, tune2: 0.09, mix: 0.5, cutoff: 1500.0, reso: 0.05, fenv: 0.6, fdecay: 2.0, attack: 0.35, decay: 1.0, sustain: 0.85, release: 0.9) * -18.0.db
+      SV.init_voice(clip, wave1: 1.0, wave2: 1.0, tune2: 0.09, level1: 0.5, level2: 0.5, cutoff: 1500.0, reso: 0.05, fenv: 0.6, fdecay: 2.0, attack: 0.35, decay: 1.0, sustain: 0.85, release: 0.9) * -18.0.db
     }, 1, 0, nil],
     # Odile Farrant's trailer sketch (OdileTrailer.braam) in the library's
     # stadium.

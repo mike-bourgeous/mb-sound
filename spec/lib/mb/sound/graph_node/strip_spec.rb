@@ -55,6 +55,31 @@ RSpec.describe(MB::Sound::GraphNode::Strip, :aggregate_failures) do
     end
   end
 
+  # (K40, knobs fixes 3: a script folding `mix + 1` before reading `mix`
+  # and its printed code reading `mix` first built two graphs, so a set's
+  # document had other cells than its script)
+  it 'folds a strip whether or not something read it first, and both orders play the same samples' do
+    shape = ->(read_first) {
+      MB::Sound.rewind
+      live do
+        mix = 110.hz.sine * 0.3 + 165.hz.square * 0.2
+        early = mix * 2 if read_first
+        plus = mix + 1
+        early ||= mix * 2
+        [plus, early, plus + early]
+      end
+    }
+    a_plus, a_early, a = shape.(true)
+    b_plus, b_early, b = shape.(false)
+    [a_plus, b_plus].each do |p|
+      expect(p).to be_a(strip)
+      expect([p.levels, p.offset]).to eq([[0.3, 0.2], 1.0])
+    end
+    expect(a_early.source_node).to be_a(strip)
+    expect(b_early.source_node).to be_a(strip)
+    expect(samples(a)).to eq(samples(b))
+  end
+
   it 'builds a Mixer for a node wired twice, and outside the console' do
     live do
       a = 110.hz.saw

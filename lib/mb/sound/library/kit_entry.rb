@@ -67,7 +67,47 @@ module MB
 
           source, *rest = args
           merged = merge(MB::Sound::Drums::KitSettings.nest(entry.given.except(*OWN)), MB::Sound::Drums::KitSettings.nest(kwargs))
+          merged, inner = inner_paths(merged)
+          unless inner.empty?
+            c = MB::Sound::Session::Container.current
+            unless c
+              raise ArgumentError, "#{entry.head_path}.with(...) sets nodes inside its voices (#{inner.keys.join(', ')}), which a track holds for now: " \
+                                   "track :name, clip, #{entry.head_path}.with(...)"
+            end
+            c.override(inner)
+          end
           [source_for(entry, source), *rest, merged]
+        end
+
+        # [settings, inner] of nested kit +settings+: the voices' own
+        # settings for the drum machine, and the values its voices' nodes
+        # take by path ({ "kick/env/sustain" => 0.3 }: a voice's Hash
+        # holding a Hash, or a cable's or level's leaf, `"resonator.level"`),
+        # which a track's container places as cells
+        # (Session::Container#override; K40, knobs fixes 3: a set saving a
+        # kit track's edited inner cell as `with(kick: { env: { ... } })`
+        # wouldn't load).
+        def inner_paths(settings)
+          inner = {}
+          out = settings.to_h { |k, v|
+            next [k, v] unless v.is_a?(Hash)
+            own = {}
+            v.each do |s, x|
+              path = MB::Sound::Session::Name.join(k, s)
+              if x.is_a?(Hash) then Variants.flatten(path, x, inner)
+              elsif inner_setting?(s, x) then inner[path] = Variants.number(x, nil)
+              else own[s] = x
+              end
+            end
+            [k, own]
+          }
+          [out.reject { |_, v| v.is_a?(Hash) && v.empty? }, inner.transform_keys(&:to_s)]
+        end
+
+        # True for a voice's setting +s+ (value +x+) that is a path into its
+        # graph (see .inner_paths): a Hash, or a cable's or level's leaf.
+        def inner_setting?(s, x)
+          x.is_a?(Hash) || s.to_s.include?('.')
         end
 
         # +source+ with +entry+'s given transpose applied (the notes go to
@@ -209,7 +249,8 @@ module MB
         def normalize(entry, settings)
           settings = MB::Sound::Drums::KitSettings.nest(settings)
           if entry.family == :installed
-            extra = settings.keys - %i[tune transpose]
+            # (a voice's inner paths are the track's to place: .inner_paths)
+            extra = settings.reject { |_, v| v.is_a?(Hash) && v.all? { |st, x| inner_setting?(st, x) } }.keys - %i[tune transpose]
             unless extra.empty?
               raise ArgumentError, "#{entry.head_path} takes tune: only (got #{extra.map { |k| "#{k}:" }.join(', ')}; " \
                                    "#{entry.head_path}.tune(-3) pitches every drum)#{Library.suggest(extra.first, [:tune])}"
@@ -235,7 +276,9 @@ module MB
               raise ArgumentError, "#{entry.head_path} has no #{k.inspect} voice (voices: #{machine.names.join(', ')})#{Library.suggest(k, machine.names)}"
             end
             known = machine.voices[voice].defaults.keys + MB::Sound::Drums::Machine::COMMON_KNOBS
-            bad = v.keys - known
+            # (a path into the voice's graph, `kick: { env: { sustain: 0.3 } }`:
+            # its track's container checks it as it builds; .inner_paths)
+            bad = v.reject { |s, x| inner_setting?(s, x) }.keys - known
             unless bad.empty?
               raise ArgumentError, "The #{entry.head_path} #{voice.to_s.tr('_', ' ')} has no #{bad.first.inspect} setting " \
                                    "(settings: #{known.join(', ')})#{Library.suggest(bad.first, known)}"

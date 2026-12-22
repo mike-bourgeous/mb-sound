@@ -126,13 +126,13 @@ module MB::Sound
 
   # The square pluck's init voice settings (INIT_KNOBS names).
   SQUARE_PLUCK_INIT = {
-    wave1: 0.67, wave2: 0.67, tune2: 0.07, mix: 0.5, fm: 0.0, am: 0.0, sync: 0, cutoff: 2000.0, reso: 0.1, fenv: 1.0,
+    wave1: 0.67, wave2: 0.67, tune2: 0.07, level1: 0.5, level2: 0.5, fm: 0.0, am: 0.0, sync: 0, cutoff: 2000.0, reso: 0.1, fenv: 1.0,
     fdecay: 0.4, attack: 0.005, decay: 1.5, sustain: 0.0, release: 0.015, glide: 0.0,
   }.freeze
 
   # The plain strings' init voice settings.
   PLAIN_STRINGS_INIT = {
-    wave1: 1.0, wave2: 1.0, tune2: 0.09, mix: 0.5, fm: 0.0, am: 0.0, sync: 0, cutoff: 1500.0, reso: 0.05, fenv: 0.6,
+    wave1: 1.0, wave2: 1.0, tune2: 0.09, level1: 0.5, level2: 0.5, fm: 0.0, am: 0.0, sync: 0, cutoff: 1500.0, reso: 0.05, fenv: 0.6,
     fdecay: 2.0, attack: 0.35, decay: 1.0, sustain: 0.85, release: 0.9, glide: 0.0,
   }.freeze
 

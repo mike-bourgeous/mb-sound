@@ -161,6 +161,10 @@ module MB
           # lines change the tempo where they land (documents before
           # format 9, read as tempo: and tempo; see GraphIO::FORMAT)
           @old_tempo = false
+          # Whether a set's inner paths name cells by the rule before K40
+          # (documents before format 37: names, else call ordinals; see
+          # #legacy_tracks)
+          @legacy_paths = false
           # Whether scales without a root are fixed on the key at load
           # (documents before format 12, whose rootless scales didn't follow
           # the session key; see GraphIO::FORMAT)
@@ -409,6 +413,7 @@ module MB
           @inputs = {}
           Session.with_context(session: @session, **issuing_context) do
             bind_params
+            legacy_tracks(body) if @legacy_paths
             reopen_designed(body)
             # The header's clocks (after its knobs, which speeds may name)
             @document.clocks.each { |n, spec| @session.define_clock(n, spec[:base], speed: spec[:speed] || 1) }
@@ -433,11 +438,45 @@ module MB
             # take-friction-3, Arrangement::TrackKnobs.owning)
             owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
+            legacy_osc_levels if @legacy_paths
           end
           @document.knob_nodes = @knob_nodes
           @document.session = @session
           @loaded = true
           @document
+        end
+
+        # The init voice's crossfade `mix` (OSC1 0 .. OSC2 1) became two
+        # levels, level1 and level2 (his K18, 2026-12-20: "Give osc1 and
+        # osc2 independent gains"; format 37): a set before it with a
+        # track's `mix` knob line whose track has those levels turns them
+        # to 1 - mix and mix, and takes the old knob out.
+        def legacy_osc_levels
+          @document.params.each do |name, spec|
+            next unless spec[:knob]
+            nm = Session::Name[name]
+            next unless nm.parts.length == 2 && nm.leaf.to_s == 'mix'
+            l1 = Session::Name.join(nm.owner, :level1)
+            l2 = Session::Name.join(nm.owner, :level2)
+            next if @document.params.key?(l1) || @document.params.key?(l2)
+            next unless (m = @session.knob_named(name)) && @session.knob_named(l1) && @session.knob_named(l2)
+
+            v = m.latest_value.to_f
+            @session.turn(l1, 1.0 - v, smooth: 0)
+            @session.turn(l2, v, smooth: 0)
+            @session.forget_knobs([name])
+          end
+        end
+
+        # Marks every track's container of a set before format 37 as
+        # naming its inner cells by the rule before K40
+        # (Session::Container#legacy!), before anything builds.
+        def legacy_tracks(body)
+          body.each do |s|
+            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
+            arg = s.arguments&.arguments&.first
+            @session.container_track(arg.unescaped).legacy! if arg.is_a?(Prism::SymbolNode)
+          end
         end
 
         # Opens again the block tracks the set saved designed (`design :a`:
@@ -469,7 +508,11 @@ module MB
             cells = names.select { |n| n.start_with?(prefix) && n.delete_prefix(prefix).include?('/') }
             next if cells.empty?
             c = definitions ? @session.container_track(arg.unescaped) : @session.container_track!(arg.unescaped)
-            c.saved!(cells)
+            # (each line's `written:`, the code's number it was saved
+            # against: a cell whose code writes another number now keeps
+            # the code's, and the line is listed; K40 E)
+            written = cells.to_h { |n| [n, @document.params.dig(n.to_sym, :written)] }.compact
+            c.saved!(cells, written: written)
           end
         end
 
@@ -627,6 +670,7 @@ module MB
               @old_ring = !GraphIO.since?(version, :ring_all_typed_inputs)
               @old_shift = !GraphIO.since?(version, :clip_shift)
               @old_tempo = !GraphIO.since?(version, :tempo_live)
+              @legacy_paths = !GraphIO.since?(version, :route_paths)
               @old_scales = !GraphIO.since?(version, :following_scales)
               @old_names = !GraphIO.since?(version, :beat_family)
               @old_midi = !GraphIO.since?(version, :midi_one_based)
@@ -671,12 +715,12 @@ module MB
               raise error(node, 'knob needs a name and a value (knob :cut, (100.hz..8000.hz).at(800.hz))') unless name.is_a?(Symbol) && args.length == 2
               value, kwargs = unpack_ranged(node, name, value, kwargs)
               raise error(node, "knob #{name} needs a number or a unit value like 2400.hz (got #{value.inspect})") unless header_number?(value)
-              keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : [])
+              keys = Document::KNOB_KEYS + (@document.rack? ? Document::RACK_KNOB_KEYS : []) + (@document.kind == :set ? Document::SET_KNOB_KEYS : [])
               unknown = kwargs.keys - keys
               raise error(node, "unknown knob option#{'s' if unknown.length > 1} #{unknown.join(', ')} (#{keys.join(', ')}#{'; share: and follow: are for rack documents\' knobs' if (unknown & Document::RACK_KNOB_KEYS).any?})") unless unknown.empty?
               raise error(node, "#{name} is declared twice") if @document.params.key?(name)
               spec = begin
-                GraphNode::Knob::Spec.new(name: name, default: value, **kwargs.except(*Document::RACK_KNOB_KEYS))
+                GraphNode::Knob::Spec.new(name: name, default: value, **kwargs.except(*Document::RACK_KNOB_KEYS, *Document::SET_KNOB_KEYS))
               rescue ArgumentError => e
                 raise error(node, "knob #{name}: #{e.message}")
               end
@@ -906,6 +950,7 @@ module MB
             @fx_lambdas = nil
           end
           check_limits(node, MB::Sound, name, args, kwargs)
+          args, kwargs = legacy_paths(name, args, kwargs) if @legacy_paths
           b = node.block
           if b && !b.is_a?(Prism::BlockNode)
             raise error(b, "#{name} takes a literal block here")
@@ -980,6 +1025,25 @@ module MB
             raise
           rescue StandardError => e
             raise error(node, "#{name} raised #{e.class}: #{e.message}")
+          end
+        end
+
+        # The arguments of set command +name+ with the inner paths a set
+        # before format 37 (:route_paths) wrote by the rule before K40
+        # (:"a/env[1]/attack") as their routes now
+        # (Session::Container#translate, against the track's build): a
+        # `wire`, `assign`, or `turn` line's path (a turn's source knob
+        # too), and scene and section values by path.
+        def legacy_paths(name, args, kwargs)
+          tr = ->(p) {
+            next p unless p.is_a?(Symbol) && p.to_s.include?('/')
+            c = @session.container?(Session::Name[p].owner.to_sym)
+            c&.legacy? ? c.translate(p) : p
+          }
+          case name
+          when :wire, :assign, :turn then [args.map(&tr), kwargs]
+          when :scene, :section then [args, kwargs.transform_keys(&tr)]
+          else [args, kwargs]
           end
         end
 
