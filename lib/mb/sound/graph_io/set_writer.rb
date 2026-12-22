@@ -84,17 +84,20 @@ module MB
           rescue TrackProblems => e
             # (again without them: their knobs, clips, scene values, cables)
             @left_out = @left_out.merge(e.tracks)
+            @lost_code = e.code
             text
           end
         end
 
         # Raised by #text for tracks that can't be written, where they may be
-        # left out: +tracks+ is { name => why }.
+        # left out: +tracks+ is { name => why }, +code+ { name => the lines it
+        # could print }.
         class TrackProblems < StandardError
-          attr_reader :tracks
+          attr_reader :tracks, :code
 
-          def initialize(tracks)
+          def initialize(tracks, code)
             @tracks = tracks
+            @code = code
             super(tracks.keys.join(', '))
           end
         end
@@ -183,6 +186,7 @@ module MB
         # Sets up what #text and #piece_text share.
         def start_text
           @problems = []
+          @track_text = {}
           @track_problems = {} # (each a track's own: { name => [text] })
           @warnings = []
           @lit = GraphNode::Recipe::RubyWriter.new(nil)
@@ -221,7 +225,8 @@ module MB
           body.concat(meta_lines)
 
           if @leave_out && @problems.empty? && !@track_problems.empty? && (kept_tracks.keys - @track_problems.keys).any?
-            raise TrackProblems, @track_problems.to_h { |n, list| [n, list.map { |t| t.delete_prefix("track #{n.inspect}: ") }.uniq.join('; ').gsub(/\s+/, ' ')] }
+            why = @track_problems.to_h { |n, list| [n, list.map { |t| t.delete_prefix("track #{n.inspect}: ") }.uniq.join('; ').gsub(/\s+/, ' ')] }
+            raise TrackProblems.new(why, why.to_h { |n, _| [n, piece_lines(n)] })
           end
           @problems.concat(@track_problems.values.flatten)
           unless @problems.empty?
@@ -513,10 +518,18 @@ module MB
 
         def tracks(only: nil)
           routes = @session.route_definitions
-          kept_tracks.flat_map { |name, tr|
+          @arrangement.tracks.flat_map { |name, tr|
             next [] if only && name != only
-            tracks_own([name]) { track_lines(name, tr, routes) }
+            # (what could be printed of one without code: to mend by hand)
+            next (@lost_code || {}).fetch(name, []).flat_map { |l| l.lines(chomp: true) }.map { |l| "# #{l}".rstrip } if left_out?(name)
+            @track_text[name] = tracks_own([name]) { track_lines(name, tr, routes) }
           }
+        end
+
+        # Track +name+'s own clip and its line, as #tracks printed them.
+        def piece_lines(name)
+          own = track_clip(@arrangement.tracks[name])
+          (own ? @clip_lines[own] || [] : []) + @track_text.fetch(name, [])
         end
 
         # Track +name+'s lines (+tr+), its effect insert's variables first.

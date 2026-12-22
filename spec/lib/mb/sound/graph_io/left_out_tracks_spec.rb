@@ -58,8 +58,9 @@ RSpec.describe('saving a set without a track that has no code', :aggregate_failu
     expect { save!(s) }.to output(/song was saved WITHOUT track :lead, which can't be written as code: the proc block uses gain/).to_stderr.and output(/Saved song/).to_stdout
     text = File.read(file(:song))
     expect(text.lines.first).to match(/\A# LEFT OUT: track :lead is not in this file: it can't be written as code, the proc block uses gain/)
-    # (named only by the track that ducks to it)
-    expect(text.lines.drop(1).grep(/lead/).map(&:strip)).to eq(['}.duck(:lead, amount: 12.db)'])
+    # (named only by the track that ducks to it, and in its own code, a comment)
+    expect(text.lines.drop(1).grep(/lead/).map(&:strip)).to eq(['# only_lead = seq(E3, key: :c).n4.loop.named(:only_lead)', '# track(:lead, only_lead) { |c|', '}.duck(:lead, amount: 12.db)'])
+    expect(text).to include("#     v.hz.saw.lp4(900) * v.amp_env\n")
     expect(text).to include('scene :a, two: { clip: shared, cutoff: 900 }', 'mutes :both, :two', 'section :a, 2, two: { cutoff: 500 }', 'a 4, two: { cutoff: 700 }')
     expect(text).not_to include('mutes :alone')
 
