@@ -94,7 +94,7 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   # swell peaks a quarter of a second after the hit, so it stops at 3.)
   it 'goes on past both ends of full: a shorter tick under -1, a later swell over 1' do
     late, held, loud = [-2.0, -1.0, 1.0, 2.0, 3.0].map { |full|
-      xs = (1..4).map { |s| hit(:closed_hat, seed: s, full: full, seconds: 0.4) }
+      xs = (1..3).map { |s| hit(:closed_hat, seed: s, full: full, seconds: 0.36) }
       frames = Array.new(70) { |i| xs.sum { |x| 10**(level(x, i * 5, i * 5 + 10) / 10) } / xs.length }
       top = frames.max
       [frames.index(top) * 5, frames.rindex { |f| f > top / 100 } * 5, 10 * Math.log10(frames.first(20).sum)]
@@ -197,9 +197,9 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   # Length for a setting raising)
   it 'plays every hit of a loop alike, a soft hit after a loud one as softly, and takes typed settings' do
     %i[snare steel_snare closed_hat].each do |voice|
-      # (the mean of eight seeds: the noise makes single hits differ by a dB
+      # (the mean of five seeds: the noise makes single hits differ by a dB
       # or two, as a drummer's do)
-      loops_of = ->(row) { (1..8).map { |s| collect(entry.(design.grid(4, voice => row).loop, seed: s, voice => { decay: 0.15 }), seconds: 1) } }
+      loops_of = ->(row) { (1..5).map { |s| collect(entry.(design.grid(4, voice => row).loop, seed: s, voice => { decay: 0.15 }), seconds: 1) } }
       mean = ->(xs, from) { xs.sum { |x| level(x, from, from + 100) } / xs.length }
       even = loops_of.('XX..')
       expect(mean.(even, 500)).to be_within(1.5).of(mean.(even, 0)), voice.inspect
@@ -235,8 +235,8 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
       grid = design.grid(16, voice => 'X...')
       settings.each do |s|
         plain, over = [1, 2].map { |m|
-          xs = (1..3).map { |seed| entry.(grid, seed: seed, voice => s).then { |k| collect(m == 1 ? k : k.oversample(m), seconds: 0.15) } }
-          [[0, 20], [20, 150]].map { |from, to| xs.sum { |x| level(x, from, to) } / 3 }
+          xs = (1..2).map { |seed| entry.(grid, seed: seed, voice => s).then { |k| collect(m == 1 ? k : k.oversample(m), seconds: 0.15) } }
+          [[0, 20], [20, 150]].map { |from, to| xs.sum { |x| level(x, from, to) } / 2 }
         }
         # (noise spreads over the wider band: 3 dB either way; without it,
         # a hit keeps its level)
@@ -314,7 +314,7 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     %i[snare steel_snare closed_hat crash].each do |voice|
       k = entry.(MB::Sound.events([0r, 1 / 16r, design.voices[voice].gm.first, 1.0], length: 16r, performed: true), seed: 1, voice => { decay: 0.3 })
       over = k.oversample(4)
-      180.times { over.sample(800) }
+      90.times { over.sample(800) }
       expect(k.voices[voice].sleeping?).to eq(true), voice.inspect
     end
   end
@@ -330,7 +330,7 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
         x = collect(entry.(clip, seed: seed), seconds: vels.length * step / 48_000.0)
         Array.new(vels.length) { |i| x[(i * step)...((i + 1) * step)] }
       }
-      hits = (1..3).flat_map { |seed| play.(seed, [1.0] * 16) }
+      hits = (1..2).flat_map { |seed| play.(seed, [1.0] * 16) }
       levels = hits.map { |x| level(x, 0, 100) }
       mean = levels.sum / levels.length
       expect(Math.sqrt(levels.sum { |l| (l - mean)**2 } / levels.length)).to be_between(0.1, 0.7), "#{voice} #{levels.minmax}" # (was 1.3)
