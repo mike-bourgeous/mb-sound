@@ -24,7 +24,7 @@ module MB
       # - steel_snare (GM's electric snare, note 40): a higher, shorter
       #   steel snare, a design with more to turn;
       #   Both snares' +wash+ turns everything but the heads and the stick
-      #   up or down;
+      #   up or down, and +vary+ goes from steady hits to a looser player's;
       # - closed_hat, half_open_hat, open_hat, pedal_hat: one pair of
       #   cymbals, whose +full+ goes from a thin, clicky hat (-1) through a
       #   soft chick with a body behind it (0) to more body (1), and further
@@ -62,15 +62,16 @@ module MB
         # The noise under 1 kHz starts each hit the same (this seed's), so a
         # hit is as loud as its velocity says: a band 40 Hz wide holds one
         # level for 25 ms, most of a hit, and with new noise each time equal
-        # hits came out 6 to 8 dB apart.  BODY_FRESH of its power is new at
-        # every hit (about 1 dB of difference, as a drummer's).  The seeds
+        # hits came out 6 to 8 dB apart.  A share of its power is new at every
+        # hit: BODY_FRESH's first at +vary+ 0 (within about 2 dB), its second
+        # at 1 (about twice that, a looser player).  The seeds
         # are ones whose hit has the average of many (level, octaves, and
         # fall), all over the tune's range, and that ride evenly over the
         # hit before in a roll.
         BODY_SEEDS = { snare: 314, steel_snare: 726 }.freeze
         BODY_SAMPLES = 3600
         BODY_FADE = 1600
-        BODY_FRESH = 0.05
+        BODY_FRESH = [0.05, 0.25].freeze
 
         # A slower flutter on the steel snare's wires, and how much more than
         # the heads they answer a harder hit (velocity ** this).
@@ -133,6 +134,7 @@ module MB
             shell: [0.0..2.0, 1.0, nil, 'Level of the noise under 1 kHz, around the heads\' tones'],
             tick: [0.0..3.0, 1.0, nil, 'Level of the stick\'s click'],
             rattle: [0.0..0.8, RATTLE, nil, 'How grainy the wires are: 0 is smooth noise'],
+            vary: [0.0..1.0, 0.0, nil, 'How much equal hits differ: steady (0), or a looser player (1)'],
           },
           steel_snare: {
             tune: [120.0..500.0, 231.8, 'Hz', 'Pitch of the top head; the rest follow'],
@@ -149,6 +151,7 @@ module MB
             reso: [0.0..2.0, 1.0, nil, 'Level of the bottom head'],
             reso_tune: [-6.0..8.0, 0.0, 'semitones', 'Pitch of the bottom head against the top'],
             rattle: [0.0..0.8, RATTLE, nil, 'How grainy the wires are: 0 is smooth noise'],
+            vary: [0.0..1.0, 0.0, nil, 'How much equal hits differ: steady (0), or a looser player (1)'],
           },
           hat: {
             full: [-2.0..3.0, 0.0, nil, 'Half as long (-2), thin (-1), a soft chick with a body (0), more body (1), a swell (3)'],
@@ -208,13 +211,13 @@ module MB
         # What Hit +h+ plays table +name+'s settings at, each a number or a
         # node in the setting's unit (Drums.plain).  A number past its range
         # plays at the range's end, as does a node for the snares' tunes and
-        # the hats' +full+ (far out, those get 20 dB too loud); track knobs
+        # +vary+ and the hats' +full+ (far out, those get 20 dB too loud); track knobs
         # stay in range by themselves.
         def settings(h, name)
           SETTINGS.fetch(name).to_h { |k, (range, _, unit, _)|
             v = Drums.plain(h[k], unit)
             v = v.clamp(range.begin, range.end) if v.is_a?(Numeric)
-            v = v.aclip(range.begin, range.end) if !v.is_a?(Numeric) && (k == :full || k == :tune && unit == 'Hz')
+            v = v.aclip(range.begin, range.end) if !v.is_a?(Numeric) && (%i[full vary].include?(k) || k == :tune && unit == 'Hz')
             [k, v]
           }
         end
@@ -231,7 +234,7 @@ module MB
           longest = single.map { |m| m[2] }.max
           rest = h.t.resonate(single.map { |hz, amp, t| [hz / POWER_HZ, amp, t / longest] }, freq, decay: time * longest, normalize: false)
           pairs = split.map { |hz, amp, t, phase| h.t.ping(freq * (hz / POWER_HZ), decay: time * t, phase: phase + PING_PHASE) * amp }
-          body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, POWER_BODY, freq / POWER_HZ, burst(:snare)) }
+          body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, POWER_BODY, freq / POWER_HZ, burst(:snare), vary: k[:vary]) }
           wires = Drums.layer(Drums.scale(k[:wash], k[:wires])) { octaves(shaped_noise(:POWER_COLOR), SNARE_WIRE_STAGES.map { |s| stages(h, *s) }) * rattle(k[:rattle]) }
           h.mix(rest, *pairs, body, wires, click(h, :POWER_CLICK) * (k[:tick] * POWER_CLICK_GAIN))
         end
@@ -239,7 +242,7 @@ module MB
         # The steel snare on Hit +h+.
         def steel_snare(h, k)
           freq = h.pitched(k[:tune])
-          body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, STEEL_BODY, freq, burst(:steel_snare), buzz: k[:buzz]) }
+          body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, STEEL_BODY, freq, burst(:steel_snare), vary: k[:vary], buzz: k[:buzz]) }
           wires = Drums.layer(k[:wash]) {
             envs = SNARE_WIRE_STAGES.each_with_index.map { |(fast, fast_time, slow, slow_time, attack), i|
               tilt = tilted(k[:tone], i - 1)
@@ -324,17 +327,17 @@ module MB
         # +metal+'s modes (rows as CRASH_METAL's), narrow bands of noise
         # between them, and a wash of it under them.
         def crash(h, k, metal: CRASH_METAL)
-          low = h.pitched(Drums.exp2(k[:tune] / 12.0) * CRASH_METAL[0][0])
+          low = h.pitched(Drums.exp2(k[:tune] / 12.0) * CRASH_HZ)
           ring = Drums.layer(metal.empty? ? 0 : CRASH_LEVELS[:metal]) {
             burst = MB::Sound.noise * h.env(0.005, attack: 0.0005) * 0.25
             h.mix(*metal.each_slice(BANK).map { |rows|
-              burst.resonate(rows.map { |hz, *row| [hz / CRASH_METAL[0][0], *row] }, low, decay: k[:decay], beat: CRASH_BEAT, normalize: false)
+              burst.resonate(rows.map { |hz, *row| [hz / CRASH_HZ, *row] }, low, decay: k[:decay], beat: CRASH_BEAT, normalize: false)
             })
           }
           shimmer = Drums.layer(k[:wash] * CRASH_LEVELS[:shimmer]) {
             hiss = MB::Sound.noise
             h.mix(*CRASH_SHIMMER.map { |share, rise, freqs, amps|
-              hiss.filter_bank(freqs.map { |hz| low * (hz / CRASH_METAL[0][0]) }, width: 20.cents, gain: amps) *
+              hiss.filter_bank(freqs.map { |hz| low * (hz / CRASH_HZ) }, width: 20.cents, gain: amps) *
                 h.env(k[:decay] * share, attack: Drums.scale(k[:bloom], rise) + 0.002, curve: 50)
             })
           }
@@ -353,12 +356,13 @@ module MB
         # through narrow bands at the heads' own modes (times +scale+, a
         # number or node), under its two stages, the slow one's length times
         # +buzz+.  The fast one, the hit, is +burst+'s noise with a little
-        # new (BODY_FRESH); the slow one is new noise.
-        def body_noise(h, table, scale, burst, buzz: 1)
-          same = burst.play(trigger: h.t, number: 60, interpolation: :none, mips: false) * Math.sqrt(1 - BODY_FRESH)
+        # new, more by +vary+ (BODY_FRESH); the slow one is new noise.
+        def body_noise(h, table, scale, burst, vary: 0, buzz: 1)
+          share = vary * (BODY_FRESH[1] - BODY_FRESH[0]) + BODY_FRESH[0]
+          same = burst.play(trigger: h.t, number: 60, interpolation: :none, mips: false) * (1 - share)**0.5
           h.mix(*table.zip(SNARE_BODY_STAGES).map { |(freqs, amps, level), (fast, fast_time, slow, slow_time, attack)|
             fresh = MB::Sound.noise
-            hit, rest = [same + fresh * Math.sqrt(BODY_FRESH), fresh].map { |noise|
+            hit, rest = [same + fresh * share**0.5, fresh].map { |noise|
               noise.filter_bank(freqs.map { |f| scale * f }, width: 40.hz, gain: amps)
             }
             hit * (h.env(fast_time) * db(fast + level)) + rest * (h.env(buzz * slow_time, attack: attack) * db(slow + level))

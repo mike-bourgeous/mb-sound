@@ -160,10 +160,13 @@ module MB
 
         # --- The crash: a design (no recording's)
 
+        # The Hz its metal is tuned by (tune: 0 leaves its rows as written).
+        CRASH_HZ = 1574.3
+
         # Its metal: [Hz, amplitude, share of the decay, how many times
         # CRASH_BEAT Hz its double sits above it (nil: no double), the bloom's
         # share of its own ring (left out: it starts at the strike)].
-        CRASH_METAL = [
+        CRASH_ROWS = [
           [1574.3, 0.521, 0.982, 3], [1711.2, 0.552, 1.159, 1], [2015.6, 0.505, 1.107, 2], [2415.6, 0.541, 0.951, 3],
           [2557.9, 0.699, 1.006, 1, 0.0125], [2810.1, 0.533, 0.592, nil, 0.0223], [3066.6, 0.953, 0.683, 1, 0.0201],
           [3299.0, 0.617, 0.761, 2, 0.0187], [3453.5, 0.808, 0.661, nil, 0.022], [3696.9, 0.677, 0.867, 3, 0.0174],
@@ -201,6 +204,15 @@ module MB
           [15683.5, 0.324, 0.336, nil, 0.1218], [15736.5, 0.245, 0.305, nil, 0.1346], [15875.4, 0.215, 0.446, 1, 0.0928],
           [15943.5, 0.193, 0.364, 3, 0.1141],
         ].freeze
+
+        # The doubled rows that stand out of its tail as beating pairs, the
+        # loudest first, and how many of them it plays without: the two that
+        # sounded out of place.  8 leaves them all out, 0 none.
+        CRASH_PAIRS = [1711.2, 1574.3, 3696.9, 3865.6, 2015.6, 2557.9, 4264.6, 3299.0].freeze
+        CRASH_PAIRS_OUT = 2
+
+        # The rows it plays.
+        CRASH_METAL = CRASH_ROWS.reject { |hz, *| CRASH_PAIRS.first(CRASH_PAIRS_OUT).include?(hz) }.freeze
 
         # Thirty bands of noise 20 cents wide between the metal's tones, in
         # groups that fall together: [share of the decay, seconds to swell

@@ -164,7 +164,8 @@ bg :drums, kit(grid(16, kick: 'X..x..x...x..x..', snare: '....X.......X...', hat
 `L.kit.modeled` is a whole kit of drums that sound struck, built from
 measured tones and noise instead of samples.  Its hats have a knob,
 `full`, from thin and clicky (-1) to soft and full (1), and a little past
-both; `tune` and `wash` set a snare's pitch and how noisy it is.  Digits in
+both; `tune` and `wash` set a snare's pitch and how noisy it is, and
+`vary` (0 to 1) how much its hits differ from each other.  Digits in
 the snare row play the quiet ghost notes of a breakbeat.  The drums peak
 high, as real ones do; `softclip` rounds the peaks off:
 

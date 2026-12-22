@@ -652,8 +652,9 @@ module MB
         and noise, no samples: a deep `snare`, a brighter `steel_snare` (a
         grid's `electric_snare`), hats, a crash, and a deep kick, with the
         909's rim, clap, toms, and ride.  The snares' `tune` is their pitch
-        in Hz and `wash` their noise: `steel_snare: { tune: 309, wash: 0.8
-        }`.  The hats' `full` goes from thin and clicky (-1) to full and
+        in Hz, `wash` their noise, and `vary` how much equal hits differ, 0
+        steady to 1 a looser player: `steel_snare: { tune: 309, wash: 0.8,
+        vary: 0.5 }`.  The hats' `full` goes from thin and clicky (-1) to full and
         soft (1), and on to half as long (-2) and a swell (3): `closed_hat:
         { full: -1 }`.  `borrow :modeled, :snare` lends one drum.
 

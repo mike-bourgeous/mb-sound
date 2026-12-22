@@ -133,9 +133,10 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   # The maintainer picked this crash over one of 600 modes ("600 tones
   # basically turn into noise"), and asked for its beating pairs one at a
   # time: "isolate the tone pairs that were beating ... to figure out the
-  # actual frequency I'm hearing as out of place".
-  it 'rings the crash\'s doubled modes as beating pairs, and leaves out a row left out' do
-    rows = described_class::CRASH_METAL
+  # actual frequency I'm hearing as out of place".  Then he marked it good
+  # without the two loudest pairs, and without all eight.
+  it 'rings the crash without its two loudest beating pairs, the other doubled modes as pairs' do
+    rows = described_class::CRASH_ROWS
     pair = rows.find { |hz, *| hz == 1711.2 }
     only = ->(metal) {
       clip = MB::Sound.events([0r, 1 / 16r, 49, 1.0], length: 8r, performed: true)
@@ -155,6 +156,19 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     dips = Array.new(40) { |i| level(alone, 300 + i * 40, 340 + i * 40) + i * 0.04 * 60 / (pair[2] * 2.4) }
     expect(dips.max - dips.min).to be > 6
     expect(level(only.([]), 0, 100)).to be > -40 # (the noise alone)
+
+    out = described_class::CRASH_PAIRS.first(2)
+    expect(out).to contain_exactly(1574.3, 1711.2)
+    expect(described_class::CRASH_PAIRS.map { |hz| rows.assoc(hz)&.at(3) }).to all(be >= 1) # (each a doubled row)
+    expect(described_class::CRASH_METAL).to eq(rows.reject { |hz, *| out.include?(hz) })
+    clip = MB::Sound.events([0r, 1 / 16r, 49, 1.0], length: 8r, performed: true)
+    kit = collect(MB::Sound.kit(clip, seed: 1) { borrow :modeled, :crash, crash: { level: 1.0 } }, seconds: 2.5)
+    expect((kit - only.(described_class::CRASH_METAL)).abs.max).to eq(0)
+    # (both gone from the kit's crash, the next pair still there, and the
+    # rest at its pitch: about as loud over 2 kHz)
+    [1570..1582, 1706..1717].each { |range| expect(level(kit, 300, 1300, range) - level(all, 300, 1300, range)).to be < -8, range.to_s }
+    expect(level(kit, 300, 1300, 2013..2021) - level(all, 300, 1300, 2013..2021)).to be_within(1).of(0)
+    expect(level(kit, 0, 300, 2000..16_000) - level(all, 0, 300, 2000..16_000)).to be_within(0.2).of(0)
   end
 
   # The maintainer on the steel snare: "Knobs for the tuning and noise".
@@ -325,9 +339,9 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
   it 'plays equal snare hits equally loud, a softer one softer, and no two the same' do
     %i[snare steel_snare].each do |voice|
       note = design.voices[voice].gm.first
-      play = ->(seed, vels, step = 8000) {
+      play = ->(seed, vels, step = 8000, **settings) {
         clip = MB::Sound.events(*vels.each_with_index.map { |v, i| [i * step / 96_000r, 1 / 64r, note, v] }, length: 4r, performed: true)
-        x = collect(entry.(clip, seed: seed), seconds: vels.length * step / 48_000.0)
+        x = collect(entry.(clip, seed: seed, voice => settings), seconds: vels.length * step / 48_000.0)
         Array.new(vels.length) { |i| x[(i * step)...((i + 1) * step)] }
       }
       hits = (1..2).flat_map { |seed| play.(seed, [1.0] * 16) }
@@ -337,6 +351,19 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
       expect(levels.max - levels.min).to be < 3, voice.inspect # (was 6 to 8)
       expect(hits.map { |x| x.abs.max }.max).to be < 2.2, voice.inspect # (was up to 2.7)
       expect((hits[1] - hits[2]).abs.max).to be > 0.05 # (the noise is new)
+
+      # The maintainer marked both the steady hits and the looser ones good:
+      # +vary+ goes from one to the other, at the same mean level.
+      spread = [0, 1].map { |vary|
+        ls = (1..3).flat_map { |seed| play.(seed, [1.0] * 16, vary: vary) }.map { |x| level(x, 0, 100) }
+        m = ls.sum / ls.length
+        [m, Math.sqrt(ls.sum { |l| (l - m)**2 } / ls.length)]
+      }
+      expect(spread[1][1]).to be > spread[0][1] * 1.4, "#{voice} #{spread}"
+      expect(spread[1][1]).to be < 1.2, "#{voice} #{spread}"
+      expect(spread[1][0]).to be_within(0.4).of(spread[0][0]), voice.inspect
+      expect(play.(1, [1.0] * 2, vary: 0)).to eq(play.(1, [1.0] * 2)), voice.inspect
+      expect(play.(1, [1.0] * 2, vary: -3.0.constant).flat_map(&:to_a).any?(&:nan?)).to eq(false) # (held to its range)
 
       # (0.7 is 3 dB down, a ghost 0.3 10.5)
       soft = play.(4, [1.0, 0.7, 1.0, 0.7, 0.3, 1.0, 0.7, 0.3] * 2).map { |x| level(x, 0, 100) }.each_slice(8).to_a
