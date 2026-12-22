@@ -70,6 +70,14 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # recorded without an ordinal (one of the copies; the others have
     # keys): to investigate.
     [:ambient_harp, 'lowpass', :quality] => 'call key missing on a copy', [:ambient_koto, 'lowpass', :quality] => 'call key missing on a copy',
+    # An effect's settings are its section's knobs (:"lead/delay/delay",
+    # :"lead/ping_pong/spread"; live knobs M5), and the row of its `time:`
+    # binds as before; the node inside that reads one shows it a second
+    # time.  They go when the inspector lists sections.
+    [:jungle_flute, 'delay', :delay] => "a section's setting", [:funk_choir, 'delay', :delay] => "a section's setting",
+    [:funk_talkbox, 'delay', :delay] => "a section's setting", [:funk_talkbox, 'delay', :wet] => "a section's setting",
+    [:dnb_pluck, 'delay', :delay] => "a section's setting", [:dnb_pluck, 'delay', :wet] => "a section's setting",
+    [:window_rain, 'width', :amount] => "a section's setting",
   }.freeze
 
   # One bind line test-built per preset (each a full patch build, about
