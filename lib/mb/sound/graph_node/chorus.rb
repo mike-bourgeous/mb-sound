@@ -163,8 +163,8 @@ module MB
 
           # Each LFO's taps alternate left, right; stacked LFOs add at equal
           # power.
-          taps = wet_input.multitap(*times, interpolation: interpolation).to_a
-          line = taps[0].multitap_delay
+          line = MultitapDelay.new(wet_input, *times, interpolation: interpolation)
+          taps = line.taps
           cells.hand(:interpolation, interpolation) { |m| line.interpolation = m }
           tap_gain = Math.sqrt(1.0 / rates.length)
           # Both sides' hiss derive from one seed (seed: repeats them)

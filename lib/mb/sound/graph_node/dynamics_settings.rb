@@ -176,6 +176,12 @@ module MB
           param :order, 4, tier: :swap, description: 'How steep the split is'
         end
 
+        # :"x/bands/edge[0]".
+        module Bands
+          extend MB::Sound::Presettable
+          param :frequency, 1000.0, range: 20.0..16000.0, unit: 'Hz', role: :tone, description: 'Where two bands meet'
+        end
+
         # :"x/ride".
         module Ride
           extend MB::Sound::Presettable

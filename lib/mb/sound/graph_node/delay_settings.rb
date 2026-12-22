@@ -103,6 +103,17 @@ module MB
         param :input, :mono, range: %i[mono stereo], tier: :swap, description: 'Where the input goes: into both lines, or each side into its own'
       end
 
+      # The live settings of GraphNode#multitap: each tap's time and gain
+      # (:"lead/multitap/tap[1]/time"), and the loop's.
+      module MultitapSettings
+        extend MB::Sound::Presettable
+
+        param :time, 0.25, range: 0.001..4.0, unit: 's', clamp: false, role: :time, description: "The tap's delay time"
+        param :gain, 0.3, range: 0.0..1.0, role: :tone, description: 'How much of the tap comes back'
+        param :feedback, 0.5, range: 0.0..1.0, role: :tone, description: 'How much of the taps together comes back'
+        param :interpolation, :sinc, range: %i[linear cubic sinc], tier: :switch, role: :tone, description: 'How delays between samples are read'
+      end
+
       # The live settings of GraphNode#convolve (:"lead/convolve/mix"); what
       # shapes its impulse makes another one.
       module ConvolveSettings

@@ -65,3 +65,8 @@ SettingStates.example('MB::Sound::GraphNode::Reverb', 'reverb', after: true, lea
 SettingStates.example('MB::Sound::GraphNode::Reverb', 'reverb', after: true, leaves: ROOM_LEAVES, silent: { 'reverb/threshold' => 'the gate opens on every note' }) { |x|
   x.reverb(room_size: 0.3, decay: 0.4, mix: 0.4, gate: 0.033, lowpass: 5000.7)
 }
+SettingStates.example('MB::Sound::GraphNode::MultitapSettings', 'multitap', after: true, leaves: { 'multitap/tap[0]/time' => ECHO_LEAVES }, silent: { 'multitap/tap[1]/time' => 'it plays on the right' }) { |x| x.multitap(0.0323, 0.0213) }
+SettingStates.example('MB::Sound::GraphNode::MultitapSettings', 'multitap', after: true, leaves: %w[tap[0]/time tap[1]/time interpolation feedback].to_h { |n| ["multitap/#{n}", ECHO_LEAVES] }) { |x| x.multitap(0.0323, 0.0213, feedback: 0.5).mono }
+SettingStates.example('MB::Sound::GraphNode::MultitapSettings', 'multitap', after: true, leaves: %w[tap[0]/time tap[1]/time interpolation tap[0]/gain tap[1]/gain].to_h { |n| ["multitap/#{n}", ECHO_LEAVES] }) { |x| x.multitap(0.0323, 0.0213, feedback: [0.3, 0.2]).mono }
+SettingStates.example('MB::Sound::GraphNode::DynamicsSettings::Bands', 'bands', after: true) { |x| x.bands(210.3, 2503) { |a, b, c| [a, b * 0.3, c.softclip(0.1, 0.2)] } }
+SettingStates.example('MB::Sound::GraphNode::Phaser', 'phaser', after: true, leaves: { 'phaser/rate' => LFO_LEAVES }) { |x| x.phaser(:jet, spread: 0.2) }

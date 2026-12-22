@@ -404,24 +404,44 @@ module MB
         #     sig.multitap(150.ms, 400.ms, feedback: 0.6).to_a.sum                # one intensity knob
         def multitap(*delays, name: nil, initial_buffer: 1, interpolation: MB::Sound::DelayLine::DEFAULT_INTERPOLATION, smooth: nil, smoothing: nil, feedback: nil)
           smoothing = DelayMethods.smooth_keyword(smooth, smoothing, false)
-          unless feedback.nil? || feedback == false
-            raise ArgumentError, 'No delay taps were provided; give delay times (seconds, lengths, Durations, or graph nodes)' if delays.empty?
+          loops = !(feedback.nil? || feedback == false)
+          raise ArgumentError, 'No delay taps were provided; give delay times (seconds, lengths, Durations, or graph nodes)' if delays.empty?
 
-            return MB::Sound::GraphNode::DelayNetwork.new(
+          cells = EffectSection.new(MultitapSettings, :multitap, self)
+          room = [MB::Sound::Length.seconds(initial_buffer, sample_rate: sample_rate).to_f, DelayMethods.room(delays, 0)].max if cells.live?
+          keys = cells.members(:tap, :time, delays.length) { |i| i }
+          delays = delays.zip(keys).map { |d, k| cells.live_time(k, d) } if cells.live?
+          if loops
+            DelayMethods.tap_gains(feedback, delays.length) # (checks it)
+            gains = if !cells.live? then DelayMethods.tap_gains(feedback, delays.length)
+                    elsif feedback.is_a?(Array)
+                      cells.off(:feedback, 'each tap has its own')
+                      # (a tap at 0 or nil isn't fed back: it has no gain to turn)
+                      names = cells.members(:tap, :gain, delays.length) { |i| [:feedback, i] }
+                      feedback.zip(names).map { |g, k| g.nil? || g == 0 ? (cells.off(k, 'at 0 the tap is not fed back'); g) : cells.live(k, g) }
+                    else
+                      cells.off(:gain, 'feedback: is one number for all the taps')
+                      g = cells.live(:feedback, feedback)
+                      Array.new(delays.length, cells.derive(g) { |v| v.is_a?(Numeric) ? v.to_f / delays.length : v * (1.0 / delays.length) })
+                    end
+            taps = MB::Sound::GraphNode::DelayNetwork.new(
               inputs: [self],
               taps: delays.map { |d| [0, d] },
-              gains: [DelayMethods.tap_gains(feedback, delays.length)],
-              initial_buffer: initial_buffer, interpolation: interpolation, smoothing: smoothing
-            ).named(name).taps.then { |taps| Channels.new(taps) }
+              gains: [gains],
+              initial_buffer: room || initial_buffer, interpolation: interpolation, smoothing: smoothing
+            ).named(name)
+          else
+            %i[feedback gain].each { |n| cells.off(n, 'without feedback: the taps are played once') }
+            taps = MB::Sound::GraphNode::MultitapDelay.new(
+              self,
+              *delays,
+              initial_buffer: room || initial_buffer,
+              interpolation: interpolation,
+              smoothing: smoothing
+            ).named(name)
           end
-
-          MB::Sound::GraphNode::MultitapDelay.new(
-            self,
-            *delays,
-            initial_buffer: initial_buffer,
-            interpolation: interpolation,
-            smoothing: smoothing
-          ).named(name).taps.then { |taps| Channels.new(taps) }
+          cells.hand(:interpolation, interpolation) { |m| taps.interpolation = m }
+          cells.built(Channels.new(taps.taps))
         end
         alias multitap_delay multitap
 

@@ -58,6 +58,8 @@ module MB
           @given = {}
           @unplaced = []
           @handed = {}
+          @members = {}
+          @templates = [] # (params that stand for a list's members: #members)
           @here = nil
         end
 
@@ -149,6 +151,27 @@ module MB
           value
         end
 
+        # Declares setting +name+ of each of +count+ members of a list the call
+        # gives (a multitap's times), by the builder's param line for one:
+        # :"tap[1]/time", as a node class's `per: :tap` does.  +place+ says
+        # where the call has member +i+'s.  Returns their names.
+        def members(word, name, count, &place)
+          return [] unless live?
+          Declared.family_words << word.to_s
+          one = BuilderSection.declarations(builder).fetch(name)
+          keys = Array.new(count) { |i| :"#{word}[#{i}]/#{name}" }
+          keys.each_with_index do |key, i|
+            @members[key] = Declared::Declaration.new(
+              name: key, declaration: one.param, kind: one.kind, tier: one.tier, role: one.role, off: one.off, place: place.call(i),
+              reader: -> { setting(key) ? setting(key).declared_value : @values[key] }, writer: ->(node) { setting(key).read_from(node) },
+              description: one.description && "#{one.description} (#{word} #{i})", owner: builder, family: word, member: name, index: i
+            )
+          end
+          @templates << name
+          @here = nil
+          keys
+        end
+
         # #hand for a time a kernel reads once a block: seconds as a number, a
         # musical length as one (the block takes it so).
         def hand_time(name, value, &give)
@@ -204,11 +227,15 @@ module MB
 
         def given_nodes = super.merge(@given)
 
-        def offs = super.reject { |n, _| @handed.key?(n) }
+        # (a list's setting by its name alone says where its members are)
+        def offs
+          lists = @templates.to_h { |n| [n, "each has its own: #{@members.keys.select { |k| k.to_s.end_with?("/#{n}") }.join(', ')}"] }
+          super.reject { |n, _| @handed.key?(n) }.merge(lists)
+        end
 
         # The builder's declarations, as this call has them.
         def declared
-          @here ||= super.to_h { |n, d| [n, here(n, d)] }.freeze
+          @here ||= written_down.to_h { |n, d| [n, here(n, d)] }.freeze
         end
 
         # The recorded call +c+ with the turned times that the code wrote as
@@ -221,7 +248,7 @@ module MB
           values.each do |name, v|
             next if v == cell_of(name)&.cell&.written
             v = Session::Container.length(v) if cell_of(name).spec.param.type == :duration
-            place = @builder.param_settings(name)[:place]
+            place = written_down[name].place
             next kwargs[name] = v unless place.is_a?(Integer)
             # (`haas(level: 0.5)`: the arguments before it, then it)
             args << length_of(declared.keys[args.length]) while args.length < place
@@ -240,6 +267,10 @@ module MB
           give.call(v)
           @values[name] = v
         end
+
+        # The declarations as the builder's lines have them: every setting of
+        # the call, its lists' members among them.
+        def written_down = BuilderSection.declarations(@builder).except(*@templates).merge(@members)
 
         # The time setting +name+ holds, as the code would write it.
         def length_of(name)

@@ -138,7 +138,7 @@ module MB
         param :range, 4.0, range: 0.0..10.0, unit: 'octaves', role: :mod, description: 'Sweep width in octaves at depth 1'
         param :shape, :sine, range: SHAPES, description: 'LFO shape'
         param :phase, 0.0, range: 0.0..1.0, unit: 'cycles', description: "Left LFO's starting phase"
-        param :above, nil, range: 20.0..2000.0, unit: 'Hz', role: :tone, tier: :swap, description: 'Keeps the lows dry below this crossover (Linkwitz-Riley, 4th order)'
+        param :above, nil, range: 20.0..2000.0, unit: 'Hz', role: :tone, description: 'Keeps the lows dry below this crossover (Linkwitz-Riley, 4th order)'
         param :amount, 0.5, range: 0.0..1.0, role: :mod, tier: :swap, description: 'Light (0) to extreme (1): depth, mix, feedback, and stages together (0.5 the preset)'
         param :direction, nil, range: -4.0..4.0, role: :mod, tier: :swap, description: 'Barber pole: notches climbing (:up, > 0) or falling (:down, < 0) forever, the size scaling the speed'
         param :oscillate, nil, range: 0.0..15.0, role: :tone, description: 'Self-oscillating loop on one mode (0 the lowest notch with negative feedback; a fraction, a node, or a list); feedback past 1 whistles'
@@ -838,7 +838,6 @@ module MB
           above = options.key?(:above) ? options[:above] : preset_s[:above]
           cells ||= EffectSection.new(self, :phaser, input)
           if above
-            cells.off(:above, 'the crossover is built at it')
             # (the lows split off and kept dry; the phaser on the highs)
             return cells.built(crossover(input, above, preset, options.merge(above: nil), cells))
           end
@@ -847,6 +846,7 @@ module MB
             lanes: nil }.merge(preset_s)
           s.delete(:center) if options[:range].is_a?(Range) || options.key?(:pitch)
           s.merge!(options)
+          cells.off(:above, 'without above: there is no crossover') unless options.key?(:above)
           amount_settings(s) unless s[:amount].nil?
 
           shape = s[:shape]
@@ -1218,6 +1218,8 @@ module MB
             raise ArgumentError, "phaser above: is a crossover frequency in Hz below Nyquist (got #{frequency.inspect})"
           end
           lo, hi = input.bands(frequency.to_f)
+          edge = lo.outputs[0].builder_section
+          cells&.hand(:above, frequency.to_f) { |hz| edge.give(:'edge[0]/frequency', hz) }
           wet = build(hi, rate, cells: cells, **options)
           lows = lo.outputs
           outs = wet.outputs.each_with_index.map { |w, i|

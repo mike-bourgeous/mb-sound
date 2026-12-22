@@ -529,6 +529,15 @@ module MB
             nodes = splits.map { |s| s.outputs[b] }
             nodes.length == 1 ? nodes[0] : Channels.new(nodes)
           }
+          # (the section is on the bands, not on their sum: what the block
+          # makes of them keeps its own names)
+          cells = EffectSection.new(DynamicsSettings::Bands, :bands, self)
+          if cells.live?
+            cells.members(:edge, :frequency, frequencies.length) { |i| i }.each_with_index do |key, i|
+              cells.hand(key, splits[0].frequencies[i]) { |hz| splits.each { |s| s.retune(i, hz) } }
+            end
+            cells.built(Channels.new(splits.flat_map(&:outputs)))
+          end
           return band_nodes unless block_given?
 
           results = yield(*band_nodes)
@@ -600,6 +609,7 @@ module MB
             apply: ->(name, input, **options) { input.squeeze(name, **options) },
             code: ->(e) { "sig.squeeze(#{e.name.inspect})" }
 
+          param :frequency, 1000.0, range: 30.0..16000.0, unit: 'Hz', role: :tone, description: 'Where two bands meet'
           param :depth, 0.5, range: 0.0..1.0, role: :mix, description: 'How much of the squeezed sound is mixed in'
           param :time, 1.0, range: 0.1..10.0, curve: :exp, role: :time, description: 'Scale on every attack and release'
           param :upward, 1.0, range: 0.0..1.0, role: :level, description: 'How much quiet sounds are raised'
@@ -661,7 +671,9 @@ module MB
           time = cells.live(:time, time)
           ratio = ->(amount, full) { 1.0 / (1.0 - amount * (1.0 - 1.0 / full)) }
           squeezed = []
+          edges = nil
           out = bands(*split) { |*bs|
+            edges = bs[0].outputs[0].builder_section
             bs.each_with_index.map { |b, i|
               s = settings[:bands][i]
               b.compress(
@@ -673,6 +685,10 @@ module MB
               ).tap { |c| squeezed << c.outputs[0].builder_section }
             }
           }
+          cells.members(:split, :frequency, 2) { |i| [:split, i] }.each_with_index do |key, i|
+            f = split[i]
+            cells.hand(key, f.respond_to?(:oscillator_frequency) ? f.oscillator_frequency : f) { |hz| edges.give(:"edge[#{i}]/frequency", hz) }
+          end
           bands_of = settings[:bands]
           cells.hand(:upward, upward) { |v| squeezed.each_with_index { |sec, i| sec.give(:upward_ratio, ratio.(v, bands_of[i][:up_ratio])) } }
           cells.hand(:downward, downward) { |v| squeezed.each_with_index { |sec, i| sec.give(:ratio, ratio.(v, bands_of[i][:down_ratio])) } }
