@@ -155,6 +155,18 @@ module MB
             end
           end
 
+          # Sets +node+ and what it reads to +rate+, for a node there about
+          # to read it in a graph that plays (a live change inside
+          # `.oversample`), as a region sets its inputs when it is built:
+          # branches of nodes read elsewhere too are pinned, so those keep
+          # their rate.  Returns +node+.
+          def at_rate(node, rate)
+            return node if !node.respond_to?(:sample_rate=) || node.sample_rate == rate
+
+            pin_rates([node]) { node.sample_rate = rate }
+            node
+          end
+
           # A count of branches added to and removed from every Tee, for
           # callers that cache something derived from Tee#branches (see
           # Synth#boundary).
@@ -321,7 +333,11 @@ module MB
 
             raise BranchDestroyedError, "Branch #{index} has been destroyed." unless @reader
 
-            return resampler.sample(count) if @rate && @rate != @tee.sample_rate
+            if @rate && @rate != @tee.sample_rate
+              buf = resampler.sample(count)
+              @given += buf.length if buf
+              return buf
+            end
 
             @tee.internal_sample(self, count)
           end
@@ -366,6 +382,7 @@ module MB
             return if rate == @rate
 
             @rate = rate
+            @tee.start_with_others(self) if @resampler.nil? && resampled?
             Plan.changed(self)
           end
 
@@ -389,6 +406,13 @@ module MB
             @tee.unread(self)
           end
 
+          # The source's frames its Tee has read from what this branch gives
+          # next on: those unread, and those its resampler has taken and not
+          # given yet (it reads ahead for its filter).
+          def lag
+            unread + (@resampler && resampled? ? @taken - (@given * @resampler_from / @rate).round : 0)
+          end
+
           # The number the Tee's source held for the buffer this branch last
           # read (GraphNode::Held), or nil: the source moved, isn't a
           # settable value, or this branch's last buffer isn't the source's
@@ -402,7 +426,9 @@ module MB
 
           # For internal use by RateReader.
           def internal_raw_sample(count)
-            @tee.internal_sample(self, count)
+            buf = @tee.internal_sample(self, count)
+            @taken += buf.length if buf
+            buf
           end
 
           private
@@ -415,6 +441,7 @@ module MB
               mode = @tee.original_source.is_a?(Constant) ? :libsamplerate_zoh : Resample::DEFAULT_MODE
               @resampler = Resample.new(upstream: RateReader.new(self), sample_rate: @rate, mode: mode)
               @resampler_from = from
+              @taken = @given = 0
             end
             @resampler
           end
@@ -527,6 +554,7 @@ module MB
           Tee.branch_changes += 1
 
           @branches << branch
+          start_with_others(branch)
           if (made = Thread.current[:mb_sound_tee_new_branches])
             made[branch] = true
           end
@@ -541,6 +569,19 @@ module MB
           Plan.changed(@original_source, structure: :branch) unless @original_source.equal?(@source)
 
           branch
+        end
+
+        # For internal use: puts the new +branch+ where the furthest of the
+        # others at its rate is, not where the source is: a resampled one has
+        # read ahead (Branch#lag).
+        def start_with_others(branch)
+          return unless @buffered && @branches.any? { |b| !b.equal?(branch) && b.resampled? }
+
+          lag = @branches.filter_map { |b| b.lag if !b.equal?(branch) && b.sample_rate == branch.sample_rate && !b.reader.overflowed? }.min
+          return if lag.nil? || lag > @cbuf.buffer_size
+
+          branch.reader.close
+          branch.reader = @cbuf.reader(lag)
         end
 
         # For internal use by Branch#destroy.

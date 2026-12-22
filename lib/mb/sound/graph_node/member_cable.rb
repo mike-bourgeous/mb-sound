@@ -612,6 +612,7 @@ module MB
 
           # (makes parameter +at+ ([node, name]) read +value+)
           def write(at, value)
+            Tee.at_rate(value, at[0].sample_rate) # (as #prepare_lane's)
             Recipe.quietly { at[0].instance_exec(value, &at[0].declared.fetch(at[1]).writer) }
           end
 
@@ -645,6 +646,7 @@ module MB
             l.pressures = pressures(l.followers, stream, synth)
             l.node, l.pname = at
             l.old = replaced(at)
+            Tee.at_rate(m, node.sample_rate) # (its voice may be inside `.oversample`)
             l
           end
 
@@ -682,6 +684,7 @@ module MB
           # lane asleep, or its plan rebuilding after an unwire).
           def commit_lane(l, follow: true, inside: [])
             at = place(l, inside) or return l.amount.release!
+            Tee.at_rate(l.map, at[0].sample_rate) # (the voice's region may have set its rate since)
             l.rendered = l.synth&.rendered_frames
             l.synth&.follow_lane(l.stream.index, l.followers, l.root[0])
             start_pressure(l)

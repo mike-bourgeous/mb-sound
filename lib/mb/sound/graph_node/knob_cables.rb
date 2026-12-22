@@ -161,7 +161,7 @@ module MB
           begin
             cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
           rescue StandardError
-            # (refused by a voice, inside `.oversample`: left listed, it
+            # (refused by a voice: left listed, it
             # went into the voices as the track's code was run again)
             @lock.synchronize {
               @cables = (@cables || []).reject { |c| c.equal?(cable) }

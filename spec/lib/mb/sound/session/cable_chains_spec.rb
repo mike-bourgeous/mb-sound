@@ -346,17 +346,24 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       MB::Sound.seed(1)
       s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
       @sessions << s
-      voice = ->(rate) { proc { |v| e = v.amp_env(0.01, 0.2, 0.3, 0.05); v.hz.saw.lp4(700) * (rate == 1 ? e : e.oversample(rate)) * 0.3 } }
-      run(s) { track(:lead, events([0r, 1/8r, 45, 0.4], [1/4r, 1/8r, 52, 0.9], length: 1/2r).loop) { |c| c.synth(voices: 2, seed: 3, &voice.(2)) }; bg :lead }
+      voice = proc { |v| v.hz.saw.lp4(700) * v.amp_env(0.01, 0.2, 0.3, 0.05) * 0.3 }
+      run(s) { track(:lead, events([0r, 1/8r, 45, 0.4], [1/4r, 1/8r, 52, 0.9], length: 1/2r).loop) { |c| c.synth(voices: 2, seed: 3, &voice) }; bg :lead }
       300.times.map { |i|
         if i == 40 && refused
-          2.times { expect { run(s) { wire :"lead/amp_env/decay", :velocity, 0.3 } }.to raise_error(ArgumentError, /another rate/) }
+          # (the third voice it comes to; none refuses by itself any more)
+          asked = 0
+          allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:follow!).and_wrap_original do |original, node|
+            raise ArgumentError, 'refused' if (asked += 1) % 3 == 0
+
+            original.call(node)
+          end
+          2.times { expect { run(s) { wire :"lead/amp_env/decay", :velocity, 0.3 } }.to raise_error(ArgumentError, 'refused') }
           k = s.knob_named(:"lead/amp_env/decay")
           expect(k.cables).to be_empty
           expect(s.knob_named(:"lead/amp_env/decay/velocity.amount").instance_variable_get(:@state_mirrors) || []).to be_empty
           expect(s.container_track(:lead).synths.flat_map { |y| (y.instance_variable_get(:@followers) || []).compact.flatten }).to be_empty
         end
-        run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3, &voice.(1)) } } if i == 80
+        run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3, &voice) } } if i == 80
         s.process_buffer[0].dup
       }
     }

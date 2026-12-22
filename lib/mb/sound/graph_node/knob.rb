@@ -489,7 +489,7 @@ module MB
           # Knob::MemberCable).  The knob stops holding for plans meanwhile
           # (Knob#follows_begin), so every block calls #plan_param.
           def follow!(node)
-            raise ArgumentError, "#{name}: a reader at another rate can't follow a cable yet" if @rate
+            raise ArgumentError, "#{name}: a reader at #{sample_rate} Hz can't follow a node at #{node.sample_rate}" if node.sample_rate != sample_rate
             @follow = node
             @held = nil
             self
@@ -508,7 +508,7 @@ module MB
           # (see #follow!: the followed node's samples, the reader's own
           # frames kept counting)
           private def follow_read(count)
-            next_frame_for(count)
+            next_frame_for(@rate ? [(count * @knob.sample_rate / @rate).round, 1].max : count)
             @held = nil
             @follow.sample(count)
           end

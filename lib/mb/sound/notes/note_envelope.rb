@@ -251,19 +251,24 @@ module MB
             Length.seconds(time, sample_rate: @sample_rate).to_f == 0
 
           role = self.class.segment_role(names.index(segment), release_node)
+          # (made at the controller's rate, then read at this envelope's:
+          # they differ in a live change inside `.oversample`.  A product
+          # sets what it reads to its first input's rate, and so moved the
+          # controller, for all that read it, to the time's)
           factor = @notes.public_send(GM_TIMES.fetch(role))
+          rate = factor.sample_rate
           node = case time
                  when Numeric
-                   GmTime.new(factor, time.to_f, sample_rate: @sample_rate)
+                   GmTime.new(factor, time.to_f, sample_rate: rate)
                  when Length
                    return time if time.respond_to?(:node) && time.node # node lengths stay unscaled
-                   GmTime.new(factor, Length.seconds(time, sample_rate: @sample_rate).to_f, sample_rate: @sample_rate)
+                   GmTime.new(factor, Length.seconds(time, sample_rate: @sample_rate).to_f, sample_rate: rate)
                  else
                    return time unless time.respond_to?(:sample)
-                   time * factor
+                   GraphNode::Tee.at_rate(time, rate) * factor
                  end
 
-          @gm_nodes[segment] = node
+          @gm_nodes[segment] = GraphNode::Tee.at_rate(node, @sample_rate)
           node
         end
 
