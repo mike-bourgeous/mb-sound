@@ -195,6 +195,9 @@ module MB
           }
         end
 
+        # (a builder's settings are its own to show, chebyshev's amounts)
+        def param_info = @follows ? super.except(*@follows[0].map(&:setting)).freeze : super
+
         def follow_settings(count)
           settings, curve, was = @follows
           now = settings.map { |s|

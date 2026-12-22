@@ -118,6 +118,10 @@ module MB
 
         def held_value = @held
 
+        # What it is worked out from, where that is one thing (for panels:
+        # Traversable.what_it_reads), or nil.
+        def reads = @inputs.length == 1 ? @inputs[0] : nil
+
         # This block's number while its sources rest, else its samples.
         def plan_param(count)
           if @nodes
