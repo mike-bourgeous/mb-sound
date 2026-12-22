@@ -27,6 +27,7 @@ require_relative 'session/sounds'
 require_relative 'session/containers'
 require_relative 'session/routes'
 require_relative 'session/voice_lanes'
+require_relative 'session/shared_lane'
 require_relative 'session/old_names'
 require_relative 'session/copies'
 require_relative 'session/container_printer'
@@ -867,7 +868,7 @@ module MB
             pending&.kind == :bg && pending.graph ? pending : nil
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes) if follows || old
+          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found) if follows || old
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?

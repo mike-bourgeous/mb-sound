@@ -340,6 +340,23 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
   end
 
+  # (`.sensitivity(0.3..2.7)`, a sound of the library pack, was refused: its
+  # declaration put the code's number in a range that stopped at 2)
+  it "reaches an envelope's velocity peaks wherever the code wrote them" do
+    # (in dB, a peak under -60 dB plays as -60)
+    [[0..1, :db, -60.0..12.0], [-1.0..1.0, :linear, -1.0..4.0], [0.3..2.7, :linear, 0.0..4.0], [0.3..6.0, :linear, 0.0..6.0], [-12.db..3.db, :db, -60.0..12.0], [-70.db..20.db, :db, -60.0..20.0]].each do |range, scale, reach|
+      s = playing(nil, patch: ->(v) { v.hz.saw.lp4(900) * v.amp_env(0.01, 0.1, 0.5, 0.1).sensitivity(range, scale: scale) })
+      %i[low high].zip([range.begin, range.end]).each do |name, wrote|
+        k = s.knob_named(:"x/amp_env/velocity_#{name}")
+        wrote = scale == :db ? [wrote.to_f, 0.001].max : wrote.to_f
+        expect(k.latest_value).to be_within(1e-6).of(wrote), "#{range} #{name}: #{k.latest_value}"
+        ends = [k.spec.range.begin, k.spec.range.end].map { |x| scale == :db ? 20 * Math.log10(x) : x }
+        expect(ends[0]).to be_within(1e-3).of(reach.begin)
+        expect(ends[1]).to be_within(1e-3).of(reach.end)
+      end
+    end
+  end
+
   it 'loads a format 37 set of a unison with every copy where it was' do
     s = playing(:unison)
     run(s) { turn :'x/lp4[3]/resonance', 0.1 }

@@ -76,11 +76,12 @@ module MB
         # (SoundEdits#landing_turn).  +clip+ is the clip the graph it starts
         # was built for (Session#built_clip).  +knob+ is the knob a turn moves
         # or a cable leaves: its name may be another's by the time it lands, or
-        # nobody's.  +container+ is the sound whose graph a start (or an undo
-        # of one) plays (Sounds).
+        # nobody's.  +cable+ is the member cable a `wire` line's change lands,
+        # prepared for it: canceled with it (#drop_queued).  +container+ is the
+        # sound whose graph a start (or an undo of one) plays (Sounds).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob, :container,
+          :reissued, :sound, :clip, :knob, :cable, :container,
           keyword_init: true
         )
 
@@ -241,8 +242,8 @@ module MB
           seqs = seqs.map { |s| s.respond_to?(:seq) ? s.seq : s }
           @render_lock.synchronize {
             cancelled = @changes.select { |c| seqs.include?(c.seq) }
-            @changes -= cancelled
-            cancelled.map { |c| c.entry = @journal.add(c.entry.with(status: :cancelled)) }
+            drop_queued(cancelled)
+            cancelled.map(&:entry)
           }
         end
 
@@ -258,12 +259,22 @@ module MB
             own, mine = list.partition { |c| c.entry&.source == :set }
             # (what lands with a start goes with it)
             mine += @changes.select { |c| landing?(c) && mine.any? { |x| x.equal?(c.follows) } }
-            @changes -= mine
-            mine.each { |c| c.entry = @journal.add(c.entry.with(status: :cancelled)) }
+            drop_queued(mine)
             [mine, own]
           }
           push_step(label, [], [], cancelled: cancelled) unless cancelled.empty?
           [cancelled.reject { |c| landing?(c) && c.subject != subject }.map(&:entry), kept.map(&:entry)]
+        end
+
+        # Takes +list+ out of the queue, canceled: every cancel passes here
+        # (an undo's, a `cancel`'s, a superseded start's).  Called with
+        # @render_lock held.
+        private def drop_queued(list)
+          @changes -= list
+          list.each do |c|
+            c.entry = @journal.add(c.entry.with(status: :cancelled))
+            c.cable&.cancel!
+          end
         end
 
         # Runs the block under the render lock (between buffers), e.g. to

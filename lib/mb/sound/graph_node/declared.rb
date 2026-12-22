@@ -212,6 +212,13 @@ module MB
           @family_words ||= Set.new
         end
 
+        # Goes up with each declaration, so what a class has gathered from its
+        # superclasses is gathered again (ClassMethods#declared).
+        def self.version = @version ||= 0
+
+        # Called where a class declares something.
+        def self.declaring! = @version = version + 1
+
         # Every class that declares parameters (for guards and sweeps).
         def self.classes
           @classes ||= []
@@ -263,7 +270,7 @@ module MB
               return declare_family(name, declaration, kind: :param, role: role, tier: tier, off: off, description: description,
                                     read: read, write: write, place: place, per: per, count: count, deliver: deliver, options: options)
             end
-            own_declared[name] = Declaration.new(
+            declare_own name, Declaration.new(
               name: name, declaration: declaration, kind: :param, tier: tier, role: role, off: off,
               reader: read || default_reader(name), writer: write || default_writer(name), description: description,
               options: options, place: place, owner: self, aliases: aliases, deliver: deliver, pace: pace
@@ -288,7 +295,7 @@ module MB
               return declare_family(name, declaration, kind: :option, role: role, tier: tier, off: nil, description: description,
                                     read: read, write: write, place: place, per: per, count: count, deliver: true, options: options)
             end
-            own_declared[name] = Declaration.new(
+            declare_own name, Declaration.new(
               name: name, declaration: declaration, kind: :option, tier: tier, role: role, off: nil,
               reader: read || default_reader(name), writer: write, description: description, options: options, place: place, owner: self, prepare: prepare
             )
@@ -313,16 +320,32 @@ module MB
           # Families are apart (#declared_families): their members depend
           # on the node (GraphNode::Declared#declared).
           def declared
-            (superclass.respond_to?(:declared) ? superclass.declared : {}).merge(own_declared)
+            v, all = @all_declared
+            return all if v == Declared.version
+            all = (superclass.respond_to?(:declared) ? superclass.declared : {}).merge(own_declared).freeze
+            @all_declared = [Declared.version, all].freeze
+            all
           end
 
           # The families of this class and its superclasses ({ [family,
           # setting] => Family }).
           def declared_families
-            (superclass.respond_to?(:declared_families) ? superclass.declared_families : {}).merge(own_families)
+            v, all = @all_families
+            return all if v == Declared.version
+            all = (superclass.respond_to?(:declared_families) ? superclass.declared_families : {}).merge(own_families).freeze
+            @all_families = [Declared.version, all].freeze
+            all
           end
 
           private
+
+          # Keeps this class's declaration +name+ (a class gathers again once
+          # it is there: Declared.version).
+          def declare_own(name, declaration)
+            own_declared[name] = declaration
+            Declared.declaring!
+            declaration
+          end
 
           def note_declares
             Declared.classes << self unless Declared.classes.include?(self)
@@ -332,6 +355,7 @@ module MB
             raise ArgumentError, "param #{name.inspect}, per: #{per.inspect} needs count: (a Proc giving how many) and read:" unless count && read
             Declared.family_words << per.to_s
             own_families[[per, name]] = Family.new(owner: self, word: per, member: name, declaration: declaration, count: count, read: read, **settings)
+            Declared.declaring!
           end
 
           def own_families
@@ -400,8 +424,11 @@ module MB
         # The value parameter +name+ holds as written: a number, or a node
         # (a knob's reader, an LFO, a Tee branch of either).
         def declared_value(name)
-          instance_exec(&declared.fetch(name).reader)
+          value_of_declared(declared.fetch(name))
         end
+
+        # #declared_value for a declaration of this node's at hand.
+        def value_of_declared(d) = instance_exec(&d.reader)
 
         # Makes the node read +node+ (a cell's reader) for parameter +name+
         # from its next block on, and remembers +cell+ (the GraphNode::Knob)
@@ -412,8 +439,14 @@ module MB
         # +length+ says whether the cell holds a tempo length in the sound
         # being built, where its Spec doesn't say so yet
         # (Session::SoundEdits#sound_spec).
-        def attach_cell(name, cell, node = cell.get_sampler, length: nil)
-          d = declared.fetch(name)
+        def attach_cell(name, cell, node = nil, length: nil)
+          attach_declared(declared.fetch(name), cell, node, length: length)
+        end
+
+        # #attach_cell for declaration +d+ of this node's (+node+ nil: a
+        # reader of the cell, made only where the setting reads one).
+        def attach_declared(d, cell, node = nil, length: nil)
+          name = d.name
           raise ArgumentError, "#{graph_node_name}'s #{name} is an option: it takes no cell" unless d.writer
           if d.deliver?
             Internal.yielding_to_render { instance_exec(&d.prepare) } if d.prepare
@@ -425,11 +458,16 @@ module MB
           # made, so the node still prints as written, `env(0.002, 0.3, 0,
           # 0.2)`, not with `.set_time(:attack, knob(...))` chains; ux-test of
           # live knobs M3, friction 6 and bug 3)
+          node ||= cell.get_sampler
           Recipe.quietly { instance_exec(Declared.length_seconds(cell, node, length), &d.writer) }
           (@declared_cells ||= {})[name] = cell
           Plan.changed(self) if defined?(Plan) && Plan.respond_to?(:changed)
           self
         end
+
+        # The cell a container attached to parameter +name+, or nil (#cell_of
+        # finds the code's own knobs too).
+        def attached_cell(name) = @declared_cells&.[](name)
 
         # The cells that hand this node their values (Declaration#deliver?).
         def delivered_cells

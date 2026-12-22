@@ -35,6 +35,16 @@ module MB
             @st[0] = 0 if fading?
           end
 
+          # Ends a fade at once: nothing reads this while its voice sleeps,
+          # so there is no sound to fade, and the fade would be heard on the
+          # note that wakes it instead.
+          def settle!
+            return unless fading?
+
+            @level = @target
+            mirror(@knob.plan_param_state)
+          end
+
           # Copies the amount knob's plan state (Knob#begin_span, #end_span):
           # read in C as the knob is while on, 0 while off, in Ruby while
           # it fades.
@@ -108,6 +118,14 @@ module MB
         # +structure: :follow+); once no plan reads the old reader the knob
         # holds for plans again (#fused?).
         #
+        # Cables on one knob nest, each lane's map nodes in the order of the
+        # knob's cables, the first outermost, the last on the knob: a chain
+        # from the lane's own parameter (Lane#root).  A cable finds its
+        # place in the chain as it lands, and one taken out leaves what is
+        # inside it where it was (#place, #detach!), so cables come and go
+        # in any order (two-cables-1: unwiring the first of two silenced
+        # the second).
+        #
         # It lives in the knob's cables (Knob#cables) beside the broadcast
         # ones (Cable), so COMPARE switches it off, REVERT removes it, and
         # `update!` keeps it, as for those; it never moves the knob's own
@@ -123,7 +141,12 @@ module MB
           # +kept+ lists the Tee branches the writer dropped that the old
           # plan may still read (Tee.keeping_destroyed), destroyed once it
           # doesn't (Retiring).
-          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept)
+          # +root+ is the voice's own [node, parameter name] the cables'
+          # chain starts from; +node+ and +pname+ are the place in the chain
+          # where +map+ went (the cable's before it, once there is one).
+          # +followers+ are the source's Notes nodes (see #commit_lane), and
+          # +pressures+ two of them (#pressures).
+          Lane = Struct.new(:node, :pname, :old, :map, :amount, :stream, :rate, :synth, :rendered, :plan, :kept, :followers, :pressures, :root)
 
           # Per-note sources a member cable takes by name, each a method of
           # a lane's Notes (velocity, key tracking in octaves from C4, poly
@@ -140,15 +163,20 @@ module MB
           # (a SOURCES key), +amount+ its amount knob, +curve+ :linear,
           # :pitch, or :db, +lanes+ a callable returning [node, param name,
           # the lane's note stream, its sample rate] for each lane's node
+          # (+builds+: a callable returning the ids of the builds there are)
           # to wire (see #attach!).
-          def initialize(knob:, name:, word:, amount:, curve:, lanes:)
+          def initialize(knob:, name:, word:, amount:, curve:, lanes:, builds: nil)
             @knob = knob
             @name = name.to_sym
             @word = word.to_sym
             @amount = amount
             @curve = curve
             @lanes_of = lanes
+            @builds_of = builds
+            @builds = nil # (those looked in: #new_builds?)
             @lanes = nil
+            @prepared = nil # (built lanes that wait to land: #prepare!)
+            @lock = Mutex.new # (@prepared: a build may add to it)
             @on = true
             @muted = false
             @defined = false
@@ -186,7 +214,10 @@ module MB
           # amount kept) or on.
           def on=(v)
             @on = !!v
-            @lanes&.each { |l| l.amount.on = @on }
+            @lanes&.each do |l|
+              l.amount.on = @on
+              l.amount.settle! if asleep?(l)
+            end
           end
 
           def amount_value
@@ -197,6 +228,9 @@ module MB
           def source_text = @word.inspect
 
           def attached? = !@lanes.nil?
+
+          # True while its lanes are built and wait to land.
+          def prepared? = !@prepared.nil?
 
           # The lanes wired (see Lane).
           def lanes = @lanes || []
@@ -216,19 +250,82 @@ module MB
           # follow cost +37% a block at 16 and 32 voices and made 30
           # objects a lane a block, a minor GC every ~100 blocks; this one
           # +17-30% and about none).
-          def prepare!(fade_in: true, locked: nil)
-            @prepared = prepare_all(fade_in)
-            plan_lanes(@prepared, locked) if locked
-            @prepared.length
+          #
+          # With +again+ (a canceled change issued again), the landing adds
+          # the lanes missing here: the voices there are now may be out of
+          # the set, or a build that doesn't play, and others come back with
+          # an undo before the bar.  (Those built from now on come through
+          # #prepare_more, also while the cable lands.)
+          def prepare!(fade_in: true, locked: nil, again: false)
+            @builds = @builds_of&.call
+            list = prepare_all(fade_in)
+            plan_lanes(list, locked) if locked
+            @lock.synchronize {
+              @prepared = list
+              @again = again
+            }
+            @knob.cable_waiting(self)
+            list.length
           end
 
-          def attach!(fade_in: true)
+          # Lets go of the lanes prepared for a landing that won't come: the
+          # change was canceled.  (Until then every voice built went on
+          # getting lanes for it, and each lane's amount cost time in every
+          # block.)
+          def cancel!
+            list = @lock.synchronize {
+              was = @prepared
+              @prepared = nil
+              was
+            }
+            list&.each { |l| l.amount.release! }
+            @knob.cable_done(self)
+            self
+          end
+
+          # Prepares one more lane while the cable waits to land (a voice
+          # built meanwhile: a track's code run again before the bar), and
+          # returns it; nil if the cable has landed or the node doesn't
+          # read the knob.
+          def prepare_more(node, pname, stream, rate, synth)
+            return nil unless @prepared
+
+            l = prepare_lane(node, pname, stream, rate, notes_for(stream, rate), false, synth) or return nil
+            added = @lock.synchronize {
+              next unless @prepared
+
+              @builds |= [synth.__id__] if @builds
+              @prepared << l
+            }
+            return l if added
+
+            l.amount.release! # (landed or canceled meanwhile)
+            nil
+          end
+
+          # Puts the lanes' map nodes in their places: after the cables on
+          # the knob now, before those of +inside+ (cables listed after this
+          # one: an undo puts one back among others).
+          def attach!(fade_in: true, inside: [])
             return self if @lanes
 
-            list = @prepared || prepare_all(fade_in)
-            @prepared = nil
-            @lanes = []
-            list.each { |l| commit_lane(l) }
+            list = @lock.synchronize {
+              was = @prepared
+              @prepared = nil
+              @lanes = []
+              was
+            }
+            list = @again && list && new_builds? ? list + prepare_all(fade_in, except: list) : list || prepare_all(fade_in)
+            @knob.cable_done(self)
+            list.each do |l|
+              commit_lane(l, inside: inside)
+            rescue StandardError
+              # (nothing of it stays in the voices, nor of the lanes to come)
+              list.each { |x| x.amount.release! }
+              l.synth&.unfollow_lane(l.stream.index, l.followers)
+              detach!
+              raise
+            end
             # (the lanes whose old reader follows the map node: #fused?)
             @watched = @lanes.select { |l| l.old.is_a?(Reader) }
             @prev_frame = nil
@@ -260,6 +357,13 @@ module MB
           # any more, or never will: Session::SoundEdits#prune_cable_voices):
           # their graph is left as it is.  Call with the render lock held.
           def keep_lanes
+            # (those prepared for a landing to come: #prepare_more)
+            left = @lock.synchronize {
+              keep, gone = (@prepared || []).partition { |l| yield l }
+              @prepared = keep unless gone.empty?
+              gone
+            }
+            left.each { |l| l.amount.release! }
             return unless @lanes
             gone = @lanes.reject { |l| yield l }
             return if gone.empty?
@@ -272,8 +376,9 @@ module MB
 
           # Takes the map nodes out: each lane fades to the knob's value
           # over a span (the plan running now keeps the map node until the
-          # worker's rebuild lands), then reads the knob again.  Call with
-          # the render lock held.
+          # worker's rebuild lands), then reads the knob again, or the next
+          # cable's map node inside this one's.  Call with the render lock
+          # held.
           #
           # What the writer replaces or drops (an envelope time's GM scaling
           # node around the map node, and its branch of the controller's
@@ -287,12 +392,16 @@ module MB
             retiring = []
             list.each do |l|
               l.amount.on = false
+              l.amount.settle! if asleep?(l)
               l.amount.release!
-              next unless l.node.declared_value(l.pname).equal?(l.map)
+              l.synth&.unfollow_lane(l.stream.index, l.followers)
+              at = chain(l) { |v| v.equal?(l.map) } or next
 
-              kept = Tee.keeping_destroyed {
-                Plan.changes_as(:follow, l.node) { Recipe.quietly { l.node.instance_exec(@knob.get_sampler, &l.node.declared.fetch(l.pname).writer) } }
-              }
+              l.node, l.pname = at
+              inner = l.map.base
+              inner = @knob.get_sampler unless cable_map?(inner)
+              kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node) { rewire(l, at, inner) } }
+              hand_over(l, kept)
               retiring << [l, kept] unless kept.empty?
             end
             retire(retiring)
@@ -442,44 +551,198 @@ module MB
             found
           end
 
-          # (every lane's new nodes, one fresh Notes per lane)
-          def prepare_all(fade_in)
+          # (true while nothing reads lane +l+'s node: its voice, or the
+          # layer of it that the node is in, sleeps)
+          def asleep?(l) = !!l.synth&.asleep?(l.stream.index, l.root[0])
+
+          # Has lane +l+'s Synth keep the branches of controllers that its
+          # node read (+kept+) and those it reads instead in step until a
+          # plan is rebuilt (Synth#follow_handover).
+          def hand_over(l, kept)
+            old = kept.select { |b| GraphNode.climb_tee_tree(b).is_a?(MB::Sound::Notes::Node) }
+            return if l.synth.nil? || old.empty?
+
+            l.synth.follow_handover(l.stream.index, l.root[0], old, branches_of(l.root[0], old.map(&:owner_tee)))
+          end
+
+          # The branches of +tees+ that +node+ reads through what scales
+          # its parameters (NoteEnvelope#gm_time).
+          def branches_of(node, tees)
+            found = []
+            list = node.sources.values
+            4.times do
+              list = list.flat_map { |n|
+                found << n if n.is_a?(Tee::Branch) && tees.any? { |t| t.equal?(n.owner_tee) }
+                n.is_a?(Tee::Branch) ? [n.owner_tee] : (n.respond_to?(:sources) && !n.is_a?(MB::Sound::Notes::Node) ? n.sources.values : [])
+              }
+            end
+            found
+          end
+
+          # (every lane's new nodes, one fresh Notes per lane; not those of
+          # the lanes in +except+)
+          def prepare_all(fade_in, except: [])
+            have = except.to_h { |l| [[l.root[0].__id__, l.root[1]], true] }
             notes = {}.compare_by_identity
             @lanes_of.call.filter_map { |node, pname, stream, rate, synth|
+              next if have.key?([node.__id__, pname])
+
               prepare_lane(node, pname, stream, rate, (notes[stream] ||= notes_for(stream, rate)), fade_in, synth)
             }
           end
 
+          # (true unless every build of the sound there is now was there as the
+          # lanes were prepared, or gave its own since: looking again takes
+          # the render thread 3-5 ms at 8 voices)
+          def new_builds? = @builds.nil? || !(@builds_of.call - @builds).empty?
+
           # (a Notes of its own on a lane's note stream: the lane's own
           # source nodes may be fused in its plan, where a second reader
-          # would advance their stream twice)
-          def notes_for(stream, rate) = MB::Sound::Notes.new(stream, sustain: false, sample_rate: rate)
+          # would advance their stream twice).  Its channel-wide nodes (the
+          # channel pressure in :aftertouch) are the lane's own too: from
+          # the stream's shared nodes a cable got the node an unwired one
+          # had left behind, if the garbage collector hadn't run since
+          # (gc-exact-1), and a Tee among lanes that sleep apart falls out
+          # of step.
+          def notes_for(stream, rate)
+            MB::Sound::Notes.new(stream, sustain: false, sample_rate: rate).own_controls
+          end
+
+          # (true for a map node a live cable on this knob made)
+          def cable_map?(node) = node.is_a?(MapNode) && !node.live_cable.nil? && node.live_cable.knob.equal?(@knob)
+
+          # The place ([node, parameter name]) in lane +l+'s chain of cables
+          # (see the class description) whose value the block accepts, from
+          # its root inward, or nil once a value is no cable's map node.
+          def chain(l)
+            at = l.root
+            loop do
+              v = value_at(at)
+              return at if yield(v)
+              return nil unless cable_map?(v)
+
+              at = [v, :base]
+            end
+          end
+
+          # Where this cable's map node goes in lane +l+'s chain: after the
+          # cables there, before those of +inside+; nil if the voice's
+          # parameter no longer reads the knob, or this cable is there
+          # already (a build that ended as the cable landed: its lanes came
+          # through #add_lane, and are in the list #attach! makes too).
+          def place(l, inside = [])
+            return nil if chain(l) { |v| cable_map?(v) && v.live_cable.equal?(self) }
+
+            at = chain(l) { |v| !cable_map?(v) || inside.any? { |c| c.equal?(v.live_cable) } }
+            v = value_at(at)
+            cable_map?(v) || Declared.knob_of(v).equal?(@knob) ? at : nil
+          end
+
+          # What parameter +at+ ([node, name]) reads: a cable's map node
+          # itself where it is read through a Tee (an envelope's sustain, a
+          # filter's drive, a glide's time), else the value as it is.
+          def value_at(at)
+            v = at[0].declared_value(at[1])
+            m = GraphNode.climb_tee_tree(v)
+            cable_map?(m) ? m : v
+          end
+
+          # Has parameter +at+ of lane +l+ read +value+ (see
+          # Synth#rewire_lane).
+          def rewire(l, at, value)
+            return write(at, value) unless l.synth
+
+            l.synth.rewire_lane(l.stream.index, at[0]) { write(at, value) }
+          end
+
+          # (makes parameter +at+ ([node, name]) read +value+)
+          def write(at, value)
+            Recipe.quietly { at[0].instance_exec(value, &at[0].declared.fetch(at[1]).writer) }
+          end
+
+          # The node lane +l+'s map node takes the place of at +at+: the
+          # reader the running plan reads there, or another cable's map node.
+          def replaced(at)
+            node = at[0]
+            old = value_at(at)
+            return old if cable_map?(old)
+
+            reader = GraphNode.climb_tee_tree(old)
+            # (a parameter that keeps the knob itself: the reader its own
+            # nodes read it through follows the map node instead)
+            reader.equal?(@knob) ? inner_reader(node) || reader : reader
+          end
 
           # (a lane's new nodes; nil for a node that doesn't read the knob)
           def prepare_lane(node, pname, stream, rate, notes, fade_in, synth = nil)
-            old = node.declared_value(pname)
-            return nil unless Declared.knob_of(old).equal?(@knob)
+            l = Lane.new(nil, nil, nil, nil, nil, stream, rate, synth)
+            l.root = [node, pname]
+            at = place(l) or return nil
 
             src = notes.public_send(SOURCES.fetch(@word))
             ar = AmountReader.new(@amount, on: @on, fade_in: fade_in && @on)
             m = MapNode.new(src, base: @knob, amount: ar, curve: @curve)
             m.container_path = Session::Name.join(@knob.name, @name)
-            reader = GraphNode.climb_tee_tree(old)
-            # (a parameter that keeps the knob itself: the reader its own
-            # nodes read it through follows the map node instead)
-            reader = inner_reader(node) || reader if reader.equal?(@knob)
-            Lane.new(node, pname, reader, m, ar, stream, rate, synth)
+            m.live_cable = self
+            l.map = m
+            l.amount = ar
+            l.followers = [src, *src.graph(include_tees: true)].grep(MB::Sound::Notes::Node).uniq
+            l.pressures = pressures(l.followers, stream, synth)
+            l.node, l.pname = at
+            l.old = replaced(at)
+            l
           end
 
-          # (puts a prepared lane's map node in its reader's place)
-          def commit_lane(l, follow: true)
+          # [an :aftertouch cable's channel pressure node, the one its voice
+          # reads itself (`v.pressure`)], or nil (found off the render
+          # thread, for #start_pressure).
+          def pressures(followers, stream, synth)
+            own = followers.find { |n| n.is_a?(MB::Sound::Notes::Pressure) } or return nil
+            voices = synth&.lane_graphs&.[](stream.index)&.find { |n| n.is_a?(MB::Sound::Notes::Pressure) && n.stream.equal?(own.stream) && !n.equal?(own) }
+            voices && [own, voices]
+          end
+
+          # Has the cable start at the pressure held now where its voice
+          # reads that itself.
+          def start_pressure(l)
+            own, voices = l.pressures
+            own.start_from(voices) if own && l.synth.reads?(l.stream.index, voices)
+          end
+
+          # (puts a prepared lane's map node in its place in the lane's chain
+          # of cables: found again here, since others may have landed or gone
+          # since it was prepared)
+          #
+          # The source starts reading here, where its lane is now, not where
+          # its stream was when it was built (gc-exact-1).  Before, a cable
+          # built for a later bar, or while the render thread went on,
+          # played its source late by the wait for as long as it was wired;
+          # and one wired again after an unwire started where the unwired
+          # one had stopped, unless the garbage collector had taken that
+          # one's readers by then.
+          #
+          # Where the lane is: its Synth's own time (Synth#stream_time),
+          # never what some reader of its stream says; and the Synth keeps
+          # the source there while nothing reads it (Synth#follow_lane: the
+          # lane asleep, or its plan rebuilding after an unwire).
+          def commit_lane(l, follow: true, inside: [])
+            at = place(l, inside) or return l.amount.release!
             l.rendered = l.synth&.rendered_frames
-            write = -> { Recipe.quietly { l.node.instance_exec(l.map, &l.node.declared.fetch(l.pname).writer) } }
+            l.synth&.follow_lane(l.stream.index, l.followers, l.root[0])
+            start_pressure(l)
+            l.amount.settle! if asleep?(l)
+            v = value_at(at)
+            unless l.node.equal?(at[0]) && (v.equal?(l.old) || GraphNode.climb_tee_tree(v).equal?(l.old) || v.equal?(@knob))
+              l.node, l.pname = at
+              l.old = replaced(at)
+              write([l.map, :base], l.old) if cable_map?(l.old)
+            end
+            put = -> { rewire(l, at, l.map) }
             if !l.old.is_a?(Reader)
-              # (no reader to follow with: the regions computing the node
-              # run unfused, reading the map node, until the worker's
-              # rebuild lands)
-              Plan.changes_as(:inputs, l.node, &write)
+              # (no reader to follow with, or going in before another
+              # cable: the regions computing the node run unfused, reading
+              # the map node, until the worker's rebuild lands)
+              Plan.changes_as(:inputs, l.node, &put)
             elsif follow
               # The plan running now keeps running, fused, with the cable:
               # the old reader passes the map node on, and what the writer
@@ -492,10 +755,11 @@ module MB
               # render thread (`wire :"lead/decay", :velocity, 0.5` on the
               # init voice: a 29 ms block).
               l.old.follow!(l.map)
-              l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &write) }
+              l.kept = Tee.keeping_destroyed { Plan.changes_as(:follow, l.node, &put) }
+              hand_over(l, l.kept)
               l.kept = nil if l.kept.empty?
             else
-              write.call
+              put.call
               Plan.changed(l.node)
             end
             @lanes << l

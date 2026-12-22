@@ -38,8 +38,9 @@ RSpec.describe('live knobs M5: filters, shaping, and mixing, printed and saved',
 
   def cells(s) = s.container?(:x).entries.filter_map { |p, e| [p, e.knob.latest_value] if e.knob&.cell }.to_h
 
+  # (a third of them every day, all in the slow tier)
   FILTER_EXAMPLES.each_with_index do |e, i|
-    it "#{e.holder} (#{e.key}, #{i})", render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
+    it "#{e.holder} (#{e.key}, #{i})", slow: i % 3 != 0, render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
       code = SettingStates.code(e)
       make = ->(_) { MB::Sound.track(:x, SettingStates::RIFF.call, &code) }
       s, still = played(1, &make)

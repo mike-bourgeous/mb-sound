@@ -54,8 +54,9 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
     expect(apart).to be < share * [loaded.abs.max, 0.05].max, "#{what}: the code printed sounds #{apart} from the set saved\n#{printed}"
   end
 
+  # (a third of them every day, all in the slow tier)
   EFFECT_EXAMPLES.each_with_index do |e, i|
-    it "#{e.holder} (#{e.key}, #{i})", render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
+    it "#{e.holder} (#{e.key}, #{i})", slow: i % 3 != 0, render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
       make = track(SettingStates.code(e))
       s, = played(1, &make)
       list = s.container?(:x).entries.filter_map { |p, x| [p, x.knob.spec, x.knob.cell.written] if x.knob&.cell && p.to_s.match?(%r{\A#{Regexp.escape(e.key)}/((tap|edge|split)\[\d\]/)?[^/]+\z}) }

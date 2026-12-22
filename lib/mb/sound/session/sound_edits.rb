@@ -258,11 +258,8 @@ module MB
           n = 0
           n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
           cname = n == 0 ? word : "#{word}[#{n}]"
-          aname = Name.join(k.name, "#{cname}.amount")
-          m = [8.0, amt.abs].max
-          decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
-          had = knob_named(aname)
-          amount_knob = knob(aname, nil, own: k.sound, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
+          had = knob_named(Name.join(k.name, "#{cname}.amount"))
+          amount_knob, param = cable_amount_knob(k, cname, amt, curve)
           src = source
           if source.respond_to?(:sample_rate) && source.sample_rate.to_f != k.sample_rate
             src = source.resample(k.sample_rate) rescue source
@@ -270,12 +267,8 @@ module MB
           cable = GraphNode::Knob::Cable.new(name: cname, source: src, amount: amount_knob || amt, curve: curve)
           command("wire #{path.inspect}") {
             knob_change(k, start_time, { value: center }) { |kn, f, _| kn.set(center, frame: f) } if center
-            note_made_knobs([aname]) unless had
-            before = k.cables_state
-            change(:wire_param, k.name, start_time, data: { cable: cname, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
-            # (the state before and this cable: the change may have added
-            # it already, and redo! put it back twice; knobs fixes 3)
-            note_undo_extra(k, before, before + [[cable, true, false, false]])
+            note_made_knobs([amount_knob.name]) if amount_knob && !had
+            land_cable(k, cable, start_time, { cable: cname, amount: amt, curve: curve }, kept: amount_knob, param: param)
           }
           Name.join(k.name, cname)
         end
@@ -305,25 +298,72 @@ module MB
           n = 0
           n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
           cname = n == 0 ? word.to_s : "#{word}[#{n}]"
-          aname = Name.join(k.name, "#{cname}.amount")
-          m = [8.0, amt.abs].max
-          decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
-          had = knob_named(aname)
-          amount_knob = knob(aname, nil, own: k.sound, param: MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve]))
-          cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k))
+          had = knob_named(Name.join(k.name, "#{cname}.amount"))
+          amount_knob, param = cable_amount_knob(k, cname, amt, curve)
+          cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k), builds: cable_builds(k))
           if cable.prepare!(locked: method(:with_render_lock)) == 0
-            forget_knobs([aname]) unless had
+            forget_knobs([amount_knob.name]) if amount_knob && !had
             raise ArgumentError, "wire #{path.inspect}, #{word.inspect}: no voice reads #{path.inspect} directly (a per-note source patches into a track's voices)"
           end
           command("wire #{path.inspect}") {
-            note_made_knobs([aname]) unless had
-            before = k.cables_state
-            change(:wire_param, k.name, start_time, data: { cable: cname, source: word, amount: amt, curve: curve }) { |_t| k.add_cable(cable) }
-            # (the state before and this cable: the change may have added
-            # it already, and redo! put it back twice; knobs fixes 3)
-            note_undo_extra(k, before, before + [[cable, true, false, false]])
+            note_made_knobs([amount_knob.name]) if amount_knob && !had
+            land_cable(k, cable, start_time, { cable: cname, source: word, amount: amt, curve: curve }, kept: amount_knob, param: param)
           }
           Name.join(k.name, cname)
+        rescue StandardError
+          cable&.cancel! # (nothing waits for a line that failed)
+          raise
+        end
+
+        # [the amount knob of a cable named +cname+ on knob +k+ (nil if the
+        # name is taken), its declaration over a range for +amt+ if the knob
+        # is one an earlier cable of that name left (else nil: a new one has
+        # it already; see #land_cable)].
+        def cable_amount_knob(k, cname, amt, curve)
+          aname = Name.join(k.name, "#{cname}.amount")
+          m = [8.0, amt.abs].max
+          decl = curve == :linear ? MB::Sound::Param.value_range(:amount, amt)[0] : (-m..m).at(amt)
+          param = MB::Sound::Param.declare(aname, decl, unit: { pitch: 'oct', db: 'dB' }[curve])
+          kept = knob_named(aname)
+          kept && !kept.implicit ? [kept, param] : [knob(aname, nil, own: k.sound, param: param), nil]
+        end
+
+        # The amount knob an earlier cable left, as the undo of a `wire` line
+        # sees it (#note_undo_extra; states are [declaration, KnobState]):
+        # back at its old amount and range as the old cable comes back, not
+        # at the next bar as an undone turn would be.
+        KeptAmount = Struct.new(:restore) do
+          def restore_undo_state(state) = restore.call(*state)
+        end
+
+        # Queues the change that adds +cable+ to knob +k+, in the command
+        # of a `wire` line.  Where an earlier cable of this name left its
+        # amount knob (+kept+: one unwired at a later bar, #unwire_param), that takes the
+        # new amount's declaration (+param+), and its value as the cable
+        # lands: before, `wire path, :velocity, 0.7.oct`, `unwire`, and `wire path,
+        # :velocity, 0.9.oct` played 0.7.
+        def land_cable(k, cable, start_time, data, kept: nil, param: nil)
+          before = k.cables_state
+          amount = data[:amount]
+          if param
+            mode, value = kept.state_at(@frame)
+            restore = ->(decl, state) {
+              kept.respec(param: decl) # (first: the value is limited to its range)
+              restore_knob(kept.name, state, kept)
+            }
+            note_undo_extra(KeptAmount.new(restore), [kept.spec.param, Knobs::KnobState.new(mode: mode, value: value)], [param, Knobs::KnobState.new(mode: :hold, value: amount)])
+            # (now, not at the landing: a `turn` of it after this line, in
+            # one at_bar block, is checked against it)
+            kept.respec(param: param)
+          end
+          c = change(:wire_param, k.name, start_time, data: data, knob: k) { |_t|
+            k.add_cable(cable) # (first: refused, it leaves the amount alone)
+            kept.set(amount, frame: @landing_frame || @frame, smooth: 0) if param # (from its first sample, as a new cable's)
+          }
+          c.cable = cable if c.is_a?(Changes::Change)
+          # (the state before and this cable: the change may have added it
+          # already, and redo! put it back twice; knobs fixes 3)
+          note_undo_extra(k, before, before + [[cable, true, false, false]])
         end
 
         # [[knob, cable], ...] of the live cables on the knobs named under
@@ -331,6 +371,13 @@ module MB
         def track_cables(name)
           prefix = "#{name}/"
           knobs.each_value.flat_map { |k| k.cables.empty? || !k.name.to_s.start_with?(prefix) ? [] : k.cables.map { |cb| [k, cb] } }
+        end
+
+        # [[knob, cable, change], ...] of the `wire` lines on the knobs of track
+        # +name+'s sound that wait for their bar.
+        def waiting_wires(name)
+          list = with_render_lock { @changes.select { |c| c.kind == :wire_param && c.cable } }
+          list.filter_map { |c| [c.knob, c.cable, c] if c.subject.to_s.start_with?("#{name}/") && knob_named(c.subject).equal?(c.knob) }
         end
 
         # The names of the Session's knobs that are the amounts of +cables+.
@@ -344,7 +391,9 @@ module MB
         # Before, each refused line left 10 more voices on the init voice's
         # cable, computed for nobody.
         def prune_cable_voices(name)
-          list = track_cables(name).map(&:last).select(&:member?)
+          prefix = "#{name}/"
+          waiting = knobs.each_value.flat_map { |k| k.name.to_s.start_with?(prefix) ? k.waiting_cables : [] }
+          list = (track_cables(name).map(&:last) + waiting).uniq(&:__id__).select(&:member?)
           return if list.empty?
 
           held = held_synths
@@ -374,10 +423,12 @@ module MB
         # GraphNode::Knob::MemberCable#prepare!): a callable returning
         # [node, parameter name, the lane's note stream, its sample rate,
         # the Synth] for every declared parameter of a voice of +k+'s container that
-        # reads +k+ in a graph that plays or will (#held_synths; for a track
-        # not started yet, in the build that shows it, Arrangement#idle_graph:
-        # its first real build is wired as it builds), the map nodes of member cables already on +k+
-        # included (their base: a second cable nests around the first).
+        # reads +k+, or did before the member cables already on +k+ (each
+        # new one finds its place inside them: MemberCable#place), in a graph
+        # that plays or may again (#held_synths: an undo that waits for its
+        # bar names no graph, and the voices it brings back moved nothing; for a
+        # track not started yet, in the build that shows it,
+        # Arrangement#idle_graph: its first real build is wired as it builds).
         def member_lanes(k)
           owner = k.name.to_s.split('/', 2).first.to_sym
           ->() {
@@ -385,7 +436,7 @@ module MB
             next [] unless c
 
             out = []
-            held = held_synths(kept: false)
+            held = held_synths
             synths = c.synths.select { |syn| held.key?(syn) }
             if synths.empty? && (g = @arrangement&.idle_graph(owner))
               shown = graph_nodes(Array(g.respond_to?(:outputs) && !g.respond_to?(:sample) ? g.outputs : g)).to_h { |n| [n.__id__, true] }
@@ -395,20 +446,41 @@ module MB
               graphs = syn.lane_graphs or next
               graphs.each_with_index do |g, idx|
                 g.each do |node|
-                  next unless node.is_a?(GraphNode::Declared)
+                  # (a voice built with cables on: their map nodes read the
+                  # knob for them, the voice's own parameter is a root below)
+                  next if !node.is_a?(GraphNode::Declared) || (node.is_a?(GraphNode::MapNode) && node.live_cable)
+                  next unless syn.reads?(idx, node)
 
                   node.declared.each do |pname, d|
                     next if d.option? || !d.writer
-                    next unless GraphNode::Declared.knob_of(node.declared_value(pname)).equal?(k)
+                    next unless reads_knob?(node.declared_value(pname), k)
 
                     out << [node, pname, syn.lanes[idx], syn.sample_rate, syn]
                   end
                 end
               end
             end
-            k.cables.each { |cb| cb.member? && cb.lanes.each { |l| out << [l.map, :base, l.stream, l.rate, l.synth] } }
-            out
+            k.cables.each { |cb| cb.member? && cb.lanes.each { |l| out << [*l.root, l.stream, l.rate, l.synth] } }
+            out.uniq { |node, pname, *_| [node.__id__, pname] }
           }
+        end
+
+        # True for a value that is knob +k+'s reader, or a live cable's map node
+        # around it, also of a cable that is in no list of +k+'s any more.
+        def reads_knob?(value, k)
+          return true if GraphNode::Declared.knob_of(value).equal?(k)
+          return false unless value.respond_to?(:sample)
+          m = GraphNode.climb_tee_tree(value)
+          m.is_a?(GraphNode::MapNode) && m.live_cable&.knob.equal?(k)
+        end
+        private :reads_knob?
+
+        # The builds of the sound knob +k+ is in that there are now, by id: a
+        # cable that lands late looks for voices again only when one came
+        # (MemberCable#attach!).
+        def cable_builds(k)
+          owner = k.name.to_s.split('/', 2).first.to_sym
+          -> { (k.sound || sound_container(owner))&.synths&.map(&:__id__) || [] }
         end
 
         # Takes the live cable at +path+ (:"lead/cutoff/lfo") out: one undo
@@ -423,7 +495,8 @@ module MB
             before = k.cables_state
             change(:unwire_param, k.name, start_time, data: { cable: cname }) { |_t| k.remove_cable(cname) }
             note_undo_extra(k, before, before.reject { |c, _, _| c.equal?(cb) })
-            drop_knobs(cable_amounts([cb]))
+            # (one that plays on until a later bar keeps its amount's knob)
+            drop_knobs(cable_amounts([cb])) unless start_time && start_time > now
           }
           Name.join(k.name, cname)
         end

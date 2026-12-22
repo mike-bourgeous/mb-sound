@@ -1,15 +1,18 @@
 # The states of SettingStates' examples as specs, for one part of a family
-# (spec/lib/mb/sound/graph_node/setting_states/).
+# (spec/lib/mb/sound/graph_node/setting_states/).  The everyday tier runs the
+# first example of each part, seven in all (every one took 15 minutes on the
+# Mac laptop); the slow tier runs them all.  After changing one class:
+#     SLOW=1 bundle exec rspec spec/lib/mb/sound/graph_node/setting_states -e 'FourPole'
 require_relative 'setting_states'
 
 RSpec.shared_examples 'every setting in every state' do |family, part|
   describe("#{family}, part #{part + 1}", :aggregate_failures) do
     after { MB::Sound.rewind }
 
-    SettingStates.part(family, part).each do |e|
+    SettingStates.part(family, part).each_with_index do |e, at|
       # (in a voice, plain; inside .oversample; planned and unplanned)
       [false, *(true unless e.fixed_rate)].each do |over|
-        it "#{e.holder} (#{e.key})#{' inside .oversample' if over}", slow: over, render_budget: { seconds: 900, reason: 'every setting through every state, three times' } do
+        it "#{e.holder} (#{e.key})#{' inside .oversample' if over}", slow: over || at > 0, render_budget: { seconds: 900, reason: 'every setting through every state, three times' } do
           code = SettingStates.code(e, oversample: over)
           # (twice round: a voice that slept wakes as one given numbers does)
           (ref,), = SettingStates.play(code, [[SettingStates::LOOP * 2, nil]], cells: false)

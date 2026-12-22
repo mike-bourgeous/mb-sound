@@ -8,7 +8,8 @@ RSpec.shared_examples 'every setting at its ends' do |family, part|
     after { MB::Sound.rewind }
 
     SettingStates.part(family, part).each_with_index do |e, i|
-      it "#{e.holder} (#{e.key})", render_budget: { seconds: 900, reason: 'every setting at each of its ends, as a number and as a knob' } do
+      # (every other example every day, all in the slow tier)
+      it "#{e.holder} (#{e.key})", slow: i.odd?, render_budget: { seconds: 900, reason: 'every setting at each of its ends, as a number and as a knob' } do
         _, c = SettingStates.play(SettingStates.code(e), [[1, nil]])
         cells = c.entries.filter_map { |p, x| [p.to_s, x.knob] if x.knob&.cell && (p.to_s == e.key || p.to_s.start_with?("#{e.key}/", "#{e.key}.")) }
         expect(cells).not_to be_empty

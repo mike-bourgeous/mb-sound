@@ -168,6 +168,18 @@ module MB
           @stream.advance(@reader.cursor, count, @sample_rate)
         end
 
+        # Starts this node's reading at stream time +time+, as a node made
+        # there: events before it, and content jumps so far, are left out.
+        # For a node built ahead that hasn't been read yet, when it joins a
+        # playing voice (Synth#follow_lane).  Returns self.
+        def join(time)
+          @reader.cursor = time
+          @generation = @reader.generation
+          @pending_chase = nil
+          first_value
+          self
+        end
+
         # True once the stream's source has ended and this node has read
         # every event (see the class description).
         def ended?
@@ -210,6 +222,12 @@ module MB
         def own_smoothing
           return nil if @smoother.nil? || @smooth_follow || @smoother.adaptive? || @smoother.off?
           MB::Sound::Length.seconds(@smoother.length, sample_rate: @sample_rate).to_f
+        end
+
+        # Sets the value a node starts at from its stream's content (the
+        # first note's number or velocity), for nodes that have one (when
+        # made, and see #join).
+        def first_value
         end
 
         # Smooths the output as the +:smooth+ option +smooth+ says (see

@@ -1579,8 +1579,7 @@ module MB
           return if value.between?(r.begin, r.end)
           # (a cell turned to the number its code wrote, outside the range of
           # a param that may leave it, `clamp: false`: an attack of 0 on its
-          # exponential range from 0.1 ms, which the cell holds exactly; a
-          # new instrument's cells land at its numbers, Container#reset!)
+          # exponential range from 0.1 ms, which the cell holds exactly)
           w = k.cell&.written
           return if k.spec.param && !k.spec.param.clamp && w.is_a?(Numeric) && (value - w).abs <= 1e-12 * [w.abs, 1.0].max
           n = GraphNode::Knob.method(:number)

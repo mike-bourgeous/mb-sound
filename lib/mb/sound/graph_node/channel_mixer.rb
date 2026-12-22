@@ -173,7 +173,7 @@ module MB
 
           def declare_setting(name, kind, param, role:, place:, read:, write:, tier:)
             note_declares
-            own_declared[name] = Declared::Declaration.new(
+            declare_own name, Declared::Declaration.new(
               name: name, declaration: param, kind: kind, tier: tier, role: role, off: nil, reader: read, writer: write,
               description: param.description, place: place, owner: self
             )

@@ -95,8 +95,13 @@ module MB
           @slot_cells = nil # (Session::Container#attach_slot)
           @declared_cells = nil
           @container_path = nil
+          @live_cable = nil
           @node_type_name = 'around'
         end
+
+        # The live cable (Knob::MemberCable) that made this map node for one
+        # lane, or nil for one written in code.
+        attr_accessor :live_cable
 
         # The curve for +amount+ (see the class description) and an explicit
         # +curve+ (nil to let the units pick).

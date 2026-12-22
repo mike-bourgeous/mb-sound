@@ -168,10 +168,10 @@ module MB
       # How notes play it: read as one starts (a note that sounds goes on as
       # it is).  A segment's place in the list, and which one ends the note
       # or loops, are its structure.
-      param :velocity_low, ->(e) { e.velocity_bounds.at(e.velocity_low) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the softest note',
-        read: -> { @velocity.nil? ? nil : @velocity_low }, write: ->(v) { take_setting { @velocity_low = v.to_f } }
-      param :velocity_high, ->(e) { e.velocity_bounds.at(e.velocity_high) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the hardest note',
-        read: -> { @velocity.nil? ? nil : @velocity_high }, write: ->(v) { take_setting { @velocity_high = v.to_f } }
+      param :velocity_low, ->(e) { e.velocity_bounds.at(e.velocity_peak_of(:low)) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the softest note',
+        read: -> { @velocity.nil? ? nil : velocity_peak_of(:low) }, write: ->(v) { take_setting { @velocity_low = v.to_f } }
+      param :velocity_high, ->(e) { e.velocity_bounds.at(e.velocity_peak_of(:high)) }, role: :level, tier: :note, place: NO_PLACE, deliver: true, description: 'Peak of the hardest note',
+        read: -> { @velocity.nil? ? nil : velocity_peak_of(:high) }, write: ->(v) { take_setting { @velocity_high = v.to_f } }
       option :velocity_scale, %i[linear db], role: :level, tier: :note, place: NO_PLACE, description: 'How velocity runs between them',
         read: -> { @velocity.nil? ? nil : @velocity_scale }, write: ->(s) { take_setting { @velocity_scale = s } }
       param :octaves, -> { (0.0..8.0).at(2.0) }, role: :mod, deliver: true, description: 'How far it opens a filter, in octaves',
@@ -191,8 +191,25 @@ module MB
       # The peaks of the softest and hardest notes (gains).
       attr_reader :velocity_low, :velocity_high
 
-      # How far a hand moves them: in dB where velocity does.
-      def velocity_bounds = @velocity_scale == :db ? (-60.db..12.db) : (0.0..2.0)
+      # How far a hand moves them: to 12 dB (four times), in dB where velocity
+      # does, and as far as the code wrote (a range that stopped at 2 refused
+      # `.sensitivity(0.3..2.7)`).
+      def velocity_bounds
+        ends = %i[low high].filter_map { |e| velocity_peak_of(e)&.to_f }
+        return [0.0, *ends].min..[4.0, *ends].max unless @velocity_scale == :db
+
+        ends = ends.map { |v| 20 * Math.log10(v) }
+        # (rounded outward: a number in dB reads back rounded)
+        [-60.0, *ends].min.floor(6).db..[12.0, *ends].max.ceil(6).db
+      end
+
+      # The peak of the softest (:low) or hardest (:high) note as it plays: in
+      # dB, a peak of 0 or less is the floor (#velocity_ends), so
+      # `.sensitivity(0..1)` has a knob, at -60 dB.
+      def velocity_peak_of(which)
+        v = which == :low ? @velocity_low : @velocity_high
+        v.is_a?(Numeric) && @velocity_scale == :db ? MB::M.max(v, VELOCITY_FLOOR) : v
+      end
 
       # { other name => name } of this envelope's parameters (see the
       # declarations above).

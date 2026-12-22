@@ -403,7 +403,7 @@ module HistoryFuzz
       blocks = false unless m.waiting? || !s.queued.empty?
       undoing = s.queued(:x).any? { |e| e.kind == :restore }
       if !gaps && (in_place?(m, s, blocks) && (EDITS.include?(st.op) || SOUNDS_OPS.include?(st.op) && undoing) || %i[again stop untrack].include?(st.op) && undoing ||
-                    %i[update revert].include?(st.op) && m.heard && !m.heard.equal?(m.sound) && m.heard.kin?(m.sound))
+                    %i[update revert stop].include?(st.op) && m.heard && !m.heard.equal?(m.sound) && m.heard.kin?(m.sound))
         lines << '# (to the next bar)'
         settle(s)
         m.note_graphs(s)
@@ -508,7 +508,7 @@ module HistoryFuzz
   KNOWN = {
     gaps: 'while a block typed over the sound heard waits: a knob only the sound heard has is out of reach; a line that edits the ' \
           'newest sound changes the knob both read; a new sound typed while an undo waits is dropped with the graph it carried from; ' \
-          'the same line again typed while an undo waits loses a turn typed since, and `update!` or `revert` before it lands acts on both; `stop` or `untrack` while an undo brings the ' \
+          'the same line again typed while an undo waits loses a turn typed since, and `update!` or `revert` before it lands acts on both, `stop` keeps numbers a replay lets go; `stop` or `untrack` while an undo brings the ' \
           'track back does nothing to it, and is no undo step; an instrument that waits when its track is untracked plays all the same',
   }.freeze
 
