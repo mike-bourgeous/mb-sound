@@ -213,8 +213,7 @@ module MB
           @range = range.begin.to_f..range.end.to_f
           @param = MIDI::ParamNumber.of(param)
           d = default.nil? ? @range.begin : default.to_f
-          @default_position = MB::Sound::Param::Scale.position(d, @range.begin, @range.end, @scale).to_f.clamp(0.0, 1.0)
-          @default_position = 0.0 unless @default_position.finite?
+          @default_position = value_position(d)
           @position = @default_position
           @value = position_value(@position)
           @plan_relevance_key = nil
@@ -309,8 +308,35 @@ module MB
           d&.pair(p.number)
         end
 
+        # Where the :exp curve starts, as a share of the range's larger end,
+        # for an end at 0: 60 dB below it, since there is no such curve
+        # from 0.
+        EXP_FLOOR = 1e-3
+
+        # The value at position +pos+, whichever of the ends and the curve
+        # was turned first: a range from 0 rises from EXP_FLOOR, and one
+        # across 0 bends the same way over its span.
         def position_value(pos)
-          MB::Sound::Param::Scale.value(pos.to_f, @range.begin, @range.end, @scale).to_f
+          lo, hi, by = curve_ends
+          MB::Sound::Param::Scale.value(pos.to_f, lo, hi, @scale).to_f + by
+        end
+
+        # The position of value +v+ (the inverse), within 0..1.
+        def value_position(v)
+          lo, hi, by = curve_ends
+          p = MB::Sound::Param::Scale.position(v - by, lo, hi, @scale).to_f
+          p.finite? ? p.clamp(0.0, 1.0) : 0.0
+        end
+
+        # The ends the curve runs between, and what is added to it.
+        def curve_ends
+          lo = @range.begin
+          hi = @range.end
+          return [lo, hi, 0.0] if @scale != :exp || (lo * hi > 0 && lo.finite? && hi.finite?)
+          return [1.0, 1.0, lo - 1.0] if lo == hi
+          span = hi - lo
+          return [span * EXP_FLOOR, span * (1 + EXP_FLOOR), lo - span * EXP_FLOOR] if lo * hi < 0
+          lo == 0 ? [hi * EXP_FLOOR, hi, 0.0] : [lo, lo * EXP_FLOOR, 0.0]
         end
 
         def reset?
