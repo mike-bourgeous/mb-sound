@@ -248,6 +248,38 @@ module MB::Sound
       },
     },
 
+    bamboo_breath: {
+      about: 'An end-blown bamboo flute, more breath than tone: the note is found from below through a rush of air, settles, ' \
+             'and shakes slowly if you hold it; connected notes slide.  Harder notes speak brighter and airier; the mod wheel ' \
+             'and aftertouch deepen the shake',
+      tags: %i[lead flute breath wood],
+      voices: 1,
+      knobs: {
+        breath: [0.5, 0.0..1.0, 'Air in the sound'],
+        scoop: [0.8, 0.0..4.0, 'Semitones below the note it starts from'],
+        vibrato: [0.2, 0.0..1.0, 'Depth of the shake in semitones, once a note has been held'],
+        attack: [0.09, 0.005..2.0, 'Attack in seconds'],
+        release: [0.35, 0.02..4.0, 'Release in seconds'],
+        glide: [0.09, 0.0..1.0, 'Slide between connected notes in seconds'],
+      },
+      level: 0.789,
+      build: ->(v, k) {
+        shake = (k[:vibrato] + ambient_lean(v) * 0.7) * v.env(1.1, 0, 1, 0.2, gm: false, curve: :swell).no_velocity
+        find = v.env(0, 0.13, 0, 0.05, gm: false).no_velocity.legato
+        pitch = v.hz.glide(k[:glide], legato: true).transpose(find * k[:scoop] * -1).vibrato(4.3, depth: shake)
+        f = pitch.freq
+        blow = v.env(k[:attack], 0.5, 0.8, k[:release], gm: false).no_velocity.legato
+        hard = 0.35 + 0.65 * v.velocity
+        flutter = 1 - drift(11, range: 0..0.3) * k[:breath]
+        swing = pitch.sine * blow * hard
+        tube = (swing.chebyshev(h1: 1, h3: 0.34, h5: 0.1) + swing * swing * 0.25).filter(:highpass, cutoff: 40, quality: 0.7) * flutter
+        rush = v.env(0.02, 0.3, 0.28, k[:release], gm: false).no_velocity
+        air = noise.bandpass_series(f, count: 7, quality: [30, 26, 22, 18, 14, 11, 9], gain: [0.8, 0.7, 1.0, 0.6, 0.7, 0.4, 0.4], normalize: true) * 1.6
+        mouth = noise.filter(:bandpass, cutoff: (f * 2.5).aclip(200, 7000), quality: 0.8) * 0.10
+        tube * 0.7 + (air + mouth) * rush * k[:breath] * hard ** 1.6 * 1.2
+      },
+    },
+
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
