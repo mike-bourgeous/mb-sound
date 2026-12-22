@@ -110,8 +110,8 @@ module MB
           init_smooth(smooth)
 
           walk = GraphNode.build_setting(walk) # (read once while building)
-          unless walk.nil? || (walk.is_a?(Numeric) && walk.real? && walk > 0 && walk <= 1)
-            raise ArgumentError, "Drift walk must be nil or a share of the range above 0, at most 1 (got #{walk.inspect})"
+          unless walk.nil? || (walk.is_a?(Numeric) && walk.real? && walk >= 0 && walk <= 1)
+            raise ArgumentError, "Drift walk must be nil or a share of the range from 0 (no walk) to 1 (got #{walk.inspect})"
           end
           @walk = walk.to_f
 
