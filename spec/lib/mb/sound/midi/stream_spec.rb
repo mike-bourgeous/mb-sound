@@ -87,6 +87,26 @@ RSpec.describe(MB::Sound::MIDI::Stream) do
       expect(stream.reader(at: 2).cursor).to eq(2)
     end
 
+    it 'starts new readers with those still reading, not at one left behind (gc-exact-1)' do
+      stream = MB::Sound::MIDI::Stream.new(MIDIListSource.new(*(0...10).map { |i| ev.note_on(60 + i, time: i / 10r) }))
+      expect(stream.reading?).to eq(false)
+      dropped = stream.reader # (a dropped graph's, not collected yet)
+      a = stream.reader
+      b = stream.reader
+      [dropped, a, b].each { |r| r.events(0, 1/10r) }
+      expect(stream.reading?).to eq(true)
+      expect(stream.behind?(dropped.cursor)).to eq(false)
+      [a, b].each { |r| r.events(1/10r, 3/10r) }
+      a.events(3/10r, 5/10r) # (b reads this span next)
+      expect(stream.behind?(dropped.cursor)).to eq(true)
+      expect(stream.behind?(b.cursor)).to eq(false)
+      c = stream.reader
+      expect(c.cursor).to eq(3/10r)
+      expect(c.next(1/10r).map(&:note)).to eq([63])
+      # (its events are kept for it all the same)
+      expect(dropped.next(1/10r).map(&:note)).to eq([61])
+    end
+
     it 'skips events when reading from after the cursor' do
       stream = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.cc(1, 0, time: 0.1), ev.cc(1, 1, time: 0.3)))
       r = stream.reader

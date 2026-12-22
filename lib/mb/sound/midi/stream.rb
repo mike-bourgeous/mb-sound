@@ -255,11 +255,29 @@ module MB
         end
 
         # Returns a new Reader starting at +:at+ seconds, or by default where
-        # the slowest current reader is (or where the source has been read
-        # to, if there are no readers).
+        # the slowest reader still reading is (or where the source has been
+        # read to, if there are none).
+        #
+        # Readers left behind (#behind?: a dropped graph's, until the garbage
+        # collector takes them, or a stopped one's kept for undo) don't
+        # count: a new reader started where they had stopped, so what it
+        # played was late by the time since, or not, depending on when the
+        # collector ran (gc-exact-1).
         def reader(at: nil)
-          at ||= min_cursor || @read_to
+          at ||= min_cursor(reading: true) || @read_to
           Reader.new(self, at).tap { |r| @readers[r] = true }
+        end
+
+        # True once anything has been read from this stream.
+        def reading?
+          !@last_from.nil?
+        end
+
+        # True if a reader at stream time +time+ was left behind: another
+        # has begun a read after it since.  (Readers played together, at any
+        # buffer sizes, are all at or past the start of the latest read.)
+        def behind?(time)
+          !@last_from.nil? && time < @last_from
         end
 
         # The Source this stream reads: a clip's or file's source, live
@@ -643,11 +661,13 @@ module MB
           true
         end
 
-        # The earliest reader cursor, or nil if there are no readers.
-        def min_cursor
+        # The earliest reader cursor, or nil if there are no readers (with
+        # +reading+, of those not left behind: see #behind?).
+        def min_cursor(reading: false)
           min = nil
           @readers.each_key do |r|
             c = r.cursor
+            next if reading && behind?(c)
             min = c if min.nil? || c < min
           end
           min

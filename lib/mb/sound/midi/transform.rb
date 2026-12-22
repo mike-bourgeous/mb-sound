@@ -28,6 +28,12 @@ module MB
           @seen_generation = parent.generation
         end
 
+        # True if nothing has read this transform while its parent was read
+        # on (see Stream#behind?).
+        def behind?
+          @parent.behind?(@input.cursor)
+        end
+
         # The parent's generation (content jumps happen at the root source).
         def generation
           @parent.generation
