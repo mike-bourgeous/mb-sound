@@ -232,6 +232,25 @@ RSpec.describe(MB::Sound::GraphNode::Tee, aggregate_failures: true) do
       end
     end
 
+    describe '#unread' do
+      it 'is what the branch has yet to read of what others read, and nothing once it is the only one' do
+        a, b = 100.hz.ramp.tee
+        a.sample(10)
+        expect([a.unread, b.unread]).to eq([0, 10])
+        a.sample(10)
+        expect(b.unread).to eq(20)
+        b.sample(15)
+        expect(b.unread).to eq(5)
+        a.destroy
+        expect(b.unread).to eq(0)
+
+        c, d = 100.hz.ramp.tee
+        c.sample(10)
+        c.destroy
+        expect(d.unread).to eq(0)
+      end
+    end
+
     describe '#catch_up' do
       let(:source) { MB::Sound::ArrayInput.new(data: [Numo::SFloat.new(200_000).seq]) }
 

@@ -926,6 +926,20 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       (560..564).each { |on| expect_unchanged(controlled({ on => proc { wire :"lead/amp_env/decay", :velocity, 0 } }, count: 700, &voice), plain, "wired at #{on}") }
     end
 
+    # (played with its controller 7 ms early from the last on: once a Tee has
+    # one branch left, that reads the source itself, and the frames others
+    # had buffered for it are not still to come)
+    it 'has the controller on time after a cable that lands as the one voice falls asleep' do
+      voice = proc { |v| v.hz.saw.proc { |b| b }.lp4(900) * v.amp_env(0.001, 0.1, 0.0, 0.05, gm: true) * v.pressure.at(0.2..0.4) }
+      opts = { count: 600, voices: 1, size: 512, notes: [[0r, 48, 0.9], [3/16r, 72, 0.4], [1/2r, 50, 0.4], [9/16r, 74, 0.6]] }
+      at = {
+        38 => proc { wire :"lead/amp_env/release", :velocity, 0 }, 45 => proc { wire :"lead/amp_env/decay", :aftertouch, 0 },
+        93 => proc { wire :"lead/amp_env/attack", :velocity, 0 }, 219 => proc { wire :"lead/amp_env/release", :aftertouch, 0 },
+        296 => proc { unwire :"lead/amp_env/decay/aftertouch" }, 329 => proc { wire :"lead/amp_env/decay", :aftertouch, 0 }
+      }
+      expect_unchanged(controlled(at, **opts, &voice), controlled(**opts, &voice))
+    end
+
     # A voice that never sleeps; those that do, falling asleep and waking
     # inside a buffer; and a layer that sleeps while its voice rings on.
     late = {
