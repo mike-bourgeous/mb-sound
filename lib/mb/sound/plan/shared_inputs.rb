@@ -43,7 +43,9 @@ module MB
           @guarded = false
           @blocks = 0
           @count = 0
-          @sampled = 0 # sources sampled so far in this block (#begin_block)
+          @index = {}.compare_by_identity # source => its place in #sources
+          @sampling = {}.compare_by_identity # sources sampled, or being sampled, in this block
+          @read_to = {}.compare_by_identity # how far a branch read a whole buffer (#read)
           @taken = {}.compare_by_identity # branches that read a short buffer this block (#read)
         end
 
@@ -61,9 +63,20 @@ module MB
         # region asks again to fill the short block the region made of it,
         # and given the short buffer twice, the region played past the end or
         # raised.
-        def read(src, handles)
+        # A second read in the block goes on where the first stopped.
+        def read(src, handles, count = @count)
           buf = @buffers[src]
-          return buf if buf.nil? || buf.length >= @count
+          if buf && buf.length >= @count
+            pos = @read_to[handles[0]] || 0
+            return buf if pos == 0 && count >= buf.length && (@read_to[handles[0]] = buf.length)
+
+            # (a reader that ended asks for more than the block: what it
+            # gets isn't heard)
+            pos = 0 if pos + count > buf.length
+            @read_to[handles[0]] = pos + count
+            return buf[pos...MB::M.min(pos + count, buf.length)].freeze
+          end
+          return buf if buf.nil?
 
           # (replayed already, by a node reading it unfused: #guard!)
           first = handles[0]
@@ -110,8 +123,7 @@ module MB
 
         # Samples every shared source once for +count+ samples (refreshing
         # the list first if an installation changed), each after the shared
-        # sources it reads (unless its region's lane group runs it earlier:
-        # design/notes/plan_layer.md, Open).  Its region may leave the usual path
+        # sources it reads.  Its region may leave the usual path
         # here (#guard!): each buffer goes on its branches as it is sampled.
         def begin_block(count)
           refresh if @installations.any?(&:stale?) || generations_changed?
@@ -120,21 +132,30 @@ module MB
           @active = true
           @count = count
           @taken.clear unless @taken.empty?
+          @read_to.clear
           @blocks += 1
-          bufs = @buffers
-          @sampled = 0
-          i = 0
-          while i < @sources.length
-            src = @sources[i]
-            buf = sample_whole(src, count)
-            # Shared read-only, as the Tee would share it
-            buf = (@views[src] ||= GraphNode::FrozenView.new).of(buf) if buf && !buf.frozen?
-            bufs[src] = buf
-            @held[src] = (src.respond_to?(:held_value) && src.held_value) || false
-            i += 1
-            @sampled = i
-            arm_replays(i - 1) if @guarded
-          end
+          @buffers.clear
+          @sampling.clear
+          @sources.each { |src| fetch(src) }
+        end
+
+        # True if +src+ is shared in the current block, sampling it now if
+        # the block hasn't yet (a region of the lanes that a lane group runs
+        # while another shared input is sampled may read it first).
+        def fetch(src)
+          return true if @buffers.key?(src)
+
+          i = @index[src]
+          return false if i.nil? || @sampling[src]
+
+          @sampling[src] = true
+          buf = sample_whole(src, @count)
+          # Shared read-only, as the Tee would share it
+          buf = (@views[src] ||= GraphNode::FrozenView.new).of(buf) if buf && !buf.frozen?
+          @buffers[src] = buf
+          @held[src] = (src.respond_to?(:held_value) && src.held_value) || false
+          arm_replay(i) if @guarded
+          true
         end
 
         # Calls the block with #buffers showing +count+ samples from
@@ -148,6 +169,8 @@ module MB
           views = {}.compare_by_identity
           outer.each { |src, buf| views[src] = window_of(buf, offset, count) }
           outer_count = @count
+          outer_read = @read_to
+          @read_to = {}.compare_by_identity
           @buffers = views
           @count = count
           # Replays #guard! left on branches hold the outer buffers: the
@@ -161,6 +184,7 @@ module MB
           ensure
             @buffers = outer
             @count = outer_count
+            @read_to = outer_read
             arm_replays if @guarded
           end
         end
@@ -190,21 +214,23 @@ module MB
         end
 
         # Puts the current buffers (the block's, or the open #window's) on
-        # every branch of the sources sampled so far, from number +first+:
+        # every branch of the sources sampled so far:
         # ENDED where the source is over, or for a branch that took its short
         # buffer (#read).
-        def arm_replays(first = 0)
-          first.upto(@sampled - 1) do |i|
-            src = @sources[i]
-            buf = @buffers[src]
-            held = @held[src]
-            @branches[i].each { |b|
-              b.replay = buf.nil? || @taken.key?(b) ? GraphNode::Tee::Branch::ENDED : buf
-              b.replay_held = held
-            }
-          end
+        def arm_replays
+          @sources.each_index { |i| arm_replay(i) if @buffers.key?(@sources[i]) }
         end
-        private :arm_replays
+
+        def arm_replay(i)
+          src = @sources[i]
+          buf = @buffers[src]
+          held = @held[src]
+          @branches[i].each { |b|
+            b.replay = buf.nil? || @taken.key?(b) ? GraphNode::Tee::Branch::ENDED : buf
+            b.replay_held = held
+          }
+        end
+        private :arm_replays, :arm_replay
 
         # Recomputes which sources are shared (see the class description).
         def refresh
@@ -216,7 +242,7 @@ module MB
 
           handles = Hash.new { |h, k| h[k] = [] }.compare_by_identity
           insts_of = Hash.new { |h, k| h[k] = {}.compare_by_identity }.compare_by_identity
-          usable = @installations.reject { |inst| inst.resamples? }
+          usable = @installations.reject { |inst| inst.resamples? || inst.rebuffers? }
           usable.each do |inst|
             inst.rebuild if inst.stale?
             inst.regions.each do |r|
@@ -263,6 +289,8 @@ module MB
             end
           end
 
+          @index.clear
+          @sources.each_with_index { |src, i| @index[src] = i }
           @generations = @installations.map { |inst| inst.generation + inst.branch_generation }
           self
         end

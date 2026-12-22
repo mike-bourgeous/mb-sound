@@ -722,7 +722,8 @@ module MB
           inputs = @inputs
           ops = @input_ops
           params = @params
-          shared = @installation.shared&.buffers
+          shared = @installation.shared
+          shared = nil unless shared&.active?
 
           i = 0
           while i < ops.length
@@ -736,10 +737,10 @@ module MB
             end
 
             handles = op.handles
-            if shared && shared.key?(op.source)
+            if shared && shared.fetch(op.source)
               # Read once for every installation sharing it (a Synth's
               # lanes; see SharedInputs)
-              buf = @installation.shared.read(op.source, op.handles)
+              buf = shared.read(op.source, op.handles, count)
               read << buf
               @via_shared[i] = true
             elsif (direct = @direct[i])
@@ -988,7 +989,13 @@ module MB
         # installations are put on every branch first, see
         # SharedInputs#guard!).
         def run_unfused(count, replaying: false)
-          @installation.shared&.guard! unless replaying
+          unless replaying
+            # (shared inputs this block hasn't sampled yet: their branches)
+            if (shared = @installation.shared)&.active?
+              @input_ops&.each { |op| shared.fetch(op.source) }
+              shared.guard!
+            end
+          end
           @unfused_blocks += 1
           @unfused = true
           @members.each { |m| m.instance_variable_set(:@plan_bypass, true) }

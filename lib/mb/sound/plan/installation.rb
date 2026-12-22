@@ -471,6 +471,14 @@ module MB
           @resamples
         end
 
+        # True if the planned graphs hold a BufferAdapter (#with_buffer), which
+        # reads its input at its own size (see SharedInputs).
+        def rebuffers?
+          return true if @seen.nil?
+
+          @seen.each_key.any? { |n| n.is_a?(GraphNode::BufferAdapter) }
+        end
+
         # Removes every hook; the graph runs unfused from the next block.
         def uninstall
           @job&.cancel
