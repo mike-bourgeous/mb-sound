@@ -79,6 +79,9 @@ module MB
         BRIEF_START = 0.05
         BRIEF_END = 1e-3
 
+        # The longest #brief? impulse (a cell at 48 kHz).
+        BRIEF_SECONDS = 1 / 60.0
+
         # The impulse as the engine runs it: an Array of DFloats (after
         # +gain+, normalization, +predelay+, and +length+).
         attr_reader :impulse
@@ -201,10 +204,12 @@ module MB
         end
 
         # True for an impulse that starts at once (at BRIEF_START of its peak
-        # or more) and is over (under BRIEF_END of it) within a cell of the
-        # grid sleepers fall asleep on (Synth::SKIP_GRID).  A sleep follows a
-        # silent cell, so what such an impulse still holds is silent too, or
-        # was silenced after the convolver, as by an envelope.
+        # or more), is over (under BRIEF_END of it) in BRIEF_SECONDS, and has
+        # no gap half a cell long of the grid sleepers fall asleep on
+        # (Synth::SKIP_GRID).  A sleep follows a silent cell, and such an
+        # impulse isn't silent for a cell before its end, so what it still
+        # holds is silent too, or was silenced after the convolver, as by an
+        # envelope.
         def brief?
           @brief
         end
@@ -284,8 +289,9 @@ module MB
           given.all? { |c|
             level = c.abs
             peak = level.max
-            last = level.gt(peak * BRIEF_END).where[-1] || 0
-            level[0] >= peak * BRIEF_START && (last + 1) * @sample_rate / rate <= Synth::SKIP_GRID
+            loud = level.gt(peak * BRIEF_END).where
+            gap = loud.length > 1 ? (loud[1..] - loud[0...-1]).max : 0
+            level[0] >= peak * BRIEF_START && ((loud[-1] || 0) + 1) <= BRIEF_SECONDS * rate && gap * @sample_rate / rate <= Synth::SKIP_GRID / 2
           }
         end
 

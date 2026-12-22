@@ -365,6 +365,14 @@ RSpec.describe(MB::Sound::GraphNode::Convolver, :aggregate_failures) do
       conv = 1.constant.convolve(impulse(512, 1, decay: 50.0), wet: 1)
       conv.sample_rate = 96_000
       expect(conv.brief?).to eq(true)
+      # (and at four times, where it is longer than a silent cell but never
+      # silent for one; one with a gap could echo after the sleep)
+      conv.sample_rate = 192_000
+      expect(conv.brief?).to eq(true)
+      gapped = 1.constant.convolve(impulse(512, 1, decay: 1e9).tap { |h| h[100...400] = 0 }, wet: 1)
+      expect(gapped.brief?).to eq(true)
+      gapped.sample_rate = 192_000
+      expect(gapped.brief?).to eq(false)
 
       h = impulse(512, 1)
       design = MB::Sound.kit { voice(:snare) { |v| v.noise(decay: 0.05, color: MB::Sound.noise.convolve(h, wet: 1)) } }
