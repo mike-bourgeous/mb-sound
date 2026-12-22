@@ -4,7 +4,7 @@
 A control surface is four layers: a device profile (`Surface::Profile`; `BControl::Profile` for the BCF2000), the device-independent model (`Surface::Model`: values, gestures, quiet periods, motor guard, LEDs), the mapping (`Surface::Mapper`: focuses and pages, DESIGN first), and the session side (`Surface::SessionSide`).
 `Surface::Link` connects a profile by port name; `MIDI::Feedback` sends values coalesced and rate-limited; `Surface::Generic` learns any controller; rings follow their params (`Surface::Restyler`).
 Every input device is a hand on one panel through the controller layer (`Session#controls`): controls with roles (play or panel) and addresses, one binding an event, pickup without motors.
-One table (`UI::Inspect::Slots`) places each setting for every device and the inspector.
+One table (`UI::Inspect::Slots`) places settings for all devices and the inspector.
 Console: `surface 'BCF2000'`, `surface 'KRONOS', profile: :kronos`, `learn`, `assign`, `ui.show :surface`.
 <!-- /summary -->
 
