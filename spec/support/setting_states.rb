@@ -10,6 +10,8 @@
 #
 #     SettingStates.example('MB::Sound::GraphNode::FourPole', 'lp4') { |v| v.hz.saw.lp4(800, resonance: 0.4) }
 #
+# in a file of its family in spec/support/setting_examples/.
+#
 # +key+ is the node's path in the track; +after: true+ hands the block the
 # synth's output instead of a voice (an effect).  +silent:+ names settings that
 # make no difference in this example, with why.  setting_states_spec runs
