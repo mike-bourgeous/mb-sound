@@ -27,11 +27,15 @@ module MB::Sound
   # swings pass at their own level.  A swing shorter than +offset+ stays on
   # one slope of the field (nearly straight: clean); a longer one goes over
   # the top and down the other side, folding its peaks into octaves.
+  #
+  # (the difference from rest as a product, so no swing is no output: as one
+  # level less the other, a source that ended left the resting level alone
+  # for a moment, a step the coil heard as a click 30 dB over the notes)
   def self.studio_pickup(x, gap:, offset:)
     rest = offset / gap
     field = 1 / (((x + offset) / gap) ** 2 + 1)
     home = 1 / (rest * rest + 1)
-    (home - field) * gap / (rest * home * home * 2 + 0.12)
+    x * (x + offset * 2) * field * home / (gap * (rest * home * home * 2 + 0.12))
   end
 
   # The reed's and tine's voice: +modes+ of the bar, +coil+ true to hear
@@ -81,6 +85,8 @@ module MB::Sound
       },
     },
     clav_sweep: STUDIO_VOICES[:string_clav].merge(
+      # (at wah 0 it is string_clav exactly)
+      knobs: STUDIO_VOICES[:string_clav][:knobs].merge(wah: [0.6, *STUDIO_VOICES[:string_clav][:knobs][:wah].drop(1)]),
       build: ->(v, k) {
         key = v.keytrack
         hit = v.trigger.filter(:lowpass, cutoff: 1800 * 2 ** (v.velocity * 3.2 + key * 0.3), quality: 0.7)

@@ -110,11 +110,14 @@ module MB::Sound
     dice = Random.new(41 + zone)
     f0 = 440 * 2**((middle - 69) / 12.0)
     point = zone < 3 ? 0.122 : 0.095
+    low = [0.26, 0.3, 0.42, 0.45, 0.56][zone]
     loud = [1, 1, 1.4, 1.9, 2.4][zone] # (fewer partials: about as loud as the zone below)
     [[count, 3.0, 0.08], [ringing, 4.0, 0.12]].map { |partials, spread, shortest|
       (1..partials).map { |n|
         [(n * Math.sqrt((1 + stiff * n * n) / (1 + stiff))).round(5),
-         ((Math.sin(n * Math::PI * point).abs + 0.03) * 10**(dice.rand(-spread..spread) / 20.0) / n**fall * loud * (dice.rand < 0.5 ? -1 : 1)).round(4),
+         # (the fundamentals set by hand and both up: by chance they were
+         # stronger in one part than the next, or canceled, so a melody jumped)
+         ((Math.sin(n * Math::PI * point).abs + 0.03) * 10**(dice.rand(-spread..spread) / 20.0) / n**fall * loud * (dice.rand < 0.5 ? -1 : 1)).then { |a| n == 1 ? low : a }.round(4),
          [(1 + (n - 1) * f0 / 4000.0)**-1.2, shortest].max.round(3)]
       }.freeze
     }.freeze
@@ -154,7 +157,7 @@ module MB::Sound
     after = decay / (high * 0.4 + 1) * up + lifted * (1 - up)
     number = v.number
     pairs = PIANO_ZONES.zip(PIANO_STRINGS).map { |(low, top, *), (quick, slow)|
-      here = force * ((number - low + 0.5) * 1000).aclip(0, 1) * ((number * -1 + top + 0.5) * 1000).aclip(0, 1)
+      here = force * ((number - low + 0.5) * 1000).aclip(0, 1) * (1 - ((number - top - 0.5) * 1000).aclip(0, 1))
       [here.resonate(quick, v.freq, decay: first, beat: 0, normalize: false), here.resonate(slow, v.freq + beat, decay: after, beat: 0, normalize: false)]
     }
     one = pairs.map(&:first).reduce(:+)
@@ -249,7 +252,7 @@ module MB::Sound
         body: [1.0, 0.0..3.0, 'The soundboard: how much wood is around the strings'],
         wear: [0.3, 0.0..1.0, 'Tape wear: wow, hiss, and a darker top'],
       },
-      level: 0.583,
+      level: 0.485,
       tape: true,
       build: ->(v, k) { ambient_piano(v, hammer: 2 ** (k[:felt] * -3) * 1700, decay: k[:decay], beat: k[:beat], action: k[:action], body: k[:body]) * 2 ** (k[:felt] * 0.8 - 0.48) }, # (a thick felt is quieter: half made up)
       out: ->(sig, _k, notes) { ambient_piano_board(sig, open: (notes.cc(1) + notes.cc(64)).aclip(0, 1)) },
@@ -269,7 +272,7 @@ module MB::Sound
         action: [0.8, 0.0..2.0, 'The knock of the keys and hammers'],
         body: [1.0, 0.0..3.0, 'The soundboard: how much wood is around the strings'],
       },
-      level: 0.212,
+      level: 0.205,
       build: ->(v, k) { ambient_piano(v, hammer: 2 ** (k[:hammer] * 3) * 700, decay: k[:decay], beat: k[:beat], action: k[:action], body: k[:body]) * 2 ** (k[:hammer] * -0.8 + 0.4) },
       out: ->(sig, _k, notes) { ambient_piano_board(sig, open: (notes.cc(1) + notes.cc(64)).aclip(0, 1)) },
     },
@@ -302,7 +305,7 @@ module MB::Sound
     },
 
     overtone_dance: {
-      about: 'A drone whose overtones dance: up to five of them whistle over the same two old oscillators, stepping in turn, ' \
+      about: 'A drone whose overtones dance: up to five of them whistle over the same two old oscillators, each stepping in its own time, ' \
              'resting on octaves, fifths, and thirds, then straying to sevenths, ninths, and notes between the keys and coming ' \
              'home.  The tension knob is how far they stray at the top of each arc, and the mod wheel and aftertouch push them ' \
              'there; velocity is how loud they sing',
@@ -351,7 +354,7 @@ module MB::Sound
         beat: [0.8, 0.0..6.0, 'Beats per second between left and right (the same at every pitch)'],
         tide: [1.0, 0.0..8.0, 'Speed of the tides (1: twenty to thirty seconds each)'],
         air: [0.4, 0.0..1.0, 'Level of the high partials'],
-        evolve: [0.0, 0.0..1.0, 'How much other notes come and go inside each held one: its fourth, fifth, and ninth, every ten to twenty seconds'],
+        evolve: [0.0, 0.0..1.0, 'How much other notes come and go inside each held one: its fourth, fifth, and ninth, every ten to twenty seconds (the tide brings them: none at tide 0)'],
         attack: [1.6, 0.01..12.0, 'Attack in seconds'],
         release: [4.0, 0.05..20.0, 'Release in seconds'],
       },
@@ -368,7 +371,7 @@ module MB::Sound
         wander = [[13.7, 0.0], [9.1, 0.5]].map { |period, start|
           breath = v.lfo(k[:tide] / period, shape: :sine, phase: (start + 0.75) % 1).at(0..1)
           turn = v.lfo(k[:tide] / period, shape: :sine, phase: start) # (rises through 0 where the breath is 0)
-          tone = ambient_choose(noise.abs.sample_hold(turn), TIDAL_TONES)
+          tone = ambient_choose(noise.abs.sample_hold(turn + v.trigger * 8), TIDAL_TONES) # (the strike chooses the first)
           (f * tone).tone.triangle * breath ** 2 * k[:evolve] * 0.55
         }
         still = 1 - k[:evolve] * 0.6
@@ -515,6 +518,8 @@ module MB::Sound
         h = k[:height]
         (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * (k[:rate] * storm / 2.2) ** -0.25 * (k[:rate] * storm / 60 + 1) ** -0.25) * (k[:decay] / 1.6) ** -0.3 * ambient_last(v, k[:release] + k[:decay])
       },
+      # (hundreds of short drops a second, all of them upward, add up to DC)
+      out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 25, quality: 0.7071) },
     },
 
     wind_harp: {

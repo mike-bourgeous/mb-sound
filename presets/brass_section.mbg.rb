@@ -3,8 +3,8 @@
 graph 37,
   name: "brass_section",
   kind: :synth,
-  saved: "2026-12-22T21:26:51Z",
-  mb_sound: "0.12.0.usegit (2928c27)",
+  saved: "2026-12-22T23:19:31Z",
+  mb_sound: "0.12.0.usegit (990a47e)",
   from: "bin/synths/studio_voices.rb",
   description: "Brass section: three horns a note, scooping into pitch and brightening as they blow; mellow and clean at rest; hard notes, the mod wheel, and aftertouch make them blare",
   tags: [:orchestral, :film, :swell, :expressive],
@@ -25,4 +25,4 @@ param :release, (0.03..4.0).at(0.22), description: "Release in seconds"
   sig2 = v.hz.transpose(v.env(0, 0.09, 0, 0.05, gm: false).no_velocity * (scoop * -1)).vibrato(4.8, depth: v.env(0.7, 0, 1, 0.3, gm: false).no_velocity * 0.07).unison(3, detune: detune, spread: width, detune_mode: :interp)
   fx2 = sig2.saw.lp4((300 * 2 ** (v.keytrack * 0.5 + env * (sig * 2 + fx * blare * 4.5 + 0.8))).aclip(60, 14000), resonance: 0.05)
   fx2 * (env * ((sig * 0.8 + fx * 0.5) * 0.7 + 0.25))
-}.filter(:highpass, cutoff: 60, quality: 0.7).peq(480.hz => [3.db, 1.2], 1250.hz => [4.db, 1.2], 2600.hz => [3.db, 1.2]) * 0.5).at(-2.0.db)
+}.filter(:highpass, cutoff: 60, quality: 0.7).peq(480.hz => [3.db, 1.2], 1250.hz => [4.db, 1.2], 2600.hz => [3.db, 1.2]).softclip(3.2, 5.0) * 0.5).at(-2.0.db)

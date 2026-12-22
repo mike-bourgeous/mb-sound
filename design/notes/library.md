@@ -376,8 +376,8 @@ Twelve slow instruments for quiet music in one table, `AMBIENT_VOICES` in `bin/s
 | preset | how it is made | knobs | wheel and aftertouch |
 |---|---|---|---|
 | rimmed_bowl | two sines `beat` Hz apart through odd Chebyshev harmonics and a square (so the harmonics grow with the swing), each side swelling four times a turn; noise, chatter, and a tap ring two `:bowl` banks | bow speed attack decay strike beat | press harder |
-| felt_piano | `ambient_piano` with a thick felt, `ambient_tape` | felt decay beat action body wear | lift the dampers; the other strings ring along |
-| open_grand | `ambient_piano` with bare hammers | hammer decay beat action body | lift the dampers; the other strings ring along |
+| felt_piano | `ambient_piano` with a thick felt, `ambient_tape` | felt decay beat action body wear | lift the dampers (the wheel and the pedal let the other strings ring along) |
+| open_grand | `ambient_piano` with bare hammers | hammer decay beat action body | lift the dampers (the wheel and the pedal let the other strings ring along) |
 | overtone_drone | two saws under lp4, a narrow bandpass on a whole-numbered harmonic that wanders | overtone focus wander cutoff attack release | climb the series |
 | overtone_dance | the same drone under up to five narrow bandpasses, each stepping through `DRONE_TENSION` (13 overtones from settled to restless), as far as `tension` and an `arc`-second lean allow, home at its end | tension arc dancers pace focus cutoff release | more tension |
 | tidal_pad | plain partials detuned by the same Hz at every pitch, three groups on LFOs of 29.9, 23.5, and 19.7 s; with `evolve`, two more voices that take another of the note's fourths, fifths, and ninths each time they are silent | beat tide air evolve attack release | more air |
@@ -499,7 +499,7 @@ Instruments for jungle, liquid drum & bass, and late-90s game music (library-pac
 | preset | what is new in it | knobs | playing it |
 |---|---|---|---|
 | dawn_pad | three saws a note, each note's filter climbing while held | cutoff bloom rise detune width attack release | velocity, wheel, aftertouch open it |
-| string_machine | a free-running saw and its octave through a ensemble (`string_ensemble`: slow sweeps at 0.31, 0.43, and 0.55 Hz, since three alike pulsed near 4 Hz, and 6.1 Hz ones a third of a cycle apart, around 8 ms) | octave ensemble cutoff attack release | velocity, wheel, aftertouch open it |
+| string_machine | a free-running saw and its octave through an ensemble (`string_ensemble`: slow sweeps at 0.31, 0.43, and 0.55 Hz, since three alike pulsed near 4 Hz, and 6.1 Hz ones a third of a cycle apart, around 8 ms) | octave ensemble cutoff attack release | velocity, wheel, aftertouch open it |
 | crystal_pad | an FM chime and tuned air at the strike over a wavetable body that swells in | chime air color width attack release | the wheel and aftertouch make the body glassy |
 | glass_bell | FM at three times the note, so the strike is glassy and in tune | bright tick shimmer width decay release | velocity and the wheel brighten it |
 | velvet_keys | an electric piano whose held notes bloom into strings an octave up | bark halo swell cutoff decay release | the wheel deepens the tremolo, aftertouch opens the strings |

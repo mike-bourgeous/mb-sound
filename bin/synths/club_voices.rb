@@ -249,10 +249,10 @@ module MB::Sound
           (osc * 0.3 + noise * k[:hiss] * 0.35).filter(:bandpass, cutoff: band, quality: k[:reso] * 3.5 + 0.5) * amp
         }
         # (narrower and higher bands pass less of the chord: evened out)
-        even = (k[:cutoff] * (1.0 / 650)) ** 0.5 * (k[:reso] * 1.2 + 0.6) * 3.6
+        even = (k[:cutoff].aclip(250, 5000) * (1.0 / 650)) ** 0.5 * (k[:reso] * 1.2 + 0.6) * 3.6
         # (the drive's upper harmonics are noise over a chord: a lowpass that
         # follows the band keeps the lower few, which thicken it)
-        (dry * even).filter(:highpass, cutoff: 110, quality: 0.7).softclip(0.35, 0.9)
+        (dry * even).filter(:highpass, cutoff: (k[:cutoff] * 0.4).aclip(40, 110), quality: 0.7).softclip(0.35, 0.9)
           .filter(:lowpass, cutoff: (k[:cutoff] * 5).aclip(300, 12000), quality: 0.6)
           .ping_pong(3.n16, feedback: k[:echo] * 0.75, wet: k[:echo] * 0.9, spread: 0.85, low_cut: 220, high_cut: 2400)
       },

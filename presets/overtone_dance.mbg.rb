@@ -3,10 +3,10 @@
 graph 37,
   name: "overtone_dance",
   kind: :synth,
-  saved: "2026-12-22T22:31:07Z",
-  mb_sound: "0.12.0.usegit (b23587b)",
+  saved: "2026-12-22T23:19:33Z",
+  mb_sound: "0.12.0.usegit (990a47e)",
   from: "bin/synths/ambient_voices.rb",
-  description: "A drone whose overtones dance: up to five of them whistle over the same two old oscillators, stepping in turn, resting on octaves, fifths, and thirds, then straying to sevenths, ninths, and notes between the keys and coming home.  The tension knob is how far they stray at the top of each arc, and the mod wheel and aftertouch push them there; velocity is how loud they sing.",
+  description: "A drone whose overtones dance: up to five of them whistle over the same two old oscillators, each stepping in its own time, resting on octaves, fifths, and thirds, then straying to sevenths, ninths, and notes between the keys and coming home.  The tension knob is how far they stray at the top of each arc, and the mod wheel and aftertouch push them there; velocity is how loud they sing.",
   tags: [:pad, :drone, :harmonics, :evolving, :generative],
   meta: { origin: "From bin/synths/ambient_voices.rb, library-pack-1, 2026-12-21." },
   options: { patch: :overtone_dance }

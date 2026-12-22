@@ -80,10 +80,10 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
   # parts"; a clipper after the voices put a chord's intermodulation 12-20
   # dB under it)
   it 'plays a chord on the electric grand as its notes would sound together, at every velocity' do
-    [0.4, 0.7, 1.0].each do |vel|
+    [0.4, 0.7, 0.9, 1.0].each do |vel| # (at full force the last clipper rounds the strike)
       together = chord(:electric_grand, [50, 57, 65], vel)
       apart = [50, 57, 65].map { |n| chord(:electric_grand, [n], vel) }.reduce(:+)
-      expect(rms_db(together - apart) - rms_db(together)).to be < -90, "velocity #{vel}"
+      expect(rms_db(together - apart) - rms_db(together)).to be < (vel < 1 ? -90 : -55), "velocity #{vel}"
     end
   end
 
@@ -163,9 +163,39 @@ RSpec.describe('bin/synths/studio_voices.rb', :aggregate_failures) do
       end
     end
 
-    it 'lets the wah\'s resonance fall as each note opens' do
-      expect(rms_db(pick(:clav_sweep, [50], 0.9, wah: 1.0) - chord(:string_clav, [50], 0.9, wah: 1.0))).to be > -60
+    # (the pickup's resting level outlived the source by a moment, and the
+    # coil heard the step: 30 dB over the notes at the end of a MIDI file)
+    it 'ends a MIDI file, or plays an empty one, without a click' do
+      %i[plate_reed coil_tine].each do |name|
+        file = MB::Sound.midi_file(File.expand_path('../../test_data/c2_sustain.mid', __dir__))
+        x = Numo::DFloat.cast(render_patch(MB::Sound.studio_pick(file, name), 4)[0])
+        expect(x.abs.max).to be_between(0.01, 0.9), name.to_s
+        empty = MB::Sound.midi_file(File.expand_path('../../test_data/empty.mid', __dir__))
+        expect(Numo::DFloat.cast(render_patch(MB::Sound.studio_pick(empty, name), 1)[0]).abs.max).to eq(0), name.to_s
+      end
     end
+
+    it 'sweeps the clav\'s wah at its own defaults, unlike the string clav' do
+      expect(rms_db(pick(:clav_sweep, [50], 0.9) - chord(:string_clav, [50], 0.9))).to be > rms_db(pick(:clav_sweep, [50], 0.9)) - 20
+    end
+  end
+
+  it 'keeps a full, hard chord within 6 dB of full scale, and medium ones untouched by that' do
+    %i[electric_grand brass_section].each do |name|
+      notes = [38, 45, 50, 53, 57, 62]
+      gain = 10**({ electric_grand: 0.4, brass_section: -2.0 }.fetch(name) / 20.0)
+      expect(chord(name, notes, 1.0).abs.max * gain).to be < 2.02, name.to_s
+    end
+  end
+
+  it 'holds the string clav\'s level as the wah closes it' do
+    levels = [0.0, 0.5, 1.0].map { |w| rms_db(chord(:string_clav, [50, 57, 62], 0.8, wah: w)) }
+    expect(levels.max - levels.min).to be < 4
+  end
+
+  it 'keeps soft short strings audible with touch at its top' do
+    soft, medium = [0.3, 0.7].map { |v| rms_db(render(:short_strings, clip(velocity: v), touch: 1.0, attack: 0.1)) }
+    expect(soft).to be > medium - 20
   end
 
   it 'swells the brass section with aftertouch' do

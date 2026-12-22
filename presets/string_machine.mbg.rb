@@ -3,10 +3,10 @@
 graph 37,
   name: "string_machine",
   kind: :synth,
-  saved: "2026-12-22T21:24:37Z",
-  mb_sound: "0.12.0.usegit (2928c27)",
+  saved: "2026-12-22T23:19:33Z",
+  mb_sound: "0.12.0.usegit (990a47e)",
   from: "bin/synths/jungle_voices.rb",
-  description: "A string machine: a saw and its octave a note, like the divide-down string synths of the 1970s, through a ensemble (three short delays, each swept slowly at its own speed and fast in step) that turns them into a wide section; brighter with velocity, the mod wheel, and aftertouch.",
+  description: "A string machine: a saw and its octave a note, like the divide-down string synths of the 1970s, through an ensemble (three short delays, each swept slowly at its own speed and fast in step) that turns them into a wide section; brighter with velocity, the mod wheel, and aftertouch.",
   tags: [:strings, :pad, :ensemble, :saw, :analog],
   meta: { origin: "From bin/synths/jungle_voices.rb, library-pack-1, 2026-12-21." },
   options: { patch: :string_machine }

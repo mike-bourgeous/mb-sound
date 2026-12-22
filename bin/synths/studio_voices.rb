@@ -127,6 +127,7 @@ module MB::Sound
       },
       out: ->(sig, k, notes) {
         (sig * 0.3).filter(:highpass, cutoff: 45, quality: 0.7).peq(260.hz => [-3.db, 0.9], 1300.hz => [3.5.db, 0.8], 3600.hz => [2.db, 1.0])
+          .softclip(3.0, 3.8) # (rounds only the strike of a full, hard chord, which peaked 11 dB over full scale)
           .stereo.balance(5.1.hz.lfo * ((k[:tremolo] + notes.cc(1)).aclip(0, 1) * 0.8))
       },
     },
@@ -157,7 +158,7 @@ module MB::Sound
         open = v.env(0.004, 0.32, 0.12, 0.06, gm: false)
         wah = (k[:wah] + v.mod).aclip(0, 1)
         cut = k[:cutoff] * 2 ** (wah * (open * 3.4 - 3.6))
-        ((body + lift) * (k[:drive] * 0.16)).softclip(0.35, 0.95).lp4(cut.aclip(80, 18000), resonance: (wah * 4).aclip(0, 1) * (1 - wah * 0.75) * 0.62) * (k[:drive] ** -0.5)
+        ((body + lift) * (k[:drive] * 0.16)).softclip(0.35, 0.95).lp4(cut.aclip(80, 18000), resonance: (wah * 4).aclip(0, 1) * (1 - wah * 0.75) * 0.62) * (k[:drive] ** -0.5) * 2 ** (wah * wah * 1.3) # (a closed wah was 8 dB quieter)
       },
       out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 110, quality: 0.7).peq(900.hz => [2.5.db, 1.0]) },
     },
@@ -290,7 +291,7 @@ module MB::Sound
         cut = 300 * 2 ** (v.keytrack * 0.5 + blow * (v.velocity * 2 + push * k[:blare] * 4.5 + 0.8))
         horns.lp4(cut.aclip(60, 14000), resonance: 0.05) * (blow * (breath * 0.7 + 0.25))
       },
-      out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 60, quality: 0.7).peq(480.hz => [3.db, 1.2], 1250.hz => [4.db, 1.2], 2600.hz => [3.db, 1.2]) },
+      out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 60, quality: 0.7).peq(480.hz => [3.db, 1.2], 1250.hz => [4.db, 1.2], 2600.hz => [3.db, 1.2]).softclip(3.2, 5.0) }, # (only a full, hard chord reaches it)
     },
 
     short_strings: {
@@ -301,7 +302,7 @@ module MB::Sound
       level: 0.5,
       knobs: {
         attack: [0.012, 0.002..0.6, 'Attack in seconds at medium velocity'],
-        touch: [0.5, 0.0..1.0, 'How much velocity plays the attack: soft notes slower, hard ones quicker (0: all alike)'],
+        touch: [0.7, 0.0..1.0, 'How much velocity plays the attack: soft notes slower, hard ones quicker (0: all alike)'],
         length: [0.8, 0.05..3.0, 'Seconds each stroke takes to fade'],
         bite: [0.5, 0.0..1.0, 'Attack: extra brightness and rosin in the first 50 ms'],
         tone: [3000.0, 200.0..12000.0, 'Lowpass cutoff in Hz at C4 and medium velocity (the mod wheel opens it)'],
@@ -311,7 +312,7 @@ module MB::Sound
       },
       build: ->(v, k) {
         players = v.hz.unison(4, detune: k[:detune], spread: k[:width], detune_mode: :interp).saw
-        rise = k[:attack] * 2 ** ((0.7 - v.velocity) * k[:touch] * 10)
+        rise = (k[:attack] * 2 ** ((0.7 - v.velocity) * k[:touch] * 6)).aclip(0.001, 0.8)
         dig = v.env((rise * 0.35).aclip(0.001, 0.2), 0.06, 0, 0.03, gm: false).no_velocity
         stroke = v.env(rise, k[:length] * 2 ** (v.keytrack * -0.25), 0, k[:release], gm: false, curve: [-6, 12, 30])
         cut = k[:tone] * 2 ** (v.keytrack * 0.4 + v.velocity * 3 - 2.1 + v.mod * 1.5 + dig * (k[:bite] * 1.8))

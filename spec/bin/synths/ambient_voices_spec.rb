@@ -161,4 +161,22 @@ RSpec.describe('bin/synths/ambient_voices.rb') do
       s[:knobs].each_value { |default, range, description| expect([range.cover?(default), description.length > 8]).to eq([true, true]) }
     end
   end
+
+  # (each part of a piano's keyboard has strings of its own)
+  it 'plays neighboring keys alike across the pianos\' five parts, quarter tones included' do
+    level = ->(name, key) {
+      source = patch_notes([key, 0, 0.6])
+      data = MB::Sound.with_seed(0) { render(name, 0.6, source: source, action: 0.0)[0] }
+      rms_db(Numo::DFloat.cast(data))
+    }
+    %i[felt_piano open_grand].each do |name|
+      [43, 56, 68, 80].each { |low| expect(level.(name, low)).to be_within(3.2).of(level.(name, low + 1)), "#{name} #{low}" }
+    end
+    [43.5, 68.5].each { |key| expect(level.(:open_grand, key)).to be_within(4).of(level.(:open_grand, key.floor)), key.to_s }
+  end
+
+  it 'rains hundreds of short drops without DC' do
+    x = Numo::DFloat.cast(render(:rain_chord, 1.5, source: patch_notes([36, 0, 2]), rate: 300.0, decay: 0.05, height: 0.0)[0])[24_000..]
+    expect(x.mean.abs).to be < Math.sqrt((x**2).mean) * 0.1
+  end
 end

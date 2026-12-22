@@ -105,7 +105,7 @@ module MB::Sound
     },
 
     string_machine: {
-      about: 'A string machine: a saw and its octave a note, like the divide-down string synths of the 1970s, through a ' \
+      about: 'A string machine: a saw and its octave a note, like the divide-down string synths of the 1970s, through an ' \
              'ensemble (three short delays, each swept slowly at its own speed and fast in step) that turns ' \
              'them into a wide section; brighter with velocity, the mod wheel, and aftertouch',
       tags: %i[strings pad ensemble saw analog],

@@ -3,8 +3,8 @@
 graph 37,
   name: "dub_chord",
   kind: :synth,
-  saved: "2026-12-22T21:32:17Z",
-  mb_sound: "0.12.0.usegit (2928c27)",
+  saved: "2026-12-22T23:19:32Z",
+  mb_sound: "0.12.0.usegit (990a47e)",
   from: "bin/synths/club_voices.rb",
   description: "A dub techno chord: detuned saws, an octave square, and hiss through a band that opens at the strike and wanders from hit to hit, into its own dark dotted echoes, left and right; play minor chords short.",
   tags: [:chord, :dub, :techno, :echo],
@@ -28,4 +28,4 @@ param :hiss, (0.0..1.0).at(0.1), description: "Noise in the band with the chord"
   amp = v.env(0.003, decay, 0, 0.2, gm: false).sensitivity(0.15..1)
   osc2 = noise
   (osc * 0.3 + osc2 * hiss * 0.35).filter(:bandpass, cutoff: band, quality: reso * 3.5 + 0.5) * amp
-} * ((cutoff * 0.0015384615384615385) ** 0.5 * (reso * 1.2 + 0.6) * 3.6)).filter(:highpass, cutoff: 110, quality: 0.7).softclip(0.35, 0.9).filter(:lowpass, cutoff: (cutoff * 5).aclip(300, 12000), quality: 0.6).ping_pong(3.n16, feedback: echo * 0.75, wet: echo * 0.9, spread: 0.85, low_cut: 220, high_cut: 2400).at(1.4.db)
+} * ((cutoff.aclip(250, 5000) * 0.0015384615384615385) ** 0.5 * (reso * 1.2 + 0.6) * 3.6)).filter(:highpass, cutoff: (cutoff * 0.4).aclip(40, 110), quality: 0.7).softclip(0.35, 0.9).filter(:lowpass, cutoff: (cutoff * 5).aclip(300, 12000), quality: 0.6).ping_pong(3.n16, feedback: echo * 0.75, wet: echo * 0.9, spread: 0.85, low_cut: 220, high_cut: 2400).at(1.4.db)
