@@ -342,6 +342,20 @@ module MB
             @tee.internal_sample(self, count)
           end
 
+          # Reads on over +frames+ of the source's frames for a graph that
+          # doesn't play (Session::Strip#read_while_asleep).  A resampled
+          # branch gives another number for them (what is left of one waits
+          # for the next call): read as its own, a muted or stopped graph with
+          # a part inside `.oversample` fell behind the playing one.
+          def pass(frames)
+            return sample(frames) unless resampled?
+
+            @passing = (@passing || 0r) + frames * @rate.to_r / @tee.sample_rate.to_r
+            n = @passing.floor
+            @passing -= n
+            sample(n) if n > 0
+          end
+
           # The rate this branch gives: the source's, unless an oversample
           # region pinned it (see the Tee class description).
           def sample_rate

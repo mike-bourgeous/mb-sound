@@ -331,6 +331,31 @@ RSpec.describe(MB::Sound::Session::Strip) do
       s&.close
     end
 
+    # (its branch of the LFO counted frames at its own rate: read half or a
+    # quarter of them, it was late, then overflowed)
+    [2, 4].each do |x|
+      it "keeps a stopped or muted graph in step where the shared node is inside .oversample (x#{x})" do
+        %i[stop mute].product([9600, 96_000], [[800], [128, 801, 7]]).each do |how, gap, sizes|
+          play = lambda do |quiet|
+            lfo = 3.hz.lfo
+            s = new_session
+            s.add(lfo * 0.0001, name: :a)
+            s.add((lfo * 0.5).proc { |b| b }.oversample(x), name: :b, fade: 0)
+            run_in(s, 24_000, sizes)
+            (how == :stop ? s.remove(:b, fade: 0) : s.mute(:b, fade: 0)) if quiet
+            run_in(s, gap, sizes)
+            (how == :stop ? s.resume(:b, fade: 0, on: :now) : s.unmute(:b, fade: 0)) if quiet
+            run_in(s, 12_000, sizes)
+          ensure
+            s&.close
+          end
+          want = play.(false)
+          expect(want.abs.max).to be > 0.4
+          expect((play.(true)[2000..] - want[2000..]).abs.max).to be < 1e-4, "#{how}, #{gap}, #{sizes}"
+        end
+      end
+    end
+
     # fixes-11: a graph queued to start later wasn't read while it waited,
     # so it played a node it shares with a playing graph late by its wait,
     # and after more than a second its first read raised

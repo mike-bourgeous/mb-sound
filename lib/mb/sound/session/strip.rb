@@ -322,7 +322,7 @@ module MB
         def read_while_asleep(p, frames)
           return if frames <= 0
 
-          asleep_reads(p).each { |b| b.sample(frames) }
+          asleep_reads(p).each { |b| b.pass(frames) }
         end
 
         # What sleeping player +p+ (or a kept graph; see #read_kept_graphs)
