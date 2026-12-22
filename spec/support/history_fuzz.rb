@@ -79,6 +79,9 @@ module HistoryFuzz
   # played after it (+gap+; BAR for past the next bar line).
   Step = Struct.new(:op, :arg, :gap)
 
+  # The knobs of SOUNDS that rebuild their track.
+  BUILD_KNOBS = %i[x/sync x/tune].freeze
+
   # How often each is drawn.
   OPS = { swap: 7, again: 2, turn: 5, hand: 3, undo: 6, redo: 4, wire: 3, unwire: 1, mute: 1, update: 1, revert: 1, refuse: 2, untrack: 1, stop: 2 }.freeze
 
@@ -99,10 +102,13 @@ module HistoryFuzz
   # +cables+ ({ :"x/cutoff/velocity" => [amount, muted, defined] }).  +kin+
   # is the same object for a sound and the same code run again, which keeps
   # its knobs: a turn reaches both.  +knobs+ are the knobs it had when last
-  # alone ({ name => knob }).
-  Sound = Struct.new(:key, :values, :defined, :cables, :kin, :knobs) do
+  # alone ({ name => knob }).  A redefined block has the sound it was typed
+  # over as +base+ and the knob names whose edits it +keeps+: a hand on one of
+  # them before the block lands is kept like a hand before the line.
+  Sound = Struct.new(:key, :values, :defined, :cables, :kin, :knobs, :base, :keeps) do
     def self.of(key, kin = Object.new) = new(key, {}, {}, {}, kin)
     def kin?(other) = !other.nil? && kin.equal?(other.kin)
+    def keeps?(other, name) = !base.nil? && keeps.include?(name) && (base.equal?(other) || base.kin?(other) || base.keeps?(other, name))
   end
 
   # What the track should be after each line.  +sound+ is the one the lines
@@ -192,6 +198,8 @@ module HistoryFuzz
       }
       s.defined = @sound.defined.select { |n, _| same.(n) }
       s.cables = kept_cables(key)
+      s.base = @sound
+      s.keeps = now[:knobs].keys.select(&same)
       become(s)
     end
 
@@ -401,9 +409,11 @@ module HistoryFuzz
       end
       if st.op == :refuse
         failed.(:raised, ['the line was not refused']) if raised.nil?
-        if before
+        queue = s.queued.length
+        play(s, 1) if before
+        # (nothing before it landed in that buffer)
+        if before && s.queued.length == queue
           counts[:refused] += 1
-          play(s, 1)
           failed.(:refused, differences(before[0], state(s)) + (voices(s) == before[1] ? [] : ["live cables' voices #{before[1]}, then #{voices(s)}"]))
         end
       elsif raised
@@ -499,14 +509,16 @@ module HistoryFuzz
       on or return nil
       names = fresh(on.key)[:knobs].select { |_, k| turn_value(k, 0) }.keys
       # (a build knob rebuilds its tracks: a hand's gesture on one is no turn)
-      names -= %i[x/sync x/tune] if st.op == :hand
+      names -= BUILD_KNOBS if st.op == :hand
       # (the panel half of the time: the knobs under the hands)
       panel = names.select { |n| fresh(on.key)[:knobs][n][:kind] == :panel }
       names = panel if z < 0.5 && !panel.empty?
       n = pick(names, x) or return nil
       v, text = turn_value(fresh(on.key)[:knobs][n], y)
-      # (the same code run again shares its knobs with the sound heard)
-      both = [on, m.sound, m.heard].uniq(&:__id__).select { |x| on.kin?(x) }.map(&:values)
+      # (the same code run again shares its knobs with the sound heard, but for
+      # a number that a waiting undo brings back)
+      back = s.queued.any? { |e| e.kind == :restore && e.subject == n }
+      both = [on, *([m.sound, m.heard] unless back)].uniq(&:__id__).select { |x| on.kin?(x) || x.keeps?(on, n) }.map(&:values)
       ["turn #{n.inspect}, #{text}", -> { m.set(both, n, v) }]
     when :wire
       m.sound or return nil
@@ -570,7 +582,8 @@ module HistoryFuzz
       next "#{n}: #{LOST}" unless m.heard.knobs.nil? || kn.equal?(m.heard.knobs[n])
       now = knob_state(kn)
       bad = %i[type from to].reject { |f| same?(k[f], now[f]) }
-      bad << :value unless same?(k[:value], number(kn.value)) || kn.mode == :ramp
+      # (a build knob's turn lands with its rebuild)
+      bad << :value unless same?(k[:value], number(kn.value)) || kn.mode == :ramp || BUILD_KNOBS.include?(n)
       "#{n} (heard): #{bad.map { |f| "#{f} #{(f == :value ? number(kn.value) : now[f]).inspect}, not #{k[f].inspect}" }.join('; ')}" unless bad.empty?
     end
   end
@@ -632,7 +645,8 @@ module HistoryFuzz
       settle(l)
       want, got = Model.state(m.sound), state(l)
       # (what the saved code writes is the definition: compared as such)
-      strip = ->(st) { st.merge(knobs: st[:knobs].transform_values { |k| k.slice(:value, :type) }) }
+      # (a saved block's panel knobs have no route besides their own names)
+      strip = ->(st) { st.merge(knobs: st[:knobs].transform_values { |k| k.slice(:value, :type) }, paths: st[:paths].reject { |q, n| n == :"x/#{q}" }) }
       failed.(:saved, differences(strip.(want), strip.(got)))
     rescue StandardError, ScriptError => e
       failed.(:saved, ["the set doesn't load: #{e.class}: #{e.message.lines.first(2).join.strip}"])

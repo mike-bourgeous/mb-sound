@@ -392,6 +392,9 @@ RSpec.describe('a track line, and the sound that plays until it lands', :aggrega
       run(s, 'ladder_lead', 'undo', blocks: 3)
       expect(s.queued).to eq([])
       expect([knob(s, 'cutoff').latest_value, knob(s, 'cutoff').cables.length]).to eq([1200.0, 1])
+      run(s, 'turn :"x/cutoff", 900', 'revert :x', 'undo', blocks: 3)
+      expect(s.queued).to eq([])
+      expect([knob(s, 'cutoff').latest_value, knob(s, 'cutoff').cables.length]).to eq([900.0, 1])
     end
 
     it 'take their amount knobs with them: undo of `wire`, `unwire`, and `revert`' do

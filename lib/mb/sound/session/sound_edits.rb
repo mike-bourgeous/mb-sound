@@ -47,8 +47,9 @@ module MB
         # before.  +outer+ is the one it stands in for on its thread, or nil.
         SpecsAhead = Data.define(:session, :names, :specs, :held, :other, :outer)
 
-        # The kinds of change, besides turns, that land with a new sound.
-        LANDING_KINDS = %i[drop_cable numbers].freeze
+        # The kinds of change, besides turns, that change a sound's numbers and
+        # cables and no graph.
+        SOUND_KINDS = %i[drop_cable numbers unwire_param].freeze
 
         # Undo subject of a live cable that leaves +knob+ with its sound
         # (#drop_cables), by its path: its state there before and after.

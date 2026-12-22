@@ -662,7 +662,7 @@ module MB
           next if settled
 
           settled = true
-          settle_cells(name, reset: reset, landed: !!cells, time: time, after: after)
+          settle_cells(name, reset: reset, landed: !!cells, same: entry && InstrumentPatch.same_instrument?(prior, entry), time: time, after: after)
         }
         if entry && old&.patch? && tr.clip && @session.playing_after_queue?(name)
           defer.call { change_instrument(tr, entry, before, landings, carry: !reset, unread: unread, fresh: fresh, cells: cells, other: other, sound: sound, &settle) }
@@ -706,7 +706,8 @@ module MB
 
       # Track +name+'s cells after a redefinition of it (see #track):
       # +reset+ for a new instrument; +landed+ when its command has turned
-      # the cells to the new numbers already.
+      # the cells to the new numbers already; +same+ for the same instrument
+      # again (Container#rerun!).
       #
       # (an undesigned track's panel is its knobs, whose values TrackKnobs
       # carries: the cells only learn the new code's numbers; a track design
@@ -716,10 +717,10 @@ module MB
       # +time+ is where the new code's graph lands, and the numbers it
       # changed with it (now when nil), +after+ its start
       # (Session#turn_with_sound).
-      def settle_cells(name, reset:, landed:, time: nil, after: nil)
+      def settle_cells(name, reset:, landed:, same: false, time: nil, after: nil)
         c = @session.container_track(name) or return
         if reset then c.reset! unless landed
-        elsif c.inner then Session::Container.say(c.rerun!(panel: @session.designed_track?(name) ? nil : :carry, defer: true)).land(@session, time, after: after)
+        elsif c.inner then Session::Container.say(c.rerun!(panel: @session.designed_track?(name) ? nil : :carry, defer: true, same: same)).land(@session, time, after: after)
         else c.sync!
         end
       end
@@ -2348,6 +2349,9 @@ module MB
                        warm: -> { GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(Library::Generators.copy_reading(clip, Session.current)) } },
                        carry: carry, clip: clip,
                        spill: spill, full_now: full_now)
+          # (a live cable wired while the track didn't play lets go of the
+          # build it was shown on)
+          @session.prune_cable_voices(tr.name)
           @mutex.synchronize { tr.clip = clip } unless carry
         elsif @session.resumable?(tr.name)
           @session.resume(tr.name, start_time: time, fade: fade || 0)

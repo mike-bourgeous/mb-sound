@@ -368,10 +368,11 @@ module MB
           # have moved the knob since, and a bar later the undo would land
           # over them; knobs M3b item 9, his answer of 2026-12-19.
           # Structural steps keep the bar.)
-          # (so does one whose changes are all knobs while nothing plays, a
-          # track given an instrument while stopped: no bar is coming, and
-          # the set saved meanwhile held the undone sound's numbers)
-          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || SoundEdits::LANDING_KINDS.include?(c.kind) }) ? :now : :bar
+          # (so does one whose changes are all of a sound's numbers and cables
+          # while nothing plays, a track given an instrument while stopped, or
+          # `revert`: no bar is coming, and the set saved meanwhile held the
+          # undone sound's numbers)
+          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || SoundEdits::SOUND_KINDS.include?(c.kind) }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           time = landed.empty? && !start_time ? nil : point_time.call
 

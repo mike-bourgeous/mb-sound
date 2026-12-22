@@ -827,7 +827,10 @@ module MB
         # knobs are TrackKnobs' to carry, as before every track's inner
         # numbers were cells: their cells only learn the new code's
         # numbers, nothing turns, and nothing is said about them.
-        def rerun!(defer: false, panel: nil)
+        #
+        # +same+ says that it is the same instrument again, whose clip may
+        # leave some of its voices out for now (#prune): their paths stay.
+        def rerun!(defer: false, panel: nil, same: false)
           dropped = []
           kept = []
           turns = []
@@ -889,7 +892,11 @@ module MB
             end
             c.next_written = nil
           end
-          prune(seen) { |e| e.knob&.cell&.container.equal?(self) && @session.knob_named(e.knob.name).equal?(e.knob) }
+          # (a path of the last code's that another path's knob answered, init's
+          # `filter/cutoff` for its panel's cutoff, goes when other code has a
+          # cutoff of its own)
+          live = same ? {} : seen.to_h { |path| [entries[path]&.knob, true] }.compare_by_identity
+          prune(seen) { |e| e.knob&.cell&.container.equal?(self) && !live.key?(e.knob) && @session.knob_named(e.knob.name).equal?(e.knob) }
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
           entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" unless @session.cable_leaving?(k, cb) } }
