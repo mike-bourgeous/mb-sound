@@ -101,7 +101,8 @@ module MB
       # in seconds.
       #
       # With +cables: true+ (the console), live cables, undo, and arm too
-      # (see #warm_up_cables; MB_SOUND_WARM_CABLES=0 leaves them out).
+      # (see #warm_up_cables; MB_SOUND_WARM_CABLES=0 leaves them out), and
+      # rebuilds that carry a playing track's state (#warm_up_carries).
       #
       # With +tracks: true+, builds the current session's patch tracks
       # instead (Arrangement#warm_up, before anything plays; a form started
@@ -138,6 +139,7 @@ module MB
         warm_up_slots(buffer)
         warm_up_live_output
         warm_up_cables if cables && ENV['MB_SOUND_WARM_CABLES'] != '0'
+        warm_up_carries if cables
 
         if midi
           warm_up_notes(calls: [calls, 60].min, buffer: buffer)
@@ -335,6 +337,22 @@ module MB
         nil
       ensure
         s&.close
+      end
+
+      # Rebuilds of a playing graph (`fx :x, ...`, `bind`, a build knob's
+      # turn): the handovers a carry has, in a sandbox
+      # (Session::Warming#warm_carry_exercise), so the first one typed
+      # doesn't compile them where it lands (typed-lines-1).  The root
+      # random generator is left as it was.
+      def warm_up_carries(buffer = 256)
+        keeping_random_state do
+          s = Session.new(realtime: false, output: NullOutput.new(channels: 2, sleep: false, buffer_size: buffer), channels: 2, buffer_size: buffer,
+                          transport: Sequence::Transport.new)
+          s.send(:warm_carry_exercise)
+        ensure
+          s&.close
+        end
+        nil
       end
 
       # The MIDI path: a LiveSource on a fake input (live MIDI timing), a
