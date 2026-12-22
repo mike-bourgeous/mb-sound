@@ -535,7 +535,9 @@ module MB
           end
           legacy_paths!(keys, order) if idx == 0
           adopt_keyed(keys, replan: replan, order: order)
-          wire_member_cables(synth, idx, order)
+          # (adopting gave a filter's plain input a strip with a level)
+          strips = order.select { |n| n.respond_to?(:input_strip!) }.map { |n| GraphNode.climb_tee_tree(n.sources[:input]) }
+          wire_member_cables(synth, idx, order | strips)
         end
 
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on

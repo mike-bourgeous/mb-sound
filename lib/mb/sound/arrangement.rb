@@ -941,8 +941,9 @@ module MB
         # to learn; take-friction-3)
         kept = ->(kn) { read.include?(kn) || TrackKnobs.owned?(kn) || controlled?(kn) }
         # (a live cable's amount rides on the knob the cable moves: kept
-        # while that knob is; live knobs M1a)
-        amounts = own.select(&kept).flat_map { |kn| (@session.knob_named(kn)&.cables || []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
+        # while that knob is, for a cable that waits for its bar too; live
+        # knobs M1a)
+        amounts = own.select(&kept).flat_map { |kn| ((k = @session.knob_named(kn)) ? k.cables + k.waiting_cables : []).filter_map { |cb| cb.amount.is_a?(GraphNode::Knob) ? cb.amount.name : nil } }
         own.reject { |kn| kept.(kn) || amounts.include?(kn) }
       end
 

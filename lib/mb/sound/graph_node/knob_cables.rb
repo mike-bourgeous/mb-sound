@@ -142,16 +142,15 @@ module MB
 
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
-          # (before it goes into the voices: two wires of one source for the
-          # same bar)
-          raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if cable(cable.name)
-
-          cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
+          # (listed before it goes into the voices: two wires of one source
+          # for the same bar leave nothing of the second there, and a voice
+          # being built on another thread finds it waiting or listed)
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }
             @cables = (@cables || []) + [cable]
             cables_changed
           }
+          cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
           cable
         end
 

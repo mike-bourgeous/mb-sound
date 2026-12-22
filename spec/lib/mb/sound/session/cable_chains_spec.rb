@@ -38,13 +38,17 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     decay: [:"lead/amp_env/decay", 0.06, ->(v, x) { v.hz.saw.lp4(900) * v.amp_env(0.005, x, 0.1, 0.02) }, { velocity: 0.05, keytrack: -0.02, aftertouch: 0.04, lfo: 0.03 }, nil],
   }.freeze
 
+  # A filter's plain input, which gets a strip with a level as the voice is
+  # adopted (the code has nowhere to write a cable on it).
+  LONE_LEVEL = [:"lead/lp4/input/saw.level", 1.0, ->(v, _) { v.hz.saw.lp4(900) * v.amp_env(0.005, 0.05, 0.7, 0.02) }, PLAIN, nil].freeze
+
   def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
 
   # The last pass of the clip (47 blocks of +count+) of a render in which every op of +ops+
   # ({ block => [[op, source], ...] }) ran before its block, with the
   # +written+ sources' cables in the code.
   def play(place, ops, voices:, written: [], count: 200)
-    path, base, voice, amounts, unit = CABLE_PLACES.fetch(place)
+    path, base, voice, amounts, unit = CABLE_PLACES.fetch(place, LONE_LEVEL)
     amount = ->(w) { unit ? amounts[w].oct : amounts[w] }
     lfo = -> { 0.5.constant.named('lfo') }
     MB::Sound.rewind
@@ -177,6 +181,18 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
   # for one more place that reads the knob, and landed twice)
   it 'plays each cable once in voices built with some of them' do
     rebuilt(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(:cutoff, ops, want, voices: 2, label: label, count: REBUILT) }
+  end
+
+  it 'plays them after a re-run on the level of the one oscillator in a filter' do
+    wires = { 10 => [[:wire, :velocity]], 14 => [[:wire, :aftertouch]] }
+    want = play(:lone_level, wires, voices: 1, count: REBUILT)
+    expect(play(:lone_level, {}, voices: 1, count: REBUILT)).not_to eq(want)
+    expect(play(:lone_level, wires.merge(40 => [[:rebuild]]), voices: 1, count: REBUILT)).to eq(want)
+  end
+
+  it 'keeps the amount of a cable that waits for its bar while the code is run again' do
+    ops = { 10 => [[:wire_later, :aftertouch]], 40 => [[:rebuild]], 400 => [[:zero, :aftertouch]] }
+    expect_cables(:cutoff, ops, [], voices: 1, label: 'turned to 0', count: REBUILT)
   end
 
   it 'refuses one source twice for one bar, and lets the one go' do
