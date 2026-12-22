@@ -1,0 +1,105 @@
+# A track whose code is run again (Session::Carry) with `.oversample` put
+# around part of its voice, or taken away: the voice's Notes nodes took the
+# old graph's sample rate with its held notes, so the new one read its clip
+# at twice or half the speed, and after an undo most notes were silent.
+RSpec.describe('a track run again with another rate inside its voice', :aggregate_failures) do
+  before do
+    @sessions = []
+    allow(MB::Sound::UI).to receive(:show).and_return(nil)
+    allow(MB::Sound::UI).to receive(:off).and_return(nil)
+    @rebuilds = MB::Sound::Plan.rebuilds
+    @enabled = MB::Sound::Plan.enabled
+    MB::Sound::Plan.rebuilds = :next_span
+  end
+
+  after do
+    MB::Sound::Plan.rebuilds = @rebuilds
+    MB::Sound::Plan.enabled = @enabled
+    @sessions.each(&:close)
+    MB::Sound.bpm(120)
+    MB::Sound.rewind
+  end
+
+  # Voices with the part named oversampled +x+ times (1: not at all).
+  over = ->(node, x) { x == 1 ? node : node.oversample(x) }
+  voices = {
+    envelope: ->(v, x) { v.hz.saw.lp4(900) * over.(v.amp_env(0.001, 0.1, 0.2, 0.05), x) * 0.3 },
+    'GM2 envelope' => ->(v, x) { v.hz.saw.lp4(900) * over.(v.amp_env(0.001, 0.1, 0.2, 0.05, gm: true), x) * 0.3 },
+    voice: ->(v, x) { over.(v.hz.saw.lp4(v.env(0.001, 0.1, 0, 0.05).around(500, 2.oct)) * v.amp_env(0.001, 0.1, 0.2, 0.05) * 0.3, x) },
+    'smoothed controller' => ->(v, x) { v.hz.saw.lp4(900) * v.amp_env(0.001, 0.1, 0.2, 0.05) * over.(v.cc(74).at(0.1..0.4), x) },
+  }.freeze
+
+  # Blocks of a track of short notes in the voice +from+, with +at+ { block
+  # => a voice to run the track with again, or :undo or :redo! }.
+  def play(from, at = {}, voices: 2, count: 940)
+    MB::Sound.rewind
+    MB::Sound.bpm(240)
+    MB::Sound.seed(1)
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+    @sessions << s
+    run = ->(&b) { MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&b) } }
+    synth = ->(c, voice) { c.synth(voices: voices, seed: 3, &voice) }
+    clip = MB::Sound.events([0r, 1/16r, 48, 0.9], [3/16r, 1/16r, 60, 0.5], [1/2r, 1/8r, 50, 0.7], [9/16r, 1/16r, 67, 0.6], length: 1r, controls: { cc74: { points: [[0r, 0.2], [1/2r, 0.9]] }, cc75: { points: [[0r, 0.4], [1/2r, 0.6]] } }).loop
+    run.() { track(:lead, clip) { |c| synth.(c, from) }; bg :lead }
+    count.times.map { |i|
+      case (op = at[i])
+      when :undo then run.() { undo }
+      when :redo! then run.() { redo! }
+      when Proc then run.() { track(:lead) { |c| synth.(c, op) } }
+      end
+      s.process_buffer[0].dup
+    }
+  end
+
+  # (bars are 187.5 blocks; a rebuild lands at the next bar, and the first
+  # notes after it can differ a little, as after any)
+  def expect_same(got, want, from, label)
+    diff = got[from..].zip(want[from, got.length - from]).map { |a, b| (a - b).abs.max }.max
+    expect(want[from..].map { |b| b.abs.max }.max).to be > 0.02
+    expect(diff).to be < 1e-3, "#{label}: #{diff} off"
+  end
+
+  voices.each do |name, voice|
+    [2, 4].each do |x|
+      tags = x == 4 || name.to_s.start_with?('GM2') ? { slow: true } : {}
+      it "plays as one built that way, and as before after an undo (#{name}, x#{x})", **tags do
+        plain = proc { |v| voice.(v, 1) }
+        fast = proc { |v| voice.(v, x) }
+        want = play(plain, count: 850)
+        want_fast = play(fast)
+        expect_same(play(plain, { 50 => fast }, count: 570), want_fast, 380, 'run again')
+        expect_same(play(plain, { 50 => fast, 250 => :undo }, count: 850), want, 660, 'undone')
+        expect_same(play(plain, { 50 => fast, 200 => :undo, 385 => :redo! }), want_fast, 850, 'redone')
+      end
+    end
+  end
+
+  it 'plays on in time with plans off, and on one voice' do
+    plain = proc { |v| voices[:voice].(v, 1) }
+    fast = proc { |v| voices[:voice].(v, 2) }
+    expect_same(play(plain, { 50 => fast, 250 => :undo }, voices: 1, count: 850), play(plain, voices: 1, count: 850), 660, 'one voice')
+    MB::Sound::Plan.enabled = false
+    expect_same(play(plain, { 50 => fast, 250 => :undo }, count: 850), play(plain, count: 850), 660, 'plans off')
+  end
+
+  # (a glide counts its samples: at the old rate's count it ended in half
+  # or twice the time)
+  it 'keeps the place of a glide and of a fade in progress' do
+    { glide: ->(v, x) { over.(v.hz.glide(0.5).saw, x) }, fade: ->(v, x) { over.(v.lfo(5, delay: 0.5), x) } }.each do |name, voice|
+      nodes = ->(rate) {
+        stream = MB::Sound.events([0r, 1/8r, 48, 0.9], [1/8r, 1r, 60, 0.9], length: 2r).stream
+        notes = stream.respond_to?(:notes) ? stream.notes : MB::Sound::Notes.new(stream)
+        voice.(notes, 1).graph(include_tees: true).grep(name == :glide ? MB::Sound::Notes::Glide : MB::Sound::Notes::FadeIn).first.tap { |n| n.sample_rate = rate }
+      }
+      old = nodes.(48000)
+      new = nodes.(96000)
+      want = nodes.(96000)
+      old.sample(12_000 + 4800)
+      want.sample(24_000 + 9600)
+      MB::Sound::Session::Carry.restore_carried(new, old.plan_snapshot, chase: true)
+      new.plan_reader.cursor = old.plan_reader.cursor
+      expect(new.sample_rate).to eq(96000)
+      expect((new.sample(4000) - want.sample(4000)).abs.max).to be < 1e-3, name.to_s
+    end
+  end
+end

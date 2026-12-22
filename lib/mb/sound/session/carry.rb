@@ -316,9 +316,15 @@ module MB
             reader = n.plan_reader
             cursor = reader.cursor
             keep = NOTES_KEEP.to_h { |iv| [iv, n.instance_variable_get(iv)] }
+            rate = n.sample_rate
             n.plan_restore(snap)
             keep.each { |iv, v| n.instance_variable_set(iv, v) }
             reader.cursor = cursor
+            # (its own rate again, as any node's rate changes: the graphs may
+            # read it inside `.oversample` in one and outside it in the
+            # other.  Left at the old graph's, it read the notes at twice or
+            # half the speed)
+            n.sample_rate = rate if n.sample_rate != rate
             if chase
               # (no chase of the new stream's notes in progress: the node
               # holds the old one's notes already)

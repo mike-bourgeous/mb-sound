@@ -552,17 +552,21 @@ module MB
         # For check mode: the length and state as plain values (a curve's
         # table never changes, so it isn't kept).
         def plan_snapshot
-          [@length, @state&.to_a, @ring1.to_a, curve? ? nil : @ring2.to_a]
+          [@length, @state&.to_a, @ring1.to_a, curve? ? nil : @ring2.to_a, @rate]
         end
 
-        # For check mode: restores #plan_snapshot.
+        # For check mode, and a graph rebuilt under held notes
+        # (Session::Carry): restores #plan_snapshot.  One taken at another
+        # rate (inside `.oversample`) has rings of other lengths: this
+        # settles at its value, as on any change of rate.
         def plan_restore(snapshot)
-          length, state, ring1, ring2 = snapshot
+          length, state, ring1, ring2, rate = snapshot
           unless length == @length
             @length = length
             @state = nil
             self.sample_rate = @rate
           end
+          return settle_at(state[1]) if state && rate != @rate
 
           if state.nil?
             @state = nil
