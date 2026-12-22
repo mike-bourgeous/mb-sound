@@ -278,7 +278,15 @@ module MB
               @lanes = []
               was
             } || prepare_all(fade_in)
-            list.each { |l| commit_lane(l, inside: inside) }
+            list.each do |l|
+              commit_lane(l, inside: inside)
+            rescue StandardError
+              # (nothing of it stays in the voices)
+              l.amount.release!
+              l.synth&.unfollow_lane(l.stream.index, l.followers)
+              detach!
+              raise
+            end
             # (the lanes whose old reader follows the map node: #fused?)
             @watched = @lanes.select { |l| l.old.is_a?(Reader) }
             @prev_frame = nil

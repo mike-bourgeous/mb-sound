@@ -195,6 +195,31 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect_cables(:cutoff, ops, [], voices: 1, label: 'turned to 0', count: REBUILT)
   end
 
+  # (left listed by the refusal, it went into the voices with the re-run)
+  it 'keeps nothing of a cable that a voice refuses' do
+    render = ->(refused) {
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      voice = ->(rate) { proc { |v| e = v.amp_env(0.01, 0.2, 0.3, 0.05); v.hz.saw.lp4(700) * (rate == 1 ? e : e.oversample(rate)) * 0.3 } }
+      run(s) { track(:lead, events([0r, 1/8r, 45, 0.4], [1/4r, 1/8r, 52, 0.9], length: 1/2r).loop) { |c| c.synth(voices: 2, seed: 3, &voice.(2)) }; bg :lead }
+      300.times.map { |i|
+        if i == 40 && refused
+          2.times { expect { run(s) { wire :"lead/amp_env/decay", :velocity, 0.3 } }.to raise_error(ArgumentError, /another rate/) }
+          k = s.knob_named(:"lead/amp_env/decay")
+          expect(k.cables).to be_empty
+          expect(s.container_track(:lead).synths.flat_map { |y| (y.instance_variable_get(:@followers) || []).compact.flatten }).to be_empty
+        end
+        run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3, &voice.(1)) } } if i == 80
+        s.process_buffer[0].dup
+      }
+    }
+    plain = render.(false)
+    expect(plain.last(100).map { |b| b.abs.max }.max).to be > 0.01
+    expect(render.(true)).to eq(plain)
+  end
+
   it 'refuses one source twice for one bar, and lets the one go' do
     twice = { 10 => [[:wire_later, :velocity], [:wire_later, :velocity]] }
     expect {

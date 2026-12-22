@@ -150,7 +150,18 @@ module MB
             @cables = (@cables || []) + [cable]
             cables_changed
           }
-          cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
+          begin
+            cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
+          rescue StandardError
+            # (refused by a voice, inside `.oversample`: left listed, it
+            # went into the voices as the track's code was run again)
+            @lock.synchronize {
+              @cables = (@cables || []).reject { |c| c.equal?(cable) }
+              @cables = nil if @cables.empty?
+              cables_changed
+            }
+            raise
+          end
           cable
         end
 
