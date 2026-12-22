@@ -81,6 +81,9 @@ files:
   spec/bin/midi/midi_roll_spec.rb:
     file: 24
     reason: 27 examples running bin/midi/midi_roll.rb (8.0-8.8 s alone in the Mac container); 48.4 s in batch 30's idle PARALLEL=8 suite at x2.34 = 20.7 reference seconds against the default 20. No regression from omnibus19 (alternating runs at 065847ce 8.8/8.5 s vs 2c1bd815 8.0/8.0 s, 2026-11-11), so it sits at the default's edge under contention
+  spec/bin/synths/ambient_voices_spec.rb:
+    file: 27
+    reason: ten slow voices, each built again at both ends of every knob and rendered long enough to speak; 63.8 s in a quick run at PARALLEL=8 on the Mac container (20.3 reference seconds) against the default 20 (library-pack-1, 2026-12-22)
   spec/bin/synths/club_voices_spec.rb:
     file: 38
     reason: every club voice built again for each knob at an end, each controller, and each velocity (ten voices, about 25 builds each in the slow tier); 11.6 s alone, 18.0 s with SLOW=1, 26.8 s for much the same work in a quick run at PARALLEL=8 on the 7950X container against the default 20 (library-pack-1, 2026-12-22)
