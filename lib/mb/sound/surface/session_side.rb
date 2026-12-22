@@ -177,10 +177,13 @@ module MB
           # the bind on, before its rebuild lands)
           graph = session.ui_graphs[track] || session.arrangement.idle_graph(track)
           patch = session.arrangement.tracks[track]&.patch
+          # (and until knobs come or go: an instrument's own that no row
+          # shows, a cable's amount)
+          n = session.knob_generation
           hit = @sections[track]
-          return hit[1] if hit && hit[0].equal?(graph) && hit[2].equal?(patch)
+          return hit[1] if hit && hit[0].equal?(graph) && hit[2].equal?(patch) && hit[3] == n
 
-          @sections[track] = [graph, gather_sections(track), patch]
+          @sections[track] = [graph, gather_sections(track), patch, n]
           @sections[track][1]
         end
 
@@ -366,7 +369,7 @@ module MB
         # gathers its pages again.
         def sections_changed?(track)
           hit = @sections[track] or return false
-          return true unless hit[2].equal?(session.arrangement.tracks[track]&.patch)
+          return true unless hit[2].equal?(session.arrangement.tracks[track]&.patch) && hit[3] == session.knob_generation
 
           graph = session.ui_graphs[track] || session.arrangement.idle_graph(track)
           !hit[0].equal?(graph)

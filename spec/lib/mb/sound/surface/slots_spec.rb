@@ -292,6 +292,38 @@ RSpec.describe('one slot table', :aggregate_failures) do
     end
   end
 
+  # (the shipped library but the SQ-80 patches: 57 instruments had an amp
+  # attack that turns when this was written; most of the others have no amp
+  # envelope, a few one written in points or with its attack built in)
+  it 'has the amp attack on ENV 5 and every setting that turns on one column, over the library', :slow, render_budget: { seconds: 60, reason: 'builds every instrument once' } do
+    list = MB::Sound::Library.index.entries(kind: :instrument).reject { |e| e.head_path.to_s.match?(/sq80/i) }
+    at5 = list.count do |e|
+      s = session
+      begin
+        run(s) { track(:lead, e) }
+      rescue MB::Sound::Arrangement::PatchCheck::PatchError
+        next false
+      end
+      i = info(s)
+      next false if i.error
+
+      t = i.slots
+      turns = i.nodes.flat_map(&:entries).reject { |x| x.state == :fixed || x.name.nil? }
+      off = turns.map(&:name).uniq - t.index.keys
+      expect(off).to eq([]), "#{e.head_path}: on no column: #{off.inspect}"
+      twice = t.index.select { |_, at| at.length > 1 && !at.all? { |sec, page, _| sec == :amp && page.zero? } }
+      expect(twice).to eq({}), e.head_path.to_s
+      env = t.section(:amp).first
+      attack = i.nodes.any? { |n| n.what == 'amp env' && n.entries.any? { |x| x.state != :fixed && x.label.split.last == 'attack' } }
+      expect(env.slots[4]&.label).to eq('attack'), "#{e.head_path}: #{env.slots.map { |x| x&.label }.inspect}" if attack
+      !env.nil? && !env.slots[4].nil?
+    ensure
+      s&.close
+      @sessions.delete(s)
+    end
+    expect(at5).to be >= 57
+  end
+
   describe 'the KRONOS' do
     let(:ev) { MB::Sound::MIDI::Event }
 
