@@ -464,9 +464,10 @@ module MB
         end
 
         # Returns +count+ values of a control (one per sample) for a node,
-        # nil if the node ended, or the number itself.
+        # nil if the node ended, or the number itself (one a knob or Constant
+        # holds, too: GraphNode::Held).
         def control_values(value, count)
-          value.respond_to?(:sample) ? value.sample(count) : value
+          GraphNode::Held.read(value, count)
         end
 
         # Describes a level for #to_s (dB for numbers).
@@ -517,14 +518,25 @@ module MB
             delays = @time.samples(count, @sample_rate)
             return :end if delays.nil?
 
-            if @seed_node
+            # (a knob or Constant at rest plays as the number it holds, as a
+            # number written in its place: GraphNode::Held)
+            held = @time.held_samples(@sample_rate) if delays.length >= count
+            if held
+              if @seed_node
+                @seed_node = false
+                @filter.reset(held) if @smoothing
+              end
+              return apply_loop_offset(held) if !@smoothing || (settled && @filter.peek == held)
+              @filter_buf = Numo::SFloat.zeros(count) if @filter_buf.length < count
+              delays = @filter_buf[0...count].fill(held)
+            elsif @seed_node
               # The smoothed delay starts at the node's first value (see
               # #reset_delay)
               @seed_node = false
               @filter.reset(delays[0]) if @smoothing && count > 0
             end
 
-            if settled
+            if settled && !held
               min, max = MB::Sound::Kernels.min_max(delays, @minmax) || delays.minmax
               return apply_loop_offset(min.to_f) if min == max && min == @filter.peek
             end

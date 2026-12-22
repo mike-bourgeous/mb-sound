@@ -26,7 +26,7 @@ module MB
         # envelope's times, hold, curves, and levels; an SVF's cutoff,
         # quality, and gain; a filter bank's settings; a tone's frequency, phase modulation, gain,
         # and scan; a resonator's frequency and decay; a decimator's rate
-        # and mix; a compander's times and controls; a unison copy's
+        # and mix; a compander's times and controls; a delay's time and levels; a unison copy's
         # frequency): every knob and every real Constant ("holding =
         # constant", the maintainer's rule, 2026-12-19), so a knob or
         # Constant at rest plays bit for bit as the number written in its
@@ -36,6 +36,16 @@ module MB
         # decide alike.
         def exact?(node)
           node.is_a?(Constant) || node.is_a?(Knob) || node.is_a?(Knob::Reader)
+        end
+
+        # +count+ samples of +source+ (a number is itself): the number it held
+        # for all of them where it reads an .exact? node, else its buffer
+        # (nil once it ends).
+        def read(source, count)
+          return source unless source.respond_to?(:sample)
+          data = source.sample(count)
+          return data if data.nil? || data.length < count
+          exact_value(source) || data
         end
 
         # The number +source+ held for the whole of the buffer last read
