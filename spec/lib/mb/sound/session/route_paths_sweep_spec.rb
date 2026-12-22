@@ -119,4 +119,54 @@ RSpec.describe('route paths: every library entry names its cells alike by script
       end
     end
   end
+
+  # Shipped sets built by their scripts and by their printed documents
+  # (review 2 of K40, finding 7: night_bus, tunnel_vision, and n109 were the
+  # bugs; the entries above only rebuild the same builder): every inner
+  # cell path both builds made names a node whose code wrote the same
+  # number, and a path one build made alone is under a voice or node the
+  # other didn't build (a kit builds the voices its clip plays).
+  describe 'shipped sets by script and by document' do
+    def set_cells(build)
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(realtime: false, output: MB::Sound::NullOutput.new(channels: 2, sleep: false), channels: 2,
+                                 transport: MB::Sound::Sequence::Transport.new(bpm: 120))
+      MB::Sound.seed(3)
+      f = MB::Sound::Session.with_context(session: s) { build.call(s) }
+      MB::Sound::Session.with_context(session: s) { MB::Sound.play_form(f, warm_up: false) }
+      8.times { s.process_buffer(800) }
+      s.arrangement.tracks.keys.to_h { |t|
+        c = s.container?(t)
+        cells = c ? c.entries.each_with_object({}) { |(p, e), h|
+          k = e.knob
+          h[p.to_s] = k.cell.written if k&.cell&.literal? && k.cell.container.equal?(c) && k.cell.written.is_a?(Numeric)
+        } : {}
+        [t, cells]
+      }
+    ensure
+      s&.close
+    end
+
+    require File.expand_path('../../../../../bin/save_presets.rb', __dir__)
+    MB::Sound::LIBRARY_PRESET_SETS.each do |name, (script, setup, form, form_options, _)|
+      it "#{name}: the same cells on the same nodes", **(name == :night_bus ? {} : { slow: true }) do
+        require File.expand_path("../../../../../#{script}", __dir__)
+        file = MB::Sound.library_preset_file(MB::Sound::GraphIO.library_presets_dir, name)
+        direct = set_cells(->(_s) { MB::Sound.public_send(setup); MB::Sound.public_send(form, **form_options) })
+        loaded = set_cells(->(s) { MB::Sound::GraphIO.load(file, session: s).form })
+        expect(loaded.keys).to eq(direct.keys)
+        expect(direct.values.sum(&:length)).to be > 20
+        direct.each do |t, a|
+          b = loaded[t]
+          (a.keys & b.keys).each { |p| expect(b[p]).to be_within(1e-9 * [a[p].abs, 1].max).of(a[p]), "#{name} #{t}/#{p}" }
+          [[a, b, 'script'], [b, a, 'document']].each do |x, y, only|
+            (x.keys - y.keys).each do |p|
+              head = p.split('/').first
+              expect(y.keys.none? { |q| q.split('/').first == head }).to eq(true), "#{name} #{t}/#{p}: only the #{only}'s build has it"
+            end
+          end
+        end
+      end
+    end
+  end
 end
