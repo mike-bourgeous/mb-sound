@@ -344,7 +344,21 @@ module MB
           k ||= strip_knob!(name) if track_strip_knob?(name)
           k ||= master_trim_knob! if name == Master::TRIM # (the master trim too; Master#master_trim_knob)
           k ||= (full = path_ending(name)) && @knob_lock.synchronize { @knobs[full] }
+          if k.nil? && (held = panel_holding(name))
+            raise ArgumentError, "#{name.inspect} is held by the panel's #{held.name.inspect}: turn that"
+          end
           k or raise ArgumentError, "No knob #{name.inspect}#{knob_suggestion(name, define: true)}"
+        end
+
+        # The panel's knob that holds path +name+ of a sound
+        # (:"pad/env/release", where the code gave the envelope the
+        # instrument's release), or nil.
+        def panel_holding(name)
+          return nil unless name.is_a?(Symbol)
+          owner, rest = name.to_s.split('/', 2)
+          return nil if rest.nil? || owner.empty?
+          k = container?(owner.to_sym)&.entry(rest)&.knob
+          k if k && k.name != name && knob_named(k.name).equal?(k)
         end
 
         # A path that is the end of more than one of a sound's routes
@@ -356,17 +370,19 @@ module MB
         # route from names, `lead/filter/cutoff/env/attack`, and a path may
         # be typed as the shortest ending that is unique in its sound,
         # :"lead/env/attack" while one envelope is there), or nil when no
-        # path of +name+'s sound ends so.  Raises AmbiguousPath, listing the
-        # full routes, when more than one does: never a silent pick.  A
-        # path ends another at a segment (`env/attack` ends
-        # `filter/cutoff/env/attack`, not `amp_env/attack`); a cable's path
-        # (:"lead/cutoff/env") ends a cable's.
+        # path of +name+'s sound ends so, or +name+ is a full path itself.
+        # Raises AmbiguousPath, listing the full routes, when more than one
+        # does: never a silent pick.  A path ends another at a segment
+        # (`env/attack` ends `filter/cutoff/env/attack`, not
+        # `amp_env/attack`); a cable's path (:"lead/cutoff/env") ends a
+        # cable's.
         def path_ending(name)
           return nil unless name.is_a?(Symbol) || name.is_a?(String)
           owner, rest = name.to_s.split('/', 2)
           return nil if rest.nil? || rest.empty? || owner.empty?
           c = container?(owner.to_sym) or return nil
           rest = Container.normal(rest)
+          return nil if c.path?(rest) # (a route itself, never another's ending)
           found = c.ending_paths(rest)
           return nil if found.empty?
           return Name.join(owner, found.first) if found.length == 1
@@ -1701,9 +1717,13 @@ module MB
 
         # Puts knob +name+ back to +state+ (a KnobState) on the landing
         # frame: a held value (with the knob's declick glide) or the node
-        # it followed.
-        def restore_knob(name, state)
-          k = knob!(name)
+        # it followed.  +knob+ is the one it was when the restore was made:
+        # it may have left the Session since (the undo of a new instrument
+        # takes out the knobs it made at once, and the graph playing to the
+        # bar still reads them), and a knob a later line made by its name
+        # isn't the undo's.
+        def restore_knob(name, state, knob = nil)
+          k = knob || knob!(name)
           return if state.nil?
           frame = @landing_frame || @frame
           if state.mode == :follow
@@ -1725,7 +1745,11 @@ module MB
 
         # Puts the knob back to before +original+ at +time+.
         def restore_knob_change(subject, original, time)
-          change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, original.before) }
+          state = original.before
+          k = knob_named(subject.name)
+          c = change(:restore, subject.name, time, data: { knob: true }, undoes: original.seq) { |_t| restore_knob(subject.name, state, k) }
+          c.sound = [k, state.value] if c.is_a?(Changes::Change) && k && state && state.mode != :follow && state.value.is_a?(Numeric)
+          c
         end
       end
     end

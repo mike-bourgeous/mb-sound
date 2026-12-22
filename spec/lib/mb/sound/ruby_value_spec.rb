@@ -21,7 +21,7 @@ RSpec.describe(MB::Sound::RubyValue, :aggregate_failures) do
     ['2.seconds', '2.seconds'], ['(1/60r).seconds', '(1/60r).seconds'], ['3r.seconds', '3r.seconds'], ['0.25.seconds', '250.ms'],
     ['250.ms', '250.ms'], ['(-0.5).seconds', '(-500).ms'], ['(-1/3r).seconds', '(-1/3r).seconds'], ['96.samples', '96.samples'], ['(3/2r).samples', '(3/2r).samples'],
     ['1.n8.dotted', '1.n8.dotted'], ['3.n16', '3.n16'], ['2.bars', '2.bars'], ['(3/2r).bars', '(3/2r).bars'], ['1.5.bars', '1.5.bars'],
-    ['2r.bars', '2r.bars'], ['3.beats', '3.beats'], ['Sequence::Duration.new(1/192r)', 'Sequence::Duration.new(1/192r)'],
+    ['2r.bars', '2r.bars'], ['3.beats', '3.beats'], ['Sequence::Duration.new(1/192r)', '(1/192r).n1'],
     ['7.semitones', '7.st'], ['-7.semitones', '(-7).st'], ['(1/2r).octaves', '(1/2r).oct'], ['50.cents', '50.cents'],
     ['90.degrees', '90.degrees'], ['0.25.cycles', '0.25.cycles'], ['(1/4r).cycles', '(1/4r).cycles'],
     ['1..2', '1..2'], ['1/4r..3/4r', '1/4r..3/4r'], ['1...4', '1...4'], ['(1..)', '1..'], ['-1.0..1.0', '-1.0..1.0'],
