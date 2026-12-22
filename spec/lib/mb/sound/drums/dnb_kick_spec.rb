@@ -384,6 +384,26 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
       end
       expect(over - alone).to be < 3, k.inspect
     end
+
+    # (a review of the presets: a body under a long gate rings on while the
+    # amp envelope is low, and the envelope was back at its peak in one
+    # sample: 17 dB more above 2.5 kHz on a ghost note after an accent, 5 on
+    # an accent after a ghost.  What else still rings a 16th later, a
+    # loud knock most, leaves up to 7.)
+    MB::Sound.bpm(174)
+    [[1, 9], [2, 3]].each do |gap, most|
+      at = (gap * 60.0 / 174 / 4 * 48000).round
+      described_class::DESIGNS.each_key do |name|
+        e = MB::Sound::L.kit.public_send(name)
+        { [1.0, 0.33] => most, [0.33, 1.0] => 2 }.each do |(before, hit), limit|
+          alone, over = [nil, before].map do |v|
+            x = high.(collect(e.(hits([v] + [nil] * (gap - 1) + [hit] + [nil] * 8), seed: 1)))[at...(at + 96)]
+            10 * Math.log10((Numo::DFloat.cast(x)**2).mean)
+          end
+          expect(over - alone).to be < limit, "#{name}: #{hit} #{gap}/16 after #{before}: #{over - alone}"
+        end
+      end
+    end
   ensure
     MB::Sound.bpm(120)
   end
@@ -484,7 +504,7 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
       end
     end
 
-    it 'play as loud as the center, keep their level after ghost notes, and follow the macros' do
+    it 'play as loud as the center, keep their level after ghost notes, and change with every macro' do
       MB::Sound.bpm(120)
       loud = ->(x) { MB::Sound.loudness([x], sample_rate: 48000).lufs }
       center = loud.(collect(entry.(one, seed: 1)))
@@ -511,11 +531,17 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
       texts = [:dnb_kick, *presets.keys].to_h { |name| [name, MB::Sound::Library::Pins.fingerprint_text(MB::Sound::L.kit.public_send(name))] }
       expect(texts.values.uniq.length).to eq(texts.length)
       presets.each do |name, preset|
-        tune = "tune: #{preset[:kick][:tune]}"
+        tune = "tune: #{preset[:kick][:tune]},"
         expect(texts.select { |_, t| t.include?(tune) }.keys).to eq([name])
         expect(texts[name]).to include('def layers')
         expect(texts[name]).not_to include(preset[:about])
+        expect(texts[name]).not_to include('may go elsewhere')
       end
+      # (nor is the center's: a preset sets every raw knob)
+      raw = described_class::RAW.merge(tick: [0.0..3.0, 0.7, 'louder'])
+      stub_const("#{described_class}::RAW", raw)
+      presets.each_key { |name| expect(MB::Sound::Library::Pins.fingerprint_text(MB::Sound::L.kit.public_send(name))).to eq(texts[name]) }
+      expect(MB::Sound::Library::Pins.fingerprint_text(entry)).not_to eq(texts[:dnb_kick])
     end
   end
 

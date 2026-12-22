@@ -169,8 +169,10 @@ module MB
         # Kicks of the family picked by ear, each a kit entry and a design of
         # its own (`L.kit.x`, `borrow :x`): name => { kick: its raw knobs,
         # level: what puts an accented hit at the center's loudness, about:,
-        # tags: }.  Their macros start at 0 and move them as they move the
-        # center.  This table is the only place a name is written.
+        # tags: }.  Their macros start at 0 and add what they add to the
+        # center, which from another start may not do what it does there: a
+        # few run backwards (drums.md).  This table is the only place a name
+        # is written.
         PRESETS = {
           dnb_kick_deep: {
             about: 'Deep and long: a 51 Hz body, driven, held for 100 ms under a small room',
@@ -239,6 +241,10 @@ module MB
           },
         }.freeze
 
+        # What a macro's description says on a preset, whose start isn't the
+        # center's.
+        PRESET_NOTE = 'as on the family\'s center; from this kick it may go elsewhere'
+
         # The beater's level at +attack+ 1: a band of noise is quieter than
         # the body's peak, and at 1 the click should reach it.
         BEATER_GAIN = 8.0
@@ -266,7 +272,11 @@ module MB
         def dnb_kick(name = :dnb_kick)
           @designs[name] ||= begin
             preset = name == :dnb_kick ? { kick: {}, level: 1.0 } : PRESETS.fetch(name)
-            knobs = MACROS.to_h { |k, spec| [k, Param.new(name: k, default: 0.0, range: -1.0..1.0, description: spec[:about])] }
+            knobs = MACROS.to_h { |k, spec|
+              # (the numbers in a macro's description are the center's)
+              about = name == :dnb_kick ? spec[:about] : "#{spec[:about][/\A[^:]+/]}, #{PRESET_NOTE}"
+              [k, Param.new(name: k, default: 0.0, range: -1.0..1.0, description: about)]
+            }
             RAW.each { |k, (range, center, about)|
               knobs[k] = Param.new(name: k, default: preset[:kick].fetch(k, center), range: range, curve: LOG.include?(k) ? :exp : :linear, unit: UNITS[k],
                                    description: about)
@@ -315,7 +325,7 @@ module MB
           noises = [snap(h, k), tick(h, k), beater(h, k)]
           env = amp_env(h, k)
           drive = Drums.exp2(k[:drive] * 2)
-          tone = (body(h, k, bend * tune, env) + knock(h, k, bend * (tune * k[:knock_tune]))) * env * drive + k[:bias]
+          tone = (body(h, k, bend * tune, env) + knock(h, k, bend * (tune * k[:knock_tune])) * env) * drive + k[:bias]
           shaped = tone.softclip(0.25, 1.0).filter(:highpass1p, cutoff: 12) * (1.25 / (drive * 0.25 + 1))
           gate = (h.env(k[:length], curve: 0, velocity: false) * 8).aclip(0, 1)
           out = Drums.mix(shaped * gate, Drums.mix(noises.reverse) * env)
@@ -329,16 +339,19 @@ module MB
           Drums.exp2(decibels / (20 * Math.log10(2)))
         end
 
-        # The body: a sine ping at +freq+ (a node, Hz).  A sine start and a
-        # cosine start mix by +jump+, which makes it a live knob (a
-        # Resonator's phase: is read when built).  Every hit swells in from
-        # nothing: its swell is back at 0 once the gate has closed or the
-        # amp envelope (+env+) is over, whichever is first.  A hit before
-        # that fades the last body out over BODY_FADE as it swells in.
+        # The body: a sine ping at +freq+ (a node, Hz) under the amp
+        # envelope (+env+).  A sine start and a cosine start mix by +jump+,
+        # which makes it a live knob (a Resonator's phase: is read when
+        # built).  Every hit swells in from nothing: the swell is back at 0
+        # once the gate has closed.  A hit before that fades the last body
+        # out over BODY_FADE as it swells in, from the level the envelope
+        # had left it: the swell and the envelope fall as one, since the
+        # envelope is back at its peak in one sample.  (So no envelope
+        # takes the body down faster than that.)
         def body(h, k, freq, env)
           ring = h.t.ping(freq, decay: k[:decay]) * (1 - k[:jump]) + h.t.ping(freq, decay: k[:decay], phase: 0.25) * k[:jump]
-          open = (h.env(k[:length], curve: 0, velocity: false) * 1000).aclip(0, 1) * (env * 1000).aclip(0, 1)
-          swell = h.env(30, attack: k[:swell], velocity: false).retrigger(:zero) * open
+          open = (h.env(k[:length], curve: 0, velocity: false) * 1000).aclip(0, 1)
+          swell = h.env(30, attack: k[:swell], velocity: false).retrigger(:zero) * open * env
           ring * swell.clip_rate(1e9, -1 / BODY_FADE) * k[:body_level]
         end
 

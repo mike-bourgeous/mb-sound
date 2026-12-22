@@ -173,7 +173,8 @@ bg :drums, kit(grid(16, kick: 'X.........X.....', snare: '....X.......X...', hat
 }.at(-15.db)
 ```
 
-`L.kit.dnb` lists more kicks of its kind, each with the same knobs.
+`L.kit.dnb` lists more kicks of its kind.  They have the same five
+knobs, which may take each of them somewhere else.
 
 `L.kit.modeled` is a whole kit of drums that sound struck, built from
 measured tones and noise instead of samples.  Its hats have a knob,

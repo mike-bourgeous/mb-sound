@@ -657,7 +657,8 @@ module MB
         :linear) }`.  The raw knobs sit underneath (`kick: { drop: 0.5,
         tune: 60, room: 0 }`); on a track the macros come first
         (`turn :"drums/kick/drop", 0.5`).  `L.kit.dnb` lists it with a few
-        more kicks of its kind, which take the same knobs.
+        more kicks of its kind; the same five knobs change them too, though
+        not always the same way.
 
         `L.kit.modeled` is a kit of acoustic drums made of measured tones
         and noise, no samples: a deep `snare`, a brighter `steel_snare` (a

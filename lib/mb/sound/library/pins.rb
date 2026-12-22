@@ -80,7 +80,7 @@ module MB
             # (a fitted design: its method's source, the fitted numbers)
             method_source(Drums::Fits, entry.name)
           elsif entry.family == :machine && Drums::DnbKick::DESIGNS.key?(entry.name)
-            "#{family_text(Drums::DnbKick)}#{preset_text(Drums::DnbKick, entry.name)}"
+            family_text(Drums::DnbKick, entry.name)
           elsif entry.family == :machine && Drums::Modeled::DESIGNS.key?(entry.name)
             # (and the kick it borrows)
             "#{family_text(Drums::Modeled)}\n#{method_source(Drums::Fits, :fit909_kick)}"
@@ -94,23 +94,20 @@ module MB
 
         # What a drum module (Drums::Modeled, or a genre family model:
         # Drums::DnbKick) plays: its constants without their descriptions,
-        # and its methods' sources.  A family's PRESETS are left to
-        # .preset_text: a change to one is no news to the rest.
-        def family_text(mod)
-          numbers = (mod.constants(false) - %i[DESIGNS PRESETS]).sort.map { |c|
+        # and its methods' sources.  With +name+, one of a family's PRESETS,
+        # that one's numbers in place of the center's: a change to one kick
+        # is no news to the others.
+        def family_text(mod, name = nil)
+          preset = name && mod::PRESETS[name]
+          numbers = (mod.constants(false) - %i[DESIGNS PRESETS PRESET_NOTE]).sort.map { |c|
             v = mod.const_get(c)
             v = v.transform_values { |table| table.transform_values { |range, default, unit, _| [range, default, unit] } } if c == :SETTINGS
-            v = v.transform_values { |range, center, _| [range, center] } if c == :RAW
+            v = v.transform_values { |range, center, _| preset ? range : [range, center] } if c == :RAW
             v = v.transform_values { |macro| macro.except(:about) } if c == :MACROS
             "#{c}: #{v.inspect}"
           }
+          numbers << "preset: #{preset.except(:about, :tags).inspect}" if preset
           (numbers + mod.singleton_methods(false).sort.map { |m| method_source(mod, m) }).join("\n")
-        end
-
-        # What preset +name+ of family model +mod+ sets ("" for its center).
-        def preset_text(mod, name)
-          preset = mod::PRESETS[name] or return ''
-          "\npreset: #{preset.except(:about, :tags).inspect}"
         end
 
         # +settings+ as sorted `key: literal` lines.

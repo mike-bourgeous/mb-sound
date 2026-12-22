@@ -251,7 +251,7 @@ module MB
         else
           v = Sequence::TempoNode.seconds_source(v) if unit == 's'
           return v if v.is_a?(Numeric) || v.respond_to?(:aclip)
-          raise ArgumentError, "#{what} is #{unit ? "in #{unit}" : 'a plain amount'}: a number, a value in that unit, or a node (got #{v.inspect})"
+          raise ArgumentError, "#{what} is #{unit ? "in #{unit}" : 'a plain amount'}: a number, or a value or a node in that unit (got #{v.inspect})"
         end
       end
 
