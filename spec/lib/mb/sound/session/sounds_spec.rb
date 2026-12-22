@@ -57,10 +57,11 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
   # What knob +k+ gave its readers in the last buffer, its cables in.
   def gave(s, k) = k.read(s.frame - 800, 800).then { |v| v.is_a?(Numeric) ? Array.new(800, v) : v.to_a }
 
-  # Plays to just after a bar begins.
+  # Plays to a block after a bar begins (what is typed right on a bar lands
+  # there).
   def to_bar(s)
     play(s, 1)
-    play(s, 1) until (s.now % 1) < 0.05
+    play(s, 1) until (s.now % 1).between?(0.02, 0.06)
   end
 
   # The last sample played on the left.
@@ -261,6 +262,80 @@ RSpec.describe(MB::Sound::Session::Sounds, :aggregate_failures) do
     expect(going).not_to be_nil
     lasts = Array.new(5) { play(s, 1); gave(s, old).last }
     expect(lasts.uniq.length).to eq(5)
+  end
+
+  describe 'with `design` open on the inspector and a surface' do
+    # A surface's DESIGN on :x (made-up MIDI: its model's controls), and what
+    # moves it: [mapper, a mover of the control of a knob].
+    def surface(s)
+      now = [100.0]
+      model = MB::Sound::Surface::Model.new(MB::Sound::BControl::Profile.new.controls, shift: :user4, clock: -> { now[0] })
+      side = MB::Sound::Surface::SessionSide.new(s)
+      mapper = MB::Sound::Surface::Mapper.new(model, side, track: :x, worker: false, clock: -> { now[0] }, out: ->(_) {}, rings_out: ->(*) {})
+      tick = lambda { |t|
+        now[0] += t
+        model.tick(now[0])
+        mapper.tick(now[0])
+      }
+      find = lambda { |name|
+        mapper.focus.pages.each_index { |i|
+          mapper.page = i
+          n, = mapper.instance_variable_get(:@bindings)[:faders]&.find { |_, b| b.knob == name }
+          return n if n
+        }
+        nil
+      }
+      move = lambda { |name, *positions|
+        n = find.(name) or raise "no fader has #{name.inspect}"
+        positions.each { |pos|
+          tick.(0.05)
+          model.input(:"fader#{n}", :value, pos)
+          play(s, 1)
+        }
+        tick.(2.0) # (the hand let go: its line)
+      }
+      [tick, find, move, side]
+    end
+
+    it 'shows and turns the sound heard while another waits, then the one that lands' do
+      s = playing('acid')
+      MB::Sound::Session.with_context(session: s) do
+        tick, find, move, side = surface(s)
+        gatherer = MB::Sound::UI::Inspect::Gatherer.new
+        shown = -> { gatherer.call(s, { track: :x, node: nil }).nodes.flat_map(&:entries).filter_map { |e| [e.name, e.value] if e.name }.to_h }
+        old = knob(s, 'cutoff')
+        quiet { move.(:'x/cutoff', 0.5, 0.6, 0.7) }
+        expect(old.latest_value).to be > 300.0
+        was = old.latest_value
+        to_bar(s)
+
+        run(s, 'house_bass', blocks: 1)
+        new = knob(s, 'cutoff')
+        tick.(0.1)
+        expect(side.position(:'x/cutoff')).to be_within(0.02).of(old.spec.position(was))
+        expect(shown.()[:'x/cutoff']).to be_within(1).of(was)
+        expect(find.(:'x/env_mod')).not_to be_nil # (acid's)
+        quiet { move.(:'x/cutoff', 0.8, 0.6, 0.3) } # (past where it is, to pick it up)
+        expect(old.latest_value).to be < was
+        expect(new.latest_value).to eq(200.0)
+        turned = old.latest_value
+
+        play(s, 36)
+        tick.(0.1)
+        expect(side.position(:'x/cutoff')).to be_within(0.02).of(new.spec.position(200.0))
+        expect(shown.()[:'x/cutoff']).to eq(200.0)
+        expect(find.(:'x/env_mod')).to be_nil
+        expect(find.(:'x/body')).not_to be_nil # (house_bass's)
+        quiet { move.(:'x/cutoff', 0.5, 0.6, 0.8) }
+        expect(new.latest_value).to be > 500.0
+        expect(old.latest_value).to eq(turned)
+        # (the hand's lines undo on their sounds)
+        run(s, 'undo')
+        expect(new.latest_value).to eq(200.0)
+        run(s, 'undo')
+        expect([old.latest_value, new.latest_value]).to eq([was, 200.0])
+      end
+    end
   end
 
   describe 'takes' do
