@@ -304,6 +304,51 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
     end
   end
 
+  # (found by the filters family of live knobs M5 in ambient_harp)
+  it 'plays both channels of a stereo filter whose cutoff is written with a knob, 9000 - knob * 7800' do
+    sounds = [false, true].map { |cells|
+      MB::Sound::Session::Containers.every_track = cells
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      out = MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800)
+      s = MB::Sound::Session.new(output: out, realtime: false, buffer_size: 800)
+      @sessions << s
+      run(s) {
+        knob :wear, 0.5, range: 0..1
+        track(:lead, CONTAINER_RIFF) { |c| synth(c, voices: 2) { |v| v.hz.unison(3, detune: 0.2, spread: 0.6) { |p| p.saw }.lp4(9000 - knob(:wear) * 7800) * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+        bg :lead, CONTAINER_RIFF
+      }
+      14.times { s.process_buffer }
+      out.captured.map { |c| Numo::DFloat.cast(c) }
+    }
+    sounds[0].zip(sounds[1]).each do |code, cell|
+      expect(code.abs.max).to be > 0.01
+      expect((code - cell).abs.max).to eq(0)
+    end
+  ensure
+    MB::Sound::Session::Containers.every_track = true
+  end
+
+  # (each filter's own number of one shared `env * 3000`: review of the fix
+  # above, which first took the second's away)
+  it 'gives each reader of one written number its own knobs' do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false, buffer_size: 800)
+    @sessions << s
+    run(s) {
+      track(:lead, CONTAINER_RIFF) { |c|
+        synth(c, voices: 2) { |v|
+          x = v.env(0.01, 0.1, 0.3, 0.2) * 3000
+          v.hz.saw.lp4(9000 - x).lp4(5000 - x) * v.amp_env(0.01, 0.2, 0.5, 0.2)
+        }
+      }
+      track(:wide, CONTAINER_RIFF, MB::Sound::L.inst.roller)
+    }
+    amounts = s.container?(:lead).entries.filter_map { |p, e| p if e.knob && p.end_with?('.amount') }
+    expect(amounts).to contain_exactly(:'lp4/cutoff/env.amount', :'lp4[1]/cutoff/env.amount')
+    expect(s.container?(:wide).entries.keys.grep(/mix.*synth\.level/)).not_to be_empty
+  end
+
   describe 'a time of 0 s in the code (knobs-fixes-1, his "attack curve jumps too quickly at the start from the kronos control")' do
     it 'keeps the attack knob exponential from 0.1 ms, holding the code\'s 0 exactly, and ramps out of it without NaN' do
       MB::Sound.rewind

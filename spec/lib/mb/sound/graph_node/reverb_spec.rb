@@ -537,11 +537,35 @@ RSpec.describe(MB::Sound::GraphNode::Reverb) do
         lv = (4...32).map { |k| band_db(x[(k * 12000)...((k + 1) * 12000)], 30, 120) }
         lv.max - lv.min
       }
-      expect(swing.()).to be > 7
+      expect(swing.(low_cut: false)).to be > 7
       expect(swing.(low_cut: true)).to be < 4
+      # (built into :lush since reverb-cut-1)
+      expect(swing.()).to be < 4
     end
 
-    it 'takes the bass cut in Hz, as a Pitch, or true, and has none by default (reverb-shift-2/-3)' do
+    it 'cuts at 80 Hz by default with the deep modulations, unless told otherwise (reverb-cut-1)' do
+      cfg = ->(preset = :hall, **o) { 0.constant.reverb(preset, **o).network.config.values_at(:shift_low, :low_always) }
+      cut = cfg.(low_cut: 80)
+      expect(cut[1]).to be(true)
+      %i[lush chorus seasick].each do |m|
+        expect(cfg.(mod: m)).to eq(cut), m.inspect
+        expect(cfg.(mod: { preset: m, depth: 0.0005 })).to eq(cut), m.inspect
+        expect(cfg.(mod: m, low_cut: false)).to eq([[], false]), m.inspect
+        expect(cfg.(mod: m, low_cut: 150)).to eq(cfg.(low_cut: 150)), m.inspect
+        # (a reverb runs one cut: the one asked for)
+        expect(cfg.(mod: m, shift: 2, shift_low_cut: true)).to eq(cfg.(shift: 2, shift_low_cut: true)), m.inspect
+        [false, 0, 0.0, 0.hz].each { |none| expect(cfg.(mod: m, shift_low_cut: none)).to eq(cut), "#{m} #{none.inspect}" }
+        # (the table's own entry is a Hash without a name: no cut, as before)
+        expect(cfg.(mod: described_class::MODULATION[m])).to eq([[], false]), m.inspect
+        expect { cfg.(mod: m, low_cut: true, shift_low_cut: true) }.to raise_error(ArgumentError, /not both/)
+      end
+      [{}, { mod: true }, { mod: false }, { mod: :subtle }, { mod: 0.001 }, { mod: { depth: 0.001 } }, { mod: 0.001.constant }, { diffusion_mod: :lush }].each do |o|
+        expect(cfg.(**o)).to eq([[], false]), o.inspect
+      end
+      expect(described_class.preset_names.select { |n| cfg.(n)[1] }).to contain_exactly(:shimmer, :lofi, :drone)
+    end
+
+    it 'takes the bass cut in Hz, as a Pitch, or true, and has none without a deep modulation (reverb-shift-2/-3)' do
       low = ->(v) { 0.constant.reverb(:hall, shift: 1, shift_low_cut: v).network.config[:shift_low] }
       # (opt-in since reverb-shift-3; true is 100 Hz while shifting, 80 Hz always)
       expect(0.constant.reverb(:hall, shift: 1).network.config[:shift_low]).to eq([])

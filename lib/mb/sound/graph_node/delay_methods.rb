@@ -503,7 +503,8 @@ module MB
         # - in the feedback loop: +:damping:+ (+:damping_design:+) or
         #   +:lowpass:+, +:highpass:+, +:drive:+ (+:drive_mode:+), +:crush:+,
         #   +:shimmer:+ (+:shimmer_pitch:+), +:freeze:+, +:stretch:+,
-        #   +:low_cut:+ (a steep bass cut in every pass: true is 80 Hz)
+        #   +:low_cut:+ (a steep bass cut in every pass: true is 80 Hz, on
+        #   by default with the :lush, :chorus, and :seasick modulations)
         # - frequency shifts: +:shift:+ (Hz per pass of the feedback lines;
         #   2 cures a metallic small room) and +:diffusion_shift:+, each a
         #   number (lines both ways), a Range (15..25: spread evenly, all

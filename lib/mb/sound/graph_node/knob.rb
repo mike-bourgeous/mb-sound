@@ -419,7 +419,7 @@ module MB
             end
             @held = nil
             idx = (Numo::DFloat.new(count).seq * (v.length.to_f / count)).floor.clip(0, v.length - 1)
-            v[Numo::Int32.cast(idx)]
+            v[Numo::Int32.cast(idx)].dup # (a view, else: a plan's C takes none)
           end
 
           # Port type of the output (see GraphNode::Traversable#port_type).
@@ -471,7 +471,10 @@ module MB
           # block) or its buffer.
           def plan_param(count)
             return follow_read(count) if @follow
-            return sample_at_rate(count) if @rate
+            if @rate
+              buf = sample_at_rate(count)
+              return @held || buf # (holding: its number, as the unplanned path reads it)
+            end
             @knob.read(next_frame_for(count), count)
           end
 
