@@ -940,6 +940,31 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
       expect_unchanged(controlled(at, **opts, &voice), controlled(**opts, &voice))
     end
 
+    # Runs for #controlled: a cable of amount 0 on +path+ at block +on+, the
+    # plan worker held back from then until block +release+.
+    def wired_with_late_worker(path, on, release)
+      MB::Sound::Plan.rebuilds = :background
+      held = []
+      hold = -> { allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job } }
+      let_go = -> {
+        expect(held).not_to be_empty
+        allow(MB::Sound::Plan::Worker).to receive(:submit).and_call_original
+        held.each { |job| MB::Sound::Plan::Worker.submit(job) }
+      }
+      at = { on => proc { hold.call; wire path, :velocity, 0 }, release => proc { let_go.call } }
+      (1..20).each { |i| at[release + i] = proc { sleep 0.01 } } # (blocks render faster than the worker builds)
+      at
+    end
+
+    # (the controller, which the voices share, stayed behind for good by what
+    # of that buffer they had slept)
+    it 'has the controller on time after a cable that lands as every voice falls asleep' do
+      voice = proc { |v| v.hz.saw.proc { |b| b }.lp4(900) * v.amp_env(0.001, 0.1, 0.0, 0.05, gm: true) * v.pressure.at(0.2..0.4) }
+      opts = { count: 500, size: 512, notes: [[0r, 48, 0.9], [3/16r, 72, 0.4], [1/2r, 50, 0.4], [9/16r, 74, 0.6]] }
+      plain = controlled(**opts, &voice)
+      [266, 326].each { |on| expect_unchanged(controlled(wired_with_late_worker(:"lead/amp_env/decay", on, on + 5), **opts, &voice), plain, "wired at #{on}") }
+    end
+
     # A voice that never sleeps; those that do, falling asleep and waking
     # inside a buffer; and a layer that sleeps while its voice rings on.
     late = {
@@ -957,17 +982,8 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         notes = [[0r, 40, 0.9], [3/16r, 72, 0.4], [1/2r, 43, 0.4], [9/16r, 74, 0.6], [13/16r, 76, 0.8]]
         opts = { count: block.(900), notes: notes, voices: voices, size: size, decay: 64.times.map { |i| [Rational(i, 64), i.even? ? 0.1 : 0.9] } }
         plain = controlled(**opts, &voice)
-        MB::Sound::Plan.rebuilds = :background
-        held = []
-        allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| held << job }
-        release = -> {
-          expect(held).not_to be_empty
-          allow(MB::Sound::Plan::Worker).to receive(:submit).and_call_original
-          held.each { |job| MB::Sound::Plan::Worker.submit(job) }
-        }
         # (375 blocks of 256 are 2 s)
-        at = { block.(100) => proc { wire path, :velocity, 0 }, block.(475) => proc { release.call } }
-        (1..20).each { |i| at[block.(475) + i] = proc { sleep 0.01 } } # (blocks render faster than the worker builds)
+        at = wired_with_late_worker(path, block.(100), block.(475))
         expect_unchanged(controlled(at, **opts, &voice), plain, label)
       end
     end
