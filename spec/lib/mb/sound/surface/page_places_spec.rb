@@ -354,6 +354,20 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
       expect(sliders(s)[0]).to eq('SOURCE KICK')
     end
 
+    it "shows another track's page at once, a hand on a fader or not" do
+      s = session
+      kit(s, nil, :tr808)
+      run(s) { track(:bass, seq(MB::Sound::C2).n4.loop, MB::Sound::L.inst.acid) }
+      b = surface(s)
+      drum_page(s, b, :upper7, 2)
+      run(s) { b.model.input(:fader2, :value, 0.4) }
+      run(s) { b.mapper.track = :bass }
+      b.tick.(0.05)
+      expect(b.mapper.title).to start_with('DESIGN  SOURCE').and include('(bass')
+      expect(b.mapper.column_knobs.filter_map { _2 }).to all(start_with('bass/'))
+      expect(columns(b).compact).not_to be_empty
+    end
+
     # (an 808's hats and cymbal play six oscillators of the kit's)
     it "gives what several drums share a page of the kit's, a cymbal's the same with and without hats, by either's key" do
       pages = [%i[cymbal], %i[closed_hat cymbal], %i[kick closed_hat open_hat cymbal]].map do |drums|

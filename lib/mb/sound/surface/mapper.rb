@@ -880,7 +880,8 @@ module MB
           @fixed_seen ||= @fixed_track && @side.respond_to?(:track?) && @side.track?(@track)
           # (another track: the message about the last one goes; his drums
           # pane kept saying "No knob :"bass/phase"")
-          @message = @lost = nil unless @track == @refreshed_track
+          another = @track != @refreshed_track
+          @message = @lost = nil if another
           @refreshed_track = @track
           # (a track that isn't playing shows what it will play: the title says so)
           @idle_track = !!(@track && @side.respond_to?(:playing?) && !@side.playing?(@track))
@@ -898,12 +899,12 @@ module MB
               if want && (at = place_of(want))
                 pi, sub = at
                 p = @focus.pages[pi]
-              elsif want && hand_on?
+              elsif want && !another && hand_on?
                 # (the page went under a hand, with a scene that has no such
                 # drum: nothing else comes under it until it lets go: #tick)
                 return go_blank(want)
               else
-                lost ||= want
+                lost ||= want unless another
                 at = want && near_place(want) and (pi, sub = at) && p = @focus.pages[pi]
               end
               if empty_page?(p) && (i = @focus.pages.index { |q| !empty_page?(q) && q.kind == :section })
