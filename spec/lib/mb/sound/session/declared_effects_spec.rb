@@ -42,6 +42,18 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
   def cells(s) = s.container?(:x).entries.filter_map { |p, e| [p, e.knob.latest_value] if e.knob&.cell }.to_h
   def saved(s) = MB::Sound::Session.with_context(session: s) { MB::Sound::GraphIO.dump(s.arrangement, name: 'm5') }
 
+  # Expects +sound+, what the code +printed+ after a turn plays, to be what
+  # the set +loaded+ plays: one has the number in the code, the other its knob
+  # there.  (The code prints six digits.)  A line of its own (`turn ...`) turns
+  # as it starts, so its last blocks are compared; a plain delay's time glides
+  # to where a knob holds it, for longer than this plays.
+  def expect_alike(sound, loaded, printed, share, what)
+    return if printed.match?(/\.delay\((?!.*feedback)/)
+    from, share = -2400, share * 5 if printed.include?("\nturn ")
+    apart = (sound[(from || 0)..] - loaded[(from || 0)..]).abs.max
+    expect(apart).to be < share * [loaded.abs.max, 0.05].max, "#{what}: the code printed sounds #{apart} from the set saved\n#{printed}"
+  end
+
   EFFECT_EXAMPLES.each_with_index do |e, i|
     it "#{e.holder} (#{e.key}, #{i})", render_budget: { seconds: 600, reason: 'every setting turned, printed, and loaded' } do
       make = track(SettingStates.code(e))
@@ -74,7 +86,19 @@ RSpec.describe('live knobs M5: effects, printed and saved', :aggregate_failures)
         expect(cells(l).keys).to eq(held.keys)
         cells(l).each { |n, v| expect(v).to be_within(1e-9 * v.abs).of(held[n]), "#{path}: #{n} loaded as #{v}, not #{held[n]}" }
         expect(loaded.isfinite.all?).to be(true)
+        expect_alike(sound, loaded, printed, 2e-3, path)
       end
+
+      # All of them turned in one block, in either order: the same sound, and
+      # code and a set that play the same.
+      ends = list.to_h { |path, spec, was| [path, spec.choices? ? (was == 0 ? 1.0 : 0.0) : spec.value(0.6)] }
+      (s, there), (_, back) = [ends, ends.to_a.reverse].map { |t| played { |x| make.(x); t.each { |path, v| x.turn(:"x/#{path}", v, smooth: 0) } } }
+      expect((there - back).abs.max).to be < 1e-5, 'turned in the other order it sounds otherwise'
+      printed = MB::Sound::Session.with_context(session: s) { s.container?(:x).to_ruby }
+      text = saved(s)
+      _, sound = played { MB::Sound.instance_eval(printed.sub('track :x do', 'track :x, SettingStates::RIFF.call do')) }
+      _, loaded = played { |x| MB::Sound::GraphIO.load(text, session: x) }
+      expect_alike(sound, loaded, printed, 5e-3, 'all turned')
     end
   end
 
