@@ -74,7 +74,13 @@ module MB
           # at whole note +time+, where the new definition lands (now when
           # nil), so the sound playing until then keeps its values.
           def land(session, time = nil)
-            turns.each { |k, v| session.turn(k.name, v, start_time: time) }
+            turns.each do |k, v|
+              # (a tempo length's cell keeps whole notes, and `turn` takes
+              # lengths only: as a plain number it was refused, and
+              # house_bass after acid kept acid's 7.n2 decay)
+              v = Sequence::Duration.new(Rational(v).rationalize(Rational(1, 1_000_000))) if v.is_a?(Numeric) && k.spec.param&.type == :duration
+              session.turn(k.name, v, start_time: time)
+            end
             self
           end
 
