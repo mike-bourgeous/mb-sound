@@ -143,6 +143,7 @@ module MB
           @saved_written = @mismatches = @gone_keys = @uneven = nil
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
           @kit = nil
+          @copies = nil # (#note_copies)
           @loops = nil # (the feedback loops of the graph being adopted)
           @shown = @defined = nil # (while it prints: container_printer.rb)
         end
@@ -1329,6 +1330,7 @@ module MB
         # parameter reached, by their own keys.
         def adopt_keyed(keys, replan:, order: nil)
           panel_readers(order) if order
+          note_copies(keys, order) if order && @inner # (first: adoption adds nodes, a lone wire's level)
           @loops = order&.grep(GraphNode::FeedbackLoop)
           done = {}.compare_by_identity
           split = per_channel(keys)
@@ -1626,8 +1628,13 @@ module MB
         # True for written arithmetic the container composes (see
         # #adopt_affine).
         def self.affine?(n)
-          (n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.curve == :linear && n.amount.is_a?(Numeric) && !n.derived?) ||
-            n.is_a?(GraphNode::Strip)
+          return true if n.is_a?(GraphNode::Strip)
+          return false unless n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.curve == :linear && !n.derived?
+          # (an amount a cell took is still the number written there: the other
+          # channel of a stereo call walks the same arithmetic after it, and
+          # took `knob * 7800` in `9000 - knob * 7800` for a signal, so the
+          # cutoff went to -36 MHz: silence)
+          n.amount.is_a?(Numeric) || n.instance_variable_get(:@slot_cells)&.dig(:amount, 3).is_a?(Numeric)
         end
 
         # Written arithmetic +root+ driving parameter +path+ (its
