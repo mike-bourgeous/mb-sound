@@ -62,6 +62,17 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
   def columns(b) = b.mapper.column_knobs.map { bare(_2) }
   def labels(b) = b.mapper.columns.map { _2 }
 
+  def kronos(s) = run(s) { surface 'KRONOS', profile: :kronos, follow: :lead }
+
+  # [the page's title, its knobs] on the KRONOS's sliders, looked for and
+  # landed.
+  def sliders(s)
+    s.controls.look_again
+    step(s, 1)
+    knobs = (1..8).map { |i| bare(s.controls.slot_of('KRONOS', :"slider#{i}")) }
+    [s.controls.columns_of('KRONOS').title, knobs]
+  end
+
   # Page +n+ (1: the first) of the drum on row key +key+.
   def drum_page(s, b, key, n)
     run(s) do
@@ -202,6 +213,172 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
         moves(drums, e, 3)
       end
       expect(broken).to eq([])
+    end
+  end
+
+  describe 'a scene change' do
+    # A tr808 with scenes of these drums, the first playing.
+    def scenes(**list)
+      s = session
+      grids = list.transform_values { |drums| MB::Sound.grid(**drums.to_h { |d| [d, 'x...'] }).loop }
+      entry = MB::Sound::L.kit.tr808
+      run(s) { track(:lead, grids.values.first, entry); grids.each { |n, g| scene(n, lead: g) }; go grids.keys.first }
+      step(s, 260)
+      s
+    end
+
+    def go(s, b, name)
+      run(s) { go name }
+      step(s, 260)
+      b&.tick&.call
+    end
+
+    # Kit +name+ on the track, playing its kick, snare, and cymbal or crash.
+    # (a scene, or a grid, without a drum keeps the numbers it had, so a page
+    # goes with its kit)
+    def kit(s, b, name)
+      run(s) { track(:lead, clip = grid(kick: 'x...', snare: '..x.', (name == :tr808 ? :cymbal : :crash) => '...x').loop, MB::Sound::L.kit.public_send(name)); bg :lead, clip }
+      step(s, 260)
+      b&.tick&.call
+    end
+
+    # (a drum's inner pages are numbered after those of the drums before it,
+    # so a snare that joins renumbers the cymbal's)
+    it "leaves a drum's inner page under the hands when a scene brings another drum, and when it goes" do
+      s = scenes(a: %i[kick cymbal], b: %i[kick snare cymbal])
+      kronos(s)
+      b = surface(s)
+      drum_page(s, b, :upper7, 2)
+      expect(b.mapper.title).to match(/\ADESIGN  SOURCE CYMBAL 2 /)
+      was = columns(b)
+      expect(was.compact).to all(start_with('cymbal/'))
+      %i[b a].each do |name|
+        go(s, b, name)
+        expect(b.mapper.title).to match(/\ADESIGN  SOURCE CYMBAL 2 /), "scene #{name}: #{b.mapper.title}"
+        expect(columns(b)).to eq(was), "scene #{name}"
+        expect(sliders(s)).to eq(['SOURCE CYMBAL 2', was]), "scene #{name}"
+      end
+    end
+
+    it "keeps a keyboard's page alone too" do
+      s = scenes(a: %i[kick cymbal], b: %i[kick snare cymbal])
+      kronos(s)
+      i = info(s)
+      row = i.nodes.index { |n| n.voice == :cymbal && n.columns.each_value.min&.first.to_i > 16 }
+      run(s) { MB::Sound::UI::Inspect.target = { track: :lead, node: row }.freeze }
+      step(s, 3)
+      was = sliders(s)
+      expect(was[0]).to eq('SOURCE CYMBAL 2')
+      go(s, nil, :b)
+      expect(sliders(s)).to eq(was)
+      # (a kit with no cymbal, and the first one again)
+      kit(s, nil, :tr909)
+      expect(sliders(s)[0]).to eq('SOURCE KICK')
+      kit(s, nil, :tr808)
+      expect(sliders(s)).to eq(was)
+    end
+
+    it 'shows the first page while the one he was on is gone, and that one again, unless he played the first' do
+      s = session
+      kit(s, nil, :tr808)
+      b = surface(s)
+      drum_page(s, b, :upper7, 2)
+      was = columns(b)
+      kit(s, b, :tr909)
+      first = columns(b)
+      expect(first.first(3)).to eq(%w[kick/tune kick/decay kick/level])
+      kit(s, b, :tr808)
+      expect(columns(b)).to eq(was)
+
+      kit(s, b, :tr909)
+      b.tick.(2.0) # (the motors are there)
+      run(s) { b.model.input(:fader2, :value, 0.4) }
+      b.tick.(2.0)
+      kit(s, b, :tr808)
+      expect(columns(b).first(3)).to eq(first.first(3))
+    end
+
+    it "goes to the drum's first page before the section's" do
+      slots = MB::Sound::UI::Inspect::Slots
+      page = ->(voice, nth, name) { slots::Page.new(title: '', seat: nil, voice: voice, nth: nth, slots: [name, *[nil] * 7]) }
+      pages = { source: [page.(:kick, 0, :a), page.(:cymbal, 0, :b), page.(:kick, 1, :c)] }
+      expect(slots.find(pages, [:source, :kick, 1])).to eq([:source, 2])
+      expect(slots.find(pages, [:source, :cymbal, 1])).to be_nil
+      expect(slots.near(pages, [:source, :cymbal, 1])).to eq([:source, 1])
+      expect(slots.near(pages, [:source, :snare, 1])).to eq([:source, 0])
+      expect(slots.near(pages, [:filter, nil, 0])).to be_nil
+    end
+
+    it 'puts nothing else under a hand on a fader when the page goes, and the next one once it lets go' do
+      s = session
+      kit(s, nil, :tr808)
+      kronos(s)
+      b = surface(s)
+      drum_page(s, b, :upper7, 2)
+      run(s) { track(:lead, clip = grid(kick: 'x...', crash: '...x').loop, MB::Sound::L.kit.tr909); bg :lead, clip }
+      values = nil
+      260.times do |i|
+        run(s) { b.model.input(:fader2, :value, 0.3 + i * 0.001) }
+        b.tick.(0.05)
+        s.process_buffer
+        values ||= s.knobs.transform_values(&:latest_value) if columns(b).none?
+      end
+      expect(b.mapper.title).to start_with('DESIGN  SOURCE CYMBAL 2')
+      expect(columns(b)).to eq([nil] * 8)
+      expect(sliders(s)).to eq(['SOURCE CYMBAL 2', [nil] * 8])
+      expect(s.knobs.transform_values(&:latest_value)).to eq(values) # (the hand turned nothing)
+      b.tick.(2.0)
+      b.tick.()
+      expect(columns(b).first(3)).to eq(%w[kick/tune kick/decay kick/level])
+      expect(sliders(s)[0]).to eq('SOURCE KICK')
+    end
+
+    # (an 808's hats and cymbal play six oscillators of the kit's)
+    it "gives what several drums share a page of the kit's, a cymbal's the same with and without hats, by either's key" do
+      pages = [%i[cymbal], %i[closed_hat cymbal], %i[kick closed_hat open_hat cymbal]].map do |drums|
+        info(scenes(a: drums)).slots.section(:source).select { |p| p.voice == :cymbal || p.part }.map { |p| [p.title, p.slots.map { |x| x && bare(x.name) }] }
+      end
+      expect(pages.uniq.length).to eq(1)
+      expect(pages[0].last).to match(['METAL', include('metal/tone[2]/frequency')])
+
+      s = scenes(a: %i[kick cymbal])
+      b = surface(s)
+      n = pages[0].length
+      drum_page(s, b, :upper7, n)
+      expect(columns(b)).to eq(pages[0].last[1])
+      drum_page(s, b, :upper1, info(s).slots.section(:source).count { |p| p.voice == :kick } + 1)
+      expect(b.mapper.voice).to eq(:kick) # (which has none of it: its first page again)
+    end
+  end
+
+  describe 'an effect insert' do
+    # (his pages: the patch's own effects, all of them, then the insert's)
+    it "leaves the page of the patch's effects showing, with the number the inspector gives it, on every device" do
+      s = session
+      typed(s) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth { |v| v.hz.saw * v.amp_env }.delay(0.3, feedback: 0.4).reverb(mix: 0.2) } }
+      kronos(s)
+      b = surface(s)
+      2.times { b.tap.(:page4) }
+      number = -> { info(s).nodes.flat_map { |n| n.section == :fx ? n.columns.to_a : [] }.to_h[:shift].first }
+      expect(b.mapper.title).to eq("DESIGN  FX #{number.()}/3 (lead)")
+      was = columns(b)
+      expect(was).to include('reverb/shift')
+      [-> { fx :lead, ->(x) { x.lp4(2000) } }, -> { fx :lead, nil }].each do |line|
+        run(s) { instance_exec(&line) }
+        step(s)
+        b.tick.()
+        expect(columns(b)).to eq(was)
+        expect(b.mapper.title).to eq("DESIGN  FX #{number.()}/3 (lead)")
+        expect(sliders(s)).to eq(["FX #{number.()}", was])
+      end
+    end
+
+    it "is numbered from one, after the patch's own pages" do
+      s = session
+      typed(s) { track(:lead, seq(MB::Sound::C3).n4.loop, fx: ->(x) { x.lp4(2000) }) { |c| c.synth { |v| v.hz.saw * v.amp_env }.reverb(mix: 0.2) } }
+      b = surface(s)
+      seen = 4.times.map { b.tap.(:page4); [b.mapper.title[/FX.*(?= \()/], columns(b).compact.first] }
+      expect(seen).to eq([['FX 1/2', 'reverb/mix'], ['FX 2/2', 'reverb/shift'], ['FX TRACK FX', 'fx/cutoff'], ['FX 1/2', 'reverb/mix']])
     end
   end
 end

@@ -46,7 +46,9 @@ module MB
           @layer = layer
           @session = layer.session
           @seen = {}
-          @pages = {}.freeze # ({ track => [section, page index] }: the page last shown)
+          @pages = {}.freeze # ({ track => the page last shown, by what it is: UI::Inspect::Slots.key })
+          @standin = {} # ({ track => [the page shown while that one is gone, the frame it came] })
+          @blank = {} # ({ device name => true }: its page went under a hand)
           @surface = nil # (the track a surface's DESIGN shows, with its columns)
           @lock = Mutex.new
           @put_lock = Mutex.new # (a page found and a page shown land in turn)
@@ -60,8 +62,8 @@ module MB
         end
 
         # A surface's DESIGN shows +names+ (eight knob names or nils) of
-        # track +track+, page +page+ ([section, index]; nil for a filtered
-        # view) titled +title+: the keyboards on that track follow.  Nil
+        # track +track+, page +page+ (UI::Inspect::Slots.key; nil for a
+        # filtered view) titled +title+: the keyboards on that track follow.  Nil
         # when it shows none.
         def show(track, page = nil, title = nil, names = nil)
           @put_lock.synchronize do
@@ -90,7 +92,7 @@ module MB
           return false if t.nil? || @surface&.first == t && @seen[d.name]&.track == t
 
           s = @seen[d.name]
-          s.nil? || s.track != t || s.generation != @session.knob_generation || !s.page.equal?(@pages[t]) || !s.target.equal?(UI::Inspect.target) ||
+          s.nil? || s.track != t || (@blank[d.name] && !@layer.hand_on?(d.name)) || s.generation != @session.knob_generation || !s.page.equal?(@pages[t]) || !s.target.equal?(UI::Inspect.target) ||
             s.graph != @session.ui_graph(t).object_id # (its id: a graph gone isn't kept)
         end
 
@@ -136,7 +138,10 @@ module MB
           @lock.synchronize do
             side = (@side ||= Surface::SessionSide.new(@session))
             pages = side.pages(t)
-            sec, i = pick(t, pages, side, note)
+            sec, i = pick(t, pages, side, note, d)
+            @blank[d.name] = sec == :blank
+            next [t, i, [nil] * 8] if sec == :blank
+
             c = sec && pages[sec][i]
             @voice = @voice.merge(d.name => c&.voice).freeze unless @voice[d.name] == c&.voice
             voices = (pages[:source] || []).filter_map(&:voice).uniq
@@ -208,18 +213,53 @@ module MB
           @layer.trouble(d, e)
         end
 
-        # The page of track +t+ to show: [section, index], or nil.
-        def pick(t, pages, side, note)
+        # The page of track +t+ to show on device +d+: [section, index], or
+        # nil; [:blank, title] while a hand is on a page that is gone.
+        def pick(t, pages, side, note, d)
           v = note && side.voice_for_note(t, note)
-          here = (v && voice_page(pages, v)) || picked(t, pages, side) || @pages[t]
+          here = (v && voice_page(pages, v)) || picked(t, pages, side)
           here = nil unless here && (c = pages[here[0]]&.[](here[1])) && !c.empty?
+          here ||= kept(t, pages, d)
+          return here if here&.first == :blank
+
           # (a kit's drums before its own settings)
           first = pages[:source]&.any?(&:voice) ? %i[source amp] : %i[amp source]
           here ||= [*first, :filter, :mod, :fx, :track_fx].each { |sec| i = pages[sec]&.index { |c| !c.empty? } and break [sec, i] }
           return nil unless here[0].is_a?(Symbol) && here[1].is_a?(Integer)
 
-          @pages = @pages.merge(t => here.freeze).freeze unless @pages[t] == here
+          key = UI::Inspect::Slots.key(here[0], pages[here[0]][here[1]])
+          unless @pages[t] == key || @standin[t]&.first == key
+            @standin.delete(t)
+            @pages = @pages.merge(t => key).freeze
+          end
           here
+        end
+
+        # The page last shown: where it is now, or while it's gone the one
+        # that stands in for it (Slots.near), which stays once a hand moved
+        # something on it.
+        def kept(t, pages, d)
+          slots = UI::Inspect::Slots
+          key = @pages[t] or return nil
+          in_for = @standin[t]
+          if in_for && @layer.moved_since?(d.name, in_for[1])
+            key = in_for[0]
+            @standin.delete(t)
+            @pages = @pages.merge(t => key).freeze
+          end
+          at = slots.find(pages, key)
+          if at && !pages[at[0]][at[1]].empty?
+            return slots.find(pages, @standin[t][0]) if @standin[t] && @layer.hand_on?(d.name)
+
+            @standin.delete(t)
+            return at
+          end
+          return [:blank, slots.key_title(key)] if @layer.hand_on?(d.name)
+
+          near = slots.near(pages, key) or return nil
+          k = slots.key(near[0], pages[near[0]][near[1]])
+          @standin[t] = [k, @session.run_frame] unless @standin[t]&.first == k
+          near
         end
 
         def voice_page(pages, v) = (i = pages[:source]&.index { |c| c.voice == v }) && [:source, i]

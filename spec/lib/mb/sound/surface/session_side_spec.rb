@@ -593,8 +593,12 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       # (the insert on a page of its own after the patch's effects, so it
       # moves none of their columns: live knobs M5)
       expect(mapper.columns.map { _2 }).to eq(['delay', 'feedback', 'wet', 'dry', 'max_delay*', nil, nil, nil])
+      # (after every page of the patch's own, whose numbers are the
+      # inspector's: with an insert or without, FX 2 is its second)
       MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| model.input(:page4, a) } }
-      expect(mapper.title).to eq('DESIGN  FX TRACK FX 2/2 (pad, not playing)')
+      expect(mapper.title).to eq('DESIGN  FX 2/2 (pad, not playing)')
+      MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| model.input(:page4, a) } }
+      expect(mapper.title).to eq('DESIGN  FX TRACK FX (pad, not playing)')
       expect(mapper.columns.map { _2 }).to eq(['tone', 'space', '2 cutoff*', '3 cutoff*', nil, nil, nil, nil])
       now[0] = 101.0
       model.tick(101.0)
@@ -624,8 +628,8 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       mix = s.knob_named(:"pad/fx/mix")
       m0 = MB::Sound::GraphNode::BlendMethods.mix_of(1.0, (-20.db).to_f, :linear)[0]
       expect(mix.latest_value).to be_within(1e-9).of(m0)
-      # (on TRACK FX, after the patch's own FX page)
-      MB::Sound::Session.with_context(session: s) { %i[press release].each { |a| model.input(:page4, a) } }
+      # (on TRACK FX, after the patch's own two FX pages)
+      MB::Sound::Session.with_context(session: s) { (%i[press release] * 2).each { |a| model.input(:page4, a) } }
       col = mapper.columns.index { _3.to_s.start_with?("mix") }
       expect(col).not_to be_nil
       MB::Sound::Session.with_context(session: s) { 2.times { |i| now[0] = 101.0 + i; model.tick(now[0]); mapper.tick(now[0]) } }
@@ -668,7 +672,7 @@ RSpec.describe(MB::Sound::Surface::SessionSide) do
       said = []
       model, mapper = fx_mapper(s, side, said, now)
       MB::Sound::Session.with_context(session: s) do
-        %i[press release].each { |a| model.input(:page4, a) } # (TRACK FX, after the patch's time, feedback, max_delay, wet)
+        (%i[press release] * 2).each { |a| model.input(:page4, a) } # (TRACK FX, after the patch's two FX pages)
         now[0] = 101.0
         model.tick(101.0)
         model.input(:fader1, :value, 0.8)

@@ -83,8 +83,9 @@ module MB
         DIM_DB = 20.0
 
         # Sections a DESIGN page shows after its own: the FX page goes on
-        # into the track's effect insert (TRACK FX, after the patch's own
-        # effects; surface-design-params-1).
+        # into the track's effect insert (TRACK FX, after all of the patch's
+        # own effects, so a page has the number the inspector and a keyboard
+        # give it, with an insert or without; surface-design-params-1).
         PAGE_FOLLOWS = { fx: :track_fx }.freeze
 
         NO_PAGES = [].freeze
@@ -231,6 +232,7 @@ module MB
           mod_off
           @page_index = 0
           @sub = 0
+          @key = @lost = @blank = nil
           @subs = {}
           close_menu
           @model.motors = !@motors_off[@focus.name]
@@ -398,13 +400,18 @@ module MB
           @focus = focuses.first
           @page_index = 0
           @sub = 0 # (the page of the section showing)
-          @subs = {} # (section page index => where he left it)
+          # (that page by what it is, a cymbal's second whatever its number
+          # in this scene: UI::Inspect::Slots.key; nil the section's first)
+          @key = nil
+          @lost = nil # (the page it stands in for, gone from the track, until it's back)
+          @blank = nil # (the title of a page gone under a hand: nothing turns until it lets go)
+          @subs = {} # (section page index => the page he left, by what it is)
           @pages = {}
           @level_text = nil
           @menu = nil
           @menu_held = {} # (keys pressed in a menu, until released)
           @menu_lock = Mutex.new
-          @place_lock = Mutex.new # (for @page_index and @sub, one place)
+          @place_lock = Mutex.new # (for @page_index, @sub, and @key, one place)
           @shift_at = nil
           @level_from = nil
           @level_hand = nil
@@ -513,19 +520,25 @@ module MB
         def place_now = @place_lock.synchronize { [@page_index, @sub] }
 
         def place!(i, sub)
+          key = page_key(@focus.pages[i], sub)
           @place_lock.synchronize do
             @page_index = i
             @sub = sub
+            @key = key
+            @lost = @blank = nil
           end
         end
 
-        # The place from +was+ to +to+; false, changing nothing, when it is
-        # another one by now.
-        def move_place(was, to)
+        # The place from +was+ to +to+, page +key+ there, standing in for
+        # +lost+; false, changing nothing, when it is another one by now.
+        def move_place(was, to, key, lost)
           @place_lock.synchronize do
             next false unless [@page_index, @sub] == was
 
             @page_index, @sub = to
+            @key = key
+            @lost = lost
+            @blank = nil
             true
           end
         end
@@ -568,6 +581,7 @@ module MB
             end
             # (the title's "not playing" follows a launch or a stop within a
             # poll; before, only the next refresh changed it)
+            enqueue { refresh } if @blank && !hand_on?
             @idle_track = !@side.playing_now?(@track) if @track && !@focus.tracks? && @side.respond_to?(:playing_now?)
             @focus.tracks? ? poll_tracks : poll_values
             poll_master
@@ -643,6 +657,7 @@ module MB
 
           @across = param
           @sub = 0
+          @key = @lost = nil
           enqueue { refresh }
         end
 
@@ -650,6 +665,7 @@ module MB
         # (UI::Inspect.filter: `surface.only`, the inspector's /).
         def refilter
           @sub = 0
+          @key = @lost = nil
           enqueue { refresh }
           nil
         end
@@ -710,15 +726,20 @@ module MB
 
           if p&.kind == :section
             list = pages_of(p)
+            here = list[@sub]
             name = 'ACROSS' if @across
-            own = list[@sub]&.title.to_s
-            own = list[@sub]&.voice ? own.delete_suffix(" #{@sub + 1}") : own.sub(/ \d+\z/, '')
+            own = here&.title.to_s
+            own = here&.voice ? own.delete_suffix(" #{@sub + 1}") : own.sub(/ \d+\z/, '')
             name = "#{name} #{own}" unless own.empty? || own == name || own == name.tr('_', ' ')
-            # (of a kit's or an effect's several front pages, unless one
-            # behind them shows)
-            front = list.count { |c| !c.detail }
-            n = front > 1 && !list[@sub]&.detail ? front : list.length
-            name = "#{name} #{@sub + 1}/#{n}" if n > 1
+            # (its number in its own section, as the inspector counts, of a
+            # kit's or an effect's several front pages, unless one behind
+            # them shows)
+            sec, i = page_place(p, @sub)
+            mine = @pages[sec]&.[](i).equal?(here) && here ? @pages[sec] : list
+            front = mine.count { |c| !c.detail }
+            n = front > 1 && !here&.detail ? front : mine.length
+            name = "#{name} #{UI::Inspect::Slots.number(i)}/#{n}" if n > 1
+            name = @blank if @blank
           end
           note = view_note
           mod = @mod ? "  MOD #{@mod_cables.length} #{@mod_cables.length == 1 ? 'cable' : 'cables'}" : ''
@@ -859,11 +880,12 @@ module MB
           @fixed_seen ||= @fixed_track && @side.respond_to?(:track?) && @side.track?(@track)
           # (another track: the message about the last one goes; his drums
           # pane kept saying "No knob :"bass/phase"")
-          @message = nil unless @track == @refreshed_track
+          @message = @lost = nil unless @track == @refreshed_track
           @refreshed_track = @track
           # (a track that isn't playing shows what it will play: the title says so)
           @idle_track = !!(@track && @side.respond_to?(:playing?) && !@side.playing?(@track))
           pi, sub = was = place_now
+          lost = @lost
           p = @focus.pages[pi]
           faders = {}
           encoders = {}
@@ -871,6 +893,19 @@ module MB
             if p.kind == :section
               @sections = @side.sections(@track)
               @pages = @side.pages(@track)
+              want = @lost && (at = place_of(@lost)) && !hand_on? ? @lost : @key
+              lost = nil if want.equal?(@lost)
+              if want && (at = place_of(want))
+                pi, sub = at
+                p = @focus.pages[pi]
+              elsif want && hand_on?
+                # (the page went under a hand, with a scene that has no such
+                # drum: nothing else comes under it until it lets go: #tick)
+                return go_blank(want)
+              else
+                lost ||= want
+                at = want && near_place(want) and (pi, sub = at) && p = @focus.pages[pi]
+              end
               if empty_page?(p) && (i = @focus.pages.index { |q| !empty_page?(q) && q.kind == :section })
                 # (a page with nothing that turns is skipped: the first
                 # page that has something; surface-friction-2)
@@ -882,9 +917,9 @@ module MB
               sub = list.index { |c| !c.empty? } || 0 if list[sub].nil? || list[sub].empty?
               # (another page chosen while this one was worked out: its own
               # refresh is on the way, and no motor goes to this one)
-              return unless move_place(was, [pi, sub])
+              return unless move_place(was, [pi, sub], key = page_key(p, sub), lost)
 
-              @subs[pi] = sub
+              @subs[pi] = lost || key
               list[sub]&.bindings&.each_with_index { |b, k| faders[k + 1] = encoders[k + 1] = b }
             else
               label = ->(k) { Session::Name[k].leaf.to_s }
@@ -951,8 +986,51 @@ module MB
           return unless @side.respond_to?(:show_page)
           return @side.show_page(nil) unless p&.kind == :section && @track && (c = pages&.[](sub))
 
-          here = @across || UI::Inspect.filter ? nil : page_place(p, sub)
+          here = page_key(p, sub)
           @side.show_page(@track, here, here ? UI::Inspect::Slots.full_title(here[0], c.title) : c.title, c.bindings.map { |b| b&.knob })
+        end
+
+        # Nothing on the columns for now, under a hand on the faders: page
+        # +key+ is gone.  The motors stay where they are.
+        def go_blank(key)
+          @blank = UI::Inspect::Slots.key_title(key)
+          @lock.synchronize { @bindings = { faders: {}, encoders: {} } }
+          publish_texts({}, {})
+          @side.show_page(@track, key, @blank, [nil] * 8) if @side.respond_to?(:show_page)
+          note("#{@blank} is gone: another page once the faders are let go")
+        end
+
+        # True while a hand is on one of the faders (Model#held?).
+        def hand_on? = FADER_IDS.any? { |id| has?(id) && @model.held?(id) }
+
+        # What page +sub+ of focus page +p+ is (UI::Inspect::Slots.key), or
+        # nil for none, one with nothing on it, or a filtered view's.
+        def page_key(p, sub)
+          return nil if p&.kind != :section || @across || UI::Inspect.filter
+
+          sec, i = page_place(p, sub)
+          c = @pages[sec]&.[](i)
+          c && !c.empty? ? UI::Inspect::Slots.key(sec, c) : nil
+        end
+
+        # [the focus's page, the page of its section] where page +key+ is, or
+        # nil when it's gone or has nothing on it.
+        def place_of(key)
+          at = UI::Inspect::Slots.find(@pages, key) or return nil
+          @pages[at[0]][at[1]].empty? ? nil : focus_place(at)
+        end
+
+        # The same for the page to show in its place, or nil.
+        def near_place(key) = (at = UI::Inspect::Slots.near(@pages, key)) && focus_place(at)
+
+        def focus_place((sec, i))
+          c = @pages[sec][i]
+          @focus.pages.each_with_index do |q, pi|
+            next unless q.kind == :section && [q.section, PAGE_FOLLOWS[q.section]].include?(sec)
+
+            sub = pages_of(q).index { |x| x.equal?(c) } and return [pi, sub]
+          end
+          nil
         end
 
         # The [section, page index] showing (the FX page's list goes on into
@@ -1157,6 +1235,9 @@ module MB
           b = @lock.synchronize { (c.fader? ? @bindings[:faders] : @bindings[:encoders])[n] }
           return mod_patch(b) if @mod && c.fader? && !@mod_held.empty?
           return unless b
+
+          # (the page standing in for one that is gone is the one he plays now)
+          @lost = nil
           return touch_unbound(b, e.value) unless b.knob
           if c.fader? && @focus.tracks? && watching? && !@latched[@focus.name][n]
             # (a watched fader: a grab after a real move latches it out of watch)
@@ -1649,15 +1730,16 @@ module MB
           true
         end
 
-        # The place of the drum's next page (its inner numbers) if +at+, its
-        # first, is one of the drum showing now; after the last nil.
+        # The place of the drum's next page (its inner numbers, then what it
+        # shares with others) if +at+, its first, is one of the drum showing
+        # now; after the last nil.
         def voice_after(at)
           pi, j = place_now
           list = pages_of(@focus.pages[at[0]])
           v = list[at[1]]&.voice
           return nil unless v && pi == at[0] && list[j]&.voice == v
 
-          n = (j + 1...list.length).find { |x| list[x].voice == v && !list[x].empty? }
+          n = (j + 1...list.length).find { |x| (list[x].voice == v || list[x].drums.include?(v)) && !list[x].empty? }
           n && [pi, n]
         end
 
@@ -1687,7 +1769,7 @@ module MB
           if at && list.length == 1
             return refuse(:key, "#{page.name.to_s.upcase.tr('_', ' ')}: one page")
           end
-          place!(*(at ? list[(at + 1) % list.length] : (list.find { |x| x == [i, @subs[i]] } || list.first)))
+          place!(*(at ? list[(at + 1) % list.length] : (list.find { |x| x == [i, left_at(i)] } || list.first)))
           enqueue { refresh }
         end
 
@@ -1880,15 +1962,18 @@ module MB
             list = page_list(p.section).reject { |b| b && fixed_binding?(b) }
             title = @across ? 'ACROSS' : p.name.to_s.upcase
             return list.each_slice(8).with_index.map { |x, i|
-              SessionSide::Columns.new(title: i.zero? ? title : "#{title} #{i + 1}", seat: nil, voice: nil, bindings: x + [nil] * (8 - x.length))
+              SessionSide::Columns.new(title: i.zero? ? title : "#{title} #{i + 1}", seat: nil, voice: nil, nth: i, bindings: x + [nil] * (8 - x.length))
             }
           end
           list = @pages[p.section] || NO_PAGES
           after = PAGE_FOLLOWS[p.section]
-          return list unless after && @pages[after]
+          after && @pages[after] ? list + @pages[after] : list
+        end
 
-          # (a track's effects before what is inside the patch's)
-          (list + @pages[after]).partition { |c| !c.detail }.flatten(1)
+        # Which page of the focus's page +i+ he left, or its first.
+        def left_at(i)
+          at = @subs[i] && (place_of(@subs[i]) || near_place(@subs[i]))
+          at && at[0] == i ? at[1] : 0
         end
 
         # The params of a DESIGN page of +section+ that can't turn (see
@@ -1958,7 +2043,7 @@ module MB
             note("#{q.name.to_s.upcase.tr('_', ' ')}: nothing on it turns#{" (#{n} fixed)" if n > 0}")
             return
           end
-          place!(i, @subs[i] || 0)
+          place!(i, left_at(i))
           enqueue { refresh }
         end
 

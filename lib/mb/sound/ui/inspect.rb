@@ -51,7 +51,7 @@ module MB
         # +notes+ (frozen Strings): the node's commentary (`meta.notes`,
         # Meta::Carrier#note), shown quoted as text (metadata-2).
         NodeInfo = Data.define(:key, :label, :role, :count, :params, :preview, :knobs, :live, :binds, :section, :what, :dest, :voice, :channels, :param_knobs,
-                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries, :columns) do
+                               :recipe_key, :masked, :param_feeds, :notes, :link, :entries, :columns, :part, :rank) do
           # (+link+: for a TRACK FX row, the number of the insert's effect
           # it belongs to, 1 for the first; Arrangement::Fx.insert_nodes)
           # (+entries+: the row's settings as Entry records, in the
@@ -62,7 +62,7 @@ module MB
           # params the section's pages hold: Slots)
           def initialize(key:, label:, role:, count:, params:, preview:, knobs:, live: nil, binds: {}.freeze, section: nil, what: nil, dest: [].freeze,
                          voice: nil, channels: 1, param_knobs: {}.freeze, recipe_key: nil, masked: {}.freeze, param_feeds: {}.freeze, notes: [].freeze, link: nil,
-                         entries: [].freeze, columns: {}.freeze)
+                         entries: [].freeze, columns: {}.freeze, part: nil, rank: nil)
             super
           end
 
@@ -463,7 +463,7 @@ module MB
                 patch = session.arrangement.tracks[track]&.patch
                 source = waiting ? nil : Arrangement::InstrumentPatch.entry_of(patch)
                 instrument = waiting ? :waiting : source&.head_path&.to_s
-                hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings],
+                hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings], part_voices: entry[:part_voices],
                                                                                       params: source&.params&.keys || [], instrument: instrument, own: !waiting)]
                 entry[:slots] = hit unless waiting
               end
@@ -490,7 +490,9 @@ module MB
             return nil if at.empty?
 
             sec = i == table.second ? :amp : n.section
-            [sec, at.select { |_, (s, _, _)| s == sec }.transform_values { |_, i, c| [i + 1, c].freeze }.freeze]
+            # (all of a drum's settings are on SOURCE's pages, its filter's too)
+            on = n.voice || n.part ? :source : sec
+            [sec, at.select { |_, (s, _, _)| s == on }.transform_values { |_, i, c| [Slots.number(i), c].freeze }.freeze]
           end
 
           # Row +n+ in section +sec+ with its +columns+ (#row_columns); one
@@ -996,7 +998,7 @@ module MB
                                 # (a node no section fits shows in MOD, marked: a row the
                                 # sections view leaves out can't be reached by Up and Down,
                                 # inspector-nav-1; the guard keeps Classify#unfit empty)
-                                section: r.section == :other ? :mod : r.section, what: r.section == :other ? 'unsorted'.freeze : r.what, dest: r.dest, voice: r.voice, channels: r.channels, param_knobs: pk,
+                                section: r.section == :other ? :mod : r.section, what: r.section == :other ? 'unsorted'.freeze : r.what, dest: r.dest, voice: r.voice, part: r.part, rank: r.rank, channels: r.channels, param_knobs: pk,
                                 param_feeds: pf, notes: Inspect.notes_of(n))
             # (a node inside an effect with nothing of its own to show: its
             # settings are the effect's)
@@ -1063,6 +1065,7 @@ module MB
             code: code.empty? ? nil : code, capped: capped, voice_knobs: cls.voice_knobs, build_knobs: build_knobs.freeze,
             # (a kit's voices as its design has them, playing or not: Slots)
             voice_settings: Classify.voice_settings(cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)),
+            part_voices: Classify.part_voices(cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)),
             design_voices: (cls.plumbing.map(&:last) + cls.rows.flat_map(&:nodes)).filter_map { |n| n.design_voices if n.respond_to?(:design_voices) }.flatten.uniq.then { |v| v.empty? ? nil : v.freeze },
             document: (Arrangement::LiteralBinding.document(roots) rescue nil)&.name&.then { |n| "#{n}".freeze }, # (a new String: a name from document text carries GraphIO::FileGuard's mark)
           }

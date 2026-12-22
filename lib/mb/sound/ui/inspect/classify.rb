@@ -28,15 +28,18 @@ module MB
           # ["lp4 cutoff"]), +count+ (every copy: synth lanes, unison copies,
           # channels), +copies+ (the copies one voice has in one channel),
           # +channels+ (2 for nodes after a stereo mixer), +nodes+ (the
-          # copies), +voice+ (a drum voice's name, or nil), +stage+ (signal
+          # copies), +voice+ (a drum voice's name, or nil), +part+ (the word
+          # of a part a kit's voices share, :metal, or nil), +rank+ (where a
+          # drum voice's row comes in the voice's own graph, as it was built,
+          # whatever else plays), +stage+ (signal
           # order from the source, for sorting), +knobs+ (knob readers read
           # only through hidden arithmetic that reach this row, as
           # [[param name, reader], ...]: see .attach_knobs), +twin+ (the index of
           # an earlier row with a node like it, apart only by whose knobs its
           # numbers are, or nil: a stereo filter's right side, a bell's
           # second partial).
-          Row = Data.define(:section, :label, :what, :dest, :count, :copies, :channels, :nodes, :voice, :stage, :knobs, :twin) do
-            def initialize(twin: nil, **) = super
+          Row = Data.define(:section, :label, :what, :dest, :count, :copies, :channels, :nodes, :voice, :part, :rank, :stage, :knobs, :twin) do
+            def initialize(twin: nil, part: nil, rank: nil, **) = super
           end
 
           # The result of .call: +rows+, +hidden+ ({ reason => count }),
@@ -303,7 +306,9 @@ module MB
               end
             end
 
-            voice_of = drum_voices(all)
+            parts = kit_parts(all)
+            ranks = drum_ranks(all)
+            voice_of = drum_voices(all).except(*parts.keys)
 
             # Nodes after a stereo mixer (unison, pan) run once per channel.
             chan = {}
@@ -393,9 +398,9 @@ module MB
             end
 
             # Copies with the same settings are one row
-            groups = found.group_by { |n, sec, what, dest| [sec, label(n), what, dest, voice_of[n.__id__], n.class, settings_sig(n)] }
+            groups = found.group_by { |n, sec, what, dest| [sec, label(n), what, dest, voice_of[n.__id__], parts[n.__id__], n.class, settings_sig(n)] }
             lanes = [all.count { |n| short_class(n) == 'MIDI::Allocator::Lane' }, 1].max
-            rows = groups.map { |(sec, lab, what, dest, voice), list|
+            rows = groups.map { |(sec, lab, what, dest, voice, part), list|
               nodes = list.map(&:first)
               stereo = nodes.length.even? && nodes.all? { |n| chan[n.__id__] }
               channels = stereo ? 2 : 1
@@ -403,7 +408,7 @@ module MB
               copies /= lanes if lanes > 1 && copies % lanes == 0
               copies /= channels if channels > 1 && copies % channels == 0
               Row.new(section: sec, label: lab.freeze, what: what&.freeze, dest: dest.map(&:freeze).freeze, count: nodes.length, copies: copies,
-                      channels: channels, nodes: nodes.freeze, voice: voice, knobs: [].freeze,
+                      channels: channels, nodes: nodes.freeze, voice: voice, part: part, knobs: [].freeze, rank: voice && nodes.filter_map { |n| ranks[n.__id__] }.min,
                       stage: short_class(nodes.first) == 'MIDI::ClipSource' ? -1 : nodes.map { |n| stage[n.__id__] || 999 }.min) # (the notes first)
             }
             order = SECTIONS + [:other]
@@ -527,6 +532,39 @@ module MB
               }
             end
             out.compact
+          end
+
+          # The word of the kit's part each node belongs to that its voices
+          # share, whichever of them play ({ node id => :metal };
+          # GraphNode#kit_part, on the part's output).
+          def kit_parts(all)
+            all.each_with_object({}) { |n, out|
+              w = n.respond_to?(:kit_part) && n.kit_part or next
+              (n.respond_to?(:graph) ? n.graph : [n]).each { |x| out[x.__id__] ||= w }
+            }
+          end
+
+          # { node id => its place in its drum voice's own graph, from the
+          # first node built }.
+          def drum_ranks(all)
+            all.each_with_object({}) { |v, out|
+              next unless short_class(v) == 'Drums::Voice' && v.graph.respond_to?(:graph)
+
+              v.graph.graph.reverse.each_with_index { |x, i| out[x.__id__] ||= i }
+              out[v.__id__] = -1 # (its settings)
+            }
+          end
+
+          # { part => [voices, ...] }: the voices among +nodes+ that play each
+          # shared part.
+          def part_voices(nodes)
+            out = Hash.new { |h, k| h[k] = [] }
+            nodes.each do |v|
+              next unless short_class(v) == 'Drums::Voice' && v.graph.respond_to?(:graph)
+
+              v.graph.graph.filter_map { |x| x.kit_part if x.respond_to?(:kit_part) }.uniq.each { |w| out[w] |= [v.name] }
+            end
+            out.transform_values(&:freeze).to_h.freeze
           end
 
           # The knob each setting of the drum voices among +nodes+ reads:
