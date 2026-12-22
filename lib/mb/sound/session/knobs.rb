@@ -785,6 +785,11 @@ module MB
             offset = binding.local_variable_get(:in)
             return members.map { |k| turn(k.name, value, at: at, on: on, in: offset, over: over, curve: curve, from: from, follow: follow, smooth: smooth, start_time: start_time, **keys) }
           end
+          if name.is_a?(Symbol) && (copies = unison_copies(name))
+            offset = binding.local_variable_get(:in)
+            raise ArgumentError, "turn #{name.inspect} takes a value, not keyframes or from:/follow: (it turns #{copies.length} copies)" unless keys.empty? && from.nil? && follow.nil?
+            return turn_copies(name, copies, value, at: at, on: on, in: offset, over: over, curve: curve, smooth: smooth, start_time: start_time)
+          end
           check_turn_keywords(keys)
           point = LaunchPoint.of(binding) or return nil
           k = knob!(name)

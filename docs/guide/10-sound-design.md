@@ -97,6 +97,31 @@ filter, every number already a knob.  In the
 screen, NAV `l` opens the library: `/` searches, `a` auditions, Enter
 loads an instrument or effect into the track.
 
+## Turning a number you wrote
+
+Every number in a track's sound is a knob, named by where it is.  Three
+detuned saws, each with a filter of its own:
+
+<!-- check: bars=1 -->
+```ruby
+track :wide, riff do |c|
+  synth(c, voices: 4) { |v|
+    v.hz.unison(3, detune: 0.2) { |p, i| p.saw.lp4(600 + i * 300) }.at(-12.db) * v.amp_env(0.01, 0.3, 0.5, 0.4)
+  }
+end
+bg :wide
+turn :"wide/lp4[1]/cutoff", 2000       # one of the three
+turn :"wide/unison/lp4/cutoff", 1200   # all of them, keeping their distance
+```
+
+`knobs :wide, :all` lists them.  When it sounds right, `ruby :wide` prints
+the code with your numbers in it.
+
+<!-- check: quiet -->
+```ruby
+stop :wide, fade: 0
+```
+
 ## Keeping a voice as an instrument
 
 An instrument is a rack that turns notes into sound.  Name it, and save

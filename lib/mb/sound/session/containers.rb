@@ -143,6 +143,7 @@ module MB
           @saved_written = @mismatches = @gone_keys = @uneven = nil
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
           @kit = nil
+          @copies = nil # (#note_copies)
           @loops = nil # (the feedback loops of the graph being adopted)
           @shown = @defined = nil # (while it prints: container_printer.rb)
         end
@@ -1329,6 +1330,7 @@ module MB
         # parameter reached, by their own keys.
         def adopt_keyed(keys, replan:, order: nil)
           panel_readers(order) if order
+          note_copies(keys, order) if order && @inner # (first: adoption adds nodes, a lone wire's level)
           @loops = order&.grep(GraphNode::FeedbackLoop)
           done = {}.compare_by_identity
           split = per_channel(keys)
