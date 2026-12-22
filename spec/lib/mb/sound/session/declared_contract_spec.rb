@@ -466,6 +466,17 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     expect(s.players.keys).to include(:x)
   end
 
+  it 'prints the channels of a stereo effect as the code picked them, with a turned setting on a line' do
+    s = playing(nil, patch: ->(c) {
+      fx = MB::Sound.synth(c, voices: 1) { |v| v.hz.saw * v.amp_env }.pan(0.3).filter(:lowpass, cutoff: 500, slope: 24)
+      fx[0].softclip(0.5, 0.9) + fx[1] * 0.3
+    })
+    run(s) { turn :'x/filter/cutoff', 700 }
+    play(s, 2)
+    text = s.container?(:x).to_ruby
+    expect(text).to match(/fx\[0\]\.softclip.*fx\[1\]/).and match(%r{^turn :"x/filter/cutoff", 700})
+  end
+
   it 'turns a bank with pans, whose outputs are behind a router' do
     s = playing(nil, patch: M5_AT_REST['a bank with pans'])
     before = samples

@@ -106,7 +106,7 @@ detuned saws, each with a filter of its own:
 ```ruby
 track :wide, riff do |c|
   synth(c, voices: 4) { |v|
-    v.hz.unison(3, detune: 0.2) { |p, i| p.saw.lp4(600 + i * 300) }.at(-12.db) * v.amp_env(0.01, 0.3, 0.5, 0.4)
+    v.hz.unison(3, detune: 0.2) { |p, i| p.saw.lp4(600 + i * 300) }.at(-16.db) * v.amp_env(0.01, 0.3, 0.5, 0.4)
   }
 end
 bg :wide
