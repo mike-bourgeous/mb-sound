@@ -7,22 +7,23 @@ RSpec.shared_examples 'every setting at its ends' do |family, part|
   describe("#{family}, part #{part + 1}", :aggregate_failures) do
     after { MB::Sound.rewind }
 
-    SettingStates.part(family, part).each_with_index do |e, i|
-      # (every other example every day, all in the slow tier)
-      it "#{e.holder} (#{e.key})", slow: i.odd?, render_budget: { seconds: 900, reason: 'every setting at each of its ends, as a number and as a knob' } do
+    # (a sample: SweepSample)
+    list = SettingStates.part(family, part)
+    SweepSample.rows(list, daily: (list.length / 4.0).ceil, full: (list.length / 2.0).ceil) do |e, i, tier|
+      it "#{e.holder} (#{e.key})", **tier, render_budget: { seconds: 900, reason: 'every setting at each of its ends, as a number and as a knob' } do
         _, c = SettingStates.play(SettingStates.code(e), [[1, nil]])
         cells = c.entries.filter_map { |p, x| [p.to_s, x.knob] if x.knob&.cell && (p.to_s == e.key || p.to_s.start_with?("#{e.key}/", "#{e.key}.")) }
         expect(cells).not_to be_empty
         ends = cells.flat_map { |path, k| SettingEnds.values(k).map { |v| [path, k, v] } }
-        unless ENV['SLOW'] == '1'
-          # (every day one setting an example at 0, where it means something;
-          # the slow tier each at every end, and each choice of an option)
+        unless SweepSample::WHOLE
+          # (one setting an example at 0, where it means something, and in the
+          # slow tier two ends of any; the whole sweep each at every end, and
+          # each choice of an option)
           zero = ends.select { |_, k, v| v == 0.0 && k.cell.written != 0 && k.spec.range.cover?(0.0) }
-          ends = [zero[i % zero.length]] unless zero.empty?
-          ends = [ends[i % ends.length]] if zero.empty?
+          ends = SweepSample.take(zero.empty? ? ends : zero, 1, i) | (SPEC_SLOW ? SweepSample.take(ends, 2, i) : [])
         end
         ends.each do |path, k, to|
-          [true, *(false if ENV['SLOW'] == '1' && to == 0.0)].each do |planned|
+          [true, *(false if (SPEC_SLOW || SweepSample::WHOLE) && to == 0.0)].each do |planned|
             r = SettingEnds.compare(e, path, k, to, planned: planned)
             what = "#{path} #{to.inspect}#{' unplanned' unless planned}"
             expect(r.kind).not_to eq(:track_refused), "#{what}: a track refuses what the code takes elsewhere: #{r.why}"

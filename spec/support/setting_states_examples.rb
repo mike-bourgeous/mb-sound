@@ -1,18 +1,18 @@
 # The states of SettingStates' examples as specs, for one part of a family
-# (spec/lib/mb/sound/graph_node/setting_states/).  The everyday tier runs the
-# first example of each part, seven in all (every one took 15 minutes on the
-# Mac laptop); the slow tier runs them all.  After changing one class:
-#     SLOW=1 bundle exec rspec spec/lib/mb/sound/graph_node/setting_states -e 'FourPole'
+# (spec/lib/mb/sound/graph_node/setting_states/).  A suite runs a sample of
+# them (SweepSample).  After changing one class:
+#     SWEEP=all bundle exec rspec spec/lib/mb/sound/graph_node/setting_states -e 'FourPole'
 require_relative 'setting_states'
 
 RSpec.shared_examples 'every setting in every state' do |family, part|
   describe("#{family}, part #{part + 1}", :aggregate_failures) do
     after { MB::Sound.rewind }
 
-    SettingStates.part(family, part).each_with_index do |e, at|
-      # (in a voice, plain; inside .oversample; planned and unplanned)
-      [false, *(true unless e.fixed_rate)].each do |over|
-        it "#{e.holder} (#{e.key})#{' inside .oversample' if over}", slow: over || at > 0, render_budget: { seconds: 900, reason: 'every setting through every state, three times' } do
+    # (in a voice, plain; inside .oversample; planned and unplanned)
+    list = SettingStates.part(family, part)
+    { false => [list, 1, 4], true => [list.reject(&:fixed_rate), 0, 2] }.each do |over, (rows, daily, full)|
+      SweepSample.rows(rows, daily: daily, full: full, salt: over ? 1 : 0) do |e, at, tier|
+        it "#{e.holder} (#{e.key})#{' inside .oversample' if over}", **tier, render_budget: { seconds: 900, reason: 'every setting through every state, three times' } do
           code = SettingStates.code(e, oversample: over)
           # (twice round: a voice that slept wakes as one given numbers does)
           (ref,), = SettingStates.play(code, [[SettingStates::LOOP * 2, nil]], cells: false)
@@ -21,9 +21,8 @@ RSpec.shared_examples 'every setting in every state' do |family, part|
           cells = c.entries.filter_map { |p, x| [p.to_s, x.knob] if x.knob&.cell && (p.to_s == e.key || p.to_s.start_with?("#{e.key}/", "#{e.key}.")) }
           expect(cells).not_to be_empty, "#{e.key} has no cell here: #{c.entries.keys}"
 
-          # (the everyday tier turns three of them, spread over the list; the
-          # slow tier each one)
-          cells = [0, cells.length / 2, -1].map { |i| cells[i] }.uniq unless ENV['SLOW'] == '1'
+          # (three of them, spread over the list; the whole sweep each one)
+          cells = SweepSample.take(cells, 3, at)
           cells.each do |path, k|
             from = k.cell.written
             to = k.spec.choices? ? (from == 0 ? 1.0 : 0.0) : k.spec.value(0.6)

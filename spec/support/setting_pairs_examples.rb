@@ -7,24 +7,23 @@ RSpec.shared_examples 'pairs of settings' do |family, part|
   describe("#{family}, part #{part + 1}", :aggregate_failures) do
     after { MB::Sound.rewind }
 
-    SettingStates.part(family, part).each_with_index do |e, i|
+    # (a sample: SweepSample)
+    list = SettingStates.part(family, part)
+    SweepSample.rows(list, daily: (list.length / 9.0).ceil, full: (list.length / 3.0).ceil) do |e, i, tier|
       mine = ->(p) { p == e.key || p.start_with?("#{e.key}/", "#{e.key}.") }
 
-      # (a third of the examples every day, all in the slow tier)
-      it "#{e.holder} (#{e.key}), every pair at its ends", slow: i % 3 != 1, render_budget: { seconds: 900, reason: 'every pair of settings turned in one Session' } do
-        [true, false].first(ENV['SLOW'] == '1' ? 2 : 1).each do |planned|
-          turns, why = SettingPairs.sweep(SettingStates.code(e), Random.new(i), most: ENV['SLOW'] == '1' ? (planned ? 1500 : 400) : 60, planned: planned, prefix: mine)
+      it "#{e.holder} (#{e.key}), every pair at its ends", **tier, render_budget: { seconds: 900, reason: 'every pair of settings turned in one Session' } do
+        [true, false].first(SPEC_SLOW || SweepSample::WHOLE ? 2 : 1).each do |planned|
+          turns, why = SettingPairs.sweep(SettingStates.code(e), Random.new(SweepSample::SEED * 1000 + i), most: SweepSample::WHOLE ? (planned ? 1500 : 400) : 60, planned: planned, prefix: mine)
           expect(why).to be_nil, "#{turns.inspect}#{', unplanned' unless planned}: #{why}"
         end
       end
 
-      # (every day one pair of every third example; the slow tier 8 of each)
-      it "#{e.holder} (#{e.key}), played, saved, and printed", slow: i % 3 != 0, render_budget: { seconds: 900, reason: 'pairs of settings, played, saved, and printed' } do
+      it "#{e.holder} (#{e.key}), played, saved, and printed", **tier, render_budget: { seconds: 900, reason: 'pairs of settings, played, saved, and printed' } do
         code = SettingStates.code(e)
         _, c = SettingStates.play(code, [[1, nil]])
         cells = c.entries.filter_map { |p, x| [p.to_s, x.knob] if x.knob&.cell && mine.(p.to_s) }
-        seed = Integer(ENV.fetch('PAIRS_SEED', 1))
-        SettingPairs.draw(cells, ENV['SLOW'] == '1' ? 8 : 1, Random.new(seed * 1000 + i)).each do |turns|
+        SettingPairs.draw(cells, SweepSample::WHOLE ? 8 : 1, Random.new(SweepSample::SEED * 1000 + i)).each do |turns|
           what = turns.map { |path, v| "#{path} #{v.inspect}" }.join(', then ')
           live = [true, false].map { |planned| SettingPairs.play(code, turns, planned: planned, live: true) }
           from_start = SettingPairs.play(code, turns, save: SettingPairs.unsaved(e).nil?)
