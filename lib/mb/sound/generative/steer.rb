@@ -261,10 +261,13 @@ module MB
             # A clip on its own clock: read at the timeline's position now
             # (the session key at now + lead, where the unit starts)
             tl = (Session.span&.session || Session.existing)&.transport&.position || pos
-            return @params.transform_values { |v| ValueSource.value_at(v, v.is_a?(KeyFollow::Param) ? tl + @lead : tl) }.freeze
+            return @params.transform_values { |v| v.is_a?(KeyFollow::Param) ? v.value_at(tl + @lead, as_of: tl) : ValueSource.value_at(v, tl) }.freeze
           end
           tl = pos + origin
-          @params.transform_values { |v| ValueSource.value_at(v, tl) }.freeze
+          # (the key as it was known at the decision point, or where a unit
+          # read after it is read: a replayed take's lines run ahead)
+          as_of = (span = Session.span) && MB::M.max(tl - @lead, span.pos)
+          @params.transform_values { |v| v.is_a?(KeyFollow::Param) ? v.value_at(tl, as_of: as_of) : ValueSource.value_at(v, tl) }.freeze
         end
       end
     end

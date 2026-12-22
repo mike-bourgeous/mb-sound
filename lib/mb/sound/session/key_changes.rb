@@ -28,11 +28,23 @@ module MB
         # Generators following the key read it a beat ahead of each cycle
         # (Generative::KeyFollow; gen-ux-1).  Reads the queue without the
         # render lock (a copy; the render thread calls this).
-        def planned_key_at(pos)
-          k = @transport.key_at(pos)
-          return k if @changes.empty? # (keyed clips read this at every note-on)
+        #
+        # +as_of+ is the position the reader decides at, for one deciding
+        # ahead: a take's lines run ahead of where they were typed, so a
+        # replay leaves out the changes typed after +as_of+ and counts
+        # those canceled after it, as live.
+        def planned_key_at(pos, as_of: nil)
+          k = @transport.key_at(pos, as_of: as_of)
+          canceled = @replayed_cancels
+          return k if @changes.empty? && canceled.empty? # (keyed clips read this at every note-on)
+          list = @changes.dup
+          if as_of
+            list.reject! { |c| c.known_at && c.known_at > as_of }
+            back = canceled.filter_map { |c, at| c if at > as_of && !(c.known_at && c.known_at > as_of) }
+            list = (list + back).sort_by { |c| [c.time, c.seq] } unless back.empty?
+          end
           befores = nil # (change => the key it finds where it lands)
-          @changes.dup.each do |c|
+          list.each do |c|
             next unless c.subject == :key && c.time && c.time <= pos
             (befores ||= {}.compare_by_identity)[c] = k
             if (undone = c.restores)
@@ -63,7 +75,7 @@ module MB
             k = @transport.key_at(t)
             k = k.with_root(root) unless root.nil?
             k = k.with_mode(mode) unless mode.nil?
-            @transport.key_change(k, at: t)
+            @transport.key_change(k, at: t, known_at: @landing&.known_at)
           }
         end
 
@@ -85,7 +97,7 @@ module MB
         def key_snapshot(_subject)
           # (at the landing position: another key change may have landed
           # earlier in the same buffer)
-          KeyState.new(key: @transport.key(@landing_pos))
+          KeyState.new(key: @transport.key(@landing&.lands&.pos))
         end
 
         def restore_key_change(_subject, original, time)
@@ -94,7 +106,22 @@ module MB
 
         def restore_key(state, time)
           raise 'Nothing to restore for the key' unless state.is_a?(KeyState)
-          @transport.key_change(state.key, at: time)
+          @transport.key_change(state.key, at: time, known_at: @landing&.known_at)
+        end
+
+        # Keeps the key changes of +list+ that a replayed take line cancels,
+        # with the position where it was typed, while a reader may decide
+        # before then (#planned_key_at).  Called with @render_lock held.
+        def note_replayed_cancel(list)
+          context = Session.context
+          return unless context&.forced && context.now && context.perform_session.equal?(self)
+          keys = list.select { |c| c.subject == :key }
+          return if keys.empty?
+          @replayed_cancels = (@replayed_cancels.select { |_, at| at > @transport.position } + keys.map { |c| [c, context.now].freeze }).freeze
+        end
+
+        def init_key_changes
+          @replayed_cancels = [].freeze
         end
       end
     end

@@ -30,7 +30,7 @@ RSpec.describe(MB::Sound::Session::KeyChanges, :aggregate_failures) do
 
   # The key (of those the cases use) holding every note of each bar.
   def keys_of(data)
-    scales = { c: [:major, :c], fs: [:major, :fs], eb: [:major, :eb], fs_minor: [:minor, :fs], fs_locrian: [:locrian, :fs] }
+    scales = { c: [:major, :c], fs: [:major, :fs], eb: [:major, :eb], fs_minor: [:minor, :fs], fs_locrian: [:locrian, :fs], c_locrian: [:locrian, :c] }
       .transform_values { |mode, root| MB::Sound::Scale[mode, root].notes(60..71).map { |n| n.number.round % 12 } }
     data.to_a.each_slice(48000).map { |bar|
       classes = bar.each_slice(100).map { |s| (s[50] * 1000).round }.select(&:positive?).map { |n| n % 12 }.uniq
@@ -45,7 +45,9 @@ RSpec.describe(MB::Sound::Session::KeyChanges, :aggregate_failures) do
     SpecBuffers.join(out)[0...length]
   end
 
-  # name => [lines, the keys from the first bar on].  (Key changes land on
+  # name => [lines, the keys from the first bar on]; "undo and redo! in one
+  # bar" and "one undone before it" cancel what waits, and check that that
+  # still works.  (Key changes land on
   # bars, so a bar holds one key; an undo or redo lands on the next bar.)
   {
     'undo' => [{ 1.5r => ['key :fs, on: :bar'], 3.3r => ['undo'] }, %i[c c fs fs c c]],
@@ -69,6 +71,34 @@ RSpec.describe(MB::Sound::Session::KeyChanges, :aggregate_failures) do
         expect((replay(take, [4096, 367], data.length) - data).abs.max).to eq(0), "replay of #{size}"
       end
     end
+  end
+
+  # A generator decides a beat ahead: what is typed after that lands from
+  # its next cycle.  A replay runs the lines ahead of where they were typed
+  # and must decide the same.
+  {
+    'key' => [{ 1.76r => ['key :fs, on: :bar'] }, %i[c c c fs]],
+    'key right away' => [{ 1.76r => ['key :fs'] }, %i[c c c fs]],
+    'undo' => [{ 1.5r => ['key :fs, on: :bar'], 2.76r => ['undo'] }, %i[c c fs fs c]],
+    'undo of a change that has not landed' => [{ 1.5r => ['key :fs, on: :bar'], 1.8r => ['undo'] }, %i[c c fs c]],
+    'redo!' => [{ 1.5r => ['key :fs, on: :bar'], 2.3r => ['undo'], 3.76r => ['redo!'] }, %i[c c fs c c fs]],
+    'redo! of an undo that has not landed' => [{ 1.5r => ['key :fs, on: :bar'], 2.3r => ['undo'], 2.8r => ['redo!'] }, %i[c c fs c fs]],
+  }.each do |name, (lines, keys)|
+    it "#{name} typed in the last beat before a bar: the take replays the bar as it was decided" do
+      data, take = perform(generator, lines, bars: keys.length, size: 800)
+      expect(keys_of(data)).to eq(keys)
+      [[4096], [2048, 367], [16384]].each do |sizes|
+        expect((replay(take, sizes, data.length) - data).abs.max).to eq(0), "replay at #{sizes}"
+      end
+    end
+  end
+
+  it 'undoes and redoes a mode a knob moves' do
+    lines = { 0.2r => ['knob :dark, 1', 'mode modes(:major, :locrian, by: knob(:dark)), on: :bar'], 2.3r => ['undo'], 3.3r => ['redo!'] }
+    data, take = perform(generator, lines, bars: 5, size: 367)
+    # (a moving mode counts once it lands: the first bar after it is late)
+    expect(keys_of(data)).to eq(%i[c c c_locrian c c_locrian])
+    expect((replay(take, [4096], data.length) - data).abs.max).to eq(0)
   end
 
   it 'plans the key an undo brings back before either has landed' do
