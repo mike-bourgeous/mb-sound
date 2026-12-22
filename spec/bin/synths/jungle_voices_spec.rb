@@ -102,6 +102,28 @@ RSpec.describe('bin/synths/jungle_voices.rb') do
     end
   end
 
+  # (a cable whose amount has no unit moves its base by Hz, not octaves: it
+  # turns without error and does nothing audible)
+  it 'moves as described: the mwah opens after the pluck, the pad opens while held, a roll keeps the pan sounding' do
+    from = ->(data, a, b) { data.map { |c| seconds(c, a, b) } }
+    # (the share over twelve times the note: how far the filter is open)
+    top = ->(mwah) {
+      bass = render(:fretless_bass, source: held(:fretless_bass), mwah: mwah)
+      [[0.0, 0.05], [0.12, 0.2], [0.45, 0.55]].map { |a, b| share_over(from.(bass, a, b), 65.4 * 12) }
+    }
+    _pluck, mwah, later = top.(0.6)
+    expect(mwah).to be > later + 10
+    plain = top.(0)
+    expect(plain[1]).to be < plain[0] # (no mwah: closed after the pluck)
+    expect(mwah).to be > plain[1] + 10
+
+    pad = render(:dawn_pad, 1.0, source: held(:dawn_pad), rise: 0.8, attack: 0.005)
+    expect(brightness(from.(pad, 0.7, 0.9))).to be > brightness(from.(pad, 0.0, 0.2)) * 1.2
+
+    pan, rolled = [0, 1].map { |r| render(:steel_pan, 1.0, source: held(:steel_pan), roll: r, decay: 0.5) }
+    expect(rms_db(from.(rolled, 0.6, 0.9)[0])).to be > rms_db(from.(pan, 0.6, 0.9)[0]) + 12
+  end
+
   it 'refuses an unknown voice or knob' do
     expect { MB::Sound.jungle_voice(phrase(:dawn_pad), :nope) }.to raise_error(ArgumentError, /Unknown jungle voice/)
     expect { MB::Sound.jungle_voice(phrase(:dawn_pad), :dawn_pad, nope: 1) }.to raise_error(ArgumentError, /no knob :nope/)

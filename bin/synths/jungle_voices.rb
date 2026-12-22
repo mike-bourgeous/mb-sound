@@ -16,6 +16,7 @@
 #   rave_stab       one key plays a whole rave chord, through an old sampler's output
 #   hoover          the rave hoover: swirling pulses diving onto the note
 #   bamboo_flute    a breathy bamboo flute that scoops up to the note
+#   fretless_bass   a round fretless bass that says mwah
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -31,6 +32,7 @@
 #     bpm 168
 #     play L.inst.dawn_pad.(seq([D3, F3, A3, C4, E4], [Bb2, D3, F3, A3, C4]).n1.legato(0.98))
 #     play L.inst.rave_stab.(seq(D3, R, D3, R, R, F3, R, C3).n8, decay: 0.5)     # one key, a whole chord
+#     play L.inst.fretless_bass.(seq(D2.n4.d, A2.n8, C3.n4, (~A2).n4), mwah: 0.8)
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -336,6 +338,32 @@ module MB::Sound
         breath = noise.bandpass_series(f.freq, count: 4, quality: [30, 20, 12, 7], normalize: true) * k[:breath] * (puff * 2**(v.keytrack * -0.5))
         cut = played_cutoff(v, k[:cutoff], keys: 0.4, wheel: 0).aclip(20, 18_000)
         (pipe * v.env(k[:attack], 0.4, 0.8, k[:release], gm: false).legato * 0.7 + breath * 2.2).filter(:lowpass, cutoff: cut, quality: 0.6)
+      },
+    },
+
+    fretless_bass: {
+      about: 'A round fretless bass: a saw and a triangle through a resonant four-pole that plucks, closes, and then opens ' \
+             'again a moment later (the mwah of a fretless), over a clean sine at the note that keeps the low end ' \
+             'steady; one mono voice that slides between overlapping notes, the mod wheel a slow finger vibrato',
+      tags: %i[bass mono round fretless warm],
+      voices: 1,
+      level: 0.5655,
+      knobs: {
+        cutoff: [600.0, 60.0..5000.0, 'Lowpass cutoff in Hz at C4 before the pluck and the mwah'],
+        mwah: [0.6, 0.0..1.0, 'The second opening: how far, and how resonant (0: a plain plucked bass)'],
+        sub: [0.5, 0.0..1.0, 'Level of the sine at the note, which the filter leaves alone'],
+        glide: [0.06, 0.0..0.6, 'Slide between overlapping notes in seconds'],
+        decay: [2.5, 0.05..10.0, 'Seconds a held note takes to settle to half'],
+        release: [0.12, 0.01..2.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        f = v.hz.glide(k[:glide], legato: true).vibrato(4.6, depth: v.mod * 0.35)
+        pluck = v.env(0.001, 0.08, 0, 0.05, gm: false).no_velocity
+        mwah = v.env(0.17, 0.55, 0.1, k[:release], gm: false, curve: [-24, 24, 24]).no_velocity # (a slow start: the pluck closes first)
+        cut = mwah.around(pluck.around(played_cutoff(v, k[:cutoff], keys: 0.5, wheel: 0), 2.5.oct), k[:mwah] * 2.4, curve: :pitch)
+        # (free: a note taking over a sounding one keeps the phase, no click)
+        strings = (f.saw.free * 0.6 + f.triangle.free * 0.5).lp4(cut, resonance: k[:mwah] * 0.6)
+        (strings * (k[:mwah] * 0.5 + 1) + f.sine.free * k[:sub]) * v.env(0.004, k[:decay], 0.5, k[:release], gm: false).legato
       },
     },
   }.freeze
