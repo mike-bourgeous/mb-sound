@@ -65,7 +65,7 @@ module MB
           attr_reader :place
 
           def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil,
-                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false, pace: nil, prepare: nil)
+                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false, pace: nil, prepare: nil, either_sign: false)
             raise ArgumentError, "Unknown tier #{tier.inspect} (#{TIERS.join(', ')})" unless TIERS.include?(tier)
             raise ArgumentError, "Unknown role #{role.inspect} (#{ROLES.join(', ')})" unless ROLES.include?(role)
             @name = name
@@ -88,6 +88,17 @@ module MB
             @deliver = deliver || kind == :option
             @pace = pace
             @prepare = prepare
+            @either_sign = either_sign
+          end
+
+          # +value+ as the setting has it: a Decibels of the wrong sign turned
+          # around where the sign says nothing (Presettable#param's
+          # +either_sign:+: 6.db of ducking is -6.db), anything else as it is
+          # (a plain number is a gain, which has no sign to turn around).
+          def signed(value)
+            return value unless @either_sign && value.is_a?(Decibels)
+            down = param.range.end.db_value <= 0
+            (down ? value.db_value > 0 : value.db_value < 0) ? Decibels.new(-value.db_value) : value
           end
 
           # The least seconds between two values of a moving knob, for one

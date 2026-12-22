@@ -774,7 +774,7 @@ module MB
             down: duck ? att : rel, up: duck ? rel : att, hold: cells.live_time(:hold, hold), hold_up: duck,
             rms: cells.live_time(:rms, rms), link: link, sidechain: DynamicsSettings.side(cells, sidechain), lookahead: lookahead, shift: curve[2],
           }
-          values = { amount: cells.signed(:amount, amount, duck ? -1 : 1), threshold: threshold, knee: knee, detector: detector }
+          values = { amount: cells.signed(:amount, amount), threshold: threshold, knee: knee, detector: detector }
           DynamicsSettings.compander(self, cells, fixed, values) do |v|
             a = duck ? -Decibels.reduction_db(v[:amount], 'amount') : Decibels.boost_db(v[:amount], 'amount')
             t, = DynamicsMethods.curve_corner(v[:threshold], nil, word)

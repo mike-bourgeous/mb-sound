@@ -831,6 +831,7 @@ module MB
           end
           unless keys.empty?
             raise ArgumentError, "Turn #{k.name.inspect} with keyframes (0 => a, 1.n8 => b) or a value, not both" unless value.nil? && over.nil? && follow.nil? && from.nil?
+            keys = keys.transform_values { |v| v.is_a?(MB::Sound::Decibels) ? knob_value(k, v) : v }
             return turn_keys(k, keys, curve, point, start_time)
           end
           # (a tempo-length cell's gesture line gives a length: #gesture_line)
@@ -845,6 +846,7 @@ module MB
           check_turn_value(k, value)
           raise ArgumentError, "from: needs over: (a ramp)" if from && !over
           raise ArgumentError, "from: must be a number (got #{from.inspect})" unless from.nil? || (from.is_a?(Numeric) && from.real?)
+          from = knob_value(here, from) if from
           warn_clamp(here, value) if value.is_a?(Numeric)
 
           if over == :section
@@ -1616,7 +1618,12 @@ module MB
         # names table's for its name) matches, Hz for a Pitch, seconds for
         # a Length; else refused through MB::Sound.live_error (nil live).
         # +follow+ (a turn's follow:) follows it as a signal instead.
+        #
+        # A dB value of the wrong sign for a setting whose sign says nothing
+        # (`amount: 6.db` of ducking is 6 dB down in the code) means what it
+        # does in the code (Declared::Declaration#signed; his K101).
         def knob_value(k, value, follow: false)
+          value = k.cell&.container&.entry(k.name)&.declaration&.signed(value) || value if value.is_a?(MB::Sound::Decibels)
           if k.spec.choices? && !follow
             # (an option's cell: the choice, :lp2 or true, or its place)
             return value if value.is_a?(Numeric) || value.respond_to?(:sample)

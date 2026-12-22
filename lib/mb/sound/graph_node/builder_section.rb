@@ -266,7 +266,7 @@ module MB
             opt = p.choices? || p.type == :boolean
             [n, Declaration.new(name: n, declaration: p, kind: opt ? :option : :param, tier: o[:tier] || (opt ? :swap : :live), role: o[:role] || :mod, off: o[:off],
                                 reader: -> { setting(n) ? setting(n).declared_value : @values[n] },
-                                writer: ->(node) { setting(n).read_from(node) }, description: p.description, place: o[:place], owner: builder)]
+                                writer: ->(node) { setting(n).read_from(node) }, description: p.description, place: o[:place], owner: builder, either_sign: o[:either_sign])]
           }.freeze
         end
 
