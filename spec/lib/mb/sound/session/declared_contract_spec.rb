@@ -338,6 +338,22 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
       end
     end
 
+    # (saved so by every format before 38, and refused by lp4)
+    it 'loads a filter saved with its quality and its resonance' do
+      l = reloaded(<<~SET)
+        graph 37, name: "q", kind: :set
+        knob :"x/lp4/resonance", (0.0..1.0).at(0.7), written: 0.44330448235323305
+        riff = seq(A3).n8.loop
+        track :x, riff do |midi|
+          synth(midi, voices: 1) { |v|
+            v.hz.saw.lp4(800, quality: 4, resonance: 0.44330448235323305) * v.amp_env(0.005, 0.2)
+          }
+        end
+      SET
+      expect(l.container?(:x).mismatches).to eq([])
+      expect(cells(l)[:'lp4/resonance']).to eq(0.7)
+    end
+
     it 'loads an instrument with a stereo filter call, whose word was its class then' do
       l = quietly_loaded('dnb_reese')
       expect(l.container?(:x).mismatches).to eq([])
@@ -407,6 +423,29 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     run(s) { turn :'x/f/kind', :c }
     play(s, 3)
     expect(knob.()).to eq([:c, 4])
+  end
+
+  it 'keeps the knobs of a sum into a declared input that is no setting on this node' do
+    klass = Class.new do
+      include MB::Sound::GraphNode
+      include MB::Sound::GraphNode::SampleRateHelper
+      include MB::Sound::GraphNode::Declared
+      node_traits memory: :none
+      param :pull, -> { (0.0..1.0).at(0.5) }, role: :mod, read: -> { nil }, write: ->(n) { @pull = n }
+      attr_reader :sample_rate
+
+      def initialize(input, pull)
+        @input = input.get_sampler
+        @pull = pull.get_sampler
+        @sample_rate = input.sample_rate
+        @node_type_name = 'Pulled'
+      end
+
+      def sources = { input: @input, pull: @pull }
+      def sample(n) = (x = @input.sample(n)) && (y = @pull.sample(n)) && x * y
+    end
+    s = playing(nil, patch: ->(c) { MB::Sound.synth(c, voices: 1) { |v| klass.new(v.hz.saw, v.env(0.01, 0.1, 0.4, 0.1) * 0.6 + v.hz.sine * 0.2).named('p') } })
+    expect(cells(s).keys.map(&:to_s).grep(/pull.*amount/)).to contain_exactly('p/pull/env.amount', 'p/pull/sine.amount')
   end
 
   it 'plays, saves, and loads sums and blends before a builder, and names shared by unlike nodes' do

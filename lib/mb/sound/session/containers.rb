@@ -1913,7 +1913,9 @@ module MB
           # too; his answer, live knobs M3b)
           node.input_strip! if @inner && node.respond_to?(:input_strip!) && !affine_root(node.sources[:input], "#{key}/input")
           node.sources.each do |input, src|
-            next if node.declared.key?(input) || !Routes.input_levels?(node, input)
+            # (a declared input that answers nil isn't a setting on this node, a
+            # tone's pitch where it plays a note: its sum keeps its knobs)
+            next if (node.declared.key?(input) && !node.declared_value(input).nil?) || !Routes.input_levels?(node, input)
             a = affine_root(src, "#{key}/#{input}") or next
             next if done.key?(a)
             # (into a parameter, declared or not, an amount, so its name
