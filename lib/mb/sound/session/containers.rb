@@ -300,7 +300,7 @@ module MB
             @entries.each_value do |e|
               k = e.knob
               c = k&.cell or next
-              cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil] if c.container.equal?(self)
+              cells[k] ||= [c, c.written, c.defined, c.next_written, c.base, k.spec, k.spec.choices? ? k.latest_value : nil, c.kind] if c.container.equal?(self)
             end
             { copies: @copies, seen: @last_seen, entries: @entries.transform_values { |e| [e, e.kind, e.knob, e.declaration] }, cells: cells, noted: noted, owned: noted.keys.map { |k| [k, k.cell] } }
           }
@@ -324,12 +324,13 @@ module MB
           Arrangement::TrackKnobs.restore_noted(state[:noted])
           # (a knob of the user's that the refused patch took for its panel)
           state[:owned].each { |k, c| k.cell = nil if c.nil? && k.cell&.container.equal?(self) }
-          state[:cells].each do |k, (c, written, defined, next_written, base, spec, place)|
+          state[:cells].each do |k, (c, written, defined, next_written, base, spec, place, kind)|
             k.cell = c unless k.cell.equal?(c)
             c.written = written
             c.defined = defined
             c.next_written = next_written
             c.base = base
+            c.kind = kind
             next if !specs || k.spec.equal?(spec)
             k.land_spec(spec)
             k.start_at(place) if place
@@ -895,6 +896,7 @@ module MB
               kept << "#{k.name.to_s.delete_prefix("#{@name}/")} #{number(now, k)}"
             end
             c.next_written = nil
+            rename_kind!(e)
           end
           # (a path of the last code's that another path's knob answered, init's
           # `filter/cutoff` for its panel's cutoff, goes when other code has a
@@ -933,6 +935,7 @@ module MB
             c.written = c.next_written unless c.next_written.nil?
             c.defined = c.written
             c.next_written = nil
+            rename_kind!(e) if seen.include?(e.path)
             next if c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
             next unless c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric)
             # (the knob's range widened to hold the new instrument's number;
@@ -948,6 +951,15 @@ module MB
           prune(seen)
           Rerun.new(name: @name, kept: [], dropped: [], turns: turns, starts: starts)
         end
+
+        # Has entry +e+'s cell be named or not as the latest build's node is: a
+        # new instrument's plain filter in the place of one the code named
+        # `filter` starts fresh at a re-run, as its own does (Cell#kept?).
+        def rename_kind!(e)
+          c = e.knob.cell
+          c.kind = e.kind if c.literal? && %i[named role].include?(e.kind)
+        end
+        private :rename_kind!
 
         # The value knob +k+ has in the sound the next line changes: the one
         # a line before it queued to land with its own, else its latest.
@@ -2207,9 +2219,11 @@ module MB
           old = spec_of(k).param
           return if param.nil? || old.nil?
           return rechoose(k, param, written) if param.choices? && old.choices? && param.range != old.range
-          return if param.type == old.type
-
           p = Container.widened(param, written)
+          # (another instrument's parameter of that name goes where its own
+          # does: a 909 kick's cutoff after an 808's, which reaches 0)
+          return if param.type == old.type && !(@session.another_instrument? && [p.range, p.curve] != [old.range, old.curve])
+
           @session.respec_sound(k, range: p.range, curve: p.curve, unit: p.unit, default: p.default)
         rescue StandardError
           nil

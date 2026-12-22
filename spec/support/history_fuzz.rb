@@ -606,8 +606,9 @@ module HistoryFuzz
       # (a kit put on over a riff builds the voices of the riff's keys too,
       # Sampler::Reach)
       if m.sound && KITS.include?(m.sound.key)
-        got[:knobs] = got[:knobs].reject { |n, k| k[:kind] == :role && !n.to_s.match?(%r{\Ax/(kick|snare)/}) }
-        got[:paths] = got[:paths].select { |q, n| got[:knobs].key?(n) }
+        got[:knobs] = got[:knobs].reject { |n, k| k[:kind] == :role && !n.to_s.match?(%r{\Ax/(kick|snare|tr808|tr909)/}) }
+        # (a path no knob answers, a pitch the kit's tune moves: by its voice)
+        got[:paths] = got[:paths].select { |q, n| n.nil? ? q.to_s.match?(%r{\A(kick|snare)/}) : got[:knobs].key?(n) }
       end
       failed.(:state, differences(Model.state(m.sound), got))
     end
