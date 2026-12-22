@@ -454,10 +454,11 @@ module MB
             n = session.knob_generation
             hit = entry[:slots]
             unless hit && hit[0].equal?(entry[:entries]) && hit[1] == n && hit[2] == info.insert_knobs
-              # (a new patch waiting for its launch point: the graph playing
-              # keeps the places it has, and the new one's knobs, made
-              # already, get theirs once it plays)
-              waiting = !info.idle && session.queued(track).any? { |e| e.kind == :bg }
+              # (another sound waiting for its launch point, a new patch or
+              # one an undo or redo brings back (:restore): the graph
+              # playing keeps the places it has, and the other one's knobs,
+              # made already, get theirs once it plays)
+              waiting = !info.idle && session.queued(track).any? { |e| e.kind == :bg || e.kind == :restore }
               if !waiting || hit.nil?
                 patch = session.arrangement.tracks[track]&.patch
                 instrument = waiting ? :waiting : Arrangement::InstrumentPatch.entry_of(patch)&.head_path&.to_s

@@ -33,12 +33,12 @@ RSpec.describe('one slot table', :aggregate_failures) do
 
   def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
 
-  def info(s, track = :lead) = run(s) { MB::Sound::UI::Inspect::Gatherer.new.call(MB::Sound::Session.current, { track: track }) }
+  def info(s, track = :lead, view: MB::Sound::UI::Inspect::Gatherer.new) = run(s) { view.call(MB::Sound::Session.current, { track: track }) }
 
   def bare(list) = list.map { |n| n&.to_s&.delete_prefix('lead/') }
 
   # { section => [[name or nil] * 8, ...] } of the table.
-  def table(s) = info(s).slots.pages.transform_values { |ps| ps.map { |p| bare(p.slots.map { |x| x&.name }) } }
+  def table(s, **view) = info(s, **view).slots.pages.transform_values { |ps| ps.map { |p| bare(p.slots.map { |x| x&.name }) } }
 
   # A BCF2000 (a fake one) with DESIGN on :lead.
   def surface(s)
@@ -306,8 +306,49 @@ RSpec.describe('one slot table', :aggregate_failures) do
         shared = %w[attack decay sustain release]
         env = table(s)[:amp].first
         expect(env[4..].compact.map { |n| n.split(%r{[/_]}).last }).to eq(shared) # (the swap's own envelope, on the same columns)
-        step.('the swap back') { play.(entry) }
-        step.('undo of the swap back, and its redo') { run(s) { undo }; 130.times { s.process_buffer }; run(s) { redo! } }
+        away = table(s)
+        # (the sound playing keeps its places while another waits for its
+        # bar, in a view that is open: a surface, the inspector)
+        view = MB::Sound::UI::Inspect::Gatherer.new
+        wait = lambda do |what, places, &act|
+          graph = s.ui_graph(:lead)
+          table(s, view: view)
+          act.()
+          s.process_buffer
+          expect(s.ui_graph(:lead)).to equal(graph), "#{what} didn't wait"
+          expect(moved(places, table(s, view: view))).to eq({}), "#{inst} while #{what} waits: #{moved(places, table(s, view: view)).inspect}"
+        end
+        step.('the swap back') { wait.('the swap back', away) { play.(entry) } }
+        wait.('its undo', before) { run(s) { undo } }
+        130.times { s.process_buffer }
+        expect(moved(away, table(s))).to eq({}), "#{inst} after undo of the swap back: #{moved(away, table(s)).inspect}"
+        step.('its redo') { wait.('its redo', away) { run(s) { redo! } } }
+      end
+    end
+
+    # (review 4: an undo queues the player as a restore, not a start, so the
+    # sound playing was laid out as the one coming back, and the places kept
+    # for that one were changed for good)
+    %w[jungle_keys init].each do |other|
+      it "keeps an edited patch's places over a swap to #{other} and its undo, looked at while the undo waits" do
+        s = session
+        patch = lambda do |*names|
+          run(s) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| c.synth { |v| names.sum { |l| v.hz.ramp.lp4(knob(:"lead/#{l}", 500.0, range: 100.0..5000.0)) } * v.amp_env } } }
+          130.times { s.process_buffer }
+          table(s)
+        end
+        patch.(:a, :b, :c)
+        run(s) { bg :lead }
+        130.times { s.process_buffer }
+        before = patch.(:d, :a, :b, :c)
+        run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.public_send(other)) }
+        130.times { s.process_buffer }
+        away = table(s)
+        run(s) { undo }
+        s.process_buffer
+        expect(table(s)).to eq(away)
+        130.times { s.process_buffer }
+        expect(table(s)).to eq(before)
       end
     end
 
