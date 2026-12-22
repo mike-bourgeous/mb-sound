@@ -1,4 +1,3 @@
-require 'mb/sound/dsl'
 require 'json'
 
 # How sets before format 38 named the numbers inside a sound (live knobs M5):
