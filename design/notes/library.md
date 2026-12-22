@@ -393,6 +393,28 @@ N109 is Kez Volta's half-time B-side from the persona panel's third round, in tw
 
 Tests: the song has smoke rows only (half a bar of each version); the presets have the library's own guards (save_presets_spec's per-preset round trip, the shipped-name and head guards, the inspector sweeps).  The inspector knows ping_pong (`GraphNode::DelayNetwork` an effect, its taps and the bundle it reads multi-output wiring), which window_rain's dub echo needs; the tape pads' chorus LFOs are listed gaps like pwm_strings'.  `L.inst.reese` lists three Reeses.
 
+### Club voices
+
+House, techno, and garage instruments for playing (`bin/synths/club_voices.rb`, table `CLUB_VOICES`, saved like the halftime sounds through `LIBRARY_PATCH_TABLES`): each does something none of the earlier entries does, plays from a keyboard with velocity in level and brightness, and has six knobs usable over their whole range.
+
+| entry | for | knobs |
+|---|---|---|
+| organ_bass | bass lines low, organ stabs higher | cutoff perc click decay hold drive |
+| garage_bass | hollow FM warp over a clean mono sine, one voice, glides | warp sweep hold sub width glide |
+| log_drum | a bass line played on a drum, one voice, glides | drop knock decay drive cutoff glide |
+| rumble | one held note rolls in sixteenths and ducks on every beat | cutoff roll hole noise drive release |
+| house_piano | bright, squeezed chords | bright hammer decay detune width release |
+| chord_stab | one key plays a four-note chord | cutoff reso third top decay width |
+| dub_chord | chords in a wandering band into their own echoes | cutoff reso decay drift echo hiss |
+| hypno_pluck | brightness swings every 5 sixteenths, length and place every 7 | bright ratio cycle decay width drive |
+| bleep | a pure one-voice lead dropping onto its notes, with an echo | tone blip decay hold glide echo |
+| clang | tuned metal percussion | metal bright decay noise tone width |
+
+- **One hand, two ways in**: `club_hand(v)` is the mod wheel plus aftertouch, clipped to 0..1, so a sound opens the same whichever a keyboard sends.
+- **Knobs carry curves and units** (a fourth element of a table's knob, passed to the `param` line: `curve: :exp, unit: "Hz"`).  Without a curve a plain-number param is linear, and most of a 20 Hz to 20 kHz fader is above 10 kHz.
+- **One-voice sounds glide without a click**: `v.hz` restarts its oscillators at every note-on, touching ones too, so theirs reset on `v.trigger(legato: true)`; velocity goes through the envelopes (`sensitivity`), which latch it, instead of multiplying the signal, which would step.
+- **dub_chord and bleep keep their echo inside** (`echo: 0` is dry): the dub chord is mostly its echoes.
+
 ### Instruments from songs
 
 Starting points for tuning presets by hand: the synth sounds that came out of converting the maintainer's old song projects, "plus any persona song instruments that aren't in the library yet".  `bin/synths/song_voices.rb` holds them as one method each plus a table (`SONG_VOICES`: about, tags, knobs as `[default, range, description]`, origin group, build), saved in process by bin/save_presets.rb like the halftime sounds (`LIBRARY_PATCH_TABLES`: both tables share one save path; tags in the header, every knob a param, origins in `meta: { origin: }` naming no song of his).
