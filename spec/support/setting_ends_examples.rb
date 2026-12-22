@@ -22,7 +22,6 @@ RSpec.shared_examples 'every setting at its ends' do |family, part|
         end
         ends.each do |path, k, to|
           [true, *(false if ENV['SLOW'] == '1' && to == 0.0)].each do |planned|
-            next if path == 'bass808/cutoff' && to == 0.0 && SettingEnds.silent_808 # (pending in library/setting_ends)
             r = SettingEnds.compare(e, path, k, to, planned: planned)
             what = "#{path} #{to.inspect}#{' unplanned' unless planned}"
             expect(r.kind).not_to eq(:track_refused), "#{what}: a track refuses what the code takes elsewhere: #{r.why}"

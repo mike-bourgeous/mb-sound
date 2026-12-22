@@ -27,7 +27,7 @@ module SettingEnds
     'lp4/drive_mode' => { input: ["a mode that saturates starts its drive at 1, and the drive's knob stays there", 20] },
     'lp4/self_oscillate' => { false => ["a filter that sings starts its drive at 1, and the drive's knob stays there", 20] },
     'drift/walk' => { 0.0 => ['the walk goes on from where its first draws left it', 1], 1.0 => ['as at 0', 1] },
-    'bass808/cutoff' => { 0.0 => ['the number leaves the lowpass out, a knob at 0 opens it'] },
+    'bass808/cutoff' => { 0.0 => ['the number leaves the lowpass out, a knob turned to 0 closes it (the presets are open at 20 kHz)', 120] },
     'delay/delay' => { 4.0 => ['the time glides there', 20] },
   }.freeze
 
@@ -35,10 +35,6 @@ module SettingEnds
   REFUSED = {
     'flanger/feedback' => { 0.0 => 'its noise rides the feedback: a knob at 0 leaves it silent' },
   }.freeze
-
-  # Why 0 on a melodic 808's cutoff knob is silence here, or nil once the
-  # fix is in (5448ad0dd, silent-808-1).
-  def self.silent_808 = ('silent-808-1 opens the lowpass at 0' unless MB::Sound::Bass808.respond_to?(:open_at_zero))
 
   # What +table+ says of +path+ at +to+, or nil.
   def self.noted(table, path, to)

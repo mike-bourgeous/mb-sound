@@ -14,9 +14,7 @@ module LibraryEnds
   REBUILT = { tune: 0.5 }.freeze
 
   # Kits whose tune is left out, with why.
-  OPEN = {
-    hand_percussion: 'without its SoundFont the 808 stands in, and what a build knob writes into an inner cell stays at the first number (open)'
-  }.freeze
+  OPEN = {}.freeze
 
   # Every shipped instrument and kit but the SQ-80's (they stay out of
   # sweeps for now).
@@ -100,14 +98,13 @@ RSpec.shared_examples 'library settings at their ends' do |part, of|
     next unless i % of == part
 
     it "#{e.head_path}", :aggregate_failures, slow: !LibraryEnds::QUICK.include?(e.name), render_budget: { seconds: 900, reason: 'each setting of an instrument at its ends, as a number and as a knob' } do
-      pending SettingEnds.silent_808 if %i[clean_808 jungle_808].include?(e.name) && SettingEnds.silent_808
       slow = ENV['SLOW'] == '1'
       expect(LibraryEnds.panel_db(e).abs).to be <= 0.1, "#{e.name} on a track isn't as loud as in a script"
       panel = LibraryEnds.panel(e, all: slow).flat_map { |n, ends| ends.map { |v| [n, v] } }
       panel = panel.each_slice([panel.length / 3, 1].max).map(&:first) unless slow
       panel.each do |n, v|
         next if n == :tune && LibraryEnds::OPEN.key?(e.name)
-        next if n == :cutoff && v == 0.0 && e.family == :bass808 && SettingEnds.silent_808 && slow
+        next if n == :cutoff && v == 0.0 && e.family == :bass808 # (SettingEnds::APART, bass808/cutoff)
         db = LibraryEnds.panel_db(e, n, v)
         expect(db.abs).to be <= LibraryEnds::REBUILT.fetch(n, 0.1), "#{n} #{v}: the track's knob is #{db.round(2)} dB from the number"
       end
