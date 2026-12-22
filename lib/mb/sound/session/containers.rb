@@ -1628,8 +1628,13 @@ module MB
         # True for written arithmetic the container composes (see
         # #adopt_affine).
         def self.affine?(n)
-          (n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.curve == :linear && n.amount.is_a?(Numeric) && !n.derived?) ||
-            n.is_a?(GraphNode::Strip)
+          return true if n.is_a?(GraphNode::Strip)
+          return false unless n.is_a?(GraphNode::MapNode) && n.arithmetic? && n.curve == :linear && !n.derived?
+          # (an amount a cell took is still the number written there: the other
+          # channel of a stereo call walks the same arithmetic after it, and
+          # took `knob * 7800` in `9000 - knob * 7800` for a signal, so the
+          # cutoff went to -36 MHz: silence)
+          n.amount.is_a?(Numeric) || n.instance_variable_get(:@slot_cells)&.dig(:amount, 3).is_a?(Numeric)
         end
 
         # Written arithmetic +root+ driving parameter +path+ (its
