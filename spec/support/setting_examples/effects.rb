@@ -43,3 +43,10 @@ SettingStates.example('MB::Sound::GraphNode::DynamicsMethods::Squeeze', 'squeeze
 }
 SettingStates.example('MB::Sound::GraphNode::DynamicsMethods::Squeeze', 'squeeze', after: true, silent: { 'squeeze/upward' => 'max_gain: holds it' }) { |x| x.squeeze(time: 0.7, max_gain: 2.db) }
 SettingStates.example('MB::Sound::GraphNode::RoomSmash', 'room_smash', after: true, leaves: { 'room_smash/room' => 'the room rings on' }) { |x| x.room_smash(smash: 0.67, room: 0.7) }
+LFO_LEAVES = 'the LFO goes on from where the turn left it'.freeze
+SettingStates.example('MB::Sound::GraphNode::TremoloSettings', 'tremolo', after: true, leaves: { 'tremolo/rate' => LFO_LEAVES }, silent: { 'tremolo/floor' => 'the depth stays above it' }) { |x| x.tremolo(7.3, depth: 9.3.db, mix: 0.8) }
+SettingStates.example('MB::Sound::GraphNode::TremoloSettings', 'tremolo', leaves: { 'tremolo/rate' => LFO_LEAVES }, silent: { 'tremolo/depth' => 'the floor holds it' }) { |v| v.hz.saw.tremolo(7.3, depth: 20.db, floor: -8.db) }
+SettingStates.example('MB::Sound::GraphNode::FrequencyShifter', 'freq_shift', after: true, leaves: { 'freq_shift/hz' => LFO_LEAVES, 'freq_shift/direction' => LFO_LEAVES }) { |x| x.freq_shift(77.3, mix: 0.6) }
+SettingStates.example('MB::Sound::GraphNode::FreqShiftSettings', 'freq_shift', after: true, leaves: { 'freq_shift/hz' => LFO_LEAVES, 'freq_shift/back' => LFO_LEAVES }) { |x|
+  x.freq_shift(300.3, back: 250.7, mix: 0.6) { |s| s.softclip(0.2, 0.9) }
+}
