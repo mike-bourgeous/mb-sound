@@ -28,6 +28,16 @@ module MB
         # sound when it has another one there (+spec+, else nil).
         Landing = Data.define(:knob, :value, :spec)
 
+        # The numbers a new sound shares with the one playing as they are now
+        # ({ knob => number }), of track +name+: one change (#start_numbers)
+        # whose undo subject this is.
+        NumbersSubject = Data.define(:name, :numbers) do
+          def inspect = ":\"#{name}/*\""
+          alias_method :to_s, :inspect
+        end
+        Undo.subject NumbersSubject, snapshot: :numbers_snapshot, restore: :restore_numbers_change
+        Undo.claim :numbers_undo_subject, order: 38
+
         # The Specs a track's new patch gives knobs its sound has already
         # (+specs+: { knob => Spec }; the knobs named +names+ in +session+):
         # kept here while the patch builds and until its turns are queued
@@ -465,8 +475,15 @@ module MB
         def queued_turn_value(k)
           c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :turn && x.subject == k.name } }
           v = c&.entry&.data&.[](:value)
-          v.is_a?(Numeric) ? v : nil
+          v.is_a?(Numeric) ? v : waiting_number(k)&.first
         end
+
+        # [number, time] of knob +k+ in a #start_numbers that waits, or nil.
+        def waiting_number(k)
+          c = @render_lock.synchronize { @changes.reverse_each.find { |x| x.kind == :numbers && x.subject.numbers.key?(k) } }
+          c && [c.subject.numbers[k], c.time]
+        end
+        private :waiting_number
 
         # The turn a new sound queued for knob +k+, to land with it at its
         # bar (Container::Rerun#land, a new instrument's panel), as [value,
@@ -485,6 +502,7 @@ module MB
           c = @render_lock.synchronize { @changes.reverse_each.find { |x| knob_change?(x) && x.subject == k.name } }
           return nil if undo && c&.kind != :restore
           l = c&.sound
+          return waiting_number(k) if c.nil? && !undo
           l && l.knob.equal?(k) && !l.value.nil? ? [l.value, c.time, l.spec] : nil
         end
 
@@ -540,6 +558,20 @@ module MB
           a if a && a.session.equal?(self)
         end
         private :specs_ahead
+
+        # Holds +numbers+ ({ knob => number }), which a new sound of track
+        # +name+ shares with the one playing as they are now, from its landing
+        # at +time+: a hand may turn one before the bar (his answer,
+        # 2026-12-21: that is the sound heard's).  One change for all of
+        # them, in the running command.
+        def start_numbers(name, numbers, time)
+          return if numbers.empty? || time.nil?
+
+          change(:numbers, NumbersSubject.new(name: name, numbers: numbers.dup.compare_by_identity.freeze), time, data: { count: numbers.length }) { |_t|
+            frame = @landing_frame || @frame
+            numbers.each { |k, v| k.set(v, frame: frame) unless k.mode == :hold && k.queued_state == [:hold, v] }
+          }
+        end
 
         # Lands the Specs of #start_ahead that no turn took, at +time+: the
         # knob keeps the number it has.
@@ -612,6 +644,20 @@ module MB
         private :not_a_cable!, :cable_list
 
         private
+
+        # (see NumbersSubject)
+        def numbers_undo_subject(c) = (c.subject if c.subject.is_a?(NumbersSubject))
+
+        # { knob => KnobState } of a #start_numbers around its landing.
+        def numbers_snapshot(subject)
+          frame = @landing_frame || @frame
+          subject.numbers.to_h { |k, _| [k, Knobs::KnobState.new(**%i[mode value].zip(k.state_at(frame)).to_h)] }.compare_by_identity
+        end
+
+        # Puts the knobs back to before +original+ at +time+.
+        def restore_numbers_change(subject, original, time)
+          change(:restore, subject, time, data: { knob: true }, undoes: original.seq) { |_t| original.before&.each { |k, state| restore_knob(k.name, state, k) } }
+        end
 
         # (see CableSubject)
         def cable_undo_subject(c)

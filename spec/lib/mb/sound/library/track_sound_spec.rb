@@ -195,7 +195,7 @@ RSpec.describe MB::Sound::Library::TrackSound do
       expect { MB::Sound.save(:lead_tuned, :lead) }.to output(
         /\ASaved lead_tuned \(preset :init tuned: cutoff\) to .*; not in it: filter\/cutoff\/env\/attack, filter\/drive, filter\/drive\/lfo \(inner edits and live cables play on here\)\n\z/
       ).to_stdout
-      run(s, 2)
+      run(s, 250) # (past the next bar, where another instrument would land)
       expect(described_class.entry(:lead).name).to eq(:lead_tuned)
       expect(s.knob_named(:"lead/filter/cutoff/env/attack").value).to eq(0.01) # (an unnamed node's edit too: the entry plays what played)
       expect(s.knob_named(:"lead/filter/drive").value).to be_within(1e-9).of(6.db.to_f)

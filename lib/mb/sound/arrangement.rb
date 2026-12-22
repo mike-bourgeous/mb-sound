@@ -565,7 +565,9 @@ module MB
         sound = had && (patch || entry) ? @session.container?(name)&.sound_state : nil
         # (the same kit given other settings on its line, L.kit.tr909.tune(-2)
         # after .tune(-6): they are where its knobs start again; kit-tune-1)
-        reset = entry && had && (!InstrumentPatch.same_instrument?(prior, entry) || prior.given != entry.given)
+        # (a save plays the entry it wrote, the sound that plays now: its inner
+        # edits went back to the code's numbers at the next bar)
+        reset = entry && had && (!InstrumentPatch.same_instrument?(prior, entry) || prior.given != entry.given) && !@session.container?(name)&.same_sound?
         # (not playing, they turn at once, in the line's command below, so
         # undo turns them back: undo after acid, house_bass left acid at the
         # bass's cutoff)
@@ -898,8 +900,10 @@ module MB
           # (another instrument starts every number at its own, also one the
           # sound still playing holds already: a hand may turn it before the
           # bar; his answer, 2026-12-21)
-          landings.each { |k, v| @session.turn_with_sound(k, v, time) if cells || v != TrackKnobs.standing_value(k) }
-          cells&.reset!(waits: true)&.land(@session, time)
+          turned, same = landings.partition { |k, v| v != TrackKnobs.standing_value(k) }
+          turned.each { |k, v| @session.turn_with_sound(k, v, time) }
+          r = cells&.reset!&.land(@session, time)
+          @session.start_numbers(tr.name, r.starts.merge(same.to_h), time) if r
           drop_track_knobs(tr.name, unread, fresh, dropped)
           @session.drop_cables(tr.name, time) if cells
           yield(time) if block_given?

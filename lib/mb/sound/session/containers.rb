@@ -67,9 +67,11 @@ module MB
         end
 
         # What a re-run kept (paths of edited cells it carried) and what it
-        # couldn't keep (Dropped); #lines says it at the console.
-        Rerun = Data.define(:name, :kept, :dropped, :turns) do
-          def initialize(name:, kept:, dropped:, turns: [])
+        # couldn't keep (Dropped); #lines says it at the console.  +turns+
+        # are the knobs the new code moves, +starts+ ({ knob => number })
+        # those it has at the number they are at (#reset!).
+        Rerun = Data.define(:name, :kept, :dropped, :turns, :starts) do
+          def initialize(name:, kept:, dropped:, turns: [], starts: {})
             super
           end
 
@@ -221,6 +223,9 @@ module MB
           end
           nil
         end
+
+        # True inside #same_sound.
+        def same_sound? = @same_sound
 
         # Runs the block (a save playing the entry it just wrote,
         # Library::TrackSound.play_saved) with this container's re-runs
@@ -902,13 +907,13 @@ module MB
         # `lead/env/attack` among them, kept their values: "This is not
         # the acid instrument's default settings".)
         #
-        # With +waits+ (the sound before it plays on until then) every one
-        # of them is turned, also one at the new number already: a hand may
-        # move it before the bar, on the sound still heard (his answer,
-        # 2026-12-21), and the new one starts at its own.
-        def reset!(waits: false)
+        # The ones at the new number already are its +starts+: where the sound
+        # before it plays on until then, a hand may move them
+        # (Session#start_numbers).
+        def reset!
           seen, made = @lock.synchronize { @legacy = false; [@last_seen.to_set, @made.dup] }
           turns = []
+          starts = {}.compare_by_identity
           entries.each_value do |e|
             k = e.knob
             c = k&.cell
@@ -921,12 +926,15 @@ module MB
             # (the knob's range widened to hold the new instrument's number;
             # live knobs M3b)
             fit!(k, c.written)
-            next if same?(sound_value(k), c.written) && !(waits && made[e.path.to_s] != :new)
+            if same?(sound_value(k), c.written)
+              starts[k] = c.written unless made[e.path.to_s] == :new
+              next
+            end
             turns << [k, c.written]
           end
           comparing.clear
           prune(seen)
-          Rerun.new(name: @name, kept: [], dropped: [], turns: turns)
+          Rerun.new(name: @name, kept: [], dropped: [], turns: turns, starts: starts)
         end
 
         # The value knob +k+ has in the sound the next line changes: the one
