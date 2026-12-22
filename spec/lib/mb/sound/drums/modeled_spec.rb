@@ -213,6 +213,12 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect(entry.params[:"steel_snare/tone"].unit).to eq('dB')
     expect(entry.params[:"closed_hat/decay"].unit).to eq('x') # (a multiple, not seconds)
     expect(entry.(steel_snare: { tone: 3.db }).params[:"steel_snare/tone"].default).to eq(3.0) # (not its gain)
+    # (a length for a multiple: refused as `turn` refuses it; it played as
+    # 0.2 of the length)
+    clip = design.grid(4, closed_hat: 'x')
+    expect { entry.(closed_hat: { decay: 200.ms }) }.to raise_error(ArgumentError, /closed_hat: \{ decay: 200\.ms \}\): closed_hat\/decay is a multiple/)
+    expect { entry.(clip, closed_hat: { decay: 200.ms }) }.to raise_error(ArgumentError, /is a multiple/)
+    expect { MB::Sound.kit(clip, closed_hat: { decay: 200.ms }) { borrow :modeled } }.to raise_error(ArgumentError, /is a multiple/)
   end
 
   # (the review: every hat went almost silent under .oversample, since a
@@ -292,15 +298,56 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
 
   # (the review: the crash's filter was a few samples too long for a voice
   # to sleep at 96 kHz)
-  it 'colors its noise with filters short enough for a voice to sleep, at 96 kHz too' do
+  it 'colors its noise with filters short enough for a voice to sleep, at 96 and 192 kHz too' do
     %i[snare steel_snare closed_hat crash].each { |voice| hit(voice, seconds: 0.01) } # (makes them)
     filters = described_class.instance_variable_get(:@filters)
     expect(filters.keys.map(&:first)).to include(:POWER_COLOR, :STEEL_COLOR, :HAT_COLOR, :CRASH_COLOR, :POWER_CLICK, :STEEL_CLICK)
     filters.each do |key, fir|
       convolver = MB::Sound.noise.convolve(fir, wet: 1, dry: 0, normalize: false)
       expect(convolver).to be_brief, key.inspect
-      convolver.sample_rate = 96_000
-      expect(convolver).to be_brief, "#{key.inspect} at 96 kHz"
+      [96_000, 192_000].each do |rate|
+        convolver.sample_rate = rate
+        expect(convolver).to be_brief, "#{key.inspect} at #{rate}"
+      end
+    end
+    # (whole voices, their bursts and clicks included)
+    %i[snare steel_snare closed_hat crash].each do |voice|
+      k = entry.(MB::Sound.events([0r, 1 / 16r, design.voices[voice].gm.first, 1.0], length: 16r, performed: true), seed: 1, voice => { decay: 0.3 })
+      over = k.oversample(4)
+      180.times { over.sample(800) }
+      expect(k.voices[voice].sleeping?).to eq(true), voice.inspect
+    end
+  end
+
+  # (a review: equal hits came out 6 to 8 dB apart, so an `x` could beat an
+  # `X`: a band 40 Hz wide has one level for a whole hit.  A mean of seeds
+  # hides it, so every hit is measured alone)
+  it 'plays equal snare hits equally loud, a softer one softer, and no two the same' do
+    %i[snare steel_snare].each do |voice|
+      note = design.voices[voice].gm.first
+      play = ->(seed, vels, step = 8000) {
+        clip = MB::Sound.events(*vels.each_with_index.map { |v, i| [i * step / 96_000r, 1 / 64r, note, v] }, length: 4r, performed: true)
+        x = collect(entry.(clip, seed: seed), seconds: vels.length * step / 48_000.0)
+        Array.new(vels.length) { |i| x[(i * step)...((i + 1) * step)] }
+      }
+      hits = (1..3).flat_map { |seed| play.(seed, [1.0] * 16) }
+      levels = hits.map { |x| level(x, 0, 100) }
+      mean = levels.sum / levels.length
+      expect(Math.sqrt(levels.sum { |l| (l - mean)**2 } / levels.length)).to be_between(0.1, 0.7), "#{voice} #{levels.minmax}" # (was 1.3)
+      expect(levels.max - levels.min).to be < 3, voice.inspect # (was 6 to 8)
+      expect(hits.map { |x| x.abs.max }.max).to be < 2.2, voice.inspect # (was up to 2.7)
+      expect((hits[1] - hits[2]).abs.max).to be > 0.05 # (the noise is new)
+
+      # (0.7 is 3 dB down, a ghost 0.3 10.5)
+      soft = play.(4, [1.0, 0.7, 1.0, 0.7, 0.3, 1.0, 0.7, 0.3] * 2).map { |x| level(x, 0, 100) }.each_slice(8).to_a
+      soft.each do |a, b, c, d, e, f, g, h|
+        expect([a, c, f].min - [b, d, g].max).to be > 0.5, voice.inspect
+        expect([b, d, g].min - [e, h].max).to be > 4, voice.inspect
+      end
+      # a roll of 32nds at 170 BPM neither swells nor falls
+      roll = play.(5, [1.0] * 12, 2118).map { |x| level(x, 0, 40) }
+      expect(roll[1..].minmax.reduce(:-).abs).to be < 4, "#{voice} #{roll}"
+      expect((roll[7..].sum / 5 - roll[1..5].sum / 5).abs).to be < 1, "#{voice} #{roll}"
     end
   end
 end

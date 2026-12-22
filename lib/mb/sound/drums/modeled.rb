@@ -59,6 +59,18 @@ module MB
         RATTLE_RMS = 0.1039
         RATTLE = 0.3
 
+        # The noise under 1 kHz starts each hit the same (this seed's), so a
+        # hit is as loud as its velocity says: a band 40 Hz wide holds one
+        # level for 25 ms, most of a hit, and with new noise each time equal
+        # hits came out 6 to 8 dB apart.  BODY_FRESH of its power is new at
+        # every hit (about 1 dB of difference, as a drummer's).  The seeds
+        # are ones whose hit has the average of many: level, octaves, and
+        # fall.
+        BODY_SEEDS = { snare: 87, steel_snare: 448 }.freeze
+        BODY_SAMPLES = 3600
+        BODY_FADE = 1600
+        BODY_FRESH = 0.05
+
         # A slower flutter on the steel snare's wires, and how much more than
         # the heads they answer a harder hit (velocity ** this).
         FLUTTER = 3.5
@@ -104,6 +116,7 @@ module MB
         DOUBLE = 20 * Math.log10(2)
 
         @filters = {}
+        @bursts = {}
         @lock = Mutex.new
 
         module_function
@@ -217,7 +230,7 @@ module MB
           longest = single.map { |m| m[2] }.max
           rest = h.t.resonate(single.map { |hz, amp, t| [hz / POWER_HZ, amp, t / longest] }, freq, decay: time * longest, normalize: false)
           pairs = split.map { |hz, amp, t, phase| h.t.ping(freq * (hz / POWER_HZ), decay: time * t, phase: phase + PING_PHASE) * amp }
-          body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, POWER_BODY, freq / POWER_HZ) }
+          body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, POWER_BODY, freq / POWER_HZ, burst(:snare)) }
           wires = Drums.layer(Drums.scale(k[:wash], k[:wires])) { octaves(shaped_noise(:POWER_COLOR), SNARE_WIRE_STAGES.map { |s| stages(h, *s) }) * rattle(k[:rattle]) }
           h.mix(rest, *pairs, body, wires, click(h, :POWER_CLICK) * (k[:tick] * POWER_CLICK_GAIN))
         end
@@ -225,7 +238,7 @@ module MB
         # The steel snare on Hit +h+.
         def steel_snare(h, k)
           freq = h.pitched(k[:tune])
-          body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, STEEL_BODY, freq, buzz: k[:buzz]) }
+          body = Drums.layer(Drums.scale(k[:wash], k[:shell])) { body_noise(h, STEEL_BODY, freq, burst(:steel_snare), buzz: k[:buzz]) }
           wires = Drums.layer(k[:wash]) {
             envs = SNARE_WIRE_STAGES.each_with_index.map { |(fast, fast_time, slow, slow_time, attack), i|
               tilt = tilted(k[:tone], i - 1)
@@ -338,19 +351,38 @@ module MB
         # A snare's noise under 1 kHz: each octave of +table+ as noise
         # through narrow bands at the heads' own modes (times +scale+, a
         # number or node), under its two stages, the slow one's length times
-        # +buzz+.
-        def body_noise(h, table, scale, buzz: 1)
-          h.mix(*table.zip(SNARE_BODY_STAGES).map { |(freqs, amps, level), stage|
-            hum = MB::Sound.noise.filter_bank(freqs.map { |f| scale * f }, width: 40.hz, gain: amps)
-            hum * (stages(h, *stage, buzz: buzz) * db(level))
+        # +buzz+.  The fast one, the hit, is +burst+'s noise with a little
+        # new (BODY_FRESH); the slow one is new noise.
+        def body_noise(h, table, scale, burst, buzz: 1)
+          same = burst.play(trigger: h.t, number: 60, interpolation: :none, mips: false) * Math.sqrt(1 - BODY_FRESH)
+          h.mix(*table.zip(SNARE_BODY_STAGES).map { |(freqs, amps, level), (fast, fast_time, slow, slow_time, attack)|
+            fresh = MB::Sound.noise
+            hit, rest = [same + fresh * Math.sqrt(BODY_FRESH), fresh].map { |noise|
+              noise.filter_bank(freqs.map { |f| scale * f }, width: 40.hz, gain: amps)
+            }
+            hit * (h.env(fast_time) * db(fast + level)) + rest * (h.env(buzz * slow_time, attack: attack) * db(slow + level))
           })
         end
 
+        # The noise voice +name+'s hits start with (a one-sample
+        # instrument).  Made once per process.
+        def burst(name)
+          @lock.synchronize {
+            @bursts[name] ||= begin
+              dice = Random.new(BODY_SEEDS.fetch(name))
+              noise = Numo::SFloat.cast(Array.new(BODY_SAMPLES) { dice.rand * 2 - 1 })
+              # (over before the next sixteenth at 180 BPM, which would
+              # start on a band still full of this one, at another level)
+              noise[-BODY_FADE..] *= Numo::NMath.cos((Numo::SFloat.new(BODY_FADE).seq + 1) * (Math::PI / 2 / BODY_FADE))
+              MB::Sound::Sample.new([noise], sample_rate: RATE, name: "#{name} noise").to_instrument(keytrack: 0)
+            end
+          }
+        end
+
         # Two decays from one hit: +fast+ dB over +fast_time+ seconds, and
-        # +slow+ dB over +slow_time+ (times +buzz+), swelling in over
-        # +attack+.
-        def stages(h, fast, fast_time, slow, slow_time, attack, buzz: 1)
-          h.env(fast_time) * db(fast) + h.env(buzz * slow_time, attack: attack) * db(slow)
+        # +slow+ dB over +slow_time+, swelling in over +attack+.
+        def stages(h, fast, fast_time, slow, slow_time, attack)
+          h.env(fast_time) * db(fast) + h.env(slow_time, attack: attack) * db(slow)
         end
 
         # +noise+ split at +crossovers+, each octave times its envelope.
