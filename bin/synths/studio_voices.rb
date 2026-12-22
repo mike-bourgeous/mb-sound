@@ -207,7 +207,7 @@ module MB::Sound
         depth = k[:vibrato] * v.env(0.9, 0, 1, 0.3, gm: false).no_velocity + v.mod * 0.3
         f = v.hz.glide(k[:glide], legato: true).transpose(drift(1.3, range: -0.03..0.03)).vibrato(5.4, depth: depth)
         stroke = v.env(k[:attack], 0.5, 0.88, k[:release], gm: false).no_velocity.legato
-        weight = k[:bow] * 2.4 + v.velocity * 2.2 + v.aftertouch * 1.6 - 0.8
+        weight = k[:bow] * 4 + v.velocity * 2.2 + v.aftertouch * 1.6 - 1.5
         cut = 620 * 2 ** (v.keytrack * 0.5 + weight * v.env(k[:attack] * 1.4, 0.7, 0.75, 0.3, gm: false).no_velocity.legato)
         string = f.saw.free
         slip = (string * 0.5 + 0.5) ** 6

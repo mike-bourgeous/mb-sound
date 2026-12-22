@@ -271,7 +271,7 @@ RSpec.describe('bin/save_presets.rb') do
       expect(trim.abs).to be <= 0.25, "#{name} on #{key}: #{lufs.round(2)} LUFS, #{peak.round(2)} dBTP"
     end
     expect(MB::Sound::LIBRARY_LEVELS.keys - MB::Sound::LIBRARY_PRESET_PATCHES.keys - MB::Sound::LIBRARY_PRESET_VOICES - MB::Sound::LIBRARY_PRESET_HALFTIME -
-           MB::Sound::LIBRARY_PRESET_SONG_VOICES).to eq([])
+           MB::Sound::LIBRARY_PRESET_SONG_VOICES - MB::Sound::LIBRARY_PRESET_STUDIO_VOICES).to eq([])
   end
 
   it 'loads presets by name with `preset`, taking params' do
