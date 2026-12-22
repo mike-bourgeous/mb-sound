@@ -16,6 +16,8 @@
 # Patches (-p):
 #   organ_bass   drawbars through a lowpass, a twelfth pinging at the strike
 #                and a key click; low for bass lines, higher for stabs
+#   garage_bass  a hollow FM warp over a clean sine sub, one voice with
+#                glide: short 2-step lines, and long bending ones
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -75,6 +77,37 @@ module MB::Sound
           amp = v.env(0.002, k[:decay], k[:hold], 0.07, gm: false).sensitivity(0.35..1)
           tone = (v.hz.wavetable(bars) + perc) * amp * 1.1 + click
           (tone * k[:drive] * (hand + 1)).lp4(cut.aclip(40, 16000), resonance: 0.1).softclip(0.45, 0.95)
+        }
+      },
+    },
+
+    garage_bass: {
+      about: 'A two-step garage bass: sines bent by the octave above them, hollow at first and snarling as the warp ' \
+             'goes up, falling after each strike, spread a little above a clean mono sine; one voice, gliding between touching notes',
+      tags: %i[bass garage two_step fm],
+      knobs: {
+        warp: [3.6, 0.0..7.0, 'How far the octave above bends the tone at the strike: round, hollow, snarling'],
+        sweep: [0.5, 0.05..3.0, 'Seconds the warp takes to fall', CLUB_SECONDS],
+        hold: [0.35, 0.0..1.0, 'Warp kept while the note holds, as a share of the strike\'s'],
+        sub: [0.8, 0.0..1.2, 'Level of the clean sine under it'],
+        width: [0.4, 0.0..1.0, 'Stereo width above 150 Hz (the sine stays in the middle)'],
+        glide: [0.05, 0.0..0.4, 'Glide between touching notes in seconds'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 1, legato: :touching) { |v|
+          f = v.hz.glide(k[:glide], legato: true)
+          start = v.trigger(legato: true)
+          fall = v.env(0.003, k[:sweep], 0, 0.08, gm: false).sensitivity(0.3..1)
+          index = k[:warp] * (k[:hold] + (1 - k[:hold]) * fall) + club_hand(v) * 3
+          amp = v.env(0.004, 0.5, 0.8, 0.06, gm: false).sensitivity(0.6..1).legato
+          warped = ->(bend) {
+            low = f.sine.reset(start).pm((f.transpose(12 + bend).sine.reset(start) * index).radians)
+            high = f.transpose(12).sine.reset(start).pm((f.transpose(24 - bend).sine.reset(start) * index * 0.5).radians)
+            low + high * 0.5
+          }
+          mids = channels(warped.(0.0), warped.(0.07)).width(k[:width]).filter(:highpass, cutoff: 150, quality: 0.7).filter(:lowpass, cutoff: 5200, quality: 0.6)
+          sub = f.sine.reset(start) * k[:sub] * amp * 0.75
+          (mids * amp * 1.1).softclip(0.35, 0.8) * 0.7 + channels(sub, sub)
         }
       },
     },

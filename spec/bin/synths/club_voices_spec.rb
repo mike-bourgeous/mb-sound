@@ -126,4 +126,19 @@ RSpec.describe('bin/synths/club_voices.rb') do
       end
     end
   end
+
+  # (key sync restarting a sounding oscillator steps the wave: a click)
+  %i[garage_bass].each do |name|
+    it "glides #{name} between touching notes without a step" do
+      # The largest sample-to-sample step around the second of two touching
+      # notes, against the same note struck from silence
+      b = base(name)
+      still = { rumble: { roll: 0.0, hole: 0.0, noise: 0.0 }, bleep: { echo: 0.0 } }.fetch(name, {})
+      step = ->(*notes) {
+        d = seconds(mid(render(name, 0.8, source: patch_notes(*notes), **still)), 0.40, 0.44)
+        (d[1..] - d[0...-1]).abs.max
+      }
+      expect(step.([b, 0, 0.41, 0.8], [b + 1, 0.41, 0.8, 0.8])).to be < step.([b + 1, 0.41, 0.8, 0.8]) * 1.6
+    end
+  end
 end

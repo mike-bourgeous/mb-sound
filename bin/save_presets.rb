@@ -152,6 +152,7 @@ module MB::Sound
     funk_kit: 1.5,
     funk_perc: 5.9,
     funk_talkbox: -1.7,
+    garage_bass: -1.7,
     ghost_voice: -7.7,
     grain_pad: -0.4,
     init: -5.0,
