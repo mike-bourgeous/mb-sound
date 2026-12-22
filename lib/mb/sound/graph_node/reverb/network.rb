@@ -163,6 +163,11 @@ module MB
             self.sample_rate = sample_rate
           end
 
+          # Another ducking amount (dB of reduction) from the next block on.
+          def duck=(db)
+            @samplers[PARAMS.index { |n, _| n == :duck }] = db
+          end
+
           # Live parameters that are GraphNodes, for graph traversal.
           def sources
             @param_names.each_with_index.map { |name, idx| [name, @samplers[idx]] }.select { |_, v| v.is_a?(GraphNode) }.to_h
@@ -281,8 +286,9 @@ module MB
                 v = s.sample(count)
                 return nil if v.nil?
 
-                # (a held knob's or Constant's shift plays as the number)
-                if idx >= PARAMS.length && v.length >= count && (held = Held.exact_value(s))
+                # (a knob or Constant at rest plays as the number it holds:
+                # Held; one in seconds becomes samples below)
+                if v.length >= count && (held = Held.exact_value(s))
                   params[idx] = held.to_f
                   idx += 1
                   next

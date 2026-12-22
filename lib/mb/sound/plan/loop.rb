@@ -217,6 +217,12 @@ module MB
               [@a, @hz, @mix].grep(Plan::Value)
             end
 
+            # The direction's sign, the rate, and the network's coefficients.
+            def live_settings
+              sign, coeffs, _, rate = @shifter.loop_kernel_args
+              [sign, rate, coeffs.length / 2, *coeffs.to_a]
+            end
+
             def expression
               "freq_shift_#{@shifter.direction}(#{@a}, hz: #{@hz}, mix: #{@mix})"
             end
@@ -259,6 +265,16 @@ module MB
             @read = nil
             @compensated = false
             ds = @delay.delay_samples
+            # (a time in the code that became a cell: the number it holds)
+            unless ds.is_a?(Numeric)
+              s = GraphNode.climb_tee_tree(ds)
+              k = GraphNode::Declared.knob_of(s)
+              now = if s.is_a?(GraphNode::BuilderSection::Setting) then s.through? ? nil : s.held_number
+                    elsif s.is_a?(GraphNode::BuilderSection::Derived) then s.sources[:value].is_a?(GraphNode::BuilderSection::Setting) ? s.constant.to_f : nil
+                    elsif k&.cell then k.latest_value
+                    end
+              ds = now * @delay.sample_rate if now
+            end
             @constant_samples = ds.is_a?(Numeric) ? ds.to_f : nil
           end
 
@@ -666,11 +682,10 @@ module MB
                 drive = op.drive.is_a?(Plan::Value) ? reg.(op.drive) : -1 # (a live drive; a Const is in the settings)
                 body << [OPCODES[:four_pole], reg.(op.dst), reg.(op.a), objects.length - 1, *params, live.(op), drive]
               when Op::FreqShift
-                sign, coeffs, state, rate = op.shifter.loop_kernel_args
-                objects << state
+                objects << op.shifter.loop_kernel_args[2]
                 params = [op.hz, op.mix].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
                 body << [OPCODES[:freq_shift], reg.(op.dst), reg.(op.a), objects.length - 1, *params,
-                         sc.(sign, rate, coeffs.length / 2, *coeffs.to_a)]
+                         live.(op)]
               when Op::Svf
                 objects << op.filter.instance_variable_get(:@state)
                 params = [op.cutoff, op.quality, op.gain].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }

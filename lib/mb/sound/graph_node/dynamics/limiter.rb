@@ -124,6 +124,16 @@ module MB
             self
           end
 
+          # Another ceiling and release from the next block on, its gain going
+          # on from where it is (GraphNode#limit's live settings).
+          def turn(ceiling:, release:)
+            c = DynamicsMethods.level(ceiling, 'ceiling')
+            raise ArgumentError, "Ceiling must be above zero (got #{ceiling.inspect})" unless c > 0
+            @ceiling = c
+            @release = release
+            @params = nil
+          end
+
           # Settings as the kernel reads them.
           def kernel_params
             release = Length.samples(@release, sample_rate: @sample_rate)

@@ -188,13 +188,13 @@ module MB
         def self.side_out(side, time, center, feedback, dry, wet, through_zero, interpolation, sample_rate, hiss = nil)
           fb = feedback.is_a?(Numeric) && feedback == 0 ? false : feedback
           insert = hiss && ->(d) { d + hiss }
-          return side.delay(time, feedback: fb, dry: dry, wet: wet, smooth: false, interpolation: interpolation, &insert) unless through_zero
+          return DelayMethods.build(side, time, feedback: fb, dry: dry, wet: wet, smooth: false, interpolation: interpolation, &insert) unless through_zero
 
           # The dry signal waits for the sweep's center (whole samples for
           # a fixed center, read directly), so the wet passes it
           ref = center.is_a?(Numeric) ? (center * sample_rate).round.samples : center
-          d = Chorus.scale(side.delay(ref, smooth: false), dry)
-          w = Chorus.scale(side.delay(time, feedback: fb, wet: 1, smooth: false, interpolation: interpolation, &insert), wet)
+          d = Chorus.scale(DelayMethods.build(side, ref, smooth: false), dry)
+          w = Chorus.scale(DelayMethods.build(side, time, feedback: fb, wet: 1, smooth: false, interpolation: interpolation, &insert), wet)
           return w || side * 0 if d.nil?
           return d if w.nil?
           DelayMethods.ring_sum(w, d)

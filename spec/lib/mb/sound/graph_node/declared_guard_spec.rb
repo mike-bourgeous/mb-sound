@@ -34,6 +34,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
     },
     'MB::Sound::GraphNode::MapNode' => { spelling: nil, arithmetic: nil, branch: nil },
     'MB::Sound::GraphNode::FilterBank' => { bands: nil, 'band.ratio': :ratio },
+    'MB::Sound::Filter::Delay' => { time: :delay, smoothing: :smooth },
     'MB::Sound::GraphNode::Integral' => { range: :low },
     'MB::Sound::GraphNode::Wavesets' => { band: :band_low },
     'MB::Sound::GraphNode::Within' => { range: :low },
@@ -49,6 +50,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   PENDING = YAML.load(<<~YAML).transform_values { |v| v.split.map(&:to_sym) }.freeze
     MB::Sound::GraphNode::DbShaper: point.level
     MB::Sound::GraphNode::Wavesets: shuffle shuffle_span shuffle_max average divide replace interpolate group min max hysteresis stretch
+    MB::Sound::GraphNode::FrequencyShifter: dc_block
   YAML
 
   def self.declaring = MB::Sound::GraphNode::Declared.classes.select { |c| c.is_a?(Class) && c.name && c.name.start_with?('MB::Sound') }
@@ -102,11 +104,6 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
   PASSED_ON = %w[MB::Sound::Struck].freeze
 
   PENDING_BUILDERS = %w[
-    MB::Sound::GraphNode::Phaser
-    MB::Sound::GraphNode::Reverb
-    MB::Sound::GraphNode::RoomSmash
-    MB::Sound::GraphNode::Rotary
-    MB::Sound::GraphNode::TapeEcho
     MB::Sound::Sample::Lofi
   ].freeze
 
@@ -115,7 +112,7 @@ RSpec.describe('declared parameters: every setting is declared, exempt, or pendi
       m.name&.start_with?('MB::Sound') && m.singleton_class.include?(MB::Sound::Presettable) && m.preset_family_name && !m.preset_params.empty?
     }.to_h { |m|
       file = m.singleton_methods(false).filter_map { |n| m.method(n).source_location&.first }.concat([Object.const_source_location(m.name)&.first]).compact.uniq
-      [m.name, file.any? { |f| File.file?(f) && File.read(f).include?('BuilderSection.new(') } || (m.respond_to?(:declared) && !m.declared.empty?)] # (or the node declares them itself)
+      [m.name, file.any? { |f| File.file?(f) && File.read(f).match?(/(Builder|Effect)Section\.new\(/) } || (m.respond_to?(:declared) && !m.declared.empty?)] # (or the node declares them itself)
     }
   end
 

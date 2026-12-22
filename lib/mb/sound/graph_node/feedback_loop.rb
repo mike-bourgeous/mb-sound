@@ -252,6 +252,7 @@ module MB
           @complex_seen = nil
           @complex_out = nil
           @mix = nil
+          @mix_levels = nil
           # The ring-out after an input ends (see #sample_program)
           @ring = nil
           @ended_inputs = nil
@@ -293,17 +294,20 @@ module MB
         # its input (numbers), mixed in C after each block (FastArithmetic
         # .wet_dry, the kernel Filter::Delay mixes with) instead of through a
         # Multiplier, a Tee, and a Mixer: #delay's echo loops (smoothing-1;
-        # at 128-sample blocks the nodes cost more than the loop).  Returns
+        # at 128-sample blocks the nodes cost more than the loop).  Either may
+        # be a node (a builder's live setting, BuilderSection), read once a
+        # block as the number it holds, or as samples while it moves.  Returns
         # false (and changes nothing) for a loop that couldn't compile or
         # doesn't read its input.
         def output_mix(wet, dry)
           return false if @fallback || @input.nil?
-          return true if wet == 1 && dry == 0
+          return true if wet.is_a?(Numeric) && dry.is_a?(Numeric) && wet == 1 && dry == 0
 
           i = @input_ops.index { |op| op.source.equal?(@input) }
           return false unless i
 
-          @mix = [wet.to_f, dry.to_f, i]
+          @mix = [wet, dry].map { |v| v.respond_to?(:sample) ? v.get_sampler : v.to_f } << i
+          @mix_levels = [@mix[0], @mix[1]]
           true
         end
 
@@ -319,6 +323,8 @@ module MB
           src = {}
           src[:input] = @input if @input.respond_to?(:sample)
           src[:body] = @body
+          src[:wet] = @mix[0] if @mix && !@mix[0].is_a?(Numeric)
+          src[:dry] = @mix[1] if @mix && !@mix[1].is_a?(Numeric)
           src
         end
 
@@ -401,6 +407,11 @@ module MB
         def to_s
           "#{node_type_name}#{@fallback ? ' (fallback)' : ''}"
         end
+
+        # True if a param of the loop reads +node+ as the exact number it holds:
+        # a knob's reader, or a builder's live setting or what it works out
+        # from one.
+        def self.exact?(node) = node.is_a?(Knob::Reader) || node.is_a?(FromHeld) || node.is_a?(BuilderSection::Setting) || node.is_a?(BuilderSection::Derived)
 
         # What runs inside a feedback loop, for messages.
         LOOP_OPS = 'delays, arithmetic, shapers, SVF and biquad filters, frequency shifters, and lp4/diode ladders run inside loops'
@@ -518,7 +529,7 @@ module MB
             # pitch latency unwrapping to another period at the double)
             # (a knob's as its exact number, as one written in its place,
             # where a number isn't made a Constant)
-            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || ((op.constant.is_a?(Knob::Reader) || op.constant.is_a?(FromHeld)) && !op.as_samples)
+            v = Kernels::Arithmetic.f32(v) unless v.is_a?(Numo::NArray) || (FeedbackLoop.exact?(op.constant) && !op.as_samples)
             @params[i] = v
             @values[op.dst] = v
           end
@@ -561,6 +572,7 @@ module MB
             end
           end
 
+          return nil if @mix && !read_mix(n)
           return run_complex(n, ringing ? 0 : (ring_start || 0)) if @complex_parts || @imag_state
 
           out = run(n)
@@ -568,11 +580,29 @@ module MB
           @mix ? mix_output(out, @inputs[@mix[2]]) : out
         end
 
+        # Reads #output_mix's levels for a block of +n+ samples; nil once one
+        # that is a node has ended.
+        def read_mix(n)
+          @mix_levels[0] = Held.read(@mix[0], n) or return nil
+          @mix_levels[1] = Held.read(@mix[1], n)
+        end
+
         # Applies #output_mix to +out+ (in place) with the input +data+.
         def mix_output(out, data)
-          wet, dry, _ = @mix
+          wet, dry = @mix_levels
           data = data[0...out.length] if data.length > out.length
-          return out if MB::Sound::Kernels.wet_dry(out, out, wet, data, dry == 0 ? nil : dry)
+          if wet.is_a?(Numeric) && dry.is_a?(Numeric)
+            return out if MB::Sound::Kernels.wet_dry(out, out, wet, data, dry == 0 ? nil : dry)
+          else
+            # (levels that move: wet * out + dry * data in +out+)
+            n = out.length
+            wet = wet[0...n] if wet.is_a?(Numo::NArray) && wet.length > n
+            dry = dry[0...n] if dry.is_a?(Numo::NArray) && dry.length > n
+            if n > 0 && MB::Sound::Kernels.scale(out, wet)
+              out.inplace + data * dry unless MB::Sound::Kernels.accumulate(out, 0, data, 0, n, dry, 0, nil, 0)
+              return out.not_inplace!
+            end
+          end
 
           out[true] = out * wet + data * dry
           out

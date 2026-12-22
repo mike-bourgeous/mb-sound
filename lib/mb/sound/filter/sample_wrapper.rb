@@ -204,6 +204,7 @@ module MB
               raise Plan::Unsupported.new(self, 'a delay inside a feedback loop takes no wet: or dry: of its own (build them into the loop)')
             end
 
+            d.in_loop!
             ring = Plan::Loop::Ring.new(self)
             v = p.delay_read(ring)
             p.defer(ring, @source)

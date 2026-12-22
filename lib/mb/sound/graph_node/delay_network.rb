@@ -100,6 +100,9 @@ module MB
           def network_delays(count)
             delays = @time.samples(count, sample_rate)
             return nil if delays.nil?
+            # (a knob at rest as the number it holds: GraphNode::Held)
+            held = @time.held_samples(sample_rate) if delays.is_a?(Numo::NArray) && delays.length >= count
+            delays = held if held
 
             if @smoother
               delays = delays.real if delays.is_a?(Numo::SComplex) || delays.is_a?(Numo::DComplex)
@@ -237,6 +240,7 @@ module MB
           @states = @taps.map(&:network_read_state)
           @tap_lines = @taps.map(&:line)
           @filters = tap_filters(filters)
+          @qualities = @filters.flatten.to_h { |f| [f, f.respond_to?(:quality) ? f.quality : nil] }.compare_by_identity
           @filter_entries = nil
           build_filter_entries
         end
@@ -255,6 +259,22 @@ module MB
         # True if #named gave the network a name.
         def named?
           @named
+        end
+
+        # Reads fractional delays another way from the next block on.
+        def interpolation=(mode)
+          raise ArgumentError, "Unknown interpolation #{mode.inspect}" unless MB::Sound::DelayLine::INTERPOLATION.include?(mode)
+          @interpolation = mode
+        end
+
+        # Another cutoff for loop filters +list+ (some of #filters) from the
+        # next block on, their states kept.
+        def retune(list, hz)
+          return if list.all? { |f| f.center_frequency == hz }
+          # (the quality it was made with: a filter's own drifts when its rate
+          # changes, 0.7071 to 0.752 at 5 kHz)
+          list.each { |f| f.set_parameters(f.filter_type, f.sample_rate, hz.to_f, quality: @qualities.fetch(f)) }
+          build_filter_entries
         end
 
         def sample_rate=(new_rate)
@@ -399,10 +419,10 @@ module MB
           @gains.each_with_index do |row, j|
             row.each_with_index do |g, t|
               if g.respond_to?(:sample)
-                v = g.sample(n)
+                v = Held.read(g, n)
                 return finish if v.nil?
 
-                n = v.length if v.length < n
+                n = v.length if v.is_a?(Numo::NArray) && v.length < n
                 @gain_values[j][t] = v
               else
                 @gain_values[j][t] = g

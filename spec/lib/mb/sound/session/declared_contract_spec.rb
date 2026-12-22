@@ -499,7 +499,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
   it 'turns every number inside a feedback loop, and plays the code\'s at rest' do
     {
       'a loop' => [->(v) { v.hz.saw.feedback { |fb, x| x + fb.lp4(900.7, resonance: 0.3, drive: 1.3) * 0.33 } }, %w[lp4/cutoff lp4/resonance lp4/drive lp4/mode mix/saw.level mix/lp4.level]],
-      'an echo with an insert' => [->(v) { v.hz.saw.delay(0.01, feedback: 0.37) { |d| d.lp4(900.7) } }, %w[lp4/cutoff lp4/mode mix/variable.level]],
+      'an echo with an insert' => [->(v) { v.hz.saw.delay(0.01, feedback: 0.37) { |d| d.lp4(900.7) } }, %w[delay/lp4/cutoff delay/lp4/mode delay/feedback delay/delay]],
     }.each do |what, (voice, paths)|
       patch = ->(c) { MB::Sound.synth(c, voices: 2) { |v| voice.(v) * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
       MB::Sound::Session::Containers.every_track = false
@@ -535,7 +535,7 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     {
       'a gain after the sum' => ['mix/variable.level', 1.0, ->(v) { v.hz.saw.feedback { |fb, x| (x + fb * 0.5).delay(0.004) * 1.8 } }],
       'a resonance' => ['lp4/resonance', 1.0, ->(v) { v.hz.saw.feedback { |fb, x| x + fb.delay(0.004).lp4(2000) * 0.5 } }],
-      "an echo's insert" => ['lp4/resonance', 1.0, ->(v) { v.hz.saw.delay(0.05, feedback: 0.7) { |f| f.lp4(1500, resonance: 0.3) } }],
+      "an echo's insert" => ['delay/lp4/resonance', 1.0, ->(v) { v.hz.saw.delay(0.05, feedback: 0.7) { |f| f.lp4(1500, resonance: 0.3) } }],
     }.each do |what, (path, to, voice)|
       s = playing(nil, blocks: 6, patch: ->(c) { MB::Sound.synth(c, voices: 1) { |v| voice.(v) * v.amp_env(0.01, 0.2, 0.8, 0.2) } })
       from = s.knob_named(:"x/#{path}").latest_value

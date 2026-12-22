@@ -125,6 +125,18 @@ module MB
             [index > 0 ? @frequencies[index - 1] : nil, @frequencies[index]]
           end
 
+          # Moves edge +index+ (from 0, the lowest) to +hz+ from the next block
+          # on, the filters keeping their states; it stops short of the edges
+          # beside it and of Nyquist.
+          def retune(index, hz)
+            lo = index > 0 ? @frequencies[index - 1] * 1.01 : 1.0
+            hi = (@frequencies[index + 1] || @sample_rate * 0.49) * 0.99
+            hz = hz.to_f.clamp(lo, MB::M.max(lo, hi))
+            return if hz == @frequencies[index]
+            @frequencies = @frequencies.dup.tap { |f| f[index] = hz }.freeze
+            build(keep_state: true)
+          end
+
           # Changes the sample rate (recomputing the filters; states kept).
           def sample_rate=(rate)
             @input.sample_rate = rate

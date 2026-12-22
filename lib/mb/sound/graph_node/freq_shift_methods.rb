@@ -121,12 +121,26 @@ module MB
           hz = hz.frequency if hz.is_a?(MB::Sound::Pitch)
           back = back.nil? ? hz : back
           back = back.frequency if back.is_a?(MB::Sound::Pitch)
-          wet = block.call(freq_shift(hz, output: output, dc_block: dc_block))
+          cells = EffectSection.new(FreqShiftSettings, :freq_shift, self)
+          same = back.equal?(hz)
+          hz = cells.live(:hz, hz)
+          if same then cells.off(:back, 'without back: it shifts back by hz')
+          else back = cells.live(:back, back)
+          end
+          back = hz if same
+          if mix.is_a?(Numeric) && !(mix.real? && (0..1).cover?(mix))
+            raise ArgumentError, "freq_shift mix is 0..1 (0 the input, 1 the round trip; got #{mix})"
+          end
+          mix = cells.live(:mix, mix)
+          shifted = freq_shift(hz, output: output, dc_block: dc_block)
+          EffectSection.channels(shifted).each { |n| cells.mark(n) }
+          wet = block.call(shifted)
           unless wet.respond_to?(:sample) || wet.is_a?(Channels)
             raise ArgumentError, "freq_shift's block must return the effect (a graph node or bundle; got #{wet.class})"
           end
+          EffectSection.channels(wet).each { |n| cells.block(n) }
           wet = wet.freq_shift(back, output: output == :up ? :down : :up, dc_block: dc_block)
-          mix == 1.0 ? wet : crossfade_round_trip(wet, mix)
+          cells.built(mix.is_a?(Numeric) && mix == 1.0 ? wet : crossfade_round_trip(wet, mix, cells))
         end
 
         # Crossfades this node (0) with +wet+, the whole shift-effect-shift
@@ -134,10 +148,10 @@ module MB
         # (+mix+ a number, a node, or per-channel values).  The dry path is
         # delayed by any latency the effect reports, as #blend aligns it
         # (the shifters themselves add none).
-        def crossfade_round_trip(wet, mix)
+        def crossfade_round_trip(wet, mix, cells)
           count = ChannelDispatch.channel_count(wet, [mix], {})
           lag = BlendMethods.latency_of(wet, self)
-          dry = lag > 0 ? delay(lag.samples) : self
+          dry = lag > 0 ? DelayMethods.latency(self, lag) : self
           dry_outs = dry.outputs
           wet_outs = wet.outputs
           results = Array.new(count) { |i|
@@ -148,7 +162,8 @@ module MB
             elsif !m.respond_to?(:sample)
               raise ArgumentError, "freq_shift mix is a number or a node (got #{m.inspect})"
             end
-            dry_gain, wet_gain = BlendMethods.gains(m, :linear)
+            dry_gain = cells.derive(m) { |v| BlendMethods.gains(v, :linear)[0] }
+            wet_gain = m
             d = dry_outs.length == 1 ? dry_outs[0] : dry_outs[i]
             w = wet_outs.length == 1 ? wet_outs[0] : wet_outs[i]
             d * dry_gain + w * wet_gain

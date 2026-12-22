@@ -377,6 +377,9 @@ module MB
         def sample_rate=(rate)
           @inputs.each { |i| i.sample_rate = rate }
           @sidechain_inputs&.each { |i| i.sample_rate = rate }
+          # (the times' and controls' nodes too: a knob or an LFO there
+          # counts the frames it gives)
+          time_sources.each_value { |s| s.sample_rate = rate if s.respond_to?(:sample_rate=) && s.sample_rate != rate }
           @sample_rate = rate.to_f
         end
         alias at_rate sample_rate=
@@ -589,6 +592,24 @@ module MB
           @auto_makeup = @auto_share != 0 && [@shift, @scale].any? { |c| c.respond_to?(:sample) }
         end
         private :init_makeup
+
+        # Another curve, makeup, gain limits, or detector from the next block
+        # on (the compander builders' live settings: DynamicsSettings), its
+        # gain going on from where it is.  In plans too, which read the node's
+        # curve and parameters every block.
+        def turn(transfer:, makeup: 0, auto_makeup: nil, min_gain: -Float::INFINITY, max_gain: Float::INFINITY, detector: @detector, description: nil, **)
+          lo = DynamicsMethods.db_param(min_gain).to_f
+          hi = DynamicsMethods.db_param(max_gain).to_f
+          raise ArgumentError, 'min_gain must not be above max_gain' if lo > hi
+          @transfer = transfer
+          @min_gain = lo
+          @max_gain = hi
+          @detector = detector
+          @description = description || transfer.to_s
+          init_makeup(makeup, auto_makeup)
+          @plan_curve = transfer.table
+          @params = kernel_params
+        end
 
         # Settings as the kernel reads them.
         def kernel_params
