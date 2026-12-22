@@ -307,6 +307,36 @@ module MB::Sound
       },
     },
 
+    rain_chord: {
+      about: 'Rain that falls on whatever chord you hold: each key is a small roof, drops landing on its note, its octave, and ' \
+             'its twelfth by chance, some left, some right; let go and the last ones ring out.  Velocity is the size of the ' \
+             'drops; the mod wheel and aftertouch bring the downpour',
+      tags: %i[pad pluck drops weather generative],
+      voices: 6,
+      knobs: {
+        rate: [2.2, 0.1..30.0, 'Drops per second on each held key'],
+        height: [0.5, 0.0..1.0, 'How many land high: 0 all on the note, 1 mostly above it'],
+        tone: [0.45, 0.0..1.0, 'Hardness of the drops: 0 moss, 1 tin'],
+        decay: [1.6, 0.05..12.0, 'Seconds each drop rings'],
+        attack: [0.4, 0.005..10.0, 'Seconds the rain takes to arrive'],
+        release: [1.2, 0.01..12.0, 'Seconds it takes to pass'],
+      },
+      level: 0.615,
+      build: ->(v, k) {
+        fall = v.env(k[:attack], 0, 1, k[:release], gm: false).no_velocity
+        storm = 1 + ambient_lean(v) * 7
+        rate = k[:rate] * storm * (fall * 0.7 + 0.3)
+        cut = 500 * 2 ** (k[:tone] * 4 + v.velocity - 0.5)
+        roof = ->(ratio, share, where, ring) {
+          drops = dust(rate * share, range: 0.12..1.0) * fall
+          drops.filter(:lowpass, cutoff: cut, quality: 0.6).resonate([[1.0, 1.0, 1.0], [3.93, 0.3, 0.35], [9.2, 0.1, 0.18]], v.freq * ratio, decay: k[:decay] * ring, normalize: false).pan(where)
+        }
+        first = ambient_mallet(v, cut).resonate(:marimba, v.freq, decay: k[:decay], normalize: false).pan(0) * 0.6
+        h = k[:height]
+        (first + (roof.(1, 1 - h * 0.6, -0.25, 1.0) + roof.(2, 0.15 + h * 0.5, 0.45, 0.8) + roof.(3, h * 0.45, -0.6, 0.65) + roof.(4, h * 0.3, 0.7, 0.55)) * (0.4 + 0.6 * v.velocity) * storm ** -0.25) * ambient_last(v, k[:release] + k[:decay])
+      },
+    },
+
   }.freeze
 
   # Ambient voice +patch+ (an AMBIENT_VOICES name) playing +midi+ (Notes, a
