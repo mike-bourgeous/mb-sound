@@ -280,7 +280,17 @@ module MB
               list = yield(list) if block_given?
               detail, front = list.partition { |k| detail?(k) }
               phases, others = front.partition { |k| (@entry[k]&.label || leaf(k)).to_s.split.last.to_s.match?(PHASE) }
-              others + phases + detail
+              panel_first(others) + phases + detail
+            end
+
+            # +list+ with the inner numbers that give way to a panel's knobs
+            # (Settings.yields?) after the last of those.
+            def panel_first(list)
+              knobs = list.to_h { |k| [k, @session.knob_named(@entry[k]&.name || k)] }
+              last = list.rindex { |k| knobs[k] && !Settings.inner?(knobs[k]) } or return list
+
+              late, ahead = list[0..last].partition { |k| knobs[k] && Settings.yields?(knobs[k]) }
+              ahead + late + list[last + 1..]
             end
 
             # True for a setting that goes behind the front pages.

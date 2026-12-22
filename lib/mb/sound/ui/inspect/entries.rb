@@ -99,11 +99,12 @@ module MB
           # call +call+ (or nil): 1 a knob, a primary control by name (the
           # names table, a time, or an effect's main amount, MAIN_AMOUNTS),
           # or a positional argument of the method;
-          # 3 structural or rare (phases, seeds, curves); else 2.
+          # 3 structural or rare (phases, seeds), 4 a point's curve; else 2.
           def relevance(name, kind, call, voice = nil)
             return 1 if kind == :declared && voice.nil?
             # (a kit voice's tune, decay, and level first: a kit has many)
             return KIT_FIRST.include?(name.to_s.delete_prefix("#{voice}_")) ? 1 : 2 if voice
+            return DETAIL if kind != :structural && name.to_s.end_with?('_curve') # (an envelope written in points has one a point)
             return 3 if kind == :structural || name.to_s.match?(RARE)
             return 1 if Param.name_entry(name) || Param.time_entry(name) || MAIN_AMOUNTS.include?(name.to_s)
             return 1 if call && Arrangement::LiteralBinding.positional_names(call)&.include?(name)

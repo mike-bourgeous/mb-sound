@@ -8,7 +8,9 @@ module MB
         # knob when.
         #
         # - MAIN: the settings of each kind of node a hand looks for first.
-        #   They stand with the panel's knobs, in the inspector's order.
+        #   They stand with the panel's knobs, in the inspector's order;
+        #   levels, cables' amounts, and envelope stages after the last of
+        #   the panel's (.yields?).
         # - Every other declared number is detail (Entries::DETAIL): it starts
         #   on the next page of its section, behind all of those (Slots).
         # - Of several nodes alike (a stereo filter's two sides, a bell's ten
@@ -95,6 +97,10 @@ module MB
           # doesn't make it a sound of its own (Classify's twins).
           PARTIAL = { 'GraphNode::Resonator' => %i[freq decay] }.freeze
 
+          # The settings of an operator whose amounts are its depth and its
+          # ratio (#yields?).
+          OPERATOR = %w[phase_mod feedback frequency].freeze
+
           # Nodes whose row lists their settings in MAIN's order, as an
           # effect's does (others have their own: Traversable#param_info).
           LISTED = %w[GraphNode::Decimator].freeze
@@ -144,6 +150,20 @@ module MB
               return 1 unless d.respond_to?(:owner) && d.owner
 
               relevance_of(d.owner, d.member)
+            end
+
+            # True for inner knob +k+ that gives way to a panel's knobs: a level
+            # on a sum, how far a cable written in the code moves something,
+            # a stage of an envelope.  A sound has many of them and its panel
+            # says which matter.  (An FM operator's depth and its ratio are
+            # its sound: they keep their places.)
+            def yields?(k)
+              return false unless inner?(k)
+
+              d = declaration(k)
+              return !OPERATOR.include?(k.name.to_s.split('/')[-2]) unless declared?(k)
+
+              d.owner == MB::Sound::Envelope
             end
 
             def short(owner) = owner.name.to_s.delete_prefix('MB::Sound::')
