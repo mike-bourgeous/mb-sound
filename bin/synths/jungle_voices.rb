@@ -9,6 +9,7 @@
 # Patches (-p):
 #   dawn_pad        a warm pad whose filter opens slowly while the chord is held
 #   string_machine  a divide-down string machine through a three-phase ensemble
+#   crystal_pad     a digital pad with a glassy strike over a soft swelling body
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -31,6 +32,14 @@ module MB::Sound
   # The octaves in JUNGLE_VOICES' knobs that a filter's envelope moves its
   # cutoff by, so its cable moves it in pitch (GraphNode#around).
   JUNGLE_VOICE_UNITS = { bloom: 'oct', fenv: 'oct' }.freeze
+
+  # The crystal pad's waves, from round to glassy (harmonic levels).
+  CRYSTAL_FRAMES = [
+    :sine,
+    [1, 0.5, 0.12, 0.2, 0.03, 0.08],
+    [0.9, 0.25, 0.5, 0.1, 0.35, 0.05, 0.2, 0.02, 0.12],
+    [0.7, 0.5, 0.35, 0.45, 0.3, 0.35, 0.2, 0.25, 0.15, 0.18, 0.1, 0.12, 0.08, 0.1],
+  ].freeze
 
   # A filter cutoff that opens with the playing: +base+ Hz at C4 and a
   # velocity of 0.75 (the default), plus octaves: +keys+ for each octave up
@@ -107,6 +116,36 @@ module MB::Sound
         saws.filter(:lowpass, cutoff: cut, quality: 0.6) * v.env(k[:attack], 0, 1, k[:release], gm: false)
       },
       after: ->(out, _notes, k) { string_ensemble(out.filter(:highpass, cutoff: 190, quality: 0.6), depth: k[:ensemble]) },
+    },
+
+    crystal_pad: {
+      about: 'A late-90s digital pad in two halves: a glassy FM chime and a puff of tuned air at the strike, and a soft ' \
+             'wavetable body that swells in under them, wide in stereo; harder notes chime more, and the mod wheel and ' \
+             'aftertouch move the body from round to glassy',
+      tags: %i[pad digital glassy wavetable soft],
+      voices: 8,
+      level: 0.2668,
+      knobs: {
+        chime: [0.5, 0.0..1.0, 'Level of the chime at the strike'],
+        air: [0.25, 0.0..1.0, 'Level of the breath around the strike (noise tuned a twelfth up)'],
+        color: [0.3, 0.0..1.0, 'The body\'s wave: 0 round, 1 glassy'],
+        width: [0.6, 0.0..1.0, 'Stereo width of the body'],
+        attack: [0.6, 0.005..5.0, 'Seconds the body takes to swell in (the chime is always quick)'],
+        release: [1.8, 0.05..8.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        table = wavetable_of(*CRYSTAL_FRAMES, normalize: :loudness)
+        scan = (k[:color] + (v.velocity - 0.75) * 0.3 + v.mod * 0.5 + v.aftertouch * 0.4).aclip(0, 1)
+        low, high = [-0.06, 0.06].map { |st| v.hz.transpose(st).wavetable(table, scan: scan) }
+        strike = v.env(0.002, 1.1, 0, 0.5, gm: false)
+        chime = v.hz.transpose(12).sine.pm((v.hz.transpose(31).sine * strike * 1.6).radians) * k[:chime] * 0.4
+        air = noise.filter(:bandpass, cutoff: (v.freq * 3).aclip(20, 9000), quality: 5) * k[:air] * 4
+        body = v.env(k[:attack], 1.5, 0.85, k[:release], gm: false)
+        middle = (low + high) * body * 0.5 + (chime + air) * strike
+        side = (low - high) * body * k[:width] * 0.5
+        stereo(middle + side, middle - side)
+      },
+      after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 110, quality: 0.7071) },
     },
   }.freeze
 
