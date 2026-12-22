@@ -360,6 +360,9 @@ RSpec.describe MB::Sound::Library::Generators do
       expect(gens.instrument(beat.morph(:rock).loop)).to eq(:tr909)
       expect(gens.instrument(MB::Sound.seq(MB::Sound::C3).loop)).to be_nil
       expect(MB::Sound::Playable.graph(beat.loop).description.to_s).to start_with('tr909: ')
+      # (played_by chooses another)
+      expect(gens.instrument(beat.loop.played_by(MB::Sound::Drums::TR808))).to be_nil
+      expect(gens.instrument(beat.played_by(MB::Sound::Drums::TR808).loop)).to be_nil
     end
 
     it 'take keywords only, with did-you-mean for typos, and words with arguments call their entry' do
