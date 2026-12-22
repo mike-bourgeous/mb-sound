@@ -117,7 +117,7 @@ module MB
             spread = p[@param_values[:spread]]
             Array.new(2) { |side|
               terms.each_with_index.map { |t, i|
-                p.pan_gain(spread, :equal_power, side, scale: @slots[i]) * @pan_gain * t
+                p.pan_gain(spread, :equal_power, side, scale: @slots[i], held: false) * @pan_gain * t
               }.reduce(:+)
             }
           end
@@ -130,6 +130,10 @@ module MB
           end
 
           private
+
+          # (its plan scales each gain in float32 after the law, so a resting
+          # spread is read as its samples, planned or not)
+          def held_param(_node) = nil
 
           # The gains without a mix (every input at @gain).
           def plain_gains(spread)

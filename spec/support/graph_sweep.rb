@@ -981,6 +981,17 @@ module GraphSweep
         }
       }],
 
+      # A crusher whose bits and mix are cells (live knobs M5: its step and
+      # shares worked out from them, GraphNode::FromHeld), and mixers whose
+      # positions rest in knobs (held numbers in Plan::Op::PanGain)
+      ['crusher and mixers with their settings as cells (FromHeld, held pans)', ->(c) {
+        knob = ->(v) { MB::Sound::GraphNode::Knob.new(:sweep_cell, (-2.0..24.0).at(v)).get_sampler }
+        x = c.sig.crush(bits: 5, rate: 7000)
+        { bits: 4.3, mix: 0.7 }.each { |n, v| x.instance_exec(knob.(v), &x.declared[n].writer) }
+        l, r = c.stereo_sig.balance(knob.(0.3), law: :add_channels).balance(knob.(-0.2), law: :balance_3db).width(knob.(0.6)).to_a
+        x.pan(knob.(-0.4), law: :minus_4_5db).mixdown + l + r
+      }],
+
       # A strip's offset added after its wires (knobs fixes 2: the printer
       # read a Mixer's constant there, 0 for a strip, so night_bus's
       # `sig4 + 1` and tunnel_vision's `... + lfo * 1.5 + 3.5` saved as

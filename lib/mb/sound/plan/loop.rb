@@ -158,6 +158,8 @@ module MB
 
             def type_id = Filter::Cookbook::FILTER_TYPE_IDS.fetch(@cookbook.filter_type)
 
+            def live_settings = [@cookbook.sample_rate, @cookbook.db_gain || Float::NAN]
+
             # The Cookbook's state for check mode (see
             # GraphNode::FeedbackLoop#snapshot).
             def loop_snapshot
@@ -642,7 +644,7 @@ module MB
                 params = [op.cutoff, op.quality].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.value.to_f) : reg.(v) }
                 type_places << [op, body.length, 6]
                 body << [OPCODES[:biquad], reg.(op.dst), reg.(op.a), objects.length - 1, *params,
-                         op.type_id, sc.(cb.sample_rate, cb.db_gain.nil? ? Float::NAN : cb.db_gain)]
+                         op.type_id, live.(op)]
               when Plan::Op::FourPole
                 objects << op.filter
                 params = [op.cutoff, op.resonance].map { |v| v.is_a?(Plan::Const) ? -1 - sc.(v.parts[0].to_f) : reg.(v) }

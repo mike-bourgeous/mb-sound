@@ -23,6 +23,9 @@ module MB
       class HilbertIIR < Filter
         node_traits memory: :short
 
+        extend GraphNode::Declared::ClassMethods
+        exempt :skip, :scale, :stretch, :offset, :interp, "for trying out the network's design; `hilbert_iir` takes none of them"
+
         # Converted from original: cosine.map { |p| (p * 15 * Math::PI).round(4) }
         COSINE_POLES = [59.018, 262.3434, 1052.8561, 4223.5776, 17190.3897, 130538.4244]
 
