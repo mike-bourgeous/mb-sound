@@ -1696,7 +1696,10 @@ module MB
           names ||= Hash.new(0)
           # (wires that come around a feedback loop: their levels together are
           # its gain, so they share what is left up to 1)
-          gains = @loops.nil? || @loops.empty? || !input || leaf != 'level' ? {} : terms.select { |src, *| @loops.any? { |l| l.on_loop?(src) } }.to_h { |t| [t[1..2], (slot_number(t[1], t[2]) * t[3]).abs] }
+          gains = {}
+          if input && leaf == 'level' && @loops&.any?
+            terms.each { |src, n, nm, f| gains[[n, nm]] = (slot_number(n, nm) * f).abs if @loops.any? { |l| l.on_loop?(src) } }
+          end
           terms.each do |src, n, nm, f|
             word = Container.source_word(src)
             i = names[word]
