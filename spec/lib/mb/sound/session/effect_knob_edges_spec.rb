@@ -93,6 +93,15 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
     end
   end
 
+  it "turns a tape echo's drive to 0 without a spike" do
+    [1.5, 0.05].each do |from|
+      code = ->(_) { 110.hz.sine.at(0.3).tape_echo(time: 0.05, seed: 2, wow: 0, flutter: 0, feedback: 0.3, mix: 1, drive: from) }
+      a = heard(code, [*Array.new(60) { {} }, { 'tape_echo/drive' => 0 }], blocks: 100, smooth: nil).left # (as a hand turns it, gliding)
+      t = 62 * 800
+      expect((a[t..][1..] - a[t..][0..-2]).abs.max).to be < 0.004, "from #{from}"
+    end
+  end
+
   describe 'a level handed over once a block' do
     # The largest step between samples of a steady 110 Hz sine through
     # +patch+: at rest just before +turn+, and in the half second from it.
