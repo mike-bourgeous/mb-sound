@@ -132,6 +132,7 @@ module MB::Sound
     braam: -3.2,
     breath_vowel: -0.2,
     cheby_bass: -0.8,
+    chord_stab: -1.6,
     clack_kit: 4.8,
     clean_reese: -3.7,
     digibrass: -3.0,

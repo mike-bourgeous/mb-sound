@@ -23,6 +23,8 @@
 #   rumble       one held low note rolls in sixteenths and gets out of the
 #                way of a kick on every beat, in time with the tempo
 #   house_piano  a bright, hard, squeezed piano for chords that push
+#   chord_stab   one key plays a four-note chord (minor seventh; two knobs
+#                pick others), a filtered stab to move in parallel
 #
 # Usage:
 #     bin/synths/club_voices.rb -p organ_bass                       # live MIDI
@@ -217,6 +219,35 @@ module MB::Sound
         }
         piano.filter(:highpass, cutoff: 80, quality: 0.7)
           .compress(threshold: -20.db, ratio: 2.5, attack: 0.002, release: 0.15, makeup: 8.db).softclip(0.6, 1.0).width(k[:width])
+      },
+    },
+
+    chord_stab: {
+      about: 'A one-finger chord stab: each key plays a minor seventh (third and top pick other chords) as saws over a ' \
+             'pulse root, a resonant lowpass snapping shut, softly clipped, a little wide; harder is brighter',
+      tags: %i[chord house garage techno],
+      knobs: {
+        cutoff: [900.0, 150.0..8000.0, 'Lowpass in Hz at A3 before the strike opens it', CLUB_HZ],
+        reso: [0.3, 0.0..0.9, 'Resonance'],
+        third: [3.0, 2.0..5.0, 'The chord\'s third in semitones, rounded: 2 sus2, 3 minor, 4 major, 5 sus4'],
+        top: [10.0, 9.0..14.0, 'The chord\'s top note in semitones, rounded: 9 sixth, 10 seventh, 11 major seventh, 12 octave, 14 ninth'],
+        decay: [0.8, 0.08..6.0, 'Seconds the stab rings', CLUB_SECONDS],
+        width: [0.6, 0.0..1.0, 'Stereo width'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 3) { |v|
+          f = v.hz
+          root = f.pwm(0.38).square * 0.8 + f.transpose(-12).square * 0.35
+          third = f.transpose(k[:third].aquantize(1)).saw
+          fifth = f.transpose(7.03).saw
+          top = f.transpose(k[:top].aquantize(1) + 0.05).saw
+          snap = v.env(0.001, k[:decay] * 0.55, 0, 0.12, gm: false).sensitivity(0.3..2.7)
+          cut = (k[:cutoff] * 2 ** ((v.number - 57) / 30.0 + snap + v.velocity - 0.8 + club_hand(v) * 1.5)).aclip(60, 16000)
+          amp = v.env(0.002, k[:decay], 0, 0.14, gm: false).sensitivity(0.4..1) * 0.62
+          left = root + third * 1.15 + fifth * 0.38 + top * 0.6
+          right = root + third * 0.45 + fifth * 0.93 + top * 0.95
+          channels(left.lp4(cut, resonance: k[:reso]), right.lp4(cut, resonance: k[:reso])) * amp
+        }.softclip(0.4, 0.9).width(k[:width]).filter(:highpass, cutoff: 90, quality: 0.7)
       },
     },
   }.freeze

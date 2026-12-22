@@ -142,6 +142,22 @@ RSpec.describe('bin/synths/club_voices.rb') do
     end
   end
 
+  it 'plays a minor seventh from one key on the chord stab, and the chords its knobs pick' do
+    # (each chord tone's strength at the fundamental, against a tone that isn't in it)
+    tone = ->(data, semitones) {
+      f = 220.0 * 2**(semitones / 12.0)
+      peak = Numo::Pocketfft.rfft(Numo::DFloat.cast(data) * (0.5 - 0.5 * Numo::NMath.cos(Numo::DFloat.new(data.length).seq * (2 * Math::PI / data.length)))).abs
+      bin = f * data.length / 48000
+      peak[(bin.floor - 1)..(bin.ceil + 1)].max
+    }
+    minor = mid(held(:chord_stab, decay: 6.0, seconds: 0.8))
+    major = mid(held(:chord_stab, decay: 6.0, third: 4.2, top: 10.8, seconds: 0.8))
+    expect(tone.(minor, 3)).to be > tone.(minor, 4) * 5
+    expect(tone.(major, 4)).to be > tone.(major, 3) * 5
+    expect(tone.(minor, 10)).to be > tone.(minor, 11) * 5
+    expect(tone.(major, 11)).to be > tone.(major, 10) * 5
+  end
+
   it 'rolls the rumble in sixteenths and ducks it on the beat' do
     data = mid(held(:rumble, seconds: 2, roll: 1.0, hole: 0.0, noise: 0.0))
     level = (0...16).map { |i| t = i * 0.125; [rms_db(seconds(data, t + 0.02, t + 0.06)), rms_db(seconds(data, t + 0.115, t + 0.125))] }
