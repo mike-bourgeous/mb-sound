@@ -100,6 +100,22 @@ static inline void mb_res_modes(float *y, const struct mb_signal *xs, const stru
 	double radius[MB_RES_MODES_MAX];
 	double last_f = NAN, last_d = NAN;
 
+	// At rest and not struck, the bank gives silence and stays at rest: skip
+	// the work (the same samples), so banks that wait cost nothing.
+	_Bool rest = 1;
+	for (size_t k = 0; rest && k < 2 * m; k++) {
+		rest = z[k] == 0.0;
+	}
+	for (size_t i = 0; rest && i < n; i++) {
+		rest = mb_signal_at(xs, i) == 0.0;
+	}
+	if (rest) {
+		for (size_t i = 0; i < n; i++) {
+			y[i] = 0.0f;
+		}
+		return;
+	}
+
 	for (size_t i = 0; i < n; i++) {
 		double x = mb_signal_at(xs, i);
 		double f = mb_signal_at(fs_hz, i);
