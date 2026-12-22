@@ -6,11 +6,11 @@
 #
 # Signal path, per voice:
 #
-#     OSC1 (wave1 morph) ---------------------------+-- mix --> lp4 --> amp
+#     OSC1 (wave1 morph, level1) -------------------+-- mix --> lp4 --> amp
 #       |  FM (fm: OSC1 bends OSC2's frequency)      |    (cutoff, reso,
 #       |  AM (am: OSC1 multiplies OSC2)             |     filter env)
 #       |  sync (OSC2 restarts with OSC1)            |
-#     OSC2 (wave2 morph, tune2 semitones) ----------+
+#     OSC2 (wave2 morph, tune2 semitones, level2) --+
 #
 # The filter's cutoff is its own parameter (live knobs M1a): the cutoff knob
 # with two cables written around it, key tracking (half an octave per
@@ -60,7 +60,8 @@ module MB::Sound
     wave1: [1.0, 0.0..1.0, 'OSC1 wave: sine 0, triangle 0.33, square 0.67, saw 1 (morphs between)'],
     wave2: [1.0, 0.0..1.0, 'OSC2 wave: sine 0, triangle 0.33, square 0.67, saw 1 (morphs between)'],
     tune2: [0.07, -24.0..24.0, 'OSC2 pitch in semitones from OSC1 (0.07: 7 cents; sweep it with sync on)'],
-    mix: [0.5, 0.0..1.0, 'OSC1 0 .. OSC2 1'],
+    level1: [0.5, 0.0..1.0, 'OSC1 level in the mix'],
+    level2: [0.5, 0.0..1.0, 'OSC2 level in the mix'],
     fm: [0.0, 0.0..4.0, 'FM index: OSC1 modulates OSC2\'s frequency (DX7-style: the same sidebands at every note), 0: off'],
     am: [0.0, 0.0..1.0, 'AM: OSC1 multiplies OSC2 (1: ring modulation), 0: off'],
     sync: [0, 0..1, 'Hard sync of OSC2 to OSC1, 0 off or 1 on (read when the voice builds: turning it rebuilds the track)'],
@@ -97,7 +98,7 @@ module MB::Sound
       # GraphNode::MapNode picks its curve by the amount's unit)
       [name, (name == :sync ? v.to_i : v.to_f).constant(unit: INIT_UNITS[name]).named(name.to_s)]
     }
-    wave1, wave2, tune2, mix, fm, am, sync = k.values_at(:wave1, :wave2, :tune2, :mix, :fm, :am, :sync)
+    wave1, wave2, tune2, level1, level2, fm, am, sync = k.values_at(:wave1, :wave2, :tune2, :level1, :level2, :fm, :am, :sync)
     cutoff, reso, fenv, fdecay = k.values_at(:cutoff, :reso, :fenv, :fdecay)
     attack, decay, sustain, release, glide = k.values_at(:attack, :decay, :sustain, :release, :glide)
 
@@ -106,7 +107,9 @@ module MB::Sound
       osc1 = f.wavetable(:basic_norm, scan: wave1).named('osc1')
       osc2 = f.transpose(tune2).wavetable(:basic_norm, scan: wave2).fm(osc1 * v.freq * fm).sync(osc1, enabled: sync)
         .gain(1 - am + osc1 * am).named('osc2')
-      oscs = osc1 * (1 - mix) + osc2 * mix
+      # (independent levels, his K18, 2026-12-20: "Give osc1 and osc2
+      # independent gains"; before, one crossfade knob `mix`, OSC1 0 .. OSC2 1)
+      oscs = osc1 * level1 + osc2 * level2
       env = v.env(0.002, fdecay, 0, release) # (velocity scales it 0.5..1)
       amp = v.amp_env(attack, decay, sustain, release)
       oscs.lp4(env.around(v.keytrack.around(cutoff, 0.5.oct), fenv), resonance: reso).named('filter') * amp * INIT_VOICE_LEVEL

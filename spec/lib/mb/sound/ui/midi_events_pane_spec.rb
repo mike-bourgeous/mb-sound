@@ -123,6 +123,18 @@ RSpec.describe('UI :midi_events pane', :aggregate_failures) do
     expect(ui::Panes::MidiEvents.device_tag('Midi-Bridge:BCF2000 8:(capture_0) BCF2000 MIDI 1')).to eq('BCF2000')
     expect(ui::Panes::MidiEvents.device_tag('USB MIDI 2')).to eq('USB 2')
     expect(ui::Panes::MidiEvents.device_tag('MIDI 1')).to eq('MIDI 1')
+    # (knobs fixes 3, the round's second adversarial review, findings 17
+    # and 18: a blank name raised at draw time; ALSA's client:port numbers,
+    # a parenthesized port, and the cut took or lost the port number, so
+    # two ports of one KRONOS looked alike)
+    {
+      '' => 'midi', '   ' => 'midi',
+      'Korg KRONOS:Korg KRONOS MIDI 1 28:0' => 'KRONO 1', 'Korg KRONOS:Korg KRONOS MIDI 2 28:1' => 'KRONO 2',
+      'mioXL Korg KRONOS (port 2)' => 'KRONO 2', 'Korg KRONOS MIDI 1' => 'KRONO 1', 'mioXL MIDI 4' => 'mioXL 4',
+      'BCF2000 Port 1' => 'BCF20 1', 'nanoKONTROL2 SLIDER/KNOB' => 'SLIDER/',
+    }.each do |name, tag|
+      expect(ui::Panes::MidiEvents.device_tag(name)).to eq(tag), name.inspect
+    end
 
     # (too narrow for it: the rows as before)
     lines = draw(39, 8, {})

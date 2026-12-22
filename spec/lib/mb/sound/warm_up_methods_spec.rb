@@ -27,7 +27,11 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
   # on the shared transport, moving it to 4/125 before the song started,
   # so a song's loops waited for bar 2 and a one-bar `--ui` run was
   # silent.  A new private warm_up_* step joins this sweep by its name.
-  it 'leaves the shared transport and the Sessions as they were after each warm-up step' do
+  # Knobs fixes 3 (the round's second adversarial review, finding 15): the
+  # init voice's unseeded Synth in warm_up_cables drew a seed from the root
+  # generator, so every seed drawn later in a console depended on YJIT and
+  # MB_SOUND_WARM_CABLES; each step keeps the root generator as it was.
+  it 'leaves the shared transport, the Sessions, and the root random generator as they were after each warm-up step' do
     steps = MB::Sound::WarmUpMethods.private_instance_methods(false).grep(/\Awarm_up_/).sort
     expect(steps).to include(:warm_up_plans, :warm_up_slots, :warm_up_notes, :warm_up_live_output)
     t = MB::Sound::Sequence.transport
@@ -35,7 +39,9 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
     session = MB::Sound::Session.existing # (spec_helper may keep an idle default Session between examples)
     steps.each do |step|
       keywords = MB::Sound::WarmUpMethods.instance_method(step).parameters.any? { |kind, _| kind == :keyreq }
+      rng = [MB::Sound.random_seed, MB::Sound::Internal.root_rng.dup.rand(1 << 62)]
       keywords ? MB::Sound.send(step, calls: 10, buffer: 128) : MB::Sound.send(step, 128)
+      expect([MB::Sound.random_seed, MB::Sound::Internal.root_rng.dup.rand(1 << 62)]).to eq(rng), "#{step} drew from the root random generator"
       expect([t.position, t.generation, t.bpm, t.bar_length(0)]).to eq(before), "#{step} moved the shared transport"
       expect(MB::Sound::Session.existing).to equal(session), "#{step} changed Session.existing"
       expect(MB::Sound::Session.context&.session).to be_nil, "#{step} left a Session in the thread's context"
@@ -50,7 +56,7 @@ RSpec.describe(MB::Sound::WarmUpMethods) do
     wires = []
     allow_any_instance_of(MB::Sound::Session).to receive(:wire_member).and_wrap_original { |m, *a, **k| m.call(*a, **k).tap { |r| wires << r } }
     expect { MB::Sound.send(:warm_up_cables, 256) }.not_to output.to_stdout
-    expect(wires).to eq([:"warm_lead/cutoff/velocity", :"warm_lead/filter/drive/aftertouch", :"warm_lead/filter/drive/aftertouch[1]", :"warm_bass/cutoff/keytrack"])
+    expect(wires).to eq([:"warm_lead/cutoff/velocity", :"warm_lead/decay/velocity", :"warm_lead/filter/drive/aftertouch", :"warm_lead/filter/drive/aftertouch[1]", :"warm_bass/cutoff/keytrack"])
     expect(sessions.length).to eq(1)
     expect(sessions[0]).to be_closed
     expect(sessions[0].realtime?).to eq(false)

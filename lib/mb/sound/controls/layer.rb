@@ -8,7 +8,7 @@ module MB
       # knob +target+ (a Session knob name: a parameter's cell, a track's
       # panel knob, a Session or rack knob), with +takeover+ (:pickup for a
       # control without a motor, :jump for one with; nil: the knob's own)
-      # and +button+ (:momentary, :toggle, or nil).  +device+ is the
+      # and +button+ (BUTTONS, or nil).  +device+ is the
       # Session MIDI input's name (nil: the default input).  +bits+ 7 pins
       # a plain controller 0..31 to 7 bits (else it follows its 14-bit
       # pair while the input's decoder holds it as one, as a knob's cc:
@@ -86,7 +86,7 @@ module MB
           @learning = nil
           @learns = 0
           @state = {}
-          @toggles = {}
+          @toggles = {}.compare_by_identity # (knob => [last press, its frame]: #switch_position)
           @moved_by = {}
           @slots = {}
           @span_sound = nil # (the sound bindings, once a span: #sound_for)
@@ -161,14 +161,16 @@ module MB
 
         # Binds +address+ on device +device+ (an input name; nil for the
         # default input) to knob +target+ as a set binding, replacing what
-        # that address had there.  +button+ :momentary or :toggle for a
-        # switch; +takeover+ from the device's control (:jump with a
-        # motor, else :pickup) unless given.  Returns the Binding.
+        # that address had there.  +button+ :momentary, :toggle, or
+        # :unit_toggle for a switch (BUTTONS); +takeover+ from the
+        # device's control (:jump with a motor, else :pickup) unless given.
+        # Returns the Binding.
         def assign(target, address, device: nil, button: nil, takeover: nil, bits: nil)
           address = Address.from(address)
           raise ArgumentError, "bits: is 7 or nil (got #{bits.inspect})" unless [nil, 7].include?(bits)
-          unless [nil, :momentary, :toggle].include?(button)
-            raise ArgumentError, "button: is :momentary (on while held) or :toggle (each press flips) (got #{button.inspect})"
+          unless button.nil? || BUTTONS.include?(button)
+            raise ArgumentError, "button: is :momentary (on while held), :toggle (each press flips), or :unit_toggle " \
+                                 "(each message flips: a switch that alternates on and off by itself) (got #{button.inspect})"
           end
           device = device_name(device)
           check_device!(device)
@@ -698,21 +700,27 @@ module MB
         # A switch binding's knob position for a press (+on+ true) or a
         # release: momentary, the range's end while on and its start when
         # off; toggle, each press flips between them (a release does
-        # nothing).  Nil when nothing changes.  A toggle flips from where the
-        # knob is; what the last press set counts instead only while that
-        # press (at frame +f+) hasn't reached the knob yet (two presses in
-        # one block).  So a console turn, an undo, or a rebind to another
-        # knob is read from the knob (knobs fixes 3, the round's
-        # adversarial review: a press after those did nothing).
+        # nothing); unit_toggle, every message is a press and flips (the
+        # KRONOS's panel switches send 127 at one press and 0 at the next,
+        # nothing at a release: his take of 2026-12-19).  Nil when nothing
+        # changes.  A toggle flips from where the
+        # knob is; what the last press on that knob set counts instead only
+        # while that press (at frame +f+) hasn't reached the knob yet (two
+        # presses in one block, from one switch or from two bound to the
+        # knob).  So a console turn, an undo, or a rebind to another knob
+        # is read from the knob (knobs fixes 3, the round's adversarial
+        # review: a press after those did nothing), and two switches on one
+        # knob pressed in one block flip it twice (its second review,
+        # finding 21: the last press was kept by switch, so the second
+        # read the knob and flipped it the same way).
         def switch_position(b, k, on, f = nil)
-          if b.button == :toggle
-            return nil unless on
-            key = [b.device, b.address.key]
-            last = @toggles[key]
-            pending = last && last[1].equal?(k) && f && last[2] && last[2] >= k.next_frame
+          if b.button == :toggle || b.button == :unit_toggle
+            return nil unless on || b.button == :unit_toggle
+            last = @toggles[k]
+            pending = last && f && last[1] && last[1] >= k.next_frame
             prev = pending ? last[0] : k.spec.position(k.latest_value).to_f >= 0.5
             target = !prev
-            @toggles[key] = [target, k, f]
+            @toggles[k] = [target, f]
             target ? 1.0 : 0.0
           else
             on ? 1.0 : 0.0

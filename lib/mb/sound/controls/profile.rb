@@ -8,9 +8,11 @@ module MB
       # :panel: it turns a parameter through a binding), its +kind+ (:keys,
       # :knob, :slider, :fader, :encoder, :button, :switch, :axis, :ribbon,
       # :pedal, :pressure), its Address, +motor+ (it moves to host values:
-      # a binding jumps it, never picks up), +button+ (:momentary: on while
-      # it sends on; :toggle: each press flips; nil for continuous
-      # controls), +slot+ (its column on the focused panel: slider N and
+      # a binding jumps it, never picks up), +button+ (BUTTONS:
+      # :momentary: on while it sends on; :toggle: each press flips, a
+      # release sends off and changes nothing; :unit_toggle: the switch
+      # alternates on and off by itself, so every message is a press and
+      # flips; nil for continuous controls), +slot+ (its column on the focused panel: slider N and
       # knob N on column N, as a fader and its encoder share one on the
       # BCF2000), +verified+ (false for a census from memory), and +name+
       # for people.
@@ -19,7 +21,7 @@ module MB
 
         def initialize(id:, role:, kind:, address:, motor: false, button: nil, slot: nil, verified: true, name: nil)
           raise ArgumentError, "a control's role is :play or :panel (got #{role.inspect})" unless ROLES.include?(role)
-          raise ArgumentError, "a button is :momentary or :toggle (got #{button.inspect})" unless [nil, :momentary, :toggle].include?(button)
+          raise ArgumentError, "a button is one of #{BUTTONS.inspect} (got #{button.inspect})" unless button.nil? || BUTTONS.include?(button)
           raise ArgumentError, "#{id}: an address is a Controls::Address (got #{address.inspect})" unless address.is_a?(Address)
           super(id: id.to_sym, role: role, kind: kind.to_sym, address: address, motor: !!motor, button: button, slot: slot, verified: !!verified,
                 name: name || id.to_s.tr('_', ' '))
@@ -33,6 +35,10 @@ module MB
 
       # The two roles a control can take.
       ROLES = %i[play panel].freeze
+
+      # The kinds of switch (Control#button): :momentary, :toggle, and
+      # :unit_toggle.
+      BUTTONS = %i[momentary toggle unit_toggle].freeze
 
       # What an input device is to the controller layer (live knobs M2):
       # its controls, each with a role and an address.  Shipped profiles
@@ -196,10 +202,11 @@ module MB
         # on everything but the keys).  Panel: knobs 1-8 on CC 22-29;
         # sliders 1-8 on CC 14, 15, 30, 31, 85, 86, 87, 89, and the master
         # slider on CC 90 (a ninth column, right of the eight); switches
-        # 1-16 on CC 102-117, sent momentary (on at the press, off at the
-        # release, as seen in slot 127's take) and bound as toggles (each
-        # press flips; his word, 2026-12-20: "just toggle for the two rows
-        # of 8 on the kronos panel").
+        # 1-16 on CC 102-117, each alternating by itself (one press sends
+        # 127, the next 0, nothing at a release: slot 127's take of
+        # 2026-12-19), so bound as :unit_toggle: every message flips the
+        # knob (his word, 2026-12-20: "just toggle for the two rows of 8 on
+        # the kronos panel").
         # Play: the keys, pitch bend, channel pressure, the sustain
         # (continuous, a half-pedal), sostenuto, and soft pedals (CC 64,
         # 66, 67), and the expression pedal (CC 4); and everything else it
@@ -225,7 +232,7 @@ module MB
               },
               Control.new(id: :master_slider, role: :panel, kind: :slider, address: cc.(90), slot: 8, name: 'master slider', **u),
               *(1..16).map { |i|
-                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :toggle, name: "switch #{i}", **u)
+                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :unit_toggle, name: "switch #{i}", **u)
               },
             ]
             new(name: 'KRONOS', controls: list, ports: /kronos/i, rest: :play)
@@ -236,9 +243,10 @@ module MB
         # :kronos_127`), verified on the unit 2026-12-19 from a
         # take of every control (all on channel 1): knobs 1-5 send CC 74,
         # 71, 79, 76, 83; sliders 1-4, 6-8 send CC 73, 75, 70, 72, 12, 11,
-        # 4; switches 1-16 send CC 102-117 (momentary: on at the press, off
-        # at the release; bound as toggles, each press flips, his word
-        # 2026-12-20); the keys send notes.  NOT verified (nothing came
+        # 4; switches 1-16 send CC 102-117 (each alternating by itself: one
+        # press sends 127, the next 0, nothing at a release; bound as
+        # :unit_toggle, every message flips, his word 2026-12-20); the keys
+        # send notes.  NOT verified (nothing came
         # from them in the take: verified: false): the joystick, vector
         # joystick, ribbon, SW1/SW2, damper (half-damper: continuous), foot
         # switch, and aftertouch, all play, on their usual controllers (the
@@ -269,7 +277,7 @@ module MB
               *knobs.map { |i, n| Control.new(id: :"knob#{i}", role: :panel, kind: :knob, address: cc.(n), slot: i - 1, name: "knob #{i}") },
               *sliders.map { |i, n| Control.new(id: :"slider#{i}", role: :panel, kind: :slider, address: cc.(n), slot: i - 1, name: "slider #{i}") },
               *(1..16).map { |i|
-                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :toggle, name: "switch #{i}")
+                Control.new(id: :"switch#{i}", role: :panel, kind: :button, address: cc.(101 + i), button: :unit_toggle, name: "switch #{i}")
               },
               Control.new(id: :damper, role: :play, kind: :pedal, address: cc.(64), name: 'damper (half-damper)', **u),
               Control.new(id: :foot_switch, role: :play, kind: :switch, address: cc.(82), button: :momentary, name: 'foot switch', **u),

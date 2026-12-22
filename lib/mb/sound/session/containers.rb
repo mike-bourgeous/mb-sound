@@ -124,9 +124,69 @@ module MB
         # cells (+names+: :"a/lp4/cutoff", a designed track saved; the
         # loader's #reopen_designed): the build makes each a cell at the
         # code's number with the knob's value live, unnamed nodes' too.
-        def saved!(names)
-          @lock.synchronize { names.each { |n| @saved << n.to_s } }
+        #
+        # +written+ ({ name => number }, format 37's `written:`) is the
+        # number the code wrote at each path when the set was saved: a
+        # build whose code writes another number there keeps the code's,
+        # and the line is listed (#mismatches, said at the console) rather
+        # than landing on a node it wasn't turned on (K40 E, knobs fixes 3).
+        def saved!(names, written: {})
+          @lock.synchronize {
+            names.each { |n| @saved << n.to_s }
+            written.each { |n, v| (@saved_written ||= {})[n.to_s] = v }
+          }
           self
+        end
+
+        # The saved knob lines a build of this container didn't apply,
+        # because the code writes another number at their paths than the
+        # set was saved against (Dropped: what the code writes now, what the
+        # line was saved against, the `turn` that puts the value back).
+        def mismatches
+          @lock.synchronize { (@mismatches || []).dup }
+        end
+
+        # Marks this container's paths as a set saved before format 37
+        # names them (the rule before K40: names, else call ordinals, else
+        # build order; #legacy_keys_for): each build maps those keys to
+        # the routes that name the same nodes now, gives the set's knob
+        # lines (#saved!) and a library entry's `with` paths their new
+        # paths, and #translate does the same for the set's other lines.
+        # A new instrument (#reset!) ends it.  This is exactly as right as
+        # the old load was: the old lines were written from the live build.
+        def legacy!
+          @lock.synchronize { @legacy = true; @legacy_map ||= {}; @legacy_build ||= {} }
+          self
+        end
+
+        # True while this container reads paths by the rule before format
+        # 37 (see #legacy!).
+        def legacy? = @lock.synchronize { !!@legacy }
+
+        # +path+ (:"a/env[1]/attack", or relative) as the path the node it
+        # named before format 37 has now (:"a/filter/cutoff/env/attack"),
+        # the same Symbol form as given; +path+ itself when this container
+        # isn't #legacy? or its builds so far have no node of that old key.
+        def translate(path)
+          s = path.to_s
+          full = s.start_with?("#{@name}/")
+          rel = full ? s.delete_prefix("#{@name}/") : s
+          map = @lock.synchronize { @legacy ? @legacy_map.dup : nil } or return path
+          t = Container.translated(rel, map) or return path
+          t = full ? "#{@name}/#{t}" : t
+          path.is_a?(Symbol) ? t.to_sym : t
+        end
+
+        # +rel+ (a relative path by the rule before format 37) with its
+        # node key (its first segment) given its route from +map+ ({ old
+        # key => new key }), or nil when +map+ has no such key or it maps
+        # to itself.
+        def self.translated(rel, map)
+          head, rest = rel.split('/', 2)
+          return nil if rest.nil?
+          head = normal(head)
+          to = map[head] or return nil
+          to == head ? nil : "#{to}/#{rest}"
         end
 
         # Runs the block (a save playing the entry it just wrote,
@@ -173,6 +233,8 @@ module MB
             @seen = []
             @overrides = {}
             @candidates = []
+            @legacy_build = {}
+            @legacy_overrides_done = nil
           }
         end
 
@@ -187,19 +249,44 @@ module MB
         def end_build
           panel_scan
           missed = nil
+          routed = nil
           @lock.synchronize {
             @last_seen = @seen if @seen
             @seen = nil
             missed = @overrides.reject { |_, o| o[:used] }
+            routed = @overrides.select { |_, o| o[:route] }
             @overrides = {}
           }
-          return if missed.empty?
-
           have = @lock.synchronize { @candidates.dup }
           have = entries.keys if have.empty?
+          have = have.map(&:to_s)
+          routed.each do |p, o|
+            ends = have.select { |c| c == p || c.end_with?("/#{p}") }.uniq
+            next if ends.length <= 1
+            raise Knobs::AmbiguousPath, "#{@name}: with(...) names #{Container.nested_text(p)}, the end of #{ends.map { |e| Container.nested_text(e) }.join(' and of ')}: " \
+                                        'give more of its route'
+          end
+          return if missed.empty?
+
           p = missed.keys.first
+          near = Container.ending_suggestions(p, have)
+          hint = near.empty? ? GraphIO.suggest(p.to_s, have) : " (did you mean #{near.map { |n| Container.nested_text(n) }.join(', or ')}?)"
           raise ArgumentError, "#{@name}: with(...) names #{Container.nested_text(p)}, which #{@name}'s sound doesn't have" \
-                               "#{GraphIO.suggest(p.to_s, have.map(&:to_s))} (a node named in its code takes a Hash: filter: { drive: 6.db })"
+                               "#{hint} (a node named in its code takes a Hash: filter: { drive: 6.db })"
+        end
+
+        # Up to 3 of paths +have+ whose last segments are near +path+ (as
+        # many segments as it has: `env/atack` is near
+        # `filter/cutoff/env/attack`), the nearest first.
+        def self.ending_suggestions(path, have, max: 3)
+          p = path.to_s
+          n = p.count('/') + 1
+          limit = [1, p.length / 4].max
+          have.filter_map { |c|
+            tail = c.split('/').last(n).join('/')
+            d = DidYouMean::Levenshtein.distance(p, tail)
+            [d, c.length, c] if d <= limit && c != p
+          }.sort.first(max).map(&:last)
         end
 
         # Values a `with` writes into this build by path ({ "filter/drive"
@@ -273,8 +360,29 @@ module MB
             graphs.each { |g| g.each { |n| inside[n] = true } }
           end
           return self unless @inner || overriding?
-          adopt_nodes(order.reject { |n| inside.key?(n) }, nil, replan: true)
+          lanes = synths.flat_map { |syn| (@lane_keys[syn] || []).map(&:last) }
+          adopt_nodes(order.reject { |n| inside.key?(n) }, nil, replan: true, taken: lanes)
           self
+        end
+
+        # +keys+ ([[node, key], ...]) with each unnamed node's key that a
+        # Synth's voice already holds (+taken+: lane 0's keys) numbered on
+        # at its place (`lp4` after the voice's `lp4` is `lp4[1]`), so a
+        # track's chain after its synth (`synth { ... }.lp4(3000)`) has
+        # cells of its own: before, both read the voice's.
+        def past_lanes(keys, taken)
+          return keys if taken.empty?
+          used = taken.to_set
+          keys.map { |n, k|
+            next [n, k] unless used.include?(k) && !(n.respond_to?(:named?) && n.named?)
+            place, _, leaf = k.rpartition('/')
+            word = leaf.sub(/\[\d+\]\z/, '')
+            i = leaf[/\[(\d+)\]\z/, 1].to_i
+            i += 1 while used.include?(Container.normal([place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')))
+            nk = [place, i == 0 ? word : "#{word}[#{i}]"].reject(&:empty?).join('/')
+            used << nk
+            [n, nk]
+          }
         end
 
         # True while the build has `with` values to place (#override).
@@ -312,6 +420,7 @@ module MB
               end
             end
           end
+          legacy_paths!(keys, order) if idx == 0
           adopt_keyed(keys, replan: replan, order: order)
           wire_member_cables(synth, idx, order)
         end
@@ -356,7 +465,27 @@ module MB
           seen.keys
         end
 
-        # [[node, key], ...] for the declared nodes of +order+ (see #key_of).
+        # [[node, key], ...] for the declared nodes of +order+: each keyed by
+        # its route (K40 C, knobs fixes 3, decided on his delegation from
+        # the comparison of names and graph structure): the nearest name
+        # downstream (a node the code named, `.named('filter')`; a kit
+        # voice's library name, :kick; else the output) and the parameters
+        # the route enters on the way, as cables are named:
+        #
+        #     filter                      # a node the code named
+        #     filter/cutoff/env           # the envelope in the filter's cutoff
+        #     amp_env                     # a recorded call at the output
+        #     kick/mix, snare/env[2]      # inside a kit voice
+        #
+        # Signal inputs are transparent (a node in the filter's input is
+        # `filter/lp4`); nodes of one word at one place are numbered
+        # depth-first from the output, inputs in port order (`env`, then
+        # `env[1]`, counted from 0).  A node two routes reach is named by
+        # the first.  So a path follows the graph's shape, not the order the
+        # code called things: a kit that built only the voices its scene
+        # plays, or code printed into a set document, names each node as
+        # the live build did (K40 b, his answer 2026-12-20).
+        #
         # The channel copies of one call (a bundle's `.lp4(800)`, run once
         # per channel: a ChannelGroup) share their first copy's key, as a
         # Synth's lanes do, so one turn reaches every channel (train 123:
@@ -364,12 +493,127 @@ module MB
         # side); a parameter the code gave per-channel numbers stays as
         # written (see #per_channel?).
         def keys_for(order)
+          route = Container.routes(order) { |n| keyable?(n) }
+          order.filter_map { |n| [n, route[n]] if keyable?(n) && route.key?(n) }
+        end
+
+        # True for a node this container keys: a declared node that isn't a
+        # derived map node (a slot this container made: never a path) or
+        # another container's.
+        def keyable?(n)
+          n.is_a?(GraphNode::Declared) &&
+            !(n.is_a?(GraphNode::MapNode) && n.derived?) &&
+            !(n.container_path && !n.container_path.to_s.start_with?("#{@name}/"))
+        end
+
+        # { node => route key } for the nodes of +order+ the block accepts
+        # (see #keys_for), walking depth-first from the nodes nothing in
+        # +order+ reads (the outputs, in order), through +order+'s nodes
+        # only (a Synth's lanes, keyed by their own walks, aren't counted
+        # here).
+        def self.routes(order)
+          inside = order.each_with_object({}.compare_by_identity) { |n, h| h[n] = true }
+          readers = {}.compare_by_identity
+          order.each do |n|
+            next unless n.respond_to?(:sources)
+            n.sources.each_value { |x| readers[x] = true unless x.is_a?(Numeric) }
+          end
+          roots = order.reject { |n| readers.key?(n) }
+          keys = {}.compare_by_identity
+          counts = Hash.new(0)
+          seen = {}.compare_by_identity
+          tops = {}.compare_by_identity # (a kit voice's own graph top: the voice's name names it)
+          # (each entry: node, anchor segments (names), route segments below them)
+          stack = roots.reverse.map { |r| [r, [], [], true] }
+          until stack.empty?
+            n, sc, pre, root = stack.pop
+            next if seen.key?(n)
+            seen[n] = true
+            srcs = n.respond_to?(:sources) ? n.sources.to_a : []
+            inner = ->(_port) { [sc, pre] }
+            if n.is_a?(MB::Sound::Drums::Voice)
+              # (a kit voice: its library name anchors what it plays,
+              # :"drums/kick/mix/resonator.level")
+              vs = sc + [n.name.to_s]
+              tops[GraphNode.climb_tee_tree(n.graph)] = true
+              inner = ->(_) { [vs, []] }
+            elsif yield(n)
+              copy = channel_twin(n, keys)
+              own = Container.anchor_name(n, tops)
+              if copy
+                key = keys[copy]
+              elsif own
+                key = sc + [own] # (a name is an anchor: never under a route)
+              else
+                w = Container.route_word(n)
+                place = (sc + pre + [w]).join('/')
+                i = counts[place]
+                counts[place] += 1
+                key = sc + pre + [i == 0 ? w : "#{w}[#{i}]"]
+              end
+              key = key.split('/') if key.is_a?(String)
+              keys[n] = key.join('/')
+              params = n.declared.keys
+              rel = own ? [own] : key.drop(sc.length)
+              through = own ? [own] : pre
+              map = n.is_a?(GraphNode::MapNode)
+              inner = ->(port) {
+                # (a parameter's input routes through it; a signal input,
+                # and a map node's base, are transparent)
+                params.include?(port) && !(map && port == :base) ? [sc, rel + [port.to_s]] : [sc, through]
+              }
+            elsif !root && (own = Container.anchor_name(n, tops))
+              # (a node the code named that has no parameters, a library
+              # method's named mix: an anchor for what feeds it; the output
+              # itself never is, so a named instrument keeps short paths)
+              ns = sc + [own]
+              inner = ->(_) { [ns, []] }
+            end
+            srcs.reverse_each { |port, x| stack << [x, *inner.(port), false] if inside.key?(x) && !seen.key?(x) }
+          end
+          keys
+        end
+
+        # The first channel copy of +n+ already keyed in +keys+, or nil.
+        def self.channel_twin(n, keys)
+          group = n.respond_to?(:channel_group) && n.channel_group or return nil
+          group.members.find { |m| !m.equal?(n) && m.instance_of?(n.class) && keys.key?(m) }
+        end
+
+        # The name +n+ anchors a route with: the name its code gave it
+        # when it is a path word (`.named('filter')`, `.named(:osc1)`), else
+        # nil.  A label (`'clip 20..16000'`, `'key octaves'`, `'Accent
+        # sweep'`: a library's words for a display) is no anchor: its node
+        # is named by its route as an unnamed one is.  Nor is a kit voice's
+        # graph top (+tops+; the voice's name is its anchor) or a Tee.
+        def self.anchor_name(n, tops)
+          return nil unless n.respond_to?(:named?) && n.named? && !tops.key?(n)
+          return nil if n.is_a?(GraphNode::Tee) || n.is_a?(GraphNode::Tee::Branch)
+          nm = n.instance_variable_get(:@graph_node_name).to_s
+          nm.match?(/\A[A-Za-z_]\w*\z/) ? nm : nil
+        end
+
+        # The word of an unnamed declared node in a route: its recorded
+        # call's (`lp4`, `env`, `amp_env`; a channel copy's, the call that
+        # made its bundle), a sum's `mix` (his K18, 2026-12-20: "use mix for
+        # mix levels", `lead/mix/lp4.level`; `sum` before format 37), else
+        # its class's (.word_of).
+        def self.route_word(node)
+          return 'mix' if node.is_a?(GraphNode::Strip)
+          call = GraphNode::Recipe.record_of(node)&.call
+          call = Arrangement::LiteralBinding.call_of(node.channel_group.bundle) if call&.name == :[] && node.channel_group&.bundle
+          call&.name&.to_s || Container.word_of(node)
+        end
+
+        # The keys today's rule before K40 gave the declared nodes of
+        # +order+ (#key_of: names, else call ordinals, else build order;
+        # flat), as [[node, key], ...]: a set saved before format 37 names
+        # its inner cells so (see #translate).
+        def legacy_keys_for(order)
           counts = Hash.new(0)
           keyed = {}.compare_by_identity
           order.filter_map { |n|
-            next unless n.is_a?(GraphNode::Declared)
-            next if n.is_a?(GraphNode::MapNode) && n.derived? # (a slot this container made: never a path)
-            next if n.container_path && !n.container_path.to_s.start_with?("#{@name}/") # (another container's)
+            next unless keyable?(n)
             twin = channel_copies(n).find { |m| keyed.key?(m) }
             keyed[n] = twin ? keyed[twin] : key_of(n, counts)
             [n, keyed[n]]
@@ -411,11 +655,12 @@ module MB
           a.respond_to?(:sample) && b.respond_to?(:sample)
         end
 
-        # A node's key in its container: the name the code gave it
-        # (.named('filter')), else its DSL word with its place among calls
-        # of that word in its scope (`lp4`, then `lp4[1]`: counted from 0,
-        # the maintainer's answer, 2026-12-19), else its class's word
-        # counted in build order.
+        # A node's key in its container by the rule before K40 (a set saved
+        # before format 37 names cells so; see #legacy_keys_for): the name
+        # the code gave it (.named('filter')), else its DSL word with its
+        # place among calls of that word in its scope (`lp4`, then `lp4[1]`:
+        # counted from 0, the maintainer's answer, 2026-12-19), else its
+        # class's word counted in build order.
         def key_of(node, counts = Hash.new(0))
           return node.instance_variable_get(:@graph_node_name).to_s if node.named?
           if node.is_a?(GraphNode::Strip)
@@ -541,7 +786,7 @@ module MB
         # `lead/env/attack` among them, kept their values: "This is not
         # the acid instrument's default settings".)
         def reset!
-          seen = @lock.synchronize { @last_seen.to_set }
+          seen = @lock.synchronize { @legacy = false; @last_seen.to_set }
           turns = []
           entries.each_value do |e|
             k = e.knob
@@ -655,6 +900,15 @@ module MB
           entries.keys
         end
 
+        # The paths of this container (relative: cells' paths, and the
+        # cables' own paths, `filter/cutoff/env` of its amount) that +rest+
+        # is the ending of, at a segment (Session::Knobs#path_ending).
+        def ending_paths(rest)
+          all = paths.map(&:to_s)
+          all += all.filter_map { |p| p.sub(/\.(amount|level)\z/, '') if p.match?(/\.(amount|level)\z/) }
+          all.uniq.select { |p| p != rest && p.end_with?("/#{rest}") }
+        end
+
         # 's' if knob +k+ is passed straight into a declared time of its
         # container (the init voice's fdecay is its filter envelope's
         # decay): it takes musical lengths as the envelope's other times
@@ -693,8 +947,72 @@ module MB
           nil
         end
 
-        def adopt_nodes(order, _lane, replan:)
-          adopt_keyed(keys_for(order), replan: replan, order: order)
+        def adopt_nodes(order, _lane, replan:, taken: [])
+          keys = past_lanes(keys_for(order), taken)
+          legacy_paths!(keys, order)
+          adopt_keyed(keys, replan: replan, order: order)
+        end
+
+        # For a #legacy? container: maps the old keys of +order+'s nodes
+        # (#legacy_keys_for) to their routes (+keys+), and renames the set's
+        # knob lines (#saved!) and the build's `with` paths by it.
+        def legacy_paths!(keys, order)
+          return unless legacy?
+
+          old = legacy_keys_for(order).to_h { |n, k| [n, k] }.compare_by_identity
+          map = {}
+          keys.each { |n, k| map[Container.normal(old[n])] ||= k if old[n] }
+          renames = []
+          @lock.synchronize {
+            # (one map per build, the first node of an old key winning: a
+            # synth's voice and the chain after it shared one key under the
+            # old rule, and the voice adopts first; a later build's map
+            # stands for #translate; review 2, finding 6)
+            @legacy_build.merge!(map) { |_, a, _| a }
+            @legacy_map = @legacy_map.merge(@legacy_build)
+            done = (@legacy_overrides_done ||= Set.new)
+            prior = done.dup
+            @overrides = @overrides.to_h { |p, o|
+              next [p, o] if prior.include?(p)
+              t = Container.translated(p, @legacy_build) || p
+              done << t
+              [t, o]
+            }
+            # (each line's name once, all at once: a line already given its
+            # route keeps it, and the renames form a permutation; review 2,
+            # finding 2: renamed one after another, a pair of old keys that
+            # swapped landed both lines on one node)
+            translated = (@legacy_translated ||= Set.new)
+            before = translated.dup
+            @saved = @saved.to_set.map { |name|
+              next name if before.include?(name)
+              rel = name.delete_prefix("#{@name}/")
+              t = Container.translated(rel, @legacy_build) or next name
+              to = "#{@name}/#{t}"
+              translated << to
+              renames << [name, to]
+              to
+            }.to_set
+            renames.each { |from, to| @saved_written[to] = @saved_written.delete(from) if @saved_written&.key?(from) }
+          }
+          rename_permutation(renames)
+        end
+
+        # Renames Session knobs by +renames+ ([[from, to], ...]) all at
+        # once, through names of their own first, so a swap or a chain of
+        # names (a -> b, b -> c) moves each knob to its own new name.  A
+        # name a knob outside the renames holds already keeps that knob, and
+        # the renamed one stays where it was.
+        def rename_permutation(renames)
+          moving = renames.filter_map { |from, to| (k = @session.knob_named(from.to_sym)) && [k, from.to_sym, to.to_sym] }
+          return if moving.empty?
+          leaving = moving.map { |_, from, _| from }.to_set
+          moving.each_with_index { |(k, from, _), i| @session.rename_knob(k, :"#{from}~legacy#{i}", quiet: true) }
+          moving.each do |k, from, to|
+            held = @session.knob_named(to)
+            target = held && !leaving.include?(to) ? from : to
+            @session.rename_knob(k, target, quiet: true)
+          end
         end
 
         # The panel's knobs the graph reads anywhere (:"lead/glide" read by
@@ -733,7 +1051,7 @@ module MB
           keys.each do |node, key|
             # (a sum feeding no declared parameter or input, a voice's mix
             # of two oscillators: its wires' levels by its own key,
-            # :"lead/sum/saw.level"; his answer, every wire into a sum has
+            # :"lead/mix/saw.level"; his answer, every wire into a sum has
             # a level, live knobs M3b)
             next unless node.is_a?(GraphNode::Strip) && !done.key?(node) && !node.lone? && @inner
             adopt_affine(node, key, kind_for(node), done, replan, split, nil, input: true)
@@ -963,6 +1281,14 @@ module MB
               next
             end
             next unless v.is_a?(Numeric)
+            if (tw = twin_cell(n, nm))
+              # (a level another strip shares, folded from or into this one:
+              # its cell, review 2 of K40, finding 14)
+              k, f2, exposed = tw
+              attach_slot([n, nm, f2], k, exposed)
+              note(k.name.to_s.delete_prefix("#{@name}/"), k.cell&.kind || kind, k, n, n.declared[nm])
+              next
+            end
             # (a slot an earlier root adopted already, a nested strip keyed
             # before the strip that wires it in, `tone + (a * h2 + b * h3)`:
             # it reads that root's cell, so a second cell here would be a
@@ -976,6 +1302,19 @@ module MB
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
           end
+        end
+
+        # [knob, factor, exposed] of the cell the twin of strip +n+'s level
+        # +nm+ reads (GraphNode::Strip#twin_of), where it has one already and
+        # writes the same number; else nil.
+        def twin_cell(n, nm)
+          return nil unless n.respond_to?(:twin_of)
+          tw = n.twin_of(nm) or return nil
+          other, onm = tw
+          m = other.instance_variable_get(:@slot_cells)&.[](onm) or return nil
+          k, f, exposed, written = m
+          return nil unless k.cell&.container.equal?(self) && same?(written, slot_number(n, nm))
+          [k, f, exposed]
         end
 
         # Walks written arithmetic +n+ (scaled by +f+): its numbers added
@@ -1237,6 +1576,13 @@ module MB
           if k
             c = k.cell
             saved = c.nil? && @lock.synchronize { @saved.delete?(kname.to_s) }
+            if saved && (sw = @lock.synchronize { @saved_written&.delete(kname.to_s) }) && written.is_a?(Numeric) && !same?(sw, written)
+              # (the code writes another number here than the line was
+              # saved against: the line was turned on another node, or the
+              # code changed; the code's number plays, the line is listed)
+              mismatch!(k, kname, path, param, written, sw, kind, base)
+              return k
+            end
             if c.nil? && (kind != :role || saved) && Arrangement::TrackKnobs.written_value(k).nil?
               # (a set document's knob line for the path: the live value of
               # a cell the track's build now makes; live knobs M1b; an
@@ -1256,6 +1602,23 @@ module MB
           k = @session.knob(kname, nil, param: p) or return nil
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
           k
+        end
+
+        # Knob +k+ (a set's knob line for +path+, saved against +saved+)
+        # becomes the cell at the code's number +written+ instead of its
+        # line's value, and the line is listed (see #mismatches).
+        def mismatch!(k, kname, path, param, written, saved, kind, base)
+          was = k.latest_value
+          k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+          retype(k, param, written)
+          fit!(k, written)
+          @session.turn(kname, written) unless same?(was, written)
+          line = "turn #{kname.inspect}, #{number(was, k)}"
+          d = Dropped.new(path: kname, was: was, now: written,
+                          reason: "the set's #{number(was, k)} was saved where the code wrote #{number(saved, k)}, and the code here writes #{number(written, k)}: not applied",
+                          line: line)
+          @lock.synchronize { (@mismatches ||= []) << d }
+          Container.say(Rerun.new(name: @name, kept: [], dropped: [d]))
         end
 
         # A new build's declaration +param+ for an existing cell +k+ of
@@ -1280,7 +1643,15 @@ module MB
         def take_override(path, put_back: nil)
           key = Container.normal(path).to_s
           @lock.synchronize {
-            o = @overrides[key] or return nil
+            unless (o = @overrides[key])
+              # (a path given as the shortest ending of a route, with(env: {
+              # attack: 0.3 }) for filter/cutoff/env/attack, as turns take
+              # it; the first route it ends claims it, and #end_build
+              # refuses one that ends two: review 2 of K40, finding 5)
+              _, o = @overrides.find { |kk, oo| key.end_with?("/#{kk}") && (oo[:route].nil? || oo[:route] == key) }
+              return nil unless o
+              o[:route] = key
+            end
             o[:used] = put_back.nil?
             put_back.nil? ? o[:value] : nil
           }

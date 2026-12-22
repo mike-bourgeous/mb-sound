@@ -226,17 +226,30 @@ module MB
         # +structure: :branch+ says that Tee +node+ (or a Tee's source)
         # gained a branch (Tee#add_branch): installations that read it only
         # at their boundary recompute their shared inputs and nothing else
-        # (see Installation#branch_added).
+        # (see Installation#branch_added).  +structure: :inputs+ says that
+        # +node+'s own inputs were replaced by nodes no plan holds yet (a
+        # live cable written into a parameter the node keeps itself; see
+        # .changes_as): installations rebuild only the regions
+        # computing or reading it, which run unfused until then (see
+        # Installation#inputs_replaced).
         def changed(node, structure: true)
+          if structure == true && (local = Thread.current[:mb_sound_plan_changes_as])
+            # (gathered, announced as the caller says: .changes_as)
+            local[node] = true
+            return nil
+          end
+
           # (a new branch changes no node's #sources: the node sets follow
           # it as they follow a :follow change)
-          GraphNode.structure_changed(node, only: structure == :follow || structure == :branch) if structure
+          GraphNode.structure_changed(node, only: structure == :follow || structure == :branch || structure == :inputs) if structure
           list = watch[node]
           return nil unless list
 
           list.keys.each do |inst|
             if structure == :ended
               inst.inputs_ended(node)
+            elsif structure == :inputs
+              inst.inputs_replaced(node)
             elsif structure == :follow
               inst.input_followed(node)
             elsif structure == :branch
@@ -245,6 +258,61 @@ module MB
               inst.stale!
             else
               inst.settings_changed(node)
+            end
+          end
+          nil
+        end
+
+        # Runs the block, announcing the structural changes it makes
+        # (Plan.changed with +structure: true+) as +kind+ changes instead,
+        # once per node after it, with +node+'s (if given).  For a change
+        # whose reach the caller knows better than a node does (a live
+        # member cable written into a parameter, Knob::MemberCable):
+        # - +:inputs+: the block replaced inputs of +node+ with new nodes
+        #   (a map node written into an envelope time the envelope keeps
+        #   itself and reads through nodes of its own), and the nodes it
+        #   dropped lost a reader (a GM time controller's Tee its old
+        #   scaling's branch): only the regions computing or reading them
+        #   rebuild, held unfused until then (Installation#inputs_replaced);
+        # - +:follow+: the same, with the old inputs still passing on the
+        #   new ones (Knob::Reader#follow!) and the dropped branches kept
+        #   until the plans stop reading them (Tee.keeping_destroyed), so
+        #   the programs keep running fused while the worker rebuilds
+        #   (Installation#input_followed);
+        # - +:branch+: the block only destroyed branches no plan reads any
+        #   more (Installation#branch_added).
+        # New readers of planned nodes announce themselves as before
+        # (Tee#add_branch, +structure: :branch+).
+        #
+        # Before (knobs fixes 3, the round's second adversarial review,
+        # finding 13): such a cable announced a structural change for every
+        # lane, so each lane's installation rebuilt and compiled every
+        # region on the render thread (`wire :"lead/decay", :velocity,
+        # 0.5` on the init voice: a 29 ms block, 440 urgent changes).
+        def changes_as(kind, node = nil)
+          outer = Thread.current[:mb_sound_plan_changes_as]
+          local = Thread.current[:mb_sound_plan_changes_as] = {}.compare_by_identity
+          done = false
+          begin
+            result = yield
+            done = true
+            result
+          ensure
+            Thread.current[:mb_sound_plan_changes_as] = outer
+            local[node] = true if node
+            # (a block that raised announces what it changed as before)
+            local.each_key { |n| changed(n, structure: done ? kind : true) }
+          end
+        end
+
+        # An installation one of whose installed regions reads Tee branch
+        # +handle+ as a boundary input (its programs would read it next
+        # block), or nil (see GraphNode::Knob::MemberCable::Retiring).
+        def reading_installation(handle)
+          [handle, handle.owner_tee].each do |key|
+            list = watch[key] or next
+            list.keys.each do |inst|
+              return inst if inst.regions&.any? { |r| r.installed? && r.reads_handle?(handle) }
             end
           end
           nil

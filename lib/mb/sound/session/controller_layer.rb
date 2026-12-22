@@ -18,8 +18,9 @@ module MB
         # pressure: true, with channel: 1-16) on MIDI input +input+ (a
         # device's name; nil for the default input) to knob +name+: a set
         # binding, saved with the set as this line.  It replaces what that
-        # address had on that input.  +button+ :momentary (on while held)
-        # or :toggle (each press flips) makes it a switch.  Returns the
+        # address had on that input.  +button+ :momentary (on while held),
+        # :toggle (each press flips), or :unit_toggle (each message flips)
+        # makes it a switch.  Returns the
         # Controls::Binding.
         #
         #     assign :"pad/filter/cutoff", cc: 22, input: 'KRONOS'
@@ -119,7 +120,13 @@ module MB
         # The knob name +name+ binds: a knob's, a parameter path's cell,
         # or a path as given while nothing holds it yet (said once).
         def control_target(name)
-          k = knob_named(name) || (name.to_s.include?('/') && (param_knob(name) rescue nil))
+          k = knob_named(name) || (name.to_s.include?('/') && begin
+            param_knob(name)
+          rescue Knobs::AmbiguousPath
+            raise
+          rescue ArgumentError
+            nil
+          end)
           return k.name if k
           return knob!(name).name unless name.to_s.include?('/')
           controls_say("#{name.inspect}: no such parameter yet; its controller moves it once it exists")

@@ -225,7 +225,7 @@ RSpec.describe('live knobs M1a at the console', :aggregate_failures) do
       run(s) { turn :"lead/glide", 1.n32, smooth: 0 }
       s.process_buffer
       expect(s.knob_named(:"lead/fdecay").value).to eq(0.25) # (120 BPM)
-      expect(s.knob_named(:"lead/env/attack").value).to eq(0.0625)
+      expect(s.knob_named(:"lead/filter/cutoff/env/attack").value).to eq(0.0625)
       expect(s.knob_named(:"lead/glide").value).to eq(0.0625)
       expect(s.container?(:lead).to_ruby).to match(/fdecay = param\(:fdecay, \(0\.001\.\.10\.0\)\.at\(0\.25\), curve: :exp,/)
     end
