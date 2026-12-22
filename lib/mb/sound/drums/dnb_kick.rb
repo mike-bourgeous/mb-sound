@@ -107,10 +107,16 @@ module MB
         # shortens the tails to +room_decay+, so the decay is a live knob
         # (a network's own size and decay lay out its delays when built).
         # The next hit opens that gain again over what is left in the
-        # network, so its decay is not much longer than the longest
+        # network, so the network decays hardly longer than the longest
         # +room_decay+ (1 s).
         ROOM_SIZES = [0.05, 0.5].freeze
-        ROOM_NETWORK_DECAY = 1.5
+        ROOM_NETWORK_DECAY = 1.05
+
+        # Seconds the last hit's body takes to fade when a hit lands on it
+        # (see .body), and seconds the room's gain takes to open again (see
+        # .roomed): a jump in one sample clicks.
+        BODY_FADE = 0.0015
+        ROOM_ATTACK = 0.005
 
         # The macro knobs: name => { low:, high:, loadings: { raw => unit
         # steps per unit of score }, about: }.  Position -1..1 maps to the
@@ -214,18 +220,18 @@ module MB
         end
 
         # Raw setting +name+'s value +v+ as a number or a node in the
-        # setting's unit: a Pitch in Hz, a Length or Duration in seconds (a
-        # Duration follows the tempo), an Interval in semitones, and a
-        # Decibels as its dB for the settings in dB.
+        # setting's unit: a Pitch in Hz, a Length or Duration in seconds
+        # (Durations and nodes in note lengths follow the tempo; samples
+        # count at 48 kHz), an Interval in semitones, and a Decibels as its
+        # dB for the settings in dB (a node gives them plain dB).
         def plain(name, v)
           case v
           when Interval then v.semitones.to_f
           when Pitch then Drums.hz(v)
           when Decibels then UNITS[name] == 'dB' ? v.db_value : v.to_f
-          when Sequence::Duration then Sequence::TempoNode.new(v, mode: :seconds)
           when Length::Seconds then v.fixed? ? v.to_seconds : v.node
           when Length::Samples then v.fixed? ? v.to_seconds : v.node * (1.0 / 48000)
-          else v
+          else UNITS[name] == 's' ? Sequence::TempoNode.seconds_source(v) : v
           end
         end
 
@@ -263,11 +269,14 @@ module MB
         # The body: a sine ping at +freq+ (a node, Hz).  A sine start and a
         # cosine start mix by +jump+, which makes it a live knob (a
         # Resonator's phase: is read when built).  Every hit swells in from
-        # nothing (the swell's envelope hardly falls, so from its current
-        # level the second hit would have no swell).
+        # nothing: the swell's envelope is back at 0 once the gate has
+        # closed.  A hit before that fades the last body out over BODY_FADE
+        # as it swells in.
         def body(h, k, freq)
           ring = h.t.ping(freq, decay: k[:decay]) * (1 - k[:jump]) + h.t.ping(freq, decay: k[:decay], phase: 0.25) * k[:jump]
-          ring * h.env(30, attack: k[:swell], velocity: false).retrigger(:zero) * k[:body_level]
+          open = (h.env(k[:length], curve: 0, velocity: false) * 1000).aclip(0, 1)
+          swell = h.env(30, attack: k[:swell], velocity: false).retrigger(:zero) * open
+          ring * swell.clip_rate(1e9, -1 / BODY_FADE) * k[:body_level]
         end
 
         # The knock: the membrane's upper modes (KNOCK_MODES) over +freq+.
@@ -315,17 +324,17 @@ module MB
         # +x+ plus its room: two networks (ROOM_SIZES) crossfaded by
         # +room_size+, highpassed at +room_tone+, their tails shortened to
         # +room_decay+ by a decay envelope on each wet gain (decays add as
-        # rates: 1 / room_decay = 1 / network + 1 / envelope).  The hit's
-        # velocity is taken out before the networks and put back by that
-        # envelope, so a soft hit after a loud one opens the room as far as
-        # its own velocity.  +x+ alone when the room is the number 0.
+        # rates: 1 / room_decay = 1 / network + 1 / envelope).  The gain
+        # stays within 0..1 and opens as far for a soft hit as for a loud
+        # one (the input has the velocity already): scaling the input up for
+        # soft hits would store what still rings of a loud one far too loud
+        # for the next.  +x+ alone when the room is the number 0.
         def roomed(h, x, k)
           return x if k[:room] == 0
           d = k[:room_decay]
-          tail = h.env(d * ROOM_NETWORK_DECAY / (d * -1 + ROOM_NETWORK_DECAY), attack: 0) * k[:room]
-          even = x / h.velocity.aclip(1e-3, nil)
+          tail = h.env(d * ROOM_NETWORK_DECAY / (d * -1 + ROOM_NETWORK_DECAY), attack: ROOM_ATTACK, velocity: false) * k[:room]
           wets = [tail * (k[:room_size] * -1 + 1), tail * k[:room_size]]
-          rooms = ROOM_SIZES.zip(wets).map { |size, wet| even.reverb(room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0) }
+          rooms = ROOM_SIZES.zip(wets).map { |size, wet| x.reverb(room_size: size, decay: ROOM_NETWORK_DECAY, damping: 0.6, wet: wet, dry: 0) }
           x + (rooms[0] + rooms[1]).filter(:highpass, cutoff: k[:room_tone], quality: 0.7)
         end
 

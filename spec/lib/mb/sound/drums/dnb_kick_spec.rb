@@ -315,27 +315,63 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
     end
   end
 
+  # The hits of +velocities+ (nil a rest), +div+ to a bar.
+  def hits(velocities, div = 16)
+    clip = MB::Sound.grid(div, kick: velocities.map { |v| v ? 'x' : '.' }.join).rows.values.first
+    vels = velocities.compact.each
+    clip.send(:map_clip) { |e| e.with(velocity: vels.next) }
+  end
+
   # The adversarial review's: single hits hid what a loop plays.  The
   # swell's envelope attacked from where the last hit had left it, so only
-  # the first hit swelled in; and a soft hit opened the room over the whole
-  # tail a loud one had left in it.
-  it 'plays every hit of a loop like the first, and a soft hit after a loud one like one alone' do
+  # the first hit swelled in.
+  it 'plays every hit of a loop like the first' do
     MB::Sound.bpm(120)
     rms = ->(x, a, b) { Math.sqrt((Numo::DFloat.cast(x[(a * 48)...(b * 48)])**2).mean) }
     # (tick and snap off: every hit draws new noise)
-    quiet = { tick: 0.0, snap: 0.0 }
-    play = ->(grid, knobs) { collect(entry.(MB::Sound.grid(4, kick: grid), seed: 1, kick: quiet.merge(knobs)), seconds: 2) }
     [{ room: 0.0 }, { room: 0.0, swell: 0.03 }, {}].each do |k|
-      x = play.('XXXX', k)
+      x = collect(entry.(MB::Sound.grid(4, kick: 'XXXX'), seed: 1, kick: { tick: 0.0, snap: 0.0 }.merge(k)), seconds: 2)
       first, second, third = [0, 1, 2].map { |n| x[(n * 24000)...(n * 24000 + 12000)] }
       expect(20 * Math.log10(rms.(second - first, 0, 60) / rms.(first, 0, 60))).to be < -24, k.inspect
       expect(20 * Math.log10(rms.(third - second, 0, 60) / rms.(first, 0, 60))).to be < -30, k.inspect
     end
-    [{}, { room: 1.0 }, { sustain: 1.0 }].each do |k|
-      alone, after = %w[.1.. X1..].map { |g| play.(g, k)[24000...36000] }
-      [[0, 60], [60, 200]].each do |a, b|
-        expect(20 * Math.log10(rms.(after, a, b) / rms.(alone, a, b))).to be_within(0.6).of(0), "#{k} #{a}-#{b} ms"
+  end
+
+  # The second review's: dividing the velocity out before the room (so a
+  # ghost note opened it less) stored the last loud hit's ring up to 1000
+  # times too loud for the next one: 26 dB over full scale.
+  it 'keeps loud hits at their level after soft ones, and soft ones near theirs after loud ones' do
+    MB::Sound.bpm(120)
+    alone = collect(entry.(one, seed: 1)).abs.max
+    [1, 8, 32].product([16, 32]).each do |low, div|
+      x = collect(entry.(hits([1.0, low / 127.0, 1.0] + [nil] * (div - 3), div), seed: 1, velocity_curve: :midi), seconds: 1)
+      expect(x.abs.max).to be < alone * 1.15, "velocity #{low} at 1/#{div}"
+    end
+    [[{}, 0.33], [{ room: 0.6 }, 0.33], [{ drop: 1.0 }, 0.1], [{ bite: 1.0 }, 0.02]].each do |k, low|
+      top = collect(entry.(one, seed: 1, kick: k)).abs.max
+      x = collect(entry.(hits([1.0, nil, nil, low, 1.0] + [nil] * 11), seed: 1, kick: k), seconds: 1)
+      expect(x.abs.max).to be < top * 1.3, k.inspect
+    end
+
+    energy = ->(x, a, b) { 10 * Math.log10((Numo::DFloat.cast(x[(a * 48)...(b * 48)])**2).mean) }
+    [{}, { sustain: 1.0 }].each do |k|
+      ghost, after = [[nil], [1.0]].map { |v| collect(entry.(hits(v + [nil, 0.33] + [nil] * 5, 8), seed: 1, kick: k.merge(tick: 0.0, snap: 0.0)), seconds: 1)[24000...36000] }
+      [[0, 60], [60, 200]].each { |a, b| expect(energy.(after, a, b) - energy.(ghost, a, b)).to be_within(1).of(0), "#{k} #{a}-#{b} ms" }
+    end
+  end
+
+  # The second review's: the swell started from 0 in one sample over a body
+  # that still rang.
+  it 'fades the last body out when a hit lands on it, without a click' do
+    MB::Sound.bpm(174)
+    high = ->(x) { MB::Sound::Filter::Cookbook.new(:highpass, 48000, 2500, quality: 0.7).process(x.dup) }
+    [[{ dust: -1.0, bite: -1.0 }, 32], [{ drop: 1.0 }, 16]].each do |k, div|
+      at = (4 * 60.0 / 174 / div * 48000).round
+      alone, over = [[nil, 0.33], [1.0, 0.33]].map do |v|
+        x = high.(collect(entry.(hits(v + [nil] * (div - 2), div), seed: 1, kick: k)))[at...(at + 96)]
+        10 * Math.log10((Numo::DFloat.cast(x)**2).mean)
       end
+      expect(over - alone).to be < 3, k.inspect
     end
   ensure
     MB::Sound.bpm(120)
@@ -351,6 +387,22 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
         expect((a - b).abs.max).to be < 1e-4, "#{k} #{macro}"
       end
     end
+
+    # (nodes: lengths of a node, and note lengths that follow the tempo)
+    { decay: [0.4.constant.seconds, 0.4], swell: [96.constant.samples, 0.002], length: [1.bar.lfo.at(1.n16..1.n16), 0.125] }.each do |k, (typed, number)|
+      a, b = [typed, number].map { |v| collect(entry.(one, seed: 1, kick: { bits: 16.0, k => v })) }
+      n = [a.length, b.length].min
+      expect((a[0...n] - b[0...n]).abs.max).to be < 1e-3, "node #{k}"
+    end
+  end
+
+  it 'reads dB the same on the creation line, borrowed, and on a track' do
+    given = entry.with(kick: { weight: 3.db, comp_threshold: -20.db })
+    expect(given.params[:"kick/weight"].default).to eq(3.0)
+    expect(given.params[:"kick/comp_threshold"].default).to eq(-20.0)
+    expect(MB::Sound::L.kit.tr909.with(kick: { level: -6.db }).params[:"kick/level"].default).to be_within(1e-6).of(-6.db.to_f)
+    kit = MB::Sound.kit { borrow :dnb_kick, kick: { weight: -12.db } }
+    expect(MB::Sound::Drums::KitSettings.params(kit)[:"kick/weight"].default).to eq(-12.0)
   end
 
   it 'gives its knobs their units, curves, and descriptions' do
