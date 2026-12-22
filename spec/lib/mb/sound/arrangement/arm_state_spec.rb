@@ -110,6 +110,9 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
     # that isn't playing on its first touch; the maintainer plays with the
     # track armed, so its monitor must follow: the bind is a build change)
     it 'moves an idle armed track\'s monitor onto the patch a surface\'s first touch binds, and back on undo' do
+      # (a literal to bind: with cells the cutoff is a knob before any touch,
+      # live knobs M5)
+      MB::Sound::Session::Containers.every_track = false
       s = new_session
       in_session(s) do
         MB::Sound.track(:y, q: 1) { |c| (c.number * c.gate).lp1(1200) }
@@ -143,6 +146,8 @@ RSpec.describe(MB::Sound::Arrangement::Arm) do
         expect(reads.()).to eq(false) # (and the unbound one again)
         mapper.close
       end
+    ensure
+      MB::Sound::Session::Containers.every_track = true
     end
 
     it 'is silent with monitor: false' do

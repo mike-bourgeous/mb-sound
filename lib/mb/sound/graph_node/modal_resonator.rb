@@ -68,14 +68,18 @@ module MB
         # The settings of `resonate` (live knobs M5; BuilderSection).  The
         # frequency has no place in the call as it prints (it may come first
         # or second): a turned one is a `turn` line.  The defaults are the
-        # resonator's own.
-        param :freq, nil, range: 20.0..20000.0, unit: 'Hz', curve: :exp, role: :pitch, place: { nil => nil }, description: 'The pitch of mode ratio 1'
-        param :decay, nil, range: 0.01..60.0, unit: 's', curve: :exp, role: :time, description: 'Time to -60 dB of the longest-ringing modes'
-        param :beat, nil, range: 0.0..20.0, unit: 'Hz', role: :mod, description: 'Beating between the halves of each doublet'
-        param :spread, nil, range: 0.0..1.0, role: :mix, description: 'Modes alternating between the sides (1: hard left and right)'
-        param :glide, nil, range: -24.0..24.0, unit: 'semitones', role: :pitch, description: 'How much higher a strike starts'
-        param :glide_time, nil, range: 0.01..20.0, unit: 's', curve: :exp, role: :time, description: 'Time the pitch takes to settle (to -60 dB)'
-        param :normalize, true, role: :level, description: 'The modes summing to 1 at most'
+        # resonator's own.  (Apart from the family above, whose param lines
+        # would be parameters of its library effects.)
+        module Call
+          extend MB::Sound::Presettable
+          param :freq, nil, range: 20.0..20000.0, unit: 'Hz', curve: :exp, role: :pitch, place: { nil => nil }, description: 'The pitch of mode ratio 1'
+          param :decay, nil, range: 0.01..60.0, unit: 's', curve: :exp, role: :time, description: 'Time to -60 dB of the longest-ringing modes'
+          param :beat, nil, range: 0.0..20.0, unit: 'Hz', role: :mod, description: 'Beating between the halves of each doublet'
+          param :spread, nil, range: 0.0..1.0, role: :mix, description: 'Modes alternating between the sides (1: hard left and right)'
+          param :glide, nil, range: -24.0..24.0, unit: 'semitones', role: :pitch, description: 'How much higher a strike starts'
+          param :glide_time, nil, range: 0.01..20.0, unit: 's', curve: :exp, role: :time, description: 'Time the pitch takes to settle (to -60 dB)'
+          param :normalize, true, role: :level, description: 'The modes summing to 1 at most'
+        end
 
         preset :bowl, tags: %i[metal ringing],
           modes: [[1.0, 1.0, 1.0, 1.0], [2.77, 0.45, 0.46, 2**1.3], [5.15, 0.22, 0.25, 3**1.3], [8.1, 0.1, 0.15, 4**1.3]],
@@ -304,7 +308,7 @@ module MB
           end
           raise ArgumentError, 'resonate needs a frequency for a list of modes (e.g. resonate([[1, 1], [2.7, 0.5]], 220))' if freq.nil?
 
-          cells = BuilderSection.new(self, :resonate, input)
+          cells = BuilderSection.new(Call, :resonate, input)
           rate = input.sample_rate
           interval = glide.is_a?(MB::Sound::Interval)
           glide = glide.semitones if interval
