@@ -2031,6 +2031,13 @@ module MB
         the same knobs: `bg :wah, 220.hz.saw.lp4(0.5.hz.lfo * 1500 + 250)`
         has `:"wah/lp4/cutoff"` and `:"wah/lp4/cutoff/lfo.amount"`.
 
+        Each instrument has knobs of its own.  Give a track another one
+        and it waits for its bar: a line you type then (`turn
+        :"lead/cutoff", 900`) is for the new one and is heard when it
+        lands, while your faders, controllers, and screens stay on the
+        one you hear and move over with the sound.  `undo` brings the old
+        one back as you left it, its live cables with it.
+
         A track's knobs turn together by their short names: `turn :drums,
         energy: 0.8, fill: 0.3` (one undo step), and `over:`, `curve:`,
         `from:` apply to each (`turn :drums, energy: 1, fill: 1, over:
@@ -2643,7 +2650,9 @@ module MB
         (:"lead/cutoff/lfo[1]"); a cable's amount is a knob too (`turn
         :"lead/cutoff/lfo.amount", 2.oct`).  `unwire :"lead/cutoff/lfo"`
         takes it out; `compare :lead` switches live cables off for a
-        listen (help :inspector).
+        listen (help :inspector).  A cable belongs to the instrument it
+        was wired on: another one leaves it behind (`undo` has it back),
+        the same one with other settings keeps it.
       TEXT
       commands :wire, :unwire, :wires
       note :arrangement
