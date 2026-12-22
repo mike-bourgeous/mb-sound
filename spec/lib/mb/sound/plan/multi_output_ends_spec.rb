@@ -33,13 +33,13 @@ RSpec.describe('Multi-output voices over a clip that ends', :aggregate_failures)
 
   # The channels of +blocks+ blocks of a synth playing +voice+, joined, and
   # the Synth.
-  def render(voice, planned, bend:, release:, blocks: 110, size: 800)
+  def render(voice, planned, bend: false, release: 1.0, voices: 6, notes: nil, blocks: 110, size: 800)
     MB::Sound::Plan.enabled = planned
     MB::Sound::Plan.lanes = true
     MB::Sound.rewind
     MB::Sound.with_seed(0) {
-      clip = MB::Sound.seq(MB::Sound::C3, MB::Sound::E4, [MB::Sound::C4, MB::Sound::G4], MB::Sound::R).n16
-      g = clip.synth(voices: 6) { |v|
+      clip = notes || MB::Sound.seq(MB::Sound::C3, MB::Sound::E4, [MB::Sound::C4, MB::Sound::G4], MB::Sound::R).n16
+      g = clip.synth(voices: voices) { |v|
         f = bend ? v.hz.transpose(v.env(0, 0.09, 0, 0.05, gm: false).no_velocity * -0.4) : v.hz
         instance_exec(v, f, v.env(0.07, 0.45, 0.75, release, gm: false), &voice)
       }
@@ -66,6 +66,26 @@ RSpec.describe('Multi-output voices over a clip that ends', :aggregate_failures)
         expect(got.map(&:length)).to eq(ref.map(&:length)), label
         ref.each_index { |c| expect(got[c]).to eq(ref[c]), "#{label}: channel #{c} differs" }
       end
+    end
+  end
+
+  # Two resonators of different lengths on the note's frequency: the reads of
+  # voices that had ended took one of them so far ahead that the shared
+  # frequency's Tee overflowed (BranchBufferOverflow) about a second after
+  # the clip, or, without the filters, it played wrong samples.
+  [true, false].each do |filtered|
+    it "plays resonators of different lengths sharing a frequency (#{filtered ? 'filtered' : 'plain'})" do
+      voice = ->(v, _f, _e) {
+        [[0.1, -0.5], [2.0, 0.3]].map { |decay, where|
+          ping = v.trigger.ping(v.freq, decay: decay)
+          (filtered ? ping.filter(:lowpass, cutoff: v.freq * 3) : ping).pan(where)
+        }.inject(:+)
+      }
+      notes = -> { MB::Sound.seq(MB::Sound::C4, MB::Sound::E4, MB::Sound::G4, MB::Sound::C5).n8 }
+      ref, = render(voice, false, voices: 3, notes: notes.(), blocks: 300)
+      got, = render(voice, true, voices: 3, notes: notes.(), blocks: 300)
+      expect(ref[0].abs.max).to be > 0.05
+      expect(got).to eq(ref)
     end
   end
 
