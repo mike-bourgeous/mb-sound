@@ -14,6 +14,7 @@
 #   velvet_keys     an electric piano whose held notes bloom into strings
 #   steel_pan       a steel pan, the mod wheel rolling the mallets
 #   rave_stab       one key plays a whole rave chord, through an old sampler's output
+#   hoover          the rave hoover: swirling pulses diving onto the note
 #
 # They are dry: a chorus or an ensemble is part of the sound, an echo or a
 # reverb is yours to add (`fx :pad, L.fx.hall`).  All use library nodes
@@ -276,6 +277,36 @@ module MB::Sound
           v.env(0.001, k[:decay] * 2, 0.45, k[:release], gm: false)
       },
       after: ->(out, _notes, k) { out.filter(:highpass, cutoff: 130, quality: 0.7071).decimate(16_000, mix: k[:grit]) },
+    },
+
+    hoover: {
+      about: 'A rave hoover: two pulses an octave apart whose widths swirl on fast LFOs, a saw, and a square two octaves ' \
+             'down, diving onto each note and sliding between held ones, through a wide chorus; one voice, brighter ' \
+             'with velocity, the mod wheel spinning the swirl faster',
+      tags: %i[lead rave pwm mono chorus],
+      voices: 1,
+      level: 0.5439,
+      knobs: {
+        dive: [7.0, -24.0..24.0, 'Semitones above the note each strike starts (below 0: it climbs up to the note)'],
+        fall: [0.18, 0.01..2.0, 'Seconds the pitch takes to land'],
+        swirl: [0.6, 0.0..1.0, 'How far the LFOs move the pulse widths'],
+        cutoff: [5000.0, 200.0..16000.0, 'Lowpass cutoff in Hz at C4'],
+        glide: [0.07, 0.0..1.0, 'Glide between overlapping notes in seconds'],
+        attack: [0.012, 0.001..2.0, 'Attack in seconds'],
+        release: [0.25, 0.01..4.0, 'Release in seconds'],
+      },
+      build: ->(v, k) {
+        dive = v.env(0, k[:fall], 0, 0.05, gm: false).no_velocity * k[:dive]
+        f = v.hz.glide(k[:glide], legato: true).transpose(dive)
+        rate = v.mod.around(3.7.hz, 1.5.oct)
+        depth = k[:swirl] * 0.42
+        upper = f.square.pwm(rate.tone.sine.lfo * depth + 0.5).free
+        lower = f.transpose(-11.93).square.pwm((rate * 0.77).tone.sine.lfo.with_phase(0.35) * depth + 0.5).free
+        oscs = (upper + lower) * 0.8 + f.transpose(0.11).saw.free * 0.7 + f.transpose(-24.05).square.free * 0.35
+        (oscs * 0.35).lp4(played_cutoff(v, k[:cutoff], keys: 0.3, wheel: 0), resonance: 0.12) *
+          v.env(k[:attack], 0.4, 0.85, k[:release], gm: false).legato
+      },
+      after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 90, quality: 0.7071).chorus(:juno2) },
     },
   }.freeze
 
