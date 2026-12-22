@@ -104,7 +104,8 @@ module MB::Sound
   # quick first sound and the slow one after it.  The hammer strikes about an
   # eighth along the string (a tenth up high), so partials near a multiple
   # of 8 are missing; every partial is a few dB off the curve (seeded), as
-  # no two are alike on a real string.
+  # no two are alike on a real string, and up or down first, so they don't
+  # all start in one spike.
   PIANO_STRINGS = PIANO_ZONES.each_with_index.map { |(_lo, _hi, middle, stiff, count, ringing, fall), zone|
     dice = Random.new(41 + zone)
     f0 = 440 * 2**((middle - 69) / 12.0)
@@ -113,7 +114,7 @@ module MB::Sound
     [[count, 3.0, 0.08], [ringing, 4.0, 0.12]].map { |partials, spread, shortest|
       (1..partials).map { |n|
         [(n * Math.sqrt((1 + stiff * n * n) / (1 + stiff))).round(5),
-         ((Math.sin(n * Math::PI * point).abs + 0.03) * 10**(dice.rand(-spread..spread) / 20.0) / n**fall * loud).round(4),
+         ((Math.sin(n * Math::PI * point).abs + 0.03) * 10**(dice.rand(-spread..spread) / 20.0) / n**fall * loud * (dice.rand < 0.5 ? -1 : 1)).round(4),
          [(1 + (n - 1) * f0 / 4000.0)**-1.2, shortest].max.round(3)]
       }.freeze
     }.freeze
@@ -157,7 +158,7 @@ module MB::Sound
       [here.resonate(quick, v.freq, decay: first, beat: 0, normalize: false), here.resonate(slow, v.freq + beat, decay: after, beat: 0, normalize: false)]
     }
     one = pairs.map(&:first).reduce(:+)
-    two = pairs.map(&:last).reduce(:+) * (2 ** (key.aclip(-2, 4) * -0.2) * 0.32)
+    two = pairs.map(&:last).reduce(:+) * (2 ** (key.aclip(-2, 4) * -0.2 - (key - 2).aclip(0, 3) * 1.2) * 0.32)
     knock = noise.filter(:bandpass, cutoff: (key * 300 + 900).aclip(300, 2500), quality: 0.35) * v.env(0.0005, 0.03, 0, 0.02, gm: false) * 0.1
     last = ambient_last(v, lifted * 1.3)
     side = (key * 0.13).aclip(-0.3, 0.3)
@@ -248,9 +249,9 @@ module MB::Sound
         body: [1.0, 0.0..3.0, 'The soundboard: how much wood is around the strings'],
         wear: [0.3, 0.0..1.0, 'Tape wear: wow, hiss, and a darker top'],
       },
-      level: 0.372,
+      level: 0.583,
       tape: true,
-      build: ->(v, k) { ambient_piano(v, hammer: 2 ** (k[:felt] * -3) * 1700, decay: k[:decay], beat: k[:beat], action: k[:action], body: k[:body]) },
+      build: ->(v, k) { ambient_piano(v, hammer: 2 ** (k[:felt] * -3) * 1700, decay: k[:decay], beat: k[:beat], action: k[:action], body: k[:body]) * 2 ** (k[:felt] * 0.8 - 0.48) }, # (a thick felt is quieter: half made up)
       out: ->(sig, _k, notes) { ambient_piano_board(sig, open: (notes.cc(1) + notes.cc(64)).aclip(0, 1)) },
     },
 
@@ -268,8 +269,8 @@ module MB::Sound
         action: [0.8, 0.0..2.0, 'The knock of the keys and hammers'],
         body: [1.0, 0.0..3.0, 'The soundboard: how much wood is around the strings'],
       },
-      level: 0.161,
-      build: ->(v, k) { ambient_piano(v, hammer: 2 ** (k[:hammer] * 3) * 700, decay: k[:decay], beat: k[:beat], action: k[:action], body: k[:body]) },
+      level: 0.212,
+      build: ->(v, k) { ambient_piano(v, hammer: 2 ** (k[:hammer] * 3) * 700, decay: k[:decay], beat: k[:beat], action: k[:action], body: k[:body]) * 2 ** (k[:hammer] * -0.8 + 0.4) },
       out: ->(sig, _k, notes) { ambient_piano_board(sig, open: (notes.cc(1) + notes.cc(64)).aclip(0, 1)) },
     },
 
