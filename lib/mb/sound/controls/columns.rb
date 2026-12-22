@@ -40,7 +40,7 @@ module MB
         HELD = 1.5
 
         # What the columns were found from (see #stale?).
-        Seen = Struct.new(:track, :generation, :page, :target)
+        Seen = Struct.new(:track, :generation, :page, :target, :graph)
 
         def initialize(layer)
           @layer = layer
@@ -73,13 +73,15 @@ module MB
         end
 
         # True when device +d+ on track +t+ needs its columns found again: it
-        # follows another track, the knobs changed, or another page was
-        # picked.  (Render thread.)
+        # follows another track, the knobs changed, another page was picked,
+        # or another graph plays (a swap that waited for its launch point:
+        # its knobs came before it).  (Render thread.)
         def stale?(d, t)
           return false if t.nil? || @surface&.first == t && @seen[d.name]&.track == t
 
           s = @seen[d.name]
-          s.nil? || s.track != t || s.generation != @session.knob_generation || !s.page.equal?(@pages[t]) || !s.target.equal?(UI::Inspect.target)
+          s.nil? || s.track != t || s.generation != @session.knob_generation || !s.page.equal?(@pages[t]) || !s.target.equal?(UI::Inspect.target) ||
+            s.graph != @session.ui_graph(t).object_id # (its id: a graph gone isn't kept)
         end
 
         # True when note +n+ plays a drum of kit track +t+ whose page device
@@ -181,8 +183,9 @@ module MB
         def find!(d, note)
           gen = @session.knob_generation
           target = UI::Inspect.target
+          graph = (t = @layer.device_track(d)) && @session.ui_graph(t).object_id
           t, title, names = now(d, note)
-          @seen[d.name] = Seen.new(t, gen, @pages[t], target)
+          @seen[d.name] = Seen.new(t, gen, @pages[t], target, graph)
           put(d, t, title, names) if t
         rescue StandardError => e
           @layer.trouble(d, e)

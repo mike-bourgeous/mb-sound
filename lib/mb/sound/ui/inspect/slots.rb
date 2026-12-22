@@ -299,7 +299,7 @@ module MB
               Slots.seats(@voices).flat_map do |v, seat|
                 rows = @info.nodes.select { |n| n.voice == v }.flat_map { |n| keys(n) }
                 declared = own[v] || []
-                first = Entries::KIT_FIRST.map { |s| k = :"#{@info.track}/#{v}/#{s}"; k if declared.include?(k) || rows.include?(k) }
+                first = Entries::KIT_FIRST.map { |s| k = Session::Name.join(@info.track, v, s); k if declared.include?(k) || rows.include?(k) }
                 fill([:source, v], v.to_s.upcase.tr('_', ' '), (declared + rows).uniq - first.compact, first: first.map { |k| k && slot(k) }, seat: seat, voice: v)
               end
             end

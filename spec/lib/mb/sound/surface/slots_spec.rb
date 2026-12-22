@@ -59,7 +59,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
   def sliders(s) = bare((1..8).map { |i| s.controls.slot_of('KRONOS', :"slider#{i}") })
   def knobs(s) = bare((1..8).map { |i| s.controls.slot_of('KRONOS', :"knob#{i}") })
 
-  KEYS = { source: :page1, filter: :page2, amp: :page3 }.freeze
+  PAGE_KEYS = { source: :page1, filter: :page2, amp: :page3 }.freeze
 
   ExpectedSlots::SYNTHS.each do |inst, want|
     it "has #{inst}'s controls where they belong, in the table, the inspector, the BCF2000, and the KRONOS" do
@@ -88,7 +88,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
         pages.each_with_index do |page, n|
           next if page.none?
 
-          key = KEYS.fetch(sec, :page4)
+          key = PAGE_KEYS.fetch(sec, :page4)
           row = sec == :fx ? 'lower' : 'upper'
           run(s) do
             b.model.input(key, :press)
@@ -399,6 +399,24 @@ RSpec.describe('one slot table', :aggregate_failures) do
       expect(pos(s, :"lead/cutoff")).to eq(was)
     end
 
+    # (looked at while the new sound waited, the sliders kept the old one's
+    # page after it launched: its knobs had all come before)
+    it 'moves on when a swap launches, though it was looked at while the swap waited' do
+      s = session
+      run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.init); bg :lead, on: :now }
+      5.times { s.process_buffer }
+      kronos(s)
+      now = -> { bare(s.controls.send(:columns_now, s.controls.devices['KRONOS']).names) }
+      expect(now.()[4]).to eq('attack')
+      run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.jungle_keys) }
+      s.process_buffer
+      expect(s.queued(:lead).map(&:kind)).to eq([:bg])
+      expect(now.()[4]).to eq('attack') # (what plays)
+      130.times { s.process_buffer }
+      expect(s.queued(:lead)).to eq([])
+      expect(now.()[4]).to eq('amp_env/attack')
+    end
+
     it 'keeps the page when the surface leaves DESIGN, and follows a row picked in the inspector' do
       s = session
       run(s) { track(:lead, MB::Sound::L.inst.acid) }
@@ -460,7 +478,7 @@ RSpec.describe('one slot table', :aggregate_failures) do
         s.controls.show_page(:lead, [:filter, 0], 'FILTER', [:"lead/cutoff", *[nil] * 7]) if i == 66
         s.controls.show_page(:lead, [:source, 0], 'SOURCE', [:"lead/glide", *[nil] * 7]) if i == 114
         s.process_buffer
-        wait_until { s.controls.columns_of('KRONOS') } if i == 8 # (the first move at 0.1 s asked for them)
+        expect(wait_until { s.controls.columns_of('KRONOS') }).to be_truthy if i == 8 # (the first move at 0.1 s asked for them)
         look.(s)
       end
       names.each_index { |i| expect(live.map { |v| v[i] }.uniq.length).to be > 3, names[i].to_s }
