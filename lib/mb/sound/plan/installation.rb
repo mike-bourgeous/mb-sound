@@ -266,12 +266,19 @@ module MB
         # fuses the map node and drops this installation; until then the
         # follow is the root's one reader.
         #
-        # A node computed inside a region (a member, or a root elsewhere)
-        # gains a reader that reads it whether or not the region runs
+        # So does a node that a live change puts in another's place (the
+        # inner of two cables on an envelope's time, read through a scaling
+        # node of its own once the outer one is unwired): the old programs
+        # pass it on until the rebuild that reads the new branch lands
+        # (Plan.following?).  Before (two-cables-1), each such unwire
+        # rebuilt every lane on the render thread: 10 ms at 8 voices.
+        #
+        # Otherwise a node computed inside a region (a member, or a root
+        # elsewhere) gains a reader that reads it whether or not the region runs
         # (#note_change): a structural change, as before.
         def branch_added(node)
           r = @region_of&.[](node)
-          if r.nil? || (@transient && @roots.any? { |o| o.equal?(node) })
+          if r.nil? || Plan.following? || (@transient && @roots.any? { |o| o.equal?(node) })
             @branch_generation += 1
             # (a region reading the source itself, the Tee skipped, reads
             # its branch again: Region#refresh_direct)

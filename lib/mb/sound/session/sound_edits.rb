@@ -293,7 +293,9 @@ module MB
               graphs = syn.lane_graphs or next
               graphs.each_with_index do |g, idx|
                 g.each do |node|
-                  next unless node.is_a?(GraphNode::Declared)
+                  # (a voice built with cables on: their map nodes read the
+                  # knob for them, the voice's own parameter is a root below)
+                  next if !node.is_a?(GraphNode::Declared) || (node.is_a?(GraphNode::MapNode) && node.live_cable)
 
                   node.declared.each do |pname, d|
                     next if d.option? || !d.writer

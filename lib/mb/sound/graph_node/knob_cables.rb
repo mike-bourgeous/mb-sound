@@ -127,8 +127,25 @@ module MB
           @cables || []
         end
 
+        # Member cables built for this knob that may still land (for a later
+        # bar): a voice built meanwhile gets their lanes too
+        # (Session::Container#wire_member_cables).
+        def waiting_cables
+          @waiting_cables ? @waiting_cables.keys.select(&:prepared?) : []
+        end
+
+        # Notes that +cable+ waits to land (see #waiting_cables; weakly: one
+        # canceled is simply forgotten).
+        def cable_waiting(cable)
+          (@waiting_cables ||= ObjectSpace::WeakMap.new)[cable] = true
+        end
+
         # Adds +cable+ (a Cable) from the knob's next span on.  Returns it.
         def add_cable(cable)
+          # (before it goes into the voices: two wires of one source for the
+          # same bar)
+          raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if cable(cable.name)
+
           cable.attach! if cable.member? # (its lanes: Knob::MemberCable)
           @lock.synchronize {
             raise ArgumentError, "#{name.inspect} has a cable named #{cable.name.inspect} already" if (@cables || []).any? { |c| c.name == cable.name }

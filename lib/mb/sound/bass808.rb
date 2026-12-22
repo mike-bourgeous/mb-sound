@@ -64,7 +64,7 @@ module MB
       param :drive, 0.5, range: 0.0..1.0, description: 'Drive into the shaper (0: none, 1: 30 dB harder; for :fuzz, how hard it compresses the ring): the harmonics small speakers play'
       param :drive_track, 0.0, range: -24.0..12.0, unit: 'dB', description: 'dB per octave the drive\'s gain gets above E2 (and loses below it): negative drives high notes less'
       param :shaper, :fuzz, range: SHAPERS, description: 'The drive stage: :soft (the 808 kick\'s clipper), :triode (a Chebyshev tube curve: second harmonic), :fold (a wavefolder), :fuzz (a dB-curve fuzz) (read when built)'
-      param :cutoff, 700.0, range: 0.0..20000.0, unit: 'Hz', description: 'A gentle lowpass after the drive stage (12 dB per octave) in Hz; 0 for none'
+      param :cutoff, 700.0, range: 0.0..20000.0, unit: 'Hz', description: 'A gentle lowpass after the drive stage (12 dB per octave) in Hz; 20 kHz for open (the number 0 in code leaves it out)'
       param :tone, 0.5, range: 0.0..1.0, description: 'Brightness of the click (its lowpass, 400 Hz to 6.4 kHz), as the 808 kick\'s tone'
       param :click, 0.5, range: 0.0..4.0, description: 'Level of the click on each strike (1: the 808 kick\'s; 0 none)'
       param :keytrack, 0.0, range: -12.0..12.0, unit: 'dB', description: 'dB per octave each strike gets above E2 (and loses below it): -3 evens out a line spanning octaves, whose high notes sound louder than its low ones'
@@ -111,13 +111,15 @@ module MB
         tags: %i[808 bass distorted dirty drill trap],
         decay: 2.5, punch: 0.8, sweep: 0.05, drive: 0.9, shaper: :fuzz, cutoff: 1800.0, tone: 0.7, click: 1.0, glide: 0.1, level: 0.448
 
+      # (:jungle_808 and :clean_808 open the lowpass at 20 kHz, not 0: a track
+      # makes the setting a knob, and a knob at 0 is a filter at 0 Hz)
       preset :jungle_808, about: 'A melodic jungle 808: a short fall onto each note, then a near-sustained ring for as long as the note, a touch of drive, quick slides across octaves',
         tags: %i[808 bass sub jungle dnb melodic held],
-        decay: 10.0, release: 0.15, glide: 0.06, punch: 0.3, sweep: 0.03, drive: 0.15, shaper: :soft, cutoff: 0.0, tone: 0.6, click: 0.6, keytrack: -3.0, level: 0.463
+        decay: 10.0, release: 0.15, glide: 0.06, punch: 0.3, sweep: 0.03, drive: 0.15, shaper: :soft, cutoff: 20000.0, tone: 0.6, click: 0.6, keytrack: -3.0, level: 0.463
 
       preset :clean_808, about: 'A clean held 808: a gentle fall onto the note, then a near-sustained sine for as long as the note',
         tags: %i[808 bass sub clean held],
-        decay: 12.0, release: 0.2, glide: 0.06, punch: 0.25, sweep: 0.03, drive: 0.0, shaper: :soft, cutoff: 0.0, click: 0.3, level: 0.85
+        decay: 12.0, release: 0.2, glide: 0.06, punch: 0.25, sweep: 0.03, drive: 0.0, shaper: :soft, cutoff: 20000.0, click: 0.3, level: 0.85
 
       module_function
 

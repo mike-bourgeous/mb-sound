@@ -321,6 +321,186 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
     end
   end
 
+  # gc-exact-1: a cable's sources started reading where their stream's
+  # slowest reader was, or where the stream was when the cable was built.
+  # After an unwire the slowest reader was the unwired cable's own until
+  # the garbage collector took it, so the next cable played its source late
+  # by the time between them, or not, depending on when the collector ran
+  # (and the channel pressure node was the old cable's itself); a cable
+  # built for a later bar played late by its wait.
+  describe 'where its sources start reading' do
+    # A line with note velocities and a pressure curve, with
+    # +at+ as #render's; +written+ a word for a cable in the code.
+    def line(count, written: nil, at: {}, voice: nil)
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) {
+        clip = events([0r, 1/4r, 48, 0.75], [1/4r, 1/4r, 52, 0.5], [1/2r, 3/8r, 55, 0.9], length: 1r, controls: {
+          pressure: { points: [[0r, 0.0], [1/8r, 1.0], [5/16r, 0.25], [5/8r, 0.8], [7/8r, 0.0]] },
+        }).loop
+        track(:lead, clip) { |c|
+          c.synth(voices: 2, seed: 3) { |v|
+            cut = written ? v.public_send(written).around(600, 0.5.oct) : 600
+            next voice.(v, cut) if voice
+            v.hz.saw.lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3
+          }
+        }
+        bg :lead
+      }
+      out = count.times.map { |i|
+        at[i]&.call(s)
+        s.process_buffer.first.dup
+      }
+      s.close
+      @sessions.delete(s)
+      out
+    end
+
+    # The largest difference between blocks +a+ and +b+ (a filter keeps
+    # some 1e-5 of what a voice played before its first note after a
+    # landing; a source out of time is 0.01 off).
+    def off(a, b) = a.zip(b).map { |x, y| (x - y).abs.max }.max
+
+    path = :"lead/lp4/cutoff"
+
+    %i[velocity aftertouch].each do |word|
+      it "plays a cable wired again after an unwire the same whether or not the unwired one was collected (#{word})" do
+        wire = ->(s) { run(s) { wire path, word, 0.5.oct } }
+        renders = [true, false].map { |collected|
+          kept = nil
+          line(400, at: {
+            10 => wire,
+            60 => ->(s) {
+              # (what the collector hasn't taken yet)
+              kept = s.knob_named(path).cables.first.lanes.map(&:map) unless collected
+              run(s) { unwire :"#{path}/#{word}" }
+            },
+            140 => ->(s) {
+              GC.start if collected
+              wire.(s)
+            },
+          }).tap { expect(kept).to(collected ? be_nil : be_an(Array)) }
+        }
+        first = renders[0].each_index.find { |i| renders[0][i] != renders[1][i] }
+        expect(first).to be_nil, "differs from block #{first}"
+        # (and in time with its source: the bar after, as written in code;
+        # a bar is 375 blocks)
+        written = line(560, written: word)
+        again = line(560, at: { 10 => wire, 60 => ->(s) { run(s) { unwire :"#{path}/#{word}" } }, 140 => wire })
+        expect(again[380..]).to eq(written[380..])
+        expect(again[70...140]).not_to eq(written[70...140])
+      end
+
+      it "plays a cable wired for a later bar in time with its source from its landing on (#{word})" do
+        # (from bar 3 on: a voice's velocity before its first note after the
+        # landing is the clip's first note's)
+        written = line(960, written: word)
+        later = line(960, at: { 100 => ->(s) { run(s) { at_bar(2) { wire path, word, 0.5.oct } } } })
+        expect(later[200...370]).not_to eq(written[200...370]) # (not landed yet)
+        expect(later[760..]).to eq(written[760..])
+      end
+
+      it "plays a cable undo and redo! took out and brought back in time with its source (#{word})" do
+        written = line(560, written: word)
+        redone = line(560, at: { 10 => ->(s) { run(s) { wire path, word, 0.5.oct } }, 60 => ->(s) { run(s) { undo } }, 140 => ->(s) { run(s) { redo! } } })
+        expect(redone[380..]).to eq(written[380..])
+        expect(redone[70...140]).not_to eq(written[70...140])
+      end
+
+      # (until the unwire's rebuild lands the running plan reads neither
+      # cable, so the second one's first read comes later than its landing:
+      # late by that for good, by as many blocks as the plan worker took)
+      it "plays a cable wired again before the unwire's rebuild has landed in time with its source (#{word})" do
+        written = line(760, written: word)
+        wire = ->(s) { run(s) { wire path, word, 0.5.oct } }
+        at_once = line(760, at: { 10 => wire, 140 => ->(s) { run(s) { undo }; run(s) { redo! } } })
+        # (from block 570: until then a voice may play the velocity its new
+        # node starts at, before its next note)
+        expect(at_once[570..]).to eq(written[570..])
+
+        # (a busy plan worker: it runs nothing from block 140 to 190)
+        MB::Sound::Plan.rebuilds = :background
+        jobs = []
+        most = 0
+        allow(MB::Sound::Plan::Worker).to receive(:submit) { |job| jobs << job }
+        work = ->(_) {
+          most = [most, jobs.length].max
+          jobs.shift(jobs.length).each { |job| MB::Sound::Plan::Worker.send(:run, job) }
+        }
+        at = [*0...140, *190...760].to_h { |i| [i, work] }
+        slow = line(760, at: at.merge(10 => wire, 140 => ->(s) { run(s) { unwire :"#{path}/#{word}" } }, 150 => wire))
+        expect(most).to be > 0
+        expect(slow[570..]).to eq(written[570..])
+      end
+
+      # (the voice's resampler reads the oscillator's notes ahead of the
+      # filter beside it, so the furthest reader isn't where the lane is)
+      it "plays a cable in time with its source on a voice that reads ahead (#{word})" do
+        voice = ->(v, cut) { v.hz.saw.oversample(2).lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3 }
+        written = line(560, written: word, voice: voice)
+        live = line(560, voice: voice, at: { 100 => ->(s) { run(s) { wire path, word, 0.5.oct } } })
+        expect(live[380..]).to eq(written[380..])
+      end
+    end
+
+    # (each asked some reader of the voice's notes where the voice was)
+    {
+      # a click nobody reads after 0.2 s: its trigger stays there
+      'a layer that has ended' => ->(v, cut) { v.hz.saw.lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.3 + v.trigger.ping(3000, decay: 0.01).for(0.2).ringdown * 0.05 },
+      # everything before the filter is read ahead by the resampler
+      'only read-ahead nodes before the filter' => ->(v, cut) { (v.hz.saw * v.amp_env(0.01, 0.1, 0.7, 0.05) * 0.3).oversample(2).lp4(cut) },
+    }.each do |what, voice|
+      it "plays a cable in time on a voice with #{what}" do
+        %i[velocity aftertouch].each do |word|
+          written = line(760, written: word, voice: voice)
+          wire = ->(s) { run(s) { wire path, word, 0.5.oct } }
+          once = line(760, voice: voice, at: { 200 => wire })
+          again = line(760, voice: voice, at: { 60 => wire, 200 => ->(s) { run(s) { unwire :"#{path}/#{word}" }; wire.(s) } })
+          expect(off(once[570..], written[570..])).to be < 1e-4, word.to_s
+          expect(off(again[570..], written[570..])).to be < 1e-4, word.to_s
+        end
+      end
+    end
+
+    # (a rebuild takes over the old Synth's idle bookkeeping, its frame
+    # count with it: a cable on the waiting build caught up by the old
+    # Synth's whole age where it landed, a dropout, and stayed ahead)
+    it 'plays a cable wired while a redefined track waits for its bar in time from the bar on' do
+      redefine = ->(s) {
+        run(s) { track(:lead) { |c| c.synth(voices: 2, seed: 3) { |v| v.hz.saw.lp4(600) * v.amp_env(0.01, 0.1, 0.7, 0.2) * 0.25 } } }
+      }
+      wire = ->(s) { run(s) { wire path, :velocity, 0.5.oct } }
+      read = 0
+      renders = [{ 750 => wire, 800 => redefine }, { 800 => redefine, 850 => wire }].map { |at|
+        line(1700, at: at.merge(1690 => ->(s) {
+          # (the cable's nodes are where the voice is: none ahead)
+          s.knob_named(path).cables.first.lanes.select { |l| l.synth.rendered_lately? }.each { |l|
+            read += 1
+            expect(l.followers.map(&:cursor).uniq).to eq([l.synth.stream_time]) if l.followers.all? { |n| n.cursor > 1 }
+          }
+        }))
+      }
+      expect(read).to be > 0
+      expect(off(renders[1][1500..], renders[0][1500..])).to be < 1e-4
+    end
+
+    it 'plays two cables on one knob, both wired again before the unwires\' rebuild has landed, in time' do
+      both = ->(s) { run(s) { wire path, :velocity, 0.5.oct; wire path, :keytrack, 0.3.oct } }
+      again = ->(s) { run(s) { unwire :"#{path}/velocity"; unwire :"#{path}/keytrack" }; both.(s) }
+      once = line(760, at: { 10 => both })
+      expect(line(760, at: { 10 => both, 140 => again })[570..]).to eq(once[570..])
+    end
+
+    it 'leaves the voice\'s own pressure alone as an aftertouch cable lands' do
+      voice = ->(v, cut) { v.hz.saw.lp4(cut) * v.amp_env(0.01, 0.1, 0.7, 0.2) * (v.pressure * 0.3 + 0.05) }
+      plain = line(200, voice: voice)
+      live = line(200, voice: voice, at: { 80 => ->(s) { run(s) { wire path, :aftertouch, 0.oct } } }) # (the pressure is held at 1 here)
+      expect(live).to eq(plain)
+    end
+  end
+
   # The init voice (presets/init.mbg.rb, written as a track block), whose
   # idle lanes sleep (no lane groups: Synth#skip_lane), unlike #chord's.
   # Knobs fixes 2 (knobs-fx2-exact): under Plan.rebuilds :background a cable
@@ -420,6 +600,196 @@ RSpec.describe(MB::Sound::GraphNode::Knob::MemberCable, :aggregate_failures) do
         expect(k.resting?).to eq(true)
         expect(k.cables.first.lanes.map { |ln| ln.old.follow }.compact).to be_empty
       }
+    end
+  end
+
+  # An envelope's time is scaled by a GM2 controller (CC 72, 73, 75), read
+  # through a Tee's branch: a cable there replaces the scaling, branch and
+  # all, in a voice that was built with the old one (cable-rest-1).
+  describe 'on an envelope time of voices that rest between notes' do
+    # Blocks of two short notes a bar, the decay controller moving in the
+    # rests, with +at+ { block index => proc run at the console }.
+    def rests(voices:, plans: true, count: 1150, at: {}, resting: true)
+      enabled = MB::Sound::Plan.enabled
+      MB::Sound::Plan.enabled = plans
+      MB::Sound.rewind
+      MB::Sound.seed(1)
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) {
+        clip = events([0r, 1/16r, 48, 0.9], [1/2r, 1/16r, 52, 0.4], length: 1r, controls: { cc75: { points: [[0r, 0.5], [1/4r, 0.7], [3/4r, 0.4]] } }).loop
+        track(:lead, clip) { |c|
+          c.synth(voices: voices, seed: 3) { |v|
+            # (the proc keeps the lanes out of lane groups, which never sleep)
+            v.hz.saw.lp4(v.env(0.002, 0.1, 0, 0.05).around(500, 2.oct)).proc { |b| b } * v.amp_env(0.002, 0.15, 0.1, 0.05) * 0.3
+          }
+        }
+        bg :lead
+      }
+      asleep = 0
+      out = count.times.map { |i|
+        if at[i]
+          asleep += 1 if s.container_track(:lead).synths.any? { |y| y.skipped_lanes.length == y.lanes.length }
+          run(s, &at[i])
+        end
+        s.process_buffer.map(&:dup)
+      }
+      expect(asleep).to eq(at.length) if resting # (each in a rest)
+      s.close
+      @sessions.delete(s)
+      out
+    ensure
+      MB::Sound::Plan.enabled = enabled
+    end
+
+    # (before, the first rest after the landing stopped the track:
+    # "BranchDestroyedError: Branch 2 has been destroyed")
+    [[1, true], [3, true], [3, false]].each do |voices, plans|
+      it "plays on, in step with the controller, through wire, unwire, undo, and redo in rests (#{voices == 1 ? 'one voice' : "#{voices} voices"}#{', plans off' unless plans})" do
+        plain = rests(voices: voices, plans: plans)
+        [:"lead/amp_env/decay", :"lead/lp4/cutoff/env/decay"].each do |path|
+          # (a cable whose amount is 0 changes nothing)
+          at = {
+            150 => proc { wire path, :velocity, 0 }, 330 => proc { unwire :"#{path}/velocity" }, 520 => proc { undo }, 710 => proc { redo! },
+            900 => proc { wire path, :aftertouch, 0 },
+          }
+          got = rests(voices: voices, plans: plans, at: at)
+          diff = got.zip(plain).map { |a, b| a.zip(b).map { |x, y| (x - y).abs.max }.max }
+          first = diff.index { |d| d > 0 }
+          expect(first).to be_nil, "#{path}: differs from block #{first}, by #{diff.max} at most"
+        end
+      end
+    end
+
+    # (until the plan's rebuild lands, it reads the controller through the
+    # old branch and nothing reads the new one, which then stayed behind)
+    it 'keeps the controller on time after a cable that landed or left while a note sounds, on one voice' do
+      plain = rests(voices: 1)
+      [190, 194, 202].each do |on|
+        at = { on => proc { wire :"lead/amp_env/decay", :velocity, 0 }, on + 375 => proc { unwire :"lead/amp_env/decay/velocity" } }
+        got = rests(voices: 1, at: at, resting: false)
+        [(on + 100)...(on + 375), (on + 475)...1150].each do |later|
+          expect(later.find { |i| got[i] != plain[i] }).to be_nil, "wired at block #{on}: blocks #{later} differ"
+        end
+      end
+    end
+
+    # (the same with voices that share the controller, every one of them
+    # with the cable: once the old branches were gone, the controller itself
+    # stayed behind, by what of a buffer the voices had slept)
+    it 'keeps the controller on time after a cable that landed as a voice falls asleep inside a buffer, on two voices' do
+      render = ->(at) {
+        MB::Sound.rewind
+        MB::Sound.seed(1)
+        s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 512)
+        @sessions << s
+        run(s) {
+          clip = events(
+            [0r, 1/16r, 48, 0.9], [3/16r, 1/16r, 72, 0.4], [1/2r, 1/16r, 50, 0.4], [9/16r, 1/16r, 74, 0.6], length: 1r,
+            controls: { cc75: { points: [[0r, 0.5], [1/4r, 0.8], [3/4r, 0.3]] }, cc74: { points: [[0r, 0.2], [1/2r, 0.8]] }, pressure: { points: [[0r, 0.0], [7/16r, 0.9], [5/8r, 0.1]] } }
+          ).loop
+          track(:lead, clip) { |c|
+            c.synth(voices: 2) { |v|
+              (v.hz.saw.proc { |b| b }.lp4(v.cc(74).at(300..3000), resonance: 0.3) * (v.mod * 0.2 + 0.5) * v.amp_env(0.001, 0.1, 0.0, 0.05) * v.pressure.at(0.2..0.4)).pan(v.mod * 0.5)
+            }
+          }
+          bg :lead
+        }
+        out = 470.times.map { |i|
+          run(s) { wire :"lead/amp_env/decay", :velocity, 0 } if i == at
+          s.process_buffer[0].dup
+        }
+        s.close
+        @sessions.delete(s)
+        out
+      }
+      plain = render.call(nil)
+      [95, 140, 164].each do |at|
+        got = render.call(at)
+        first = (187...470).find { |i| (got[i] - plain[i]).abs.max > 1e-4 }
+        expect(first).to be_nil, "wired at block #{at}: differs from block #{first}"
+      end
+    end
+
+    # (a cable's own branches stayed on the list of what a sleeping voice
+    # reads once it was unwired: about four seconds on, "Read of Branch 4
+    # of 8" overflowed its Tee and stopped the track; and an envelope's
+    # sustain or a filter's drive, read through a Tee, kept the unwired
+    # cable's nodes, so a second wire found no voice reading the knob)
+    it 'plays on for seconds after every knob of the voice was wired, unwired, and wired again' do
+      [1, 2].each do |voices|
+        plain = rests(voices: voices, count: 1700)
+        knobs = %w[lp4/cutoff lp4/resonance lp4/drive lp4/cutoff/env/attack lp4/cutoff/env/sustain amp_env/attack amp_env/decay amp_env/sustain amp_env/release].map { |k| :"lead/#{k}" }
+        each = ->(&block) { proc { knobs.each { |k| instance_exec(k, &block) } } }
+        got = rests(voices: voices, count: 1700, at: {
+          150 => each.call { |k| wire k, :aftertouch, k.to_s.end_with?('cutoff') ? 0.oct : 0 },
+          330 => each.call { |k| unwire :"#{k}/aftertouch" },
+          520 => each.call { |k| wire k, :aftertouch, k.to_s.end_with?('cutoff') ? 0.oct : 0 },
+        })
+        diff = got.zip(plain).map { |a, b| a.zip(b).map { |x, y| (x - y).abs.max }.max }
+        first = diff.index { |d| d > 1e-6 }
+        expect(first).to be_nil, "#{voices} voices: differs from block #{first}, by #{diff.max} at most"
+      end
+    end
+
+    # (on trunk the sleeping voices never read the pressure they share with
+    # the one that plays, so it overflowed their branches of its Tee)
+    it 'plays an aftertouch cable while one voice holds a note and the others sleep through it, plans off' do
+      enabled = MB::Sound::Plan.enabled
+      MB::Sound::Plan.enabled = false
+      MB::Sound.rewind
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 256)
+      @sessions << s
+      run(s) {
+        clip = events([0r, 5/8r, 48, 0.9], [1/16r, 1/16r, 60, 0.5], [1/8r, 1/16r, 64, 0.5], [13/16r, 1/16r, 60, 0.5], length: 1r, controls: { pressure: { points: [[0r, 0.0], [1/2r, 0.5], [7/8r, 0.1]] } }).loop
+        track(:lead, clip) { |c| c.synth(voices: 3) { |v| v.hz.saw.proc { |b| b }.lp4(700) * v.amp_env(0.002, 0.1, 0.5, 0.05) * 0.3 } }
+        bg :lead
+      }
+      out = 900.times.map { |i|
+        run(s) { wire :"lead/lp4/cutoff", :aftertouch, 0.3.oct } if i == 100
+        s.process_buffer[0].dup
+      }
+      expect(out[750..770].map { |b| b.abs.max }.max).to be > 0.05
+    ensure
+      MB::Sound::Plan.enabled = enabled
+    end
+
+    # (a build finds its lanes' graphs, plans them, and only then what they
+    # read asleep; a cable may land in between, from another thread)
+    it 'keeps up with a change that lands while the voices are being built' do
+      play = ->(late) {
+        MB::Sound.rewind
+        clip = MB::Sound.events([0r, 1/16r, 48, 0.9], [1/2r, 1/16r, 52, 0.4], length: 1r, controls: { cc75: { points: [[0r, 0.5], [1/4r, 0.7], [3/4r, 0.4]] } }).loop
+        envs = []
+        if late
+          allow_any_instance_of(MB::Sound::Synth).to receive(:setup_idle_skipping).and_wrap_original { |m, *args|
+            envs.each_with_index { |e, i| m.receiver.rewire_lane(i, e) { e.decay = 0.25 } }
+            m.call(*args)
+          }
+        end
+        syn = clip.synth(voices: 2, spares: 0) { |v|
+          envs << (e = v.amp_env(0.002, late ? 0.1 : 0.25, 0, 0.05))
+          v.hz.saw.proc { |b| b }.lp4(v.env(0.002, 0.1, 0, 0.05).around(500, 2.oct)) * e
+        }
+        out = 1000.times.map { syn.sample(256).dup }
+        [out, syn.skipped_lanes.length]
+      }
+      # (plans hand the lanes the controllers they share themselves)
+      enabled = MB::Sound::Plan.enabled
+      MB::Sound::Plan.enabled = false
+      late, asleep = play.call(true)
+      expect(asleep).to eq(2)
+      expect(late).to eq(play.call(false)[0])
+    ensure
+      MB::Sound::Plan.enabled = enabled
+    end
+
+    it 'plays a new instrument swapped in while a cable is on' do
+      swap = proc { track(:lead) { |c| c.synth(voices: 1) { |v| v.hz.square.proc { |b| b } * v.amp_env(0.002, 0.15, 0.1, 0.05) * 0.2 } } }
+      out = rests(voices: 1, at: { 150 => proc { wire :"lead/amp_env/decay", :velocity, 0.2 }, 330 => swap })
+      peak = ->(range) { out[range].flatten(1).map { |c| c.abs.max }.max }
+      expect(peak.(930..960)).to be > 0.01
+      expect(peak.(1120..1149)).to be > 0.01
     end
   end
 end

@@ -195,6 +195,7 @@ module MB
           @label = name
           @synth = nil
           @lane = nil
+          @followers = nil # (#follow)
           @reason = 'not in a Synth lane'
           @analysis = nil
           @asleep = false
@@ -242,6 +243,23 @@ module MB
         # True while the sub-lane is asleep.
         def asleep?
           @asleep
+        end
+
+        # True if +node+ is one of the nodes that pause with the sub-lane.
+        def pauses?(node)
+          !!@analysis&.[](:nodes)&.any? { |n| n.equal?(node) }
+        end
+
+        # Used by Synth#follow_lane: +nodes+, the sources of a live cable on
+        # a node that pauses with the sub-lane, are read by it alone, and
+        # move on while it sleeps as its own Notes nodes do.
+        def follow(nodes)
+          @followers = [*@followers, *nodes].uniq(&:__id__)
+        end
+
+        # Lets +nodes+ go (see #follow).
+        def unfollow(nodes)
+          @followers = @followers&.reject { |n| nodes.any? { |x| x.equal?(n) } }
         end
 
         # True if the sub-lane may skip (attached to a Synth lane and no
@@ -316,6 +334,8 @@ module MB
         # See #attach.
         def analyze
           catch_up_random(@analysis) if @analysis # (the frames slept so far go to the nodes that slept them)
+          # (a live cable that landed or left may be why it looks again)
+          @lane_graph = @synth.rewired_graph(@lane.index) || @lane_graph
           # (before reading the Tees' branches)
           watch = BranchWatch.new(GraphNode.graph(self, include_tees: true).select { |n| n.is_a?(Tee) })
           lane_set = {}.compare_by_identity
@@ -367,7 +387,7 @@ module MB
           @analysis = {
             watch: watch,
             nodes: nodes,
-            advance: own,
+            advance: @followers ? own.reject { |n| @followers.any? { |f| f.equal?(n) } } : own, # (see #follow)
             branches: branches,
             envelopes: nodes.select { |n| n.is_a?(MB::Sound::Notes::NoteEnvelope) },
             idle: idle,
@@ -540,6 +560,7 @@ module MB
             next if shared&.shared_node?(n)
             n.advance(count)
           end
+          @followers&.each { |n| n.advance(count) }
           # (idle envelopes catch up at the wake: their stream time only
           # answers questions about sounding envelopes; see #catch_up)
           @env_lag += count

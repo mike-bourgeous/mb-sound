@@ -550,9 +550,13 @@ module MB
               next if d.option? || !d.writer
 
               kn = GraphNode::Declared.knob_of(node.declared_value(pname)) or next
-              kn.cables.each do |cb|
+              at = [node, pname, synth.lanes[idx], synth.sample_rate, synth]
+              waiting = kn.waiting_cables
+              # (one that lands meanwhile is attached by now)
+              late = waiting.reject { |cb| cb.prepare_more(*at) }
+              (kn.cables + late).uniq.each do |cb|
                 # (a second cable on the knob goes inside the first's map node: MemberCable#place)
-                cb.add_lane(node, pname, synth.lanes[idx], synth.sample_rate, synth) if cb.member? && cb.attached?
+                cb.add_lane(*at) if cb.member? && cb.attached? && !(waiting - late).include?(cb)
               end
             end
           end

@@ -203,6 +203,15 @@ RSpec.describe(MB::Sound::Notes) do
       expect(a.gate).to equal(a.gate)
     end
 
+    it 'are an instance\'s own with #own_controls' do
+      stream = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.bend(0.5)))
+      a = MB::Sound::Notes.new(stream)
+      b = MB::Sound::Notes.new(stream).own_controls
+      expect(b.pressure).to equal(b.pressure)
+      expect(b.pressure).not_to equal(a.pressure)
+      expect(b.pressure.stream).to equal(a.pressure.stream)
+    end
+
     it 'share nodes with the control parent of a lane stream' do
       root = MB::Sound::MIDI::Stream.new(MIDIListSource.new(ev.bend(0.5)))
       lane_source = Class.new(MIDIListSource) {
@@ -826,6 +835,26 @@ RSpec.describe(MB::Sound::Notes) do
       g = clip_notes(clip.loop).gate
       100.times { expect(g.sample(800)).not_to eq(nil) }
       expect(g.ended?).to eq(false)
+    end
+  end
+
+  # (a live cable's nodes, built ahead, as the cable lands; gc-exact-1)
+  describe 'a node joining at a stream time (Node#join)' do
+    let(:source) {
+      Class.new(MIDIListSource) { attr_accessor :first_note }.new(
+        ev.note_on(60, 0.25, time: 0), ev.note_on(64, 0.5, time: 1/10r), ev.note_on(67, 0.75, time: 2/10r), ev.cc(99, 0, time: 1000r)
+      )
+    }
+    let(:notes) { MB::Sound::Notes.new(source, sustain: false) }
+
+    it 'reads from there, starting at the first note the stream has now' do
+      source.first_note = ev.note_on(50, 0.125)
+      vel, num = notes.velocity, notes.number
+      source.first_note = ev.note_on(52, 1.0)
+      [vel, num].each { |n| n.join(15/100r) }
+      expect([vel.sample(480)[0], num.sample(480)[0]]).to eq([1, 52])
+      expect(vel.cursor).to eq(16/100r)
+      expect([vel.sample(4800)[-1], num.sample(4800)[-1]]).to eq([0.75, 67])
     end
   end
 

@@ -186,9 +186,13 @@ module MB
         # The row clips, keyed by name.
         attr_reader :rows
 
-        # Row names of the clips kits were made with (weakly held), for
-        # Session#swap with a Kit (see .row_name).
-        ROW_NAMES = ObjectSpace::WeakMap.new
+        # Row names of the clips kits were made with (the clips weakly
+        # held), for Session#swap with a Kit (see .row_name).  A WeakKeyMap,
+        # which holds its values: a WeakMap lost a name made at run time (an
+        # imported kit's `"china".to_sym`; code's own Symbols are never
+        # collected) once the kit itself was gone, so which rows a swap
+        # found depended on when the garbage collector ran (gc-exact-1).
+        ROW_NAMES = ObjectSpace::WeakKeyMap.new
 
         # The row name +clip+ had in the last Kit made with it, or nil.
         def self.row_name(clip)

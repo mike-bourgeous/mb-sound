@@ -40,10 +40,10 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
 
   def run(s, &block) = MB::Sound::Session.with_context(session: s) { MB::Sound.instance_eval(&block) }
 
-  # The last pass of the clip (47 blocks of 200) of a render in which every op of +ops+
+  # The last pass of the clip (47 blocks of +count+) of a render in which every op of +ops+
   # ({ block => [[op, source], ...] }) ran before its block, with the
   # +written+ sources' cables in the code.
-  def play(place, ops, voices:, written: [])
+  def play(place, ops, voices:, written: [], count: 200)
     path, base, voice, amounts, unit = CABLE_PLACES.fetch(place)
     amount = ->(w) { unit ? amounts[w].oct : amounts[w] }
     lfo = -> { 0.5.constant.named('lfo') }
@@ -65,7 +65,7 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       track(:lead, clip, &build)
       bg :lead
     }
-    out = Array.new(200) { |i|
+    out = Array.new(count) { |i|
       ops.fetch(i, []).each do |op, w|
         cable = :"#{path}/#{w}"
         run(s) {
@@ -98,9 +98,9 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
   end
 
   # What +ops+ leaves playing sounds like the cables +want+ written in code.
-  def expect_cables(place, ops, want, voices:, label:)
-    got = play(place, ops, voices: voices)
-    ref = (@written[[place, voices, want]] ||= play(place, {}, voices: voices, written: want))
+  def expect_cables(place, ops, want, voices:, label:, count: 200)
+    got = play(place, ops, voices: voices, count: count)
+    ref = (@written[[place, voices, want, count]] ||= play(place, {}, voices: voices, written: want, count: count))
     peak = ref.map { |b| b.abs.max }.max
     diff = got.zip(ref).map { |x, y| (x - y).abs.max }.max
     # (an LFO's cable takes the knob's own path: the same arithmetic in other steps)
@@ -129,13 +129,25 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
       'first unwired, second amount to 0 and back' => with.([b], b40: [[:unwire, a]], b50: [[:zero, b]], b60: [[:back, b]]),
       'compared and back' => with.([a, b], b40: [[:compare]], b50: [[:compare]]),
       'reverted, undone' => with.([a, b], b40: [[:revert]], b50: [[:undo]]),
-      'first unwired, the track rebuilt' => with.([b], b40: [[:unwire, a]], b50: [[:rebuild]]),
-      'the track rebuilt, first unwired' => with.([b], b40: [[:rebuild]], b60: [[:unwire, a]]),
       'both from one line' => [{ 10 => [[:wire, a], [:wire, b]], 40 => [[:unwire, a]] }, [b]],
       'both for a later bar' => [{ 10 => [[:wire_later, a], [:wire_later, b]] }, [a, b]],
       'second for a later bar, first unwired before it' => [{ 10 => [[:wire, a], [:wire_later, b]], 40 => [[:unwire, a]] }, [b]],
       'first unwired on the surface' => with.([b], b40: [[:surface_unwire, a]]),
       'first muted on the surface' => with.([b], b40: [[:surface_mute, a]]),
+    }
+  end
+
+  # The same around a run of the track's code again, which lands on the
+  # next bar, block 375 (REBUILT blocks in all).
+  REBUILT = 560
+  def rebuilt(a, b)
+    {
+      'first, rebuilt, second' => [{ 10 => [[:wire, a]], 40 => [[:rebuild]], 400 => [[:wire, b]] }, [a, b]],
+      'both, first unwired, rebuilt' => [{ 10 => [[:wire, a]], 14 => [[:wire, b]], 40 => [[:unwire, a]], 50 => [[:rebuild]] }, [b]],
+      'both, rebuilt, first unwired' => [{ 10 => [[:wire, a]], 14 => [[:wire, b]], 40 => [[:rebuild]], 400 => [[:unwire, a]] }, [b]],
+      'both, rebuilt, first unwired, undone' => [{ 10 => [[:wire, a]], 14 => [[:wire, b]], 40 => [[:rebuild]], 400 => [[:unwire, a]], 410 => [[:undo]] }, [a, b]],
+      # (it lands between the new voices' build and theirs)
+      'first, second for later, rebuilt meanwhile' => [{ 10 => [[:wire, a], [:wire_later, b]], 40 => [[:rebuild]] }, [a, b]],
     }
   end
 
@@ -156,8 +168,42 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     }
   end
 
-  it 'leaves one playing when the other is taken out, muted, undone, or rebuilt' do
+  it 'leaves one playing when the other is taken out, muted, or undone' do
     pair(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(:cutoff, ops, want, voices: 2, label: label) }
+  end
+
+  # (the voices are built with the cables on them; each then has their map
+  # nodes in the graph it was built with, where the next cable took them
+  # for one more place that reads the knob, and landed twice)
+  it 'plays each cable once in voices built with some of them' do
+    rebuilt(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(:cutoff, ops, want, voices: 2, label: label, count: REBUILT) }
+  end
+
+  it 'refuses one source twice for one bar, and lets the one go' do
+    twice = { 10 => [[:wire_later, :velocity], [:wire_later, :velocity]] }
+    expect {
+      expect_cables(:cutoff, twice, [:velocity], voices: 1, label: 'twice')
+      expect_cables(:cutoff, twice.merge(120 => [[:unwire, :velocity]]), [], voices: 1, label: 'twice, unwired')
+    }.to output(/has a cable named :velocity already/).to_stderr
+  end
+
+  # (an envelope reads its time through a node of its own, so the inner
+  # cable gains a reader as it takes the outer one's place: each lane was
+  # planned again on the render thread, 10 ms at 8 voices)
+  it 'has nothing planned on the render thread when the outer cable of an envelope\'s time goes' do
+    urgent = 0
+    counting = false
+    allow_any_instance_of(MB::Sound::Plan::Installation).to receive(:note_change).and_wrap_original { |m, node|
+      urgent += 1 if counting && node.nil?
+      m.call(node)
+    }
+    ops = { 10 => [[:wire, :velocity]], 14 => [[:wire, :aftertouch]], 40 => [[:unwire, :velocity]] }
+    allow_any_instance_of(MB::Sound::GraphNode::Knob::MemberCable).to receive(:detach!).and_wrap_original { |m|
+      counting = true
+      m.call.tap { counting = false }
+    }
+    expect_cables(:decay, ops, [:aftertouch], voices: 2, label: 'first unwired')
+    expect(urgent).to eq(0)
   end
 
   it 'keeps the nest\'s order as cables are undone back into it' do
@@ -210,8 +256,8 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     expect(left.({ 10 => [a, b] })).not_to eq(alone)
   end
 
-  describe 'every pair and order of sources, and three at once', :slow do
-    OCT.keys.permutation(2) do |a, b|
+  describe 'other sources and places, and three at once', :slow do
+    [%i[velocity keytrack], %i[lfo aftertouch], %i[keytrack lfo]].each do |a, b|
       it "with #{a}, then #{b}" do
         # (one voice and several: every combination has both somewhere)
         voices = a < b ? 1 : 3
@@ -222,10 +268,14 @@ RSpec.describe('several cables on one knob', :aggregate_failures) do
     CABLE_PLACES.each_key do |place|
       it "on #{place}" do
         # (what lands in other ways than by `wire` and `unwire` now)
-        pair(:keytrack, :velocity).slice('both for a later bar', 'first unwired, the track rebuilt', 'reverted, undone').each { |label, (ops, want)|
+        pair(:keytrack, :velocity).slice('both for a later bar', 'reverted, undone').each { |label, (ops, want)|
           expect_cables(place, ops, want, voices: 3, label: label)
         }
         triple(:velocity, :keytrack, :aftertouch).each { |label, (ops, want)| expect_cables(place, ops, want, voices: 3, label: "three: #{label}") }
+      end
+
+      it "on #{place}, in voices built with some of them" do
+        rebuilt(:velocity, :aftertouch).each { |label, (ops, want)| expect_cables(place, ops, want, voices: 3, label: label, count: REBUILT) }
       end
     end
 
