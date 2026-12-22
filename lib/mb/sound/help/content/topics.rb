@@ -2409,7 +2409,7 @@ module MB
         track's name); `roles: { ribbon: :panel }` re-roles a control.  A
         set binding (`learn`, `assign`) wins over the sound's own `cc:`,
         which wins over a device's columns: one move turns one thing.  On
-        the BCF2000 `learn :x` then a fader or encoder (columns 1-7)
+        the BCF2000 `learn :x` then a fader or encoder (in PERFORM and MIX columns 1-7)
         binds it, and that column shows and turns :x from then on.  The
         KRONOS profile is his External Setup 126, made for mb-sound (not
         yet seen in a take): knobs 1-8 send cc 22-29; sliders 1-8 cc 14,
