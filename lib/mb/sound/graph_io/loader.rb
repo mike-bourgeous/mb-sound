@@ -454,10 +454,10 @@ module MB
         def legacy_osc_levels
           @document.params.each do |name, spec|
             next unless spec[:knob]
-            owner, leaf = name.to_s.split('/', 2)
-            next unless leaf == 'mix' && owner
-            l1 = :"#{owner}/level1"
-            l2 = :"#{owner}/level2"
+            nm = Session::Name[name]
+            next unless nm.parts.length == 2 && nm.leaf.to_s == 'mix'
+            l1 = Session::Name.join(nm.owner, :level1)
+            l2 = Session::Name.join(nm.owner, :level2)
             next if @document.params.key?(l1) || @document.params.key?(l2)
             next unless (m = @session.knob_named(name)) && @session.knob_named(l1) && @session.knob_named(l2)
 
