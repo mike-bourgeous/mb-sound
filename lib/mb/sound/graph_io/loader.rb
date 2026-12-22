@@ -449,6 +449,8 @@ module MB
             legacy_osc_levels if @legacy_paths
             @reopened&.each(&:list_unplaced!)
           end
+          # (a set saved without a track says so again: SetWriter#left_out_lines)
+          @comments.each { |_, text| puts "#{@label}: #{text.delete_prefix('# ')}" if text.start_with?('# LEFT OUT: track ') }
           @document.knob_nodes = @knob_nodes
           @document.session = @session
           @loaded = true
