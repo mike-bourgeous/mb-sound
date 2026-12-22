@@ -315,9 +315,65 @@ RSpec.describe('one slot table', :aggregate_failures) do
       expect(front(:felt_piano, :filter).first).to eq(%w[felt felt])
     end
 
-    it "leaves an envelope's columns to its stages: ghost_voice's variant is on FILTER's front, not on attack and release" do
-      expect(front(:ghost_voice, :amp).compact.map(&:first)).not_to include('variant')
-      expect(front(:ghost_voice, :filter).compact.map(&:first)).to include('variant')
+    # (a bind names its knob :"lead/cutoff", as an instrument's param is)
+    it 'moves no filter to another fader when a bind or a typed knob is called cutoff' do
+      s = session
+      saw = proc { |v| v.hz.unison(3, spread: 1).saw.lp4(2000) * v.amp_env }
+      run(s) { track(:lead) { |c| c.synth(voices: 2, &saw).hp1(100) }; bg(:lead, seq(MB::Sound::C3).n4.loop) }
+      3.times { s.process_buffer }
+      before = table(s)
+      expect(before[:filter][0].first(2)).to eq(%w[lp4/cutoff lp4/resonance])
+      expect(before[:fx][0][0]).to end_with('/cutoff')
+
+      run(s) { bind(:lead, hp1: :cutoff) }
+      130.times { s.process_buffer }
+      expect(table(s)[:filter]).to eq(before[:filter])
+      expect(table(s)[:fx][0][0]).to eq('cutoff')
+
+      run(s) { track(:lead) { |c| c.synth(voices: 2, &saw).hp1(knob(:"lead/cutoff", 120, range: 20..5000)) } }
+      130.times { s.process_buffer }
+      expect(table(s)[:filter]).to eq(before[:filter])
+    end
+
+    it "leaves a filter after the amp that another track's cutoff turns on FX" do
+      s = session
+      run(s) { track(:lead) { |c| (c.synth(voices: 2) { |v| v.hz.saw * v.amp_env }).lp4(knob(:"bass/cutoff", 800, range: 100..5000)) }; bg(:lead, seq(MB::Sound::C3).n4.loop) }
+      3.times { s.process_buffer }
+      expect(table(s)).not_to include(:filter)
+      expect(table(s)[:fx][0][0]).to eq('bass/cutoff')
+    end
+
+    # (as if an instrument declared the cutoff: no shipped one is made so)
+    it 'finds the filter an instrument\'s cutoff sets through smoothing, and one before the amp before an echo\'s' do
+      sections = lambda do |patch|
+        s = session
+        run(s) { track(:lead) { |c| patch.call(c, knob(:"lead/cutoff", 800, range: 100..5000)) }; bg(:lead, seq(MB::Sound::C3).n4.loop) }
+        3.times { s.process_buffer }
+        inspect = MB::Sound::UI::Inspect
+        roots = inspect.roots(run(s) { MB::Sound::Session.current.ui_graphs[:lead] })
+        inspect.walk(roots, cutoff: :"lead/cutoff")[:nodes].filter_map { |n| [n.label, n.section] if n.label.match?(/lp4|lowpass/) }
+      end
+      expect(sections.(->(c, k) { (c.synth(voices: 2) { |v| v.hz.saw * v.amp_env }).lp4(k.smooth(0.1)) })).to eq([['lp4', :filter]])
+      echo = sections.(->(c, k) { (c.synth(voices: 2) { |v| v.hz.saw.lp4(v.env(0.01, 0.1, 0.5, 0.1) * k + 100) * v.amp_env }).delay(0.2, feedback: 0.4) { |x| x.lp1(k) } })
+      expect(echo.map(&:last)).to contain_exactly(:filter, :fx)
+      expect(echo).to include(['lp4', :filter])
+    end
+
+    it 'keeps a stage on its column, called by its knob, when the code multiplies that by another' do
+      s = session
+      run(s) do
+        kn = ->(n, v, r) { knob(:"lead/#{n}", v, range: r) }
+        track(:lead) { |c| c.synth(voices: 2) { |v| v.hz.saw * v.env(0.01, kn[:length, 0.3, 0.1..2] * kn[:bite, 1.0, 0.1..3], 0.3, kn[:tail, 0.3, 0.1..2] * kn[:bite, 1.0, 0.1..3]) } }
+        bg(:lead, seq(MB::Sound::C3).n4.loop)
+      end
+      3.times { s.process_buffer }
+      expect(info(s).slots.pages[:amp][0].slots.values_at(5, 7).map(&:label)).to eq(%w[length tail])
+    end
+
+    it "calls an envelope's column so too: ghost_voice's variant, in its attack and its release" do
+      columns = front(:ghost_voice, :amp)
+      expect(columns.values_at(4, 7)).to eq([%w[variant variant]] * 2)
+      expect(columns[5].last).to eq('decay')
     end
   end
 

@@ -250,7 +250,8 @@ module MB
             roots = Inspect.roots(graph)
             entry = @cache[track]
             unless entry && entry[:roots].length == roots.length && entry[:roots].zip(roots).all? { |a, b| a.equal?(b) }
-              entry = @cache[track] = { roots: roots, **Inspect.shared_walk(roots) }
+              cutoff = cutoff_of(session, track, idle)
+              entry = @cache[track] = { roots: roots, cutoff: cutoff, **Inspect.shared_walk(roots, cutoff: cutoff) }
             end
             @cache.select! { |k, _| tracks.include?(k) }
 
@@ -424,6 +425,28 @@ module MB
             nil
           end
 
+          # The name of the knob that the instrument track +track+ plays
+          # declares as its `cutoff`, or nil (Classify.own_filters).  While
+          # another sound waits for its launch point the track's patch is that
+          # one: then the knob of that name there is.
+          def cutoff_of(session, track, idle)
+            return nil unless session.respond_to?(:arrangement) && session.respond_to?(:knob_named)
+
+            name = Session::Name.join(track, 'cutoff').to_sym
+            if !idle && waiting?(session, track)
+              return name if (k = session.knob_named(name)) && !Settings.inner?(k)
+            elsif Arrangement::InstrumentPatch.entry_of(session.arrangement.tracks[track]&.patch)&.params&.key?(:cutoff)
+              return name
+            end
+            nil
+          rescue StandardError
+            nil
+          end
+
+          # True while another sound waits for track +track+'s launch point: a
+          # new patch, or one an undo or redo brings back (:restore).
+          def waiting?(session, track) = session.queued(track).any? { |e| e.kind == :bg || e.kind == :restore }
+
           # +nodes+ (frozen NodeInfos of +entry+'s graph) with their
           # entries (see #entries_of), the knobs' values and the touched
           # marks read again.
@@ -454,17 +477,15 @@ module MB
             n = session.knob_generation
             hit = entry[:slots]
             unless hit && hit[0].equal?(entry[:entries]) && hit[1] == n && hit[2] == info.insert_knobs
-              # (another sound waiting for its launch point, a new patch or
-              # one an undo or redo brings back (:restore): the graph
-              # playing keeps the places it has, and the other one's knobs,
-              # made already, get theirs once it plays)
-              waiting = !info.idle && session.queued(track).any? { |e| e.kind == :bg || e.kind == :restore }
+              # (the graph playing keeps the places it has, and the other
+              # one's knobs, made already, get theirs once it plays)
+              waiting = !info.idle && waiting?(session, track)
               if !waiting || hit.nil?
                 patch = session.arrangement.tracks[track]&.patch
                 source = waiting ? nil : Arrangement::InstrumentPatch.entry_of(patch)
                 instrument = source&.head_path&.to_s
                 hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings], part_voices: entry[:part_voices],
-                                                                                      params: source&.params&.keys || [], instrument: instrument, graph: entry[:roots][0].object_id, own: !waiting)]
+                                                                                      params: source&.params&.keys || [], instrument: instrument, graph: entry[:roots][0].object_id, own: !waiting, cutoff: entry[:cutoff])]
                 entry[:slots] = hit unless waiting
               end
             end
@@ -936,8 +957,9 @@ module MB
         # row's first node, +groups+ its copies, +extras+ the knobs read
         # only through hidden arithmetic that join the row ([[param,
         # reader], ...]).
-        def walk(roots)
-          cls = Classify.call(roots)
+        # +cutoff+ as Classify.call has it.
+        def walk(roots, cutoff: nil)
+          cls = Classify.call(roots, cutoff: cutoff)
           knobs = []
           readers = {}
           cls.plumbing.each do |_, n|
@@ -1077,17 +1099,17 @@ module MB
         # its screen does, and a control surface's DESIGN (50 ms each for
         # jungle_keys).  Held weakly, by the graph and by the gatherers that
         # show it.
-        def shared_walk(roots)
+        def shared_walk(roots, cutoff: nil)
           return walk(roots) if roots.empty?
 
           WALK_LOCK.synchronize {
             now = MB::U.clock_now
             count = GraphNode.structure_changes
             hit = WALKS[roots.first]
-            next refreshed(hit.result) if hit && now - hit.at < WALK_KEPT && hit.count == count && hit.roots.length == roots.length && hit.roots.zip(roots).all? { |a, b| a.equal?(b) }
+            next refreshed(hit.result) if hit && now - hit.at < WALK_KEPT && hit.count == count && hit.cutoff == cutoff && hit.roots.length == roots.length && hit.roots.zip(roots).all? { |a, b| a.equal?(b) }
 
-            result = walk(roots)
-            WALKS[roots.first] = result[:kept] = Walk.new(roots, now, count, result)
+            result = walk(roots, cutoff: cutoff)
+            WALKS[roots.first] = result[:kept] = Walk.new(roots, now, count, result, cutoff)
             result
           }
         end
@@ -1102,7 +1124,7 @@ module MB
         WALK_KEPT = 1.0
         WALK_LOCK = Mutex.new
         WALKS = ObjectSpace::WeakMap.new # { a graph's first root => Walk }
-        Walk = Struct.new(:roots, :at, :count, :result)
+        Walk = Struct.new(:roots, :at, :count, :result, :cutoff)
         private_constant :WALK_KEPT, :WALK_LOCK, :WALKS, :Walk
 
         # Params the sound panes leave out while a node feeds them (note

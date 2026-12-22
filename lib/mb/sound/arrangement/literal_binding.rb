@@ -219,19 +219,28 @@ module MB
         def bundle_calls(node)
           out = []
           c = call_of(node)
-          while c && (r = c.receiver) && (!r.is_a?(GraphNode) || waiting_call(c)) && (rc = own_call_of(r)) && !out.any? { |x| x.equal?(rc) }
+          while c && (r = c.receiver) && (!r.is_a?(GraphNode) || wave_call?(c)) && (rc = own_call_of(r)) && !out.any? { |x| x.equal?(rc) }
             out << rc
             c = rc
           end
           out
         end
 
-        # The `unison` call whose copies +call+ gave their wave
-        # (`v.hz.unison(3, detune: 0.12).saw`: the unison waits for it), which
-        # takes the unison's own numbers; nil for any other call.
+        # The `unison` call behind +call+, one of the wave calls a unison
+        # given without a block waits for (`v.hz.unison(3, detune: 0.12).saw`,
+        # `.square.pwm(0.3).at(0.5)`): it takes the unison's own numbers.  Nil
+        # for any other call, an effect on a unison that plays as saws too.
         def waiting_call(call)
+          return nil unless wave_call?(call)
+
+          call = own_call_of(call.receiver) while wave_call?(call)
+          call
+        end
+
+        # True if +call+ gave a waiting unison its wave, or set one it had.
+        def wave_call?(call)
           r = call&.receiver
-          own_call_of(r) if r.is_a?(MB::Sound::Unison::Pending) || r.is_a?(MB::Sound::Unison::PendingChannels)
+          (r.is_a?(MB::Sound::Unison::Pending) || r.is_a?(MB::Sound::Unison::PendingChannels)) && r.wave_call?(call.name)
         end
 
         # The recorded calls of +node+: the call that made it, then its
@@ -555,6 +564,9 @@ module MB
           call = call_of(node) or return []
           names = positional_names(call) || []
           out = call.args.each_with_index.filter_map { |v, i| names[i] && [names[i], v] } + call.kwargs.to_a
+          # (a waiting unison's: the wave's call made its mixer)
+          w = waiting_call(call)
+          out += literals_of_call(w).reject { |n, _| out.any? { |x, _| x == n } } if w
           if (segs = segment_list(call))
             segs.each_with_index { |row, i| out << [:"t#{i + 1}_curve", row[2]] if row.is_a?(Array) && row.length > 2 }
           end

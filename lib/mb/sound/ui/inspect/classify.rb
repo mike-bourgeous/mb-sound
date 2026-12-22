@@ -274,7 +274,9 @@ module MB
           end
 
           # Classifies graph +roots+ (Inspect.roots of a player's input).
-          def call(roots)
+          # +cutoff+: the name of the knob the track's instrument declares as
+          # its `cutoff`, if it does (see .own_filters).
+          def call(roots, cutoff: nil)
             all = walk(roots)
             edges = {}
             all.each { |n| edges[n.__id__] = ins(n) }
@@ -367,7 +369,8 @@ module MB
             unfit = []
             found = [] # [node, section, what]
             hide = ->(n, why) { hidden[why] += 1; plumbing << [why, n] }
-            after = ->(n) { post[n.__id__] && !own_cutoff?(n, edge) } # (a filter after the amp is an effect, but the sound's own)
+            mine = own_filters(all, cutoff, signal, post, edge)
+            after = ->(n) { post[n.__id__] && !mine[n.__id__] } # (a filter after the amp is an effect, but the instrument's own)
             all.each do |n|
               sc = short_class(n)
               sig = signal.key?(n.__id__)
@@ -462,20 +465,32 @@ module MB
             Result.new(rows: rows.freeze, hidden: hidden.freeze, plumbing: plumbing.freeze, unfit: unfit.freeze, total: all.length, lanes: lanes, voice_knobs: voice_knobs)
           end
 
-          # True if the sound's own `cutoff` (its panel's knob of that name)
-          # sets filter +n+'s cutoff, alone or through arithmetic: that filter
-          # is the sound's, wherever in the signal it stands (string_clav's is
-          # after the amp, and its cutoff was among the effects).
-          def own_cutoff?(n, edge)
-            queue = edge.(n).filter_map { |name, _, s| s if name.to_s.sub(/_\d+\z/, '') == 'cutoff' }
+          # The filters after the amp that are the instrument's own all the
+          # same ({ node id => true }): those whose cutoff its declared
+          # `cutoff` sets (string_clav's lowpass follows its damper, and its
+          # cutoff was among the effects), when none before the amp has it (an
+          # echo's filter may follow the same knob).  Only an instrument's
+          # declared one: a knob typed or bound on a track moves no filter to
+          # another page while it plays.
+          def own_filters(all, cutoff, signal, post, edge)
+            return {} unless cutoff
+
+            list = all.select { |n| signal[n.__id__] && (FILTERS.include?(short_class(n)) || short_class(n) == 'Filter::SampleWrapper') && cutoff_from?(n, cutoff, edge) }
+            list.all? { |n| post[n.__id__] } ? list.to_h { |n| [n.__id__, true] } : {}
+          end
+
+          # True if knob +name+ sets filter +n+'s cutoff, alone or through
+          # arithmetic and smoothing.
+          def cutoff_from?(n, name, edge)
+            queue = edge.(n).filter_map { |port, _, s| s if port.to_s.sub(/_\d+\z/, '') == 'cutoff' }
             seen = {}
             until queue.empty? || seen.length > 40
               m = resolve(queue.shift)
               next if seen[m.__id__]
               seen[m.__id__] = true
               if (k = ValueSource.knob_of(m))
-                return true if k.name && Session::Name[k.name].leaf.to_s == 'cutoff' && Session::Knobs.panel_knob?(k)
-              elsif arithmetic?(m) || SHAPERS.include?(short_class(m))
+                return true if k.name&.to_sym == name
+              elsif arithmetic?(m) || SHAPERS.include?(short_class(m)) || call_name(m) == :smooth
                 queue.concat(edge.(m).map(&:last))
               end
             end

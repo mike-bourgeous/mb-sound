@@ -38,7 +38,7 @@ RSpec.describe('MB::Sound::UI::Inspect.shared_walk', :aggregate_failures) do
     MB::Sound::Session.with_context(session: s) { knobs.each { |k| s.turn(k.name, k.spec.value(0.37), smooth: 0) } }
     3.times { s.process_buffer }
     after = shown.()
-    allow(inspect).to receive(:shared_walk) { |roots| inspect.walk(roots) }
+    allow(inspect).to receive(:shared_walk) { |roots, **opts| inspect.walk(roots, **opts) }
     expect(after).to eq(shown.())
     expect(after).not_to eq(before)
   end

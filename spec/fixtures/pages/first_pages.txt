@@ -259,8 +259,8 @@ garage_bass amp ENV: sine/phase_mod/env/attack | sweep | sine/phase_mod/env/sust
 garage_bass amp AMP: shaper/threshold | shaper/limit | - | - | - | - | - | -
 garage_bass fx FX: width | - | - | - | - | - | - | -
 ghost_voice source SOURCE: glide/time | fm[1]/phase | - | - | - | - | - | -
-ghost_voice filter FILTER: filter[4]/cutoff | filter[4]/quality | variant | filter[3]/cutoff | filter[3]/quality | filter[2]/cutoff | filter[2]/quality | filter/cutoff
-ghost_voice amp ENV: - | - | - | - | - | amp_env/decay | amp_env/sustain | -
+ghost_voice filter FILTER: filter[4]/cutoff | filter[4]/quality | filter[3]/cutoff | filter[3]/quality | filter[2]/cutoff | filter[2]/quality | filter/cutoff | filter/quality
+ghost_voice amp ENV: - | - | - | - | variant | amp_env/decay | amp_env/sustain | variant
 ghost_voice mod MOD: at[1]/frequency | at[1]/amplitude | phase | lfo_phase | - | - | - | -
 glass source SOURCE: decay | resonate/beat | - | - | - | - | - | -
 glass_bell source SOURCE: bright | tick | shimmer | width | tone/frequency/freq.amount | sine/phase_mod/tone.amount | env[1]/attack | env[1]/decay
@@ -465,8 +465,8 @@ stab mod MOD: depth | delay | from | - | - | - | - | -
 stab fx FX: sample_wrapper[1]/cutoff | sample_wrapper[1]/quality | - | - | - | - | - | -
 steel_pan source SOURCE: bright | saw/frequency | env[3]/attack | env[3]/decay | env[3]/sustain | env[3]/release | sine[3]/phase | phase
 steel_pan filter FILTER: - | - | filter/quality | thunk | - | - | - | -
-steel_pan amp ENV: - | - | - | - | env/attack | decay | - | release
-steel_pan amp AMP: roll | mix[1]/mod.level | mix[1]/roll.level | env[1]/attack | env[1]/decay | env[1]/sustain | env/sustain/mix/mod.level | env/sustain/mix/roll.level
+steel_pan amp ENV: - | - | - | - | env/attack | decay | roll | release
+steel_pan amp AMP: mix[1]/mod.level | mix[1]/roll.level | env[1]/attack | env[1]/decay | env[1]/sustain | env/sustain/mix/mod.level | env/sustain/mix/roll.level | env[2]/attack
 steel_pan fx FX: width | - | - | - | - | - | - | -
 string_clav filter FILTER: cutoff | lp4/resonance | decay | resonate[2]/decay | lp4/drive | wah | lp4/cutoff/mix/mod.level | lp4/cutoff/mix/wah.level
 string_clav amp ENV: lp4/cutoff/env/attack | lp4/cutoff/env/decay | lp4/cutoff/env/sustain | lp4/cutoff/env/release | env/attack | env/decay | env/sustain | env/release
@@ -566,7 +566,7 @@ trap_808 filter FILTER: cutoff | - | tone | click | - | - | - | -
 trap_808 amp ENV: - | settle_time | - | - | - | - | - | -
 trap_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 tubular source SOURCE: decay | - | - | - | - | - | - | -
-velvet_keys source SOURCE: mix | bark | swell | sine/phase_mod/sine.amount | env/attack | env/decay | env/sustain | env/release
+velvet_keys source SOURCE: mix | detune | bark | swell | sine/phase_mod/sine.amount | env/attack | env/decay | env/sustain
 velvet_keys filter FILTER: cutoff | lp4/resonance | lp4/drive | halo | lp4/cutoff/aftertouch.amount | lp4/cutoff/keytrack.amount | - | -
 velvet_keys amp ENV: sine/phase_mod/env/attack | sine/phase_mod/env/decay | sine/phase_mod/env/sustain | release | env[1]/attack | decay | env[1]/sustain | release
 velvet_keys mod MOD: lfo/frequency | phase | - | - | - | - | - | -
