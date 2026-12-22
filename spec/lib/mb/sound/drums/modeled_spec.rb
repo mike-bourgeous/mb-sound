@@ -271,7 +271,7 @@ RSpec.describe(MB::Sound::Drums::Modeled, :aggregate_failures) do
     expect(hit(:snare, seconds: 0.1, tune: 0)).to eq(hit(:snare, seconds: 0.1, tune: 90.0))
     expect { hit(:snare, tune: 5.st) }.to raise_error(ArgumentError, %r{snare/tune is in Hz})
     # (100.st was 100 Hz on the creation line)
-    expect { entry.with(snare: { tune: 100.st }) }.to raise_error(ArgumentError, %r{snare/tune is in Hz})
+    expect { entry.with(snare: { tune: 100.st }) }.to raise_error(ArgumentError, %r{snare/tune is in Hz.*whole kit in semitones})
     expect { MB::Sound.kit(design.grid(4, snare: 'x'), snare: { tune: 5.st }) { borrow :modeled } }.to raise_error(ArgumentError, /in Hz/)
   end
 

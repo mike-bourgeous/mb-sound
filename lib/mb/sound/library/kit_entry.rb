@@ -182,7 +182,8 @@ module MB
           if units && param.unit && !units.include?(param.unit)
             voice, setting = MB::Sound::Session::Name[param.name].parts
             raise ArgumentError, "#{entry.head_path}.with(#{voice}: { #{setting}: #{RubyValue.text(x) || x.inspect} }): #{param.name} is " \
-                                 "#{param.unit == 'x' ? 'a multiple' : "in #{param.unit}"}#{" (#{param.description})" if param.description}; give a number"
+                                 "#{param.unit == 'x' ? 'a multiple' : "in #{param.unit}"}#{" (#{param.description})" if param.description}; give a number" \
+                                 "#{" (tune: beside the voices pitches the whole kit in semitones)" if x.is_a?(MB::Sound::Interval) && param.unit == 'Hz'}"
           end
           case x
           when MB::Sound::Decibels then MB::Sound::Drums::KitSettings.number(x, param.unit).then { |n| param.unit == 'dB' ? n : x }
