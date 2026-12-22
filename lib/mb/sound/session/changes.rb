@@ -77,10 +77,11 @@ module MB
         # line's change lands, prepared for it: canceled with it
         # (#drop_queued).  +knob+ is the
         # knob a cable's change is on: its name may be another's by the time
-        # the change lands or is undone.
+        # the change lands or is undone.  +failed+ is true once its action
+        # raised.
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :cable, :knob,
+          :reissued, :sound, :cable, :knob, :failed,
           keyword_init: true
         )
 
@@ -433,6 +434,7 @@ module MB
 
         rescue => e
           @landing_frame = nil
+          c.failed = true
           if immediate
             c.entry = @journal.add(c.entry.with(status: :failed, commits: commits, lands: c.lands, data: c.entry.data.merge(error: e.message)))
             raise

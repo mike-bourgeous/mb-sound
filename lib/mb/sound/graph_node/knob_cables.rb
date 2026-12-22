@@ -196,35 +196,39 @@ module MB
           (@cables || []).find { |x| x.name == cname.to_sym }
         end
 
-        # The cable named +cname+ and how it is now ([cable, on?, defined,
-        # muted?]), or nil without one: for undo.
+        # The cable named +cname+ and whether it is muted, or nil without one:
+        # for undo.  (Not COMPARE's switch, which goes back on as the comparing
+        # ends, nor its place in the definition, which `update!` undoes.)
         def cable_state(cname)
-          (c = cable(cname)) && [c, c.on?, c.defined, c.muted?]
+          (c = cable(cname)) && [c, c.muted?]
         end
 
         # Puts the cable named +cname+ back to +state+ (#cable_state's; nil:
-        # takes it out), leaving the knob's other cables as they are.  One that
-        # comes back goes among them in the order they were wired: where it
-        # was, which can be heard (an amount in octaves under a linear one).
-        def restore_cable(cname, state)
+        # takes it out), leaving the knob's other cables as they are, off with
+        # +compared+ (COMPARE has it off now).  One that comes back goes among
+        # them in the order they were wired: where it was, which can be heard
+        # (an amount in octaves under a linear one).
+        def restore_cable(cname, state, compared: false)
           return remove_cable(cname) if state.nil?
 
-          c, on, defined, muted = state
-          remove_cable(cname) unless [nil, c].include?(cable(cname))
+          c, muted = state
           later = @lock.synchronize {
-            c.muted = !!muted
-            c.on = on
-            c.defined = defined
+            other = cable(cname)
+            raise ArgumentError, "#{name.inspect} has a cable named #{cname.inspect} already" unless other.nil? || other.equal?(c)
+            c.muted = muted
+            c.on = false if compared
             @cables = [*@cables, c].uniq(&:__id__).sort_by(&:wired)
             cables_changed
             @cables.drop(@cables.index { |x| x.equal?(c) } + 1)
           }
           # (listed first: a voice being built on another thread finds it)
-          c.attach!(inside: later) if c.member? && !c.attached?
+          begin
+            c.attach!(inside: later) if c.member? && !c.attached?
+          rescue StandardError
+            remove_cable(cname) # (refused by a voice: #add_cable)
+            raise
+          end
           c
-        rescue StandardError
-          remove_cable(cname) # (refused by a voice: #add_cable)
-          raise
         end
 
         private

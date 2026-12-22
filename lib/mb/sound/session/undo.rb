@@ -356,6 +356,9 @@ module MB
           landed, waiting = @render_lock.synchronize {
             live = step.changes.map { |c| current_issue(c) }
             live.select! { |c| c.entry&.status != :cancelled || (c.before ||= c.base) }
+            # (a cable refused at its bar, or unwired by another line before
+            # it, changed nothing: the one that has its name is another line's)
+            live.reject! { |c| cable_change?(c) && c.lands && (c.failed || c.before == c.after) }
             l, w = live.partition { |c| c.lands || c.entry&.status == :cancelled || c.time.nil? || c.time <= logical_now }
             cancel_changes(*w)
             [l, w]
@@ -393,7 +396,10 @@ module MB
               restores << restore_superseded(subject, k, original, t)
             }
 
-            landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.group_by { |c| snapshot_subject(c) }.each do |subject, list|
+            # (cables last: a take saved before their undo was a change of
+            # its own has the others' landings in this order)
+            landed.reject { |c| Changes::NO_SNAPSHOT_KINDS.include?(c.kind) }.sort_by.with_index { |c, i| [cable_change?(c) ? 1 : 0, i] }
+              .group_by { |c| snapshot_subject(c) }.each do |subject, list|
               first = list.min_by(&:seq)
               if (k = superseded.delete(subject))
                 # (the newer definition landed: its graph replaced the one

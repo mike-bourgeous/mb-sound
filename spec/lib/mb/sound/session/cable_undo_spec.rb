@@ -179,6 +179,115 @@ RSpec.describe('undo of live cables', :aggregate_failures) do
     expect(listed).to eq([])
   end
 
+  # (the first undo of the cable landed at the bar, over the second)
+  it 'undoes a wire after an undo of its unwire that waits for the bar' do
+    s = started
+    s.wire_param(path, :velocity, 1.oct)
+    s.unwire_param(:"#{path}/velocity")
+    run { undo on: :bar }
+    undo
+    # (a new one is named beside the one that waits to come back)
+    expect(s.wire_param(path, :velocity, 300)).to eq(:"#{path}/velocity[1]")
+    blocks(200)
+    expect(listed).to eq([:'velocity[1]'])
+    expect(undo).to eq([])
+  end
+
+  it 'leaves a cable alone whose name a line for a later bar had taken' do
+    s = started
+    allow(s).to receive(:warn)
+    s.instance_variable_set(:@raise_errors, false)
+    # (refused at its bar)
+    s.wire_param(path, :velocity, 300, start_time: 2r)
+    s.wire_param(path, :velocity, 1.oct)
+    blocks(400)
+    expect(s).to have_received(:warn).with(/has a cable named :velocity already/)
+    expect(listed).to eq([:velocity])
+    expect([undo, undo]).to eq([[], []])
+
+    # (unwired by another line before its bar, and one of its name wired)
+    started
+    @s.wire_param(path, :velocity, 1.oct)
+    @s.unwire_param(:"#{path}/velocity", start_time: 2r)
+    @s.unwire_param(:"#{path}/velocity")
+    @s.wire_param(path, :velocity, 300)
+    blocks(400)
+    k = @s.knob_named(path)
+    expect(k.cables.map { |c| [c.name, c.curve] }).to eq([[:velocity, :linear]])
+    expect(undo).to eq([])
+    expect(undo).to eq([:velocity])
+    expect(k.cables[0].curve).to eq(:pitch)
+    expect(undo).to eq([:velocity])
+    expect(undo).to eq([])
+  end
+
+  it 'brings a cable back on, though COMPARE had it off' do
+    s = started
+    s.wire_param(path, :velocity, 1.oct)
+    on = -> { s.knob_named(path).cables.map(&:on?) }
+    run { compare :lead }
+    undo
+    run { compare :lead }
+    redo!
+    expect(on.()).to eq([true])
+    run { compare :lead }
+    expect(on.()).to eq([false])
+    s.unwire_param(:"#{path}/velocity")
+    undo
+    expect(on.()).to eq([false]) # (still comparing)
+    run { compare :lead }
+    expect(on.()).to eq([true])
+  end
+
+  # (another sound's knob may have the name by the time a line is undone)
+  it 'finds its knob by the change, not by the name' do
+    s = started
+    s.wire_param(path, :velocity, 1.oct)
+    s.wire_param(path, :keytrack, 300, start_time: 2r)
+    k = s.knob_named(path)
+    other = MB::Sound::GraphNode::Knob.new(path, 500, session: s, range: 20..20000)
+    knobs = s.instance_variable_get(:@knobs)
+    knobs[path] = other
+    run { undo }
+    run { undo }
+    expect(k.cables + k.waiting_cables).to eq([])
+    run { redo! }
+    run { redo! }
+    blocks(400)
+    expect(k.cables.map(&:name)).to eq(%i[velocity keytrack])
+    expect(other.cables).to eq([])
+  ensure
+    knobs[path] = k if knobs
+  end
+
+  it 'keeps what update! made of a cable, and lands at once with an amount of an earlier one' do
+    s = started
+    s.wire_param(path, :velocity, 1.oct)
+    run { update! :lead }
+    s.unwire_param(:"#{path}/velocity")
+    expect(undo).to eq([:velocity])
+    expect(s.knob_named(path).cables[0].defined).to be(true)
+    redo!
+    s.wire_param(path, :velocity, 2.oct)
+    blocks(2)
+    expect(undo).to eq([])
+  end
+
+  it 'keeps nothing of a cable that a voice refuses as it comes back' do
+    s = started
+    s.wire_param(path, :velocity, 1.oct)
+    undo
+    asked = 0
+    allow_any_instance_of(MB::Sound::GraphNode::Knob::Reader).to receive(:follow!).and_wrap_original do |original, node|
+      raise ArgumentError, 'refused' if (asked += 1) == 3
+
+      original.call(node)
+    end
+    expect { run { redo! } }.to raise_error(ArgumentError, 'refused')
+    expect(listed).to eq([])
+    expect(s.knob_named(:"#{path}/velocity.amount").instance_variable_get(:@state_mirrors) || []).to be_empty
+  end
+
   it 'replays from a take, with undo and redo! of wires that waited' do
     MB::Sound.rewind
     MB::Sound.bpm(240)

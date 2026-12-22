@@ -139,6 +139,10 @@ module MB
         def revert_sound(*names)
           turned = []
           removed = []
+          # (one change a knob in its place, the rest after them: a take saved
+          # when one change took a knob's cables all out has those landings)
+          leave = ->(k, cb) { change(:unwire_param, k.name, nil, data: { cable: cb.name }, knob: k) { |_t| k.remove_cable(cb.name) } }
+          more = []
           command("revert #{names.map(&:inspect).join(', ')}") {
             names.each do |name|
               c, knobs = sound_scope(name)
@@ -151,10 +155,11 @@ module MB
                 live = k.cables.reject(&:defined)
                 next if live.empty?
 
-                live.each { |cb| change(:unwire_param, k.name, nil, data: { cable: cb.name }, knob: k) { |_t| k.remove_cable(cb.name) } }
+                live.each_with_index { |cb, i| (i == 0 ? leave.(k, cb) : more << [k, cb]) }
                 removed.concat(live.map { |cb| Name.join(k.name, cb.name) })
               end
             end
+            more.each { |k, cb| leave.(k, cb) }
           }
           return "revert #{names.map(&:inspect).join(', ')}: nothing to revert (it plays as defined)" if turned.empty? && removed.empty?
           parts = []
@@ -222,7 +227,7 @@ module MB
 
           word = Container.source_word(source)
           n = 0
-          n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
+          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]")
           cname = n == 0 ? word : "#{word}[#{n}]"
           amount_knob, param = cable_amount_knob(k, cname, amt, curve)
           src = source
@@ -260,7 +265,7 @@ module MB
           raise ArgumentError, "wire #{path.inspect}: the amount is a number or a unit value for now (got a node)" unless amt.is_a?(Numeric)
 
           n = 0
-          n += 1 while k.cable(n == 0 ? word : "#{word}[#{n}]")
+          n += 1 while cable_named?(k, n == 0 ? word : "#{word}[#{n}]")
           cname = n == 0 ? word.to_s : "#{word}[#{n}]"
           amount_knob, param = cable_amount_knob(k, cname, amt, curve)
           cable = GraphNode::Knob::MemberCable.new(knob: k, name: cname, word: word, amount: amount_knob, curve: curve, lanes: member_lanes(k))
@@ -363,9 +368,10 @@ module MB
         # step; +start_time+ as #wire_param's.  Returns its path, or raises
         # naming the cables there are.
         def unwire_param(path, start_time: nil)
-          k, _, cname = cable_at(path)
+          k, cb, cname = cable_at(path)
           command("unwire #{path.inspect}") {
-            change(:unwire_param, k.name, start_time, data: { cable: cname }, knob: k) { |_t| k.remove_cable(cname) }
+            # (this one: another may have its name by a later bar)
+            change(:unwire_param, k.name, start_time, data: { cable: cname }, knob: k) { |_t| k.remove_cable(cname) if k.cable(cname).equal?(cb) }
           }
           Name.join(k.name, cname)
         end
@@ -540,21 +546,39 @@ module MB
           subject.knob.cable_state(subject.cable)
         end
 
-        # Puts the cable back to before +original+ at +time+.
+        # Puts the cable back to before +original+ at +time+, or later, with
+        # an undo of it that still waits to land (`unwire`, `undo on: :bar`,
+        # and an undo of the `wire`: landing first, that one was undone by the
+        # other at the bar).
         def restore_cable_change(subject, original, time)
           k = subject.knob
           state = original.before
+          waiting = waiting_restore(subject)&.time
+          time = waiting if waiting && (time.nil? || time < waiting)
           back = state&.first
           back = nil unless back&.member? && !back.attached?
           back&.prepare!(locked: method(:with_render_lock), again: true) # (not on the render thread)
           c = change(:restore, Name.join(k.name, subject.cable), time, data: { knob: true, cable: subject.cable }, undoes: original.seq, knob: k) { |_t|
-            k.restore_cable(subject.cable, state)
+            k.restore_cable(subject.cable, state, compared: !state.nil? && compared_cable?(state.first))
           }
           c.cable = back if c.is_a?(Changes::Change)
           c
-        rescue StandardError
-          back&.cancel!
-          raise
+        end
+
+        # The undo of cable +subject+ that lands last of those waiting, or nil.
+        def waiting_restore(subject)
+          @render_lock.synchronize { @changes.reverse_each.find { |c| c.kind == :restore && cable_change?(c) && cable_undo_subject(c) == subject } }
+        end
+
+        # True if knob +k+ has a cable named +cname+, or an undo that waits
+        # for its bar brings one back (a new one is named beside it).
+        def cable_named?(k, cname)
+          !k.cable(cname).nil? || !waiting_restore(CableSubject.new(k, cname.to_sym)).nil?
+        end
+
+        # True while COMPARE has cable +cb+ switched off.
+        def compared_cable?(cb)
+          containers.each_value.any? { |c| c.comparing.each_value.any? { |x| x.cables.include?(cb) } }
         end
 
         def same_number?(a, b)
