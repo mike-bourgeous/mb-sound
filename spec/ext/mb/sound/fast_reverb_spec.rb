@@ -116,6 +116,16 @@ RSpec.describe(MB::Sound::FastReverb::Network) do
     end
   end
 
+  it 'leaves a crush of 0 from clean, down to one bit at 1, as its mirror does' do
+    clean = compare(config, params)
+    apart = [0.01, 0.4, 0.9, 1].map { |b| compare(config, params(crush: b)).zip(clean).map { |x, y| (x - y).abs.max }.max }
+    expect(apart).to eq(apart.sort)
+    expect(apart[0]).to be < 1e-5
+    expect(apart[1]).to be < 0.01
+    expect(apart[3]).to be > 0.1
+    compare(config, ->(count) { params(crush: Numo::SFloat.new(count).seq(-0.5, 0.02)) })
+  end
+
   it 'matches the Ruby mirror with per-line damping, freeze, and parameter buffers' do
     par = ->(count) {
       params(

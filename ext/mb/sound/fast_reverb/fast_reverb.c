@@ -124,7 +124,7 @@ enum rev_param {
 	P_SHIMMER_RATIO, // shimmer pitch ratio (2 = an octave up)
 	P_FREEZE, // freeze (0..1)
 	P_SIZE, // delay scale for the FDN lines (1 = as built)
-	P_CRUSH, // bit depth in the loop (<= 0 off)
+	P_CRUSH, // bit depth in the loop (<= 0 off; below 1, see CRUSH_OFF_BITS)
 	P_DUCK, // wet reduction in dB while the input is above the threshold
 	P_GATE, // gate hold time in seconds after the input falls below the threshold (<= 0 off)
 	P_THRESHOLD, // input level (linear peak) for ducking and the gate
@@ -160,6 +160,11 @@ struct rev_lfo {
 	double next;
 	double scale; // rate multiplier
 };
+
+// Between off (0) and one bit the crush goes down from 1 + this many bits
+// (below hearing) to 1, so it leaves 0 from clean: under one bit every pass
+// would round to silence (RubyKernel::CRUSH_OFF_BITS).
+#define CRUSH_OFF_BITS 23.0
 
 // When a group of frequency shifters runs (one per group: the feedback
 // lines, the diffusion lines).  Off (running 0) until the shift is nonzero;
@@ -1343,7 +1348,7 @@ static VALUE rev_process(VALUE self, VALUE inputs, VALUE outputs, VALUE params, 
 		}
 		if (bits != r->crush_bits) {
 			r->crush_bits = bits;
-			r->crush_q = bits > 0 ? pow(2.0, bits) : 0.0;
+			r->crush_q = bits > 0 ? pow(2.0, bits < 1 ? 1 + CRUSH_OFF_BITS * (1 - bits) : bits) : 0.0;
 		}
 		double shim_inc = 0, shim_dry = 1, shim_wet = 0;
 		if (shimmer > 0) {

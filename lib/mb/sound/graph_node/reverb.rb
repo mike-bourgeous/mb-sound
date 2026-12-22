@@ -845,7 +845,8 @@ module MB
         #             unity small-signal gain); +:drive_mode:+ :soft
         #             (default), :hard, or :fold (see Network::DRIVE_MODES).
         # +:crush:+ - bit depth to quantize the recirculated sound to (0
-        #             off; fractional bits work).
+        #             off; fractional bits work, and between 0 and 1 it goes
+        #             from clean to one bit, so a knob leaves 0 without a hole).
         # +:shimmer:+ - 0..1, how much of the feedback is pitch shifted by
         #               +:shimmer_pitch:+ (an Interval or semitones, default
         #               12) through two-grain shifters of
