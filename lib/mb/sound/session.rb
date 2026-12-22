@@ -859,7 +859,7 @@ module MB
             pending&.kind == :bg && pending.graph ? pending : nil
           }
           old = follows ? nil : @mutex.synchronize { @players.each_value.find { |p| p.name == name && p.current? } }
-          carried = Carry.plan(follows ? follows.graph : old.input, nodes) if follows || old
+          carried = Carry.plan(follows ? follows.graph : old.input, nodes, found: found) if follows || old
           # (+full_now+: a time for a swap that cuts, sooner than +time+;
           # Arrangement#rebuild_track in sound design)
           time = full_now if full_now && carried&.full?

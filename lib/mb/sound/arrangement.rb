@@ -2266,8 +2266,9 @@ module MB
       end
 
       # Computes track +tr+'s #ahead (for an attack lead, from +graph+'s
-      # envelopes) and gives it to +graph+'s clip sources.
-      def set_ahead(tr, graph)
+      # envelopes) and gives it to +graph+'s clip sources (+timeline+: its
+      # timeline nodes, when listed already).
+      def set_ahead(tr, graph, timeline = nil)
         capped = false
         if tr.lead.is_a?(Length::Attack)
           lead = whole_notes(tr.lead.of(attack_lead(graph)))
@@ -2279,7 +2280,7 @@ module MB
         end
         ahead = lead - whole_notes(tr.nudge)
         @mutex.synchronize { tr.ahead = ahead; tr.capped = capped }
-        @session.timeline_nodes_in(graph).grep(MIDI::ClipSource).each { |s| s.ahead = ahead } if graph
+        (timeline || @session.timeline_nodes_in(graph)).grep(MIDI::ClipSource).each { |s| s.ahead = ahead } if graph
         ahead
       end
 
@@ -2360,12 +2361,13 @@ module MB
           build = -> { landing_builds(tr.name, time) { build_patch(tr, clip, carry) } }
           graph = carry ? carry_reach(tr.name, &build) : build.call
           @mutex.synchronize { (@built ||= {})[tr.name] = graph }
-          set_ahead(tr, graph)
+          timeline = @session.timeline_nodes_in(graph)
+          set_ahead(tr, graph, timeline)
           time = early(tr, musical) # (an attack lead is measured on the new graph)
           # (a generator clip's first cycles, edge tables, and chase, made
           # here, not where the graph lands: Session#prepare_clips; a
           # carrying rebuild's sources go on with the playing clips)
-          @session.prepare_clips(@session.timeline_nodes_in(graph), time) unless carry || time.nil?
+          @session.prepare_clips(timeline, time) unless carry || time.nil?
           @session.add(graph, name: tr.name, start_time: time, fade: fade || 0, description: "#{tr.name}: #{name_of(clip)}",
                        # (the warm-up's copy reads the sandbox's knobs, so it plays:
                        # Library::Generators.copy_reading)
