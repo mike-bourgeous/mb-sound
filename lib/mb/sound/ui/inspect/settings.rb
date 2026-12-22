@@ -133,10 +133,11 @@ module MB
             end
 
             # The relevance (Entry) of setting +member+ of class +owner+: 1 or
-            # 2 for a main one, else Entries::DETAIL.
+            # 2 for a main one (3 for a rare one, a phase or a jitter), else
+            # Entries::DETAIL.
             def relevance_of(owner, member)
               first, second = MAIN[short(owner)]
-              first&.include?(member) ? 1 : second&.include?(member) ? 2 : Entries::DETAIL
+              first&.include?(member) ? 1 : second&.include?(member) ? (member.to_s.match?(Entries::RARE) ? 3 : 2) : Entries::DETAIL
             end
 
             # The relevance of inner knob +k+ on a page; of a level on a sum

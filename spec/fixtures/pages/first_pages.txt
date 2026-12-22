@@ -34,12 +34,12 @@ bell source SOURCE: decay | resonate/beat | - | - | - | - | - | -
 bowed_glass filter FILTER: tone | filter/quality | bow | decay | resonate/beat | - | - | -
 bowed_glass amp ENV: - | - | - | - | attack | env/decay | env/sustain | release
 bowl source SOURCE: decay | resonate/beat | - | - | - | - | - | -
-braam source SOURCE: detune | mix | spread | sine/phase | phase | - | - | -
+braam source SOURCE: detune | mix | spread | phase | sine/phase | - | - | -
 braam filter FILTER: cutoff | resonance | lp4/drive | sweep | - | - | - | -
 braam amp ENV: fattack | fdecay | fsustain | frelease | attack | decay | sustain | release
 braam amp AMP: softclip/threshold | sub | saw | drive | mix/sine.level | mix/lp4.level | softclip/limit | -
 breaks amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
-breaks fx FX: filter[1]/cutoff | filter[1]/quality | grit | decimate/rate | cutoff | filter/quality | softclip/threshold | decimate/jitter
+breaks fx FX: filter[1]/cutoff | filter[1]/quality | grit | decimate/rate | cutoff | filter/quality | softclip/threshold | softclip/limit
 breath_vowel source SOURCE: glide | env/attack | env/decay | env/sustain | env/release | saw/phase | - | -
 breath_vowel filter FILTER: - | - | vibrato | hold | breath | vowel | mix[1]/hold[1].level | mix[1]/hold.level
 breath_vowel amp ENV: vibrato/env/attack | vibrato/env/decay | vibrato/env/sustain | vibrato/env/release | attack | env[1]/decay | env[1]/sustain | release
@@ -85,7 +85,7 @@ dnb_boom fx FX: softclip/threshold | reverb/mix | softclip/limit | reverb/highpa
 dnb_drums source KICK: - | - | - | kick/shaper[1]/antialias | kick/env/attack | kick/env/decay | kick/env/sustain | kick/env/release
 dnb_drums source CYMBAL: cymbal_tune | cymbal_decay | cymbal_level | cymbal_tone | - | - | - | -
 dnb_drums source MID TOM: mid_tom_tune | mid_tom_decay | mid_tom_level | mid_tom_tone | mid_tom_snappy | - | - | -
-dnb_neuro source SOURCE: mix | detune | pulse/width | mix[2]/lfo.level | mix[2]/env.level | glide/time | spread | pulse/phase
+dnb_neuro source SOURCE: mix | detune | pulse/width | mix[2]/lfo.level | mix[2]/env.level | glide/time | spread | phase
 dnb_neuro filter FILTER: cutoff | diode/resonance | filter[2]/cutoff | filter[2]/quality | filter[1]/cutoff | filter[1]/quality | diode/drive | filter/cutoff
 dnb_neuro amp ENV: - | - | - | - | diode/cutoff/env/attack | decay | diode/cutoff/env/sustain | diode/cutoff/env/release
 dnb_neuro amp AMP: softclip/threshold | mix/filter[1].level | mix/filter.level | mix/formant.level | softclip/limit | - | - | -
@@ -175,7 +175,7 @@ jungle_808 filter FILTER: cutoff | - | tone | click | - | - | - | -
 jungle_808 amp ENV: - | settle_time | - | - | - | - | - | -
 jungle_808 amp AMP: drive_track | drive | - | - | - | - | - | -
 jungle_breaks amp ENV: - | - | - | - | env/attack | env/decay | env/sustain | env/release
-jungle_breaks fx FX: filter[1]/cutoff | filter[1]/quality | grit | decimate/rate | cutoff | filter/quality | softclip/threshold | decimate/jitter
+jungle_breaks fx FX: filter[1]/cutoff | filter[1]/quality | grit | decimate/rate | cutoff | filter/quality | softclip/threshold | softclip/limit
 jungle_flute source SOURCE: glide | phase | triangle_phase | - | - | - | - | -
 jungle_flute filter FILTER: filter/cutoff | filter/quality | - | - | - | - | - | -
 jungle_flute amp ENV: - | - | - | - | attack | env/decay | env/sustain | env/release
@@ -251,7 +251,7 @@ reed_piano amp ENV: sine/phase_mod/env/attack | sine/phase_mod/env/decay | sine/
 reed_piano mod MOD: lfo/frequency | lfo_phase | - | - | - | - | - | -
 reed_piano fx FX: softclip/threshold | pickup | filter/cutoff | filter/quality | softclip/limit | - | - | -
 rin source SOURCE: decay | resonate/beat | - | - | - | - | - | -
-ring_mod_bell source SOURCE: ratio | depth_decay | depth | env/attack | env/sustain | sine/phase | phase | -
+ring_mod_bell source SOURCE: ratio | depth_decay | depth | env/attack | env/sustain | phase | sine/phase | -
 ring_mod_bell amp ENV: - | - | - | - | env[1]/attack | decay | env[1]/sustain | release
 riser filter FILTER: - | - | filter/quality | - | - | - | - | -
 roller source SOURCE: sine/phase | - | - | - | - | - | - | -
@@ -265,7 +265,7 @@ scan_pad mod MOD: rate | phase | - | - | - | - | - | -
 sine_sub source SOURCE: saw | h2 | h3 | phase | sine_phase | - | - | -
 sine_sub filter FILTER: lp4/cutoff | lp4/resonance | lp4/drive | - | - | - | - | -
 sine_sub amp ENV: - | - | - | - | attack | decay | sustain | release
-square_bass source SOURCE: wavetable[1]/scan | wavetable/scan | wavetable[1]/phase | phase_with_phase | wavetable/phase | - | - | -
+square_bass source SOURCE: wavetable[1]/scan | wavetable/scan | phase_with_phase | wavetable[1]/phase | wavetable/phase | - | - | -
 square_bass filter FILTER: cutoff | resonance | lp4/drive | lp4/cutoff/mix/env.level | lp4/cutoff/mix/number.level | lp4/cutoff/env/segment[0]/time | lp4/cutoff/env/segment[0]/level | lp4/cutoff/env/segment[1]/time
 square_bass amp ENV: - | - | - | - | - | - | - | -
 square_bass amp AMP: env/segment[0]/time | env/segment[0]/level | env/segment[1]/time | env/segment[1]/level | env/segment[2]/time | env/segment[2]/level | env/segment[3]/time | env/segment[3]/level

@@ -141,6 +141,28 @@ RSpec.describe('one slot table', :aggregate_failures) do
     end
   end
 
+  # (what is inside a drum is on pages after every drum's: its key again)
+  it "steps through a drum's inner pages by its own key while the page key is held, and back to its first" do
+    s = session
+    run(s) { track(:lead, grid(kick: 'x...', snare: '..x.').loop, MB::Sound::L.kit.tr808) }
+    b = surface(s)
+    press = lambda do |key|
+      run(s) { %i[press release].each { |a| b.model.input(key, a) } }
+      b.tick.(0.1)
+      [b.mapper.voice, columns(b).first(3)]
+    end
+    run(s) { b.model.input(:page1, :press) }
+    first = [:snare, %w[snare/tune snare/decay snare/level]]
+    expect(press.(:upper2)).to eq(first)
+    pages = info(s).slots.section(:source).select { |p| p.voice == :snare }.map { |p| bare(p.slots.map { |x| x&.name }).first(3) }
+    expect(pages.length).to be > 2
+    expect(pages.drop(1).map { press.(:upper2) }).to eq(pages.drop(1).map { |c| [:snare, c] })
+    expect(press.(:upper2)).to eq(first)
+    expect(press.(:upper2)[1]).to eq(pages[1])
+    expect(press.(:upper1)[0]).to eq(:kick) # (another drum: its first page)
+    run(s) { b.model.input(:page1, :release) }
+  end
+
   it 'gives two kits the same key for a voice both have, and other voices the keys left' do
     a, b = ExpectedSlots::KITS.values.map { |v| v.transform_values(&:first) }
     (a.keys & b.keys).each { |v| expect(a[v]).to eq(b[v]) }
