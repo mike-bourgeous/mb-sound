@@ -130,7 +130,7 @@ module MB
         module Duck
           extend MB::Sound::Presettable
           extend Lines
-          param :amount, -18.db, range: -80.db..0.db, role: :level, description: 'The most it turns down while the sidechain is loud'
+          param :amount, -18.db, range: -80.db..0.db, either_sign: true, role: :level, description: 'The most it turns down while the sidechain is loud'
           threshold_line(-30.db)
           knee_line(6.0)
           time_lines(attack: 0.001, release: 0.125, hold: 0.02)
@@ -141,7 +141,7 @@ module MB
         module Swell
           extend MB::Sound::Presettable
           extend Lines
-          param :amount, 12.db, range: 0.db..36.db, role: :level, description: 'The most it turns up while the sidechain is loud'
+          param :amount, 12.db, range: 0.db..36.db, either_sign: true, role: :level, description: 'The most it turns up while the sidechain is loud'
           threshold_line(-30.db)
           knee_line(6.0)
           time_lines(attack: 0.001, release: 0.125, hold: 0.02)
@@ -200,7 +200,7 @@ module MB
         module Ride
           extend MB::Sound::Presettable
           param :target, -14.0, range: -36.0..-5.0, role: :level, place: 0, description: 'Loudness it rides to (LUFS)'
-          param :range, 9.db, range: 0.db..24.db, role: :level, description: 'The most it moves from its start, up or down'
+          param :range, 9.db, range: 0.db..24.db, either_sign: true, role: :level, description: 'The most it moves from its start, up or down'
           param :down, 3.0, range: 0.1..60.0, role: :time, description: 'Seconds to turn down'
           param :up, 10.0, range: 0.1..60.0, role: :time, description: 'Seconds to turn up'
           param :gate, 10.0, range: 0.0..40.0, role: :level, description: 'Leaves passages this many LU under the program alone'

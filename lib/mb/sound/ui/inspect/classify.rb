@@ -129,10 +129,14 @@ module MB
 
           module_function
 
-          # The class name without MB::Sound::.
+          # The class name without MB::Sound:: (kept by class: a graph of a
+          # thousand nodes asks for it about thirty thousand times).
           def short_class(n)
-            n.class.name.to_s.delete_prefix('MB::Sound::')
+            c = n.class
+            SHORT[c] || (c.name ? SHORT[c] = c.name.delete_prefix('MB::Sound::').freeze : '')
           end
+          SHORT = {}.compare_by_identity
+          private_constant :SHORT
 
           # The recorded call's method name of +n+, or nil.
           def call_name(n)
@@ -171,17 +175,32 @@ module MB
           # +n+'s inputs as [[name, role, source], ...] (numbers left out).
           def ins(n)
             if n.respond_to?(:port_info)
-              list = (n.port_info[:in] rescue [])
-              return list.reject { |p| p[:source].is_a?(Numeric) || p[:source].nil? }.map { |p|
-                s = read_by(n, p[:source])
+              return inputs_of(n).map { |name, role, source|
+                s = read_by(n, source)
                 # (an output's owner is what it plays, whatever its name for it: a multitap's tap)
-                [p[:name], p[:role] == :param && Settings.outputs_of(s).any? { |o| o.equal?(n) } ? :main : p[:role], s]
+                [name, role == :param && Settings.outputs_of(s).any? { |o| o.equal?(n) } ? :main : role, s]
               }
             end
             return [] unless n.respond_to?(:sources)
             (n.sources rescue {}).reject { |_, s| s.is_a?(Numeric) || s.nil? }.map { |name, s|
               [name, name.to_s.match?(GraphNode::Traversable::MAIN_INPUT) ? :main : :param, read_by(n, s)]
             }
+          end
+
+          # [[name, role, source], ...] of node +n+'s inputs that read a node, as
+          # its #port_info says; without the rest of it (types, outputs, the
+          # numbers) where the class keeps Traversable's.
+          def inputs_of(n)
+            tr = GraphNode::Traversable
+            # (GraphNode::Ports only adds outputs)
+            unless [tr, GraphNode::Ports].include?(n.method(:port_info).owner) && n.method(:input_port_info).owner.equal?(tr)
+              return n.port_info[:in].filter_map { |p| [p[:name], p[:role], p[:source]] unless p[:source].is_a?(Numeric) || p[:source].nil? }
+            end
+
+            list = n.sources.filter_map { |name, s| [name, tr.owner_edge?(n, s) ? :main : n.port_role(name), s] unless s.is_a?(Numeric) || s.nil? }
+            list.concat(n.feedback_sources.filter_map { |name, s| [name, :feedback, s] unless s.is_a?(Numeric) || s.nil? })
+          rescue StandardError
+            []
           end
 
           def plumbing?(n) = PLUMBING.key?(short_class(n))

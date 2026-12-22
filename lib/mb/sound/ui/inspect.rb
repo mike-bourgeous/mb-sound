@@ -252,7 +252,7 @@ module MB
             roots = Inspect.roots(graph)
             entry = @cache[track]
             unless entry && entry[:roots].length == roots.length && entry[:roots].zip(roots).all? { |a, b| a.equal?(b) }
-              entry = @cache[track] = { roots: roots, **Inspect.walk(roots) }
+              entry = @cache[track] = { roots: roots, **Inspect.shared_walk(roots) }
             end
             @cache.select! { |k, _| tracks.include?(k) }
 
@@ -970,7 +970,8 @@ module MB
           # never join a row of the patch's, e.g. an effect document's
           # `input * drive` beside the patch's last row: they show after
           # their effect, as InspectInfo#insert_knobs; fx-knobs-2)
-          insert = Arrangement::Fx.insert_nodes(roots)
+          all = Arrangement::LiteralBinding.nodes(roots)
+          insert = Arrangement::Fx.insert_nodes(roots, all: all)
           own = kept.map { |r| insert.empty? || insert.key?(r.nodes.first) ? r.knobs : r.knobs.reject { |_, rd| insert.key?(rd) } }
           # (an effect's settings are its row's, and a number worked out from
           # a knob shows the knob: Settings)
@@ -1061,7 +1062,7 @@ module MB
           # recorded bundle it is an output of; editability-1)
           code = roots.filter_map { |r| (r = r.respond_to?(:to_ruby) ? r : GraphNode::Recipe.bundle_of(r)) && r.respond_to?(:to_ruby) ? (r.to_ruby rescue nil) : nil }.uniq.join("\n").freeze
           {
-            nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map { |r| r[3] }.freeze,
+            all: all, nodes: nodes, objects: rows.map(&:first).freeze, groups: rows.map { |r| r[2] }.freeze, extras: rows.map { |r| r[3] }.freeze,
             shown: rows.map { |r| r[4] }.freeze, twins: rows.map { |r| r[5] }.freeze,
             knobs: knobs.freeze, loose: knobs.reject { |k| shown[k] }.freeze, hidden: cls.hidden, voices: voices, unfit: cls.unfit.length,
             insert_knobs: insert.empty? ? {}.freeze : knobs.filter_map { |k| [k, insert[readers[k]]] if !shown[k] && readers[k] && insert.key?(readers[k]) }.to_h.freeze,
@@ -1073,6 +1074,39 @@ module MB
             document: (Arrangement::LiteralBinding.document(roots) rescue nil)&.name&.then { |n| "#{n}".freeze }, # (a new String: a name from document text carries GraphIO::FileGuard's mark)
           }
         end
+
+        # .walk of +roots+, or the one another gatherer made of the same graph
+        # within the last WALK_KEPT seconds: `design :x` reads the track, then
+        # its screen does, and a control surface's DESIGN (50 ms each for
+        # jungle_keys).  Held weakly, by the graph and by the gatherers that
+        # show it.
+        def shared_walk(roots)
+          return walk(roots) if roots.empty?
+
+          WALK_LOCK.synchronize {
+            now = MB::U.clock_now
+            count = GraphNode.structure_changes
+            hit = WALKS[roots.first]
+            next refreshed(hit.result) if hit && now - hit.at < WALK_KEPT && hit.count == count && hit.roots.length == roots.length && hit.roots.zip(roots).all? { |a, b| a.equal?(b) }
+
+            result = walk(roots)
+            WALKS[roots.first] = result[:kept] = Walk.new(roots, now, count, result)
+            result
+          }
+        end
+
+        # Walk +walked+ with its rows' values read again: a knob may have
+        # turned since.
+        def refreshed(walked)
+          nodes = walked[:nodes].each_with_index.map { |info, i| info.with(params: Inspect.snapshot(walked[:objects][i], walked[:extras][i], walked[:shown][i])) }
+          walked.merge(nodes: nodes.freeze)
+        end
+
+        WALK_KEPT = 1.0
+        WALK_LOCK = Mutex.new
+        WALKS = ObjectSpace::WeakMap.new # { a graph's first root => Walk }
+        Walk = Struct.new(:roots, :at, :count, :result)
+        private_constant :WALK_KEPT, :WALK_LOCK, :WALKS, :Walk
 
         # Params the sound panes leave out while a node feeds them (note
         # plumbing: a voice's gate, frequency, phase, ...).

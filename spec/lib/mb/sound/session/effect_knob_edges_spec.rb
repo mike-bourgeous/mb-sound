@@ -365,4 +365,58 @@ RSpec.describe('live knobs M5: effects where settings meet', :aggregate_failures
       end
     end
   end
+
+  # (his K101: `turn :"x/duck/amount", 6.db` said "limited to 0 dB", no
+  # ducking, where `amount: 6.db` is 6 dB down)
+  describe 'a change in dB that only goes one way' do
+    settings = { 'duck/amount' => [6, -6], 'swell/amount' => [-6, 6], 'tremolo/floor' => [40, -40], 'tremolo/depth' => [20, -20], 'reverb/duck' => [12, -12], 'ride/range' => [-5, 5] }
+
+    def played
+      s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+      @either_sign = s
+      MB::Sound::Session.with_context(session: s) {
+        riff = MB::Sound.seq(MB::Sound::A3).n4.loop
+        MB::Sound.track(:x, riff) { |c|
+          k = c.synth(voices: 1) { |v| v.hz.saw * v.amp_env }
+          k.duck(k, amount: 12.db).swell(k, amount: -3.db).tremolo(4, floor: 30.db).reverb(:room, duck: 6.db).ride(-20, range: -4.db)
+        }
+        MB::Sound.bg(:x)
+        3.times { s.process_buffer }
+        yield s
+      }
+    end
+
+    after do
+      @either_sign&.close
+      MB::Sound.rewind
+    end
+
+    it 'turns the same way for either sign, as the code reads it' do
+      played { |s|
+        at = ->(n) { 2.times { s.process_buffer }; s.knobs.fetch(n).latest_value.to_f.to_db.round(3) }
+        expect(settings.keys.map { |n| at.(:"x/#{n}") }).to eq([-12, 3, -30, -12, -6, 4])
+        settings.each do |n, (typed, means)|
+          MB::Sound.turn(:"x/#{n}", typed.db)
+          expect(at.(:"x/#{n}")).to be_within(0.01).of(means), n
+          MB::Sound.turn(:"x/#{n}", (means / 2.0).db) if n != 'tremolo/floor'
+          expect(at.(:"x/#{n}")).to be_within(0.01).of(means / 2.0), n if n != 'tremolo/floor'
+        end
+      }
+    end
+
+    it 'reads keyframes and a ramp\'s start so too, and still limits a setting whose sign means something' do
+      played { |s|
+        k = s.knobs.fetch(:'x/duck/amount')
+        MB::Sound.turn(k.name, 0 => 3.db, 1.n16 => 20.db)
+        20.times { s.process_buffer }
+        expect(k.latest_value.to_f.to_db).to be_within(0.01).of(-20)
+        MB::Sound.turn(k.name, 10.db, over: 1.n16, from: 2.db)
+        s.process_buffer
+        expect(k.latest_value.to_f.to_db).to be_between(-4, -2)
+        20.times { s.process_buffer }
+        expect(k.latest_value.to_f.to_db).to be_within(0.01).of(-10)
+        expect { MB::Sound.turn(:'x/duck/threshold', 6.db) }.to raise_error(MB::Sound::Param::Error, /limited to/)
+      }
+    end
+  end
 end

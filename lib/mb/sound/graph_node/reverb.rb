@@ -642,7 +642,7 @@ module MB
             **params
           )
             .tap { |n| n.named((preset || :reverb).to_s) }
-          cells.hand(:duck, cells.signed(:duck, params[:duck], -1)) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
+          cells.hand(:duck, cells.signed(:duck, params[:duck])) { |v| node.network.duck = node.duck_db(v) } unless params[:duck].nil?
           cells.built(output_channels > 1 ? Channels.new(node.outputs) : node)
         end
 

@@ -742,9 +742,13 @@ module MB
         # The value a graph building now reads (GraphNode.build_value): the
         # value a turn of a build knob is heading to (#build_value=, set by
         # Session#turn before the rebuild it causes, which may build before
-        # the turn lands), else #value.
+        # the turn lands), else #value with a turn landing with the next
+        # block and its glide (#settled_value; not where an `over:` ramp ends):
+        # `turn :"lead/sync", 1; start` in a console that has rendered nothing
+        # yet built the value before the turn.
         def build_value
-          @build_value.nil? ? @value : @build_value
+          return @build_value unless @build_value.nil?
+          settled_value(ramps: :glide) || @value
         end
 
         # True while a turn of this build knob rebuilds its tracks
@@ -1452,7 +1456,8 @@ module MB
         # before saving, like a song script's `level :vox, -14.db` landing
         # on the first frame, is the knob's value, not a move
         # (track-strip-2).  With +ramps+ false only a hold counts (readers
-        # showing a value: a ramp starting now is still moving).
+        # showing a value: a ramp starting now is still moving), with :glide
+        # a ramp no longer than the knob's own smoothing too (a plain turn).
         def settled_value(ramps: true)
           @lock.synchronize {
             return nil unless @segment.is_a?(Hold)
@@ -1460,7 +1465,7 @@ module MB
             seg = @pending.select { |x| x.start <= f && !x.is_a?(Move) }.last
             case seg
             when Hold then seg.value
-            when Ramp then ramps ? seg.to : nil
+            when Ramp then seg.to if ramps && (ramps != :glide || seg.length <= (@spec.smooth.to_f * @sample_rate).round)
             end
           }
         end

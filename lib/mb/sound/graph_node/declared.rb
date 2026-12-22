@@ -65,7 +65,7 @@ module MB
           attr_reader :place
 
           def initialize(name:, declaration:, kind:, tier:, role:, off:, reader:, writer:, description:, options: {}, place: nil,
-                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false, pace: nil, prepare: nil)
+                         owner: nil, family: nil, member: nil, index: nil, aliases: [], deliver: false, pace: nil, prepare: nil, either_sign: false)
             raise ArgumentError, "Unknown tier #{tier.inspect} (#{TIERS.join(', ')})" unless TIERS.include?(tier)
             raise ArgumentError, "Unknown role #{role.inspect} (#{ROLES.join(', ')})" unless ROLES.include?(role)
             @name = name
@@ -88,6 +88,17 @@ module MB
             @deliver = deliver || kind == :option
             @pace = pace
             @prepare = prepare
+            @either_sign = either_sign
+          end
+
+          # +value+ as the setting has it: a Decibels of the wrong sign turned
+          # around where the sign says nothing (Presettable#param's
+          # +either_sign:+: 6.db of ducking is -6.db), anything else as it is
+          # (a plain number is a gain, which has no sign to turn around).
+          def signed(value)
+            return value unless @either_sign && value.is_a?(Decibels)
+            down = param.range.end.db_value <= 0
+            (down ? value.db_value > 0 : value.db_value < 0) ? Decibels.new(-value.db_value) : value
           end
 
           # The least seconds between two values of a moving knob, for one
@@ -541,21 +552,17 @@ module MB
           was.is_a?(Numeric) && v.is_a?(Numeric) && (was - v).abs <= 1e-9 * [v.abs, 1.0].max ? nil : v
         end
 
-        # For #print_setting_call: takes out of +values+ those of settings
-        # +a+ and +b+ that the call would refuse together (a limit below its
-        # threshold; the block says which pairs it takes), +was_a+ and
-        # +was_b+ being the code's: what is taken out prints as a line of its
-        # own (`turn`, a knob line), where any pair plays.
+        # For #print_setting_call: takes settings +a+ and +b+ out of +values+
+        # where the call would refuse them together (a limit below its
+        # threshold; the block says which pairs it takes; +was_a+ and +was_b+
+        # are the code's).  They print as lines of their own (`turn`, a knob
+        # line), where any pair plays; both, so the call keeps the code's
+        # numbers: a knob's range may come from them (Integral#range_span), and
+        # with one turned the other's line was past its end.
         def fit_pair(values, a, b, was_a, was_b)
-          x = values.fetch(a, was_a)
-          y = values.fetch(b, was_b)
-          return if yield(x, y)
-          if yield(was_a, y) then values.delete(a)
-          elsif yield(x, was_b) then values.delete(b)
-          else
-            values.delete(a)
-            values.delete(b)
-          end
+          return if yield(values.fetch(a, was_a), values.fetch(b, was_b))
+          values.delete(a)
+          values.delete(b)
         end
       end
 

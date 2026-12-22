@@ -37,7 +37,7 @@ module MB
         param :shimmer, 0.0, range: 0.0..1.0, role: :tone, description: 'How much of each pass is an octave up'
         param :freeze, 0.0, range: 0.0..1.0, role: :mod, description: 'Holds the tail (1)'
         param :stretch, 1.0, range: 0.25..2.0, role: :time, description: "The lines' lengths, as a share of their own"
-        param :duck, nil, range: -60.db..0.db, role: :level, description: 'How far the reverb ducks while the input is over threshold:'
+        param :duck, nil, range: -60.db..0.db, either_sign: true, role: :level, description: 'How far the reverb ducks while the input is over threshold:'
         param :gate, nil, range: 0.001..2.0, unit: 's', clamp: false, role: :time, description: 'Closes the reverb this long after the input falls under threshold:'
         param :threshold, -30.db, range: -80.db..0.db, role: :level, description: 'Input level for duck: and gate:'
         param :shift, 0.0, range: 0.0..100.0, unit: 'Hz', role: :pitch, description: 'Frequency shift in the loops (each pass moves again, lines in +/- pairs; 0 off)'

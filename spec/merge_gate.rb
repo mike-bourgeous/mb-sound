@@ -228,7 +228,8 @@ module MergeGate
     ]
   end
 
-  # The fuzz soak: session fuzz in 4 processes, relation fuzz in 2, and
+  # The soak: the fuzzers, then the big sweeps whole (rake spec:sweeps;
+  # SOAK_SWEEPS=0 leaves them out).  Session fuzz in 4 processes, relation fuzz in 2, and
   # history fuzz in 1, on
   # seeds from +base+ (fresh each day unless SOAK_BASE is given; printed
   # for repros), writing logs to +dir+.  Returns true when all pass.
@@ -244,12 +245,19 @@ module MergeGate
       puts "merge:batch: #{kind} fuzz FUZZ_BASE=#{b} FUZZ=#{n} -> #{log}"
       [Process.spawn({ 'FUZZ' => n.to_s, 'FUZZ_BASE' => b.to_s }, 'bundle', 'exec', 'rspec', spec, chdir: ROOT, out: log, err: %i[child out]), log]
     end
-    pids.map { |pid, log|
+    fuzzed = pids.map { |pid, log|
       Process.wait(pid)
       ok = $?.success?
       puts "merge:batch: #{File.basename(log)} #{ok ? 'passed' : 'FAILED'} #{File.foreach(log).grep(/fuzz: \d+ seeds/).first&.strip}"
       ok
     }.all?
+    return fuzzed if ENV['SOAK_SWEEPS'] == '0'
+
+    log = File.join(dir, 'soak_sweeps.txt')
+    puts "merge:batch: spec:sweeps SWEEP_SEED=#{base} -> #{log}"
+    swept = system({ 'SWEEP_SEED' => base.to_s }, *%w[bundle exec rake -f Rakefile spec:sweeps], chdir: ROOT, out: log, err: %i[child out])
+    puts "merge:batch: soak_sweeps.txt #{swept ? 'passed' : 'FAILED'} #{File.foreach(log).grep(/^spec:parallel: \d+ examples/).last&.strip}"
+    fuzzed && !!swept
   end
 
   # Runs the batch end in +dir+ (outputs per step; BATCH_STEPS=a,b picks

@@ -241,6 +241,11 @@ module MB
       # track's second synth has names of its own (`lead/lp4[1]/cutoff`),
       # where older sets' lines for a name both had move both
       # (Session::Container#twins).
+      # Format 39 (his K100, 2026-12-22): a library instrument with numbers
+      # bound to knobs (`bind :lead, saw: :phase`) saves as its name with a
+      # `bind` line after its track line, so it loads as the library's sound
+      # with its panel; before, it saved as its code, its panel's knobs
+      # moving nothing.  Older mb-sound refuses `bind`; nothing older changes.
       #
       # FORMATS names the change each version made, so loaders gate on a
       # name (GraphIO.since?) and branches adding versions touch only this
@@ -283,6 +288,7 @@ module MB
         36 => :playing_state,
         37 => :route_paths,
         38 => :builder_paths,
+        39 => :saved_binds,
       }.freeze
       FORMAT = FORMATS.keys.max
 
@@ -420,7 +426,11 @@ module MB
         # DumpError (tables) or keep their paths (file names).  +stand_ins+
         # (racks only) are options for the rack's stand-in build (see
         # Rack#build_on_stand_ins and Session::MasterRack).
-        def dump(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil)
+        #
+        # For sets, +without+ names tracks to leave out, and +leave_out: true+
+        # also leaves out those that can't be written as code.  +left_out+ (a
+        # Hash) gets every track the text is without: { name => why }.
+        def dump(graph, name: nil, kind: nil, inputs: {}, params: {}, options: {}, from: nil, meta: {}, assets: nil, stand_ins: nil, without: nil, leave_out: false, left_out: nil)
           # (values that set a set up save as that set: Tracker::Set)
           graph = graph.to_arrangement if graph.respond_to?(:to_arrangement)
           if graph.is_a?(Rack)
@@ -430,12 +440,14 @@ module MB
             return RackWriter.new(graph, name: name, from: from, meta: meta, assets: assets, stand_ins: stand_ins || {}).to_s
           end
           raise ArgumentError, 'stand_ins: goes with racks (how a rack document builds its body)' if stand_ins
+          raise ArgumentError, 'without: goes with sets (the tracks to leave out)' unless without.nil? || graph.is_a?(Arrangement)
           if graph.is_a?(Arrangement)
             unless inputs.empty? && params.empty? && options.empty? && kind.nil?
               raise ArgumentError, 'set documents take no inputs, params, options, or kind'
             end
-            w = SetWriter.new(graph, name: name, meta: meta, assets: assets, from: from)
+            w = SetWriter.new(graph, name: name, meta: meta, assets: assets, from: from, without: without, leave_out: leave_out)
             text = w.to_s
+            left_out&.merge!(w.left_out)
             w.warnings.uniq.each { |m| warn "#{name || 'set'}: #{m}" } unless assets&.entries&.any?(&:sha256)
             return text
           end
@@ -453,13 +465,22 @@ module MB
         # name and the other way around.  +bundle: true+ always makes a
         # bundle, +false+ never (raising DumpError if the graph reads
         # files).
-        def save(target, graph, bundle: nil, **opts)
+        #
+        # In live mode a set with tracks that can't be written as code is saved
+        # without them (his K102; a script raises DumpError), unless the
+        # document it would replace has one of them: then it raises DumpError
+        # and changes nothing.  `without: :lead` leaves a track out on purpose,
+        # that one's too, and `leave_out: false` never leaves one out.
+        # +left_out+ (a Hash) gets { name => why }.
+        def save(target, graph, bundle: nil, left_out: {}, **opts)
+          opts[:leave_out] = MB::Sound.live? if !opts.key?(:leave_out) && (graph.is_a?(Arrangement) || graph.respond_to?(:to_arrangement))
           require 'fileutils'
           path = target_path(target)
           name = opts.delete(:name) || File.basename(path).delete_suffix(EXTENSION)
           assets = Assets.new
-          text = dump(graph, name: name, assets: assets, **opts)
+          text = dump(graph, name: name, assets: assets, left_out: left_out, **opts)
           dir = bundle_dir(path)
+          keep_tracks!(name, path, left_out.reject { |_, why| why == SetWriter::ASKED })
 
           if assets.empty? && bundle != true
             FileUtils.mkdir_p(File.dirname(path))
@@ -477,7 +498,7 @@ module MB
           FileUtils.rm_rf(stage)
           begin
             assets.write(stage)
-            text = dump(graph, name: name, assets: assets, **opts)
+            text = dump(graph, name: name, assets: assets, left_out: left_out, **opts)
             File.write(File.join(stage, File.basename(path)), text)
             remove_bundle(dir)
             File.rename(stage, dir)
@@ -486,6 +507,24 @@ module MB
           end
           FileUtils.rm_f(path)
           File.join(dir, File.basename(path))
+        end
+
+        # Raises DumpError if the set document at +path+ (or its bundle) has one
+        # of the tracks +lost+ ({ name => why }) that a save in its place would
+        # leave out.
+        def keep_tracks!(name, path, lost)
+          return if lost.empty?
+          old = File.file?(path) ? path : bundle_document(bundle_dir(path))
+          return unless old && File.file?(old)
+          text = File.read(old)
+          had = lost.select { |n, _| text.match?(/^(?:track|sidechain)[ (]#{Regexp.escape(n.inspect)}(?=[,) ]|$)/) }
+          return if had.empty?
+          names = had.keys.map(&:inspect)
+          raise DumpError.new(
+            "the saved #{name} has track#{'s' if had.length > 1} #{names.join(', ')}, which this save would lose: " \
+            "#{had.map { |n, why| "#{n.inspect} can't be written as code (#{why})" }.join('; ')}. " \
+            "Another name keeps both; without: #{names.length == 1 ? names[0] : "[#{names.join(', ')}]"} replaces it anyway"
+          )
         end
 
         # The bundle directory for document path +path+ (x.mbg.rb -> x.mbg).

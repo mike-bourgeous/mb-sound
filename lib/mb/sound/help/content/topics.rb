@@ -2869,6 +2869,11 @@ module MB
         one it plays (on your shelf: the shipped one stays).
         `master.save_rack :glue` saves the master chain as a rack document
         (`master :glue` or `fx :drums, :glue` plays it again).
+        A set with a track that can't be written as code (a block reading an
+        object from outside it) saves without that track and says so, at
+        the console and at the top of the file; it never replaces a set
+        that has the track (`save! :gig, set, without: :lead` does, and
+        leaves out any track you name).
         A saved set keeps what was playing, the clips `capture` made
         (`captures`), and knobs following an LFO (as their `turn` lines);
         `preset :gig` loads it stopped and says what starts it: `play`

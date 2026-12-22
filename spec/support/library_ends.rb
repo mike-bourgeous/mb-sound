@@ -94,22 +94,23 @@ end
 RSpec.shared_examples 'library settings at their ends' do |part, of|
   after { MB::Sound.rewind }
 
-  LibraryEnds.entries.each_with_index do |e, i|
-    next unless i % of == part
-
-    it "#{e.head_path}", :aggregate_failures, slow: !LibraryEnds::QUICK.include?(e.name), render_budget: { seconds: 900, reason: 'each setting of an instrument at its ends, as a number and as a knob' } do
-      slow = ENV['SLOW'] == '1'
+  # (those that were wrong once in every suite, and a sample: SweepSample)
+  list = LibraryEnds.entries.each_with_index.filter_map { |e, i| e if i % of == part }
+  SweepSample.rows(list, daily: 0, full: 2) do |e, i, tier|
+    tier = { swept: true } if LibraryEnds::QUICK.include?(e.name)
+    it "#{e.head_path}", :aggregate_failures, **tier, render_budget: { seconds: 900, reason: 'each setting of an instrument at its ends, as a number and as a knob' } do
+      whole = SweepSample::WHOLE
       expect(LibraryEnds.panel_db(e).abs).to be <= 0.1, "#{e.name} on a track isn't as loud as in a script"
-      panel = LibraryEnds.panel(e, all: slow).flat_map { |n, ends| ends.map { |v| [n, v] } }
-      panel = panel.each_slice([panel.length / 3, 1].max).map(&:first) unless slow
+      panel = LibraryEnds.panel(e, all: whole).flat_map { |n, ends| ends.map { |v| [n, v] } }
+      panel = SweepSample.take(panel, 3, i)
       panel.each do |n, v|
         next if n == :tune && LibraryEnds::OPEN.key?(e.name)
         next if n == :cutoff && v == 0.0 && e.family == :bass808 # (SettingEnds::APART, bass808/cutoff)
         db = LibraryEnds.panel_db(e, n, v)
         expect(db.abs).to be <= LibraryEnds::REBUILT.fetch(n, 0.1), "#{n} #{v}: the track's knob is #{db.round(2)} dB from the number"
       end
-      next unless slow
-      LibraryEnds.inside(e).each do |path, k|
+      next unless SPEC_SLOW || whole
+      SweepSample.take(LibraryEnds.inside(e).to_a, 3, i).each do |path, k|
         db = LibraryEnds.inside_db(e, path, k) or next
         _, most = SettingEnds.noted(SettingEnds::APART, path, 0.0)
         expect(db.abs).to be <= (most || 0.1), "#{path} 0: the track's knob is #{db.round(2)} dB from the number"
