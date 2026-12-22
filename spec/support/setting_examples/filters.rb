@@ -23,3 +23,13 @@ SettingStates.example('MB::Sound::GraphNode::Decimator', 'decimate', leaves: %w[
 SettingStates.example('MB::Sound::GraphNode::Decimator', 'decimate', leaves: %w[rate jitter].to_h { |n| ["decimate/#{n}", 'its holds go on from where the turn left them'] }) { |v| v.hz.saw.decimate(6100, mix: 0.7, seed: 5) }
 SettingStates.example('MB::Sound::GraphNode::Crusher', 'crush', leaves: %w[rate jitter].to_h { |n| ["crush/#{n}", 'its holds go on from where the turn left them'] }) { |v| v.hz.saw.crush(bits: 4.3, rate: 6100.7, mix: 0.7, seed: 5) }
 SettingStates.example('MB::Sound::GraphNode::Crusher', 'crush') { |v| v.hz.saw.crush(bits: 5, rate: nil) }
+SettingStates.example('MB::Sound::GraphNode::Resonator', 'ping') { |v| v.trigger.ping(330.7, decay: 0.13, phase: 0.1) + v.hz.sine * 0.1 }
+SettingStates.example('MB::Sound::GraphNode::Inertia', 'inertia') { |v| v.hz.saw.inertia(0.023) }
+SettingStates.example('MB::Sound::GraphNode::Derivative', 'derivative') { |v| v.hz.sine.derivative(per: :sample) * 20 }
+SettingStates.example('MB::Sound::GraphNode::Integral', 'integral') { |v| v.hz.square.integral(leak: 0.013, range: -0.0006..0.0005) * 500 }
+SettingStates.example('MB::Sound::GraphNode::Within', 'within', leaves: %w[low high].to_h { |n| ["within/#{n}", 'the oscillator goes on from where the turn left it'] }) { |v| v.hz.freq.within(MB::Sound::E2..MB::Sound::E3).tone.saw }
+SettingStates.example('MB::Sound::GraphNode::SampleHold', 'lp4/cutoff/sample_hold') { |v| v.hz.saw.lp4(40.hz.square.sample_hold(range: 200..3000, seed: 3)) }
+SettingStates.example('MB::Sound::GraphNode::Quantize', 'aquantize') { |v| v.hz.saw.aquantize(0.13) }
+SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate') { |v| v.trigger.resonate(:bowl, 330.7, decay: 0.3) }
+SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate', after: true) { |x| (x * 0.02).resonate(:gong, 131.3, decay: 0.3, spread: 0.7, glide_time: 0.1) }
+SettingStates.example('MB::Sound::GraphNode::ModalResonator', 'resonate') { |v| v.trigger.resonate(v.freq, :membrane, glide: 7, glide_time: 0.12) }

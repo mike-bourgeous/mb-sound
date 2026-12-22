@@ -47,15 +47,13 @@ RSpec.describe('live knobs M5: filters, shaping, and mixing, printed and saved',
       expect(list).not_to be_empty
       expect(still.isfinite.all?).to be(true)
       list.each do |path, spec, was|
-        to = spec.choices? ? (was == 0 ? 1.0 : 0.0) : spec.value(0.6)
+        to = spec.choices? ? (was == 0 ? 1.0 : 0.0) : MB::M.sigfigs(spec.value(0.6), 6) # (what a call prints)
         s, turned = played { |x| make.(x); x.turn(:"x/#{path}", to, smooth: 0) }
         printed, text = MB::Sound::Session.with_context(session: s) { [s.container?(:x).to_ruby, MB::Sound::GraphIO.dump(s.arrangement, name: 'm5')] }
         held = cells(s)
 
-        _, again = played { MB::Sound.module_eval(printed.sub('track :x do', 'track :x, SettingStates::RIFF.call do')) }
-        # (printed with six digits; a `turn` line glides there)
-        from = printed.include?("\nturn ") ? turned.length / 2 : 0
-        expect((again[from..] - turned[from..]).abs.max).to be < 2e-4, "#{path}: what it prints plays otherwise\n#{printed}"
+        _, again = played { MB::Sound.module_eval(printed.sub('track :x do', 'track :x, SettingStates::RIFF.call do').gsub(/^turn .*/) { "#{$&}, smooth: 0" }) }
+        expect((again - turned).abs.max).to be < 2e-4, "#{path}: what it prints plays otherwise\n#{printed}"
         l, loaded = played { |x| MB::Sound::GraphIO.load(text, session: x) }
         expect(l.container?(:x).mismatches).to eq([])
         expect(cells(l).keys).to eq(held.keys)

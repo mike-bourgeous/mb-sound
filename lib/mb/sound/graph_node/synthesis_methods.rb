@@ -105,54 +105,7 @@ module MB
         #     play grid(4, 'x...').loop.trigger.resonate(:membrane, 49, glide: 7, glide_time: 0.12)   # a kick
         #     synth(midi) { |v| v.trigger.resonate(:vibes, v.freq) }
         def resonate(preset = :bowl, freq = nil, decay: nil, beat: nil, spread: nil, normalize: true, glide: nil, glide_time: nil)
-          preset, freq = freq, preset unless preset.is_a?(Symbol) || preset.is_a?(Array)
-          preset ||= :bowl
-
-          if preset.is_a?(Symbol)
-            p = ModalResonator.from_preset(preset)
-            modes = p.modes
-            decay ||= p.decay
-            beat ||= p.beat
-            freq ||= p.pitch
-            glide ||= p.glide
-            glide_time ||= p.glide_time
-          else
-            modes = preset
-            decay ||= 2
-            beat ||= 0
-            glide ||= 0
-            glide_time ||= 1.0
-          end
-          raise ArgumentError, 'resonate needs a frequency for a list of modes (e.g. resonate([[1, 1], [2.7, 0.5]], 220))' if freq.nil?
-
-          glide = glide.semitones if glide.is_a?(MB::Sound::Interval)
-          raise ArgumentError, "Resonate glide must be semitones (a number or Interval; got #{glide.inspect})" unless glide.is_a?(Numeric) && glide.real?
-          if glide_time.is_a?(Numeric) && !(glide_time.real? && glide_time > 0)
-            raise ArgumentError, "Resonate glide_time must be above 0 (seconds, a Length, or a Duration; got #{glide_time.inspect})"
-          end
-
-          # The pitch, starting high after each strike and settling as the
-          # strikes' sum (a leaky integrator: a 0 Hz ping at phase 1/4)
-          # decays
-          if glide != 0
-            freq = freq.oscillator_frequency if freq.is_a?(MB::Sound::Pitch)
-            k = 2.0**(glide / 12.0) - 1
-            level = aabs.ping(0, decay: glide_time, phase: 0.25).aclip(0, 1)
-            freq = freq.is_a?(Numeric) ? level * (freq * k) + freq : freq * (level * k + 1)
-          end
-
-          groups = ModalResonator.expand_groups(modes, beat)
-          gain = normalize ? 1.0 / ModalResonator.expand(modes, beat, bloom: false).sum { |r| r[2].abs } : 1.0
-          return ModalResonator.new(self, freq: freq, modes: groups.flatten(1), decay: decay, gain: gain, sample_rate: sample_rate) if spread.nil?
-
-          # Stereo: alternate modes (doublet partners and bloom twins stay
-          # with their modes) between two banks on the same strike
-          sides = [[], []]
-          groups.each_with_index { |g, i| sides[i % 2].concat(g) }
-          sides[1] = [[1.0, 0.0, 0.0, 1.0]] if sides[1].empty?
-          left, right = sides.map { |s| ModalResonator.new(self, freq: freq, modes: s, decay: decay, gain: gain, sample_rate: sample_rate) }
-          blend = spread.is_a?(Numeric) ? 1.0 - spread.to_f : 1 - spread
-          MB::Sound.stereo(left + right * blend, right + left * blend)
+          ModalResonator.build(self, preset, freq, decay: decay, beat: beat, spread: spread, normalize: normalize, glide: glide, glide_time: glide_time)
         end
 
         # Reads a cycle-mode MB::Sound::Wavetable with this node as the phase.
