@@ -210,8 +210,8 @@ module MB
         # numbers, Lengths, or nodes), each voice's own knobs plus +level+,
         # +accent+, +velocity_curve+, and +flam+.  For the whole kit:
         # - +accent:+ how much louder (6.db) a grid X is than an x (or MIDI 127 than 64;
-        #   see Drums.accented), +velocity_curve:+ :grid or :midi (by
-        #   default from the source);
+        #   see Drums.accented), +velocity_curve:+ :grid or :midi (:source,
+        #   the default, by what plays);
         # - +shuffle:+ swing for grid and clip sources: 0..6 like a TR-909
         #   (each step delays every second 16th by 1/48 of a beat; 4 is
         #   about a triplet feel) or a Float swing amount (see Clip#swing);
@@ -256,8 +256,9 @@ module MB
           flams = Drums.flams?(source)
           pitched = Drums.pitched?(source)
           reversed = Drums.reversed?(source)
+          velocity_curve = nil if velocity_curve == :source
           curve = velocity_curve || Drums.velocity_curve(source)
-          accents = AccentCurve.for(accent, curve)
+          accents = AccentCurve.for(accent, velocity_curve, Drums.velocity_curve(source))
           voices = {}
           @voices.each_value.with_index do |spec, idx|
             next unless sources.key?(spec.name)

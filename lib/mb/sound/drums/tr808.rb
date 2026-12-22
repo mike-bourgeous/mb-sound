@@ -22,8 +22,8 @@ module MB
       #
       # Every voice also takes +accent:+ (dB louder for a grid X than an x,
       # or for MIDI velocity 127 than 64; see Drums.accented) and
-      # +velocity_curve:+ (:grid or :midi, chosen from the source by
-      # default).
+      # +velocity_curve:+ (:grid or :midi, or :source, the default, by what
+      # plays).
       #
       # Examples:
       #     TR808.kick(grid(16, 'X..x..x...x.x...').loop, tune: 48, decay: 1.5)
@@ -282,7 +282,8 @@ module MB
           seed = seed.nil? ? MB::Sound.next_seed : Integer(seed)
           pitched = Drums.pitched?(source)
           reversed = Drums.reversed?(source)
-          accents = AccentCurve.for(accent, velocity_curve || Drums.velocity_curve(source))
+          velocity_curve = nil if velocity_curve == :source
+          accents = AccentCurve.for(accent, velocity_curve, Drums.velocity_curve(source))
           voices = {}
           VOICES.each_key.with_index do |v, idx|
             next unless sources.key?(v)

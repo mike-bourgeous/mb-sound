@@ -84,6 +84,16 @@ effects:
   MB::Sound::GraphNode::MultitapSettings multitap 3: multitap/interpolation multitap/tap[0]/gain multitap/tap[0]/time multitap/tap[1]/gain multitap/tap[1]/time saw/phase
   MB::Sound::GraphNode::DynamicsSettings::Bands bands: bands/edge[0]/frequency bands/edge[1]/frequency saw/phase softclip/antialias softclip/limit softclip/threshold
   MB::Sound::GraphNode::PhaserSettings phaser 3: phaser/above phaser/center phaser/depth phaser/feedback phaser/mix phaser/range phaser/rate saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Duck duck 2: duck/amount duck/attack duck/detector duck/hold duck/knee duck/release duck/rms duck/threshold saw/phase sine/frequency
+  MB::Sound::GraphNode::DynamicsSettings::Compress compress 3: compress/attack compress/auto_makeup compress/detector compress/hold compress/knee compress/makeup compress/mix compress/ratio compress/release
+    compress/rms compress/threshold saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Compress compress 4: compress/attack compress/auto_makeup compress/detector compress/hold compress/knee compress/makeup compress/mix compress/ratio compress/release
+    compress/rms compress/threshold/sine/frequency saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Expand expand 2: expand/attack expand/detector expand/hold expand/knee expand/makeup expand/mix expand/range expand/ratio/sine/frequency expand/release expand/rms
+    expand/threshold saw/phase
+  MB::Sound::GraphNode::ReverbSettings reverb 4: reverb/crush reverb/diffusion_shift reverb/drive reverb/duck reverb/freeze reverb/level reverb/mix reverb/shift reverb/shimmer reverb/threshold saw/phase
+  MB::Sound::GraphNode::FreqShiftSettings freq_shift 2: freq_shift/back freq_shift/hz freq_shift/mix freq_shift/softclip/antialias freq_shift/softclip/limit freq_shift/softclip/threshold saw/phase
+  MB::Sound::GraphNode::DynamicsSettings::Bands bands 2: bands/edge[0]/frequency bands/edge[1]/frequency saw/phase
 filters:
   MB::Sound::Filter::SVF filter: >-
     amp_env/attack amp_env/decay amp_env/hold_last amp_env/legato amp_env/release amp_env/retrigger amp_env/segment[0]/curve amp_env/segment[0]/shape amp_env/segment[1]/curve amp_env/segment[1]/shape amp_env/segment[2]/curve

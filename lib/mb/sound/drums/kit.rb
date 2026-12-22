@@ -6,15 +6,22 @@ module MB
       class AccentCurve < GraphNode::Constant
         attr_reader :accent, :curve
 
-        def initialize(accent, curve, sample_rate: 48000)
+        # The curve as the kit was told: :grid or :midi, or :source for its
+        # source's (Drums.velocity_curve).
+        attr_reader :choice
+
+        def initialize(accent, given, by_source, sample_rate: 48000)
           @accent = @written = accent
-          @curve = curve
-          super(Drums.accent_exponent(accent, curve), smoothing: false, sample_rate: sample_rate)
+          @choice = given || :source
+          @by_source = by_source
+          @curve = given || by_source
+          super(Drums.accent_exponent(accent, @curve), smoothing: false, sample_rate: sample_rate)
         end
 
         # The curve for a kit whose settings are live (a track's, the
-        # console's), else nil: its voices keep their number.
-        def self.for(accent, curve) = GraphNode::MapNode.operands_here? ? new(accent, curve) : nil
+        # console's), else nil: its voices keep their number.  +given+ is the
+        # kit's velocity_curve: (nil for +by_source+, its source's).
+        def self.for(accent, given, by_source) = GraphNode::MapNode.operands_here? ? new(accent, given, by_source) : nil
 
         # (the kit's accent and curve are its settings, not this number)
         def param_info = {}.freeze
@@ -33,6 +40,14 @@ module MB
         # gain and back is a rounding off).
         def gain=(g)
           set(accent: Decibels.db_of(@written, 'accent').db.to_f == g ? @written : (20 * Math.log10(g)).db)
+        end
+
+        # Plays by another curve (see #choice).  One track's kit is built for
+        # its clip and again for the pads that play over it, each with its
+        # source's curve, and both read one knob: :source lets each keep its own.
+        def choice=(c)
+          @choice = c
+          set(curve: c == :source ? @by_source : c)
         end
 
         # Plays by another accent (a gain) or curve from the next block on.
@@ -63,8 +78,8 @@ module MB
         include GraphNode::Declared
         param :accent, -> { (0.db..24.db).at(6.db) }, role: :level, tier: :note, deliver: true, description: 'How much louder an accent plays than a plain hit',
           read: -> { @accent_curve&.gain }, write: ->(v) { @accent_curve.gain = v.to_f }
-        option :velocity_curve, %i[grid midi], role: :level, tier: :note, description: 'Velocities as a grid writes them, or as keys and pads play them',
-          read: -> { @accent_curve&.curve }, write: ->(c) { @accent_curve.set(curve: c) }
+        option :velocity_curve, %i[source grid midi], role: :level, tier: :note, description: 'Velocities by what plays (source), as a grid writes them, or as keys and pads play them',
+          read: -> { @accent_curve&.choice }, write: ->(c) { @accent_curve.choice = c }
         exempt :tune, 'a build knob: its turn builds the voices again'
         exempt :flams, :pitched, :reversed, "whether the clip's notes carry those marks: worked out from it"
         exempt :machine, :voices, :clip_notes, :silent, :design_voices, :accent_curve, 'what the kit is made of'
