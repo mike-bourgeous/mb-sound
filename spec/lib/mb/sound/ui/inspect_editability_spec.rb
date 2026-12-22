@@ -63,11 +63,6 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:hoover, 'triangle', :frequency] => 'chorus LFO internals', [:hoover, 'triangle', :phase] => 'chorus LFO internals',
     [:bamboo_flute, 'sine', :frequency] => 'vibrato internals', [:bamboo_flute, 'sine', :phase] => 'vibrato internals',
     [:fretless_bass, 'sine', :frequency] => 'vibrato internals', [:fretless_bass, 'sine', :phase] => 'vibrato internals',
-    # The song voices (library-additions-1): the pulse bass as its song
-    # wrote it, a square given its width by `.pwm(0.3)`.  (Its decay of a
-    # dotted eighth, a tempo length, binds since take-friction-3: a knob of
-    # musical lengths.)
-    [:pulse_bass, 'square', :width] => 'pwm width from a chained call',
     # The drop voices (library-pack-1): a lead's vibrato and unison copies'
     # phases, and one-sided voice LFOs, as above.
     [:anthem_lead, 'sine', :frequency] => 'vibrato internals', [:anthem_lead, 'sine', :phase] => 'vibrato internals',
@@ -75,11 +70,9 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:foghorn, 'lfo', :constant] => 'Notes#lfo internals', [:wobble_bass, 'lfo', :constant] => 'Notes#lfo internals',
     [:chord_riser, 'lfo', :constant] => 'Notes#lfo internals', [:dub_siren, 'lfo', :constant] => 'Notes#lfo internals',
     # The club voices (library-pack-1): a lead's vibrato, as above; the
-    # width of an echo's spread; the
-    # crossover of mono_below.
+    # width of an echo's spread.
     [:bleep, 'sine', :frequency] => 'vibrato internals', [:bleep, 'sine', :phase] => 'vibrato internals',
     [:bleep, 'width', :amount] => 'ping_pong spread internals', [:dub_chord, 'width', :amount] => 'ping_pong spread internals',
-    [:rumble, 'highpass', :cutoff] => 'mono_below internals', [:rumble, 'highpass', :quality] => 'mono_below internals',
     # The studio voices (library-pack-1): vibratos, a Juno chorus's LFOs,
     # voice LFOs' offsets, and unison copies' phases, as above; the mix of a
     # unison and the quality of a one-pole, which the calls that made them
@@ -100,10 +93,10 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     # recorded without an ordinal (one of the copies; the others have
     # keys): to investigate.
     [:ambient_harp, 'lowpass', :quality] => 'call key missing on a copy', [:ambient_koto, 'lowpass', :quality] => 'call key missing on a copy',
-    # The ambient voices (library-pack-1): a vibrato, a Notes#lfo's offset,
-    # and a width from .pwm, as above; the tape's lowpass, as ambient_koto's.
+    # The ambient voices (library-pack-1): a vibrato and a Notes#lfo's offset,
+    # as above; the tape's lowpass, as ambient_koto's.
     [:bamboo_breath, 'sine', :frequency] => 'vibrato internals', [:bamboo_breath, 'sine', :phase] => 'vibrato internals',
-    [:tidal_pad, 'lfo', :constant] => 'Notes#lfo internals', [:pump_organ, 'tone', :width] => 'pwm width from a chained call',
+    [:tidal_pad, 'lfo', :constant] => 'Notes#lfo internals',
     [:felt_piano, 'lowpass', :quality] => 'call key missing on a copy',
   }.freeze
 

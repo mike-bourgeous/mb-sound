@@ -233,6 +233,9 @@ module MB
           own_call?(node) ? [c, *GraphNode::Recipe.config_of(node)] : [c]
         end
 
+        # The chained calls that give a Tone its width.
+        WIDTH_CALLS = %i[pwm skew pulse apulse].freeze
+
         # The Target for param +param+ of +node+ in graph +roots+ (see
         # Target), or raises Error saying why it can't be bound.  +all+ is
         # .nodes(roots) if the caller has it (it walks the graph).
@@ -252,9 +255,16 @@ module MB
           # stayed fixed while the document's own calls bound: dnb_reese's
           # filter quality)
           # (a chained setter's argument: :release_curve is .curve(release: ...))
+          # (a tone's own :width is its .pwm's, the number :width_pwm names:
+          # shown apart, it was one number on two rows until a bind made
+          # them one, and a surface's page lost a param)
           arg = param
           unless slot_of(call, param)
-            calls_of(node).drop(1).reverse_each do |cc|
+            setters = calls_of(node).drop(1)
+            if param == :width && node.is_a?(Tone) && (cc = setters.reverse_each.find { |c| WIDTH_CALLS.include?((c.written || c.name).to_sym) && slot_of(c, :width) })
+              param = :"width_#{cc.written || cc.name}"
+            end
+            setters.reverse_each do |cc|
               m = (cc.written || cc.name).to_s
               next unless param.to_s.end_with?("_#{m}")
               a = param.to_s.delete_suffix("_#{m}").to_sym
