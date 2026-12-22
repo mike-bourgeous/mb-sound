@@ -381,4 +381,37 @@ RSpec.describe('the place of a setting, kept', :aggregate_failures) do
       expect(seen).to eq([['FX 1/2', 'reverb/mix'], ['FX 2/2', 'reverb/shift'], ['FX TRACK FX', 'fx/cutoff'], ['FX 1/2', 'reverb/mix']])
     end
   end
+
+  # (the surface plugged in, or the inspector opened, in the bar before a
+  # swap lands: it laid the sound playing out anew)
+  { fm_ep: :house_bass, tr808: :tr909 }.each do |playing, coming|
+    it "is the same in a view opened while #{coming} waits for its bar as in one that was open on #{playing}" do
+      play = lambda do |s, name|
+        kit = %i[tr808 tr909].include?(name)
+        clip = kit ? MB::Sound.grid(kick: 'x...', (name == :tr808 ? :cymbal : :crash) => '...x').loop : MB::Sound.seq(MB::Sound::C3).n4.loop
+        run(s) { track(:lead, clip, (kit ? MB::Sound::L.kit : MB::Sound::L.inst).public_send(name)); bg :lead, clip }
+      end
+      s = session
+      play.(s, playing)
+      step(s)
+      open = MB::Sound::UI::Inspect::Gatherer.new
+      places(s, view: open)
+      build = info(s).nodes.flat_map(&:entries).find { |e| e.state == :live && e.name && s.knob_named(e.name) }.name
+      run(s) { turn build, s.knob_named(build).spec.value(0.7) }
+      step(s)
+      before = places(s, view: open)
+      play.(s, coming)
+      step(s, 2)
+      expect(s.queued(:lead)).not_to be_empty
+      expect(moved(places(s, view: open), places(s))).to eq([])
+      expect(moved(before, places(s))).to eq([]) # (looked at twice: nothing was remembered of the one waiting)
+      # (and what lands is laid out by the rule, with nothing of the one before)
+      step(s, 260)
+      landed = places(s)
+      other = session
+      play.(other, coming)
+      step(other)
+      expect(landed).to eq(places(other))
+    end
+  end
 end

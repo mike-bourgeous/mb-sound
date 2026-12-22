@@ -156,8 +156,8 @@ module MB
           }.freeze
 
           # The places given to a track's settings so far, per Session:
-          # { track => { instrument => { section or meaning => [knob names by
-          # place] } } }.
+          # { track => { sounds: { instrument => { section or meaning => [knob
+          # names by place] } }, playing: [graph, instrument] } }.
           MEMORY = Session::PerSession.new(:slot_memory)
           LOCK = Mutex.new
 
@@ -170,18 +170,28 @@ module MB
           # ({ voice => { setting => knob name or nil } }).  +part_voices+:
           # the voices that play each part they share.  +params+: the
           # instrument's params in the order it declares them.
-          # +instrument+: what the places are remembered for.  +own+ false
-          # leaves the instrument's knobs that no row shows out (the ones
-          # there are the next patch's).
-          def build(info, session, design_voices: nil, voice_settings: {}, part_voices: {}, params: [], instrument: nil, own: true)
-            b = Builder.new(info, session, design_voices, voice_settings, part_voices, params, instrument, own)
-            pages = LOCK.synchronize do
-              all = MEMORY[session] ||= {}
-              b.pages((all[info.track] ||= {})[instrument] ||= {})
+          # +instrument+: what the places are remembered for, +graph+: what
+          # says which graph plays (its first root's id).  +own+ false while
+          # another sound waits for its launch point: the graph playing has
+          # the places it was given, in a view opened now too, nothing is
+          # remembered, and the instrument's knobs that no row shows are left
+          # out (the ones there are the next patch's).
+          def build(info, session, design_voices: nil, voice_settings: {}, part_voices: {}, params: [], instrument: nil, graph: nil, own: true)
+            pages, second = LOCK.synchronize do
+              all = (MEMORY[session] ||= {})[info.track] ||= { sounds: {}, playing: nil }
+              if own
+                all[:playing] = [graph, instrument].freeze
+                memory = all[:sounds][instrument] ||= {}
+              else
+                instrument = all[:playing]&.first == graph ? all[:playing].last : nil
+                memory = (all[:sounds][instrument] || {}).transform_values(&:dup)
+              end
+              b = Builder.new(info, session, design_voices, voice_settings, part_voices, params, instrument, own)
+              [b.pages(memory), b.second]
             end
             index = {}
             pages.each { |sec, list| list.each_with_index { |p, i| p.slots.each_with_index { |s, c| (index[s.name] ||= []) << [sec, i, c + 1] if s } } }
-            Ractor.make_shareable(Table.new(pages: pages, index: index, second: b.second))
+            Ractor.make_shareable(Table.new(pages: pages, index: index, second: second))
           end
 
           # A page's +title+ with its section's before it ("AMP ENV"; FILTER's
@@ -435,7 +445,7 @@ module MB
             def voice_setting(v, s, declared, rows)
               k = Session::Name.join(@info.track, v, s)
               return k if declared.include?(k) || rows.include?(k)
-              return nil if @instrument && declared.any? { |x| !detail?(x) && !bound?(x) }
+              return nil if @instrument && (declared + rows).any? { |x| !detail?(x) && !bound?(x) && (@own.key?(x) || @entry[x]&.state == :live) }
 
               declared.find { |x| @drum[x] == [v, s] } ||
                 rows.find { |r| (e = @entry[r]) && !detail?(r) && (e.label.to_s == s || leaf(e.name) == "#{v}_#{s}") }

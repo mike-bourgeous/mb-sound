@@ -462,9 +462,9 @@ module MB
               if !waiting || hit.nil?
                 patch = session.arrangement.tracks[track]&.patch
                 source = waiting ? nil : Arrangement::InstrumentPatch.entry_of(patch)
-                instrument = waiting ? :waiting : source&.head_path&.to_s
+                instrument = source&.head_path&.to_s
                 hit = [entry[:entries], n, info.insert_knobs, Slots.build(info, session, design_voices: entry[:design_voices], voice_settings: entry[:voice_settings], part_voices: entry[:part_voices],
-                                                                                      params: source&.params&.keys || [], instrument: instrument, own: !waiting)]
+                                                                                      params: source&.params&.keys || [], instrument: instrument, graph: entry[:roots][0].object_id, own: !waiting)]
                 entry[:slots] = hit unless waiting
               end
             end
