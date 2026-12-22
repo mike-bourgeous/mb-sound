@@ -3,8 +3,8 @@
 graph 37,
   name: "velvet_keys",
   kind: :synth,
-  saved: "2026-12-22T07:08:26Z",
-  mb_sound: "0.12.0.usegit (41bd139)",
+  saved: "2026-12-22T21:24:37Z",
+  mb_sound: "0.12.0.usegit (2928c27)",
   from: "bin/synths/jungle_voices.rb",
   description: "A mellow electric piano with a halo: a soft FM body that barks when played hard, and a quiet string voice an octave up that swells in behind held notes, so chords bloom into a pad; the mod wheel deepens a slow side-to-side tremolo.",
   tags: [:keys, :electric_piano, :warm, :fm, :soft],
@@ -12,7 +12,7 @@ graph 37,
   options: { patch: :velvet_keys }
 inputs midi: :notes
 param :bark, (0.0..5.0).at(1.6), description: "FM index at the strike (velocity squared scales it)"
-param :halo, (0.0..1.0).at(0.35), description: "Level of the strings behind held notes"
+param :halo, (0.0..3.0).at(0.35), description: "Level of the strings behind held notes"
 param :swell, (0.05..6.0).at(1.6), description: "Seconds the strings take to swell in"
 param :cutoff, (80.0..8000.0).at(1050.0), description: "The strings' lowpass cutoff in Hz at C4"
 param :decay, (0.1..12.0).at(3.5), description: "The piano's decay in seconds at C4 (shorter up the keys)"

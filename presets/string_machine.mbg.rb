@@ -3,10 +3,10 @@
 graph 37,
   name: "string_machine",
   kind: :synth,
-  saved: "2026-12-22T07:30:02Z",
-  mb_sound: "0.12.0.usegit (c0b54ad)",
+  saved: "2026-12-22T21:24:37Z",
+  mb_sound: "0.12.0.usegit (2928c27)",
   from: "bin/synths/jungle_voices.rb",
-  description: "A string machine: a saw and its octave a note, like the divide-down string synths of the 1970s, through a three-phase ensemble (three short delays swept slowly and fast, a third of a cycle apart) that turns them into a wide section; brighter with velocity, the mod wheel, and aftertouch.",
+  description: "A string machine: a saw and its octave a note, like the divide-down string synths of the 1970s, through a ensemble (three short delays, each swept slowly at its own speed and fast in step) that turns them into a wide section; brighter with velocity, the mod wheel, and aftertouch.",
   tags: [:strings, :pad, :ensemble, :saw, :analog],
   meta: { origin: "From bin/synths/jungle_voices.rb, library-pack-1, 2026-12-21." },
   options: { patch: :string_machine }
@@ -21,5 +21,5 @@ fx = synth(Notes.new(midi), voices: 8) { |v|
   sig = v.hz
   (sig.saw.free(true) * (1 - octave * 0.5) + sig.transpose(12).saw.free(true) * octave).lp4(v.aftertouch.around(v.mod.around((v.velocity - 0.75).around(v.keytrack.around(cutoff, 0.3.oct), 2.0.oct), 1.5.oct), 1.0.oct), resonance: 0.0) * v.env(attack, 0, 1, release, gm: false)
 }.filter(:highpass, cutoff: 190, quality: 0.6)
-fx2 = fx.delay(((0.62.hz.lfo.with_phase(0.3333333333333333) * 2.4 + 6.1.hz.lfo.with_phase(0.3333333333333333) * 0.24) * ensemble + 8.0) * 0.001)
-stereo(fx.delay(((0.62.hz.lfo.with_phase(0.0) * 2.4 + 6.1.hz.lfo.with_phase(0.0) * 0.24) * ensemble + 8.0) * 0.001) + fx2 * 0.7, fx.delay(((0.62.hz.lfo.with_phase(0.6666666666666666) * 2.4 + 6.1.hz.lfo.with_phase(0.6666666666666666) * 0.24) * ensemble + 8.0) * 0.001) + fx2 * 0.7) * 0.6 * 0.4097
+fx2 = fx.delay(((0.43.hz.lfo.with_phase(0.3333333333333333) * 2.4 + 6.1.hz.lfo.with_phase(0.3333333333333333) * 0.24) * ensemble + 8.0) * 0.001)
+stereo(fx.delay(((0.31.hz.lfo.with_phase(0.0) * 2.4 + 6.1.hz.lfo.with_phase(0.0) * 0.24) * ensemble + 8.0) * 0.001) + fx2 * 0.7, fx.delay(((0.55.hz.lfo.with_phase(0.6666666666666666) * 2.4 + 6.1.hz.lfo.with_phase(0.6666666666666666) * 0.24) * ensemble + 8.0) * 0.001) + fx2 * 0.7) * 0.6 * 0.4097

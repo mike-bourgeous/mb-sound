@@ -3,8 +3,8 @@
 graph 37,
   name: "bleep",
   kind: :synth,
-  saved: "2026-12-22T11:06:54Z",
-  mb_sound: "0.12.0.usegit (1d88df6)",
+  saved: "2026-12-22T21:24:36Z",
+  mb_sound: "0.12.0.usegit (2928c27)",
   from: "bin/synths/club_voices.rb",
   description: "A bleep: a pure tone dropping onto each note, from a sine to a square on one knob, with its own echo; one voice, gliding between touching notes; the wheel and aftertouch bring vibrato.",
   tags: [:lead, :techno, :house, :pure, :echo],
@@ -12,7 +12,7 @@ graph 37,
   options: { patch: :bleep }
 inputs midi: :notes
 param :tone, (0.0..1.0).at(0.35), description: "Wave: 0 a sine, 0.5 hollow, 1 a square (velocity adds to it)"
-param :blip, (0.0..36.0).at(12.0), description: "Semitones the pitch falls onto each note"
+param :blip, (0.0..36.0).at(4.0), description: "Semitones the pitch falls onto each note: 0 none, 12 a chirp"
 param :decay, (0.05..5.0).at(0.7), curve: :exp, unit: "s", description: "Seconds the level takes to fall to its held share"
 param :hold, (0.0..1.0).at(0.4), description: "Level kept while the key is held: 0 a pluck, 1 steady"
 param :glide, (0.0..0.5).at(0.04), description: "Glide between touching notes in seconds"

@@ -61,11 +61,13 @@ module MB::Sound
 
   # The ensemble of the 1970s string machines: +sig+ through three delays
   # around 8 ms, each swept by a slow sine and a fast one at a tenth of its
-  # depth, the three a third of a cycle apart, as left, middle, and right.
-  # +depth+ scales the sweeps (0: the same delay three times, mono).
+  # depth, as left, middle, and right.  The fast three are a third of a cycle
+  # apart; the slow ones each have a speed of their own, because three alike
+  # pulsed the level at a multiple of it, near 4 Hz.  +depth+ scales the
+  # sweeps (0: the same delay three times, mono).
   def self.string_ensemble(sig, depth: 1.0)
-    left, middle, right = 3.times.map { |i|
-      sweep = 0.62.hz.lfo.with_phase(i / 3.0) * 2.4 + 6.1.hz.lfo.with_phase(i / 3.0) * 0.24
+    left, middle, right = [0.31, 0.43, 0.55].each_with_index.map { |slow, i|
+      sweep = slow.hz.lfo.with_phase(i / 3.0) * 2.4 + 6.1.hz.lfo.with_phase(i / 3.0) * 0.24
       sig.delay((sweep * depth + 8.0) * 0.001)
     }
     stereo(left + middle * 0.7, right + middle * 0.7) * 0.6
@@ -104,7 +106,7 @@ module MB::Sound
 
     string_machine: {
       about: 'A string machine: a saw and its octave a note, like the divide-down string synths of the 1970s, through a ' \
-             'three-phase ensemble (three short delays swept slowly and fast, a third of a cycle apart) that turns ' \
+             'ensemble (three short delays, each swept slowly at its own speed and fast in step) that turns ' \
              'them into a wide section; brighter with velocity, the mod wheel, and aftertouch',
       tags: %i[strings pad ensemble saw analog],
       voices: 8,
@@ -131,13 +133,13 @@ module MB::Sound
              'aftertouch move the body from round to glassy',
       tags: %i[pad digital glassy wavetable soft],
       voices: 8,
-      level: 0.2668,
+      level: 0.4132,
       knobs: {
         chime: [0.5, 0.0..1.0, 'Level of the chime at the strike'],
         air: [0.25, 0.0..1.0, 'Level of the breath around the strike (noise tuned a twelfth up)'],
         color: [0.3, 0.0..1.0, 'The body\'s wave: 0 round, 1 glassy'],
         width: [0.6, 0.0..1.0, 'Stereo width of the body'],
-        attack: [0.6, 0.005..5.0, 'Seconds the body takes to swell in (the chime is always quick)'],
+        attack: [0.3, 0.005..5.0, 'Seconds the body takes to swell in (the chime is always quick)'],
         release: [1.8, 0.05..8.0, 'Release in seconds'],
       },
       build: ->(v, k) {
@@ -148,8 +150,8 @@ module MB::Sound
         chime = v.hz.transpose(12).sine.pm((v.hz.transpose(31).sine * strike * 1.6).radians) * k[:chime] * 0.4
         air = noise.filter(:bandpass, cutoff: (v.freq * 3).aclip(20, 9000), quality: 5) * k[:air] * 4
         body = v.env(k[:attack], 1.5, 0.85, k[:release], gm: false)
-        middle = (low + high) * body * 0.5 + (chime + air) * strike
-        side = (low - high) * body * k[:width] * 0.5
+        middle = (low + high) * body * 0.32 + (chime + air) * strike
+        side = (low - high) * body * k[:width] * 0.32
         stereo(middle + side, middle - side)
       },
       after: ->(out, _notes, _k) { out.filter(:highpass, cutoff: 110, quality: 0.7071) },
@@ -193,7 +195,7 @@ module MB::Sound
       level: 0.3366,
       knobs: {
         bark: [1.6, 0.0..5.0, 'FM index at the strike (velocity squared scales it)'],
-        halo: [0.35, 0.0..1.0, 'Level of the strings behind held notes'],
+        halo: [0.35, 0.0..3.0, 'Level of the strings behind held notes'],
         swell: [1.6, 0.05..6.0, 'Seconds the strings take to swell in'],
         cutoff: [1050.0, 80.0..8000.0, 'The strings\' lowpass cutoff in Hz at C4'],
         decay: [3.5, 0.1..12.0, 'The piano\'s decay in seconds at C4 (shorter up the keys)'],
@@ -220,14 +222,14 @@ module MB::Sound
 
     steel_pan: {
       about: 'A steel pan: the note, its octave, and its twelfth, the upper two blooming a moment after the strike as the ' \
-             'metal passes its energy up, under a soft mallet knock, notes placed across the stereo field by key; ' \
+             'metal passes its energy up, under a soft tap of tone, notes placed across the stereo field by key; ' \
              'harder notes ring brighter, and the mod wheel (or roll) keeps the mallets rolling and the note sounding',
       tags: %i[keys percussion sunny metal],
       voices: 8,
       level: 0.3875,
       knobs: {
         bright: [0.6, 0.0..1.0, 'Level of the octave and the partials above it (velocity scales it)'],
-        thunk: [0.4, 0.0..1.0, 'Level of the mallet\'s knock'],
+        thunk: [0.4, 0.0..1.0, 'Level of the mallet\'s tap, a short tone with no noise in it'],
         roll: [0.0, 0.0..1.0, 'Depth of a mallet roll, 13 strokes a second (the mod wheel adds to it)'],
         width: [0.5, 0.0..1.0, 'How far the keys spread from left (low) to right (high)'],
         decay: [1.6, 0.05..6.0, 'Decay in seconds at C4 (shorter up the keys)'],
@@ -244,7 +246,7 @@ module MB::Sound
           v.hz.transpose(12.05).sine * octave +
           v.hz.transpose(19.06).sine * above * 0.8 +
           v.hz.transpose(24.1).sine * above * 0.7
-        knock = noise.filter(:bandpass, cutoff: (v.freq * 4).aclip(300, 3000), quality: 1.0) * v.env(0.0005, 0.03, 0, 0.02, gm: false) * 4
+        knock = v.hz.transpose(17.5).sine * v.env(0.003, 0.035, 0, 0.02, gm: false) * 2.5
         (pan + knock * k[:thunk]).pan((v.keytrack * k[:width] * 0.6).aclip(-1, 1))
       },
       # (every note under the same two hands)

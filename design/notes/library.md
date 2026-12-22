@@ -495,7 +495,7 @@ Instruments for jungle, liquid drum & bass, and late-90s game music (library-pac
 | preset | what is new in it | knobs | playing it |
 |---|---|---|---|
 | dawn_pad | three saws a note, each note's filter climbing while held | cutoff bloom rise detune width attack release | velocity, wheel, aftertouch open it |
-| string_machine | a free-running saw and its octave through a three-phase ensemble (`string_ensemble`: 0.62 and 6.1 Hz sweeps a third of a cycle apart, around 8 ms) | octave ensemble cutoff attack release | velocity, wheel, aftertouch open it |
+| string_machine | a free-running saw and its octave through a ensemble (`string_ensemble`: slow sweeps at 0.31, 0.43, and 0.55 Hz, since three alike pulsed near 4 Hz, and 6.1 Hz ones a third of a cycle apart, around 8 ms) | octave ensemble cutoff attack release | velocity, wheel, aftertouch open it |
 | crystal_pad | an FM chime and tuned air at the strike over a wavetable body that swells in | chime air color width attack release | the wheel and aftertouch make the body glassy |
 | glass_bell | FM at three times the note, so the strike is glassy and in tune | bright tick shimmer width decay release | velocity and the wheel brighten it |
 | velvet_keys | an electric piano whose held notes bloom into strings an octave up | bark halo swell cutoff decay release | the wheel deepens the tremolo, aftertouch opens the strings |

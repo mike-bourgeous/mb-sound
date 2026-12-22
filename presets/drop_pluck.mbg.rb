@@ -3,10 +3,10 @@
 graph 37,
   name: "drop_pluck",
   kind: :synth,
-  saved: "2026-12-22T07:07:09Z",
-  mb_sound: "0.12.0.usegit (edb0b78)",
+  saved: "2026-12-22T21:25:25Z",
+  mb_sound: "0.12.0.usegit (2928c27)",
   from: "bin/synths/drop_voices.rb",
-  description: "A drop pluck: four detuned saws and a square snapping shut through a resonant four-pole, with a tiny pitch blip and a tick of noise at the front, wide and quick; higher notes are shorter, harder ones brighter, and the mod wheel holds the filter open.",
+  description: "A drop pluck: four detuned saws and a square snapping shut through a resonant four-pole, with a tiny pitch blip and a tick of tuned noise inside the filter, wide and quick; higher notes are shorter, harder ones brighter, and the mod wheel holds the filter open.",
   tags: [:chord, :pluck, :saw, :wide, :bright, :short],
   meta: { origin: "From bin/synths/drop_voices.rb (library-pack-1, 2026-12-21)." },
   options: { patch: :drop_pluck }
@@ -25,9 +25,9 @@ synth(midi, voices: 6) { |v|
   sig2 = v.hz
   l = sig2.transpose(detune).saw + sig2.transpose(detune * -0.37).saw.with_phase(0.1)
   r = sig2.transpose(detune * -1).saw.with_phase(0.05) + sig2.transpose(detune * 0.43).saw.with_phase(0.15)
-  blip = sig2.transpose(v.env(0.0, 0.012, 0, 0.01, gm: false).no_velocity * snap * 24).square
+  blip = sig2.transpose(v.env(0.0, 0.012, 0, 0.01, gm: false).no_velocity * snap * 8).square
   pick = v.env(0.001, decay * 0.6 * key, 0, release, gm: false).no_velocity * (v.velocity * 0.9 + 0.3)
   cut = (pick + v.mod * 0.4).around(sig.around(cutoff, 0.6.oct), 4.oct).aclip(20, 18000)
-  tick = noise.filter(:highpass, cutoff: 2500, quality: 0.7) * v.env(0.0003, 0.009, 0, 0.005, gm: false) * snap
-  ((stereo(l, r).width(width) + blip) * 0.5).lp4(cut, resonance: reso) * v.amp_env(0.001, decay * 1.6 * key, 0, release, gm: false) + tick * 0.5
-}.softclip(0.8, 1.5).at(1.6.db)
+  tick = noise.filter(:bandpass, cutoff: (v.freq * 3).aclip(100, 6000), quality: 1.5) * v.env(0.001, 0.03 * key, 0, 0.01, gm: false) * snap
+  ((stereo(l, r).width(width) + blip + tick * 3) * 0.5).lp4(cut, resonance: reso) * v.amp_env(0.001, decay * 1.6 * key, 0, release, gm: false)
+}.softclip(0.8, 1.5).at(0.5.db)

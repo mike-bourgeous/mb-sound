@@ -87,6 +87,46 @@ RSpec.describe('the library packs', :aggregate_failures) do
     expect(rms_db(level(:harpsichord, [60], bright: 1.0) - level(:harpsichord, [60], bright: 0.8))).to be > -60
   end
 
+  # The share of a play's power above +hz+, in dB.
+  def above(x, hz)
+    p = Numo::Pocketfft.rfft(x)
+    p = p.real**2 + p.imag**2
+    10 * Math.log10(p[((hz * x.length / 48_000.0).round)..].sum / p.sum + 1e-12)
+  end
+
+  it 'strikes the steel pan without noise, whatever its tap' do
+    [0.0, 1.0].each { |t| expect(above(level(:steel_pan, [62], thunk: t), 6000)).to be < -45 }
+  end
+
+  it 'keeps the dub chord\'s drive among its lower harmonics' do
+    expect(above(level(:dub_chord, [57, 60, 64], echo: 0.0), 5000)).to be < -30
+  end
+
+  it 'breathes through the whole chant lead note on its breath knob, to a whisper' do
+    share = [0.0, 0.5, 1.0].map { |b|
+      x = seconds(level(:chant_lead, [62], breath: b), 0.2, 0.45)
+      # (a saw repeats each period; air doesn't)
+      period = (48_000 / (440 * 2**((62 - 69) / 12.0)) * 2).round
+      a, c = x[0...-period], x[period..]
+      rms_db(a - c) - rms_db(x)
+    }
+    expect(share.each_cons(2)).to all(satisfy { |a, b| b > a })
+    expect(share.last).to be > share.first + 6
+  end
+
+  it 'moves the color stab slowly through the middle of its color knob' do
+    at = [0.0, 0.4, 0.6, 1.0].map { |c| level(:color_stab, [53, 56, 60], color: c) }
+    apart = at.each_cons(2).map { |x, y| rms_db(x - y) }
+    expect(apart[1]).to be < apart[0] - 6
+    expect(apart[1]).to be < apart[2] - 6
+  end
+
+  # (three slow sweeps at one speed pulsed the level near 4 Hz)
+  it 'sweeps the string machine\'s three delays at three slow speeds' do
+    rates = MB::Sound.string_ensemble(MB::Sound.silence(1)).graph.grep(MB::Sound::Tone).map { |t| t.frequency.to_f }.uniq
+    expect(rates.count { |r| r < 1 }).to eq(3), rates.inspect
+  end
+
   # (its filter rose to open and stayed open, so only the first note of a
   # line was dark, and he would have compared the same sound twice)
   it 'gives him hoover versions that differ on every note, touching or not' do

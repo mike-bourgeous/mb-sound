@@ -232,25 +232,28 @@ module MB::Sound
              'wanders from hit to hit, into its own dark dotted echoes, left and right; play minor chords short',
       tags: %i[chord dub techno echo],
       knobs: {
-        cutoff: [650.0, 150.0..5000.0, 'Center of the band in Hz at C4 before the strike opens it', CLUB_HZ],
+        cutoff: [350.0, 50.0..5000.0, 'Center of the band in Hz at C4 before the strike opens it', CLUB_HZ],
         reso: [0.45, 0.0..1.0, 'How narrow the band is'],
         decay: [0.8, 0.08..5.0, 'Seconds each hit rings', CLUB_SECONDS],
         drift: [0.5, 0.0..1.0, 'How far the band wanders from hit to hit'],
         echo: [0.5, 0.0..1.0, 'Level and length of the echoes (0: dry)'],
-        hiss: [0.25, 0.0..1.0, 'Noise in the band with the chord'],
+        hiss: [0.1, 0.0..1.0, 'Noise in the band with the chord'],
       },
       build: ->(midi, k) {
         dry = synth(midi, voices: 6) { |v|
           osc = v.hz.saw + v.hz.transpose(-0.08).saw + v.hz.transpose(-12).square * 0.5
           opening = v.env(0.002, k[:decay] * 0.7, 0, 0.2, gm: false).sensitivity(0..1.8)
           wander = drift(0.7) * k[:drift] * 1.2
-          band = (k[:cutoff] * 2 ** ((v.number - 60) / 36.0 + opening + wander + club_hand(v) * 1.8)).aclip(80, 12000)
+          band = (k[:cutoff] * 2 ** ((v.number - 60) / 36.0 + opening + wander + club_hand(v) * 1.8)).aclip(40, 12000)
           amp = v.env(0.003, k[:decay], 0, 0.2, gm: false).sensitivity(0.15..1)
           (osc * 0.3 + noise * k[:hiss] * 0.35).filter(:bandpass, cutoff: band, quality: k[:reso] * 3.5 + 0.5) * amp
         }
         # (narrower and higher bands pass less of the chord: evened out)
         even = (k[:cutoff] * (1.0 / 650)) ** 0.5 * (k[:reso] * 1.2 + 0.6) * 3.6
+        # (the drive's upper harmonics are noise over a chord: a lowpass that
+        # follows the band keeps the lower few, which thicken it)
         (dry * even).filter(:highpass, cutoff: 110, quality: 0.7).softclip(0.35, 0.9)
+          .filter(:lowpass, cutoff: (k[:cutoff] * 5).aclip(300, 12000), quality: 0.6)
           .ping_pong(3.n16, feedback: k[:echo] * 0.75, wet: k[:echo] * 0.9, spread: 0.85, low_cut: 220, high_cut: 2400)
       },
     },
@@ -290,7 +293,7 @@ module MB::Sound
       tags: %i[lead techno house pure echo],
       knobs: {
         tone: [0.35, 0.0..1.0, 'Wave: 0 a sine, 0.5 hollow, 1 a square (velocity adds to it)'],
-        blip: [12.0, 0.0..36.0, 'Semitones the pitch falls onto each note'],
+        blip: [4.0, 0.0..36.0, 'Semitones the pitch falls onto each note: 0 none, 12 a chirp'],
         decay: [0.7, 0.05..5.0, 'Seconds the level takes to fall to its held share', CLUB_SECONDS],
         hold: [0.4, 0.0..1.0, 'Level kept while the key is held: 0 a pluck, 1 steady'],
         glide: [0.04, 0.0..0.5, 'Glide between touching notes in seconds'],

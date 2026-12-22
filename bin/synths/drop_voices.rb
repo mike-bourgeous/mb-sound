@@ -215,7 +215,7 @@ module MB::Sound
              'alternating left and right, then the whole chord goes through one softclipper; the mod wheel growls harder and brighter',
       tags: %i[chord bright resonator dubstep stereo],
       knobs: {
-        color: [0.65, 0.0..1.0, 'The ringing resonators against the raw growl (0: only the growl, 1: only the ring)'],
+        color: [0.78, 0.0..1.0, 'The ringing resonators against the raw growl (0: only the growl, 1: only the ring), slow through the middle, where they meet'],
         decay: [0.7, 0.05..4.0, 'Decay in seconds (the resonators ring a little longer, high ones shorter)'],
         growl: [3.0, 0.0..8.0, 'FM index of the growl at the strike, in radians'],
         cutoff: [6000.0, 300.0..16000.0, 'Lowpass cutoff in Hz (velocity moves it about three octaves, the mod wheel up)'],
@@ -224,6 +224,9 @@ module MB::Sound
         release: [0.25, 0.01..3.0, 'Release in seconds'],
       },
       build: ->(midi, k) {
+        # (a straight crossfade changed most near its middle)
+        turn = k[:color] * 2 - 1
+        blend = turn * (turn * turn * 0.65 + 0.35) * 0.5 + 0.5
         chord = synth(midi, voices: 6) { |v|
           index = k[:growl] * (1 + v.mod * 1.5) * v.env(0.003, 0.14, 0.25, 0.1, gm: false)
           cut = (k[:cutoff] * 2 ** (v.velocity * 3 - 2.25 + v.mod * 1.5)).aclip(20, 18000)
@@ -234,7 +237,7 @@ module MB::Sound
           puff = noise.filter(:lowpass, cutoff: cut, quality: 0.7) * v.env(0.001, 0.09, 0.0, 0.05, gm: false)
           ring = (raw * 0.004 + puff * 0.02).resonate(DROP_COLOR_MODES, v.freq, decay: k[:decay] * 1.6, spread: k[:width])
           # (a longer ring gathers more: evened out, so decay isn't a volume knob)
-          ring * v.env(0.001, k[:decay] * 2, 0, k[:release], gm: false) * k[:color] * 6 * (k[:decay] * (1 / 0.7)) ** -0.4 + raw * (1 - k[:color]) * 0.4
+          ring * v.env(0.001, k[:decay] * 2, 0, k[:release], gm: false) * blend * 6 * (k[:decay] * (1 / 0.7)) ** -0.4 + raw * (1 - blend) * 0.4
         }
         (chord * k[:drive]).softclip(0.3, 0.9).filter(:highpass, cutoff: 200, quality: 0.7) * k[:drive] ** -0.5 * 2
       },
@@ -271,7 +274,7 @@ module MB::Sound
 
     drop_pluck: {
       about: 'A drop pluck: four detuned saws and a square snapping shut through a resonant four-pole, with a tiny pitch blip ' \
-             'and a tick of noise at the front, wide and quick; higher notes are shorter, harder ones brighter, and the mod ' \
+             'and a tick of tuned noise inside the filter, wide and quick; higher notes are shorter, harder ones brighter, and the mod ' \
              'wheel holds the filter open',
       tags: %i[chord pluck saw wide bright short],
       knobs: {
@@ -288,12 +291,14 @@ module MB::Sound
           key = 2 ** (v.keytrack * -0.5)
           l = v.hz.transpose(k[:detune]).saw + v.hz.transpose(k[:detune] * -0.37).saw.with_phase(0.1)
           r = v.hz.transpose(k[:detune] * -1).saw.with_phase(0.05) + v.hz.transpose(k[:detune] * 0.43).saw.with_phase(0.15)
-          blip = v.hz.transpose(v.env(0.0, 0.012, 0, 0.01, gm: false).no_velocity * k[:snap] * 24).square
+          blip = v.hz.transpose(v.env(0.0, 0.012, 0, 0.01, gm: false).no_velocity * k[:snap] * 8).square
           pick = v.env(0.001, k[:decay] * 0.6 * key, 0, k[:release], gm: false).no_velocity * (v.velocity * 0.9 + 0.3)
           cut = (pick + v.mod * 0.4).around(v.keytrack.around(k[:cutoff], 0.6.oct), 4.oct).aclip(20, 18000)
-          tick = noise.filter(:highpass, cutoff: 2500, quality: 0.7) * v.env(0.0003, 0.009, 0, 0.005, gm: false) * k[:snap]
-          ((stereo(l, r).width(k[:width]) + blip) * 0.5).lp4(cut, resonance: k[:reso]) *
-            v.amp_env(0.001, k[:decay] * 1.6 * key, 0, k[:release], gm: false) + tick * 0.5
+          # (tuned to the note and closing with it: a bright tick over the
+          # filter stood apart from the tone)
+          tick = noise.filter(:bandpass, cutoff: (v.freq * 3).aclip(100, 6000), quality: 1.5) * v.env(0.001, 0.03 * key, 0, 0.01, gm: false) * k[:snap]
+          ((stereo(l, r).width(k[:width]) + blip + tick * 3) * 0.5).lp4(cut, resonance: k[:reso]) *
+            v.amp_env(0.001, k[:decay] * 1.6 * key, 0, k[:release], gm: false)
         }.softclip(0.8, 1.5) # (a chord's strikes line up: their peaks rounded, the body untouched)
       },
     },

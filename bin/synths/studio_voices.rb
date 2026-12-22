@@ -363,7 +363,7 @@ module MB::Sound
         speed: [0.09, 0.02..1.5, 'Seconds the mouth takes to open'],
         size: [0.0, -7.0..7.0, 'Formants up or down in semitones: down a larger singer, up a smaller one'],
         scoop: [1.5, 0.0..7.0, 'How far under the note each one starts, in semitones'],
-        breath: [0.25, 0.0..1.0, 'Breath on the front of each note'],
+        breath: [0.25, 0.0..1.0, 'Air in the voice: a puff on the front of each note, then through all of it, to a whisper at 1'],
         release: [0.12, 0.02..2.0, 'Release in seconds'],
       },
       build: ->(v, k) {
@@ -372,7 +372,8 @@ module MB::Sound
         f = v.hz.transpose(slide).vibrato(5.5, depth: depth)
         open = v.env(k[:speed], 0.6, 0.8, k[:release], gm: false).no_velocity * (v.velocity * 0.5 + 0.55)
         puff = v.env(0.002, 0.09, 0.2, 0.05, gm: false).no_velocity
-        cords = f.saw * 0.6 + f.pulse(0.14) * 0.5 + noise.filter(:bandpass, cutoff: 3000, quality: 0.5) * k[:breath] * puff
+        air = noise.filter(:bandpass, cutoff: 3000, quality: 0.5) * (puff * k[:breath] + k[:breath] ** 2 * 0.9)
+        cords = (f.saw * 0.6 + f.pulse(0.14) * 0.5) * (1 - k[:breath] ** 2 * 0.92) + air
         cords.formant(:u, :o, :a, :e, :i, voice: :alto, morph: (k[:mouth] * open).aclip(0, 1), shift: k[:size] + v.keytrack * 2) * v.env(0.012, 0.35, 0.8, k[:release], gm: false) * (v.velocity * 0.6 + 0.4)
       },
       out: ->(sig, _k, _notes) { sig.filter(:highpass, cutoff: 130, quality: 0.7).compress(threshold: -14.db, ratio: 3, attack: 0.008, release: 0.12, makeup: 0.db) },
