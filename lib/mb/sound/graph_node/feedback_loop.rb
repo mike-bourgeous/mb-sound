@@ -235,6 +235,7 @@ module MB
           @body_handle = body.get_sampler
           @fallback = nil
           @latency = nil
+          @cycle = nil
           @settings_seen = nil # (Plan.settings_generation the program holds)
           @out = nil
           @out_views = {}
@@ -266,6 +267,10 @@ module MB
         def cells_attached!
           compile unless @fallback
         end
+
+        # True if +node+ is on the loop: its output comes around again, so a
+        # level on it is loop gain.
+        def on_loop?(node) = node.equal?(@variable) || @cycle&.key?(node) || false
 
         # Turns latency compensation off after building, for loops with
         # nothing to compensate (#delay's plain feedback loops: a delay, a
@@ -410,7 +415,9 @@ module MB
         # scripts and specs, or warns and builds the fallback in live mode
         # (MB::Sound.live_error).
         def compile
-          @program = Compiler.new(self, @variable, @body, compensate: @compensate, sustain: @sustain).program
+          compiler = Compiler.new(self, @variable, @body, compensate: @compensate, sustain: @sustain)
+          @program = compiler.program
+          @cycle = compiler.cycle
           @sustain_ops = @program.params.grep(Plan::Loop::Op::SustainParam)
           @input_ops = @program.inputs
           @param_ops = @program.params
@@ -840,8 +847,9 @@ module MB
 
         # Finds the loop's nodes and describes them (see FeedbackLoop#compile).
         class Compiler
-          # The compiled Plan::Loop::Program.
-          attr_reader :program
+          # The compiled Plan::Loop::Program, and the nodes on the loop (those
+          # that depend on its variable), by identity.
+          attr_reader :program, :cycle
 
           def initialize(loop, variable, body, compensate:, sustain: false)
             @loop = loop

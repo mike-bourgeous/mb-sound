@@ -143,6 +143,7 @@ module MB
           @saved_written = @mismatches = @gone_keys = @uneven = nil
           @legacy = @legacy_map = @legacy_build = @legacy_overrides_done = @legacy_translated = nil
           @kit = nil
+          @loops = nil # (the feedback loops of the graph being adopted)
           @shown = @defined = nil # (while it prints: container_printer.rb)
         end
 
@@ -1327,6 +1328,7 @@ module MB
         # parameter reached, by their own keys.
         def adopt_keyed(keys, replan:, order: nil)
           panel_readers(order) if order
+          @loops = order&.grep(GraphNode::FeedbackLoop)
           done = {}.compare_by_identity
           split = per_channel(keys)
           split_names(keys, split, done)
@@ -1362,7 +1364,8 @@ module MB
             node.container_path = Name.join(@name, key)
             adopt_map(node, key, node.named? ? :named : :role, done, replan, split)
           end
-          order&.each { |n| n.cells_attached! if n.is_a?(GraphNode::FeedbackLoop) }
+          @loops&.each(&:cells_attached!)
+          @loops = nil
         end
 
         # An option of +node+ at +path+: a cell stepping through its choices
@@ -1666,6 +1669,9 @@ module MB
           end
 
           names ||= Hash.new(0)
+          # (wires that come around a feedback loop: their levels together are
+          # its gain, so they share what is left up to 1)
+          gains = @loops.nil? || @loops.empty? ? {} : terms.select { |src, *| @loops.any? { |l| l.on_loop?(src) } }.to_h { |t| [t[1..2], (slot_number(t[1], t[2]) * t[3]).abs] }
           terms.each do |src, n, nm, f|
             word = Container.source_word(src)
             i = names[word]
@@ -1696,13 +1702,28 @@ module MB
             next if slot_taken?([n, nm, f], ap)
 
             amt = v * f
-            ap_param = input ? Container.level_param(amt) : Container.span_param(param, amt)
+            around = gains[[n, nm]]
+            ap_param = input || around ? Container.level_param(amt, most: around ? around + [1.0 - gains.values.sum, 0.0].max / gains.length : 2.0) : Container.span_param(param, amt)
             o = take_override(ap, late: ->(x) { cell(ap, ap_param, with_number(ap, x), kind, base: amt) })
             ak = cell(ap, ap_param, o.nil? ? amt : with_number(ap, o), kind, base: o.nil? ? nil : amt)
             next if ak.nil?
+            loop_gain!(ak, ap_param) if around
             attach_slot([n, nm, f], ak, amt)
             note(ap, kind, ak, n, n.declared[nm])
           end
+        end
+
+        # Keeps level +k+ on a feedback loop within +param+'s range: past 1
+        # what comes around grows without end.  A set saved before these
+        # turned (live knobs M5) may hold more, which was never heard.
+        def loop_gain!(k, param)
+          most = param.range.end.to_f
+          return if k.range.end <= most
+          was = k.latest_value
+          k.respec(range: param.range, default: param.default)
+          return if was.abs <= most
+          k.start_at(was.clamp(k.range.begin, most))
+          not_placed!(k.name, number(was, k), was, why: "is a level inside a feedback loop, which goes to #{number(most, k)} (more would grow without end)")
         end
 
         # [knob, factor, exposed] of the cell the twin of strip +n+'s level
@@ -1828,8 +1849,8 @@ module MB
 
         # A level's declaration (a wire into a sum on an audio input): 0..2,
         # widened to hold +level+ (-2..2 for a wire subtracted).
-        def self.level_param(level)
-          m = [2.0, level.abs].max
+        def self.level_param(level, most: 2.0)
+          m = [most, level.abs].max
           MB::Sound::Param.declare(:level, ((level < 0 ? -m : 0.0)..m).at(level))
         end
 

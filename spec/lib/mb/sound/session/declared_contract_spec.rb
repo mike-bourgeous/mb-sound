@@ -443,6 +443,17 @@ RSpec.describe('live knobs M5: the declaration contract', :aggregate_failures) d
     end
   end
 
+  it 'keeps a loop from growing without end: levels on it go to 1 together, or the code\'s' do
+    patch = ->(c) { MB::Sound.synth(c, voices: 1) { |v| v.hz.saw.feedback { |fb, x| x * 0.8 + fb.delay(0.004) * 0.3 + fb.delay(0.005) * 0.45 } * v.amp_env(0.01, 0.2, 0.5, 0.2) } }
+    s = playing(nil, patch: patch)
+    ranges = s.container?(:x).entries.filter_map { |p, e| [p, e.knob.range.end] if e.knob&.cell && p.start_with?('mix/') }.to_h
+    expect(ranges.transform_values { |v| v.round(6) }).to eq('mix/saw.level': 2.0, 'mix/delay.level': 0.425, 'mix/delay[1].level': 0.575)
+    run(s) { turn :'x/mix/delay.level', 0.425; turn :'x/mix/delay[1].level', 0.575 }
+    play(s, 200)
+    expect(samples.abs.max).to be < 10
+    expect(samples.isfinite.all?).to be(true)
+  end
+
   it 'reads a builder\'s settings at its rate inside .oversample, cables too' do
     s = playing(nil, patch: ->(c) { (MB::Sound.synth(c, voices: 2) { |v| v.hz.saw * v.amp_env(0.01, 0.2, 0.5, 0.2) }.flanger(:steel, mix: 0.6, depth: 0.5)).oversample(2) })
     rates = -> { s.container?(:x).entries[:'flanger/mix'].nodes.map { |sec, _| sec.setting(:mix) }.map { |x| [x.sample_rate, x.declared_value.sample_rate] }.uniq }
