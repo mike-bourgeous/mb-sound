@@ -241,6 +241,10 @@ module MB
           },
         }.freeze
 
+        # What a macro's description says on a preset, whose start isn't the
+        # center's.
+        PRESET_NOTE = 'as on the family\'s center; from this kick it may go elsewhere'
+
         # The beater's level at +attack+ 1: a band of noise is quieter than
         # the body's peak, and at 1 the click should reach it.
         BEATER_GAIN = 8.0
@@ -270,7 +274,7 @@ module MB
             preset = name == :dnb_kick ? { kick: {}, level: 1.0 } : PRESETS.fetch(name)
             knobs = MACROS.to_h { |k, spec|
               # (the numbers in a macro's description are the center's)
-              about = name == :dnb_kick ? spec[:about] : "#{spec[:about][/\A[^:]+/]}, as on the family's center; from this kick it may go elsewhere"
+              about = name == :dnb_kick ? spec[:about] : "#{spec[:about][/\A[^:]+/]}, #{PRESET_NOTE}"
               [k, Param.new(name: k, default: 0.0, range: -1.0..1.0, description: about)]
             }
             RAW.each { |k, (range, center, about)|
@@ -361,7 +365,8 @@ module MB
         # once the gate has closed.  A hit before that fades the last body
         # out over BODY_FADE as it swells in, from the level the envelope
         # had left it: the swell and the envelope fall as one, since the
-        # envelope is back at its peak in one sample.
+        # envelope is back at its peak in one sample.  (So no envelope
+        # takes the body down faster than that.)
         def body(h, k, freq, env)
           ring = h.t.ping(freq, decay: k[:decay]) * (1 - k[:jump]) + h.t.ping(freq, decay: k[:decay], phase: 0.25) * k[:jump]
           open = (h.env(k[:length], curve: 0, velocity: false) * 1000).aclip(0, 1)

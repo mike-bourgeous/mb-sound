@@ -95,7 +95,7 @@ module MB
         # center's: a change to one kick is no news to the others.
         def family_text(mod, name = nil)
           preset = name && mod::PRESETS[name]
-          numbers = (mod.constants(false) - %i[DESIGNS PRESETS]).sort.map { |c|
+          numbers = (mod.constants(false) - %i[DESIGNS PRESETS PRESET_NOTE]).sort.map { |c|
             v = mod.const_get(c)
             v = v.transform_values { |range, center, _| preset ? range : [range, center] } if c == :RAW
             v = v.transform_values { |macro| macro.except(:about) } if c == :MACROS

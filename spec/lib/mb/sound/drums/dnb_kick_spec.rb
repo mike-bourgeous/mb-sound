@@ -388,8 +388,8 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
     # (a review of the presets: a body under a long gate rings on while the
     # amp envelope is low, and the envelope was back at its peak in one
     # sample: 17 dB more above 2.5 kHz on a ghost note after an accent, 5 on
-    # an accent after a ghost.  A loud knock still ringing a 16th later
-    # leaves 7.)
+    # an accent after a ghost.  What else still rings a 16th later, a
+    # loud knock most, leaves up to 7.)
     MB::Sound.bpm(174)
     [[1, 9], [2, 3]].each do |gap, most|
       at = (gap * 60.0 / 174 / 4 * 48000).round
@@ -534,6 +534,7 @@ RSpec.describe(MB::Sound::Drums::DnbKick, :aggregate_failures) do
         expect(texts.select { |_, t| t.include?(tune) }.keys).to eq([name])
         expect(texts[name]).to include('def layers')
         expect(texts[name]).not_to include(preset[:about])
+        expect(texts[name]).not_to include('may go elsewhere')
       end
       # (nor is the center's: a preset sets every raw knob)
       raw = described_class::RAW.merge(tick: [0.0..3.0, 0.7, 'louder'])
