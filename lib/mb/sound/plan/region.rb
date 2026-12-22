@@ -103,6 +103,7 @@ module MB
           @read = nil
           @want = nil
           @direct = nil
+          @direct_stale = false # (see #refresh_direct)
           @via_shared = nil
           @out_class = nil
           @out = nil
@@ -573,13 +574,19 @@ module MB
         # has a reader outside this region goes back to reading its branch,
         # so the Tee samples the source once for both (before, the source
         # ran twice a block until a rebuild; found by the adversarial
-        # review of knobs fixes 3).  No rebuild, no compile.
+        # review of knobs fixes 3).  No rebuild, no compile.  The reads
+        # change at the start of the region's next block (#gather), on the
+        # thread that renders: a change from another thread in the middle
+        # of a block left the unfused replay of the inputs already read
+        # (#replay_unfused) without the read of a direct source, so the
+        # other branches sampled it again through the Tee (the round's
+        # second review, finding 12).
         def refresh_direct(node)
           d = @direct or return
           src = node.is_a?(GraphNode::Tee) ? node.sources[:input] : node
           return unless d.any? { |x| x && (x.equal?(src) || x.equal?(node)) }
 
-          @direct = @input_ops.map { |op| direct_source(op) }
+          @direct_stale = true
           nil
         end
         public :refresh_direct
@@ -665,6 +672,11 @@ module MB
         # buffer doesn't fit the program, or :short if an input gave a short
         # buffer (the block runs unfused).
         def gather(count)
+          if @direct_stale
+            # (see #refresh_direct)
+            @direct_stale = false
+            @direct = @input_ops.map { |op| direct_source(op) }
+          end
           min = count
           ended = false
           mismatch = false
