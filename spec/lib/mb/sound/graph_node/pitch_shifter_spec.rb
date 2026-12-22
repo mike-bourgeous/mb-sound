@@ -382,11 +382,12 @@ RSpec.describe(MB::Sound::GraphNode::PitchShifter, :aggregate_failures) do
       end
       # (the third reading's: resonant and highpassed basses, and bursts of a
       # higher sine, had every pulse taken for a hit and kept their old pitch)
-      [27.5, 32.7, 38.9, 43.7, 49].each do |f|
+      # (55 Hz: the fourth's, whose resonance swings twice in a pulse)
+      [27.5, 32.7, 38.9, 43.7, 49, 55].each do |f|
         t = seconds(96_000) * 2 * Math::PI * f
         burst = Numo::DFloat::Math.sin(t * 5) * (0.5 + 0.5 * Numo::DFloat::Math.sin(t))**4 * 0.6
         {
-          resonant: f.hz.saw.lp4(1500, resonance: 0.6), acid: f.hz.saw.diode(800, resonance: 0.8),
+          resonant: f.hz.saw.lp4(1500, resonance: 0.6), bright: f.hz.saw.lp4(2500, resonance: 0.7), acid: f.hz.saw.diode(800, resonance: 0.8),
           thin: f.hz.saw.hp1(200), bursts: play(burst)
         }.each do |name, bass|
           node = bass.at(0.4).pitch_shift(-5)

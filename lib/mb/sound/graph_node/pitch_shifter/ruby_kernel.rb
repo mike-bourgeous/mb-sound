@@ -256,22 +256,20 @@ module MB
 
           def pulse?(n)
             same = 0
-            last = n - @watch.to_i
+            last = n
             length = @alike.to_i
             wobble = @wobble.to_i
             now = edge(n, length)
             back = @s_high[0] > @bright * @s_wide[0] ? @pulses : @dull
-            @s_rises.each_with_index do |rise, k|
+            @s_rises.each do |rise|
               break if rise < 0 || n - @watch.to_i - rise > back
-              next if last - rise < @apart
-              direct = rise.to_i + @watch.to_i
-              found = [direct, n - (@s_rises[0] - rise).to_i].each_with_index.any? { |at, way|
-                next false if way == 1 && (k == 0 || (at - direct).abs <= wobble || at < 0 || n - at > back)
+              found = [rise.to_i + @watch.to_i, n - (@s_rises[0] - rise).to_i].find { |at|
+                next false if at < 0 || n - at > back || last - at < @apart
                 now <= 3.0 * edge(at + wobble, length + 2 * wobble) && same?(n, at)
               }
               next unless found
               same += 1
-              last = rise
+              last = found
               return true if same == 2
             end
             false

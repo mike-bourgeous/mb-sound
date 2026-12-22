@@ -32,8 +32,8 @@ module MB
         #           waveform matches.
         #
         # Hits play once, 12 ms late, at any shift; rolls too, to about 20 ms
-        # between hits (50 ms over a loud bass, 42 if they are one sample: closer,
-        # they are a low tone, and its pitch moves).  Stereo channels jump together,
+        # between hits (50 ms over a loud bass, 42 if they are one sample, 55
+        # for a kick or tom: closer, they are a low tone, and its pitch moves).  Stereo channels jump together,
         # so the image holds still.
         #
         # Examples (bin/sound.rb):

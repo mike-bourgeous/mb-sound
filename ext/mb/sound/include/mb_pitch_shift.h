@@ -699,22 +699,20 @@ static _Bool mb_ps_pulse(const struct mb_ps *s, long n)
 	long wobble = (long)s->set[PS_WOBBLE];
 	double now = mb_ps_edge(s, n, length);
 	double newest = s->st[PS_RISES];
-	double last = (double)(n - watch);
+	long last = n;
 	int same = 0;
 	for (int k = 0; k < PS_RISE_COUNT; k++) {
 		double rise = s->st[PS_RISES + k];
 		if (rise < 0 || (double)(n - watch) - rise > back) {
 			break;
 		}
-		if (last - rise < s->set[PS_APART]) {
-			continue; // (this very rise as it began, or the one that matched)
-		}
-		// At that rise, or as far from it as this is from the newest one (a
-		// burst's second swing isn't always seen)
+		// At that rise, or as far from it as this is from the newest one (what
+		// is noted of a pulse isn't always the same swing), and clear of now
+		// and of the place that matched
 		for (int way = 0; way < 2; way++) {
 			long at = way == 0 ? (long)rise + watch : n - (long)(newest - rise);
-			if (way == 1 && (k == 0 || labs(at - (long)rise - watch) <= wobble || at < 0 || (double)(n - at) > back)) {
-				break;
+			if (at < 0 || (double)(n - at) > back || (double)(last - at) < s->set[PS_APART]) {
+				continue;
 			}
 			// (much more edge than anywhere near then is something new, though
 			// the smoothed slopes match: a hat over a bass note's edge)
@@ -723,7 +721,7 @@ static _Bool mb_ps_pulse(const struct mb_ps *s, long n)
 				if (++same == 2) {
 					return 1;
 				}
-				last = rise;
+				last = at;
 				break;
 			}
 		}
