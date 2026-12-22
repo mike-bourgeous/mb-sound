@@ -248,4 +248,22 @@ RSpec.describe('tempo-length envelope times as cells', :aggregate_failures) do
     expect(r['ruby']).to include('env(0.002, 1.n4, 0, 0.2)')
     expect(r['compared']).to eq([0.125, [0.25]])
   end
+
+  # (both basses' amp envelope decays go by :"lead/env/decay" since paths
+  # route from names; the tempo length was landed as a plain number, which
+  # `turn` refuses, so house_bass played on with acid's 3.5 s)
+  it "lands a new instrument's tempo length where the one before had a time in seconds, and back" do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::NullOutput.new(channels: 2, sleep: false), realtime: false, buffer_size: 800)
+    @sessions << s
+    at = lambda { |inst|
+      run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.public_send(inst)) }
+      130.times { s.process_buffer }
+      s.knob_named(:"lead/env/decay").then { |k| [k.latest_value, k.spec.param.type] }
+    }
+    run(s) { track(:lead, seq(MB::Sound::C3).n4.loop, MB::Sound::L.inst.acid); bg :lead }
+    expect(at.(:house_bass)).to eq([3 / 16.0, :duration])
+    expect(at.(:acid)).to eq([3.5, :seconds])
+    expect(at.(:house_bass)).to eq([3 / 16.0, :duration])
+  end
 end
