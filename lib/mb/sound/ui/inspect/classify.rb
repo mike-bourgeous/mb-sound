@@ -49,6 +49,8 @@ module MB
             'GraphNode::Constant' => 'constants', 'GraphNode::Knob' => 'knobs', 'GraphNode::Knob::Reader' => 'knobs',
             # (a builder's settings, shown on the builder; live knobs M5)
             'GraphNode::BuilderSection::Setting' => 'constants',
+            # (an effect's: a number, and a time written as a musical length)
+            'GraphNode::EffectSection::Live' => 'constants', 'GraphNode::EffectSection::LengthSetting' => 'constants',
             'GraphNode::Knob::AmountReader' => 'knobs', # (a live cable's amount)
             'GraphNode::FromHeld' => 'arithmetic', # (a number worked out from a knob: MidSide widths, laws)
             'Drums::AccentCurve' => 'constants', # (a kit's accent as the power its voices read: the kit's setting)
