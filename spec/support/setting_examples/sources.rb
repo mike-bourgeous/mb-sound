@@ -9,7 +9,7 @@ def SettingStates.tone_sample
   @tone_sample ||= MB::Sound::Sample.new([Numo::SFloat.cast((Numo::DFloat.new(48000).seq / 48000.0).then { |t| t * 150 + t**2 * 200 }.then { |x| (x - x.floor) * 1.6 - 0.8 })], sample_rate: 48000)
 end
 
-SettingStates.example('MB::Sound::Notes::KeyedTone', 'saw') { |v| v.hz.saw.pwm(0.3).gain(0.4) }
+SettingStates.example('MB::Sound::Notes::KeyedTone', 'saw') { |v| v.hz.saw.with_phase(0.2).pwm(0.3).gain(0.4) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'sine') { |v| v.hz.sine.fm_feedback(0.12, gain: 0.8) }
 SettingStates.example('MB::Sound::Notes::KeyedTone', 'pm') { |v| v.hz.sine.pm(v.hz.sine * 0.3).named(:pm) }
 SettingStates.example('MB::Sound::Tone', 'saw', leaves: { 'saw/frequency' => SettingStates::FREE_PHASE }) { |v| 110.hz.saw.gain(0.5) }
@@ -56,3 +56,10 @@ SettingStates.example('MB::Sound::Boom', 'boom',
 }
 SettingStates.example('MB::Sound::Drums::Kit', 'tr808', after: :track, silent: { 'tr808/accent' => SettingStates::STRIKE },
                       leaves: { 'tr808/velocity_curve' => 'inside .oversample a strike is read before the turn back' }) { |c| MB::Sound.tr808(c, map: { kick: [57, 64] }) }
+# (a filter's settings are cells once the wrapper around it hosts them, the
+# filters' family's: this one joins with it)
+if MB::Sound::Filter::SampleWrapper.include?(MB::Sound::GraphNode::Declared)
+  SettingStates.example('MB::Sound::Filter::NoiseColor', 'filter') { |v| v.hz.saw * 0.1 + MB::Sound.noise(:pink, seed: 3) }
+else
+  SettingStates.without('MB::Sound::Filter::NoiseColor', 'filter', 'its wrapper hosts no settings yet') { |v| v.hz.saw * 0.1 + MB::Sound.noise(:pink, seed: 3) }
+end
