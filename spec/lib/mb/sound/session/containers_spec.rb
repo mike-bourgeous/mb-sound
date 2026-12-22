@@ -329,6 +329,26 @@ RSpec.describe(MB::Sound::Session::Container, :aggregate_failures) do
     MB::Sound::Session::Containers.every_track = true
   end
 
+  # (each filter's own number of one shared `env * 3000`: review of the fix
+  # above, which first took the second's away)
+  it 'gives each reader of one written number its own knobs' do
+    MB::Sound.rewind
+    s = MB::Sound::Session.new(output: MB::Sound::Sampler::CaptureOutput.new(channels: 2, buffer_size: 800), realtime: false, buffer_size: 800)
+    @sessions << s
+    run(s) {
+      track(:lead, CONTAINER_RIFF) { |c|
+        synth(c, voices: 2) { |v|
+          x = v.env(0.01, 0.1, 0.3, 0.2) * 3000
+          v.hz.saw.lp4(9000 - x).lp4(5000 - x) * v.amp_env(0.01, 0.2, 0.5, 0.2)
+        }
+      }
+      track(:wide, CONTAINER_RIFF, MB::Sound::L.inst.roller)
+    }
+    amounts = s.container?(:lead).entries.filter_map { |p, e| p if e.knob && p.end_with?('.amount') }
+    expect(amounts).to contain_exactly(:'lp4/cutoff/env.amount', :'lp4[1]/cutoff/env.amount')
+    expect(s.container?(:wide).entries.keys.grep(/mix.*synth\.level/)).not_to be_empty
+  end
+
   describe 'a time of 0 s in the code (knobs-fixes-1, his "attack curve jumps too quickly at the start from the kronos control")' do
     it 'keeps the attack knob exponential from 0.1 ms, holding the code\'s 0 exactly, and ramps out of it without NaN' do
       MB::Sound.rewind
