@@ -430,9 +430,11 @@ Basses, stabs, leads, and a riser for fast, heavy dance music ("build out the li
 | wobble_bass | saws and squares through an lp4 wobbling in tempo from each note | rate depth cutoff reso drive width sub | the wheel multiplies the rate by 1 to 4; aftertouch opens |
 | donk | a hollow FM pipe with a pitch knock, for offbeats | bite knock decay body drive release | doubles the bite |
 | warm_sub | a sine whose 2nd to 5th harmonics bloom after the note starts, at constant power | warmth bloom glide attack release | a hum |
+| color_stab | a short FM growl and noise ringing harmonic resonators at every note of a chord, softclipped together | color decay growl cutoff drive width release | growls harder, brighter |
 
 - **The sub is separate**: a free-running sine of its own in every bass, never through the drive, the filter, or the width, so it stays clean and mono and has no phase jump at a new note.  The mid is highpassed before its drive (the foghorn) or after it, so the drive makes harmonics instead of flattening the sub; its width is a side signal (`MB::Sound.drop_sides`: the difference of two detuned copies above 250 Hz), so both channels sum to exactly the mid at any width.
 - **The wobble follows the tempo**: wobble_bass's LFO is `v.lfo((0.25 / (rate * speed)).bars, sync: :key)`, so every note starts its own wobble and the wheel steps `speed` 1 to 4.
+- **color_stab** rings harmonic modes only (`DROP_COLOR_MODES`), so chords ring in tune; the whole chord shares one softclipper, whose intermodulation is part of the sound.
 
 ### Rules learned
 

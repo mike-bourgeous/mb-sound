@@ -18,6 +18,7 @@
 #   wobble_bass  a filter wobble in time; the wheel shifts it to x2, x3, x4
 #   donk         a hollow woody FM knock for offbeats; hit it harder, it bites
 #   warm_sub     a clean sine that blooms harmonics; lean on it and it hums
+#   color_stab   a growl ringing tuned resonators; play chords, turn color
 #
 # Usage:
 #     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
@@ -28,6 +29,7 @@
 #     track :bass, seq(F1.n2, Ab1.n4, F1.n4).loop, :foghorn; turn :"bass/drive", 12, over: 4.bars
 #     track :bass, seq(F1.n2, F1.n4, Ab1.n4).loop, L.inst.wobble_bass.with(rate: 3)
 #     track :donk, seq(R, F2, R, F2, R, Ab2, C3, F2).n8.loop, :donk
+#     play L.inst.color_stab.(seq([F3, Ab3, C4, Eb4], R, [Db3, F3, Ab3, C4], R).n4)
 
 require 'bundler/setup'
 require 'mb-sound'
@@ -50,6 +52,13 @@ module MB::Sound
 
   # Exactly seven times a pitch, in semitones.
   DROP_SEVEN = 12 * Math.log2(7)
+
+  # color_stab's resonators: harmonics of the note only, so a chord rings in
+  # tune (no metallic partials), the lowest three turned down to leave
+  # room for the bass, higher ones shorter: [ratio, level, decay].
+  DROP_COLOR_MODES = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 28].map { |n|
+    [n, { 1 => 0.3, 2 => 0.5, 3 => 0.8 }.fetch(n, 1.0), (n**-0.4).round(4)]
+  }.freeze
 
   # The patches: +:about+ (the preset's description), +:tags+, +:knobs+ ({
   # name => [default, range, description, unit] }: the preset's params; the
@@ -206,6 +215,34 @@ module MB::Sound
                   (f.transpose(24).sine.free * 0.6 + f.transpose(DROP_FIVE).sine.free * 0.45) * hum
           (f.sine.free + upper * hum) * (hum * hum + 1) ** -0.5 * amp
         }
+      },
+    },
+
+    color_stab: {
+      about: 'A color stab for chords: a short FM growl and a puff of noise ring harmonic resonators tuned to every note, ' \
+             'alternating left and right, then the whole chord goes through one softclipper; the mod wheel growls harder and brighter',
+      tags: %i[chord bright resonator dubstep stereo],
+      knobs: {
+        color: [0.65, 0.0..1.0, 'The ringing resonators against the raw growl (0: only the growl, 1: only the ring)'],
+        decay: [0.7, 0.05..4.0, 'Decay in seconds (the resonators ring a little longer, high ones shorter)'],
+        growl: [3.0, 0.0..8.0, 'FM index of the growl at the strike, in radians'],
+        cutoff: [6000.0, 300.0..16000.0, 'Lowpass cutoff in Hz on the whole chord'],
+        drive: [1.5, 0.5..8.0, 'Gain of the whole chord into the softclipper (partly made up after it)'],
+        width: [0.7, 0.0..1.0, 'Stereo spread of the resonators (0: mono)'],
+        release: [0.25, 0.01..3.0, 'Release in seconds'],
+      },
+      build: ->(midi, k) {
+        chord = synth(midi, voices: 6) { |v|
+          index = k[:growl] * (1 + v.mod * 1.5) * v.env(0.003, 0.14, 0.25, 0.1, gm: false)
+          raw = v.hz.sine.pm((v.hz.transpose(0.04).saw * index).radians) + v.hz.transpose(0.08).saw * 0.5
+          raw *= v.amp_env(0.003, k[:decay], 0, k[:release], gm: false)
+          hit = raw * 0.004 + noise * v.env(0.001, 0.09, 0.0, 0.05, gm: false) * 0.02
+          ring = hit.resonate(DROP_COLOR_MODES, v.freq, decay: k[:decay] * 1.6, spread: k[:width]) * v.env(0.001, k[:decay] * 2, 0, k[:release], gm: false)
+          tone = 1200 * 2 ** (v.velocity * 3 + v.mod * 1.5)
+          (ring * k[:color] * 6 + raw * (1 - k[:color]) * 0.4).filter(:lowpass1p, cutoff: tone)
+        }
+        (chord * k[:drive]).softclip(0.3, 0.9).lp4(k[:cutoff], resonance: 0.05)
+          .filter(:highpass, cutoff: 200, quality: 0.7) * k[:drive] ** -0.5 * 2
       },
     },
   }.freeze

@@ -134,6 +134,7 @@ module MB::Sound
     cheby_bass: -0.8,
     clack_kit: 4.8,
     clean_reese: -3.7,
+    color_stab: -0.8,
     digibrass: -3.0,
     dnb_boom: 3.5,
     dnb_drums: -1.4,
