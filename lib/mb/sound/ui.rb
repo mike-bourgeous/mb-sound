@@ -585,8 +585,10 @@ module MB
         take = Take.active
         b = Take.console_binding
         from ||= Session.context&.line_from
+        # (a hand ran it: the knobs it names are those of the sound heard,
+        # Session::Sounds#meant)
         Session.with_context(session: session) do
-          take&.session_ok?(session) ? take.line(code, b, from: from) : b.eval(code, '(ui)', 1)
+          Session.with_context_fields(hand: :heard) { take&.session_ok?(session) ? take.line(code, b, from: from, hand: true) : b.eval(code, '(ui)', 1) }
         end
       end
 

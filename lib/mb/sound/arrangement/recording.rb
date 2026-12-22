@@ -620,9 +620,9 @@ module MB
           warm = -> { GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(Recording.monitor_warm_input) } }
           added =
             if time
-              @session.add(graph, name: name, start_time: time, fade: 0, description: description, warm: warm)
+              @session.add(graph, name: name, start_time: time, fade: 0, description: description, warm: warm, container: @session.container?(tr.name))
             else
-              @session.add(graph, name: name, on: :now, fade: 0, description: description, warm: warm)
+              @session.add(graph, name: name, on: :now, fade: 0, description: description, warm: warm, container: @session.container?(tr.name))
             end
           note_copy_build(name, rev) if added # (for BuildCopies#sync_copies)
           added

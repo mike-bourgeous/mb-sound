@@ -126,18 +126,26 @@ module MB
       def turn(name, value = nil, at: nil, on: nil, in: nil, over: nil, curve: nil, from: nil, follow: nil, smooth: nil, **keys)
         name = name.to_sym if name.is_a?(String) # (a path typed as a String: "lead/cutoff")
         point = LaunchPoint.of(binding) or return nil
+        options = { over: over, curve: curve, from: from, follow: follow, smooth: smooth }
+        Session.current.meant { turn_command(name, value, point, options, keys) }
+      end
+      alias move turn
+
+      # (#turn, its names meaning the sound its line means: Session::Sounds)
+      def turn_command(name, value, point, options, keys)
+        over, curve, from, follow, smooth = options.values_at(:over, :curve, :from, :follow, :smooth)
         if (pairs = track_turn(name, value, keys))
           raise ArgumentError, "turn #{name.inspect}, #{keys.keys.first}: ...: follow: turns one knob (give each knob its node: turn #{name.inspect}, #{keys.keys.first}: node)" unless follow.nil?
           label = "turn #{name.inspect}, #{keys.keys.join(', ')}"
           if over.nil? && curve.nil? && from.nil? && smooth.nil? && pairs.each_value.all? { |v| v.is_a?(Numeric) }
-            return session_command(name, label: label, kind: :turn, all: true) { |session, time|
+            return session_command(name, label: label, kind: :turn, all: true, knobs: true) { |session, time|
               session.turn_knobs(pairs, at: point, start_time: point.given? ? nil : time)
             }
           end
           # (ramps, curves, and moving values apply to each knob, as one
           # command: form-knobs-1, `turn :drums, energy: 0.8, fill: 0.3,
           # over: :section`; the track hashes of scenes read the same)
-          return session_command(name, label: label, kind: :turn, all: true) { |session, time|
+          return session_command(name, label: label, kind: :turn, all: true, knobs: true) { |session, time|
             pairs.map { |k, v|
               session.turn(k, v, at: point, over: over, curve: curve, from: from, smooth: smooth, start_time: point.given? ? nil : time)
             }
@@ -145,11 +153,11 @@ module MB
         end
         name = knob_name(name)
         group = Session.current.racks.knob_group?(name) # (every instance's knob; see Session::Knobs#turn)
-        session_command(name, label: "turn #{name.inspect}", kind: :turn, all: group) { |session, time|
+        session_command(name, label: "turn #{name.inspect}", kind: :turn, all: group, knobs: true) { |session, time|
           session.turn(name, value, at: point, over: over, curve: curve, from: from, follow: follow, smooth: smooth, start_time: point.given? ? nil : time, **keys)
         }
       end
-      alias move turn
+      private :turn_command
 
       # A parameter of the sound a track's code builds (live knobs M1a):
       # its front panel, as a graph document's `param` lines are (and with
@@ -201,7 +209,8 @@ module MB
           raise ArgumentError, "compare flips a sound's edits (compare :lead); to measure how far sounds are apart, distance #{[name, *rest].map(&:inspect).join(', ')}"
         end
         name ||= UI::Design.last or raise ArgumentError, 'compare names a sound: compare :lead (a track or a named player)'
-        Session.current.compare_sound(name, except: except)
+        s = Session.current
+        s.meant { s.compare_sound(name, except: except) }
       end
 
       # REVERT: puts the parameters of +names+ (sounds, sections, or
@@ -213,7 +222,7 @@ module MB
       def revert(*names)
         names = [UI::Design.last].compact if names.empty?
         raise ArgumentError, 'revert names a sound or a parameter: revert :lead, revert :"lead/cutoff"' if names.empty?
-        session_command(nil, label: "revert #{names.map(&:inspect).join(', ')}") { |s, _t| s.revert_sound(*names) }
+        session_command(nil, label: "revert #{names.map(&:inspect).join(', ')}", knobs: true) { |s, _t| s.revert_sound(*names) }
       end
 
       # `update!` (WRITE on the unit; the maintainer's name, 2026-12-18):
@@ -224,7 +233,7 @@ module MB
       # in the library.  One undo step.  Returns a line.
       def update!(name = nil, **values)
         name ||= UI::Design.last or raise ArgumentError, 'update! names a sound: update! :lead'
-        session_command(nil, label: "update! #{name.inspect}") { |s, _t| s.update_sound!(name, **values) }
+        session_command(nil, label: "update! #{name.inspect}", knobs: true) { |s, _t| s.update_sound!(name, **values) }
       end
 
       # Makes a recorded knob gesture (a held key in the racks pane: the
@@ -234,7 +243,8 @@ module MB
       # this makes the performance the smoothed curve).  One undo step.
       # Returns the gesture's journal entry, or nil if there is none.
       def smooth_gesture(name = nil)
-        Session.current.smooth_gesture(name.nil? ? nil : knob_name(name))
+        s = Session.current
+        s.meant { s.smooth_gesture(name.nil? ? nil : knob_name(name)) }
       end
 
       # Remembers every knob's value as snapshot +name+ (at the launch
@@ -279,7 +289,7 @@ module MB
       # the journal entries.
       def recall(name, at: nil, on: nil, in: nil, over: nil, curve: nil, only: nil, except: nil)
         point = LaunchPoint.of(binding) or return nil
-        knob_entries("recall #{name.inspect}", session_command(name, label: "recall #{name.inspect}") { |session, time|
+        knob_entries("recall #{name.inspect}", session_command(name, label: "recall #{name.inspect}", knobs: true) { |session, time|
           session.recall(name, at: point, over: over, curve: curve, start_time: point.given? ? nil : time, only: only, except: except)
         })
       end
@@ -290,7 +300,7 @@ module MB
       # as #crossfade.
       def xfade(a, b, amount = 0.5, at: nil, on: nil, in: nil, over: nil, curve: nil)
         point = LaunchPoint.of(binding) or return nil
-        knob_entries("xfade #{a.inspect}, #{b.inspect}", session_command(a, label: "xfade #{a.inspect}, #{b.inspect}") { |session, time|
+        knob_entries("xfade #{a.inspect}, #{b.inspect}", session_command(a, label: "xfade #{a.inspect}, #{b.inspect}", knobs: true) { |session, time|
           session.xfade(a, b, amount, at: point, over: over, curve: curve, start_time: point.given? ? nil : time)
         })
       end

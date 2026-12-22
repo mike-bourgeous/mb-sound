@@ -37,8 +37,15 @@ module MB
         # a parameter a signal drives, :per_channel for one the code gave
         # each channel its own number: nothing to turn there yet), the
         # +nodes+ reading it ([node, param name] pairs, every member's),
-        # and the node's declaration.
-        Entry = Struct.new(:path, :kind, :knob, :refs, :declaration, keyword_init: true) do
+        # and the node's declaration.  +home+ is the container's name.
+        Entry = Struct.new(:path, :kind, :knob, :refs, :declaration, :home, keyword_init: true) do
+          # (another track's knob that the path reads, :"pad/lp4/cutoff" on
+          # :"lead/cutoff", is the one that track has now)
+          def knob
+            k = self[:knob]
+            k&.sound && k.sound.name != home ? k.now : k
+          end
+
           # The nodes reading the path that are still alive ([[node, param
           # name], ...]): held weakly, so a container never keeps an old
           # build (a patch check's, a redefined track's) alive.
@@ -68,10 +75,9 @@ module MB
 
         # What a re-run kept (paths of edited cells it carried) and what it
         # couldn't keep (Dropped); #lines says it at the console.  +turns+
-        # are the knobs the new code moves, +starts+ ({ knob => number })
-        # those it has at the number they are at (#reset!).
-        Rerun = Data.define(:name, :kept, :dropped, :turns, :starts) do
-          def initialize(name:, kept:, dropped:, turns: [], starts: {})
+        # are the knobs the new code moves.
+        Rerun = Data.define(:name, :kept, :dropped, :turns) do
+          def initialize(name:, kept:, dropped:, turns: [])
             super
           end
 
@@ -108,10 +114,23 @@ module MB
         # numbers stay numbers until it is designed).
         attr_accessor :inner
 
-        def initialize(session, name, inner: false)
+        # The knobs this sound owns ({ name => GraphNode::Knob }; Sounds): its
+        # panel, its cells, and its live cables' amounts.  (The Session's
+        # knob lock guards it.)
+        attr_reader :table
+
+        # +after+ is the sound the track has when it gets this one: a controller
+        # a knob of its name follows comes along, and with +cables+ (the same
+        # instrument with other settings) its live cables do (#knob_made).
+        # +lines+: it takes the lines a set document loading now gave the one
+        # before (#take_lines).
+        def initialize(session, name, inner: false, after: nil, cables: false, lines: false)
           @session = session
           @name = name.to_sym
           @inner = inner
+          @table = {}
+          @after = after
+          @keeps_cables = cables
           @overrides = {}
           @late = {}
           @made = {}
@@ -145,7 +164,55 @@ module MB
           @new_copies = nil # (the build's under way)
           @loops = nil # (the feedback loops of the graph being adopted)
           @shown = @defined = nil # (while it prints: container_printer.rb)
+          take_lines(after) if lines && after
         end
+
+        # The sound is the track's now (Session#take_sound): it lets go of the
+        # one before.
+        def made!
+          @after = nil
+          self
+        end
+
+        # Knob +k+ is new in this sound (Session#knob): it follows the
+        # controller the knob of its name followed in the sound before, and its
+        # live cables ride on it too when the instrument is the same.
+        def knob_made(k)
+          was = @after&.table&.[](k.name) or return k
+          k.take_controller(was)
+          return k unless @keeps_cables
+          was.cables.each { |cb| copy_cable(cb, k) }
+          k
+        end
+
+        # A cable on +k+ like +cb+, on the knob before it: the same source, so an
+        # LFO goes on in phase, and an amount of its own.
+        def copy_cable(cb, k)
+          a = cb.amount
+          amount = a.is_a?(GraphNode::Knob) ? @session.knob(Name.join(k.name, "#{cb.name}.amount"), nil, own: self, param: a.spec.param) : a
+          amount.start_at(a.latest_value) if a.is_a?(GraphNode::Knob)
+          mine = if cb.member?
+                   GraphNode::Knob::MemberCable.new(knob: k, name: cb.name, word: cb.word, amount: amount, curve: cb.curve, lanes: @session.member_lanes(k))
+                 else
+                   GraphNode::Knob::Cable.new(name: cb.name, source: cb.source, amount: amount, curve: cb.curve)
+                 end
+          k.add_cable(mine)
+          mine.defined = cb.defined
+          mine.on = false unless cb.on?
+          mine.muted = true if cb.muted?
+        end
+        private :copy_cable
+
+        # Takes what a set document's lines say of the track's inner numbers
+        # (#saved!, #legacy!), noted before its track line made this sound.
+        def take_lines(from)
+          from.instance_exec { @lock.synchronize { [@saved, @saved_written, @legacy].tap { @saved = Set.new; @saved_written = @legacy = nil } } }.then { |saved, written, legacy|
+            @saved = saved
+            @saved_written = written
+            legacy!(legacy) if legacy
+          }
+        end
+        private :take_lines
 
         # Notes knobs a set document's knob lines made for this container's
         # cells (+names+: :"a/lp4/cutoff", a designed track saved; the
@@ -179,7 +246,7 @@ module MB
         # the routes that name the same nodes now, gives the set's knob
         # lines (#saved!) and a library entry's `with` paths their new
         # paths, and #translate does the same for the set's other lines.
-        # A new instrument (#reset!) ends it.  This is exactly as right as
+        # Another instrument is another sound, without it.  This is exactly as right as
         # the old load was: the old lines were written from the live build.
         #
         # +rule+ :routes is for a set of format 37 (OldNames.routes), :calls
@@ -593,6 +660,9 @@ module MB
           path.to_s.gsub(/([A-Za-z_]\w*)\[0\]/) { GraphNode::Declared.family_words.include?($1) ? $& : $1 }
         end
 
+        # [[knob, cable], ...] of its live cables.
+        def live_cables = @table.values.flat_map { |k| k.cables.map { |cb| [k, cb] } }
+
         # The cells (knobs) of this container, in path order.
         def knobs
           entries.values.map(&:knob).compact.uniq
@@ -725,11 +795,8 @@ module MB
         # Member cables (live knobs M4, GraphNode::Knob::MemberCable) on
         # the knobs lane +idx+ of +synth+ reads reach it as it builds
         # (a re-run, a new instrument with the same parameter), before its
-        # plans install.  Not another instrument's: it drops them
-        # (Session#drop_cables).
+        # plans install.
         def wire_member_cables(synth, idx, order)
-          return if @session.another_instrument?
-
           order.each do |node|
             next unless node.is_a?(GraphNode::Declared)
 
@@ -740,8 +807,6 @@ module MB
               at = [node, pname]
               kn.cables.each do |cb|
                 next unless cb.member? && cb.attached?
-                # (one that leaves with the sound still playing)
-                next if @session.cable_leaving?(kn, cb)
 
                 # (a second cable on the knob nests around the first: on its map node's base)
                 l = cb.add_lane(*at, synth.lanes[idx], synth.sample_rate, synth)
@@ -999,51 +1064,9 @@ module MB
           prune(seen) { |e| e.knob&.cell&.container.equal?(self) && !live.key?(e.knob) && @session.knob_named(e.knob.name).equal?(e.knob) }
           written_cables(entries, seen).each { |k, cb| k.remove_cable(cb.name); kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (in the code now)" }
           # (live cables stay with their knobs: listed too, ux-test of M1a)
-          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" unless @session.cable_leaving?(k, cb) } }
+          entries.each_value.filter_map(&:knob).uniq.each { |k| k.cables.each { |cb| kept << "#{k.name.to_s.delete_prefix("#{@name}/")}/#{cb.name} (a live cable)" } }
           r = Rerun.new(name: @name, kept: @same_sound ? [] : kept, dropped: dropped, turns: turns)
           defer ? r : r.land(@session)
-        end
-
-        # A new instrument on the track (see Arrangement#track): every
-        # cell's definition becomes what the new build wrote, edits and
-        # all, nothing said.  Returns a Rerun whose turns start the cells
-        # the new build reads at its numbers (the panel's knobs start at
-        # its values through TrackKnobs); Arrangement#track lands them
-        # where the new instrument lands, in its command, so undo turns
-        # them back.  (The maintainer's Linux test of M2/M3, note 3: after
-        # `track :lead, L.inst.acid` the cells jungle_keys had made, its
-        # `lead/env/attack` among them, kept their values: "This is not
-        # the acid instrument's default settings".)
-        #
-        # The ones at the new number already are its +starts+: where the sound
-        # before it plays on until then, a hand may move them
-        # (Session#start_numbers).
-        def reset!
-          seen, made = @lock.synchronize { @legacy = false; @twins = @lined = nil; [@last_seen.to_set, @made.dup] }
-          turns = []
-          starts = {}.compare_by_identity
-          entries.each_value do |e|
-            k = e.knob
-            c = k&.cell
-            next unless c&.container.equal?(self)
-            c.written = c.next_written unless c.next_written.nil?
-            c.defined = c.written
-            c.next_written = nil
-            rename_kind!(e) if seen.include?(e.path)
-            next if c.kind == :panel || !seen.include?(e.path) || turns.any? { |t, _| t.equal?(k) }
-            next unless c.written.is_a?(Numeric) && k.latest_value.is_a?(Numeric)
-            # (the knob's range widened to hold the new instrument's number;
-            # live knobs M3b)
-            fit!(k, c.written)
-            if same?(sound_value(k), c.written)
-              starts[k] = c.written unless made[e.path.to_s] == :new
-              next
-            end
-            turns << [k, c.written]
-          end
-          comparing.clear
-          prune(seen)
-          Rerun.new(name: @name, kept: [], dropped: [], turns: turns, starts: starts)
         end
 
         # True if the latest build wrote a number a cell doesn't have yet.
@@ -1490,6 +1513,7 @@ module MB
           heads = kit ? paths.map { |q| q.to_s[/\A[^\/]+/] }.uniq : []
           names.each do |n|
             k = @session.knob_named(n.to_sym) or next
+            own!(k) # (a line of this sound's, whatever comes to read it)
             next if k.cell || read.include?(k.name) || Arrangement::TrackKnobs.written_value(k)
             next if kit && !heads.include?(n.delete_prefix("#{@name}/")[/\A[^\/]+/])
             not_placed!(n.to_sym, k.typed_text, k.latest_value, why: 'names nothing the sound has built')
@@ -1982,8 +2006,6 @@ module MB
           @session.respec_sound(k, range: param.range, default: param.default)
           return if was.abs <= most
           @session.hold_sound(k, was.clamp(param.range.begin.to_f, most))
-          # (another instrument starts at its own number anyway)
-          return if Arrangement::TrackKnobs.resetting?
           not_placed!(k.name, number(was, k), was, whose: '', why: "is a level inside a feedback loop now, which goes to #{number(most, k)} (more would grow without end)")
         end
 
@@ -2220,7 +2242,7 @@ module MB
           @lock.synchronize {
             unless (e = @entries[path])
               refs = ObjectSpace::WeakMap.new
-              e = @entries[path] = Entry.new(path: path, kind: kind, knob: knob, refs: refs, declaration: d)
+              e = @entries[path] = Entry.new(path: path, kind: kind, knob: knob, refs: refs, declaration: d, home: @name)
             end
             e.knob = knob
             e.kind = kind
@@ -2252,8 +2274,12 @@ module MB
 
         # A panel knob (the instrument's param, :"lead/cutoff") as a cell:
         # what its instrument wrote is its baseline.
+        #
+        # It is this sound's from here, unless it is the track's: a knob of its
+        # effects or its clip stays while its sounds change, so its cell is in
+        # whichever is there (Sounds::TrackSound).
         def panel_cell(k)
-          return if k.cell
+          return if k.cell || (k.sound && !k.sound.equal?(self))
           return unless k.name.to_s.start_with?("#{@name}/")
           w = Arrangement::TrackKnobs.written_value(k)
           # (a knob deeper than the panel's top level is the panel's only
@@ -2261,7 +2287,16 @@ module MB
           return if w.nil? && k.name.to_s.delete_prefix("#{@name}/").include?('/')
 
           w = k.latest_value if w.nil?
-          k.cell = GraphNode::Knob::Cell.new(container: self, path: k.name, kind: :panel, written: w, defined: w)
+          k.cell = GraphNode::Knob::Cell.new(container: k.of_track ? Sounds::TrackSound.new(session: @session, name: @name) : self, path: k.name, kind: :panel, written: w, defined: w)
+          own!(k)
+        end
+
+        # Knob +k+, the Session's until now (a set document's line for one of
+        # this sound's numbers, a knob of the user's that its code reads), is
+        # this sound's.
+        def own!(k)
+          @session.own_knob(k, self) unless k.sound || k.of_track
+          k
         end
 
         # Stands for the place of a choice a list no longer has.
@@ -2274,7 +2309,10 @@ module MB
         def cell(path, param, written, kind, base: nil)
           path = Container.normal(path)
           kname = Name.join(@name, path)
-          k = @session.knob_named(kname) || twin_line(path, kname)
+          k = @session.knob_named(kname)
+          # (one of another sound: this one makes its own)
+          k = nil if k&.sound && !@table[kname].equal?(k)
+          k ||= twin_line(path, kname)
           if k
             c = k.cell
             return k if !base.nil? && c&.container.equal?(self) && rewrite!(k, path, param, written, base)
@@ -2293,6 +2331,7 @@ module MB
               if at.nil?
                 k.start_at(written)
                 k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+                own!(k)
                 not_placed!(kname, was.inspect, k.latest_value, why: "isn't one of its choices any more (#{param.range.map(&:inspect).join(', ')})")
                 return k
               end
@@ -2319,6 +2358,7 @@ module MB
               # unnamed node's too when the set saved the track designed,
               # ux-test of live knobs M3, bugs 2-3)
               k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+              own!(k)
               @lock.synchronize { @made[path] = :saved if @made }
               return k
             end
@@ -2330,7 +2370,7 @@ module MB
           end
 
           p = Container.widened(param, written).with(name: kname)
-          k = @session.knob(kname, nil, param: p) or return nil
+          k = @session.knob(kname, nil, own: self, param: p) or return nil
           # (the code's number exactly: a default in dB reads back rounded)
           k.start_at(written)
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
@@ -2375,6 +2415,7 @@ module MB
         def mismatch!(k, kname, path, param, written, saved, kind, base)
           was = k.latest_value
           k.cell = GraphNode::Knob::Cell.new(container: self, path: kname, kind: kind, written: written, defined: written, base: base)
+          own!(k)
           retype(k, param, written)
           fit!(k, written)
           @session.turn(kname, written) unless same?(was, written)
@@ -2406,17 +2447,15 @@ module MB
         # another kind (an instrument whose decay is a tempo length where
         # the last one's was in seconds, or the other way): the knob takes
         # the new kind's range and unit, so the new number lands on it
-        # (Container#reset!; live knobs M3b, every track's inner numbers
-        # with item 8's length cells).
+        # (live knobs M3b, every track's inner numbers with item 8's length
+        # cells).
         def retype(k, param, written)
           old = spec_of(k).param
           return if param.nil? || old.nil?
           return rechoose(k, param, written) if param.choices? && old.choices? && param.range != old.range
-          p = Container.widened(param, written)
-          # (another instrument's parameter of that name goes where its own
-          # does: a 909 kick's cutoff after an 808's, which reaches 0)
-          return if param.type == old.type && !(@session.another_instrument? && [p.range, p.curve] != [old.range, old.curve])
+          return if param.type == old.type
 
+          p = Container.widened(param, written)
           @session.respec_sound(k, range: p.range, curve: p.curve, unit: p.unit, default: p.default)
         rescue StandardError
           nil
@@ -2534,39 +2573,42 @@ module MB
         end
         private :init_containers
 
-        # The Container named +name+ (a track or player), made if new.
+        # The Container that +name+ (a track or player) means here (its newest
+        # sound, or the one heard: Sounds#sound_meant), made if there is none.
         def container(name)
-          @containers_lock.synchronize { @containers[name.to_sym] ||= Container.new(self, name) }
+          name = name.to_sym
+          container?(name) || begin
+            c = @containers_lock.synchronize { @containers[name] ||= Container.new(self, name) }
+            sounds_changed!
+            c
+          end
         end
 
-        # The Container named +name+, or nil.
-        def container?(name)
-          @containers_lock.synchronize { @containers[name.to_sym] }
-        end
+        # The Container +name+ means here, or nil.
+        def container?(name) = sound_meant(name.to_sym)
 
-        # Every container ({ name => Container }).
+        # The containers here ({ name => Container }).
         def containers
-          @containers_lock.synchronize { @containers.dup }
+          sounds_meant.to_h { |c| [c.name, c] }
         end
 
         # Takes the container named +name+ out (a refused track's check made
         # it; Arrangement#track), unless `design` opened it.
         def forget_container(name)
-          @containers_lock.synchronize { @containers.delete(name.to_sym) unless @container_tracks.include?(name.to_sym) }
+          name = name.to_sym
+          newest_sound!(name, nil) unless @containers_lock.synchronize { @container_tracks.include?(name) }
         end
 
         # Takes the container named +name+ out, designed or not (#untrack:
         # the track's knobs go with it), in the running command, so undo
-        # puts the same Container back (its overrides and cables with it)
+        # puts the same Container back (its knobs and cables with it)
         # and redo takes it out again.  Returns the Container, or nil.
         def drop_container(name)
           name = name.to_sym
-          was = @containers_lock.synchronize {
-            c = @containers.delete(name) or next nil
-            [c, @container_tracks.delete?(name) ? true : false]
-          }
-          note_undo_extra(ContainerDrop.new(self, name), was, nil) if was
-          was&.first
+          designed = @containers_lock.synchronize { @container_tracks.delete?(name) ? true : false }
+          c = newest_sound!(name, nil) or return nil
+          note_undo_extra(ContainerDrop.new(self, name), [c, designed], nil)
+          c
         end
 
         # The undo participant of #drop_container: puts a container back
@@ -2584,15 +2626,8 @@ module MB
 
         # (ContainerDrop's step)
         def restore_container(name, state)
-          @containers_lock.synchronize {
-            if state
-              @containers[name] = state[0]
-              @container_tracks << name if state[1]
-            else
-              @containers.delete(name)
-              @container_tracks.delete(name)
-            end
-          }
+          @containers_lock.synchronize { state && state[1] ? @container_tracks << name : @container_tracks.delete(name) }
+          newest_sound!(name, state&.first)
         end
         private :restore_container
 

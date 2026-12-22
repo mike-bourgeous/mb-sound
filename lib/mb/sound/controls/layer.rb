@@ -471,7 +471,7 @@ module MB
           @set.each do |b|
             d = @devices[b.device] or next
             out = d.output or next
-            k = @session.knob_named(b.target) or next
+            k = @session.heard_view { @session.knob_named(b.target) } or next
             pos = k.spec.position(k.latest_value).to_f.clamp(0.0, 1.0)
             st = state(b.device, b.address)
             hs = b.address.half_step
@@ -772,7 +772,7 @@ module MB
         # Moves binding +b+'s knob for event +e+ (value on +addr+) at
         # frame +f+.
         def apply(b, dev, e, addr, f)
-          k = @session.knob_named(b.target) or return
+          k = @session.heard_knob(b.target, f) or return
           st = state(b.device, b.address)
           if b.button
             on = addr.value_of(e) >= 0.5

@@ -85,7 +85,7 @@ module MB
           rev = tr.build_rev
           graph = GraphNode::Mixer.with_ring(@session.ring || GraphNode::Mixer.ring_mode) { tr.build(clip) }
           @session.note_cue_clip(tr.name, clip)
-          @session.cue_player(tr.name, graph, description: "#{tr.name}: #{name_of(clip)}", **options).tap { |added|
+          @session.cue_player(tr.name, graph, description: "#{tr.name}: #{name_of(clip)}", container: @session.container?(tr.name), **options).tap { |added|
             note_copy_build(Session::Name.cue(tr.name), rev) if added
           }
         end

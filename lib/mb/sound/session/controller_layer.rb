@@ -140,7 +140,8 @@ module MB
         # The controller layer's share of a span (#render_span, after the
         # MIDI inputs are read and changes landed, before knobs advance).
         def dispatch_controls(frame, count)
-          @controls.dispatch(@midi_pump, frame, count) unless @midi_inputs.empty?
+          # (a hand's: the knobs of the sounds heard, Sounds)
+          heard_view { @controls.dispatch(@midi_pump, frame, count) } unless @midi_inputs.empty?
           @controls.expire_learning(frame + count) # (a learn's wait ended in this span: Controls::Layer::LEARN_WAIT)
         end
       end

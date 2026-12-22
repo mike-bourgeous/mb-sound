@@ -25,7 +25,11 @@ module MB
       # between buffer sizes by about 1e-12 (naive shapes like asaw can
       # move an edge by a sample).
       class Replay
-        Line = Struct.new(:issued, :lands, :code, :epoch, :choices, :held, keyword_init: true)
+        Line = Struct.new(:issued, :lands, :code, :epoch, :choices, :held, :hand, keyword_init: true) do
+          # The position it runs at: where it was typed, or where its first
+          # change landed (a gesture's, before its line).
+          def at = [issued, *lands.map { |t| Array(t).first }].min
+        end
 
         # What a replay keeps instead of writing to the library (the
         # maintainer, 2026-11-23: "Make replays skip save"): a replay never
@@ -116,11 +120,15 @@ module MB
         # it, and replay from the tempo alone).  +:versions+ are the code
         # and format versions the take was saved with (Take::Versions; nil
         # for takes saved before 2026-12-14): a replay on other versions
-        # warns once and plays on (see #check_versions).
-        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, versions: nil)
+        # warns once and plays on (see #check_versions).  +:hands+ is true
+        # for a take whose lines say which a hand ran (#line); in one saved
+        # before (before 2026-12-22, when instruments got knobs of their own)
+        # every turn moves the sound heard, as it did (Session::Sounds#meant).
+        def initialize(bpm:, bar_length:, master_gain:, master_gain_post: true, fade_in:, fade_out:, rng:, replace_declick: false, meters: [], key: nil, ends: nil, ends_epoch: 0, seconds: nil, run_frame: 0, odometer: 0, tempo_map: nil, meta: nil, midi_one_based: false, hands: false, versions: nil)
           @meta = MB::Sound::Meta::Value.of(meta) # (Take#meta, saved; never read to replay)
           @versions = versions&.to_h&.transform_keys(&:to_sym)
           @versions_checked = false
+          @hands = hands
           # Takes saved before midi-one-based-1 typed MIDI channels and
           # programs counted from 0 (`cc(1, channel: 0)`); their lines run
           # inside MIDI::Channel.zero_based (graphs built later from their
@@ -173,10 +181,11 @@ module MB
         # answers the line got live ([kind, key, choice]; see
         # Take.note_choice), given again instead of asking.  +held+ (a line
         # typed while the transport was paused) is the frames into the
-        # replayed pause where it runs (Session::TransportPause).
-        def line(issued, lands, code, epoch: 0, choices: [], held: nil)
+        # replayed pause where it runs (Session::TransportPause).  +hand+: a
+        # hand ran it (Take::Line).
+        def line(issued, lands, code, epoch: 0, choices: [], held: nil, hand: false)
           lands = lands.map { |t| t.is_a?(Array) ? t.map(&:to_r) : t.to_r }
-          @lines << Line.new(issued: issued.to_r, lands: lands, code: code, epoch: epoch, choices: choices, held: held&.to_i)
+          @lines << Line.new(issued: issued.to_r, lands: lands, code: code, epoch: epoch, choices: choices, held: held&.to_i, hand: hand)
           self
         end
 
@@ -242,8 +251,7 @@ module MB
           session.replay_gestures!(@gestures, base_epoch: @base_epoch) unless @gestures.empty?
           @lines_left = @lines.length
           @lines.each_with_index do |l, i|
-            eval_at = [l.issued, *l.lands.map { |t| Array(t).first }].min
-            session.schedule(eval_at, description: "take line #{i + 1}", epoch: @base_epoch + l.epoch.to_i, owner: :take, exact: true, held: l.held) do
+            session.schedule(l.at, description: "take line #{i + 1}", epoch: @base_epoch + l.epoch.to_i, owner: :take, exact: true, held: l.held) do
               @lines_left -= 1
               run_line(session, binding, l, i)
             end
@@ -421,7 +429,7 @@ module MB
           saves.line = [index, line.code] if saves
           Session.with_context(session: session, time: line.issued, source: :replay) do
             Session.with_perform(session: session, forced: line.lands.dup, now: line.issued, source: :replay) do
-              Session.with_context_fields(choices: line.choices) do
+              Session.with_context_fields(choices: line.choices, hand: (@hands ? (line.at if line.hand) : Session::Sounds::OldLine.new(at: line.at))) do
                 if @midi_one_based
                   binding.eval(line.code, "take line #{index + 1}")
                 else

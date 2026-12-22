@@ -248,10 +248,13 @@ module HistoryFuzz
     $stderr = err
   end
 
-  # Runs console line +code+ in +s+, noted in +take+.
-  def type(s, code, take = nil)
+  # Runs console line +code+ in +s+, noted in +take+: typed, or by a hand
+  # (UI.run_line).
+  def type(s, code, take = nil, hand: false)
     b = @binding ||= MB::Sound::Take.console_binding
-    MB::Sound::Session.with_context(session: s) { quiet { take ? take.line(code, b) : b.eval(code) } }
+    MB::Sound::Session.with_context(session: s) {
+      MB::Sound::Session.with_context_fields(hand: (:heard if hand)) { quiet { take ? take.line(code, b, hand: hand) : b.eval(code) } }
+    }
   end
 
   def play(s, buffers) = quiet { buffers.times { s.process_buffer } }
@@ -551,11 +554,14 @@ module HistoryFuzz
     !s.member_lanes(k).call.empty?
   end
 
+  # The knob a hand finds at +n+: the sound heard's.
+  def heard_knob(s, n) = s.heard_view { s.knob_named(n) }
+
   # True if turn line +line+ names a knob that isn't the one the sound heard
   # reads.
   def lost?(m, s, line)
     n = eval(line[/\Aturn (:"[^"]+"|:\w+),/, 1]) # rubocop:disable Security/Eval (a Symbol this file printed)
-    k = s.knob_named(n)
+    k = heard_knob(s, n)
     k.nil? || !(m.heard.knobs.nil? || k.equal?(m.heard.knobs[n]))
   end
 
@@ -566,12 +572,12 @@ module HistoryFuzz
     k = MB::Sound::GraphNode::Knob
     name = eval(name) # rubocop:disable Security/Eval (a Symbol this file printed)
     v = value.end_with?('.n16') ? value.to_f / 16 : value.to_f
-    from = s.knob!(name).latest_value.to_f
+    from = heard_knob(s, name).latest_value.to_f
     3.times { |i|
       quiet { MB::Sound::Session.with_context(session: s) { s.preview_turn(name, i == 2 ? v : k.number(from + (v - from) * (i + 1) / 3.0).to_f) } }
       play(s, 1)
     }
-    type(s, s.gesture_line(name), take)
+    type(s, s.gesture_line(name), take, hand: true)
   end
 
   # What is wrong with the sound heard in +s+ while another waits: its knobs
@@ -579,7 +585,7 @@ module HistoryFuzz
   def heard(m, s)
     want = Model.state(m.heard)
     want[:knobs].filter_map do |n, k|
-      kn = s.knob_named(n) or next "#{n}: #{LOST}"
+      kn = heard_knob(s, n) or next "#{n}: #{LOST}"
       next "#{n}: #{LOST}" unless m.heard.knobs.nil? || kn.equal?(m.heard.knobs[n])
       now = knob_state(kn)
       bad = %i[type from to].reject { |f| same?(k[f], now[f]) }

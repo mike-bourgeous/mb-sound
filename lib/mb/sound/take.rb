@@ -65,7 +65,11 @@ module MB
       # nil for a typed one: saved as a `# from: surface` comment under the
       # line (knobs-fixes-1, so a take tells typed lines apart; a replay
       # ignores it).
-      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, :from, keyword_init: true)
+      #
+      # +hand+ is true for a line a hand ran (a fader's, a screen key's:
+      # UI.run_line), whose knobs are those of the sound heard while a typed
+      # line's are the newest one's (Session::Sounds): saved as `hand: true`.
+      Line = Struct.new(:id, :code, :issued, :lands, :skipped, :epoch, :choices, :held, :started, :took, :raised, :from, :hand, keyword_init: true)
 
       # Commands that play in the foreground or show things (they would
       # block or draw during a replay), skipped by replays: lines that start
@@ -304,7 +308,7 @@ module MB
       # Starts recording a console line (Pry's :before_eval hook).  Returns
       # the Line, or nil for a blank line (Enter on nothing changes nothing,
       # so takes leave it out; ux-friction-1: his take kept three).
-      def begin_line(code, from: nil)
+      def begin_line(code, from: nil, hand: false)
         if code.to_s.strip.empty?
           Session.set_context_fields(take_line: nil)
           Output.line_began(self, nil)
@@ -312,7 +316,7 @@ module MB
         end
         line = @mutex.synchronize {
           Line.new(id: Take.next_line_id, code: code.to_s, issued: session.clock, lands: [], skipped: foreground?(code), epoch: session.epoch - @start_epoch, choices: [],
-                   held: session.pause_held_frames, started: MB::U.clock_now, from: from&.to_s&.freeze)
+                   held: session.pause_held_frames, started: MB::U.clock_now, from: from&.to_s&.freeze, hand: hand)
         }
         @mutex.synchronize { @lines << line }
         @printed_lock.synchronize do
@@ -404,9 +408,9 @@ module MB
 
       # Evaluates +code+ in +binding+ as a console line (for scripts and
       # specs that perform without Pry, and the UI's lines; +from+ what ran
-      # it, see Line).  Returns the result.
-      def line(code, binding, from: nil)
-        l = begin_line(code, from: from)
+      # it and whether a hand did, see Line).  Returns the result.
+      def line(code, binding, from: nil, hand: false)
+        l = begin_line(code, from: from, hand: hand)
         binding.eval(code)
       ensure
         finish_line(l)
@@ -569,6 +573,7 @@ module MB
         out << "  ends_epoch: #{session.epoch - @start_epoch},\n" if session.epoch > @start_epoch
         out << "  seconds: #{length_seconds.round(3)},\n"
         out << "  meta: #{meta.to_ruby},\n" unless meta.empty?
+        out << "  hands: true,\n"
         out << "  versions: #{ruby_value(Versions.current)},\n"
         out << ") do |r|\n"
         midi.each do |name, rows|
@@ -616,7 +621,7 @@ module MB
             # (the line runs; its library writes don't: Replay::Saves)
             out << "  # #{writes.join(', ')} skipped in replay (a replay does not write to your library): #{l.code.lines.first.to_s.strip}\n"
           end
-          out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}\n"
+          out << "  r.line #{ruby_value(l.issued.pos)}, #{ruby_value(l.lands)}, <<~'RUBY'#{l.epoch.to_i > 0 ? ", epoch: #{l.epoch}" : ''}#{l.held ? ", held: #{l.held}" : ''}#{l.choices.to_a.empty? ? '' : ", choices: #{l.choices.inspect}"}#{', hand: true' if l.hand}\n"
           l.code.each_line { |c| out << "    #{c.chomp}\n" }
           out << "  RUBY\n"
           out << "  # from: #{l.from}\n" if l.from
@@ -648,11 +653,11 @@ module MB
         raise ArgumentError, "take.replay takes options only with console: true (got #{opts.keys.map(&:inspect).join(', ')})" unless opts.empty?
 
         lines = @mutex.synchronize { @lines.reject(&:skipped) }
-        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, versions: Versions.current(dirty: false)) do |r|
+        Replay.new(**@start.except(:time), ends: session.transport.position, ends_epoch: session.epoch - @start_epoch, seconds: length_seconds, meta: meta, hands: true, versions: Versions.current(dirty: false)) do |r|
           midi.each { |name, rows| r.midi(rows, input: name) }
           r.decisions(decisions)
           r.gestures(gestures)
-          lines.each { |l| r.line(l.issued.pos, l.lands.dup, l.code, epoch: l.epoch.to_i, choices: l.choices.to_a.dup, held: l.held) }
+          lines.each { |l| r.line(l.issued.pos, l.lands.dup, l.code, epoch: l.epoch.to_i, choices: l.choices.to_a.dup, held: l.held, hand: l.hand) }
         end
       end
 

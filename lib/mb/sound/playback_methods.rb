@@ -2000,22 +2000,25 @@ module MB
       # Session.current) and the scheduled time, if any, as one undo step
       # labeled +label+ (see Session#command).  Inside a scheduled block
       # (see ScheduleMethods), the command is queued to take effect at the
-      # block's time instead, and +result+ is returned.
+      # block's time instead, and +result+ is returned.  With +knobs+, names
+      # of a track's knobs in it mean those of the sound the line means
+      # (Session::Sounds#meant).
       #
       # With a +kind+, returns the journal entry of the command's last
       # change of that kind (as it is now; see Session::Journal), or the
       # command's value if it made none.  With +all+, every entry of that
       # kind: one entry, or an Array for several.
-      def session_command(result, label: nil, kind: nil, all: false, &command)
+      def session_command(result, label: nil, kind: nil, all: false, knobs: false, &command)
         context = Session.context
         session = Session.current
+        run = knobs ? ->(time) { session.meant { command.call(session, time) } } : ->(time) { command.call(session, time) }
         time = context&.time
 
         if context&.batch
-          context.batch << -> { command.call(session, time) }
+          context.batch << -> { run.(time) }
           result
         else
-          value, changes = session.command(label) { command.call(session, time) }
+          value, changes = session.command(label) { run.(time) }
           return value if kind.nil? || value.nil?
           # (a turn says what it waits for only past Session::Knobs::SHOWN_WAIT)
           shown = kind == :turn ? ->(e) { session.turn_shown(e) } : ->(e) { e }

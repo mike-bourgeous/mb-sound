@@ -210,7 +210,7 @@ module MB
           # (set as the document loads; here first, so every loader has one
           # order of variables: Ruby warns about a class with 8 orders, and
           # reads its variables slower)
-          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = nil
+          @document = @comments = @knob_nodes = @loaded = @inputs = @knobs = @reopened = @calls = @own_tracks = nil
           @started = @header = @bound = @file_context = nil
           raise ArgumentError, "trust: must be nil or :code (got #{trust.inspect})" unless trust.nil? || trust == :code
         end
@@ -420,6 +420,7 @@ module MB
           end
           @inputs = {}
           Session.with_context(session: @session, **issuing_context) do
+            @own_tracks = tracks_of(body)
             bind_params
             legacy_tracks(body) if @old_routes
             reopen_designed(body)
@@ -447,7 +448,11 @@ module MB
             owned = @document.params.filter_map { |n, spec| n if spec[:knob] }
             Arrangement::TrackKnobs.owning(owned) { @old_ring ? GraphNode::Mixer.with_ring(:first, &run) : run.call }
             legacy_osc_levels if @legacy_paths
-            @reopened&.each(&:list_unplaced!)
+            # (the track line may have given the lines to a sound of its own)
+            @reopened&.each { |c| (@session.container?(c.name) || c).list_unplaced! }
+            @knob_nodes.each_key { |n| (k = @session.knob_named(n)) && @knob_nodes[n] = [k] }
+          ensure
+            @session.lines_done!
           end
           @document.knob_nodes = @knob_nodes
           @document.session = @session
@@ -475,6 +480,15 @@ module MB
             @session.turn(l2, v, smooth: 0)
             @session.forget_knobs([name])
           end
+        end
+
+        # The names of the tracks set body +body+ defines.
+        def tracks_of(body)
+          body.filter_map { |s|
+            next unless s.is_a?(Prism::CallNode) && s.receiver.nil? && s.name == :track
+            arg = s.arguments&.arguments&.first
+            arg.unescaped.to_sym if arg.is_a?(Prism::SymbolNode)
+          }
         end
 
         # Marks every track's container of a set before format 38 as
@@ -944,9 +958,13 @@ module MB
         # a second demo declaring :cut in Hz raised a NoMethodError).  The
         # options and value of a knob the session has land as one change
         # at the load's time (a scheduled block's exact frame; see
-        # Session::Knobs#redefine_knob).
+        # Session::Knobs#redefine_knob).  A number of a track the document
+        # defines, where that track's sound has it already, waits for the track
+        # line (Session::Sounds#line_knob).
         def session_knob(name, value, opts)
-          k = @session.redefine_knob(name, value, **opts)
+          k = if @own_tracks&.include?(@session.sound_owner(name)) && @session.knob_named(name)&.sound then @session.line_knob(name, value, **opts)
+              else @session.redefine_knob(name, value, **opts)
+              end
           raise LoadError.new("#{@label}: knob #{name} can't be made (its name is taken in the session)", path: @path) unless k
           k
         end

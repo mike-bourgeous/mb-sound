@@ -572,20 +572,30 @@ module MB
         def knob_for(session, track, param)
           kname = knob_name(track, param.name) or return nil
           Thread.current[:mb_sound_knobs_made]&.<<(kname) # (.collecting)
+          # (what the track's patch makes is its sound's, Session::Sounds; an
+          # effect's and a clip's knobs are the track's: they stay while
+          # instruments change)
+          sound = insert_link ? nil : Session::Container.current
+          sound = nil unless sound&.session.equal?(session) && sound.name == track
+          existing = session.knob_named(kname)
+          # (another sound's of that name, which other tracks still read: this
+          # one makes its own)
+          existing = nil if sound && existing&.sound && !sound.table[kname].equal?(existing)
           # (a knob the loading document's knob line made keeps its line's
           # value and spec: .owning)
-          if owned?(kname) && (mine = session.knobs[kname])
-            return mine
+          if existing && owned?(kname)
+            existing.of_track = true unless sound || existing.sound
+            return existing
           end
           default = knob_default(param)
           opts = { curve: curve_of(param), description: param.description, clamp: param.clamp }
           opts[:unit] = param.unit if param.unit # (a plain param's unit, 'oct': a map node's amount picks its curve by it)
           spec = GraphNode::Knob::Spec.new(name: kname, default: default, **opts)
-          existing = session.knobs[kname]
           unless existing
-            k = session.knob(kname, default, **opts)
-            preset_values[k] = spec.default if k
-            written_values[k] = spec.default if k
+            k = session.knob(kname, default, own: sound, **opts) or return nil
+            k.of_track = sound.nil?
+            preset_values[k] = spec.default
+            written_values[k] = spec.default
             return k
           end
           note_written(existing, spec.default)
@@ -637,6 +647,9 @@ module MB
           Thread.current[:mb_sound_owned_knobs]&.include?(name) || false
         end
 
+        # True while a set document loads (.owning).
+        def loading? = !Thread.current[:mb_sound_owned_knobs].nil?
+
         # Runs the block collecting into +list+ (an Array, returned) the
         # names of the knobs .knob_for makes or reuses in it: a track's
         # patch's own knobs, read or not by the graph it builds (a drum
@@ -648,15 +661,13 @@ module MB
         end
 
         # Runs the block with every reused knob .knob_for gives taking the
-        # param's value, turned or not (a track given another instrument;
-        # the maintainer, 2026-10-30: "Always reset"; before carry-1 a
-        # turned knob kept its value when the new range held it).
+        # param's value, turned or not (a player given another document's
+        # graph, a tuned patch opened afresh; the maintainer, 2026-10-30:
+        # "Always reset"; a track's new instrument has knobs of its own:
+        # Session::Sounds).
         def resetting
           Internal.with_local(:mb_sound_knob_reset, true) { yield }
         end
-
-        # True inside .resetting: another instrument's build.
-        def resetting? = !!Thread.current[:mb_sound_knob_reset]
 
         # Runs the block collecting the values .knob_for gives reused knobs
         # into +list+ ({ knob => value }, yielded) instead of setting them

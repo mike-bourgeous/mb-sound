@@ -76,10 +76,11 @@ module MB
         # (SoundEdits#landing_turn).  +clip+ is the clip the graph it starts
         # was built for (Session#built_clip).  +knob+ is the knob a turn moves
         # or a cable leaves: its name may be another's by the time it lands, or
-        # nobody's.
+        # nobody's.  +container+ is the sound whose graph a start (or an undo
+        # of one) plays (Sounds).
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :clip, :knob,
+          :reissued, :sound, :clip, :knob, :container,
           keyword_init: true
         )
 
@@ -288,6 +289,8 @@ module MB
           @frame = 0
           @transport_record = transport_record_for(false)
           @change_landed_frame = 0
+          @landing_frame = nil # (while a change lands: its frame)
+          @landing_change = nil # (and the Change)
           # (seeks waiting for their form's lock: Seeks#hold_form)
           @seek_tried_frame = nil
           @seek_deferred_seq = nil
@@ -428,15 +431,18 @@ module MB
         # raised with +raise_errors+).
         def commit_change(c, land_pos:, land_frame:, commits:, immediate:)
           c.lands = stamp(land_pos, frame: land_frame)
+          c.knob = landing_knob(c.knob) if c.kind == :turn && !immediate # (its sound may have left since: Sounds)
           @change_landed_frame = land_frame if !immediate && land_frame > @change_landed_frame
           snapshot = !NO_SNAPSHOT_KINDS.include?(c.kind)
           c.before = undo_snapshot(snapshot_subject(c)) if snapshot
           @landing_frame = land_frame # for ramps that start on the landing sample (see Strip)
           # A past time (e.g. a scheduled block that ran late) is passed on,
           # so launch-aligned clips keep their anchor, as before the queue
+          @landing_change = c
           c.action.call(c.given || c.time || land_pos)
           c.after = undo_snapshot(snapshot_subject(c)) if snapshot
-          @landing_frame = nil
+          sounds_changed! if snapshot && !knob_change?(c)
+          @landing_frame = @landing_change = nil
 
           if immediate
             c.entry = @journal.add(c.entry.with(status: :landed, commits: commits, lands: c.lands))
@@ -445,7 +451,7 @@ module MB
           end
 
         rescue => e
-          @landing_frame = nil
+          @landing_frame = @landing_change = nil
           if immediate
             c.entry = @journal.add(c.entry.with(status: :failed, commits: commits, lands: c.lands, data: c.entry.data.merge(error: e.message)))
             raise

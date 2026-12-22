@@ -41,12 +41,16 @@ module MB
       # - +line_from+: what runs the lines UI.run_line runs on this thread
       #   ('ui :inspector key m': a screen key's action; UI.from_key), for
       #   the take (Take::Line#from)
+      # - +hand+: for a line a hand ran (a fader, a key of a screen), which
+      #   sound's knobs its names mean (Session::Sounds#meant): :heard
+      #   (UI.run_line), in a replay the position it was at (Take::Line#hand; a
+      #   Sounds::OldLine for a take from before takes said which lines were)
       # - +section_end+: [session, proc] giving where the form section
       #   pass starting on this thread ends (Form::Playback#begin_pass), for
       #   `over: :section` (Knobs#section_over)
       Context = Data.define(:session, :time, :batch, :source, :perform_session, :perform_source, :forced, :now,
                             :command, :take_line, :choices, :deadline, :patch_track, :song_replay, :tempo_anchor, :group_hold,
-                            :section_end, :line_from) do
+                            :section_end, :line_from, :hand) do
         # The logical timeline position commands for +session+ resolve
         # launch points from, or nil to use its transport position: a
         # replayed line's issue time, else a scheduled block's time (see

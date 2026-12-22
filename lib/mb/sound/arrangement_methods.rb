@@ -709,7 +709,7 @@ module MB
       def cable_names(names)
         session = Session.current
         names = names.flatten.map { |n| n.is_a?(String) && n.include?('/') && session.container?(Session::Name[n].owner) ? n.to_sym : n }
-        names.partition { |n| session.cable_path?(n) }
+        session.meant { names.partition { |n| session.cable_path?(n) } }
       end
 
       # `mute`/`unmute` (+kind+) on live cables +paths+ at launch point
@@ -717,7 +717,7 @@ module MB
       def cable_command(kind, paths, point, fade)
         raise ArgumentError, "#{kind} #{paths.first.inspect}: a cable fades over one block; fade: is for tracks and players" if fade
 
-        r = session_command(nil, label: "#{kind} #{paths.map(&:inspect).join(', ')}") { |s, time|
+        r = session_command(nil, label: "#{kind} #{paths.map(&:inspect).join(', ')}", knobs: true) { |s, time|
           paths.map { |p| s.cable_on(p, kind == :unmute, at: point.given? ? point : nil, start_time: point.given? ? nil : time) }
         }
         r.is_a?(Array) && r.length == 1 ? r.first : r # (nil in a batch: it runs later)

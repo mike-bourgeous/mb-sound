@@ -1,3 +1,5 @@
+require 'weakref'
+
 module MB
   module Sound
     module GraphNode
@@ -363,7 +365,11 @@ module MB
           # Notes a change to a knob's controller (see
           # .controller_generation).
           def controllers_changed! = @controller_generation += 1
+
+          # A number for each knob made, counting up (Knob#serial).
+          def next_serial = @serials += 1
         end
+        @serials = 0
 
         # Reads a knob for one consumer (see Knob#get_sampler): the values of
         # the buffer its Session is rendering, or (outside a Session) the
@@ -383,13 +389,15 @@ module MB
             @rate = nil
             @steady = nil
             @steady_value = nil
+            @by_name = nil # (#by_name!)
+            @leaving = nil # (#go_on_to: [the knob before, the frame it left, the glide's frames])
           end
 
           def sample(count)
             return nil if count == 0
             return follow_read(count) if @follow
             return sample_at_rate(count) if @rate
-            v = @knob.read(next_frame_for(count), count)
+            v = read_knob(next_frame_for(count), count)
             if v.is_a?(Numo::NArray)
               @held = nil
               v
@@ -431,7 +439,7 @@ module MB
 
           private def sample_at_rate(count)
             n = [(count * @knob.sample_rate / @rate).round, 1].max
-            v = @knob.read(next_frame_for(n), n)
+            v = read_knob(next_frame_for(n), n)
             unless v.is_a?(Numo::NArray)
               @held = v.to_f
               buf = @steady
@@ -497,7 +505,7 @@ module MB
               buf = sample_at_rate(count)
               return @held || buf # (holding: its number, as the unplanned path reads it)
             end
-            @knob.read(next_frame_for(count), count)
+            read_knob(next_frame_for(count), count)
           end
 
           # The node this reader passes on instead of its knob (a member
@@ -535,9 +543,10 @@ module MB
             @follow.sample(count)
           end
 
-          # The knob's (see Knob#plan_param_state).
+          # The knob's (see Knob#plan_param_state), or this reader's own copy of
+          # it (#by_name!).
           def plan_param_state
-            @knob.plan_param_state
+            @by_name ? @by_name.state : @knob.plan_param_state
           end
 
           def plan_complex?
@@ -567,13 +576,101 @@ module MB
           # Session::Knobs#adopt_knobs).
           def rebind(knob)
             raise ArgumentError, "Readers read Knobs (got #{knob.class})" unless knob.is_a?(Knob)
+            @by_name&.leave(@knob)
             @knob = knob
             @frame = nil
             @clock = nil
+            @by_name&.join(knob)
             self
           end
 
+          # Reads by name: a reader outside the sound that owns the knob (a
+          # pad's filter on :"lead/cutoff"), which goes on to the knob of that
+          # name in the sound heard next (#go_on_to; Session::Sounds).  Plans
+          # read it from a state of its own, so they keep running when it
+          # does.
+          def by_name!
+            @by_name ||= ByName.new(self).tap { |b| b.join(@knob) }
+            self
+          end
+
+          # True for a reader that reads by name (#by_name!).
+          def by_name? = !@by_name.nil?
+
+          # Reads +knob+ from session frame +frame+ on, gliding there from the
+          # value the one before had, as a turn does.
+          def go_on_to(knob, frame)
+            glide = knob.spec.choices? ? 0 : (knob.spec.smooth.to_f * knob.sample_rate).round
+            old = @leaving ? @leaving[0] : @knob
+            rebind(knob)
+            @leaving = [old, frame, glide]
+            @by_name.asked
+            self
+          end
+
+          # What a by-name reader keeps: the state plans read (Knob's
+          # #plan_param_state, copied each span), through a mirror that
+          # doesn't keep the reader's graph alive.
+          class ByName
+            attr_reader :state
+
+            def initialize(reader)
+              @reader = WeakRef.new(reader)
+              @state = Numo::DFloat[0, 0]
+              @asked = false
+            end
+
+            def join(knob) = knob.add_state_mirror(self)
+            def leave(knob) = knob.remove_state_mirror(self)
+
+            # The state while the reader is between two knobs: asked in Ruby.
+            def asked
+              @asked = true
+              @state[0] = 0
+            end
+
+            def settled(knob)
+              @asked = false
+              mirror(knob.plan_param_state)
+            end
+
+            def mirror(state)
+              return if @asked
+              @state[1] = state[1]
+              @state[0] = state[0]
+            end
+
+            # True once the reader left with its graph.
+            def gone? = !@reader.weakref_alive?
+          end
+
           private
+
+          # The knob's values for frames [+f+, +f+ + +count+), or those of the
+          # one before it up to the frame it left (#go_on_to).
+          def read_knob(f, count)
+            return @knob.read(f, count) unless @leaving
+
+            old, at, glide = @leaving
+            return old.read(f, count) if f + count <= at
+            if f >= at + glide
+              @leaving = nil
+              @by_name.settled(@knob)
+              return @knob.read(f, count)
+            end
+            out = Numo::SFloat.zeros(count)
+            n = (at - f).clamp(0, count)
+            out[0...n] = old.read(f, n) if n > 0
+            now = @knob.read(f + n, count - n)
+            m = [at + glide - f - n, count - n].min
+            if m > 0
+              was = old.value
+              t = (Numo::DFloat.new(m).seq + (f + n - at + 1)) / glide
+              out[n...(n + m)] = was + ((now.is_a?(Numo::NArray) ? now[0...m] : now) - was) * t
+            end
+            out[(n + m)..] = now.is_a?(Numo::NArray) ? now[m..] : now if n + m < count
+            out.freeze
+          end
 
           # The first frame of the block this read covers: the first frame
           # the Session is rendering for this reader's player (see
@@ -602,6 +699,20 @@ module MB
         # The Session that advances this knob every buffer (nil outside
         # one).
         attr_reader :session
+
+        # The sound that owns this knob (a Session::Container, whose #table
+        # has it; Session::Sounds), or nil for the Session's own: a knob made
+        # with `knob`, a track's level, an effect's.
+        attr_accessor :sound
+
+        # True for a knob of a track's effects or its clip
+        # (Arrangement::TrackKnobs.knob_for), which stays while its sounds
+        # change.
+        attr_accessor :of_track
+
+        # Its place among all knobs, in the order they were made: how a
+        # Session lists them.
+        attr_reader :serial
 
         # The sample rate frames are counted at.
         attr_reader :sample_rate
@@ -665,6 +776,9 @@ module MB
           @rack_knob = rack_knob
           @joined = nil
           @session = session
+          @sound = nil
+          @of_track = false
+          @serial = Knob.next_serial
           @sample_rate = sample_rate.to_f
           @value = initial.nil? ? @spec.default : @spec.clamp(initial)
           @segment = Hold.new(frame, @value)
@@ -707,7 +821,6 @@ module MB
           @build_value = nil
           @cell = nil
           @cables = nil
-          @cables_wired = nil # (how many were wired so far: Cable#wired)
           @broadcast = nil # (the cables computed on the knob's own value: Cable, not MemberCable)
           @follows = nil
           @state_mirrors = nil
@@ -732,6 +845,13 @@ module MB
         # +base+ is the number the code itself wrote where a `with` wrote
         # another (Library::Variants), else nil.
         Cell = Struct.new(:container, :path, :kind, :written, :defined, :next_written, :base, keyword_init: true) do
+          # The sound that holds it (for a knob of the track's own effects or
+          # clip, the one there: Session::Sounds::TrackSound).
+          def container
+            c = self[:container]
+            c.is_a?(Session::Sounds::TrackSound) ? c.sound : c
+          end
+
           # The paths of the kinds a re-run carries (plan.md §1): the
           # panel, nodes named in the code, cables under them; role paths
           # (:"wah/lp4/resonance") start fresh.
@@ -873,6 +993,12 @@ module MB
           @spec.range
         end
 
+        # The knob its name means for what isn't part of its sound (a clip's
+        # feel read from :"lead/cutoff", another track's path to it): itself
+        # while its sound is the track's, else the one of the sound there now
+        # (Session::Sounds#knob_now).
+        def now = @sound && @session ? @session.knob_now(self) : self
+
         # A new Reader for one consumer (see the class description), so a
         # knob used by several nodes never needs a Tee.  While a warm-up
         # sandbox builds a graph (Session#warm_sandbox, the current
@@ -896,7 +1022,7 @@ module MB
           return nil if @session.nil?
           box = Session.context&.session
           return nil if box.nil? || box.equal?(@session) || !box.sandbox?
-          twin = box.knobs[name]
+          twin = box.knob_named(name)
           twin.is_a?(Knob) && !twin.equal?(self) ? twin : nil
         end
 
@@ -1146,7 +1272,7 @@ module MB
         # out from it (FromHeld::Mirror).  Those whose graph is gone leave
         # here, since a knob at rest never asks them.
         def add_state_mirror(reader)
-          @lock.synchronize { @state_mirrors = (@state_mirrors || []).reject { |m| m.is_a?(FromHeld::Mirror) && m.gone? } + [reader] }
+          @lock.synchronize { @state_mirrors = (@state_mirrors || []).reject { |m| m.respond_to?(:gone?) && m.gone? } + [reader] }
           reader.mirror(@param_state)
           self
         end
@@ -1527,6 +1653,18 @@ module MB
           Knob.controllers_changed!
           pair_on_source
           bits
+        end
+
+        # Follows the controller +other+ follows, as +other+ does (the knob of
+        # this name in the sound before: Session::Container#knob_made).
+        def take_controller(other)
+          return self if other.cc.nil? && other.spec.takeover == @spec.takeover && other.spec.step == @spec.step
+          respec(takeover: other.spec.takeover, step: other.spec.step)
+          return self if other.cc.nil?
+          self.cc = other.cc
+          self.bits = other.bits if other.bits
+          listen(other.listening) if other.listening
+          self
         end
 
         # True while this knob's plain controller follows its 14-bit pair

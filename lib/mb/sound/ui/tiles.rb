@@ -1944,7 +1944,8 @@ module MB
               s = @session || Session.existing
               next flash('no session to turn knobs in', :warn) unless s
               begin
-                v = s.preview_turn(x.knob, x.value)
+                # (another sound landed under the hand: the turn on the one before is over, its line written)
+                v = s.preview_turn(x.knob, x.value) { |kn| (code = s.gesture_line(kn)) && run_turn_line(name, PaneKeys::Turn[code, nil]) }
                 flash("#{x.note || "#{x.knob} #{GraphNode::Knob.number(v)}"}  (held: one line when you let go)", :key)
               rescue ArgumentError => e
                 flash("#{e.class}: #{e.message}", :bad)

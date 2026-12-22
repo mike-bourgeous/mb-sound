@@ -56,7 +56,7 @@ module MB
 
         # A graph a cancelled change would have started (see
         # #restore_superseded), standing in for a Player in a PlayerState.
-        PendingGraph = Data.define(:input, :description, :timeline_nodes)
+        PendingGraph = Data.define(:input, :description, :timeline_nodes, :container)
 
         # How undo snapshots and restores one subject type: +snapshot+ and
         # +restore+ name Session methods, called as
@@ -370,10 +370,10 @@ module MB
           # over them; knobs M3b item 9, his answer of 2026-12-19.
           # Structural steps keep the bar.)
           # (so does one whose changes are all of a sound's numbers and cables
-          # while nothing plays, a track given an instrument while stopped, or
+          # while nothing plays, a stopped track's block typed again, or
           # `revert`: no bar is coming, and the set saved meanwhile held the
           # undone sound's numbers)
-          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || SoundEdits::SOUND_KINDS.include?(c.kind) }) ? :now : :bar
+          default = knob_step?(step) || (idle? && step.changes.all? { |c| knob_change?(c) || c.kind == :unwire_param }) ? :now : :bar
           point_time = -> { point ||= start_time ? start_time.to_r : launch_time(at, [], default: default) }
           time = landed.empty? && !start_time ? nil : point_time.call
 
@@ -448,6 +448,7 @@ module MB
                               follows: follows, knob: c.knob, &c.action)
           c.reissued.carries = c.carries
           c.reissued.clip = c.clip
+          c.reissued.container = c.container
           c.reissued.sound = c.sound
           c.reissued.base = c.base
           c.reissued
@@ -490,7 +491,7 @@ module MB
           # Strip#catch_up_waiting)
           change(:restore, subject.name, time, data: {}, undoes: (original || superseded).seq, starts: state.player.timeline_nodes, graph: superseded.graph) { |t|
             restore_player(subject.name, state, t, spill: spill)
-          }
+          }.tap { |c| c.container = superseded.container }
         end
 
         # A PlayerState whose player is the graph queued change +c+ starts
@@ -498,7 +499,7 @@ module MB
         # they are).  For #restore_superseded, and as Change#base of a
         # rebuild that follows +c+ (Session#add): the state it replaces.
         def pending_state(c, flags: nil)
-          graph = PendingGraph.new(input: c.graph, description: c.entry.data[:description], timeline_nodes: c.starts || [])
+          graph = PendingGraph.new(input: c.graph, description: c.entry.data[:description], timeline_nodes: c.starts || [], container: c.container)
           clips = graph.timeline_nodes.grep(MIDI::ClipSource).to_h { |n| [n, n.ring_clip || n.pending_clip || n.clip] }.compare_by_identity
           PlayerState.new(player: graph, stopped: nil, clips: clips, muted: flags&.muted, soloed: flags&.soloed)
         end
@@ -553,7 +554,7 @@ module MB
           starts = state.is_a?(PlayerState) && state.player ? state.player.timeline_nodes : nil
           change(:restore, subject.name, time, data: {}, undoes: original.seq, starts: starts) { |t|
             restore_player(subject.name, original.before, t, spill: !!original.spill)
-          }
+          }.tap { |c| c.container = state.player&.container if state.is_a?(PlayerState) }
         end
 
         # Puts a player name back to +state+ at +time+ (applied by the change
@@ -587,7 +588,7 @@ module MB
                 # A graph still ringing out comes back as it is (see Tails)
                 old = state.player
                 unless revive_ringing(name, time, input: old.input)
-                  start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: current ? declick : nil)
+                  start_player(name: name, input: old.input, description: old.description, timeline_nodes: old.timeline_nodes, start: time, fade: current ? declick : nil, container: old.container)
                 end
               end
             elsif current

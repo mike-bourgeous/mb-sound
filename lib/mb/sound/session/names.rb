@@ -12,9 +12,13 @@ module MB
         # Names no track, group, or knob may take.
         RESERVED = [:master, :cue, :tempo].freeze
 
-        def initialize
+        # +knobs+ (a Session) answers for the knobs that sounds own
+        # (Sounds#sound_knob?, #sound_knob_names), which claim no name: they
+        # come and go with their sound.
+        def initialize(knobs = nil)
           @kinds = {}
           @mutex = Mutex.new
+          @knobs = knobs
         end
 
         # Claims +name+ for a +kind+ (:track, :group, :knob, ...).  Claiming
@@ -45,7 +49,7 @@ module MB
 
         # The kind +name+ was claimed for, or nil.
         def kind(name)
-          @mutex.synchronize { @kinds[name] }
+          @mutex.synchronize { @kinds[name] } || (:knob if @knobs&.sound_knob?(name))
         end
 
         # Frees +name+.
@@ -55,7 +59,8 @@ module MB
 
         # A Hash from name to kind.
         def to_h
-          @mutex.synchronize { @kinds.dup }
+          own = @knobs ? @knobs.sound_knob_names.to_h { |n| [n, :knob] } : {}
+          own.merge(@mutex.synchronize { @kinds.dup })
         end
 
         # Joins name parts into a display path, e.g. `path(:bass, :cut, 3)`
