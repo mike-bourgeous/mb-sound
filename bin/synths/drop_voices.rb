@@ -19,6 +19,7 @@
 #   donk         a hollow woody FM knock for offbeats; hit it harder, it bites
 #   warm_sub     a clean sine that blooms harmonics; lean on it and it hums
 #   color_stab   a growl ringing tuned resonators; play chords, turn color
+#   anthem_lead  a centered saw in a wide wall, scooping into each note
 #
 # Usage:
 #     bin/synths/drop_voices.rb -p foghorn                      # live MIDI
@@ -243,6 +244,35 @@ module MB::Sound
         }
         (chord * k[:drive]).softclip(0.3, 0.9).lp4(k[:cutoff], resonance: 0.05)
           .filter(:highpass, cutoff: 200, quality: 0.7) * k[:drive] ** -0.5 * 2
+      },
+    },
+
+    anthem_lead: {
+      about: 'A big mono lead for hooks: a centered saw and square with a wide wall of six detuned saws and an octave around ' \
+             'them, scooping up into every note and gliding between touching ones; harder notes are brighter, the mod ' \
+             'wheel adds vibrato, and aftertouch opens the filter',
+      tags: %i[lead unison saw wide bright glide],
+      knobs: {
+        cutoff: [6500.0, 600.0..18000.0, 'Lowpass cutoff in Hz (velocity moves it about an octave)'],
+        detune: [0.22, 0.0..1.0, 'Detune of the outer saws in semitones'],
+        width: [0.8, 0.0..2.0, 'Level of the wide saws around the centered ones (0: mono)'],
+        scoop: [3.0, 0.0..12.0, 'Semitones each note scoops up from'],
+        glide: [0.05, 0.0..0.6, 'Glide in seconds into a note that overlaps or touches the last one'],
+        attack: [0.006, 0.001..1.0, 'Attack in seconds'],
+        release: [0.2, 0.01..3.0, 'Release in seconds'],
+      },
+      build: ->(midi, k) {
+        synth(midi, voices: 1, legato: :touching) { |v|
+          scoop = v.env(0.0, 0.07, 0, 0.05, gm: false).no_velocity
+          vibrato = (v.mod * 0.35 + 0.04) * v.env(0.5, 0, 1, 0.1, gm: false).no_velocity
+          f = v.hz.glide(k[:glide], legato: true).vibrato(5.6, depth: vibrato).transpose(scoop * k[:scoop] * -1)
+          core = f.saw + f.square * 0.4 + f.transpose(-12).square * 0.3
+          wall = f.unison(6, detune: k[:detune], spread: 1, detune_mode: :interp) { |p| p.saw } +
+                 f.transpose(12).unison(2, detune: 0.12, spread: 1, detune_mode: :interp) { |p| p.saw } * 0.35
+          cut = (k[:cutoff] * 2 ** (v.velocity * 1.2 - 0.9 + v.aftertouch)).aclip(20, 18000)
+          sum = wall.filter(:highpass, cutoff: 320, quality: 0.7) * k[:width] + core * 0.45
+          sum.lp4(cut, resonance: 0.12) * v.amp_env(k[:attack], 0.5, 0.8, k[:release], gm: false) * 0.5
+        }
       },
     },
   }.freeze

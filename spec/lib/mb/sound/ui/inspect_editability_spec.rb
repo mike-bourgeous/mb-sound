@@ -65,6 +65,9 @@ RSpec.describe('Inspector editability (Note 15)', :aggregate_failures) do
     [:pulse_bass, 'square', :width] => 'pwm width from a chained call',
     # The drop voices (library-pack-1): a lead's vibrato and unison copies'
     # phases, and one-sided voice LFOs, as above.
+    [:anthem_lead, 'sine', :frequency] => 'vibrato internals',
+    [:anthem_lead, 'sine', :phase] => 'vibrato internals',
+    [:anthem_lead, 'ramp', :phase] => 'unison copy phases',
     [:foghorn, 'lfo', :constant] => 'Notes#lfo internals',
     [:wobble_bass, 'lfo', :constant] => 'Notes#lfo internals',
     # (an LFO's own phase, shown since every track's inner numbers are cells

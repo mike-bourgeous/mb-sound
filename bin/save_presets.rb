@@ -128,6 +128,7 @@ module MB::Sound
     ambient_koto: 3.4,
     ambient_rainstick: 5.7,
     ambient_rin: -2.2,
+    anthem_lead: 2.9,
     bowed_glass: -2.9,
     braam: -3.2,
     breath_vowel: -0.2,
