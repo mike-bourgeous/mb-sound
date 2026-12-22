@@ -375,7 +375,7 @@ module MB
           # The Knob read.
           attr_reader :knob
 
-          # The param its instrument declares it as (Knob#declares), or nil.
+          # The param it is of the instrument that reads it (Knob#declares), or nil.
           attr_reader :declares
 
           def initialize(knob, declares: knob.declares)
@@ -733,9 +733,9 @@ module MB
         # (Session::Knobs#knob: 0.5 of 0..1 until `knob :x, ...` defines it).
         attr_accessor :implicit
 
-        # The param that the instrument being built declares this knob as
-        # (:cutoff), which the readers its graph takes keep; nil for a knob
-        # typed or bound on a track (Arrangement::TrackKnobs.knob_for).
+        # While an instrument given this knob builds, the param it is there
+        # (:cutoff), which the readers its graph takes keep; else nil
+        # (Arrangement::TrackKnobs.declaring).
         attr_accessor :declares
 
         # A parameter's cell (live knobs M1a; Session::Container): what

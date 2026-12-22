@@ -272,7 +272,8 @@ module MB
             given = knob_params(params, knob_names)
             entry = Library.index.lookup(:genre_patch, patch, note: false)
             free = entry ? (Arrangement::TrackKnobs.entry_params(entry) || []) - given.keys : []
-            Patches.public_send(patch, source, **Arrangement::TrackKnobs.entry_knobs(entry, free), **given)
+            all = { **Arrangement::TrackKnobs.entry_knobs(entry, free), **given }
+            Arrangement::TrackKnobs.declaring(all) { Patches.public_send(patch, source, **all) }
           elsif MB::Sound.respond_to?(patch)
             MB::Sound.public_send(patch, source, **knob_params(params, knob_names))
           else

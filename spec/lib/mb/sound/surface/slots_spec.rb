@@ -371,6 +371,43 @@ RSpec.describe('one slot table', :aggregate_failures) do
       end
     end
 
+    # (the mark stayed on the knob after the instrument was built, so whatever
+    # read it next was taken for the instrument's own)
+    it "moves no filter that reads an instrument's cutoff from outside it, live or loaded, nor an effect document's" do
+      voice = proc { |v| v.hz.saw.lp4(2000) * v.amp_env }
+      s = session
+      run(s) do
+        clip = seq(MB::Sound::C3).n4.loop
+        k = knob(:"bass/cutoff", 120, range: 20..5000)
+        track(:bass, MB::Sound::L.inst.clean_reese)
+        bg(:bass, clip)
+        track(:lead, clip) { |c| c.synth(voices: 2, &voice).hp1(k) }
+        track(:pad, clip) { |c| c.synth(voices: 2, &voice).hp1(knob(:"bass/cutoff")) }
+        bg(:lead)
+        bg(:pad)
+      end
+      3.times { s.process_buffer }
+      firsts = ->(x) { %i[lead pad].map { |t| info(x, t).slots.pages[:filter][0].slots[0].name.to_s } }
+      expect(firsts.(s)).to eq(%w[lead/lp4/cutoff pad/lp4/cutoff])
+
+      Dir.mktmpdir do |dir|
+        set = File.join(dir, 's.mbg.rb')
+        run(s) { MB::Sound::GraphIO.save(set, s.arrangement) }
+        o = session
+        MB::Sound::GraphIO.load(set, session: o, trust: :code)
+        run(o) { %i[lead pad].each { |t| bg(t) unless o.ui_graph(t) } }
+        130.times { o.process_buffer }
+        expect(firsts.(o)).to eq(%w[lead/lp4/cutoff pad/lp4/cutoff])
+
+        fx = File.join(dir, 'low.mbg.rb')
+        File.write(fx, "graph 37, kind: :effect, name: \"low\"\ninputs input: :audio\nparam :cutoff, (100.0..5000.0).at(800.0)\ninput.lp4(cutoff)\n")
+        x = session
+        run(x) { track(:lead, seq(MB::Sound::C3).n4.loop) { |c| MB::Sound.preset(fx, input: c.synth(voices: 2, &voice)) }; bg(:lead) }
+        3.times { x.process_buffer }
+        expect(info(x).slots.pages[:filter][0].slots[0].name).to eq(:"lead/lp4/cutoff")
+      end
+    end
+
     # (the waiting sound has no cutoff, so the playing one's knob has left the
     # Session already)
     it 'has it there in a view opened while another sound waits, and after that one is undone' do

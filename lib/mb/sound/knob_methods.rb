@@ -52,7 +52,6 @@ module MB
         # session current after that; arm-low-1)
         session = spec[:cc] ? attach_knob_input(Session.current, name) : Session.current
         k = session.knob(name, default, **spec)
-        k.declares = nil if k # (typed: no instrument's own, whatever had it before)
         session.listen_knob(k) if k && spec[:cc]
         k
       end
