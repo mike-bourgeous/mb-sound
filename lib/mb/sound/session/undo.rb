@@ -428,12 +428,13 @@ module MB
           Step.new(label: label, changes: restores, extras: extras, cancelled: waiting.empty? ? nil : waiting, line: Take.current_line_id)
         end
 
-        # True if +step+ changes knobs and nothing else (turns and their
-        # undos; no Set-level extras, no cancelled changes of other
-        # commands): #revert_step lands it at once by default.
+        # True if +step+ changes knobs and their cables and nothing else
+        # (turns, `wire` lines, and their undos; no Set-level extras but an
+        # amount's, no cancelled changes of other commands): #revert_step
+        # lands it at once by default.
         def knob_step?(step)
-          !step.changes.empty? && step.extras.empty? && (step.cancelled.nil? || step.cancelled.empty?) &&
-            step.changes.all? { |c| knob_change?(c) }
+          !step.changes.empty? && step.extras.all? { |participant, _, _| participant.is_a?(SoundEdits::KeptAmount) } &&
+            (step.cancelled.nil? || step.cancelled.empty?) && step.changes.all? { |c| knob_change?(c) || cable_change?(c) }
         end
 
         # The change +c+ is now: itself, or the change an undo or redo
@@ -450,7 +451,7 @@ module MB
           follows = c.follows && current_issue(c.follows)
           c.cable.prepare!(locked: method(:with_render_lock), again: true) if c.cable && !c.cable.attached?
           c.reissued = change(c.kind, c.subject, time, data: c.entry.data, undoes: c.seq, starts: c.starts, graph: c.graph, split: c.split, spill: c.spill,
-                              follows: follows, &c.action)
+                              follows: follows, knob: c.knob, &c.action)
           c.reissued.carries = c.carries
           c.reissued.base = c.base
           c.reissued.cable = c.cable

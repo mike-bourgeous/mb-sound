@@ -75,10 +75,12 @@ module MB
         # what a line typed before it lands builds on
         # (SoundEdits#landing_turn).  +cable+ is the member cable a `wire`
         # line's change lands, prepared for it: canceled with it
-        # (#drop_queued).
+        # (#drop_queued).  +knob+ is the
+        # knob a cable's change is on: its name may be another's by the time
+        # the change lands or is undone.
         Change = Struct.new(
           :seq, :kind, :subject, :time, :action, :entry, :before, :after, :lands, :starts, :graph, :split, :spill, :hold, :follows, :given, :carries, :base,
-          :reissued, :sound, :cable,
+          :reissued, :sound, :cable, :knob,
           keyword_init: true
         )
 
@@ -89,7 +91,7 @@ module MB
         # Change kinds whose subject isn't a player or :master (no undo
         # snapshots; e.g. scene launches, whose players' changes are
         # separate).
-        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :record, :stop_record, :pause, :play_on, :compare, :wire_param, :unwire_param, :cable_on].freeze
+        NO_SNAPSHOT_KINDS = [:scene, :skip, :snap, :rec, :arm, :disarm, :learn, :unlearn, :record, :stop_record, :pause, :play_on, :compare].freeze
 
         # The Journal of changes made to this Session.
         attr_reader :journal
@@ -146,7 +148,7 @@ module MB
         #
         # With +hold+ (a Warming::WarmHold), the change waits in the queue
         # until the hold is released, even if its time comes first.
-        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, &action)
+        def change(kind, subject, time, data: {}, undoes: nil, starts: nil, graph: nil, split: false, spill: false, hold: nil, follows: nil, knob: nil, &action)
           raise IOError, 'Session is closed' if @closed
           raise ArgumentError, 'Pass a block to apply the change' unless action
 
@@ -186,7 +188,7 @@ module MB
             check_late(kind, subject, time, pos) unless queue
             seq = @journal.next_seq
             c = Change.new(seq: seq, kind: kind, subject: subject, time: time, action: action, starts: starts, graph: graph, split: split, spill: spill, hold: hold,
-                           follows: follows)
+                           follows: follows, knob: knob)
 
             c.entry = @journal.add(Journal::Entry.new(
               seq: seq, kind: kind, subject: subject,
